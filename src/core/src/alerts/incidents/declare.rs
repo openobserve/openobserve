@@ -1181,11 +1181,12 @@ async fn raise_severity(
         .map_err(anyhow::Error::msg)?;
     let event =
         IncidentEvent::severity_upgrade(previous, severity, "Incident declared at higher severity");
-    incident_events::append_in(txn, &incident.org_id, &incident.id, event).await?;
     let mut row: infra::table::entity::alert_incidents::ActiveModel = incident.into();
     row.severity = Set(severity.as_str().to_owned());
     row.updated_at = Set(now_micros());
-    Ok(row.update(txn).await?)
+    let updated = row.update(txn).await?;
+    incident_events::append_in(txn, &updated.org_id, &updated.id, event).await?;
+    Ok(updated)
 }
 
 #[cfg(test)]

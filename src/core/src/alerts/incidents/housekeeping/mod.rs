@@ -31,7 +31,11 @@ use config::{
     },
     utils::time::now_micros,
 };
-use infra::{db::get_orm_client_rw, scheduler, table::entity::alert_incidents};
+use infra::{
+    db::get_orm_client_rw,
+    scheduler,
+    table::{entity::alert_incidents, incident_activity},
+};
 use sea_orm::{EntityTrait, QuerySelect};
 
 pub(crate) use self::similarity::{
@@ -47,9 +51,10 @@ const MODULE: TriggerModule = TriggerModule::IncidentHousekeeping;
 const MINUTE: i64 = 60_000_000;
 const DAY: i64 = 24 * 60 * MINUTE;
 const REMIND: &str = "remind";
+const FANOUT_INTERVAL_US: i64 = 15_000_000;
 
 pub(crate) async fn handle(trigger: &Trigger) -> anyhow::Result<()> {
-    if !incidents_v2_enabled() && !test_license_override() {
+    if !v2_enabled() {
         scheduler::delete(&trigger.org, MODULE, &trigger.module_key).await?;
         return Ok(());
     }
@@ -57,8 +62,14 @@ pub(crate) async fn handle(trigger: &Trigger) -> anyhow::Result<()> {
         log::warn!("[INCIDENT HOUSEKEEPING] Invalid key {}", trigger.module_key);
         return finish(trigger, None).await;
     };
-    // Similarity jobs manage their own claim and do not need the recovery license.
+    // These lanes can run without recovery licensing.
     match &kind {
+        HousekeepingKind::Fanout(org) if *org == trigger.org => {
+            if let Err(error) = fanout::sweep(org).await {
+                log::warn!("[INCIDENT FANOUT] sweep for {org}: {error:#}");
+            }
+            return finish(trigger, Some(now_micros() + FANOUT_INTERVAL_US)).await;
+        }
         HousekeepingKind::Similarity(id) => {
             return similarity::handle_similarity(trigger, id).await;
         }
@@ -90,7 +101,7 @@ pub(crate) async fn handle(trigger: &Trigger) -> anyhow::Result<()> {
 pub(crate) async fn seed_existing_orgs() -> anyhow::Result<()> {
     use alert_incidents::{Column, Entity};
 
-    if !enabled() {
+    if !v2_enabled() {
         return Ok(());
     }
     let orgs = Entity::find()
@@ -108,6 +119,9 @@ pub(crate) async fn seed_existing_orgs() -> anyhow::Result<()> {
 
 pub(super) async fn seed_org(org: &str) -> anyhow::Result<()> {
     let now = now_micros();
+    if v2_enabled() {
+        incident_activity::arm_sweep(get_orm_client_rw().await, org, now).await?;
+    }
     arm(org, HousekeepingKind::RecoveryResync(org.to_owned()), now).await?;
     arm(
         org,
@@ -145,6 +159,10 @@ pub(super) fn enabled() -> bool {
     test_license_override() || (incidents_v2_enabled() && !recovery_is_unlicensed())
 }
 
+pub(super) fn v2_enabled() -> bool {
+    incidents_v2_enabled() || test_license_override()
+}
+
 #[cfg(test)]
 pub(in crate::alerts::incidents) async fn with_enabled<T>(
     future: impl std::future::Future<Output = T>,
@@ -176,7 +194,8 @@ async fn dispatch(
         HousekeepingKind::TombstonePurge(_)
         | HousekeepingKind::RecoveryResync(_)
         | HousekeepingKind::Similarity(_)
-        | HousekeepingKind::FingerprintBackfill(_) => Ok(None),
+        | HousekeepingKind::FingerprintBackfill(_)
+        | HousekeepingKind::Fanout(_) => Ok(None),
     }
 }
 

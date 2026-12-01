@@ -514,24 +514,39 @@ mod tests {
     }
 
     #[test]
-    fn the_change_events_writer_reaches_only_its_log_stream_as_json() {
-        use config::meta::alerts::change_events::CHANGE_EVENTS_STREAM as stream;
-        let writer = Some(FeatureWriter::ChangeEvents);
-        let ok = writer_req("demo-org", StreamType::Logs, stream, IngestionType::Json);
-        let (org, user, _) = resolve_caller(writer, None, Some("demo-org"), &ok).unwrap();
-        assert_eq!(org, "demo-org");
-        assert_eq!(user, IngestUser::SystemJob(SystemJobType::ChangeEvents));
-        let denied = [
-            writer_req("demo-org", StreamType::Logs, stream, IngestionType::Usage),
-            writer_req("demo-org", StreamType::Metrics, stream, IngestionType::Json),
-            writer_req("demo-org", StreamType::Logs, "default", IngestionType::Json),
-            writer_req("other-org", StreamType::Logs, stream, IngestionType::Json),
-        ];
-        for req in denied {
-            assert!(
-                resolve_caller(writer, None, Some("demo-org"), &req).is_err(),
-                "{req:?}"
-            );
+    fn event_writers_reach_only_their_log_streams_as_json() {
+        use config::meta::alerts::{
+            change_events::CHANGE_EVENTS_STREAM, incidents::INCIDENT_EVENTS_STREAM,
+        };
+
+        for (writer, stream, job) in [
+            (
+                FeatureWriter::ChangeEvents,
+                CHANGE_EVENTS_STREAM,
+                SystemJobType::ChangeEvents,
+            ),
+            (
+                FeatureWriter::IncidentEvents,
+                INCIDENT_EVENTS_STREAM,
+                SystemJobType::IncidentEvents,
+            ),
+        ] {
+            let ok = writer_req("demo-org", StreamType::Logs, stream, IngestionType::Json);
+            let (org, user, _) = resolve_caller(Some(writer), None, Some("demo-org"), &ok).unwrap();
+            assert_eq!(org, "demo-org");
+            assert_eq!(user, IngestUser::SystemJob(job));
+            let denied = [
+                writer_req("demo-org", StreamType::Logs, stream, IngestionType::Usage),
+                writer_req("demo-org", StreamType::Metrics, stream, IngestionType::Json),
+                writer_req("demo-org", StreamType::Logs, "default", IngestionType::Json),
+                writer_req("other-org", StreamType::Logs, stream, IngestionType::Json),
+            ];
+            for req in denied {
+                assert!(
+                    resolve_caller(Some(writer), None, Some("demo-org"), &req).is_err(),
+                    "{req:?}"
+                );
+            }
         }
     }
 
@@ -657,16 +672,20 @@ mod tests {
         .await;
     }
 
-    fn writer_request(org: &str, token: &str) -> Request<IngestionRequest> {
-        let digests = "_o2_alert_calibration_digests";
+    fn writer_request(
+        org: &str,
+        token: &str,
+        writer: FeatureWriter,
+        stream: &str,
+    ) -> Request<IngestionRequest> {
         let mut request = Request::new(writer_req(
             org,
             StreamType::Logs,
-            digests,
+            stream,
             IngestionType::Json,
         ));
-        let basic =
-            config::utils::base64::encode(&format!("alert_calibration@system.local:{token}"));
+        let caller = IngestUser::SystemJob(writer.job()).to_email();
+        let basic = config::utils::base64::encode(&format!("{caller}:{token}"));
         let org_key = tonic::metadata::MetadataKey::from_bytes(
             config::get_config().grpc.org_header_key.as_bytes(),
         )
@@ -674,10 +693,7 @@ mod tests {
         let metadata = request.metadata_mut();
         metadata.insert("authorization", format!("Basic {basic}").parse().unwrap());
         metadata.insert(org_key, org.parse().unwrap());
-        metadata.insert(
-            WRITER_METADATA_KEY,
-            "_o2_alert_calibration".parse().unwrap(),
-        );
+        metadata.insert(WRITER_METADATA_KEY, writer.token_name().parse().unwrap());
         request
     }
 
@@ -701,7 +717,12 @@ mod tests {
             .unwrap();
         ORG_INGESTION_TOKENS.insert(key.clone(), name.to_string());
         let refused = Ingester
-            .ingest(writer_request(&org, &old))
+            .ingest(writer_request(
+                &org,
+                &old,
+                FeatureWriter::AlertCalibration,
+                "_o2_alert_calibration_digests",
+            ))
             .await
             .unwrap_err();
         assert_eq!(refused.code(), tonic::Code::Unauthenticated, "{refused}");
@@ -718,7 +739,12 @@ mod tests {
             .unwrap();
         ORG_INGESTION_TOKENS.insert(key.clone(), name.to_string());
         let refused = Ingester
-            .ingest(writer_request(&org, &old))
+            .ingest(writer_request(
+                &org,
+                &old,
+                FeatureWriter::AlertCalibration,
+                "_o2_alert_calibration_digests",
+            ))
             .await
             .unwrap_err();
         assert_eq!(refused.code(), tonic::Code::Unauthenticated, "{refused}");
@@ -740,13 +766,53 @@ mod tests {
             .unwrap()
             .unwrap()
             .token;
-        let mut request = writer_request(&org, &token);
+        let mut request = writer_request(
+            &org,
+            &token,
+            FeatureWriter::AlertCalibration,
+            "_o2_alert_calibration_digests",
+        );
         let rows = r#"[{"kind":"run"},{"kind":"old","_timestamp":1000000}]"#;
         request.get_mut().data = Some(IngestionData {
             data: rows.as_bytes().to_vec(),
         });
         let reply = Ingester.ingest(request).await.unwrap().into_inner();
         assert_eq!(reply.status_code, 207, "{}", reply.message);
+    }
+
+    #[tokio::test]
+    async fn the_incident_events_token_writes_to_its_reserved_stream() {
+        use config::meta::alerts::incidents::INCIDENT_EVENTS_STREAM;
+
+        meta_store().await;
+        let org = config::ider::uuid();
+        let writer = FeatureWriter::IncidentEvents;
+        feature_writer::token(writer, &org).await.unwrap();
+        let token =
+            infra::table::org_ingestion_tokens::get_by_name_rw(&org, INCIDENT_EVENTS_STREAM)
+                .await
+                .unwrap()
+                .unwrap();
+        let mut request = writer_request(&org, &token.token, writer, INCIDENT_EVENTS_STREAM);
+        request.get_mut().data = Some(IngestionData {
+            data: br#"[{"event_key":"activity-1","event":"opened","incident_id":"incident-1"}]"#
+                .to_vec(),
+        });
+        let (metadata, extensions, body) = request.into_parts();
+        let authenticated = crate::handler::grpc::auth::check_ingest_auth(Request::from_parts(
+            metadata,
+            extensions,
+            (),
+        ))
+        .unwrap();
+        let (metadata, extensions, ()) = authenticated.into_parts();
+        let request = Request::from_parts(metadata, extensions, body);
+        let reply = Ingester.ingest(request).await.unwrap().into_inner();
+        assert_eq!(reply.status_code, 200, "{}", reply.message);
+        let schema = infra::schema::get(&org, INCIDENT_EVENTS_STREAM, StreamType::Logs)
+            .await
+            .unwrap();
+        assert!(schema.field_with_name("event_key").is_ok());
     }
 
     #[test]

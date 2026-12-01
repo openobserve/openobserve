@@ -140,6 +140,10 @@ impl<'a> Attempt<'a> {
     }
 
     async fn append(&mut self, at: i64, event_type: IncidentEventType) -> anyhow::Result<()> {
+        // Activity snapshots read the persisted impact window inside this transaction.
+        if self.active.impact_end_at.is_set() {
+            self.save_incident(now_micros()).await?;
+        }
         let event = IncidentEvent {
             timestamp: at,
             seq: 0,
@@ -187,12 +191,17 @@ impl<'a> Attempt<'a> {
         entry.dirty = true;
     }
 
-    async fn save(mut self) -> anyhow::Result<Effects> {
-        let now = now_micros();
+    async fn save_incident(&mut self, now: i64) -> anyhow::Result<()> {
         if self.active.is_changed() {
             self.active.updated_at = Set(now.max(self.row.updated_at.saturating_add(1)));
-            self.active.update(self.txn).await?;
+            self.active = self.active.clone().update(self.txn).await?.into();
         }
+        Ok(())
+    }
+
+    async fn save(mut self) -> anyhow::Result<Effects> {
+        let now = now_micros();
+        self.save_incident(now).await?;
         for entry in self.checks.into_iter().filter(|entry| entry.dirty) {
             let mut row = entry.check;
             row.updated_at = now.max(row.updated_at.saturating_add(1));

@@ -639,11 +639,18 @@ impl Scheduler {
                 continue;
             }
             if !seeded {
-                match crate::alerts::incidents::housekeeping::seed_backfills().await {
+                use crate::alerts::incidents::housekeeping;
+
+                let result = async {
+                    housekeeping::seed_existing_orgs().await?;
+                    housekeeping::seed_backfills().await
+                }
+                .await;
+                match result {
                     Ok(()) => seeded = true,
-                    Err(error) => log::warn!(
-                        "[INCIDENT HOUSEKEEPING] Could not seed fingerprint backfills: {error:#}"
-                    ),
+                    Err(error) => {
+                        log::warn!("[INCIDENT HOUSEKEEPING] Could not seed jobs: {error:#}")
+                    }
                 }
             }
             if !has_lane {

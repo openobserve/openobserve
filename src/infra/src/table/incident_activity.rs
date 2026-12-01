@@ -1,0 +1,380 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+use std::sync::OnceLock;
+
+use config::{
+    ider,
+    meta::{
+        alerts::{
+            housekeeping::HousekeepingKind,
+            incidents::{ActivityKind, ActivitySnapshot, ActorKind, Consumer, affected_services},
+        },
+        triggers::{Trigger, TriggerModule},
+    },
+};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr,
+    EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
+    TransactionTrait, Value,
+};
+
+use super::{alert_incidents, entity, users};
+use crate::{db::clock_micros, scheduler};
+
+#[cfg(test)]
+tokio::task_local! {
+    static ENABLED: bool;
+}
+
+const SECOND_US: i64 = 1_000_000;
+const LEASE_US: i64 = 60 * SECOND_US;
+const DUE_LIMIT: i64 = 200;
+static GATE: OnceLock<fn() -> bool> = OnceLock::new();
+static NUDGE: OnceLock<fn(&str, &str)> = OnceLock::new();
+
+pub struct Lease<'a> {
+    pub org: &'a str,
+    pub incident: &'a str,
+    pub consumer: Consumer,
+    pub owner: &'a str,
+}
+
+impl Lease<'_> {
+    fn statement<const N: usize>(&self, sql: &str, extra: [Value; N]) -> Statement {
+        let key = [
+            self.org.into(),
+            self.incident.into(),
+            self.consumer.as_str().into(),
+            self.owner.into(),
+        ];
+        Statement::from_sql_and_values(DatabaseBackend::Postgres, sql, key.into_iter().chain(extra))
+    }
+}
+
+pub fn install_gate(enabled: fn() -> bool) {
+    GATE.get_or_init(|| enabled);
+}
+
+pub fn install_nudge(nudge: fn(&str, &str)) {
+    NUDGE.get_or_init(|| nudge);
+}
+
+pub(super) fn nudge_if_recorded(org: &str, incident: &str, recorded: bool) {
+    if recorded && let Some(nudge) = NUDGE.get() {
+        nudge(org, incident);
+    }
+}
+
+#[cfg(test)]
+pub(super) async fn with_enabled<T>(
+    enabled: bool,
+    future: impl std::future::Future<Output = T>,
+) -> T {
+    ENABLED.scope(enabled, future).await
+}
+
+pub(super) async fn lock_incident(
+    txn: &DatabaseTransaction,
+    org: &str,
+    incident: &str,
+) -> Result<Option<entity::alert_incidents::Model>, DbErr> {
+    if !enabled() {
+        return Ok(None);
+    }
+    alert_incidents::get_locked(txn, org, incident).await
+}
+
+pub async fn record_in(
+    txn: &DatabaseTransaction,
+    org: &str,
+    incident: &str,
+    kind: ActivityKind,
+    actor: (ActorKind, Option<String>),
+    detail: Option<String>,
+    occurred_at: i64,
+) -> Result<bool, DbErr> {
+    let Some(row) = lock_incident(txn, org, incident).await? else {
+        return Ok(false);
+    };
+    record_locked_in(txn, row, kind, actor, detail, occurred_at).await
+}
+
+pub(super) async fn record_locked_in(
+    txn: &DatabaseTransaction,
+    incident: entity::alert_incidents::Model,
+    kind: ActivityKind,
+    (actor_kind, actor_id): (ActorKind, Option<String>),
+    detail: Option<String>,
+    occurred_at: i64,
+) -> Result<bool, DbErr> {
+    use entity::incident_activity::{self, Column};
+
+    let org = incident.org_id.clone();
+    let incident_id = incident.id.clone();
+    if kind == ActivityKind::Opened
+        && incident_activity::Entity::find()
+            .filter(Column::OrgId.eq(&org))
+            .filter(Column::IncidentId.eq(&incident_id))
+            .filter(Column::Kind.eq(kind.as_str()))
+            .select_only()
+            .column(Column::Id)
+            .into_tuple::<String>()
+            .one(txn)
+            .await?
+            .is_some()
+    {
+        return Ok(false);
+    }
+
+    let actor_id = match actor_id {
+        Some(email) if email.contains('@') => users::get_id_by_email_with(txn, &email)
+            .await
+            .map_err(|error| DbErr::Custom(error.to_string()))?,
+        id => id,
+    };
+    let snapshot = serde_json::to_string(&snapshot(&incident))
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
+    let now = clock_micros(txn).await?;
+    let n = incident.activity_n + 1;
+    let mut active: entity::alert_incidents::ActiveModel = incident.into();
+    active.activity_n = Set(n);
+    active.update(txn).await?;
+
+    let id = ider::uuid();
+    incident_activity::ActiveModel {
+        id: Set(id.clone()),
+        org_id: Set(org.clone()),
+        incident_id: Set(incident_id.clone()),
+        n: Set(n),
+        kind: Set(kind.as_str().to_owned()),
+        occurred_at: Set(occurred_at),
+        actor_kind: Set(actor_kind.as_str().to_owned()),
+        actor_id: Set(actor_id),
+        snapshot: Set(snapshot),
+        detail: Set(detail),
+        root_id: Set(id),
+        depth: Set(0),
+        created_at: Set(now),
+    }
+    .insert(txn)
+    .await?;
+
+    if insert_cursors(txn, &org, &incident_id, n - 1, now).await? {
+        arm_sweep(txn, &org, now).await?;
+    }
+    Ok(true)
+}
+
+pub async fn arm_sweep(conn: &impl ConnectionTrait, org: &str, now: i64) -> Result<(), DbErr> {
+    scheduler::push_if_missing_with(
+        conn,
+        &Trigger {
+            org: org.to_owned(),
+            module: TriggerModule::IncidentHousekeeping,
+            module_key: HousekeepingKind::Fanout(org.to_owned()).key(),
+            next_run_at: now,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+pub async fn claim(
+    conn: &impl ConnectionTrait,
+    lease: &Lease<'_>,
+    now: i64,
+) -> Result<Option<i64>, DbErr> {
+    let sql =
+        "UPDATE incident_activity_cursors SET lease_owner = $4, lease_until = $5, updated_at = $6
+               WHERE org_id = $1 AND incident_id = $2 AND consumer = $3
+               AND (lease_until IS NULL OR lease_until < $6) AND next_at <= $6 RETURNING n";
+    conn.query_one(lease.statement(sql, [(now + LEASE_US).into(), now.into()]))
+        .await?
+        .map(|row| row.try_get("", "n"))
+        .transpose()
+}
+
+pub async fn renew(
+    conn: &impl ConnectionTrait,
+    lease: &Lease<'_>,
+    now: i64,
+) -> Result<bool, DbErr> {
+    let sql = "UPDATE incident_activity_cursors SET lease_until = $5, updated_at = $6
+               WHERE org_id = $1 AND incident_id = $2 AND consumer = $3 AND lease_owner = $4
+               AND lease_until >= $6";
+    update_lease(
+        conn,
+        lease.statement(sql, [(now + LEASE_US).into(), now.into()]),
+    )
+    .await
+}
+
+pub async fn advance(
+    conn: &impl ConnectionTrait,
+    lease: &Lease<'_>,
+    to_n: i64,
+    now: i64,
+) -> Result<bool, DbErr> {
+    let sql = "UPDATE incident_activity_cursors SET n = $5, lease_owner = NULL, lease_until = NULL,
+               attempts = 0, next_at = $6, last_error = NULL, updated_at = $6
+               WHERE org_id = $1 AND incident_id = $2 AND consumer = $3 AND lease_owner = $4
+               AND n < $5";
+    update_lease(conn, lease.statement(sql, [to_n.into(), now.into()])).await
+}
+
+pub async fn release(
+    conn: &impl ConnectionTrait,
+    lease: &Lease<'_>,
+    now: i64,
+) -> Result<bool, DbErr> {
+    let sql = "UPDATE incident_activity_cursors SET lease_owner = NULL, lease_until = NULL, updated_at = $5
+               WHERE org_id = $1 AND incident_id = $2 AND consumer = $3 AND lease_owner = $4";
+    update_lease(conn, lease.statement(sql, [now.into()])).await
+}
+
+pub async fn fail(
+    conn: &impl ConnectionTrait,
+    lease: &Lease<'_>,
+    now: i64,
+    retry_after: Option<i64>,
+    error: &str,
+) -> Result<bool, DbErr> {
+    let sql = "UPDATE incident_activity_cursors SET attempts = attempts + 1,
+               next_at = $5 + COALESCE($6, LEAST(30000000 * (1::bigint << LEAST(attempts, 6)), 1800000000)),
+               lease_owner = NULL, lease_until = NULL, last_error = $7, updated_at = $5
+               WHERE org_id = $1 AND incident_id = $2 AND consumer = $3 AND lease_owner = $4";
+    update_lease(
+        conn,
+        lease.statement(sql, [now.into(), retry_after.into(), error.into()]),
+    )
+    .await
+}
+
+pub async fn due(
+    db: &impl TransactionTrait,
+    org: &str,
+    now: i64,
+) -> Result<Vec<entity::incident_activity_cursors::Model>, DbErr> {
+    let txn = db.begin().await?;
+    let sql = "SELECT c.* FROM incident_activity_cursors c JOIN alert_incidents i
+               ON i.org_id = c.org_id AND i.id = c.incident_id
+               WHERE c.org_id = $1 AND i.activity_n > c.n AND c.next_at <= $2
+               AND (c.lease_until IS NULL OR c.lease_until < $2)
+               ORDER BY c.next_at LIMIT $3 FOR UPDATE OF c SKIP LOCKED";
+    let statement = Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        sql,
+        [org.into(), now.into(), DUE_LIMIT.into()],
+    );
+    let rows = entity::incident_activity_cursors::Model::find_by_statement(statement)
+        .all(&txn)
+        .await?;
+    txn.commit().await?;
+    Ok(rows)
+}
+
+pub async fn after(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    incident: &str,
+    from_n: i64,
+    limit: u64,
+) -> Result<Vec<entity::incident_activity::Model>, DbErr> {
+    use entity::incident_activity::{Column, Entity};
+
+    Entity::find()
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::IncidentId.eq(incident))
+        .filter(Column::N.gt(from_n))
+        .order_by_asc(Column::N)
+        .limit(limit)
+        .all(conn)
+        .await
+}
+
+pub async fn delete_by_org(conn: &impl ConnectionTrait, org: &str) -> Result<(), DbErr> {
+    use entity::{incident_activity, incident_activity_cursors};
+
+    incident_activity_cursors::Entity::delete_many()
+        .filter(incident_activity_cursors::Column::OrgId.eq(org))
+        .exec(conn)
+        .await?;
+    incident_activity::Entity::delete_many()
+        .filter(incident_activity::Column::OrgId.eq(org))
+        .exec(conn)
+        .await?;
+    Ok(())
+}
+
+fn enabled() -> bool {
+    #[cfg(test)]
+    if let Ok(enabled) = ENABLED.try_with(|enabled| *enabled) {
+        return enabled;
+    }
+    GATE.get().is_some_and(|gate| gate())
+}
+
+fn snapshot(incident: &entity::alert_incidents::Model) -> ActivitySnapshot {
+    let topology = incident
+        .topology_context
+        .clone()
+        .and_then(|value| serde_json::from_value(value).ok());
+    ActivitySnapshot {
+        severity: incident.severity.clone(),
+        phase: incident.status.clone(),
+        owner_team_id: incident.owner_team_id.clone(),
+        type_id: None,
+        services: affected_services(&incident.group_values, topology.as_ref()),
+        fields: Default::default(),
+        security_case: incident.security_case,
+        impact_start_us: incident.impact_start_at,
+        impact_end_us: incident.impact_end_at,
+        customer_impact: incident.customer_impact.clone(),
+        cause_class: incident.resolution_cause.clone(),
+    }
+}
+
+async fn insert_cursors(
+    txn: &DatabaseTransaction,
+    org: &str,
+    incident: &str,
+    n: i64,
+    now: i64,
+) -> Result<bool, DbErr> {
+    let mut inserted = false;
+    for consumer in Consumer::ALL {
+        let sql = "INSERT INTO incident_activity_cursors
+                   (org_id, incident_id, consumer, n, attempts, next_at, updated_at)
+                   VALUES ($1, $2, $3, $4, 0, $5, $5) ON CONFLICT DO NOTHING";
+        let statement = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            sql,
+            [
+                org.into(),
+                incident.into(),
+                consumer.as_str().into(),
+                n.into(),
+                now.into(),
+            ],
+        );
+        inserted |= txn.execute(statement).await?.rows_affected() > 0;
+    }
+    Ok(inserted)
+}
+
+async fn update_lease(conn: &impl ConnectionTrait, statement: Statement) -> Result<bool, DbErr> {
+    Ok(conn.execute(statement).await?.rows_affected() == 1)
+}

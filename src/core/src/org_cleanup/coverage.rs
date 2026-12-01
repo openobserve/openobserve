@@ -138,6 +138,8 @@ pub const COVERAGE: &[Coverage] = &[
     table("folders", DB),
     table("gen_ai_agents", DB),
     table("incident_action_items", DB),
+    table("incident_activity", DB),
+    table("incident_activity_cursors", DB),
     table("incident_contexts", DB),
     table("incident_links", DB),
     table("incident_declare_keys", DB),
