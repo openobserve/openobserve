@@ -17,8 +17,8 @@ use std::str::FromStr;
 
 use config::{ider, meta::destinations, utils::json};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, DatabaseConnection, EntityTrait,
-    ModelTrait, QueryFilter, QueryOrder, QuerySelect, Set, TryIntoModel,
+    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    EntityTrait, ModelTrait, QueryFilter, QueryOrder, QuerySelect, Set, TryIntoModel,
 };
 
 use crate::{
@@ -142,6 +142,17 @@ pub async fn get(org_id: &str, name: &str) -> Result<Option<destinations::Destin
     get_on(get_orm_client_ro().await, org_id, name).await
 }
 
+pub async fn get_on(
+    db: &impl ConnectionTrait,
+    org_id: &str,
+    name: &str,
+) -> Result<Option<destinations::Destination>, Error> {
+    // An old node reads a newer release's type as not found, as the list path does.
+    Ok(get_model_and_template(db, org_id, name)
+        .await?
+        .and_then(|row| decode_models(vec![row]).pop()))
+}
+
 /// Whether a row exists under this name, decodable by this binary or not.
 pub async fn exists_row(org_id: &str, name: &str) -> Result<bool, Error> {
     exists_row_on(get_orm_client_ro().await, org_id, name).await
@@ -190,17 +201,6 @@ fn decode_models(rows: Vec<(Model, Option<String>)>) -> Vec<destinations::Destin
         .collect()
 }
 
-async fn get_on(
-    db: &DatabaseConnection,
-    org_id: &str,
-    name: &str,
-) -> Result<Option<destinations::Destination>, Error> {
-    // An old node reads a newer release's type as not found, as the list path does.
-    Ok(get_model_and_template(db, org_id, name)
-        .await?
-        .and_then(|row| decode_models(vec![row]).pop()))
-}
-
 async fn exists_row_on(db: &DatabaseConnection, org_id: &str, name: &str) -> Result<bool, Error> {
     Ok(Entity::find()
         .filter(Column::Org.eq(org_id))
@@ -211,7 +211,7 @@ async fn exists_row_on(db: &DatabaseConnection, org_id: &str, name: &str) -> Res
 }
 
 async fn get_model_and_template(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     org_id: &str,
     name: &str,
 ) -> Result<Option<(Model, Option<String>)>, sea_orm::DbErr> {

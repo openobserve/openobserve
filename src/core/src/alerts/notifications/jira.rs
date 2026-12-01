@@ -43,7 +43,16 @@ use config::{
 };
 use dashmap::DashMap;
 use db::alerts::destinations::DestinationError;
+use infra::{
+    db::get_orm_client_rw,
+    table::{
+        alert_incidents::{self, CaseChanged},
+        entity::incident_action_items::Model as ActionItemRow,
+        incident_action_items,
+    },
+};
 use reqwest::{Method, StatusCode};
+use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -80,7 +89,7 @@ const CREATEMETA_PAGE: usize = 200;
 const CREATEMETA_MAX_PAGES: usize = 20;
 
 /// Jira's search usually catches a new issue within minutes, so 30 bridges even a slow reindex.
-const CREATED_TTL: Duration = Duration::from_secs(30 * 60);
+pub(crate) const CREATED_TTL: Duration = Duration::from_secs(30 * 60);
 
 /// This node's slots; the cluster lock and the remembered key in `Cluster` stop twins across nodes.
 static NODE: LazyLock<Node> = LazyLock::new(Node::default);
@@ -368,6 +377,69 @@ enum Found {
     Nothing(String),
 }
 
+enum IssueIntent<'a> {
+    Notification(&'a NotificationContext),
+    Tracker {
+        summary: &'a str,
+        description: &'a str,
+        fence: Option<TrackerCreateFence<'a>>,
+    },
+    TrackerSearch,
+}
+
+impl IssueIntent<'_> {
+    fn query(&self, project: &str, label: &str) -> String {
+        match self {
+            Self::Notification(_) => jql(project, label),
+            Self::Tracker { .. } | Self::TrackerSearch => tracker_jql(project, label),
+        }
+    }
+
+    fn issue_text(&self) -> Option<(String, String)> {
+        match self {
+            Self::Notification(ctx) if ctx.alert_status != STATUS_RESOLVED => {
+                Some((summary(ctx), description(ctx)))
+            }
+            Self::Tracker {
+                summary,
+                description,
+                ..
+            } => Some((
+                cut(summary, SUMMARY_MAX_CHARS),
+                cut(&plain(description), DESCRIPTION_MAX_CHARS),
+            )),
+            Self::Notification(_) | Self::TrackerSearch => None,
+        }
+    }
+}
+
+pub struct TrackerCreateFence<'a> {
+    pub claimed: &'a ActionItemRow,
+    pub security_case: bool,
+}
+
+impl TrackerCreateFence<'_> {
+    pub(crate) async fn lock_for_create(&self) -> Result<DatabaseTransaction> {
+        infra::race_point!("s37.tracker_before_create_fence");
+        let claimed = self.claimed;
+        let txn = get_orm_client_rw().await.begin().await?;
+        let incident =
+            alert_incidents::get_locked(&txn, &claimed.org_id, &claimed.incident_id).await?;
+        if incident.is_none_or(|row| row.security_case != self.security_case) {
+            return Err(CaseChanged.into());
+        }
+        let current =
+            incident_action_items::get_tracker_locked_in(&txn, &claimed.org_id, &claimed.id)
+                .await?;
+        if current.is_none_or(|row| {
+            row.tracker_state != claimed.tracker_state || row.tracker_url != claimed.tracker_url
+        }) {
+            bail!("The tracker claim changed before the Jira create");
+        }
+        Ok(txn)
+    }
+}
+
 /// A destination setting Jira can never accept; a 400 so the caller does not retry it.
 fn misconfigured(message: String) -> anyhow::Error {
     JiraRejected {
@@ -386,6 +458,35 @@ pub async fn send(endpoint: &Endpoint, ctx: &NotificationContext) -> Result<Stri
     send_on(&NODE, &Cluster, endpoint, ctx).await
 }
 
+pub async fn create_or_find_issue(
+    endpoint: &Endpoint,
+    label: &str,
+    summary: &str,
+    description: &str,
+    fence: TrackerCreateFence<'_>,
+) -> Result<(String, String)> {
+    tracker_on(
+        &NODE,
+        &Cluster,
+        endpoint,
+        label,
+        IssueIntent::Tracker {
+            summary,
+            description,
+            fence: Some(fence),
+        },
+    )
+    .await?
+    .ok_or_else(|| anyhow!("Jira did not return an issue key"))
+}
+
+pub(crate) async fn find_issue(
+    endpoint: &Endpoint,
+    label: &str,
+) -> Result<Option<(String, String)>> {
+    tracker_on(&NODE, &Cluster, endpoint, label, IssueIntent::TrackerSearch).await
+}
+
 /// The cluster lock spans the remembered-key read, the search, the create and the key write.
 async fn send_on<S: Shared>(
     node: &Node,
@@ -400,18 +501,9 @@ async fn send_on<S: Shared>(
     let Some(label) = issue_label(ctx) else {
         bail!("Jira destination has no alert, incident or anomaly id to find its issue by");
     };
-    let headers = endpoint
-        .headers
-        .iter()
-        .flatten()
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    let jira = Jira::new(&endpoint.url, headers, endpoint.skip_tls_verify, false)?;
+    let jira = destination_client(endpoint)?;
 
-    if sweep_due(&node.next_sweep, chrono::Utc::now().timestamp()) {
-        node.sweep();
-        sweep_records(shared).await;
-    }
+    sweep_if_due(node, shared).await;
     let slot = node.slot(&jira.base, project_key, &label);
     let mut created = slot.lock().await;
     let remembered = created
@@ -432,7 +524,18 @@ async fn send_on<S: Shared>(
     let lock = shared.lock(&keys.lock, 0).await?;
     let found = match remembered_by_cluster(shared, &jira, &keys.created, done.as_deref()).await {
         Ok(Some((key, at))) => Ok(Found::Open(key, Some(at))),
-        Ok(None) => find_or_create(shared, &lock, &keys, &jira, endpoint, &label, ctx).await,
+        Ok(None) => {
+            find_or_create(
+                shared,
+                &lock,
+                &keys,
+                &jira,
+                endpoint,
+                &label,
+                IssueIntent::Notification(ctx),
+            )
+            .await
+        }
         Err(e) => Err(e),
     };
     shared.unlock(lock).await;
@@ -451,6 +554,52 @@ async fn send_on<S: Shared>(
             Ok(format!("created {key}"))
         }
         Found::Nothing(message) => Ok(message),
+    }
+}
+
+async fn tracker_on<S: Shared>(
+    node: &Node,
+    shared: &S,
+    endpoint: &Endpoint,
+    label: &str,
+    intent: IssueIntent<'_>,
+) -> Result<Option<(String, String)>> {
+    let project = metadata(endpoint, "jira_project_key");
+    if project.is_empty() {
+        return Err(misconfigured("Jira destination has no project key".into()));
+    }
+    let jira = destination_client(endpoint)
+        .map_err(|error| misconfigured(format!("Invalid Jira destination client: {error}")))?;
+    sweep_if_due(node, shared).await;
+    let slot = node.slot(&jira.base, project, label);
+    let _held = slot.lock().await;
+    let keys = SharedKeys::new(&jira.base, project, label);
+    let lock = shared.lock(&keys.lock, 0).await?;
+    let found = find_or_create(shared, &lock, &keys, &jira, endpoint, label, intent).await;
+    shared.unlock(lock).await;
+    match found? {
+        Found::Open(key, _) | Found::Created(key) if !key.is_empty() => {
+            let url = format!("{}/browse/{key}", jira.base);
+            Ok(Some((key, url)))
+        }
+        Found::Open(..) | Found::Created(_) | Found::Nothing(_) => Ok(None),
+    }
+}
+
+fn destination_client(endpoint: &Endpoint) -> Result<Jira> {
+    let headers = endpoint
+        .headers
+        .iter()
+        .flatten()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    Jira::new(&endpoint.url, headers, endpoint.skip_tls_verify, false)
+}
+
+async fn sweep_if_due<S: Shared>(node: &Node, shared: &S) {
+    if sweep_due(&node.next_sweep, chrono::Utc::now().timestamp()) {
+        node.sweep();
+        sweep_records(shared).await;
     }
 }
 
@@ -498,7 +647,7 @@ async fn find_or_create<S: Shared>(
     jira: &Jira,
     endpoint: &Endpoint,
     label: &str,
-    ctx: &NotificationContext,
+    intent: IssueIntent<'_>,
 ) -> Result<Found> {
     let meta = |key: &str| metadata(endpoint, key);
     let project_key = meta("jira_project_key");
@@ -507,17 +656,23 @@ async fn find_or_create<S: Shared>(
     } else {
         "/rest/api/2/search/jql"
     };
-    let query = json!({"jql": jql(project_key, label), "fields": ["key"], "maxResults": 1});
+    let query =
+        json!({"jql": intent.query(project_key, label), "fields": ["key"], "maxResults": 1});
     let found = jira.call(Method::POST, search, Some(query)).await?;
     let open = &found["issues"][0];
     if let Some(key) = open["key"].as_str().or_else(|| open["id"].as_str()) {
         return Ok(Found::Open(key.to_string(), None));
     }
-    if ctx.alert_status == STATUS_RESOLVED {
+    if !matches!(&intent, IssueIntent::Notification(_))
+        && let Some(key) = remembered_tracker_key(shared, &keys.created).await?
+    {
+        return Ok(Found::Open(key, None));
+    }
+    let Some((summary, description)) = intent.issue_text() else {
         return Ok(Found::Nothing(format!(
             "no open Jira issue with label {label}"
         )));
-    }
+    };
 
     let extra = match meta("jira_fields") {
         "" => Map::new(),
@@ -530,9 +685,16 @@ async fn find_or_create<S: Shared>(
         meta("jira_issue_type_id"),
         meta("jira_priority_id"),
     );
-    fields.insert("summary".into(), json!(summary(ctx)));
-    fields.insert("description".into(), json!(description(ctx)));
+    fields.insert("summary".into(), json!(summary));
+    fields.insert("description".into(), json!(description));
     fields.insert("labels".into(), json!([LABEL, label]));
+    // Reclassification takes the same incident lock as the issue POST.
+    let tracker_lock = match &intent {
+        IssueIntent::Tracker {
+            fence: Some(fence), ..
+        } => Some(fence.lock_for_create().await?),
+        _ => None,
+    };
     if shared.lost(lock) {
         bail!(
             "Jira create lock {} was lost before the issue was created; nothing was created",
@@ -546,6 +708,7 @@ async fn find_or_create<S: Shared>(
             Some(json!({ "fields": fields })),
         )
         .await;
+    drop(tracker_lock);
     let issue = match issue {
         Ok(issue) => issue,
         Err(refused) => return Err(name_rejected_token(jira, refused).await),
@@ -568,6 +731,18 @@ async fn find_or_create<S: Shared>(
         }
     }
     Ok(Found::Created(key))
+}
+
+async fn remembered_tracker_key<S: Shared>(shared: &S, key: &str) -> Result<Option<String>> {
+    let Some(raw) = shared
+        .get(key)
+        .await
+        .map_err(|e| anyhow!("Jira created-issue record {key} could not be read: {e}"))?
+    else {
+        return Ok(None);
+    };
+    let issue: RememberedIssue = serde_json::from_slice(&raw)?;
+    Ok((!issue.expired()).then_some(issue.key))
 }
 
 /// Drops records past `CREATED_TTL` that no later send for their issue would ever delete.
@@ -1113,6 +1288,15 @@ fn jql(project_key: &str, label: &str) -> String {
     )
 }
 
+fn tracker_jql(project_key: &str, label: &str) -> String {
+    let quote = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "project = \"{}\" AND labels = \"{}\" ORDER BY created DESC",
+        quote(project_key),
+        quote(label)
+    )
+}
+
 fn cut(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
@@ -1552,6 +1736,20 @@ mod tests {
 
     fn row(json: Value) -> Map<String, Value> {
         json.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn s37_item_jql_matches_done_issues_and_preserves_incident_search() {
+        let incident_label = issue_label(&incident_ctx("new_incident_created")).unwrap();
+        assert_eq!(
+            jql("OPS", &incident_label),
+            "project = \"OPS\" AND labels = \"openobserve-incident-inc-7\" AND statusCategory != Done ORDER BY created DESC"
+        );
+        let item_label = config::meta::alerts::action_items::tracker_label("item-8");
+        assert_eq!(
+            tracker_jql("OPS", &item_label),
+            "project = \"OPS\" AND labels = \"openobserve-action-item-8\" ORDER BY created DESC"
+        );
     }
 
     #[test]
@@ -2512,6 +2710,51 @@ mod tests {
             .iter()
             .map(|(c, _)| c.clone())
             .collect()
+    }
+
+    #[test]
+    fn s37_tracker_deduplicates_between_nodes_when_jira_search_lags() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::s37_tracker_deduplicates_between_nodes_when_jira_search_lags"
+            ),
+            &[("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32")],
+            || async {
+                let (base, seen) = jira_site(None, "done").await;
+                let endpoint = endpoint(base.clone());
+                let cluster = Memory {
+                    both_locking: Some(tokio::sync::Barrier::new(2)),
+                    ..Default::default()
+                };
+                let first = Node::default();
+                let second = Node::default();
+                let label = config::meta::alerts::action_items::tracker_label("item-8");
+                let intent = || IssueIntent::Tracker {
+                    summary: "Repair checkout alert routing",
+                    description: "Add the checkout team to the alert.",
+                    fence: None,
+                };
+                let (opened, repeated) = tokio::join!(
+                    tracker_on(&first, &cluster, &endpoint, &label, intent()),
+                    tracker_on(&second, &cluster, &endpoint, &label, intent()),
+                );
+                let issue = Some(("OPS-142".into(), format!("{base}/browse/OPS-142")));
+                assert_eq!(opened.unwrap(), issue);
+                assert_eq!(repeated.unwrap(), issue);
+                assert_eq!(
+                    paths(&seen),
+                    [
+                        "POST /rest/api/2/search/jql",
+                        "POST /rest/api/2/issue",
+                        "POST /rest/api/2/search/jql",
+                    ]
+                );
+                let requests = seen.lock().unwrap();
+                assert_eq!(requests[0].1["jql"], tracker_jql("OPS", &label));
+                assert_eq!(requests[1].1["fields"]["labels"], json!([LABEL, label]));
+            },
+        );
     }
 
     #[test]

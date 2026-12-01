@@ -531,6 +531,16 @@ async fn get_event_metadata(
             metadata.push(("version", version.into()));
             metadata.push(("actor", actor.into()));
         }
+        IncidentEventType::ActionItemChanged {
+            item_id,
+            change,
+            actor,
+        } => {
+            metadata.push(("event_type", "action_item_changed".into()));
+            metadata.push(("item_id", item_id.into()));
+            metadata.push(("change", change.as_str().into()));
+            metadata.push(("actor", actor.into()));
+        }
         IncidentEventType::Unknown(value) => {
             metadata.push(("event_type", "unknown".into()));
             metadata.push(("value", value));

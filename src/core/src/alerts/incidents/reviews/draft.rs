@@ -123,6 +123,7 @@ pub(super) fn stale_error(row: &Model, now: i64) -> Option<&'static str> {
 async fn queue(org: &str, id: &str, request: Request<'_>) -> Result<Option<Model>, Error> {
     let available = available(org).await;
     let txn = get_orm_client_rw().await.begin().await?;
+    infra::race_point!("incident_review.before_draft_lock");
     let incident = alert_incidents::get_locked(&txn, org, id)
         .await?
         .ok_or(Error::NotFound)?;

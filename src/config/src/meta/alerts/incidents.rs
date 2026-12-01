@@ -20,6 +20,7 @@ use utoipa::ToSchema;
 
 use super::{
     ack::AckSource,
+    action_items::ActionItemChange,
     incident_fields::ResolutionDetails,
     rca_runs::SkipReason,
     rca_steering::SteerKind,
@@ -1477,6 +1478,11 @@ pub enum IncidentEventType {
         version: i32,
         actor: String,
     },
+    ActionItemChanged {
+        item_id: String,
+        change: ActionItemChange,
+        actor: String,
+    },
 
     /// Forward-compatibility catch-all for event types this binary does not know.
     ///
@@ -1550,6 +1556,7 @@ impl IncidentEventType {
         "ResolutionRecorded",
         "RecoveryConditionChanged",
         "ReviewStateChanged",
+        "ActionItemChanged",
     ];
 
     /// True when `raw` carries a `type` tag this binary recognizes.
@@ -2659,6 +2666,11 @@ mod tests {
                 from: super::super::reviews::ReviewState::InReview,
                 to: super::super::reviews::ReviewState::Published,
                 version: 1,
+                actor: "actor".into(),
+            },
+            IncidentEventType::ActionItemChanged {
+                item_id: "item".into(),
+                change: ActionItemChange::Created,
                 actor: "actor".into(),
             },
             IncidentEventType::RecoveryConditionChanged {

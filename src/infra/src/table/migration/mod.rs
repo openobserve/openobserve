@@ -315,6 +315,7 @@ mod m20270103_000001_add_number_to_alert_incidents;
 mod m20270104_000001_create_incident_reviews;
 mod m20270105_000001_add_incident_list_fields;
 mod m20270106_000001_add_incident_archive;
+mod m20270107_000001_create_incident_action_items;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1059,6 +1060,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270104_000001_create_incident_reviews::Migration),
             Box::new(m20270105_000001_add_incident_list_fields::Migration),
             Box::new(m20270106_000001_add_incident_archive::Migration),
+            Box::new(m20270107_000001_create_incident_action_items::Migration),
         ]
     }
 }
@@ -1239,6 +1241,7 @@ mod tests {
         (189, "m20270104_000001_create_incident_reviews"),
         (190, "m20270105_000001_add_incident_list_fields"),
         (191, "m20270106_000001_add_incident_archive"),
+        (192, "m20270107_000001_create_incident_action_items"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

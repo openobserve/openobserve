@@ -180,6 +180,8 @@ pub async fn approve(
         &review.recipients,
         &channels,
     )?)?);
+    let (action_items, action_items_omitted) =
+        super::super::action_items::review_projection(&write.txn, org, incident).await?;
     let (evidence_snapshot, published_body) = snapshot.encode_publication(PublishedBody {
         version: review.version,
         title: review.title,
@@ -189,7 +191,8 @@ pub async fn approve(
         cause: cause(&write.incident, &review.sections.trigger),
         sections: review.sections,
         timeline: review.timeline,
-        action_items: Vec::new(),
+        action_items,
+        action_items_omitted,
         evidence_snapshot: Vec::new(),
     })?;
     row.evidence_snapshot = Some(evidence_snapshot);

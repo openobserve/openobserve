@@ -23,6 +23,7 @@ pub mod external_events;
 pub mod history;
 #[cfg(feature = "enterprise")]
 pub mod history_summary;
+pub mod incident_action_items;
 pub mod incident_archive;
 pub mod incident_brief;
 pub mod incident_declare;

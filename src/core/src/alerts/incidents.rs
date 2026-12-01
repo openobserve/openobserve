@@ -17,6 +17,7 @@
 //!
 //! Correlates fired alerts into unified incidents to reduce alert fatigue.
 
+pub mod action_items;
 #[cfg(all(test, feature = "enterprise"))]
 mod archive_tests;
 mod auto_resolve;
