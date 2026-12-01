@@ -66,6 +66,20 @@ impl DashboardCache {
         }
     }
 
+    fn apply_primary_read(
+        &mut self,
+        org_id: &str,
+        dashboard_id: &str,
+        read: Result<Option<DashboardRef>, infra::errors::Error>,
+    ) {
+        match read {
+            Ok(Some(dashboard)) => self.upsert(dashboard),
+            Ok(None) => self.remove(org_id, dashboard_id),
+            // Kept: a dashboard never changes org, and a real delete arrives as its own event.
+            Err(e) => log::warn!("[Dashboard::watch] {org_id}/{dashboard_id} kept as cached: {e}"),
+        }
+    }
+
     fn contains(&self, org_id: &str, dashboard_id: &str) -> bool {
         self.orgs
             .get(org_id)
@@ -179,12 +193,11 @@ async fn apply_event(event: Event) {
         return;
     }
     // A put can arrive after the delete that followed it, so the primary decides.
-    match table::dashboards::get_ref_primary(org_id, dashboard_id).await {
-        Ok(Some(dashboard)) => CACHE.write().await.upsert(dashboard),
-        Ok(None) => CACHE.write().await.remove(org_id, dashboard_id),
-        // Kept: a dashboard never changes org, and a real delete arrives as its own event.
-        Err(e) => log::warn!("[Dashboard::watch] {org_id}/{dashboard_id} kept as cached: {e}"),
-    }
+    let read = table::dashboards::get_ref_primary(org_id, dashboard_id).await;
+    CACHE
+        .write()
+        .await
+        .apply_primary_read(org_id, dashboard_id, read);
 }
 
 /// Parses `/dashboards/{org}/{dashboard_id}` into `(org, dashboard_id)`.
@@ -232,26 +245,29 @@ mod tests {
     #[tokio::test]
     async fn cross_org_checks_are_answered_from_memory() {
         cache_upsert(dashboard("memory-org", "memory-dash", "T", "f")).await;
-        // No DB is configured in unit tests, so a fallback read would answer false.
+        // No test database holds these ids, so a `true` can only come from memory.
         assert!(dashboard_in_org("memory-org", "memory-dash").await);
         assert!(all_dashboards_in_org("memory-org", &["memory-dash".to_string()]).await);
         assert!(!dashboard_in_org("memory-other-org", "memory-dash").await);
     }
 
-    #[tokio::test]
-    async fn a_put_event_whose_primary_read_fails_keeps_the_entry() {
-        cache_upsert(dashboard("failed-read-org", "kept", "T", "f")).await;
-        // No DB is configured in unit tests, so the watcher's primary read fails.
-        apply_event(Event::Put(infra::db::EventData {
-            key: "/dashboards/failed-read-org/kept".to_string(),
-            value: None,
-            start_dt: None,
-        }))
-        .await;
-        assert_eq!(
-            list_by_org("failed-read-org").await,
-            [dashboard("failed-read-org", "kept", "T", "f")]
-        );
+    #[test]
+    fn a_primary_read_updates_removes_or_keeps_the_entry() {
+        let cached = || DashboardCache::new(vec![dashboard("a", "1", "Old", "f1")]);
+        let failed = || Err(infra::errors::Error::Message("primary down".to_string()));
+        let cases = [
+            (
+                Ok(Some(dashboard("a", "1", "New", "f2"))),
+                vec![dashboard("a", "1", "New", "f2")],
+            ),
+            (Ok(None), vec![]),
+            (failed(), vec![dashboard("a", "1", "Old", "f1")]),
+        ];
+        for (read, expected) in cases {
+            let mut cache = cached();
+            cache.apply_primary_read("a", "1", read);
+            assert_eq!(cache.list("a"), expected);
+        }
     }
 
     #[test]
