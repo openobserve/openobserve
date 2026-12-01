@@ -5,58 +5,29 @@ import { LIVE_STALE_TIME, NORMAL_STALE_TIME } from "@/composables/query/cachePol
 import { orgKey } from "@/composables/query/keys";
 import { streamSearch, type SearchStream } from "@/composables/assistant/actions/streamSearch";
 import { generateTraceContext } from "@/utils/auth";
-import incidents, { type Incident } from "./incidents";
+import incidents from "./incidents";
 import { incidentKeys } from "./incidents.querykeys";
 import settings from "./settings";
+import statusPages from "./status_pages";
 
 export const CHANGE_EVENTS_STREAM = "_o2_change_events";
 
-export interface IncidentSettingsValues {
-  review_policy: {
-    required_severities: Incident["severity"][];
-    due_business_days: number;
-    customer_statement: boolean;
-    leadership_recipients?: string[];
-  };
-  approvers: string[];
-  recipients: string[];
-  update_interval_min: number;
-  recovery_defaults: {
-    pass_window_multiplier: number;
-    soak_min_secs: number;
-    per_scope: boolean;
-  };
-  auto_resolve_at_held: boolean;
-}
+const autoResolveKey = "auto_resolve_at_held";
+const autoResolveQueryKey = (org: string) => orgKey(org, "incident-settings", autoResolveKey);
 
-type SettingsResponse = {
-  [Key in keyof IncidentSettingsValues]?: { setting_value: IncidentSettingsValues[Key] };
-};
-
-const queryKey = (org: string) => orgKey(org, "incident-settings");
-
-export const incidentSettingsQuery = (org: string) =>
+export const incidentAutoResolveAtHeldQuery = (org: string) =>
   queryOptions({
-    queryKey: queryKey(org),
-    queryFn: async (): Promise<SettingsResponse> =>
-      (await settings.listSettings(org, undefined, "incidents")).data,
+    queryKey: autoResolveQueryKey(org),
+    queryFn: async (): Promise<boolean> =>
+      (await settings.getSetting(org, autoResolveKey)).data?.setting_value ?? false,
     staleTime: NORMAL_STALE_TIME,
   });
 
-export const saveIncidentSettingMutation = (org: string) =>
+export const saveIncidentAutoResolveAtHeldMutation = (org: string) =>
   mutationOptions({
-    mutationFn: async ({
-      key,
-      value,
-    }: {
-      key: keyof IncidentSettingsValues;
-      value: IncidentSettingsValues[keyof IncidentSettingsValues];
-    }) => settings.setOrgSetting(org, key, value, "incidents"),
-    onSuccess: (_, { key, value }, _result, { client }) => {
-      client.setQueryData<SettingsResponse>(queryKey(org), (old) => ({
-        ...old,
-        [key]: { setting_value: value },
-      }));
+    mutationFn: (value: boolean) => settings.setOrgSetting(org, autoResolveKey, value, "incidents"),
+    onSuccess: (_, value, _result, { client }) => {
+      client.setQueryData(autoResolveQueryKey(org), value);
     },
     meta: { silentError: true },
   });
@@ -169,4 +140,24 @@ export const incidentOwnershipCoverageQuery = (org: string) =>
       return [...byService.values()];
     },
     staleTime: NORMAL_STALE_TIME,
+  });
+
+// Status page edits use the service directly, so these reads refresh when re-enabled.
+export const incidentStatusPagesQuery = (org: string) =>
+  queryOptions({
+    queryKey: orgKey(org, "status-pages", "list"),
+    queryFn: async ({ signal }) =>
+      (await statusPages.list(org, { signal, silentForbidden: true })).data.pages,
+    staleTime: 0,
+  });
+
+export const incidentStatusPageQuery = (org: string, page: string | null) =>
+  queryOptions({
+    queryKey: orgKey(org, "status-pages", "detail", page),
+    enabled: !!page,
+    queryFn: async ({ signal }) =>
+      page
+        ? (await statusPages.get(org, page, { signal, silentForbidden: true })).data.components
+        : [],
+    staleTime: 0,
   });

@@ -2,17 +2,17 @@
 
 <template>
   <OEmptyState
-    v-if="query.isError.value"
-    :title="t('settings.incidents.policy.loadError')"
+    v-if="loadFailed"
+    :title="t(denied ? 'settings.incidents.settingsDenied' : 'settings.incidents.policy.loadError')"
     size="compact"
   >
-    <template #actions>
-      <OButton variant="outline" size="sm" @click="query.refetch()">{{
+    <template v-if="!denied" #actions>
+      <OButton variant="outline" size="sm" @click="reload">{{
         t("alerts.incidents.v2.retry")
       }}</OButton>
     </template>
   </OEmptyState>
-  <p v-else-if="query.isPending.value" role="status" class="text-text-secondary text-sm">
+  <p v-else-if="loading" role="status" class="text-text-secondary text-sm">
     {{ t("settings.incidents.loading") }}
   </p>
   <OForm v-else :id="formId" :form="form" class="flex max-w-245 flex-col">
@@ -197,11 +197,12 @@ import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import {
-  incidentSettingsQuery,
-  saveIncidentSettingMutation,
-  type IncidentSettingsValues,
+  incidentAutoResolveAtHeldQuery,
+  saveIncidentAutoResolveAtHeldMutation,
 } from "@/services/incidentsSettings.queries";
+import { incidentSettingsQuery, updateIncidentSettingsMutation } from "@/services/incidentSettings";
 import analytics from "@/services/product_analytics";
+import type { IncidentSettings } from "@/ts/interfaces/incidentFields";
 import { useI18nTyped } from "@/types/i18n";
 import { incidentZoneLabel } from "@/utils/incidents/incidentClock";
 import { incidentZone } from "@/utils/incidents/incidentUnfold";
@@ -217,10 +218,24 @@ const zone = computed(
 );
 const severities = ["P1", "P2", "P3", "P4"] as const;
 const query = useQuery(() => incidentSettingsQuery(props.org));
-const save = useMutation(() => saveIncidentSettingMutation(props.org));
+const autoResolve = useQuery(() => incidentAutoResolveAtHeldQuery(props.org));
+const save = useMutation(() => updateIncidentSettingsMutation(props.org));
+const saveAutoResolve = useMutation(() => saveIncidentAutoResolveAtHeldMutation(props.org));
+const loading = computed(() => query.isPending.value || autoResolve.isPending.value);
+const loadFailed = computed(() => query.isError.value || autoResolve.isError.value);
+const denied = computed(() => {
+  const failure = query.error.value;
+  return props.readOnly && isAxiosError(failure) && failure.response?.status === 403;
+});
 const error = ref<string>();
 const saved = ref(false);
+type PolicySettings = Pick<
+  IncidentSettings,
+  "recovery_defaults" | "review_policy" | "approvers" | "recipients" | "update_interval_min"
+>;
+
 let baseline = settingValues(formValues());
+let baselineAutoResolve = false;
 const form = useOForm<ReviewPolicyForm>({
   defaultValues: formValues(),
   schema: reviewPolicySchema(t),
@@ -230,32 +245,32 @@ const submitting = form.useStore((state) => state.isSubmitting);
 const locked = computed(() => props.readOnly || submitting.value);
 
 watch(
-  query.data,
-  (data, previous) => {
-    if (data && !previous) reset();
+  () => query.isSuccess.value && autoResolve.isSuccess.value,
+  (ready) => {
+    if (ready) reset();
   },
   { immediate: true },
 );
 
 function formValues(): ReviewPolicyForm {
   const data = query.data.value;
-  const policy = data?.review_policy?.setting_value;
-  const recovery = data?.recovery_defaults?.setting_value;
+  const policy = data?.review_policy;
+  const recovery = data?.recovery_defaults;
   return {
     requiredSeverities: policy?.required_severities ?? ["P1", "P2"],
     dueDays: String(policy?.due_business_days ?? 5),
-    approvers: data?.approvers?.setting_value.join(", ") ?? "",
-    recipients: data?.recipients?.setting_value.join(", ") ?? "",
+    approvers: data?.approvers?.join(", ") ?? "",
+    recipients: data?.recipients?.join(", ") ?? "",
     customerStatement: policy?.customer_statement ?? true,
-    autoResolve: data?.auto_resolve_at_held?.setting_value ?? false,
+    autoResolve: autoResolve.data.value ?? false,
     passWindowMultiplier: String(recovery?.pass_window_multiplier ?? 2),
     monitoringMinutes: String(recovery ? recovery.soak_min_secs / 60 : 15),
     perScope: recovery?.per_scope ?? true,
-    updateInterval: String(data?.update_interval_min?.setting_value ?? 30),
+    updateInterval: String(data?.update_interval_min ?? 30),
   };
 }
 
-function settingValues(value: ReviewPolicyForm): IncidentSettingsValues {
+function settingValues(value: ReviewPolicyForm): PolicySettings {
   return {
     recovery_defaults: {
       pass_window_multiplier: Number(value.passWindowMultiplier),
@@ -271,14 +286,19 @@ function settingValues(value: ReviewPolicyForm): IncidentSettingsValues {
     },
     approvers: policyEmails(value.approvers),
     recipients: policyEmails(value.recipients),
-    auto_resolve_at_held: value.autoResolve,
     update_interval_min: Number(value.updateInterval),
   };
+}
+
+function reload() {
+  if (query.isError.value) void query.refetch();
+  if (autoResolve.isError.value) void autoResolve.refetch();
 }
 
 function reset() {
   const values = formValues();
   baseline = settingValues(values);
+  baselineAutoResolve = values.autoResolve;
   form.reset(values);
   error.value = undefined;
   saved.value = false;
@@ -289,26 +309,32 @@ async function submit(value: ReviewPolicyForm) {
   error.value = undefined;
   saved.value = false;
   const next = settingValues(value);
-  const legacy = query.data.value?.review_policy?.setting_value.leadership_recipients;
-  const keys: (keyof IncidentSettingsValues)[] = [
+  const legacy = query.data.value?.review_policy.leadership_recipients;
+  const keys: (keyof PolicySettings)[] = [
     "recovery_defaults",
     "review_policy",
     "approvers",
     "recipients",
-    "auto_resolve_at_held",
     "update_interval_min",
   ];
-  let applied = 0;
+  const patch: Partial<PolicySettings> = {};
+  for (const key of keys) {
+    if (JSON.stringify(baseline[key]) !== JSON.stringify(next[key])) {
+      Object.assign(patch, { [key]: next[key] });
+    }
+  }
+  if (patch.review_policy && legacy) patch.review_policy.leadership_recipients = legacy;
+  let applied = false;
   try {
-    for (const key of keys) {
-      if (JSON.stringify(baseline[key]) === JSON.stringify(next[key])) continue;
-      const payload =
-        key === "review_policy" && legacy
-          ? { ...next.review_policy, leadership_recipients: legacy }
-          : next[key];
-      await save.mutateAsync({ key, value: payload });
-      Object.assign(baseline, { [key]: next[key] });
-      applied++;
+    if (Object.keys(patch).length) {
+      await save.mutateAsync(patch);
+      baseline = settingValues(value);
+      applied = true;
+    }
+    if (baselineAutoResolve !== value.autoResolve) {
+      await saveAutoResolve.mutateAsync(value.autoResolve);
+      baselineAutoResolve = value.autoResolve;
+      applied = true;
     }
     if (applied) analytics.track("incident_settings_saved");
     saved.value = true;

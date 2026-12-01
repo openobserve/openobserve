@@ -26,6 +26,9 @@ import type { ActionItemListParams, ReviewListParams } from "@/ts/interfaces/inc
  */
 export const incidentKeys = {
   all: (org: string) => orgKey(org, "incidents"),
+  settings: (org: string) => orgKey(org, "incidents", "settings"),
+  fields: (org: string) => orgKey(org, "incidents", "fields"),
+  types: (org: string) => orgKey(org, "incidents", "types"),
   list: (org: string, status: string, limit: number, offset: number) =>
     orgKey(org, "incidents", "list", { status, limit, offset }),
   page: (org: string, params: IncidentListParams) => orgKey(org, "incidents", "page", params),

@@ -19,7 +19,7 @@
       >
         {{ t("settings.incidents.changes.openStream") }}
       </OButton>
-      <div v-if="tab === 'policy'" :id="actionId" class="flex gap-2" />
+      <div v-if="tab === 'policy' || tab === 'chat'" :id="actionId" class="flex gap-2" />
     </template>
     <template #header-tabs>
       <OTabs
@@ -55,7 +55,9 @@
           :read-only="!admin"
           :action-id="actionId"
         />
-        <OwnershipTab v-else :key="org" :org="org" :read-only="!admin" />
+        <OwnershipTab v-else-if="tab === 'ownership'" :key="org" :org="org" :read-only="!admin" />
+        <FieldsTypesTab v-else-if="tab === 'fields'" :key="org" :org="org" :read-only="!admin" />
+        <ChatStatusTab v-else :key="org" :org="org" :read-only="!admin" :action-id="actionId" />
       </section>
     </OContent>
   </OPageLayout>
@@ -77,6 +79,8 @@ import { CHANGE_EVENTS_STREAM } from "@/services/incidentsSettings.queries";
 import { useI18nTyped } from "@/types/i18n";
 import { featureState } from "@/utils/featureGate";
 import ChangeEventsTab from "./ChangeEventsTab.vue";
+import ChatStatusTab from "./ChatStatusTab.vue";
+import FieldsTypesTab from "./FieldsTypesTab.vue";
 import OwnershipTab from "./OwnershipTab.vue";
 import ReviewPolicyTab from "./ReviewPolicyTab.vue";
 
@@ -86,7 +90,7 @@ const route = useRoute();
 const router = useRouter();
 const org = useOrgId();
 const actionId = useId();
-const tabs = ["changes", "policy", "ownership"] as const;
+const tabs = ["changes", "policy", "ownership", "fields", "chat"] as const;
 const tab = computed(() => tabs.find((value) => value === route.params.tab) ?? "changes");
 const available = computed(
   () =>
