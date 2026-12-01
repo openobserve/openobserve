@@ -419,8 +419,6 @@ pub enum FileSelection {
     /// Sorted, non-overlapping physical row ranges selected by a compact
     /// secondary index. This avoids materializing one bitmap bit per row.
     RowRanges(Arc<Vec<Range<usize>>>),
-    /// Sampled row group ids in `PARQUET_MAX_ROW_GROUP_SIZE`-row units, not physical row groups.
-    RowGroups(Arc<Vec<u32>>),
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
