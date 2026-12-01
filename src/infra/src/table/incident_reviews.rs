@@ -97,6 +97,54 @@ pub async fn get_by_id_locked_in(
         .await
 }
 
+pub async fn incident_for_review(org: &str, id: &str) -> Result<Option<String>, sea_orm::DbErr> {
+    Entity::find_by_id(id)
+        .select_only()
+        .column(Column::IncidentId)
+        .filter(Column::OrgId.eq(org))
+        .filter(Column::DeletedAt.is_null())
+        .into_tuple()
+        .one(get_orm_client_rw().await)
+        .await
+}
+
+pub async fn save_deliveries_in(
+    txn: &DatabaseTransaction,
+    row: &Model,
+    deliveries: String,
+) -> Result<(), sea_orm::DbErr> {
+    Entity::update_many()
+        .col_expr(Column::Deliveries, Expr::value(deliveries))
+        .filter(Column::Id.eq(&row.id))
+        .filter(Column::OrgId.eq(&row.org_id))
+        .exec(txn)
+        .await?;
+    Ok(())
+}
+
+pub async fn delivery_reconcile_page(
+    org: &str,
+    after: &str,
+    limit: u64,
+) -> Result<Vec<(String, i32, String)>, sea_orm::DbErr> {
+    Entity::find()
+        .join(JoinType::InnerJoin, Relation::Incident.def())
+        .select_only()
+        .columns([Column::Id, Column::ApprovedVersion, Column::Deliveries])
+        .filter(Column::OrgId.eq(org))
+        .filter(alert_incidents::Column::OrgId.eq(org))
+        .filter(Column::DeletedAt.is_null())
+        .filter(alert_incidents::Column::ArchivedAt.is_null())
+        .filter(Column::ApprovedVersion.is_not_null())
+        .filter(Column::Deliveries.is_not_null())
+        .filter(Column::Id.gt(after))
+        .order_by_asc(Column::Id)
+        .limit(limit)
+        .into_tuple()
+        .all(get_orm_client_rw().await)
+        .await
+}
+
 pub async fn insert_draft_in(
     txn: &DatabaseTransaction,
     row: Model,

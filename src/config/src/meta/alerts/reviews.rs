@@ -182,6 +182,21 @@ pub struct Delivery {
     pub last_error: Option<String>,
     pub claimed_at: Option<i64>,
     pub sent_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub possible_duplicate: bool,
+}
+
+impl Delivery {
+    pub fn supersede_before(&mut self, version: i32) -> bool {
+        if self.approved_version >= version || self.state == DeliveryState::Superseded {
+            return false;
+        }
+        self.state = DeliveryState::Superseded;
+        self.retry_at = None;
+        true
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -226,6 +241,7 @@ pub struct PublishedActionItem {
 pub struct ReviewPolicy {
     pub required_severities: Vec<String>,
     pub due_business_days: u16,
+    pub customer_statement: bool,
     pub leadership_recipients: Vec<String>,
 }
 
@@ -234,6 +250,7 @@ impl Default for ReviewPolicy {
         Self {
             required_severities: vec!["P1".into(), "P2".into()],
             due_business_days: 5,
+            customer_statement: true,
             leadership_recipients: Vec::new(),
         }
     }

@@ -39,15 +39,21 @@ use super::{
     Error, approval_changed, check_size, decode_optional, evidence, facts, invalidate_approval,
     recipients, review_from_row,
 };
+#[cfg(feature = "enterprise")]
+use crate::alerts::incidents::housekeeping::delivery;
 
 struct ReviewWrite {
     txn: DatabaseTransaction,
     incident: Incident,
     before: Model,
+    #[cfg(feature = "enterprise")]
+    _sqlite_delivery_turn: Option<tokio::sync::MutexGuard<'static, ()>>,
 }
 
 impl ReviewWrite {
     async fn lock(org: &str, incident: &str) -> Result<Self, Error> {
+        #[cfg(feature = "enterprise")]
+        let sqlite_delivery_turn = delivery::sqlite_review_turn(incident).await;
         let txn = get_orm_client_rw().await.begin().await?;
         let incident = alert_incidents::get_locked(&txn, org, incident)
             .await?
@@ -59,6 +65,8 @@ impl ReviewWrite {
             txn,
             incident,
             before,
+            #[cfg(feature = "enterprise")]
+            _sqlite_delivery_turn: sqlite_delivery_turn,
         })
     }
 
@@ -142,8 +150,7 @@ pub async fn submit(
     let write = ReviewWrite::lock(org, incident).await?;
     write.check_state(&[ReviewState::Draft])?;
     let settings = recipients::settings(&write.txn, org).await?;
-    let selected =
-        recipients::destinations(&write.incident, &settings.policy, &submit.recipients).await?;
+    let selected = recipients::destinations(&write.incident, &settings, &submit.recipients).await?;
     let mut row = write.before.clone();
     row.approvers = serde_json::to_string(&settings.approvers)?;
     row.recipients = serde_json::to_string(&selected)?;
@@ -197,7 +204,12 @@ pub async fn approve(
     })?;
     row.evidence_snapshot = Some(evidence_snapshot);
     row.published_body = Some(published_body);
-    write.finish(row, Some(principal)).await
+    let published = write.finish(row, Some(principal)).await?;
+    #[cfg(feature = "enterprise")]
+    if !published.recipients.is_empty() {
+        delivery::arm_review(org, &published.id, published.version, now).await;
+    }
+    Ok(published)
 }
 
 pub async fn skip(
@@ -241,6 +253,7 @@ pub async fn retry_delivery(org: &str, incident: &str, key: &str) -> Result<Deli
         .find(|delivery| delivery.key == key)
         .ok_or(Error::NotFound)?;
     if !published.is_some_and(|body| body.version == delivery.approved_version)
+        || row.approved_version != Some(delivery.approved_version)
         || !matches!(
             delivery.state,
             DeliveryState::Failed | DeliveryState::PossibleDuplicate
@@ -253,9 +266,14 @@ pub async fn retry_delivery(org: &str, incident: &str, key: &str) -> Result<Deli
     delivery.last_error = None;
     delivery.claimed_at = None;
     delivery.sent_at = None;
+    delivery.retry_at = None;
     let delivery = delivery.clone();
     row.deliveries = Some(serde_json::to_string(&deliveries)?);
-    write.finish(row, None).await?;
+    let review = write.finish(row, None).await?;
+    #[cfg(feature = "enterprise")]
+    delivery::arm_review(org, &review.id, delivery.approved_version, now_micros()).await;
+    #[cfg(not(feature = "enterprise"))]
+    drop(review);
     Ok(delivery)
 }
 
@@ -308,30 +326,27 @@ fn publish_deliveries(
     let mut deliveries: Vec<Delivery> =
         decode_optional(row.deliveries.as_deref())?.unwrap_or_default();
     for delivery in &mut deliveries {
-        if delivery.approved_version < row.version
-            && matches!(
-                delivery.state,
-                DeliveryState::Pending | DeliveryState::Failed
-            )
-        {
-            delivery.state = DeliveryState::Superseded;
-        }
+        delivery.supersede_before(row.version);
     }
-    deliveries.extend(recipients.iter().map(|destination_id| {
-        Delivery {
-            key: format!("{}:{}:{destination_id}", row.id, row.version),
-            approved_version: row.version,
-            channel: channels
+    deliveries.extend(recipients.iter().map(|destination_id| Delivery {
+        key: format!("{}:{}:{destination_id}", row.id, row.version),
+        approved_version: row.version,
+        channel: if destination_id.contains('@') {
+            "email".into()
+        } else {
+            channels
                 .get(destination_id)
                 .cloned()
-                .unwrap_or_else(|| "destination".into()),
-            destination_id: destination_id.clone(),
-            state: DeliveryState::Pending,
-            attempts: 0,
-            claimed_at: None,
-            sent_at: None,
-            last_error: None,
-        }
+                .unwrap_or_else(|| "destination".into())
+        },
+        destination_id: destination_id.clone(),
+        state: DeliveryState::Pending,
+        attempts: 0,
+        claimed_at: None,
+        sent_at: None,
+        last_error: None,
+        retry_at: None,
+        possible_duplicate: false,
     }));
     Ok(deliveries)
 }

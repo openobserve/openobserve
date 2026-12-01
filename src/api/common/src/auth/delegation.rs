@@ -1303,6 +1303,16 @@ mod tests {
     }
 
     #[test]
+    fn s38_status_update_is_outside_delegated_scope() {
+        for action in ["draft", "send"] {
+            let path = format!("v2/acme/alerts/incidents/inc-1/status_update/{action}");
+            assert!(!in_assistant_scope(&Method::POST, &path));
+            assert!(!in_slack_action_scope(&Method::POST, &path));
+            assert!(!in_autoresolve_scope(&Method::POST, &path));
+        }
+    }
+
+    #[test]
     fn s37_action_items_are_outside_delegated_scope() {
         let root = "v2/acme/alerts/incidents";
         for (method, suffix) in [

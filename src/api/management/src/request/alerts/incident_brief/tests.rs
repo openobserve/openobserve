@@ -51,7 +51,10 @@ use infra::{
     },
 };
 use o2_enterprise::enterprise::common::config::with_incidents_v2;
-use openobserve_core::authz::{TypedStream, fake_checker};
+use openobserve_core::{
+    alerts::{brief_types::ImpactScope, incidents::brief_impact as impact},
+    authz::{TypedStream, fake_checker},
+};
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set, TransactionTrait};
 use serde_json::{Value, json};
 use svix_ksuid::{Ksuid, KsuidLike};
@@ -1419,4 +1422,14 @@ async fn s41_brief_v2_off() {
     headers.insert(header::IF_NONE_MATCH, etag);
     let off = with_incidents_v2(false, request(&anchor, &viewer, false, headers)).await;
     assert_eq!(body(off).await["similar"], json!([]));
+}
+
+#[tokio::test]
+async fn s38_brief_omits_stakeholder_update_with_v2_off() {
+    let incident = incident(json!({"service": "checkout"})).await;
+    let viewer = format!("{}@brief.example", incident.org_id);
+    let response =
+        with_incidents_v2(false, request(&incident, &viewer, false, HeaderMap::new())).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(body(response).await.get("stakeholder_update").is_none());
 }

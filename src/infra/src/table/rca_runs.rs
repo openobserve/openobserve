@@ -253,6 +253,9 @@ pub struct OrgRun {
 /// The run summary columns that [start_run] reads.
 #[derive(Debug, FromQueryResult)]
 struct SeenSummary {
+    archived_at: Option<i64>,
+    merged_into_id: Option<String>,
+    security_case: bool,
     rca_run_id: Option<String>,
     rca_state: Option<String>,
     rca_updated_at: Option<i64>,
@@ -338,6 +341,9 @@ pub async fn start_run_with_repair<C: TransactionTrait>(
             .filter(alert_incidents::Column::OrgId.eq(new.org_id.as_str()))
             .select_only()
             .columns([
+                alert_incidents::Column::ArchivedAt,
+                alert_incidents::Column::MergedIntoId,
+                alert_incidents::Column::SecurityCase,
                 alert_incidents::Column::RcaRunId,
                 alert_incidents::Column::RcaState,
                 alert_incidents::Column::RcaUpdatedAt,
@@ -357,6 +363,15 @@ pub async fn start_run_with_repair<C: TransactionTrait>(
             )));
         };
 
+        if new.trigger == RunTrigger::AutoRetryBusy
+            && (seen.archived_at.is_some()
+                || seen.merged_into_id.is_some()
+                || seen.security_case
+                || busy_retry_exists(&txn, &new).await?)
+        {
+            txn.rollback().await?;
+            return Ok(StartResult::InFlight);
+        }
         let seen_state = seen
             .rca_state
             .as_deref()
@@ -525,6 +540,10 @@ pub async fn start_run_with_repair<C: TransactionTrait>(
         incident_events::append_in(&txn, &new.org_id, &new.subject_id, event).await?;
     }
 
+    if new.subject_type == RunSubjectType::Incident && new.trigger == RunTrigger::AutoRetryBusy {
+        incident_events::record_busy_retry_in(&txn, &new.org_id, &new.subject_id).await?;
+    }
+
     prune_with(
         &txn,
         &new.org_id,
@@ -623,6 +642,20 @@ async fn record_skipped_pages(
         }
     }
     Ok(true)
+}
+
+async fn busy_retry_exists(txn: &DatabaseTransaction, new: &NewRun) -> Result<bool, DbErr> {
+    if incident_events::busy_retry_admitted(txn, &new.org_id, &new.subject_id).await? {
+        return Ok(true);
+    }
+    Ok(rca_runs::Entity::find()
+        .filter(rca_runs::Column::OrgId.eq(&new.org_id))
+        .filter(rca_runs::Column::SubjectType.eq(RunSubjectType::Incident.as_str()))
+        .filter(rca_runs::Column::SubjectId.eq(&new.subject_id))
+        .filter(rca_runs::Column::Trigger.eq(RunTrigger::AutoRetryBusy.as_str()))
+        .one(txn)
+        .await?
+        .is_some())
 }
 
 /// One skipped page per recipient of a page that asked for a run; manual, Slack, resume and
@@ -1614,6 +1647,18 @@ pub async fn newest_completed_for_incident(
 ) -> Result<Option<Model>, DbErr> {
     newest_completed_with(
         get_orm_client_ro().await,
+        org_id,
+        Condition::all().add(rca_runs::Column::IncidentId.eq(incident_id)),
+    )
+    .await
+}
+
+pub async fn newest_completed_for_incident_rw(
+    org_id: &str,
+    incident_id: &str,
+) -> Result<Option<Model>, DbErr> {
+    newest_completed_with(
+        get_orm_client_rw().await,
         org_id,
         Condition::all().add(rca_runs::Column::IncidentId.eq(incident_id)),
     )

@@ -29,7 +29,9 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::stats::MemorySize;
+use crate::{
+    meta::alerts::incidents::IncidentSeverity, stats::MemorySize, utils::str::is_valid_email,
+};
 
 /// Setting scope levels
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -174,7 +176,18 @@ pub mod keys {
     pub const PASSWORD_POLICY: &str = "password_policy";
     pub const APPROVERS: &str = "approvers";
     pub const REVIEW_POLICY: &str = "review_policy";
+    pub const RECIPIENTS: &str = "recipients";
+    pub const UPDATE_INTERVAL_MIN: &str = "update_interval_min";
+    pub const RECOVERY_DEFAULTS: &str = "recovery_defaults";
     pub const AUTO_RESOLVE_AT_HELD: &str = "auto_resolve_at_held";
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IncidentRecoveryDefaults {
+    pub pass_window_multiplier: u32,
+    pub soak_min_secs: i32,
+    pub per_scope: bool,
 }
 
 /// A system setting record
@@ -316,6 +329,7 @@ impl SystemSetting {
         {
             return Err("auto_resolve_at_held requires an org-level boolean".to_owned());
         }
+        self.validate_incident_setting()?;
         match self.scope {
             SettingScope::System => {
                 if self.org_id.is_some() || self.user_id.is_some() {
@@ -340,6 +354,41 @@ impl SystemSetting {
             }
         }
         Ok(())
+    }
+
+    fn validate_incident_setting(&self) -> Result<(), String> {
+        if !is_incident_setting_key(&self.setting_key) {
+            return Ok(());
+        }
+        if self.scope != SettingScope::Org {
+            return Err("Incident settings require organization scope".to_owned());
+        }
+        match self.setting_key.as_str() {
+            keys::REVIEW_POLICY => validate_review_policy(&self.setting_value),
+            keys::APPROVERS | keys::RECIPIENTS => validate_emails(&self.setting_value),
+            keys::UPDATE_INTERVAL_MIN => {
+                match self
+                    .setting_value
+                    .as_u64()
+                    .filter(|min| (5..=240).contains(min))
+                {
+                    Some(_) => Ok(()),
+                    None => {
+                        Err("update_interval_min must be an integer between 5 and 240".to_owned())
+                    }
+                }
+            }
+            keys::RECOVERY_DEFAULTS => {
+                let defaults: IncidentRecoveryDefaults =
+                    serde_json::from_value(self.setting_value.clone())
+                        .map_err(|e| format!("Invalid recovery_defaults: {e}"))?;
+                if defaults.pass_window_multiplier == 0 || defaults.soak_min_secs <= 0 {
+                    return Err("Recovery defaults must be positive".to_owned());
+                }
+                Ok(())
+            }
+            _ => Err("Use the canonical spelling of the incident setting key".to_owned()),
+        }
     }
 }
 
@@ -372,13 +421,174 @@ pub struct SystemSettingQuery {
     pub include_defaults: bool,
 }
 
+pub fn is_incident_setting_key(key: &str) -> bool {
+    [
+        keys::REVIEW_POLICY,
+        keys::APPROVERS,
+        keys::RECIPIENTS,
+        keys::UPDATE_INTERVAL_MIN,
+        keys::RECOVERY_DEFAULTS,
+    ]
+    .iter()
+    .any(|known| key.trim().eq_ignore_ascii_case(known))
+}
+
+fn validate_review_policy(value: &serde_json::Value) -> Result<(), String> {
+    let Some(fields) = value.as_object() else {
+        return Err("review_policy must be an object".to_owned());
+    };
+    if fields.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "required_severities"
+                | "due_business_days"
+                | "customer_statement"
+                | "leadership_recipients"
+        )
+    }) {
+        return Err("Unknown review_policy field".to_owned());
+    }
+    if serde_json::from_value::<Vec<IncidentSeverity>>(value["required_severities"].clone())
+        .is_err()
+    {
+        return Err("required_severities must contain P1, P2, P3 or P4".to_owned());
+    }
+    if !value["due_business_days"]
+        .as_u64()
+        .is_some_and(|days| (1..=30).contains(&days))
+    {
+        return Err("due_business_days must be an integer between 1 and 30".to_owned());
+    }
+    if !value["customer_statement"].is_boolean() {
+        return Err("customer_statement must be a boolean".to_owned());
+    }
+    if let Some(recipients) = fields.get("leadership_recipients")
+        && serde_json::from_value::<Vec<String>>(recipients.clone()).is_err()
+    {
+        return Err("leadership_recipients must contain destination names".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_emails(value: &serde_json::Value) -> Result<(), String> {
+    if value.as_array().is_some_and(|addresses| {
+        addresses
+            .iter()
+            .all(|address| address.as_str().is_some_and(is_valid_email))
+    }) {
+        return Ok(());
+    }
+    Err("Expected an array of email addresses".to_owned())
+}
+
 fn default_include_defaults() -> bool {
     true
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn s38_settings_validation_matrix() {
+        let policy = |severity, days, statement| {
+            json!({
+                "required_severities": severity,
+                "due_business_days": days,
+                "customer_statement": statement,
+            })
+        };
+        for (key, value, valid) in [
+            (
+                keys::REVIEW_POLICY,
+                policy(json!(["P1", "P4"]), json!(1), json!(false)),
+                true,
+            ),
+            (
+                keys::REVIEW_POLICY,
+                policy(json!([]), json!(30), json!(true)),
+                true,
+            ),
+            (
+                keys::REVIEW_POLICY,
+                policy(json!(["p1"]), json!(5), json!(true)),
+                false,
+            ),
+            (
+                keys::REVIEW_POLICY,
+                policy(json!(["P1"]), json!(0), json!(true)),
+                false,
+            ),
+            (
+                keys::REVIEW_POLICY,
+                policy(json!(["P1"]), json!(31), json!(true)),
+                false,
+            ),
+            (
+                keys::REVIEW_POLICY,
+                policy(json!(["P1"]), json!(5), json!("true")),
+                false,
+            ),
+            (keys::REVIEW_POLICY, json!({}), false),
+            (keys::APPROVERS, json!(["admin@example.com"]), true),
+            (
+                keys::APPROVERS,
+                json!(["admin", "admin@example.com"]),
+                false,
+            ),
+            (keys::APPROVERS, json!("admin@example.com"), false),
+            (keys::RECIPIENTS, json!([]), true),
+            (keys::RECIPIENTS, json!(["recipient@example.com"]), true),
+            (keys::RECIPIENTS, json!([{}]), false),
+            (keys::UPDATE_INTERVAL_MIN, json!(5), true),
+            (keys::UPDATE_INTERVAL_MIN, json!(240), true),
+            (keys::UPDATE_INTERVAL_MIN, json!(4), false),
+            (keys::UPDATE_INTERVAL_MIN, json!(241), false),
+            (keys::UPDATE_INTERVAL_MIN, json!(30.5), false),
+            (
+                keys::RECOVERY_DEFAULTS,
+                json!({"pass_window_multiplier": 2, "soak_min_secs": 900, "per_scope": true}),
+                true,
+            ),
+            (
+                keys::RECOVERY_DEFAULTS,
+                json!({"pass_window_multiplier": 0, "soak_min_secs": 900, "per_scope": true}),
+                false,
+            ),
+            (
+                keys::RECOVERY_DEFAULTS,
+                json!({"pass_window_multiplier": 2, "soak_min_secs": 0, "per_scope": true}),
+                false,
+            ),
+            (
+                keys::RECOVERY_DEFAULTS,
+                json!({"pass_window_multiplier": 2, "soak_min_secs": 900, "per_scope": 1}),
+                false,
+            ),
+        ] {
+            assert_eq!(
+                SystemSetting::new_org("org", key, value.clone())
+                    .validate()
+                    .is_ok(),
+                valid,
+                "{key} {value}"
+            );
+            assert!(
+                SystemSetting::new_system(key, value.clone())
+                    .validate()
+                    .is_err(),
+                "{key}"
+            );
+            assert!(
+                SystemSetting::new_user("org", "user", key, value)
+                    .validate()
+                    .is_err(),
+                "{key}"
+            );
+        }
+    }
 
     #[test]
     fn test_setting_scope_from_str() {

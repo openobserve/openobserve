@@ -15,11 +15,14 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use config::meta::{
-    alerts::{incidents::affected_services, reviews::ReviewPolicy},
-    destinations::{DestinationType, Module},
-    oncall::routing::resolve_owner,
-    system_settings::{SettingScope, keys},
+use config::{
+    meta::{
+        alerts::{incidents::affected_services, reviews::ReviewPolicy},
+        destinations::{DestinationType, Module},
+        oncall::routing::resolve_owner,
+        system_settings::{SettingScope, keys},
+    },
+    utils::str::is_valid_email,
 };
 use infra::table::{
     entity::{alert_incidents::Model, destinations as destination_rows},
@@ -33,26 +36,36 @@ use super::Error;
 pub(super) struct Settings {
     pub policy: ReviewPolicy,
     pub approvers: Vec<String>,
+    pub external_recipients: Vec<String>,
 }
 
 pub(super) async fn settings(txn: &DatabaseTransaction, org: &str) -> Result<Settings, Error> {
     let policy = setting(txn, org, keys::REVIEW_POLICY).await?;
     let approvers = setting(txn, org, keys::APPROVERS).await?;
-    Ok(Settings { policy, approvers })
+    let external_recipients = setting(txn, org, keys::RECIPIENTS).await?;
+    Ok(Settings {
+        policy,
+        approvers,
+        external_recipients,
+    })
 }
 
 pub(super) async fn destinations(
     incident: &Model,
-    policy: &ReviewPolicy,
+    settings: &Settings,
     recipients: &[String],
 ) -> Result<Vec<String>, Error> {
     if recipients.is_empty() {
         return Ok(Vec::new());
     }
-    let names = allowed_names(incident, policy).await?;
+    let names = allowed_names(incident, &settings.policy).await?;
     let mut destinations = BTreeSet::new();
     for requested in recipients {
         let name = requested.trim();
+        if let Some(address) = matching_external(&settings.external_recipients, name) {
+            destinations.insert(address.to_owned());
+            continue;
+        }
         if name.contains('@') || !names.contains(name) {
             return Err(Error::Unprocessable(format!(
                 "Recipient is not allowed: {name}"
@@ -80,6 +93,16 @@ pub(super) async fn destinations(
     Ok(destinations.into_iter().collect())
 }
 
+#[cfg(feature = "enterprise")]
+pub(in crate::alerts::incidents) async fn external_allowed(
+    txn: &DatabaseTransaction,
+    org: &str,
+    address: &str,
+) -> Result<bool, Error> {
+    let recipients: Vec<String> = setting(txn, org, keys::RECIPIENTS).await?;
+    Ok(matching_external(&recipients, address).is_some())
+}
+
 pub(super) async fn delivery_channels(
     txn: &DatabaseTransaction,
     org: &str,
@@ -101,6 +124,16 @@ pub(super) async fn delivery_channels(
             Some((destination.id, channel))
         })
         .collect())
+}
+
+fn matching_external<'a>(recipients: &'a [String], requested: &str) -> Option<&'a str> {
+    if !is_valid_email(requested) {
+        return None;
+    }
+    recipients
+        .iter()
+        .find(|address| address.eq_ignore_ascii_case(requested))
+        .map(String::as_str)
 }
 
 async fn allowed_names(incident: &Model, policy: &ReviewPolicy) -> Result<BTreeSet<String>, Error> {

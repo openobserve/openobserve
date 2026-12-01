@@ -13,9 +13,18 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
+};
 
-use config::meta::alerts::incidents::{CaseVerdict, IncidentEvent, IncidentEventType};
+use config::{
+    meta::{
+        alerts::incidents::{CaseVerdict, IncidentEvent, IncidentEventType, StakeholderAudience},
+        triggers::Trigger,
+    },
+    utils::time::now_micros,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait,
     FromQueryResult, JoinType, QueryFilter, QuerySelect, RelationDef, Select, Set,
@@ -25,18 +34,44 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    db::{get_orm_client_ro, get_orm_client_rw},
+    db::{clock_micros, get_orm_client_ro, get_orm_client_rw},
+    scheduler::incident_snapshots,
     table::entity::incident_events,
 };
 
 const CAUSE_NOTICE_DESTINATIONS: &str = "CauseNoticeDestinations";
 const REOPEN_EFFECT_COMPLETED: &str = "ReopenEffectCompleted";
+const SNAPSHOT_PROGRESS: &str = "BriefSnapshotProgress";
+const SNAPSHOT_INTERVAL: i64 = 60_000_000;
+const BUSY_RETRY: &str = "ai-retry-busy";
+const RELAPSE_REPAGE_INTENT: &str = "RelapseRepageIntent";
+const STAKEHOLDER_UPDATE_DELIVERED: &str = "StakeholderUpdateDelivered";
+const ASSIGNMENT_NOTICE_INTENT: &str = "AssignmentNoticeIntent";
+
+static SNAPSHOT_GATE: OnceLock<fn() -> bool> = OnceLock::new();
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum ReopenEffect {
     Workflow(String),
     AutoReopen,
     Repage(Option<String>),
+    RepageUnack(String),
+    Notify,
+    NotifySent,
+    TeamPage,
+    AutoRetryBusy,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SnapshotProgress {
+    seq: i64,
+    at: i64,
+}
+
+impl SnapshotProgress {
+    fn next(&self) -> i64 {
+        self.at.saturating_add(SNAPSHOT_INTERVAL)
+    }
 }
 
 #[derive(FromQueryResult)]
@@ -130,6 +165,80 @@ fn decode_events(org_id: &str, incident_id: &str, raw: &serde_json::Value) -> Ve
     events
 }
 
+pub fn install_snapshot_gate(enabled: fn() -> bool) {
+    SNAPSHOT_GATE.get_or_init(|| enabled);
+}
+
+pub async fn due_snapshot_seq(
+    org: &str,
+    incident: &str,
+    now: i64,
+) -> Result<Option<i64>, sea_orm::DbErr> {
+    let Some(row) = event_row(org, incident)
+        .one(get_orm_client_rw().await)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let pending = snapshot_progress(&row.events)?
+        .is_none_or(|progress| progress.seq != row.seq && progress.next() <= now);
+    Ok(pending.then_some(row.seq))
+}
+
+pub async fn finish_snapshot(claim: &Trigger, incident_id: &str) -> Result<(), sea_orm::DbErr> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    let incident = super::alert_incidents::get_locked(&txn, &claim.org, incident_id).await?;
+    let now = crate::db::clock_micros(&txn).await?;
+    let mut next = None;
+    if incident.is_some_and(|row| row.archived_at.is_none())
+        && let Some(row) = locked_row(&txn, &claim.org, incident_id).one(&txn).await?
+    {
+        next = match snapshot_progress(&row.events)? {
+            Some(progress) if progress.seq == row.seq => None,
+            Some(progress) => Some(progress.next().max(now)),
+            None => Some(now),
+        };
+    }
+    incident_snapshots::finish_with(&txn, claim, next, now).await?;
+    txn.commit().await
+}
+
+pub(super) async fn record_snapshot_in(
+    txn: &DatabaseTransaction,
+    org: &str,
+    incident: &str,
+    seq: i64,
+    now: i64,
+) -> Result<bool, sea_orm::DbErr> {
+    let Some(row) = locked_row(txn, org, incident).one(txn).await? else {
+        return Ok(false);
+    };
+    if seq != row.seq
+        || snapshot_progress(&row.events)?
+            .is_some_and(|progress| progress.seq == seq || progress.next() > now)
+    {
+        return Ok(false);
+    }
+    let mut events = decode_events(org, incident, &row.events);
+    events.retain(|event| {
+        !matches!(&event.event_type, IncidentEventType::Unknown(raw)
+            if raw["type"].as_str() == Some(SNAPSHOT_PROGRESS))
+    });
+    events.push(IncidentEvent {
+        timestamp: now,
+        seq,
+        event_type: IncidentEventType::Unknown(serde_json::json!({
+            "type": SNAPSHOT_PROGRESS,
+            "data": SnapshotProgress { seq, at: now },
+        })),
+    });
+    // Snapshot metadata must not advance the source sequence or rearm its own job.
+    let mut active: incident_events::ActiveModel = row.into();
+    active.events = Set(encode_events(&events)?);
+    active.update(txn).await?;
+    Ok(true)
+}
+
 /// An empty events row written with its incident, so its opener's `init` and a joiner's
 /// `record_alert` both find a row to lock instead of both inserting one.
 pub async fn open_empty_in<C: ConnectionTrait>(
@@ -137,7 +246,7 @@ pub async fn open_empty_in<C: ConnectionTrait>(
     org_id: &str,
     incident_id: &str,
 ) -> Result<(), sea_orm::DbErr> {
-    incident_events::Entity::insert(incident_events::ActiveModel {
+    let inserted = incident_events::Entity::insert(incident_events::ActiveModel {
         org_id: Set(org_id.to_string()),
         incident_id: Set(incident_id.to_string()),
         events: Set(encode_events(&[])?),
@@ -153,6 +262,9 @@ pub async fn open_empty_in<C: ConnectionTrait>(
     )
     .exec_without_returning(conn)
     .await?;
+    if inserted != 0 {
+        arm_snapshot(conn, org_id, incident_id).await?;
+    }
     Ok(())
 }
 
@@ -216,6 +328,70 @@ pub async fn get_with<C: ConnectionTrait>(
     Ok(row.map_or_else(Vec::new, |model| {
         visible_events(org_id, incident_id, &model.events)
     }))
+}
+
+pub async fn confirm_stakeholder_delivery(
+    org: &str,
+    id: &str,
+    transition_id: &str,
+) -> Result<i64, sea_orm::DbErr> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    if super::alert_incidents::get_locked(&txn, org, id)
+        .await?
+        .is_none()
+    {
+        return Err(sea_orm::DbErr::RecordNotFound(
+            "Incident timeline".to_owned(),
+        ));
+    }
+    let at = clock_micros(&txn).await?;
+    append_in(
+        &txn,
+        org,
+        id,
+        IncidentEvent {
+            timestamp: at,
+            seq: 0,
+            event_type: IncidentEventType::Unknown(serde_json::json!({
+                "type": STAKEHOLDER_UPDATE_DELIVERED,
+                "data": {"transition_id": transition_id},
+            })),
+        },
+    )
+    .await?;
+    txn.commit().await?;
+    Ok(at)
+}
+
+pub async fn last_delivered_stakeholder_with(
+    db: &impl ConnectionTrait,
+    org: &str,
+    id: &str,
+) -> Result<Option<(i64, StakeholderAudience)>, sea_orm::DbErr> {
+    let Some(row) = event_row(org, id).one(db).await? else {
+        return Ok(None);
+    };
+    let events = decode_events(org, id, &row.events);
+    let audiences: HashMap<_, _> = events
+        .iter()
+        .filter_map(|event| match &event.event_type {
+            IncidentEventType::StakeholderUpdateSent {
+                audience,
+                transition_id,
+                ..
+            } => Some((transition_id.as_str(), *audience)),
+            _ => None,
+        })
+        .collect();
+    Ok(events
+        .iter()
+        .filter_map(|event| {
+            let transition = stakeholder_delivery(event)?;
+            let audience = audiences.get(transition)?;
+            Some((event.timestamp, event.seq, *audience))
+        })
+        .max_by_key(|&(at, seq, _)| (at, seq))
+        .map(|(at, _, audience)| (at, audience)))
 }
 
 /// Holding the incident lock keeps a superseding review outside the caller's write.
@@ -318,12 +494,141 @@ pub async fn record_cause_notice_destinations_in(
     .await
 }
 
+pub async fn record_assignment_notice_in(
+    txn: &DatabaseTransaction,
+    org: &str,
+    incident: &str,
+    seq: i64,
+) -> Result<(), sea_orm::DbErr> {
+    append_in(
+        txn,
+        org,
+        incident,
+        IncidentEvent {
+            timestamp: now_micros(),
+            seq: 0,
+            event_type: IncidentEventType::Unknown(serde_json::json!({
+                "type": ASSIGNMENT_NOTICE_INTENT,
+                "data": {"assignment_seq": seq},
+            })),
+        },
+    )
+    .await
+}
+
+pub async fn has_assignment_notice_with(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    incident: &str,
+    seq: i64,
+) -> Result<bool, sea_orm::DbErr> {
+    let row = event_row(org, incident).one(conn).await?;
+    Ok(row
+        .as_ref()
+        .and_then(|row| row.events.as_array())
+        .is_some_and(|events| {
+            events.iter().any(|event| {
+                event["type"].as_str() == Some(ASSIGNMENT_NOTICE_INTENT)
+                    && event["data"]["assignment_seq"].as_i64() == Some(seq)
+            })
+        }))
+}
+
+pub async fn record_relapse_repage_in(
+    txn: &DatabaseTransaction,
+    org: &str,
+    incident: &str,
+    transition: &str,
+    intent: &impl Serialize,
+) -> Result<(), sea_orm::DbErr> {
+    let intent =
+        serde_json::to_value(intent).map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
+    append_in(
+        txn,
+        org,
+        incident,
+        IncidentEvent {
+            timestamp: config::utils::time::now_micros(),
+            seq: 0,
+            event_type: IncidentEventType::Unknown(serde_json::json!({
+                "type": RELAPSE_REPAGE_INTENT,
+                "data": {"transition_id": transition, "intent": intent},
+            })),
+        },
+    )
+    .await
+}
+
+pub async fn relapse_repage_with<T: serde::de::DeserializeOwned>(
+    db: &impl ConnectionTrait,
+    org: &str,
+    incident: &str,
+    transition: &str,
+) -> Result<Option<T>, sea_orm::DbErr> {
+    let Some(row) = event_row(org, incident).one(db).await? else {
+        return Ok(None);
+    };
+    decode_events(org, incident, &row.events)
+        .into_iter()
+        .find_map(|event| match event.event_type {
+            IncidentEventType::Unknown(raw)
+                if raw["type"].as_str() == Some(RELAPSE_REPAGE_INTENT)
+                    && raw["data"]["transition_id"].as_str() == Some(transition) =>
+            {
+                Some(serde_json::from_value(raw["data"]["intent"].clone()))
+            }
+            _ => None,
+        })
+        .transpose()
+        .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))
+}
+
+pub async fn busy_retry_admitted(
+    db: &impl ConnectionTrait,
+    org: &str,
+    incident: &str,
+) -> Result<bool, sea_orm::DbErr> {
+    Ok(completed_reopen_effects_with(db, org, incident, BUSY_RETRY)
+        .await?
+        .contains(&ReopenEffect::AutoRetryBusy))
+}
+
+pub(super) async fn record_busy_retry_in(
+    txn: &DatabaseTransaction,
+    org: &str,
+    incident: &str,
+) -> Result<(), sea_orm::DbErr> {
+    let claimed =
+        claim_reopen_effect_in(txn, org, incident, BUSY_RETRY, ReopenEffect::AutoRetryBusy).await?;
+    if !claimed {
+        return Err(sea_orm::DbErr::Custom(
+            "Incident RCA retry was already admitted".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn completed_reopen_effects(
     org: &str,
     incident: &str,
     transition_id: &str,
 ) -> Result<HashSet<ReopenEffect>, sea_orm::DbErr> {
     completed_reopen_effects_with(get_orm_client_rw().await, org, incident, transition_id).await
+}
+
+pub async fn completed_reopen_effects_with(
+    db: &impl ConnectionTrait,
+    org: &str,
+    incident: &str,
+    transition_id: &str,
+) -> Result<HashSet<ReopenEffect>, sea_orm::DbErr> {
+    let row = event_row(org, incident).one(db).await?;
+    Ok(row.map_or_else(HashSet::new, |row| {
+        decode_events(org, incident, &row.events)
+            .iter()
+            .filter_map(|event| reopen_effect(event, transition_id))
+            .collect()
+    }))
 }
 
 pub async fn complete_reopen_effect(
@@ -370,6 +675,24 @@ pub async fn claim_reopen_effect_in(
     });
     rewrite_in(txn, model, &events).await?;
     Ok(true)
+}
+
+pub async fn release_notice_before_send_in(
+    txn: &DatabaseTransaction,
+    org: &str,
+    incident: &str,
+    transition: &str,
+) -> Result<(), sea_orm::DbErr> {
+    let Some(row) = locked_row(txn, org, incident).one(txn).await? else {
+        return Ok(());
+    };
+    let mut events = decode_events(org, incident, &row.events);
+    let len = events.len();
+    events.retain(|event| reopen_effect(event, transition) != Some(ReopenEffect::Notify));
+    if events.len() != len {
+        rewrite_in(txn, row, &events).await?;
+    }
+    Ok(())
 }
 
 /// An incident's events with the row's `seq`; `(vec![], 0)` when it has no row yet.
@@ -838,8 +1161,8 @@ async fn rewrite_in<C: ConnectionTrait>(
     let mut active: incident_events::ActiveModel = model.into();
     active.events = Set(encode_events(events)?);
     active.seq = Set(seq);
-    active.update(conn).await?;
-    Ok(())
+    let updated = active.update(conn).await?;
+    arm_snapshot(conn, &updated.org_id, &updated.incident_id).await
 }
 
 /// The first write of a row: `seq` 1, stamped on every event it carries.
@@ -858,6 +1181,19 @@ async fn insert_in<C: ConnectionTrait>(
     }
     .insert(conn)
     .await?;
+    arm_snapshot(conn, org_id, incident_id).await
+}
+
+async fn arm_snapshot(
+    conn: &impl ConnectionTrait,
+    org: &str,
+    id: &str,
+) -> Result<(), sea_orm::DbErr> {
+    if SNAPSHOT_GATE.get().is_some_and(|enabled| enabled()) {
+        let now = now_micros();
+        incident_snapshots::arm_org_with(conn, org, now).await?;
+        incident_snapshots::arm_with(conn, org, id, now).await?;
+    }
     Ok(())
 }
 
@@ -869,21 +1205,6 @@ fn has_resolution(events: &[IncidentEvent], resolved_at: i64) -> bool {
                 config::meta::alerts::incidents::IncidentEventType::Resolved { .. }
             )
     })
-}
-
-async fn completed_reopen_effects_with(
-    db: &impl ConnectionTrait,
-    org: &str,
-    incident: &str,
-    transition_id: &str,
-) -> Result<HashSet<ReopenEffect>, sea_orm::DbErr> {
-    let row = event_row(org, incident).one(db).await?;
-    Ok(row.map_or_else(HashSet::new, |row| {
-        decode_events(org, incident, &row.events)
-            .iter()
-            .filter_map(|event| reopen_effect(event, transition_id))
-            .collect()
-    }))
 }
 
 fn reopen_effect(event: &IncidentEvent, transition_id: &str) -> Option<ReopenEffect> {
@@ -898,12 +1219,41 @@ fn reopen_effect(event: &IncidentEvent, transition_id: &str) -> Option<ReopenEff
     None
 }
 
+fn stakeholder_delivery(event: &IncidentEvent) -> Option<&str> {
+    match &event.event_type {
+        IncidentEventType::Unknown(raw)
+            if raw["type"].as_str() == Some(STAKEHOLDER_UPDATE_DELIVERED) =>
+        {
+            raw["data"]["transition_id"].as_str()
+        }
+        _ => None,
+    }
+}
+
+fn snapshot_progress(raw: &serde_json::Value) -> Result<Option<SnapshotProgress>, sea_orm::DbErr> {
+    raw.as_array()
+        .into_iter()
+        .flatten()
+        .find(|event| event["type"].as_str() == Some(SNAPSHOT_PROGRESS))
+        .map(|event| serde_json::from_value(event["data"].clone()))
+        .transpose()
+        .map_err(|error| sea_orm::DbErr::Custom(error.to_string()))
+}
+
 fn visible_events(org: &str, incident: &str, raw: &serde_json::Value) -> Vec<IncidentEvent> {
     let mut events = decode_events(org, incident, raw);
     events.retain(|event| match &event.event_type {
         IncidentEventType::Unknown(raw) => !matches!(
             raw["type"].as_str(),
-            Some("DeclareEffects" | CAUSE_NOTICE_DESTINATIONS | REOPEN_EFFECT_COMPLETED)
+            Some(
+                "DeclareEffects"
+                    | CAUSE_NOTICE_DESTINATIONS
+                    | REOPEN_EFFECT_COMPLETED
+                    | RELAPSE_REPAGE_INTENT
+                    | SNAPSHOT_PROGRESS
+                    | STAKEHOLDER_UPDATE_DELIVERED
+                    | ASSIGNMENT_NOTICE_INTENT
+            )
         ),
         _ => true,
     });

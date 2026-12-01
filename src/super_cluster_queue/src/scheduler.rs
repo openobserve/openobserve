@@ -509,6 +509,15 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn s38_incident_housekeeping_is_never_replicated() {
+        assert!(!should_replicate(
+            "acme",
+            &TriggerModule::IncidentHousekeeping,
+            "recovery_resync:acme",
+        ));
+    }
+
     #[tokio::test]
     async fn incident_recovery_messages_are_skipped() {
         assert_incident_messages_skipped(TriggerModule::IncidentRecovery, "check:held").await;

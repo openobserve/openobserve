@@ -485,13 +485,14 @@ pub(super) async fn cancel_with(
     });
     let row = &mut attempt.checks[attempt.addressed];
     move_check(&txn, row, transition, now, reason).await?;
-    if unverified {
+    let notification = unverified.then(|| generate_ulid(now));
+    if let Some(transition_id) = &notification {
         append(
             &txn,
             key,
             now,
             IncidentEventType::RecoveryFailed {
-                transition_id: generate_ulid(now),
+                transition_id: transition_id.clone(),
                 check_id: row.id.clone(),
                 attempt_id: None,
                 reason: RecoveryFailureReason::Unverified,
@@ -518,6 +519,14 @@ pub(super) async fn cancel_with(
         write.update(&txn).await?;
     }
     txn.commit().await?;
+    if let Some(transition_id) = notification {
+        super::super::housekeeping::notify::arm_transitions(
+            key.org,
+            key.incident,
+            &[transition_id],
+        )
+        .await;
+    }
     Ok(())
 }
 

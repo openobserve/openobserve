@@ -22,10 +22,13 @@ pub mod action_items;
 mod archive_tests;
 mod auto_resolve;
 #[cfg(feature = "enterprise")]
+pub mod brief_impact;
+#[cfg(feature = "enterprise")]
 pub mod declare;
 mod duplicates;
 pub mod feedback;
 mod first_open;
+#[cfg(feature = "enterprise")]
 pub(crate) mod housekeeping;
 pub mod mitigations;
 #[cfg(feature = "enterprise")]
@@ -35,6 +38,8 @@ pub mod recovery;
 #[cfg(feature = "enterprise")]
 mod relapse_repage;
 pub mod reviews;
+#[cfg(feature = "enterprise")]
+pub mod status_update;
 mod v2_fields;
 
 use std::{
@@ -8061,10 +8066,15 @@ pub async fn update_assignee(
     assigned_to: Option<&str>,
     user_id: &str,
 ) -> Result<Incident, anyhow::Error> {
-    let edited =
-        infra::table::alert_incidents::assign_lead(org_id, incident_id, assigned_to, user_id)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("Incident not found"))?;
+    use infra::table::alert_incidents::{assign_lead, assign_lead_for_notify};
+
+    let queue_notice = common::meta::incidents_v2::incidents_v2_enabled();
+    let edited = if queue_notice {
+        assign_lead_for_notify(org_id, incident_id, assigned_to, user_id).await?
+    } else {
+        assign_lead(org_id, incident_id, assigned_to, user_id).await?
+    }
+    .ok_or_else(|| anyhow::anyhow!("Incident not found"))?;
     let Some(event) = edited.event else {
         return model_to_incident(edited.row).await;
     };
@@ -8084,8 +8094,13 @@ pub async fn update_assignee(
             "[Incidents] Failed to dispatch assignment event: org_id: {org_id}, error: {e}"
         );
     }
-    // F10: unconditional, muted the way a severity change is (D48).
-    v2_fields::notify_assignment(before, &edited.row, user_id).await;
+    if queue_notice {
+        if let Some(key) = housekeeping::notify::transition_key(&event) {
+            housekeeping::notify::arm_transitions(org_id, incident_id, &[key]).await;
+        }
+    } else {
+        v2_fields::notify_assignment(before, &edited.row, user_id).await;
+    }
     model_to_incident(edited.row).await
 }
 

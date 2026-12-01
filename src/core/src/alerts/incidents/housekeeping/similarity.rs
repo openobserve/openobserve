@@ -117,7 +117,7 @@ pub(super) async fn handle_similarity(claim: &Trigger, id: &str) -> anyhow::Resu
         get_orm_client_rw().await,
         &claim.org,
         MODULE,
-        &HousekeepingKind::FingerprintBackfill.key(&claim.org),
+        &HousekeepingKind::FingerprintBackfill(claim.org.clone()).key(),
     )
     .await?
     {
@@ -330,14 +330,17 @@ async fn arm_similarity(org: &str, id: &str) -> anyhow::Result<()> {
 }
 
 async fn arm_job(conn: &impl ConnectionTrait, org: &str, id: &str) -> anyhow::Result<()> {
-    let job = trigger(org, HousekeepingKind::Similarity.key(id));
+    let job = trigger(org, HousekeepingKind::Similarity(id.to_owned()).key());
     scheduler::arm_debounced_with(conn, &job, SIMILARITY_DEBOUNCE_US).await?;
     Ok(())
 }
 
 async fn push_backfill(conn: &impl ConnectionTrait, org: &str) -> anyhow::Result<()> {
     if incidents_v2_enabled() && !backfill_completed(conn, org).await? {
-        let job = trigger(org, HousekeepingKind::FingerprintBackfill.key(org));
+        let job = trigger(
+            org,
+            HousekeepingKind::FingerprintBackfill(org.to_owned()).key(),
+        );
         scheduler::push_if_missing_with(conn, &job).await?;
     }
     Ok(())

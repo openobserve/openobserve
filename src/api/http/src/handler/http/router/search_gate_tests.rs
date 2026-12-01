@@ -264,10 +264,7 @@ const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 10] = [
     ("slo::job::", None),
     ("slo::reconcile::", None),
     ("search_slices_page(", None),
-    (
-        "red_insights::",
-        Some("api/management/src/request/alerts/incident_brief/impact.rs"),
-    ),
+    ("red_insights::", None),
     ("SearchAdapter", None),
     (
         "run_dbm_search(",
@@ -287,8 +284,8 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 90] = [
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history_summary.rs", "get_alert_history_summary", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
-    ("api/management/src/request/alerts/incident_brief/impact.rs", "promql_series", Caller::Routed("alerts::incident_brief::get")),
-    ("api/management/src/request/alerts/incident_brief/impact.rs", "search_sql", Caller::Routed("alerts::incident_brief::get")),
+    ("core/src/alerts/incidents/brief_impact.rs", "promql_series", Caller::Routed("alerts::incident_brief::get")),
+    ("core/src/alerts/incidents/brief_impact.rs", "search_sql", Caller::Routed("alerts::incident_brief::get")),
     ("api/management/src/request/dashboards/reports_history.rs", "run_search", Caller::Exempt("the org's own report run history; its route stays open")),
     ("api/management/src/request/db_monitoring/service/common.rs", "run_events_search", Caller::Routed("db_monitoring::handler::")),
     ("api/management/src/request/db_monitoring/service/common.rs", "stats_search_once", Caller::Routed("db_monitoring::handler::")),

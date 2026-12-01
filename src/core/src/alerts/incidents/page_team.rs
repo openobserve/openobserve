@@ -83,6 +83,11 @@ pub struct OwningTeam {
     pub on_incident: bool,
 }
 
+struct RecordedPage {
+    incident: incident::Model,
+    transition: String,
+}
+
 pub async fn page(org: &str, id: &str, team: &str, actor: &str) -> Result<TeamPage, DeclareError> {
     if team.trim().is_empty() {
         return Err(DeclareError::BadRequest("Provide team_id".to_owned()));
@@ -93,12 +98,13 @@ pub async fn page(org: &str, id: &str, team: &str, actor: &str) -> Result<TeamPa
     let may_page = declare::may_page_team(org, actor, team).await?
         || is_paged_responder(org, id, actor).await?;
     let (paged_at, recorded) = reserve_page(org, id, team, actor, may_page).await?;
-    let mut response = oncall_responses::open_for_incident_team(org, id, team).await?;
-    if response.is_none()
-        && let Some(incident) = recorded
-    {
-        response = send(&incident, team).await;
-    }
+    let response = match recorded {
+        Some(recorded) => {
+            infra::race_point!("s38.team_page_committed");
+            send(&recorded.incident, team, &recorded.transition).await
+        }
+        None => oncall_responses::open_for_incident_team(org, id, team).await?,
+    };
     Ok(TeamPage::new(paged_at, response))
 }
 
@@ -142,6 +148,28 @@ pub async fn owning_teams(
     Ok(OwningTeams { teams })
 }
 
+pub(super) async fn reconcile(
+    incident: &incident::Model,
+    team: &str,
+    transition: &str,
+) -> anyhow::Result<()> {
+    if incident.archived_at.is_some()
+        || incident.status == "resolved"
+        || incident.merged_into_id.is_some()
+    {
+        return Ok(());
+    }
+    if incident_events::completed_reopen_effects(&incident.org_id, &incident.id, transition)
+        .await?
+        .contains(&incident_events::ReopenEffect::TeamPage)
+    {
+        return Ok(());
+    }
+    infra::race_point!("s38.resync_before_page");
+    send(incident, team, transition).await;
+    Ok(())
+}
+
 fn owning_team_services(services: &str) -> Result<Vec<&str>, DeclareError> {
     let mut seen = HashSet::new();
     let mut names = Vec::new();
@@ -183,7 +211,7 @@ async fn reserve_page(
     team: &str,
     actor: &str,
     may_page: bool,
-) -> Result<(i64, Option<incident::Model>), DeclareError> {
+) -> Result<(i64, Option<RecordedPage>), DeclareError> {
     let txn = get_orm_client_rw().await.begin().await?;
     let row = alert_incidents::get_locked(&txn, org, id)
         .await?
@@ -212,30 +240,38 @@ async fn reserve_page(
         txn.commit().await?;
         return Ok((recent.timestamp, None));
     }
+    let transition = config::ider::generate_ulid(now);
     let intent = IncidentEvent {
         timestamp: now,
         seq: 0,
         event_type: IncidentEventType::TeamPaged {
             team_id: team.to_owned(),
             actor: actor.to_owned(),
-            transition_id: config::ider::generate_ulid(now),
+            transition_id: transition.clone(),
         },
     };
     incident_events::append_in(&txn, org, id, intent).await?;
     txn.commit().await?;
-    Ok((now, Some(row)))
+    Ok((
+        now,
+        Some(RecordedPage {
+            incident: row,
+            transition,
+        }),
+    ))
 }
 
-async fn send(incident: &incident::Model, team: &str) -> Option<Response> {
+async fn send(incident: &incident::Model, team: &str, transition: &str) -> Option<Response> {
     let org = &incident.org_id;
     let id = &incident.id;
     let dimensions = serde_json::from_value(incident.group_values.clone()).unwrap_or_default();
     let priority = incident.severity.parse().unwrap_or(AlertPriority::P3);
     let title = incident.title.as_deref().unwrap_or(id);
-    let result = oncall_responses::with_declared_incident_episode(
+    let result = oncall_responses::with_team_page_intent(
         org,
         id,
         incident.reopen_count,
+        transition,
         page_team_for_incident(org, id, team, title, priority, &dimensions),
     )
     .await;
@@ -433,6 +469,112 @@ pub(in crate::alerts::incidents) mod tests {
             return;
         }
         with_oncall_enabled(race_orders()).await;
+    }
+
+    #[tokio::test]
+    async fn s38_resync_repages_team_paged_once() {
+        use sea_orm::{ConnectionTrait, DatabaseBackend};
+
+        use crate::alerts::incidents::housekeeping::{recovery_resync, with_enabled};
+
+        if !initialize_meta_store().await
+            || get_orm_client_rw().await.get_database_backend() != DatabaseBackend::Postgres
+        {
+            return;
+        }
+        with_oncall_enabled(with_enabled(async {
+            let fixture = Fixture::new().await;
+            let (paged_at, intent) =
+                reserve_page(&fixture.org, &fixture.incident, &fixture.first, A, true)
+                    .await
+                    .unwrap();
+            assert!(intent.is_some());
+            assert!(
+                oncall_responses::open_for_incident_team(
+                    &fixture.org,
+                    &fixture.incident,
+                    &fixture.first,
+                )
+                .await
+                .unwrap()
+                .is_none()
+            );
+            let race = Barriers::new();
+            race.arm("s38.resync_before_page", 2);
+            let (left, right) = race
+                .run(async {
+                    tokio::join!(
+                        recovery_resync::run(&fixture.org, paged_at),
+                        recovery_resync::run(&fixture.org, paged_at)
+                    )
+                })
+                .await;
+            left.unwrap();
+            right.unwrap();
+            race.assert_all_met();
+            let pages = oncall_responses::list_for_incident(&fixture.org, &fixture.incident)
+                .await
+                .unwrap();
+            assert_eq!(pages.len(), 1);
+            assert_eq!(pages[0].team(), fixture.first);
+        }))
+        .await;
+    }
+
+    #[tokio::test]
+    async fn s38_resync_does_not_repage_after_original_help_page_closes() {
+        use sea_orm::{ConnectionTrait, DatabaseBackend};
+
+        use crate::alerts::incidents::housekeeping::{recovery_resync, with_enabled};
+
+        if !initialize_meta_store().await
+            || get_orm_client_rw().await.get_database_backend() != DatabaseBackend::Postgres
+        {
+            return;
+        }
+        with_oncall_enabled(with_enabled(async {
+            let fixture = Fixture::new().await;
+            let (paged_at, intent) =
+                reserve_page(&fixture.org, &fixture.incident, &fixture.first, A, true)
+                    .await
+                    .unwrap();
+            assert!(intent.is_some());
+
+            let race = Barriers::new();
+            race.arm("s38.resync_before_page", 2).arm(OPEN_LOCK, 2);
+            let second = race.run(recovery_resync::run(&fixture.org, paged_at));
+            let first_and_close = async {
+                race.wait("s38.resync_before_page").await;
+                recovery_resync::run(&fixture.org, paged_at).await.unwrap();
+                let page = oncall_responses::open_for_incident_team(
+                    &fixture.org,
+                    &fixture.incident,
+                    &fixture.first,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                oncall_responses::resolve(&fixture.org, &page.id, None, None)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                race.wait(OPEN_LOCK).await;
+            };
+            let (result, ()) = tokio::join!(second, first_and_close);
+            result.unwrap();
+            race.assert_all_met();
+            let incident = alert_incidents::get(&fixture.org, &fixture.incident)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(incident.status, "open");
+            let pages = oncall_responses::list_for_incident(&fixture.org, &fixture.incident)
+                .await
+                .unwrap();
+            assert_eq!(pages.len(), 1);
+            assert!(pages[0].closed_at.is_some());
+        }))
+        .await;
     }
 
     #[tokio::test]

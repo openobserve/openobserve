@@ -524,14 +524,16 @@ mod tests {
     }
 
     #[test]
-    fn s41_housekeeping_trigger_round_trips_by_name_and_completes_by_claim() {
+    fn s38_incident_housekeeping_trigger_wire() {
         let module = TriggerModule::IncidentHousekeeping;
         assert_eq!(module.clone() as i32, 15);
         assert_eq!(module.to_string(), "incident_housekeeping");
-        let encoded = serde_json::to_string(&module).unwrap();
-        assert_eq!(encoded, r#""IncidentHousekeeping""#);
         assert_eq!(
-            serde_json::from_str::<TriggerModule>(&encoded).unwrap(),
+            serde_json::to_string(&module).unwrap(),
+            r#""IncidentHousekeeping""#
+        );
+        assert_eq!(
+            serde_json::from_str::<TriggerModule>(r#""IncidentHousekeeping""#).unwrap(),
             module
         );
         assert!(module.completes_by_claim());

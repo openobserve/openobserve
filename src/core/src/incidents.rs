@@ -453,6 +453,18 @@ async fn get_event_metadata(
             metadata.push(("actor", actor.into()));
             metadata.push(("transition_id", transition_id.into()));
         }
+        IncidentEventType::StakeholderUpdateSent {
+            audience,
+            actor,
+            destination_id,
+            transition_id,
+        } => {
+            metadata.push(("event_type", "stakeholder_update_sent".into()));
+            metadata.push(("audience", audience.as_str().into()));
+            metadata.push(("actor", actor.into()));
+            metadata.push(("destination_id", destination_id.into()));
+            metadata.push(("transition_id", transition_id.into()));
+        }
         IncidentEventType::CauseReviewed {
             cause_class,
             cause_text,

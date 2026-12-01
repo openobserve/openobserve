@@ -1111,6 +1111,55 @@ impl RecoveryFailureReason {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StakeholderAudience {
+    Team,
+    Leadership,
+}
+
+impl StakeholderAudience {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Team => "team",
+            Self::Leadership => "leadership",
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StakeholderDraftRequest {
+    pub audience: StakeholderAudience,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StakeholderSendRequest {
+    pub audience: StakeholderAudience,
+    #[schema(max_length = 4000)]
+    pub text: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StakeholderDraft {
+    pub text: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StakeholderSent {
+    pub sent_at: i64,
+    pub destination_id: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StakeholderUpdateTiming {
+    pub last_sent_at: Option<i64>,
+    pub last_audience: Option<StakeholderAudience>,
+    pub interval_min: u32,
+    pub next_due_at: Option<i64>,
+}
+
 /// A single event in an incident's lifecycle timeline
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct IncidentEvent {
@@ -1444,6 +1493,12 @@ pub enum IncidentEventType {
         actor: String,
         transition_id: String,
     },
+    StakeholderUpdateSent {
+        audience: StakeholderAudience,
+        actor: String,
+        destination_id: String,
+        transition_id: String,
+    },
     CauseReviewed {
         cause_class: ResolutionCause,
         cause_text: String,
@@ -1551,6 +1606,7 @@ impl IncidentEventType {
         "RecoveryRelapsed",
         "RecoveryFailed",
         "TeamPaged",
+        "StakeholderUpdateSent",
         "CauseReviewed",
         "FeedbackGiven",
         "ResolutionRecorded",
@@ -2634,6 +2690,12 @@ mod tests {
             IncidentEventType::TeamPaged {
                 team_id: "team".into(),
                 actor: "actor".into(),
+                transition_id: "transition".into(),
+            },
+            IncidentEventType::StakeholderUpdateSent {
+                audience: StakeholderAudience::Team,
+                actor: "actor".into(),
+                destination_id: "destination".into(),
                 transition_id: "transition".into(),
             },
             IncidentEventType::CauseReviewed {
