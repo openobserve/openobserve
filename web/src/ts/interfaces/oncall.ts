@@ -82,7 +82,9 @@ export type Channel =
   | "sms"
   | "voice"
   /** An existing alert Destination — Slack, Teams, or any HTTP endpoint. */
-  | "webhook";
+  | "webhook"
+  /** A channel from a newer release; shown so the row survives, never delivered. */
+  | "unknown";
 
 export type ResponseState = "triggered" | "triaged" | "acknowledged" | "resolved";
 

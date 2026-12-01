@@ -12,16 +12,19 @@ vi.mock("vuex", async (importOriginal) => {
 });
 
 // ─── Mock IDB so no real storage is touched ───────────────────────────────────
-vi.mock("@/composables/fieldValueStore", async (importOriginal) => ({
-  noValueLookup: (await importOriginal<typeof import("@/composables/fieldValueStore")>())
-    .noValueLookup,
-  getFieldValuesForSuggestion: vi.fn().mockResolvedValue([]),
-  requestFieldValues: vi.fn().mockResolvedValue([]),
-  requestFieldValuesMatching: vi.fn().mockResolvedValue([]),
-  pendingFieldValues: vi.fn(() => null),
-  fieldValuesUnavailable: vi.fn(() => false),
-  fieldValuesTruncated: vi.fn(() => false),
-}));
+vi.mock("@/composables/fieldValueStore", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/fieldValueStore")>();
+  return {
+    noValueLookup: actual.noValueLookup,
+    FIELD_VALUES_MAX_RANGE_HOURS: actual.FIELD_VALUES_MAX_RANGE_HOURS,
+    getFieldValuesForSuggestion: vi.fn().mockResolvedValue([]),
+    requestFieldValues: vi.fn().mockResolvedValue([]),
+    requestFieldValuesMatching: vi.fn().mockResolvedValue([]),
+    pendingFieldValues: vi.fn(() => null),
+    fieldValuesUnavailable: vi.fn(() => false),
+    fieldValuesTruncated: vi.fn(() => false),
+  };
+});
 
 // getSuggestions now lazily loads the server function catalog. Stub it to an
 // empty list so this suite makes no HTTP call; the fetch itself is covered in
@@ -34,6 +37,7 @@ vi.mock("@/services/query_functions", async (importOriginal) => {
 });
 
 import {
+  FIELD_VALUES_MAX_RANGE_HOURS,
   fieldValuesTruncated,
   fieldValuesUnavailable,
   getFieldValuesForSuggestion,
@@ -672,6 +676,23 @@ describe("setValuesTimeRange — values follow the caller's time range", () => {
     c.setValuesTimeRange(range);
     await c.resolveFieldValues("level");
     expect(vi.mocked(requestFieldValues).mock.calls[0][2]).toMatchObject({ timeRange: range });
+  });
+
+  it("tells the editor a capped window was searched, and asks the server for its bounds only", async () => {
+    const c = makeComposable();
+    c.setValuesTimeRange({ ...range, capped: true });
+    await expect(c.resolveFieldValuesDetailed("level")).resolves.toStrictEqual({
+      values: [],
+      cappedToHours: FIELD_VALUES_MAX_RANGE_HOURS,
+    });
+    expect(vi.mocked(requestFieldValues).mock.calls[0][2]?.timeRange).toStrictEqual(range);
+  });
+
+  it("does not report a cap for a window that was not capped", async () => {
+    const c = makeComposable();
+    c.setValuesTimeRange({ ...range, capped: false });
+    await expect(c.resolveFieldValuesDetailed("level")).resolves.toStrictEqual({ values: [] });
+    expect(vi.mocked(requestFieldValues).mock.calls[0][2]?.timeRange).toStrictEqual(range);
   });
 
   it("does not offer persisted values, which come from other windows", async () => {
