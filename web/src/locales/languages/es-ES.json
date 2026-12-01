@@ -1234,6 +1234,7 @@
       "reenterField": "Re-enter this value: your change was not kept in the draft.",
       "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
       "headerField": "{name} header",
+      "extraParamField": "{name} extra parameter",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "Tu contraseña ha cambiado, por lo que se cerrará tu sesión y este {entity} no se podrá guardar. Se descartarán los cambios realizados.",
@@ -18731,6 +18732,13 @@
     "headerKey": "Nombre del encabezado",
     "headerValue": "Valor de encabezado",
     "addHeader": "Agregar encabezado",
+    "extraParams": "Extra parameters",
+    "extraParamKey": "Parameter name",
+    "extraParamValue": "Parameter value",
+    "addExtraParam": "Add extra parameter",
+    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
+    "extraParamNameRequired": "Enter a parameter name",
+    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
     "skillContentRequired": "El contenido de las habilidades es obligatorio",
     "skillContentLong": "Esta habilidad es larga ({chars} caracteres). Cada mensaje del chat de IA incluye toda la habilidad, lo que hace que cada mensaje sea más lento y costoso.",
     "renameNeededHint": "Otro conjunto de herramientas tiene el mismo nombre una vez normalizado; elimina uno de ellos y vuelve a crearlo",
@@ -18773,6 +18781,8 @@
     "refreshNeedsUrl": "Introduce la URL del servidor y luego haz clic en Conectar.",
     "toolsListing": "Enumerando las herramientas de {server}…",
     "toolsAllOn": "Todas las herramientas están activadas, ya que no hay ninguna lista de herramientas guardada.",
+    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
+    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
     "viewAll": "Todas",
     "viewOn": "Activadas",
     "viewOff": "Desactivadas",
@@ -37912,6 +37922,7 @@
         "keep": "Mantener el actual",
         "keyLocked": "Reemplaza el valor para cambiar el nombre",
         "removeHeader": "Eliminar encabezado {key}",
+        "removeExtraParam": "Remove parameter {key}",
         "replace": "Reemplazar",
         "show": "Mostrar valor",
         "unchanged": "Sin cambios",
@@ -38292,6 +38303,7 @@
     "auto": "Automático",
     "off": "Desactivado",
     "empty": "Aún no hay nada guardado.",
+    "notesEmpty": "Notes are empty.",
     "conflict": "Alguien guardó la revisión {rev} mientras editabas. Texto actual:",
     "reapply": "Conservar mi texto",
     "takeCurrent": "Usar el texto actual",
@@ -38334,6 +38346,10 @@
     "none": "—",
     "noMemories": "Aún no hay memorias",
     "noMemoriesHint": "La memoria de la organización y la de cada conjunto de herramientas MCP aparecen aquí.",
+    "noAccess": "You can't read these memories",
+    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
+    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
+    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "Los cambios que propone la IA aparecen aquí para su revisión.",
     "noHistory": "Aún no hay historial",
     "noHistoryHint": "Los cambios guardados y propuestos en esta memoria aparecen aquí.",
@@ -38355,6 +38371,7 @@
     "sizeInvalid": "Introduce un tamaño mayor que 0",
     "sizeHint": "{size} de {max} usados",
     "placeholder": "Aún no hay nada guardado. Escribe notas que la IA deba leer en cada chat.",
+    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
     "modeHint": {
       "default": "Usa el valor predeterminado: la IA propone cambios y un administrador los aprueba.",
       "inherit": "Usa la configuración de memoria de la organización.",
@@ -38362,6 +38379,6 @@
       "auto": "La IA guarda los cambios de inmediato, sin aprobación.",
       "off": "La IA no puede cambiar esta memoria."
     },
-    "notesHint": "La IA lee la memoria de la organización en cada chat, y la memoria de un conjunto de herramientas solo cuando usa ese conjunto de herramientas."
+    "notesHint": "La IA lee la memoria de la organización y la de cada conjunto de herramientas en cada chat, incluso cuando no usa ese conjunto de herramientas."
   }
 }

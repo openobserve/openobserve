@@ -1234,6 +1234,7 @@
       "reenterField": "Re-enter this value: your change was not kept in the draft.",
       "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
       "headerField": "{name} header",
+      "extraParamField": "{name} extra parameter",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "パスワードが変更されたため、サインアウトされます。この{entity}は保存できず、加えた変更は破棄されます。",
@@ -18731,6 +18732,13 @@
     "headerKey": "ヘッダー名",
     "headerValue": "ヘッダー値",
     "addHeader": "ヘッダーを追加",
+    "extraParams": "Extra parameters",
+    "extraParamKey": "Parameter name",
+    "extraParamValue": "Parameter value",
+    "addExtraParam": "Add extra parameter",
+    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
+    "extraParamNameRequired": "Enter a parameter name",
+    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
     "skillContentRequired": "スキルの内容が必要です",
     "skillContentLong": "このスキルは長い（{chars} 文字）ため、AI チャットの各メッセージにスキル全体が含まれ、メッセージごとに遅く、コストが高くなります。",
     "renameNeededHint": "正規化すると別のツールセットと同じ名前になります。いずれかを削除して再作成してください",
@@ -18773,6 +18781,8 @@
     "refreshNeedsUrl": "サーバーの URL を入力してから、「接続」をクリックしてください。",
     "toolsListing": "{server} のツールを一覧表示しています…",
     "toolsAllOn": "ツールリストが保存されていないため、すべてのツールが有効です。",
+    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
+    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
     "viewAll": "すべて",
     "viewOn": "オン",
     "viewOff": "オフ",
@@ -37912,6 +37922,7 @@
         "keep": "現在の値を保持",
         "keyLocked": "名前を変更するには値を置き換えてください",
         "removeHeader": "ヘッダー {key} を削除",
+        "removeExtraParam": "Remove parameter {key}",
         "replace": "置き換え",
         "show": "値を表示",
         "unchanged": "変更なし",
@@ -38292,6 +38303,7 @@
     "auto": "自動",
     "off": "オフ",
     "empty": "まだ何も保存されていません。",
+    "notesEmpty": "Notes are empty.",
     "conflict": "編集中に誰かがリビジョン {rev} を保存しました。現在のテキスト:",
     "reapply": "自分のテキストを保持",
     "takeCurrent": "現在のテキストを使用",
@@ -38334,6 +38346,10 @@
     "none": "—",
     "noMemories": "メモリはまだありません",
     "noMemoriesHint": "組織メモリと各 MCP ツールセットのメモリがここに表示されます。",
+    "noAccess": "You can't read these memories",
+    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
+    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
+    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "AI が提案した変更は、レビュー用にここに表示されます。",
     "noHistory": "履歴はまだありません",
     "noHistoryHint": "このメモリに対する保存済みの変更と提案された変更がここに表示されます。",
@@ -38355,6 +38371,7 @@
     "sizeInvalid": "0 より大きいサイズを入力してください",
     "sizeHint": "{size} / {max} 使用中",
     "placeholder": "まだ何も保存されていません。AI が毎回のチャットで読むノートを記述してください。",
+    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
     "modeHint": {
       "default": "デフォルトを使用します。AI が変更を提案し、管理者が承認します。",
       "inherit": "組織のメモリ設定を使用します。",
@@ -38362,6 +38379,6 @@
       "auto": "AI が承認なしで変更をすぐに保存します。",
       "off": "AI はこのメモリを変更できません。"
     },
-    "notesHint": "AI は毎回のチャットで組織のメモリを読み、ツールセットのメモリはそのツールセットを使用する場合にのみ読みます。"
+    "notesHint": "AI は、ツールセットを使用しない場合でも、すべてのチャットで組織メモリと各ツールセットのメモリを読み取ります。"
   }
 }

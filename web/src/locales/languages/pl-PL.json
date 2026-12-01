@@ -1234,6 +1234,7 @@
       "reenterField": "Re-enter this value: your change was not kept in the draft.",
       "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
       "headerField": "{name} header",
+      "extraParamField": "{name} extra parameter",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "Twoje hasło zostało zmienione, więc nastąpi wylogowanie, a {entity} nie można zapisać. Wprowadzone zmiany zostaną odrzucone.",
@@ -18731,6 +18732,13 @@
     "headerKey": "Nazwa nagłówka",
     "headerValue": "Wartość nagłówka",
     "addHeader": "Dodaj nagłówek",
+    "extraParams": "Extra parameters",
+    "extraParamKey": "Parameter name",
+    "extraParamValue": "Parameter value",
+    "addExtraParam": "Add extra parameter",
+    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
+    "extraParamNameRequired": "Enter a parameter name",
+    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
     "skillContentRequired": "Treść umiejętności jest wymagana",
     "skillContentLong": "Ta umiejętność jest długa ({chars} znaków). Każda wiadomość na czacie AI zawiera całą umiejętność, co sprawia, że każda wiadomość jest wolniejsza i droższa.",
     "renameNeededHint": "Inny zestaw narzędzi ma tę samą nazwę po normalizacji; usuń i utwórz ponownie jeden z nich",
@@ -18773,6 +18781,8 @@
     "refreshNeedsUrl": "Wprowadź adres URL serwera, a następnie kliknij Połącz.",
     "toolsListing": "Pobieranie listy narzędzi: {server}…",
     "toolsAllOn": "Wszystkie narzędzia są włączone, ponieważ nie zapisano listy narzędzi.",
+    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
+    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
     "viewAll": "Wszystkie",
     "viewOn": "Włączone",
     "viewOff": "Wyłączone",
@@ -37912,6 +37922,7 @@
         "keep": "Zachowaj obecny",
         "keyLocked": "Zastąp wartość, aby zmienić nazwę",
         "removeHeader": "Usuń nagłówek {key}",
+        "removeExtraParam": "Remove parameter {key}",
         "replace": "Zastąp",
         "show": "Pokaż wartość",
         "unchanged": "Bez zmian",
@@ -38292,6 +38303,7 @@
     "auto": "Automatycznie",
     "off": "Wyłączone",
     "empty": "Nic jeszcze nie zapisano.",
+    "notesEmpty": "Notes are empty.",
     "conflict": "Ktoś zapisał wersję {rev} podczas Twojej edycji. Bieżący tekst:",
     "reapply": "Zachowaj mój tekst",
     "takeCurrent": "Użyj bieżącego tekstu",
@@ -38334,6 +38346,10 @@
     "none": "—",
     "noMemories": "Nie ma jeszcze pamięci",
     "noMemoriesHint": "Pamięć organizacji i pamięć każdego zestawu narzędzi MCP są tutaj wyświetlane.",
+    "noAccess": "You can't read these memories",
+    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
+    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
+    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "Zmiany proponowane przez AI są tutaj wyświetlane do przejrzenia.",
     "noHistory": "Nie ma jeszcze historii",
     "noHistoryHint": "Zapisane i zaproponowane zmiany tej pamięci są tutaj wyświetlane.",
@@ -38355,6 +38371,7 @@
     "sizeInvalid": "Wprowadź rozmiar większy niż 0",
     "sizeHint": "Wykorzystano {size} z {max}",
     "placeholder": "Nic jeszcze nie zapisano. Zapisz notatki, które AI ma czytać w każdej rozmowie.",
+    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
     "modeHint": {
       "default": "Używa ustawienia domyślnego: AI proponuje zmiany, a administrator je zatwierdza.",
       "inherit": "Używa ustawienia pamięci organizacji.",
@@ -38362,6 +38379,6 @@
       "auto": "AI zapisuje zmiany od razu, bez zatwierdzania.",
       "off": "AI nie może zmieniać tej pamięci."
     },
-    "notesHint": "AI czyta pamięć organizacji w każdej rozmowie, a pamięć zestawu narzędzi tylko wtedy, gdy używa tego zestawu."
+    "notesHint": "AI odczytuje pamięć organizacji oraz pamięć każdego zestawu narzędzi w każdej rozmowie, nawet jeśli nie używa tego zestawu narzędzi."
   }
 }

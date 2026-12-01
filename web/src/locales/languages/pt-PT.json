@@ -1234,6 +1234,7 @@
       "reenterField": "Re-enter this value: your change was not kept in the draft.",
       "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
       "headerField": "{name} header",
+      "extraParamField": "{name} extra parameter",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "A sua palavra-passe foi alterada, pelo que a sessão será terminada e este {entity} não pode ser guardado. As suas alterações serão descartadas.",
@@ -18731,6 +18732,13 @@
     "headerKey": "Nome do cabeçalho",
     "headerValue": "Valor do cabeçalho",
     "addHeader": "Adicionar cabeçalho",
+    "extraParams": "Extra parameters",
+    "extraParamKey": "Parameter name",
+    "extraParamValue": "Parameter value",
+    "addExtraParam": "Add extra parameter",
+    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
+    "extraParamNameRequired": "Enter a parameter name",
+    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
     "skillContentRequired": "O conteúdo da competência é obrigatório",
     "skillContentLong": "Esta competência é longa ({chars} caracteres). Cada mensagem de chat de IA inclui toda a competência, o que torna cada mensagem mais lenta e dispendiosa.",
     "renameNeededHint": "Outro conjunto de ferramentas tem o mesmo nome depois de normalizado; elimine e recrie um deles",
@@ -18773,6 +18781,8 @@
     "refreshNeedsUrl": "Introduza o URL do servidor e, em seguida, clique em Ligar.",
     "toolsListing": "A listar as ferramentas de {server}…",
     "toolsAllOn": "Todas as ferramentas estão ativas, uma vez que não está guardada nenhuma lista de ferramentas.",
+    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
+    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
     "viewAll": "Todas",
     "viewOn": "Ativadas",
     "viewOff": "Desativadas",
@@ -37912,6 +37922,7 @@
         "keep": "Manter atual",
         "keyLocked": "Substitua o valor para renomear",
         "removeHeader": "Remover cabeçalho {key}",
+        "removeExtraParam": "Remove parameter {key}",
         "replace": "Substituir",
         "show": "Mostrar valor",
         "unchanged": "Inalterado",
@@ -38292,6 +38303,7 @@
     "auto": "Automático",
     "off": "Desativado",
     "empty": "Ainda não foi guardado nada.",
+    "notesEmpty": "Notes are empty.",
     "conflict": "Alguém guardou a revisão {rev} enquanto estava a editar. Texto atual:",
     "reapply": "Manter o meu texto",
     "takeCurrent": "Utilizar o texto atual",
@@ -38334,6 +38346,10 @@
     "none": "—",
     "noMemories": "Ainda não existem memórias",
     "noMemoriesHint": "A memória da organização e a memória de cada conjunto de ferramentas MCP aparecem aqui.",
+    "noAccess": "You can't read these memories",
+    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
+    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
+    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "As alterações propostas pela IA aparecem aqui para revisão.",
     "noHistory": "Ainda não existe histórico",
     "noHistoryHint": "As alterações guardadas e propostas a esta memória aparecem aqui.",
@@ -38355,6 +38371,7 @@
     "sizeInvalid": "Introduza um tamanho superior a 0",
     "sizeHint": "{size} de {max} utilizados",
     "placeholder": "Ainda não há nada guardado. Escreva notas que a IA deve ler em cada conversa.",
+    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
     "modeHint": {
       "default": "Utiliza a predefinição: a IA propõe alterações e um administrador aprova-as.",
       "inherit": "Utiliza a definição de memória da organização.",
@@ -38362,6 +38379,6 @@
       "auto": "A IA guarda as alterações imediatamente, sem aprovação.",
       "off": "A IA não pode alterar esta memória."
     },
-    "notesHint": "A IA lê a memória da organização em cada conversa e a memória de um conjunto de ferramentas apenas quando utiliza esse conjunto de ferramentas."
+    "notesHint": "A IA lê a memória da organização e a memória de cada conjunto de ferramentas em todas as conversas, mesmo quando não utiliza esse conjunto de ferramentas."
   }
 }

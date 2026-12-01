@@ -20,6 +20,8 @@ export interface SecretInputProps {
   disabled?: boolean;
   error?: boolean;
   errorMessage?: I18nText;
+  /** `false` hides the way back to the stored value, for when keeping it would be refused. */
+  keepable?: boolean;
   dataTest: string;
 }
 

@@ -1234,6 +1234,7 @@
       "reenterField": "Re-enter this value: your change was not kept in the draft.",
       "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
       "headerField": "{name} header",
+      "extraParamField": "{name} extra parameter",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "비밀번호가 변경되어 로그아웃됩니다. 이 {entity}은(는) 저장할 수 없고, 변경 사항은 삭제됩니다.",
@@ -18731,6 +18732,13 @@
     "headerKey": "헤더 이름",
     "headerValue": "헤더 값",
     "addHeader": "헤더 추가",
+    "extraParams": "Extra parameters",
+    "extraParamKey": "Parameter name",
+    "extraParamValue": "Parameter value",
+    "addExtraParam": "Add extra parameter",
+    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
+    "extraParamNameRequired": "Enter a parameter name",
+    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
     "skillContentRequired": "스킬 콘텐츠 필수",
     "skillContentLong": "이 스킬은 깁니다({chars}자). 모든 AI 채팅 메시지에 전체 스킬이 포함되므로 메시지가 느려지고 비용이 증가합니다.",
     "renameNeededHint": "정규화하면 다른 도구 세트와 이름이 같아집니다. 둘 중 하나를 삭제하고 다시 만드세요.",
@@ -18773,6 +18781,8 @@
     "refreshNeedsUrl": "서버 URL을 입력한 후 연결을 클릭하세요.",
     "toolsListing": "{server}의 도구를 나열하는 중…",
     "toolsAllOn": "저장된 도구 목록이 없으므로 모든 도구가 켜져 있습니다.",
+    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
+    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
     "viewAll": "전체",
     "viewOn": "켜짐",
     "viewOff": "꺼짐",
@@ -37912,6 +37922,7 @@
         "keep": "현재 값 유지",
         "keyLocked": "이름을 바꾸려면 값을 교체하세요",
         "removeHeader": "헤더 {key} 제거",
+        "removeExtraParam": "Remove parameter {key}",
         "replace": "교체",
         "show": "값 표시",
         "unchanged": "변경되지 않음",
@@ -38292,6 +38303,7 @@
     "auto": "자동",
     "off": "끔",
     "empty": "아직 저장된 항목이 없습니다.",
+    "notesEmpty": "Notes are empty.",
     "conflict": "편집 중에 다른 사람이 리비전 {rev}을(를) 저장했습니다. 현재 텍스트:",
     "reapply": "내 텍스트 유지",
     "takeCurrent": "현재 텍스트 사용",
@@ -38334,6 +38346,10 @@
     "none": "—",
     "noMemories": "아직 메모리가 없습니다",
     "noMemoriesHint": "조직 메모리와 각 MCP 도구 모음의 메모리가 여기에 표시됩니다.",
+    "noAccess": "You can't read these memories",
+    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
+    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
+    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "AI가 제안한 변경 사항이 검토를 위해 여기에 표시됩니다.",
     "noHistory": "아직 기록이 없습니다",
     "noHistoryHint": "이 메모리에 대해 저장된 변경 사항과 제안된 변경 사항이 여기에 표시됩니다.",
@@ -38355,6 +38371,7 @@
     "sizeInvalid": "0보다 큰 크기를 입력하세요",
     "sizeHint": "{max} 중 {size} 사용됨",
     "placeholder": "아직 저장된 내용이 없습니다. AI가 모든 채팅에서 읽어야 할 노트를 작성하세요.",
+    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
     "modeHint": {
       "default": "기본값을 사용합니다. AI가 변경 사항을 제안하고 관리자가 승인합니다.",
       "inherit": "조직 메모리 설정을 사용합니다.",
@@ -38362,6 +38379,6 @@
       "auto": "AI가 승인 없이 변경 사항을 즉시 저장합니다.",
       "off": "AI는 이 메모리를 변경할 수 없습니다."
     },
-    "notesHint": "AI는 모든 채팅에서 조직 메모리를 읽고, 도구 세트의 메모리는 해당 도구 세트를 사용할 때만 읽습니다."
+    "notesHint": "AI는 해당 도구 세트를 사용하지 않더라도 모든 채팅에서 조직 메모리와 모든 도구 세트의 메모리를 읽습니다."
   }
 }

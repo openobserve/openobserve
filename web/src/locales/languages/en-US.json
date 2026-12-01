@@ -1234,6 +1234,7 @@
       "reenterField": "Re-enter this value: your change was not kept in the draft.",
       "reenterBeforeSave": "Re-enter the changes that were not kept in the draft before saving.",
       "headerField": "{name} header",
+      "extraParamField": "{name} extra parameter",
       "stay": "Stay",
       "discard": "Discard",
       "leaveMessageForced": "Your password changed, so you are being signed out and this {entity} cannot be saved. Your changes to it will be discarded.",
@@ -18730,6 +18731,13 @@
     "headerKey": "Header name",
     "headerValue": "Header value",
     "addHeader": "Add header",
+    "extraParams": "Extra parameters",
+    "extraParamKey": "Parameter name",
+    "extraParamValue": "Parameter value",
+    "addExtraParam": "Add extra parameter",
+    "extraParamsHelp": "Extra form fields sent to the token URL with each token request, for example audience or resource. Saved values are hidden. Re-enter them if you change the token URL or endpoint URL.",
+    "extraParamNameRequired": "Enter a parameter name",
+    "extraParamReserved": "The token request sets {name} itself. Remove this parameter.",
     "skillContentRequired": "Skill content is required",
     "skillContentLong": "This skill is long ({chars} characters). Every AI chat message includes the whole skill, which makes each message slower and costlier.",
     "renameNeededHint": "Another toolset has the same name once normalized; delete and re-create one of them",
@@ -18772,6 +18780,8 @@
     "refreshNeedsUrl": "Enter the server URL, then click Connect.",
     "toolsListing": "Listing {server}'s tools…",
     "toolsAllOn": "Every tool is on, as no tool list is saved.",
+    "toolNameTooLong": "Its full name is over {max} characters, so @:{'brand.autobot'} can't call it.",
+    "toolsNoneOn": "No tools are on yet. Connect to choose which ones @:{'brand.autobot'} can use.",
     "viewAll": "All",
     "viewOn": "On",
     "viewOff": "Off",
@@ -37911,6 +37921,7 @@
         "keep": "Keep current",
         "keyLocked": "Replace the value to rename",
         "removeHeader": "Remove header {key}",
+        "removeExtraParam": "Remove parameter {key}",
         "replace": "Replace",
         "show": "Show value",
         "unchanged": "Unchanged",
@@ -38296,6 +38307,7 @@
     "auto": "Auto",
     "off": "Off",
     "empty": "Nothing saved yet.",
+    "notesEmpty": "Notes are empty.",
     "conflict": "Someone saved revision {rev} while you were editing. Current text:",
     "reapply": "Keep my text",
     "takeCurrent": "Use current text",
@@ -38338,6 +38350,10 @@
     "none": "—",
     "noMemories": "No memories yet",
     "noMemoriesHint": "Org memory and each MCP toolset's memory appear here.",
+    "noAccess": "You can't read these memories",
+    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
+    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
+    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "Changes the AI proposes appear here for review.",
     "noHistory": "No history yet",
     "noHistoryHint": "Saved and proposed changes to this memory appear here.",
@@ -38359,6 +38375,7 @@
     "sizeInvalid": "Enter a size greater than 0",
     "sizeHint": "{size} of {max} used",
     "placeholder": "Nothing saved yet. Write notes the AI should read in every chat.",
+    "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
     "modeHint": {
       "default": "Uses the default: the AI proposes changes and an admin approves them.",
       "inherit": "Uses the org memory setting.",
@@ -38366,6 +38383,6 @@
       "auto": "The AI saves changes straight away, with no approval.",
       "off": "The AI cannot change this memory."
     },
-    "notesHint": "The AI reads org memory in every chat, and a toolset's memory only when it uses that toolset."
+    "notesHint": "The AI reads org memory and every toolset's memory in every chat, even when it doesn't use that toolset."
   }
 }
