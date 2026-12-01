@@ -9437,6 +9437,7 @@
     "thread": {
       "allChats": "53dbee7aa310a880",
       "alreadyNew": "84655de2c6350673",
+      "autoresolveRun": "04972de08af29238",
       "delete": "93291d9c41dd9a5c",
       "download": "d6eafe8235910042",
       "downloadJson": "db1a21a0bc2ef8fb",
@@ -9452,6 +9453,7 @@
       "newChatTitle": "db18382a249e0206",
       "noOtherChats": "6882d86d2465862c",
       "notSaved": "22b3467c1ba90e48",
+      "openAutoresolveRun": "95fe7393c85ec788",
       "pin": "ff1cee74414621d8",
       "rename": "3064d79a295cefe4",
       "renameChat": "26076241b3226d1d",
@@ -11250,9 +11252,11 @@
         "stepFailedWith": "d85f75b96124faf3"
       },
       "outcome": {
+        "causeFound": "b560b6acb8bc24c1",
         "checkedAt": "9f06faa869de4b56",
         "endedAt": "de2aeafeded31c70",
-        "error": "a2e2b92d4624a613"
+        "error": "a2e2b92d4624a613",
+        "refusedReason": "a434d562209f03ec"
       },
       "passCorrected": "6dc9333a1753455d",
       "passNotFixed": "388e564c47c26a7e",
@@ -11276,6 +11280,7 @@
         "notFixedOn": "5625fdad64f9c5af",
         "optionBand": "464a07749cba4194",
         "planned": "27d939ec66e38350",
+        "plannedNoOption": "b9f9d5a4508e5d0f",
         "title": "9dcff98e275f0cb9"
       },
       "working": "5474eef8d0f179c7"
@@ -11416,6 +11421,7 @@
       "notNeeded": "cfa0c46e21d39583",
       "notRun": "25f0c23a0878a1de",
       "outcomeUnknown": "164557364fc9e34f",
+      "plansRefused": "cfd05cff1d0b0bba",
       "proceeding": "88e17e7a6eb8d409",
       "proposed": "9b0c660bb1152a72",
       "running": "f4ccae29e1bb0c20",

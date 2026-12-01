@@ -34,7 +34,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       {{ outcome.system_summary }}
     </p>
-    <template v-if="outcome.explanation && !hideExplanation">
+    <OText
+      v-if="plansRefused && cause"
+      variant="body"
+      wrap
+      class="text-text-body wrap-anywhere"
+      data-test="autoresolve-outcome-cause"
+      >{{ t("autoresolve.run.outcome.causeFound", { cause: raw(cause) }) }}</OText
+    >
+    <template v-if="outcome.explanation && !hideExplanation && !plansRefused">
       <OText
         v-if="needs"
         variant="body"
@@ -55,7 +63,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       variant="error"
       wrap
       class="self-start"
-      :text="t('autoresolve.run.outcome.error', { reason: raw(error) })"
+      :text="
+        plansRefused
+          ? t('autoresolve.run.outcome.refusedReason', { reason: raw(error) })
+          : t('autoresolve.run.outcome.error', { reason: raw(error) })
+      "
       data-test="autoresolve-outcome-error"
     />
     <slot />
@@ -90,10 +102,22 @@ const props = withDefaults(
     hideExplanation?: boolean;
     /** The run ended because none of its MCPs can make the fix. */
     cantFix?: boolean;
+    /** The run ended because OpenObserve refused every plan the agent made. */
+    plansRefused?: boolean;
+    /** The cause the agent found, shown when its plans were refused. */
+    cause?: string | null;
     /** The re-read before its first approved step found the change no longer needed. */
     notNeeded?: boolean;
   }>(),
-  { error: null, hideExplanation: false, cantFix: false, notNeeded: false, checked: false },
+  {
+    error: null,
+    hideExplanation: false,
+    cantFix: false,
+    plansRefused: false,
+    cause: null,
+    notNeeded: false,
+    checked: false,
+  },
 );
 
 const { t } = useI18nTyped();
@@ -101,7 +125,7 @@ const { t } = useI18nTyped();
 // The summary already says an earlier attempt made things worse; the tone is the only other mark.
 const tone = computed<OutcomeTone>(() => {
   const { verdict, prior_verdict } = props.outcome;
-  if (props.cantFix) return "warning";
+  if (props.cantFix || props.plansRefused) return "warning";
   if (verdict === "worse") return "negative";
   if (prior_verdict === "worse") return "warning";
   return verdict === "worked" ? "positive" : "neutral";
@@ -119,6 +143,7 @@ const needs = computed(() => needsText(props.outcome.explanation, t));
 
 const verdictLabel = computed(() => {
   if (props.cantFix) return t("autoresolve.state.cantFix");
+  if (props.plansRefused) return t("autoresolve.state.plansRefused");
   if (props.notNeeded) return t("autoresolve.state.notNeeded");
   switch (props.outcome.verdict) {
     case "worked":
