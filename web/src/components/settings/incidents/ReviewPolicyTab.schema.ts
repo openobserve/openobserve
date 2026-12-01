@@ -38,6 +38,9 @@ export function reviewPolicySchema(t: TranslateFn) {
     recipients: emails,
     customerStatement: z.boolean(),
     autoResolve: z.boolean(),
+    autoResolveAgentFixes: z.boolean(),
+    replanOnRelapse: z.boolean(),
+    approveInIncidentChannel: z.boolean(),
     passWindowMultiplier: ints(
       1,
       4_294_967_295,

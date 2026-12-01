@@ -15,7 +15,7 @@
   <p v-else-if="loading" role="status" class="text-text-secondary text-sm">
     {{ t("settings.incidents.loading") }}
   </p>
-  <OForm v-else :id="formId" :form="form" class="flex max-w-245 flex-col">
+  <OForm v-else :id="formId" :form="form" class="@container flex max-w-245 flex-col">
     <OSettingRow
       :label="t('settings.incidents.policy.requiredReviews')"
       :description="t('settings.incidents.policy.requiredReviewsHelp')"
@@ -95,34 +95,97 @@
       </div>
     </OSettingRow>
     <OSettingRow
-      :label="t('settings.incidents.policy.recoveryVerified')"
-      :description="t('settings.incidents.policy.recoveryVerifiedHelp')"
+      :label="t('settings.incidents.policy.closeWhenRecoveryHolds')"
+      :description="t('settings.incidents.policy.closeWhenRecoveryHoldsHelp')"
     >
-      <div class="flex flex-col gap-3">
-        <OFormRadioGroup
-          name="autoResolve"
-          :label="t('settings.incidents.policy.recoveryVerified')"
-          :disabled="locked"
-          orientation="horizontal"
-          class="max-sm:flex-col"
-        >
-          <ORadio :value="false" variant="card">
-            <template #label>
-              <span>{{ t("settings.incidents.policy.askResolve") }}</span>
-              <span class="text-text-secondary block text-xs">{{
-                t("settings.incidents.policy.askResolveHelp")
-              }}</span>
+      <div class="flex max-w-[min(32rem,65cqw)] flex-col gap-3 max-md:max-w-lg">
+        <div class="flex flex-col gap-1">
+          <OFormSwitch
+            name="autoResolve"
+            :label="t('settings.incidents.policy.closeAfterRecordedFix')"
+            :aria-describedby="`${formId}-recorded-fix-help`"
+            off-tone="neutral"
+            :disabled="locked"
+          />
+          <p :id="`${formId}-recorded-fix-help`" class="text-text-secondary text-xs">
+            {{ t("settings.incidents.policy.closeAfterRecordedFixHelp") }}
+          </p>
+        </div>
+        <div class="flex flex-col gap-1">
+          <OFormSwitch
+            name="autoResolveAgentFixes"
+            :label="t('settings.incidents.policy.closeAfterAutoResolveFix')"
+            :aria-describedby="`${formId}-autoresolve-fix-help`"
+            off-tone="neutral"
+            :disabled="locked"
+          />
+          <div :id="`${formId}-autoresolve-fix-help`" class="text-text-secondary space-y-1 text-xs">
+            <p>{{ t("settings.incidents.policy.closeAfterAutoResolveFixHelp") }}</p>
+            <p class="flex items-start gap-1.5">
+              <OIcon name="edit-note" size="xs" class="mt-0.5" />
+              <span>{{ t("settings.incidents.policy.autoResolveCauseReview") }}</span>
+            </p>
+          </div>
+        </div>
+      </div>
+    </OSettingRow>
+    <OSettingRow
+      :label="t('settings.incidents.policy.autoResolveOnIncidents')"
+      :description="t('settings.incidents.policy.autoResolveOnIncidentsHelp')"
+    >
+      <div class="flex max-w-[min(32rem,65cqw)] flex-col gap-3 max-md:max-w-lg">
+        <div class="flex flex-col gap-1">
+          <OFormSwitch
+            name="replanOnRelapse"
+            :label="t('settings.incidents.policy.replanOnRelapse')"
+            :aria-describedby="`${formId}-replan-help`"
+            off-tone="neutral"
+            :disabled="locked"
+          />
+          <p :id="`${formId}-replan-help`" class="text-text-secondary text-xs">
+            {{ t("settings.incidents.policy.replanOnRelapseHelp") }}
+          </p>
+        </div>
+        <div class="flex flex-col gap-1">
+          <OFormSwitch
+            name="approveInIncidentChannel"
+            :label="t('settings.incidents.policy.approveInIncidentChannel')"
+            :aria-describedby="`${formId}-channel-approval-help`"
+            off-tone="neutral"
+            :disabled="locked"
+          />
+          <p :id="`${formId}-channel-approval-help`" class="text-text-secondary text-xs">
+            {{ t("settings.incidents.policy.approveInIncidentChannelHelp") }}
+          </p>
+        </div>
+        <p class="text-text-secondary flex items-start gap-1.5 text-xs">
+          <OIcon name="info-outline" size="xs" class="mt-0.5" />
+          <i18n-t
+            keypath="settings.incidents.policy.autoResolveManagement"
+            scope="global"
+            tag="span"
+          >
+            <template #destination>
+              <router-link
+                v-if="canOpenAutoResolve"
+                :to="{ name: 'autoresolve', query: { org_identifier: org } }"
+                class="text-text-link-hover underline hover:no-underline"
+              >
+                {{ t("settings.incidents.policy.autoResolveDestination") }}
+              </router-link>
+              <template v-else>{{
+                t("settings.incidents.policy.autoResolveDestination")
+              }}</template>
             </template>
-          </ORadio>
-          <ORadio :value="true" variant="card">
-            <template #label>
-              <span>{{ t("settings.incidents.policy.autoResolve") }}</span>
-              <span class="text-text-secondary block text-xs">{{
-                t("settings.incidents.policy.autoResolveHelp")
-              }}</span>
-            </template>
-          </ORadio>
-        </OFormRadioGroup>
+          </i18n-t>
+        </p>
+      </div>
+    </OSettingRow>
+    <OSettingRow
+      :label="t('settings.incidents.policy.recoveryCheckDefaults')"
+      :description="t('settings.incidents.policy.recoveryCheckDefaultsHelp')"
+    >
+      <div class="flex max-w-[min(32rem,65cqw)] flex-col gap-3 max-md:max-w-lg">
         <OFormInput
           name="passWindowMultiplier"
           :label="t('settings.incidents.policy.passWindow')"
@@ -142,6 +205,9 @@
           :label="t('settings.incidents.policy.perScope')"
           :disabled="locked"
         />
+        <p class="text-text-secondary text-xs">
+          {{ t("settings.incidents.policy.autoResolveAlertConditions") }}
+        </p>
       </div>
     </OSettingRow>
     <OSettingRow
@@ -182,18 +248,18 @@ import { computed, ref, useId, watch } from "vue";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { isAxiosError } from "axios";
 import { DateTime } from "luxon";
+import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OFormCheckboxGroup from "@/lib/forms/Checkbox/OFormCheckboxGroup.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
-import OFormRadioGroup from "@/lib/forms/Radio/OFormRadioGroup.vue";
-import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import {
@@ -211,6 +277,10 @@ import { policyEmails, reviewPolicySchema, type ReviewPolicyForm } from "./Revie
 const props = defineProps<{ org: string; readOnly: boolean; actionId: string }>();
 const { t } = useI18nTyped();
 const store = useStore();
+const router = useRouter();
+const canOpenAutoResolve = computed(
+  () => router.hasRoute("autoresolve") && store.state.zoConfig?.autoresolve_enabled !== false,
+);
 const formId = useId();
 const timezone = computed(() => incidentZone(store.state.timezone));
 const zone = computed(
@@ -231,7 +301,14 @@ const error = ref<string>();
 const saved = ref(false);
 type PolicySettings = Pick<
   IncidentSettings,
-  "recovery_defaults" | "review_policy" | "approvers" | "recipients" | "update_interval_min"
+  | "recovery_defaults"
+  | "review_policy"
+  | "approvers"
+  | "recipients"
+  | "update_interval_min"
+  | "auto_resolve_autoresolve_fixes"
+  | "autoresolve_replan_on_relapse"
+  | "autoresolve_approve_in_incident_channel"
 >;
 
 let baseline = settingValues(formValues());
@@ -263,6 +340,9 @@ function formValues(): ReviewPolicyForm {
     recipients: data?.recipients?.join(", ") ?? "",
     customerStatement: policy?.customer_statement ?? true,
     autoResolve: autoResolve.data.value ?? false,
+    autoResolveAgentFixes: data?.auto_resolve_autoresolve_fixes ?? false,
+    replanOnRelapse: data?.autoresolve_replan_on_relapse ?? true,
+    approveInIncidentChannel: data?.autoresolve_approve_in_incident_channel ?? true,
     passWindowMultiplier: String(recovery?.pass_window_multiplier ?? 2),
     monitoringMinutes: String(recovery ? recovery.soak_min_secs / 60 : 15),
     perScope: recovery?.per_scope ?? true,
@@ -287,6 +367,9 @@ function settingValues(value: ReviewPolicyForm): PolicySettings {
     approvers: policyEmails(value.approvers),
     recipients: policyEmails(value.recipients),
     update_interval_min: Number(value.updateInterval),
+    auto_resolve_autoresolve_fixes: value.autoResolveAgentFixes,
+    autoresolve_replan_on_relapse: value.replanOnRelapse,
+    autoresolve_approve_in_incident_channel: value.approveInIncidentChannel,
   };
 }
 
@@ -316,6 +399,9 @@ async function submit(value: ReviewPolicyForm) {
     "approvers",
     "recipients",
     "update_interval_min",
+    "auto_resolve_autoresolve_fixes",
+    "autoresolve_replan_on_relapse",
+    "autoresolve_approve_in_incident_channel",
   ];
   const patch: Partial<PolicySettings> = {};
   for (const key of keys) {
