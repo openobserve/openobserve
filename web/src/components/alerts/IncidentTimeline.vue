@@ -15,7 +15,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <OEmptyState
+    v-if="loadFailed"
+    preset="load-error"
+    :description="t('alerts.incidents.activityLoadError')"
+    data-test="incident-timeline-load-error"
+    @action="fetchEvents"
+  />
   <ActivityTimeline
+    v-else
     ref="activityRef"
     :events="events"
     :loading="loading"
@@ -78,17 +86,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           splitSource(event)
         }}</span>
       </span>
+      <i18n-t
+        v-else-if="SEVERITY_TYPES.includes(event.type)"
+        :keypath="severityKey(event)"
+        tag="span"
+        class="text-text-body text-sm"
+        data-test="incident-timeline-severity-change"
+      >
+        <template #from><OTag type="severity" :value="event.data?.from" size="sm" /></template>
+        <template #to><OTag type="severity" :value="event.data?.to" size="sm" /></template>
+        <template #reason>{{ raw(event.data?.reason ?? "") }}</template>
+      </i18n-t>
       <span v-else class="text-text-body text-sm" v-html="html"></span>
     </template>
   </ActivityTimeline>
 </template>
 
 <script lang="ts" setup>
-import { ref, onMounted, watch, nextTick } from "vue";
+import { computed, ref, onMounted, watch, nextTick } from "vue";
 import { useStore } from "vuex";
+import { useQuery } from "@tanstack/vue-query";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
-import { useTheme } from "@/composables/useTheme";
 import incidentsService from "@/services/incidents";
+import { incidentEventsQuery } from "@/services/incidents.queries";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
 import DOMPurify from "dompurify";
 import ActivityTimeline from "@/components/shared/ActivityTimeline.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -111,10 +133,19 @@ const props = defineProps<Props>();
 
 const store = useStore();
 const { t } = useI18nTyped();
-const { isDark } = useTheme();
 
-const events = ref<any[]>([]);
-const loading = ref(false);
+// The page's observer of this key polls; this one reads the shared cache and refetches on demand.
+const eventsQuery = useQuery(() =>
+  Object.assign(incidentEventsQuery(props.orgId, props.incidentId), {
+    enabled: props.visible && !!props.incidentId,
+  }),
+);
+const events = computed<any[]>(() => eventsQuery.data.value ?? []);
+const loading = computed(() => eventsQuery.isLoading.value);
+// A failed read must not read as an incident with no activity.
+const loadFailed = computed(
+  () => eventsQuery.isError.value && eventsQuery.data.value === undefined,
+);
 const commentText = ref("");
 const submitting = ref(false);
 const activityRef = ref<InstanceType<typeof ActivityTimeline> | null>(null);
@@ -126,15 +157,15 @@ const scrollToBottom = async () => {
 
 const fetchEvents = async () => {
   if (!props.incidentId) return;
-  loading.value = true;
+  await eventsQuery.refetch();
+};
+
+// Fetches only when the shared cache is stale, so opening the tab does not double the page's read.
+const loadEvents = async () => {
   try {
-    const response = await incidentsService.getEvents(props.orgId, props.incidentId);
-    events.value = response.data?.events || [];
+    await eventsQuery.suspense();
   } catch (e: any) {
     console.error("[IncidentTimeline] Failed to fetch events:", e);
-    events.value = [];
-  } finally {
-    loading.value = false;
   }
 };
 
@@ -175,9 +206,9 @@ const getUserId = (event: any): string => {
   return id ? (props.actorLabel?.(id) ?? id) : SYSTEM_USER_ID;
 };
 
-// Get current user ID
+// Event `user_id` is the full email, so the own-comment match compares the full email too.
 const getCurrentUserId = (): string => {
-  return store.state.userInfo?.email?.split("@")[0] || "User";
+  return store.state.userInfo?.email || "User";
 };
 
 const getAvatarColor = getActivityAvatarColor;
@@ -367,22 +398,27 @@ const getEventLayout = (event: any): "no-badge" | "before" | "after" => {
   return "after";
 };
 
-// Get severity color based on priority level
-const getSeverityColor = (severity: string): string => {
-  switch (severity) {
-    case "P1":
-      return "var(--color-error-500)"; // red
-    case "P2":
-      return "var(--color-orange-500)"; // orange
-    case "P3":
-      return "var(--color-amber-500)"; // amber
-    case "P4":
-      return "var(--color-blue-500)"; // blue
-    case "P5":
-      return "var(--color-grey-500)"; // gray
-    default:
-      return "var(--color-grey-500)"; // gray
+const severityKey = (event: any): I18nKey => {
+  const data = event.data;
+  const isSystemEvent = getUserId(event) === SYSTEM_USER_ID;
+  if (event.type === "SeverityOverride") {
+    return isSystemEvent
+      ? "alerts.incidents.timeline.severityChanged"
+      : "alerts.incidents.timeline.userChangedSeverity";
   }
+  if (isSystemEvent && severityLowered(data)) {
+    return data?.reason
+      ? "alerts.incidents.timeline.severityLoweredWithReason"
+      : "alerts.incidents.timeline.severityLowered";
+  }
+  if (isSystemEvent) {
+    return data?.reason
+      ? "alerts.incidents.timeline.severityUpgradedWithReason"
+      : "alerts.incidents.timeline.severityUpgraded";
+  }
+  return data?.reason
+    ? "alerts.incidents.timeline.userChangedSeverityWithReason"
+    : "alerts.incidents.timeline.userChangedSeverity";
 };
 
 // Get inline event text for status/label changes
@@ -399,9 +435,6 @@ const getInlineEventText = (event: any): string => {
       .replace(/'/g, "&#39;");
   const bold = (text: string) =>
     `<span style="font-weight: 600; color: ${props.plainNames ? "var(--color-text-heading)" : eventColor};">${esc(text)}</span>`;
-  const severityBadge = (severity: string) =>
-    // eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel rule must not scale with text or it smears at fractional zoom
-    `<span style="display: inline-flex; align-items: center; padding: 0.125rem 0.5rem; border-radius: 0.25rem; font-size: var(--text-2xs); font-weight: 600; background-color: color-mix(in srgb, ${getSeverityColor(severity)} ${isDark.value ? "31%" : "25%"}, transparent); color: ${isDark.value ? "var(--color-grey-0)" : getSeverityColor(severity)}; border: 1px solid color-mix(in srgb, ${getSeverityColor(severity)} ${isDark.value ? "38%" : "25%"}, transparent);">${esc(severity)}</span>`;
   const isSystemEvent = getUserId(event) === SYSTEM_USER_ID;
 
   // The badge sits next to this text (before it for system events, after the
@@ -425,43 +458,13 @@ const getInlineEventText = (event: any): string => {
       return t("alerts.incidents.timeline.alertTriggered", { alert: alertName, count }, count);
     }
 
-    case "SeverityUpgrade": {
-      const from = severityBadge(data.from);
-      const to = severityBadge(data.to);
-      if (isSystemEvent && severityLowered(data)) {
-        return data.reason
-          ? t("alerts.incidents.timeline.severityLoweredWithReason", {
-              from,
-              to,
-              reason: esc(data.reason),
-            })
-          : t("alerts.incidents.timeline.severityLowered", { from, to });
-      }
-      if (isSystemEvent) {
-        return data.reason
-          ? t("alerts.incidents.timeline.severityUpgradedWithReason", {
-              from,
-              to,
-              reason: esc(data.reason),
-            })
-          : t("alerts.incidents.timeline.severityUpgraded", { from, to });
-      }
-      return data.reason
-        ? t("alerts.incidents.timeline.userChangedSeverityWithReason", {
-            from,
-            to,
-            reason: esc(data.reason),
-          })
-        : t("alerts.incidents.timeline.userChangedSeverity", { from, to });
-    }
-
-    case "SeverityOverride": {
-      const from = severityBadge(data.from);
-      const to = severityBadge(data.to);
-      return isSystemEvent
-        ? t("alerts.incidents.timeline.severityChanged", { from, to })
-        : t("alerts.incidents.timeline.userChangedSeverity", { from, to });
-    }
+    case "SeverityUpgrade":
+    case "SeverityOverride":
+      return t(severityKey(event), {
+        from: esc(data.from),
+        to: esc(data.to),
+        reason: esc(data.reason ?? ""),
+      });
 
     case "TitleChanged":
       return t("alerts.incidents.timeline.renamedFromTo", {
@@ -544,7 +547,7 @@ watch(
   () => props.visible,
   async (visible) => {
     if (visible && props.incidentId) {
-      await fetchEvents();
+      await loadEvents();
       await scrollToBottom();
     }
   },
@@ -563,7 +566,7 @@ watch(
 
 onMounted(async () => {
   if (props.visible && props.incidentId) {
-    await fetchEvents();
+    await loadEvents();
     await scrollToBottom();
   }
 });

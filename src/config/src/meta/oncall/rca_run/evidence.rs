@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
-use super::{EvidenceLedger, Polarity, Strength, TimeWindow};
+use super::{CallCoverage, ClaimScope, EvidenceLedger, Polarity, Strength, TimeWindow};
 use crate::meta::{
     oncall::confidence::{
         CallLog, KEY_ARG_MAX_BYTES, SignalClass, ToolCallRecord, UnverifiedCitation, cut_bytes,
@@ -551,6 +551,8 @@ pub struct Citation {
     pub strength: Strength,
     /// The agent's reading of the result; never shown as the result.
     pub observation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_scope: Option<ClaimScope>,
 }
 
 /// One verified tool call that the ledger cites.
@@ -567,6 +569,8 @@ pub struct EvidenceEntry {
     pub link: EvidenceTarget,
     pub result_summary: String,
     pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<CallCoverage>,
     /// At least one citation is decisive and the call's signal counts toward the band. A context
     /// call (incident details, topology, a code read) explains a mechanism but never decides one.
     pub decisive: bool,
@@ -617,6 +621,7 @@ pub fn build_evidence(
                 polarity: item.polarity,
                 strength: item.strength,
                 observation: item.observation.clone(),
+                claim_scope: item.claim_scope.clone(),
             });
         }
     }
@@ -642,6 +647,7 @@ pub fn build_evidence(
                 link: acc.record.target.clone(),
                 result_summary: acc.record.result_summary.clone(),
                 duration_ms: acc.record.duration_ms,
+                coverage: acc.record.coverage.clone(),
                 decisive: acc.record.signal.counts()
                     && acc
                         .citations
@@ -697,6 +703,7 @@ mod tests {
                     polarity: Polarity::Supports,
                     strength: Strength::Decisive,
                     observation: "e2 obs".into(),
+                    claim_scope: None,
                 },
                 Citation {
                     hypothesis_id: "h4".into(),
@@ -704,6 +711,7 @@ mod tests {
                     polarity: Polarity::RulesOut,
                     strength: Strength::Supporting,
                     observation: "e7 obs".into(),
+                    claim_scope: None,
                 },
             ]
         );

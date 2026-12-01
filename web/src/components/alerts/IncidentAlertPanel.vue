@@ -442,9 +442,11 @@ import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { identifierBreaks } from "@/utils/formatters";
-import { b64EncodeUnicode } from "@/utils/zincutils";
 import {
   alertNeedsWords,
+  alertDetailLocation,
+  alertLogsLocation,
+  alertLogsWindow,
   alertQueryOf,
   alertScheduleWords,
   firingRange,
@@ -978,28 +980,15 @@ const logsSql = computed(() => {
   const qc = logsAlert.value?.alert.query_condition;
   return qc?.type === "sql" ? (qc.sql ?? "") : (generatedSql.data.value ?? "");
 });
-const logsWindow = computed(() => {
-  const at = props.summary?.first ?? 0;
-  const lookback = (logsAlert.value?.alert.trigger_condition?.period ?? 0) * MINUTE_US;
-  return { from: at - lookback, to: at };
-});
+const logsWindow = computed(() =>
+  alertLogsWindow(props.summary?.first ?? 0, logsAlert.value?.alert.trigger_condition?.period),
+);
 const logsHref = computed(() => {
   const alert = logsAlert.value;
-  if (!alert || !logsSql.value) return "";
-  return router.resolve({
-    path: "/logs",
-    query: {
-      stream_type: "logs",
-      stream: alert.streamName,
-      from: logsWindow.value.from,
-      to: logsWindow.value.to,
-      sql_mode: "true",
-      query: b64EncodeUnicode(logsSql.value),
-      org_identifier: orgId.value,
-      // Logs reads an absent quick_mode as on, which drops every field but the trace ids.
-      quick_mode: "false",
-    },
-  }).href;
+  if (!alert?.streamName || !logsSql.value) return "";
+  return router.resolve(
+    alertLogsLocation(alert.streamName, logsSql.value, logsWindow.value, orgId.value),
+  ).href;
 });
 const logsTooltip = computed(() =>
   t("alerts.incidents.panel.logsRange", {
@@ -1009,9 +998,5 @@ const logsTooltip = computed(() =>
 );
 
 const openAlert = () =>
-  router.push({
-    name: "alertDetail",
-    params: { alert_id: alertId.value },
-    query: { org_identifier: orgId.value, folder: props.row?.folder_id },
-  });
+  router.push(alertDetailLocation(alertId.value, orgId.value, props.row?.folder_id));
 </script>

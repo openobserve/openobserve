@@ -461,6 +461,98 @@ describe("IncidentList.vue", () => {
     });
   });
 
+  describe("list fixes", () => {
+    it("matches an alert name in search", async () => {
+      (incidentsService.list as any).mockResolvedValue({
+        data: {
+          incidents: [
+            createIncident({
+              id: "1",
+              title: "Checkout slow",
+              alert_groups: [{ alert_id: "a1", alert_name: "High Latency", count: 2 }],
+            }),
+            createIncident({ id: "2", title: "Other" }),
+          ],
+          total: 2,
+        },
+      });
+      wrapper = createWrapper();
+      await flushPromises();
+      (wrapper.vm as any).searchQuery = "latency";
+      expect((wrapper.vm as any).visibleIncidents.map((i: Incident) => i.id)).toEqual(["1"]);
+    });
+
+    it("treats an empty default Active view as unfiltered and offers View all", async () => {
+      (incidentsService.list as any).mockResolvedValue({
+        data: { incidents: [createIncident({ id: "3", status: "resolved" })], total: 1 },
+      });
+      wrapper = createWrapper();
+      await flushPromises();
+      const vm = wrapper.vm as any;
+      expect(vm.statusFilter).toBe("active");
+      expect(vm.filtersApplied).toBe(false);
+      expect(vm.activeOnlyEmpty).toBe(true);
+      vm.onEmptyAction("primary");
+      expect(vm.statusFilter).toBe("all");
+    });
+
+    it("counts a severity pick as a filter", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      (wrapper.vm as any).severityFilters = ["P4"];
+      expect((wrapper.vm as any).filtersApplied).toBe(true);
+    });
+
+    it("flags a capped read from the server's total", async () => {
+      (incidentsService.list as any).mockResolvedValue({
+        data: { incidents: [createIncident({ id: "1" })], total: 1500 },
+      });
+      wrapper = createWrapper();
+      await flushPromises();
+      expect((wrapper.vm as any).truncatedTotal).toBe(1500);
+    });
+
+    it("has no cap notice when every incident was read", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      expect((wrapper.vm as any).truncatedTotal).toBeNull();
+    });
+
+    it("hands the table rows in its sort order, so the # column counts down the screen", async () => {
+      (incidentsService.list as any).mockResolvedValue({
+        data: {
+          incidents: [
+            createIncident({ id: "a", severity: "P3" }),
+            createIncident({ id: "b", severity: "P1" }),
+            createIncident({ id: "c", severity: "P2" }),
+          ],
+          total: 3,
+        },
+      });
+      wrapper = createWrapper();
+      await flushPromises();
+      const vm = wrapper.vm as any;
+      vm.sortBy = "severity";
+      vm.sortOrder = "asc";
+      expect(vm.sortedIncidents.map((i: Incident) => i.id)).toEqual(["b", "c", "a"]);
+      vm.sortOrder = "desc";
+      expect(vm.sortedIncidents.map((i: Incident) => i.id)).toEqual(["a", "c", "b"]);
+    });
+
+    it("sorts status in workflow order and makes severity sortable", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      const columns = (wrapper.vm as any).columns;
+      const status = columns.find((c: any) => c.id === "status");
+      const severity = columns.find((c: any) => c.id === "severity");
+      expect(severity.sortable).toBe(true);
+      expect(status.sortable).toBe(true);
+      const order: Incident["status"][] = ["resolved", "open", "acknowledged"];
+      const ranks = order.map((st) => status.accessorFn(createIncident({ status: st })));
+      expect(ranks).toEqual([2, 0, 1]);
+    });
+  });
+
   // ── Status actions ─────────────────────────────────────────────────────────
 
   describe("Status actions", () => {

@@ -35,18 +35,20 @@ use config::{
         },
         oncall::{
             SubjectRef,
+            confidence::GradeTrust,
             rca_run::{
-                EndedBy, RcaRunRecord, RcaSubmit, RunEndInput, RunEndResult, protocol_stage,
-                record_run_end, stage_index,
+                EndedBy, LedgerTool, RcaRunRecord, RcaSubmit, RunEndInput, RunEndResult,
+                protocol_stage, record_run_end, record_run_end_with, stage_index,
             },
         },
     },
     metrics::{
-        RCA_ANSWER_WAIT_SECONDS, RCA_CONFIDENCE_GRADE_TOTAL, RCA_HYPOTHESIS_LEFT_TESTING_TOTAL,
-        RCA_LEDGER_INVALID_CALL_TOTAL, RCA_LEDGER_TRUNCATED_TOTAL, RCA_OUTCOME_CLAIM_TOTAL,
-        RCA_OUTCOME_TOTAL, RCA_QUESTIONS_TOTAL, RCA_RUN_CONTINUATIONS_TOTAL,
-        RCA_RUN_DURATION_SECONDS, RCA_RUN_STEPS, RCA_RUN_TOOL_CALLS, RCA_RUNS_WITHOUT_REPORT_TOTAL,
-        RCA_TIMELINE_UNVERIFIED_TOTAL, RCA_UNVERIFIED_CITATIONS_TOTAL, RCA_VERDICT_REVISED_TOTAL,
+        RCA_ANSWER_WAIT_SECONDS, RCA_CONFIDENCE_GRADE_TOTAL, RCA_FIRST_HYPOTHESIS_SECONDS,
+        RCA_HYPOTHESIS_LEFT_TESTING_TOTAL, RCA_LEDGER_INVALID_CALL_TOTAL,
+        RCA_LEDGER_TRUNCATED_TOTAL, RCA_OUTCOME_CLAIM_TOTAL, RCA_OUTCOME_TOTAL,
+        RCA_QUESTIONS_TOTAL, RCA_RUN_CONTINUATIONS_TOTAL, RCA_RUN_DURATION_SECONDS, RCA_RUN_STEPS,
+        RCA_RUN_TOOL_CALLS, RCA_RUNS_WITHOUT_REPORT_TOTAL, RCA_TIMELINE_UNVERIFIED_TOTAL,
+        RCA_UNVERIFIED_CITATIONS_TOTAL, RCA_VERDICT_REVISED_TOTAL,
     },
     utils::time::now_micros,
 };
@@ -374,10 +376,14 @@ pub async fn start_forked_rca_turn(
 }
 
 async fn start_turn(
-    run: RcaTurnRun,
+    mut run: RcaTurnRun,
     prompt: RcaPrompt,
     fork: Option<ForkedSession>,
 ) -> Result<TurnStarted, RcaTurnError> {
+    super::rca_capabilities::enrich_context(
+        &mut run.context,
+        &super::rca_capabilities::rca_capabilities(&run.org_id),
+    );
     // A cancel may have ended the run since the decision to continue it.
     let mut recorded_context = None;
     if run.session_id.is_some() {
@@ -624,12 +630,17 @@ fn context_used(
         .collect();
     let skills: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
     let toolsets: Vec<&str> = mcps.iter().map(|m| m.name.as_str()).collect();
-    json!({
+    let mut used = json!({
         "past_causes": past_causes,
         "skills": skills,
         "toolsets": toolsets,
         "memory": memory_used(memory, mcps),
-    })
+    });
+    // The grader trusts the capabilities the run was given, not the finalizer's own.
+    if let Some(capabilities) = context.get("capabilities") {
+        used["capabilities"] = capabilities.clone();
+    }
+    used
 }
 
 /// A continuation adds the revisions it delivers to the run's record; a failure only logs.
@@ -1127,16 +1138,20 @@ impl RunEnd {
             EndedBy::Agent
         };
         let authors = self.steer_authors().await;
-        let mut end = record_run_end(&RunEndInput {
-            submit: Some(submit),
-            calls: &transcript.calls,
-            tool_log: &transcript.tool_log,
-            stages_run: &transcript.stages_run,
-            ended_by,
-            completed: true,
-            steer_authors: &authors,
-            ended_at_us: now_micros(),
-        });
+        let trust = run_grade_trust(self.run.context_used.as_deref(), &self.org_id);
+        let mut end = record_run_end_with(
+            &RunEndInput {
+                submit: Some(submit),
+                calls: &transcript.calls,
+                tool_log: &transcript.tool_log,
+                stages_run: &transcript.stages_run,
+                ended_by,
+                completed: true,
+                steer_authors: &authors,
+                ended_at_us: now_micros(),
+            },
+            &trust,
+        );
         if ended_by == EndedBy::AnswerDeadline {
             end.record.answer_deadline_need = transcript
                 .questions
@@ -1520,6 +1535,7 @@ impl RunEnd {
             self.run.started_at,
             self.thread.as_ref(),
         );
+        observe_first_hypothesis(&self.org_id, self.run.started_at, self.transcript.as_ref());
     }
 }
 
@@ -1538,6 +1554,23 @@ pub(crate) fn observe_end(
     }
 }
 
+fn observe_first_hypothesis(org_id: &str, started_at_us: i64, transcript: Option<&RunTranscript>) {
+    if let Some(seconds) = transcript.and_then(|t| first_hypothesis_seconds(t, started_at_us)) {
+        RCA_FIRST_HYPOTHESIS_SECONDS
+            .with_label_values(&[org_id])
+            .observe(seconds);
+    }
+}
+
+/// A resumed run's session holds the source run's calls, which predate this run's start.
+fn first_hypothesis_seconds(transcript: &RunTranscript, started_at_us: i64) -> Option<f64> {
+    let call = transcript
+        .calls
+        .iter()
+        .find(|call| call.tool == LedgerTool::Hypothesis && call.at_us >= started_at_us)?;
+    Some((call.at_us - started_at_us) as f64 / 1_000_000.0)
+}
+
 fn observe_counts(org_id: &str, thread: &ThreadStats) {
     RCA_RUN_STEPS
         .with_label_values(&[org_id])
@@ -1545,6 +1578,24 @@ fn observe_counts(org_id: &str, thread: &ThreadStats) {
     RCA_RUN_TOOL_CALLS
         .with_label_values(&[org_id])
         .observe(f64::from(thread.tool_calls));
+}
+
+fn run_grade_trust(context_used: Option<&str>, org_id: &str) -> GradeTrust {
+    let current = super::rca_capabilities::rca_capabilities(org_id);
+    let context = runs_table::decode::<Value>(context_used);
+    let used = context
+        .as_ref()
+        .and_then(|context| context.get("capabilities"));
+    GradeTrust {
+        super_cluster: used
+            .and_then(|value| value.get("super_cluster"))
+            .and_then(Value::as_bool)
+            .unwrap_or(current.super_cluster),
+        serving_region: used
+            .and_then(|value| value.get("serving_region"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    }
 }
 
 fn partial_end(
@@ -2069,6 +2120,7 @@ where
             None
         }
     };
+    observe_first_hypothesis(org_id, run.started_at, transcript.as_ref());
     reconcile_steering(org_id, &run, transcript.as_ref(), Some(RunState::Cancelled)).await;
     // No verdict is coming, so nothing may go on holding a page for one.
     rca_service::skip_analysis_for_incident(org_id, incident_id).await;
@@ -2474,7 +2526,7 @@ fn lost_turn_result(
 
 #[cfg(test)]
 mod tests {
-    use config::meta::oncall::AnalysisStatus;
+    use config::meta::oncall::{AnalysisStatus, rca_run::LedgerCall};
     use infra::table::entity::ai_chat_turns as turn_rows;
     use parking_lot::Mutex;
     use sea_orm::{ActiveModelTrait, EntityTrait};
@@ -2533,6 +2585,21 @@ mod tests {
         );
         let none = context_used(&json!({}), &[], &[], &TurnMemory::default());
         assert_eq!(none["memory"], json!([]));
+        assert!(none.get("capabilities").is_none());
+    }
+
+    #[test]
+    fn the_run_grades_with_the_capabilities_it_was_given() {
+        let capabilities = json!({"super_cluster": false, "serving_region": "east"});
+        let used = context_used(
+            &json!({"capabilities": capabilities}),
+            &[],
+            &[],
+            &TurnMemory::default(),
+        );
+        let trust = run_grade_trust(Some(&used.to_string()), "org");
+        assert_eq!(trust.serving_region.as_deref(), Some("east"));
+        assert!(!trust.super_cluster);
     }
     use crate::{
         ai_chat::{
@@ -2948,6 +3015,80 @@ mod tests {
                 .with_label_values(&[org])
                 .get_sample_count(),
         )
+    }
+
+    fn ledger_call(seq: i64, tool: LedgerTool, started: i64, after_s: i64) -> LedgerCall {
+        LedgerCall {
+            seq,
+            at_us: started + after_s * 1_000_000,
+            tool,
+            input: json!({}),
+        }
+    }
+
+    #[test]
+    fn the_first_hypothesis_is_observed_once_as_seconds_after_start() {
+        let (org, started) = ("org_first_hypothesis", 1_700_000_000_000_000);
+        let transcript = RunTranscript {
+            calls: vec![
+                ledger_call(1, LedgerTool::BlindSpot, started, 5),
+                ledger_call(2, LedgerTool::Hypothesis, started, 42),
+                ledger_call(3, LedgerTool::Hypothesis, started, 90),
+            ],
+            ..Default::default()
+        };
+        observe_first_hypothesis(org, started, Some(&transcript));
+        let first = RCA_FIRST_HYPOTHESIS_SECONDS.with_label_values(&[org]);
+        assert_eq!(
+            (first.get_sample_count(), first.get_sample_sum()),
+            (1, 42.0)
+        );
+    }
+
+    #[test]
+    fn a_run_without_a_hypothesis_observes_no_first_hypothesis() {
+        let (org, started) = ("org_no_hypothesis", 1_700_000_000_000_000);
+        let blind_spot_only = RunTranscript {
+            calls: vec![ledger_call(1, LedgerTool::BlindSpot, started, 5)],
+            ..Default::default()
+        };
+        observe_first_hypothesis(org, started, Some(&blind_spot_only));
+        observe_first_hypothesis(org, started, None);
+        let first = RCA_FIRST_HYPOTHESIS_SECONDS.with_label_values(&[org]);
+        assert_eq!(first.get_sample_count(), 0);
+    }
+
+    #[test]
+    fn a_resumed_run_skips_the_hypotheses_its_source_run_recorded() {
+        let (org, started) = ("org_resumed_hypothesis", 1_700_000_000_000_000);
+        let resumed = RunTranscript {
+            calls: vec![
+                ledger_call(1, LedgerTool::Hypothesis, started, -560),
+                ledger_call(2, LedgerTool::Hypothesis, started, 30),
+            ],
+            ..Default::default()
+        };
+        observe_first_hypothesis(org, started, Some(&resumed));
+        let first = RCA_FIRST_HYPOTHESIS_SECONDS.with_label_values(&[org]);
+        assert_eq!(
+            (first.get_sample_count(), first.get_sample_sum()),
+            (1, 30.0)
+        );
+
+        let (org, untimed) = (
+            "org_untimed_hypothesis",
+            ledger_call(1, LedgerTool::Hypothesis, 0, 0),
+        );
+        let only_copied = RunTranscript {
+            calls: vec![
+                ledger_call(1, LedgerTool::Hypothesis, started, -560),
+                untimed,
+            ],
+            ..Default::default()
+        };
+        observe_first_hypothesis(org, started, Some(&only_copied));
+        let first = RCA_FIRST_HYPOTHESIS_SECONDS.with_label_values(&[org]);
+        assert_eq!(first.get_sample_count(), 0);
     }
 
     #[tokio::test]
