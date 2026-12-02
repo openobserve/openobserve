@@ -253,7 +253,8 @@ async function approvalApplier(
   if (decision.approved && decision.scope !== "once" && !canAlwaysAllow(card))
     return { ok: false, reason: "gated" };
   // Never green before the answer: the record reads "Sending your decision…" until `/confirm` returns.
-  store.annotate(sid, key, { approvalOutcome: { state: "sending", at: env.now(), decision } });
+  if (!action.recover)
+    store.annotate(sid, key, { approvalOutcome: { state: "sending", at: env.now(), decision } });
   try {
     const items = decision.approved
       ? (decision.items?.length ?? card.total ?? card.targets.length)
@@ -278,14 +279,10 @@ async function approvalApplier(
   } catch (err) {
     const httpStatus = httpStatusOf(err);
     const resume = decision.approved && httpStatus === 409 ? resolvedResumeOf(err) : null;
-    // The approve already ran and its answer was lost; the unspent resume reports it, writing nothing again.
-    if (resume) {
-      const outcome: ApprovalOutcome = { state: "approved", at: env.now(), decision };
-      store.annotate(sid, key, { approvalOutcome: outcome });
-      refreshAlerts(session.org, card, decision, outcome.state);
-      return { ok: true, detail: { outcome, resume } };
-    }
-    const deciding = httpStatus === 409 && refusalReasonOf(err) === APPROVAL_DECIDING;
+    // The approve ran and its answer was lost: the 409 holds no results, so the server's record decides the card.
+    const recovered = resume ? { detail: { resume } } : {};
+    if (action.recover) return { ok: false, reason: "failed", ...recovered };
+    const deciding = !!resume || (httpStatus === 409 && refusalReasonOf(err) === APPROVAL_DECIDING);
     const error = deciding ? decidingError() : deliveryError(httpStatus);
     const state = deciding ? "deciding" : httpFailed(httpStatus, decision.approved);
     // A decline that may have landed changed nothing either way, so it reads as what it was.
@@ -303,7 +300,7 @@ async function approvalApplier(
       },
     });
     refreshAlerts(session.org, card, decision, state);
-    return { ok: false, reason: "failed", error };
+    return { ok: false, reason: "failed", error, ...recovered };
   }
 }
 

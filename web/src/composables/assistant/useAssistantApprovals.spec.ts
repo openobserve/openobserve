@@ -1299,14 +1299,49 @@ describe("resuming the agent after an approved write", () => {
     );
   });
 
-  it("resumes from a 409 approval_resolved whose answer was lost, without writing again", async () => {
-    const { sid, env, approvals, resend, outcome } = setup(CREATE);
+  it("resumes from a 409 approval_resolved whose answer was lost, and leaves the ending to the server", async () => {
+    const { sid, env, approvals, resend, outcome } = setup(CREATE, false, () => ({
+      active_turn: false,
+      pending_approval: false,
+      approvals: [{ id: CREATE.id!, status: "approved" }],
+    }));
     const data = { code: "already_submitted", reason: "approval_resolved", approved: true };
     env.confirm.mockRejectedValue({ response: { status: 409, data: { ...data, resume: RESUME } } });
     await approvals.decide(sid, approve, held(sid));
     await settled();
     expect(env.confirm).toHaveBeenCalledTimes(1);
-    expect(outcome()?.state).toBe("approved");
+    expect(outcome()?.state).toBe("deciding");
+    expect(resend).toHaveBeenCalledTimes(1);
+    expect(resend).toHaveBeenCalledWith(sid, expect.objectContaining({ text: QUERY }), "continue", {
+      replyToApproval: CREATE.id,
+    });
+    await vi.advanceTimersByTimeAsync(DECIDING_REREAD_MS[0]);
+    expect(outcome()?.state).toBe("approved_elsewhere");
+    expect(env.confirm).toHaveBeenCalledTimes(1);
+    expect(resend).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers the resume when a re-read finds the approve it was refused as deciding", async () => {
+    let status: "pending" | "approved" = "pending";
+    const { sid, env, approvals, resend, outcome } = setup(CREATE, false, () => ({
+      active_turn: false,
+      pending_approval: status === "pending",
+      approvals: [{ id: CREATE.id!, status }],
+    }));
+    const resolved = { code: "already_submitted", reason: "approval_resolved", approved: true };
+    env.confirm
+      .mockRejectedValueOnce({
+        response: { status: 409, data: { code: "already_submitted", reason: "approval_deciding" } },
+      })
+      .mockRejectedValueOnce({ response: { status: 409, data: { ...resolved, resume: RESUME } } });
+    await approvals.decide(sid, approve, held(sid));
+    expect(outcome()?.state).toBe("deciding");
+    status = "approved";
+    await vi.advanceTimersByTimeAsync(DECIDING_REREAD_MS[0]);
+    await settled();
+    expect(env.confirm).toHaveBeenCalledTimes(2);
+    expect(outcome()?.state).toBe("approved_elsewhere");
+    await vi.advanceTimersByTimeAsync(1);
     expect(resend).toHaveBeenCalledTimes(1);
     expect(resend).toHaveBeenCalledWith(sid, expect.objectContaining({ text: QUERY }), "continue", {
       replyToApproval: CREATE.id,
@@ -1334,6 +1369,18 @@ describe("resuming the agent after an approved write", () => {
     session.turn = { state: "responding.writing" };
     env.confirm.mockResolvedValue({ approved: true, status: "failed", resume: RESUME });
     await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(resend).not.toHaveBeenCalled();
+    session.turn = { state: "done", saved: "server" };
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps waiting when a turn starts between the idle check and the resume send", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    session.turn = { state: "responding.writing" };
     await settled();
     expect(resend).not.toHaveBeenCalled();
     session.turn = { state: "done", saved: "server" };

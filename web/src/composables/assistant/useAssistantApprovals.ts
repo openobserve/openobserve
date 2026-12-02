@@ -72,6 +72,9 @@ export const DECIDING_REREAD_MS = [2_000, 5_000, 15_000, 40_000, 70_000] as cons
 /** A resume refused as `turn_busy` goes once more when the running turn ends, or after this if no turn shows here. */
 export const RESUME_RETRY_MS = 15_000;
 
+// Only an approved MCP write gets a follow-up turn from o2-ai.
+const RESUMABLE: ReadonlySet<ApprovalBlockData["kind"]> = new Set(["create", "update", "delete"]);
+
 /** A keydown this recent made the decision a keyboard one (`ai_approval_decided.input`). */
 const KEYBOARD_INPUT_MS = 1_000;
 
@@ -313,7 +316,7 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
     const promise = deps
       .dispatch(sid, { kind: "approval", decision: wire, approvalId: id })
       .then((result) => {
-        resume = result.ok ? (result.detail as ApprovalDetail | undefined)?.resume : undefined;
+        resume = (result.detail as Partial<ApprovalDetail> | undefined)?.resume;
         return settle(sid, id, { wire, asked: decision, state, until }, result, card);
       })
       .then((result) => {
@@ -419,11 +422,23 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
       const ending = card?.ending;
       if (!ending || ending === "unknown")
         return rereadDeciding(sid, id, turnId, kind, attempt + 1);
+      if (ending === "approved_elsewhere" && outcome.decision?.approved && RESUMABLE.has(kind))
+        await recoverResume(sid, id, outcome.decision);
+      if (approvalOutcomeOf(sessionOf(sid), id).outcome?.state !== "deciding") return;
       deps.annotate(sid, approvalAnnotationKey(id), {
         approvalOutcome: { state: ending, at: deps.now() },
       });
     }, delay);
     timers.set(key, timer);
+  };
+
+  // This tab's approve may be the one that ran, so the server is asked once for its unspent resume.
+  const recoverResume = async (sid: Sid, id: string, decision: ApprovalDecision) => {
+    if (followUps.resuming(id)) return;
+    const action = { kind: "approval", decision, approvalId: id, recover: true } as const;
+    const result = await deps.dispatch(sid, action).catch(() => null);
+    const resume = (result?.detail as Partial<ApprovalDetail> | undefined)?.resume;
+    if (resume) followUps.resume(sid, id, resume);
   };
 
   const rereadLater = (key: string, types: string[]) => {
@@ -841,6 +856,8 @@ function createFollowUps(
   ): void;
   /** The approved write's follow-up turn, once per card, in the card's own chat. */
   resume(sid: Sid, id: string, resume: ApprovalResume): void;
+  /** Whether this tab already took the card's follow-up turn. */
+  resuming(approvalId: string): boolean;
   dispose(): void;
 } {
   const waiting = new Set<() => void>();
@@ -850,7 +867,13 @@ function createFollowUps(
       const turn = sessionOf(sid)?.turn;
       return !turn || turn.state === "idle" || isTerminal(turn);
     };
-    const later = () => setTimeout(() => sessionOf(sid) && send(), 0);
+    // A turn may start before the deferred send runs; a send then would only join that turn.
+    const later = () =>
+      setTimeout(() => {
+        if (!sessionOf(sid)) return;
+        if (idle()) send();
+        else afterTurn(sid, send);
+      }, 0);
     if (idle()) return void later();
     const stop = watch(
       () => sessionOf(sid)?.turn.state,
@@ -900,6 +923,7 @@ function createFollowUps(
       })
       .catch(() => undefined);
   return {
+    resuming: (approvalId) => resumed.has(approvalId),
     resume(sid, id, resume) {
       if (resumed.has(resume.approvalId)) return;
       resumed.add(resume.approvalId);

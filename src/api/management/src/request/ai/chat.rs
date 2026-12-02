@@ -3417,9 +3417,8 @@ pub async fn confirm_action(
                         status == StatusCode::CONFLICT && conflict_decided(&response_body);
                     if decided {
                         record_known_decision(&org_id, &response_body).await;
-                    } else {
-                        release_claim(&org_id, deciding.as_deref()).await;
                     }
+                    release_claim(&org_id, deciding.as_deref()).await;
                     if let Some(row) = stored.as_ref().filter(|row| !decided && is_decided(row)) {
                         return already_decided(row);
                     }
@@ -3433,13 +3432,9 @@ pub async fn confirm_action(
                     stored: stored.as_ref(),
                 };
                 let answer = relay_confirm_answer(&answered, &response_body).await;
-                // A chat-wide claim must not block the chat's next card once this one is decided.
-                if deciding
-                    .as_deref()
-                    .is_some_and(|key| key.starts_with(SESSION_CLAIM_PREFIX))
-                {
-                    release_claim(&org_id, deciding.as_deref()).await;
-                }
+                // o2-ai now refuses the decided card, so a retry after a lost answer can reach it
+                // for its resume.
+                release_claim(&org_id, deciding.as_deref()).await;
                 answer
             }
             Ok(Err(e)) if is_timeout(&e) => confirm_timed_out(),
