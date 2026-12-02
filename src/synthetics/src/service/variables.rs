@@ -2432,7 +2432,12 @@ fn rehydrate_all(checks: &mut [Synthetic], dek: &[u8]) {
 }
 
 /// The text a check's placeholders are read from, the same fields the probe substitutes.
+/// A script check reads only its target and `script.env`, never the source (design section 4.2).
 pub(crate) fn check_placeholder_text(check: &Synthetic) -> String {
+    if let Some(script) = config::meta::synthetics_script::script_of(&check.config) {
+        let env: Vec<String> = script.env.iter().map(|n| format!("{{{{{n}}}}}")).collect();
+        return format!("{} {}", check.target, env.join(" "));
+    }
     format!("{} {}", check.target, check.config)
 }
 
@@ -4221,5 +4226,25 @@ mod tests {
             GLOBAL.to_string(),
         );
         assert!(scan.users(&global_url).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+
+    // Design section 4.2: a script check references only its target and `script.env`.
+    #[test]
+    fn a_script_references_only_target_and_env() {
+        let check: Synthetic = serde_json::from_value(serde_json::json!({
+            "name": "s", "type": "browser", "target": "https://{{HOST}}/",
+            "config": {"runtime": "playwright-test", "steps": [],
+                "script": {"filename": "a.spec.ts", "source": "'{{IN_SOURCE}}'", "env": ["SHOP_PASS"]}}
+        }))
+        .unwrap();
+        let names = placeholder_names(&check_placeholder_text(&check));
+        assert!(names.contains("HOST"));
+        assert!(names.contains("SHOP_PASS"));
+        assert!(!names.contains("IN_SOURCE"));
     }
 }

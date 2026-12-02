@@ -1,0 +1,341 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+//! Server rules of Playwright script checks that run after save: the enqueue gate, the
+//! check again of the last editor's permission, and the save stamp.
+
+use std::{collections::BTreeSet, sync::OnceLock};
+
+use config::meta::{
+    synthetics::Synthetic,
+    synthetics_script::{self as script, ScriptRevision},
+};
+use infra::table::{
+    entity::synthetics_jobs::Model as JobModel, synthetics_agents, synthetics_environments,
+    synthetics_jobs, synthetics_locations, synthetics_variables,
+};
+
+use crate::{alerting::BoxFuture, job_api::JobCaller};
+
+/// "May this user create or edit a script check?" (design Q1). The server registers it,
+/// because the permission engine is not a dependency of this crate.
+pub type ScriptAuthorCheck = fn(org: &str, user: &str) -> BoxFuture<'static, bool>;
+
+/// "May this user read each of these environments (by name)?" (design section 6, rule 7).
+pub type ScriptSecretCheck =
+    fn(org: &str, user: &str, environments: Vec<String>) -> BoxFuture<'static, Option<String>>;
+
+static SCRIPT_AUTHOR_CHECK: OnceLock<ScriptAuthorCheck> = OnceLock::new();
+static SCRIPT_SECRET_CHECK: OnceLock<ScriptSecretCheck> = OnceLock::new();
+
+pub fn register_script_author_check(f: ScriptAuthorCheck) {
+    let _ = SCRIPT_AUTHOR_CHECK.set(f);
+}
+
+pub fn register_script_secret_check(f: ScriptSecretCheck) {
+    let _ = SCRIPT_SECRET_CHECK.set(f);
+}
+
+/// The Q1 permission of `user` in `org`. Fails closed on an enterprise build when nothing is
+/// registered. An empty user (a check that was never stamped) is refused.
+pub async fn script_author_allowed(org: &str, user: &str) -> bool {
+    if user.is_empty() {
+        return false;
+    }
+    match SCRIPT_AUTHOR_CHECK.get() {
+        Some(f) => f(org, user).await,
+        None => !cfg!(feature = "enterprise"),
+    }
+}
+
+/// Why a script check must not be queued now, or `None` when it may.
+///
+/// Checks, in order: the server flag and the Cloud build, every location gate, and the
+/// permission of the last editor. Each refusal is a run error, not a silent skip.
+pub async fn enqueue_refusal(org: &str, locations: &[String], updated_by: &str) -> Option<String> {
+    if cfg!(feature = "cloud") {
+        return Some(script::ERR_CLOUD.to_string());
+    }
+    if !synthetics_jobs::scripts_available() {
+        return Some(script::ERR_DISABLED.to_string());
+    }
+    for location in locations {
+        if let Err(e) = synthetics_locations::script_gate(org, location).await {
+            return Some(e);
+        }
+    }
+    if !script_author_allowed(org, updated_by).await {
+        return Some(script::ERR_EDITOR_LOST_PERMISSION.to_string());
+    }
+    None
+}
+
+/// Stamps `script_revision` on a script config from the signed-in user, and removes any value
+/// a request body sent. A non-script config loses the field.
+pub fn stamp_revision(config: &mut serde_json::Value, user: &str, now_us: i64) {
+    let Some(obj) = config.as_object_mut() else {
+        return;
+    };
+    obj.remove("script_revision");
+    if obj.get("runtime").and_then(|v| v.as_str()) != Some(script::RUNTIME_PLAYWRIGHT_TEST) {
+        return;
+    }
+    let sha = obj
+        .get("script")
+        .and_then(|s| s.get("source"))
+        .and_then(|s| s.as_str())
+        .map(script::source_sha256)
+        .unwrap_or_default();
+    let rev = ScriptRevision {
+        updated_by: user.to_string(),
+        updated_at: now_us,
+        sha256: sha,
+    };
+    if let Ok(v) = serde_json::to_value(rev) {
+        obj.insert("script_revision".to_string(), v);
+    }
+}
+
+/// Save-time rules that need the server: the flag, the Cloud block, the mode lock and the
+/// location gate. `stored_is_script` is `None` on create.
+pub async fn check_save(
+    org: &str,
+    config: &serde_json::Value,
+    locations: &[String],
+    stored_is_script: Option<bool>,
+) -> Result<(), String> {
+    let is_script = script::is_script_config(config);
+    if let Some(stored) = stored_is_script
+        && stored != is_script
+    {
+        return Err(script::ERR_MODE_LOCKED.to_string());
+    }
+    if !is_script {
+        return Ok(());
+    }
+    if cfg!(feature = "cloud") {
+        return Err(script::ERR_CLOUD.to_string());
+    }
+    if !synthetics_jobs::scripts_available() {
+        return Err(script::ERR_DISABLED.to_string());
+    }
+    for location in locations {
+        synthetics_locations::script_gate(org, location).await?;
+    }
+    Ok(())
+}
+
+/// A secret that reaches a script, and the environment that holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptSecret {
+    pub name: String,
+    pub environment: String,
+    pub is_global: bool,
+}
+
+/// The shared secrets that reach the script of `check`: names in `script.env` or in a target
+/// placeholder, in the global environment or one the check runs in. Empty for a recorded check.
+pub async fn script_secrets(check: &Synthetic) -> anyhow::Result<Vec<ScriptSecret>> {
+    let Some(source) = script::script_of(&check.config) else {
+        return Ok(Vec::new());
+    };
+    let names: Vec<String> = script::script_input_names(&check.target, &source)
+        .into_iter()
+        .collect();
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let conn = infra::db::get_orm_client_ro().await;
+    let rows = synthetics_variables::list_named(conn, &check.org_id, &names).await?;
+    let envs = synthetics_environments::list(conn, &check.org_id).await?;
+    let in_scope: BTreeSet<&str> = check.environments.iter().map(String::as_str).collect();
+    Ok(rows
+        .into_iter()
+        .filter(|row| row.kind == synthetics_variables::KIND_SECRET)
+        .filter_map(|row| {
+            let env = envs.iter().find(|e| e.id == row.env)?;
+            (env.is_global || in_scope.contains(env.id.as_str())).then(|| ScriptSecret {
+                name: row.name,
+                environment: env.name.clone(),
+                is_global: env.is_global,
+            })
+        })
+        .collect())
+}
+
+/// Why `user` may not expose the secrets of this script check, or `None`. Global reads are open,
+/// as in the environment list; every other environment that holds one needs its GET.
+pub async fn secret_access_refusal(
+    check: &Synthetic,
+    user: &str,
+) -> anyhow::Result<Option<String>> {
+    let secrets = script_secrets(check).await?;
+    let environments: BTreeSet<String> = secrets
+        .iter()
+        .filter(|s| !s.is_global)
+        .map(|s| s.environment.clone())
+        .collect();
+    if environments.is_empty() {
+        return Ok(None);
+    }
+    let Some(f) = SCRIPT_SECRET_CHECK.get() else {
+        return Ok(cfg!(feature = "enterprise").then(|| script::ERR_NO_PERMISSION.to_string()));
+    };
+    let Some(denied) = f(&check.org_id, user, environments.into_iter().collect()).await else {
+        return Ok(None);
+    };
+    let names: Vec<&str> = secrets
+        .iter()
+        .filter(|s| s.environment == denied)
+        .map(|s| s.name.as_str())
+        .collect();
+    Ok(Some(format!(
+        "script: no read permission on environment '{denied}', which holds the secret {}",
+        names.join(", ")
+    )))
+}
+
+/// Why `caller` may not act on the script job `job` as `agent_id`, or `None` (design section 7,
+/// rule 15). Every refusal is a 403 and leaves the lease as it is.
+pub async fn holder_refusal(
+    job: &JobModel,
+    caller: &JobCaller,
+    agent_id: Option<&str>,
+    now_us: i64,
+) -> Result<Option<&'static str>, infra::errors::Error> {
+    let Some(agent_id) = agent_id.filter(|id| !id.is_empty()) else {
+        return Ok(Some("a script job needs agent_id"));
+    };
+    let JobCaller::Probe {
+        token_id: Some(token_id),
+        ..
+    } = caller
+    else {
+        return Ok(Some("a script job needs an agent token"));
+    };
+    if job.status != 1
+        || job.claimed_by.as_deref() != Some(agent_id)
+        || job.lease_expires_at.is_none_or(|t| t <= now_us)
+    {
+        return Ok(Some("the agent does not hold this job"));
+    }
+    let Some(agent) = synthetics_agents::get_cached(agent_id).await? else {
+        return Ok(Some("the agent does not hold this job"));
+    };
+    if agent.org_id != job.org_id || agent.location_id != job.location {
+        return Ok(Some("the agent is not at the location of this job"));
+    }
+    synthetics_agents::script_agent_refusal(&agent, token_id).await
+}
+
+/// Every script input name of the org (design section 6, rule 6).
+pub async fn script_input_names_of_org(org: &str) -> anyhow::Result<BTreeSet<String>> {
+    let conn = infra::db::get_orm_client_ro().await;
+    Ok(infra::table::synthetics_checks::script_input_names(conn, org).await?)
+}
+
+/// Deletes every artifact of a script check, after the check is gone.
+pub async fn purge_artifacts(org: &str, check_id: &str) {
+    let prefix = format!("synthetics/{org}/{check_id}/");
+    match infra::storage::del_org_prefix_strict(org, &prefix).await {
+        Ok(n) => tracing::info!(
+            org,
+            check_id,
+            deleted = n,
+            "[synthetics] script artifacts deleted"
+        ),
+        Err(e) => tracing::error!(org, check_id, "[synthetics] script artifact delete: {e}"),
+    }
+}
+
+/// Logged once at startup: how many enabled script checks will run when the flag is on.
+pub async fn log_enabled_script_checks() {
+    let conn = infra::db::get_orm_client_ro().await;
+    match infra::table::synthetics_checks::count_enabled_script_checks(conn).await {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!(
+            enabled_script_checks = n,
+            scripts_enabled = synthetics_jobs::scripts_available(),
+            "[synthetics] {n} enabled Playwright script checks exist; with \
+             ZO_SYNTHETICS_SCRIPTS_ENABLED on they run on their schedule"
+        ),
+        Err(e) => tracing::error!("[synthetics] count script checks: {e}"),
+    }
+    #[cfg(feature = "cloud")]
+    if config::get_config().synthetics.scripts_enabled {
+        tracing::warn!(
+            "[synthetics] ZO_SYNTHETICS_SCRIPTS_ENABLED is ignored on OpenObserve Cloud"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // AC 75: a request body cannot set `script_revision`; the server stamps it.
+    #[test]
+    fn stamp_overwrites_a_body_value() {
+        let mut cfg = serde_json::json!({
+            "runtime": "playwright-test",
+            "script": {"filename": "a.spec.ts", "source": "x"},
+            "script_revision": {"updated_by": "evil@x", "updated_at": 1, "sha256": "00"}
+        });
+        stamp_revision(&mut cfg, "alice@x", 42);
+        let rev = &cfg["script_revision"];
+        assert_eq!(rev["updated_by"], "alice@x");
+        assert_eq!(rev["updated_at"], 42);
+        assert_eq!(rev["sha256"], script::source_sha256("x"));
+        let mut recorded = serde_json::json!({"steps": [], "script_revision": {"updated_by": "e"}});
+        stamp_revision(&mut recorded, "alice@x", 1);
+        assert!(recorded.get("script_revision").is_none());
+    }
+
+    // AC 62: the mode cannot change after save.
+    #[tokio::test]
+    async fn mode_is_locked_after_save() {
+        let script_cfg = serde_json::json!({"runtime": "playwright-test"});
+        let steps_cfg = serde_json::json!({"steps": []});
+        assert_eq!(
+            check_save("o", &script_cfg, &[], Some(false))
+                .await
+                .unwrap_err(),
+            script::ERR_MODE_LOCKED
+        );
+        assert_eq!(
+            check_save("o", &steps_cfg, &[], Some(true))
+                .await
+                .unwrap_err(),
+            script::ERR_MODE_LOCKED
+        );
+        assert!(check_save("o", &steps_cfg, &[], Some(false)).await.is_ok());
+    }
+
+    // AC 29: with the flag off, a script save is refused.
+    #[tokio::test]
+    async fn flag_off_refuses_a_script_save() {
+        if synthetics_jobs::scripts_available() {
+            return;
+        }
+        let script_cfg = serde_json::json!({"runtime": "playwright-test"});
+        let err = check_save("o", &script_cfg, &[], None).await.unwrap_err();
+        assert!(err == script::ERR_DISABLED || err == script::ERR_CLOUD);
+    }
+
+    #[tokio::test]
+    async fn an_unstamped_editor_is_refused() {
+        assert!(!script_author_allowed("o", "").await);
+    }
+}

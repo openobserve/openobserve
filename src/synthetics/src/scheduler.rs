@@ -486,6 +486,27 @@ pub async fn run(stop: crate::StopToken) {
                 continue;
             }
 
+            // ---- Script gate (design section 7, rules 2 and 16) ------------------
+            //
+            // Flag, Cloud build, every location gate and the last editor's permission.
+            // A refusal is a run error with an alerting `error_source`, and no job.
+            if let Some(due) = &synthetic.script
+                && let Some(reason) = crate::scripts::enqueue_refusal(
+                    &synthetic.org_id,
+                    &synthetic.locations,
+                    &due.updated_by,
+                )
+                .await
+            {
+                tracing::warn!(
+                    synthetics_id = %synthetic.id,
+                    org_id = %synthetic.org_id,
+                    "[synthetics scheduler] script check not queued: {reason}"
+                );
+                report_script_refusal(&synthetic, scheduled_ts, now_us, &reason).await;
+                continue;
+            }
+
             // ---- Pass 1: venue, then gate, then plan -------------------------
             //
             // Two passes because `insert_run` stamps `job_count` and a run is
@@ -602,6 +623,7 @@ pub async fn run(stop: crate::StopToken) {
                     .and_then(|v| v.as_str().map(str::to_owned))
                     .unwrap_or_default(),
                 confirm_of: None,
+                script_lease_secs: synthetic.script.as_ref().map(|d| d.lease_secs),
             })
             .unwrap_or_else(|_| "{}".to_string());
 
@@ -835,6 +857,10 @@ async fn enqueue_planned(
             // must not reprice dispatched work (§4.4.1, E5).
             steps_configured: synthetic.steps_configured,
             metadata: run.metadata,
+            runtime: synthetic
+                .script
+                .as_ref()
+                .map(|_| config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST),
         };
         match synthetics_jobs::enqueue(db, p).await {
             Ok(job_id) if !job_id.is_empty() => {
@@ -1039,6 +1065,64 @@ async fn report_gate_skips(
         )
         .await;
     }
+}
+
+/// Records one error row per location of a script check that may not run now.
+async fn report_script_refusal(
+    synthetic: &synthetics_checks::DueCheck,
+    scheduled_ts: i64,
+    now_us: i64,
+    reason: &str,
+) {
+    let ingest_token = match org_ingestion_tokens::find_default_enabled(&synthetic.org_id).await {
+        Ok(Some(t)) => t.token,
+        _ => {
+            tracing::warn!(
+                org_id = %synthetic.org_id,
+                "[synthetics scheduler] no ingest token, the script refusal was not recorded"
+            );
+            return;
+        }
+    };
+    let api_endpoint = config::meta::synthetics::api_endpoint();
+    let client = reqwest::Client::new();
+    for location in &synthetic.locations {
+        let result = script_refusal_record(synthetic, location, scheduled_ts, now_us, reason);
+        post_json(
+            &client,
+            &format!(
+                "{api_endpoint}/api/{}/synthetics_results/_json",
+                synthetic.org_id
+            ),
+            &ingest_token,
+            &result,
+            &synthetic.id,
+        )
+        .await;
+    }
+}
+
+fn script_refusal_record(
+    synthetic: &synthetics_checks::DueCheck,
+    location: &str,
+    scheduled_ts: i64,
+    now_us: i64,
+    reason: &str,
+) -> serde_json::Value {
+    let mut rec = quota_result_record(
+        synthetic,
+        location,
+        scheduled_ts,
+        now_us,
+        crate::alerting::ERROR_SOURCE_CONFIG,
+    );
+    if let Some(row) = rec.get_mut(0) {
+        row["error"] = serde_json::Value::String(reason.to_string());
+        row["runtime"] = serde_json::Value::String(
+            config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST.into(),
+        );
+    }
+    rec
 }
 
 /// A lapsed trial does not un-lapse; an exhausted grant re-opens on subscribe or a raised limit.
@@ -2330,6 +2414,7 @@ mod pool_gate_tests {
 
     fn due_check() -> DueCheck {
         DueCheck {
+            script: None,
             id: "chk_1".to_string(),
             name: "checkout journey".to_string(),
             org_id: "acme".to_string(),
@@ -2362,6 +2447,7 @@ mod pool_gate_tests {
     #[tokio::test]
     async fn test_scheduler_skips_checks_of_inactive_orgs() {
         let of_org = |id: &str, org_id: &str| DueCheck {
+            script: None,
             id: id.to_string(),
             org_id: org_id.to_string(),
             ..due_check()
@@ -2391,6 +2477,7 @@ mod pool_gate_tests {
     #[tokio::test]
     async fn test_scheduler_keeps_checks_of_an_unreadable_org_for_a_retry() {
         let of_org = |id: &str, org_id: &str| DueCheck {
+            script: None,
             id: id.to_string(),
             org_id: org_id.to_string(),
             ..due_check()

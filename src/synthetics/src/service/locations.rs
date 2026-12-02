@@ -18,6 +18,10 @@ pub(crate) fn agent_liveness_window_us() -> i64 {
     config::get_config().synthetics.agent_stale_secs.max(1) * 1_000_000
 }
 
+fn is_zero(v: &usize) -> bool {
+    *v == 0
+}
+
 /// `skip_serializing_if` for flags that are absent unless set — keeps a field
 /// added for super cluster out of a single-region deployment's payload.
 fn is_false(v: &bool) -> bool {
@@ -75,6 +79,25 @@ pub struct LocationEntry {
     /// Σ 60/interval_secs over the enabled synthetics above.
     pub checks_per_min: f64,
     pub in_use: bool,
+    /// Live agents that may run scripts: `browser-script`, approved, alone on their token.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub script_agents: usize,
+    /// Live agents that advertise `browser-script` and wait for an admin approval.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub script_agents_waiting: usize,
+    /// A live agent registered `requires_signature: true`.
+    #[serde(skip_serializing_if = "is_false")]
+    pub requires_signature: bool,
+    /// Playwright versions of the live agents, with how many agents run each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub playwright_versions: Vec<PlaywrightVersionCount>,
+}
+
+/// One Playwright version and the number of live agents that run it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PlaywrightVersionCount {
+    pub version: String,
+    pub agents: usize,
 }
 
 /// Capabilities response sourced from the location registry.
@@ -83,6 +106,26 @@ pub struct SyntheticsCapabilitiesV2 {
     pub locations: Vec<LocationEntry>,
     pub browsers: Vec<String>,
     pub devices: Vec<config::meta::synthetics::SyntheticsDevice>,
+    /// Script mode of this server and caller; the handler sets `can_author`.
+    pub scripts: ScriptsInfo,
+}
+
+/// `scripts` of the capabilities response.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ScriptsInfo {
+    pub enabled: bool,
+    pub can_author: bool,
+    pub runner_version: String,
+}
+
+impl Default for ScriptsInfo {
+    fn default() -> Self {
+        Self {
+            enabled: !cfg!(feature = "cloud") && infra::table::synthetics_jobs::scripts_available(),
+            can_author: false,
+            runner_version: config::meta::synthetics_script::PLAYWRIGHT_RUNNER_VERSION.to_string(),
+        }
+    }
 }
 
 // NOTE: there is deliberately no env-based location seeding. The
@@ -150,6 +193,7 @@ pub async fn list_locations_for_org(
         locations,
         browsers: caps.browsers,
         devices: caps.devices,
+        scripts: ScriptsInfo::default(),
     })
 }
 
@@ -261,6 +305,7 @@ pub(crate) fn location_entry(
     }
 
     let newest = agents.iter().max_by_key(|a| a.last_seen_at);
+    let scripts = script_agent_counts(agents, &live);
     // Reads the same flag the publishes guard on, and publishes nothing: it
     // decides whether a location's missing agent rows are evidence or just this
     // region's blind spot. Spelled out here rather than hidden behind a helper
@@ -309,7 +354,62 @@ pub(crate) fn location_entry(
         checks_count: referencing.len(),
         checks_per_min: (checks_per_min * 100.0).round() / 100.0,
         in_use,
+        script_agents: scripts.ready,
+        script_agents_waiting: scripts.waiting,
+        requires_signature: scripts.requires_signature,
+        playwright_versions: scripts.versions,
     }
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct ScriptAgentCounts {
+    ready: usize,
+    waiting: usize,
+    requires_signature: bool,
+    versions: Vec<PlaywrightVersionCount>,
+}
+
+/// Script fields of a location entry. A token shared by two agents of the location leases no
+/// script job, so neither agent counts as ready.
+fn script_agent_counts(
+    agents: &[synthetics_agents::SyntheticsAgentRecord],
+    live: &[&synthetics_agents::SyntheticsAgentRecord],
+) -> ScriptAgentCounts {
+    use config::meta::synthetics_script::caps_advertise_scripts;
+    let shared = |token: &Option<String>| {
+        token.is_some() && agents.iter().filter(|a| &a.token_id == token).count() > 1
+    };
+    let mut out = ScriptAgentCounts::default();
+    let mut versions = std::collections::BTreeMap::<String, usize>::new();
+    for agent in live {
+        let caps = agent.capabilities.as_ref();
+        if caps
+            .and_then(|c| c.get("requires_signature"))
+            .and_then(|v| v.as_bool())
+            == Some(true)
+        {
+            out.requires_signature = true;
+        }
+        if let Some(v) = caps
+            .and_then(|c| c.get("playwright_version"))
+            .and_then(|v| v.as_str())
+        {
+            *versions.entry(v.to_string()).or_default() += 1;
+        }
+        if !caps_advertise_scripts(caps) {
+            continue;
+        }
+        if !agent.script_approval_holds() {
+            out.waiting += 1;
+        } else if !shared(&agent.token_id) {
+            out.ready += 1;
+        }
+    }
+    out.versions = versions
+        .into_iter()
+        .map(|(version, agents)| PlaywrightVersionCount { version, agents })
+        .collect();
+    out
 }
 
 // ── Location CRUD ─────────────────────────────────────────────────────────────
@@ -532,6 +632,17 @@ pub struct LocationAgentInfo {
     /// absent when nothing shows it lacks `runner_contract=1`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runner_contract: Option<u8>,
+    /// The admin approval for scripts, valid only while the agent keeps the approved token.
+    pub scripts_approved: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scripts_approved_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scripts_approved_at: Option<i64>,
+    /// Another agent of the org registered with the same token, so no script job is leased.
+    pub shared_token: bool,
+    /// `probe` or `script_agent`; absent when the token row is gone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_kind: Option<String>,
 }
 
 /// One synthetic assigned to the location, for the detail page's checks table.
@@ -557,6 +668,8 @@ pub struct LocationDetail {
     /// Install command for private rows; withheld without PUT on the default folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub install: Option<String>,
+    /// The caller is an org admin and may approve agents for scripts; the handler sets it.
+    pub can_approve_scripts: bool,
 }
 
 pub async fn location_detail(org_id: &str, id: &str) -> anyhow::Result<LocationDetail> {
@@ -581,6 +694,16 @@ pub async fn location_detail(org_id: &str, id: &str) -> anyhow::Result<LocationD
     let now = config::utils::time::now_micros();
     let window = agent_liveness_window_us();
     let tokenless = tokenless_resolves(agents.iter().map(|a| a.id.clone())).await;
+    let token_counts = synthetics_agents::count_by_token(org_id)
+        .await
+        .unwrap_or_default();
+    let token_kinds: HashMap<String, String> =
+        infra::table::synthetics_probe_tokens::list_by_org(org_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| (t.id, t.kind))
+            .collect();
     let agent_infos = agents
         .iter()
         .map(|a| LocationAgentInfo {
@@ -592,6 +715,17 @@ pub async fn location_detail(org_id: &str, id: &str) -> anyhow::Result<LocationD
             created_at: a.created_at,
             live: now - a.last_seen_at <= window,
             runner_contract: observed_runner_contract(tokenless.get(&a.id).copied(), now),
+            scripts_approved: a.script_approval_holds(),
+            scripts_approved_by: a.scripts_approved_by.clone(),
+            scripts_approved_at: a.scripts_approved_at,
+            shared_token: a
+                .token_id
+                .as_ref()
+                .is_some_and(|t| token_counts.get(t).copied().unwrap_or(0) > 1),
+            token_kind: a
+                .token_id
+                .as_ref()
+                .and_then(|t| token_kinds.get(t).cloned()),
         })
         .collect();
     let check_summaries = checks
@@ -612,6 +746,7 @@ pub async fn location_detail(org_id: &str, id: &str) -> anyhow::Result<LocationD
         agents: agent_infos,
         checks: check_summaries,
         install,
+        can_approve_scripts: false,
     })
 }
 
@@ -912,6 +1047,11 @@ mod tests {
             created_at: 0,
             live: true,
             runner_contract,
+            scripts_approved: false,
+            scripts_approved_by: None,
+            scripts_approved_at: None,
+            shared_token: false,
+            token_kind: None,
         };
         let unknown = serde_json::to_value(info(None)).unwrap();
         assert!(unknown.get("runner_contract").is_none(), "{unknown}");
@@ -947,6 +1087,10 @@ mod tests {
             checks_count: 0,
             checks_per_min: 0.0,
             in_use: false,
+            script_agents: 0,
+            script_agents_waiting: 0,
+            requires_signature: false,
+            playwright_versions: vec![],
         };
 
         let known = serde_json::to_value(entry(LiveStatus {
@@ -976,6 +1120,59 @@ mod tests {
         assert_eq!(
             unknown.get("live_status_unknown").and_then(|v| v.as_bool()),
             Some(true)
+        );
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+
+    fn agent(
+        token: &str,
+        caps: serde_json::Value,
+        approved: bool,
+    ) -> synthetics_agents::SyntheticsAgentRecord {
+        let mut a = synthetics_agents::SyntheticsAgentRecord::new_registration(
+            config::ider::ksuid(),
+            "o".into(),
+            "l".into(),
+            config::ider::ksuid(),
+            None,
+            Some(caps),
+            Some(token.into()),
+            1,
+        );
+        if approved {
+            a.scripts_approved = true;
+            a.scripts_approved_token_id = Some(token.into());
+        }
+        a
+    }
+
+    // AC 80 (location part): waiting, ready and shared-token agents are counted apart.
+    #[test]
+    fn script_agents_are_counted_by_approval_and_token() {
+        let caps = serde_json::json!({"types": ["browser", "browser-script"],
+            "requires_signature": true, "playwright_version": "1.62.1"});
+        let agents = vec![
+            agent("t1", caps.clone(), true),
+            agent("t2", caps.clone(), false),
+            agent("t3", caps.clone(), true),
+            agent("t3", caps.clone(), true),
+            agent("t4", serde_json::json!({"types": ["browser"]}), true),
+        ];
+        let live: Vec<_> = agents.iter().collect();
+        let counts = script_agent_counts(&agents, &live);
+        assert_eq!(counts.ready, 1);
+        assert_eq!(counts.waiting, 1);
+        assert!(counts.requires_signature);
+        assert_eq!(
+            counts.versions,
+            vec![PlaywrightVersionCount {
+                version: "1.62.1".into(),
+                agents: 4
+            }]
         );
     }
 }

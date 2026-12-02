@@ -296,6 +296,7 @@ impl Store {
             claimed_by: Set(Some(claimed_by.into())),
             claimed_at: Set(Some(now)),
             lease_expires_at: Set(Some(now + 30 * DAY_US)),
+            runtime: Set(None),
             dispatch_attempts: Set(1),
             run_id: Set(run_id),
             browser_devices: Set(None),
@@ -341,6 +342,7 @@ impl Store {
         caller_token: Option<&str>,
     ) -> anyhow::Result<job_api::ResolveResponse> {
         let req = ResolveRequest {
+            agent_id: None,
             job_id: job_id.to_owned(),
             lease_token: token.map(|t| PresentedLease::new(t.to_owned())),
         };
@@ -387,6 +389,7 @@ impl Store {
             created_by: "user".into(),
             created_at,
             updated_at: created_at,
+            kind: config::meta::synthetics_script::TOKEN_KIND_PROBE.to_owned(),
         })
         .await
         .unwrap();
@@ -397,17 +400,16 @@ impl Store {
     async fn agent_with_token(&self, token_created_at: i64) -> (String, String) {
         let token_id = self.token(token_created_at).await;
         let id = ksuid();
-        synthetics_agents::register(&SyntheticsAgentRecord {
-            id: id.clone(),
-            org_id: self.org.clone(),
-            location_id: self.public.clone(),
-            name: id.clone(),
-            version: None,
-            capabilities: None,
-            token_id: Some(token_id.clone()),
-            last_seen_at: 1,
-            created_at: 1,
-        })
+        synthetics_agents::register(&SyntheticsAgentRecord::new_registration(
+            id.clone(),
+            self.org.clone(),
+            self.public.clone(),
+            id.clone(),
+            None,
+            None,
+            Some(token_id.clone()),
+            1,
+        ))
         .await
         .unwrap();
         (id, token_id)

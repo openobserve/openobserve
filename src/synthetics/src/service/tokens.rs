@@ -22,6 +22,8 @@ pub struct AgentTokenInfo {
     pub agents: i64,
     pub created_by: String,
     pub created_at: i64,
+    /// `probe` or `script_agent`.
+    pub kind: String,
 }
 
 /// A token value: returned only by create, rotate and the strict-admin view.
@@ -53,6 +55,7 @@ pub async fn list_agent_tokens(org_id: &str) -> anyhow::Result<Vec<AgentTokenInf
                 agents,
                 created_by: t.created_by,
                 created_at: t.created_at,
+                kind: t.kind,
             }
         })
         .collect())
@@ -62,8 +65,10 @@ pub async fn view_agent_token(
     org_id: &str,
     name: &str,
 ) -> anyhow::Result<Option<AgentTokenSecret>> {
+    // A script_agent value is shown once at create and never again.
     Ok(probe_tokens::view_by_name(org_id, name)
         .await?
+        .filter(|record| !record.is_script_agent())
         .map(|record| AgentTokenSecret {
             name: record.name,
             token: record.token,
@@ -79,8 +84,23 @@ pub async fn create_agent_token(
     org_id: &str,
     name: &str,
     created_by: &str,
+    kind: &str,
 ) -> anyhow::Result<AgentTokenSecret> {
+    use config::meta::synthetics_script::{TOKEN_KIND_PROBE, TOKEN_KIND_SCRIPT_AGENT};
     use infra::table::synthetics_probe_tokens as tokens;
+    let kind = match kind {
+        "" | TOKEN_KIND_PROBE => TOKEN_KIND_PROBE,
+        TOKEN_KIND_SCRIPT_AGENT => {
+            if cfg!(feature = "cloud") {
+                anyhow::bail!(config::meta::synthetics_script::ERR_CLOUD);
+            }
+            if !infra::table::synthetics_jobs::scripts_available() {
+                anyhow::bail!(config::meta::synthetics_script::ERR_DISABLED);
+            }
+            TOKEN_KIND_SCRIPT_AGENT
+        }
+        other => anyhow::bail!("unknown token kind {other:?}"),
+    };
     let name = name.trim();
     if name.is_empty() {
         anyhow::bail!("token name is required");
@@ -103,6 +123,7 @@ pub async fn create_agent_token(
         created_by: created_by.to_string(),
         created_at: now,
         updated_at: now,
+        kind: kind.to_owned(),
     };
     tokens::add(&record).await?;
     // `find_global` is the auth middleware's lookup and it has no org filter and
@@ -155,6 +176,7 @@ pub async fn rotate_agent_token(
         created_by: created_by.to_string(),
         created_at: now,
         updated_at: now,
+        kind: config::meta::synthetics_script::TOKEN_KIND_PROBE.to_owned(),
     };
     tokens::add(&record).await?;
     tokens::set_default(org_id, &name).await?;
@@ -290,7 +312,9 @@ mod tests {
         publish_capabilities(LEVEL_STORE).await;
 
         let minted = probe_tokens::create_for_org(ORG, "system").await.unwrap();
-        let bad_hash = create_agent_token(ORG, "bad-hash", "admin").await.unwrap();
+        let bad_hash = create_agent_token(ORG, "bad-hash", "admin", "probe")
+            .await
+            .unwrap();
         let bad_ciphertext = rotate_agent_token(ORG, Some("old-default".into()), "admin")
             .await
             .unwrap();
@@ -335,7 +359,9 @@ mod tests {
         assert!(bad_hash_row.token_sha256 == probe_tokens::token_sha256("wrong"));
         assert!(bad_hash_row.token_ref.is_none());
 
-        let created = create_agent_token(ORG, "sealed", "admin").await.unwrap();
+        let created = create_agent_token(ORG, "sealed", "admin", "probe")
+            .await
+            .unwrap();
         let rotated = rotate_agent_token(ORG, Some("new-default".into()), "admin")
             .await
             .unwrap();
@@ -437,6 +463,7 @@ mod tests {
             created_by: Set("legacy".into()),
             created_at: Set(1),
             updated_at: Set(1),
+            kind: Set("probe".into()),
         })
         .exec(get_orm_client_rw().await)
         .await
