@@ -98,12 +98,11 @@ pub async fn send_report(
     {
         Ok(res) => res,
         Err(e) => {
-            log::error!("Error generating pdf for report {org_id}/{report_name}: {e}");
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(HttpResponse::internal_server_error(e.to_string())),
-            )
-                .into_response();
+            log::error!(
+                "Error generating pdf for report {org_id}/{report_name}: {}",
+                error_chain_text(&e)
+            );
+            return internal_error_response(&e);
         }
     };
 
@@ -142,12 +141,11 @@ pub async fn send_report(
         )
             .into_response(),
         Err(e) => {
-            log::error!("Error sending emails to recipients: {e}");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(HttpResponse::internal_server_error(e.to_string())),
-            )
-                .into_response()
+            log::error!(
+                "Error sending emails to recipients: {}",
+                error_chain_text(&e)
+            );
+            internal_error_response(&e)
         }
     }
 }
@@ -179,6 +177,27 @@ async fn require_shared_secret(secret: &str, request: Request, next: Next) -> Re
     } else {
         StatusCode::UNAUTHORIZED.into_response()
     }
+}
+
+fn internal_error_response(e: &anyhow::Error) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(HttpResponse::internal_server_error(error_chain_text(e))),
+    )
+        .into_response()
+}
+
+/// The whole chain like `{e:#}`, minus a cause whose text repeats the one before it:
+/// chromiumoxide's `#[error("{0}")]` variants also return the inner error as their source.
+fn error_chain_text(e: &anyhow::Error) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for cause in e.chain() {
+        let text = cause.to_string();
+        if parts.last() != Some(&text) {
+            parts.push(text);
+        }
+    }
+    parts.join(": ")
 }
 
 #[cfg(test)]
@@ -301,6 +320,39 @@ mod tests {
         let partial =
             serde_json::to_value(HttpResponse::success("ok".into()).with_partial(true)).unwrap();
         assert_eq!(partial["partial"], serde_json::json!(true));
+    }
+
+    async fn response_message(e: &anyhow::Error) -> String {
+        let resp = internal_error_response(e);
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice::<HttpResponse>(&body)
+            .unwrap()
+            .message
+    }
+
+    #[tokio::test]
+    async fn test_internal_error_response_keeps_the_cause_after_the_step() {
+        let e = anyhow::anyhow!("Error -32603: Internal error").context("headless: print pdf");
+        assert_eq!(
+            response_message(&e).await,
+            "headless: print pdf: Error -32603: Internal error"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_internal_error_response_prints_a_cause_repeated_by_its_source_once() {
+        let cdp = chromiumoxide::error::CdpError::Chrome(chromiumoxide::types::Error {
+            code: -32603,
+            message: "Internal error".into(),
+        });
+        let e = anyhow::Error::new(cdp).context("headless: print pdf");
+        assert_eq!(
+            response_message(&e).await,
+            "headless: print pdf: Error -32603: Internal error"
+        );
     }
 
     #[test]
