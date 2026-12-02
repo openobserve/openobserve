@@ -1670,6 +1670,7 @@
     "drillDown": "Drill down",
     "drillDownUnavailableInSqlMode": "Drill down is not available in SQL mode",
     "drillDownSqlModeDescription": "Drill down compares dimension values across the events of your search. Turn off SQL mode to use it; the SQL query is cleared.",
+    "drillDownSqlModeDescriptionKept": "Drill down compares field values across the spans of your search. Turn off SQL mode to use it; your SQL is kept.",
     "drillDownTurnOffSqlMode": "Turn off SQL mode",
     "drillDownRunTitle": "Run a query to start Drill down",
     "drillDownRunDescription": "Drill down compares dimension values across the events of your search. Run a query to load them.",

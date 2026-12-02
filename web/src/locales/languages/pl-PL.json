@@ -1670,6 +1670,7 @@
     "drillDown": "Drążenie danych",
     "drillDownUnavailableInSqlMode": "Drążenie danych nie jest dostępne w trybie SQL",
     "drillDownSqlModeDescription": "Drill down porównuje wartości wymiarów w zdarzeniach wyszukiwania. Wyłącz tryb SQL, aby z niego korzystać; zapytanie SQL zostanie wyczyszczone.",
+    "drillDownSqlModeDescriptionKept": "Drill down porównuje wartości pól w spanach wyszukiwania. Wyłącz tryb SQL, aby go użyć; Twoje zapytanie SQL zostanie zachowane.",
     "drillDownTurnOffSqlMode": "Wyłącz tryb SQL",
     "drillDownRunTitle": "Uruchom zapytanie, aby rozpocząć drążenie szczegółów",
     "drillDownRunDescription": "Drążenie szczegółów porównuje wartości wymiarów w zdarzeniach z Twojego wyszukiwania. Uruchom zapytanie, aby je wczytać.",

@@ -1670,6 +1670,7 @@
     "drillDown": "Drill down",
     "drillDownUnavailableInSqlMode": "Drill down is not available in SQL mode",
     "drillDownSqlModeDescription": "การเจาะลึกจะเปรียบเทียบค่าของมิติข้ามเหตุการณ์ในผลการค้นหาของคุณ ปิดโหมด SQL เพื่อใช้งาน คุณสมบัตินี้ เนื่องจากคิวรี SQL จะถูกล้าง",
+    "drillDownSqlModeDescriptionKept": "การเจาะลึกเปรียบเทียบค่าฟิลด์ในสแปนของการค้นหาของคุณ ปิดโหมด SQL เพื่อใช้งาน SQL ของคุณจะถูกเก็บไว้",
     "drillDownTurnOffSqlMode": "ปิดโหมด SQL",
     "drillDownRunTitle": "รันคิวรีเพื่อเริ่ม Drill down",
     "drillDownRunDescription": "Drill down จะเปรียบเทียบค่าของมิติข้ามเหตุการณ์ในการค้นหาของคุณ รันคิวรีเพื่อโหลดข้อมูล",

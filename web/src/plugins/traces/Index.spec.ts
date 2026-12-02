@@ -2792,6 +2792,31 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(mockSearchObj.data.queryResults).toBe(results);
     });
 
+    it("keeps the Drill down tab in SQL mode with the Logs unavailable state, and reopens it when SQL turns off", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      const closeDrillDown = vi.fn();
+      wrapper.vm.searchResultRef = { closeDrillDown };
+      wrapper.vm.drillDownActive = true;
+
+      mockSearchObj.meta.sqlMode = true;
+      wrapper.vm.onSqlModeChange(true);
+      await flushPromises();
+      expect(closeDrillDown).toHaveBeenCalledTimes(1);
+      expect(
+        wrapper.findComponent('[data-test="logs-search-bar"]').attributes("drill-down-active"),
+      ).toBe("true");
+      expect(wrapper.find('[data-test="traces-drill-down-sql-mode-text"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="logs-drill-down-stream-row"]').exists()).toBe(true);
+
+      mockSearchObj.meta.sqlMode = false;
+      wrapper.vm.onSqlModeChange(false);
+      await flushPromises();
+      expect(wrapper.find('[data-test="traces-drill-down-sql-mode-text"]').exists()).toBe(false);
+      expect(wrapper.vm.drillDownPending).toBe(true);
+    });
+
     it("hands SearchBar the Drill down tab state and keeps the results out of reach under it", async () => {
       wrapper = mountWithSearchBarStub();
       await flushPromises();

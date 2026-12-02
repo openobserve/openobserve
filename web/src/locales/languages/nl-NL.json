@@ -1670,6 +1670,7 @@
     "drillDown": "Inzoomen",
     "drillDownUnavailableInSqlMode": "Inzoomen is niet beschikbaar in SQL-modus",
     "drillDownSqlModeDescription": "Drill-down vergelijkt dimensiewaarden binnen de gebeurtenissen van je zoekopdracht. Schakel de SQL-modus uit om het te gebruiken; de SQL-query wordt gewist.",
+    "drillDownSqlModeDescriptionKept": "Drill-down vergelijkt veldwaarden over de spans van je zoekopdracht. Zet de SQL-modus uit om het te gebruiken; je SQL blijft bewaard.",
     "drillDownTurnOffSqlMode": "SQL-modus uitschakelen",
     "drillDownRunTitle": "Voer een query uit om Drill down te starten",
     "drillDownRunDescription": "Drill down vergelijkt dimensiewaarden over de gebeurtenissen van je zoekopdracht. Voer een query uit om ze te laden.",

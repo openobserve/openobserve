@@ -86,7 +86,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @filter-builder-growth="filterBuilderGrowth = $event"
               @drill-down="onDrillDownTab"
               :drill-down-analyzing="drillDownAnalyzing"
-              :drill-down-active="drillDownActive"
+              :drill-down-active="drillDownActive || drillDownHeldBySql"
               @cancel-drill-down="searchResultRef?.cancelDrillDown()"
               :assistant-set="assistantSet"
               @assistant-set-cleared="onAssistantSetCleared"
@@ -134,7 +134,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div
                 id="traces-drill-down-page"
                 class="bg-surface-panel absolute inset-0 z-20 hidden flex-col has-[>*]:flex"
-              />
+              >
+                <!-- Same unavailable state as the Logs Drill down tab, so SQL mode reads alike on both pages. -->
+                <template v-if="drillDownHeldBySql">
+                  <DrilldownStreamRow>
+                    <LogsDrillDownStreamSelect
+                      :streams="drillDownPickerStreams"
+                      :model-value="searchObj.data.stream.selectedStream.value ?? null"
+                      @update:model-value="onDrillDownStreamChange"
+                    />
+                  </DrilldownStreamRow>
+                  <OEmptyState
+                    class="min-h-0 flex-1"
+                    size="hero"
+                    :title="t('search.drillDownUnavailableInSqlMode')"
+                    :description="t('search.drillDownSqlModeDescriptionKept')"
+                    :action-label="t('search.drillDownTurnOffSqlMode')"
+                    action-id="turn-off-sql-mode"
+                    data-test="traces-drill-down-sql-mode-text"
+                    @action="turnOffSqlMode"
+                  />
+                </template>
+              </div>
               <!-- Note: Splitter max-height to be dynamically calculated with JS -->
               <OSplitter
                 :inert="drillDownActive || undefined"
@@ -539,6 +560,9 @@ import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import LogsDrillDownStreamSelect from "@/plugins/logs/LogsDrillDownStreamSelect.vue";
+import DrilldownStreamRow from "@/plugins/logs/drilldown/DrilldownStreamRow.vue";
+import type { PickerStream } from "@/composables/useStreamPickerOptions";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
 import TracesNoDataState from "@/plugins/traces/TracesNoDataState.vue";
 import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
@@ -662,6 +686,27 @@ const drillDownPending = ref(false);
 watch(drillDownActive, (active) => {
   if (active) drillDownPending.value = false;
 });
+// SQL mode keeps the tab with an unavailable state, as Logs does; turning it off reopens Drill down.
+const drillDownHeldBySql = ref(false);
+const onSqlModeChange = (sql: boolean) => {
+  if (sql && drillDownActive.value) {
+    searchResultRef.value?.closeDrillDown?.();
+    drillDownActive.value = false;
+    drillDownHeldBySql.value = true;
+    return;
+  }
+  if (!sql && drillDownHeldBySql.value) {
+    drillDownHeldBySql.value = false;
+    drillDownPending.value = true;
+  }
+};
+watch(() => !!searchObj.meta.sqlMode, onSqlModeChange);
+const drillDownPickerStreams = computed<PickerStream[]>(() =>
+  (searchObj.data.stream.streamLists ?? []).map((option: { value: string }) => ({
+    name: option.value,
+    is_internal: false,
+  })),
+);
 
 // The dashboard owns the drilldown* keys; a URL written while it is closed must not carry stale ones.
 const withoutClosedDrillDown = (query: LocationQuery): LocationQuery => {
@@ -676,6 +721,8 @@ watch(searchResultRef, (instance) => {
   drillDownActive.value = false;
 });
 const searchBarRef = ref(null);
+// Leaves SQL mode the way the toolbar switch does: the SQL is kept and the filter runs.
+const turnOffSqlMode = () => searchBarRef.value?.setSqlMode?.(false);
 const serviceGraphRef = ref<any>(null);
 const servicesCatalogRef = ref<any>(null);
 // The toolbar's one refresh button shows whichever of these two tabs is open.
@@ -2444,6 +2491,7 @@ const onErrorOnlyToggled = (value: boolean) => {
 
 // Handler for Search Mode toggle (Service Graph / Traces / Spans / Services Catalog); `entrySql` is a history entry's own SQL.
 const onSearchModeChange = (mode: TraceSearchMode, entrySql?: string) => {
+  drillDownHeldBySql.value = false;
   // Leaving the Drill down tab for the view it sits on shows that view as it was, without a new search.
   if (drillDownActive.value) {
     searchResultRef.value?.closeDrillDown?.();

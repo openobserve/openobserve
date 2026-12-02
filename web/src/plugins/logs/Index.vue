@@ -516,31 +516,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="border-border-default flex h-full flex-col overflow-hidden border-t"
             data-test="logs-drill-down-page"
           >
-            <div
-              v-if="!drillDownShowsDashboard"
-              class="border-card-glass-border flex shrink-0 items-center border-b pb-1.5"
-              data-test="logs-drill-down-stream-row"
-            >
+            <DrilldownStreamRow v-if="!drillDownShowsDashboard">
               <LogsDrillDownStreamSelect
                 ref="drillDownStreamSelectRef"
-                class="w-72 shrink-0"
                 :streams="drillDownPickerStreams"
                 :model-value="searchObj.data.stream.selectedStream[0] ?? null"
                 @update:model-value="onDrillDownStreamChange"
               />
-              <!-- Holds the compare button's place while Drill down is not mounted, so the row does not jump. -->
-              <OButton
-                variant="outline"
-                size="xs"
-                class="mt-1.5 shrink-0"
-                icon-left="tune"
-                icon-right="expand-more"
-                disabled
-                data-test="logs-drill-down-stream-row-compare"
-              >
-                {{ t("drillDown.compare") }}
-              </OButton>
-            </div>
+            </DrilldownStreamRow>
             <div class="min-h-0 flex-1">
               <!-- Same no-stream / error / no-events states as the results pane. -->
               <OEmptyState
@@ -884,6 +867,7 @@ import LogsNoFtsPanel from "@/plugins/logs/LogsNoFtsPanel.vue";
 import LogsMissingStreamBanner from "@/plugins/logs/LogsMissingStreamBanner.vue";
 import LogsAutoRunGuard from "@/plugins/logs/LogsAutoRunGuard.vue";
 import LogsDrillDownStreamSelect from "@/plugins/logs/LogsDrillDownStreamSelect.vue";
+import DrilldownStreamRow from "@/plugins/logs/drilldown/DrilldownStreamRow.vue";
 import type { PickerStream } from "@/composables/useStreamPickerOptions";
 import LogsPermalinkBanner from "@/plugins/logs/LogsPermalinkBanner.vue";
 import LogsPermalinkDrawer from "@/plugins/logs/LogsPermalinkDrawer.vue";
@@ -1013,6 +997,7 @@ export default defineComponent({
     AnomalyOriginBanner,
     LogsNoStreamState,
     LogsDrillDownStreamSelect,
+    DrilldownStreamRow,
     LogsErrorState,
     LogsAutoRunGuard,
     OBadge,

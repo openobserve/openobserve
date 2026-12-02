@@ -1670,6 +1670,7 @@
     "drillDown": "Profundizar",
     "drillDownUnavailableInSqlMode": "Profundizar no está disponible en el modo SQL",
     "drillDownSqlModeDescription": "El desglose compara los valores de las dimensiones entre los eventos de tu búsqueda. Desactiva el modo SQL para usarlo; la consulta SQL se borrará.",
+    "drillDownSqlModeDescriptionKept": "Drill down compara los valores de los campos en los spans de tu búsqueda. Desactiva el modo SQL para usarlo; tu SQL se conserva.",
     "drillDownTurnOffSqlMode": "Desactivar el modo SQL",
     "drillDownRunTitle": "Ejecuta una consulta para iniciar el análisis detallado",
     "drillDownRunDescription": "El análisis detallado compara los valores de las dimensiones entre los eventos de tu búsqueda. Ejecuta una consulta para cargarlos.",

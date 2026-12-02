@@ -1670,6 +1670,7 @@
     "drillDown": "Explorer en détail",
     "drillDownUnavailableInSqlMode": "L'exploration détaillée n'est pas disponible en mode SQL",
     "drillDownSqlModeDescription": "L'exploration compare les valeurs de dimension entre les événements de votre recherche. Désactivez le mode SQL pour l'utiliser ; la requête SQL est effacée.",
+    "drillDownSqlModeDescriptionKept": "Le drill down compare les valeurs des champs sur les spans de votre recherche. Désactivez le mode SQL pour l'utiliser ; votre SQL est conservé.",
     "drillDownTurnOffSqlMode": "Désactiver le mode SQL",
     "drillDownRunTitle": "Exécutez une requête pour démarrer l'exploration",
     "drillDownRunDescription": "L'exploration compare les valeurs de dimension entre les événements de votre recherche. Exécutez une requête pour les charger.",

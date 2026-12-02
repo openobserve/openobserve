@@ -1670,6 +1670,7 @@
     "drillDown": "التعمق",
     "drillDownUnavailableInSqlMode": "التعمق غير متاح في وضع SQL",
     "drillDownSqlModeDescription": "يقارن التعمق قيم الأبعاد عبر أحداث بحثك. أوقف وضع SQL لاستخدامه؛ سيتم مسح استعلام SQL.",
+    "drillDownSqlModeDescriptionKept": "يقارن التعمق قيم الحقول عبر نطاقات (spans) بحثك. أوقف وضع SQL لاستخدامه؛ يُحتفظ باستعلام SQL الخاص بك.",
     "drillDownTurnOffSqlMode": "إيقاف وضع SQL",
     "drillDownRunTitle": "شغّل استعلامًا لبدء التعمق",
     "drillDownRunDescription": "يقارن التعمق قيم الأبعاد عبر أحداث بحثك. شغّل استعلامًا لتحميلها.",

@@ -1670,6 +1670,7 @@
     "drillDown": "向下鑽研",
     "drillDownUnavailableInSqlMode": "SQL 模式下無法使用向下鑽研",
     "drillDownSqlModeDescription": "下鑽會比較您搜尋事件中的維度值。請關閉 SQL 模式以使用此功能；SQL 查詢將被清除。",
+    "drillDownSqlModeDescriptionKept": "下鑽會比較搜尋結果中各個 span 的欄位值。關閉 SQL 模式即可使用；您的 SQL 會被保留。",
     "drillDownTurnOffSqlMode": "關閉 SQL 模式",
     "drillDownRunTitle": "執行查詢以開始下鑽",
     "drillDownRunDescription": "下鑽會比較搜尋事件中的維度值。執行查詢以載入這些值。",

@@ -1670,6 +1670,7 @@
     "drillDown": "ドリルダウン",
     "drillDownUnavailableInSqlMode": "ドリルダウンは SQL モードでは使用できません",
     "drillDownSqlModeDescription": "ドリルダウンは、検索のイベント全体にわたってディメンション値を比較します。使用するには SQL モードをオフにしてください。SQL クエリはクリアされます。",
+    "drillDownSqlModeDescriptionKept": "ドリルダウンは検索結果のスパン全体でフィールド値を比較します。使用するには SQL モードをオフにしてください。SQL は保持されます。",
     "drillDownTurnOffSqlMode": "SQL モードをオフにする",
     "drillDownRunTitle": "ドリルダウンを開始するにはクエリを実行してください",
     "drillDownRunDescription": "ドリルダウンは検索のイベント全体でディメンション値を比較します。読み込むにはクエリを実行してください。",

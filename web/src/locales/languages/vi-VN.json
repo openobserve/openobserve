@@ -1670,6 +1670,7 @@
     "drillDown": "Đi sâu",
     "drillDownUnavailableInSqlMode": "Không thể đi sâu ở chế độ SQL",
     "drillDownSqlModeDescription": "Drill down so sánh giá trị của các chiều trên các sự kiện trong tìm kiếm của bạn. Tắt chế độ SQL để sử dụng tính năng này; truy vấn SQL sẽ bị xóa.",
+    "drillDownSqlModeDescriptionKept": "Drill down so sánh giá trị trường trên các span trong tìm kiếm của bạn. Tắt chế độ SQL để sử dụng; SQL của bạn được giữ lại.",
     "drillDownTurnOffSqlMode": "Tắt chế độ SQL",
     "drillDownRunTitle": "Chạy truy vấn để bắt đầu Drill down",
     "drillDownRunDescription": "Drill down so sánh các giá trị chiều trên các sự kiện trong tìm kiếm của bạn. Hãy chạy truy vấn để tải chúng.",

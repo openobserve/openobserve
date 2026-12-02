@@ -1670,6 +1670,7 @@
     "drillDown": "下钻",
     "drillDownUnavailableInSqlMode": "SQL 模式下无法使用下钻",
     "drillDownSqlModeDescription": "下钻会跨搜索的事件比较维度值。关闭 SQL 模式即可使用；SQL 查询将被清除。",
+    "drillDownSqlModeDescriptionKept": "下钻会比较搜索结果中各个 span 的字段值。关闭 SQL 模式即可使用；您的 SQL 会被保留。",
     "drillDownTurnOffSqlMode": "关闭 SQL 模式",
     "drillDownRunTitle": "运行查询以开始钻取",
     "drillDownRunDescription": "钻取会比较搜索事件中的维度值。运行查询以加载它们。",

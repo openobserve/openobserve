@@ -1670,6 +1670,7 @@
     "drillDown": "Approfondisci",
     "drillDownUnavailableInSqlMode": "L'approfondimento non è disponibile in modalità SQL",
     "drillDownSqlModeDescription": "Drill down confronta i valori delle dimensioni negli eventi della tua ricerca. Disattiva la modalità SQL per usarlo; la query SQL verrà cancellata.",
+    "drillDownSqlModeDescriptionKept": "Il drill down confronta i valori dei campi negli span della ricerca. Disattiva la modalità SQL per usarlo; il tuo SQL viene conservato.",
     "drillDownTurnOffSqlMode": "Disattiva modalità SQL",
     "drillDownRunTitle": "Esegui una query per avviare il drill down",
     "drillDownRunDescription": "Il drill down confronta i valori delle dimensioni tra gli eventi della tua ricerca. Esegui una query per caricarli.",

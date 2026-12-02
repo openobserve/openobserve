@@ -1670,6 +1670,7 @@
     "drillDown": "Detalhar",
     "drillDownUnavailableInSqlMode": "Detalhar não está disponível no modo SQL",
     "drillDownSqlModeDescription": "A exploração detalhada compara os valores das dimensões entre os eventos da sua pesquisa. Desative o modo SQL para a utilizar; a consulta SQL será apagada.",
+    "drillDownSqlModeDescriptionKept": "O drill down compara os valores dos campos nos spans da sua pesquisa. Desative o modo SQL para o usar; o seu SQL é mantido.",
     "drillDownTurnOffSqlMode": "Desativar o modo SQL",
     "drillDownRunTitle": "Execute uma consulta para iniciar o detalhamento",
     "drillDownRunDescription": "O detalhamento compara os valores das dimensões entre os eventos da sua pesquisa. Execute uma consulta para os carregar.",

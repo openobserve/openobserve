@@ -1670,6 +1670,7 @@
     "drillDown": "Drilldown",
     "drillDownUnavailableInSqlMode": "Drilldown ist im SQL-Modus nicht verfügbar",
     "drillDownSqlModeDescription": "Drilldown vergleicht Dimensionswerte über die Ereignisse Ihrer Suche. Deaktivieren Sie den SQL-Modus, um dies zu nutzen; die SQL-Abfrage wird gelöscht.",
+    "drillDownSqlModeDescriptionKept": "Drill-down vergleicht Feldwerte über die Spans Ihrer Suche. Deaktivieren Sie den SQL-Modus, um ihn zu nutzen; Ihr SQL bleibt erhalten.",
     "drillDownTurnOffSqlMode": "SQL-Modus deaktivieren",
     "drillDownRunTitle": "Abfrage ausführen, um Drill-down zu starten",
     "drillDownRunDescription": "Drill-down vergleicht Dimensionswerte über die Ereignisse Ihrer Suche hinweg. Führen Sie eine Abfrage aus, um sie zu laden.",

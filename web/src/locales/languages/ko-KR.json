@@ -1670,6 +1670,7 @@
     "drillDown": "드릴다운",
     "drillDownUnavailableInSqlMode": "SQL 모드에서는 드릴다운을 사용할 수 없습니다",
     "drillDownSqlModeDescription": "드릴다운은 검색의 이벤트 전반에서 차원 값을 비교합니다. 사용하려면 SQL 모드를 끄세요. SQL 쿼리가 지워집니다.",
+    "drillDownSqlModeDescriptionKept": "드릴다운은 검색한 스팬 전체에서 필드 값을 비교합니다. 사용하려면 SQL 모드를 끄세요. SQL은 유지됩니다.",
     "drillDownTurnOffSqlMode": "SQL 모드 끄기",
     "drillDownRunTitle": "드릴다운을 시작하려면 쿼리를 실행하세요",
     "drillDownRunDescription": "드릴다운은 검색의 이벤트 전반에 걸쳐 차원 값을 비교합니다. 값을 불러오려면 쿼리를 실행하세요.",

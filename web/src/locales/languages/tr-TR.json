@@ -1670,6 +1670,7 @@
     "drillDown": "Ayrıntıya in",
     "drillDownUnavailableInSqlMode": "Ayrıntıya inme SQL modunda kullanılamaz",
     "drillDownSqlModeDescription": "Drill down, aramanızın olayları arasında boyut değerlerini karşılaştırır. Kullanmak için SQL modunu kapatın; SQL sorgusu temizlenir.",
+    "drillDownSqlModeDescriptionKept": "Detaya inme, aramanızdaki span'lerde alan değerlerini karşılaştırır. Kullanmak için SQL modunu kapatın; SQL'iniz korunur.",
     "drillDownTurnOffSqlMode": "SQL modunu kapat",
     "drillDownRunTitle": "Detaya inmeyi başlatmak için bir sorgu çalıştırın",
     "drillDownRunDescription": "Detaya inme, aramanızın olayları genelinde boyut değerlerini karşılaştırır. Yüklemek için bir sorgu çalıştırın.",
