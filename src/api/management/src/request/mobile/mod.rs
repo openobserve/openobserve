@@ -132,6 +132,7 @@ pub(crate) struct Issued {
     tag = "OnCall",
     operation_id = "PairMobileApp",
     summary = "Claim a pairing code from the app, then pick up the session once the web approves",
+    security(),
     description = "No session: the `X-O2-Proof-Timestamp` and `X-O2-Proof` headers must hold a proof made with `device_public_key`.",
     request_body(content = PairRequest, content_type = "application/json"),
     responses(
@@ -164,6 +165,7 @@ pub async fn pair(ip: Option<Extension<RealIp>>, req: Request) -> Response {
     tag = "OnCall",
     operation_id = "SignOutMobileApp",
     summary = "Sign this app install out and delete its device registrations",
+    security(("Authorization" = [])),
     description = "Needs `Authorization: Bearer o2m.…` and a proof made with the session's device key.",
     responses(
         (status = 204, description = "Signed out"),
