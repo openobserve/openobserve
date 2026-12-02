@@ -29,7 +29,7 @@ use proto::cluster_rpc;
 use crate::{
     cache::{cacher::get_ts_col_order_by, result_utils::is_ts_order_field},
     partition::aggregate::{
-        is_ranked_by_non_ts_column, is_ranked_histogram, streaming_aggregate_fields,
+        agg_cache_group_by_fields, is_ranked_by_non_ts_column, is_ranked_histogram,
     },
     sql::Sql,
 };
@@ -72,27 +72,33 @@ impl PartitionSqlContext {
         let ts_column = get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, is_complex).map(|(v, _)| v);
         let is_ranked_by_non_ts = is_ranked_by_non_ts_column(&sql, ts_column.as_deref());
         let time_splittable = is_time_splittable(&req.sql).unwrap_or(false);
-        let streaming_group_by_fields = streaming_aggregate_fields(
-            &sql,
-            is_complex,
-            ts_column.is_none()
-                || is_ranked_histogram(&sql, ts_column.as_deref())
-                || !time_splittable,
-        )
-        .await;
+        // The result cache keeps time-ordered splittable queries; this SQL check stays until the
+        // plan analyzer gains a final-row cut (o2-enterprise#3810).
+        let prefers_agg_cache = ts_column.is_none()
+            || is_ranked_histogram(&sql, ts_column.as_deref())
+            || !time_splittable;
+        let streaming_group_by_fields = if req.streaming_output
+            && config::get_config().search.feature_query_streaming_aggs
+            && prefers_agg_cache
+        {
+            agg_cache_group_by_fields(&sql).await
+        } else {
+            None
+        };
         let is_streaming_agg = streaming_group_by_fields.is_some();
         let apply_over_hits = req.query_fn.as_ref().is_some_and(|v| {
             !v.is_empty()
                 && RESULT_ARRAY.is_match(&base64::decode_url(v).unwrap_or_else(|_| v.to_string()))
         });
 
-        // Non-UTC aggregates cannot share the persistent state that merges partition results.
-        // Time slices are concatenated, so a non-time ranking needs one slice or the agg cache.
+        // Agg cache slices merge state, so only a non-UTC offset blocks splitting them;
+        // result cache slices are concatenated, so they need time-ordered splittable output.
         let use_single_partition = is_explain
-            || (!time_splittable && !(req.streaming_output && is_streaming_agg))
-            || (is_streaming_agg && sql.histogram_offset != Some(0))
-            || ((ts_column.is_none() || apply_over_hits || is_ranked_by_non_ts)
-                && !(req.streaming_output && is_streaming_agg));
+            || if is_streaming_agg {
+                sql.histogram_offset != Some(0)
+            } else {
+                !time_splittable || ts_column.is_none() || apply_over_hits || is_ranked_by_non_ts
+            };
 
         let is_histogram_eligible = is_eligible_for_histogram(&req.sql, false).unwrap_or(false);
 
@@ -236,7 +242,7 @@ mod tests {
             assert!(ctx.is_streaming_aggregate, "{sql}");
             assert!(!ctx.use_single_partition, "{sql}");
             let ctx = ctx_with_output(sql, None, false).await;
-            assert!(ctx.is_streaming_aggregate, "{sql}");
+            assert!(!ctx.is_streaming_aggregate, "{sql}");
             assert!(ctx.use_single_partition, "{sql}");
         }
     }
@@ -281,7 +287,7 @@ mod tests {
             r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY 2 DESC LIMIT 3"#,
         ] {
             let ctx = ctx_with_output(sql, None, false).await;
-            assert!(ctx.is_streaming_aggregate, "{sql}");
+            assert!(!ctx.is_streaming_aggregate, "{sql}");
             assert!(ctx.use_single_partition, "{sql}");
         }
     }

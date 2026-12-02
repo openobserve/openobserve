@@ -45,20 +45,8 @@ use crate::{
     sql::Sql,
 };
 
-/// GROUP BY fields of the query's cache point when the streaming aggregation cache may serve it.
-/// `time_order_allows` holds the admission terms read from the SQL's time ordering.
-pub async fn streaming_aggregate_fields(
-    sql: &Sql,
-    is_complex: bool,
-    time_order_allows: bool,
-) -> Option<Vec<String>> {
-    // A query without an aggregate, GROUP BY or DISTINCT is not complex, so it is never planned.
-    if !config::get_config().search.feature_query_streaming_aggs
-        || !time_order_allows
-        || !is_complex
-    {
-        return None;
-    }
+/// GROUP BY fields of the query's cache point, or `None` when its plan has no cache point.
+pub async fn agg_cache_group_by_fields(sql: &Sql) -> Option<Vec<String>> {
     match streaming_cache_point(sql).await {
         Ok(point) => point.map(|point| point.group_by_fields),
         Err(e) => {
