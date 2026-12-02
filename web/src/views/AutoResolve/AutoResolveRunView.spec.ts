@@ -19,7 +19,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
-import type { AutoResolveRun } from "@/services/autoresolve";
+import type { AutoResolveOutcome, AutoResolveRun } from "@/services/autoresolve";
 import {
   autoresolveOption,
   autoresolveRun,
@@ -34,6 +34,15 @@ import {
   rcaToolCall,
   sec,
 } from "@/test/unit/fixtures/rcaThread";
+
+for (const [name, path] of [
+  ["autoresolve", "/autoresolve"],
+  ["aiToolsets", "/ai_toolsets"],
+]) {
+  if (!router.hasRoute(name)) {
+    router.addRoute({ name, path, component: { render: () => null } });
+  }
+}
 
 const shown = ref<AutoResolveRun | null>(null);
 vi.mock("@/composables/useAutoResolveRun", () => ({
@@ -326,5 +335,46 @@ describe("AutoResolveRunView", () => {
     const heading = investigated.find('[data-test="autoresolve-run-investigated-pass"]');
     expect(heading.text()).toMatch(/^Corrected by lead@example\.com at /);
     expect(investigated.findAll('[data-test="autoresolve-run-investigated-pass"]')).toHaveLength(1);
+  });
+
+  describe("an investigation that could not reach its MCP", () => {
+    const said = "The hang MCP did not answer when the investigation started.";
+    const ended = (state: AutoResolveRun["state"], outcome: Partial<AutoResolveOutcome>) =>
+      autoresolveRun({
+        state,
+        plan: null,
+        ended_at_us: RCA_T0 + sec(60),
+        outcome: {
+          verdict: null,
+          prior_verdict: null,
+          system_summary: "",
+          explanation: null,
+          error: said,
+          ...outcome,
+        },
+      });
+    const NEXT = '[data-test="autoresolve-unreachable-next"]';
+
+    it.each([
+      ["a failed run with no verdict", "failed", null],
+      ["a run that ended with no change", "no_change", "no_change"],
+    ] as const)("%s links to AI Toolsets and a new run", (_case, state, verdict) => {
+      const w = mountView(ended(state, { verdict, mcp_unreachable: true }));
+
+      expect(w.findAll(NEXT)).toHaveLength(1);
+      expect(w.text()).toContain(said);
+      expect(w.get('[data-test="autoresolve-unreachable-start-new"]').attributes("href")).toContain(
+        "goal=",
+      );
+    });
+
+    it.each([
+      ["a failed run with no verdict", "failed", null],
+      ["a run that ended with no change", "no_change", "no_change"],
+    ] as const)("%s without the flag shows no next steps", (_case, state, verdict) => {
+      const w = mountView(ended(state, { verdict, mcp_unreachable: false }));
+
+      expect(w.find(NEXT).exists()).toBe(false);
+    });
   });
 });

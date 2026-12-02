@@ -117,6 +117,8 @@ use crate::{
 const FLEET_RETRY_AFTER_SECS: &str = "60";
 #[cfg(feature = "enterprise")]
 const LICENSE_DENIAL_AUDIT_MSG: &str = "The license does not entitle this feature";
+/// A refused role on an AutoResolve route learns which permission it lacks and who grants it.
+const AUTORESOLVE_REFUSAL: &str = "AutoResolve needs the AutoResolve permission; ask an org admin.";
 /// Stream routes a `/{org_id}/secrets/{secret_id}/..` route would otherwise shadow for a stream
 /// named `secrets`.
 const SECRETS_STREAM_SUFFIXES: [&str; 5] =
@@ -349,9 +351,12 @@ fn license_denial(_required: &[Feature]) -> Option<Response> {
 }
 
 /// Only a refused role learns what is locked; a failed credential must not read the license state.
-fn refusal_response(error: AuthError, denial: Option<Response>) -> Response {
+fn refusal_response(error: AuthError, denial: Option<Response>, o2_type: &str) -> Response {
     match (error, denial) {
         (AuthError::RoleRefused { .. }, Some(denied)) => denied,
+        (AuthError::RoleRefused { .. }, None) if o2_type.starts_with("autoresolve:") => {
+            (StatusCode::FORBIDDEN, AUTORESOLVE_REFUSAL).into_response()
+        }
         (error, _) => error.into_response(),
     }
 }
@@ -407,7 +412,10 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
                 audit_refusal(&parts, user_email, message).await;
             }
             let denial = auth_info.feature.and_then(license_denial);
-            return maybe_add_mcp_www_authenticate(&uri, refusal_response(e, denial));
+            return maybe_add_mcp_www_authenticate(
+                &uri,
+                refusal_response(e, denial, &auth_info.o2_type),
+            );
         }
     };
 
@@ -6905,6 +6913,14 @@ mod tests {
     }
 
     async fn refusal_parts(error: AuthError, denied: bool) -> (StatusCode, String) {
+        refusal_parts_on(error, denied, "workflows:default").await
+    }
+
+    async fn refusal_parts_on(
+        error: AuthError,
+        denied: bool,
+        o2_type: &str,
+    ) -> (StatusCode, String) {
         let denial = denied.then(|| {
             let err = infra::errors::ErrorCodes::LicenseFeatureNotEntitled("workflows".into());
             (
@@ -6913,7 +6929,7 @@ mod tests {
             )
                 .into_response()
         });
-        let response = refusal_response(error, denial);
+        let response = refusal_response(error, denial, o2_type);
         let status = response.status();
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
@@ -6944,6 +6960,34 @@ mod tests {
             refusal_parts(AuthError::Forbidden("Not allowed".to_string()), true).await,
             (StatusCode::FORBIDDEN, "Not allowed".to_string())
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_role_on_autoresolve_is_told_which_permission_it_lacks() {
+        let role = || AuthError::RoleRefused {
+            user_email: "editor@example.com".to_string(),
+            message: "Unauthorized Access".to_string(),
+        };
+        let refused = (StatusCode::FORBIDDEN, AUTORESOLVE_REFUSAL.to_string());
+        let bare = (StatusCode::FORBIDDEN, "Unauthorized Access".to_string());
+        #[rustfmt::skip]
+        let cases: [(&str, AuthError, &str, (StatusCode, String)); 5] = [
+            ("autoresolve_org", role(), "autoresolve:myorg", refused.clone()),
+            ("autoresolve_all_org", role(), "autoresolve:_all_myorg", refused),
+            ("other_resource", role(), "workflows:myorg", bare.clone()),
+            ("prefix_lookalike", role(), "autoresolve_x:myorg", bare),
+            ("failed_credential", AuthError::Unauthorized("no".to_string()), "autoresolve:myorg", (StatusCode::UNAUTHORIZED, "no".to_string())),
+        ];
+        for (case, error, o2_type, expected) in cases {
+            assert_eq!(
+                refusal_parts_on(error, false, o2_type).await,
+                expected,
+                "{case}"
+            );
+        }
+        // An unlicensed AutoResolve still answers with the license denial.
+        let (_, body) = refusal_parts_on(role(), true, "autoresolve:myorg").await;
+        assert!(body.contains("40001"), "{body}");
     }
 
     /// Paths of the `.route(` calls in `source` that no `require_features` covers.

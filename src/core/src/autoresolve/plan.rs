@@ -36,6 +36,7 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use super::{
     AutoResolveError, ConnectionSource, LiveConnections, after_transition, approval_deadline_us,
     chosen_steps, mark_not_run, run_connection_ids, transition, transition_with,
+    turn::unreachable_note,
 };
 
 /// The id of the option at each position of a normalised plan; a recommended one is `A`.
@@ -198,13 +199,17 @@ async fn intake_plan(
     let now = now_micros();
     let steps = new_steps(&run, revision, &plan, &connection_ids, now)?;
     let option_ids = option_ids(&plan);
-    let (to, patch) = plan_patch(
+    let (to, mut patch) = plan_patch(
         plan,
         revision,
         &fingerprint,
         now,
         run.plan_history.as_deref(),
     )?;
+    // A plan with no option, made without an MCP that did not answer, names that MCP.
+    if to == RunState::NoChange && patch.error == Some(None) {
+        patch.error = Some(unreachable_note(db, &run).await);
+    }
 
     let txn = db.begin().await?;
     // A plan accepted between the read above and here would make `revision` stale.
@@ -235,15 +240,23 @@ async fn intake_plan(
 }
 
 async fn record_outcome(org: &str, run_id: &str, outcome: OutcomeInput) -> Result<(), PlanError> {
-    let state = autoresolve_runs::get(org, run_id)
+    let run = autoresolve_runs::get(org, run_id)
         .await?
-        .and_then(|r| RunState::parse(&r.state))
         .ok_or(PlanError::NotWaitingForOutcome)?;
+    let state = RunState::parse(&run.state).ok_or(PlanError::NotWaitingForOutcome)?;
     let to = outcome_target(state, outcome.verdict)?;
+    // An investigation that could not reach an MCP ends saying so, beside the agent's words.
+    // The primary, so a health write that just committed is not missed on a lagging replica.
+    let error = match state {
+        RunState::Investigating => {
+            unreachable_note(infra::db::get_orm_client_rw().await, &run).await
+        }
+        _ => None,
+    };
     let patch = RunPatch {
         outcome_verdict: Some(Some(outcome.verdict.as_str().to_string())),
         outcome_explanation: Some(Some(without_call_refs(&outcome.explanation))),
-        error: Some(None),
+        error: Some(error),
         ..Default::default()
     };
     if state == RunState::Proceeding {

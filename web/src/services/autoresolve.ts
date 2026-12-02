@@ -321,6 +321,8 @@ export interface AutoResolveOutcome {
   explanation: string | null;
   /** The run's own error, kept apart from the model's explanation. */
   error?: string | null;
+  /** `error` names MCPs that did not answer when the investigation started. */
+  mcp_unreachable?: boolean;
 }
 
 /** Who may approve: an IAM role, a group holding such a role, or org admins. */
@@ -488,11 +490,14 @@ export type AutoResolveLiveEvent =
 /** The live stream did not open: `status` is the server's answer. */
 export class AutoResolveLiveStreamRefused extends Error {
   readonly status: number;
+  /** The refusal's body as sent, read only for a 403. */
+  readonly body: string;
 
-  constructor(status: number) {
+  constructor(status: number, body = "") {
     super(`The live stream was refused with status ${status}`);
     this.name = "AutoResolveLiveStreamRefused";
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -526,6 +531,19 @@ const errorBody = (error: unknown): Partial<AutoResolveErrorBody> | undefined =>
 export const autoresolveErrorMessage = (error: unknown): string | undefined => {
   const message = errorBody(error)?.message;
   return typeof message === "string" && message ? message : undefined;
+};
+
+/** A 403's sentence: the route's permission check answers in plain text, a handler in JSON. */
+export const autoresolveForbiddenMessage = (error: unknown): string | undefined => {
+  if (!isForbidden(error)) return undefined;
+  const e = error as { response?: { data?: unknown }; body?: unknown } | null;
+  const data = e?.response?.data ?? e?.body;
+  if (typeof data !== "string") return autoresolveErrorMessage(error);
+  try {
+    return autoresolveErrorMessage({ response: { data: JSON.parse(data) } });
+  } catch {
+    return data.trim() || undefined;
+  }
 };
 
 /** Who may decide, from a 403's body; empty when the refusal names nobody. */
@@ -674,7 +692,10 @@ const autoresolve = {
       response = await fetch(url, init);
     }
     const reader = response.ok ? response.body?.getReader() : undefined;
-    if (!reader) throw new AutoResolveLiveStreamRefused(response.status);
+    if (!reader) {
+      const body = response.status === 403 ? await response.text().catch(() => "") : "";
+      throw new AutoResolveLiveStreamRefused(response.status, body);
+    }
 
     const decoder = new TextDecoder();
     let buffer = "";

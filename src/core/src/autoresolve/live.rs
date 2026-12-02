@@ -57,7 +57,7 @@ use super::{
     json_or_text,
     plan::{OPTION_IDS, parse_missing_connection},
     trigger_by, trigger_label,
-    turn::{Listed, not_connected},
+    turn::{Listed, is_unreachable_note, not_connected},
 };
 use crate::{
     ai_chat::{
@@ -268,6 +268,8 @@ pub struct AutoResolveOutcome {
     pub error: Option<String>,
     /// `worse` when an earlier attempt in this run made things worse, whatever the run ended as.
     pub prior_verdict: Option<String>,
+    /// `error` names MCPs that did not answer when the investigation started.
+    pub mcp_unreachable: bool,
 }
 
 /// A change another run sent to one of this run's MCPs after this run's plan was made.
@@ -1036,6 +1038,7 @@ impl Loaded {
             explanation: run.outcome_explanation.clone(),
             error: run.error.clone(),
             prior_verdict: run.prior_verdict.clone(),
+            mcp_unreachable: run.error.as_deref().is_some_and(is_unreachable_note),
         })
     }
 
@@ -1419,7 +1422,10 @@ fn end_frame(state: Option<RunState>) -> LiveFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::autoresolve::test_support::{ORG, memory_db, new_run, new_step};
+    use crate::autoresolve::{
+        test_support::{ORG, memory_db, new_run, new_step},
+        turn::unreachable_text,
+    };
 
     fn names(current: &[(&str, &str)], stored: &[(&str, &str)]) -> ConnectionNames {
         let map = |pairs: &[(&str, &str)]| {
@@ -1581,6 +1587,7 @@ mod tests {
                 explanation: plan.missing_capability.clone(),
                 error: None,
                 prior_verdict: None,
+                mcp_unreachable: false,
             };
             loaded.hide_unlisted_missing(
                 &mut plan,
@@ -1627,6 +1634,58 @@ mod tests {
             };
             let row = run_row(run, &HashMap::new(), &HashSet::new());
             assert_eq!(row.cant_fix, want, "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ended_run_says_when_its_error_names_an_mcp_that_did_not_answer() {
+        let db = memory_db().await;
+        autoresolve_runs::insert_with(&db, new_run("r1"))
+            .await
+            .unwrap();
+        let run = autoresolve_runs::get_with(&db, ORG, "r1")
+            .await
+            .unwrap()
+            .unwrap();
+        let note = unreachable_text(&["hang".to_string()]).unwrap();
+        let after_a_reason =
+            format!("The investigation took longer than 15 minutes and was stopped. {note}");
+        let cases = [
+            ("the note", "failed", Some(note.as_str()), Some(true)),
+            (
+                "the note after another reason",
+                "failed",
+                Some(after_a_reason.as_str()),
+                Some(true),
+            ),
+            (
+                "the note beside a verdict",
+                "no_change",
+                Some(note.as_str()),
+                Some(true),
+            ),
+            (
+                "another error",
+                "failed",
+                Some("The run ended without a plan"),
+                Some(false),
+            ),
+            ("no error", "no_change", None, Some(false)),
+            ("not ended", "investigating", Some(note.as_str()), None),
+        ];
+        for (case, state, error, want) in cases {
+            let loaded = Loaded {
+                run: RunRow {
+                    state: state.into(),
+                    error: error.map(str::to_string),
+                    ..run.clone()
+                },
+                steps: Vec::new(),
+                session: None,
+                changed: Vec::new(),
+            };
+            let got = loaded.outcome().map(|o| o.mcp_unreachable);
+            assert_eq!(got, want, "{case}");
         }
     }
 

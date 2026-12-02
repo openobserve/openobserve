@@ -60,6 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OEmptyState
         v-if="errorStatus === 403"
         preset="no-access"
+        :description="error"
         data-test="autoresolve-run-forbidden"
       />
       <OEmptyState
@@ -139,7 +140,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :plans-refused="run.plans_refused"
             :cause="run.plan?.cause ?? null"
             :not-needed="shownState === 'not_needed'"
-          />
+          >
+            <AutoResolveUnreachableNext v-if="run.outcome.mcp_unreachable" :goal="run.goal" />
+          </AutoResolveOutcome>
           <AutoResolveVerdictCheck
             v-if="verdictRow && run.outcome?.verdict"
             :run="run"
@@ -168,13 +171,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("autoresolve.run.proceedingNote") }}
             </p>
           </template>
-          <OInlineNotice
-            v-else-if="stateNotice"
-            :variant="stateNotice.variant"
-            :text="stateNotice.text"
-            :data-test="`autoresolve-run-notice-${run.state}`"
-            class="self-start"
-          />
+          <template v-else-if="stateNotice">
+            <OInlineNotice
+              :variant="stateNotice.variant"
+              :text="stateNotice.text"
+              :data-test="`autoresolve-run-notice-${run.state}`"
+              class="self-start"
+            />
+            <AutoResolveUnreachableNext
+              v-if="!run.outcome?.verdict && run.outcome?.mcp_unreachable"
+              :goal="run.goal"
+            />
+          </template>
           <AutoResolveVerdictCheck
             v-if="verdictRow && !run.outcome?.verdict"
             :run="run"
@@ -472,6 +480,7 @@ import RcaThreadStep from "@/components/alerts/rca/RcaThreadStep.vue";
 import AutoResolveApprovalRequest from "@/components/autoresolve/AutoResolveApprovalRequest.vue";
 import AutoResolveMissingConnection from "@/components/autoresolve/AutoResolveMissingConnection.vue";
 import AutoResolveOutcome from "@/components/autoresolve/AutoResolveOutcome.vue";
+import AutoResolveUnreachableNext from "@/components/autoresolve/AutoResolveUnreachableNext.vue";
 import AutoResolveRemovedConnection from "@/components/autoresolve/AutoResolveRemovedConnection.vue";
 import AutoResolveStepList from "@/components/autoresolve/AutoResolveStepList.vue";
 import AutoResolveTurnLine from "@/components/autoresolve/AutoResolveTurnLine.vue";

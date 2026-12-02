@@ -119,7 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="autoresolve-approval-option-band"
               />
               <OTag
-                v-else-if="option.recommended && !option.partial_fix"
+                v-if="option.recommended && !option.partial_fix"
                 variant="success-soft"
                 :label="t('autoresolve.approval.recommended')"
                 data-test="autoresolve-approval-recommended"
@@ -132,6 +132,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </span>
             <span class="text-text-secondary text-xs font-normal">{{ stepSummary(option) }}</span>
+            <span
+              v-if="option.changes_production_directly"
+              class="text-status-warning-text text-xs font-semibold wrap-anywhere"
+              data-test="autoresolve-approval-changes-production"
+              >{{ productionChangeText(option, t) }}</span
+            >
             <span
               v-if="option.partial_fix"
               class="text-text-body text-xs font-normal wrap-anywhere"
@@ -251,7 +257,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :aria-hidden="option.id === pickedId ? undefined : 'true'"
         :data-test="option.id === pickedId ? 'autoresolve-approval-changes-line' : undefined"
       >
-        {{ approvingChangesText(option.changes, t) }}
+        {{ approvingChangesText(option, t) }}
       </p>
     </div>
 
@@ -380,6 +386,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           aria-hidden="true"
         />
       </div>
+      <p class="text-text-secondary m-0 text-end text-xs" data-test="autoresolve-approval-ai-note">
+        {{ t("autoresolve.approval.aiWritten") }}
+      </p>
       <div class="flex flex-wrap items-center justify-end gap-2">
         <OButton
           variant="ghost"
@@ -543,6 +552,7 @@ import {
   isRunRequester,
   namesSentence,
   needsText,
+  productionChangeText,
   runConnections,
   theMcps,
   theMcpsStart,
