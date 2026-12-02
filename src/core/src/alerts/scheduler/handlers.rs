@@ -1833,6 +1833,8 @@ async fn handle_composite_alert_trigger(
         start_time: now,
         end_time: now,
         next_run_at: trigger.next_run_at,
+        #[cfg(feature = "enterprise")]
+        siem: composite_history_siem(&definition.definition),
         ..Default::default()
     });
 
@@ -1942,6 +1944,16 @@ fn composite_suppressed_by<'a>(
 #[cfg(feature = "enterprise")]
 fn composite_opens_incident(has_targets: bool, creates_incident: bool) -> bool {
     has_targets && creates_incident
+}
+
+/// A marked composite's run rows carry the SIEM flag, so alert history hides them like a
+/// detection's.
+#[cfg(feature = "enterprise")]
+fn composite_history_siem(
+    definition: &infra::table::entity::alert_composites::Model,
+) -> Option<bool> {
+    infra::table::alert_composites::marks_siem(definition.context_attributes.as_ref())
+        .then_some(true)
 }
 
 /// Why a composite's send, or its incident's notification, left a destination unnotified.
@@ -8665,7 +8677,7 @@ mod tests {
             "the failed destination must be retried, and only it"
         );
         assert!(
-            !delivered2.contains(&"slack".to_string()),
+            !delivered2.iter().any(|i: &String| i == "slack"),
             "slack already landed — re-sending would double-page"
         );
         // Cycle complete: ledger cleared, delivery state now stamped.
@@ -8732,12 +8744,17 @@ mod tests {
             3,
         );
         // No double-send: the destination that landed is skipped next attempt.
-        assert!(data.notified_destinations.contains(&"slack".to_string()));
+        assert!(
+            data.notified_destinations
+                .iter()
+                .any(|i: &String| i == "slack")
+        );
         // No silent loss: the failed destination is NOT skipped, so it retries.
         assert!(
             !data
                 .notified_destinations
-                .contains(&"pagerduty".to_string())
+                .iter()
+                .any(|i: &String| i == "pagerduty")
         );
     }
 
@@ -9834,6 +9851,17 @@ mod tests {
             10,
         );
         assert!(no_state.is_none());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_a_marked_composites_history_rows_carry_the_siem_flag() {
+        let mut definition = infra::table::entity::alert_composites::Model::default();
+        assert_eq!(composite_history_siem(&definition), None);
+        definition.context_attributes = Some(serde_json::json!({"siem": "false"}));
+        assert_eq!(composite_history_siem(&definition), None);
+        definition.context_attributes = Some(serde_json::json!({"siem": "true"}));
+        assert_eq!(composite_history_siem(&definition), Some(true));
     }
 
     #[test]

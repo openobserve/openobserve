@@ -24883,7 +24883,6 @@
       "securityRecordNext": "Nächster Datensatz",
       "securityRecordPrev": "Vorheriger Datensatz",
       "assistantClose": "{product} schließen",
-      "assistantComposerDictate": "Gedrückt halten zum Diktieren",
       "assistantComposerNewline": "Neue Zeile",
       "assistantComposerRecall": "Vorherigen Prompt abrufen",
       "assistantComposerSend": "Nachricht senden",
@@ -36390,10 +36389,7 @@
         "needsAccess": "KI-Zugriff erforderlich",
         "offline": "Offline · Entwurf beibehalten",
         "busyFor": "Ausgelastet · erneut senden in {s} s",
-        "pasteInline": "In die Nachricht einfügen",
-        "enterQueues": "Antwort läuft · Enter stellt in Warteschlange · {mod}+Enter sendet sofort",
-        "steerOff": "Oben entscheiden, um fortzufahren · {mod} Eingabetaste ist aus, solange eine Entscheidung wartet",
-        "enterQueuesAttached": "Antwort läuft · Mit Anhang reiht auch {mod} Eingabetaste ein"
+        "pasteInline": "In die Nachricht einfügen"
       },
       "queuedSentence": "Ihre nächste Nachricht wird gesendet, wenn diese Antwort abgeschlossen ist.",
       "queuedAlreadySentence": "Eine Nachricht ist bereits in der Warteschlange.",
@@ -36844,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "Laufende Chats anzeigen",
-        "title": "{n} Chats laufen oder warten auf Sie. Ihre Nachricht wurde nicht gesendet.",
-        "titleWaiting": "Auf Sie wartende Freigaben: {n}. Genehmigen oder lehnen Sie eine ab, um fortzufahren."
+        "title": "{n} Chats laufen. Ihre Nachricht wurde nicht gesendet."
       },
       "run_limit_org": {
         "action": "Erneut versuchen",
@@ -37627,7 +37622,6 @@
         "lastError": "Letzter Fehler",
         "lastErrorNone": "keiner",
         "model": "Modell",
-        "modelHidden": "Für Mitglieder ausgeblendet",
         "notSetUp": "Nicht eingerichtet",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "Von {actor} am {date} deaktiviert. Mitglieder können ihre früheren Chats weiterhin öffnen.",
@@ -38227,7 +38221,6 @@
       "primerBody": "Es wird nichts gesendet, bis Sie auf Senden drücken.",
       "primerEngine": "{engineSentence} OpenObserve speichert die Audiodaten nicht.",
       "primerTitle": "In die Nachricht diktieren",
-      "holdLine": "Zum Beenden {keys} loslassen.",
       "started": "Hört zu. Eingabetaste sendet; Escape oder das Mikrofon beendet das Diktat.",
       "stopTooltip": "Diktat beenden",
       "stopped": "Diktat beendet. {count} Wort hinzugefügt. | Diktat beendet. {count} Wörter hinzugefügt.",
@@ -38431,7 +38424,6 @@
       "noThreads": "Keine laufenden Chats"
     },
     "chart": {
-      "showChart": "Diagramm anzeigen",
       "openInMetrics": "In Metriken öffnen",
       "addToDashboard": "Zum Dashboard hinzufügen",
       "createAlert": "Alarm erstellen",

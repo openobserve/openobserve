@@ -107,6 +107,9 @@ export const MAX_CHIP_BYTES = 32 * 1024;
 
 export const MAX_IMAGES = 4;
 
+/** The server's prompt cap (`AI_SERVICE_MAX_QUERY_CHARS`); every ask field holds the same. */
+export const MAX_PROMPT_CHARS = 200_000;
+
 /** A chat is named after its first question until the server names it; the header ellipsizes, never this cap. */
 export const DEFAULT_TITLE_CHARS = 200;
 
@@ -384,6 +387,9 @@ interface StoreCore {
   openSeq: number;
   /** Every user+org this store was bound to, for the sign-out purge. */
   identities: Set<string>;
+  /** The org hashed into `state.userOrgKey`; the live store org can run ahead of it while the key is computed. */
+  identityOrg: string | null;
+  identity(): AssistantStoreIdentity | null;
   signOutKeys(): Promise<string[]>;
   session(sid: Sid | null | undefined): AssistantSession | undefined;
   writable(session: AssistantSession): boolean;
@@ -624,10 +630,16 @@ function createCore(
     activeSeq: 0,
     openSeq: 0,
     identities: new Set(),
+    identityOrg: null,
+    identity: () =>
+      state.userOrgKey && core.identityOrg
+        ? { userOrgKey: state.userOrgKey, org: core.identityOrg }
+        : null,
     signOutKeys: options.signOutKeys ?? (async () => []),
     session: (sid) => (sid ? state.sessions[sid] : undefined),
     // Rule 7: a write under another user+org than the session's captured key is refused.
-    writable: (session) => state.ready && session.userOrgKey === state.userOrgKey,
+    writable: (session) =>
+      state.ready && session.userOrgKey === state.userOrgKey && session.org === core.identityOrg,
     persistDraft(session) {
       // A helper or analysis request is never written anywhere, not even as a draft.
       if (!core.writable(session) || session.record.ephemeral) return;
@@ -720,25 +732,27 @@ function createSessionSlice(core: StoreCore) {
       return api.createSession(init);
     },
     createSession(init) {
-      if (!state.ready || !state.userOrgKey) throw new Error("The assistant store is inert here");
+      const identity = core.identity();
+      if (!state.ready || !identity) throw new Error("The assistant store is inert here");
       if (init.ephemeral) {
         const own = deps.uuid();
-        state.sessions[own] = blankSession(own, state.userOrgKey, deps, init);
+        state.sessions[own] = blankSession(own, identity, deps, init);
         return own;
       }
       if (init.detached) {
         const own = deps.uuid();
-        state.sessions[own] = blankSession(own, state.userOrgKey, deps, init);
+        state.sessions[own] = blankSession(own, identity, deps, init);
         state.recent = [own, ...state.recent];
         return own;
       }
       const active = core.session(state.shell.activeSid);
-      if (active && active.userOrgKey === state.userOrgKey && isEmptySession(active)) {
+      if (active && active.userOrgKey === identity.userOrgKey && isEmptySession(active)) {
+        active.org = identity.org;
         applyInit(active, init);
         return active.sid;
       }
       const sid = deps.uuid();
-      state.sessions[sid] = blankSession(sid, state.userOrgKey, deps, init);
+      state.sessions[sid] = blankSession(sid, identity, deps, init);
       core.setActive(sid);
       return sid;
     },
@@ -792,11 +806,11 @@ function createSessionSlice(core: StoreCore) {
       if (state.shell.invoker?.sid === sid) state.shell.invoker = null;
     },
     adoptSession(sid, init) {
-      const userOrgKey = state.userOrgKey;
-      if (!userOrgKey) return;
+      const identity = core.identity();
+      if (!identity) return;
       const known = core.session(sid);
       const session =
-        known ?? blankSession(sid, userOrgKey, deps, { origin: init.origin, messages: [] });
+        known ?? blankSession(sid, identity, deps, { origin: init.origin, messages: [] });
       // A turn this tab streams owns the transcript; the history copy waits for its save.
       if (!known || !(isRunning(known.turn) && known.turnMeta.ownedByThisTab))
         session.messages = [...init.messages];
@@ -1521,6 +1535,11 @@ function createLifecycleSlice(core: StoreCore, openSession: AssistantStoreApi["o
     if (typeof stored.widthRem === "number") state.shell.sidebarWidthRem = stored.widthRem;
   };
 
+  const resetActive = () => {
+    for (const sid of Object.keys(core.notices)) delete core.notices[sid];
+    state.shell.activeSid = null;
+  };
+
   // Sessions of the org switched back to are still here; only a reload needs them read again.
   const loadWindows = (userOrgKey: string) => {
     const stored = readWindows(userOrgKey).filter((win) => win.sid !== state.shell.activeSid);
@@ -1584,10 +1603,13 @@ function createLifecycleSlice(core: StoreCore, openSession: AssistantStoreApi["o
     | "reset"
   > = {
     setIdentity(identity) {
-      if (identity?.userOrgKey === state.userOrgKey) return;
+      if (identity?.userOrgKey === state.userOrgKey && identity?.org === core.identityOrg) return;
+      // Login, plans and boot paths switch org without the navbar's onOrgSwitch; the old chat must not stay in front.
+      if (identity && core.identityOrg && identity.org !== core.identityOrg) resetActive();
       stopPrefsWatch?.();
       stopPrefsWatch = null;
       state.userOrgKey = identity?.userOrgKey ?? null;
+      core.identityOrg = identity?.org ?? null;
       // An org's windows leave with it and come back from its own stored list.
       clearWindows(core);
       windowsLoaded = null;
@@ -1612,8 +1634,7 @@ function createLifecycleSlice(core: StoreCore, openSession: AssistantStoreApi["o
       if (hint.type === "prefs_changed" && hint.key !== "prompt_history") loadSidebarPrefs();
     },
     async onOrgSwitch(next) {
-      for (const sid of Object.keys(core.notices)) delete core.notices[sid];
-      state.shell.activeSid = null;
+      resetActive();
       deps.hints.rebind(next.userOrgKey);
       return "proceed";
     },
@@ -1711,7 +1732,7 @@ function initialCapability(): AssistantCapability {
 
 function blankSession(
   sid: Sid,
-  userOrgKey: string,
+  { userOrgKey, org }: AssistantStoreIdentity,
   deps: AssistantStoreDeps,
   init: SessionInit,
 ): AssistantSession {
@@ -1720,7 +1741,7 @@ function blankSession(
     sid,
     chatId: chatIdOf(sid),
     userOrgKey,
-    org: deps.getOrg()?.identifier ?? "",
+    org,
     title: init.title ?? null,
     titleSource: init.title ? "object" : "generated",
     origin: { ...init.origin },
@@ -1932,9 +1953,9 @@ function httpStatusOf(err: unknown): number | undefined {
 // History cannot re-read this chat yet, so a stored draft comes back on a blank chat of the same id (CT-06 AC 3).
 function reviveDraft(core: StoreCore, sid: Sid): void {
   const { state, deps } = core;
-  const key = state.userOrgKey;
-  if (!key || state.sessions[sid] || !core.drafts.read(key, sid)) return;
-  state.sessions[sid] = blankSession(sid, key, deps, {
+  const identity = core.identity();
+  if (!identity || state.sessions[sid] || !core.drafts.read(identity.userOrgKey, sid)) return;
+  state.sessions[sid] = blankSession(sid, identity, deps, {
     origin: { entryKind: "empty_state", objectKind: "none", container: "sidebar" },
   });
   restoreStoredDraft(core, sid);

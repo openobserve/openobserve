@@ -81,8 +81,7 @@ export type NoticeAction =
   | "editQueued"
   | "pasteInline"
   | "startNew"
-  | "editCancel"
-  | "steerNow";
+  | "editCancel";
 
 export interface NoticeLink {
   action: NoticeAction;

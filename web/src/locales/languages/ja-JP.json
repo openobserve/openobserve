@@ -24883,7 +24883,6 @@
       "securityRecordNext": "次のレコード",
       "securityRecordPrev": "前のレコード",
       "assistantClose": "{product} を閉じる",
-      "assistantComposerDictate": "押している間は音声入力",
       "assistantComposerNewline": "改行",
       "assistantComposerRecall": "前のプロンプトを呼び出す",
       "assistantComposerSend": "メッセージを送信",
@@ -36390,10 +36389,7 @@
         "needsAccess": "AI アクセスが必要",
         "offline": "オフライン · 下書きは保持されます",
         "busyFor": "混雑中 · {s} 秒後に再送信",
-        "pasteInline": "メッセージに貼り付け",
-        "enterQueues": "回答を実行中 · Enter でキューに追加 · {mod} Enter で即時送信",
-        "steerOff": "上で判断して続行 · 判断待ちの間は {mod} Enter は使えません",
-        "enterQueuesAttached": "回答中 · 添付があるときは {mod} Enter もキューに追加します"
+        "pasteInline": "メッセージに貼り付け"
       },
       "queuedSentence": "次のメッセージはこの回答の完了後に送信されます。",
       "queuedAlreadySentence": "1 件のメッセージが既にキューにあります。",
@@ -36844,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "実行中のチャットを表示",
-        "title": "実行中またはあなたの対応待ちのチャットが {n} 件あります。メッセージは送信されていません。",
-        "titleWaiting": "承認待ち: {n} 件。続けるにはいずれかを承認または拒否してください。"
+        "title": "実行中のチャットが {n} 件あります。メッセージは送信されていません。"
       },
       "run_limit_org": {
         "action": "再試行",
@@ -37627,7 +37622,6 @@
         "lastError": "最後のエラー",
         "lastErrorNone": "なし",
         "model": "モデル",
-        "modelHidden": "メンバーには非表示",
         "notSetUp": "未設定",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "{actor} が {date} にオフにしました。メンバーは過去のチャットを引き続き開けます。",
@@ -38227,7 +38221,6 @@
       "primerBody": "送信を押すまで、何も送信されません。",
       "primerEngine": "{engineSentence} OpenObserve は音声を保存しません。",
       "primerTitle": "メッセージに音声入力",
-      "holdLine": "停止するには {keys} を離してください",
       "started": "聞き取り中です。Enter で送信、Escape またはマイクで停止します。",
       "stopTooltip": "音声入力を停止",
       "stopped": "音声入力が停止しました。{count} 単語追加されました。 | 音声入力が停止しました。{count} 単語追加されました。",
@@ -38431,7 +38424,6 @@
       "noThreads": "実行中のチャットはありません"
     },
     "chart": {
-      "showChart": "チャートを表示",
       "openInMetrics": "メトリクスで開く",
       "addToDashboard": "ダッシュボードに追加",
       "createAlert": "アラートを作成",

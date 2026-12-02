@@ -24878,7 +24878,6 @@
       "securityRecordNext": "下一筆記錄",
       "securityRecordPrev": "上一筆記錄",
       "assistantClose": "關閉 {product}",
-      "assistantComposerDictate": "按住時聽寫",
       "assistantComposerNewline": "換行",
       "assistantComposerRecall": "叫回上一個提示",
       "assistantComposerSend": "傳送訊息",
@@ -36385,10 +36384,7 @@
         "needsAccess": "需要 AI 存取權",
         "offline": "離線 · 草稿已保留",
         "busyFor": "忙碌 · 請在 {s} 秒後再傳送",
-        "pasteInline": "貼到訊息中",
-        "enterQueues": "回答進行中 · Enter 排入佇列 · {mod} Enter 立即傳送",
-        "steerOff": "請在上方做出決定以繼續 · 等待決定時 {mod} Enter 無法使用",
-        "enterQueuesAttached": "正在回答 · 有附件時，{mod} Enter 也會加入佇列"
+        "pasteInline": "貼到訊息中"
       },
       "queuedSentence": "此回答完成後，您的下一則訊息就會送出。",
       "queuedAlreadySentence": "已有一則訊息在佇列中。",
@@ -36839,8 +36835,7 @@
       },
       "run_limit_member": {
         "action": "顯示執行中的對話",
-        "title": "{n} 個對話正在執行或等待您處理。您的訊息未送出。",
-        "titleWaiting": "等待您處理的審批：{n} 個。請核准或拒絕其中一個以繼續。"
+        "title": "{n} 個對話正在執行。您的訊息未送出。"
       },
       "run_limit_org": {
         "action": "重試",
@@ -37622,7 +37617,6 @@
         "lastError": "上次錯誤",
         "lastErrorNone": "無",
         "model": "模型",
-        "modelHidden": "對成員隱藏",
         "notSetUp": "尚未設定",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "已由 {actor} 於 {date} 關閉。成員仍可開啟過去的對話。",
@@ -38222,7 +38216,6 @@
       "primerBody": "在您按下「傳送」前，不會傳送任何內容。",
       "primerEngine": "{engineSentence} OpenObserve 不會儲存音訊。",
       "primerTitle": "在訊息中聽寫",
-      "holdLine": "放開 {keys} 即可停止",
       "started": "正在聆聽。按 Enter 傳送；按 Escape 或麥克風可停止。",
       "stopTooltip": "停止聽寫",
       "stopped": "聽寫已停止。已新增 {count} 個字詞。 | 聽寫已停止。已新增 {count} 個字詞。",
@@ -38426,7 +38419,6 @@
       "noThreads": "沒有進行中的對話"
     },
     "chart": {
-      "showChart": "顯示圖表",
       "openInMetrics": "在指標中開啟",
       "addToDashboard": "新增至儀表板",
       "createAlert": "建立警示",

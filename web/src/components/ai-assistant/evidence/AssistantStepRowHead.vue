@@ -25,10 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-step-row
   >
     <span v-for="id in row.folded" :key="id" hidden :data-step-header="id" />
-    <span
-      class="text-text-link w-3 shrink-0 text-start font-medium"
-      data-test="assistant-queries-number"
-    >
+    <span class="text-text-link w-3 shrink-0 text-start font-medium" data-test="assistant-step-n">
       {{ row.n }}
     </span>
     <OTruncatedText
@@ -58,7 +55,7 @@ import type { I18nText } from "@/types/i18n";
 
 export interface StepRow {
   step: StepFacts;
-  /** The row's place in the trail, which the walkthrough pane numbers the same way. */
+  /** The row's place in the trail, counted as the rows the user sees. */
   n: number;
   /** Schema reads folded into this row; each keeps a header so a citation of it still lands here. */
   folded: string[];

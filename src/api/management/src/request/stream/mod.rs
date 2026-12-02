@@ -655,7 +655,7 @@ pub async fn list(
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(0);
     if offset >= indices.len() {
-        indices = vec![];
+        indices.clear();
 
         return (
             StatusCode::OK,

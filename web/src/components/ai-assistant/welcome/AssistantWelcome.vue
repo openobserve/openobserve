@@ -155,7 +155,10 @@ const { t } = useI18nTyped();
 const slots = defineSlots<{ default?: () => unknown; "before-starters"?: () => unknown }>();
 
 const vuex = useStore();
-const { greeting } = useGreeting(() => vuex?.state.userInfo?.email);
+const { greeting } = useGreeting(
+  () => vuex?.state.userInfo?.email,
+  () => vuex?.state.userInfo?.given_name,
+);
 const headingId = `assistant-welcome-${useId()}`;
 
 const fresh = computed(() => props.scope.streamCount === 0);

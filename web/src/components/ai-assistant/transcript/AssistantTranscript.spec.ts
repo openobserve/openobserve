@@ -594,7 +594,7 @@ describe("AssistantTranscript", () => {
     );
   });
 
-  it("puts one walkthrough chip at the top of each answer with steps in the full page, and no trail line", async () => {
+  it("puts one steps control below each finished answer with steps in the full page, opening the pane", async () => {
     const step = {
       type: "tool_call" as const,
       tool: "StreamList",
@@ -617,16 +617,19 @@ describe("AssistantTranscript", () => {
       { [assistantWalkthroughKey as symbol]: walkthrough },
     );
     await flushPromises();
-    const chips = wrapper.findAll('[data-test="assistant-walkthrough-chip"]');
-    expect(chips).toHaveLength(1);
-    expect(wrapper.find('[data-test="assistant-queries-line"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="assistant-walkthrough-chip"]').exists()).toBe(false);
+    const controls = wrapper.findAll('[data-test="assistant-queries-line"]');
+    expect(controls).toHaveLength(1);
     const answer = wrapper.get('[data-test="assistant-message-assistant"]');
-    expect(answer.element.firstElementChild?.contains(chips[0].element)).toBe(true);
-    await chips[0].trigger("click");
+    const text = answer.get('[data-test="assistant-block-text"]').element;
+    expect(
+      text.compareDocumentPosition(controls[0].element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await controls[0].trigger("click");
     expect(walkthrough.turnId.value).toBe("t1");
     expect(walkthrough.entry.value?.message.contentBlocks?.[1]).toMatchObject({ call_id: "c1" });
-    expect(chips[0].attributes("aria-expanded")).toBe("true");
-    expect(chips[0].text()).toContain("1 step");
+    expect(controls[0].attributes("aria-expanded")).toBe("true");
+    expect(controls[0].text()).toContain("1 step");
   });
 
   it("carries a running turn's status in its chip instead of a second status line", async () => {
@@ -724,33 +727,6 @@ describe("AssistantTranscript", () => {
     await flushPromises();
     expect(walkthrough.entry.value).not.toBe(first);
     expect(walkthrough.entry.value?.live).toBe(false);
-  });
-
-  it("counts one answer's steps alike in the full page's chip and a window's trail line", async () => {
-    const schema = (callId: string, stream: string) => ({
-      type: "tool_call" as const,
-      tool: "StreamSchema",
-      call_id: callId,
-      context: { stream_name: stream },
-      stepState: "done" as const,
-    });
-    const blocks = [
-      { type: "tool_call" as const, tool: "StreamList", call_id: "l", stepState: "done" as const },
-      schema("s1", "default"),
-      schema("s2", "k8s"),
-      { type: "tool_call" as const, tool: "GetAlert", call_id: "g", stepState: "done" as const },
-    ];
-    const session = () => liveSession([prompt("q", "t1"), reply("a", blocks)]);
-    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
-    const full = mountLive(session(), {}, { [assistantWalkthroughKey as symbol]: walkthrough });
-    await flushPromises();
-    const chip = full.wrapper.get('[data-test="assistant-walkthrough-chip"]').text();
-    full.wrapper.unmount();
-    const floating = mountLive(session());
-    await flushPromises();
-    const line = floating.wrapper.get('[data-test="assistant-queries-line"]').text();
-    expect(line).toBe("3 steps");
-    expect(chip).toContain("3 steps");
   });
 
   it("moves an open pane to an answer live sync adopted when it showed the one before", async () => {

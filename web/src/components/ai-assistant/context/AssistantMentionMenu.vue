@@ -29,39 +29,43 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       role="listbox"
       :aria-label="t('assistant.composer.mention.title')"
       data-test="assistant-mention-menu"
-      class="flex flex-col"
+      class="flex flex-col gap-1"
     >
       <div
-        v-for="(group, index) in groups"
+        v-for="group in groups"
         :key="group.id"
         role="group"
-        :class="index > 0 ? 'border-dropdown-border mt-1 border-t pt-1' : ''"
         :aria-label="group.title"
         :aria-describedby="group.note ? `${listboxId}-${group.id}-note` : undefined"
         :aria-busy="group.state === 'loading' || undefined"
         :data-test="`assistant-mention-group-${group.id}`"
       >
         <div
-          class="text-dropdown-label flex items-baseline justify-between px-2 pt-1.5 pb-1 text-xs font-semibold"
+          class="text-dropdown-label flex items-center px-3 py-1 text-xs font-semibold select-none"
           aria-hidden="true"
         >
           <span>{{ group.title }}</span>
           <span
             v-if="group.note"
             :id="`${listboxId}-${group.id}-note`"
-            class="font-normal"
+            class="ms-auto font-normal"
             data-test="assistant-mention-group-note"
             >{{ group.note }}</span
           >
           <span
             v-else-if="group.total"
-            class="font-normal tabular-nums"
+            class="ms-auto font-normal tabular-nums"
             data-test="assistant-mention-group-count"
             >{{ group.total }}</span
           >
         </div>
-        <div v-if="group.state === 'loading'" class="px-2 py-1" aria-hidden="true">
-          <OSkeleton type="text" class="h-5 w-2/3" />
+        <div
+          v-if="group.state === 'loading'"
+          class="flex flex-col gap-1 px-3 py-1"
+          aria-hidden="true"
+        >
+          <OSkeleton type="text" class="h-4 w-2/3" />
+          <OSkeleton type="text" class="h-4 w-1/2" />
         </div>
         <div
           v-for="item in group.items"
@@ -70,7 +74,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           role="option"
           :aria-selected="item.id === activeOptionId"
           :aria-disabled="item.disabled || undefined"
-          :aria-label="item.action ? item.label : optionName(group.title, item)"
+          :aria-label="optionLabel(group.title, item)"
           :class="rowClass(item)"
           :data-test="
             item.action
@@ -92,20 +96,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             size="sm"
             :class="[
               'shrink-0',
-              item.id === activeOptionId ? 'text-text-heading' : 'text-text-secondary',
+              item.id === activeOptionId && !item.disabled
+                ? 'text-text-heading'
+                : 'text-text-secondary',
             ]"
             data-test="assistant-mention-glyph"
           />
-          <span v-if="item.agent" class="flex min-w-0 flex-1 flex-col items-start text-start">
-            <span>{{ item.label }}</span>
-            <span
-              v-if="item.secondary"
-              :class="['text-xs', item.id === activeOptionId ? '' : 'text-text-secondary']"
-              data-test="assistant-mention-agent-clause"
-              >{{ item.secondary }}</span
-            >
-          </span>
-          <span v-else-if="item.action" class="shrink-0">{{ item.label }}</span>
+          <span v-if="item.action === 'more' || item.action === 'retry'" class="shrink-0">{{
+            item.label
+          }}</span>
           <OTruncatedText
             v-else
             truncate="middle"
@@ -122,12 +121,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             ]"
             >{{ item.secondary }}</OTruncatedText
           >
+          <OTooltip v-if="item.disabled && item.secondary" :content="item.secondary" side="right" />
         </div>
       </div>
     </div>
     <p
       v-if="empty"
-      class="text-text-secondary px-2 py-2 text-sm"
+      class="text-text-secondary px-3 py-2 text-sm"
       data-test="assistant-mention-empty"
     >
       {{ t("assistant.composer.mention.empty", { q: query }) }}
@@ -179,6 +179,8 @@ export const MENTION_GROUP_LIMIT = 2;
 /** With a query the list is short already, so a group shows more of what matched. */
 export const MENTION_SEARCH_LIMIT = 8;
 
+export const MAX_MENTION_TERM = 100;
+
 const STREAM_TYPES = ["logs", "metrics", "traces"] as const;
 </script>
 
@@ -186,7 +188,7 @@ const STREAM_TYPES = ["logs", "metrics", "traces"] as const;
 import { useQuery } from "@tanstack/vue-query";
 import { computed, nextTick, reactive, ref, watch } from "vue";
 
-import { agentGlyph, assistantGlyph, chipGlyph } from "@/components/ai-assistant/common/glyphs";
+import { agentGlyph, chipGlyph } from "@/components/ai-assistant/common/glyphs";
 import { sharedAgentPolicy } from "@/components/ai-assistant/agents/agentClause";
 import { announceComposer } from "@/components/ai-assistant/composer/composerUi";
 import { shortLabelFor, useAssistantCapability, useAssistantStore } from "@/composables/assistant";
@@ -199,6 +201,7 @@ import {
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { alertsListQuery } from "@/services/alerts.queries";
 import { dashboardsSearchQuery } from "@/services/dashboards.queries";
 import { pipelinesQuery } from "@/services/pipelines.queries";
@@ -249,10 +252,12 @@ const titleTerm = computed(() =>
     .split(/[\s_.-]+/)
     .reduce((longest, term) => (term.length > longest.length ? term : longest), ""),
 );
+const termTooLong = computed(() => titleTerm.value.length > MAX_MENTION_TERM);
 const dashboards = useQuery(
   computed(() => ({
     ...dashboardsSearchQuery(props.org, titleTerm.value),
-    enabled: enabled.value,
+    // A term past any title's length matches nothing, and would only bloat the search URL.
+    enabled: enabled.value && !termTooLong.value,
   })),
 );
 // No folder lists the alerts of every folder.
@@ -368,8 +373,8 @@ const agentGroup = computed<Group[]>(() => {
         label,
         action: "agent",
         agent: agent.id,
-        glyph: reason ? assistantGlyph.locked : agentGlyph[agent.id],
-        // Names only (K10): an unavailable agent still says why.
+        glyph: agentGlyph[agent.id],
+        // Names only (K10): an unavailable agent says why in its tooltip and accessible name.
         secondary: reason ?? undefined,
         ...(reason && { disabled: true }),
       },
@@ -405,7 +410,7 @@ const groups = computed<Group[]>(() =>
         "dashboards",
         t("assistant.composer.mention.group.dashboards"),
         t("assistant.composer.mention.kind.dashboards"),
-        stateOf([dashboards]),
+        termTooLong.value ? "ready" : stateOf([dashboards]),
         dashboardOptions.value,
         () => void dashboards.refetch(),
       ),
@@ -616,9 +621,11 @@ function rowClass(item: MentionOption): string[] {
         ? "text-text-secondary"
         : "text-text-body";
   return [
-    "rounded-default flex min-h-8 items-center gap-2 px-2 py-1 max-md:min-h-11 pointer-coarse:min-h-11",
-    link ? "ps-8 text-xs font-medium" : "text-sm",
-    item.disabled ? "" : "cursor-pointer",
+    "rounded-default flex min-h-8 items-center gap-2 px-3 py-1.5 max-md:min-h-11 pointer-coarse:min-h-11",
+    "transition-colors duration-(--duration-control) ease-(--ease-control)",
+    link ? "ps-9 text-xs font-medium" : "text-sm",
+    !link && !rowGlyph(item) ? "ps-9" : "",
+    item.disabled ? "cursor-not-allowed" : "cursor-pointer",
     tone,
     active ? "bg-dropdown-item-hover-bg" : item.disabled ? "" : "hover:bg-dropdown-item-hover-bg",
   ];
@@ -627,8 +634,17 @@ function rowClass(item: MentionOption): string[] {
 // Every chosen row carries its kind's glyph so groups read apart at a glance; Show all and Retry stay text.
 function rowGlyph(item: MentionOption): IconName | undefined {
   if (item.glyph) return item.glyph;
-  if (item.action) return undefined;
-  return item.disabled ? assistantGlyph.locked : chipGlyph[item.kind];
+  if (item.action || item.disabled) return undefined;
+  return chipGlyph[item.kind];
+}
+
+// A disabled row's reason is in its tooltip, so the name carries it for screen readers too.
+function optionLabel(group: I18nText, item: MentionOption): I18nText {
+  if (item.action === "agent")
+    return item.disabled && item.secondary
+      ? t("assistant.composer.mention.optionName", { group: item.label, label: item.secondary })
+      : item.label;
+  return item.action ? item.label : optionName(group, item);
 }
 
 // Two streams of one name differ only by type, so the shown type is part of the name.

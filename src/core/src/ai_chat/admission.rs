@@ -17,7 +17,6 @@
 //! new epoch.
 
 use infra::table::{
-    ai_approvals,
     ai_chat_sessions::{self, Model, STATUS_ACTIVE},
     ai_chat_turns::{self, Admission, TURN_FAILED},
 };
@@ -25,7 +24,7 @@ use o2_enterprise::enterprise::{
     ai::{
         chat::{
             lease::{self, LeaseError, TurnLease},
-            registry::{self, Registration, TurnCaps, TurnOwner, TurnRefusal, WaitingApproval},
+            registry::{self, Registration, TurnCaps, TurnOwner, TurnRefusal},
         },
         client::{AUTORESOLVE_AGENT_TYPE, QueryRequest, RCA_AGENT_TYPE},
     },
@@ -54,7 +53,7 @@ pub enum AdmitError {
     /// Another turn holds the chat's lease.
     Busy,
     /// An active-turn cap is reached.
-    TurnLimit(TurnLimited),
+    TurnLimit(TurnRefusal),
     /// This turn id already ran.
     AlreadySubmitted,
     /// The session index or the lease backend failed.
@@ -95,22 +94,6 @@ fn check_run_session(stored_agent_type: &str, agent_type: &str) -> Result<(), Ad
         return Err(AdmitError::RunSession);
     }
     Ok(())
-}
-
-/// A cap's refusal and how many of the member's other chats wait on their own approval card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TurnLimited {
-    pub refusal: TurnRefusal,
-    pub waiting_approvals: usize,
-}
-
-impl From<TurnRefusal> for TurnLimited {
-    fn from(refusal: TurnRefusal) -> Self {
-        Self {
-            refusal,
-            waiting_approvals: 0,
-        }
-    }
 }
 
 /// Where a turn came from, past its user; the default is a turn with no browser behind it.
@@ -240,34 +223,20 @@ pub async fn admit_turn(
     .await
 }
 
-/// Takes a turn's slot under the caps, its cards undecided past their turns counted as running.
+/// Takes a turn's slot under the caps; only running turns count, so a chat left on an undecided
+/// card holds none.
 pub async fn register_turn(
     turn: TurnKey<'_>,
-    user_email: &str,
     user_id: &str,
     owner: TurnOwner<'_>,
     caps: TurnCaps,
-) -> Result<Registration, TurnLimited> {
+) -> Result<Registration, TurnRefusal> {
     let TurnKey {
         org_id,
         session_id,
         turn_id,
     } = turn;
-    let now = config::utils::time::now_micros();
-    // Cards are only an addition to the running turns, so an unreadable table costs no admission.
-    let cards = ai_approvals::list_waiting(org_id, now)
-        .await
-        .unwrap_or_else(|e| {
-            log::warn!("[AI-CHAT] cannot read the waiting approvals of {org_id}: {e}");
-            Vec::new()
-        });
-    let waiting = waiting_chats(&cards, user_email);
-    registry::register_in_cluster(org_id, session_id, turn_id, user_id, owner, caps, &waiting)
-        .await
-        .map_err(|refusal| TurnLimited {
-            refusal,
-            waiting_approvals: waiting_mine(&waiting, refusal.scope, session_id),
-        })
+    registry::register_in_cluster(org_id, session_id, turn_id, user_id, owner, caps).await
 }
 
 /// Whether the cluster runs only v2 nodes, which a chat's first hand-off and `agents[]` wait for.
@@ -329,7 +298,7 @@ pub async fn admit_signed_in_turn(
         turn_id: &turn_id,
     };
     let budget = turn_budget_key(&owner, agent_type);
-    let registration = match register_turn(turn, user_email, &budget, turn_owner, caps).await {
+    let registration = match register_turn(turn, &budget, turn_owner, caps).await {
         Ok(registration) => registration,
         Err(refusal) => {
             lease.release().await;
@@ -339,7 +308,7 @@ pub async fn admit_signed_in_turn(
             log::warn!(
                 "[AI-CHAT] [trace_id:{trace_id}] {org_id}/{session_id} refused: {} \
                  active-turn limit reached",
-                refusal.refusal.scope
+                refusal.scope
             );
             return Err(AdmitError::TurnLimit(refusal));
         }
@@ -505,32 +474,6 @@ async fn record_turn_agent(turn: &NewTurn<'_>, row: &Model) {
     }
 }
 
-fn waiting_chats<'a>(
-    cards: &'a [ai_approvals::Model],
-    user_email: &str,
-) -> Vec<WaitingApproval<'a>> {
-    cards
-        .iter()
-        .map(|card| WaitingApproval {
-            session_id: &card.session_id,
-            mine: card.user_email == user_email,
-        })
-        .collect()
-}
-
-/// How many of the member's other chats wait on their own card; only a member-cap refusal says.
-fn waiting_mine(waiting: &[WaitingApproval<'_>], scope: &str, session_id: &str) -> usize {
-    if scope != "user" {
-        return 0;
-    }
-    waiting
-        .iter()
-        .filter(|w| w.mine && w.session_id != session_id)
-        .map(|w| w.session_id)
-        .collect::<std::collections::HashSet<_>>()
-        .len()
-}
-
 /// A node at this build's own version is as new as this one, so unversioned dev builds pass.
 fn at_v2(version: &str, own: &str) -> bool {
     if version == own {
@@ -618,21 +561,6 @@ mod tests {
         assert_eq!(check_run_session("o2-ai", "o2-ai"), Ok(()));
         assert_eq!(turn_budget_key("u1", "o2-ai"), "u1");
         assert_ne!(turn_budget_key("u1", run), "u1");
-    }
-
-    #[test]
-    fn a_member_refusal_counts_their_other_chats_waiting_on_a_card() {
-        let card = |session_id, mine| WaitingApproval { session_id, mine };
-        let waiting = [
-            card("s1", true),
-            card("s1", true),
-            card("s2", true),
-            card("s3", false),
-            card("now", true),
-        ];
-        assert_eq!(waiting_mine(&waiting, "user", "now"), 2);
-        assert_eq!(waiting_mine(&waiting, "org", "now"), 0);
-        assert_eq!(waiting_mine(&[], "user", "now"), 0);
     }
 
     #[test]
@@ -822,33 +750,6 @@ mod tests {
             "the same build as this one"
         );
         assert!(!at_v2("dev-build", "other"));
-    }
-
-    #[test]
-    fn a_waiting_card_is_the_member_s_only_when_it_is_theirs() {
-        let card = |session_id: &str, user_email: &str| ai_approvals::Model {
-            id: session_id.to_string(),
-            org_id: "o".to_string(),
-            session_id: session_id.to_string(),
-            user_email: user_email.to_string(),
-            tool: None,
-            status: ai_approvals::STATUS_PENDING.to_string(),
-            scope: None,
-            card: "{}".to_string(),
-            resolved: None,
-            expires_at: 1,
-            created_at: 0,
-            decided_at: None,
-        };
-        let cards = [card("s1", "dana@acme.io"), card("s2", "ari@acme.io")];
-        let waiting = waiting_chats(&cards, "dana@acme.io");
-        assert_eq!(
-            waiting
-                .iter()
-                .map(|w| (w.session_id, w.mine))
-                .collect::<Vec<_>>(),
-            [("s1", true), ("s2", false)]
-        );
     }
 
     /// An RCA run's session title is its whole rendered prompt, trimmed; any chat's is the bounded

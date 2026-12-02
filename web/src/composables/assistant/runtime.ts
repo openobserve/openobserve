@@ -88,7 +88,7 @@ import { createHintChannel, type AssistantHintChannel } from "./hints";
 import { isFullThreadRoute, isHomeAskShown } from "./fullThreadRoute";
 import { createIndexedDbHistory } from "./historyDb";
 import { assistantClientId } from "./historyElsewhere";
-import { serverCardOf } from "./historyRecords";
+import { serverCardOf, type CardHold, type CardRef } from "./historyRecords";
 import { createLifecycle, type AssistantLifecycleRuntime } from "./lifecycle";
 import { apiProtocol, createLiveSync, domLifecycle, type LiveSync } from "./liveSync";
 import { forgetHistoryKeys, historyKeysOf, markKeptOnSignOut, readClearOnSignOut } from "./prefs";
@@ -417,10 +417,11 @@ async function readCard(
   org: string,
   sid: string,
   turnId: string,
-  id: string,
+  card: CardRef,
   kind: ApprovalBlockData["kind"],
+  hold?: CardHold,
 ) {
-  return serverCardOf(await assistantService.getChat(org, sid), turnId, id, kind);
+  return serverCardOf(await assistantService.getChat(org, sid), turnId, card, kind, hold);
 }
 
 // The runtime outlives every container, so the list follows the active read on its own observer.

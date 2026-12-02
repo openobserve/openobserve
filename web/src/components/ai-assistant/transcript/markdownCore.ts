@@ -142,7 +142,17 @@ const THEMATIC_BREAK = /^ {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*$/;
 const MAX_LINKS = 10;
 
 // The whitespace before a marker goes with it, so a chip sits against its word and never before punctuation.
-const CLAIM_MARKER = /[ \t]*\[\^([A-Za-z0-9_-]{1,64})\]/g;
+// The model may group several ids in one marker, `[^5,^7]`, which reads as one chip per id.
+const CLAIM_MARKER =
+  /[ \t]*\[\^([A-Za-z0-9_-]{1,64}(?:[ \t]*,[ \t]*\^?[A-Za-z0-9_-]{1,64}){0,15})\]/g;
+
+const CLAIM_ID_SEPARATOR = /[ \t]*,[ \t]*\^?/;
+
+// An inline code span is matched first so its `[^a-z]` is kept; only a bare marker is removed.
+const PROSE_CLAIM_MARKER =
+  /(`+)[^`\n]*?\1|[ \t]*\[\^[A-Za-z0-9_-]{1,64}(?:[ \t]*,[ \t]*\^?[A-Za-z0-9_-]{1,64}){0,15}\]/g;
+
+const CODE_FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 const UNRESOLVED_CLAIM = /^\d+$/;
 
@@ -161,7 +171,7 @@ const CLAIM_SLOT = /\uE000(\d{1,3})\uE001/g;
 
 const SLOT_CHARS = /[\uE000\uE001]/g;
 
-const PARTIAL_CLAIM = /\[(\^[A-Za-z0-9_-]{0,64})?$/;
+const PARTIAL_CLAIM = /\[(\^[A-Za-z0-9_-]{0,64}(?:[ \t]*,[ \t]*\^?[A-Za-z0-9_-]{0,64}){0,15})?$/;
 
 export const SAFE_DATA_IMAGE = /^data:image\/(png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$/i;
 
@@ -645,6 +655,28 @@ export function stripClaimMarkers(text: string): string {
   return text.replace(CLAIM_MARKER, "");
 }
 
+/** Markdown with claim markers removed outside code, where `[^a-z]` is a character class. */
+export function stripProseClaimMarkers(text: string): string {
+  let fence = "";
+  return text
+    .split("\n")
+    .map((line) => {
+      const marks = CODE_FENCE.exec(line)?.[1] ?? "";
+      if (fence) {
+        const closes =
+          marks[0] === fence[0] && marks.length >= fence.length && !line.trim().slice(marks.length);
+        if (closes) fence = "";
+        return line;
+      }
+      if (marks) {
+        fence = marks;
+        return line;
+      }
+      return line.replace(PROSE_CLAIM_MARKER, (match, ticks?: string) => (ticks ? match : ""));
+    })
+    .join("\n");
+}
+
 /** A text part; runs longer than MAX_RUN_CHARS are split into segments the message joins with `<wbr>`. */
 export function textPart(key: string, text: string): Extract<MarkdownPart, { kind: "text" }> {
   const segments = runSegments(text);
@@ -722,12 +754,17 @@ function stripClaims(tokens: Token[], claims: string[], open: boolean): void {
   for (const leaf of leaves) {
     if (leaf.type !== "text") continue;
     const textLeaf = leaf as Tokens.Text;
-    textLeaf.text = textLeaf.text.replace(CLAIM_MARKER, (_all, id: string) => {
-      // o2-ai turns a position into a call id, so a bare number left in stored text names no step.
-      if (UNRESOLVED_CLAIM.test(id)) return "";
-      if (!claims.includes(id)) claims.push(id);
-      return `\uE000${claims.indexOf(id)}\uE001`;
-    });
+    textLeaf.text = textLeaf.text.replace(CLAIM_MARKER, (_all, ids: string) =>
+      ids
+        .split(CLAIM_ID_SEPARATOR)
+        .map((id) => {
+          // o2-ai turns a position into a call id, so a bare number left in stored text names no step.
+          if (UNRESOLVED_CLAIM.test(id)) return "";
+          if (!claims.includes(id)) claims.push(id);
+          return `\uE000${claims.indexOf(id)}\uE001`;
+        })
+        .join(""),
+    );
     textLeaf.text = textLeaf.text.replace(SPACE_BEFORE_STOP, "");
   }
   const last = leaves[leaves.length - 1] as Tokens.Text | undefined;
@@ -1046,17 +1083,7 @@ export function entityKindOf(url: URL): EntityKind | null {
   return null;
 }
 
-// An in-app link with its type's glyph, on the object's first mention only (K2).
-function entityLinkHtml(url: URL, kind: EntityKind, label: string): string {
-  const href = url.origin + entityHref(url, kind);
-  const attr = escapeAttr(href);
-  if (attr.length > MAX_URL_CHARS || linked.has(href)) return `<span>${label}</span>`;
-  linked.add(href);
-  return `<a href="${attr}" class="${CLASSES.entityLink}"><span class="${ENTITY_GLYPHS[kind]}"></span>${label}</a>`;
-}
-
-// An entity link's identifying params; a stream link keeps a window only when it names both ends.
-function entityParams(url: URL, kind: EntityKind): URLSearchParams {
+function identifyingParams(url: URL, kind: EntityKind): URLSearchParams {
   const params = new URLSearchParams();
   for (const key of ENTITY_PARAMS[kind]) {
     const value = url.searchParams.get(key);
@@ -1069,29 +1096,41 @@ function entityParams(url: URL, kind: EntityKind): URLSearchParams {
   return params;
 }
 
-/** An entity link's in-app path with only its identifying params; the render pass picks a stream link's window. */
-export function entityHref(url: URL, kind: EntityKind): string {
-  const search = entityParams(url, kind).toString();
+// An in-app link with its type's glyph, on the object's first mention only (K2).
+function entityLinkHtml(url: URL, kind: EntityKind, label: string): string {
+  const href = url.origin + entityHref(url, kind);
+  const attr = escapeAttr(href);
+  if (attr.length > MAX_URL_CHARS || linked.has(href)) return `<span>${label}</span>`;
+  linked.add(href);
+  return `<a href="${attr}" class="${CLASSES.entityLink}"><span class="${ENTITY_GLYPHS[kind]}"></span>${label}</a>`;
+}
+
+/** An entity link's in-app path with only its identifying params. */
+export function entityHref(url: URL, kind: EntityKind, org = ""): string {
+  // The window a bare stream link opens on is the reader's turn, so it is set where the link is shown.
+  const params = identifyingParams(url, kind);
+  if (kind === "stream") params.set("type", STREAM_LINK_TYPE);
+  if (org) params.set("org_identifier", org);
+  const search = params.toString();
   return search ? `${url.pathname}?${search}` : url.pathname;
 }
 
-/** An entity link's query reduced to its identifying params; `org` pins the org, and a stream link only re-applies.
- * A stream link keeps the window it names, else opens on `range` (epoch ms; Logs reads microseconds), else on 15 minutes. */
+/** An entity link's query reduced to its identifying params; `org` pins the org, and a stream link only re-applies. */
 export function entityQuery(
   url: URL,
   kind: EntityKind,
   org = "",
   range: { from: number; to: number } | null = null,
 ): URLSearchParams {
-  const params = entityParams(url, kind);
-  if (kind === "stream") {
-    const named = params.has("period") || params.has("from");
-    if (!named && range) {
+  const params = identifyingParams(url, kind);
+  if (kind === "stream" && !params.get("from") && !params.get("period")) {
+    // Logs reads a URL window in microseconds.
+    if (range) {
       params.set("from", String(range.from * 1000));
       params.set("to", String(range.to * 1000));
-    } else if (!named) params.set("period", STREAM_LINK_PERIOD);
-    params.set("type", STREAM_LINK_TYPE);
+    } else params.set("period", STREAM_LINK_PERIOD);
   }
+  if (kind === "stream") params.set("type", STREAM_LINK_TYPE);
   if (org) params.set("org_identifier", org);
   return params;
 }

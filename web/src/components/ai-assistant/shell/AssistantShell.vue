@@ -1453,7 +1453,7 @@ const approvalsHost: AssistantApprovalsHost = {
 provide(assistantApprovalsHostKey, approvalsHost);
 
 function orgNameOf(id: string): string {
-  return orgDisplayName(id, vuex.state.selectedOrganization);
+  return orgDisplayName(id, vuex.state.selectedOrganization, vuex.state.organizations);
 }
 
 function onDecide({ decision, approvalId }: ApprovalCardDecision): void {

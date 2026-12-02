@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#![allow(clippy::large_unopt_stack_frames)]
+
 use config::{
     get_config,
     meta::{
@@ -158,12 +160,6 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         openobserve_api_management::request::folders::get_folder,
         openobserve_api_management::request::folders::get_folder_by_name,
         openobserve_api_management::request::folders::update_folder,
-        openobserve_api_management::request::folders::deprecated::delete_folder,
-        openobserve_api_management::request::folders::deprecated::create_folder,
-        openobserve_api_management::request::folders::deprecated::list_folders,
-        openobserve_api_management::request::folders::deprecated::get_folder,
-        openobserve_api_management::request::folders::deprecated::get_folder_by_name,
-        openobserve_api_management::request::folders::deprecated::update_folder,
         functions::list_functions,
         functions::update_function,
         functions::save_function,

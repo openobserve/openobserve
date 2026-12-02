@@ -69,7 +69,10 @@ const HEADING_CLASS = "text-text-heading text-3xl leading-tight font-semibold ma
 
 const { t } = useI18nTyped();
 const vuex = useStore();
-const { greeting, displayName, period } = useGreeting(() => vuex?.state.userInfo?.email);
+const { greeting, displayName, period } = useGreeting(
+  () => vuex?.state.userInfo?.email,
+  () => vuex?.state.userInfo?.given_name,
+);
 // The name sits in the translated sentence as a slot, so the language still decides where it goes.
 const namedKey = computed<I18nKey>(() =>
   props.investigate

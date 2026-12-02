@@ -125,6 +125,22 @@ describe("AssistantComposerPlusMenu", () => {
     );
   });
 
+  it("leads with Add to context and keeps focus off the + after it, so the @ menu keeps the textbox", async () => {
+    const wrapper = setup(["attach", "context"]);
+    const html = wrapper.html();
+    expect(wrapper.get('[data-test="assistant-plus-context"]').text().trim()).toBe(
+      "Add to context",
+    );
+    expect(html.indexOf("assistant-plus-context")).toBeLessThan(
+      html.indexOf("assistant-attach-image"),
+    );
+    await wrapper.get('[data-test="assistant-plus-context"]').trigger("click");
+    const event = new Event("focus", { cancelable: true });
+    wrapper.findComponent({ name: "ODropdown" }).vm.$emit("close-auto-focus", event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(wrapper.emitted("select")).toEqual([["context"]]);
+  });
+
   it("lists the org's enabled toolsets with a switch, and hides disabled ones (D4')", async () => {
     const wrapper = setup(["attach", "connectors"]);
     await flushPromises();

@@ -20,6 +20,7 @@ import DashboardMaxQueryRange from "./dashboardPages/dashboard-max-query-range";
 import DashboardNotices from "./dashboardPages/dashboard-notices.js";
 import DashboardDrilldownPage from "./dashboardPages/dashboard-drilldown";
 import DashboardCellExplorerPage from "./dashboardPages/dashboard-cell-explorer";
+import DashboardPointExplorerPage from "./dashboardPages/dashboard-point-explorer";
 import DashboardTreemap from "./dashboardPages/dashboard-treemap.js";
 import DashboardLogsPanel from "./dashboardPages/dashboard-logs-panel.js";
 import DashboardLegendsCopy from "./dashboardPages/dashboard-legends-copy";
@@ -232,6 +233,7 @@ class PageManager {
     this.dashboardNotices = new DashboardNotices(page);
     this.dashboardDrilldown = new DashboardDrilldownPage(page);
     this.dashboardCellExplorer = new DashboardCellExplorerPage(page);
+    this.dashboardPointExplorer = new DashboardPointExplorerPage(page);
     this.dashboardLegendsCopy = new DashboardLegendsCopy(page);
     this.dashboardFilter = new DashboardFilter(page);
     this.dashboardImport = new DashboardImport(page);

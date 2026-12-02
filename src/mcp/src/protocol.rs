@@ -247,7 +247,7 @@ fn handle_tools_list() -> Result<Value> {
         MCPTool {
             name: "tool_search".to_string(),
             title: Some("Search Tools".to_string()),
-            description: Some("Search for available tools by name, description, or category. we have a lot of tools related to streams, logs, metrics, traces, alerts, dashboards, incidents, prometheus, patterns, etc. Returns matching tools with their full input schemas so you can call them immediately via tools_call.".to_string()),
+            description: Some("Search for available tools by name, description, or category. we have a lot of tools related to streams, logs, metrics, traces, alerts, dashboards, incidents, prometheus, patterns, LLM observability (model pricing, unpriced models), etc. Returns matching tools with their full input schemas so you can call them immediately via tools_call.".to_string()),
             input_schema: json!({
                 "type": "object",
                 "properties": {

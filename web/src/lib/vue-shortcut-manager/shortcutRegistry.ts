@@ -282,10 +282,19 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
       },
       {
         // Global like assistantOpen: a scope here would outrank, and silence, every page scope.
+        // Accepted: the Kubernetes page's palette keeps meta+shift+k, and Firefox claims ctrl+shift+k.
         id: "assistantHistory",
-        keyForWindows: "ctrl+shift+h",
-        keyForMac: "meta+shift+h",
+        keyForWindows: "ctrl+shift+k",
+        keyForMac: "meta+shift+k",
         descriptionKey: "shortcuts.actions.assistantHistory",
+        allowInInput: true,
+        visible: assistantChat,
+      },
+      {
+        id: "assistantNewChat",
+        keyForWindows: "ctrl+shift+o",
+        keyForMac: "meta+shift+o",
+        descriptionKey: "shortcuts.actions.assistantNewChat",
         allowInInput: true,
         visible: assistantChat,
       },
@@ -355,6 +364,12 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
         visible: assistantChat,
       },
       {
+        id: "assistantComposerNewlineMod",
+        display: "ctrl+enter",
+        descriptionKey: "shortcuts.actions.assistantComposerNewline",
+        visible: assistantChat,
+      },
+      {
         id: "assistantComposerRecall",
         display: "up",
         descriptionKey: "shortcuts.actions.assistantComposerRecall",
@@ -362,8 +377,8 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
       },
       {
         id: "assistantComposerDictate",
-        display: "ctrl+i",
-        descriptionKey: "shortcuts.actions.assistantComposerDictate",
+        display: "ctrl+shift+d",
+        descriptionKey: "shortcuts.actions.assistantComposerDictateToggle",
         visible: (caps) => assistantChat(caps) && dictationReady.value,
       },
       {

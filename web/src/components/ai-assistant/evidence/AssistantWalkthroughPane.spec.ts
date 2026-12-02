@@ -530,46 +530,6 @@ describe("AssistantWalkthroughPane", () => {
     expect(headers).toEqual(["l1", "l2", "l3"]);
   });
 
-  it("numbers a folded run by the rows it stands for, so the next row follows on", () => {
-    const listed = (callId: string): ContentBlock => ({
-      type: "tool_call",
-      tool: "StreamList",
-      call_id: callId,
-      stepState: "done",
-      result: { items: [{ name: "default" }], columns: ["name"] },
-    });
-    const { wrapper } = mountPane([listed("l1"), listed("l2"), blocks[1], blocks[2]]);
-    const numbers = wrapper
-      .findAll('[data-test="assistant-walkthrough-number"]')
-      .map((cell) => cell.text());
-    expect(numbers).toEqual(["1–2", "3", "4"]);
-  });
-
-  it("reads schema reads as one row, as the trail does, and counts its rows as the trail line does", () => {
-    const schema = (callId: string, stream: string): ContentBlock => ({
-      type: "tool_call",
-      tool: "StreamSchema",
-      call_id: callId,
-      stepState: "done",
-      context: { stream_name: stream },
-      result: { fields: [["name", stream]] },
-    });
-    const { wrapper } = mountPane([
-      blocks[0],
-      schema("s1", "default"),
-      schema("s2", "k8s"),
-      blocks[1],
-    ]);
-    const rows = wrapper.findAll('[data-test^="assistant-walkthrough-step-"]');
-    expect(rows.map((row) => row.get('[data-test="assistant-walkthrough-number"]').text())).toEqual(
-      ["1", "2", "3"],
-    );
-    expect(rows[1].text()).toContain("Read schema for default, k8s");
-    expect(rows[1].find('[data-step-header="s2"]').exists()).toBe(true);
-    expect(rows[1].find("button[aria-expanded]").exists()).toBe(false);
-    expect(rows[1].find('[data-test="assistant-walkthrough-repeated"]').exists()).toBe(false);
-  });
-
   it("names the zone once in its header and leaves a step's window out when it is the same", () => {
     const other = {
       ...blocks[1],

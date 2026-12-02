@@ -42,7 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="assistant-walkthrough-body"
     >
       <OText v-if="hidden" variant="meta" as="p" data-test="assistant-walkthrough-hidden">
-        {{ t("assistant.steps.hiddenByOwner", { count: stepCount }, stepCount) }}
+        {{ t("assistant.steps.hiddenByOwner", { count: steps.length }, steps.length) }}
       </OText>
       <OText
         v-else-if="!steps.length && !entry.live"
@@ -52,40 +52,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("assistant.walkthrough.noSteps") }}
       </OText>
-      <!-- One grid for the window and the rows, so a wider step span keeps every title in one column -->
-      <div
-        v-else
-        class="grid min-w-0 grid-cols-[minmax(1.25rem,auto)_minmax(0,1fr)] gap-x-1.5 gap-y-2.5"
-      >
+      <template v-else>
         <OText
           v-if="evaluated"
           variant="meta"
           as="p"
-          class="col-start-2 ps-0.5"
+          class="ps-7"
           data-test="assistant-walkthrough-window"
         >
           {{ evaluated }}
         </OText>
-        <ol class="col-span-2 grid min-w-0 grid-cols-subgrid gap-y-0.5">
+        <ol class="flex min-w-0 flex-col gap-0.5">
           <li
             v-for="row in rows"
             :key="row.step.callId"
-            class="col-span-2 grid min-w-0 grid-cols-subgrid"
+            class="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)] gap-x-1.5"
             :data-test="`assistant-walkthrough-step-${row.step.callId}`"
             :data-state="row.step.state"
           >
             <span
-              class="text-text-secondary pt-2 text-end text-xs leading-5 whitespace-nowrap tabular-nums"
-              data-test="assistant-walkthrough-number"
+              class="text-text-secondary pt-2 text-end text-xs leading-5 tabular-nums"
+              data-test="assistant-step-n"
             >
-              {{
-                row.last > row.n
-                  ? t("assistant.walkthrough.stepSpan", { first: row.n, last: row.last })
-                  : row.n
-              }}
+              {{ row.n }}
             </span>
             <OCollapsible
-              v-if="expandable(row)"
+              v-if="expandable(row.step)"
               :model-value="expanded.includes(row.step.callId)"
               :trigger-class="ROW_CLASS"
               class="flex min-w-0 flex-col"
@@ -209,7 +201,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </span>
           </li>
         </ol>
-      </div>
+      </template>
     </div>
   </aside>
 </template>
@@ -225,8 +217,7 @@ import {
   assistantWalkthroughKey,
   buildNavigationRoute,
   stepsOf,
-  trailRowCount,
-  trailRows,
+  trailGroups,
   type AssistantWalkthroughEntry,
   type RouteTarget,
   type StepFacts,
@@ -253,7 +244,7 @@ import {
   explorerLabel,
   rangeText,
   revealStep,
-  schemasVerb,
+  schemaLine,
   stepDetail,
   stepLine,
   stepVerb,
@@ -334,30 +325,27 @@ let media: MediaQueryList | null = null;
 const turn = computed(() => props.entry.turn);
 const org = computed(() => turn.value?.org ?? "");
 const hidden = computed(() => turn.value?.hiddenByOwner === true);
-const steps = computed(() => stepsOf(props.entry.message, org.value));
-const stepCount = computed(() => trailRowCount(steps.value));
+// A later turn may decide or withdraw this answer's delete card.
+const chat = computed(() => {
+  const session = turn.value?.sid ? evidence?.session(turn.value.sid) : null;
+  return session ? { messages: session.messages, live: props.entry.live } : undefined;
+});
+const steps = computed(() => stepsOf(props.entry.message, org.value, chat.value));
 const headerWindow = computed(() => evaluatedWindow(steps.value));
 
-// The trail's rows under its numbers; a run of identical finished ones reads as one, so what differs stands out.
-const rows = computed<WalkthroughRow[]>(() => {
-  const out: WalkthroughRow[] = [];
-  trailRows(steps.value).forEach(([step, ...more], index) => {
-    const row: WalkthroughRow = {
+// The inline trail and the step count fold the same rows, so all three agree.
+const rows = computed<WalkthroughRow[]>(() =>
+  trailGroups(steps.value).map(({ step, folded }, index) => {
+    const schemas = step.kind === "schema" && folded.length > 0;
+    return {
       step,
       n: index + 1,
-      last: index + 1,
-      folded: more.map((other) => other.callId),
-      title: more.length ? schemasVerb([step, ...more], t) : titleOf(step),
-      detail: more.length ? null : detailOf(step),
+      folded: folded.map((other) => other.callId),
+      title: schemas ? schemaLine([step, ...folded], t) : titleOf(step),
+      detail: schemas ? null : detailOf(step),
     };
-    const previous = out.at(-1);
-    if (previous && !more.length && sameStep(previous, row)) {
-      previous.folded.push(step.callId);
-      previous.last = row.n;
-    } else out.push(row);
-  });
-  return out;
-});
+  }),
+);
 
 // The zone is named here once; a step's own window leaves it out, and goes when it reads the same.
 const evaluated = computed<I18nText | null>(() =>
@@ -477,26 +465,13 @@ function detailOf(step: StepFacts): I18nText | null {
   return step.state === "done" ? stepDetail(step, t, headerWindow.value) : null;
 }
 
-function sameStep(a: WalkthroughRow, b: WalkthroughRow): boolean {
-  return (
-    a.step.state === "done" &&
-    b.step.state === "done" &&
-    a.step.tool === b.step.tool &&
-    a.title === b.title &&
-    a.detail === b.detail
-  );
-}
-
 function newTabLabel(link: PaneLink): I18nText | undefined {
   return opensInNewTab.value
     ? t("assistant.evidence.opensNewTab", { label: link.label })
     : undefined;
 }
 
-// Several schema reads share one row, as in the trail, with no one card to open.
-function expandable(row: WalkthroughRow): boolean {
-  const step = row.step;
-  if (step.kind === "schema" && row.folded.length) return false;
+function expandable(step: StepFacts): boolean {
   return !!(
     step.query ||
     step.error ||

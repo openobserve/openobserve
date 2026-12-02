@@ -24883,7 +24883,6 @@
       "securityRecordNext": "Следующая запись",
       "securityRecordPrev": "Предыдущая запись",
       "assistantClose": "Закрыть {product}",
-      "assistantComposerDictate": "Диктовать при удержании",
       "assistantComposerNewline": "Новая строка",
       "assistantComposerRecall": "Вернуть предыдущий запрос",
       "assistantComposerSend": "Отправить сообщение",
@@ -36390,10 +36389,7 @@
         "needsAccess": "Требуется доступ к ИИ",
         "offline": "Не в сети · черновик сохранён",
         "busyFor": "Занято · повторите отправку через {s} с",
-        "pasteInline": "Вставить в сообщение",
-        "enterQueues": "Идёт ответ · Enter ставит в очередь · {mod} Enter отправляет сейчас",
-        "steerOff": "Примите решение выше, чтобы продолжить · {mod} Enter отключён, пока ждёт решение",
-        "enterQueuesAttached": "Идёт ответ · С вложением {mod} Enter тоже ставит в очередь"
+        "pasteInline": "Вставить в сообщение"
       },
       "queuedSentence": "Ваше следующее сообщение будет отправлено после завершения этого ответа.",
       "queuedAlreadySentence": "Одно сообщение уже в очереди.",
@@ -36844,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "Показать активные чаты",
-        "title": "У вас есть {n} выполняющихся или ожидающих чатов. Ваше сообщение не отправлено.",
-        "titleWaiting": "Ожидают вашего решения: {n}. Одобрите или отклоните одно, чтобы продолжить."
+        "title": "У вас есть {n} выполняющихся чатов. Ваше сообщение не отправлено."
       },
       "run_limit_org": {
         "action": "Повторить",
@@ -37627,7 +37622,6 @@
         "lastError": "Последняя ошибка",
         "lastErrorNone": "нет",
         "model": "Модель",
-        "modelHidden": "Скрыто от участников",
         "notSetUp": "Не настроено",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "Отключено пользователем {actor} {date}. Участники по-прежнему могут открывать свои прошлые чаты.",
@@ -38227,7 +38221,6 @@
       "primerBody": "Ничего не отправляется, пока вы не нажмёте «Отправить».",
       "primerEngine": "{engineSentence} OpenObserve не сохраняет аудио.",
       "primerTitle": "Надиктовать сообщение",
-      "holdLine": "Отпустите {keys}, чтобы остановить",
       "started": "Слушаю. Enter — отправить, Escape или микрофон — остановить.",
       "stopTooltip": "Остановить диктовку",
       "stopped": "Диктовка остановлена. Добавлено {count} слово. | Диктовка остановлена. Добавлено {count} слов.",
@@ -38431,7 +38424,6 @@
       "noThreads": "Нет активных чатов"
     },
     "chart": {
-      "showChart": "Показать график",
       "openInMetrics": "Открыть в Метриках",
       "addToDashboard": "Добавить на дашборд",
       "createAlert": "Создать оповещение",

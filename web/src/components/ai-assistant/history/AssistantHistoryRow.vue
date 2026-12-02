@@ -563,5 +563,11 @@ function focus(): void {
   (button.value?.$el as HTMLElement | undefined)?.focus();
 }
 
-defineExpose({ focus, startRename });
+async function focusMenu(): Promise<void> {
+  armed.value = true;
+  await nextTick();
+  (kebab.value?.$el as HTMLElement | undefined)?.focus();
+}
+
+defineExpose({ focus, focusMenu, startRename });
 </script>

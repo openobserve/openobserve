@@ -15,6 +15,7 @@
 
 import { ref, type Ref } from "vue";
 
+import { stripProseClaimMarkers } from "@/components/ai-assistant/transcript/markdownCore";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
@@ -296,7 +297,11 @@ function answerText(
     if (block.type === "text" && block.text) wrote = true;
   }
   if (!wrote && String(message.content).trim())
-    lines.splice((steps.length ? 1 : 0) + queries.length, 0, String(message.content));
+    lines.splice(
+      (steps.length ? 1 : 0) + queries.length,
+      0,
+      stripProseClaimMarkers(String(message.content)),
+    );
   const evaluated = evaluatedLine(message, ctx);
   if (evaluated) lines.push(evaluated);
   return lines.join("\n\n");
@@ -431,7 +436,7 @@ function blockLine(
   ctx: ExportContext,
 ): string | null {
   const time = (at: number) => raw(minuteLabel(at, ctx.timezone));
-  if (block.type === "text") return block.text ?? null;
+  if (block.type === "text") return block.text == null ? null : stripProseClaimMarkers(block.text);
   if (block.type === "approval_result" && block.resolved)
     return (
       String(

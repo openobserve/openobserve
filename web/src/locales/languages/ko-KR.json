@@ -24883,7 +24883,6 @@
       "securityRecordNext": "다음 레코드",
       "securityRecordPrev": "이전 레코드",
       "assistantClose": "{product} 닫기",
-      "assistantComposerDictate": "누르고 있는 동안 받아쓰기",
       "assistantComposerNewline": "새 줄",
       "assistantComposerRecall": "이전 프롬프트 불러오기",
       "assistantComposerSend": "메시지 보내기",
@@ -36390,10 +36389,7 @@
         "needsAccess": "AI 접근 권한 필요",
         "offline": "오프라인 · 초안 보관됨",
         "busyFor": "사용 중 · {s}초 후 다시 전송",
-        "pasteInline": "메시지에 붙여넣기",
-        "enterQueues": "응답 진행 중 · Enter로 대기열 추가 · {mod} Enter로 즉시 전송",
-        "steerOff": "계속하려면 위에서 결정하세요 · 결정을 기다리는 동안 {mod} Enter는 꺼져 있습니다",
-        "enterQueuesAttached": "답변 진행 중 · 첨부가 있으면 {mod} Enter도 대기열에 추가합니다"
+        "pasteInline": "메시지에 붙여넣기"
       },
       "queuedSentence": "이 답변이 끝나면 다음 메시지가 전송됩니다.",
       "queuedAlreadySentence": "이미 한 개의 메시지가 대기 중입니다.",
@@ -36844,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "실행 중인 채팅 보기",
-        "title": "{n}개의 채팅이 실행 중이거나 사용자를 기다리고 있습니다. 메시지가 전송되지 않았습니다.",
-        "titleWaiting": "대기 중인 승인: {n}개. 계속하려면 하나를 승인하거나 거부하세요."
+        "title": "{n}개의 채팅이 실행 중입니다. 메시지가 전송되지 않았습니다."
       },
       "run_limit_org": {
         "action": "재시도",
@@ -37627,7 +37622,6 @@
         "lastError": "마지막 오류",
         "lastErrorNone": "없음",
         "model": "모델",
-        "modelHidden": "멤버에게 숨겨짐",
         "notSetUp": "설정되지 않음",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "{actor}님이 {date}에 비활성화했습니다. 구성원은 여전히 지난 채팅을 열 수 있습니다.",
@@ -38227,7 +38221,6 @@
       "primerBody": "전송을 누르기 전에는 아무것도 전송되지 않습니다.",
       "primerEngine": "{engineSentence} OpenObserve는 오디오를 저장하지 않습니다.",
       "primerTitle": "메시지에 받아쓰기",
-      "holdLine": "중지하려면 {keys}에서 손을 떼세요",
       "started": "듣는 중입니다. Enter로 전송하고, Escape 또는 마이크를 누르면 중지됩니다.",
       "stopTooltip": "받아쓰기 중지",
       "stopped": "받아쓰기가 중지되었습니다. 단어 {count}개가 추가되었습니다. | 받아쓰기가 중지되었습니다. 단어 {count}개가 추가되었습니다.",
@@ -38431,7 +38424,6 @@
       "noThreads": "실행 중인 채팅 없음"
     },
     "chart": {
-      "showChart": "차트 표시",
       "openInMetrics": "메트릭에서 열기",
       "addToDashboard": "대시보드에 추가",
       "createAlert": "알림 생성",

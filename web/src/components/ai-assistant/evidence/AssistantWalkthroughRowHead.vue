@@ -24,16 +24,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTruncatedText class="text-text-heading min-w-0 text-sm leading-5">
         {{ row.title }}
       </OTruncatedText>
-      <template v-if="row.last > row.n">
+      <template v-if="row.folded.length">
         <span
           class="text-text-secondary shrink-0 text-xs tabular-nums"
           aria-hidden="true"
           data-test="assistant-walkthrough-repeated"
         >
-          {{ t("assistant.walkthrough.repeated", { count: row.last - row.n + 1 }) }}
+          {{ t("assistant.walkthrough.repeated", { count: row.folded.length + 1 }) }}
         </span>
         <span class="sr-only">
-          {{ t("assistant.walkthrough.repeatedName", { count: row.last - row.n + 1 }) }}
+          {{ t("assistant.walkthrough.repeatedName", { count: row.folded.length + 1 }) }}
         </span>
       </template>
     </span>
@@ -51,13 +51,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import type { StepFacts } from "@/composables/assistant/pure";
 import type { I18nText } from "@/types/i18n";
 
-/** One line of the pane: a trail row, or a run of identical ones folded into it. */
+/** One line of the pane: a step, or a run of identical steps folded into it. */
 export interface WalkthroughRow {
   step: StepFacts;
-  /** The trail's numbers of the first and last row it stands for; they differ for a run. */
+  /** The row's place in the trail, counted as the rows the user sees. */
   n: number;
-  last: number;
-  /** The other steps it stands for; each keeps a header so a citation of it still lands here. */
+  /** The later identical steps; each keeps a header so a citation of it still lands here. */
   folded: string[];
   title: I18nText;
   /** What sets this step apart from its neighbours; null when it found nothing to tell. */

@@ -703,12 +703,15 @@ async fn composite_unauthorized_children(
     let Ok(references) = collect_references(&parsed) else {
         return None;
     };
+    let ids: Vec<&str> = references.iter().map(String::as_str).collect();
+    let hidden_siem = security::hidden_siem_among(org_id, user_id, &ids).await;
     let mut unauthorized = Vec::new();
     for id in references {
-        if !check_permissions(
-            &id, org_id, user_id, "alerts", "GET", None, false, true, false,
-        )
-        .await
+        if hidden_siem.contains(&id)
+            || !check_permissions(
+                &id, org_id, user_id, "alerts", "GET", None, false, true, false,
+            )
+            .await
         {
             unauthorized.push(id);
         }
@@ -847,23 +850,32 @@ async fn composite_detail_response(
         .await
         .unwrap_or_default();
 
+    #[cfg(feature = "enterprise")]
+    let hidden_siem = match _user_id {
+        Some(user_id) => {
+            let ids: Vec<&str> = child_ids.iter().map(String::as_str).collect();
+            security::hidden_siem_among(&definition.org, user_id, &ids).await
+        }
+        None => Default::default(),
+    };
     let mut children = Vec::with_capacity(composite.children.len());
     for child in composite.children {
         #[cfg(feature = "enterprise")]
         let child_authorized = match _user_id {
             Some(user_id) => {
-                check_permissions(
-                    &child.child_alert_id,
-                    &definition.org,
-                    user_id,
-                    "alerts",
-                    "GET",
-                    None,
-                    false,
-                    true,
-                    false,
-                )
-                .await
+                !hidden_siem.contains(&child.child_alert_id)
+                    && check_permissions(
+                        &child.child_alert_id,
+                        &definition.org,
+                        user_id,
+                        "alerts",
+                        "GET",
+                        None,
+                        false,
+                        true,
+                        false,
+                    )
+                    .await
             }
             None => false,
         };
@@ -1191,19 +1203,25 @@ pub async fn validate_composite_alert(
     #[cfg(not(feature = "enterprise"))]
     let mut inaccessible = Vec::new();
     #[cfg(feature = "enterprise")]
+    let hidden_siem = {
+        let ids: Vec<&str> = references.iter().map(String::as_str).collect();
+        security::hidden_siem_among(&org_id, &user_email.user_id, &ids).await
+    };
+    #[cfg(feature = "enterprise")]
     for id in &references {
-        if !check_permissions(
-            id,
-            &org_id,
-            &user_email.user_id,
-            "alerts",
-            "GET",
-            None,
-            false,
-            true,
-            false,
-        )
-        .await
+        if hidden_siem.contains(id)
+            || !check_permissions(
+                id,
+                &org_id,
+                &user_email.user_id,
+                "alerts",
+                "GET",
+                None,
+                false,
+                true,
+                false,
+            )
+            .await
         {
             inaccessible.push(id.clone());
         }
@@ -1408,20 +1426,26 @@ pub async fn get_composite_references(
             let mut hidden_reference_count = 0;
             #[cfg(not(feature = "enterprise"))]
             let hidden_reference_count = 0;
+            #[cfg(feature = "enterprise")]
+            let hidden_siem = {
+                let ids: Vec<&str> = parents.iter().map(|parent| parent.id.as_str()).collect();
+                security::hidden_siem_among(&org_id, &user_email.user_id, &ids).await
+            };
             for parent in parents {
                 #[cfg(feature = "enterprise")]
-                if !check_permissions(
-                    &parent.id,
-                    &org_id,
-                    &user_email.user_id,
-                    "alerts",
-                    "GET",
-                    Some(&parent.folder_id),
-                    false,
-                    true,
-                    false,
-                )
-                .await
+                if hidden_siem.contains(&parent.id)
+                    || !check_permissions(
+                        &parent.id,
+                        &org_id,
+                        &user_email.user_id,
+                        "alerts",
+                        "GET",
+                        Some(&parent.folder_id),
+                        false,
+                        true,
+                        false,
+                    )
+                    .await
                 {
                     hidden_reference_count += 1;
                     continue;
@@ -2861,20 +2885,26 @@ async fn readable_parent_snapshot(
     let mut hidden = 0;
     #[cfg(not(feature = "enterprise"))]
     let hidden = 0;
+    #[cfg(feature = "enterprise")]
+    let hidden_siem = {
+        let ids: Vec<&str> = parents.iter().map(|(id, ..)| id.as_str()).collect();
+        security::hidden_siem_among(org_id, user_id, &ids).await
+    };
     for (alert_id, name, folder_id) in parents {
         #[cfg(feature = "enterprise")]
-        if !check_permissions(
-            &alert_id,
-            org_id,
-            user_id,
-            "alerts",
-            "GET",
-            Some(&folder_id),
-            false,
-            true,
-            false,
-        )
-        .await
+        if hidden_siem.contains(&alert_id)
+            || !check_permissions(
+                &alert_id,
+                org_id,
+                user_id,
+                "alerts",
+                "GET",
+                Some(&folder_id),
+                false,
+                true,
+                false,
+            )
+            .await
         {
             hidden += 1;
             continue;
@@ -3146,6 +3176,15 @@ pub async fn list_alert_tags(
     if let Some(folder) = query.folder.clone() {
         params = params.in_folder(&folder);
     }
+    #[cfg(feature = "enterprise")]
+    {
+        params = params.without_alert_ids(
+            security::hidden_siem_alert_ids(&org_id, &user_email.user_id)
+                .await
+                .into_iter()
+                .collect(),
+        );
+    }
     let client = get_orm_client_ro().await;
     let visible_ids: Vec<String> = match alert::list_v2(client, user_id, params).await {
         Ok(list) => list
@@ -3168,6 +3207,9 @@ pub async fn list_alert_tags(
 
     let mut composite_counts = std::collections::BTreeMap::<String, u64>::new();
     if let Ok(composites) = infra::table::alert_composites::list_by_org(client, &org_id).await {
+        #[cfg(feature = "enterprise")]
+        let composites =
+            security::visible_composites(&org_id, &user_email.user_id, composites).await;
         for composite in composites.into_iter().filter(|composite| {
             query
                 .folder
@@ -3571,7 +3613,7 @@ pub async fn list_alerts(
     // over the page that is actually being returned — not per alert.
     let mut list = list;
     let status_unavailable = enrich_with_run_state(&org_id, &mut list).await;
-    enrich_with_composite_metadata(&org_id, &visibility, &mut list).await;
+    enrich_with_composite_metadata(&org_id, user_id, &visibility, &mut list).await;
     crate::models::alerts::responses::fill_active_downtimes(&org_id, &mut list).await;
     crate::models::alerts::responses::fill_active_leases(&org_id, &mut list).await;
 
@@ -3673,6 +3715,7 @@ pub(crate) fn visible_alert(
 
 async fn enrich_with_composite_metadata(
     org_id: &str,
+    _user_id: Option<&str>,
     visibility: &AlertVisibility,
     list: &mut [ListAlertsResponseBodyItem],
 ) {
@@ -3743,6 +3786,27 @@ async fn enrich_with_composite_metadata(
         operand_ids.dedup();
     }
 
+    #[cfg(feature = "enterprise")]
+    let hidden_siem = match _user_id {
+        Some(user_id) => {
+            let ids: Vec<&str> = operand_ids
+                .iter()
+                .map(String::as_str)
+                .chain(parents_for_alerts.values().flatten().map(|p| p.id.as_str()))
+                .chain(
+                    parents_for_composites
+                        .values()
+                        .flatten()
+                        .map(|p| p.id.as_str()),
+                )
+                .collect();
+            security::hidden_siem_among(org_id, user_id, &ids).await
+        }
+        None => Default::default(),
+    };
+    #[cfg(not(feature = "enterprise"))]
+    let hidden_siem = std::collections::HashSet::<String>::new();
+
     let mut visible_child_names: hashbrown::HashMap<String, String> = hashbrown::HashMap::new();
     if !operand_ids.is_empty() {
         let operands = infra::table::alert_composites::resolve_many(db, org_id, &operand_ids)
@@ -3761,7 +3825,7 @@ async fn enrich_with_composite_metadata(
             // Same gate as the reference counts above: a child the caller
             // cannot read is left out, which drops the whole summary for any
             // composite that mentions it.
-            if visible_alert(visibility, &id, &folder_id, &name) {
+            if !hidden_siem.contains(&id) && visible_alert(visibility, &id, &folder_id, &name) {
                 visible_child_names.insert(id, name);
             }
         }
@@ -3791,7 +3855,13 @@ async fn enrich_with_composite_metadata(
                 parents
                     .iter()
                     .filter(|parent| {
-                        visible_alert(visibility, &parent.id, &parent.folder_id, &parent.name)
+                        !hidden_siem.contains(&parent.id)
+                            && visible_alert(
+                                visibility,
+                                &parent.id,
+                                &parent.folder_id,
+                                &parent.name,
+                            )
                     })
                     .count()
             })

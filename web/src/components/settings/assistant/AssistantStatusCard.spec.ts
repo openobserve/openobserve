@@ -142,6 +142,16 @@ describe("AssistantStatusCard", () => {
     );
   });
 
+  it("leaves out the model and version rows when the agent does not report them", () => {
+    for (const isAdmin of [true, false]) {
+      const w = mountCard({ capabilities: { health: OK.health }, isAdmin });
+      expect(chip(w)).toBe("Reachable");
+      expect(w.find('[data-test="settings-assistant-status-model"]').exists()).toBe(false);
+      expect(w.find('[data-test="settings-assistant-status-agent-version"]').exists()).toBe(false);
+      expect(w.text()).not.toContain("—");
+    }
+  });
+
   it("says changes by the assistant are refused only when the server reports no shared secret (R3)", () => {
     const off = mountCard({
       capabilities: { ...OK, health: { ...OK.health, approvals_enforced: false } },
@@ -165,11 +175,9 @@ describe("AssistantStatusCard", () => {
     );
   });
 
-  it("hides the model from members and offers them no Test", () => {
+  it("shows members no model row and offers them no Test", () => {
     const w = mountCard({ isAdmin: false, capabilities: { health: { status: "ok" } } });
-    expect(w.find('[data-test="settings-assistant-status-model"]').text()).toBe(
-      "Hidden from members",
-    );
+    expect(w.find('[data-test="settings-assistant-status-model"]').exists()).toBe(false);
     expect(w.find('[data-test="settings-assistant-test-btn"]').exists()).toBe(false);
   });
 

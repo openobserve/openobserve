@@ -237,6 +237,16 @@ describe("AssistantMentionMenu: Agents group (MULTI-AGENT-02)", () => {
     expect(composerUi(floating).status?.text).toBe("Not available · Ask an admin");
   });
 
+  it("draws a disabled agent muted with its own glyph, never a lock, and names its reason", async () => {
+    withAgents();
+    const { wrapper } = await open("query");
+    const row = wrapper.get('[data-agent="generate-query"]');
+    expect(row.classes()).toContain("cursor-not-allowed");
+    expect(row.find('[data-test="assistant-mention-agent-clause"]').exists()).toBe(false);
+    expect(row.attributes("aria-label")).toContain("Not available");
+    expect(wrapper.html()).not.toContain('name="lock"');
+  });
+
   it("keeps a disabled agent reachable: Enter reads the reason and chooses nothing", async () => {
     const { store, sid } = withAgents();
     const { wrapper } = await open("query");
@@ -340,8 +350,7 @@ describe("AssistantMentionMenu", () => {
     expect(more.querySelector('[data-test="assistant-mention-glyph"]')).toBeNull();
     expect(more.className).toContain("text-text-link");
     const groups = [...document.body.querySelectorAll<HTMLElement>('[role="group"]')];
-    expect(groups[0].className).not.toContain("border-t");
-    expect(groups.slice(1).every((g) => g.className.includes("border-t"))).toBe(true);
+    expect(groups.some((g) => g.className.includes("border-t"))).toBe(false);
   });
 
   it("filters across groups, a query showing more per group, with Show all (CT-05 AC 2)", async () => {
@@ -374,6 +383,15 @@ describe("AssistantMentionMenu", () => {
     expect(labels.some((label) => label.includes("Payments SLOs"))).toBe(true);
     const { default: api } = await import("@/services/dashboards");
     expect(vi.mocked(api.list).mock.calls.at(-1)?.[6]).toBe("");
+  });
+
+  it("sends no dashboard search for a mention term longer than any title", async () => {
+    queryClient.clear();
+    const { default: api } = await import("@/services/dashboards");
+    vi.mocked(api.list).mockClear();
+    await open("x".repeat(3_000));
+    expect(vi.mocked(api.list)).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[aria-busy="true"]')).toBeNull();
   });
 
   it("M1-R: a bare @ lists dashboards from every folder, not only the default one", async () => {
@@ -454,6 +472,15 @@ describe("AssistantMentionMenu", () => {
     expect(
       document.body.querySelector('[data-test="assistant-mention-group-alerts"]'),
     ).not.toBeNull();
+  });
+
+  it("draws a 403 group's row as muted text with no glyph", async () => {
+    await open("", true);
+    const row = document.body.querySelector<HTMLElement>(
+      '[data-test="assistant-mention-no-access"]',
+    )!;
+    expect(row.querySelector('[data-test="assistant-mention-glyph"]')).toBeNull();
+    expect(row.className).toContain("text-text-secondary");
   });
 
   it("renders in place above the textbox, with 2.75 rem rows below md and on touch (CT-05 AC 10)", async () => {
