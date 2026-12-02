@@ -90,6 +90,16 @@ describe("streamSearch (WT-02)", () => {
     });
   });
 
+  it("searches as ui unless the caller asks for insights", () => {
+    const { stream } = fakeStream();
+    void streamSearch(stream, request(), "t1");
+    void streamSearch(stream, { ...request(), searchType: "insights" }, "t2");
+    const types = stream.fetchQueryDataWithHttpStream.mock.calls.map(
+      ([data]) => (data as { searchType: string }).searchType,
+    );
+    expect(types).toEqual(["ui", "insights"]);
+  });
+
   it("keeps every hit for a size of 0 or less and passes the histogram interval through", async () => {
     const { stream, emit, end } = fakeStream();
     const pending = streamSearch(stream, { ...request(), size: -1 }, "t1");

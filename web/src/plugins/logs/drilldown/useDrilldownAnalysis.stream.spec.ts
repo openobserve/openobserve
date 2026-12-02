@@ -23,6 +23,7 @@ interface StreamCall {
   traceId: string;
   org_id: string;
   pageType: string;
+  searchType: string;
 }
 
 interface Frame {
@@ -101,6 +102,25 @@ describe("useDrilldownAnalysis over _search_stream", () => {
     expect(new Set(streams.map((s) => s.call.traceId)).size).toBe(streams.length);
     expect(streams.map((s) => sqlOf(s.call)).some((sql) => sql.includes("histogram("))).toBe(true);
     expect(vi.mocked(searchService.search)).not.toHaveBeenCalled();
+  });
+
+  it("asks logs panels as Insights, like main's panels, and keeps the histogram and traces on ui", async () => {
+    const logs = useDrilldownAnalysis();
+    logs.setVisibleFields?.(["host"]);
+    logs.run(input({ streamType: "logs" }));
+    await flushPromises();
+    const typeOf = (match: string) =>
+      streams.filter((s) => sqlOf(s.call).includes(match)).map((s) => s.call.searchType);
+    expect(typeOf(" AS value, ")).toEqual(["insights"]);
+    expect(typeOf("histogram(")).toEqual(["ui"]);
+
+    streams.length = 0;
+    clearDrilldownCache();
+    const traces = useDrilldownAnalysis();
+    traces.run(input());
+    await flushPromises();
+    expect(streams.length).toBeGreaterThan(0);
+    expect(streams.every((s) => s.call.searchType === "ui")).toBe(true);
   });
 
   it("cancels every in-flight query on the server when a new run supersedes it", async () => {

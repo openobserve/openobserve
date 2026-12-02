@@ -1110,6 +1110,21 @@ describe("LogsDrillDown", () => {
     expect(mocks.setVisibleFields).toHaveBeenLastCalledWith(["zone"]);
   });
 
+  it("names the waiting patterns panel and reports it once on screen, so patterns extract only then", async () => {
+    autoIntersect = false;
+    mocks.state.value = { ...makeState(), candidateFields: ["status", "service", "__patterns"] };
+    mountDrillDown();
+    await flushPromises();
+
+    const shell = wrapper!.find(
+      '[data-test="logs-drilldown-card-skeleton"][data-field="__patterns"]',
+    );
+    expect(shell.text()).toContain("Log patterns");
+    observers.find((entry) => entry.target === shell.element)!.callback([{ isIntersecting: true }]);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(mocks.setVisibleFields).toHaveBeenLastCalledWith(["__patterns"]);
+  });
+
   it("mounts a panel's chart only once the panel scrolls into view and reports it as visible", async () => {
     autoIntersect = false;
     mountDrillDown();

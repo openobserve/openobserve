@@ -34,10 +34,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const numberOr = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
+/** `insights` makes the server check the Insights permission instead of Search, as main's Insights panels do. */
+export type StreamSearchType = "ui" | "insights";
+
 /** One SQL search over `_search_stream`, folded into the one-shot response shape; rejects like axios (`response.status`, `response.data`). A size of 0 or less keeps every hit. */
 export function streamSearch(
   stream: SearchStream,
-  request: SearchRequest,
+  request: SearchRequest & { searchType?: StreamSearchType },
   traceId: string,
 ): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
@@ -78,7 +81,7 @@ export function streamSearch(
         traceId,
         org_id: request.org,
         pageType: request.streamType,
-        searchType: "ui",
+        searchType: request.searchType ?? "ui",
       },
       {
         data: (_request: unknown, frame: StreamFrame) => {

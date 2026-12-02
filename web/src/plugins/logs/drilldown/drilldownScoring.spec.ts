@@ -29,6 +29,7 @@ import {
   parseHistogramInterval,
   parsePatternsResponse,
   parseSideBatch,
+  parseValueCompareRows,
   parseValueRows,
   pickTogetherPairs,
   rankRows,
@@ -105,6 +106,24 @@ describe("parsing", () => {
         9,
       ).topkFull,
     ).toBe(true);
+  });
+
+  it("splits a two-sided values query by series, with each side's total from the rows", () => {
+    const totals = { ns: 10, nb: 200 };
+    const res = parseValueCompareRows([
+      { value: "b", series: "baseline", c: 150, ...totals },
+      { value: "a", series: "selection", c: 8, ...totals },
+      { value: "(no value)", series: "selection", c: 2, ...totals },
+      { value: "a", series: "baseline", c: 10, ...totals },
+    ]);
+    expect(res.selection).toMatchObject({ n: 10, count: 8, coverage: 0.8, topkFull: false });
+    expect(res.selection.topk).toEqual([{ value: "a", count: 8 }]);
+    expect(res.baseline).toMatchObject({ n: 200, count: 200, topkFull: false });
+    expect(res.baseline.topk).toEqual([
+      { value: "b", count: 150 },
+      { value: "a", count: 10 },
+    ]);
+    expect(parseValueCompareRows([]).selection).toMatchObject({ n: 0, topk: [] });
   });
 
   it("parses a positional batch row into per-field stats", () => {

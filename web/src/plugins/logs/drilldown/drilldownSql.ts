@@ -489,7 +489,7 @@ export const selectCandidateFields = (
 export const sidePredicate = (sides: DrillDownSides, side: DrillDownSideKey): string =>
   side === "selection" ? sides.selection : sides.baseline;
 
-/** Exact row total of one side; panel shares divide by it. */
+/** Exact row total of one side; only asked when the histogram that normally gives it failed. */
 export const buildSideCountSql = (
   stream: string,
   sides: DrillDownSides,
@@ -500,6 +500,23 @@ export const buildSideCountSql = (
     sidePredicate(sides, side),
   )}`;
 
+const valuesGroupSql = (
+  stream: string,
+  field: string,
+  timestampColumn: string,
+  sides: DrillDownSides,
+  side: DrillDownSideKey,
+  series = "",
+): string => {
+  const q = quoteIdent(field);
+  return `SELECT COALESCE(CAST(${q} AS VARCHAR), ${quoteLiteral(NO_VALUE_TEXT)}) AS value, ${series}count(${quoteIdent(
+    timestampColumn || "_timestamp",
+  )}) AS c FROM ${quoteIdent(stream)}${whereClause(
+    sides.common,
+    sidePredicate(sides, side),
+  )} GROUP BY ${q}`;
+};
+
 // One GROUP BY per field: on a day of a busy stream it returns in seconds where approx_topk took minutes.
 export const buildValuesSql = (
   stream: string,
@@ -507,14 +524,38 @@ export const buildValuesSql = (
   timestampColumn: string,
   sides: DrillDownSides,
   side: DrillDownSideKey,
+): string =>
+  `${valuesGroupSql(stream, field, timestampColumn, sides, side)} ORDER BY c DESC LIMIT ${VALUES_LIMIT}`;
+
+const seriesColumn = (side: DrillDownSideKey): string => `${quoteLiteral(side)} AS series, `;
+
+/** One query for both sides, as main's Insights panels: the top values by their larger side share, with each side's total on every row. */
+export const buildValuesCompareSql = (
+  stream: string,
+  field: string,
+  timestampColumn: string,
+  sides: DrillDownSides,
 ): string => {
+  const branch = (side: DrillDownSideKey) =>
+    valuesGroupSql(stream, field, timestampColumn, sides, side, seriesColumn(side));
+  const union = `${branch("selection")} UNION ALL ${branch("baseline")}`;
+  const totals = `SUM(CASE WHEN series = 'selection' THEN c ELSE 0 END) OVER () AS ns, SUM(CASE WHEN series = 'baseline' THEN c ELSE 0 END) OVER () AS nb`;
+  // Ranked by share, not count, so a small selection's distinctive values are not crowded out by the baseline's.
+  const share = `MAX(CAST(c AS DOUBLE) / NULLIF(CASE WHEN series = 'selection' THEN ns ELSE nb END, 0)) OVER (PARTITION BY value) AS mx`;
+  return `SELECT value, series, c, ns, nb FROM (SELECT value, series, c, ns, nb, DENSE_RANK() OVER (ORDER BY mx DESC, value) AS rk FROM (SELECT value, series, c, ns, nb, ${share} FROM (SELECT value, series, c, ${totals} FROM (${union}) AS u0) AS u1) AS u2) AS u3 WHERE rk <= ${VALUES_LIMIT} ORDER BY c DESC`;
+};
+
+const numericStatsSelect = (field: string): string => {
   const q = quoteIdent(field);
-  return `SELECT COALESCE(CAST(${q} AS VARCHAR), ${quoteLiteral(NO_VALUE_TEXT)}) AS value, count(${quoteIdent(
-    timestampColumn || "_timestamp",
-  )}) AS c FROM ${quoteIdent(stream)}${whereClause(
-    sides.common,
-    sidePredicate(sides, side),
-  )} GROUP BY ${q} ORDER BY c DESC LIMIT ${VALUES_LIMIT}`;
+  return [
+    "count(*) AS n",
+    `count(${q}) AS c0`,
+    `approx_percentile_cont(${q}, 0.5) AS m0`,
+    `approx_percentile_cont(${q}, 0.9) AS q0`,
+    `approx_percentile_cont(${q}, 0.99) AS r0`,
+    `min(${q}) AS lo0`,
+    `max(${q}) AS hi0`,
+  ].join(", ");
 };
 
 /** One numeric field's summary on one side; aliases match parseSideBatch's index 0. */
@@ -523,22 +564,27 @@ export const buildNumericStatsSql = (
   field: string,
   sides: DrillDownSides,
   side: DrillDownSideKey,
-): string => {
-  const q = quoteIdent(field);
-  const cols = [
-    "count(*) AS n",
-    `count(${q}) AS c0`,
-    `approx_percentile_cont(${q}, 0.5) AS m0`,
-    `approx_percentile_cont(${q}, 0.9) AS q0`,
-    `approx_percentile_cont(${q}, 0.99) AS r0`,
-    `min(${q}) AS lo0`,
-    `max(${q}) AS hi0`,
-  ];
-  return `SELECT ${cols.join(", ")} FROM ${quoteIdent(stream)}${whereClause(
+): string =>
+  `SELECT ${numericStatsSelect(field)} FROM ${quoteIdent(stream)}${whereClause(
     sides.common,
     sidePredicate(sides, side),
   )}`;
-};
+
+/** Both sides' summaries in one query, one row per side tagged by `series`. */
+export const buildNumericStatsCompareSql = (
+  stream: string,
+  field: string,
+  sides: DrillDownSides,
+): string =>
+  (["selection", "baseline"] as const)
+    .map(
+      (side) =>
+        `SELECT ${seriesColumn(side)}${numericStatsSelect(field)} FROM ${quoteIdent(stream)}${whereClause(
+          sides.common,
+          sidePredicate(sides, side),
+        )}`,
+    )
+    .join(" UNION ALL ");
 
 export const SAMPLE_TARGET = 2000;
 export const SAMPLE_LIMIT = 4000;
@@ -702,12 +748,13 @@ export const computeBinSpec = (
 export const binEdgeValue = (spec: DrillDownBinSpec, edge: number): number =>
   spec.log ? Math.pow(10, edge) - 1 : edge;
 
-export const buildBinsSql = (
+const binsSideSql = (
   stream: string,
   field: string,
   spec: DrillDownBinSpec,
   sides: DrillDownSides,
   side: DrillDownSideKey,
+  series = "",
 ): string => {
   const q = quoteIdent(field);
   const expr = spec.log ? `log10(${q} + 1)` : q;
@@ -721,9 +768,32 @@ export const buildBinsSql = (
       : "0";
   const where = whereClause(sides.common, sidePredicate(sides, side), `${q} IS NOT NULL`);
   // A constant bucket under GROUP BY reads as a column position, which the planner rejects.
-  if (spec.count <= 1) return `SELECT 0 AS b, count(*) AS c FROM ${quoteIdent(stream)}${where}`;
-  return `SELECT ${bucket} AS b, count(*) AS c FROM ${quoteIdent(stream)}${where} GROUP BY b ORDER BY b`;
+  if (spec.count <= 1)
+    return `SELECT ${series}0 AS b, count(*) AS c FROM ${quoteIdent(stream)}${where}`;
+  return `SELECT ${series}${bucket} AS b, count(*) AS c FROM ${quoteIdent(stream)}${where} GROUP BY b`;
 };
+
+export const buildBinsSql = (
+  stream: string,
+  field: string,
+  spec: DrillDownBinSpec,
+  sides: DrillDownSides,
+  side: DrillDownSideKey,
+): string => {
+  const sql = binsSideSql(stream, field, spec, sides, side);
+  return spec.count <= 1 ? sql : `${sql} ORDER BY b`;
+};
+
+/** Both sides' bin counts in one query, rows tagged by `series`. */
+export const buildBinsCompareSql = (
+  stream: string,
+  field: string,
+  spec: DrillDownBinSpec,
+  sides: DrillDownSides,
+): string =>
+  (["selection", "baseline"] as const)
+    .map((side) => binsSideSql(stream, field, spec, sides, side, seriesColumn(side)))
+    .join(" UNION ALL ");
 
 export interface TogetherPair {
   field: string;
@@ -731,23 +801,34 @@ export interface TogetherPair {
   numericType: boolean;
 }
 
-export const buildTogetherSql = (
+const togetherSideSql = (
   stream: string,
   pairs: TogetherPair[],
   sides: DrillDownSides,
   side: DrillDownSideKey,
+  series: string,
 ): string => {
   const preds = pairs.map((p) => {
     const q = quoteIdent(p.field);
     const lhs = p.numericType ? `CAST(${q} AS VARCHAR)` : q;
     return `${lhs} = ${quoteLiteral(p.raw)}`;
   });
-  return `SELECT count(*) AS n FROM ${quoteIdent(stream)}${whereClause(
+  return `SELECT ${series}count(*) AS n FROM ${quoteIdent(stream)}${whereClause(
     sides.common,
     sidePredicate(sides, side),
     ...preds,
   )}`;
 };
+
+/** Both sides' joint counts in one query, one row per side tagged by `series`. */
+export const buildTogetherCompareSql = (
+  stream: string,
+  pairs: TogetherPair[],
+  sides: DrillDownSides,
+): string =>
+  (["selection", "baseline"] as const)
+    .map((side) => togetherSideSql(stream, pairs, sides, side, seriesColumn(side)))
+    .join(" UNION ALL ");
 
 export const buildHistogramSql = (
   stream: string,

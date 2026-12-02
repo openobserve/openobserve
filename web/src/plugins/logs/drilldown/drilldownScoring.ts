@@ -221,6 +221,28 @@ export const parseValueRows = (rows: Record<string, unknown>[], n: number): Side
   };
 };
 
+/** Rows of a two-sided query split by their `series` tag. */
+export const splitSeries = (
+  rows: Record<string, unknown>[],
+): { selection: Record<string, unknown>[]; baseline: Record<string, unknown>[] } => ({
+  selection: rows.filter((r) => r.series === "selection"),
+  baseline: rows.filter((r) => r.series === "baseline"),
+});
+
+/** Both sides' top values from buildValuesCompareSql; every row carries both side totals. */
+export const parseValueCompareRows = (
+  rows: Record<string, unknown>[],
+): { selection: SideFieldStats; baseline: SideFieldStats } => {
+  const ns = toNumber(rows[0]?.ns) ?? 0;
+  const nb = toNumber(rows[0]?.nb) ?? 0;
+  const split = splitSeries(rows);
+  // Both sides were counted for every ranked value, so a ranked value missing on a side has none there.
+  return {
+    selection: { ...parseValueRows(split.selection, ns), topkFull: false },
+    baseline: { ...parseValueRows(split.baseline, nb), topkFull: false },
+  };
+};
+
 interface ShareLookup {
   count: number | null;
   share: number | null;

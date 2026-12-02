@@ -319,7 +319,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <DrilldownPanelShell
                     v-else
                     :field="slot.field"
-                    :title="raw(slot.field)"
+                    :title="
+                      slot.field === PATTERNS_FIELD ? t('drillDown.patterns') : raw(slot.field)
+                    "
                     @visible="onPanelVisible"
                   />
                 </template>

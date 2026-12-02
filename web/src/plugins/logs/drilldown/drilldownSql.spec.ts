@@ -17,14 +17,17 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_CANDIDATES,
   binEdgeValue,
+  buildBinsCompareSql,
+  buildNumericStatsCompareSql,
   buildNumericStatsSql,
   buildSideCountSql,
+  buildValuesCompareSql,
   buildValuesSql,
   buildBinsSql,
   buildHistogramSql,
   buildSides,
   buildSlowThresholdSql,
-  buildTogetherSql,
+  buildTogetherCompareSql,
   computeBinSpec,
   candidateKind,
   detectErrorPredicate,
@@ -390,6 +393,47 @@ describe("query builders", () => {
     );
   });
 
+  it("asks both sides' top values in one query, ranked like main's panels with each side total on every row", () => {
+    const sql = buildValuesCompareSql("app", "host", "_timestamp", brushSides);
+    const branch = (side: string, pred: string) =>
+      `SELECT COALESCE(CAST("host" AS VARCHAR), '(no value)') AS value, '${side}' AS series, count("_timestamp") AS c ` +
+      `FROM "app" WHERE (level = 'x') AND (${pred}) GROUP BY "host"`;
+    expect(sql).toContain(
+      `FROM (${branch("selection", '"_timestamp" >= 1 AND "_timestamp" <= 2')} UNION ALL ${branch(
+        "baseline",
+        '"_timestamp" < 1 OR "_timestamp" > 2',
+      )}) AS u0`,
+    );
+    expect(sql).toMatch(/^SELECT value, series, c, ns, nb FROM /);
+    expect(sql).toContain("SUM(CASE WHEN series = 'selection' THEN c ELSE 0 END) OVER () AS ns");
+    expect(sql).toContain("SUM(CASE WHEN series = 'baseline' THEN c ELSE 0 END) OVER () AS nb");
+    expect(sql).toContain(
+      "MAX(CAST(c AS DOUBLE) / NULLIF(CASE WHEN series = 'selection' THEN ns ELSE nb END, 0)) OVER (PARTITION BY value) AS mx",
+    );
+    expect(sql).toMatch(/WHERE rk <= 5 ORDER BY c DESC$/);
+    expect(sql.match(/ FROM "app" /g)).toHaveLength(2);
+  });
+
+  it("summarises and bins a numeric field for both sides in one query", () => {
+    const stats = buildNumericStatsCompareSql("app", "latency", brushSides);
+    expect(stats.split(" UNION ALL ")).toEqual([
+      `SELECT 'selection' AS series, ${buildNumericStatsSql("app", "latency", brushSides, "selection").slice(7)}`,
+      `SELECT 'baseline' AS series, ${buildNumericStatsSql("app", "latency", brushSides, "baseline").slice(7)}`,
+    ]);
+    const bins = buildBinsCompareSql(
+      "app",
+      "latency",
+      { lo: 0, hi: 24, count: 24, log: false },
+      brushSides,
+    );
+    const parts = bins.split(" UNION ALL ");
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toMatch(/^SELECT 'selection' AS series, LEAST\(/);
+    expect(parts[1]).toMatch(
+      /^SELECT 'baseline' AS series, LEAST\(.*"_timestamp" < 1 .* GROUP BY b$/,
+    );
+  });
+
   it("counts a side's rows and summarises one numeric field per query", () => {
     const sides: DrillDownSides = { mode: "none", common: "", selection: "", baseline: "" };
     expect(buildSideCountSql("app", sides, "selection")).toBe('SELECT count(*) AS n FROM "app"');
@@ -407,19 +451,19 @@ describe("query builders", () => {
     );
   });
 
-  it("builds together queries with escaped values and casts for numeric types", () => {
-    const sql = buildTogetherSql(
+  it("builds one together query for both sides with escaped values and casts for numeric types", () => {
+    const sql = buildTogetherCompareSql(
       "app",
       [
         { field: "host", raw: "o'neil", numericType: false },
         { field: "code", raw: "500", numericType: true },
       ],
       brushSides,
-      "selection",
     );
+    const preds = `AND ("host" = 'o''neil') AND (CAST("code" AS VARCHAR) = '500')`;
     expect(sql).toBe(
-      `SELECT count(*) AS n FROM "app" WHERE (level = 'x') AND ("_timestamp" >= 1 AND "_timestamp" <= 2) ` +
-        `AND ("host" = 'o''neil') AND (CAST("code" AS VARCHAR) = '500')`,
+      `SELECT 'selection' AS series, count(*) AS n FROM "app" WHERE (level = 'x') AND ("_timestamp" >= 1 AND "_timestamp" <= 2) ${preds}` +
+        ` UNION ALL SELECT 'baseline' AS series, count(*) AS n FROM "app" WHERE (level = 'x') AND ("_timestamp" < 1 OR "_timestamp" > 2) ${preds}`,
     );
   });
 });
