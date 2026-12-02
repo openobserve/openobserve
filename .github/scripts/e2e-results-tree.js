@@ -43,7 +43,7 @@ function laneLine(shard, job, failed) {
   return `- ${parts.join(" · ")}`;
 }
 
-// A group stays collapsed only when every lane in it passed or was skipped.
+// Skipped lanes did not run, so they never count as passed; a group stays collapsed unless a lane failed.
 function renderTree(include, jobs, failed) {
   const jobByLane = new Map(
     jobs.filter((j) => j.name.startsWith("e2e / ")).map((j) => [j.name.slice("e2e / ".length), j])
@@ -56,11 +56,14 @@ function renderTree(include, jobs, failed) {
   const out = ["### e2e results by feature", ""];
   for (const [group, shards] of groups) {
     const lanes = shards.map((s) => ({ shard: s, job: jobByLane.get(s.testfolder) }));
-    const bad = lanes.filter(({ job }) => !job || !["success", "skipped"].includes(job.conclusion));
+    const passed = lanes.filter(({ job }) => job && job.conclusion === "success").length;
+    const skipped = lanes.filter(({ job }) => job && job.conclusion === "skipped").length;
+    const bad = lanes.length - passed - skipped;
     const slowest = Math.max(0, ...lanes.map(({ job }) => (job && jobSeconds(job)) || 0));
-    const icon = bad.length ? "❌" : "✅";
-    const summary = `${icon} ${group}: ${lanes.length - bad.length}/${lanes.length} lanes passed, slowest ${formatSeconds(slowest)}`;
-    out.push(`<details${bad.length ? " open" : ""}><summary>${summary}</summary>`, "");
+    const icon = bad ? ICON.failure : skipped ? ICON.skipped : ICON.success;
+    const skippedNote = skipped ? `, ${skipped} skipped` : "";
+    const summary = `${icon} ${group}: ${passed}/${lanes.length} lanes passed${skippedNote}, slowest ${formatSeconds(slowest)}`;
+    out.push(`<details${bad ? " open" : ""}><summary>${summary}</summary>`, "");
     lanes.forEach(({ shard, job }) => out.push(laneLine(shard, job, failed)));
     out.push("", "</details>");
   }
