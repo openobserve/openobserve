@@ -4619,8 +4619,8 @@ fn check_limit_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.limit.batch_size = 8192;
     }
     cfg.limit.batch_size = cfg.limit.batch_size.clamp(1024, 8192);
-    // clamp datafusion_min_partition_num to 1
-    cfg.limit.datafusion_min_partition_num = cfg.limit.datafusion_min_partition_num.max(1);
+    // one partition plans Single aggregates, which skip our rewrites that expect Partial ones
+    cfg.limit.datafusion_min_partition_num = cfg.limit.datafusion_min_partition_num.max(2);
 
     // a zero limit fails every send, so it means the default
     if cfg.limit.alert_notification_timeout == 0 {
