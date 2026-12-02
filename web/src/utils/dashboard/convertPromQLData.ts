@@ -40,6 +40,7 @@ import {
   chartNumber,
   dataZoomBrushStyle,
   CHART_SELECTION_FILL,
+  hiddenAxisPointerLabel,
 } from "@/utils/chartTheme";
 import { calculateBottomLegendHeight, calculateRightLegendWidth } from "./legendConfiguration";
 import { convertPromQLChartData } from "./promql/convertPromQLChartData";
@@ -847,23 +848,21 @@ export const convertPromQLData = async (
           show: true,
           backgroundColor: chartColor("--color-chart-crosshair-bg"),
           formatter: function (name: any) {
-            if (name.axisDimension == "y")
-              return formatUnitValue(
-                getUnitValue(
-                  name.value,
-                  panelSchema.config?.unit,
-                  panelSchema.config?.unit_custom,
-                  panelSchema.config?.decimals,
-                ),
-              );
-            const date = new Date(name.value);
-            return `${formatDate(date)}`;
+            return formatUnitValue(
+              getUnitValue(
+                name.value,
+                panelSchema.config?.unit,
+                panelSchema.config?.unit_custom,
+                panelSchema.config?.decimals,
+              ),
+            );
           },
         },
       },
     },
     xAxis: {
       type: "time",
+      axisPointer: hiddenAxisPointerLabel(),
       name: panelSchema.queries[0]?.fields?.x?.[0]?.label || "",
       nameLocation: "middle",
       nameGap: dynamicXAxisNameGap,

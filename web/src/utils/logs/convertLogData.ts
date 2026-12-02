@@ -4,7 +4,7 @@ import {
   classicColorPaletteDarkTheme,
 } from "@/utils/dashboard/colorPalette";
 import { formatUnitValue, getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
-import { dataZoomBrushStyle } from "@/utils/chartTheme";
+import { dataZoomBrushStyle, hiddenAxisPointerLabel } from "@/utils/chartTheme";
 import { resolveSeverityFieldValue } from "@/utils/logs/statusParser";
 import { BREAKDOWN_EMPTY_LABEL, BREAKDOWN_EMPTY_VALUE } from "@/utils/logs/constants";
 import { getDefaultTheme } from "@/constants/themes";
@@ -59,6 +59,7 @@ export const convertLogData = (
     },
     xAxis: {
       type: "time",
+      axisPointer: hiddenAxisPointerLabel(),
     },
     yAxis: {
       type: "value",
@@ -318,7 +319,7 @@ export const convertStackedLogData = (
         textStyle: { fontSize: 11, width: 120, overflow: "truncate" },
         tooltip: { show: true },
       },
-      xAxis: { type: "time" },
+      xAxis: { type: "time", axisPointer: hiddenAxisPointerLabel() },
       yAxis: {
         type: "value",
         axisLine: { show: true },
