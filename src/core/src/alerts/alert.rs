@@ -575,8 +575,9 @@ async fn validate_recovery_templates(org_id: &str, alert: &Alert) -> Result<(), 
 
     // A resolve carries the key of the trigger that opened the ticket, so it can only be sent where
     // the firing went; a platform here would be selected and then never used.
+    let fired = alert.firing_destinations(None);
     for dest_name in alert.recovery_destinations.iter() {
-        if alert.destinations.contains(dest_name) {
+        if fired.contains(dest_name) {
             continue;
         }
         if let Ok((destination, _)) = destinations::get_with_template(org_id, dest_name).await
@@ -597,7 +598,7 @@ async fn validate_recovery_templates(org_id: &str, alert: &Alert) -> Result<(), 
         None => None,
     };
 
-    for dest_name in alert.destinations.iter() {
+    for dest_name in fired.iter() {
         let Ok((destination, dest_template)) =
             destinations::get_with_template(org_id, dest_name).await
         else {
@@ -2724,6 +2725,7 @@ pub(crate) fn send_attempted(result: &Result<NotificationOutcome, AlertError>) -
 /// Whether the alert names a destination, or (enterprise) a workflow or on-call team, to notify.
 pub(crate) fn has_delivery_target(alert: &Alert) -> bool {
     !alert.destinations.is_empty()
+        || !alert.warning_destinations.is_empty()
         || (cfg!(feature = "enterprise")
             && (!alert.workflows.is_empty()
                 || alert
@@ -3094,8 +3096,7 @@ impl AlertExt for Alert {
         skip_destinations: &[String],
         episode_id: Option<String>,
     ) -> Result<NotificationOutcome, AlertError> {
-        let active_destinations =
-            level_destinations(level, &self.warning_destinations, &self.destinations);
+        let active_destinations = self.destinations_for_level(level);
 
         // A deleted alert-level template must not fail a send that has nothing to dispatch.
         if active_destinations.is_empty()
@@ -3507,25 +3508,6 @@ fn send_error_message(destination_errors: &str, workflow_errors: &str) -> String
         .to_string()
 }
 
-/// WARNING with its own `warning_destinations` routes there; CRITICAL, single-level and every
-/// other level fall back to `destinations`. The level is stable within a level-episode, so the
-/// retry ledger keyed off the returned set stays consistent across attempts.
-fn level_destinations<'a>(
-    level: Option<config::meta::alerts::level::AlertLevel>,
-    warning_destinations: &'a [String],
-    destinations: &'a [String],
-) -> &'a [String] {
-    if matches!(
-        level,
-        Some(config::meta::alerts::level::AlertLevel::Warning)
-    ) && !warning_destinations.is_empty()
-    {
-        warning_destinations
-    } else {
-        destinations
-    }
-}
-
 /// Build the notification context for a send, resolving the row template
 /// first. Metadata is left empty — the caller swaps in each destination's.
 #[allow(clippy::too_many_arguments)]
@@ -3607,15 +3589,16 @@ pub async fn send_recovery_notification(
         None => None,
     };
 
+    let fired = alert.firing_destinations(event.last_notified_level);
     let message_destinations = if alert.recovery_destinations.is_empty() {
-        &alert.destinations
+        &fired
     } else {
         &alert.recovery_destinations
     };
 
     let mut failures = String::new();
     let mut visited = hashbrown::HashSet::new();
-    for dest_name in alert.destinations.iter().chain(message_destinations) {
+    for dest_name in fired.iter().chain(message_destinations) {
         if !visited.insert(dest_name) {
             continue;
         }
@@ -3643,7 +3626,7 @@ pub async fn send_recovery_notification(
         {
             // Only the firing's own: a resolve quotes the key of the trigger that opened the
             // ticket, so sending one somewhere that never got a trigger closes nothing.
-            if !alert.destinations.contains(dest_name) {
+            if !fired.contains(dest_name) {
                 log::warn!(
                     "[RECOVERY] {}/{} recovery destination {dest_name} is {platform:?}, which has \
                      no ticket from this alert to close",
@@ -5819,6 +5802,7 @@ mod send_path_tests {
         assert!(!with(|_| {}));
         assert!(!with(|a| a.oncall_team = Some("  ".to_string())));
         assert!(with(|a| a.destinations = vec!["slack".to_string()]));
+        assert!(with(|a| a.warning_destinations = vec!["slack".to_string()]));
         assert_eq!(with(|a| a.workflows = vec!["wf".to_string()]), enterprise);
         assert_eq!(
             with(|a| a.oncall_team = Some("sre".to_string())),
@@ -10892,34 +10876,6 @@ mod rule_notification_tests {
                 Some("SELECT * FROM \"default\" WHERE service_name = 'api'"),
             )
             .await,
-        );
-    }
-
-    #[test]
-    fn level_destinations_routes_only_warning_with_its_own_list() {
-        use config::meta::alerts::level::AlertLevel;
-        let warning = vec!["slack".to_string()];
-        let crit = vec!["slack".to_string(), "incidentio".to_string()];
-
-        // Warning with its own list routes there.
-        assert_eq!(
-            super::level_destinations(Some(AlertLevel::Warning), &warning, &crit),
-            warning.as_slice()
-        );
-        // Critical always uses `destinations`.
-        assert_eq!(
-            super::level_destinations(Some(AlertLevel::Critical), &warning, &crit),
-            crit.as_slice()
-        );
-        // Empty warning list falls back to `destinations`, even at warning level.
-        assert_eq!(
-            super::level_destinations(Some(AlertLevel::Warning), &[], &crit),
-            crit.as_slice()
-        );
-        // No level (single-level / alert-level send) uses `destinations`.
-        assert_eq!(
-            super::level_destinations(None, &warning, &crit),
-            crit.as_slice()
         );
     }
 }

@@ -21,7 +21,9 @@ use utoipa::ToSchema;
 
 use crate::{
     meta::{
-        alerts::{Operator, QueryCondition, TriggerCondition, priority::AlertPriority},
+        alerts::{
+            Operator, QueryCondition, TriggerCondition, level::AlertLevel, priority::AlertPriority,
+        },
         stream::StreamType,
         triggers::{ScheduledTriggerData, Trigger},
     },
@@ -166,9 +168,8 @@ pub struct Alert {
     #[serde(default)]
     pub recovery_destinations: Vec<String>,
 
-    /// Where WARNING-level notifications go. Empty = every level uses `destinations`, which is
-    /// what a single-level alert and every pre-feature alert do; CRITICAL always uses
-    /// `destinations`.
+    /// Where WARNING-level notifications go. Empty = every level uses `destinations`;
+    /// CRITICAL always uses `destinations`.
     #[serde(default)]
     pub warning_destinations: Vec<String>,
 
@@ -294,6 +295,31 @@ impl Alert {
     /// Whether repeat notifications are withheld; other builds than enterprise ignore the switch.
     pub fn suppresses_repeats(&self) -> bool {
         cfg!(feature = "enterprise") && self.suppress_repeats
+    }
+
+    /// Where a send at `level` goes: WARNING to `warning_destinations` when set, else
+    /// `destinations`.
+    pub fn destinations_for_level(&self, level: Option<AlertLevel>) -> &[String] {
+        if level == Some(AlertLevel::Warning) && !self.warning_destinations.is_empty() {
+            &self.warning_destinations
+        } else {
+            &self.destinations
+        }
+    }
+
+    /// Every destination an episode last notified at `last_level` may have reached. A critical
+    /// episode may have escalated from a warning one, so it covers both lists.
+    pub fn firing_destinations(&self, last_level: Option<AlertLevel>) -> Vec<String> {
+        if last_level == Some(AlertLevel::Warning) {
+            return self.destinations_for_level(last_level).to_vec();
+        }
+        let mut names = self.destinations.clone();
+        for name in &self.warning_destinations {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
     }
 
     /// Pending rule mode needs per-series state; the default count gate means any series.
@@ -1311,5 +1337,54 @@ mod tests {
         assert!(!is_siem_detection(Some(&attrs("false"))));
         assert!(!is_siem_detection(Some(&HashMap::new())));
         assert!(!is_siem_detection(None));
+    }
+
+    fn routed(warning: &[&str], destinations: &[&str]) -> Alert {
+        Alert {
+            warning_destinations: warning.iter().map(|s| s.to_string()).collect(),
+            destinations: destinations.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn destinations_for_level_routes_only_warning_with_its_own_list() {
+        let alert = routed(&["slack"], &["slack", "incidentio"]);
+        assert_eq!(
+            alert.destinations_for_level(Some(AlertLevel::Warning)),
+            ["slack"]
+        );
+        assert_eq!(
+            alert.destinations_for_level(Some(AlertLevel::Critical)),
+            ["slack", "incidentio"]
+        );
+        assert_eq!(alert.destinations_for_level(None), ["slack", "incidentio"]);
+        let fallback = routed(&[], &["slack", "incidentio"]);
+        assert_eq!(
+            fallback.destinations_for_level(Some(AlertLevel::Warning)),
+            ["slack", "incidentio"]
+        );
+    }
+
+    #[test]
+    fn firing_destinations_cover_every_list_the_episode_may_have_reached() {
+        let alert = routed(&["slack-warn", "slack"], &["slack", "pager"]);
+        assert_eq!(
+            alert.firing_destinations(Some(AlertLevel::Warning)),
+            ["slack-warn", "slack"]
+        );
+        assert_eq!(
+            alert.firing_destinations(Some(AlertLevel::Critical)),
+            ["slack", "pager", "slack-warn"]
+        );
+        assert_eq!(
+            alert.firing_destinations(None),
+            ["slack", "pager", "slack-warn"]
+        );
+        let single = routed(&[], &["slack"]);
+        assert_eq!(
+            single.firing_destinations(Some(AlertLevel::Warning)),
+            ["slack"]
+        );
     }
 }
