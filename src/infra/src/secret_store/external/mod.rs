@@ -56,15 +56,13 @@ pub fn admit_auth_mode(
     kind: BackendKind,
     mode: AuthMode,
     admitted: &[AuthMode],
-    cloud: bool,
 ) -> Result<(), SecretErrorCode> {
     if !admitted.contains(&mode) {
         return Err(SecretErrorCode::AuthModeNotEnabled);
     }
     match mode {
         AuthMode::Static => Ok(()),
-        AuthMode::Mapped if cloud || kind == BackendKind::AwsSm => Ok(()),
-        AuthMode::RegionIssuer if cloud => Ok(()),
+        AuthMode::Mapped if kind == BackendKind::AwsSm => Ok(()),
         AuthMode::Mapped | AuthMode::RegionIssuer => Err(SecretErrorCode::AuthModeNotEnabled),
     }
 }
@@ -356,43 +354,27 @@ mod tests {
         use BackendKind::*;
 
         for kind in [AwsSm, GcpSm, AzureKv] {
-            for cloud in [false, true] {
-                assert_eq!(admit_auth_mode(kind, Static, &[Static], cloud), Ok(()));
-                for mode in [Mapped, RegionIssuer] {
-                    assert_eq!(
-                        admit_auth_mode(kind, mode, &[Static], cloud),
-                        Err(SecretErrorCode::AuthModeNotEnabled)
-                    );
-                }
+            assert_eq!(admit_auth_mode(kind, Static, &[Static]), Ok(()));
+            for mode in [Mapped, RegionIssuer] {
+                assert_eq!(
+                    admit_auth_mode(kind, mode, &[Static]),
+                    Err(SecretErrorCode::AuthModeNotEnabled)
+                );
             }
         }
     }
 
     #[test]
-    fn self_hosted_restricts_admitted_modes_by_kind() {
+    fn only_aws_admits_mapped_and_no_kind_admits_region_issuer() {
         use AuthMode::*;
         use BackendKind::*;
 
         let denied = Err(SecretErrorCode::AuthModeNotEnabled);
+        let all = [Static, Mapped, RegionIssuer];
         for (kind, mapped) in [(AwsSm, Ok(())), (GcpSm, denied), (AzureKv, denied)] {
-            assert_eq!(
-                admit_auth_mode(kind, Mapped, &[Static, Mapped], false),
-                mapped
-            );
-            assert_eq!(
-                admit_auth_mode(kind, RegionIssuer, &[RegionIssuer], false),
-                denied
-            );
-        }
-    }
-
-    #[test]
-    fn cloud_supports_all_admitted_modes() {
-        let modes = [AuthMode::Static, AuthMode::Mapped, AuthMode::RegionIssuer];
-        for kind in [BackendKind::AwsSm, BackendKind::GcpSm, BackendKind::AzureKv] {
-            for mode in modes {
-                assert_eq!(admit_auth_mode(kind, mode, &modes, true), Ok(()));
-            }
+            assert_eq!(admit_auth_mode(kind, Static, &all), Ok(()));
+            assert_eq!(admit_auth_mode(kind, Mapped, &all), mapped);
+            assert_eq!(admit_auth_mode(kind, RegionIssuer, &all), denied);
         }
     }
 
