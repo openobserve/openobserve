@@ -10,12 +10,12 @@
     <div class="bg-progress-bar-track relative h-0.5 w-full overflow-x-hidden">
       <div
         v-if="travelling"
-        class="loading-progress__travel o2-motion-keep bg-accent h-full w-1/3"
+        class="loading-progress__travel o2-motion-keep h-full w-1/3 bg-[var(--color-loading-bar)]"
         data-test="loading-progress-travel"
       ></div>
       <div
         v-else-if="!travelMode"
-        class="o2-motion-keep bg-brand-indigo relative h-full overflow-hidden"
+        class="o2-motion-keep relative h-full overflow-hidden bg-[var(--color-loading-bar)]"
         :style="{
           width: `${displayPercentage}%`,
           transition: shouldAnimate ? `width ${PROGRESS_STEP} ${PROGRESS_EASE}` : 'none',
@@ -38,7 +38,7 @@
         }"
       >
         <div
-          class="bg-brand-indigo ring-brand-indigo/50 absolute top-0 left-0 h-0.5 w-0.75 -translate-x-1/2 transform rounded-full ring-2"
+          class="absolute top-0 left-0 h-0.5 w-0.75 -translate-x-1/2 transform rounded-full bg-[var(--color-loading-bar)] ring-2 ring-[color-mix(in_srgb,var(--color-loading-bar)_50%,transparent)]"
         >
           <div
             v-if="!determinate"

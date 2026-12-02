@@ -220,6 +220,8 @@
 /* `:root.dark` matches dark.css's specificity, so these win by order. */
 :root,
 :root.dark {
+  /* Shared fill for every top loading bar. */
+  --color-loading-bar: var(--color-brand-indigo);
   --color-surface-chrome: var(--color-surface-shell);
   --color-surface-chrome-deeper: var(--color-surface-shell);
   --color-surface-base: var(--color-surface-card);
@@ -505,6 +507,23 @@
   --color-toggle-item-active-text: var(--color-text-heading);
   /* Menu rows and pager pages share one neutral selected fill. */
   --color-selected-neutral-bg: #818b9826;
+  --color-loading-bar: color-mix(in srgb, var(--color-brand-indigo) 66%, white);
+  /* Hover and selection are neutral everywhere; the accent stays on actions, links, focus and status. */
+  /* Folder and vertical-tab rows select with the field list's fill, so every list row reads the same. */
+  --selected-tint: var(--color-surface-hover);
+  --color-selected-bg: var(--color-selected-neutral-bg);
+  --color-table-row-selected-bg: color-mix(in srgb, #818b98 18%, var(--color-surface-card));
+  --color-surface-accent-hover: var(--color-surface-hover);
+  --color-surface-accent-active: var(--color-selected-neutral-bg);
+  --color-collapsible-trigger-hover-bg: var(--color-surface-hover);
+  --color-collapsible-trigger-active-bg: var(--color-selected-neutral-bg);
+  --color-collapsible-trigger-open-bg: var(--color-surface-band);
+  --color-shortcut-highlight-bg: var(--color-surface-hover);
+  --color-datepicker-hover-border: var(--color-border-button);
+  --color-select-item-selected-text: var(--color-text-heading);
+  --color-datepicker-day-selected-text: var(--color-text-heading);
+  --color-datepicker-relative-btn-selected-text: var(--color-text-heading);
+  --color-button-outline-selected-fg: var(--color-text-heading);
   --color-pagination-item-active-bg: var(--color-selected-neutral-bg);
   --color-pagination-item-active-text: var(--color-text-heading);
   /* Tabs keep the shared selected colour. */
@@ -653,6 +672,11 @@
 }
 :root:not(.dark) [data-test="sidebar"] a[aria-current="page"] :is(span, svg) {
   color: var(--color-text-heading);
+}
+/* The selected row of a vertical tab list (folders) matches a selected field row: near-black ink, medium weight. */
+:root:not(.dark) [role="tablist"][aria-orientation="vertical"] [role="tab"][aria-selected="true"] {
+  --color-text-body: var(--color-text-heading);
+  font-weight: var(--font-medium);
 }
 :root:not(.dark) [data-test="sidebar"] a[aria-current="page"] span {
   font-weight: var(--font-semibold);

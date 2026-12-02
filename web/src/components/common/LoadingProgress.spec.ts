@@ -19,6 +19,12 @@ import LoadingProgress from "./LoadingProgress.vue";
 import source from "./LoadingProgress.vue?raw";
 import { createStore } from "vuex";
 
+// The bar and its head share the loading-bar fill; the travelling segment carries it too, so it is excluded.
+const barParts = (wrapper: { findAll: (selector: string) => any[] }) =>
+  wrapper
+    .findAll('[class*="bg-[var(--color-loading-bar)]"]')
+    .filter((part) => !part.classes().includes("loading-progress__travel"));
+
 describe("LoadingProgress", () => {
   let store: any;
 
@@ -376,8 +382,8 @@ describe("LoadingProgress", () => {
 
     it("draws the bar and head in the fixed indigo (L-36)", () => {
       const wrapper = mountLine({});
-      expect(wrapper.findAll(".bg-brand-indigo")).toHaveLength(2);
-      expect(wrapper.find(".ring-brand-indigo\\/50").exists()).toBe(true);
+      expect(barParts(wrapper)).toHaveLength(2);
+      expect(wrapper.html()).toContain("ring-[color-mix(in_srgb,var(--color-loading-bar)_50%");
       expect(wrapper.find(".bg-accent").exists()).toBe(false);
     });
   });
@@ -398,7 +404,7 @@ describe("LoadingProgress", () => {
       expect(wrapper.find(".loading-progress__shimmer").exists()).toBe(true);
       expect(wrapper.find(".loading-progress__head-glow").exists()).toBe(true);
       expect(wrapper.findAll(".o2-motion-keep")).toHaveLength(2);
-      expect(wrapper.find(".bg-brand-indigo").exists()).toBe(true);
+      expect(barParts(wrapper).length).toBeGreaterThan(0);
     });
 
     it("draws one travelling segment instead of the stub, kept moving under reduced motion", () => {
@@ -409,7 +415,7 @@ describe("LoadingProgress", () => {
         expect.arrayContaining([
           "o2-motion-keep",
           "loading-progress__travel",
-          "bg-accent",
+          "bg-[var(--color-loading-bar)]",
           "w-1/3",
         ]),
       );
@@ -438,7 +444,7 @@ describe("LoadingProgress", () => {
       const wrapper = mountLine({ indeterminate: true, label: "Loading charts…" });
       await wrapper.setProps({ loading: false });
       expect(travel(wrapper).exists()).toBe(true);
-      expect(wrapper.find(".bg-brand-indigo").exists()).toBe(false);
+      expect(barParts(wrapper)).toHaveLength(0);
       expect(wrapper.attributes("aria-hidden")).toBe("true");
       vi.advanceTimersByTime(500);
       await wrapper.vm.$nextTick();
@@ -452,8 +458,7 @@ describe("LoadingProgress", () => {
       const wrapper = mountLine({ indeterminate: true });
       const segment = travel(wrapper).element;
       await wrapper.setProps({ loading: false });
-      const defaultParts = () =>
-        wrapper.findAll(".bg-brand-indigo").length + wrapper.findAll(".rounded-full").length;
+      const defaultParts = () => barParts(wrapper).length + wrapper.findAll(".rounded-full").length;
       let elapsed = 0;
       for (const at of [0, 100, 250, 400, 499]) {
         vi.advanceTimersByTime(at - elapsed);
@@ -475,8 +480,7 @@ describe("LoadingProgress", () => {
 
     it("ends invisible when runs start and end in quick succession, whatever each run's mode", async () => {
       const wrapper = mountLine({ indeterminate: true, value: 40 });
-      const defaultParts = () =>
-        wrapper.findAll(".bg-brand-indigo").length + wrapper.findAll(".rounded-full").length;
+      const defaultParts = () => barParts(wrapper).length + wrapper.findAll(".rounded-full").length;
       await wrapper.setProps({ loading: false });
       vi.advanceTimersByTime(350);
       await wrapper.setProps({ loading: true, value: undefined });
