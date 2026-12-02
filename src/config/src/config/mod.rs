@@ -199,7 +199,7 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 //      trial_quota_usage, ai_turn_marks and ai_chat_sessions, and drop them.
 // 186: create ai_factory_jobs.
 // 187: drop secret_backends.ttl_secs and stale_max_secs.
-pub const DB_SCHEMA_VERSION: u64 = 187;
+pub const DB_SCHEMA_VERSION: u64 = 188;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -674,6 +674,9 @@ pub(crate) fn synthetics_restart_required_changes(
         max_check_budget_secs: _,
         job_lease_secs: _,
         job_lease_max_secs: _,
+        scripts_enabled: _,
+        script_artifact_retention_days: _,
+        script_artifact_max_mb: _,
         max_net_timeout_ms: _,
         browser_max_steps: _,
         browsers: _,
@@ -1735,6 +1738,28 @@ pub struct Synthetics {
         help = "Longest lease a probe may request, in seconds. Must be at least ZO_SYNTHETICS_JOB_LEASE_SECS."
     )]
     pub job_lease_max_secs: i64,
+    /// Self-hosted only: allow `@playwright/test` script checks on private
+    /// locations. Ignored (always off) on the Cloud build.
+    #[env_config(
+        name = "ZO_SYNTHETICS_SCRIPTS_ENABLED",
+        default = false,
+        help = "Self-hosted only. Allow Playwright script checks on private locations. Turn on only after every node runs a release with script support."
+    )]
+    pub scripts_enabled: bool,
+    /// Days to keep artifacts of Playwright script runs.
+    #[env_config(
+        name = "ZO_SYNTHETICS_SCRIPT_ARTIFACT_RETENTION_DAYS",
+        default = 14,
+        help = "Days to keep screenshots and traces of Playwright script runs."
+    )]
+    pub script_artifact_retention_days: i64,
+    /// Per-check storage cap for script artifacts, in MiB.
+    #[env_config(
+        name = "ZO_SYNTHETICS_SCRIPT_ARTIFACT_MAX_MB",
+        default = 1024,
+        help = "Most MiB of script artifacts one check keeps; the oldest are deleted first above it."
+    )]
+    pub script_artifact_max_mb: i64,
     /// Ceiling for ONE attempt of a non-browser check, in milliseconds.
     #[env_config(
         name = "ZO_SYNTHETICS_MAX_NET_TIMEOUT_MS",

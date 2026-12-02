@@ -47,6 +47,56 @@ pub struct SyntheticsAgentRecord {
     pub token_id: Option<String>,
     pub last_seen_at: i64,
     pub created_at: i64,
+    /// Script approval (design section 7, rule 14). Never set by register.
+    pub scripts_approved: bool,
+    pub scripts_approved_by: Option<String>,
+    pub scripts_approved_at: Option<i64>,
+    pub scripts_approved_token_id: Option<String>,
+}
+
+impl SyntheticsAgentRecord {
+    /// A record for register: no approval.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_registration(
+        id: String,
+        org_id: String,
+        location_id: String,
+        name: String,
+        version: Option<String>,
+        capabilities: Option<serde_json::Value>,
+        token_id: Option<String>,
+        now: i64,
+    ) -> Self {
+        Self {
+            id,
+            org_id,
+            location_id,
+            name,
+            version,
+            capabilities,
+            token_id,
+            last_seen_at: now,
+            created_at: now,
+            scripts_approved: false,
+            scripts_approved_by: None,
+            scripts_approved_at: None,
+            scripts_approved_token_id: None,
+        }
+    }
+
+    /// Approved for scripts and still on the token the approval was bound to.
+    pub fn script_approval_holds(&self) -> bool {
+        self.scripts_approved
+            && self.token_id.is_some()
+            && self.scripts_approved_token_id == self.token_id
+    }
+}
+
+/// What a register changed beyond the row itself.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RegisterOutcome {
+    /// The row was approved for scripts and the token changed, so the approval is gone.
+    pub approval_cleared: bool,
 }
 
 impl From<Model> for SyntheticsAgentRecord {
@@ -61,6 +111,10 @@ impl From<Model> for SyntheticsAgentRecord {
             token_id: m.token_id,
             last_seen_at: m.last_seen_at,
             created_at: m.created_at,
+            scripts_approved: m.scripts_approved,
+            scripts_approved_by: m.scripts_approved_by,
+            scripts_approved_at: m.scripts_approved_at,
+            scripts_approved_token_id: m.scripts_approved_token_id,
         }
     }
 }
@@ -97,15 +151,25 @@ async fn invalidate_and_publish(agent_id: &str) {
 
 /// Insert an agent row, or refresh version/capabilities/last_seen_at when the
 /// id already exists (idempotent re-register after restart).
-pub async fn register(record: &SyntheticsAgentRecord) -> Result<(), errors::Error> {
+///
+/// An existing row of another org is never changed: the update filters by org, and a
+/// mismatch is an error. A token change on an approved row clears the script approval.
+pub async fn register(record: &SyntheticsAgentRecord) -> Result<RegisterOutcome, errors::Error> {
     let client = get_orm_client_rw().await;
     let existing = Entity::find_by_id(&record.id)
         .one(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    let mut outcome = RegisterOutcome::default();
     match existing {
-        Some(_) => {
-            Entity::update_many()
+        Some(row) => {
+            if row.org_id != record.org_id {
+                return Err(Error::Message(
+                    "agent id belongs to another organization".to_string(),
+                ));
+            }
+            let token_changed = row.token_id != record.token_id;
+            let mut update = Entity::update_many()
                 .col_expr(Column::Name, Expr::value(record.name.clone()))
                 .col_expr(Column::Version, Expr::value(record.version.clone()))
                 .col_expr(
@@ -113,8 +177,14 @@ pub async fn register(record: &SyntheticsAgentRecord) -> Result<(), errors::Erro
                     Expr::value(record.capabilities.clone()),
                 )
                 .col_expr(Column::LastSeenAt, Expr::value(record.last_seen_at))
-                .col_expr(Column::TokenId, Expr::value(record.token_id.clone()))
+                .col_expr(Column::TokenId, Expr::value(record.token_id.clone()));
+            if token_changed && (row.scripts_approved || row.scripts_approved_token_id.is_some()) {
+                outcome.approval_cleared = row.scripts_approved;
+                update = clear_approval(update);
+            }
+            update
                 .filter(Column::Id.eq(&record.id))
+                .filter(Column::OrgId.eq(&record.org_id))
                 .exec(client)
                 .await
                 .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
@@ -131,6 +201,10 @@ pub async fn register(record: &SyntheticsAgentRecord) -> Result<(), errors::Erro
                 last_seen_at: Set(record.last_seen_at),
                 created_at: Set(record.created_at),
                 last_tokenless_credential_resolve_at: Set(None),
+                scripts_approved: Set(false),
+                scripts_approved_by: Set(None),
+                scripts_approved_at: Set(None),
+                scripts_approved_token_id: Set(None),
             };
             Entity::insert(model)
                 .exec(client)
@@ -140,7 +214,123 @@ pub async fn register(record: &SyntheticsAgentRecord) -> Result<(), errors::Erro
     }
     // Register is where capabilities change, so the cached copy is now stale.
     invalidate_and_publish(&record.id).await;
-    Ok(())
+    Ok(outcome)
+}
+
+fn clear_approval(update: sea_orm::UpdateMany<Entity>) -> sea_orm::UpdateMany<Entity> {
+    update
+        .col_expr(Column::ScriptsApproved, Expr::value(false))
+        .col_expr(Column::ScriptsApprovedBy, Expr::value(None::<String>))
+        .col_expr(Column::ScriptsApprovedAt, Expr::value(None::<i64>))
+        .col_expr(Column::ScriptsApprovedTokenId, Expr::value(None::<String>))
+}
+
+/// Sets or clears the script approval of one agent of `org_id`, bound to the token the
+/// agent uses now. Returns the updated row, or `None` when no such agent exists.
+pub async fn set_scripts_approval(
+    org_id: &str,
+    agent_id: &str,
+    approved: bool,
+    approved_by: &str,
+    now_us: i64,
+) -> Result<Option<SyntheticsAgentRecord>, errors::Error> {
+    let client = get_orm_client_rw().await;
+    let Some(row) = Entity::find_by_id(agent_id)
+        .filter(Column::OrgId.eq(org_id))
+        .one(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?
+    else {
+        return Ok(None);
+    };
+    let mut update = Entity::update_many();
+    if approved {
+        update = update
+            .col_expr(Column::ScriptsApproved, Expr::value(true))
+            .col_expr(Column::ScriptsApprovedBy, Expr::value(approved_by))
+            .col_expr(Column::ScriptsApprovedAt, Expr::value(now_us))
+            .col_expr(
+                Column::ScriptsApprovedTokenId,
+                Expr::value(row.token_id.clone()),
+            );
+    } else {
+        update = clear_approval(update);
+    }
+    update
+        .filter(Column::Id.eq(agent_id))
+        .filter(Column::OrgId.eq(org_id))
+        .exec(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    invalidate_and_publish(agent_id).await;
+    get(agent_id).await
+}
+
+/// Clears every script approval (rollback command). Returns the agent ids it changed.
+pub async fn clear_all_script_approvals() -> Result<Vec<String>, errors::Error> {
+    let client = get_orm_client_rw().await;
+    let ids: Vec<String> = Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(
+            sea_orm::Condition::any()
+                .add(Column::ScriptsApproved.eq(true))
+                .add(Column::ScriptsApprovedTokenId.is_not_null()),
+        )
+        .into_tuple::<String>()
+        .all(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    if ids.is_empty() {
+        return Ok(ids);
+    }
+    clear_approval(Entity::update_many())
+        .filter(Column::Id.is_in(ids.clone()))
+        .exec(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    for id in &ids {
+        invalidate_and_publish(id).await;
+    }
+    Ok(ids)
+}
+
+/// How many agents of the org registered with `token_id`. A shared token gets no script job.
+pub async fn count_with_token(org_id: &str, token_id: &str) -> Result<u64, errors::Error> {
+    use sea_orm::PaginatorTrait;
+    let client = get_orm_client_ro().await;
+    Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::TokenId.eq(token_id))
+        .count(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
+/// Why `agent`, calling with `token_id`, may not take or report a script job; `None` when it may.
+///
+/// Every rule of design section 6: approval bound to the current token, the calling token is
+/// that token, the token is a `script_agent` token, and no other agent shares it.
+pub async fn script_agent_refusal(
+    agent: &SyntheticsAgentRecord,
+    token_id: &str,
+) -> Result<Option<&'static str>, errors::Error> {
+    if !agent.script_approval_holds() {
+        return Ok(Some("the agent is not approved for scripts"));
+    }
+    if agent.token_id.as_deref() != Some(token_id) {
+        return Ok(Some(
+            "the agent is not using the token it was approved with",
+        ));
+    }
+    let kind = super::synthetics_probe_tokens::kind_by_id(&agent.org_id, token_id).await?;
+    if kind.as_deref() != Some(config::meta::synthetics_script::TOKEN_KIND_SCRIPT_AGENT) {
+        return Ok(Some("the agent token is not a script_agent token"));
+    }
+    if count_with_token(&agent.org_id, token_id).await? != 1 {
+        return Ok(Some("another agent uses the same token"));
+    }
+    Ok(None)
 }
 
 /// Refresh `last_seen_at` for an agent (called on heartbeat and every lease).

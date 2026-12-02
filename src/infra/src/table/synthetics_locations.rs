@@ -215,6 +215,24 @@ pub async fn get(id: &str) -> Result<Option<SyntheticsLocationRecord>, errors::E
     with_cached(|rows| rows.iter().find(|r| r.id == id).cloned()).await
 }
 
+/// The script location gate (design section 4, first gate) for one location id. Fails
+/// closed: a missing row or a registry read error refuses.
+pub async fn script_gate(check_org: &str, id: &str) -> Result<(), String> {
+    let row = get(id)
+        .await
+        .map_err(|_| config::meta::synthetics_script::ERR_PRIVATE_ONLY.to_string())?
+        .ok_or_else(|| config::meta::synthetics_script::ERR_PRIVATE_ONLY.to_string())?;
+    config::meta::synthetics_script::location_gate(
+        check_org,
+        &config::meta::synthetics_script::GateLocation {
+            kind: &row.kind,
+            enabled: row.enabled,
+            org_id: row.org_id.as_deref().unwrap_or_default(),
+            pool: &row.pool,
+        },
+    )
+}
+
 /// Find one location by its pool routing key. Served from the whole-table cache.
 pub async fn find_by_pool(pool: &str) -> Result<Option<SyntheticsLocationRecord>, errors::Error> {
     with_cached(|rows| rows.iter().find(|r| r.pool == pool).cloned()).await

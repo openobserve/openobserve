@@ -65,6 +65,8 @@ pub struct EnqueueParams<'a> {
     pub steps_configured: i32,
     /// Serialized `JobMetadata` — check-level context copied at enqueue time.
     pub metadata: &'a str,
+    /// `BrowserConfig.runtime`, frozen so an edit after enqueue cannot change routing.
+    pub runtime: Option<&'a str>,
 }
 
 /// Check-level metadata copied into the job row at enqueue time.
@@ -81,6 +83,9 @@ pub struct JobMetadata {
     /// The failed job this one re-tests before the failure counts. Set on confirm jobs only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm_of: Option<String>,
+    /// Script jobs only: the lease length the whole job budget needs, frozen at enqueue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_lease_secs: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -102,6 +107,70 @@ pub struct LeasedRow {
     /// comes from THIS, never the current check — see `EnqueueParams`.
     pub steps_configured: i32,
     pub metadata: String,
+    /// `playwright-test` for a script job.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+}
+
+impl LeasedRow {
+    pub fn is_script(&self) -> bool {
+        self.runtime.as_deref() == Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST)
+    }
+}
+
+/// `true` only on a self-hosted build with `ZO_SYNTHETICS_SCRIPTS_ENABLED=true`. The Cloud
+/// build compiles this to `false`, so no setting can turn scripts on there.
+pub fn scripts_available() -> bool {
+    #[cfg(feature = "cloud")]
+    {
+        false
+    }
+    #[cfg(not(feature = "cloud"))]
+    {
+        config::get_config().synthetics.scripts_enabled
+            || SCRIPTS_TEST_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// Tests only: turns script support on without the env setting. Has no effect on the
+/// Cloud build.
+#[doc(hidden)]
+pub static SCRIPTS_TEST_OVERRIDE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a lease may hand out Playwright script jobs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaseScripts {
+    /// No script job (`runtime IS DISTINCT FROM 'playwright-test'`). Dispatcher and every
+    /// caller that is not an approved script agent.
+    Exclude,
+    /// An approved script agent of `org_id`: a script job comes alone in its batch.
+    Allow,
+}
+
+/// Lease facts of one job, for the resolve, ack and upload bindings.
+#[derive(Debug, Clone)]
+pub struct LeaseState {
+    pub org_id: String,
+    pub status: i32,
+    pub claimed_by: Option<String>,
+    pub lease_expires_at: Option<i64>,
+    pub runtime: Option<String>,
+    pub location: String,
+    pub synthetics_id: String,
+}
+
+impl LeaseState {
+    pub fn is_script(&self) -> bool {
+        self.runtime.as_deref() == Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST)
+    }
+
+    /// Leased (status 1) to `agent_id`, with a lease that has not expired at `now_us`.
+    pub fn held_by(&self, agent_id: &str, now_us: i64) -> bool {
+        self.status == 1
+            && self.claimed_by.as_deref() == Some(agent_id)
+            && self.lease_expires_at.is_some_and(|t| t > now_us)
+    }
 }
 
 /// One claimed job; `lease_token` is set only for a claimer with `runner_contract=1`.
@@ -111,6 +180,10 @@ pub struct Lease {
     pub row: LeasedRow,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lease_token: Option<LeaseToken>,
+    /// Script jobs only: lease end in UTC microseconds. The agent uses it as the deadline
+    /// of every request of the job.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadline_at: Option<i64>,
 }
 
 /// Stored in `lease_issuer`; a standalone lease principal is accepted only from the dispatcher.
@@ -262,8 +335,8 @@ pub async fn enqueue<C: ConnectionTrait>(
         INSERT INTO synthetics_jobs
             (id, synthetics_id, synthetics_name, org_id, location, env, pool,
              scheduled_ts, valid_until, status, dispatch_attempts, run_id, browser_devices,
-             steps_configured, metadata, env_incarnation)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 0, $10, $11, $12, $13, $14)
+             steps_configured, metadata, env_incarnation, runtime)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 0, $10, $11, $12, $13, $14, $15)
         ON CONFLICT (synthetics_id, location, scheduled_ts, COALESCE(env, '')) DO NOTHING
     "#;
 
@@ -289,6 +362,7 @@ pub async fn enqueue<C: ConnectionTrait>(
             Value::from(p.steps_configured),
             Value::from(p.metadata),
             Value::from(env_incarnation),
+            Value::from(p.runtime.map(str::to_owned)),
         ],
     ))
     .await?;
@@ -304,7 +378,7 @@ pub async fn get_by_id<C: ConnectionTrait>(
     let sql = r#"
         SELECT id, synthetics_id, synthetics_name, org_id, location, env, pool,
                scheduled_ts, valid_until, dispatch_attempts, run_id, browser_devices,
-               steps_configured, metadata
+               steps_configured, metadata, runtime
         FROM synthetics_jobs
         WHERE id = $1
     "#;
@@ -334,10 +408,37 @@ pub async fn get_by_id<C: ConnectionTrait>(
                 browser_devices: row.try_get("", "browser_devices")?,
                 steps_configured: row.try_get("", "steps_configured")?,
                 metadata: row.try_get("", "metadata").unwrap_or_default(),
+                runtime: row.try_get("", "runtime").unwrap_or_default(),
             })
         })
         .transpose()
         .map_err(errors::Error::from)
+}
+
+/// Lease facts of a job: status, holder, expiry, runtime. `None` when no such job.
+pub async fn get_lease_state<C: ConnectionTrait>(
+    conn: &C,
+    id: &str,
+) -> Result<Option<LeaseState>, errors::Error> {
+    Ok(Entity::find_by_id(id).one(conn).await?.map(|m| LeaseState {
+        org_id: m.org_id,
+        status: m.status,
+        claimed_by: m.claimed_by,
+        lease_expires_at: m.lease_expires_at,
+        runtime: m.runtime,
+        location: m.location,
+        synthetics_id: m.synthetics_id,
+    }))
+}
+
+/// Pending or leased script jobs, across every org (rollback precondition).
+pub async fn count_open_script_jobs<C: ConnectionTrait>(conn: &C) -> Result<u64, errors::Error> {
+    use sea_orm::PaginatorTrait;
+    Ok(Entity::find()
+        .filter(Column::Runtime.eq(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST))
+        .filter(Column::Status.is_in([0i32, 1i32]))
+        .count(conn)
+        .await?)
 }
 
 /// Deletes all pending checks for a synthetic (called on check delete).
@@ -370,6 +471,8 @@ const MAX_LEASE_BATCH: i64 = 100;
 /// `lease_secs` is only a floor, raised to the validated check budget so retries never outlive
 /// the lease. `org_id: None` is only for the dispatcher's public pools, which serve every org.
 #[allow(clippy::too_many_arguments)]
+/// Leases with no script job: the only form the dispatcher and recorded-check agents use.
+#[allow(clippy::too_many_arguments)]
 pub async fn lease_batch_for_org<C: ConnectionTrait>(
     conn: &C,
     org_id: Option<&str>,
@@ -381,7 +484,60 @@ pub async fn lease_batch_for_org<C: ConnectionTrait>(
     browser: Option<bool>,
     issuer: Option<LeaseIssuer>,
 ) -> Result<Vec<Lease>, errors::Error> {
-    let lease_expires_at =
+    lease_batch_scripts(
+        conn,
+        org_id,
+        pool,
+        claimed_by,
+        limit,
+        now_us,
+        lease_secs,
+        browser,
+        issuer,
+        LeaseScripts::Exclude,
+    )
+    .await
+}
+
+/// Which candidates one batch takes, in queue order: a script job comes alone (the agent
+/// runs a batch in sequence under one expiry), and recorded jobs stop at the first script
+/// job so they never wait behind it.
+pub fn pick_batch(candidates: &[(String, Option<String>)]) -> Vec<String> {
+    let is_script = |rt: &Option<String>| {
+        rt.as_deref() == Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST)
+    };
+    match candidates.first() {
+        None => Vec::new(),
+        Some((id, rt)) if is_script(rt) => vec![id.clone()],
+        Some(_) => candidates
+            .iter()
+            .take_while(|(_, rt)| !is_script(rt))
+            .map(|(id, _)| id.clone())
+            .collect(),
+    }
+}
+
+/// [`lease_batch_for_org`] with an explicit script rule. `Allow` needs `org_id`: without it
+/// the call falls back to `Exclude`, so a script job never leaves its org.
+#[allow(clippy::too_many_arguments)]
+pub async fn lease_batch_scripts<C: ConnectionTrait>(
+    conn: &C,
+    org_id: Option<&str>,
+    pool: &str,
+    claimed_by: &str,
+    limit: i64,
+    now_us: i64,
+    lease_secs: i64,
+    browser: Option<bool>,
+    issuer: Option<LeaseIssuer>,
+    scripts: LeaseScripts,
+) -> Result<Vec<Lease>, errors::Error> {
+    let scripts = if org_id.is_none() || !scripts_available() {
+        LeaseScripts::Exclude
+    } else {
+        scripts
+    };
+    let mut lease_expires_at =
         now_us.saturating_add(clamp_lease_secs(lease_secs).saturating_mul(1_000_000));
 
     // `limit` arrives from a client and is cast to u64 below, where a negative
@@ -419,12 +575,48 @@ pub async fn lease_batch_for_org<C: ConnectionTrait>(
         Some(false) => query.filter(Column::BrowserDevices.is_null()),
         None => query,
     };
-    let ids: Vec<String> = query
-        .order_by_asc(Column::ScheduledTs)
-        .limit(limit as u64)
-        .into_tuple::<String>()
-        .all(conn)
-        .await?;
+    let ids: Vec<String> = match scripts {
+        LeaseScripts::Exclude => {
+            query
+                .filter(
+                    sea_orm::Condition::any()
+                        .add(Column::Runtime.is_null())
+                        .add(
+                            Column::Runtime
+                                .ne(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST),
+                        ),
+                )
+                .order_by_asc(Column::ScheduledTs)
+                .limit(limit as u64)
+                .into_tuple::<String>()
+                .all(conn)
+                .await?
+        }
+        LeaseScripts::Allow => {
+            let candidates: Vec<(String, Option<String>)> = query
+                .column(Column::Runtime)
+                .order_by_asc(Column::ScheduledTs)
+                .limit(limit as u64)
+                .into_tuple::<(String, Option<String>)>()
+                .all(conn)
+                .await?;
+            let picked = pick_batch(&candidates);
+            let script_job = candidates.first().filter(|(_, rt)| {
+                rt.as_deref() == Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST)
+            });
+            if let Some((id, _)) = script_job
+                && let Some(model) = Entity::find_by_id(id.as_str()).one(conn).await?
+            {
+                // The lease covers the whole job budget plus the report (design 4.2, rule 3).
+                let meta: JobMetadata = serde_json::from_str(&model.metadata).unwrap_or_default();
+                if let Some(secs) = meta.script_lease_secs {
+                    lease_expires_at =
+                        lease_expires_at.max(now_us.saturating_add(secs.saturating_mul(1_000_000)));
+                }
+            }
+            picked
+        }
+    };
 
     if ids.is_empty() {
         return Ok(vec![]);
@@ -481,9 +673,14 @@ pub async fn lease_batch_for_org<C: ConnectionTrait>(
     let mut tokens = tokens;
     Ok(models
         .into_iter()
-        .map(|model| Lease {
-            lease_token: tokens.remove(&model.id),
-            row: leased_row(model),
+        .map(|model| {
+            let script = model.runtime.as_deref()
+                == Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST);
+            Lease {
+                lease_token: tokens.remove(&model.id),
+                deadline_at: if script { model.lease_expires_at } else { None },
+                row: leased_row(model),
+            }
         })
         .collect())
 }
@@ -1107,6 +1304,7 @@ fn leased_row(m: super::entity::synthetics_jobs::Model) -> LeasedRow {
         browser_devices: m.browser_devices,
         steps_configured: m.steps_configured,
         metadata: m.metadata,
+        runtime: m.runtime,
     }
 }
 
@@ -1145,9 +1343,24 @@ mod tests {
         }
     }
 
+    // AC 21: a script job is never leased in the same batch as another job.
+    #[test]
+    fn pick_batch_keeps_a_script_job_alone() {
+        let rt = Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST.to_string());
+        let c = |id: &str, script: bool| (id.to_string(), if script { rt.clone() } else { None });
+        assert_eq!(pick_batch(&[c("s", true), c("a", false)]), vec!["s"]);
+        assert_eq!(
+            pick_batch(&[c("a", false), c("b", false), c("s", true), c("d", false)]),
+            vec!["a", "b"]
+        );
+        assert_eq!(pick_batch(&[c("s1", true), c("s2", true)]), vec!["s1"]);
+        assert!(pick_batch(&[]).is_empty());
+    }
+
     #[test]
     fn test_enqueue_params_fields() {
         let p = EnqueueParams {
+            runtime: None,
             synthetics_id: "mon-1",
             synthetics_name: "Login Flow",
             org_id: "org1",
@@ -1174,6 +1387,7 @@ mod tests {
     #[test]
     fn test_leased_row_fields() {
         let row = LeasedRow {
+            runtime: None,
             id: "2MNfNTxePfZ1pnY5gKVLkwsVRXv".to_string(),
             synthetics_id: "mon-1".to_string(),
             synthetics_name: "Login Flow".to_string(),
@@ -1504,6 +1718,7 @@ mod tests {
 
     fn browser_params(steps_configured: i32) -> EnqueueParams<'static> {
         EnqueueParams {
+            runtime: None,
             synthetics_id: "mon-1",
             synthetics_name: "Login Flow",
             org_id: "org1",
@@ -1749,6 +1964,95 @@ mod tests {
         .unwrap();
         assert_eq!(rest.len(), 1, "the unscoped wrapper still leases any org");
         assert_eq!(rest[0].row.org_id, "org1");
+    }
+
+    fn script_params(org: &'static str, id: &'static str) -> EnqueueParams<'static> {
+        let mut p = browser_params(0);
+        p.org_id = org;
+        p.synthetics_id = id;
+        p.runtime = Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST);
+        p.metadata = r#"{"script_lease_secs":1500}"#;
+        p
+    }
+
+    async fn lease_scripts(
+        db: &sea_orm::DatabaseConnection,
+        org: Option<&str>,
+        scripts: LeaseScripts,
+    ) -> Vec<Lease> {
+        lease_batch_scripts(
+            db,
+            org,
+            "aws-browser",
+            "agent-s",
+            10,
+            SCHEDULED_TS,
+            300,
+            Some(true),
+            None,
+            scripts,
+        )
+        .await
+        .unwrap()
+    }
+
+    // AC 4, 26: without `Allow`, no script job is leased; the recorded job still is.
+    #[tokio::test]
+    async fn a_plain_lease_never_takes_a_script_job() {
+        SCRIPTS_TEST_OVERRIDE.store(true, std::sync::atomic::Ordering::Relaxed);
+        let db = jobs_db().await;
+        enqueue(&db, script_params("org1", "script-1"))
+            .await
+            .unwrap();
+        enqueue(&db, browser_params(3)).await.unwrap();
+        let leased = lease_scripts(&db, Some("org1"), LeaseScripts::Exclude).await;
+        assert_eq!(leased.len(), 1);
+        assert!(!leased[0].row.is_script());
+        assert!(leased[0].deadline_at.is_none());
+    }
+
+    // AC 5, 21: an approved agent of another org gets nothing; the own-org agent gets the
+    // script job alone, with `deadline_at` covering the frozen whole job budget.
+    #[tokio::test]
+    async fn a_script_lease_is_org_bound_and_alone() {
+        SCRIPTS_TEST_OVERRIDE.store(true, std::sync::atomic::Ordering::Relaxed);
+        let db = jobs_db().await;
+        enqueue(&db, script_params("org1", "script-1"))
+            .await
+            .unwrap();
+        let mut recorded = browser_params(3);
+        recorded.scheduled_ts = SCHEDULED_TS + 1;
+        enqueue(&db, recorded).await.unwrap();
+        assert!(
+            lease_scripts(&db, Some("org2"), LeaseScripts::Allow)
+                .await
+                .is_empty()
+        );
+        // Without an org the rule falls back to Exclude.
+        let unscoped = lease_scripts(&db, None, LeaseScripts::Allow).await;
+        assert!(unscoped.iter().all(|l| !l.row.is_script()));
+        let db = jobs_db().await;
+        enqueue(&db, script_params("org1", "script-1"))
+            .await
+            .unwrap();
+        let mut recorded = browser_params(3);
+        recorded.scheduled_ts = SCHEDULED_TS + 1;
+        enqueue(&db, recorded).await.unwrap();
+        let leased = lease_scripts(&db, Some("org1"), LeaseScripts::Allow).await;
+        assert_eq!(leased.len(), 1);
+        assert!(leased[0].row.is_script());
+        assert_eq!(
+            leased[0].deadline_at,
+            Some(SCHEDULED_TS + 1_500 * 1_000_000),
+            "the script lease covers the whole job budget"
+        );
+        let state = get_lease_state(&db, &leased[0].row.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(state.held_by("agent-s", SCHEDULED_TS + 1));
+        assert!(!state.held_by("agent-x", SCHEDULED_TS + 1));
+        assert!(!state.held_by("agent-s", SCHEDULED_TS + 1_501 * 1_000_000));
     }
 
     /// `lease_batch_for_org` is the OTHER row that becomes a `LeasedRow`. It builds from

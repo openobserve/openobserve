@@ -696,6 +696,61 @@ pub async fn set_enabled<C: ConnectionTrait>(
     Ok(res.rows_affected > 0)
 }
 
+/// `(org_id, id, enabled)` of every Playwright script check, across every org.
+pub async fn list_script_checks<C: ConnectionTrait>(
+    conn: &C,
+) -> Result<Vec<(String, String, bool)>, errors::Error> {
+    let rows: Vec<(String, String, bool, serde_json::Value)> = Entity::find()
+        .select_only()
+        .column(Column::OrgId)
+        .column(Column::Id)
+        .column(Column::Enabled)
+        .column(Column::Config)
+        .filter(Column::SyntheticsType.eq("browser"))
+        .into_tuple()
+        .all(conn)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, _, _, cfg)| config::meta::synthetics_script::is_script_config(cfg))
+        .map(|(org, id, enabled, _)| (org, id, enabled))
+        .collect())
+}
+
+/// Script inputs of the org: every name in `script.env` or a target placeholder of a script check.
+pub async fn script_input_names<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+) -> Result<std::collections::BTreeSet<String>, errors::Error> {
+    use config::meta::synthetics_script as script;
+    let rows: Vec<(String, serde_json::Value)> = Entity::find()
+        .select_only()
+        .column(Column::Target)
+        .column(Column::Config)
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::SyntheticsType.eq("browser"))
+        .into_tuple()
+        .all(conn)
+        .await?;
+    let mut names = std::collections::BTreeSet::new();
+    for (target, cfg) in rows {
+        if let Some(source) = script::script_of(&cfg) {
+            names.extend(script::script_input_names(&target, &source));
+        }
+    }
+    Ok(names)
+}
+
+pub async fn count_enabled_script_checks<C: ConnectionTrait>(
+    conn: &C,
+) -> Result<usize, errors::Error> {
+    Ok(list_script_checks(conn)
+        .await?
+        .into_iter()
+        .filter(|(_, _, enabled)| *enabled)
+        .count())
+}
+
 // ── Scheduler helpers ─────────────────────────────────────────────────────────
 
 /// Scheduler's fan-out data — the subset of Synthetic fields the scheduler needs.
@@ -723,6 +778,17 @@ pub struct DueCheck {
     pub tags: Vec<String>,
     /// The row's `last_triggered_at` before this claim, so a released claim can put it back.
     pub last_triggered_at: i64,
+    /// Set only for a Playwright script check.
+    pub script: Option<DueScript>,
+}
+
+/// What the scheduler needs to know about a script check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueScript {
+    /// `script_revision.updated_by`; empty when the server never stamped it.
+    pub updated_by: String,
+    /// Lease length the whole job budget needs, frozen into the job metadata.
+    pub lease_secs: i64,
 }
 
 /// Returns up to `limit` enabled checks whose `next_run_at` is at or before `now_us`.
@@ -749,6 +815,7 @@ impl TryFrom<synthetics_checks::Model> for DueCheck {
 
         let frequency: SyntheticFrequency = serde_json::from_value(m.frequency).unwrap_or_default();
 
+        let mut script = None;
         // One parse, two answers: `m.config` is moved into `from_value`, so the
         // devices and the frozen step count must come out of the same call.
         let (browser_devices, steps_configured, subtest_refs) =
@@ -760,6 +827,9 @@ impl TryFrom<synthetics_checks::Model> for DueCheck {
                 // hence the floor of 1; saturating stops a negative ceiling.
                 let steps = i32::try_from(cfg.steps.len().max(1)).unwrap_or(i32::MAX);
                 let subtest_refs = config::meta::synthetics_composition::subtest_refs(&cfg.steps);
+                let st: SyntheticSettings =
+                    serde_json::from_value(m.settings.clone()).unwrap_or_default();
+                script = due_script(&cfg, st.retries, st.wait_before_retry_secs);
                 (cfg.browser_devices, steps, subtest_refs)
             } else {
                 // §1.1: a protocol check is one step per attempt, never zero.
@@ -785,8 +855,30 @@ impl TryFrom<synthetics_checks::Model> for DueCheck {
             subtest_refs,
             tags,
             last_triggered_at: m.last_triggered_at,
+            script,
         })
     }
+}
+
+fn due_script(cfg: &BrowserConfig, retries: i32, wait_before_retry_secs: i32) -> Option<DueScript> {
+    use config::meta::synthetics_script as s;
+    if cfg.runtime.as_deref() != Some(s::RUNTIME_PLAYWRIGHT_TEST) {
+        return None;
+    }
+    let whole = s::whole_job_budget_ms(
+        cfg.browser_devices.len(),
+        retries,
+        wait_before_retry_secs,
+        cfg.journey_budget_ms.unwrap_or(300_000),
+    );
+    Some(DueScript {
+        updated_by: cfg
+            .script_revision
+            .as_ref()
+            .map(|r| r.updated_by.clone())
+            .unwrap_or_default(),
+        lease_secs: s::script_lease_secs(whole),
+    })
 }
 
 /// The one definition of "this check should be running by now": enabled, slot

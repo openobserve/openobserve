@@ -44,6 +44,8 @@ pub struct Model {
     pub lease_token_sha256: Option<String>,
     pub lease_issuer: Option<String>,
     pub env_incarnation: Option<String>,
+    /// `BrowserConfig.runtime` frozen at enqueue; `playwright-test` for script jobs.
+    pub runtime: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -58,6 +60,7 @@ mod tests {
     #[test]
     fn test_model_construction() {
         let m = Model {
+            runtime: None,
             id: "2MNfNTxePfZ1pnY5gKVLkwsVRXv".to_string(),
             synthetics_id: "mon-1".to_string(),
             synthetics_name: "Login Flow".to_string(),

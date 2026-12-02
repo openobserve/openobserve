@@ -31,6 +31,9 @@ pub struct Model {
     /// Hex SHA-256 of `token`; `''` for a row written by an older node.
     pub token_sha256: String,
     pub token_ref: Option<String>,
+    /// `probe` (default) or `script_agent`. A `script_agent` value is shown once at create
+    /// and never listed again; only such a token can lease Playwright script jobs.
+    pub kind: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

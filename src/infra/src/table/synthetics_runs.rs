@@ -925,6 +925,11 @@ pub async fn add_confirm_job<C: ConnectionTrait + TransactionTrait>(
         ..meta
     })
     .map_err(|e| errors::Error::Message(e.to_string()))?;
+    // A confirm job of a script check passes the script gate again (design section 7, rule 2).
+    if is_script_job(&orig) && script_gate_refuses(&orig).await {
+        txn.rollback().await?;
+        return Ok(None);
+    }
     let browser_devices = orig.browser_devices.as_deref().map(fresh_execution_ids);
     let id = synthetics_jobs::enqueue(
         &txn,
@@ -941,6 +946,7 @@ pub async fn add_confirm_job<C: ConnectionTrait + TransactionTrait>(
             browser_devices: browser_devices.as_deref(),
             steps_configured: orig.steps_configured,
             metadata: &metadata,
+            runtime: orig.runtime.as_deref(),
         },
     )
     .await?;
@@ -989,6 +995,15 @@ pub async fn add_gap_retry_run<C: ConnectionTrait + TransactionTrait>(
         .into_iter()
         .filter(|j| confirm_of(j).is_none())
         .collect();
+    // A gap retry keeps `runtime`; a script job whose gate fails now is not queued again.
+    let mut kept = Vec::with_capacity(jobs.len());
+    for j in jobs {
+        if is_script_job(&j) && script_gate_refuses(&j).await {
+            continue;
+        }
+        kept.push(j);
+    }
+    let jobs = kept;
     if jobs.is_empty() {
         txn.commit().await?;
         return Ok(None);
@@ -1024,12 +1039,25 @@ pub async fn add_gap_retry_run<C: ConnectionTrait + TransactionTrait>(
                 browser_devices: browser_devices.as_deref(),
                 steps_configured: j.steps_configured,
                 metadata: &j.metadata,
+                runtime: j.runtime.as_deref(),
             },
         )
         .await?;
     }
     txn.commit().await?;
     Ok(Some(new_id))
+}
+
+fn is_script_job(job: &jobs_entity::Model) -> bool {
+    job.runtime.as_deref() == Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST)
+}
+
+/// Flag off, Cloud build, or a location that fails the gate: no new script job.
+async fn script_gate_refuses(job: &jobs_entity::Model) -> bool {
+    !synthetics_jobs::scripts_available()
+        || super::synthetics_locations::script_gate(&job.org_id, &job.location)
+            .await
+            .is_err()
 }
 
 /// Maps a `synthetics_jobs.status` to the SyntheticStatus DB scale; non-terminal jobs map to 0.
@@ -1170,6 +1198,7 @@ mod tests {
         .unwrap();
         for i in 0..n {
             let job = jobs::Model {
+                runtime: None,
                 id: format!("{run_id}-job-{i}"),
                 synthetics_id: "mon-1".to_string(),
                 synthetics_name: "n".to_string(),

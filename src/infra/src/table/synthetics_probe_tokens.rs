@@ -89,6 +89,14 @@ pub struct SyntheticsProbeTokenRecord {
     pub created_by: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// `probe` or `script_agent` (`config::meta::synthetics_script::TOKEN_KIND_*`).
+    pub kind: String,
+}
+
+impl SyntheticsProbeTokenRecord {
+    pub fn is_script_agent(&self) -> bool {
+        self.kind == config::meta::synthetics_script::TOKEN_KIND_SCRIPT_AGENT
+    }
 }
 
 #[derive(Debug, Default)]
@@ -160,6 +168,11 @@ pub async fn add(record: &SyntheticsProbeTokenRecord) -> Result<(), errors::Erro
         // org's tokens in a different order in every region.
         created_at: Set(record.created_at),
         updated_at: Set(record.updated_at),
+        kind: Set(if record.kind.is_empty() {
+            config::meta::synthetics_script::TOKEN_KIND_PROBE.to_owned()
+        } else {
+            record.kind.clone()
+        }),
     };
     if let Err(e) = Entity::insert(model).exec(&txn).await {
         let message = match e.sql_err() {
@@ -301,6 +314,27 @@ pub async fn created_at_by_id(org_id: &str, id: &str) -> Result<Option<i64>, err
         .await?)
 }
 
+/// Every `script_agent` token of every org, for the rollback command.
+pub async fn list_script_agent_tokens() -> Result<Vec<SyntheticsProbeTokenRecord>, errors::Error> {
+    let rows = reader_query(Expr::value(""))
+        .filter(Column::Kind.eq(config::meta::synthetics_script::TOKEN_KIND_SCRIPT_AGENT))
+        .all(get_orm_client_ro().await)
+        .await?;
+    Ok(rows.into_iter().map(into_record).collect())
+}
+
+/// `kind` of the org's token row `id`; None when the row is gone.
+pub async fn kind_by_id(org_id: &str, id: &str) -> Result<Option<String>, errors::Error> {
+    Ok(Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Id.eq(id))
+        .select_only()
+        .column(Column::Kind)
+        .into_tuple::<String>()
+        .one(get_orm_client_ro().await)
+        .await?)
+}
+
 /// Enable or disable a token by `(org_id, name)`. Disabling is how a token is
 /// revoked.
 ///
@@ -386,6 +420,7 @@ pub async fn create_for_org(
         created_by: created_by.to_owned(),
         created_at: now,
         updated_at: now,
+        kind: config::meta::synthetics_script::TOKEN_KIND_PROBE.to_owned(),
     };
     add(&record).await?;
     Ok(record)
@@ -586,6 +621,7 @@ fn into_record(row: Model) -> SyntheticsProbeTokenRecord {
         created_by: row.created_by,
         created_at: row.created_at,
         updated_at: row.updated_at,
+        kind: row.kind,
     }
 }
 
@@ -816,6 +852,7 @@ mod tests {
             String::new()
         };
         Entity::insert(ActiveModel {
+            kind: Set(config::meta::synthetics_script::TOKEN_KIND_PROBE.to_owned()),
             id: Set(id.clone()),
             org_id: Set(org.to_string()),
             name: Set(name.to_string()),
