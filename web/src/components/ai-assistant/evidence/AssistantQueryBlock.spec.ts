@@ -264,6 +264,34 @@ describe("AssistantQueryBlock", () => {
     expect(wrapper.get('[data-test="assistant-query-outcome"]').text()).toBe("Stopped");
   });
 
+  it("#17506-26: pads the results inside their focus ring, so it clears the summary and Open in Logs", async () => {
+    const { wrapper, runs } = mountBlock();
+    const rows = Array.from({ length: 8 }, (_, i) => ({ a: String(i) }));
+    runs.set("b1", { status: "done", startedAt: 1, rows, columns: ["a"], total: 8, tookMs: 1 });
+    await flushPromises();
+    const results = wrapper.get('[data-test="assistant-query-results"]');
+    expect(results.classes()).toEqual(expect.arrayContaining(["focus-visible:ring-2", "p-2"]));
+    expect(results.find('[data-test="assistant-query-open-all"]').exists()).toBe(true);
+  });
+
+  it("#17506-27: shows the preview's times in the org zone and its counts grouped, as the answer writes them", async () => {
+    const { wrapper, runs } = mountBlock();
+    const rows = [{ _timestamp: "2026-11-30T19:00:00", count: "276008" }];
+    runs.set("b1", {
+      status: "done",
+      startedAt: 1,
+      rows,
+      columns: ["_timestamp", "count"],
+      total: 1,
+      tookMs: 1,
+    });
+    await flushPromises();
+    const cells = wrapper
+      .findAll('[data-test="assistant-query-table"] tbody td')
+      .map((td) => td.text());
+    expect(cells).toEqual(["2026-11-30 19:00 UTC", "276,008"]);
+  });
+
   it("says why another org's session refused a draft, and drafts carry the block's turn", async () => {
     const { wrapper, host } = mountBlock({ turnId: "t7" });
     const items = () => wrapper.vm.$.setupState.menuItems as { id: string; run(): void }[];

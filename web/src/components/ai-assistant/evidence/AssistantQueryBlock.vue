@@ -127,7 +127,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       role="group"
       tabindex="-1"
       :aria-label="t('assistant.evidence.resultsOf', { name: groupName })"
-      class="focus-visible:ring-border-strong rounded-default flex min-w-0 flex-col gap-2 outline-none focus-visible:ring-2"
+      class="focus-visible:ring-border-strong rounded-default flex min-w-0 flex-col gap-2 p-2 outline-none focus-visible:ring-2"
       :data-state="run.status"
       data-test="assistant-query-results"
     >
@@ -142,6 +142,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <AssistantResultTable
           :rows="previewRows"
           :columns="run.columns"
+          group-counts
           :label="t('assistant.evidence.resultsOf', { name: groupName })"
           data-test="assistant-query-table"
         />

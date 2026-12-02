@@ -141,10 +141,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :turn="turn"
     />
     <template v-for="item in rendered" :key="item.key">
+      <!-- Until the worker renders a block its text is raw Markdown, so a screen reader hears that it is loading instead -->
+      <span
+        v-if="item.kind === 'markdown' && item.pending"
+        class="sr-only"
+        data-test="assistant-block-pending"
+      >
+        {{ t("assistant.message.loadingAnswer") }}
+      </span>
       <!-- Inline-size containment keeps a 20k-character line from setting the transcript's width; layout and paint containment keep a filling part's repaint inside its block (Q1) -->
       <div
         v-if="item.kind === 'markdown'"
         class="flex min-w-0 flex-col gap-2 contain-inline-size contain-layout contain-paint [overflow-clip-margin:0.25rem]"
+        :aria-busy="item.pending ? 'true' : undefined"
+        :aria-hidden="item.pending ? 'true' : undefined"
         :data-block-id="item.key"
         data-test="assistant-block-text"
       >
@@ -159,20 +169,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :live="item.live"
             :org="org"
             :openable="entitiesOpenable"
+            :stream-range="streamRange"
           />
           <AssistantMarkdownCode
-            v-else-if="fenceBlock(item.key, part)"
+            v-else-if="fenceBlocks(item.key, part).length"
             :code="part.code"
             :weight="part.code.length"
             :live="item.live"
           >
             <AssistantQueryBlock
-              :block="fenceBlock(item.key, part)!"
-              :is-last="fenceBlock(item.key, part)!.blockId === lastQueryId"
+              v-for="fence in fenceBlocks(item.key, part)"
+              :key="fence.blockId"
+              :block="fence"
+              :is-last="fence.blockId === lastQueryId"
               :readonly="readonly"
               :permissions="permissions"
               :sid="turn?.sid ?? null"
-              :source-step="sourceStepOf(fenceBlock(item.key, part)!)"
+              :source-step="sourceStepOf(fence)"
               :turn-id="turn?.turnId"
               :openable="turn?.openable ?? true"
             />
@@ -461,6 +474,7 @@ import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ImageAttachment } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { sqlStatements } from "@/utils/assistant/explorerRoutes";
 import { formatOrgRange } from "@/utils/formatters";
 
 import { decisionsAfterProposal } from "@/components/ai-assistant/approvals/approvalText";
@@ -477,7 +491,14 @@ import {
 } from "./markdown";
 
 type Rendered =
-  | { kind: "markdown"; key: string; parts: MarkdownPart[]; live: boolean; claims: string[] }
+  | {
+      kind: "markdown";
+      key: string;
+      parts: MarkdownPart[];
+      live: boolean;
+      claims: string[];
+      pending: boolean;
+    }
   | { kind: "policy"; key: string; text: I18nText; policy: PolicyBlockData | null }
   | { kind: "attachment"; key: string; name: string; body: string; hidden?: boolean }
   | { kind: "query"; key: string; block: QueryBlock }
@@ -664,7 +685,7 @@ function withoutRepeatedQueries(items: Rendered[]): Rendered[] {
   for (const item of items)
     if (item.kind === "markdown")
       for (const part of item.parts)
-        if (part.kind === "code" && fenceBlock(item.key, part)) shown.add(queryKey(part.code));
+        for (const fence of fenceBlocks(item.key, part)) shown.add(queryKey(fence.query.text));
   return items.filter((item) => {
     if (item.kind !== "query") return true;
     const key = queryKey(item.block.query.text);
@@ -679,9 +700,13 @@ function withoutCardedLinks(items: Rendered[]): Rendered[] {
   const carded = new Set<string>();
   for (const item of items) {
     if (item.kind === "query") carded.add(queryKey(item.block.query.text));
-    if (item.kind === "markdown")
-      for (const part of item.parts)
-        if (part.kind === "code" && part.query && !part.open) carded.add(queryKey(part.code));
+    if (item.kind !== "markdown") continue;
+    for (const part of item.parts) {
+      const blocks = fenceBlocks(item.key, part);
+      for (const fence of blocks) carded.add(queryKey(fence.query.text));
+      // A link to the whole fence would Open every statement at once, past its per-statement cards.
+      if (blocks.length && part.kind === "code") carded.add(queryKey(part.code));
+    }
   }
   if (!carded.size) return items;
   return items.filter(
@@ -753,7 +778,14 @@ function renderBlock(block: ContentBlock, index: number, links: LinkSeen): Rende
     const cut = !props.live && index === lastTextIndex.value && cutShort.value;
     const result = renderMarkdown(key, block.text, open ? "open" : cut ? "cut" : "closed");
     const out: Rendered[] = [
-      { kind: "markdown", key, parts: result.parts, live: open, claims: result.claims },
+      {
+        kind: "markdown",
+        key,
+        parts: result.parts,
+        live: open,
+        claims: result.claims,
+        pending: !!result.pending,
+      },
     ];
     // Links in the answer become cards only for allowlisted routes, after the text that names them.
     if (!open)
@@ -845,34 +877,44 @@ const lastQueryId = computed(() => {
   for (const item of rendered.value) {
     if (item.kind === "query") last = item.block.blockId;
     if (item.kind === "markdown")
-      for (const part of item.parts) {
-        const fence = part.kind === "code" ? fenceBlock(item.key, part) : null;
-        if (fence) last = fence.blockId;
-      }
+      for (const part of item.parts)
+        for (const fence of fenceBlocks(item.key, part)) last = fence.blockId;
   }
   return last;
 });
 
-const fences = new Map<string, QueryBlock | null>();
+const fences = new Map<string, QueryBlock[]>();
 
-// A closed SQL, PromQL or VRL fence is a runnable block; an open one streams as code.
-function fenceBlock(key: string, part: MarkdownPart): QueryBlock | null {
+// A closed SQL, PromQL or VRL fence is runnable, one block per SQL statement so Run and Open carry one query; an open one streams as code.
+function fenceBlocks(key: string, part: MarkdownPart): QueryBlock[] {
   if (part.kind !== "code" || part.open || !part.query || props.message.role !== "assistant")
-    return null;
+    return [];
   const blockId = `${key}:${part.key}`;
   const memo = `${blockId}\u0000${part.code.length}\u0000${steps.value.length}\u0000${org.value}`;
-  if (fences.has(memo)) return fences.get(memo)!;
-  const fence = fenceQuery(part.code, part.lang, steps.value, org.value, pageRange.value);
-  const block: QueryBlock | null = fence
-    ? {
-        blockId,
+  const known = fences.get(memo);
+  if (known) return known;
+  const texts = part.lang === "sql" ? sqlStatements(part.code) : [part.code];
+  const blocks = texts.flatMap((text, n): QueryBlock[] => {
+    const fence = fenceQuery(text, part.lang, steps.value, org.value, pageRange.value);
+    if (!fence) return [];
+    return [
+      {
+        blockId: n ? `${blockId}:${n}` : blockId,
         query: fence.query,
         rangeSource: fence.rangeSource,
         ...(fence.sourceStep && { sourceCallId: fence.sourceStep.callId }),
-      }
-    : null;
-  fences.set(memo, block);
-  return block;
+      },
+    ];
+  });
+  fences.set(memo, blocks);
+  return blocks;
+}
+
+// A stream link opens where a query block on that stream would: its last read, else the asked window, else the turn's last read.
+function streamRange(stream: string): { from: number; to: number } | null {
+  const ranged = steps.value.filter((step) => step.range);
+  const read = ranged.findLast((step) => step.query?.stream === stream);
+  return read?.range ?? pageRange.value ?? ranged.at(-1)?.range ?? null;
 }
 
 // The stored query frame names no window or stream type, so it takes the ones its fence would: the step that ran it, else the turn's.

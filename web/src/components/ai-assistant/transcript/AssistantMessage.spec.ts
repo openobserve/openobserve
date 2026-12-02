@@ -26,6 +26,7 @@ import { projectRecord, type StoredTurn } from "@/composables/assistant/record";
 import { parseChatDetail } from "@/services/assistant";
 import type { ChatMessage } from "@/ts/interfaces/chat";
 import { raw } from "@/types/i18n";
+import { b64DecodeUnicode } from "@/utils/formatters";
 
 import { fakeEvidence } from "../__tests__/fakeEvidence";
 import { fakeRouter } from "../__tests__/fakeAssistant";
@@ -38,7 +39,9 @@ import {
   resetMarkdownForTests,
   setMarkdownParserForTests,
   syncMarkdownParserForTests,
+  type ParserEvents,
 } from "./markdown";
+import { parseBlock, type ParseRequest } from "./markdownCore";
 
 import brandLocale from "@/locales/languages/en-US.json";
 
@@ -199,6 +202,34 @@ describe("AssistantMessage", () => {
     expect(plain.element.firstChild?.nodeType).toBe(Node.TEXT_NODE);
     expect(plain.text()).toBe(text);
     expect(wrapper.find("strong").exists()).toBe(false);
+    expect(wrapper.get('[data-test="assistant-block-text"]').attributes("aria-hidden")).toBe(
+      undefined,
+    );
+  });
+
+  it("#17506-24: keeps a block's raw Markdown from screen readers until the worker renders it", async () => {
+    let held: { requests: ParseRequest[]; events: ParserEvents } | null = null;
+    setMarkdownParserForTests({
+      run: (requests, events) => void (held = { requests, events }),
+      reset: () => undefined,
+    });
+    // Its own turn id: a message an earlier spec left mounted re-renders its `t1` blocks on reset.
+    const wrapper = mountMessage(answer([{ type: "text", text: "| a |\n| --- |\n| 1 |" }]), {
+      turnId: "t24",
+    });
+    await flushPromises();
+    const block = () => wrapper.get('[data-test="assistant-block-text"]');
+    expect(block().attributes("aria-busy")).toBe("true");
+    expect(block().attributes("aria-hidden")).toBe("true");
+    expect(wrapper.get('[data-test="assistant-block-pending"]').text()).toBe("Loading answer");
+    const { requests, events } = held!;
+    events.start(0);
+    events.done(0, parseBlock(requests[0]));
+    await flushPromises();
+    expect(block().attributes("aria-busy")).toBeUndefined();
+    expect(block().attributes("aria-hidden")).toBeUndefined();
+    expect(wrapper.find('[data-test="assistant-block-pending"]').exists()).toBe(false);
+    expect(wrapper.find("table").exists()).toBe(true);
   });
 
   it("shows no time range under the question, only a right-aligned tinted bubble", () => {
@@ -455,6 +486,51 @@ describe("AssistantMessage", () => {
     expect(wrapper.findAll("a").map((a) => a.text())).not.toContain("settings");
   });
 
+  it("#17506-13: opens a stream link on the window the turn read that stream over, else the asked one", () => {
+    const asked = { from: Date.UTC(2026, 10, 29, 19), to: Date.UTC(2026, 10, 30, 19) };
+    const read = { from: asked.from - 3_600_000, to: asked.to - 3_600_000 };
+    const step = {
+      type: "tool_call",
+      tool: "SearchSQL",
+      call_id: "c1",
+      stepState: "done",
+      context: {
+        stream_name: "ta_logs",
+        sql: 'SELECT count(*) FROM "ta_logs"',
+        start_time: read.from * 1000,
+        end_time: read.to * 1000,
+      },
+    };
+    const text =
+      "Errors rose in [ta_logs](/web/logs?stream=ta_logs&stream_type=logs), not in [edge](/web/logs?stream=edge).";
+    const wrapper = mount(AssistantMessage, {
+      props: {
+        message: answer([step, { type: "text", text }] as never),
+        turnId: "t1",
+        turn: { prompt: user({ sentWindow: asked }), org: "chat-org" } as never,
+      },
+      global: { plugins: [entityRouter()] },
+      attachTo: document.body,
+    });
+    const params = wrapper
+      .findAll("a[data-entity]")
+      .map((a) => Object.fromEntries(new URL(a.attributes("href")!, "http://x").searchParams));
+    expect(params.map(({ stream, from, to, period }) => ({ stream, from, to, period }))).toEqual([
+      {
+        stream: "ta_logs",
+        from: String(read.from * 1000),
+        to: String(read.to * 1000),
+        period: undefined,
+      },
+      {
+        stream: "edge",
+        from: String(asked.from * 1000),
+        to: String(asked.to * 1000),
+        period: undefined,
+      },
+    ]);
+  });
+
   it.each([
     ["a chat of another org", { org: "other-org" }],
     ["a page whose evidence cannot open", { openable: false }],
@@ -536,6 +612,53 @@ describe("AssistantMessage", () => {
       ] as never),
     );
     expect(wrapper.findAll('[data-test="assistant-query-block"]')).toHaveLength(2);
+  });
+
+  it("#17506-3: makes one query block per statement of a SQL fence, each opening only its own", () => {
+    const first = 'SELECT service, count(*) AS n FROM "default" GROUP BY service';
+    const second = "SELECT msg FROM \"default\" WHERE msg = 'a;b'";
+    const wrapper = mount(AssistantMessage, {
+      props: {
+        message: answer([
+          { type: "text", text: `\`\`\`sql\n${first};\n\n${second};\n\`\`\`` },
+          { type: "query", query: { language: "sql", text: second } },
+        ] as never),
+        turnId: "t1",
+        turn: { prompt: user(), org: "default" } as never,
+      },
+      global: { plugins: [fakeRouter()] },
+      attachTo: document.body,
+    });
+    const blocks = wrapper.findAll('[data-test="assistant-query-block"]');
+    expect(blocks).toHaveLength(2);
+    const opened = blocks.map((block) => {
+      const href = block.get('[data-test="assistant-query-open"]').attributes("href")!;
+      const query = new URL(href, "http://localhost").searchParams.get("query")!;
+      return b64DecodeUnicode(query);
+    });
+    expect(opened).toEqual([first, second]);
+    expect(new Set(blocks.map((block) => block.attributes("data-block-id"))).size).toBe(2);
+  });
+
+  it("#17506-3: drops a navigation link to a whole two-statement fence as well as one to a statement", () => {
+    const first = 'SELECT service, count(*) AS n FROM "default" GROUP BY service';
+    const second = "SELECT msg FROM \"default\" WHERE level = 'error'";
+    const link = (query: string) => ({
+      type: "link",
+      link: {
+        resourceType: "logs",
+        action: "load_query",
+        label: "Open in Logs",
+        target: { query, sql_mode: true, stream: "default", from: 1, to: 2 },
+      },
+    });
+    const fence = { type: "text", text: `\`\`\`sql\n${first};\n\n${second};\n\`\`\`` };
+    for (const query of [`${first};\n${second};`, second]) {
+      const wrapper = mountMessage(answer([link(query), fence] as never));
+      expect(wrapper.findAll('[data-test="assistant-query-block"]')).toHaveLength(2);
+      expect(wrapper.find('[data-test="assistant-link-card"]').exists(), query).toBe(false);
+      wrapper.unmount();
+    }
   });
 
   it("never shows the raw link a stopped answer was cut in, but keeps a complete answer as sent (TA1-02)", () => {

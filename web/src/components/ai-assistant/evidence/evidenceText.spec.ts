@@ -92,6 +92,29 @@ describe("stepLine / stepVerb", () => {
     ).toBe("Get alert failed · alert not found");
   });
 
+  it("titles a failed query by the server's own sentence, not its raw error body", () => {
+    const body = {
+      code: 10002,
+      message: "Service unavailable",
+      error_detail: "x".repeat(400),
+      trace_id: "4bf92f3577b34da6",
+    };
+    const failed = { tool: "SearchSQL", stepState: "failed" as const };
+    expect(lineOf({ ...failed, resultMessage: `Error 503: ${JSON.stringify(body)}` })).toBe(
+      "Query failed · Service unavailable",
+    );
+    expect(lineOf({ ...failed, resultMessage: "Error 404: Not Found" })).toBe(
+      "Query failed · Not Found",
+    );
+    expect(
+      lineOf({
+        ...failed,
+        resultMessage:
+          'Error during planning: ErrorCode# {"code":20010,"message":"Search query timed out"}',
+      }),
+    ).toBe("Query failed · Search query timed out");
+  });
+
   it("says an interrupted step stopped before it finished", () => {
     expect(lineOf({ tool: "o2_StreamList", call_id: "c" })).toBe(
       "Listed streams · stopped before it finished",

@@ -42,23 +42,50 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="assistant-walkthrough-body"
     >
       <OText v-if="hidden" variant="meta" as="p" data-test="assistant-walkthrough-hidden">
-        {{ t("assistant.steps.hiddenByOwner", { count: steps.length }, steps.length) }}
+        {{ t("assistant.steps.hiddenByOwner", { count: stepCount }, stepCount) }}
       </OText>
-      <template v-else>
-        <OText v-if="evaluated" variant="meta" as="p" class="ps-7">{{ evaluated }}</OText>
-        <ol class="flex min-w-0 flex-col gap-0.5">
+      <OText
+        v-else-if="!steps.length && !entry.live"
+        variant="meta"
+        as="p"
+        data-test="assistant-walkthrough-empty"
+      >
+        {{ t("assistant.walkthrough.noSteps") }}
+      </OText>
+      <!-- One grid for the window and the rows, so a wider step span keeps every title in one column -->
+      <div
+        v-else
+        class="grid min-w-0 grid-cols-[minmax(1.25rem,auto)_minmax(0,1fr)] gap-x-1.5 gap-y-2.5"
+      >
+        <OText
+          v-if="evaluated"
+          variant="meta"
+          as="p"
+          class="col-start-2 ps-0.5"
+          data-test="assistant-walkthrough-window"
+        >
+          {{ evaluated }}
+        </OText>
+        <ol class="col-span-2 grid min-w-0 grid-cols-subgrid gap-y-0.5">
           <li
             v-for="row in rows"
             :key="row.step.callId"
-            class="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)] gap-x-1.5"
+            class="col-span-2 grid min-w-0 grid-cols-subgrid"
             :data-test="`assistant-walkthrough-step-${row.step.callId}`"
             :data-state="row.step.state"
           >
-            <span class="text-text-secondary pt-2 text-end text-xs leading-5 tabular-nums">
-              {{ row.step.n }}
+            <span
+              class="text-text-secondary pt-2 text-end text-xs leading-5 whitespace-nowrap tabular-nums"
+              data-test="assistant-walkthrough-number"
+            >
+              {{
+                row.last > row.n
+                  ? t("assistant.walkthrough.stepSpan", { first: row.n, last: row.last })
+                  : row.n
+              }}
             </span>
             <OCollapsible
-              v-if="expandable(row.step)"
+              v-if="expandable(row)"
               :model-value="expanded.includes(row.step.callId)"
               :trigger-class="ROW_CLASS"
               class="flex min-w-0 flex-col"
@@ -182,7 +209,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </span>
           </li>
         </ol>
-      </template>
+      </div>
     </div>
   </aside>
 </template>
@@ -198,7 +225,8 @@ import {
   assistantWalkthroughKey,
   buildNavigationRoute,
   stepsOf,
-  windowsOf,
+  trailRowCount,
+  trailRows,
   type AssistantWalkthroughEntry,
   type RouteTarget,
   type StepFacts,
@@ -221,9 +249,11 @@ import AssistantWalkthroughRowHead, {
   type WalkthroughRow,
 } from "./AssistantWalkthroughRowHead.vue";
 import {
-  clockRangeText,
+  evaluatedWindow,
   explorerLabel,
+  rangeText,
   revealStep,
+  schemasVerb,
   stepDetail,
   stepLine,
   stepVerb,
@@ -305,28 +335,36 @@ const turn = computed(() => props.entry.turn);
 const org = computed(() => turn.value?.org ?? "");
 const hidden = computed(() => turn.value?.hiddenByOwner === true);
 const steps = computed(() => stepsOf(props.entry.message, org.value));
+const stepCount = computed(() => trailRowCount(steps.value));
+const headerWindow = computed(() => evaluatedWindow(steps.value));
 
-// A run of identical finished steps reads as one row, so the steps that differ stand out.
+// The trail's rows under its numbers; a run of identical finished ones reads as one, so what differs stands out.
 const rows = computed<WalkthroughRow[]>(() => {
   const out: WalkthroughRow[] = [];
-  for (const step of steps.value) {
-    const row: WalkthroughRow = { step, folded: [], title: titleOf(step), detail: detailOf(step) };
-    const last = out.at(-1);
-    if (last && sameStep(last, row)) last.folded.push(step.callId);
-    else out.push(row);
-  }
+  trailRows(steps.value).forEach(([step, ...more], index) => {
+    const row: WalkthroughRow = {
+      step,
+      n: index + 1,
+      last: index + 1,
+      folded: more.map((other) => other.callId),
+      title: more.length ? schemasVerb([step, ...more], t) : titleOf(step),
+      detail: more.length ? null : detailOf(step),
+    };
+    const previous = out.at(-1);
+    if (previous && !more.length && sameStep(previous, row)) {
+      previous.folded.push(step.callId);
+      previous.last = row.n;
+    } else out.push(row);
+  });
   return out;
 });
 
-const evaluated = computed<I18nText | null>(() => {
-  const windows = windowsOf(steps.value);
-  if (!windows.length) return null;
-  const range = clockRangeText({
-    from: Math.min(...windows.map((window) => window.from)),
-    to: Math.max(...windows.map((window) => window.to)),
-  });
-  return t("assistant.footer.evaluated", { range });
-});
+// The zone is named here once; a step's own window leaves it out, and goes when it reads the same.
+const evaluated = computed<I18nText | null>(() =>
+  headerWindow.value
+    ? t("assistant.footer.evaluated", { range: rangeText(headerWindow.value) })
+    : null,
+);
 
 // A citation's step is rung once its answer's rows are in the pane.
 let revealedStep: { callId: string } | null = null;
@@ -436,7 +474,7 @@ function cellText(key: string, value: string | undefined): string {
 }
 
 function detailOf(step: StepFacts): I18nText | null {
-  return step.state === "done" ? stepDetail(step, t) : null;
+  return step.state === "done" ? stepDetail(step, t, headerWindow.value) : null;
 }
 
 function sameStep(a: WalkthroughRow, b: WalkthroughRow): boolean {
@@ -455,7 +493,10 @@ function newTabLabel(link: PaneLink): I18nText | undefined {
     : undefined;
 }
 
-function expandable(step: StepFacts): boolean {
+// Several schema reads share one row, as in the trail, with no one card to open.
+function expandable(row: WalkthroughRow): boolean {
+  const step = row.step;
+  if (step.kind === "schema" && row.folded.length) return false;
   return !!(
     step.query ||
     step.error ||

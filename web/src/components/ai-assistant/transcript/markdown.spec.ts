@@ -56,6 +56,7 @@ import {
   PART_LINES,
   PART_TAGS,
   contentHash,
+  entityQuery,
   parseBlock,
   plainResult,
   riskOf,
@@ -132,7 +133,11 @@ function appRouter() {
 
 function mountEntityHtml(
   html: string,
-  props: { org?: string; openable?: boolean } = {},
+  props: {
+    org?: string;
+    openable?: boolean;
+    streamRange?: (stream: string) => { from: number; to: number } | null;
+  } = {},
   router = appRouter(),
 ) {
   return mount(AssistantMarkdownPart, {
@@ -1405,7 +1410,10 @@ describe("markdown.ts strict profile", () => {
       props: { part: last!, htmlClass: PROSE_CLASSES.html },
       attachTo: document.body,
     });
-    expect(wrapper.element.className).toBe(`${PROSE_CLASSES.html} ${PROSE_CLASSES.joinsPrevious}`);
+    const joined = [PROSE_CLASSES.joinsPrevious, last.joinsNext && PROSE_CLASSES.joinsNext];
+    expect(wrapper.element.className).toBe(
+      [PROSE_CLASSES.html, ...joined].filter(Boolean).join(" "),
+    );
   });
 
   it.each([
@@ -1902,9 +1910,7 @@ describe("assistant answer styling (K1, K2)", () => {
     root.innerHTML = html;
     const anchors = [...root.querySelectorAll("a")];
     expect(anchors).toHaveLength(1);
-    expect(anchors[0].getAttribute("href")).toBe(
-      "http://localhost/web/logs?stream=checkout&period=15m&type=ai_chat_query",
-    );
+    expect(anchors[0].getAttribute("href")).toBe("http://localhost/web/logs?stream=checkout");
     expect(anchors[0].className).toBe(CLASSES.entityLink);
     expect(anchors[0].previousSibling?.textContent).toMatch(/not mentions\. $/);
     expect(root.textContent?.trim()).toBe(
@@ -1930,6 +1936,59 @@ describe("assistant answer styling (K1, K2)", () => {
       org_identifier: "chat-org",
     });
     wrapper.unmount();
+  });
+
+  it("#17506-13: opens a stream link on the window it names, else the turn's in microseconds, else 15 minutes", () => {
+    const range = { from: 1_764_500_000_000, to: 1_764_586_400_000 };
+    const bare = new URL("http://localhost/web/logs?stream=checkout&stream_type=logs");
+    expect(Object.fromEntries(entityQuery(bare, "stream", "chat-org", range))).toEqual({
+      stream: "checkout",
+      stream_type: "logs",
+      from: "1764500000000000",
+      to: "1764586400000000",
+      type: "ai_chat_query",
+      org_identifier: "chat-org",
+    });
+    expect(entityQuery(bare, "stream", "chat-org", null).get("period")).toBe("15m");
+    const week = new URL("http://localhost/web/logs?stream=checkout&period=7d");
+    expect(Object.fromEntries(entityQuery(week, "stream", "", range))).toEqual({
+      stream: "checkout",
+      period: "7d",
+      type: "ai_chat_query",
+    });
+    const own = new URL("http://localhost/web/logs?stream=checkout&from=1&to=2");
+    expect(Object.fromEntries(entityQuery(own, "stream", "", range))).toMatchObject({
+      from: "1",
+      to: "2",
+    });
+  });
+
+  it("#17506-13: a rendered answer keeps the agent's period and gives a bare stream link the turn's window", () => {
+    const origin = window.location.origin;
+    const html = htmlOf(
+      parse(
+        `[checkout](${origin}/web/logs?stream=checkout&period=7d) and [cart](${origin}/web/logs?stream=cart) failed.`,
+        origin,
+      ).parts,
+    );
+    const hrefs = (streamRange: (() => { from: number; to: number }) | undefined) => {
+      const wrapper = mountEntityHtml(html, { streamRange });
+      const found = wrapper.findAll("a[data-entity]").map((link) => {
+        const url = new URL(link.attributes("href")!, origin);
+        return Object.fromEntries(url.searchParams);
+      });
+      wrapper.unmount();
+      return found;
+    };
+    const base = { type: "ai_chat_query", org_identifier: "chat-org" };
+    expect(hrefs(() => ({ from: 1, to: 2 }))).toEqual([
+      { ...base, stream: "checkout", period: "7d" },
+      { ...base, stream: "cart", from: "1000", to: "2000" },
+    ]);
+    expect(hrefs(undefined)).toEqual([
+      { ...base, stream: "checkout", period: "7d" },
+      { ...base, stream: "cart", period: "15m" },
+    ]);
   });
 
   it("keeps only a dashboard link's identifying params and pins the chat's org (WT-01)", () => {

@@ -120,7 +120,7 @@ const PROMPT_BUTTON =
 </script>
 
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref } from "vue";
+import { computed, inject, onBeforeUnmount, ref, toRaw } from "vue";
 
 import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconButton.vue";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
@@ -261,11 +261,21 @@ function branch(): void {
   });
 }
 
+// The edit is captioned with its message's 1-based place among this chat's prompts.
 function editPrompt(): void {
-  store.stage(props.sid, {
-    text: String(props.message.content ?? ""),
-    chips: props.message.chips ?? [],
-    mode: "replace",
+  const { message } = props;
+  const prompts = (store.state.sessions[props.sid]?.messages ?? []).filter(
+    (m) => m.role === "user",
+  );
+  const at = prompts.findIndex(
+    (m) => toRaw(m) === toRaw(message) || (!!message.turnId && m.turnId === message.turnId),
+  );
+  if (at < 0) return;
+  store.startEdit(props.sid, {
+    text: String(message.content ?? ""),
+    chips: message.chips ?? [],
+    images: message.images ?? [],
+    from: at + 1,
   });
   host?.focusComposer();
 }

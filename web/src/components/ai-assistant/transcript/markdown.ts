@@ -251,6 +251,8 @@ export interface RenderedBlock {
   links: string[];
   /** A completed block shown as text for good: its shape or output was rejected, or it ran out of time twice. */
   plain: boolean;
+  /** The raw text shown until the worker's parse lands, which a screen reader should not read. */
+  pending?: boolean;
 }
 
 /** What the worker reports per job; the scheduler times a job from its `start`. */
@@ -270,6 +272,8 @@ export interface MarkdownParser {
 }
 
 type SlicedPart = Extract<MarkdownPart, { kind: "html" | "text" }>;
+
+type StreamRange = (stream: string) => { from: number; to: number } | null;
 
 // One part's pending fill: every part fills once, the live answer first, then the nearest, then the newest.
 interface Fill {
@@ -415,6 +419,8 @@ export const AssistantMarkdownPart = defineComponent({
     org: { type: String, default: "" },
     /** False when the chat's entities cannot open here (another org, or a page with no app behind it): entity links are text. */
     openable: { type: Boolean, default: true },
+    /** The window a stream link naming none opens on; without one it opens on the fallback period. */
+    streamRange: { type: Function as PropType<StreamRange>, default: null },
   },
   setup(props) {
     const el = ref<HTMLElement | null>(null);
@@ -442,7 +448,9 @@ export const AssistantMarkdownPart = defineComponent({
           delete node.dataset.test;
           const html = sanitize(
             part.html,
-            router && props.org && props.openable ? { router, org: props.org } : null,
+            router && props.org && props.openable
+              ? { router, org: props.org, streamRange: props.streamRange }
+              : null,
           );
           const first = [...html.childNodes].find((child) => !blankText(child));
           if (props.lead && first instanceof HTMLParagraphElement) markLead(first);
@@ -698,7 +706,7 @@ function placeholder(job: Job): RenderedBlock {
   const cached = placeholders.get(job.blockId);
   if (cached?.key === job.key) return cached.block;
   const parts = plainResult(job.blockId, job.text).parts;
-  const block = { blockId: job.blockId, parts, claims: [], links: [], plain: false };
+  const block = { blockId: job.blockId, parts, claims: [], links: [], plain: false, pending: true };
   placeholders.delete(job.blockId);
   placeholders.set(job.blockId, { key: job.key, block });
   if (placeholders.size > MEMO_LIMIT)
@@ -910,6 +918,7 @@ function entityRoute(
   router: Router,
   href: string,
   org = "",
+  streamRange: StreamRange | null = null,
 ): { kind: EntityKind; route: RouteLocationRaw; href: string } | null {
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost";
   const url = parseUrl(href, origin);
@@ -921,7 +930,9 @@ function entityRoute(
   try {
     const found = router.resolve(url.pathname.slice(base.length));
     if (found.name !== ENTITY_ROUTES[kind]) return null;
-    const query = Object.fromEntries(entityQuery(url, kind, org));
+    const stream = kind === "stream" ? url.searchParams.get("stream") : null;
+    const range = stream && streamRange ? streamRange(stream) : null;
+    const query = Object.fromEntries(entityQuery(url, kind, org, range));
     const route = { name: ENTITY_ROUTES[kind], params: found.params, query };
     return { kind, route, href: router.resolve(route).href };
   } catch {
@@ -932,7 +943,7 @@ function entityRoute(
 // The renderer's own rules again, on whatever came back: http(s) to other origins only, and only the renderer's classes (X8).
 function sanitize(
   html: string,
-  entities: { router: Router; org: string } | null,
+  entities: { router: Router; org: string; streamRange: StreamRange | null } | null,
 ): DocumentFragment {
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost";
   const fragment = DOMPurify.sanitize(html, { ...PURIFY, RETURN_DOM_FRAGMENT: true });
@@ -941,7 +952,12 @@ function sanitize(
     // Only the renderer's entity link stays in app; it opens in place, so it takes no target.
     if (link.getAttribute("class") === CLASSES.entityLink) {
       const target = entities
-        ? entityRoute(entities.router, link.getAttribute("href") ?? "", entities.org)
+        ? entityRoute(
+            entities.router,
+            link.getAttribute("href") ?? "",
+            entities.org,
+            entities.streamRange,
+          )
         : null;
       if (!target) {
         link.querySelector(":scope > span:empty")?.remove();

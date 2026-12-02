@@ -239,7 +239,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </section>
     <div
       v-if="jumpShown"
-      class="pointer-events-none absolute inset-x-0 bottom-[calc(var(--o-composer-h,0rem)+0.75rem)] flex justify-center max-md:justify-end max-md:pe-3"
+      class="pointer-events-none absolute inset-x-0 bottom-[calc(var(--o-composer-h,0rem)+0.75rem)] flex justify-end pe-3"
       data-test="assistant-transcript-jump-row"
     >
       <OButton
@@ -270,7 +270,7 @@ import type {
   QueryRef,
   Sid,
 } from "@/composables/assistant/pure";
-import { stepsOf } from "@/composables/assistant/pure";
+import { stepsOf, trailRowCount } from "@/composables/assistant/pure";
 import type { ChatMessage, TurnOutcomeRecord } from "@/ts/interfaces/chat";
 import { raw, type I18nText } from "@/types/i18n";
 
@@ -630,13 +630,14 @@ function statusShown(turn: TranscriptTurn): boolean {
 // A finished answer's blocks never change, so its step count is read once per message.
 const stepCounts = new WeakMap<ChatMessage, number>();
 
+// The rows the trail opens to, so the full page and a window name one answer's steps alike.
 function stepCountOf(turn: TranscriptTurn): number {
   if (!turn.answer) return 0;
-  if (turn.live) return stepsOf(turn.answer, "").length;
+  if (turn.live) return trailRowCount(stepsOf(turn.answer, ""));
   const key = toRaw(turn.answer);
   const known = stepCounts.get(key);
   if (known !== undefined) return known;
-  const count = stepsOf(turn.answer, "").length;
+  const count = trailRowCount(stepsOf(turn.answer, ""));
   stepCounts.set(key, count);
   return count;
 }
@@ -992,13 +993,18 @@ watch(
   { immediate: true },
 );
 
-// An open pane follows the answer that starts running; a closed one stays closed.
-watch(
-  () => turns.value.find((turn) => turn.live)?.turnId ?? null,
-  (id) => {
-    if (id) walkthrough?.follow(id);
-  },
+// An answer with no step never takes the pane, so the pane waits for a new one's first step.
+const steppedTurnId = computed(
+  () => turns.value.findLast((turn) => stepCountOf(turn) > 0)?.turnId ?? null,
 );
+
+// An open pane moves to the last answer: always while it runs, and for one live sync adopted only
+// when the pane showed the answer before it, so a reader of an older answer keeps their place.
+watch([() => props.sid, steppedTurnId], ([sid, id], [sidBefore, idBefore]) => {
+  const last = turns.value.at(-1);
+  if (!walkthrough || !id || sid !== sidBefore || id === idBefore || last?.turnId !== id) return;
+  if (last.live || walkthrough.turnId.value === idBefore) walkthrough.follow(id);
+});
 
 onMounted(() => {
   observeStatusRow();

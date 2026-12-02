@@ -156,7 +156,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   {{ openLabel(row.step) }}
                 </OButton>
-                <span v-if="row.step.range">{{ rangeText(row.step.range) }}</span>
+                <span v-if="row.step.range && windowBeside(row.step.range, headerWindow)">
+                  {{ windowBeside(row.step.range, headerWindow) }}
+                </span>
               </div>
             </div>
           </OCollapsible>
@@ -201,11 +203,11 @@ import {
   isTerminal,
   queryCount,
   trailRowCount,
+  trailRows,
   stepsOf,
   turnAnnotationKey,
   turnLockKey,
   useTurnLock,
-  windowsOf,
   type AssistantTurnView,
   type StepFacts,
 } from "@/composables/assistant/pure";
@@ -223,11 +225,13 @@ import AssistantQueryText from "./AssistantQueryText.vue";
 import AssistantStepRowHead, { type StepRow } from "./AssistantStepRowHead.vue";
 import {
   OPEN_STEP_EVENT,
-  clockRangeText,
+  evaluatedWindow,
   explorerLabel,
   queryFragments,
   rangeText,
+  schemasVerb,
   stepLine,
+  windowBeside,
 } from "./evidenceText";
 
 // Important: OCollapsible's own px-2 would otherwise indent expandable rows past plain ones.
@@ -277,23 +281,20 @@ const queries = computed(() => queryCount(steps.value));
 // The line counts the rows it opens to; it says queries only when every row is one.
 const lineText = computed<I18nText>(() => {
   const count = trailRowCount(steps.value);
-  if (hidden.value)
-    return t("assistant.steps.hiddenByOwner", { count: steps.value.length }, steps.value.length);
+  if (hidden.value) return t("assistant.steps.hiddenByOwner", { count }, count);
   return queries.value && queries.value === count
     ? t("assistant.footer.queries", { count }, count)
     : t("assistant.steps.summary", { count }, count);
 });
 
+const headerWindow = computed(() => evaluatedWindow(steps.value));
+
 // The windows the steps read sit inside the open trail, so the collapsed line stays a count.
-const evaluated = computed<I18nText | null>(() => {
-  const windows = windowsOf(steps.value);
-  if (!windows.length) return null;
-  const range = clockRangeText({
-    from: Math.min(...windows.map((window) => window.from)),
-    to: Math.max(...windows.map((window) => window.to)),
-  });
-  return t("assistant.footer.evaluated", { range });
-});
+const evaluated = computed<I18nText | null>(() =>
+  headerWindow.value
+    ? t("assistant.footer.evaluated", { range: rangeText(headerWindow.value) })
+    : null,
+);
 
 const chatStream = computed(() => {
   const seen = new Map<string, number>();
@@ -309,28 +310,26 @@ const fragments = computed(() => {
 });
 
 // Schema reads are groundwork, so all of them read as one row in the place of the first.
-const rows = computed<StepRow[]>(() => {
-  const schemas = steps.value.filter((step) => step.kind === "schema" && step.state === "done");
-  return steps.value.flatMap((step) => {
-    if (schemas.length > 1 && schemas.includes(step))
-      return step === schemas[0] ? [schemaRow(schemas)] : [];
+const rows = computed<StepRow[]>(() =>
+  trailRows(steps.value).map((group, index) => {
+    if (group.length > 1) return schemaRow(group, index + 1);
+    const [step] = group;
     const stream = step.query?.stream;
-    return [
-      {
-        step,
-        folded: [] as string[],
-        mono: !!step.query,
-        // The query reads from its start, so a long one ends in an ellipsis, never opens mid-way.
-        text: step.query ? raw(step.query.text.replace(/\s+/g, " ").trim()) : stepLine(step, t),
-        table: stream && stream !== chatStream.value ? raw(stream) : null,
-        count:
-          step.query && step.rows !== null
-            ? t("assistant.steps.rows", { count: formatCount(step.rows) }, step.rows)
-            : null,
-      },
-    ];
-  });
-});
+    return {
+      step,
+      n: index + 1,
+      folded: [],
+      mono: !!step.query,
+      // The query reads from its start, so a long one ends in an ellipsis, never opens mid-way.
+      text: step.query ? raw(step.query.text.replace(/\s+/g, " ").trim()) : stepLine(step, t),
+      table: stream && stream !== chatStream.value ? raw(stream) : null,
+      count:
+        step.query && step.rows !== null
+          ? t("assistant.steps.rows", { count: formatCount(step.rows) }, step.rows)
+          : null,
+    };
+  }),
+);
 
 const lock = useTurnLock(() => props.turn?.sid ?? null);
 const blocked = computed<I18nText | null>(() => {
@@ -368,13 +367,13 @@ function regionLabel(row: StepRow): I18nText {
   return fragment ? raw(fragment) : row.text;
 }
 
-function schemaRow(schemas: StepFacts[]): StepRow {
-  const streams = schemas.map((step) => step.target ?? step.query?.stream ?? "").filter(Boolean);
+function schemaRow(schemas: StepFacts[], n: number): StepRow {
   return {
     step: schemas[0],
+    n,
     folded: schemas.slice(1).map((step) => step.callId),
     mono: false,
-    text: t("assistant.steps.step.schema", { stream: raw([...new Set(streams)].join(", ")) }),
+    text: schemasVerb(schemas, t),
     table: null,
     count: null,
   };

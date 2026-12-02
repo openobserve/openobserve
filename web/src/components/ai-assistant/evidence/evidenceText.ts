@@ -21,6 +21,7 @@ import {
   stepLabelOf,
   toolWords,
   isVendorLabel,
+  windowsOf,
   type QueryRef,
   type StepFacts,
 } from "@/composables/assistant/pure";
@@ -77,6 +78,28 @@ export function clockRangeText(range: { from: number; to: number }): I18nText {
   return raw(formatOrgRange(range.from, range.to).replace(/\s\S+$/, ""));
 }
 
+/** The span the steps' queries evaluated, which the walkthrough's header names once with its zone. */
+export function evaluatedWindow(steps: StepFacts[]): { from: number; to: number } | null {
+  const windows = windowsOf(steps);
+  if (!windows.length) return null;
+  return {
+    from: Math.min(...windows.map((window) => window.from)),
+    to: Math.max(...windows.map((window) => window.to)),
+  };
+}
+
+/** A step's window under a header naming `header`: nothing when it reads the same, else its clock
+ * range alone; with no header the step names its own zone. */
+export function windowBeside(
+  range: { from: number; to: number },
+  header: { from: number; to: number } | null,
+): I18nText | null {
+  if (!header) return rangeText(range);
+  return formatOrgRange(range.from, range.to) === formatOrgRange(header.from, header.to)
+    ? null
+    : clockRangeText(range);
+}
+
 /** "Data from 3 h ago": the age of the newest data the steps read. */
 export function dataAgeText(steps: StepFacts[], now: number, t: TranslateFn): I18nText {
   const at = answerDataAt(steps);
@@ -117,7 +140,7 @@ export function stepLine(step: StepFacts, t: TranslateFn): I18nText {
       : t("assistant.steps.step.toolFailed", {
           tool: raw(isVendorLabel(step.tool) ? step.tool : upperFirst(toolWords(step.tool))),
         });
-    return joined([head, step.error ? raw(step.error) : null]);
+    return joined([head, step.errorLine ? raw(step.errorLine) : null]);
   }
   if (step.memory)
     return step.memory.kind === "pending" ? t("aiMemory.sentForApproval") : raw(step.memory.text);
@@ -155,6 +178,12 @@ export function stepVerb(step: StepFacts, t: TranslateFn): I18nText {
   }
 }
 
+/** One row for every schema the answer read, as the trail folds them: "Read schema for default, k8s". */
+export function schemasVerb(schemas: StepFacts[], t: TranslateFn): I18nText {
+  const streams = schemas.map((step) => step.target ?? step.query?.stream ?? "").filter(Boolean);
+  return t("assistant.steps.step.schema", { stream: raw([...new Set(streams)].join(", ")) });
+}
+
 /** The accessible name of a row: the line, then the state in words. */
 export function stepName(step: StepFacts, t: TranslateFn): I18nText {
   const state =
@@ -182,11 +211,15 @@ export function stepCitation(step: StepFacts, t: TranslateFn): I18nText {
   return joined([stepVerb(step, t), step.range ? rangeText(step.range) : null]);
 }
 
-/** What sets a finished step apart from a neighbour with the same verb: its counts and the first names it listed. */
-export function stepDetail(step: StepFacts, t: TranslateFn): I18nText | null {
+/** What sets a finished step apart from a neighbour with the same verb, under a header naming `header`. */
+export function stepDetail(
+  step: StepFacts,
+  t: TranslateFn,
+  header: { from: number; to: number } | null,
+): I18nText | null {
   // Each kind's facts end with the time it took, which is no part of what the step found.
   const kept = QUERY_KINDS.has(step.kind) ? 2 : step.kind === "cli" ? 3 : 1;
-  const facts = stepFactsText(step, t).slice(0, kept);
+  const facts = stepFactsText(step, t, (range) => windowBeside(range, header)).slice(0, kept);
   const names = (step.result?.items ?? [])
     .map((item) => item.name ?? item.title)
     .filter((name): name is string => !!name)
@@ -195,10 +228,14 @@ export function stepDetail(step: StepFacts, t: TranslateFn): I18nText | null {
   return facts.some(Boolean) ? joined(facts) : null;
 }
 
-function stepFactsText(step: StepFacts, t: TranslateFn): (I18nText | null)[] {
+function stepFactsText(
+  step: StepFacts,
+  t: TranslateFn,
+  windowOf: (range: { from: number; to: number }) => I18nText | null = rangeText,
+): (I18nText | null)[] {
   const took = step.tookMs !== null ? raw(formatElapsed(step.tookMs)) : null;
   if (QUERY_KINDS.has(step.kind)) {
-    const range = step.range ? rangeText(step.range) : t("assistant.evidence.rangeUnknown");
+    const range = step.range ? windowOf(step.range) : t("assistant.evidence.rangeUnknown");
     const rows =
       step.rows !== null
         ? t("assistant.steps.rows", { count: formatCount(step.rows) }, step.rows)

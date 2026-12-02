@@ -726,6 +726,83 @@ describe("AssistantTranscript", () => {
     expect(walkthrough.entry.value?.live).toBe(false);
   });
 
+  it("counts one answer's steps alike in the full page's chip and a window's trail line", async () => {
+    const schema = (callId: string, stream: string) => ({
+      type: "tool_call" as const,
+      tool: "StreamSchema",
+      call_id: callId,
+      context: { stream_name: stream },
+      stepState: "done" as const,
+    });
+    const blocks = [
+      { type: "tool_call" as const, tool: "StreamList", call_id: "l", stepState: "done" as const },
+      schema("s1", "default"),
+      schema("s2", "k8s"),
+      { type: "tool_call" as const, tool: "GetAlert", call_id: "g", stepState: "done" as const },
+    ];
+    const session = () => liveSession([prompt("q", "t1"), reply("a", blocks)]);
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    const full = mountLive(session(), {}, { [assistantWalkthroughKey as symbol]: walkthrough });
+    await flushPromises();
+    const chip = full.wrapper.get('[data-test="assistant-walkthrough-chip"]').text();
+    full.wrapper.unmount();
+    const floating = mountLive(session());
+    await flushPromises();
+    const line = floating.wrapper.get('[data-test="assistant-queries-line"]').text();
+    expect(line).toBe("3 steps");
+    expect(chip).toContain("3 steps");
+  });
+
+  it("moves an open pane to an answer live sync adopted when it showed the one before", async () => {
+    const step = (callId: string) => ({
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: callId,
+      stepState: "done" as const,
+    });
+    const session = liveSession([prompt("q", "t1"), reply("a", [step("c1")])]);
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    walkthrough.toggle("t1");
+    mountLive(session, {}, { [assistantWalkthroughKey as symbol]: walkthrough });
+    await flushPromises();
+    session.messages.push(prompt("q2", "t2"), reply("b", [step("c2")]));
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t2");
+    expect(walkthrough.entry.value?.message.contentBlocks?.[1]).toMatchObject({ call_id: "c2" });
+    // A reader of an older answer keeps their place.
+    walkthrough.toggle("t1");
+    session.messages.push(prompt("q3", "t3"), reply("c", [step("c3")]));
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t1");
+  });
+
+  it("keeps the pane on the last answer with steps until a new one takes its first step", async () => {
+    const step = (callId: string) => ({
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: callId,
+      stepState: "done" as const,
+    });
+    const session = liveSession([prompt("q", "t1"), reply("a", [step("c1")])]);
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    walkthrough.toggle("t1");
+    mountLive(session, {}, { [assistantWalkthroughKey as symbol]: walkthrough });
+    await flushPromises();
+    session.messages.push(prompt("q2", "t2"), reply(""));
+    session.turn = { state: "responding.writing" };
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t1");
+    session.turn = { state: "done", saved: "server" };
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t1");
+    session.messages.push(prompt("q3", "t3"), reply(""));
+    session.turn = { state: "responding.writing" };
+    await flushPromises();
+    session.messages[5].contentBlocks!.push(step("c3"));
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t3");
+  });
+
   it("offers Jump to latest only while the reader has scrolled up, and jumps through the scroll model", async () => {
     const session = liveSession([prompt("q", "t1"), reply("a")]);
     const { wrapper, host } = mountLive(session);
@@ -746,10 +823,10 @@ describe("AssistantTranscript", () => {
     await flushPromises();
     const classes = wrapper.get('[data-test="assistant-transcript-jump-latest"]').classes();
     expect(classes).toEqual(expect.arrayContaining(TOUCH_TARGET_CLASS.split(" ")));
-    // A phone's answer actions span the middle, so the button keeps to the end, clear of them.
-    expect(wrapper.get('[data-test="assistant-transcript-jump-row"]').classes()).toEqual(
-      expect.arrayContaining(["max-md:justify-end", "max-md:pe-3"]),
-    );
+    // At every width the button keeps to the end, off the middle of an answer's text and tables.
+    const row = wrapper.get('[data-test="assistant-transcript-jump-row"]').classes();
+    expect(row).toEqual(expect.arrayContaining(["justify-end", "pe-3"]));
+    expect(row.some((name) => name.includes("justify-center"))).toBe(false);
   });
 
   it("gives each answer the anchor its share link lands on", async () => {

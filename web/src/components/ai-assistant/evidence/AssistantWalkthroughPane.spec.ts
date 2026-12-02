@@ -319,6 +319,18 @@ describe("AssistantWalkthroughPane", () => {
     expect(row.html()).not.toContain("abc123def456");
   });
 
+  it("titles a failed step by the server's sentence and keeps the raw body in its card", async () => {
+    const body = '{"code":10002,"message":"Service unavailable","trace_id":"4bf92f3577b34da6"}';
+    const { wrapper } = mountPane([{ ...failedQuery, resultMessage: `Error 503: ${body}` }]);
+    const row = wrapper.get('[data-test="assistant-walkthrough-step-c5"]');
+    expect(row.text()).toContain("Query failed · Service unavailable");
+    expect(row.text()).not.toContain("trace_id");
+    await open(wrapper, "c5");
+    expect(wrapper.get('[data-test="assistant-walkthrough-card-c5"]').text()).toContain(
+      `Error 503: ${body}`,
+    );
+  });
+
   it("reaches Show all from an empty page of a longer list", async () => {
     const empty: ContentBlock = {
       type: "tool_call",
@@ -516,6 +528,73 @@ describe("AssistantWalkthroughPane", () => {
       .findAll("[data-step-header]")
       .map((el) => el.attributes("data-step-header"));
     expect(headers).toEqual(["l1", "l2", "l3"]);
+  });
+
+  it("numbers a folded run by the rows it stands for, so the next row follows on", () => {
+    const listed = (callId: string): ContentBlock => ({
+      type: "tool_call",
+      tool: "StreamList",
+      call_id: callId,
+      stepState: "done",
+      result: { items: [{ name: "default" }], columns: ["name"] },
+    });
+    const { wrapper } = mountPane([listed("l1"), listed("l2"), blocks[1], blocks[2]]);
+    const numbers = wrapper
+      .findAll('[data-test="assistant-walkthrough-number"]')
+      .map((cell) => cell.text());
+    expect(numbers).toEqual(["1–2", "3", "4"]);
+  });
+
+  it("reads schema reads as one row, as the trail does, and counts its rows as the trail line does", () => {
+    const schema = (callId: string, stream: string): ContentBlock => ({
+      type: "tool_call",
+      tool: "StreamSchema",
+      call_id: callId,
+      stepState: "done",
+      context: { stream_name: stream },
+      result: { fields: [["name", stream]] },
+    });
+    const { wrapper } = mountPane([
+      blocks[0],
+      schema("s1", "default"),
+      schema("s2", "k8s"),
+      blocks[1],
+    ]);
+    const rows = wrapper.findAll('[data-test^="assistant-walkthrough-step-"]');
+    expect(rows.map((row) => row.get('[data-test="assistant-walkthrough-number"]').text())).toEqual(
+      ["1", "2", "3"],
+    );
+    expect(rows[1].text()).toContain("Read schema for default, k8s");
+    expect(rows[1].find('[data-step-header="s2"]').exists()).toBe(true);
+    expect(rows[1].find("button[aria-expanded]").exists()).toBe(false);
+    expect(rows[1].find('[data-test="assistant-walkthrough-repeated"]').exists()).toBe(false);
+  });
+
+  it("names the zone once in its header and leaves a step's window out when it is the same", () => {
+    const other = {
+      ...blocks[1],
+      call_id: "c9",
+      callArgs: { ...blocks[1].callArgs, start_time: (FROM - 3_600_000) * 1000 },
+    } as ContentBlock;
+    const { wrapper } = mountPane([blocks[1], other]);
+    expect(wrapper.get('[data-test="assistant-walkthrough-window"]').text()).toBe(
+      "Evaluated 07:00–08:15 UTC",
+    );
+    const details = wrapper
+      .findAll('[data-test="assistant-walkthrough-detail"]')
+      .map((detail) => detail.text());
+    expect(details).toEqual(["08:00–08:15 · 4 rows", "4 rows"]);
+    const single = mountPane([blocks[1]]).wrapper;
+    expect(single.get('[data-test="assistant-walkthrough-detail"]').text()).toBe("4 rows");
+    expect(single.text().match(/UTC/g)).toHaveLength(1);
+  });
+
+  it("says an answer that ran no step has none, instead of an empty pane", () => {
+    const { wrapper } = mountPane([]);
+    expect(wrapper.get('[data-test="assistant-walkthrough-empty"]').text()).toBe(
+      "No steps for this answer",
+    );
+    expect(wrapper.find("ol").exists()).toBe(false);
   });
 
   it("shows one or two records as labels and values, name first, sizes in units", async () => {

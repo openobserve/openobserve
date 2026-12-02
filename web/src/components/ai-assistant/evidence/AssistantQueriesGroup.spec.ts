@@ -100,8 +100,25 @@ describe("AssistantQueriesGroup", () => {
     expect(line.classes()).toContain("bg-surface-accent-hover!");
     expect(wrapper.find('[data-test="assistant-queries-rows"]').exists()).toBe(false);
     await line.trigger("click");
-    expect(wrapper.get('[data-test="assistant-queries-range"]').text()).toMatch(
-      /^Evaluated \d\d:\d\d–\d\d:\d\d$/,
+    expect(wrapper.get('[data-test="assistant-queries-range"]').text()).toBe(
+      "Evaluated 08:13–08:28 UTC",
+    );
+  });
+
+  it("names the zone once above the rows, and an open row's window only when it differs", async () => {
+    const earlier = query("b", "default");
+    earlier.callArgs = { ...earlier.callArgs, start_time: (FROM - 3_600_000) * 1000 };
+    const { wrapper } = mountGroup([query("a", "default"), earlier]);
+    await wrapper.get('[data-test="assistant-queries-line"]').trigger("click");
+    expect(wrapper.get('[data-test="assistant-queries-range"]').text()).toBe(
+      "Evaluated 07:13–08:28 UTC",
+    );
+    for (const id of ["a", "b"])
+      await wrapper.get(`[data-test="assistant-queries-row-${id}"] button`).trigger("click");
+    expect(wrapper.get('[data-test="assistant-queries-body-a"]').text()).toContain("08:13–08:28");
+    expect(wrapper.get('[data-test="assistant-queries-body-b"]').text()).not.toMatch(/\d\d:\d\d/);
+    expect(wrapper.get('[data-test="assistant-queries-rows"]').text().match(/UTC/g)).toHaveLength(
+      1,
     );
   });
 
@@ -239,6 +256,10 @@ describe("AssistantQueriesGroup", () => {
     expect(rows[0].text()).toContain("Read schema for default, other");
     expect(rows[0].find('[data-step-header="s2"]').exists()).toBe(true);
     expect(wrapper.get('[data-test="assistant-queries-line"]').text()).toBe("2 steps");
+    // Numbered by row, so the last number is the count the line gives.
+    expect(
+      wrapper.findAll('[data-test="assistant-queries-number"]').map((cell) => cell.text()),
+    ).toEqual(["1", "2"]);
   });
 
   it("opens a citation's line when the answer asks for that step, and leaves the row closed", async () => {

@@ -1055,25 +1055,41 @@ function entityLinkHtml(url: URL, kind: EntityKind, label: string): string {
   return `<a href="${attr}" class="${CLASSES.entityLink}"><span class="${ENTITY_GLYPHS[kind]}"></span>${label}</a>`;
 }
 
-/** An entity link's in-app path with only its identifying params. */
-export function entityHref(url: URL, kind: EntityKind, org = ""): string {
-  const search = entityQuery(url, kind, org).toString();
-  return search ? `${url.pathname}?${search}` : url.pathname;
-}
-
-/** An entity link's query reduced to its identifying params; `org` pins the org, and a stream link only re-applies. */
-export function entityQuery(url: URL, kind: EntityKind, org = ""): URLSearchParams {
+// An entity link's identifying params; a stream link keeps a window only when it names both ends.
+function entityParams(url: URL, kind: EntityKind): URLSearchParams {
   const params = new URLSearchParams();
   for (const key of ENTITY_PARAMS[kind]) {
     const value = url.searchParams.get(key);
     if (value) params.set(key, value);
   }
+  if (kind === "stream" && (!params.get("from") || !params.get("to"))) {
+    params.delete("from");
+    params.delete("to");
+  }
+  return params;
+}
+
+/** An entity link's in-app path with only its identifying params; the render pass picks a stream link's window. */
+export function entityHref(url: URL, kind: EntityKind): string {
+  const search = entityParams(url, kind).toString();
+  return search ? `${url.pathname}?${search}` : url.pathname;
+}
+
+/** An entity link's query reduced to its identifying params; `org` pins the org, and a stream link only re-applies.
+ * A stream link keeps the window it names, else opens on `range` (epoch ms; Logs reads microseconds), else on 15 minutes. */
+export function entityQuery(
+  url: URL,
+  kind: EntityKind,
+  org = "",
+  range: { from: number; to: number } | null = null,
+): URLSearchParams {
+  const params = entityParams(url, kind);
   if (kind === "stream") {
-    if (!params.get("from") || !params.get("to")) {
-      params.delete("from");
-      params.delete("to");
-      if (!params.get("period")) params.set("period", STREAM_LINK_PERIOD);
-    }
+    const named = params.has("period") || params.has("from");
+    if (!named && range) {
+      params.set("from", String(range.from * 1000));
+      params.set("to", String(range.to * 1000));
+    } else if (!named) params.set("period", STREAM_LINK_PERIOD);
     params.set("type", STREAM_LINK_TYPE);
   }
   if (org) params.set("org_identifier", org);

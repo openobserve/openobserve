@@ -289,9 +289,13 @@ describe("AssistantMessageActions", () => {
     });
   });
 
-  it("gives a sent message Copy and Edit; Edit puts its words back in the composer", async () => {
-    const stage = vi.spyOn(fake.current.store, "stage");
-    const wrapper = mountActions({ message: prompt, variant: "prompt" });
+  it("gives a sent message Copy and Edit; Edit puts its words in the composer and sets the draft aside", async () => {
+    const store = fake.current.store;
+    const session = store.state.sessions[fake.current.sid];
+    const second: ChatMessage = { role: "user", content: raw("and 4xx?"), sentAt: 1, turnId: "t2" };
+    session.messages.push(prompt, answer, second, answer);
+    store.setDraft(fake.current.sid, { text: "half a thought" });
+    const wrapper = mountActions({ message: second, variant: "prompt" });
     const row = wrapper.get('[data-test="assistant-msg-actions"]');
     expect(row.findAll("[data-test]").map((el) => el.attributes("data-test"))).toEqual([
       "assistant-msg-copy-prompt",
@@ -299,12 +303,9 @@ describe("AssistantMessageActions", () => {
     ]);
     await row.get('[data-test="assistant-msg-copy-prompt"]').trigger("click");
     await flushPromises();
-    expect(copy.mock.calls[0][0]).toBe("why 5xx?");
+    expect(copy.mock.calls[0][0]).toBe("and 4xx?");
     await row.get('[data-test="assistant-msg-edit"]').trigger("click");
-    expect(stage).toHaveBeenCalledWith(fake.current.sid, {
-      text: "why 5xx?",
-      chips: [],
-      mode: "replace",
-    });
+    expect(session.composer.text).toBe("and 4xx?");
+    expect(session.composer.editing).toMatchObject({ from: 2, draft: { text: "half a thought" } });
   });
 });
