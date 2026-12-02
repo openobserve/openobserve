@@ -451,6 +451,7 @@ where
             last_seq,
             first_at,
             last_at,
+            None,
         )
         .await
         .context("committing the copied events")?;
@@ -1293,6 +1294,7 @@ pub(crate) mod tests {
             new_seq: i64,
             first_event_at: i64,
             last_event_at: i64,
+            confirm_seq: Option<i64>,
         ) -> Result<bool> {
             self.calls.lock().push("advance");
             ai_chat_sessions::advance_watermark(
@@ -1304,6 +1306,7 @@ pub(crate) mod tests {
                 first_event_at,
                 last_event_at,
                 now_micros(),
+                confirm_seq,
             )
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))
@@ -1376,6 +1379,8 @@ pub(crate) mod tests {
             seed: None,
             search_text: None,
             branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         }
     }
 

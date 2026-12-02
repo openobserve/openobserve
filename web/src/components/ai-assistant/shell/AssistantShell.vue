@@ -33,6 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <div
       v-if="!bare || (showTitle && state !== 'loading')"
+      ref="chrome"
       :class="chromeClasses"
       data-assistant-chrome
       :data-test="placement === 'window' ? 'assistant-window-titlebar' : 'assistant-shell-chrome'"
@@ -49,16 +50,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :toolbar="bare"
       >
         <template #container-actions="{ narrow: tight }">
-          <AiMemoryPanel
-            v-if="memoryShown && !(placement === 'window' && tight)"
-            trigger-size="icon-xs-sq"
-          />
           <AssistantModeButtons
             v-if="!sheet && !(placement === 'window' && tight)"
             :placement="placement"
             :sheet="sheet"
             :sid="activeSid"
             :dock-host="host?.id"
+          />
+          <AssistantIconButton
+            v-if="fullMinimisable"
+            :label="t('assistant.window.minimise')"
+            :icon="assistantGlyph.minimise"
+            data-test="assistant-shell-minimise"
+            @click="minimiseFull"
           />
           <slot name="container-actions" />
           <AssistantIconButton
@@ -86,6 +90,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :sid="activeSid"
             :dock-host="host?.id"
           />
+        </template>
+        <template v-if="memoryShown" #menu-extra="{ afterClose }">
+          <ODropdownItem
+            icon-left="psychology"
+            data-test="assistant-shell-memory"
+            @select="afterClose(() => (memoryOpen = true))"
+          >
+            {{ t("aiMemory.header") }}
+          </ODropdownItem>
         </template>
         <template v-if="activeSid && state === 'conversation'" #menu-share>
           <AssistantShareControl
@@ -133,6 +146,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </div>
       </template>
+      <AiMemoryPanel
+        v-if="memoryShown && showTitle && state !== 'loading'"
+        v-model:open="memoryOpen"
+        :anchor="chrome"
+      />
     </div>
 
     <div
@@ -259,302 +277,311 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </template>
     </AssistantHistoryList>
-    <div
-      v-show="!chatsOpen"
-      :class="[
-        'min-h-0 max-md:min-h-20',
-        centered ? 'flex-1 md:mt-auto md:flex-initial' : 'flex-1',
-        readingWidth,
-        state === 'conversation' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto',
-      ]"
-      data-test="assistant-shell-body"
-      :data-centered="centered ? '' : undefined"
-    >
-      <AssistantForkSource
-        v-if="activeSid && (state === 'empty' || state === 'conversation')"
-        :key="activeSid"
-        :sid="activeSid"
-      />
-      <AssistantGateState
-        v-if="state === 'gate'"
-        :reason="gateReason"
-        size="inline"
-        :is-admin="capability.isAdmin"
-        :context="{ org, feature: 'chat' }"
-        :focus-on-mount="openedByUser"
-        @action="onGateAction"
-      />
-      <div
-        v-else-if="state === 'loading'"
-        class="flex flex-col gap-3 p-4"
-        data-test="assistant-shell-loading"
-      >
-        <span class="sr-only">{{ t("assistant.shell.loadingChat") }}</span>
-        <OSkeleton
-          v-for="width in LOADING_BARS"
-          :key="width"
-          type="text"
-          :class="['h-3', width]"
-          data-test="assistant-shell-loading-bar"
-        />
-      </div>
-      <OEmptyState
-        v-else-if="state === 'not_found' || state === 'deleted_elsewhere'"
-        size="block"
-        :backdrop="false"
-        :title="
-          state === 'not_found'
-            ? t('assistant.shell.notFound')
-            : deletedHere === 'tab'
-              ? t('assistant.shell.deletedInAnotherTab')
-              : t('assistant.shell.deletedElsewhere')
-        "
-        :action-label="t('assistant.shell.newChat')"
-        :data-test="state === 'not_found' ? 'assistant-shell-not-found' : 'assistant-shell-deleted'"
-        @action="newChat"
-      >
-        <template #illustration>
-          <AssistantMark size="lg" muted />
-        </template>
-      </OEmptyState>
-      <div
-        v-else-if="state === 'unavailable'"
-        class="px-3 pt-2"
-        data-test="assistant-shell-unavailable"
-      >
-        <AssistantErrorRow
-          :message="
-            loadTriedAt
-              ? t('assistant.shell.loadFailedAgain', { time: formatOrgTime(loadTriedAt) })
-              : t('assistant.shell.loadFailed')
-          "
-          retryable
-          :retry-label="t('common.retry')"
-          data-test="assistant-shell-unavailable-row"
-          @retry="retryHistory"
-        />
-      </div>
-      <AssistantWelcome
-        v-else-if="state === 'empty' && welcome"
-        :variant="density === 'roomy' ? 'roomy' : 'compact'"
-        :scope="welcome.scope.value"
-        :starters="welcomeStarters"
-        :loading="welcome.loading.value"
-        :container="container"
-        :sid="activeSid"
-        :opening="opening"
-        @select-starter="onStarter"
-        @open-chat="onOpenChat"
-      >
-        <template v-if="packsOffered" #before-starters>
-          <StarterPackCatalogGate :org="org">
-            <StarterPackOffer
-              :key="org"
-              :org="org"
-              variant="compact"
-              @digest="(text) => (packDigest = text)"
+    <div v-show="!chatsOpen" class="relative flex min-h-0 flex-1" data-test="assistant-shell-main">
+      <div ref="paneCovers" class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          v-show="!chatsOpen"
+          :class="[
+            'min-h-0 max-md:min-h-20',
+            centered ? 'flex-1 md:mt-auto md:flex-initial' : 'flex-1',
+            state === 'conversation'
+              ? 'flex flex-col overflow-hidden'
+              : ['overflow-y-auto', readingWidth],
+          ]"
+          data-test="assistant-shell-body"
+          :data-centered="centered ? '' : undefined"
+        >
+          <AssistantForkSource
+            v-if="activeSid && (state === 'empty' || state === 'conversation')"
+            :key="activeSid"
+            :sid="activeSid"
+            :class="state === 'conversation' ? readingWidth : undefined"
+          />
+          <AssistantGateState
+            v-if="state === 'gate'"
+            :reason="gateReason"
+            size="inline"
+            :is-admin="capability.isAdmin"
+            :context="{ org, feature: 'chat' }"
+            :focus-on-mount="openedByUser"
+            @action="onGateAction"
+          />
+          <AssistantTranscriptSkeleton
+            v-else-if="state === 'loading'"
+            :density="density"
+            data-test="assistant-shell-loading"
+          />
+          <OEmptyState
+            v-else-if="state === 'not_found' || state === 'deleted_elsewhere'"
+            size="block"
+            :backdrop="false"
+            :title="
+              state === 'not_found'
+                ? t('assistant.shell.notFound')
+                : deletedHere === 'tab'
+                  ? t('assistant.shell.deletedInAnotherTab')
+                  : t('assistant.shell.deletedElsewhere')
+            "
+            :action-label="t('assistant.shell.newChat')"
+            :data-test="
+              state === 'not_found' ? 'assistant-shell-not-found' : 'assistant-shell-deleted'
+            "
+            @action="newChat"
+          >
+            <template #illustration>
+              <AssistantMark size="lg" muted />
+            </template>
+          </OEmptyState>
+          <div
+            v-else-if="state === 'unavailable'"
+            class="px-3 pt-2"
+            data-test="assistant-shell-unavailable"
+          >
+            <AssistantErrorRow
+              :message="
+                loadTriedAt
+                  ? t('assistant.shell.loadFailedAgain', { time: formatOrgTime(loadTriedAt) })
+                  : t('assistant.shell.loadFailed')
+              "
+              retryable
+              :retry-label="t('common.retry')"
+              data-test="assistant-shell-unavailable-row"
+              @retry="retryHistory"
             />
-          </StarterPackCatalogGate>
-        </template>
-      </AssistantWelcome>
-      <slot v-else-if="state === 'conversation'" name="transcript">
-        <AssistantTranscript
-          ref="transcript"
-          :sid="activeSid ?? undefined"
-          :density="density"
-          @outcome-shown="onOutcomeShown"
-        >
-          <template #cards>
-            <slot name="cards">
-              <div
-                v-if="decisions"
-                class="flex min-w-0 flex-col gap-2"
-                data-test="assistant-decisions"
-              >
-                <AssistantActionTimeline
-                  v-if="decisions.ledger.length || decisions.unreviewed.length"
-                  :entries="decisions.ledger"
-                  :unreviewed="decisions.unreviewed"
-                  :sid="decisions.sid"
-                />
-                <AssistantApprovalCard
-                  v-if="approvalCard"
-                  :key="approvalCard.id"
-                  :card="approvalCard"
-                  :org="decisions.org"
-                  :org-name="orgNameOf(decisions.org)"
-                  :multi-org="(vuex.state.organizations?.length ?? 0) > 1"
-                  :sending="approvalSending"
-                  :extendable="capability.approvalExtend === true"
-                  :gated="capability.approvalExtendBudgets !== true"
-                  @decide="onDecide"
-                  @reply="onReply"
-                  @extend="onExtend"
-                  @announce="(text) => region?.announce(text)"
-                />
-                <AssistantApprovalResult
-                  v-else-if="approvalElsewhere"
-                  state="waiting_elsewhere"
-                  :sid="decisions.sid"
-                  @stop="stopElsewhere"
-                />
-                <O2AIPaidUsageConsent v-if="showConsent" />
-              </div>
-            </slot>
-          </template>
-        </AssistantTranscript>
-      </slot>
-    </div>
-
-    <div
-      v-if="state !== 'gate' && !isTerminalBody"
-      v-show="!chatsOpen"
-      ref="lower"
-      :class="[
-        'flex shrink-0 flex-col max-md:min-h-0 max-md:shrink max-md:overflow-y-auto',
-        centered && 'md:mb-auto md:pb-[8vh]',
-        readingWidth,
-      ]"
-      data-test="assistant-shell-lower"
-    >
-      <div
-        v-if="elsewhere"
-        class="border-border-default flex min-w-0 shrink-0 flex-col gap-1 border-t px-3 py-1"
-        data-test="assistant-shell-elsewhere"
-      >
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <OText
-            variant="meta"
-            as="p"
-            class="min-w-0 flex-1"
-            data-test="assistant-shell-elsewhere-status"
+          </div>
+          <AssistantWelcome
+            v-else-if="state === 'empty' && welcome"
+            :variant="density === 'roomy' ? 'roomy' : 'compact'"
+            :scope="welcome.scope.value"
+            :starters="welcomeStarters"
+            :loading="welcome.loading.value"
+            :container="container"
+            :sid="activeSid"
+            :opening="opening"
+            @select-starter="onStarter"
+            @open-chat="onOpenChat"
           >
-            {{ elsewhere.line }}
-          </OText>
-          <OButton
-            v-if="elsewhere.stalled"
-            variant="ghost"
-            size="sm"
-            class="shrink-0 max-md:min-h-11 pointer-coarse:min-h-11"
-            data-test="assistant-shell-elsewhere-refresh"
-            @click="refreshElsewhere"
-          >
-            {{ t("assistant.shell.refresh") }}
-          </OButton>
-          <OButton
-            v-if="!session?.record.autoresolve"
-            variant="outline"
-            size="sm"
-            :icon-left="assistantGlyph.stop"
-            class="shrink-0 max-md:min-h-11 pointer-coarse:min-h-11"
-            data-test="assistant-shell-elsewhere-stop"
-            @click="stopElsewhere"
-          >
-            {{ t("assistant.shell.stop") }}
-          </OButton>
-        </div>
-        <OText
-          v-if="elsewhere.approval && !session?.record.autoresolve"
-          variant="meta"
-          as="p"
-          data-test="assistant-shell-elsewhere-approval"
-        >
-          {{ t("assistant.shell.approvalNotAnswerableHere") }}
-        </OText>
-      </div>
-      <!-- A refusal stored nothing, so it sits above the composer that holds the restored prompt (`30` §4.2) -->
-      <div v-if="refusalRow" class="shrink-0 px-3 pt-1.5">
-        <AssistantTurnOutcome
-          kind="refused"
-          :error="refusalRow"
-          :role="capability.isAdmin ? 'admin' : 'member'"
-          :retry-snapshot-available="!!activeSid && store.canRetry(activeSid)"
-          :at="refusalAt"
-          :org="org"
-          :sid="activeSid ?? undefined"
-          :online="online"
-          :persistence="capability.persistence"
-          :signed-in="signedIn"
-          :popup-blocked="popupBlocked"
-          :credits="metered ? credits.refusal.value : undefined"
-          @action="(action) => onOutcomeAction(activeSid!, action, refusalRecord!)"
-          @open-here="openSignInHere"
-          @retry-ready="onRetryReady"
-        />
-      </div>
-      <p
-        v-if="unknownNotice"
-        class="text-text-secondary shrink-0 px-3 pb-1 text-xs"
-        data-test="assistant-gate-unknown-notice"
-      >
-        {{ t("assistant.gate.noPermission.unknownNotice", { product }) }}
-      </p>
-      <!-- With B-06 reporting down, the gate replaces the composer -->
-      <AssistantGateState
-        v-if="composerLocked"
-        reason="unhealthy"
-        size="inline"
-        :is-admin="capability.isAdmin"
-        :context="{ org }"
-      />
-      <!-- An AutoResolve run's chat refuses a person's turn, so the run page replaces the composer -->
-      <div v-else-if="session?.record.autoresolve" class="shrink-0 px-3 pb-3">
-        <OBanner
-          variant="info"
-          dense
-          :content="t('assistant.thread.autoresolveRun')"
-          data-test="assistant-shell-autoresolve"
-        >
-          <template #actions>
-            <OButton
-              variant="outline"
-              size="sm"
-              class="max-md:min-h-11"
-              data-test="assistant-shell-autoresolve-open"
-              @click="openAutoresolveRun(session.record.autoresolve.runId)"
+            <template v-if="packsOffered" #before-starters>
+              <StarterPackCatalogGate :org="org">
+                <StarterPackOffer
+                  :key="org"
+                  :org="org"
+                  variant="compact"
+                  @digest="(text) => (packDigest = text)"
+                />
+              </StarterPackCatalogGate>
+            </template>
+          </AssistantWelcome>
+          <slot v-else-if="state === 'conversation'" name="transcript">
+            <AssistantTranscript
+              ref="transcript"
+              :sid="activeSid ?? undefined"
+              :density="density"
+              @outcome-shown="onOutcomeShown"
             >
-              {{ t("assistant.thread.openAutoresolveRun") }}
-            </OButton>
-          </template>
-        </OBanner>
-      </div>
-      <slot v-else name="composer">
-        <AssistantComposer
-          ref="composer"
-          :sid="activeSid"
-          :host="host"
-          :opening="opening"
-          :visible="visible"
-          :access-lost="accessLost"
-          :cooldown-reason="
-            turnLock
-              ? t(turnLockKey(turnLock))
-              : session?.record.historyUnavailable
-                ? t('assistant.thread.loadToContinue')
-                : coolingDown
-                  ? t('assistant.composer.rateLimited')
-                  : undefined
-          "
-          :low-credits="lowCredits"
-          :send-chips="digestSendChips"
-          @remove-send-chip="dismissDigest(digestKey)"
-          @send-chips-withdrawn="onDigestWithdrawn"
-          @show-running="openChats"
-          @low-credits="onLowCredits"
+              <template #cards>
+                <slot name="cards">
+                  <!-- Empty, it would still take a flex gap and push the follow-ups down -->
+                  <div
+                    v-if="decisions"
+                    class="flex min-w-0 flex-col gap-2 empty:hidden"
+                    data-test="assistant-decisions"
+                  >
+                    <AssistantActionTimeline
+                      v-if="decisions.ledger.length || decisions.unreviewed.length"
+                      :entries="decisions.ledger"
+                      :unreviewed="decisions.unreviewed"
+                      :sid="decisions.sid"
+                    />
+                    <AssistantApprovalCard
+                      v-if="approvalCard"
+                      :key="approvalCard.id"
+                      :card="approvalCard"
+                      :org="decisions.org"
+                      :org-name="orgNameOf(decisions.org)"
+                      :multi-org="(vuex.state.organizations?.length ?? 0) > 1"
+                      :sending="approvalSending"
+                      :extendable="capability.approvalExtend === true"
+                      :gated="capability.approvalExtendBudgets !== true"
+                      @decide="onDecide"
+                      @reply="onReply"
+                      @extend="onExtend"
+                      @announce="(text) => region?.announce(text)"
+                    />
+                    <AssistantApprovalResult
+                      v-else-if="approvalElsewhere"
+                      state="waiting_elsewhere"
+                      :sid="decisions.sid"
+                      @stop="stopElsewhere"
+                    />
+                    <O2AIPaidUsageConsent v-if="showConsent" />
+                  </div>
+                </slot>
+              </template>
+            </AssistantTranscript>
+          </slot>
+        </div>
+
+        <div
+          v-if="state !== 'gate' && !isTerminalBody"
+          v-show="!chatsOpen"
+          ref="lower"
+          :class="[
+            'flex shrink-0 flex-col max-md:min-h-0 max-md:shrink max-md:overflow-y-auto',
+            centered && 'md:mb-auto md:pb-[8vh]',
+            composerOverlay
+              ? 'bg-surface-base md:absolute md:start-0 md:end-[var(--o-scrollbar-w,0rem)] md:bottom-0 md:z-10 md:mx-auto md:max-w-188 md:px-1'
+              : readingWidth,
+          ]"
+          :data-overlay="composerOverlay ? '' : undefined"
+          data-test="assistant-shell-lower"
         >
-          <template #chips>
-            <slot name="tray">
-              <AssistantContextTray :sid="activeSid" />
-            </slot>
-          </template>
-        </AssistantComposer>
-      </slot>
-      <AssistantNewChatBelow
-        v-if="belowShown"
-        class="px-3 pt-5"
-        @ask="onAskStarter"
-        @open-chat="(sid) => onOpenChat({ sid })"
-        @view-all="viewAllOpen = true"
+          <div
+            v-if="elsewhere"
+            class="border-border-default flex min-w-0 shrink-0 flex-col gap-1 border-t px-3 py-1"
+            data-test="assistant-shell-elsewhere"
+          >
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
+              <OText
+                variant="meta"
+                as="p"
+                class="min-w-0 flex-1"
+                data-test="assistant-shell-elsewhere-status"
+              >
+                {{ elsewhere.line }}
+              </OText>
+              <OButton
+                v-if="elsewhere.stalled"
+                variant="ghost"
+                size="sm"
+                class="shrink-0 max-md:min-h-11 pointer-coarse:min-h-11"
+                data-test="assistant-shell-elsewhere-refresh"
+                @click="refreshElsewhere"
+              >
+                {{ t("assistant.shell.refresh") }}
+              </OButton>
+              <OButton
+                v-if="!session?.record.autoresolve"
+                variant="outline"
+                size="sm"
+                :icon-left="assistantGlyph.stop"
+                class="shrink-0 max-md:min-h-11 pointer-coarse:min-h-11"
+                data-test="assistant-shell-elsewhere-stop"
+                @click="stopElsewhere"
+              >
+                {{ t("assistant.shell.stop") }}
+              </OButton>
+            </div>
+            <OText
+              v-if="elsewhere.approval && !session?.record.autoresolve"
+              variant="meta"
+              as="p"
+              data-test="assistant-shell-elsewhere-approval"
+            >
+              {{ t("assistant.shell.approvalNotAnswerableHere") }}
+            </OText>
+          </div>
+          <!-- A refusal stored nothing, so it sits above the composer that holds the restored prompt (`30` §4.2) -->
+          <div v-if="refusalRow" class="shrink-0 px-3 pt-1.5">
+            <AssistantTurnOutcome
+              kind="refused"
+              :error="refusalRow"
+              :role="capability.isAdmin ? 'admin' : 'member'"
+              :retry-snapshot-available="!!activeSid && store.canRetry(activeSid)"
+              :at="refusalAt"
+              :org="org"
+              :sid="activeSid ?? undefined"
+              :online="online"
+              :persistence="capability.persistence"
+              :signed-in="signedIn"
+              :popup-blocked="popupBlocked"
+              :credits="metered ? credits.refusal.value : undefined"
+              @action="(action) => onOutcomeAction(activeSid!, action, refusalRecord!)"
+              @open-here="openSignInHere"
+              @retry-ready="onRetryReady"
+            />
+          </div>
+          <p
+            v-if="unknownNotice"
+            class="text-text-secondary shrink-0 px-3 pb-1 text-xs"
+            data-test="assistant-gate-unknown-notice"
+          >
+            {{ t("assistant.gate.noPermission.unknownNotice", { product }) }}
+          </p>
+          <!-- With B-06 reporting down, the gate replaces the composer -->
+          <AssistantGateState
+            v-if="composerLocked"
+            reason="unhealthy"
+            size="inline"
+            :is-admin="capability.isAdmin"
+            :context="{ org }"
+          />
+          <!-- An AutoResolve run's chat refuses a person's turn, so the run page replaces the composer -->
+          <div v-else-if="session?.record.autoresolve" class="shrink-0 px-3 pb-3">
+            <OBanner
+              variant="info"
+              dense
+              :content="t('assistant.thread.autoresolveRun')"
+              data-test="assistant-shell-autoresolve"
+            >
+              <template #actions>
+                <OButton
+                  variant="outline"
+                  size="sm"
+                  class="max-md:min-h-11"
+                  data-test="assistant-shell-autoresolve-open"
+                  @click="openAutoresolveRun(session.record.autoresolve.runId)"
+                >
+                  {{ t("assistant.thread.openAutoresolveRun") }}
+                </OButton>
+              </template>
+            </OBanner>
+          </div>
+          <slot v-else-if="!readOnlyHistory" name="composer">
+            <AssistantComposer
+              ref="composer"
+              :sid="activeSid"
+              :host="host"
+              :opening="opening"
+              :visible="visible"
+              :access-lost="accessLost"
+              :approval-elsewhere="approvalElsewhere || !!history.elsewhere(activeSid)?.approval"
+              :cooldown-reason="
+                turnLock
+                  ? t(turnLockKey(turnLock))
+                  : session?.record.historyUnavailable
+                    ? t('assistant.thread.loadToContinue')
+                    : coolingDown
+                      ? t('assistant.composer.rateLimited')
+                      : undefined
+              "
+              :low-credits="lowCredits"
+              :send-chips="digestSendChips"
+              @remove-send-chip="dismissDigest(digestKey)"
+              @send-chips-withdrawn="onDigestWithdrawn"
+              @show-running="openChats"
+              @low-credits="onLowCredits"
+            >
+              <template #chips>
+                <slot name="tray">
+                  <AssistantContextTray :sid="activeSid" />
+                </slot>
+              </template>
+            </AssistantComposer>
+          </slot>
+          <AssistantNewChatBelow
+            v-if="belowShown"
+            class="px-3 pt-5"
+            @ask="onAskStarter"
+            @open-chat="(sid) => onOpenChat({ sid })"
+          />
+        </div>
+      </div>
+      <AssistantWalkthroughPane
+        v-if="walkthrough?.entry.value && state === 'conversation'"
+        :entry="walkthrough.entry.value"
+        :covers="paneCovers"
+        @close="walkthrough.close()"
       />
     </div>
 
@@ -566,7 +593,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @manage="shareManagerOpen = true"
     />
     <AssistantShareManager v-model:open="shareManagerOpen" initial-scope="mine" />
-    <AssistantChatSearch v-if="belowShown" v-model:open="viewAllOpen" mode="rail" />
 
     <ODialog
       :open="learnOpen"
@@ -631,8 +657,6 @@ export const STEP_ANNOUNCE_MS = 3_000;
 // Longer than the menu's exit animation, so a menu that never hands focus back still opens the share popover.
 const MENU_FOCUS_RETURN_MS = 400;
 
-const LOADING_BARS = ["w-[70%]", "w-[95%]", "w-[88%]", "w-[40%]"] as const;
-
 // Every mounted shell sees one history outcome; only the first visible one speaks it.
 const historySpoken = new WeakMap<object, number>();
 
@@ -691,13 +715,14 @@ import AssistantThreadHeader, {
   assistantThreadHostKey,
 } from "@/components/ai-assistant/thread/AssistantThreadHeader.vue";
 import AssistantShareControl from "@/components/ai-assistant/share/AssistantShareControl.vue";
-import AssistantChatSearch from "@/components/ai-assistant/history/AssistantChatSearch.vue";
 import AssistantHistoryList from "@/components/ai-assistant/history/AssistantHistoryList.vue";
 import AssistantShareManager from "@/components/ai-assistant/share/AssistantShareManager.vue";
 import { chatStatusWord } from "@/components/ai-assistant/history/chatStatus";
 import AiMemoryPanel from "@/components/ai_memory/AiMemoryPanel.vue";
 import AssistantForkSource from "@/components/ai-assistant/thread/AssistantForkSource.vue";
 import AssistantTranscript from "@/components/ai-assistant/transcript/AssistantTranscript.vue";
+import AssistantTranscriptSkeleton from "@/components/ai-assistant/transcript/AssistantTranscriptSkeleton.vue";
+import AssistantWalkthroughPane from "@/components/ai-assistant/evidence/AssistantWalkthroughPane.vue";
 import AssistantTurnOutcome, {
   outcomeActionLabel,
   outcomeActionOf,
@@ -719,6 +744,7 @@ import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
 import {
   approvalOutcomeOf,
   assistantApprovals,
+  createWalkthroughHost,
   orgDisplayName,
   isRunning,
   MAX_CHIP_BYTES,
@@ -753,6 +779,7 @@ import {
   assistantEvidenceHostKey,
   assistantSessionSourceKey,
   assistantTranscriptHostKey,
+  assistantWalkthroughKey,
   pushFromThread,
   recordedLedger,
   homeQueryFrom,
@@ -781,6 +808,7 @@ import { copyToClipboard } from "@/utils/clipboard";
 import { formatCount, formatOrgIsoDay, formatOrgTime } from "@/utils/formatters";
 
 import AssistantModeButtons from "./AssistantModeButtons.vue";
+import { flyIntoTab } from "./minimiseMotion";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
 import { closeLockedPanel, useLockedPanel, useOpeningMotion } from "./shellHelpers";
 import { leaveFullThreadRoute } from "./useAssistantPlaces";
@@ -825,6 +853,8 @@ const root = ref<HTMLElement | null>(null);
 const lower = ref<HTMLElement | null>(null);
 const region = ref<InstanceType<typeof AssistantStatusRegion> | null>(null);
 const threadHeader = ref<InstanceType<typeof AssistantThreadHeader> | null>(null);
+const chrome = ref<HTMLElement | null>(null);
+const memoryOpen = ref(false);
 const composer = ref<InstanceType<typeof AssistantComposer> | null>(null);
 const transcript = ref<InstanceType<typeof AssistantTranscript> | null>(null);
 const online = ref(typeof navigator === "undefined" || navigator.onLine !== false);
@@ -852,10 +882,18 @@ const hasContent = computed(
   () => !!session.value?.messages.length || !!session.value?.composer.text.trim(),
 );
 const accessLost = computed(() => capability.gate.value === "no_permission" && hasContent.value);
+const historyOnly = computed(
+  () => capability.gate.value === "no_permission" && capability.value.canReadHistory === true,
+);
+// A role that may only read its chats gets no composer; a typed draft keeps it, as access loss does.
+const readOnlyHistory = computed(() => historyOnly.value && !session.value?.composer.text.trim());
 
 const state = computed<ShellState>(() => {
   const gate = capability.gate.value;
-  if (gate === "off_for_org" || (gate === "no_permission" && !hasContent.value)) return "gate";
+  // A read-only role still opens a chat of its own; with none open it sees the gate.
+  const reading = historyOnly.value && !!activeSid.value;
+  if (gate === "off_for_org" || (gate === "no_permission" && !hasContent.value && !reading))
+    return "gate";
   const routed = routeContext?.state.value ?? "idle";
   if (routed === "loading") return "loading";
   if (routed === "not_found") return "not_found";
@@ -910,7 +948,7 @@ const chromeClasses = computed(() => {
       base,
       "h-10 cursor-grab",
       props.focused
-        ? "bg-surface-base [&_[data-test=assistant-thread-title]]:text-text-heading"
+        ? "bg-surface-tint-accent [&_[data-test=assistant-thread-title]]:text-text-heading"
         : "bg-surface-panel [&_[data-test=assistant-thread-title]]:text-text-secondary",
     ];
   return [base, props.sheet ? "h-11" : "h-10 max-md:h-11"];
@@ -921,11 +959,22 @@ const readingWidth = computed(() =>
 // A new full-page chat holds its greeting and composer mid-page; the first message docks the composer.
 // A phone keeps it at the bottom, in thumb reach.
 const centered = computed(() => props.placement === "full" && state.value === "empty");
+// The full page's log scrolls under its composer, so one scrollbar runs the pane's whole height.
+// A full-page chat minimises into the same rail as a window, once it has something to keep.
+const fullMinimisable = computed(
+  () =>
+    props.placement === "full" &&
+    lgUp.value &&
+    state.value === "conversation" &&
+    store.state.shell.windows.length < MAX_FLOATING_CHATS,
+);
+const composerOverlay = computed(
+  () => props.placement === "full" && state.value === "conversation" && !chatsOpen.value,
+);
 // Recent chats sit under the composer at every width, in the same order as Home.
 const belowShown = computed(() => centered.value && !!welcome.value);
 // The Chats view hides the chat instead of unmounting it, so its draft, scroll and stream carry on.
 const chatsOpen = ref(false);
-const viewAllOpen = ref(false);
 // The phone sheet's only move is to the full page, so its menus show that move directly.
 const onlyFullPage = computed(() => props.sheet && props.placement === "sidebar");
 provide(assistantThreadHostKey, {
@@ -1165,7 +1214,6 @@ const transcriptHost: AssistantTranscriptHost = {
   online: () => online.value,
   canRetry: (sid) => store.canRetry(sid),
   focusComposer: focusAfterAction,
-  stageFollowUp: (sid, text) => store.stage(sid, { text, mode: "replace" }),
 };
 provide(assistantTranscriptHostKey, transcriptHost);
 
@@ -1184,6 +1232,17 @@ const evidenceHost: AssistantEvidenceHost = {
   host: () => (props.placement === "docked" ? (props.host ?? null) : null),
 };
 provide(assistantEvidenceHostKey, evidenceHost);
+
+// Only the full page has room for the pane; side and floating keep the trail under the answer (D5).
+const walkthrough =
+  props.placement === "full"
+    ? createWalkthroughHost({
+        sid: () => activeSid.value,
+        userOrgKey: () => store.state.userOrgKey,
+      })
+    : null;
+if (walkthrough) provide(assistantWalkthroughKey, walkthrough);
+const paneCovers = ref<HTMLElement | null>(null);
 
 const role = computed(() => (capability.value.isAdmin ? "admin" : "member"));
 
@@ -1839,6 +1898,20 @@ function newChat(): void {
   trackAssistant("ai_composer_cleared", { reason: "new_chat", undone: false });
 }
 
+// The chat flies into the tab, then the page starts over and the chat it left becomes a minimised window.
+let minimisingFull = false;
+async function minimiseFull(): Promise<void> {
+  const sid = activeSid.value;
+  if (!sid || minimisingFull) return;
+  minimisingFull = true;
+  const flight = paneCovers.value ? await flyIntoTab(paneCovers.value) : null;
+  newChat();
+  if (store.floatChat(sid, { focus: "none" }).ok) store.minimiseWindow(sid, "button");
+  await nextTick();
+  flight?.release();
+  minimisingFull = false;
+}
+
 // A window's New opens its own window and minimises this one; the primary container's goes through the store's active chat.
 function freshChat(previous: Sid | null): Sid {
   const own = scopedSid.value;
@@ -2078,13 +2151,34 @@ watch(lower, (el, _was, onCleanup) => {
   });
 });
 
+// Memory opens from a menu item, so its popover has no trigger to hand focus back to.
+watch(memoryOpen, (open) => {
+  if (open) return;
+  setTimeout(() => {
+    const at = document.activeElement;
+    if (!at || at === document.body) threadHeader.value?.focusChats();
+  });
+});
+
 // The full page's composer runs to the bottom edge, so the minimised chips sit above it instead of on its controls.
 watch(
-  () => (props.placement === "full" ? lower.value : null),
-  (el, _was, onCleanup) => {
+  // The overlay flag is a source too: turning it on can leave the composer's size unchanged, so no resize fires.
+  () => [props.placement === "full" ? lower.value : null, composerOverlay.value] as const,
+  ([el], _was, onCleanup) => {
     if (!el || typeof ResizeObserver === "undefined") return;
     const style = document.documentElement.style;
     const lift = (): void => {
+      // The log pads its end by the composer it scrolls under, and the composer stops short of its scrollbar.
+      const overlaid = getComputedStyle(el).position === "absolute" && el.clientHeight > 0;
+      const log = root.value?.querySelector<HTMLElement>("[data-transcript-scroll]");
+      const bar = log ? log.offsetWidth - log.clientWidth : 0;
+      if (overlaid) {
+        root.value?.style.setProperty("--o-composer-h", `${el.clientHeight / 16}rem`);
+        root.value?.style.setProperty("--o-scrollbar-w", `${bar / 16}rem`);
+      } else {
+        root.value?.style.removeProperty("--o-composer-h");
+        root.value?.style.removeProperty("--o-scrollbar-w");
+      }
       if (!el.clientHeight) {
         style.removeProperty("--o-tray-lift");
         return;
@@ -2100,6 +2194,8 @@ watch(
       sizes.disconnect();
       window.removeEventListener("resize", lift);
       style.removeProperty("--o-tray-lift");
+      root.value?.style.removeProperty("--o-composer-h");
+      root.value?.style.removeProperty("--o-scrollbar-w");
     });
   },
   { flush: "post" },

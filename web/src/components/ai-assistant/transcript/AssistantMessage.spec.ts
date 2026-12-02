@@ -118,6 +118,35 @@ describe("AssistantMessage", () => {
     expect(typed.text().split("Typed answer.")).toHaveLength(2);
   });
 
+  it("F1: shows a message the user added mid-answer in place, with whether the agent read it", async () => {
+    const wrapper = mountMessage(
+      answer([
+        { type: "text", text: "Looking at checkout." },
+        { type: "steer", steer: { id: "stg_a", text: "also check the deploy", state: "read" } },
+        { type: "steer", steer: { id: "stg_b", text: "keep it to 6 h", state: "sent" } },
+        { type: "steer", steer: { id: "stg_c", text: "and 14:00", state: "pending" } },
+      ]),
+      { live: true },
+    );
+    await flushPromises();
+    const steers = wrapper.findAll('[data-test="assistant-steer"]');
+    expect(steers.map((steer) => steer.attributes("data-state"))).toEqual([
+      "read",
+      "sent",
+      "pending",
+    ]);
+    expect(steers[2]!.get('[data-test="assistant-steer-tag"]').text()).toBe(
+      "Not read yet · the agent sees it with your next message",
+    );
+    expect(steers[0]!.get('[data-test="assistant-steer-text"]').text()).toBe(
+      "also check the deploy",
+    );
+    expect(steers[0]!.get('[data-test="assistant-steer-tag"]').text()).toBe("Read by the agent");
+    expect(steers[1]!.get('[data-test="assistant-steer-tag"]').text()).toBe(
+      "Sent · the agent reads it at its next step",
+    );
+  });
+
   it("heads an answer with its agent only when that is not the default one", () => {
     const message = { role: "assistant", content: raw("hi") } as const;
     const handed = mount(AssistantMessage, {
@@ -672,7 +701,7 @@ describe("AssistantMessage", () => {
       }
     });
 
-    it("runs no trail: the steps are rows of the queries line, after the text", () => {
+    it("runs no trail: the steps are rows of the queries line, opened above the text", () => {
       const wrapper = mountLive([
         { type: "text", text: "before" },
         ...steps,
@@ -682,7 +711,7 @@ describe("AssistantMessage", () => {
       const group = wrapper.get('[data-test="assistant-queries-group"]').element;
       const texts = wrapper.findAll('[data-test="assistant-block-text"]');
       expect(
-        texts.at(-1)!.element.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING,
+        group.compareDocumentPosition(texts[0].element) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     });
 
@@ -861,7 +890,9 @@ describe("AssistantMessage", () => {
       const line = done.get('[data-test="assistant-answer-line"]');
       expect(line.find('[data-test="actions"]').exists()).toBe(true);
       const trigger = done.get('[data-test="assistant-queries-line"]').element;
-      expect(trigger.parentElement?.contains(line.element)).toBe(true);
+      expect(
+        trigger.compareDocumentPosition(line.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
       expect(done.find('[data-test="assistant-feedback"]').exists()).toBe(false);
       const live = mount(AssistantMessage, {
         props: { message: answer(blocks, { sentAt: 0 }), turnId: "t1", live: true },

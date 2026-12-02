@@ -56,6 +56,8 @@ export const assistantGlyph = {
   minimise: "remove",
   grip: "drag-indicator",
   pin: "push-pin",
+  pinned: "push-pin-filled",
+  unpin: "unpin",
   remove: "delete-outline",
   download: "file-download",
   info: "info-outline",
@@ -93,6 +95,7 @@ export const assistantGlyph = {
   copied: "check",
   regenerate: "refresh",
   markdown: "code",
+  codingAgent: "code",
   newTab: "open-in-new",
   run: "play-arrow",
   helpful: "thumb-up-off-alt",
@@ -113,6 +116,7 @@ export const assistantGlyph = {
   thread: "chat",
   checkShield: "verified-user",
   queue: "schedule",
+  queueList: "list",
   chart: "show-chart",
 } as const satisfies Record<string, IconName>;
 

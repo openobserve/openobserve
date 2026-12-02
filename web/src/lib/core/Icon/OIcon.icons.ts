@@ -302,6 +302,8 @@ import AddCommentIcon from "~icons/material-symbols/add-comment-outline";
 import AutoFixHighIcon from "~icons/material-symbols/auto-fix-high";
 import RemoveCircleOutlineIcon from "~icons/material-symbols/do-not-disturb-on-outline";
 import PushPinIcon from "~icons/material-symbols/push-pin-outline";
+import PushPinFilledIcon from "~icons/material-symbols/push-pin";
+import UnpinIcon from "~icons/material-symbols/keep-off-outline";
 import SecurityIcon from "~icons/material-symbols/shield-outline";
 import SentimentVeryDissatisfiedIcon from "~icons/material-symbols/mood-bad-outline";
 import AddReactionIcon from "~icons/material-symbols/add-reaction-outline";
@@ -367,6 +369,7 @@ import TouchApp from "~icons/material-symbols/touch-app";
 import NetworkCheck from "~icons/material-symbols/network-check";
 import CloudDownload from "~icons/material-symbols/cloud-download";
 import CallMade from "~icons/material-symbols/call-made";
+import SubdirectoryArrowRight from "~icons/material-symbols/subdirectory-arrow-right";
 import CallReceived from "~icons/material-symbols/call-received";
 import Inbox from "~icons/material-symbols/inbox-outline";
 import StarRate from "~icons/material-symbols/star-rate-outline";
@@ -750,6 +753,7 @@ export const iconRegistry = {
   "network-check": NetworkCheck,
   "cloud-download": CloudDownload,
   "call-made": CallMade,
+  "subdirectory-arrow-right": SubdirectoryArrowRight,
   "call-received": CallReceived,
   inbox: Inbox,
   "star-rate": StarRate,
@@ -797,6 +801,8 @@ export const iconRegistry = {
   "auto-fix-high": AutoFixHighIcon,
   "remove-circle-outline": RemoveCircleOutlineIcon,
   "push-pin": PushPinIcon,
+  "push-pin-filled": PushPinFilledIcon,
+  unpin: UnpinIcon,
   sensors: Sensors,
   "notifications-off": NotificationsOff,
 } as const satisfies Record<string, Component>;

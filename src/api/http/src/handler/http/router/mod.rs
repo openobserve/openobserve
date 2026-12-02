@@ -48,11 +48,11 @@ use openobserve_api_management::request::profiling;
 #[cfg(any(feature = "enterprise", test))]
 use openobserve_api_management::request::{OutboundAudit, url_origin_or_redacted};
 use openobserve_api_management::request::{
-    alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders, gen_ai_health,
-    ingest_rejections, kv, metrics_usage, model_pricing, organization, public_dashboards,
-    query_history, resources, rum_analytics, sample_data, secrets, security, service_accounts,
-    service_identity, service_streams, service_versions, short_url, slack, slos, sourcemaps,
-    starter_packs, status, status_pages, stream, synthetics, users,
+    ai_factory, alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders,
+    gen_ai_health, ingest_rejections, kv, metrics_usage, model_pricing, organization,
+    public_dashboards, query_history, resources, rum_analytics, sample_data, secrets, security,
+    service_accounts, service_identity, service_streams, service_versions, short_url, slack, slos,
+    sourcemaps, starter_packs, status, status_pages, stream, synthetics, users,
 };
 #[cfg(feature = "cloud")]
 use openobserve_api_management::request::{cloud, organization::billing_group};
@@ -722,6 +722,9 @@ fn audit_body(method: &Method, path: &str, content_type: Option<&str>, body: Vec
     if path.ends_with("/settings/logo") {
         return base64::engine::general_purpose::STANDARD.encode(&body);
     }
+    if is_ai_content_write(method, path) {
+        return ai_content_audit_body(&body);
+    }
     if body.is_empty() {
         return String::new();
     }
@@ -736,6 +739,80 @@ fn audit_body(method: &Method, path: &str, content_type: Option<&str>, body: Vec
         }
         Err(_) => format!("[REDACTED: non-JSON body, {} bytes]", body.len()),
     }
+}
+
+/// AI writes whose body is chat content: prompts, answers, titles, comments or approval replies.
+#[cfg(any(feature = "enterprise", test))]
+fn is_ai_content_write(method: &Method, path: &str) -> bool {
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let segments = match segments.as_slice() {
+        ["api", rest @ ..] if rest.get(1) == Some(&"ai") => rest,
+        all => all,
+    };
+    if segments.get(1) != Some(&"ai") {
+        return false;
+    }
+    matches!(
+        (method, &segments[2..]),
+        (
+            &Method::POST,
+            ["chats", "import"] | ["chats", "seeded"] | ["feedback"] | ["confirm", _]
+        ) | (&Method::PATCH, ["chats", _])
+    )
+}
+
+/// What the audit trail keeps of an AI content write: its ids, flags, numbers and sizes.
+#[cfg(any(feature = "enterprise", test))]
+fn ai_content_audit_body(body: &[u8]) -> String {
+    const MAX_BYTES: usize = 4096;
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(body) else {
+        return format!("[REDACTED: non-JSON body, {} bytes]", body.len());
+    };
+    let mut kept: serde_json::Map<String, serde_json::Value> = fields
+        .iter()
+        .map(|(name, value)| (name.clone(), content_free(name, value)))
+        .collect();
+    kept.insert("bytes".to_string(), body.len().into());
+    let text = serde_json::Value::Object(kept).to_string();
+    if text.len() <= MAX_BYTES {
+        return text;
+    }
+    serde_json::json!({"bytes": body.len(), "truncated": true}).to_string()
+}
+
+/// A field without its text: an id stays, a string becomes its length, a list its count and ids.
+#[cfg(any(feature = "enterprise", test))]
+fn content_free(name: &str, value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
+        Value::String(text) if is_audit_id(name, text) => value.clone(),
+        Value::String(text) => format!("[REDACTED: {} chars]", text.chars().count()).into(),
+        Value::Array(items) => {
+            let ids: Vec<Value> = items
+                .iter()
+                .filter_map(Value::as_object)
+                .flat_map(|item| {
+                    item.iter()
+                        .filter(|(key, v)| v.as_str().is_some_and(|text| is_audit_id(key, text)))
+                        .map(|(_, v)| v.clone())
+                })
+                .take(50)
+                .collect();
+            serde_json::json!({"count": items.len(), "ids": ids})
+        }
+        Value::Object(_) => "[REDACTED: object]".into(),
+    }
+}
+
+/// An id field holding an id-shaped value, which no sentence or secret-length text can pass for.
+#[cfg(any(feature = "enterprise", test))]
+fn is_audit_id(name: &str, value: &str) -> bool {
+    (name == "id" || name.ends_with("_id"))
+        && (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -1052,8 +1129,8 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
     response
 }
 
-/// The chat, confirm and cancel routes drive the assistant itself; `/{org}/mcp` checks each tool,
-/// and `agent_edits` checks the internal secret and the running turn.
+/// The chat, confirm, cancel and steer routes drive the assistant itself; `/{org}/mcp` checks each
+/// tool, and `agent_edits` checks the internal secret and the running turn.
 fn assistant_approval_exempt(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     matches!(
@@ -1061,7 +1138,7 @@ fn assistant_approval_exempt(path: &str) -> bool {
         [_org, "mcp"]
             | [_org, "ai", "chat" | "chat_stream"]
             | [_org, "ai", "confirm", _]
-            | [_org, "ai", "chats", _, "cancel"]
+            | [_org, "ai", "chats", _, "cancel" | "steer"]
             | ["v2", _org, "ai", "memory", "agent_edits"]
     )
 }
@@ -1523,6 +1600,7 @@ fn ai_chat_routes(router: Router) -> Router {
             "/{org_id}/ai/capabilities/test",
             post(ai::capabilities::test_capabilities),
         )
+        .route("/{org_id}/ai/events", get(ai::events::events))
         .route("/{org_id}/ai/chat", post(ai::chat::chat))
         .route("/{org_id}/ai/chat_stream", post(ai::chat::chat_stream))
         .route("/{org_id}/ai/feedback", post(ai::chat::feedback))
@@ -1547,8 +1625,16 @@ fn ai_chat_routes(router: Router) -> Router {
             post(ai::chat::cancel),
         )
         .route(
+            "/{org_id}/ai/chats/{session_id}/steer",
+            post(ai::chat::steer),
+        )
+        .route(
             "/{org_id}/ai/chats/{session_id}/branch",
             post(ai::branch::branch),
+        )
+        .route(
+            "/{org_id}/ai/chats/{session_id}/handoff_summary",
+            post(ai::handoff::handoff_summary),
         )
         .route(
             "/{org_id}/ai/chats/{session_id}/turns/{turn_id}/stream",
@@ -1694,16 +1780,23 @@ fn secrets_stream_suffix_routes() -> Router {
     with_secrets_stream_aliases(router, &SECRETS_STREAM_SUFFIXES)
 }
 
-#[rustfmt::skip]
-fn service_route_table() -> Router {
-    // Downtimes, Slack, search and service streams live in their own tables to keep this function under the line limit.
+/// The first route tables of `service_route_table`, in the order it mounted them.
+fn leading_route_tables() -> Router {
     let mut router = Router::new()
         .merge(downtime_routes())
         .merge(slack_routes())
         .merge(search_routes())
         .merge(secrets_stream_suffix_routes());
     router = public_dashboard_admin_routes(router);
+    router
+}
+
+#[rustfmt::skip]
+fn service_route_table() -> Router {
+    // Feature tables live in their own functions to keep this function under the line limit.
+    let mut router = Router::new().merge(leading_route_tables());
     router = router.merge(service_streams_routes());
+    router = router.merge(ai_factory_settings_routes());
     // Full UI configuration — authenticated counterpart of the unauthenticated
     // `/config` bootstrap in config_routes()
     router = router.route("/{org_id}/config", get(status::zo_config));
@@ -1718,6 +1811,14 @@ fn service_route_table() -> Router {
             post(users::add_user_to_org)
                 .put(users::update)
                 .delete(users::delete),
+        );
+    }
+    // The assistant is enterprise-only; OSS answers its typed refusal instead of a 404.
+    #[cfg(not(feature = "enterprise"))]
+    {
+        router = router.route(
+            "/{org_id}/ai/chats/{session_id}/handoff_summary",
+            post(openobserve_api_management::request::ai_oss::handoff_summary),
         );
     }
     #[cfg(feature = "enterprise")]
@@ -2481,35 +2582,7 @@ fn service_route_table() -> Router {
             .route("/{org_id}/ratelimit/role_list", get(ratelimit::list_role_ratelimit))
             .route("/{org_id}/ratelimit/update", put(ratelimit::update_ratelimit))
 
-            // AI
-            .route("/{org_id}/ai/toolsets", get(ai::toolsets::list).post(ai::toolsets::create))
-            .route("/{org_id}/ai/toolsets/_discover", post(ai::toolsets::discover))
-            .route("/{org_id}/ai/toolsets/_resync", post(ai::toolsets::resync))
-            .route("/{org_id}/ai/toolsets/prebuilt", get(ai::toolsets::prebuilt))
-            .route("/{org_id}/ai/toolsets/_list", get(ai::toolsets::list_for_agent))
-            .route("/{org_id}/ai/toolsets/{id}", get(ai::toolsets::get).put(ai::toolsets::update).patch(ai::toolsets::patch).delete(ai::toolsets::delete))
-            .route("/{org_id}/ai/toolsets/{id}/test", post(ai::toolsets::test))
-            .route("/{org_id}/ai/toolsets/{id}/memory", get(ai::memory::get_toolset_memory).put(ai::memory::update_toolset_memory))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions", get(ai::memory::list_toolset_memory_revisions))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}", get(ai::memory::get_toolset_memory_revision))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept", post(ai::memory::accept_toolset_memory_revision))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard", post(ai::memory::discard_toolset_memory_revision))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revert", post(ai::memory::revert_toolset_memory))
-            .route("/{org_id}/ai/memory/org", get(ai::memory::get_org_memory).put(ai::memory::update_org_memory))
-            .route("/{org_id}/ai/memory/org/revisions", get(ai::memory::list_org_memory_revisions))
-            .route("/{org_id}/ai/memory/org/revisions/{id}", get(ai::memory::get_org_memory_revision))
-            .route("/{org_id}/ai/memory/org/revisions/{id}/accept", post(ai::memory::accept_org_memory_revision))
-            .route("/{org_id}/ai/memory/org/revisions/{id}/discard", post(ai::memory::discard_org_memory_revision))
-            .route("/{org_id}/ai/memory/org/revert", post(ai::memory::revert_org_memory))
-            .route("/{org_id}/ai/memory/_resync", post(ai::memory::resync_memory))
-            .route("/{org_id}/ai/memory/pending", get(ai::memory::list_pending_memory_edits))
-            .route("/{org_id}/ai/memory/pending/accept", post(ai::memory::accept_pending_memory_edits))
-            .route("/{org_id}/ai/memory/pending/discard", post(ai::memory::discard_pending_memory_edits))
-            .route("/{org_id}/ai/memory/me", get(ai::memory::get_my_memory).put(ai::memory::update_my_memory).delete(ai::memory::delete_my_memory))
-            .route("/{org_id}/ai/memory/me/revisions", get(ai::memory::list_my_memory_revisions))
-            .route("/{org_id}/ai/memory/me/revisions/{id}", get(ai::memory::get_my_memory_revision))
-            .route("/{org_id}/ai/memory/me/revert", post(ai::memory::revert_my_memory))
-            .route("/v2/{org_id}/ai/memory/agent_edits", post(ai::memory::agent_edits))
+            .merge(ai_routes())
 
             // RE patterns
             .route("/{org_id}/re_patterns", get(re_pattern::list).post(re_pattern::save))
@@ -2952,6 +3025,41 @@ fn with_service_layers(router: Router) -> Router {
         }))
 }
 
+/// The assistant's toolset and memory routes.
+#[cfg(feature = "enterprise")]
+#[rustfmt::skip]
+fn ai_routes() -> Router {
+    Router::new()
+        .route("/{org_id}/ai/toolsets", get(ai::toolsets::list).post(ai::toolsets::create))
+        .route("/{org_id}/ai/toolsets/_discover", post(ai::toolsets::discover))
+        .route("/{org_id}/ai/toolsets/_resync", post(ai::toolsets::resync))
+        .route("/{org_id}/ai/toolsets/prebuilt", get(ai::toolsets::prebuilt))
+        .route("/{org_id}/ai/toolsets/_list", get(ai::toolsets::list_for_agent))
+        .route("/{org_id}/ai/toolsets/{id}", get(ai::toolsets::get).put(ai::toolsets::update).patch(ai::toolsets::patch).delete(ai::toolsets::delete))
+        .route("/{org_id}/ai/toolsets/{id}/test", post(ai::toolsets::test))
+        .route("/{org_id}/ai/toolsets/{id}/memory", get(ai::memory::get_toolset_memory).put(ai::memory::update_toolset_memory))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions", get(ai::memory::list_toolset_memory_revisions))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}", get(ai::memory::get_toolset_memory_revision))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept", post(ai::memory::accept_toolset_memory_revision))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard", post(ai::memory::discard_toolset_memory_revision))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revert", post(ai::memory::revert_toolset_memory))
+        .route("/{org_id}/ai/memory/org", get(ai::memory::get_org_memory).put(ai::memory::update_org_memory))
+        .route("/{org_id}/ai/memory/org/revisions", get(ai::memory::list_org_memory_revisions))
+        .route("/{org_id}/ai/memory/org/revisions/{id}", get(ai::memory::get_org_memory_revision))
+        .route("/{org_id}/ai/memory/org/revisions/{id}/accept", post(ai::memory::accept_org_memory_revision))
+        .route("/{org_id}/ai/memory/org/revisions/{id}/discard", post(ai::memory::discard_org_memory_revision))
+        .route("/{org_id}/ai/memory/org/revert", post(ai::memory::revert_org_memory))
+        .route("/{org_id}/ai/memory/_resync", post(ai::memory::resync_memory))
+        .route("/{org_id}/ai/memory/pending", get(ai::memory::list_pending_memory_edits))
+        .route("/{org_id}/ai/memory/pending/accept", post(ai::memory::accept_pending_memory_edits))
+        .route("/{org_id}/ai/memory/pending/discard", post(ai::memory::discard_pending_memory_edits))
+        .route("/{org_id}/ai/memory/me", get(ai::memory::get_my_memory).put(ai::memory::update_my_memory).delete(ai::memory::delete_my_memory))
+        .route("/{org_id}/ai/memory/me/revisions", get(ai::memory::list_my_memory_revisions))
+        .route("/{org_id}/ai/memory/me/revisions/{id}", get(ai::memory::get_my_memory_revision))
+        .route("/{org_id}/ai/memory/me/revert", post(ai::memory::revert_my_memory))
+        .route("/v2/{org_id}/ai/memory/agent_edits", post(ai::memory::agent_edits))
+}
+
 /// Registered in both builds so OSS answers the handlers' 403 enterprise-only stub, not a 404.
 #[rustfmt::skip]
 fn service_streams_routes() -> Router {
@@ -2959,6 +3067,17 @@ fn service_streams_routes() -> Router {
         .route("/{org_id}/service_streams/_analytics", get(service_streams::get_dimension_analytics))
         .route("/{org_id}/service_streams/_correlate", post(service_streams::correlate_streams))
         .route("/{org_id}/service_streams/_reset", delete(service_streams::reset_services))
+}
+
+/// The AI Factory settings document and dashboard definitions; both builds mount them so OSS answers 403, not 404.
+#[rustfmt::skip]
+fn ai_factory_settings_routes() -> Router {
+    Router::new()
+        .route(
+            "/{org_id}/ai_factory/settings",
+            get(ai_factory::settings::get_ai_factory_settings).put(ai_factory::settings::put_ai_factory_settings),
+        )
+        .route("/{org_id}/ai_factory/dashboards/{name}", get(ai_factory::dashboards::get_ai_factory_dashboard))
 }
 
 /// Routes that read customer data through search; the licence gate answers 429 while search is blocked.
@@ -3011,6 +3130,17 @@ fn search_routes_with(llm_eval: bool) -> Router {
             get(db_monitoring::handler::get_dbm_instance_metrics),
         )
         .route("/{org_id}/db_monitoring/badges", get(db_monitoring::handler::get_dbm_badges))
+        .route("/{org_id}/ai_factory/overview", get(ai_factory::handler::get_overview))
+        .route("/{org_id}/ai_factory/attribution", get(ai_factory::handler::get_attribution))
+        .route("/{org_id}/ai_factory/racks", get(ai_factory::handler::get_racks))
+        .route("/{org_id}/ai_factory/racks/{rack}", get(ai_factory::handler::get_rack))
+        .route("/{org_id}/ai_factory/hosts/{hostname}", get(ai_factory::handler::get_host))
+        .route("/{org_id}/ai_factory/gpus/{uuid}", get(ai_factory::handler::get_gpu))
+        .route("/{org_id}/ai_factory/workloads", get(ai_factory::handler::get_workloads))
+        .route("/{org_id}/ai_factory/workloads/{workload_id}", get(ai_factory::handler::get_workload))
+        .route("/{org_id}/ai_factory/tenants", get(ai_factory::handler::get_tenants))
+        .route("/{org_id}/ai_factory/tenants/{tenant_id}", get(ai_factory::handler::get_tenant))
+        .route("/{org_id}/ai_factory/incidents/{incident_id}/impact", get(ai_factory::handler::get_incident_impact))
         .route("/{org_id}/service_versions/compare", post(service_versions::compare));
     #[cfg(feature = "enterprise")]
     let router = {
@@ -4233,6 +4363,67 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn ai_factory_routes_answer_403_not_404_in_the_oss_build() {
+        let reads = Router::new()
+            .route(
+                "/{org_id}/ai_factory/overview",
+                get(ai_factory::handler::get_overview),
+            )
+            .route(
+                "/{org_id}/ai_factory/racks/{rack}",
+                get(ai_factory::handler::get_rack),
+            )
+            .route(
+                "/{org_id}/ai_factory/incidents/{incident_id}/impact",
+                get(ai_factory::handler::get_incident_impact),
+            );
+        for (app, method, uri) in [
+            (
+                reads.clone(),
+                Method::GET,
+                "/default/ai_factory/overview?start=1&end=2",
+            ),
+            (
+                reads.clone(),
+                Method::GET,
+                "/default/ai_factory/racks/r1?start=1&end=2",
+            ),
+            (
+                reads,
+                Method::GET,
+                "/default/ai_factory/incidents/i1/impact",
+            ),
+            (
+                ai_factory_settings_routes(),
+                Method::GET,
+                "/default/ai_factory/settings",
+            ),
+            (
+                ai_factory_settings_routes(),
+                Method::PUT,
+                "/default/ai_factory/settings",
+            ),
+            (
+                ai_factory_settings_routes(),
+                Method::GET,
+                "/default/ai_factory/dashboards/facility",
+            ),
+        ] {
+            let what = format!("{method} {uri}");
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("user_id", "root@example.com")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            let response = app.oneshot(req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{what}");
+        }
+    }
+
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn a_bad_body_or_query_is_404_while_slack_is_off() {
@@ -4435,6 +4626,59 @@ mod tests {
 
     fn audited(method: Method, path: &str, body: &str) -> String {
         audit_body(&method, path, None, body.as_bytes().to_vec())
+    }
+
+    #[test]
+    fn ai_chat_content_never_reaches_the_audit_body_but_its_ids_do() {
+        const MARK: &str = "zq-marker-7731";
+        let cases = [
+            (
+                Method::POST,
+                "default/ai/chats/import",
+                serde_json::json!({"chats": [{
+                    "client_id": "c-1", "title": MARK, "origin": "none", "created": 1,
+                    "turns": [{"turn_id": "t-1", "user": {"text": MARK},
+                        "frames": [{"type": "message_delta", "content": MARK}]}],
+                }]}),
+                vec!["c-1"],
+            ),
+            (
+                Method::POST,
+                "api/default/ai/chats/seeded",
+                serde_json::json!({"session_id": "s-1", "title": MARK, "agent_type": "o2-ai",
+                    "origin": "logs", "turns": [{"user": {"text": MARK}}]}),
+                vec!["s-1"],
+            ),
+            (
+                Method::PATCH,
+                "default/ai/chats/s-1",
+                serde_json::json!({"title": MARK, "pinned": true}),
+                vec!["\"pinned\":true"],
+            ),
+            (
+                Method::POST,
+                "default/ai/feedback",
+                serde_json::json!({"session_id": "s-1", "turn_id": "t-1", "rating": "thumbs_down",
+                    "comment": MARK, "message": {"content": MARK}}),
+                vec!["s-1", "t-1"],
+            ),
+            (
+                Method::POST,
+                "default/ai/confirm/s-1",
+                serde_json::json!({"id": "apr_1", "approved": false, "reply": MARK,
+                    "items": ["x-1"]}),
+                vec!["apr_1", "\"approved\":false"],
+            ),
+        ];
+        for (method, path, body, kept) in cases {
+            let stored = audited(method.clone(), path, &body.to_string());
+            assert!(!stored.contains(MARK), "{method} {path}: {stored}");
+            for id in kept {
+                assert!(stored.contains(id), "{method} {path} lost {id}: {stored}");
+            }
+        }
+        let other = audited(Method::GET, "default/ai/chats/s-1", r#"{"title":"kept"}"#);
+        assert!(other.contains("kept"), "{other}");
     }
 
     #[test]
@@ -6188,6 +6432,7 @@ mod tests {
             "/default/ai/chat_stream",
             "/default/ai/confirm/s1",
             "/default/ai/chats/s1/cancel",
+            "/default/ai/chats/s1/steer",
             "/mcp/ai/chat",
             "/default/mcp",
             "/default/mcp/",

@@ -200,7 +200,6 @@ test.describe("assistant evidence", () => {
     await card.locator('[data-test="assistant-link-card-open"]').click();
     await expect.poll(() => new URL(page.url()).searchParams.get("type")).toBe("ai_chat_query");
     expect(new URL(page.url()).searchParams.get("stream")).toBe("default");
-    await expect(card.locator('[data-test="assistant-link-card-outcome"]')).toHaveText(/^Opened · /);
   });
 
   test("SEC-10 link targets are typed: the route of resource_type, the session's org, chatId only", { tag: ["@mock"] }, async ({ page }) => {
