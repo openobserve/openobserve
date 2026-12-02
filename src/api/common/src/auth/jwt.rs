@@ -170,11 +170,11 @@ pub async fn process_token(
         }
 
         // Deduplicate source_orgs by org name to avoid duplicate key errors
-        // when user has multiple LDAP groups mapping to same org
-        if !source_orgs.is_empty() {
-            let mut seen_orgs = std::collections::HashSet::new();
-            source_orgs.retain(|org| seen_orgs.insert(org.name.clone()));
-        }
+        // when user has multiple LDAP groups mapping to same org. A user can
+        // belong to both the admin and the user bridge group of one org, and
+        // the claim order is arbitrary, so the strongest role has to win
+        // instead of the first one seen.
+        dedupe_source_orgs_by_strongest_role(&mut source_orgs);
 
         // Assign users custom roles in RBAC
         // Only use custom role mapping if we have custom roles to assign
@@ -211,7 +211,7 @@ pub async fn process_token(
             let existing_db_user = db_user;
             let existing_orgs = existing_db_user.organizations;
             let mut orgs_removed = Vec::new();
-            let mut orgs_role_changed = HashMap::new();
+            let mut orgs_role_changed: HashMap<String, (UserRole, UserOrg)> = HashMap::new();
             let mut orgs_added = Vec::new();
 
             let mut write_tuples = Vec::new();
@@ -234,8 +234,14 @@ pub async fn process_token(
                 {
                     Some(src_org) => {
                         if src_org.role != existing_org.role {
-                            // The role has changed for this organization
-                            orgs_role_changed.insert(existing_org.role.to_string(), src_org);
+                            // The role has changed for this organization. Key by
+                            // org, not by the old role: several orgs can change
+                            // away from the same old role, and keying by role
+                            // silently dropped all but one of them.
+                            orgs_role_changed.insert(
+                                existing_org.name.clone(),
+                                (existing_org.role.clone(), src_org.clone()),
+                            );
                         }
                     }
                     None => {
@@ -308,7 +314,7 @@ pub async fn process_token(
                     }
                 }
             }
-            for (existing_role, org) in orgs_role_changed {
+            for (existing_role, org) in orgs_role_changed.into_values() {
                 match users::update_user(
                     &org.name,
                     &user_email,
@@ -324,10 +330,21 @@ pub async fn process_token(
                 )
                 .await
                 {
-                    Ok(_) => {
-                        log::info!("User update for the organization {}", org.name);
+                    Ok(response) => {
+                        // `update_user` returns 400 in an `Ok` for identities that
+                        // are managed by the claim source (external users), so a
+                        // successful result is not proof that the role was stored.
+                        if response.status().is_success() {
+                            log::info!("User update for the organization {}", org.name);
+                        } else {
+                            log::warn!(
+                                "Role update for user {user_email} in organization {} was not stored ({})",
+                                org.name,
+                                response.status()
+                            );
+                        }
                         delete_tuples.push(get_user_role_deletion_tuple(
-                            &existing_role,
+                            &existing_role.to_string(),
                             &user_email,
                             &org.name,
                         ));
@@ -436,6 +453,53 @@ pub async fn process_token(
             }
         }
     }
+}
+
+/// Rank of an org role when the same org appears more than once in an SSO
+/// claim. Roles outside the org hierarchy (service account, SRE agent) have no
+/// rank, so a conflicting claim never promotes them.
+#[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+fn org_role_rank(role: &UserRole) -> Option<u8> {
+    match role {
+        UserRole::User => Some(1),
+        UserRole::Viewer => Some(2),
+        UserRole::Editor => Some(3),
+        UserRole::Admin => Some(4),
+        _ => None,
+    }
+}
+
+/// Collapse duplicate orgs of one SSO claim into a single entry per org, keeping
+/// the first position and the strongest role. Group order in the claim is
+/// arbitrary (Directory returns it in no defined order), so picking the first
+/// entry would silently downgrade a user who is in both the admin and the user
+/// bridge group of an org.
+#[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+fn dedupe_source_orgs_by_strongest_role(source_orgs: &mut Vec<UserOrg>) {
+    if source_orgs.is_empty() {
+        return;
+    }
+
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut deduped: Vec<UserOrg> = Vec::with_capacity(source_orgs.len());
+    for org in source_orgs.drain(..) {
+        match seen.get(&org.name) {
+            Some(&index) => {
+                if let (Some(incoming), Some(current)) = (
+                    org_role_rank(&org.role),
+                    org_role_rank(&deduped[index].role),
+                ) && incoming > current
+                {
+                    deduped[index].role = org.role;
+                }
+            }
+            None => {
+                seen.insert(org.name.clone(), deduped.len());
+                deduped.push(org);
+            }
+        }
+    }
+    *source_orgs = deduped;
 }
 
 #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
@@ -1620,6 +1684,61 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    fn user_org(name: &str, role: UserRole) -> UserOrg {
+        UserOrg {
+            name: name.to_string(),
+            org_name: name.to_string(),
+            role,
+            token: String::new(),
+            rum_token: None,
+        }
+    }
+
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[test]
+    fn test_dedupe_source_orgs_keeps_strongest_role() {
+        // The same org claimed with both roles must resolve to the stronger one,
+        // whatever order the directory returned the groups in.
+        for mut orgs in [
+            vec![
+                user_org("prod1", UserRole::User),
+                user_org("prod1", UserRole::Admin),
+            ],
+            vec![
+                user_org("prod1", UserRole::Admin),
+                user_org("prod1", UserRole::User),
+            ],
+        ] {
+            dedupe_source_orgs_by_strongest_role(&mut orgs);
+            assert_eq!(orgs.len(), 1);
+            assert_eq!(orgs[0].role, UserRole::Admin);
+        }
+    }
+
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[test]
+    fn test_dedupe_source_orgs_keeps_first_position() {
+        let mut orgs = vec![
+            user_org("dev1", UserRole::User),
+            user_org("prod1", UserRole::User),
+            user_org("dev1", UserRole::Editor),
+        ];
+        dedupe_source_orgs_by_strongest_role(&mut orgs);
+        let names: Vec<&str> = orgs.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(names, ["dev1", "prod1"]);
+        assert_eq!(orgs[0].role, UserRole::Editor);
+        assert_eq!(orgs[1].role, UserRole::User);
+    }
+
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[test]
+    fn test_dedupe_source_orgs_ignores_empty() {
+        let mut orgs: Vec<UserOrg> = vec![];
+        dedupe_source_orgs_by_strongest_role(&mut orgs);
+        assert!(orgs.is_empty());
+    }
 
     #[test]
     fn test_format_role_name_only() {
