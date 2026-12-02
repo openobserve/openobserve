@@ -74,8 +74,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="min-w-0"
       data-test="ai-memory-readonly"
       :class="{
-        'rounded-default border-border-default bg-surface-subtle h-28 overflow-x-hidden overflow-y-auto border p-2':
-          compact,
+        'rounded-default border-border-default max-h-28 overflow-x-hidden overflow-y-auto border p-2':
+          compact && memory.content,
       }"
     >
       <div
@@ -137,12 +137,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="ai-memory-text"
         />
         <p
-          v-if="compact"
+          v-if="compact && showSizeHint"
           class="-mt-1 text-xs"
-          :class="[
-            overLimit ? 'text-status-error-text' : 'text-text-secondary',
-            { invisible: !showSizeHint },
-          ]"
+          :class="overLimit ? 'text-status-error-text' : 'text-text-secondary'"
           data-test="ai-memory-size"
         >
           {{ sizeHint }}
@@ -196,7 +193,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </span>
           <OButton
             v-if="!embedded"
-            size="sm"
+            :size="compact ? 'xs' : 'sm'"
             :variant="compact ? 'outline' : 'primary'"
             type="submit"
             :disabled="overLimit"

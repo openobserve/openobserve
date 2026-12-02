@@ -301,7 +301,8 @@ pub(super) async fn ingest_reporting_data(
         {
             // `write_failed` and not `code`: a storage failure returns 200 here,
             // so treating that as delivered would drop usage records silently.
-            Ok(resp) if resp.code == 200 && !resp.write_failed => {
+            // Dropped records also return 200; the gRPC path already answers them 207.
+            Ok(resp) if resp.code == 200 && !resp.write_failed && dropped(&resp).is_none() => {
                 log::debug!(
                     "[SELF-REPORTING] ReportingData successfully ingested to stream {org_id}/{stream_name}"
                 );
@@ -313,7 +314,8 @@ pub(super) async fn ingest_reporting_data(
                 let err = error.map_or_else(
                     |e| e.to_string(),
                     |resp| {
-                        resp.error
+                        dropped(&resp)
+                            .or(resp.error)
                             .unwrap_or_else(|| "write to storage failed".to_string())
                     },
                 );
@@ -466,11 +468,43 @@ async fn lookup_org_names(org_ids: impl Iterator<Item = &str>) -> HashMap<String
     names
 }
 
+/// Why an accepted ingest stored fewer records than it was given, as the gRPC reply's 207 does.
+fn dropped(resp: &ingestion::IngestionResponse) -> Option<String> {
+    let failed: u32 = resp.status.iter().map(|s| s.status.failed).sum();
+    (failed > 0).then(|| {
+        let reasons: Vec<&str> = resp
+            .status
+            .iter()
+            .map(|s| s.status.error.as_str())
+            .filter(|e| !e.is_empty())
+            .collect();
+        format!("{failed} records were not stored: {}", reasons.join("; "))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::{search::SearchEventContext, stream::StreamType};
 
     use super::*;
+
+    #[test]
+    fn an_ingest_that_dropped_records_is_not_delivered() {
+        let status = |failed, error: &str| {
+            let mut s = ingestion::StreamStatus::new("_o2_ai_chat_events");
+            s.status.successful = 4 - failed;
+            s.status.failed = failed;
+            s.status.error = error.to_string();
+            s
+        };
+        let resp = |s| ingestion::IngestionResponse::new(200, vec![s]);
+        assert!(dropped(&resp(status(0, ""))).is_none());
+        let why = dropped(&resp(status(4, "too many columns"))).unwrap();
+        assert!(
+            why.contains("4 records") && why.contains("too many columns"),
+            "{why}"
+        );
+    }
 
     #[test]
     fn test_aggregation_sums_dropped_records_and_averages_queue_wait() {

@@ -34,6 +34,8 @@ mod agent_signals;
 mod ai_actions_reaper;
 #[cfg(feature = "enterprise")]
 mod ai_chat_retention;
+#[cfg(feature = "enterprise")]
+mod ai_factory;
 mod alert_eval_ledger_reaper;
 mod alert_group_reaper;
 mod alert_lease_sweep;
@@ -785,10 +787,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
     if get_o2_config().downtimes.enabled {
         tokio::task::spawn(db::downtimes::watch());
     }
-    // Synthetics config caches (checks, locations, probe tokens, agents) live on
-    // every node, so every node must hear invalidations — including routers,
-    // which serve the probe auth path.
-    tokio::task::spawn(infra::coordinator::synthetics::watch());
+    // Single-role routers returned above; the check cache loads after this subscription opens.
+    infra::coordinator::synthetics::init().await?;
     // Every node watches: API nodes serve the screens an admin reloads after editing a rotation.
     #[cfg(feature = "enterprise")]
     if get_o2_config().oncall.enabled {
@@ -877,18 +877,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         });
     }
 
-    // pipeline not used on compactors
-    if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() || LOCAL_NODE.is_scheduler() {
-        tokio::task::spawn(openobserve_core::pipeline::db::watch());
-    } else {
-        // On nodes that do not run the heavy pipeline watch (e.g. routers), still maintain
-        // PIPELINE_ID_TO_ORG so HTTP handlers can perform cross-org IDOR checks in O(1).
-        tokio::task::spawn(openobserve_core::pipeline::db::watch_id_to_org());
-    }
-
-    // Dashboard id->org cache: maintained on every node type so HTTP handlers (e.g.
-    // timed annotations) can perform cross-org IDOR checks in O(1).
-    tokio::task::spawn(db::dashboards::watch_id_to_org());
+    cache_module_summaries().await;
 
     #[cfg(feature = "enterprise")]
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() {
@@ -1059,6 +1048,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // enterprise-only, but this rollup works on ordinary database spans and is
     // identical in both builds (design §5/§7).
     tokio::task::spawn(db_monitoring::run());
+    #[cfg(feature = "enterprise")]
+    tokio::task::spawn(ai_factory::run());
     #[cfg(feature = "enterprise")]
     tokio::task::spawn(incidents::run());
     // Register enterprise callbacks before durable consumers and scheduler startup.
@@ -1760,6 +1751,23 @@ pub async fn init() -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// Called after the single-role router return: a router proxies API calls and reads none of these.
+async fn cache_module_summaries() {
+    // Ingesters, queriers and schedulers also compile pipelines from its events.
+    openobserve_core::pipeline::db::cache_refs_and_watch()
+        .await
+        .expect("pipeline refs cache failed");
+    db::dashboards::cache()
+        .await
+        .expect("dashboards cache failed");
+    infra::table::alert_composites::cache::init()
+        .await
+        .expect("composite alerts cache failed");
+    infra::table::anomaly_detection::config::cache::init()
+        .await
+        .expect("anomaly detection config cache failed");
+}
+
 /// Follows the `scheduler::run` election, never holds one; a failed read fails CLOSED.
 #[cfg(feature = "enterprise")]
 async fn anomaly_holds_job_cluster_claim() -> bool {
@@ -1870,11 +1878,6 @@ pub async fn init_deferred() -> Result<(), anyhow::Error> {
     openobserve_core::pipeline::db::cache(wait_for_initialization)
         .await
         .expect("Pipeline cache failed");
-
-    // Lightweight dashboard id->org cache for cross-org IDOR checks. Runs on every node.
-    db::dashboards::cache_id_to_org()
-        .await
-        .expect("Dashboard id->org cache failed");
 
     Ok(())
 }

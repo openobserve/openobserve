@@ -57,10 +57,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="pt-2"
         @ask="(prompt) => launcher?.send(prompt)"
         @open-chat="openChat"
-        @view-all="viewAllOpen = true"
       />
     </div>
-    <AssistantChatSearch v-model:open="viewAllOpen" mode="rail" />
   </section>
 </template>
 
@@ -69,7 +67,6 @@ import { computed, defineAsyncComponent, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 
-import AssistantChatSearch from "@/components/ai-assistant/history/AssistantChatSearch.vue";
 import AssistantLauncher from "@/components/ai-assistant/welcome/AssistantLauncher.vue";
 import AssistantNewChatBelow from "@/components/ai-assistant/welcome/AssistantNewChatBelow.vue";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
@@ -98,7 +95,6 @@ const StarterPackOffer = defineAsyncComponent(
 );
 const packsShown = computed(() => STARTER_PACKS_ENABLED && !!org.value && !offReason.value);
 const launcher = ref<InstanceType<typeof AssistantLauncher> | null>(null);
-const viewAllOpen = ref(false);
 const route = useRoute();
 const router = useRouter();
 

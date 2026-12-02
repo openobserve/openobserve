@@ -325,6 +325,26 @@ describe("B-06 capabilities", () => {
     expect(cap(none.handle)).not.toHaveProperty("toolsets");
   });
 
+  it("marks a role that may list its chats, and only when the server says so", async () => {
+    const reads = setup({ b06: { can_chat: false, can_read_history: true } as never });
+    await flushPromises();
+    expect(cap(reads.handle).canReadHistory).toBe(true);
+    const silent = setup({ b06: { can_chat: false } as never });
+    await flushPromises();
+    expect(cap(silent.handle)).not.toHaveProperty("canReadHistory");
+  });
+
+  it("takes whether the caller may read shares from the server", async () => {
+    for (const [read, expected] of [
+      [false, "no"],
+      [true, "yes"],
+    ] as const) {
+      const { handle } = setup({ b06: { can_chat: true, can_read_shares: read } as never });
+      await flushPromises();
+      expect(cap(handle).canShareRead).toBe(expected);
+    }
+  });
+
   it("reads the server's unreachable health as down, so the gate says unhealthy", async () => {
     const { handle } = setup({ b06: { can_chat: true, health: { status: "unreachable" } } });
     await flushPromises();

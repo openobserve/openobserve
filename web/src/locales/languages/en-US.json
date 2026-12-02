@@ -2161,7 +2161,8 @@
     "trialChoosePlanToast": "Choose a plan on this page to keep using {product}.",
     "trialFlyoutNote": "Your trial has ended. Pages with a lock need a plan.",
     "linkedAccounts": "Linked accounts",
-    "fleet": "Fleet management"
+    "fleet": "Fleet management",
+    "aiFactory": "AI Factory"
   },
   "profiles": {
     "title": "Profiles",
@@ -15800,7 +15801,6 @@
     "linkUrlPlaceholder": "https://…",
     "rowsFormatPlaceholder": "e.g. {'{'}level{'}'} {'{'}message{'}'}",
     "insertVariable": "Insert variable",
-    "moreVariables": "+{count} more",
     "viewAlertLinkLabel": "View in OpenObserve",
     "variableAlertUrlLabelDescription": "Label of the main link, for example \"View logs\"",
     "variableAlertDetailUrlDescription": "Link to the page of the alert that sent this message. Empty when the main link already opens that page.",
@@ -15858,7 +15858,6 @@
     "previewSeveritySingle": "Single-level (no level)",
     "previewEmptyTitle": "Preview will appear here",
     "unknownVariables": "Unknown variables",
-    "emptyVariables": "Empty for {kind}: {names}",
     "channelSlack": "Slack",
     "channelTeamsAdaptiveCard": "Teams (Adaptive Card)",
     "channelTeamsMessageCard": "Teams (MessageCard)",
@@ -15878,16 +15877,34 @@
     "testSendSuccess": "Test message sent",
     "testSendRateLimited": "Too many test-sends — please wait a moment and try again",
     "testSendNoDestination": "Select a destination first",
-    "appliesTo": "Applies to",
     "appliesToAll": "All kinds",
-    "appliesToAny": "Any kind",
-    "allKindsNotice": "Templates that apply to every kind: {count}. Their destinations also use them for anomaly, synthetics, on-call, downtime and incident messages. Review them.",
-    "allKindsNoticeReview": "Review",
-    "appliesToInferred": "Inferred from the variables in the body",
-    "appliesToManual": "Chosen by you",
-    "appliesToReset": "Reset to inferred",
-    "appliesToAllHint": "No kind is ticked, so this template applies to all kinds.",
     "previewKind": "Kind",
+    "previewAs": "Preview as",
+    "previewKindNotUsed": "{kind} · not used",
+    "previewKindNotUsedNote": "{kind} messages on these destinations do not use this template. They use prebuilt_default unless an override is set.",
+    "searchVariables": "Search variables",
+    "commonVariables": "Common:",
+    "variableSearchHint": "Type {'{'} in the title or body to search every variable.",
+    "emptyForKind": "empty for {kind}",
+    "noVariablesMatch": "No variable matches",
+    "variableGroupCount": "{group} ({count})",
+    "variableTabAll": "All",
+    "pickerTabHint": "Samples for {kind}. The tab does not change \"{previewAs}\".",
+    "previewAsHintAll": "This template is used for every kind. \"Preview as\" only changes the sample data.",
+    "previewAsHintLimited": "\"Preview as\" only changes the sample data. See the note on the left for the kinds that use this template.",
+    "emptyVariablesSummary": "{count} variable in the title or body is empty for {kind}: {names}. | {count} variables in the title or body are empty for {kind}: {names}.",
+    "emptyVariablesMore": "{names} and {count} more",
+    "showAll": "Show all",
+    "showLess": "Show less",
+    "limitedNote": "Limited to {kinds}. On its destinations, {skipped} messages use prebuilt_default, unless an override is set. Alert messages still use this template.",
+    "limitedNoteAlertOnly": "Limited to {kinds}. Alert messages on its destinations still use this template.",
+    "limitedChip": "Limited: {kinds}",
+    "useForAllKinds": "Use for all kinds",
+    "useForAllKindsTitle": "Use this template for all kinds?",
+    "useForAllKindsMessage": "After you save, its destinations use this template for every kind, unless an override is set.",
+    "useForAllKindsWebhook": "A webhook destination without a payload format can send legacy JSON for anomaly, synthetics, on-call or downtime messages that now use the built-in template. After this change, it sends this template for those messages, unless an override is set.",
+    "useForAllKindsPending": "This template will apply to every kind after you save.",
+    "prebuiltChannelBadgeHint": "Built-in. Used for alert messages. Other kinds on its destinations use prebuilt_default, unless an override is set.",
     "previewForbidden": "You do not have permission to preview templates",
     "previewFailed": "Preview failed: {message}",
     "severityFailed": "Failed",
@@ -24854,6 +24871,7 @@
       "assistantComposerNewline": "New line",
       "assistantComposerRecall": "Recall previous prompt",
       "assistantComposerSend": "Send message",
+      "assistantComposerSendWindow": "Send in a floating window",
       "assistantGoToAnswer": "Go to the latest answer",
       "assistantHistory": "Open chats",
       "assistantOpen": "Open {product}",
@@ -36357,10 +36375,26 @@
         "offline": "Offline · draft kept",
         "busyFor": "Busy · send again in {s} s",
         "pasteInline": "Paste into the message",
-        "enterQueues": "Answer running · Enter queues this"
+        "enterQueues": "Answer running · Enter queues · {mod} Enter sends now",
+        "steerOff": "Decide above to continue · {mod} Enter is off while a decision waits",
+        "enterQueuesAttached": "Answer running · With an attachment, {mod} Enter queues too"
       },
       "queuedSentence": "Your next message is sent when this answer finishes.",
-      "queuedAlreadySentence": "One message is already queued."
+      "queuedAlreadySentence": "One message is already queued.",
+      "queue": {
+        "waiting": "Queued · sent when this answer finishes",
+        "held": "Held · you stopped the answer",
+        "send": "Send {count}",
+        "editItem": "Edit queued message {n}",
+        "removeItem": "Remove queued message {n}",
+        "removed": "Removed from the queue",
+        "full": "The queue holds 5 messages. Remove one or wait for this answer.",
+        "tooLong": "A message here holds 2,000 characters at most."
+      },
+      "steer": {
+        "queuedInstead": "Queued instead. It goes when this answer finishes.",
+        "limit": "Too many messages for this answer. Try again in a moment."
+      }
     },
     "consent": {
       "aMember": "a member",
@@ -36581,7 +36615,6 @@
       "addedAnnounce": "Added to chat, {count} item | Added to chat, {count} items",
       "addedBehindCard": "Added to chat. Answer the pending question to send.",
       "addedToDraft": "Added to your message. Press Send when ready.",
-      "addedToast": "Added to chat",
       "ask": "Ask {product}",
       "assistant": "@:{'brand.askAutobot'}",
       "buildFailed": "Couldn't prepare this request",
@@ -36795,7 +36828,8 @@
       },
       "run_limit_member": {
         "action": "Show running chats",
-        "title": "{n} chats are running or waiting for you. Your message wasn't sent."
+        "title": "{n} chats are running or waiting for you. Your message wasn't sent.",
+        "titleWaiting": "Approvals waiting for you: {n}. Approve or deny one to continue."
       },
       "run_limit_org": {
         "action": "Retry",
@@ -37296,7 +37330,6 @@
       "cantOpen": "Can't open this here",
       "fromAnswer": "Link in the answer",
       "groupName": "{title}, {details}",
-      "id": "ID {id}",
       "more": "More link actions",
       "newTab": "Open in new tab",
       "open": {
@@ -37310,15 +37343,20 @@
         "incidents": "Open incidents",
         "pipeline": "Open pipeline “{name}”",
         "pipelines": "Open pipelines",
-        "trace": "Open trace {id}",
         "services": "Open services",
         "service": "Open service “{name}”",
         "ingestion": "Open data sources",
         "home": "Back to Home"
       },
       "openAction": "Open",
-      "opened": "Opened · {time}",
       "openIn": "Open in {explorer}",
+      "openUnnamed": {
+        "alert": "Open alert",
+        "dashboard": "Open dashboard",
+        "incident": "Open incident",
+        "service": "Open service",
+        "trace": "Open trace"
+      },
       "redacted": "A linked view (details hidden)",
       "unsupported": "This destination isn't supported in this version"
     },
@@ -37859,7 +37897,11 @@
       "popOut": "Floating window"
     },
     "tray": {
-      "close": "Close {title}"
+      "close": "Close {title}",
+      "label": "Minimized chats",
+      "toggle": "{count} minimized chat | {count} minimized chats",
+      "updated": "{time} ago",
+      "heading": "Minimized chats ({count})"
     },
     "window": {
       "dropSidebar": "Pin as sidebar",
@@ -37996,7 +38038,9 @@
         "more": "More actions",
         "newChat": "New chat",
         "openAs": "Open as"
-      }
+      },
+      "copyForAgent": "Copy for coding agent",
+      "copyForAgentBusy": "Wait for the answer to finish"
     },
     "toolsets": {
       "add": "New toolset",
@@ -38083,7 +38127,7 @@
     "transcript": {
       "answerName": "{agent}, answer to {prompt}",
       "earlierCount": "{count} earlier message | {count} earlier messages",
-      "followUps": "Follow-ups",
+      "followUps": "Suggested follow-ups",
       "name": "Conversation with {product}",
       "showEarlier": "Show earlier messages",
       "turnLabel": "Turn {n}: {prompt}"
@@ -38189,7 +38233,8 @@
         "ask": "Ask",
         "inputName": "Ask {product}",
         "recentThreads": "Recent chats",
-        "askEmpty": "Type a question or attach an image to ask"
+        "askEmpty": "Type a question or attach an image to ask",
+        "askInWindow": "Ask in a floating window"
       },
       "prefill": {
         "append": "Append",
@@ -38270,7 +38315,9 @@
         }
       },
       "viewAll": "View all",
-      "whatCanYouDo": "What can you do?"
+      "whatCanYouDo": "What can you do?",
+      "capabilities": "What @:{'brand.autobot'} can help with",
+      "tagline": "I'm {product}. I can write your {sql}, {vrl} and {promql}, and walk you through your logs, traces, metrics and incidents."
     },
     "rca": {
       "tag": "Incident analysis",
@@ -38377,6 +38424,48 @@
       "meta": "{range} · {series}",
       "name": "{title}, {series}",
       "legend": "Series"
+    },
+    "steer": {
+      "sent": "Sent · the agent reads it at its next step",
+      "read": "Read by the agent",
+      "unread": "Not read · moved to the queue",
+      "pending": "Not read yet · the agent sees it with your next message"
+    },
+    "codingAgent": {
+      "title": "Copy for coding agent",
+      "mode": "What to copy",
+      "summary": "Summary prompt",
+      "full": "Full conversation",
+      "generating": "Generating summary…",
+      "partial": "Summarised the last {used} of {total} turns",
+      "partialCut": "Summarised part of the newest turn; it is too long to include whole",
+      "disclaimer": "Experimental. Check the text before you paste it. Secrets show as [redacted].",
+      "copy": "Copy to clipboard",
+      "copied": "Copied",
+      "copyManually": "Couldn't copy. Select the text and press {keys}.",
+      "unsaved": "Only saved chats can be summarised. Pick Full conversation instead.",
+      "summaryIdle": "The AI writes a short prompt from this chat. It runs only when you ask.",
+      "generate": "Generate summary",
+      "regenerate": "Regenerate"
+    },
+    "walkthrough": {
+      "show": "Show agent walkthrough",
+      "hide": "Hide agent walkthrough",
+      "title": "Agent walkthrough",
+      "close": "Close agent walkthrough",
+      "results": "Results",
+      "items": "{count} item | {count} items",
+      "showAll": "Show all {count}",
+      "openStreams": "Open in Streams",
+      "openAlert": "Open alert",
+      "openDashboard": "Open dashboard",
+      "openIncident": "Open incident",
+      "alert": "Alert",
+      "dashboard": "Dashboard",
+      "incident": "Incident",
+      "details": "Details",
+      "repeated": "×{count}",
+      "repeatedName": "{count} times in a row"
     }
   },
   "llmObservability": {
@@ -38518,6 +38607,396 @@
       "off": "The AI cannot change this memory."
     },
     "notesHint": "The AI reads org memory and every toolset's memory in every chat, even when it doesn't use that toolset."
+  },
+  "aiFactory": {
+    "title": "AI Factory",
+    "subtitle": "Power, GPUs, workloads and tenants of the factory",
+    "tabs": {
+      "overview": "Overview",
+      "fleet": "Fleet",
+      "workloads": "Workloads",
+      "facility": "Facility",
+      "gpuFleet": "GPU Fleet",
+      "fabric": "Fabric",
+      "computeTrays": "Compute Trays",
+      "tenants": "Tenants",
+      "settings": "Settings"
+    },
+    "dashboardLinks": {
+      "title": "Open in",
+      "energy": "Facility: energy and PUE"
+    },
+    "common": {
+      "notMeasured": "not measured",
+      "dataTo": "data to {time}",
+      "dataToUnknown": "data time unknown",
+      "lagSeconds": "{seconds} s behind",
+      "sourceRaw": "Read from raw series for this entity only",
+      "clamped": "Range limited to the last few hours for raw reads",
+      "loading": "Loading…",
+      "loadFailed": "Could not load AI Factory data",
+      "retry": "Retry",
+      "back": "Back",
+      "close": "Close",
+      "tenant": "Tenant",
+      "allTenants": "All tenants",
+      "none": "None",
+      "gpus": "GPUs",
+      "gpuHours": "GPU-hours",
+      "hosts": "Hosts",
+      "racks": "Racks",
+      "workloads": "Workloads",
+      "tenants": "Tenants",
+      "incidents": "Incidents",
+      "logs": "Logs",
+      "metrics": "Metrics",
+      "openInSettings": "Open Settings",
+      "add": "Add",
+      "remove": "Remove",
+      "save": "Save settings",
+      "reset": "Discard changes",
+      "saved": "Settings saved",
+      "state": "State",
+      "model": "Model",
+      "rack": "Rack",
+      "host": "Host",
+      "gpu": "GPU",
+      "workload": "Workload",
+      "kind": "Kind",
+      "energy": "Energy",
+      "power": "Power",
+      "temperature": "Temperature",
+      "xid": "XID events"
+    },
+    "states": {
+      "fault": "Fault",
+      "throttled": "Throttled",
+      "idle": "Idle",
+      "productive": "Productive"
+    },
+    "missing": {
+      "title": "Some values are not measured",
+      "site_meter": "No site meter is configured, so site power and facility overhead are not measured.",
+      "cooling_meters": "No cooling meters are configured, so cooling power is not measured.",
+      "site_readings": "The site meter has no readings in this range, so site power and facility overhead are not measured.",
+      "cooling_readings": "The cooling meters have no readings in this range, so cooling power is not measured.",
+      "energy_price": "No energy price is configured, so energy cost is not shown.",
+      "rate_cards": "No rate cards are configured, so revenue is not shown.",
+      "slas": "No SLAs are configured, so SLA attainment and exposure are not shown.",
+      "pue": "PUE is not measured, so energy cost per 1M tokens is not shown. It needs the site meter and rack power on every GPU rack.",
+      "rollup": "The rollup has not produced data for this range yet.",
+      "rack_power": "Rack power is not measured, so IT power and stranded power are not shown.",
+      "rack_power_partial": "Only some GPU racks report rack power, so the bar and checks cover only those racks and PUE is not measured.",
+      "tap_meters": "No rack tap meter readings were found in the latest minute, so stranded power is not measured.",
+      "host_reads": "A read of the hosts' raw series failed, so the hosts, GPUs and workloads shown may be incomplete.",
+      "tenants": "No tenants are configured, so usage is not split by tenant.",
+      "gpu_energy": "GPU energy is not measured for this range.",
+      "unknown": "Not measured: {code}",
+      "settingsLink": "Configure in Settings"
+    },
+    "empty": {
+      "title": "No GPU telemetry found",
+      "description": "AI Factory needs dcgm-exporter metrics (streams starting with dcgm_fi_). Send them to this organization to populate the pages.",
+      "noRacks": "No racks reported in this range",
+      "noWorkloads": "No workloads in this range",
+      "noTenants": "No tenants are configured. Add tenants and mapping rules in Settings.",
+      "noIncidents": "No open incidents on factory racks"
+    },
+    "overview": {
+      "kpi": {
+        "trainingTokensPerMwh": "Training tokens / MWh",
+        "generatedTokensPerMwh": "Generated tokens / MWh",
+        "strandedMw": "Stranded power",
+        "recoverableMw": "Recoverable power",
+        "idleGpuPct": "Idle GPUs",
+        "throttledGpuPct": "Throttled GPUs",
+        "pue": "PUE",
+        "pueContext": "context",
+        "slaExposure": "SLA exposure",
+        "slaProjection": "linear projection",
+        "energyCost": "GPU energy cost / 1M tokens",
+        "energyCostTraining": "training",
+        "energyCostGenerated": "generated",
+        "energyCostNote": "PUE-adjusted, GPU energy only",
+        "gpuCount": "GPUs",
+        "rackCount": "Racks"
+      },
+      "attribution": {
+        "title": "Where the megawatts go",
+        "site": "Site",
+        "it": "IT",
+        "gpu": "GPU",
+        "racksMetered": "Racks metered: {metered} of {total}",
+        "buckets": {
+          "cooling": "Cooling",
+          "other_facility": "Other facility overhead",
+          "non_gpu_it": "Non-GPU IT",
+          "gpu_productive": "GPU productive",
+          "gpu_throttled": "GPU throttled",
+          "gpu_idle": "GPU idle",
+          "gpu_fault": "GPU fault"
+        },
+        "notMeasuredBucket": "{label}: not measured",
+        "checks": "Consistency checks",
+        "checkGpuLeIt": "GPU energy ≤ IT energy per rack",
+        "checkItLeSite": "IT ≤ site",
+        "checkCoverage": "Minutes in range with all meters reporting",
+        "failingRacks": "Failing racks: {racks}",
+        "pass": "pass",
+        "fail": "check",
+        "unknown": "not measured"
+      },
+      "trend": {
+        "title": "Tokens per MWh",
+        "training": "Training",
+        "generated": "Generated",
+        "empty": "No trend points in this range"
+      },
+      "racks": {
+        "title": "Racks by worst GPU state",
+        "hint": "Select a rack to open it in Fleet",
+        "gpusIn": "{count} GPUs"
+      },
+      "incidents": {
+        "title": "Open incidents, by GPUs affected",
+        "gpusAffected": "GPUs affected",
+        "started": "Started",
+        "severity": "Severity",
+        "racks": "Racks"
+      }
+    },
+    "fleet": {
+      "title": "Racks",
+      "columns": {
+        "rack": "Rack",
+        "state": "Worst state",
+        "gpus": "GPUs",
+        "hosts": "Hosts",
+        "itPower": "IT power",
+        "stranded": "Stranded",
+        "temp": "Max temp",
+        "xid": "XID",
+        "energy": "GPU energy",
+        "tenants": "Tenants"
+      },
+      "rack": {
+        "title": "Rack {rack}",
+        "gpusByState": "GPUs by state over time",
+        "powerTitle": "Power",
+        "gpuPower": "GPU power",
+        "itPower": "IT power",
+        "cooling": "Cooling",
+        "cdu": "CDU",
+        "supply": "Supply temperature",
+        "return": "Return temperature",
+        "flow": "Flow",
+        "noCooling": "No cooling data for this rack",
+        "fabricLeaf": "Fabric leaf",
+        "noFabric": "not measured",
+        "hosts": "Hosts",
+        "hostsEmpty": "No hosts reported"
+      },
+      "host": {
+        "title": "Host {host}",
+        "gpus": "GPUs",
+        "smActive": "SM active",
+        "tensorActive": "Tensor active",
+        "throttle": "Throttle reasons",
+        "xidLast": "Last XID",
+        "workload": "Workload",
+        "powerTitle": "Host power and SM activity",
+        "smAvg": "SM active (avg)",
+        "power": "Power"
+      },
+      "gpu": {
+        "title": "GPU {gpu}",
+        "uuid": "UUID",
+        "index": "Index",
+        "history": "Activity and power",
+        "tensor": "Tensor active",
+        "sm": "SM active",
+        "temp": "Temperature",
+        "power": "Power"
+      },
+      "links": {
+        "title": "Open for this entity",
+        "logs": "Logs",
+        "metrics": "Metrics",
+        "traces": "Traces",
+        "incidents": "Incidents"
+      },
+      "crumbFleet": "Fleet"
+    },
+    "workloads": {
+      "training": "Training",
+      "inference": "Inference",
+      "columns": {
+        "workload": "Workload",
+        "tenant": "Tenant",
+        "gpus": "GPUs",
+        "gpuHours": "GPU-hours",
+        "energy": "Energy",
+        "tokens": "Tokens",
+        "tokensPerMwh": "Tokens / MWh",
+        "models": "Models",
+        "diagnoses": "Diagnoses",
+        "gpuTime": "GPU time"
+      },
+      "none": "No diagnoses",
+      "diagnosis": {
+        "throttled": "Throttled",
+        "comm_bound": "Communication-bound",
+        "data_bound": "Data-loading-bound",
+        "memory_bound": "Memory-bound",
+        "idle_reservation": "Idle reservation",
+        "idle": "Idle",
+        "kv_cache_pressure": "KV-cache pressure",
+        "queueing": "Requests queueing"
+      },
+      "detail": {
+        "title": "Workload {id}",
+        "where": "Where GPU time went",
+        "phases": "Step phases",
+        "phasesNone": "Step-phase counters are not reported for this workload",
+        "trend": "Throughput and power",
+        "tokensPerS": "Tokens/s",
+        "gpuPower": "GPU power",
+        "racks": "Racks",
+        "hosts": "Hosts",
+        "cluster": "Cluster",
+        "job": "Job",
+        "account": "Account",
+        "partition": "Partition",
+        "user": "User",
+        "started": "Started",
+        "diagnoses": "Diagnoses",
+        "models": "Models"
+      }
+    },
+    "tenants": {
+      "columns": {
+        "tenant": "Tenant",
+        "gpus": "GPUs",
+        "utilisation": "Utilisation",
+        "energy": "Energy",
+        "trainingTokens": "Training tokens",
+        "generatedTokens": "Generated tokens",
+        "cost": "GPU energy cost / 1M tokens",
+        "attainment": "SLA attainment",
+        "exposure": "SLA exposure",
+        "revenue": "Revenue",
+        "incidents": "Open incidents"
+      },
+      "costTraining": "training",
+      "costGenerated": "generated",
+      "exposureProjection": "linear projection",
+      "attained": "{attained} of {target}",
+      "partialPeriod": "partial period",
+      "detail": {
+        "title": "Tenant {name}",
+        "workloads": "Workloads",
+        "incidents": "Open incidents",
+        "trend": "GPU-hours and throughput",
+        "gpuHours": "GPU-hours",
+        "tokensPerS": "Tokens/s",
+        "sla": "SLA",
+        "slaNone": "No SLA configured for this tenant"
+      }
+    },
+    "settings": {
+      "intro": "These settings define the site, tenants and thresholds. Rate cards and SLAs unlock money figures; without them no money is shown.",
+      "help": "Unknown fields are rejected by the server.",
+      "validation": "The server rejected the settings",
+      "site": {
+        "title": "Site",
+        "name": "Site name",
+        "meter": "Site meter id",
+        "cooling": "Cooling feeder meter ids",
+        "coolingHelp": "Comma-separated",
+        "price": "Energy price per kWh",
+        "currency": "Currency"
+      },
+      "tenants": {
+        "title": "Tenants and mapping rules",
+        "id": "Tenant id",
+        "displayName": "Display name",
+        "reservation": "Reservation",
+        "ruleKind": "Rule",
+        "ruleValues": "Values (comma-separated)",
+        "addTenant": "Add tenant",
+        "addRule": "Add rule",
+        "kinds": {
+          "slurm_account": "Slurm account",
+          "slurm_partition": "Slurm partition",
+          "k8s_namespace": "Kubernetes namespace",
+          "host_set": "Host set"
+        }
+      },
+      "thresholds": {
+        "title": "Diagnosis thresholds",
+        "noHelp": "No description provided"
+      },
+      "rateCards": {
+        "title": "Rate cards",
+        "gpuModel": "GPU model",
+        "reservation": "Reservation",
+        "price": "Price per GPU-hour",
+        "add": "Add rate card",
+        "reservations": {
+          "reserved": "Reserved",
+          "on_demand": "On demand",
+          "spot": "Spot"
+        }
+      },
+      "slas": {
+        "title": "SLAs",
+        "tenant": "Tenant",
+        "kind": "Throughput target",
+        "target": "Target (tokens/s)",
+        "period": "Period",
+        "creditPerPoint": "Credit per point below target (%)",
+        "maxCredit": "Maximum credit (%)",
+        "add": "Add SLA",
+        "kinds": {
+          "training_tokens_per_s": "Training tokens per second",
+          "generated_tokens_per_s": "Generated tokens per second"
+        },
+        "periods": {
+          "day": "Day",
+          "week": "Week",
+          "month": "Month"
+        }
+      }
+    },
+    "impact": {
+      "title": "AI Factory impact",
+      "blast": "Blast radius",
+      "racks": "Racks",
+      "hosts": "Hosts",
+      "gpusAffected": "GPUs affected",
+      "workloads": "Workload throughput: before vs during",
+      "workloadsNote": "A comparison with the hour before the incident, not a loss",
+      "columns": {
+        "workload": "Workload",
+        "tenant": "Tenant",
+        "baseline": "Before",
+        "during": "During",
+        "deficit": "Deficit"
+      },
+      "energy": "Energy in throttled and fault minutes",
+      "energyBound": "upper bound",
+      "tenants": "Tenant SLA exposure",
+      "tenantsNote": "Current exposure of the affected tenants, not attributed to this incident",
+      "window": "Window",
+      "openFactory": "Open in AI Factory",
+      "notes": {
+        "multi_rack_first_row_only": "An alert that fires for several racks at once is stored under its first row's labels only, so other affected racks may be missing here.",
+        "comparison_not_loss": "Throughput is compared with the same workload in the hour before the incident. It is a comparison, not a measured loss.",
+        "energy_upper_bound": "Energy in throttled and fault minutes is an upper bound: a throttled GPU still does work.",
+        "hosts_truncated": "Only the first 10 hosts of this incident were checked, so other affected hosts may be missing here.",
+        "window_truncated": "Only part of this incident's window was read (long incidents are capped, and host reads cover its last hours), so a GPU that faulted earlier may be missing here."
+      }
+    }
   },
   "secrets": {
     "title": "Secrets & variables",

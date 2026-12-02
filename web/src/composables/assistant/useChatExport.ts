@@ -19,11 +19,12 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
 import { gt, raw, type I18nKey, type TranslateFn } from "@/types/i18n";
+import { redactText } from "@/utils/assistant/prompts/redact";
 import { downloadFile } from "@/utils/dom";
 import { formatOrgRange, orgTimeZone } from "@/utils/formatters";
 
 import type { EntryOrigin, Sid } from "./assistantStore.types";
-import { stepsOf, windowsOf } from "./evidence";
+import { stepsOf, windowsOf, type QueryBlockData } from "./evidence";
 import { isHelperChat, rowHints } from "./historyContext";
 import { turnsFromMessages } from "./historyImport";
 import { minuteLabel, prepareTurns, projectRecord, type StoredTurn } from "./record";
@@ -38,6 +39,21 @@ const DONE_KEYS: Partial<Record<string, I18nKey>> = {
   delete: "assistant.export.doneOf.delete",
   update: "assistant.export.doneOf.update",
   create: "assistant.export.doneOf.create",
+};
+
+// The arguments a query step names its text under, as the server's handoff transcript reads them.
+const QUERY_KEYS: readonly (readonly [string, string])[] = [
+  ["sql", "sql"],
+  ["promql", "promql"],
+  ["query", ""],
+];
+// Query tools read like the server's `typed_query`: [fence language, argument keys].
+const TYPED_QUERY_TOOLS: Readonly<Record<string, readonly [string, readonly string[]]>> = {
+  PrometheusQuery: ["promql", ["query", "promql"]],
+  PrometheusRangeQuery: ["promql", ["query", "promql"]],
+  PrometheusRangeQueryPost: ["promql", ["query", "promql"]],
+  SearchTraces: ["", ["filter", "query", "sql"]],
+  GetLatestTraces: ["", ["filter", "query", "sql"]],
 };
 
 // One per page, so every trigger of the same download shows it building.
@@ -63,6 +79,8 @@ export interface ExportContext {
 
 export interface ChatExport {
   exportChat(sid: Sid, format: "markdown" | "json"): Promise<void>;
+  /** The download's Markdown plus each step's query, secrets redacted; `null` when the chat cannot be read. */
+  fullMarkdown(sid: Sid): Promise<string | null>;
   /** `browser`: only the chats this browser holds that the server never had. */
   exportAll(format: "json", options?: { scope?: "all" | "browser" }): Promise<void>;
   /** Downloads being built, by chat id or `"all"`, so their triggers show `loading`. */
@@ -111,6 +129,12 @@ export function useChatExport(): ChatExport {
       }
       done();
       trackAssistant("ai_thread_action", { action: "download", format });
+    },
+    async fullMarkdown(sid) {
+      const source = await getAssistantRuntime()
+        .history.recordOf(sid)
+        .catch(() => null);
+      return source ? chatMarkdown(source, context(), { withQueries: true }) : null;
     },
     async exportAll(format, options = {}) {
       if (building.value.has("all")) return;
@@ -165,8 +189,17 @@ export function chatJson(source: ExportSource, ctx: ExportContext) {
   };
 }
 
+export interface MarkdownOptions {
+  /** Each step's query in a fence after the steps line, never its rows; secrets redacted. */
+  withQueries?: boolean;
+}
+
 /** A readable transcript: heading, the export line, then each turn as **You** and the assistant. */
-export function chatMarkdown(source: ExportSource, ctx: ExportContext): string {
+export function chatMarkdown(
+  source: ExportSource,
+  ctx: ExportContext,
+  options: MarkdownOptions = {},
+): string {
   const messages = source.turns.length
     ? projectRecord(source.turns, "export", { timezone: ctx.timezone, scrubModels: true, t: ctx.t })
     : source.messages;
@@ -181,7 +214,9 @@ export function chatMarkdown(source: ExportSource, ctx: ExportContext): string {
       }),
     ),
   ];
-  return `${[...header, markdownOf(messages, ctx)].join("\n\n").trim()}\n`;
+  const withQueries = !!options.withQueries;
+  const md = `${[...header, markdownOf(messages, ctx, withQueries)].join("\n\n").trim()}\n`;
+  return options.withQueries ? redactText(md) : md;
 }
 
 /** File names carry the title's slug and the minute, so two downloads never collide in one listing. */
@@ -195,14 +230,14 @@ export function fileStem(title: string, ctx: Pick<ExportContext, "now" | "timezo
   return `o2-assistant-${slug || "chat"}-${stamp(ctx)}`;
 }
 
-function markdownOf(messages: ChatMessage[], ctx: ExportContext): string {
+function markdownOf(messages: ChatMessage[], ctx: ExportContext, withQueries: boolean): string {
   let turnAt = ctx.now;
   const parts: string[] = [];
   for (const message of messages) {
     if (message.role === "user") {
       turnAt = message.sentAt ?? turnAt;
       parts.push(`**${ctx.t("assistant.export.you")}**`, userText(message, ctx));
-    } else parts.push(`**${ctx.product}**`, answerText(message, turnAt, ctx));
+    } else parts.push(`**${ctx.product}**`, answerText(message, turnAt, ctx, withQueries));
   }
   return parts.filter(Boolean).join("\n\n");
 }
@@ -220,9 +255,15 @@ function userText(message: ChatMessage, ctx: ExportContext): string {
   return lines.filter(Boolean).join("\n\n");
 }
 
-function answerText(message: ChatMessage, turnAt: number, ctx: ExportContext): string {
+function answerText(
+  message: ChatMessage,
+  turnAt: number,
+  ctx: ExportContext,
+  withQueries: boolean,
+): string {
   const blocks = message.contentBlocks ?? [];
   const steps = blocks.filter((block) => block.type === "tool_call");
+  const queries = withQueries ? steps.flatMap((step) => queryFence(step) ?? []) : [];
   const lines: string[] = [];
   if (steps.length)
     lines.push(
@@ -234,6 +275,7 @@ function answerText(message: ChatMessage, turnAt: number, ctx: ExportContext): s
         ),
       ),
     );
+  lines.push(...queries);
   let wrote = false;
   for (const block of blocks) {
     const line = blockLine(block, blocks, turnAt, ctx);
@@ -241,10 +283,71 @@ function answerText(message: ChatMessage, turnAt: number, ctx: ExportContext): s
     if (block.type === "text" && block.text) wrote = true;
   }
   if (!wrote && String(message.content).trim())
-    lines.splice(steps.length ? 1 : 0, 0, String(message.content));
+    lines.splice((steps.length ? 1 : 0) + queries.length, 0, String(message.content));
   const evaluated = evaluatedLine(message, ctx);
   if (evaluated) lines.push(evaluated);
   return lines.join("\n\n");
+}
+
+// The producer's typed query on the result frame wins; else the call's own arguments, decoded.
+function queryFence(step: ContentBlock): string | null {
+  let tool = String(step.tool ?? "").replace(/^o2_/, "");
+  let args = objectOf(step.context);
+  if (typeof args?.tool === "string" && objectOf(args.args)) {
+    tool = args.tool.replace(/^o2_/, "");
+    args = objectOf(args.args);
+  }
+  const produced = step.query?.text ? producedQuery(tool, step.query) : null;
+  const query = produced ?? (args ? stepQuery(tool, args) : null);
+  return query ? `\`\`\`${query[0]}\n${query[1]}\n\`\`\`` : null;
+}
+
+function producedQuery(tool: string, query: QueryBlockData): [string, string] {
+  return [TYPED_QUERY_TOOLS[tool]?.[0] === "" ? "" : query.language, query.text.trim()];
+}
+
+function stepQuery(tool: string, args: Record<string, unknown>): [string, string] | null {
+  if (tool === "SearchSQL") {
+    const body = objectOf(args.request_body);
+    const text = firstText(objectOf(body?.query), ["sql"]) ?? firstText(args, ["sql", "query"]);
+    const encoding = firstText(body ?? {}, ["encoding"]) ?? firstText(args, ["encoding"]);
+    if (!text) return null;
+    if (encoding?.toLowerCase() !== "base64") return ["sql", text];
+    const decoded = decodeBase64(text);
+    return decoded ? ["sql", decoded] : null;
+  }
+  const typed = TYPED_QUERY_TOOLS[tool];
+  if (typed) {
+    const text = firstText({ ...args, ...objectOf(args.request_body) }, typed[1]);
+    return text ? [typed[0], text] : null;
+  }
+  for (const [key, language] of QUERY_KEYS) {
+    const text = firstText(args, [key]);
+    if (text) return [language, text];
+  }
+  return null;
+}
+
+function objectOf(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
+}
+
+function firstText(source: Record<string, unknown> | undefined, keys: readonly string[]) {
+  for (const key of keys) {
+    const value = source?.[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+// The SQL as it ran; an undecodable one is left out rather than shown encoded.
+function decodeBase64(text: string): string | null {
+  try {
+    const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes).trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 // The footer's evaluated window, as the screen shows it under the answer.

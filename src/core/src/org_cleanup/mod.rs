@@ -1168,6 +1168,7 @@ async fn delete_org_offsets_and_caches(org_id: &str) -> Result<(), anyhow::Error
         format!("/compact/organization/{org_id}/"),
         format!("/service_graph/v4/offsets/{org_id}/"),
         format!("/db_monitoring/offsets/{org_id}/"),
+        format!("/ai_factory/offsets/{org_id}/"),
         format!(
             "{}/{org_id}/",
             crate::db::enrichment_table::ENRICHMENT_TABLE_SIZE_KEY
@@ -1257,12 +1258,12 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     crate::ai_chat::purge_org_replicas(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_replicas: {e}"))?;
-    infra::table::ai_access_requests::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_access_requests: {e}"))?;
     infra::table::ai_actions::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_actions: {e}"))?;
+    infra::table::ai_factory_jobs::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_factory_jobs: {e}"))?;
     infra::table::ai_grants::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_grants: {e}"))?;
@@ -1272,9 +1273,6 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     infra::table::ai_chat_feedback::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_feedback: {e}"))?;
-    infra::table::ai_chat_imports::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_imports: {e}"))?;
     infra::table::ai_approvals::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_approvals: {e}"))?;
@@ -1291,6 +1289,10 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     ai_chat_sessions::delete_by_org_except_repurging(org_id, repurge_since)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_sessions: {e}"))?;
+    // Last: every bump goes through a turn or chat row, so none can recreate a counter now.
+    infra::table::ai_chat_user_versions::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_user_versions: {e}"))?;
     Ok(())
 }
 
@@ -1304,7 +1306,7 @@ async fn delete_org_pipelines(org_id: &str) -> Result<(), anyhow::Error> {
             .map_err(|e| anyhow::anyhow!("step_delete_db_resources/pipeline {id}: {e}"))?;
     }
     // One delete takes any pipeline the listing missed; its triggers and jobs go at later steps.
-    for id in infra::pipeline::delete_by_org(org_id)
+    for id in crate::pipeline::db::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/pipelines: {e}"))?
     {
@@ -1651,10 +1653,6 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     trial_quota_usage::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/trial_quota_usage: {e}"))?;
-    #[cfg(feature = "cloud")]
-    infra::table::paid_overage_attribution::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/paid_overage_attribution: {e}"))?;
     // Through the db layer, not the table layer: it also evicts the token caches cluster-wide.
     crate::db::org_ingestion_tokens::delete_by_org(org_id)
         .await
@@ -2730,8 +2728,8 @@ mod tests {
             include_str!("../../../infra/src/table/alerts/mod.rs"),
         ),
         (
-            "infra/src/table/anomaly_detection/config.rs",
-            include_str!("../../../infra/src/table/anomaly_detection/config.rs"),
+            "infra/src/table/anomaly_detection/config/mod.rs",
+            include_str!("../../../infra/src/table/anomaly_detection/config/mod.rs"),
         ),
         (
             "infra/src/table/anomaly_detection/models.rs",
@@ -2918,8 +2916,8 @@ mod tests {
             include_str!("../../../infra/src/table/synthetics_agents.rs"),
         ),
         (
-            "infra/src/table/synthetics_checks.rs",
-            include_str!("../../../infra/src/table/synthetics_checks.rs"),
+            "infra/src/table/synthetics_checks/mod.rs",
+            include_str!("../../../infra/src/table/synthetics_checks/mod.rs"),
         ),
         (
             "infra/src/table/synthetics_env_retired.rs",
@@ -5333,6 +5331,11 @@ mod tests {
         let shares = at("ai_chat_shares::delete_by_org(org_id)");
         assert!(turns < sessions && shares < sessions);
         assert!(at("crate::ai_chat::purge_org_replicas(org_id)") < turns.min(shares));
+        // A late turn writer bumps through its turn or chat row; with both gone it cannot.
+        assert!(
+            sessions < at("ai_chat_user_versions::delete_by_org(org_id)"),
+            "list counters go last"
+        );
     }
 
     #[test]
@@ -5390,6 +5393,11 @@ mod tests {
             fn_body(SOURCE, "delete_org_pipelines")
                 .contains("crate::pipeline::delete_listed_pipeline(p)"),
             "the pipeline teardown must delete the pipeline it listed"
+        );
+        assert!(
+            fn_body(SOURCE, "delete_org_pipelines")
+                .contains("crate::pipeline::db::delete_by_org(org_id)"),
+            "rows the listing missed must be evicted from every node's pipeline caches"
         );
         let body = fn_body(include_str!("../pipeline/mod.rs"), "delete_listed_pipeline");
         assert!(

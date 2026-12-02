@@ -38,6 +38,7 @@ const props = withDefaults(defineProps<InlineEditProps>(), {
   tone: "title",
   disabled: false,
   readonly: false,
+  showIcon: true,
   error: false,
   submitOnEnter: true,
 });
@@ -199,6 +200,8 @@ const onEscape = () => {
 
 // An open suggestion list owns Enter and Escape, so picking a token neither commits nor cancels.
 const onInputKeydown = (event: KeyboardEvent) => {
+  // The Enter that confirms an IME composition belongs to the composition, not to a commit.
+  if (event.isComposing || event.keyCode === 229) return;
   if (suggest.listOpen.value) {
     suggest.onKeydown(event);
     if (event.defaultPrevented) return;
@@ -373,7 +376,7 @@ defineExpose({ focus: startEdit });
              sits at reduced opacity so it reads as an affordance, not a control,
              and brightens on hover. -->
         <OIcon
-          v-if="!isDisabled"
+          v-if="!isDisabled && showIcon"
           name="edit"
           size="sm"
           class="text-text-secondary shrink-0 opacity-50 transition-opacity group-hover/inline-edit:opacity-100"
