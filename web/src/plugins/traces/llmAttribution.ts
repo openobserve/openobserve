@@ -18,11 +18,10 @@
 import { TRACE_ERRORED_SQL } from "./llmTraceOutcome";
 import {
   agentFallbackUsage,
-  agentParentsJoin,
+  agentUsageSum,
   LLM_SPAN_FILTER,
   llmCallUsageSum,
   MODEL_SERIES_SQL,
-  topLevelAgentUsage,
 } from "./config/llmInsightsPanels";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
@@ -44,9 +43,9 @@ export const ATTRIBUTION_ATTRIBUTES: Record<AttributionDim, string> = {
 
 const where = (scope: string) => (scope ? ` WHERE ${scope}` : "");
 
-/** LLM-call usage, else top-level agent usage, so agent-only SDKs count and nested usage counts once; needs `agentParentsJoin`. */
+/** LLM-call usage, else the usage of every agent span, so agent-only SDKs count. */
 export const traceUsageSum = (column: string) =>
-  `COALESCE(NULLIF(${llmCallUsageSum(column)}, 0), ${topLevelAgentUsage(column)}, 0)`;
+  `COALESCE(NULLIF(${llmCallUsageSum(column)}, 0), ${agentUsageSum(column)}, 0)`;
 
 const traceUsage =
   `${traceUsageSum("gen_ai_usage_cost")} AS cost, ` +
@@ -54,8 +53,6 @@ const traceUsage =
 
 /** The stream's optional columns the usage queries depend on. */
 export interface UsageColumns {
-  /** Spans record their parent, so the usage rule can find top-level agents (`agentParentsJoin`). */
-  hasParentSpan: boolean;
   /** Ingest marks unpriced calls (`unpricedTokensSum`). */
   hasCostStatus?: boolean;
 }
@@ -101,7 +98,7 @@ export function costByDimensionSql(
       `SUM(unpriced) AS unpriced FROM (` +
       `SELECT trace_id, COALESCE(MAX(${column}), '') AS v, ${traceUsage}, ` +
       `${unpricedTokensSum(!!cols.hasCostStatus)} AS unpriced ` +
-      `FROM ${quoteStream(stream)}${agentParentsJoin(stream, cols.hasParentSpan)}${where(scope)} ` +
+      `FROM ${quoteStream(stream)}${where(scope)} ` +
       `GROUP BY trace_id) GROUP BY v`,
   );
 }
@@ -123,7 +120,7 @@ export function costByModelSql(stream: string, scope: string, cols: UsageColumns
       `UNION ALL ` +
       `SELECT trace_id, '' AS v, ${agentFallbackUsage(cost)} AS cost, ` +
       `${agentFallbackUsage(tokens)} AS tokens, 0 AS unpriced ` +
-      `FROM ${quoteStream(stream)}${agentParentsJoin(stream, cols.hasParentSpan)}${where(scope)} ` +
+      `FROM ${quoteStream(stream)}${where(scope)} ` +
       `GROUP BY trace_id ` +
       `HAVING ${agentFallbackUsage(cost)} > 0 OR ${agentFallbackUsage(tokens)} > 0) ` +
       `GROUP BY v`,
@@ -227,7 +224,7 @@ export function usersSql(
     `MAX(gen_ai_conversation_id) AS session, ${traceUsage}, ` +
     `${unpricedTokensSum(!!opts.hasCostStatus)} AS unpriced, ` +
     `${TRACE_ERRORED_SQL} AS failed, MAX(_timestamp) AS last_ts ` +
-    `FROM ${quoteStream(stream)}${agentParentsJoin(stream, opts.hasParentSpan)}${where(opts.scope)} ` +
+    `FROM ${quoteStream(stream)}${where(opts.scope)} ` +
     `GROUP BY trace_id HAVING COUNT(*) FILTER (WHERE ${LLM_SPAN_FILTER}) > 0) ` +
     `WHERE ${filters.join(" AND ")} GROUP BY user_id ORDER BY cost DESC LIMIT ${USERS_LIMIT}`
   );
