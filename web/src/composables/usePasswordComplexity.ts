@@ -16,6 +16,7 @@
 import { computed, ref } from "vue";
 import { useStore } from "vuex";
 
+import config from "@/aws-exports";
 import { remediationOrg } from "@/composables/usePasswordReset";
 import passwordPolicy, { type PasswordComplexity } from "@/services/passwordPolicy";
 import { useI18nTyped } from "@/types/i18n";
@@ -34,6 +35,8 @@ export function usePasswordComplexity() {
 
   // Always refetch: the policy can change in Settings within the same session.
   const load = async () => {
+    // Password policy endpoints are enterprise-only; OSS always enforces DEFAULT_COMPLEXITY.
+    if (config.isEnterprise !== "true") return;
     if (inFlight) return inFlight;
 
     loading.value = true;
