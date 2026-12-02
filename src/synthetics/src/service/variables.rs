@@ -4236,12 +4236,12 @@ mod script_tests {
     // Design section 4.2: a script check references only its target and `script.env`.
     #[test]
     fn a_script_references_only_target_and_env() {
-        let check: Synthetic = serde_json::from_value(serde_json::json!({
-            "name": "s", "type": "browser", "target": "https://{{HOST}}/",
-            "config": {"runtime": "playwright-test", "steps": [],
-                "script": {"filename": "a.spec.ts", "source": "'{{IN_SOURCE}}'", "env": ["SHOP_PASS"]}}
-        }))
-        .unwrap();
+        let check = Synthetic {
+            target: "https://{{HOST}}/".to_string(),
+            config: serde_json::json!({"runtime": "playwright-test", "steps": [],
+                "script": {"filename": "a.spec.ts", "source": "'{{IN_SOURCE}}'", "env": ["SHOP_PASS"]}}),
+            ..Default::default()
+        };
         let names = placeholder_names(&check_placeholder_text(&check));
         assert!(names.contains("HOST"));
         assert!(names.contains("SHOP_PASS"));

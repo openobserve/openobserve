@@ -470,7 +470,6 @@ const MAX_LEASE_BATCH: i64 = 100;
 
 /// `lease_secs` is only a floor, raised to the validated check budget so retries never outlive
 /// the lease. `org_id: None` is only for the dispatcher's public pools, which serve every org.
-#[allow(clippy::too_many_arguments)]
 /// Leases with no script job: the only form the dispatcher and recorded-check agents use.
 #[allow(clippy::too_many_arguments)]
 pub async fn lease_batch_for_org<C: ConnectionTrait>(

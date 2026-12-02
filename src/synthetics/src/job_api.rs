@@ -6882,12 +6882,12 @@ mod script_tests {
     use super::*;
 
     fn script_check(target: &str, env: &[&str]) -> Synthetic {
-        let mut check: Synthetic = serde_json::from_value(serde_json::json!({
-            "name": "s", "type": "browser", "target": target,
-            "config": {"runtime": "playwright-test", "steps": [],
-                       "script": {"filename": "a.spec.ts", "source": "x", "env": env}}
-        }))
-        .unwrap();
+        let mut check = Synthetic {
+            target: target.to_string(),
+            config: serde_json::json!({"runtime": "playwright-test", "steps": [],
+                "script": {"filename": "a.spec.ts", "source": "x", "env": env}}),
+            ..Default::default()
+        };
         check.variables = vec![SyntheticVariable {
             name: "LOCAL_SECRET".into(),
             value: String::new(),
