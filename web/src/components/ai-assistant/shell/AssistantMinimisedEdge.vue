@@ -23,6 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       enter-active-class="transition duration-300 ease-out motion-reduce:transition-opacity"
       leave-active-class="transition duration-200 ease-in motion-reduce:transition-opacity"
     >
+      <!-- Under the dialog layer (5999 and up), so an open dialog's buttons are never covered -->
       <!-- At rest only the tab takes the pointer, so the page under the closed panel stays usable -->
       <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
       <nav
@@ -30,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="root"
         :aria-label="t('assistant.tray.label')"
         :data-open="open ? '' : undefined"
-        class="group/edge pointer-events-none fixed end-24 bottom-0 z-6000 flex items-end"
+        class="group/edge pointer-events-none fixed end-24 bottom-0 z-5200 flex items-end"
         data-test="assistant-minimised-edge"
         @focusout="onFocusOut"
         @keydown.esc="hide"

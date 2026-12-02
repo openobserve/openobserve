@@ -8791,6 +8791,12 @@
     "promqlSeriesLimitTooltip": "每个查询最多绘制的序列数。多余的序列会被丢弃，面板会显示其实际展示的数量。服务器上限 {max} 仍然适用。",
     "stepValueTooltipInfo": "如果未指定，则将使用面板配置中的步长值。",
     "stepValueExample": "例如：{example}",
+    "trellisYAxisScale": "Trellis Y 轴刻度",
+    "trellisYAxisScaleShared": "共享",
+    "trellisYAxisScaleIndependent": "独立",
+    "trellisYAxisScaleAutoTooltip": "自动：目前与“共享”相同。",
+    "trellisYAxisScaleSharedTooltip": "共享：所有图表使用相同的 Y 范围，便于在图表之间比较大小。",
+    "trellisYAxisScaleIndependentTooltip": "独立：每个图表按自身数据缩放，并显示各自的 Y 轴标签。",
     "groupMultiYAxisTrellis": "对网格进行多个 Y 轴分组",
     "groupMultiYAxisTrellisTooltipTitle": "对网格进行多个 Y 轴分组",
     "groupMultiYAxisTrellisTooltipEnabled": "启用：将相同细分值的所有 Y 轴指标分组到单个网格图中",
@@ -14067,6 +14073,14 @@
       "servicenowAssignmentGroupHelp": "事件分配到的组（例如，IT Operations）",
       "servicenowResolutionCode": "解决代码（可选）",
       "servicenowResolutionCodeHelp": "必须与您 ServiceNow 实例上的有效解决代码匹配。在 OpenObserve 解决事件时使用。默认为 Solved (Permanently)。",
+      "servicenowSignIn": "OpenObserve 的登录方式",
+      "servicenowSignInBasic": "用户名和密码",
+      "servicenowSignInApiKey": "API 密钥",
+      "servicenowPickSecret": "选择密钥",
+      "servicenowSecretHelp": "从“密钥与变量”中选择密钥。此处不会显示其值。",
+      "servicenowSecretRequired": "请选择密钥。",
+      "servicenowUsernameColon": "用户名不能包含冒号 (:)。",
+      "servicenowPlainPassword": "密码以明文存储。请选择密钥以保护它。",
       "usernameRequired": "用户名是必填项",
       "passwordRequired": "密码是必填项",
       "emailRecipients": "收件人电子邮件地址",
@@ -24869,7 +24883,6 @@
       "securityRecordNext": "下一条记录",
       "securityRecordPrev": "上一条记录",
       "assistantClose": "关闭 {product}",
-      "assistantComposerDictate": "按住口述",
       "assistantComposerNewline": "换行",
       "assistantComposerRecall": "调出上一条提示词",
       "assistantComposerSend": "发送消息",
@@ -35474,6 +35487,7 @@
       "worked": "已解决",
       "noChange": "无变化",
       "cantFix": "无法通过这些 MCP 修复",
+      "plansRefused": "计划未通过 OpenObserve 的检查",
       "notNeeded": "已不再需要",
       "worse": "更糟",
       "declined": "已拒绝",
@@ -35487,8 +35501,7 @@
       "done": "已完成",
       "held": "已搁置",
       "notRun": "未运行",
-      "superseded": "已被取代",
-      "plansRefused": "计划未通过 OpenObserve 的检查"
+      "superseded": "已被取代"
     },
     "subtitle": "输入您希望完成的事项。它会先调查，在任何变更前询问，然后执行并检查。",
     "tabs": {
@@ -35610,17 +35623,17 @@
         "checkedAt": "已于 {time} 检查",
         "endedAt": "结束于 {time}",
         "error": "运行报告错误：{reason}",
-        "causeFound": "智能体发现的原因：{cause}",
-        "refusedReason": "上次计划被拒绝的原因：{reason}"
+        "refusedReason": "上次计划被拒绝的原因：{reason}",
+        "causeFound": "智能体发现的原因：{cause}"
       },
       "timeline": {
         "title": "时间线",
         "planned": "Agent 提出了计划",
+        "plannedNoOption": "智能体未提出任何更改",
         "optionBand": "{title}（{band}）",
         "correctionOn": "由 {name} 就 {option} 发送的更正：{kind}",
         "notFixedOn": "{option} 未能修复：{note}",
-        "attemptEnded": "已结束：{result}",
-        "plannedNoOption": "智能体未提出任何更改"
+        "attemptEnded": "已结束：{result}"
       },
       "evidence": {
         "started": "由 {name} 启动",
@@ -36376,10 +36389,7 @@
         "needsAccess": "需要 AI 使用权限",
         "offline": "离线 · 已保留草稿",
         "busyFor": "繁忙 · {s} 秒后可再次发送",
-        "pasteInline": "粘贴到消息中",
-        "enterQueues": "回答进行中 · Enter 排队 · {mod} Enter 立即发送",
-        "steerOff": "请在上方做出决定以继续 · 等待决定时 {mod} Enter 不可用",
-        "enterQueuesAttached": "正在回答 · 有附件时，{mod} Enter 也会加入队列"
+        "pasteInline": "粘贴到消息中"
       },
       "queuedSentence": "此回答完成后，将发送你的下一条消息。",
       "queuedAlreadySentence": "已有一条消息在排队。",
@@ -36830,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "显示运行中的对话",
-        "title": "{n} 个对话正在运行或等待你处理。你的消息未发送。",
-        "titleWaiting": "等待你处理的审批：{n} 个。请批准或拒绝其中一个以继续。"
+        "title": "{n} 个对话正在运行。你的消息未发送。"
       },
       "run_limit_org": {
         "action": "重试",
@@ -37613,7 +37622,6 @@
         "lastError": "上次错误",
         "lastErrorNone": "无",
         "model": "模型",
-        "modelHidden": "对成员隐藏",
         "notSetUp": "未设置",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "由 {actor} 于 {date} 关闭。成员仍可打开过去的对话。",
@@ -38010,6 +38018,8 @@
       "historyUnavailable": "历史记录不可用",
       "keepsAnswering": "“{title}”仍在回答",
       "loadToContinue": "加载对话以继续",
+      "autoresolveRun": "此对话是一次 AutoResolve 运行。请在运行页面上跟进或回复。",
+      "openAutoresolveRun": "打开运行",
       "newAnnounce": "新对话",
       "newChat": "新对话",
       "alreadyNew": "此对话已是新对话",
@@ -38039,8 +38049,6 @@
         "newChat": "新建聊天",
         "openAs": "打开方式"
       },
-      "autoresolveRun": "此对话是一次 AutoResolve 运行。请在运行页面上跟进或回复。",
-      "openAutoresolveRun": "打开运行",
       "copyForAgent": "复制给编程智能体",
       "copyForAgentBusy": "请等待回答完成"
     },
@@ -38213,7 +38221,6 @@
       "primerBody": "在按下“发送”之前，不会发送任何内容。",
       "primerEngine": "{engineSentence} OpenObserve 不会存储音频。",
       "primerTitle": "在消息中语音输入",
-      "holdLine": "松开 {keys} 即可停止",
       "started": "正在聆听。按 Enter 发送；按 Escape 或麦克风停止。",
       "stopTooltip": "停止语音输入",
       "stopped": "语音输入已停止。已添加 {count} 个词。 | 语音输入已停止。已添加 {count} 个词。",
@@ -38417,7 +38424,6 @@
       "noThreads": "没有正在进行的对话"
     },
     "chart": {
-      "showChart": "显示图表",
       "openInMetrics": "在指标中打开",
       "addToDashboard": "添加到仪表盘",
       "createAlert": "创建告警",
@@ -39389,6 +39395,7 @@
       "emptyFgaOff": "细粒度访问关闭时，仅组织管理员可以使用密钥"
     },
     "consumer": {
+      "bindCheckFailed": "无法检查所选的密钥，因此未保存任何内容。请重试。",
       "needsPin": "{name} 需要绑定主机",
       "required": "必填",
       "pinTo": "绑定到",

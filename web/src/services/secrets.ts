@@ -92,7 +92,7 @@ export interface SecretPickerItem {
   pin_override_reason?: string;
   private_locations: PrivateLocations;
   allowed_here: boolean;
-  /** Caller's rights on the secret; binding an any-host secret needs manage access (V40). */
+  /** Caller's rights on the secret; binding an any-host secret needs manage access. */
   rights: SecretRights;
 }
 
@@ -250,7 +250,7 @@ export type SecretGrants = Record<GrantRight, string[]> & {
 
 export interface SecretGrantsResponse extends SecretGrants {
   grants_rev: string;
-  /** What FGA did not apply after an ambiguous error (R14-14). */
+  /** What FGA did not apply after an ambiguous error. */
   unapplied?: SecretGrants;
 }
 

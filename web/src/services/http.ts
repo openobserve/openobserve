@@ -40,6 +40,8 @@ declare module "axios" {
     silentForbidden?: boolean;
     /** An assistant request that handles 401 itself, so it never takes the logout-and-reload branch. */
     assistantManaged?: boolean;
+    /** A request that needs no session, so a 401 is the answer and never a logout or refresh. */
+    anonymous?: boolean;
     /** Set on the one retry of an assistant request after an SSO refresh. */
     assistantRetried?: boolean;
     /** Route the request started on, so a late 403 is not pinned on the page the user moved to. */
@@ -223,6 +225,7 @@ const http = ({ headers } = {} as any) => {
           case 400:
             break;
           case 401: {
+            if (error.config?.anonymous) return Promise.reject(error);
             if (error.config?.assistantManaged) return retryAssistantAfterRefresh(instance, error);
             const responseUrl: string = error.request?.responseURL || error.config?.url || "";
             // A fresh token that still gets 401 is a refusal, not an expiry: refreshing again would loop.

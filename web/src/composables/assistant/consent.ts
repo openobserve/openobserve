@@ -32,14 +32,6 @@ export function isMeteredCredit(mode: CreditMode | undefined): boolean {
   return mode === "consent_required" || mode === "pay_as_you_go";
 }
 
-/** The org's display name for consent copy; the identifier when the selected org is another. */
-export function orgDisplayName(
-  id: string,
-  selected: { identifier?: unknown; label?: unknown } | null | undefined,
-): string {
-  return selected?.identifier === id && selected?.label ? String(selected.label) : id;
-}
-
 /** A turn's 412 goes through the one org-wide consent prompt; the turn resends or stops on the answer. */
 export function createTurnConsent(deps: TurnConsentDeps) {
   const { promptForConsent } = usePaidOverageConsent();

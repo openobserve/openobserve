@@ -57,7 +57,7 @@ const mountPage = async () => {
   return w;
 };
 
-describe("SecretStoreStatusPage (A8r)", () => {
+describe("SecretStoreStatusPage", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.clearAllMocks();

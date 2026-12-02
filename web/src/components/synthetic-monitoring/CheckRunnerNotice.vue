@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- The runs page's old-runner banner (U6): agents on this check's private locations only. -->
+<!-- The runs page's old-runner banner: agents on this check's private locations only. -->
 <template>
   <AgentRunnerNotice
     :agents="agents"

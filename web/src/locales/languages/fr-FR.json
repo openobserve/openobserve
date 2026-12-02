@@ -8791,6 +8791,12 @@
     "promqlSeriesLimitTooltip": "Nombre maximal de séries tracées par requête. Les séries supplémentaires sont ignorées et le panneau indique combien il en affiche. La limite du serveur de {max} s'applique toujours.",
     "stepValueTooltipInfo": "Si aucun pas n'est spécifié, celui défini dans la configuration du panneau est utilisé.",
     "stepValueExample": "Ex : {example}",
+    "trellisYAxisScale": "Échelle de l'axe Y du treillis",
+    "trellisYAxisScaleShared": "Partagée",
+    "trellisYAxisScaleIndependent": "Indépendante",
+    "trellisYAxisScaleAutoTooltip": "Auto : actuellement identique à Partagée.",
+    "trellisYAxisScaleSharedTooltip": "Partagée : tous les graphiques utilisent la même plage Y, ce qui permet de comparer les tailles entre graphiques.",
+    "trellisYAxisScaleIndependentTooltip": "Indépendante : chaque graphique s'adapte à ses propres données et affiche ses propres libellés d'axe Y.",
     "groupMultiYAxisTrellis": "Regrouper les axes Y multiples en treillis",
     "groupMultiYAxisTrellisTooltipTitle": "Regrouper les axes Y multiples en treillis",
     "groupMultiYAxisTrellisTooltipEnabled": "Activé : regroupe toutes les métriques de l'axe Y pour la même valeur de répartition dans un seul graphique en treillis",
@@ -14067,6 +14073,14 @@
       "servicenowAssignmentGroupHelp": "Groupe auquel attribuer les incidents (ex. : Opérations IT)",
       "servicenowResolutionCode": "Code de résolution (facultatif)",
       "servicenowResolutionCodeHelp": "Doit correspondre à un code de résolution valide sur votre instance ServiceNow. Utilisé lorsque OpenObserve résout l'incident. La valeur par défaut est Solved (Permanently).",
+      "servicenowSignIn": "Comment OpenObserve se connecte",
+      "servicenowSignInBasic": "Nom d'utilisateur et mot de passe",
+      "servicenowSignInApiKey": "Clé API",
+      "servicenowPickSecret": "Choisir un secret",
+      "servicenowSecretHelp": "Choisissez un secret dans Secrets et variables. Sa valeur n'est jamais affichée ici.",
+      "servicenowSecretRequired": "Choisissez un secret.",
+      "servicenowUsernameColon": "Le nom d'utilisateur ne peut pas contenir de deux-points (:).",
+      "servicenowPlainPassword": "Le mot de passe est stocké en texte brut. Choisissez un secret pour le protéger.",
       "usernameRequired": "Le nom d'utilisateur est requis",
       "passwordRequired": "Le mot de passe est requis",
       "emailRecipients": "Adresses e-mail des destinataires",
@@ -24869,7 +24883,6 @@
       "securityRecordNext": "Enregistrement suivant",
       "securityRecordPrev": "Enregistrement précédent",
       "assistantClose": "Fermer {product}",
-      "assistantComposerDictate": "Dicter en maintenant la touche enfoncée",
       "assistantComposerNewline": "Nouvelle ligne",
       "assistantComposerRecall": "Rappeler l'invite précédente",
       "assistantComposerSend": "Envoyer le message",
@@ -35474,6 +35487,7 @@
       "worked": "A fonctionné",
       "noChange": "Aucun changement",
       "cantFix": "Impossible de corriger avec ces MCP",
+      "plansRefused": "Les plans ont échoué aux vérifications d'OpenObserve",
       "notNeeded": "Plus nécessaire",
       "worse": "Aggravé",
       "declined": "Refusé",
@@ -35487,8 +35501,7 @@
       "done": "Terminé",
       "held": "Suspendu",
       "notRun": "Non exécuté",
-      "superseded": "Remplacé",
-      "plansRefused": "Les plans ont échoué aux vérifications d'OpenObserve"
+      "superseded": "Remplacé"
     },
     "subtitle": "Saisissez ce que vous voulez accomplir. Il analyse, demande avant toute modification, poursuit et vérifie.",
     "tabs": {
@@ -35610,17 +35623,17 @@
         "checkedAt": "Vérifié à {time}",
         "endedAt": "Terminé à {time}",
         "error": "L'exécution a signalé une erreur : {reason}",
-        "causeFound": "Cause identifiée par l'agent : {cause}",
-        "refusedReason": "Pourquoi le dernier plan a été refusé : {reason}"
+        "refusedReason": "Pourquoi le dernier plan a été refusé : {reason}",
+        "causeFound": "Cause identifiée par l'agent : {cause}"
       },
       "timeline": {
         "title": "Chronologie",
         "planned": "L'agent a proposé un plan",
+        "plannedNoOption": "L'agent n'a proposé aucun changement",
         "optionBand": "{title} ({band})",
         "correctionOn": "Correction envoyée par {name} sur {option} : {kind}",
         "notFixedOn": "{option} n'a pas corrigé le problème : {note}",
-        "attemptEnded": "Terminé : {result}",
-        "plannedNoOption": "L'agent n'a proposé aucun changement"
+        "attemptEnded": "Terminé : {result}"
       },
       "evidence": {
         "started": "Démarré par {name}",
@@ -36376,10 +36389,7 @@
         "needsAccess": "Nécessite un accès à l’IA",
         "offline": "Hors ligne · brouillon conservé",
         "busyFor": "Occupé · réessayez dans {s} s",
-        "pasteInline": "Coller dans le message",
-        "enterQueues": "Réponse en cours · Entrée met en file d'attente · {mod} Entrée envoie immédiatement",
-        "steerOff": "Décidez ci-dessus pour continuer · {mod} Entrée est désactivé tant qu’une décision attend",
-        "enterQueuesAttached": "Réponse en cours · Avec une pièce jointe, {mod} Entrée met aussi en file"
+        "pasteInline": "Coller dans le message"
       },
       "queuedSentence": "Votre prochain message sera envoyé lorsque cette réponse sera terminée.",
       "queuedAlreadySentence": "Un message est déjà en file d’attente.",
@@ -36830,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "Afficher les conversations en cours",
-        "title": "{n} conversations sont en cours ou en attente. Votre message n'a pas été envoyé.",
-        "titleWaiting": "Approbations en attente : {n}. Approuvez-en ou refusez-en une pour continuer."
+        "title": "{n} conversations sont en cours. Votre message n'a pas été envoyé."
       },
       "run_limit_org": {
         "action": "Réessayer",
@@ -37613,7 +37622,6 @@
         "lastError": "Dernière erreur",
         "lastErrorNone": "aucune",
         "model": "Modèle",
-        "modelHidden": "Masqué pour les membres",
         "notSetUp": "Non configuré",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "Désactivé par {actor} le {date}. Les membres peuvent toujours ouvrir leurs conversations passées.",
@@ -38010,6 +38018,8 @@
       "historyUnavailable": "Historique indisponible",
       "keepsAnswering": "« {title} » continue de répondre",
       "loadToContinue": "Chargez la conversation pour la poursuivre",
+      "autoresolveRun": "Cette conversation est une exécution AutoResolve. Suivez-la ou répondez-y sur la page d'exécution.",
+      "openAutoresolveRun": "Ouvrir l'exécution",
       "newAnnounce": "Nouvelle conversation",
       "newChat": "Nouvelle conversation",
       "alreadyNew": "Cette conversation est déjà nouvelle",
@@ -38039,8 +38049,6 @@
         "newChat": "Nouvelle conversation",
         "openAs": "Ouvrir en tant que"
       },
-      "autoresolveRun": "Cette conversation est une exécution AutoResolve. Suivez-la ou répondez-y sur la page d'exécution.",
-      "openAutoresolveRun": "Ouvrir l'exécution",
       "copyForAgent": "Copier pour un agent de code",
       "copyForAgentBusy": "Attendez la fin de la réponse"
     },
@@ -38213,7 +38221,6 @@
       "primerBody": "Rien n'est envoyé tant que vous n'appuyez pas sur Envoyer.",
       "primerEngine": "{engineSentence} OpenObserve ne stocke pas l'audio.",
       "primerTitle": "Dicter dans le message",
-      "holdLine": "Relâchez {keys} pour arrêter",
       "started": "Écoute en cours. Entrée envoie ; Échap ou le micro arrête.",
       "stopTooltip": "Arrêter la dictée",
       "stopped": "Dictée arrêtée. {count} mot ajouté. | Dictée arrêtée. {count} mots ajoutés.",
@@ -38417,7 +38424,6 @@
       "noThreads": "Aucune conversation en cours"
     },
     "chart": {
-      "showChart": "Afficher le graphique",
       "openInMetrics": "Ouvrir dans Métriques",
       "addToDashboard": "Ajouter au tableau de bord",
       "createAlert": "Créer une alerte",
@@ -39389,6 +39395,7 @@
       "emptyFgaOff": "Seuls les administrateurs de l'organisation peuvent utiliser des secrets lorsque l'accès granulaire est désactivé"
     },
     "consumer": {
+      "bindCheckFailed": "Impossible de vérifier le secret sélectionné ; rien n'a été enregistré. Réessayez.",
       "needsPin": "{name} doit être épinglé à un hôte",
       "required": "Obligatoire",
       "pinTo": "Épingler à",

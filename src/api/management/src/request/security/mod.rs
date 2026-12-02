@@ -86,6 +86,11 @@ pub fn marks_siem(attrs: Option<&HashMap<String, String>>) -> bool {
     config::meta::alerts::alert::is_siem_detection(attrs)
 }
 
+/// True when a stored composite's context attributes mark it as a SIEM detection.
+pub fn composite_marks_siem(definition: &infra::table::entity::alert_composites::Model) -> bool {
+    infra::table::alert_composites::marks_siem(definition.context_attributes.as_ref())
+}
+
 /// True when the stored alert `alert_id` is one of the org's SIEM detections.
 pub async fn is_siem_alert(org_id: &str, alert_id: &str) -> bool {
     db::alerts::alert::any_siem_alert(org_id, [alert_id]).await
@@ -128,15 +133,27 @@ pub fn case_refusal(method: &str) -> &'static str {
     }
 }
 
-/// Like [`guard_siem`], for a request naming several stored alerts.
+/// Like [`guard_siem`], for a request naming several stored alerts or composites.
 pub async fn guard_siem_ids<'a>(
     org_id: &str,
     user_id: &str,
     method: &str,
     alert_ids: impl IntoIterator<Item = &'a str>,
 ) -> Result<(), Response> {
-    let touches_siem = db::alerts::alert::any_siem_alert(org_id, alert_ids).await;
+    let ids: Vec<&str> = alert_ids.into_iter().collect();
+    let touches_siem = db::alerts::alert::any_siem_alert(org_id, ids.iter().copied()).await
+        || any_siem_composite(org_id, &ids).await;
     guard_siem(org_id, user_id, method, touches_siem).await
+}
+
+/// [`guard_siem`] for a request on one stored composite.
+pub async fn guard_siem_composite(
+    definition: &infra::table::entity::alert_composites::Model,
+    user_id: &str,
+    method: &str,
+) -> Result<(), Response> {
+    let touches_siem = composite_marks_siem(definition);
+    guard_siem(&definition.org, user_id, method, touches_siem).await
 }
 
 /// True when the incident carries the durable case marker; a failed read counts as a case.
@@ -441,6 +458,21 @@ pub async fn hidden_siem_alert_ids(_org_id: &str, _user_id: &str) -> HashSet<Str
     HashSet::new()
 }
 
+/// Drops the SIEM-marked composites from a list for a user without the Security read grant.
+#[cfg(feature = "enterprise")]
+pub async fn visible_composites(
+    org_id: &str,
+    user_id: &str,
+    mut composites: Vec<infra::table::entity::alert_composites::Model>,
+) -> Vec<infra::table::entity::alert_composites::Model> {
+    if composites.iter().any(composite_marks_siem)
+        && !security_allowed(org_id, user_id, "GET").await
+    {
+        composites.retain(|composite| !composite_marks_siem(composite));
+    }
+    composites
+}
+
 /// GetSecurityAccess
 #[utoipa::path(
     get,
@@ -538,6 +570,24 @@ async fn guard_security(
     #[cfg(feature = "enterprise")]
     o2_enterprise::enterprise::security::audit::mark();
     Ok(())
+}
+
+/// Whether any of `ids` is a SIEM-marked composite of the org; a failed read counts as one.
+#[cfg(feature = "enterprise")]
+async fn any_siem_composite(org_id: &str, ids: &[&str]) -> bool {
+    let conn = infra::db::get_orm_client_ro().await;
+    match infra::table::alert_composites::list_by_ids(conn, org_id, ids).await {
+        Ok(composites) => composites.iter().any(composite_marks_siem),
+        Err(e) => {
+            log::error!("[SECURITY] reading the composites of {org_id}: {e}");
+            true
+        }
+    }
+}
+
+#[cfg(not(feature = "enterprise"))]
+async fn any_siem_composite(_org_id: &str, _ids: &[&str]) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -638,6 +688,8 @@ pub(crate) mod tests {
             request::alerts::{delete_alert, enable_alert},
         };
 
+        const SIEM_REFUSAL: &str = "Security detections need the Security permission";
+
         async fn plant_siem_detection(org: &str) -> String {
             let id = Ksuid::new(None, None);
             let mut alert = Alert::default();
@@ -693,6 +745,7 @@ pub(crate) mod tests {
 
         #[tokio::test]
         async fn test_bulk_writes_are_gated_only_when_they_name_a_siem_detection() {
+            tests::meta_store().await;
             let org = format!("gate_{}", config::ider::ksuid());
             let id = plant_siem_detection(&org).await;
             let other = Ksuid::new(None, None).to_string();
@@ -847,6 +900,11 @@ pub(crate) mod tests {
                 db::alerts::alert::cache_alert_key(org, &id),
                 (Folder::default(), alert),
             );
+            (id, root_user(org))
+        }
+
+        /// A root user, so alert RBAC admits them and only the Security grant decides.
+        fn root_user(org: &str) -> String {
             let root = format!("root-{org}@example.com");
             common::infra::config::ORG_USERS.insert(
                 format!("{}/{root}", config::DEFAULT_ORG),
@@ -858,7 +916,7 @@ pub(crate) mod tests {
                     None,
                 ),
             );
-            (id, root)
+            root
         }
 
         fn caller(user: &str) -> Headers<UserEmail> {
@@ -1097,6 +1155,216 @@ pub(crate) mod tests {
             let marked = infra::table::alert_incidents::security_case_of(&org, &incident).await;
             assert_eq!(marked.unwrap(), Some(false), "a read never marks");
             assert!(!incident_touches_siem(&org, "missing").await);
+        }
+
+        /// A composite stored in the org, SIEM-marked when `siem`, and a root user of the org.
+        async fn stored_composite(org: &str, siem: bool) -> (String, String) {
+            use infra::table::{alert_composites, entity::alert_composites::Model};
+
+            tests::meta_store().await;
+            let id = Ksuid::new(None, None).to_string();
+            let definition = Model {
+                id: id.clone(),
+                org: org.to_string(),
+                folder_id: "default".to_string(),
+                name: format!("pair_{id}"),
+                expression: "a".to_string(),
+                destinations: serde_json::json!([]),
+                workflows: serde_json::json!([]),
+                context_attributes: siem.then(|| serde_json::json!({ (SIEM_ATTRIBUTE): "true" })),
+                enabled: true,
+                ..Default::default()
+            };
+            let conn = infra::db::get_orm_client_rw().await;
+            alert_composites::create_with_children(conn, definition.into(), vec![])
+                .await
+                .unwrap();
+            (id, root_user(org))
+        }
+
+        fn composite_body<T: serde::de::DeserializeOwned>(siem: bool) -> Json<T> {
+            let mut body = serde_json::json!({
+                "alert_type": "composite",
+                "name": "pair",
+                "composite_condition": {"expression": "a"},
+            });
+            if siem {
+                body["context_attributes"] = serde_json::json!({ (SIEM_ATTRIBUTE): "true" });
+            }
+            Json(serde_json::from_value(body).unwrap())
+        }
+
+        #[tokio::test]
+        async fn test_an_id_guard_counts_a_siem_composite_as_a_detection() {
+            let org = format!("gate_{}", config::ider::ksuid());
+            let (siem, root) = stored_composite(&org, true).await;
+            let (plain, _) = stored_composite(&org, false).await;
+
+            tests::grant(&root, &[]);
+            let refused = guard_siem_ids(&org, &root, "DELETE", [plain.as_str(), &siem])
+                .await
+                .unwrap_err();
+            assert_eq!(refusal_message(refused).await, SIEM_REFUSAL);
+            assert!(
+                guard_siem_ids(&org, &root, "DELETE", [plain.as_str()])
+                    .await
+                    .is_ok()
+            );
+            let other_org = format!("gate_{}", config::ider::ksuid());
+            assert!(
+                guard_siem_ids(&other_org, &root, "DELETE", [siem.as_str()])
+                    .await
+                    .is_ok(),
+                "another org's composite is no detection here"
+            );
+            tests::grant(&root, &["DELETE"]);
+            assert!(
+                guard_siem_ids(&org, &root, "DELETE", [siem.as_str()])
+                    .await
+                    .is_ok()
+            );
+        }
+
+        #[tokio::test]
+        async fn test_writes_naming_a_siem_composite_need_the_security_grant() {
+            use crate::request::alerts::trigger_alert;
+
+            let org = format!("gate_{}", config::ider::ksuid());
+            let (id, root) = stored_composite(&org, true).await;
+            let path = || Path((org.clone(), id.clone()));
+            let disable = Query(EnableAlertQuery {
+                value: false,
+                folder: None,
+            });
+
+            tests::grant(&root, &[]);
+            let refused = [
+                enable_alert(path(), disable, caller(&root)).await,
+                trigger_alert(path(), caller(&root)).await,
+                delete_alert(path(), caller(&root)).await,
+            ];
+            for resp in refused {
+                assert_eq!(refusal_message(resp).await, SIEM_REFUSAL);
+            }
+        }
+
+        #[tokio::test]
+        async fn test_creating_a_siem_composite_needs_the_security_grant() {
+            use axum::extract::OriginalUri;
+
+            use crate::request::alerts::create_alert;
+
+            tests::meta_store().await;
+            let org = format!("gate_{}", config::ider::ksuid());
+            let root = root_user(&org);
+            let create = |siem: bool| {
+                let uri = OriginalUri("/api/org/v2/alerts".parse().unwrap());
+                create_alert(Path(org.clone()), uri, caller(&root), composite_body(siem))
+            };
+
+            tests::grant(&root, &[]);
+            assert_eq!(refusal_message(create(true).await).await, SIEM_REFUSAL);
+            assert_ne!(refusal_message(create(false).await).await, SIEM_REFUSAL);
+            tests::grant(&root, &["POST"]);
+            assert_ne!(refusal_message(create(true).await).await, SIEM_REFUSAL);
+        }
+
+        #[tokio::test]
+        async fn test_updating_a_composite_into_or_out_of_siem_needs_the_security_grant() {
+            use crate::request::alerts::update_alert;
+
+            let org = format!("gate_{}", config::ider::ksuid());
+            let (siem, root) = stored_composite(&org, true).await;
+            let (plain, _) = stored_composite(&org, false).await;
+            let update = |id: &str, marked: bool| {
+                let path = Path((org.clone(), id.to_string()));
+                update_alert(path, caller(&root), composite_body(marked))
+            };
+
+            tests::grant(&root, &[]);
+            let unmarking = update(&siem, false).await;
+            assert_eq!(refusal_message(unmarking).await, SIEM_REFUSAL);
+            let marking = update(&plain, true).await;
+            assert_eq!(refusal_message(marking).await, SIEM_REFUSAL);
+            let neither = update(&plain, false).await;
+            assert_ne!(refusal_message(neither).await, SIEM_REFUSAL);
+        }
+
+        #[tokio::test]
+        async fn test_reading_a_siem_composite_needs_security_read() {
+            use crate::request::alerts::{
+                get_alert, get_composite_references, get_composite_timeline,
+            };
+
+            let org = format!("gate_{}", config::ider::ksuid());
+            let (id, root) = stored_composite(&org, true).await;
+            let path = || Path((org.clone(), id.clone()));
+            let window = || Query(Default::default());
+
+            tests::grant(&root, &[]);
+            let refused = [
+                get_alert(path(), caller(&root)).await,
+                get_composite_references(path(), caller(&root)).await,
+                get_composite_timeline(path(), window(), caller(&root)).await,
+            ];
+            for resp in refused {
+                assert_eq!(refusal_message(resp).await, SIEM_REFUSAL);
+            }
+            tests::grant(&root, &["GET"]);
+            let allowed = get_composite_references(path(), caller(&root)).await;
+            assert_eq!(allowed.status(), StatusCode::OK);
+        }
+
+        #[tokio::test]
+        async fn test_cloning_a_siem_composite_needs_the_security_grant() {
+            use crate::{
+                models::alerts::requests::CloneAlertRequestBody, request::alerts::clone_alert,
+            };
+
+            let org = format!("gate_{}", config::ider::ksuid());
+            let (id, root) = stored_composite(&org, true).await;
+            let body = Json(CloneAlertRequestBody {
+                name: None,
+                folder_id: None,
+            });
+
+            tests::grant(&root, &[]);
+            let refused = clone_alert(Path((org.clone(), id)), caller(&root), body).await;
+            assert_eq!(refusal_message(refused).await, SIEM_REFUSAL);
+        }
+
+        #[tokio::test]
+        async fn test_the_alert_list_hides_siem_composites_without_security_read() {
+            use axum_extra::extract::Query as ExtraQuery;
+
+            use crate::request::alerts::list_alerts;
+
+            let org = format!("gate_{}", config::ider::ksuid());
+            let (siem, root) = stored_composite(&org, true).await;
+            let (plain, _) = stored_composite(&org, false).await;
+            let listed = || async {
+                let query = serde_json::json!({"alert_type": "composite"});
+                let query = ExtraQuery(serde_json::from_value(query).unwrap());
+                let resp = list_alerts(Path(org.clone()), query, caller(&root)).await;
+                assert_eq!(resp.status(), StatusCode::OK);
+                let body = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let mut ids: Vec<String> = body["list"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| item["alert_id"].as_str().unwrap().to_string())
+                    .collect();
+                ids.sort();
+                ids
+            };
+
+            tests::grant(&root, &[]);
+            assert_eq!(listed().await, vec![plain.clone()]);
+            tests::grant(&root, &["GET"]);
+            let mut both = vec![plain, siem];
+            both.sort();
+            assert_eq!(listed().await, both);
         }
     }
 }

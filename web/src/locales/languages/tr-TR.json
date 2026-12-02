@@ -8791,6 +8791,12 @@
     "promqlSeriesLimitTooltip": "Sorgu başına çizilebilecek en fazla seri. Fazla seriler atılır ve panel kaç tane gösterdiğini belirtir. Sunucu sınırı olan {max} yine de geçerlidir.",
     "stepValueTooltipInfo": "Belirtilmemişse, Panel Yapılandırması'ndaki adım değeri kullanılacaktır.",
     "stepValueExample": "Örn: {example}",
+    "trellisYAxisScale": "Trellis Y ekseni ölçeği",
+    "trellisYAxisScaleShared": "Ortak",
+    "trellisYAxisScaleIndependent": "Bağımsız",
+    "trellisYAxisScaleAutoTooltip": "Otomatik: şu anda Ortak ile aynı.",
+    "trellisYAxisScaleSharedTooltip": "Ortak: tüm grafikler aynı Y aralığını kullanır, böylece grafikler arasında boyutları karşılaştırabilirsiniz.",
+    "trellisYAxisScaleIndependentTooltip": "Bağımsız: her grafik kendi verisine uyar ve kendi Y ekseni etiketlerini gösterir.",
     "groupMultiYAxisTrellis": "Kafes için grup çoklu Y ekseni",
     "groupMultiYAxisTrellisTooltipTitle": "Kafes için grup çoklu Y ekseni",
     "groupMultiYAxisTrellisTooltipEnabled": "Etkin: Aynı kırılım değeri için tüm Y ekseni metriklerini tek bir kafes grafiğinde gruplandırır",
@@ -14067,6 +14073,14 @@
       "servicenowAssignmentGroupHelp": "Vakaların atanacağı grup (ör. IT Operasyonları)",
       "servicenowResolutionCode": "Çözüm kodu (isteğe bağlı)",
       "servicenowResolutionCodeHelp": "ServiceNow örneğinizde geçerli bir çözüm koduyla eşleşmelidir. OpenObserve vakayı çözdüğünde kullanılır. Varsayılan olarak Solved (Permanently) olur.",
+      "servicenowSignIn": "OpenObserve nasıl oturum açar",
+      "servicenowSignInBasic": "Kullanıcı adı ve parola",
+      "servicenowSignInApiKey": "API anahtarı",
+      "servicenowPickSecret": "Bir gizli değer seçin",
+      "servicenowSecretHelp": "Gizli değerler ve değişkenler bölümünden bir gizli değer seçin. Değeri burada hiçbir zaman gösterilmez.",
+      "servicenowSecretRequired": "Bir gizli değer seçin.",
+      "servicenowUsernameColon": "Kullanıcı adı iki nokta üst üste (:) içeremez.",
+      "servicenowPlainPassword": "Parola düz metin olarak saklanır. Korumak için bir gizli değer seçin.",
       "usernameRequired": "Kullanıcı adı gereklidir",
       "passwordRequired": "Şifre gereklidir",
       "emailRecipients": "Alıcı E-posta Adresleri",
@@ -24869,7 +24883,6 @@
       "securityRecordNext": "Sonraki kayıt",
       "securityRecordPrev": "Önceki kayıt",
       "assistantClose": "{product} kapat",
-      "assistantComposerDictate": "Basılı tutarken dikte et",
       "assistantComposerNewline": "Yeni satır",
       "assistantComposerRecall": "Önceki istemi geri çağır",
       "assistantComposerSend": "Mesaj gönder",
@@ -35474,6 +35487,7 @@
       "worked": "İşe yaradı",
       "noChange": "Değişiklik yok",
       "cantFix": "Bu MCP'lerle düzeltilemez",
+      "plansRefused": "Planlar OpenObserve'nin kontrollerinde başarısız oldu",
       "notNeeded": "Artık gerekmiyor",
       "worse": "Daha kötü",
       "declined": "Reddedildi",
@@ -35487,8 +35501,7 @@
       "done": "Tamamlandı",
       "held": "Beklemede",
       "notRun": "Çalıştırılmadı",
-      "superseded": "Geçersiz kılındı",
-      "plansRefused": "Planlar OpenObserve'nin kontrollerinde başarısız oldu"
+      "superseded": "Geçersiz kılındı"
     },
     "subtitle": "Yapılmasını istediğinizi yazın. İnceler, herhangi bir değişiklikten önce sorar, ilerler ve kontrol eder.",
     "tabs": {
@@ -35610,17 +35623,17 @@
         "checkedAt": "{time} tarihinde kontrol edildi",
         "endedAt": "{time} tarihinde sona erdi",
         "error": "Çalışma bir hata bildirdi: {reason}",
-        "causeFound": "Ajanın bulduğu neden: {cause}",
-        "refusedReason": "Son planın neden reddedildiği: {reason}"
+        "refusedReason": "Son planın neden reddedildiği: {reason}",
+        "causeFound": "Ajanın bulduğu neden: {cause}"
       },
       "timeline": {
         "title": "Zaman çizelgesi",
         "planned": "Ajan bir plan önerdi",
+        "plannedNoOption": "Ajan herhangi bir değişiklik önermedi",
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} tarafından {option} üzerine düzeltme gönderildi: {kind}",
         "notFixedOn": "{option} sorunu çözmedi: {note}",
-        "attemptEnded": "Sona erdi: {result}",
-        "plannedNoOption": "Ajan herhangi bir değişiklik önermedi"
+        "attemptEnded": "Sona erdi: {result}"
       },
       "evidence": {
         "started": "{name} tarafından başlatıldı",
@@ -36376,10 +36389,7 @@
         "needsAccess": "Yapay zeka erişimi gerekiyor",
         "offline": "Çevrimdışı · taslak korundu",
         "busyFor": "Meşgul · {s} sn sonra tekrar gönderin",
-        "pasteInline": "İletiye yapıştır",
-        "enterQueues": "Yanıt sürüyor · Enter kuyruğa alır · {mod} Enter hemen gönderir",
-        "steerOff": "Devam etmek için yukarıda karar verin · Bir karar beklerken {mod} Enter kapalıdır",
-        "enterQueuesAttached": "Yanıt sürüyor · Ek varken {mod} Enter da sıraya ekler"
+        "pasteInline": "İletiye yapıştır"
       },
       "queuedSentence": "Sonraki mesajınız bu yanıt bitince gönderilir.",
       "queuedAlreadySentence": "Bir mesaj zaten kuyrukta.",
@@ -36830,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "Çalışan sohbetleri göster",
-        "title": "{n} sohbet çalışıyor veya sizi bekliyor. Mesajınız gönderilmedi.",
-        "titleWaiting": "Onayınızı bekleyenler: {n}. Devam etmek için birini onaylayın veya reddedin."
+        "title": "{n} sohbet çalışıyor. Mesajınız gönderilmedi."
       },
       "run_limit_org": {
         "action": "Yeniden dene",
@@ -37613,7 +37622,6 @@
         "lastError": "Son hata",
         "lastErrorNone": "yok",
         "model": "Model",
-        "modelHidden": "Üyelerden gizli",
         "notSetUp": "Ayarlanmadı",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "{actor} tarafından {date} tarihinde kapatıldı. Üyeler yine de geçmiş sohbetlerini açabilir.",
@@ -38010,6 +38018,8 @@
       "historyUnavailable": "Geçmiş kullanılamıyor",
       "keepsAnswering": "“{title}” yanıt vermeye devam ediyor",
       "loadToContinue": "Devam etmek için sohbeti yükleyin",
+      "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
+      "openAutoresolveRun": "Çalıştırmayı aç",
       "newAnnounce": "Yeni sohbet",
       "newChat": "Yeni sohbet",
       "alreadyNew": "Bu sohbet zaten yeni",
@@ -38039,8 +38049,6 @@
         "newChat": "Yeni sohbet",
         "openAs": "Şu şekilde aç"
       },
-      "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
-      "openAutoresolveRun": "Çalıştırmayı aç",
       "copyForAgent": "Kodlama ajanı için kopyala",
       "copyForAgentBusy": "Yanıtın bitmesini bekleyin"
     },
@@ -38213,7 +38221,6 @@
       "primerBody": "Gönder'e basana kadar hiçbir şey gönderilmez.",
       "primerEngine": "{engineSentence} OpenObserve sesi saklamaz.",
       "primerTitle": "Mesaj alanına dikte et",
-      "holdLine": "Durdurmak için {keys} tuşunu bırakın",
       "started": "Dinliyor. Enter gönderir; Escape veya mikrofon durdurur.",
       "stopTooltip": "Dikteyi durdur",
       "stopped": "Dikte durdu. {count} kelime eklendi. | Dikte durdu. {count} kelime eklendi.",
@@ -38417,7 +38424,6 @@
       "noThreads": "Çalışan sohbet yok"
     },
     "chart": {
-      "showChart": "Grafiği göster",
       "openInMetrics": "Metriklerde aç",
       "addToDashboard": "Gösterge panosuna ekle",
       "createAlert": "Uyarı oluştur",
@@ -39389,6 +39395,7 @@
       "emptyFgaOff": "İnce taneli erişim kapalıyken gizli değerleri yalnızca kuruluş yöneticileri kullanabilir"
     },
     "consumer": {
+      "bindCheckFailed": "Seçilen gizli değer kontrol edilemedi, bu nedenle hiçbir şey kaydedilmedi. Tekrar deneyin.",
       "needsPin": "{name} için ana bilgisayar sabitlemesi gerekir",
       "required": "Gerekli",
       "pinTo": "Şuraya sabitle",

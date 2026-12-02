@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { stripProseClaimMarkers } from "@/components/ai-assistant/transcript/markdownCore";
 import aiChatHandoff, { type HandoffSummaryResponse } from "@/services/ai_chat_handoff";
 import { redactText } from "@/utils/assistant/prompts/redact";
 
@@ -53,7 +54,7 @@ export function clearHandoffSummaries(): void {
 
 function fromResponse(data: HandoffSummaryResponse): HandoffSummary {
   return {
-    text: redactText(String(data.text ?? "")),
+    text: redactText(stripProseClaimMarkers(String(data.text ?? ""))),
     turnsUsed: Number(data.turns_used) || 0,
     turnsTotal: Number(data.turns_total) || 0,
     truncated: data.truncated === true,

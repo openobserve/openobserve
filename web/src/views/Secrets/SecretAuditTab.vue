@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- The store has no per-secret audit read route in P1; events land in the org audit trail. -->
+<!-- The store has no per-secret audit read route yet; events land in the org audit trail. -->
 <template>
   <div class="flex flex-col gap-2" data-test="secret-audit-tab">
     <span class="text-text-body text-sm">{{ t("secrets.audit.where") }}</span>

@@ -8791,6 +8791,12 @@
     "promqlSeriesLimitTooltip": "The most series drawn per query. Extra series are dropped and the panel says how many it shows. The server limit of {max} still applies.",
     "stepValueTooltipInfo": "If not specified, the step value from Panel Configuration will be used.",
     "stepValueExample": "Eg: {example}",
+    "trellisYAxisScale": "สเกลแกน Y ของ Trellis",
+    "trellisYAxisScaleShared": "ใช้ร่วมกัน",
+    "trellisYAxisScaleIndependent": "แยกอิสระ",
+    "trellisYAxisScaleAutoTooltip": "อัตโนมัติ: ขณะนี้เหมือนกับใช้ร่วมกัน",
+    "trellisYAxisScaleSharedTooltip": "ใช้ร่วมกัน: ทุกแผนภูมิใช้ช่วง Y เดียวกัน คุณจึงเปรียบเทียบขนาดระหว่างแผนภูมิได้",
+    "trellisYAxisScaleIndependentTooltip": "แยกอิสระ: แต่ละแผนภูมิปรับตามข้อมูลของตัวเองและแสดงป้ายแกน Y ของตัวเอง",
     "groupMultiYAxisTrellis": "Group multi Y-axis for trellis",
     "groupMultiYAxisTrellisTooltipTitle": "Group multi Y-axis for trellis",
     "groupMultiYAxisTrellisTooltipEnabled": "Enabled: Groups all Y-axis metrics for the same breakdown value into a single trellis chart",
@@ -14065,6 +14071,14 @@
       "servicenowAssignmentGroupHelp": "Group to assign incidents to (e.g., IT Operations)",
       "servicenowResolutionCode": "Resolution code (optional)",
       "servicenowResolutionCodeHelp": "Must match a valid resolution code on your ServiceNow instance. Used when OpenObserve resolves the incident. Defaults to Solved (Permanently).",
+      "servicenowSignIn": "OpenObserve ลงชื่อเข้าใช้อย่างไร",
+      "servicenowSignInBasic": "ชื่อผู้ใช้และรหัสผ่าน",
+      "servicenowSignInApiKey": "คีย์ API",
+      "servicenowPickSecret": "เลือกซีเคร็ต",
+      "servicenowSecretHelp": "เลือกซีเคร็ตจากข้อมูลลับและตัวแปร ระบบจะไม่แสดงค่าของซีเคร็ตที่นี่",
+      "servicenowSecretRequired": "เลือกซีเคร็ต",
+      "servicenowUsernameColon": "ชื่อผู้ใช้ต้องไม่มีเครื่องหมายโคลอน (:)",
+      "servicenowPlainPassword": "รหัสผ่านจะถูกจัดเก็บเป็นข้อความธรรมดา เลือกซีเคร็ตเพื่อปกป้องรหัสผ่าน",
       "usernameRequired": "Username is required",
       "passwordRequired": "Password is required",
       "emailRecipients": "Recipient Email Addresses",
@@ -24867,7 +24881,6 @@
       "securityRecordNext": "บันทึกถัดไป",
       "securityRecordPrev": "บันทึกก่อนหน้า",
       "assistantClose": "ปิด {product}",
-      "assistantComposerDictate": "กดค้างเพื่อพูดป้อนข้อความ",
       "assistantComposerNewline": "ขึ้นบรรทัดใหม่",
       "assistantComposerRecall": "เรียกคืนพรอมป์ก่อนหน้า",
       "assistantComposerSend": "ส่งข้อความ",
@@ -35472,6 +35485,7 @@
       "worked": "ได้ผล",
       "noChange": "ไม่มีการเปลี่ยนแปลง",
       "cantFix": "ไม่สามารถแก้ไขได้ด้วย MCP เหล่านี้",
+      "plansRefused": "แผนไม่ผ่านการตรวจสอบของ OpenObserve",
       "notNeeded": "ไม่จำเป็นแล้ว",
       "worse": "แย่ลง",
       "declined": "ถูกปฏิเสธ",
@@ -35485,8 +35499,7 @@
       "done": "เสร็จสิ้น",
       "held": "พักไว้",
       "notRun": "ยังไม่ทำงาน",
-      "superseded": "ถูกแทนที่",
-      "plansRefused": "แผนไม่ผ่านการตรวจสอบของ OpenObserve"
+      "superseded": "ถูกแทนที่"
     },
     "subtitle": "พิมพ์สิ่งที่คุณต้องการให้ดำเนินการ ระบบจะสืบค้น สอบถามก่อนจะมีการเปลี่ยนแปลงใด ๆ ดำเนินการต่อ และตรวจสอบ",
     "tabs": {
@@ -35608,17 +35621,17 @@
         "checkedAt": "ตรวจสอบเมื่อ {time}",
         "endedAt": "สิ้นสุดเมื่อ {time}",
         "error": "การทำงานรายงานข้อผิดพลาด: {reason}",
-        "causeFound": "สาเหตุที่เอเจนต์พบ: {cause}",
-        "refusedReason": "สาเหตุที่แผนล่าสุดถูกปฏิเสธ: {reason}"
+        "refusedReason": "สาเหตุที่แผนล่าสุดถูกปฏิเสธ: {reason}",
+        "causeFound": "สาเหตุที่เอเจนต์พบ: {cause}"
       },
       "timeline": {
         "title": "ไทม์ไลน์",
         "planned": "เอเจนต์เสนอแผน",
+        "plannedNoOption": "เอเจนต์ไม่ได้เสนอการเปลี่ยนแปลง",
         "optionBand": "{title} ({band})",
         "correctionOn": "ส่งการแก้ไขโดย {name} สำหรับ {option}: {kind}",
         "notFixedOn": "{option} ไม่ได้แก้ไขปัญหา: {note}",
-        "attemptEnded": "สิ้นสุด: {result}",
-        "plannedNoOption": "เอเจนต์ไม่ได้เสนอการเปลี่ยนแปลง"
+        "attemptEnded": "สิ้นสุด: {result}"
       },
       "evidence": {
         "started": "เริ่มโดย {name}",
@@ -36374,10 +36387,7 @@
         "needsAccess": "ต้องได้รับสิทธิ์เข้าถึง AI",
         "offline": "ออฟไลน์ · เก็บฉบับร่างไว้",
         "busyFor": "ไม่ว่าง · ส่งอีกครั้งใน {s} วินาที",
-        "pasteInline": "วางในข้อความ",
-        "enterQueues": "กำลังตอบ · Enter เพื่อเข้าคิว · {mod} Enter ส่งทันที",
-        "steerOff": "ตัดสินใจด้านบนเพื่อดำเนินการต่อ · {mod} Enter ปิดอยู่ระหว่างรอการตัดสินใจ",
-        "enterQueuesAttached": "กำลังตอบ · เมื่อมีไฟล์แนบ {mod} Enter จะเข้าคิวด้วย"
+        "pasteInline": "วางในข้อความ"
       },
       "queuedSentence": "ข้อความถัดไปของคุณจะถูกส่งเมื่อคำตอบนี้เสร็จสิ้น",
       "queuedAlreadySentence": "มีข้อความหนึ่งรายการอยู่ในคิวแล้ว",
@@ -36828,8 +36838,7 @@
       },
       "run_limit_member": {
         "action": "แสดงแชทที่กำลังทำงาน",
-        "title": "มีแชท {n} รายการกำลังทำงานหรือรอคุณอยู่ ข้อความของคุณไม่ได้ถูกส่ง.",
-        "titleWaiting": "การอนุมัติที่รอคุณ: {n} รายการ อนุมัติหรือปฏิเสธหนึ่งรายการเพื่อดำเนินการต่อ"
+        "title": "มีแชท {n} รายการกำลังทำงานอยู่ ข้อความของคุณไม่ได้ถูกส่ง."
       },
       "run_limit_org": {
         "action": "ลองใหม่",
@@ -37611,7 +37620,6 @@
         "lastError": "ข้อผิดพลาดล่าสุด",
         "lastErrorNone": "ไม่มี",
         "model": "โมเดล",
-        "modelHidden": "ซ่อนจากสมาชิก",
         "notSetUp": "ยังไม่ได้ตั้งค่า",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "ปิดโดย {actor} เมื่อ {date} สมาชิกยังคงเปิดแชทที่ผ่านมาได้",
@@ -38008,6 +38016,8 @@
       "historyUnavailable": "ประวัติไม่พร้อมใช้งาน",
       "keepsAnswering": "“{title}” ยังคงตอบอยู่",
       "loadToContinue": "โหลดแชตเพื่อดำเนินการต่อ",
+      "autoresolveRun": "แชทนี้คือการทำงานของ AutoResolve ติดตามหรือตอบกลับได้ในหน้าการทำงาน",
+      "openAutoresolveRun": "เปิดการทำงาน",
       "newAnnounce": "แชตใหม่",
       "newChat": "แชตใหม่",
       "alreadyNew": "แชตนี้เป็นแชตใหม่แล้ว",
@@ -38037,8 +38047,6 @@
         "newChat": "แชทใหม่",
         "openAs": "เปิดเป็น"
       },
-      "autoresolveRun": "แชทนี้คือการทำงานของ AutoResolve ติดตามหรือตอบกลับได้ในหน้าการทำงาน",
-      "openAutoresolveRun": "เปิดการทำงาน",
       "copyForAgent": "คัดลอกสำหรับเอเจนต์เขียนโค้ด",
       "copyForAgentBusy": "รอให้คำตอบเสร็จก่อน"
     },
@@ -38211,7 +38219,6 @@
       "primerBody": "จะไม่มีการส่งข้อมูลจนกว่าคุณจะกดส่ง.",
       "primerEngine": "{engineSentence} OpenObserve ไม่ได้จัดเก็บเสียง.",
       "primerTitle": "เขียนตามคำบอกลงในข้อความ",
-      "holdLine": "ปล่อย {keys} เพื่อหยุด",
       "started": "กำลังฟัง กด Enter เพื่อส่ง กด Escape หรือไมโครโฟนเพื่อหยุด.",
       "stopTooltip": "หยุดการเขียนตามคำบอก",
       "stopped": "หยุดการเขียนตามคำบอกแล้ว เพิ่ม {count} คำ. | หยุดการเขียนตามคำบอกแล้ว เพิ่ม {count} คำ.",
@@ -38415,7 +38422,6 @@
       "noThreads": "ไม่มีแชทที่กำลังทำงาน"
     },
     "chart": {
-      "showChart": "แสดงแผนภูมิ",
       "openInMetrics": "เปิดในเมทริกซ์",
       "addToDashboard": "เพิ่มลงในแดชบอร์ด",
       "createAlert": "สร้างการแจ้งเตือน",
@@ -39387,6 +39393,7 @@
       "emptyFgaOff": "เมื่อการเข้าถึงแบบละเอียดปิดอยู่ เฉพาะผู้ดูแลองค์กรเท่านั้นที่ใช้ซีเคร็ตได้"
     },
     "consumer": {
+      "bindCheckFailed": "ไม่สามารถตรวจสอบซีเคร็ตที่เลือกได้ จึงยังไม่ได้บันทึกข้อมูลใด ๆ โปรดลองอีกครั้ง",
       "needsPin": "{name} ต้องมีการปักหมุดโฮสต์",
       "required": "จำเป็น",
       "pinTo": "ปักหมุดไปที่",

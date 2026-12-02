@@ -162,7 +162,7 @@ let loaded = false;
 
 // Shares never retry a refusal, and once loaded the poll owns retrying with its own back-off.
 const retry = (count: number, error: unknown) =>
-  !loaded && ![403, 404, 429].includes(statusOfError(error) ?? 0) && count < 2;
+  !loaded && ![401, 403, 404, 429].includes(statusOfError(error) ?? 0) && count < 2;
 
 const chatQuery = useQuery(() =>
   props.isPublic
@@ -190,7 +190,8 @@ const pageState = computed<SharedPageState | "ready">(() => {
   if (ossBuild) return "oss";
   if (!props.isPublic && !aiEnabled.value) return "not_configured";
   const status = errorStatus.value;
-  if (status === 404) return "not_found";
+  // A public link answers 401 when public sharing is off on this server.
+  if (status === 404 || (status === 401 && props.isPublic)) return "not_found";
   if (status === 403 && !props.isPublic) return "forbidden";
   if (chat.value) return "ready";
   if (!chatQuery.error.value) return "loading";

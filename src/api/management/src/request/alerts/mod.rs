@@ -539,6 +539,17 @@ async fn create_composite_alert(
     {
         return composite_access_error(children);
     }
+    #[cfg(feature = "enterprise")]
+    if let Err(resp) = security::guard_siem(
+        org_id,
+        &user_id,
+        "POST",
+        security::marks_siem(req.alert.context_attributes.as_ref()),
+    )
+    .await
+    {
+        return resp;
+    }
     let input = composite_input(None, org_id, folder_id, user_id, req.alert, condition);
     match openobserve_core::alerts::composite::create_composite(input).await {
         Ok(definition) => {
@@ -576,15 +587,30 @@ async fn update_composite_alert(
     {
         return composite_access_error(children);
     }
-    let current = openobserve_core::alerts::composite::get_composite(org_id, id)
-        .await
-        .ok()
-        .flatten();
+    // A failed read must not pass for "no stored composite": the checks below read the stored row.
+    let current = match openobserve_core::alerts::composite::get_composite(org_id, id).await {
+        Ok(current) => current,
+        Err(error) => return composite_error_response(error),
+    };
     #[cfg(feature = "enterprise")]
     if let Some(current) = &current
         && composite_subject_unauthorized(&current.definition, &user_id, "PUT").await
     {
         return MetaHttpResponse::forbidden("Unauthorized Access");
+    }
+    #[cfg(feature = "enterprise")]
+    if let Err(resp) = security::guard_siem(
+        org_id,
+        &user_id,
+        "POST",
+        security::marks_siem(req.alert.context_attributes.as_ref())
+            || current
+                .as_ref()
+                .is_some_and(|current| security::composite_marks_siem(&current.definition)),
+    )
+    .await
+    {
+        return resp;
     }
     #[cfg(feature = "enterprise")]
     let stored_owner = current
@@ -760,6 +786,12 @@ async fn composite_detail_response(
         && composite_subject_unauthorized(&definition, user_id, "GET").await
     {
         return MetaHttpResponse::forbidden("Unauthorized Access");
+    }
+    #[cfg(feature = "enterprise")]
+    if let Some(user_id) = _user_id
+        && let Err(resp) = security::guard_siem_composite(&definition, user_id, "GET").await
+    {
+        return resp;
     }
     let locked_names = locked_target_names(
         &definition.org,
@@ -1331,6 +1363,13 @@ pub async fn get_composite_references(
         return MetaHttpResponse::forbidden("Unauthorized Access");
     }
     #[cfg(feature = "enterprise")]
+    if let Some(composite) = &subject
+        && let Err(resp) =
+            security::guard_siem_composite(&composite.definition, &user_email.user_id, "GET").await
+    {
+        return resp;
+    }
+    #[cfg(feature = "enterprise")]
     if subject.is_none() {
         // The subject is a regular alert (or missing): authorize it too, so a
         // caller who cannot read it doesn't learn which composites reference it.
@@ -1450,6 +1489,12 @@ pub async fn get_composite_timeline(
     #[cfg(feature = "enterprise")]
     if composite_subject_unauthorized(&composite.definition, &user_email.user_id, "GET").await {
         return MetaHttpResponse::forbidden("Unauthorized Access");
+    }
+    #[cfg(feature = "enterprise")]
+    if let Err(resp) =
+        security::guard_siem_composite(&composite.definition, &user_email.user_id, "GET").await
+    {
+        return resp;
     }
 
     let to = query
@@ -2319,6 +2364,15 @@ pub async fn clone_alert(
                     {
                         return MetaHttpResponse::forbidden("Unauthorized Access");
                     }
+                    if let Err(resp) = security::guard_siem_composite(
+                        &_composite.definition,
+                        &user_email.user_id,
+                        "POST",
+                    )
+                    .await
+                    {
+                        return resp;
+                    }
                     if !check_folder_write_permissions(
                         &org_id,
                         &user_email.user_id,
@@ -2707,11 +2761,11 @@ pub async fn delete_alert(
         }
     };
     #[cfg(feature = "enterprise")]
-    if let Err(resp) = security::guard_siem(
+    if let Err(resp) = security::guard_siem_ids(
         &org_id,
         &user_email.user_id,
         "DELETE",
-        security::is_siem_alert(&org_id, &alert_id_str).await,
+        [alert_id_str.as_str()],
     )
     .await
     {
@@ -3302,6 +3356,9 @@ pub async fn list_alerts(
     } else {
         Vec::new()
     };
+    #[cfg(feature = "enterprise")]
+    let composite_definitions =
+        security::visible_composites(&org_id, &user_email.user_id, composite_definitions).await;
 
     // Only force a full fetch when an extra kind is actually being merged in.
     // A single-kind list keeps SQL LIMIT/OFFSET so we don't fetch and sort
@@ -4014,11 +4071,11 @@ pub async fn enable_alert(
     };
     let should_enable = query.value;
     #[cfg(feature = "enterprise")]
-    if let Err(resp) = security::guard_siem(
+    if let Err(resp) = security::guard_siem_ids(
         &org_id,
         &user_email.user_id,
         "POST",
-        security::is_siem_alert(&org_id, &alert_id.to_string()).await,
+        [alert_id.to_string().as_str()],
     )
     .await
     {
@@ -4323,11 +4380,11 @@ pub async fn trigger_alert(
         }
     };
     #[cfg(feature = "enterprise")]
-    if let Err(resp) = security::guard_siem(
+    if let Err(resp) = security::guard_siem_ids(
         &org_id,
         &user_email.user_id,
         "POST",
-        security::is_siem_alert(&org_id, &alert_id.to_string()).await,
+        [alert_id.to_string().as_str()],
     )
     .await
     {

@@ -277,14 +277,17 @@ const rows = computed<StatusRow[]>(() => {
   if (kind !== "ok" && kind !== "down" && kind !== "unsupported") return [];
   const health = caps.value?.health;
   const list: StatusRow[] = [];
-  if (kind === "ok") {
-    list.push({ id: "model", label: t("assistant.settings.status.model"), value: modelText() });
+  // The agent may keep its model and version to itself; an unknown value gets no row.
+  const model = caps.value?.model;
+  const agentVersion = caps.value?.agentVersion;
+  if (kind === "ok" && model)
+    list.push({ id: "model", label: t("assistant.settings.status.model"), value: raw(model) });
+  if (kind === "ok" && agentVersion)
     list.push({
       id: "agent-version",
       label: t("assistant.settings.status.agentVersion"),
-      value: raw(caps.value?.agentVersion || "—"),
+      value: raw(agentVersion),
     });
-  }
   list.push({
     id: "last-error",
     label: t("assistant.settings.status.lastError"),
@@ -324,12 +327,6 @@ watch(result, async (r) => {
     ? t("assistant.settings.test.passed", { duration: raw(duration(r.durationMs)) })
     : t("assistant.settings.test.failed", { cause: causeOf(r.cause) });
 });
-
-function modelText(): I18nText {
-  const model = caps.value?.model;
-  if (model) return raw(model);
-  return props.isAdmin ? raw("—") : t("assistant.settings.status.modelHidden");
-}
 
 function lastErrorText(): I18nText {
   const health = caps.value?.health;

@@ -94,6 +94,29 @@ describe("chatMarkdown", () => {
     expect(md).toContain("legacy answer");
   });
 
+  it("drops claim markers from prose but keeps code that looks like one", () => {
+    const answerText = [
+      "Errors rose at 09:00 [^call_ab12].",
+      "Match with `[^a-z]` inline.",
+      "```sql",
+      "SELECT * FROM logs WHERE msg ~ '[^a-z]' [^x1]",
+      "```",
+    ].join("\n");
+    const md = chatMarkdown(
+      source([], {
+        messages: [
+          { role: "user", content: raw("why?") },
+          { role: "assistant", content: raw(answerText) },
+        ],
+      }),
+      ctx,
+    );
+    expect(md).not.toContain("[^call_");
+    expect(md).toContain("Errors rose at 09:00.");
+    expect(md).toContain("Match with `[^a-z]` inline.");
+    expect(md).toContain("SELECT * FROM logs WHERE msg ~ '[^a-z]' [^x1]");
+  });
+
   it("keeps tool names but never tool inputs or outputs", () => {
     const md = chatMarkdown(source(toolRedaction.turns), ctx);
     const raw = JSON.stringify(toolRedaction.turns);

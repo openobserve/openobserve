@@ -17,6 +17,8 @@ import { stepsOf, trailRowCount } from "@/composables/assistant/pure";
 import type { ChatMessage, ContentBlock, TurnOutcomeRecord } from "@/ts/interfaces/chat";
 import { raw } from "@/types/i18n";
 
+const PARAGRAPH_END = /(^|\n)\s*$/;
+
 /** Groups a flat record into turns; a turn starts at each user message (`30` §0 decision 1). */
 export function groupTurns(messages: ChatMessage[]): {
   turnId: string;
@@ -72,4 +74,33 @@ export function outcomeRecordsOf(blocks: ContentBlock[]): TurnOutcomeRecord[] {
       ];
     return [];
   });
+}
+
+// A steer lands where the stream was, often mid-sentence, so it shows after that paragraph instead.
+// Only the view moves: `keyOf` names the stored block whose key each joined text keeps.
+export function steersAtParagraphEnd(blocks: readonly ContentBlock[]): {
+  blocks: ContentBlock[];
+  keyOf: Map<ContentBlock, ContentBlock>;
+} {
+  const work = [...blocks];
+  const keyOf = new Map<ContentBlock, ContentBlock>();
+  const origin = (block: ContentBlock) => keyOf.get(block) ?? block;
+  for (let i = 0; i < work.length; i += 1) {
+    const block = work[i];
+    let end = i + 1;
+    while (work[end]?.type === "steer") end += 1;
+    const next = work[end];
+    if (block.type !== "text" || end === i + 1 || next?.type !== "text") continue;
+    if (PARAGRAPH_END.test(block.text ?? "")) continue;
+    const rest = next.text ?? "";
+    const at = rest.indexOf("\n\n");
+    const joined = { ...next, text: (block.text ?? "") + (at < 0 ? rest : rest.slice(0, at)) };
+    keyOf.set(joined, origin(block));
+    const tail = at < 0 ? [] : [{ ...next, text: rest.slice(at) }];
+    if (tail.length) keyOf.set(tail[0], origin(next));
+    work.splice(i, end - i + 1, joined, ...work.slice(i + 1, end), ...tail);
+    // A joined text that still ends mid-sentence may run into the next steer of a chain.
+    i = at < 0 ? i - 1 : end - 1;
+  }
+  return { blocks: work, keyOf };
 }

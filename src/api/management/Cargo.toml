@@ -57,6 +57,7 @@ enrichment-data.workspace = true
 futures.workspace = true
 hashbrown.workspace = true
 http.workspace = true
+http-body-util.workspace = true
 infra.workspace = true
 ingester.workspace = true
 itertools.workspace = true

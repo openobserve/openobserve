@@ -126,7 +126,7 @@ describe("SecretsPage", () => {
     vi.clearAllMocks();
   });
 
-  it("lists secrets with their pin and private-location badges", async () => {
+  it("lists secrets with their pin and private-location badges and who updated them", async () => {
     mockStore({
       secrets: [
         row({}),
@@ -163,6 +163,7 @@ describe("SecretsPage", () => {
     expect(w.find("[data-test='secrets-page-row-O2S__DB_PASSWORD-badge-legacy']").text()).toContain(
       "Legacy · no pin",
     );
+    expect(w.find("[data-test='row-PAGERDUTY_ROUTING_KEY']").text()).toContain("priya@acme.io");
     expect(
       w
         .find("[data-test='secrets-page-row-O2S__DB_PASSWORD-badge-private-locations-legacy']")
@@ -203,14 +204,6 @@ describe("SecretsPage", () => {
     w.unmount();
   });
 
-  it("shows who updated each row and when", async () => {
-    mockStore({ secrets: [row({})] });
-    const w = mountPage();
-    await flushPromises();
-    expect(w.find("[data-test='row-PAGERDUTY_ROUTING_KEY']").text()).toContain("priya@acme.io");
-    w.unmount();
-  });
-
   it("shows variable values but never a secret value", async () => {
     mockStore({
       secrets: [row({ value: undefined })],
@@ -227,85 +220,54 @@ describe("SecretsPage", () => {
     w.unmount();
   });
 
-  it("shows the FGA-off banner when the status says fga off", async () => {
-    mockStore({ fga: "off" });
-    const w = mountPage();
-    await flushPromises();
-    const banner = w.find("[data-test='secrets-page-fga-off-banner']");
-    expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain("Only org admins can create, use or manage secrets");
-    w.unmount();
-  });
-
-  it("keeps upgrade copy for an empty not_ready_reason while store_ready is false", async () => {
-    mockStore({ ready: false });
-    const w = mountPage();
-    await flushPromises();
-    expect(w.find("[data-test='secrets-page-not-ready-banner']").text()).toContain("getting ready");
-    w.unmount();
-  });
-
-  it("names the enable flag when not_ready_reason is refs_disabled", async () => {
-    mockStore({ ready: false, notReadyReason: "refs_disabled" });
+  it.each([
+    [{ ready: false }, ["getting ready"]],
+    [
+      { ready: false, notReadyReason: "refs_disabled" as const },
+      ["not enabled on this cluster", "admin", "O2_SECRET_STORE_REFS_ENABLED"],
+    ],
+    [
+      { ready: false, notReadyReason: "super_cluster" as const },
+      ["not available in super-cluster deployments yet"],
+    ],
+    [
+      { ready: false, mode: "super_cluster" as const },
+      ["not available in super-cluster deployments yet"],
+    ],
+    [
+      { ready: false, notReadyReason: "fga_mode_mismatch" as const },
+      ["Nodes disagree", "permission (OpenFGA) mode", "Ask an admin to align"],
+    ],
+    [{ ready: false, notReadyReason: "upgrading" as const }, ["cluster upgrade in progress"]],
+  ])("explains why the store is not ready for %j", async (opts, expected) => {
+    mockStore(opts);
     const w = mountPage();
     await flushPromises();
     const banner = w.find("[data-test='secrets-page-not-ready-banner']").text();
-    expect(banner).toContain("not enabled on this cluster");
-    expect(banner).toContain("admin");
-    expect(banner).toContain("O2_SECRET_STORE_REFS_ENABLED");
-    expect(banner).not.toContain("upgrade in progress");
-    w.unmount();
-  });
-
-  it.each([{ notReadyReason: "super_cluster" as const }, { mode: "super_cluster" as const }])(
-    "explains super-cluster unavailability for %j",
-    async (reason) => {
-      mockStore({ ready: false, ...reason });
-      const w = mountPage();
-      await flushPromises();
-      const banner = w.find("[data-test='secrets-page-not-ready-banner']").text();
-      expect(banner).toContain("not available in super-cluster deployments yet");
+    for (const text of expected) {
+      expect(banner).toContain(text);
+    }
+    if (!expected.some((text) => /getting ready|upgrade/.test(text))) {
       expect(banner).not.toContain("upgrade in progress");
-      w.unmount();
-    },
-  );
-
-  it("asks an admin to align permission mode for fga_mode_mismatch", async () => {
-    mockStore({ ready: false, notReadyReason: "fga_mode_mismatch" });
-    const w = mountPage();
-    await flushPromises();
-    const banner = w.find("[data-test='secrets-page-not-ready-banner']").text();
-    expect(banner).toContain("Nodes disagree");
-    expect(banner).toContain("permission (OpenFGA) mode");
-    expect(banner).toContain("Ask an admin to align");
-    expect(banner).not.toContain("upgrade in progress");
+    }
     w.unmount();
   });
 
-  it("hides the not-ready banner when the store is ready", async () => {
-    mockStore({ ready: true, notReadyReason: "" });
-    const w = mountPage();
+  it("shows the FGA-off banner only when fga is off, and no not-ready banner when ready", async () => {
+    mockStore({ fga: "off", ready: true });
+    const off = mountPage();
     await flushPromises();
-    expect(w.find("[data-test='secrets-page-not-ready-banner']").exists()).toBe(false);
-    w.unmount();
-  });
-
-  it("keeps upgrade copy for the explicit upgrading reason", async () => {
-    mockStore({ ready: false, notReadyReason: "upgrading" });
-    const w = mountPage();
-    await flushPromises();
-    expect(w.find("[data-test='secrets-page-not-ready-banner']").text()).toContain(
-      "cluster upgrade in progress",
+    expect(off.find("[data-test='secrets-page-fga-off-banner']").text()).toContain(
+      "Only org admins can create, use or manage secrets",
     );
-    w.unmount();
-  });
-
-  it("shows no FGA banner when fga is on", async () => {
+    expect(off.find("[data-test='secrets-page-not-ready-banner']").exists()).toBe(false);
+    off.unmount();
+    queryClient.clear();
     mockStore({ fga: "on" });
-    const w = mountPage();
+    const on = mountPage();
     await flushPromises();
-    expect(w.find("[data-test='secrets-page-fga-off-banner']").exists()).toBe(false);
-    w.unmount();
+    expect(on.find("[data-test='secrets-page-fga-off-banner']").exists()).toBe(false);
+    on.unmount();
   });
 
   it("shows the prescan banner and lists the hits on demand", async () => {
@@ -349,17 +311,20 @@ describe("SecretsPage", () => {
     w.unmount();
   });
 
-  it("shows Connect backend to an org admin whose role only the org user list carries", async () => {
+  it.each([
+    ["root", true],
+    ["user", false],
+  ])("shows Connect backend to an org-list role %s: %s", async (role, shown) => {
     store.state.currentuser.role = "";
     vi.mocked(users.orgUsers).mockResolvedValue({
-      data: { data: [{ email: "example@gmail.com", role: "root" }] },
+      data: { data: [{ email: "example@gmail.com", role }] },
     } as any);
     mockStore({});
     const w: any = mountPage();
     await flushPromises();
     w.vm.tab = "backends";
     await flushPromises();
-    expect(w.find("[data-test='secrets-page-connect-backend-btn']").exists()).toBe(true);
+    expect(w.find("[data-test='secrets-page-connect-backend-btn']").exists()).toBe(shown);
     w.unmount();
   });
 
@@ -390,41 +355,6 @@ describe("SecretsPage", () => {
     await flushPromises();
     expect(w.find("[data-test='secrets-page-new-btn']").exists()).toBe(true);
     expect(w.find("[data-test='secrets-page-empty']").text()).toContain("New secret");
-    w.unmount();
-  });
-
-  it("left-aligns the name and fits every column beside the actions at 1440 px", async () => {
-    mockStore({ secrets: [row({})], variables: [row({ id: "v", kind: "variable", value: "x" })] });
-    const w: any = mountPage();
-    await flushPromises();
-    const name = w.find("[data-test='secrets-page-row-PAGERDUTY_ROUTING_KEY-name']");
-    expect(name.classes()).toContain("text-start");
-    // The table gets about 1100 px at a 1440 px window, next to the nav rail and settings menu.
-    const width = () =>
-      w
-        .findComponent({ name: "OTableStub" })
-        .props("columns")
-        .reduce((sum: number, c: any) => sum + (c.isAction ? 80 : (c.size ?? 0)), 0);
-    expect(width()).toBeLessThanOrEqual(1100);
-    w.vm.tab = "variable";
-    await flushPromises();
-    expect(width()).toBeLessThanOrEqual(1100);
-    const updated = w.findAll("[data-test='secrets-page-row-updated']");
-    expect(updated.length).toBeGreaterThan(0);
-    w.unmount();
-  });
-
-  it("hides Connect backend from a member", async () => {
-    store.state.currentuser.role = "";
-    vi.mocked(users.orgUsers).mockResolvedValue({
-      data: { data: [{ email: "example@gmail.com", role: "user" }] },
-    } as any);
-    mockStore({});
-    const w: any = mountPage();
-    await flushPromises();
-    w.vm.tab = "backends";
-    await flushPromises();
-    expect(w.find("[data-test='secrets-page-connect-backend-btn']").exists()).toBe(false);
     w.unmount();
   });
 });

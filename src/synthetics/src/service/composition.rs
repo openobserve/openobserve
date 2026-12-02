@@ -196,7 +196,7 @@ pub(crate) async fn refuse_private_embedding<C: ConnectionTrait>(
     private_embedding_refusal(body, stored.as_ref(), &private, &write_only)
 }
 
-/// S02: every check that embeds `child_id`, with its definition. Nesting is one level deep, so
+/// Every check that embeds `child_id`, with its definition. Nesting is one level deep, so
 /// the direct parents are the whole transitive set.
 pub async fn parents_of_child(
     org_id: &str,

@@ -8791,6 +8791,12 @@
     "promqlSeriesLimitTooltip": "The most series drawn per query. Extra series are dropped and the panel says how many it shows. The server limit of {max} still applies.",
     "stepValueTooltipInfo": "If not specified, the step value from Panel Configuration will be used.",
     "stepValueExample": "Eg: {example}",
+    "trellisYAxisScale": "Trellis Y-axis scale",
+    "trellisYAxisScaleShared": "Shared",
+    "trellisYAxisScaleIndependent": "Independent",
+    "trellisYAxisScaleAutoTooltip": "Auto: currently the same as Shared.",
+    "trellisYAxisScaleSharedTooltip": "Shared: every chart uses the same Y range, so you can compare sizes across charts.",
+    "trellisYAxisScaleIndependentTooltip": "Independent: each chart fits its own data and shows its own Y-axis labels.",
     "groupMultiYAxisTrellis": "Group multi Y-axis for trellis",
     "groupMultiYAxisTrellisTooltipTitle": "Group multi Y-axis for trellis",
     "groupMultiYAxisTrellisTooltipEnabled": "Enabled: Groups all Y-axis metrics for the same breakdown value into a single trellis chart",
@@ -14065,6 +14071,14 @@
       "servicenowAssignmentGroupHelp": "Group to assign incidents to (e.g., IT Operations)",
       "servicenowResolutionCode": "Resolution code (optional)",
       "servicenowResolutionCodeHelp": "Must match a valid resolution code on your ServiceNow instance. Used when OpenObserve resolves the incident. Defaults to Solved (Permanently).",
+      "servicenowSignIn": "How OpenObserve signs in",
+      "servicenowSignInBasic": "Username and password",
+      "servicenowSignInApiKey": "API key",
+      "servicenowPickSecret": "Pick a secret",
+      "servicenowSecretHelp": "Pick a secret from Secrets & variables. Its value is never shown here.",
+      "servicenowSecretRequired": "Pick a secret.",
+      "servicenowUsernameColon": "The username cannot contain a colon (:).",
+      "servicenowPlainPassword": "The password is stored in plain text. Pick a secret to protect it.",
       "usernameRequired": "Username is required",
       "passwordRequired": "Password is required",
       "emailRecipients": "Recipient Email Addresses",
@@ -24867,13 +24881,14 @@
       "securityRecordNext": "Next record",
       "securityRecordPrev": "Previous record",
       "assistantClose": "Close {product}",
-      "assistantComposerDictate": "Dictate while held",
+      "assistantComposerDictateToggle": "Start or stop dictation",
       "assistantComposerNewline": "New line",
       "assistantComposerRecall": "Recall previous prompt",
       "assistantComposerSend": "Send message",
       "assistantComposerSendWindow": "Send in a floating window",
       "assistantGoToAnswer": "Go to the latest answer",
       "assistantHistory": "Open chats",
+      "assistantNewChat": "New chat",
       "assistantOpen": "Open {product}",
       "editorTabFocusMode": "Let Tab leave the editor",
       "threadsBarOpen": "Open chats",
@@ -36322,6 +36337,7 @@
       "followUp": "Ask a follow-up",
       "scoped": "Ask about {stream}",
       "askAgent": "Ask {agent}…",
+      "askAgentAt": "Ask {agent} · {'@'} to add context",
       "sendTo": "Send to {agent}",
       "attachImage": "Photo",
       "plus": "Add to message",
@@ -36356,6 +36372,7 @@
       "placeholderAt": "Ask anything · {'@'} to add context",
       "followUpAt": "Ask a follow-up · {'@'} to add context",
       "queued": "{count} queued",
+      "promptCap": "Message limit reached · {max} characters",
       "queuedEdit": "Edit",
       "steerPlaceholder": "Steer this run",
       "strip": {
@@ -36375,9 +36392,8 @@
         "offline": "Offline · draft kept",
         "busyFor": "Busy · send again in {s} s",
         "pasteInline": "Paste into the message",
-        "enterQueues": "Answer running · Enter queues · {mod} Enter sends now",
-        "steerOff": "Decide above to continue · {mod} Enter is off while a decision waits",
-        "enterQueuesAttached": "Answer running · With an attachment, {mod} Enter queues too"
+        "runningQueues": "Answer running · Enter queues",
+        "escToStop": "Press Esc again to stop"
       },
       "queuedSentence": "Your next message is sent when this answer finishes.",
       "queuedAlreadySentence": "One message is already queued.",
@@ -36385,6 +36401,9 @@
         "waiting": "Queued · sent when this answer finishes",
         "held": "Held · you stopped the answer",
         "send": "Send {count}",
+        "count": "Queued · {count}",
+        "heldCount": "Held · {count}",
+        "sendNow": "Send now",
         "editItem": "Edit queued message {n}",
         "removeItem": "Remove queued message {n}",
         "removed": "Removed from the queue",
@@ -36803,6 +36822,9 @@
         "action": "Retry save",
         "title": "Answered, but not saved to history."
       },
+      "prompt_too_large": {
+        "title": "This message is too long to send. Shorten it and send again."
+      },
       "provider_error": {
         "action": "Retry",
         "body": "Nothing was changed.",
@@ -36828,8 +36850,7 @@
       },
       "run_limit_member": {
         "action": "Show running chats",
-        "title": "{n} chats are running or waiting for you. Your message wasn't sent.",
-        "titleWaiting": "Approvals waiting for you: {n}. Approve or deny one to continue."
+        "title": "{n} chats are running. Your message wasn't sent."
       },
       "run_limit_org": {
         "action": "Retry",
@@ -37611,7 +37632,6 @@
         "lastError": "Last error",
         "lastErrorNone": "none",
         "model": "Model",
-        "modelHidden": "Hidden from members",
         "notSetUp": "Not set up",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "Turned off by {actor} on {date}. Members can still open their past chats.",
@@ -37894,6 +37914,7 @@
       "sidePanel": "Side panel",
       "fullPage": "Full page",
       "newChatFullPage": "New chat in full page",
+      "draftStays": "Draft too large to move to the new tab · kept here",
       "popOut": "Floating window"
     },
     "tray": {
@@ -37929,6 +37950,7 @@
     "step": {
       "create": "Creating {resource}",
       "delete": "Deleting {resource}",
+      "deleteRequest": "Asking to delete {resource}",
       "done": "Done",
       "failed": "Failed",
       "fallback": "Running {tool}",
@@ -37964,8 +37986,10 @@
       "stderrLines": "stderr {count} line | stderr {count} lines",
       "step": {
         "created": "Created {resource}",
+        "deleteRequested": "Asked to delete {resource}",
         "deleted": "Deleted {resource}",
         "listed": "Listed streams",
+        "notDeleted": "{resource} not deleted",
         "queried": "Queried {stream}",
         "queriedMetrics": "Queried metrics",
         "queryFailed": "Query failed",
@@ -38211,12 +38235,12 @@
       "primerBody": "Nothing is sent until you press Send.",
       "primerEngine": "{engineSentence} OpenObserve doesn't store the audio.",
       "primerTitle": "Dictate into the message",
-      "holdLine": "Release {keys} to stop",
+      "chordLine": "Press {keys} to stop",
       "started": "Listening. Enter sends; Escape or the mic stops.",
       "stopTooltip": "Stop dictation",
       "stopped": "Dictation stopped. {count} word added. | Dictation stopped. {count} words added.",
       "stoppedEnter": "Dictation stopped. {count} word added. Press Enter to send. | Dictation stopped. {count} words added. Press Enter to send.",
-      "tooltip": "Dictate · Hold {keys}",
+      "tooltip": "Dictate · {keys}",
       "tryAgain": "Try again",
       "waitingPermission": "Waiting for permission",
       "waitingShort": "Waiting",
@@ -38395,6 +38419,7 @@
     },
     "question": {
       "answerHint": "Answering the question above",
+      "inOrg": "Org: {org}",
       "needsAnswer": "Needs your answer: {question}",
       "otherAnswer": "Other answer",
       "record": {
@@ -38415,7 +38440,6 @@
       "noThreads": "No chats running"
     },
     "chart": {
-      "showChart": "Show chart",
       "openInMetrics": "Open in Metrics",
       "addToDashboard": "Add to dashboard",
       "createAlert": "Create alert",
@@ -39392,6 +39416,7 @@
       "emptyFgaOff": "Only org admins can use secrets while fine-grained access is off"
     },
     "consumer": {
+      "bindCheckFailed": "Could not check the picked secret, so nothing was saved. Try again.",
       "needsPin": "{name} needs a host pin",
       "required": "Required",
       "pinTo": "Pin to",

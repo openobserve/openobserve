@@ -45,7 +45,16 @@ const agent = (name: string, version: string, runner_contract: number) => ({
   runner_contract,
 });
 
-describe("runs page old-runner banner (U6)", () => {
+const mountNotice = async (locationIds: string[]) => {
+  const w = mount(CheckRunnerNotice, {
+    props: { locationIds },
+    global: { plugins: [i18n, store] },
+  });
+  await flushPromises();
+  return w;
+};
+
+describe("runs page old-runner banner", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.clearAllMocks();
@@ -80,11 +89,7 @@ describe("runs page old-runner banner (U6)", () => {
   });
 
   it("names old agents on this check's private locations only", async () => {
-    const w = mount(CheckRunnerNotice, {
-      props: { locationIds: ["aws-us-east-1", "loc-eu"] },
-      global: { plugins: [i18n, store] },
-    });
-    await flushPromises();
+    const w = await mountNotice(["aws-us-east-1", "loc-eu"]);
     const text = w.find("[data-test='synthetics-old-runner-notice']").text();
     expect(text).toContain("private-eu-1 (1.8.2) lacks runner_contract=1");
     expect(text).toContain("Upgrade to 2.0.0 or later");
@@ -95,11 +100,7 @@ describe("runs page old-runner banner (U6)", () => {
   });
 
   it("warns public-only checks when public runners cannot hold leases", async () => {
-    const w = mount(CheckRunnerNotice, {
-      props: { locationIds: ["aws-us-east-1"] },
-      global: { plugins: [i18n, store] },
-    });
-    await flushPromises();
+    const w = await mountNotice(["aws-us-east-1"]);
     const notice = w.find("[data-test='synthetics-public-runner-notice']");
     expect(notice.attributes("role")).toBe("alert");
     expect(notice.text()).toContain("Public locations will stop running");
@@ -122,11 +123,7 @@ describe("runs page old-runner banner (U6)", () => {
           public_locations_leased: publicLocationsLeased,
         },
       } as Awaited<ReturnType<typeof syntheticsService.getAgentSetup>>);
-      const w = mount(CheckRunnerNotice, {
-        props: { locationIds: ["aws-us-east-1"] },
-        global: { plugins: [i18n, store] },
-      });
-      await flushPromises();
+      const w = await mountNotice(["aws-us-east-1"]);
       expect(w.find("[data-test='synthetics-public-runner-notice']").exists()).toBe(false);
       expect(w.find("[data-test='synthetics-old-runner-notice']").exists()).toBe(false);
       expect(syntheticsService.getLocation).not.toHaveBeenCalled();
@@ -135,11 +132,7 @@ describe("runs page old-runner banner (U6)", () => {
   );
 
   it("does not warn about public runners for private-only checks", async () => {
-    const w = mount(CheckRunnerNotice, {
-      props: { locationIds: ["loc-eu"] },
-      global: { plugins: [i18n, store] },
-    });
-    await flushPromises();
+    const w = await mountNotice(["loc-eu"]);
     expect(w.find("[data-test='synthetics-public-runner-notice']").exists()).toBe(false);
     expect(w.find("[data-test='synthetics-old-runner-notice']").exists()).toBe(true);
   });
@@ -150,11 +143,7 @@ describe("runs page old-runner banner (U6)", () => {
       vi.mocked(syntheticsService.getAgentSetup).mockResolvedValue({
         data: { public_locations_leased: false },
       } as Awaited<ReturnType<typeof syntheticsService.getAgentSetup>>);
-      const w = mount(CheckRunnerNotice, {
-        props: { locationIds: [locationId] },
-        global: { plugins: [i18n, store] },
-      });
-      await flushPromises();
+      const w = await mountNotice([locationId]);
       expect(w.find("[data-test='synthetics-old-runner-notice']").exists()).toBe(false);
       expect(w.find("[data-test='synthetics-public-runner-notice']").exists()).toBe(false);
       expect(syntheticsService.getAgentSetup).toHaveBeenCalledTimes(1);

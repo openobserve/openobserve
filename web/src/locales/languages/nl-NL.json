@@ -8791,6 +8791,12 @@
     "promqlSeriesLimitTooltip": "Het maximum aantal reeksen dat per query wordt getekend. Extra reeksen worden verwijderd en het paneel geeft aan hoeveel het toont. De serverlimiet van {max} blijft van toepassing.",
     "stepValueTooltipInfo": "Indien niet gespecificeerd, wordt de stapwaarde van Paneelconfiguratie gebruikt.",
     "stepValueExample": "Bijv.: {example}",
+    "trellisYAxisScale": "Trellis Y-asschaal",
+    "trellisYAxisScaleShared": "Gedeeld",
+    "trellisYAxisScaleIndependent": "Onafhankelijk",
+    "trellisYAxisScaleAutoTooltip": "Auto: momenteel hetzelfde als Gedeeld.",
+    "trellisYAxisScaleSharedTooltip": "Gedeeld: elke grafiek gebruikt hetzelfde Y-bereik, zodat je grootten tussen grafieken kunt vergelijken.",
+    "trellisYAxisScaleIndependentTooltip": "Onafhankelijk: elke grafiek past zich aan zijn eigen gegevens aan en toont zijn eigen Y-aslabels.",
     "groupMultiYAxisTrellis": "Groep meerdere Y-assen voor trellis",
     "groupMultiYAxisTrellisTooltipTitle": "Groep meerdere Y-assen voor trellis",
     "groupMultiYAxisTrellisTooltipEnabled": "Ingeschakeld: groepeert alle metrieken op de Y-as voor dezelfde uitsplitsingswaarde in één trellis-diagram",
@@ -14067,6 +14073,14 @@
       "servicenowAssignmentGroupHelp": "Groep waaraan incidenten worden toegewezen (bijv., IT Operations)",
       "servicenowResolutionCode": "Oplossingscode (optioneel)",
       "servicenowResolutionCodeHelp": "Moet overeenkomen met een geldige oplossingscode op uw ServiceNow-exemplaar. Wordt gebruikt wanneer OpenObserve het incident oplost. Standaard is Solved (Permanently).",
+      "servicenowSignIn": "Hoe OpenObserve inlogt",
+      "servicenowSignInBasic": "Gebruikersnaam en wachtwoord",
+      "servicenowSignInApiKey": "API-sleutel",
+      "servicenowPickSecret": "Kies een geheim",
+      "servicenowSecretHelp": "Kies een geheim uit Geheimen en variabelen. De waarde ervan wordt hier nooit getoond.",
+      "servicenowSecretRequired": "Kies een geheim.",
+      "servicenowUsernameColon": "De gebruikersnaam mag geen dubbele punt (:) bevatten.",
+      "servicenowPlainPassword": "Het wachtwoord wordt als platte tekst opgeslagen. Kies een geheim om het te beschermen.",
       "usernameRequired": "Gebruikersnaam is vereist",
       "passwordRequired": "Wachtwoord is vereist",
       "emailRecipients": "E-mailadressen van ontvangers",
@@ -24869,7 +24883,6 @@
       "securityRecordNext": "Volgend record",
       "securityRecordPrev": "Vorig record",
       "assistantClose": "Sluit {product}",
-      "assistantComposerDictate": "Dicteer zolang de toets ingedrukt is",
       "assistantComposerNewline": "Nieuwe regel",
       "assistantComposerRecall": "Vorige prompt ophalen",
       "assistantComposerSend": "Bericht verzenden",
@@ -36376,10 +36389,7 @@
         "needsAccess": "Vereist AI-toegang",
         "offline": "Offline · concept bewaard",
         "busyFor": "Bezet · opnieuw verzenden over {s} s",
-        "pasteInline": "In het bericht plakken",
-        "enterQueues": "Antwoord loopt · Enter zet in wachtrij · {mod} Enter verzendt nu",
-        "steerOff": "Beslis hierboven om verder te gaan · {mod} Enter staat uit zolang een beslissing wacht",
-        "enterQueuesAttached": "Antwoord loopt · Met een bijlage zet ook {mod} Enter in de wachtrij"
+        "pasteInline": "In het bericht plakken"
       },
       "queuedSentence": "Je volgende bericht wordt verzonden zodra dit antwoord klaar is.",
       "queuedAlreadySentence": "Er staat al één bericht in de wachtrij.",
@@ -36830,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "Lopende chats tonen",
-        "title": "{n} chats zijn actief of wachten op je. Je bericht is niet verzonden.",
-        "titleWaiting": "Goedkeuringen die op je wachten: {n}. Keur er een goed of af om verder te gaan."
+        "title": "{n} chats zijn actief. Je bericht is niet verzonden."
       },
       "run_limit_org": {
         "action": "Opnieuw proberen",
@@ -37613,7 +37622,6 @@
         "lastError": "Laatste fout",
         "lastErrorNone": "geen",
         "model": "Model",
-        "modelHidden": "Verborgen voor leden",
         "notSetUp": "Niet ingesteld",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "Uitgeschakeld door {actor} op {date}. Leden kunnen hun eerdere chats nog openen.",
@@ -38213,7 +38221,6 @@
       "primerBody": "Er wordt niets verzonden tot je op Verzenden drukt.",
       "primerEngine": "{engineSentence} OpenObserve bewaart de audio niet.",
       "primerTitle": "Dicteer in het bericht",
-      "holdLine": "Laat {keys} los om te stoppen",
       "started": "Luisteren. Enter verzendt; Escape of de microfoon stopt.",
       "stopTooltip": "Dicteren stoppen",
       "stopped": "Dicteren gestopt. {count} woord toegevoegd. | Dicteren gestopt. {count} woorden toegevoegd.",
@@ -38417,7 +38424,6 @@
       "noThreads": "Geen actieve chats"
     },
     "chart": {
-      "showChart": "Grafiek tonen",
       "openInMetrics": "Openen in Metrieken",
       "addToDashboard": "Toevoegen aan dashboard",
       "createAlert": "Alarm aanmaken",
@@ -39389,6 +39395,7 @@
       "emptyFgaOff": "Alleen org-beheerders kunnen geheimen gebruiken zolang fijnmazige toegang uit staat"
     },
     "consumer": {
+      "bindCheckFailed": "Het gekozen geheim kon niet worden gecontroleerd, dus er is niets opgeslagen. Probeer het opnieuw.",
       "needsPin": "{name} heeft een host-pin nodig",
       "required": "Vereist",
       "pinTo": "Vastzetten aan",

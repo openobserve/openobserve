@@ -8791,6 +8791,12 @@
     "promqlSeriesLimitTooltip": "クエリごとに描画するシリーズの最大数です。超過したシリーズは破棄され、パネルには表示件数が示されます。サーバー側の上限 {max} は引き続き適用されます。",
     "stepValueTooltipInfo": "指定しない場合は、パネル設定のステップ値が使用されます。",
     "stepValueExample": "例: {example}",
+    "trellisYAxisScale": "Trellis の Y 軸スケール",
+    "trellisYAxisScaleShared": "共有",
+    "trellisYAxisScaleIndependent": "個別",
+    "trellisYAxisScaleAutoTooltip": "自動: 現在は「共有」と同じです。",
+    "trellisYAxisScaleSharedTooltip": "共有: すべてのチャートが同じ Y 範囲を使うため、チャート間で大きさを比較できます。",
+    "trellisYAxisScaleIndependentTooltip": "個別: 各チャートが自身のデータに合わせて表示され、それぞれの Y 軸ラベルを表示します。",
     "groupMultiYAxisTrellis": "トレリス用のマルチ Y 軸をグループ化",
     "groupMultiYAxisTrellisTooltipTitle": "トレリス用のマルチ Y 軸をグループ化",
     "groupMultiYAxisTrellisTooltipEnabled": "有効:同じ内訳値のすべての Y 軸メトリクスを 1 つのトレリスグラフにグループ化します。",
@@ -14067,6 +14073,14 @@
       "servicenowAssignmentGroupHelp": "インシデントを割り当てるグループ (例: IT運用)",
       "servicenowResolutionCode": "解決コード（任意）",
       "servicenowResolutionCodeHelp": "ServiceNow インスタンスの有効な解決コードと一致する必要があります。OpenObserve がインシデントを解決するときに使用されます。デフォルトは Solved (Permanently) です。",
+      "servicenowSignIn": "OpenObserve のサインイン方法",
+      "servicenowSignInBasic": "ユーザー名とパスワード",
+      "servicenowSignInApiKey": "API キー",
+      "servicenowPickSecret": "シークレットを選択",
+      "servicenowSecretHelp": "シークレットと変数からシークレットを選択してください。その値はここには表示されません。",
+      "servicenowSecretRequired": "シークレットを選択してください。",
+      "servicenowUsernameColon": "ユーザー名にコロン（:）は使用できません。",
+      "servicenowPlainPassword": "パスワードは平文で保存されます。保護するにはシークレットを選択してください。",
       "usernameRequired": "ユーザー名は必須です",
       "passwordRequired": "パスワードは必須です",
       "emailRecipients": "受信者メールアドレス",
@@ -24869,7 +24883,6 @@
       "securityRecordNext": "次のレコード",
       "securityRecordPrev": "前のレコード",
       "assistantClose": "{product} を閉じる",
-      "assistantComposerDictate": "押している間は音声入力",
       "assistantComposerNewline": "改行",
       "assistantComposerRecall": "前のプロンプトを呼び出す",
       "assistantComposerSend": "メッセージを送信",
@@ -35474,6 +35487,7 @@
       "worked": "成功",
       "noChange": "変更なし",
       "cantFix": "これらの MCP では修正できません",
+      "plansRefused": "プランは OpenObserve のチェックに失敗しました",
       "notNeeded": "不要",
       "worse": "悪化",
       "declined": "拒否",
@@ -35487,8 +35501,7 @@
       "done": "完了",
       "held": "保留",
       "notRun": "未実行",
-      "superseded": "置き換え済み",
-      "plansRefused": "プランは OpenObserve のチェックに失敗しました"
+      "superseded": "置き換え済み"
     },
     "subtitle": "やりたいことを入力してください。調査し、変更前に承認を求め、実行してチェックします。",
     "tabs": {
@@ -35610,17 +35623,17 @@
         "checkedAt": "{time} に確認",
         "endedAt": "{time} に終了",
         "error": "実行がエラーを報告しました: {reason}",
-        "causeFound": "エージェントが特定した原因: {cause}",
-        "refusedReason": "前回のプランが拒否された理由: {reason}"
+        "refusedReason": "前回のプランが拒否された理由: {reason}",
+        "causeFound": "エージェントが特定した原因: {cause}"
       },
       "timeline": {
         "title": "タイムライン",
         "planned": "エージェントが計画を提案しました",
+        "plannedNoOption": "エージェントは変更を提案しませんでした",
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} が {option} について送信した修正: {kind}",
         "notFixedOn": "{option} では修正できませんでした: {note}",
-        "attemptEnded": "終了: {result}",
-        "plannedNoOption": "エージェントは変更を提案しませんでした"
+        "attemptEnded": "終了: {result}"
       },
       "evidence": {
         "started": "{name} が開始",
@@ -36376,10 +36389,7 @@
         "needsAccess": "AI アクセスが必要",
         "offline": "オフライン · 下書きは保持されます",
         "busyFor": "混雑中 · {s} 秒後に再送信",
-        "pasteInline": "メッセージに貼り付け",
-        "enterQueues": "回答を実行中 · Enter でキューに追加 · {mod} Enter で即時送信",
-        "steerOff": "上で判断して続行 · 判断待ちの間は {mod} Enter は使えません",
-        "enterQueuesAttached": "回答中 · 添付があるときは {mod} Enter もキューに追加します"
+        "pasteInline": "メッセージに貼り付け"
       },
       "queuedSentence": "次のメッセージはこの回答の完了後に送信されます。",
       "queuedAlreadySentence": "1 件のメッセージが既にキューにあります。",
@@ -36830,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "実行中のチャットを表示",
-        "title": "実行中またはあなたの対応待ちのチャットが {n} 件あります。メッセージは送信されていません。",
-        "titleWaiting": "承認待ち: {n} 件。続けるにはいずれかを承認または拒否してください。"
+        "title": "実行中のチャットが {n} 件あります。メッセージは送信されていません。"
       },
       "run_limit_org": {
         "action": "再試行",
@@ -37613,7 +37622,6 @@
         "lastError": "最後のエラー",
         "lastErrorNone": "なし",
         "model": "モデル",
-        "modelHidden": "メンバーには非表示",
         "notSetUp": "未設定",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "{actor} が {date} にオフにしました。メンバーは過去のチャットを引き続き開けます。",
@@ -38010,6 +38018,8 @@
       "historyUnavailable": "履歴を利用できません",
       "keepsAnswering": "「{title}」は応答を続けています",
       "loadToContinue": "続行するにはチャットを読み込んでください",
+      "autoresolveRun": "このチャットは AutoResolve の実行です。実行ページでフォローするか回答してください。",
+      "openAutoresolveRun": "実行を開く",
       "newAnnounce": "新しいチャット",
       "newChat": "新規チャット",
       "alreadyNew": "このチャットはすでに新規です",
@@ -38039,8 +38049,6 @@
         "newChat": "新しいチャット",
         "openAs": "開く形式"
       },
-      "autoresolveRun": "このチャットは AutoResolve の実行です。実行ページでフォローするか回答してください。",
-      "openAutoresolveRun": "実行を開く",
       "copyForAgent": "コーディングエージェント用にコピー",
       "copyForAgentBusy": "回答が終わるまでお待ちください"
     },
@@ -38213,7 +38221,6 @@
       "primerBody": "送信を押すまで、何も送信されません。",
       "primerEngine": "{engineSentence} OpenObserve は音声を保存しません。",
       "primerTitle": "メッセージに音声入力",
-      "holdLine": "停止するには {keys} を離してください",
       "started": "聞き取り中です。Enter で送信、Escape またはマイクで停止します。",
       "stopTooltip": "音声入力を停止",
       "stopped": "音声入力が停止しました。{count} 単語追加されました。 | 音声入力が停止しました。{count} 単語追加されました。",
@@ -38417,7 +38424,6 @@
       "noThreads": "実行中のチャットはありません"
     },
     "chart": {
-      "showChart": "チャートを表示",
       "openInMetrics": "メトリクスで開く",
       "addToDashboard": "ダッシュボードに追加",
       "createAlert": "アラートを作成",
@@ -39389,6 +39395,7 @@
       "emptyFgaOff": "細かいアクセス制御がオフの間は、組織の管理者のみがシークレットを使用できます"
     },
     "consumer": {
+      "bindCheckFailed": "選択したシークレットを確認できなかったため、何も保存されませんでした。もう一度お試しください。",
       "needsPin": "{name} にはホストのピン留めが必要です",
       "required": "必須",
       "pinTo": "ピン留め先",

@@ -227,7 +227,7 @@ export interface BrowserStep {
   /** Present only on a `subtest` step. `name` is a display cache and never leaves the editor. */
   subtest?: { id: string; name?: string };
   value?: string;
-  /** Who set the server-held value of this step (V39); the value itself never reaches the editor. */
+  /** Who set the server-held value of this step; the value itself never reaches the editor. */
   valueSet?: WriteOnlyMeta;
   /** The author chose to replace the server-held value, so `value` is sent as typed. */
   valueReplaced?: boolean;
@@ -512,7 +512,7 @@ export interface HttpAssertion {
   value: string;
 }
 
-/** A write-only value the server kept: who set it and when, never the value (V39). */
+/** A write-only value the server kept: who set it and when, never the value. */
 export interface WriteOnlyMeta {
   /** Null when the server holds the value but has no record of who set it. */
   updated_at: number | null;
@@ -763,7 +763,7 @@ export interface SyntheticLocationAgent {
   last_seen_at: number;
   created_at: number;
   live: boolean;
-  /** 0 after a tokenless credential resolve in the last 7 days; absent means unknown (§6 S01). */
+  /** 0 after a tokenless credential resolve in the last 7 days; absent means unknown. */
   runner_contract?: number;
   /** Agent token the agent registered with, and whether it predates admin-only tokens. */
   token_name?: string;

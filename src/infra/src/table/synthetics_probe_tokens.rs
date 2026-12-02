@@ -453,7 +453,7 @@ pub async fn blank_plaintext_pass() -> Result<BlankReport, errors::Error> {
 }
 
 async fn plaintext_blanking_enabled() -> Result<bool, errors::Error> {
-    Ok(gate::all_live_nodes_at_level(capability::LEVEL_P1_11) && gate::durably_latched().await?)
+    Ok(gate::all_live_nodes_at_level(capability::LEVEL_REFS) && gate::durably_latched().await?)
 }
 
 // An unreadable latch keeps plaintext: blanking is the one-way step, so it must be proven.
@@ -880,7 +880,7 @@ mod tests {
                 gate::evaluate_once_in(coordinator, vec![node.clone()], now)
                     .await
                     .unwrap();
-                assert!(gate::all_live_nodes_at_level(capability::LEVEL_P1_11));
+                assert!(gate::all_live_nodes_at_level(capability::LEVEL_REFS));
                 assert!(!gate::durably_latched().await.unwrap());
 
                 let org = unique("ptk_latch");

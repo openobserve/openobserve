@@ -70,10 +70,6 @@ pub enum ResolvedIdentity {
         region: String,
         identity_incarnation: String,
     },
-    RegionIssuer {
-        region: String,
-        kid: String,
-    },
 }
 
 impl ResolvedIdentity {
@@ -84,7 +80,6 @@ impl ResolvedIdentity {
                 region,
                 identity_incarnation,
             } => format!("{region}:{identity_incarnation}"),
-            Self::RegionIssuer { region, kid } => format!("{region}:{kid}"),
         }
     }
 }
@@ -307,13 +302,6 @@ mod tests {
                     identity_incarnation: "i1".into(),
                 },
                 "east:i1",
-            ),
-            (
-                ResolvedIdentity::RegionIssuer {
-                    region: "west".into(),
-                    kid: "k1".into(),
-                },
-                "west:k1",
             ),
         ] {
             assert_eq!(identity.identity_rev(), rev);

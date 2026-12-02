@@ -15,7 +15,7 @@
 
 import type { BrowserCheck, BrowserStep, WriteOnlyMeta } from "@/types/synthetics";
 
-/** What the edit GET returns in place of a write-only value (V39). */
+/** What the edit GET returns in place of a write-only value. */
 export interface WriteOnlySetMarker {
   set: true;
   updated_at: number | null;
@@ -79,7 +79,7 @@ export const setReplaced = <T extends SlotState>(check: T, key: string, replaced
 
 const STORE_REF = /\{\{\s*secrets\./;
 
-/** A cookie that carries a store ref is always sent Secure, whatever the author chose (V34). */
+/** A cookie that carries a store ref is always sent Secure, whatever the author chose. */
 export const cookieHasSecret = (value: string | null | undefined): boolean =>
   STORE_REF.test(String(value ?? ""));
 
@@ -90,7 +90,7 @@ export const stepValueKept = (step: BrowserStep): boolean => !!step.valueSet && 
 export const writeStepValue = (step: BrowserStep): string | typeof KEEP | undefined =>
   stepValueKept(step) && !step.value ? KEEP : step.value;
 
-/** True when the check holds any write-only value; drives the capture-off note (R16 A-05). */
+/** True when the check holds any write-only value; drives the capture-off note. */
 export const carriesWriteOnly = (
   check: BrowserCheck & { http?: { headers: { name: string; value: string; secure?: boolean }[] } },
 ): boolean => {

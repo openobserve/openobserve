@@ -8786,6 +8786,12 @@
     "promqlSeriesLimitTooltip": "每個查詢最多繪製的序列數。多餘的序列會被捨棄，面板會顯示實際顯示的數量。伺服器上限 {max} 仍會生效。",
     "stepValueTooltipInfo": "如未指定，將使用面板組態中的步進值。",
     "stepValueExample": "例如：{example}",
+    "trellisYAxisScale": "Trellis Y 軸刻度",
+    "trellisYAxisScaleShared": "共用",
+    "trellisYAxisScaleIndependent": "獨立",
+    "trellisYAxisScaleAutoTooltip": "自動：目前與「共用」相同。",
+    "trellisYAxisScaleSharedTooltip": "共用：所有圖表使用相同的 Y 範圍，方便在圖表之間比較大小。",
+    "trellisYAxisScaleIndependentTooltip": "獨立：每個圖表依自身資料縮放，並顯示各自的 Y 軸標籤。",
     "groupMultiYAxisTrellis": "為 trellis 分組多 Y 軸",
     "groupMultiYAxisTrellisTooltipTitle": "為 trellis 分組多 Y 軸",
     "groupMultiYAxisTrellisTooltipEnabled": "啟用：將相同分解值的所有 Y 軸指標分組至單一 trellis 圖表",
@@ -14062,6 +14068,14 @@
       "servicenowAssignmentGroupHelp": "要指派事件的群組（例如：IT 營運團隊）",
       "servicenowResolutionCode": "解決代碼 (選填)",
       "servicenowResolutionCodeHelp": "必須符合您 ServiceNow 執行個體上的有效解決代碼。當 OpenObserve 解決事件時使用。預設為 Solved (Permanently)。",
+      "servicenowSignIn": "OpenObserve 如何登入",
+      "servicenowSignInBasic": "使用者名稱與密碼",
+      "servicenowSignInApiKey": "API 金鑰",
+      "servicenowPickSecret": "選擇密鑰",
+      "servicenowSecretHelp": "從「密鑰與變數」中選擇密鑰。其值不會在此顯示。",
+      "servicenowSecretRequired": "請選擇密鑰。",
+      "servicenowUsernameColon": "使用者名稱不能包含冒號 (:)。",
+      "servicenowPlainPassword": "密碼會以純文字儲存。請選擇密鑰來保護它。",
       "usernameRequired": "使用者名稱為必填",
       "passwordRequired": "密碼為必填",
       "emailRecipients": "收件人電子郵件地址",
@@ -24864,7 +24878,6 @@
       "securityRecordNext": "下一筆記錄",
       "securityRecordPrev": "上一筆記錄",
       "assistantClose": "關閉 {product}",
-      "assistantComposerDictate": "按住時聽寫",
       "assistantComposerNewline": "換行",
       "assistantComposerRecall": "叫回上一個提示",
       "assistantComposerSend": "傳送訊息",
@@ -35469,6 +35482,7 @@
       "worked": "已奏效",
       "noChange": "無變更",
       "cantFix": "無法透過這些 MCP 修復",
+      "plansRefused": "計畫未通過 OpenObserve 的檢查",
       "notNeeded": "已不再需要",
       "worse": "更糟",
       "declined": "已拒絕",
@@ -35482,8 +35496,7 @@
       "done": "完成",
       "held": "已暫緩",
       "notRun": "未執行",
-      "superseded": "已被取代",
-      "plansRefused": "計畫未通過 OpenObserve 的檢查"
+      "superseded": "已被取代"
     },
     "subtitle": "輸入您希望完成的事項。它會先調查、在任何變更前詢問，然後繼續執行並檢查。",
     "tabs": {
@@ -35605,17 +35618,17 @@
         "checkedAt": "已於 {time} 檢查",
         "endedAt": "已於 {time} 結束",
         "error": "執行回報錯誤：{reason}",
-        "causeFound": "Agent 找到的原因：{cause}",
-        "refusedReason": "上一個計畫遭拒的原因：{reason}"
+        "refusedReason": "上一個計畫遭拒的原因：{reason}",
+        "causeFound": "Agent 找到的原因：{cause}"
       },
       "timeline": {
         "title": "時間軸",
         "planned": "代理程式已提出計畫",
+        "plannedNoOption": "Agent 未提出任何變更",
         "optionBand": "{title}（{band}）",
         "correctionOn": "由 {name} 針對 {option} 送出更正：{kind}",
         "notFixedOn": "{option} 未能修正：{note}",
-        "attemptEnded": "已結束：{result}",
-        "plannedNoOption": "Agent 未提出任何變更"
+        "attemptEnded": "已結束：{result}"
       },
       "evidence": {
         "started": "由 {name} 啟動",
@@ -36371,10 +36384,7 @@
         "needsAccess": "需要 AI 存取權",
         "offline": "離線 · 草稿已保留",
         "busyFor": "忙碌 · 請在 {s} 秒後再傳送",
-        "pasteInline": "貼到訊息中",
-        "enterQueues": "回答進行中 · Enter 排入佇列 · {mod} Enter 立即傳送",
-        "steerOff": "請在上方做出決定以繼續 · 等待決定時 {mod} Enter 無法使用",
-        "enterQueuesAttached": "正在回答 · 有附件時，{mod} Enter 也會加入佇列"
+        "pasteInline": "貼到訊息中"
       },
       "queuedSentence": "此回答完成後，您的下一則訊息就會送出。",
       "queuedAlreadySentence": "已有一則訊息在佇列中。",
@@ -36825,8 +36835,7 @@
       },
       "run_limit_member": {
         "action": "顯示執行中的對話",
-        "title": "{n} 個對話正在執行或等待您處理。您的訊息未送出。",
-        "titleWaiting": "等待您處理的審批：{n} 個。請核准或拒絕其中一個以繼續。"
+        "title": "{n} 個對話正在執行。您的訊息未送出。"
       },
       "run_limit_org": {
         "action": "重試",
@@ -37608,7 +37617,6 @@
         "lastError": "上次錯誤",
         "lastErrorNone": "無",
         "model": "模型",
-        "modelHidden": "對成員隱藏",
         "notSetUp": "尚未設定",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "已由 {actor} 於 {date} 關閉。成員仍可開啟過去的對話。",
@@ -38005,6 +38013,8 @@
       "historyUnavailable": "歷程無法使用",
       "keepsAnswering": "「{title}」會繼續回應",
       "loadToContinue": "載入對話以繼續",
+      "autoresolveRun": "此對話是 AutoResolve 的一次執行。請在執行頁面追蹤或回覆。",
+      "openAutoresolveRun": "開啟執行",
       "newAnnounce": "新對話",
       "newChat": "新對話",
       "alreadyNew": "此對話已是新的",
@@ -38034,8 +38044,6 @@
         "newChat": "新對話",
         "openAs": "開啟為"
       },
-      "autoresolveRun": "此對話是 AutoResolve 的一次執行。請在執行頁面追蹤或回覆。",
-      "openAutoresolveRun": "開啟執行",
       "copyForAgent": "複製給程式設計代理",
       "copyForAgentBusy": "請等待回答完成"
     },
@@ -38208,7 +38216,6 @@
       "primerBody": "在您按下「傳送」前，不會傳送任何內容。",
       "primerEngine": "{engineSentence} OpenObserve 不會儲存音訊。",
       "primerTitle": "在訊息中聽寫",
-      "holdLine": "放開 {keys} 即可停止",
       "started": "正在聆聽。按 Enter 傳送；按 Escape 或麥克風可停止。",
       "stopTooltip": "停止聽寫",
       "stopped": "聽寫已停止。已新增 {count} 個字詞。 | 聽寫已停止。已新增 {count} 個字詞。",
@@ -38412,7 +38419,6 @@
       "noThreads": "沒有進行中的對話"
     },
     "chart": {
-      "showChart": "顯示圖表",
       "openInMetrics": "在指標中開啟",
       "addToDashboard": "新增至儀表板",
       "createAlert": "建立警示",
@@ -39384,6 +39390,7 @@
       "emptyFgaOff": "精細存取關閉時，只有組織管理員可使用密鑰"
     },
     "consumer": {
+      "bindCheckFailed": "無法檢查所選的密鑰，因此未儲存任何內容。請再試一次。",
       "needsPin": "{name} 需要固定主機",
       "required": "必填",
       "pinTo": "固定至",

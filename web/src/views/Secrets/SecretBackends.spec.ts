@@ -63,8 +63,6 @@ const backend = (over: Partial<SecretBackend> = {}): SecretBackend => ({
   cred_set: true,
   ready: true,
   secrets_count: 0,
-  ttl_secs: 300,
-  stale_max_secs: 3600,
   backend_rev: "rev-1",
   created_by: "priya@acme.io",
   created_at: Date.now() * 1000,
@@ -88,7 +86,7 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("backend form rules (X4, X9)", () => {
+describe("backend form rules", () => {
   it("needs a credential on a new backend, and keeps a saved one until replaced", () => {
     const value = { ...backendDefaults(backend()), name: "aws-prod" };
     expect(makeBackendSchema(t, "aws_sm", false).safeParse(value).success).toBe(false);
@@ -202,7 +200,7 @@ describe("backend form rules (X4, X9)", () => {
   });
 });
 
-describe("Backends tab (X1, X5)", () => {
+describe("Backends tab", () => {
   it("offers AWS, GCP and Azure on the empty tab, and Vault as unavailable", async () => {
     vi.mocked(secretBackends.list).mockResolvedValue({ data: { items: [] } } as any);
     const w = mount(SecretBackendsTab, { global });
@@ -227,7 +225,7 @@ describe("Backends tab (X1, X5)", () => {
   });
 });
 
-describe("Connect drawer (X2–X4)", () => {
+describe("Connect drawer", () => {
   it("hides the identity selector and saves a new backend as static, then its credential", async () => {
     vi.mocked(secretBackends.create).mockResolvedValue({ data: { id: "b9" } } as any);
     vi.mocked(secretBackends.putCredential).mockResolvedValue({ data: {} } as any);
@@ -342,7 +340,7 @@ describe("Connect drawer (X2–X4)", () => {
   });
 });
 
-describe("Test connection locator (T24)", () => {
+describe("Test connection locator", () => {
   it("never sends a test without a locator", async () => {
     const w = mount(SecretBackendDrawer, {
       props: { kind: "aws_sm", backend: backend() },
@@ -357,7 +355,7 @@ describe("Test connection locator (T24)", () => {
   });
 });
 
-describe("Identity panel (X2)", () => {
+describe("Identity panel", () => {
   const identity = (next?: string) => ({
     provider: "aws",
     state: "active",

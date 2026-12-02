@@ -171,14 +171,15 @@ export function homeAskLocation(
   return { name: host, query: { ...withoutThread(query), focus: "ask" } };
 }
 
-/** Leaves a chat's draft for the Full page tab about to open; storage is shared across tabs. */
-export function leaveFullTabHandoff(handoff: FullTabHandoff): void {
+/** Leaves a chat's draft for the Full page tab about to open; false when storage could not hold it. */
+export function leaveFullTabHandoff(handoff: FullTabHandoff): boolean {
   try {
     localStorage.setItem(TAB_HANDOFF_KEY, JSON.stringify(handoff));
+    return true;
   } catch {
     // Photos can outgrow storage; the rest of the draft still goes.
-    if (!handoff.images?.length) return;
-    leaveFullTabHandoff({ ...handoff, images: undefined });
+    if (!handoff.images?.length) return false;
+    return leaveFullTabHandoff({ ...handoff, images: undefined });
   }
 }
 

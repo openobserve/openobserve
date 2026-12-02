@@ -8791,6 +8791,12 @@
     "promqlSeriesLimitTooltip": "الحد الأقصى لعدد السلاسل المرسومة لكل استعلام. تُحذف السلاسل الإضافية وتوضح اللوحة عدد السلاسل التي تعرضها. لا يزال حد الخادم البالغ {max} ساريًا.",
     "stepValueTooltipInfo": "إذا لم يتم تحديدها، سيتم استخدام قيمة الخطوة من تكوين اللوحة.",
     "stepValueExample": "مثلا: {example}",
+    "trellisYAxisScale": "مقياس المحور Y في Trellis",
+    "trellisYAxisScaleShared": "مشترك",
+    "trellisYAxisScaleIndependent": "مستقل",
+    "trellisYAxisScaleAutoTooltip": "تلقائي: حاليًا مماثل لـ «مشترك».",
+    "trellisYAxisScaleSharedTooltip": "مشترك: تستخدم كل المخططات نطاق Y نفسه، لتتمكن من مقارنة الأحجام بين المخططات.",
+    "trellisYAxisScaleIndependentTooltip": "مستقل: يلائم كل مخطط بياناته الخاصة ويعرض تسميات المحور Y الخاصة به.",
     "groupMultiYAxisTrellis": "تجميع محاور Y المتعددة في التعريشة",
     "groupMultiYAxisTrellisTooltipTitle": "تجميع محاور Y المتعددة في التعريشة",
     "groupMultiYAxisTrellisTooltipEnabled": "مفعل: يجمع جميع مقاييس المحور Y لنفس قيمة التقسيم في مخطط تعريشة واحد",
@@ -14067,6 +14073,14 @@
       "servicenowAssignmentGroupHelp": "مجموعة لتعيين الحوادث إلى (مثل عمليات تكنولوجيا المعلومات)",
       "servicenowResolutionCode": "رمز الحل (اختياري)",
       "servicenowResolutionCodeHelp": "يجب أن يطابق رمز حل صالح في نسخة ServiceNow الخاصة بك. يُستخدم عندما يحل OpenObserve الحادث. القيمة الافتراضية هي Solved (Permanently).",
+      "servicenowSignIn": "طريقة تسجيل دخول OpenObserve",
+      "servicenowSignInBasic": "اسم المستخدم وكلمة المرور",
+      "servicenowSignInApiKey": "مفتاح API",
+      "servicenowPickSecret": "اختر سرًا",
+      "servicenowSecretHelp": "اختر سرًا من الأسرار والمتغيرات. لا تُعرض قيمته هنا أبدًا.",
+      "servicenowSecretRequired": "اختر سرًا.",
+      "servicenowUsernameColon": "لا يمكن أن يحتوي اسم المستخدم على النقطتين (:).",
+      "servicenowPlainPassword": "تُخزَّن كلمة المرور بنص عادي. اختر سرًا لحمايتها.",
       "usernameRequired": "اسم المستخدم مطلوب",
       "passwordRequired": "كلمة المرور مطلوبة",
       "emailRecipients": "عناوين البريد الإلكتروني للمستلمين",
@@ -24869,7 +24883,6 @@
       "securityRecordNext": "السجل التالي",
       "securityRecordPrev": "السجل السابق",
       "assistantClose": "إغلاق {product}",
-      "assistantComposerDictate": "الإملاء أثناء الضغط المستمر",
       "assistantComposerNewline": "سطر جديد",
       "assistantComposerRecall": "استدعاء التوجيه السابق",
       "assistantComposerSend": "إرسال الرسالة",
@@ -35474,6 +35487,7 @@
       "worked": "نجح",
       "noChange": "لا تغيير",
       "cantFix": "يتعذر الإصلاح باستخدام MCPs هذه",
+      "plansRefused": "فشلت الخطط في اجتياز فحوصات OpenObserve",
       "notNeeded": "لم تعد هناك حاجة",
       "worse": "أسوأ",
       "declined": "مرفوض",
@@ -35487,8 +35501,7 @@
       "done": "تم",
       "held": "معلّق",
       "notRun": "لم يتم التشغيل",
-      "superseded": "مستبدل",
-      "plansRefused": "فشلت الخطط في اجتياز فحوصات OpenObserve"
+      "superseded": "مستبدل"
     },
     "subtitle": "اكتب ما تريد إنجازه. يتحقق ويسأل قبل أي تغيير، ثم يتابع ويفحص.",
     "tabs": {
@@ -35610,17 +35623,17 @@
         "checkedAt": "تم التحقق في {time}",
         "endedAt": "انتهى في {time}",
         "error": "أبلغ التشغيل عن خطأ: {reason}",
-        "causeFound": "السبب الذي وجده الوكيل: {cause}",
-        "refusedReason": "سبب رفض آخر خطة: {reason}"
+        "refusedReason": "سبب رفض آخر خطة: {reason}",
+        "causeFound": "السبب الذي وجده الوكيل: {cause}"
       },
       "timeline": {
         "title": "الخط الزمني",
         "planned": "اقترح الوكيل خطة",
+        "plannedNoOption": "لم يقترح الوكيل أي تغيير",
         "optionBand": "{title} ({band})",
         "correctionOn": "تم إرسال تصحيح بواسطة {name} بشأن {option}: {kind}",
         "notFixedOn": "{option} لم يُصلح المشكلة: {note}",
-        "attemptEnded": "انتهى: {result}",
-        "plannedNoOption": "لم يقترح الوكيل أي تغيير"
+        "attemptEnded": "انتهى: {result}"
       },
       "evidence": {
         "started": "بدأ بواسطة {name}",
@@ -36376,10 +36389,7 @@
         "needsAccess": "يتطلب الوصول إلى الذكاء الاصطناعي",
         "offline": "غير متصل · تم الاحتفاظ بالمسودة",
         "busyFor": "مشغول · أرسل مجددًا بعد {s} ث",
-        "pasteInline": "لصق في الرسالة",
-        "enterQueues": "الإجابة قيد التشغيل · Enter يضع في الانتظار · {mod} Enter يرسل الآن",
-        "steerOff": "قرّر في الأعلى للمتابعة · {mod} Enter معطّل أثناء انتظار قرار",
-        "enterQueuesAttached": "الإجابة قيد التشغيل · مع وجود مرفق، يضيف {mod} Enter إلى قائمة الانتظار أيضًا"
+        "pasteInline": "لصق في الرسالة"
       },
       "queuedSentence": "تُرسل رسالتك التالية عند انتهاء هذه الإجابة.",
       "queuedAlreadySentence": "هناك رسالة واحدة في قائمة الانتظار بالفعل.",
@@ -36830,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "عرض المحادثات الجارية",
-        "title": "{n} محادثة قيد التشغيل أو في انتظارك. لم تُرسل رسالتك.",
-        "titleWaiting": "موافقات بانتظارك: {n}. وافق على إحداها أو ارفضها للمتابعة."
+        "title": "{n} محادثة قيد التشغيل. لم تُرسل رسالتك."
       },
       "run_limit_org": {
         "action": "إعادة المحاولة",
@@ -37613,7 +37622,6 @@
         "lastError": "آخر خطأ",
         "lastErrorNone": "لا يوجد",
         "model": "النموذج",
-        "modelHidden": "مخفي عن الأعضاء",
         "notSetUp": "لم يتم الإعداد",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "تم إيقافه بواسطة {actor} في {date}. لا يزال بإمكان الأعضاء فتح محادثاتهم السابقة.",
@@ -38010,6 +38018,8 @@
       "historyUnavailable": "السجل غير متاح",
       "keepsAnswering": "لا يزال “{title}” يرد",
       "loadToContinue": "حمّل المحادثة لمتابعتها",
+      "autoresolveRun": "هذه المحادثة عبارة عن تشغيل AutoResolve. تابعها أو رُدّ عليها في صفحة التشغيل.",
+      "openAutoresolveRun": "فتح التشغيل",
       "newAnnounce": "محادثة جديدة",
       "newChat": "محادثة جديدة",
       "alreadyNew": "هذه المحادثة جديدة بالفعل",
@@ -38039,8 +38049,6 @@
         "newChat": "دردشة جديدة",
         "openAs": "فتح كـ"
       },
-      "autoresolveRun": "هذه المحادثة عبارة عن تشغيل AutoResolve. تابعها أو رُدّ عليها في صفحة التشغيل.",
-      "openAutoresolveRun": "فتح التشغيل",
       "copyForAgent": "نسخ لوكيل البرمجة",
       "copyForAgentBusy": "انتظر حتى تكتمل الإجابة"
     },
@@ -38213,7 +38221,6 @@
       "primerBody": "لا يُرسل أي شيء حتى تضغط إرسال.",
       "primerEngine": "{engineSentence} لا يخزّن OpenObserve الصوت.",
       "primerTitle": "أملِ في الرسالة",
-      "holdLine": "أفلت {keys} للتوقف",
       "started": "يستمع. Enter يرسل؛ Escape أو الميكروفون يوقف.",
       "stopTooltip": "إيقاف الإملاء",
       "stopped": "توقّف الإملاء. أُضيفت {count} كلمة. | توقّف الإملاء. أُضيفت {count} كلمة.",
@@ -38417,7 +38424,6 @@
       "noThreads": "لا توجد محادثات جارية"
     },
     "chart": {
-      "showChart": "عرض المخطط",
       "openInMetrics": "فتح في المقاييس",
       "addToDashboard": "إضافة إلى لوحة المعلومات",
       "createAlert": "إنشاء تنبيه",
@@ -39389,6 +39395,7 @@
       "emptyFgaOff": "يمكن لمسؤولي المؤسسة فقط استخدام الأسرار عند إيقاف الوصول الدقيق"
     },
     "consumer": {
+      "bindCheckFailed": "تعذّر التحقق من السر المحدد، لذلك لم يُحفظ شيء. حاول مرة أخرى.",
       "needsPin": "{name} يحتاج إلى تثبيت مضيف",
       "required": "مطلوب",
       "pinTo": "تثبيت على",

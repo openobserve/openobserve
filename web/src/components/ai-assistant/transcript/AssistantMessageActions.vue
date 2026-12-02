@@ -45,13 +45,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
     <template v-if="variant === 'answer'">
       <AssistantIconButton
-        v-if="turnId"
-        :label="t('assistant.message.shareAnswer')"
-        :icon="assistantGlyph.shareLink"
-        data-test="assistant-msg-share-link"
-        @click="copyLink"
-      />
-      <AssistantIconButton
         v-if="fresh && rerunShown"
         :label="
           fresh.range
@@ -83,6 +76,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :disabled-reason="lockedReason ?? undefined"
         data-test="assistant-msg-branch"
         @click="branch"
+      />
+      <AssistantIconButton
+        v-if="turnId"
+        :label="t('assistant.message.shareAnswer')"
+        :icon="assistantGlyph.shareLink"
+        data-test="assistant-msg-share-link"
+        @click="copyLink"
       />
     </template>
   </div>

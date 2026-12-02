@@ -594,7 +594,7 @@ describe("AssistantTranscript", () => {
     );
   });
 
-  it("puts one walkthrough chip at the top of each answer with steps in the full page, and no trail line", async () => {
+  it("puts one steps control below each finished answer with steps in the full page, opening the pane", async () => {
     const step = {
       type: "tool_call" as const,
       tool: "StreamList",
@@ -617,16 +617,19 @@ describe("AssistantTranscript", () => {
       { [assistantWalkthroughKey as symbol]: walkthrough },
     );
     await flushPromises();
-    const chips = wrapper.findAll('[data-test="assistant-walkthrough-chip"]');
-    expect(chips).toHaveLength(1);
-    expect(wrapper.find('[data-test="assistant-queries-line"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="assistant-walkthrough-chip"]').exists()).toBe(false);
+    const controls = wrapper.findAll('[data-test="assistant-queries-line"]');
+    expect(controls).toHaveLength(1);
     const answer = wrapper.get('[data-test="assistant-message-assistant"]');
-    expect(answer.element.firstElementChild?.contains(chips[0].element)).toBe(true);
-    await chips[0].trigger("click");
+    const text = answer.get('[data-test="assistant-block-text"]').element;
+    expect(
+      text.compareDocumentPosition(controls[0].element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await controls[0].trigger("click");
     expect(walkthrough.turnId.value).toBe("t1");
     expect(walkthrough.entry.value?.message.contentBlocks?.[1]).toMatchObject({ call_id: "c1" });
-    expect(chips[0].attributes("aria-expanded")).toBe("true");
-    expect(chips[0].text()).toContain("1 step");
+    expect(controls[0].attributes("aria-expanded")).toBe("true");
+    expect(controls[0].text()).toContain("1 step");
   });
 
   it("carries a running turn's status in its chip instead of a second status line", async () => {

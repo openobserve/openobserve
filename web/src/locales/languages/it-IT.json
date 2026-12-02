@@ -8791,6 +8791,12 @@
     "promqlSeriesLimitTooltip": "Numero massimo di serie tracciate per query. Le serie in eccesso vengono scartate e il pannello indica quante ne mostra. Si applica comunque il limite del server di {max}.",
     "stepValueTooltipInfo": "Se non specificato, verrà utilizzato il valore del passo di Panel Configuration.",
     "stepValueExample": "Es: {example}",
+    "trellisYAxisScale": "Scala asse Y del Trellis",
+    "trellisYAxisScaleShared": "Condivisa",
+    "trellisYAxisScaleIndependent": "Indipendente",
+    "trellisYAxisScaleAutoTooltip": "Auto: attualmente uguale a Condivisa.",
+    "trellisYAxisScaleSharedTooltip": "Condivisa: tutti i grafici usano lo stesso intervallo Y, così puoi confrontare le dimensioni tra i grafici.",
+    "trellisYAxisScaleIndependentTooltip": "Indipendente: ogni grafico si adatta ai propri dati e mostra le proprie etichette dell'asse Y.",
     "groupMultiYAxisTrellis": "Raggruppa più assi Y per il trellis",
     "groupMultiYAxisTrellisTooltipTitle": "Raggruppa più assi Y per il trellis",
     "groupMultiYAxisTrellisTooltipEnabled": "Abilitato: raggruppa tutte le metriche dell'asse Y per lo stesso valore di suddivisione in un unico grafico a traliccio",
@@ -14067,6 +14073,14 @@
       "servicenowAssignmentGroupHelp": "Gruppo a cui assegnare gli incidenti (es., IT Operations)",
       "servicenowResolutionCode": "Codice di risoluzione (facoltativo)",
       "servicenowResolutionCodeHelp": "Deve corrispondere a un codice di risoluzione valido sulla tua istanza ServiceNow. Usato quando OpenObserve risolve l'incidente. Valore predefinito: Solved (Permanently).",
+      "servicenowSignIn": "Come accede OpenObserve",
+      "servicenowSignInBasic": "Nome utente e password",
+      "servicenowSignInApiKey": "Chiave API",
+      "servicenowPickSecret": "Seleziona un segreto",
+      "servicenowSecretHelp": "Seleziona un segreto da Segreti e variabili. Il suo valore non viene mai mostrato qui.",
+      "servicenowSecretRequired": "Seleziona un segreto.",
+      "servicenowUsernameColon": "Il nome utente non può contenere i due punti (:).",
+      "servicenowPlainPassword": "La password è memorizzata in testo non cifrato. Seleziona un segreto per proteggerla.",
       "usernameRequired": "Il nome utente è obbligatorio",
       "passwordRequired": "La password è obbligatoria",
       "emailRecipients": "Indirizzi email dei destinatari",
@@ -24869,7 +24883,6 @@
       "securityRecordNext": "Record successivo",
       "securityRecordPrev": "Record precedente",
       "assistantClose": "Chiudi {product}",
-      "assistantComposerDictate": "Detta tenendo premuto",
       "assistantComposerNewline": "Nuova riga",
       "assistantComposerRecall": "Richiama il prompt precedente",
       "assistantComposerSend": "Invia messaggio",
@@ -36376,10 +36389,7 @@
         "needsAccess": "Richiede accesso all'AI",
         "offline": "Offline · bozza conservata",
         "busyFor": "Occupato · invia di nuovo tra {s} s",
-        "pasteInline": "Incolla nel messaggio",
-        "enterQueues": "Risposta in corso · Invio accoda · {mod} Invio invia subito",
-        "steerOff": "Decidi sopra per continuare · {mod} Invio è disattivato mentre una decisione è in attesa",
-        "enterQueuesAttached": "Risposta in corso · Con un allegato, anche {mod} Invio mette in coda"
+        "pasteInline": "Incolla nel messaggio"
       },
       "queuedSentence": "Il tuo prossimo messaggio verrà inviato al termine di questa risposta.",
       "queuedAlreadySentence": "Un messaggio è già in coda.",
@@ -36830,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "Mostra chat in esecuzione",
-        "title": "{n} chat sono in esecuzione o in attesa di te. Il tuo messaggio non è stato inviato.",
-        "titleWaiting": "Approvazioni in attesa: {n}. Approvane o rifiutane una per continuare."
+        "title": "{n} chat sono in esecuzione. Il tuo messaggio non è stato inviato."
       },
       "run_limit_org": {
         "action": "Riprova",
@@ -37613,7 +37622,6 @@
         "lastError": "Ultimo errore",
         "lastErrorNone": "nessuno",
         "model": "Modello",
-        "modelHidden": "Nascosto ai membri",
         "notSetUp": "Non configurato",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "Disattivato da {actor} il {date}. I membri possono comunque aprire le loro chat precedenti.",
@@ -38213,7 +38221,6 @@
       "primerBody": "Nulla viene inviato finché non premi Invia.",
       "primerEngine": "{engineSentence} OpenObserve non memorizza l'audio.",
       "primerTitle": "Detta nel messaggio",
-      "holdLine": "Rilascia {keys} per fermarti",
       "started": "In ascolto. Invio invia; Esc o il microfono interrompe.",
       "stopTooltip": "Interrompi dettatura",
       "stopped": "Dettatura interrotta. {count} parola aggiunta. | Dettatura interrotta. {count} parole aggiunte.",
@@ -38417,7 +38424,6 @@
       "noThreads": "Nessuna chat attiva"
     },
     "chart": {
-      "showChart": "Mostra grafico",
       "openInMetrics": "Apri in Metriche",
       "addToDashboard": "Aggiungi alla dashboard",
       "createAlert": "Crea avviso",
@@ -39389,6 +39395,7 @@
       "emptyFgaOff": "Solo gli amministratori dell'organizzazione possono usare i segreti quando l'accesso con granularità fine è disattivato"
     },
     "consumer": {
+      "bindCheckFailed": "Impossibile verificare il segreto selezionato, quindi non è stato salvato nulla. Riprova.",
       "needsPin": "{name} richiede un vincolo host",
       "required": "Obbligatorio",
       "pinTo": "Vincola a",
