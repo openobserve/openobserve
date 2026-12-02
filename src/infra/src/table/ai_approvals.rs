@@ -300,7 +300,7 @@ pub async fn list_for_session_with<C: ConnectionTrait>(
         .map_err(db_err)
 }
 
-/// The org's undecided, unexpired cards; a turn that ended on one still holds its slot.
+/// The org's undecided, unexpired cards; they hold no run slot.
 pub async fn list_waiting(org_id: &str, now: i64) -> Result<Vec<Model>, errors::Error> {
     list_waiting_with(get_orm_client_ro().await, org_id, now).await
 }

@@ -182,7 +182,7 @@ export class AssistantPage {
     else {
       // With no other chat the menu offers no All chats, so the history chord opens the list.
       await this.page.keyboard.press("Escape");
-      await this.page.keyboard.press("Control+Shift+h");
+      await this.page.keyboard.press("Control+Shift+k");
     }
     await this.history().waitFor({ state: "visible" });
   }

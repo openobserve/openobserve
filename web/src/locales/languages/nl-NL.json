@@ -24883,7 +24883,6 @@
       "securityRecordNext": "Volgend record",
       "securityRecordPrev": "Vorig record",
       "assistantClose": "Sluit {product}",
-      "assistantComposerDictate": "Dicteer zolang de toets ingedrukt is",
       "assistantComposerNewline": "Nieuwe regel",
       "assistantComposerRecall": "Vorige prompt ophalen",
       "assistantComposerSend": "Bericht verzenden",
@@ -36390,10 +36389,7 @@
         "needsAccess": "Vereist AI-toegang",
         "offline": "Offline · concept bewaard",
         "busyFor": "Bezet · opnieuw verzenden over {s} s",
-        "pasteInline": "In het bericht plakken",
-        "enterQueues": "Antwoord loopt · Enter zet in wachtrij · {mod} Enter verzendt nu",
-        "steerOff": "Beslis hierboven om verder te gaan · {mod} Enter staat uit zolang een beslissing wacht",
-        "enterQueuesAttached": "Antwoord loopt · Met een bijlage zet ook {mod} Enter in de wachtrij"
+        "pasteInline": "In het bericht plakken"
       },
       "queuedSentence": "Je volgende bericht wordt verzonden zodra dit antwoord klaar is.",
       "queuedAlreadySentence": "Er staat al één bericht in de wachtrij.",
@@ -36844,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "Lopende chats tonen",
-        "title": "{n} chats zijn actief of wachten op je. Je bericht is niet verzonden.",
-        "titleWaiting": "Goedkeuringen die op je wachten: {n}. Keur er een goed of af om verder te gaan."
+        "title": "{n} chats zijn actief. Je bericht is niet verzonden."
       },
       "run_limit_org": {
         "action": "Opnieuw proberen",
@@ -37627,7 +37622,6 @@
         "lastError": "Laatste fout",
         "lastErrorNone": "geen",
         "model": "Model",
-        "modelHidden": "Verborgen voor leden",
         "notSetUp": "Niet ingesteld",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "Uitgeschakeld door {actor} op {date}. Leden kunnen hun eerdere chats nog openen.",
@@ -38227,7 +38221,6 @@
       "primerBody": "Er wordt niets verzonden tot je op Verzenden drukt.",
       "primerEngine": "{engineSentence} OpenObserve bewaart de audio niet.",
       "primerTitle": "Dicteer in het bericht",
-      "holdLine": "Laat {keys} los om te stoppen",
       "started": "Luisteren. Enter verzendt; Escape of de microfoon stopt.",
       "stopTooltip": "Dicteren stoppen",
       "stopped": "Dicteren gestopt. {count} woord toegevoegd. | Dicteren gestopt. {count} woorden toegevoegd.",
@@ -38431,7 +38424,6 @@
       "noThreads": "Geen actieve chats"
     },
     "chart": {
-      "showChart": "Grafiek tonen",
       "openInMetrics": "Openen in Metrieken",
       "addToDashboard": "Toevoegen aan dashboard",
       "createAlert": "Alarm aanmaken",

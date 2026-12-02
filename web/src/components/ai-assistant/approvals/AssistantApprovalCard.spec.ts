@@ -17,6 +17,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "vuex";
 
+import i18n from "@/locales";
 import { runEscapeLadder } from "@/composables/assistant";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
@@ -926,8 +927,8 @@ describe("AssistantApprovalCard", () => {
       expect(buttons(wrapper)).toEqual([
         "assistant-question-option-payments",
         "assistant-question-option-platform",
-        "assistant-approval-extend",
         "assistant-question-other",
+        "assistant-approval-extend",
       ]);
     });
 
@@ -941,16 +942,40 @@ describe("AssistantApprovalCard", () => {
         wrapper
           .get('[data-test="assistant-question-option-payments"]')
           .attributes("data-o2-variant"),
-      ).toBe("row");
+      ).toBe("outline");
       expect(wrapper.get('[data-test="assistant-question-option-payments"]').classes()).toContain(
         "w-full",
       );
       expect(
         wrapper.get('[data-test="assistant-question-other"]').attributes("data-o2-variant"),
-      ).toBe("dashed");
+      ).toBe("ghost-muted");
       expect(wrapper.get('[data-test="assistant-approval-strip-label"]').text()).toBe(
         "Needs your answer",
       );
+    });
+
+    it("mutes the timer until the last minute, then uses the attention colour", async () => {
+      const calm = mountCard(question({ expiresAt: Date.now() + 120_000 }));
+      await flushPromises();
+      const timer = calm.get('[data-test="assistant-approval-countdown"]');
+      expect(timer.classes()).toContain("text-text-secondary");
+      expect(timer.classes()).not.toContain("text-assistant-signal-attention");
+      const soon = mountCard(question({ expiresAt: Date.now() + 30_000 }));
+      await flushPromises();
+      const urgent = soon.get('[data-test="assistant-approval-countdown"]');
+      expect(urgent.classes()).toContain("text-assistant-signal-attention");
+      expect(urgent.classes()).not.toContain("text-text-secondary");
+    });
+
+    it("names the org as a labelled meta line, and only when the reader has several", async () => {
+      const many = mountCard(question(), { orgName: "default", multiOrg: true });
+      await flushPromises();
+      const meta = many.get('[data-test="assistant-approval-meta"]').text();
+      expect(meta).toBe(i18n.global.t("assistant.question.inOrg", { org: "default" }));
+      expect(meta).not.toBe("in default");
+      const one = mountCard(question(), { orgName: "default" });
+      await flushPromises();
+      expect(one.find('[data-test="assistant-approval-meta"]').exists()).toBe(false);
     });
 
     it("sends a choice at once, and Other answer goes to the composer", async () => {

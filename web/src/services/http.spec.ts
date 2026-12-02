@@ -442,6 +442,16 @@ describe("401 handling", () => {
     expect(store.dispatch).toHaveBeenCalledWith("logout");
   });
 
+  it("hands an anonymous request its 401 without a refresh or logout", async () => {
+    (store.state as any).zoConfig.sso_enabled = true;
+    const error = unauthorized("/api/public/ai_chats/tok", { anonymous: true });
+    await expect(onRejected(error)).rejects.toBe(error);
+    expect(probe).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+    expect(store.dispatch).not.toHaveBeenCalledWith("logout");
+    expect(reloadMock).not.toHaveBeenCalled();
+  });
+
   it("logs out on a 401 outside Security as before", async () => {
     await expect(onRejected(unauthorized("/api/acme/streams"))).rejects.toBeTruthy();
     expect(probe).not.toHaveBeenCalled();

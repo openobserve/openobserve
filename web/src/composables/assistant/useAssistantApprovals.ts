@@ -46,8 +46,9 @@ import type {
   TurnInput,
 } from "./assistantStore.types";
 import type { ConfirmationRequiredFrame, ConfirmationResolvedFrame } from "./frames";
+import type { CardHold, CardRef } from "./historyRecords";
 import { buildNavigationRoute } from "./navigationRoutes";
-import { approvalOf, type ApprovalBlockData } from "./reducer";
+import { approvalOf, expiryMsOf, type ApprovalBlockData } from "./reducer";
 import { runtimeHandle } from "./runtimeHandle";
 import { isTerminal } from "./turnStates";
 
@@ -127,8 +128,9 @@ export interface ApprovalsDeps {
     org: string,
     sid: Sid,
     turnId: string,
-    id: string,
+    card: CardRef,
     kind: ApprovalBlockData["kind"],
+    hold?: CardHold,
   ): Promise<ServerCard | null>;
   /** An approve or an undo changed objects of these types, so their open lists refresh. */
   changed?(types: string[]): void;
@@ -427,7 +429,7 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
 
   // The server's expiry and extension count win; a card that changed meanwhile is never touched.
   const adopt = (sid: Sid, id: string, response: ConfirmResponse): boolean => {
-    const until = epochMs(response.expires_at);
+    const until = expiryMsOf(response.expires_at);
     const current = sessionOf(sid)?.pendingApproval;
     if (until === null || current?.id !== id) return false;
     current.expiresAt = Math.min(until, deps.now() + MAX_CARD_MS);
@@ -524,7 +526,10 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
       if (inFlight.has(keyOf(sid, block.id))) return true;
       if (decided && decided.state !== "delivery_failed") return false;
       const now = deps.now();
-      const ttl = block.tool === "o2_delete" ? DELETE_TTL_MS : PERMISSION_TTL_MS;
+      const ttl =
+        block.tool === "o2_delete" || block.kind === "delete" || block.destructive
+          ? DELETE_TTL_MS
+          : PERMISSION_TTL_MS;
       hold(session, block, Math.min(block.expiresAt ?? now + ttl, now + MAX_CARD_MS));
       trackShown(block, sid, session.turnMeta.turnId);
       return true;
@@ -631,7 +636,10 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
       if (!session || !pending || !deps.readCard) return;
       if (inFlight.has(keyOf(sid, pending.id))) return;
       const card = await deps
-        .readCard(session.org, sid, pending.turnId, pending.id, pending.kind)
+        .readCard(session.org, sid, pending.turnId, cardRefOf(pending), pending.kind, {
+          expiresAt: pending.expiresAt,
+          arrivedAt: shownAt.get(keyOf(sid, pending.id)) ?? 0,
+        })
         .catch(() => null);
       if (!card || sessionOf(sid)?.pendingApproval?.id !== pending.id) return;
       if (!card.ending) return void adopt(sid, pending.id, card);
@@ -885,6 +893,7 @@ function pendingOf(
 ): PendingApproval {
   return {
     id: block.id,
+    ...(block.callId && { callId: block.callId }),
     sessionId: sid,
     turnId,
     kind: block.kind,
@@ -903,6 +912,10 @@ function pendingOf(
     ...(block.options && { options: block.options }),
     ...(block.allowOther !== undefined && { allowOther: block.allowOther }),
   };
+}
+
+function cardRefOf(pending: PendingApproval): CardRef {
+  return pending.callId ? { id: pending.id, callId: pending.callId } : pending.id;
 }
 
 function trackShown(block: ApprovalBlockData, sid: Sid, turnId: string | null): void {
@@ -1025,11 +1038,6 @@ function extendRefusal(err: unknown): Exclude<BackgroundExtend, "extended"> {
   if (codes.includes("approval_expired") || response?.status === 404 || response?.status === 410)
     return "expired";
   return "failed";
-}
-
-function epochMs(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
-  return value < 1e12 ? value * 1000 : value;
 }
 
 function snapshotOf(text: string): ComposerSnapshot {

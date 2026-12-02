@@ -192,6 +192,15 @@ describe("full page tab hand-off", () => {
     expect(taken?.agentId).toBe("sre");
   });
 
+  it("reports a draft storage cannot hold instead of dropping it silently", () => {
+    const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    expect(leaveFullTabHandoff(handoff("s1"))).toBe(false);
+    set.mockRestore();
+    expect(leaveFullTabHandoff(handoff("s1"))).toBe(true);
+  });
+
   it("says a chat is on its way from its opener, without taking the hand-off", () => {
     leaveFullTabHandoff({ ...handoff("s1"), pending: true });
     expect(fullTabPending("k1", "s2", 2_000)).toBe(false);

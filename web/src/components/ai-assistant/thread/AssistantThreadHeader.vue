@@ -189,6 +189,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="self-start"
                     />
                   </div>
+                  <ODropdownItem
+                    :icon-left="assistantGlyph.codingAgent"
+                    :disabled="running"
+                    :description="running ? t('assistant.thread.copyForAgentBusy') : null"
+                    data-test="assistant-thread-menu-copy-for-agent"
+                    @select="handoffOpen = true"
+                  >
+                    {{ t("assistant.thread.copyForAgent") }}
+                  </ODropdownItem>
                   <slot name="menu-share" />
                   <ODropdownItem
                     :icon-left="pinned ? assistantGlyph.unpin : assistantGlyph.pin"
@@ -215,15 +224,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("assistant.thread.downloadJson") }}
                     </ODropdownItem>
                   </ODropdownSub>
-                  <ODropdownItem
-                    :icon-left="assistantGlyph.codingAgent"
-                    :disabled="running"
-                    :description="running ? t('assistant.thread.copyForAgentBusy') : null"
-                    data-test="assistant-thread-menu-copy-for-agent"
-                    @select="handoffOpen = true"
-                  >
-                    {{ t("assistant.thread.copyForAgent") }}
-                  </ODropdownItem>
                 </template>
                 <slot v-if="foldedLayout && layoutDirect" name="menu-layout" />
                 <ODropdownSub v-else-if="foldedLayout" :text-value="t('assistant.shell.openAs')">
@@ -653,6 +653,11 @@ function askNew(): void {
   if (answeringSid) keepsAnswering(answeringSid, title);
 }
 
+// The `assistantNewChat` chord obeys the same guards as the New button.
+function newFromChord(): void {
+  if (newShown.value && newReady.value) askNew();
+}
+
 function keepsAnswering(sid: Sid, title: string): void {
   toast({
     variant: "default",
@@ -696,6 +701,7 @@ onMounted(() => {
     el: () => root.value,
     priority: HEADER_PRIORITY,
     run: toggleHistory,
+    newChat: newFromChord,
   });
   measure();
   const bar = barEl();

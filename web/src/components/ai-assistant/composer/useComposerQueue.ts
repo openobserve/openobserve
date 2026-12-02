@@ -205,6 +205,8 @@ export async function postSteer(
   snapshot: ComposerSnapshot,
   post: () => Promise<unknown>,
 ): Promise<void> {
+  // A re-posted queued steer reuses its settled id; it must be able to come back once more.
+  settledSteers.get(sid)?.delete(steerId);
   steersPosting.set(sid, (steersPosting.get(sid) ?? 0) + 1);
   steersInFlight.set(steerId, { sid, snapshot });
   writeLedger(sid);

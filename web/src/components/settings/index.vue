@@ -83,6 +83,7 @@ import {
 import { featureState, menuState } from "@/utils/featureGate";
 import { isSlackSettingsVisible, readSlackOrgConfig } from "@/utils/slackSettings";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
+import { orgDisplayName } from "@/composables/assistant/pure";
 import { PAGE_ACTIONS_SLOT_ID } from "./pageActionsSlot";
 import { SAVE_BAR_SLOT_ID } from "./saveBarSlot";
 
@@ -553,7 +554,10 @@ export default defineComponent({
 
     // The header describes the page for this organization; the rail keeps its shorter description.
     const pageSubtitles = computed<Record<string, string>>(() => {
-      const org = store.state.selectedOrganization?.label ?? "";
+      const selected = store.state.selectedOrganization;
+      const org = selected?.identifier
+        ? orgDisplayName(selected.identifier, selected, store.state.organizations)
+        : "";
       return {
         general: t("settings.generalSubtitle", { org }),
         organization: t("settings.orgSubtitle", { org }),

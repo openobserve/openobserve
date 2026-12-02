@@ -25,7 +25,6 @@ import {
 } from "vue";
 
 import {
-  HOLD_MS,
   markHintSeen,
   readHints,
   readVoiceOptIn,
@@ -53,8 +52,6 @@ import {
   type VoiceSession,
 } from "./voiceEngine";
 
-export { HOLD_MS };
-
 /** One dictation's limit (`40` §1.8.4). */
 export const VOICE_LIMIT_MS = 120_000;
 
@@ -77,6 +74,8 @@ const ENTER_HINT_MS = 3_000;
 const LEVEL_FLOOR_DBFS = -60;
 
 const GRACEFUL_STOPS: ReadonlySet<VoiceStopReason> = new Set(["mic", "escape", "release"]);
+
+const COMPOSER_SELECTOR = "[data-assistant-composer]";
 
 const IDLE = { phase: "idle", owner: null, via: null, tail: "", elapsedMs: 0, level: 0 } as const;
 
@@ -113,7 +112,7 @@ export type VoiceMic = "none" | "live" | "crossed" | "off";
 
 export type VoicePhase = "idle" | "waiting" | "listening" | "processing";
 
-export type VoiceVia = "mic" | "hold";
+export type VoiceVia = "mic" | "chord";
 
 /** What the mic shows; every composer reads this, never the owner (F11). */
 export type DictationPhase =
@@ -150,10 +149,10 @@ export interface VoiceTarget {
   read(): { text: string; caret: number };
   write(text: string): void;
   ended(end: VoiceEnd): void;
-  /** True while this entry is the one a hold should dictate into. */
+  /** True while this entry is the one the dictation chord should dictate into. */
   holdReady(): boolean;
   hold(): void;
-  /** A press shorter than a hold. */
+  /** The chord pressed in an entry that cannot dictate now. */
   tap(): void;
 }
 
@@ -213,9 +212,9 @@ export interface VoiceComposerOptions {
   ensureSid(): Sid | null;
   draftOf(sid: Sid): string | null;
   writeDraft(sid: Sid, text: string): void;
-  /** Hold is refused here: inert, not visible. */
+  /** The chord is refused here: inert, not visible. */
   blocked(): boolean;
-  /** A short press: takes focus to a pending request, if one waits. */
+  /** The chord in a refused entry: takes focus to a pending request, if one waits. */
   tap(): void;
   /** True on a touch device below `md`, which uses the keyboard's own dictation key. */
   touch(): boolean;
@@ -308,9 +307,7 @@ export function createVoiceController(engine: VoiceEngine): VoiceController {
   const probed = new Map<string, Promise<void>>();
   let run: VoiceRun | null = null;
   let composing = false;
-  let holdTimer: ReturnType<typeof setTimeout> | null = null;
   let stopTimer: ReturnType<typeof setTimeout> | null = null;
-  let holding = false;
 
   function insert(current: VoiceRun, piece: string): void {
     const clean = piece.trim();
@@ -522,41 +519,21 @@ export function createVoiceController(engine: VoiceEngine): VoiceController {
     if (buffered.length > 0) applyResults(run, buffered);
   }
 
-  function clearHold(): void {
-    if (holdTimer) clearTimeout(holdTimer);
-    holdTimer = null;
-  }
-
-  function fireHold(): void {
-    holdTimer = null;
-    const target = [...targets].find((candidate) => candidate.holdReady());
-    if (!target) return;
-    holding = true;
-    target.hold();
-  }
-
-  function releaseHold(): void {
-    const tapped = holdTimer !== null;
-    clearHold();
-    if (holding && state.via === "hold") stop("release");
-    holding = false;
-    if (tapped) for (const target of targets) target.tap();
-  }
-
+  // Captured on the document, so a page binding of the same chord never runs as well.
   function onKeydown(event: KeyboardEvent): void {
-    if (event.key.toLowerCase() !== "i" || event.shiftKey || event.altKey) return;
-    if (!(isMacOS() ? event.metaKey : event.ctrlKey)) return;
-    if (event.repeat || event.isComposing || event.keyCode === 229) return;
-    clearHold();
-    holdTimer = setTimeout(fireHold, HOLD_MS);
-  }
-
-  function onKeyup(event: KeyboardEvent): void {
-    if (["i", "control", "meta"].includes(event.key.toLowerCase())) releaseHold();
+    if (!isDictationChord(event) || event.isComposing || event.keyCode === 229) return;
+    const target = state.owner ? null : [...targets].find((candidate) => candidate.holdReady());
+    const inComposer = !!document.activeElement?.closest(COMPOSER_SELECTOR);
+    if (!state.owner && !target && !inComposer) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    if (state.owner) return stop("mic");
+    if (target) return target.hold();
+    for (const candidate of targets) candidate.tap();
   }
 
   function onWindowLeft(): void {
-    releaseHold();
     if (state.phase === "listening") stop("other");
   }
 
@@ -574,7 +551,6 @@ export function createVoiceController(engine: VoiceEngine): VoiceController {
   function listenWindow(on: boolean): void {
     const method = on ? "addEventListener" : "removeEventListener";
     document[method]("keydown", onKeydown as EventListener, true);
-    document[method]("keyup", onKeyup as EventListener, true);
     document[method]("visibilitychange", onVisibility);
     window[method]("blur", onWindowLeft);
     window[method]("online", onConnectivity);
@@ -670,9 +646,9 @@ export function setVoiceOptIn(userOrgKey: string, on: boolean): void {
   optInWrites.value++;
 }
 
-/** The hold keys as the row and the tooltip spell them. */
+/** The dictation chord as the row and the tooltip spell it. */
 export function holdKeys(): string {
-  return isMacOS() ? "⌘ I" : "Ctrl I";
+  return isMacOS() ? "⌘ ⇧ D" : "Ctrl Shift D";
 }
 
 /** One composer's view of the tab's dictation. */
@@ -760,8 +736,8 @@ export function useAssistantVoice(options: VoiceComposerOptions): VoiceComposer 
   });
 
   const rowLabel = computed(() =>
-    state.via === "hold"
-      ? t("assistant.voice.holdLine", { keys: raw(holdKeys()) })
+    state.via === "chord"
+      ? t("assistant.voice.chordLine", { keys: raw(holdKeys()) })
       : t("assistant.voice.listening"),
   );
 
@@ -801,7 +777,7 @@ export function useAssistantVoice(options: VoiceComposerOptions): VoiceComposer 
       !options.blocked() &&
       !composingHere &&
       document.activeElement === options.field(),
-    hold: () => press("hold"),
+    hold: () => press("chord"),
     tap: options.tap,
   };
 
@@ -885,6 +861,12 @@ export function useAssistantVoice(options: VoiceComposerOptions): VoiceComposer 
     setComposing,
     clearHint,
   };
+}
+
+/** ⌘⇧D on a Mac, Ctrl+Shift+D elsewhere: one press starts dictation, the next stops it. */
+function isDictationChord(event: KeyboardEvent): boolean {
+  if (event.key.toLowerCase() !== "d" || !event.shiftKey || event.altKey) return false;
+  return isMacOS() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 }
 
 function unreachableCode(engine: VoiceEngine): VoiceErrorCode {

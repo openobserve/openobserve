@@ -381,6 +381,8 @@ export interface ApprovalTarget {
 export interface PendingApproval {
   /** `call_id` or batch id from the server; the key for resolve and withdraw. */
   id: string;
+  /** The tool call the card stands for, when it differs from `id`; the stored row may be keyed by it. */
+  callId?: string;
   /** Originating session; `/confirm` is always posted here (constraint 6). */
   sessionId: string;
   turnId: string;
@@ -676,7 +678,8 @@ export type AssistantErrorCode =
   | "agent_disabled"
   | "agent_not_permitted"
   | "agent_unreachable"
-  | "handoff_failed";
+  | "handoff_failed"
+  | "prompt_too_large";
 
 /** The one action a terminal block offers (`80` §1.3); `none` renders Details only. */
 export type AssistantErrorAction =
@@ -706,8 +709,6 @@ export interface AssistantError {
   /** A run-limit 429's own cap and count; the copy never assumes 3. */
   limit?: number;
   active?: number;
-  /** The member's own approval cards that hold run-limit slots while undecided. */
-  waitingApprovals?: number;
   action: AssistantErrorAction;
   httpStatus?: number;
   /** Raw server text, shown in Details only. */

@@ -213,9 +213,7 @@ describe("AssistantTurnOutcome", () => {
         limit: 5,
       } as never,
     });
-    expect(title(wrapper)).toBe(
-      "5 chats are running or waiting for you. Your message wasn't sent.",
-    );
+    expect(title(wrapper)).toBe("5 chats are running. Your message wasn't sent.");
     expect(wrapper.text()).toContain("Show running chats");
   });
 
@@ -431,6 +429,13 @@ describe("AssistantTurnOutcome", () => {
     const saved = mountOutcome({ kind: "doneNotSaved", persistence: true });
     expect(title(saved)).toBe("Answered, but not saved to history.");
     expect(label(saved)).toBe("Retry save");
+    const server = mountOutcome({
+      kind: "doneNotSaved",
+      persistence: true,
+      error: error("persistence_failed", { action: "none", turnId: "t-9", sessionId: "c-4" }),
+    });
+    expect(buttons(server)).toHaveLength(0);
+    expect(server.find('[data-test="assistant-error-details-trigger"]').exists()).toBe(true);
     expect(buttons(mountOutcome({ kind: "restored" }))).toHaveLength(0);
     expect(
       buttons(mountOutcome({ kind: "cancelledElsewhere", error: error("cancelled_elsewhere") })),

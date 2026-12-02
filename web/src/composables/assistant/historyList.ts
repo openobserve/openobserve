@@ -351,12 +351,13 @@ function listLightOf(rows: ComputedRef<HistoryRow[]>, ctx: HistoryCtx) {
 function serverRow(summary: ChatSummaryWire, ctx: HistoryCtx): HistoryRow {
   const sid = summary.session_id;
   const cached = ctx.localBySid.value.get(sid);
-  const title = ctx.titles[sid] ?? summary.title ?? cached?.title ?? "";
+  // A chat whose first turn has not named it yet is stored with an empty title.
+  const title = ctx.titles[sid] || summary.title || cached?.title || "";
   const origin = wireOrigin(summary) !== "none" ? wireOrigin(summary) : (cached?.origin ?? "none");
   return {
     sid,
     chatId: cached?.id ?? sidTime(sid),
-    title: raw(title),
+    title: title ? raw(title) : ctx.deps.t("assistant.thread.newChatTitle"),
     titleSource: cached?.titleSource ?? "generated",
     createdAt: Math.floor(summary.created_at / 1000),
     updatedAt: Math.floor(summary.updated_at / 1000),

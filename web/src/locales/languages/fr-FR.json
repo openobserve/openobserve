@@ -24883,7 +24883,6 @@
       "securityRecordNext": "Enregistrement suivant",
       "securityRecordPrev": "Enregistrement précédent",
       "assistantClose": "Fermer {product}",
-      "assistantComposerDictate": "Dicter en maintenant la touche enfoncée",
       "assistantComposerNewline": "Nouvelle ligne",
       "assistantComposerRecall": "Rappeler l'invite précédente",
       "assistantComposerSend": "Envoyer le message",
@@ -36390,10 +36389,7 @@
         "needsAccess": "Nécessite un accès à l’IA",
         "offline": "Hors ligne · brouillon conservé",
         "busyFor": "Occupé · réessayez dans {s} s",
-        "pasteInline": "Coller dans le message",
-        "enterQueues": "Réponse en cours · Entrée met en file d'attente · {mod} Entrée envoie immédiatement",
-        "steerOff": "Décidez ci-dessus pour continuer · {mod} Entrée est désactivé tant qu’une décision attend",
-        "enterQueuesAttached": "Réponse en cours · Avec une pièce jointe, {mod} Entrée met aussi en file"
+        "pasteInline": "Coller dans le message"
       },
       "queuedSentence": "Votre prochain message sera envoyé lorsque cette réponse sera terminée.",
       "queuedAlreadySentence": "Un message est déjà en file d’attente.",
@@ -36844,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "Afficher les conversations en cours",
-        "title": "{n} conversations sont en cours ou en attente. Votre message n'a pas été envoyé.",
-        "titleWaiting": "Approbations en attente : {n}. Approuvez-en ou refusez-en une pour continuer."
+        "title": "{n} conversations sont en cours. Votre message n'a pas été envoyé."
       },
       "run_limit_org": {
         "action": "Réessayer",
@@ -37627,7 +37622,6 @@
         "lastError": "Dernière erreur",
         "lastErrorNone": "aucune",
         "model": "Modèle",
-        "modelHidden": "Masqué pour les membres",
         "notSetUp": "Non configuré",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "Désactivé par {actor} le {date}. Les membres peuvent toujours ouvrir leurs conversations passées.",
@@ -38227,7 +38221,6 @@
       "primerBody": "Rien n'est envoyé tant que vous n'appuyez pas sur Envoyer.",
       "primerEngine": "{engineSentence} OpenObserve ne stocke pas l'audio.",
       "primerTitle": "Dicter dans le message",
-      "holdLine": "Relâchez {keys} pour arrêter",
       "started": "Écoute en cours. Entrée envoie ; Échap ou le micro arrête.",
       "stopTooltip": "Arrêter la dictée",
       "stopped": "Dictée arrêtée. {count} mot ajouté. | Dictée arrêtée. {count} mots ajoutés.",
@@ -38431,7 +38424,6 @@
       "noThreads": "Aucune conversation en cours"
     },
     "chart": {
-      "showChart": "Afficher le graphique",
       "openInMetrics": "Ouvrir dans Métriques",
       "addToDashboard": "Ajouter au tableau de bord",
       "createAlert": "Créer une alerte",

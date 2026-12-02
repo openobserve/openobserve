@@ -15,78 +15,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <section
-    v-if="section === 'trail' ? trailShown : steps.length || $slots['line-end']"
+    v-if="steps.length || $slots['line-end']"
     ref="root"
     :role="trailShown ? 'group' : undefined"
     :aria-label="trailShown ? lineText : undefined"
     class="flex min-w-0 flex-col gap-1"
     data-test="assistant-queries-group"
   >
-    <div
-      class="text-text-secondary flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5"
-    >
-      <OText v-if="hidden && trailShown" variant="meta" as="p" data-test="assistant-trail-hidden">
+    <div v-if="trailShown" class="flex min-w-0 items-center">
+      <OText v-if="hidden" variant="meta" as="p" data-test="assistant-trail-hidden">
         {{ lineText }}
       </OText>
-      <!-- The same chip the full page's walkthrough toggle uses, so every view opens the steps one way -->
+      <!-- One control in every view: the full page opens its walkthrough pane, a narrower view lists the steps here -->
       <OButton
-        v-else-if="trailShown"
-        variant="ghost-primary"
+        v-else
+        variant="ghost-muted"
         size="chip"
-        :aria-expanded="open ? 'true' : 'false'"
+        :aria-expanded="expandedState ? 'true' : 'false'"
+        :aria-controls="walkthrough ? WALKTHROUGH_PANE_ID : undefined"
         :class="[
-          'max-w-full px-2.5! font-medium',
-          open ? 'bg-surface-accent-active! text-text-heading!' : 'bg-surface-accent-hover!',
+          '-ms-2 max-w-full font-normal!',
+          expandedState && 'text-text-body!',
           TOUCH_TARGET_CLASS,
         ]"
         data-test="assistant-queries-line"
-        @click="open = !open"
+        :data-open="expandedState ? '' : undefined"
+        @click="onToggle"
       >
         {{ lineText }}
-        <OIcon
-          :name="open ? assistantGlyph.collapse : assistantGlyph.expand"
-          size="xs"
-          class="shrink-0"
-          aria-hidden="true"
-        />
+        <OIcon :name="toggleGlyph" size="xs" class="shrink-0" aria-hidden="true" />
       </OButton>
-      <template v-if="widerOffer && section !== 'trail'">
-        <OButton
-          variant="ghost-primary"
-          size="chip"
-          :disabled="!!blocked"
-          :focusable-unavailable="!!blocked"
-          :class="TOUCH_TARGET_CLASS"
-          data-test="assistant-rerun-wider"
-          @click="rerunWider"
-        >
-          {{ t("assistant.footer.tryWider", { duration: widerDuration }) }}
-          <template v-if="blocked" #unavailable-reason>{{ blocked }}</template>
-        </OButton>
-      </template>
-      <slot v-if="section !== 'trail'" name="line-end" />
-    </div>
-    <div
-      v-if="unavailable > 0 && section !== 'trail'"
-      class="text-text-secondary flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-5"
-      data-test="assistant-queries-no-access"
-    >
-      <span>{{ noAccessLine }}</span>
-      <template v-if="!readonly && !isAdmin">
-        <span aria-hidden="true">·</span>
-        <AssistantAskAdminPopover kind="access" :org="turn?.org ?? ''">
-          <template #trigger>
-            <OButton
-              variant="ghost-primary"
-              size="chip"
-              :class="TOUCH_TARGET_CLASS"
-              data-test="assistant-queries-ask-admin"
-            >
-              {{ t("assistant.evidence.askAdmin") }}
-            </OButton>
-          </template>
-        </AssistantAskAdminPopover>
-      </template>
     </div>
     <div
       v-if="open && !hidden && !inPane"
@@ -184,6 +142,47 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </li>
       </ul>
     </div>
+    <div
+      v-if="widerOffer || $slots['line-end']"
+      class="text-text-secondary flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5"
+    >
+      <OButton
+        v-if="widerOffer"
+        variant="ghost-primary"
+        size="chip"
+        :disabled="!!blocked"
+        :focusable-unavailable="!!blocked"
+        :class="TOUCH_TARGET_CLASS"
+        data-test="assistant-rerun-wider"
+        @click="rerunWider"
+      >
+        {{ t("assistant.footer.tryWider", { duration: widerDuration }) }}
+        <template v-if="blocked" #unavailable-reason>{{ blocked }}</template>
+      </OButton>
+      <slot name="line-end" />
+    </div>
+    <div
+      v-if="unavailable > 0"
+      class="text-text-secondary flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-5"
+      data-test="assistant-queries-no-access"
+    >
+      <span>{{ noAccessLine }}</span>
+      <template v-if="!readonly && !isAdmin">
+        <span aria-hidden="true">·</span>
+        <AssistantAskAdminPopover kind="access" :org="turn?.org ?? ''">
+          <template #trigger>
+            <OButton
+              variant="ghost-primary"
+              size="chip"
+              :class="TOUCH_TARGET_CLASS"
+              data-test="assistant-queries-ask-admin"
+            >
+              {{ t("assistant.evidence.askAdmin") }}
+            </OButton>
+          </template>
+        </AssistantAskAdminPopover>
+      </template>
+    </div>
   </section>
 </template>
 
@@ -200,7 +199,7 @@ import {
   assistantWalkthroughKey,
   isTerminal,
   queryCount,
-  trailRowCount,
+  trailGroups,
   stepsOf,
   turnAnnotationKey,
   turnLockKey,
@@ -221,12 +220,14 @@ import { formatCount } from "@/utils/formatters";
 
 import AssistantQueryText from "./AssistantQueryText.vue";
 import AssistantStepRowHead, { type StepRow } from "./AssistantStepRowHead.vue";
+import { WALKTHROUGH_PANE_ID } from "./AssistantWalkthroughChip.vue";
 import {
   OPEN_STEP_EVENT,
   clockRangeText,
   explorerLabel,
   queryFragments,
   rangeText,
+  schemaLine,
   stepLine,
 } from "./evidenceText";
 
@@ -245,12 +246,10 @@ const props = withDefaults(
     turn?: AssistantTurnView | null;
     /** Citations the reader may not open; the line says why. */
     unavailable?: number;
-    /** The full page shows the steps in the walkthrough pane, so only the line's actions stay here. */
+    /** The full page lists the steps in the walkthrough pane, so the control opens the pane instead. */
     inPane?: boolean;
-    /** The steps open above the answer and its actions sit below it, so a message mounts each half. */
-    section?: "both" | "trail" | "line";
   }>(),
-  { readonly: false, turn: null, unavailable: 0, inPane: false, section: "both" },
+  { readonly: false, turn: null, unavailable: 0, inPane: false },
 );
 
 const { t } = useI18nTyped();
@@ -268,15 +267,29 @@ const memoryPage = computed(() => {
   return router.resolve({ name: "aiMemory", query: { org_identifier: org } });
 });
 const hidden = computed(() => props.turn?.hiddenByOwner === true);
-const trailShown = computed(
-  () => steps.value.length > 0 && !props.inPane && props.section !== "line",
+const trailShown = computed(() => steps.value.length > 0);
+const paneMode = computed(() => !!walkthrough && !!props.turn);
+const expandedState = computed(() =>
+  paneMode.value ? walkthrough!.turnId.value === props.turn!.turnId : open.value,
 );
-const steps = computed(() => stepsOf(props.message, props.turn?.org ?? ""));
+const toggleGlyph = computed(() =>
+  paneMode.value
+    ? assistantGlyph.next
+    : open.value
+      ? assistantGlyph.collapse
+      : assistantGlyph.expand,
+);
+// A later turn may decide or withdraw this answer's delete card.
+const chat = computed(() => {
+  const session = props.turn?.sid ? evidence?.session(props.turn.sid) : null;
+  return session ? { messages: session.messages, live: props.turn?.outcome === "live" } : undefined;
+});
+const steps = computed(() => stepsOf(props.message, props.turn?.org ?? "", chat.value));
 const queries = computed(() => queryCount(steps.value));
 
 // The line counts the rows it opens to; it says queries only when every row is one.
 const lineText = computed<I18nText>(() => {
-  const count = trailRowCount(steps.value);
+  const count = rows.value.length;
   if (hidden.value)
     return t("assistant.steps.hiddenByOwner", { count: steps.value.length }, steps.value.length);
   return queries.value && queries.value === count
@@ -308,29 +321,16 @@ const fragments = computed(() => {
   return new Map(sql.map((step, index) => [step.callId, parts[index]]));
 });
 
-// Schema reads are groundwork, so all of them read as one row in the place of the first.
-const rows = computed<StepRow[]>(() => {
-  const schemas = steps.value.filter((step) => step.kind === "schema" && step.state === "done");
-  return steps.value.flatMap((step) => {
-    if (schemas.length > 1 && schemas.includes(step))
-      return step === schemas[0] ? [schemaRow(schemas)] : [];
-    const stream = step.query?.stream;
-    return [
-      {
-        step,
-        folded: [] as string[],
-        mono: !!step.query,
-        // The query reads from its start, so a long one ends in an ellipsis, never opens mid-way.
-        text: step.query ? raw(step.query.text.replace(/\s+/g, " ").trim()) : stepLine(step, t),
-        table: stream && stream !== chatStream.value ? raw(stream) : null,
-        count:
-          step.query && step.rows !== null
-            ? t("assistant.steps.rows", { count: formatCount(step.rows) }, step.rows)
-            : null,
-      },
-    ];
-  });
-});
+// The pane and the step count fold the same rows, so the numbers here run 1..n as there.
+const rows = computed<StepRow[]>(() =>
+  trailGroups(steps.value).map(({ step, folded }, index) => {
+    const n = index + 1;
+    const foldedIds = folded.map((other) => other.callId);
+    if (step.kind === "schema" && folded.length)
+      return { ...plainRow(step, n), folded: foldedIds, text: schemaLine([step, ...folded], t) };
+    return { ...plainRow(step, n), folded: foldedIds };
+  }),
+);
 
 const lock = useTurnLock(() => props.turn?.sid ?? null);
 const blocked = computed<I18nText | null>(() => {
@@ -368,15 +368,20 @@ function regionLabel(row: StepRow): I18nText {
   return fragment ? raw(fragment) : row.text;
 }
 
-function schemaRow(schemas: StepFacts[]): StepRow {
-  const streams = schemas.map((step) => step.target ?? step.query?.stream ?? "").filter(Boolean);
+function plainRow(step: StepFacts, n: number): StepRow {
+  const stream = step.query?.stream;
   return {
-    step: schemas[0],
-    folded: schemas.slice(1).map((step) => step.callId),
-    mono: false,
-    text: t("assistant.steps.step.schema", { stream: raw([...new Set(streams)].join(", ")) }),
-    table: null,
-    count: null,
+    step,
+    n,
+    folded: [],
+    mono: !!step.query,
+    // The query reads from its start, so a long one ends in an ellipsis, never opens mid-way.
+    text: step.query ? raw(step.query.text.replace(/\s+/g, " ").trim()) : stepLine(step, t),
+    table: stream && stream !== chatStream.value ? raw(stream) : null,
+    count:
+      step.query && step.rows !== null
+        ? t("assistant.steps.rows", { count: formatCount(step.rows) }, step.rows)
+        : null,
   };
 }
 
@@ -438,6 +443,11 @@ function openMemoryPage(event: MouseEvent): void {
     return;
   event.preventDefault();
   void router.push(memoryPage.value);
+}
+
+function onToggle(): void {
+  if (paneMode.value) walkthrough!.toggle(props.turn!.turnId);
+  else open.value = !open.value;
 }
 
 function rerunWider(): void {
