@@ -294,8 +294,7 @@ test.describe("Prebuilt Alert Destinations E2E", () => {
     await pm.alertDestinationsPage.clickNewDestination();
     await pm.alertDestinationsPage.selectDestinationType('custom');
     await pm.alertDestinationsPage.fillDestinationName(destinationName);
-    // prebuilt_default can't be deleted; search first since the list virtualises past 50
-    // options and same-lane specs seed extra templates that push it out of the render window.
+    // prebuilt_default is undeletable; search for it since other specs' templates push it out of the virtualised list.
     await pm.alertDestinationsPage.selectDestinationTemplate('prebuilt_default');
     await pm.alertDestinationsPage.fillCustomUrl(originalUrl);
     await pm.alertDestinationsPage.selectHttpMethod('POST');
