@@ -2115,6 +2115,25 @@ describe("PanelContainer", () => {
       );
     });
 
+    it("passes the renderer's flame graph notice to the header chips", async () => {
+      wrapper = mountWithChips();
+      wrapper.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("flame-graph-notice-update", {
+        skippedRows: 0,
+        stackField: "stack",
+        valueField: "value",
+        drawnRows: 1000,
+        largestFirst: true,
+        ignoredQueries: 0,
+        queryIndex: 0,
+        capped: true,
+      });
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-capped-stacks"]').text()).toBe(
+        "Top 1,000 stacks",
+      );
+      expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
+    });
+
     it("opens the Query Inspector when a chip is clicked", async () => {
       wrapper = mountWithChips();
       wrapper.vm.metaDataValue({ queries: [{ query: "SELECT 1", variables: [] }] });

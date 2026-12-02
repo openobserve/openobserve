@@ -358,6 +358,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @sankey-notice-update="handleSankeyNoticeUpdate"
                         @treemap-notice-update="handleTreemapNoticeUpdate"
                         @funnel-notice-update="handleFunnelNoticeUpdate"
+                        @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
                         @limit-number-of-series-warning-message-update="
                           handleLimitNumberOfSeriesWarningMessage
                         "
@@ -718,6 +719,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           @sankey-notice-update="handleSankeyNoticeUpdate"
                           @treemap-notice-update="handleTreemapNoticeUpdate"
                           @funnel-notice-update="handleFunnelNoticeUpdate"
+                          @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
                           @limit-number-of-series-warning-message-update="
                             handleLimitNumberOfSeriesWarningMessage
                           "
@@ -1016,6 +1018,7 @@ const {
   handleSankeyNoticeUpdate,
   handleTreemapNoticeUpdate,
   handleFunnelNoticeUpdate,
+  handleFlameGraphNoticeUpdate,
   metaDataValue,
   seriesDataUpdate,
   collapseFieldList: baseCollapseFieldList,

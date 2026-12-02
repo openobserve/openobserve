@@ -524,6 +524,89 @@ describe("PanelErrorButtons", () => {
       wrapper.unmount();
     });
 
+    // The fields of a flame graph's notice that no case below is about.
+    const flameNotice = (overrides: Record<string, unknown> = {}) => ({
+      skippedRows: 0,
+      stackField: "stack",
+      valueField: "samples",
+      drawnRows: 6,
+      largestFirst: true,
+      ignoredQueries: 0,
+      queryIndex: 0,
+      capped: false,
+      ...overrides,
+    });
+
+    it("names the flame graph's stack and value fields when rows are skipped", async () => {
+      const flame = (stackField: string | null, valueField: string | null) => ({
+        flameGraphNotice: flameNotice({ skippedRows: 4, stackField, valueField }),
+      });
+      const wrapper = mountAttached(flame("stack", "samples"));
+      const chip = wrapper.find('[data-test="panel-notice-chip-skipped-rows"]');
+      expect(chip.text()).toBe("4 rows skipped");
+      await openTooltip(chip.element);
+      expect(bubble()?.textContent).toContain(
+        '4 rows have no stack in "stack" or no positive number in "samples", so they are not drawn or counted in the total.',
+      );
+      await wrapper.setProps(flame("stack", null));
+      expect(bubble()?.textContent).toContain(
+        '4 rows have no stack in "stack", so they are not drawn or counted in the total.',
+      );
+      await wrapper.setProps(flame(null, null));
+      expect(bubble()?.textContent).toContain("No column holds folded stacks");
+      wrapper.unmount();
+    });
+
+    it("says only the top stacks are drawn when the drawn query hit the row limit sorted by value", async () => {
+      const wrapper = mountAttached({ flameGraphNotice: flameNotice({ drawnRows: 1000 }) });
+      expect(wrapper.find('[data-test="panel-notice-chip-capped-stacks"]').exists()).toBe(false);
+      await wrapper.setProps({
+        flameGraphNotice: flameNotice({ drawnRows: 1000, capped: true }),
+      });
+      const chip = () => wrapper.find('[data-test="panel-notice-chip-capped-stacks"]');
+      expect(chip().text()).toBe("Top 1,000 stacks");
+      await openTooltip(chip().element);
+      expect(bubble()?.textContent).toContain(
+        "only the top 1,000 stacks are drawn and the total counts only those",
+      );
+      wrapper.unmount();
+    });
+
+    it("says the query's order, not the top, decided the stacks a capped query kept", async () => {
+      const wrapper = mountAttached({
+        flameGraphNotice: flameNotice({ drawnRows: 1000, capped: true, largestFirst: false }),
+      });
+      const chip = wrapper.find('[data-test="panel-notice-chip-capped-stacks"]');
+      expect(chip.text()).toBe("1,000 stacks in query order");
+      await openTooltip(chip.element);
+      expect(bubble()?.textContent).toContain("the largest can be missing");
+      wrapper.unmount();
+    });
+
+    it("shows no capped chip for another query's row limit or for no drawn stacks", () => {
+      const otherQuery = mountAttached({ flameGraphNotice: flameNotice(), rowsCapped: true });
+      expect(otherQuery.find('[data-test="panel-notice-chip-capped-stacks"]').exists()).toBe(false);
+      otherQuery.unmount();
+      const nothingDrawn = mountAttached({
+        flameGraphNotice: flameNotice({ drawnRows: 0, capped: true }),
+      });
+      expect(nothingDrawn.find('[data-test="panel-notice-chip-capped-stacks"]').exists()).toBe(
+        false,
+      );
+      nothingDrawn.unmount();
+    });
+
+    it("says how many visible queries a flame graph left undrawn", async () => {
+      const wrapper = mountAttached({ flameGraphNotice: flameNotice({ ignoredQueries: 1 }) });
+      const chip = wrapper.find('[data-test="panel-notice-chip-ignored-queries"]');
+      expect(chip.text()).toBe("1 query not drawn");
+      await openTooltip(chip.element);
+      expect(bubble()?.textContent).toContain(
+        "This chart draws only its first visible query, so 1 other query is left out.",
+      );
+      wrapper.unmount();
+    });
+
     it("says how many visible queries a one-query chart left undrawn", async () => {
       const wrapper = mountAttached({ funnelNotice: { skippedRows: 0, ignoredQueries: 1 } });
       const chip = wrapper.find('[data-test="panel-notice-chip-ignored-queries"]');
