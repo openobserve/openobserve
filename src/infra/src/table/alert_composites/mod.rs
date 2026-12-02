@@ -432,8 +432,8 @@ fn summaries_select() -> sea_orm::Select<alert_composites::Entity> {
     ])
 }
 
-/// The resource search's SIEM rule: the `siem` attribute is the string `"true"`.
-fn marks_siem(attributes: Option<&serde_json::Value>) -> bool {
+/// A composite's SIEM rule: the `siem` attribute is the string `"true"`.
+pub fn marks_siem(attributes: Option<&serde_json::Value>) -> bool {
     attributes
         .and_then(|attributes| attributes.get(SIEM_ATTRIBUTE))
         .and_then(serde_json::Value::as_str)
@@ -466,6 +466,22 @@ pub async fn list_by_org<C: ConnectionTrait>(
     alert_composites::Entity::find()
         .filter(alert_composites::Column::Org.eq(org))
         .order_by_asc(alert_composites::Column::Name)
+        .all(conn)
+        .await
+}
+
+/// The org's composites among `ids`; an id naming anything else is skipped.
+pub async fn list_by_ids<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    ids: &[&str],
+) -> Result<Vec<alert_composites::Model>, sea_orm::DbErr> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    alert_composites::Entity::find()
+        .filter(alert_composites::Column::Org.eq(org))
+        .filter(alert_composites::Column::Id.is_in(ids.iter().copied()))
         .all(conn)
         .await
 }

@@ -1766,6 +1766,9 @@ async fn cache_module_summaries() {
     infra::table::anomaly_detection::config::cache::init()
         .await
         .expect("anomaly detection config cache failed");
+    infra::table::folders::cache::init()
+        .await
+        .expect("folders cache failed");
 }
 
 /// Follows the `scheduler::run` election, never holds one; a failed read fails CLOSED.

@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- First-use pin (V38) and "Allow this destination" (§3.6.1): confirmed in the consumer's own save. -->
+<!-- First-use pin and "Allow this destination": confirmed in the consumer's own save. -->
 <template>
   <div class="flex flex-col gap-3" data-test="secret-bind-box">
     <div

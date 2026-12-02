@@ -180,7 +180,7 @@ const openSelected = () => {
     v-bind="$attrs"
     variant="outline"
     size="xs"
-    class="bg-button-ghost-primary-active-bg! text-button-ghost-primary-text! border-accent/45! hover:border-accent! max-md:gap-1! max-md:ps-1.5! max-md:pe-1.5!"
+    class="bg-ingest-tint-purple! text-ingest-accent-purple! border-ingest-accent-purple/40! hover:border-ingest-accent-purple! max-md:gap-1! max-md:ps-1.5! max-md:pe-1.5!"
     :aria-label="
       running
         ? t('starterPacks.headerChip.ariaLabelRunning', {

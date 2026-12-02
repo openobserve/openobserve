@@ -23,7 +23,7 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import { carriesWriteOnly } from "@/utils/synthetics/writeOnly";
 
 const props = defineProps<{ check: BrowserCheck }>();
-// Traces and screenshots record typed values, so the server turns capture off for these checks (R13-03).
+// Traces and screenshots record typed values, so the server turns capture off for these checks.
 const captureOff = computed(() => carriesWriteOnly(props.check));
 const emit = defineEmits<{ "update:check": [value: BrowserCheck] }>();
 

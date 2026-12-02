@@ -14067,6 +14067,14 @@
       "servicenowAssignmentGroupHelp": "Gruppo a cui assegnare gli incidenti (es., IT Operations)",
       "servicenowResolutionCode": "Codice di risoluzione (facoltativo)",
       "servicenowResolutionCodeHelp": "Deve corrispondere a un codice di risoluzione valido sulla tua istanza ServiceNow. Usato quando OpenObserve risolve l'incidente. Valore predefinito: Solved (Permanently).",
+      "servicenowSignIn": "Come accede OpenObserve",
+      "servicenowSignInBasic": "Nome utente e password",
+      "servicenowSignInApiKey": "Chiave API",
+      "servicenowPickSecret": "Seleziona un segreto",
+      "servicenowSecretHelp": "Seleziona un segreto da Segreti e variabili. Il suo valore non viene mai mostrato qui.",
+      "servicenowSecretRequired": "Seleziona un segreto.",
+      "servicenowUsernameColon": "Il nome utente non può contenere i due punti (:).",
+      "servicenowPlainPassword": "La password è memorizzata in testo non cifrato. Seleziona un segreto per proteggerla.",
       "usernameRequired": "Il nome utente è obbligatorio",
       "passwordRequired": "La password è obbligatoria",
       "emailRecipients": "Indirizzi email dei destinatari",
@@ -39389,6 +39397,7 @@
       "emptyFgaOff": "Solo gli amministratori dell'organizzazione possono usare i segreti quando l'accesso con granularità fine è disattivato"
     },
     "consumer": {
+      "bindCheckFailed": "Impossibile verificare il segreto selezionato, quindi non è stato salvato nulla. Riprova.",
       "needsPin": "{name} richiede un vincolo host",
       "required": "Obbligatorio",
       "pinTo": "Vincola a",

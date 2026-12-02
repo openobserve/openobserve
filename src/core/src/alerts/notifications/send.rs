@@ -44,6 +44,7 @@ use super::{
     jira,
     platform::{self, platform_of},
     render, resolve_content,
+    servicenow::{self, SignIn},
 };
 use crate::alerts::{
     alert::{
@@ -96,6 +97,7 @@ pub(crate) struct SecretRequest {
     headers: HeaderMap,
     endpoint_pointer: String,
     resolved: Resolved,
+    sign_in: Option<SignIn>,
 }
 
 impl SecretRequest {
@@ -119,6 +121,12 @@ impl SecretRequest {
         {
             return Err(refuse(SecretErrorCode::DeliveryStale));
         }
+        let sign_in = match &destination.module {
+            Module::Alert {
+                destination_type, ..
+            } => servicenow::sign_in_of(destination_type).map_err(SendError::Blocked)?,
+            Module::Pipeline { .. } => None,
+        };
         let snapshot = destination_snapshot(destination)
             .await
             .map_err(refuse)?
@@ -135,7 +143,7 @@ impl SecretRequest {
         authorize_human_sender(&destination.org_id, &checked)
             .await
             .map_err(refuse)?;
-        let resolved = resolver::materialize(conn, &snapshot, plan)
+        let mut resolved = resolver::materialize(conn, &snapshot, plan)
             .await
             .map_err(refuse)?;
         validate_materialized_slots(&snapshot, &resolved).map_err(refuse)?;
@@ -153,7 +161,11 @@ impl SecretRequest {
         )
         .await
         .map_err(|_| SendError::Blocked("Destination URL blocked by SSRF guard".into()))?;
-        let headers = secret_headers(endpoint, base, &resolved)?;
+        let mut headers = secret_headers(endpoint, base, &resolved)?;
+        if sign_in == Some(SignIn::Basic) {
+            let value = basic_authorization(endpoint, base, &mut resolved)?;
+            headers.insert(reqwest::header::AUTHORIZATION, value);
+        }
         #[cfg(test)]
         let builder = match SECRET_TEST_ROOT.get() {
             Some(cert) => builder.tls_certs_only([cert.clone()]).no_proxy(),
@@ -168,6 +180,7 @@ impl SecretRequest {
             headers,
             endpoint_pointer: base.to_owned(),
             resolved,
+            sign_in,
         }))
     }
 
@@ -211,6 +224,23 @@ impl SecretRequest {
             .map_err(|code| secret_error(endpoint, code))
     }
 
+    /// Puts the ServiceNow sign-in words on a refused answer; others keep their text. [pure]
+    pub(crate) fn explain(
+        &self,
+        error: anyhow::Error,
+        status: StatusCode,
+        headers: &HeaderMap,
+    ) -> anyhow::Error {
+        let rule = headers
+            .get(servicenow::RATE_LIMIT_RULE_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .map(|rule| self.resolved.redactor.redact(rule));
+        match servicenow::rejection(self.sign_in, status, rule.as_deref()) {
+            Some(text) => error.context(text),
+            None => error,
+        }
+    }
+
     pub(crate) fn transport_error(&self, error: reqwest::Error) -> anyhow::Error {
         secret_transport_error(error, &self.resolved.redactor)
     }
@@ -223,16 +253,6 @@ impl SecretRequest {
             .send()
             .await
             .map_err(|error| self.transport_error(error))
-    }
-
-    /// Whether a fresh resolve produced the same URL, headers and routing key as this one.
-    pub(crate) fn same_material(&self, other: &Self, endpoint: &Endpoint) -> bool {
-        let same_key = match (self.routing_key(endpoint), other.routing_key(endpoint)) {
-            (Ok(a), Ok(b)) => a.as_str() == b.as_str(),
-            (Err(_), Err(_)) => true,
-            _ => false,
-        };
-        self.url == other.url && self.headers == other.headers && same_key
     }
 
     pub(crate) fn accepts_protocol_id(&self, id: &str) -> bool {
@@ -426,37 +446,6 @@ pub(crate) fn secret_error(endpoint: &Endpoint, code: SecretErrorCode) -> anyhow
     SendError::Blocked(message).into()
 }
 
-/// After a 401/403, `true` when any bound secret is allowed a refetch (once per cooldown each),
-/// so a fresh resolve may pick up a rotated value.
-pub(crate) async fn refetch_after_auth_failure(destination: &Destination) -> bool {
-    let Some(id) = destination.id else {
-        return false;
-    };
-    let consumer_type = match destination.module {
-        Module::Alert { .. } => ConsumerType::AlertDestination,
-        Module::Pipeline { .. } => ConsumerType::PipelineDestination,
-    };
-    let Ok(refs) = infra::table::secret_refs::list_for_consumer_in(
-        get_orm_client_rw().await,
-        &destination.org_id,
-        consumer_type.as_str(),
-        &id.to_string(),
-    )
-    .await
-    else {
-        return false;
-    };
-    let ids: BTreeSet<String> = refs.into_iter().map(|r| r.secret_id).collect();
-    let mut allowed = false;
-    for secret_id in &ids {
-        allowed |= infra::secret_store::external::fetch::allow_auth_refetch(
-            &destination.org_id,
-            secret_id,
-        );
-    }
-    allowed
-}
-
 pub(crate) fn refuse_endpoint_refs(endpoint: &Endpoint) -> anyhow::Result<()> {
     if !config::get_config().common.secret_store_refs_enabled {
         return Ok(());
@@ -511,11 +500,7 @@ async fn literal_refs_refusal(
 /// Runs before the snapshot, so a ref in a metadata field no slot accepts names that field
 /// rather than failing as unbound on a destination that was never saved.
 fn refuse_metadata_refs(endpoint: &Endpoint) -> anyhow::Result<()> {
-    let ty = DestinationType::Http(endpoint.clone());
-    let platform = match platform_of(&ty) {
-        Some(platform::Platform::PagerDuty) => "pagerduty",
-        _ => "",
-    };
+    let platform = platform::metadata_slot_platform(&DestinationType::Http(endpoint.clone()));
     let refused = endpoint.metadata.iter().any(|(key, value)| {
         let slot = grammar::Slot::Metadata {
             platform: platform.to_owned(),
@@ -592,6 +577,38 @@ fn secret_headers(
         headers.append(key, value);
     }
     Ok(headers)
+}
+
+/// The resolved password goes into the attempt's redactor before it leaves as a header.
+fn basic_authorization(
+    endpoint: &Endpoint,
+    base: &str,
+    resolved: &mut Resolved,
+) -> anyhow::Result<HeaderValue> {
+    let text = endpoint
+        .metadata
+        .get(servicenow::PASSWORD_KEY)
+        .map_or("", String::as_str);
+    let password = resolved
+        .substitute_slot(
+            &format!("{base}/metadata/{}", servicenow::PASSWORD_KEY),
+            text,
+        )
+        .map_err(|code| secret_error(endpoint, code))?;
+    let username = endpoint
+        .metadata
+        .get(servicenow::USERNAME_KEY)
+        .map_or("", String::as_str);
+    let credential = SecretValue::new(format!("{username}:{}", password.as_str()));
+    resolved.redactor.cover(&credential);
+    let header = SecretValue::new(format!(
+        "Basic {}",
+        config::utils::base64::encode(&credential)
+    ));
+    let mut value = HeaderValue::from_str(&header)
+        .map_err(|_| SendError::Blocked("invalid destination header value".into()))?;
+    value.set_sensitive(true);
+    Ok(value)
 }
 
 /// Runs on the set this attempt will materialize, before any value is read or fetched for it.
@@ -784,6 +801,7 @@ mod tests {
     use config::{
         ider::ksuid,
         meta::{
+            alerts::{content_spec::ContentSpec, notification_kind::NotificationKind},
             destinations::{AwsSns, Module, SlackAppTarget},
             secret_store::{ConsumerType, GateState, ORG_ENV_ID, SecretKind},
             user::UserRole,
@@ -808,7 +826,10 @@ mod tests {
 
     use super::*;
     use crate::{
-        alerts::{destinations::SavePrincipal, notifications::notify},
+        alerts::{
+            destinations::SavePrincipal,
+            notifications::{notify, servicenow, test_send},
+        },
         ssrf_test_support::isolated,
     };
 
@@ -1570,49 +1591,6 @@ server.serve_forever()
     }
 
     #[test]
-    fn t34_auth_failure_resends_once_only_when_the_refetched_value_changed() {
-        run(
-            concat!(
-                module_path!(),
-                "::t34_auth_failure_resends_once_only_when_the_refetched_value_changed"
-            ),
-            |dir| async move {
-                let mut receiver = Receiver::start(&dir).await;
-                let fixture = Fixture::new(&receiver.base, "TOKEN", CANARY).await;
-                let destination = fixture
-                    .save(with_header(format!("{}/events", receiver.base), None))
-                    .await;
-                let (_, endpoint) = http(&destination);
-                let send =
-                    || send_saved_http_notification(&destination, endpoint, None, "{}".into());
-
-                let (outcome, ()) = tokio::join!(send(), async {
-                    let request = receiver.request().await;
-                    assert_eq!(
-                        request["headers"]["authorization"],
-                        format!("Bearer {CANARY}")
-                    );
-                    fixture.rotate("rotated").await;
-                    receiver.reply(json!({"status": 401})).await;
-                    let request = receiver.request().await;
-                    assert_eq!(request["headers"]["authorization"], "Bearer rotated");
-                    receiver.reply(json!({"status": 200})).await;
-                });
-                assert_eq!(outcome.unwrap(), "sent status: 200 OK");
-
-                // Inside the cooldown no refetch is allowed, so a second 401 is not resent.
-                let (outcome, ()) = tokio::join!(send(), async {
-                    receiver.request().await;
-                    fixture.rotate("again").await;
-                    receiver.reply(json!({"status": 403})).await;
-                });
-                assert!(outcome.is_err());
-                receiver.assert_no_request().await;
-            },
-        );
-    }
-
-    #[test]
     fn a_header_value_with_a_line_break_is_a_named_secret_error() {
         run(
             concat!(
@@ -1910,6 +1888,156 @@ server.serve_forever()
                     "secret_error:secret_deleted:TOKEN"
                 );
                 receiver.assert_no_request().await;
+            },
+        );
+    }
+
+    #[test]
+    fn servicenow_basic_signs_in_on_every_send_path() {
+        run(
+            concat!(
+                module_path!(),
+                "::servicenow_basic_signs_in_on_every_send_path"
+            ),
+            |dir| async move {
+                let mut receiver = Receiver::start(&dir).await;
+                let fixture = Fixture::new(&receiver.base, "PW", CANARY).await;
+                let destination = fixture
+                    .save(Endpoint {
+                        url: format!("{}/incidents", receiver.base),
+                        destination_type: Some("servicenow".into()),
+                        metadata: [
+                            (servicenow::AUTH_KEY.into(), "basic".into()),
+                            (servicenow::USERNAME_KEY.into(), "abcd".into()),
+                            (servicenow::PASSWORD_KEY.into(), "{{secrets.PW}}".into()),
+                        ]
+                        .into(),
+                        ..Default::default()
+                    })
+                    .await;
+                let (_, endpoint) = http(&destination);
+                let basic = |password: &str| {
+                    format!(
+                        "Basic {}",
+                        config::utils::base64::encode(&format!("abcd:{password}"))
+                    )
+                };
+                let send =
+                    || send_saved_http_notification(&destination, endpoint, None, "{}".into());
+
+                let (outcome, ()) = tokio::join!(send(), async {
+                    let request = receiver.request().await;
+                    assert_eq!(request["headers"]["authorization"], basic(CANARY));
+                    receiver.reply(json!({"status": 200})).await;
+                });
+                assert_eq!(outcome.unwrap(), "sent status: 200 OK");
+
+                fixture.rotate("rotated").await;
+                let (outcome, ()) = tokio::join!(send(), async {
+                    let request = receiver.request().await;
+                    assert_eq!(request["headers"]["authorization"], basic("rotated"));
+                    receiver.reply(json!({"status": 401})).await;
+                });
+                let error = outcome.unwrap_err().to_string();
+                assert!(
+                    error.starts_with("ServiceNow refused the username and password (401)."),
+                    "{error}"
+                );
+
+                let (outcome, ()) = tokio::join!(
+                    platform::send_saved_resolve(
+                        &destination,
+                        platform::Platform::ServiceNow,
+                        endpoint,
+                        "episode",
+                    ),
+                    async {
+                        let lookup = receiver.request().await;
+                        assert_eq!(lookup["headers"]["authorization"], basic("rotated"));
+                        receiver
+                            .reply(json!({"status": 429, "headers": {"X-RateLimit-Rule": "incident-create"}}))
+                            .await;
+                    },
+                );
+                assert_eq!(
+                    outcome.unwrap_err().to_string(),
+                    "ServiceNow is rate limiting requests (incident-create). A ServiceNow admin \
+                     can raise the limit for this user."
+                );
+
+                let principal = root_sender("servicenow-test-send@example.org");
+                let spec = ContentSpec {
+                    title: "t".into(),
+                    body: "b".into(),
+                    ..Default::default()
+                };
+                let (outcome, ()) = tokio::join!(
+                    test_send::test_send_saved(
+                        &destination.org_id,
+                        &principal,
+                        &destination,
+                        &spec,
+                        NotificationKind::Alert,
+                    ),
+                    async {
+                        let request = receiver.request().await;
+                        assert_eq!(request["headers"]["authorization"], basic("rotated"));
+                        receiver.reply(json!({"status": 200})).await;
+                    },
+                );
+                assert_eq!(outcome.unwrap(), "sent status: 200 OK");
+
+                // With a 4-character username the password's own base64 is not inside the header's.
+                let attempt = SecretRequest::new(
+                    Some(&destination),
+                    endpoint,
+                    destination_client_builder(false),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                let header = basic("rotated");
+                assert!(!header.contains(&config::utils::base64::encode("rotated")));
+                assert_eq!(
+                    attempt.resolved.redactor.redact(&header),
+                    "Basic [REDACTED]"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn servicenow_api_key_reaches_the_instance() {
+        run(
+            concat!(module_path!(), "::servicenow_api_key_reaches_the_instance"),
+            |dir| async move {
+                let mut receiver = Receiver::start(&dir).await;
+                let fixture = Fixture::new(&receiver.base, "KEY", CANARY).await;
+                let destination = fixture
+                    .save(Endpoint {
+                        url: format!("{}/incidents", receiver.base),
+                        destination_type: Some("servicenow".into()),
+                        metadata: [(servicenow::AUTH_KEY.into(), "api_key".into())].into(),
+                        headers: Some([("x-sn-apikey".into(), "{{secrets.KEY}}".into())].into()),
+                        ..Default::default()
+                    })
+                    .await;
+                let (_, endpoint) = http(&destination);
+                let send =
+                    || send_saved_http_notification(&destination, endpoint, None, "{}".into());
+                for (status, message) in [
+                    (403, "ServiceNow refused the request (403)."),
+                    (401, "ServiceNow refused the API key (401)."),
+                ] {
+                    let (outcome, ()) = tokio::join!(send(), async {
+                        let request = receiver.request().await;
+                        assert_eq!(request["headers"]["x-sn-apikey"], CANARY);
+                        assert!(request["headers"].get("authorization").is_none());
+                        receiver.reply(json!({"status": status})).await;
+                    });
+                    let error = outcome.unwrap_err().to_string();
+                    assert!(error.starts_with(message), "{error}");
+                }
             },
         );
     }

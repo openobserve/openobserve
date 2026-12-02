@@ -180,6 +180,7 @@ pub(crate) mod billing {
                 hour: self.hour,
                 event_time_hour: self.event_time_hour.clone(),
                 org_id: self.org_id.clone(),
+                org_name: None,
                 // Left EMPTY on purpose — see the type doc above.
                 request_body: String::new(),
                 // The one field that survives aggregation as a SUM.
@@ -1025,7 +1026,7 @@ pub async fn artifact_urls(
     )
     .await?;
     let check = &bound.row;
-    // F08: an attempt that was handed values stays capture-off even if the check loses them.
+    // An attempt that was handed values stays capture-off even if the check loses them.
     if stamped_delivery_marker(check).is_some()
         || secret_bearing_in(conn, &check.org_id, &check.synthetics_id).await?
     {
@@ -1432,7 +1433,7 @@ async fn ack_error_redaction(
             None => return Ok(None),
         },
         (Some(marker), Ok(Some(secrets))) if secrets.fingerprint == marker => secrets,
-        // T02: values changed or unreadable since delivery cannot be matched, so all text goes.
+        // Values changed or unreadable since delivery cannot be matched, so all text goes.
         (Some(_), _) => return Ok(Some(REDACTED.to_owned())),
     };
     Ok(Some(redact_attempt_text(error, &secrets)))
@@ -1956,7 +1957,7 @@ pub const REASON_CONFIG_VARIABLE_UNDEFINED: &str = "config_variable_undefined";
 /// A shared secret row the check references exists but holds no value; retrying cannot fix it.
 pub const REASON_CONFIG_SECRET_UNSET: &str = "config_secret_unset";
 pub const REASON_CONFIG_VARIABLE_LIMIT: &str = "config_variable_limit";
-/// A write-only value would reach an origin it was not typed for (design §6 S03).
+/// A write-only value would reach an origin it was not typed for.
 pub const REASON_SLOT_ORIGIN_CHANGED: &str = "secret_error:slot_origin_changed";
 /// Job `metadata` key holding the delivery fingerprint; stripped before the runner sees it.
 const DELIVERY_MARKER_KEY: &str = "_secret_delivery";
@@ -2183,7 +2184,7 @@ pub(crate) async fn resolve_at(
         write_only_live && (!inline_slots.is_empty() || !legacy_secrets.is_empty());
     let mut lease_required = (ref_text && refs_live)
         || has_store_secret_dependency(conn, &check.org_id, &check.synthetics_id).await?;
-    // P1-11: once the banner period is over, an inline write-only value needs a leased runner too.
+    // Once the banner period is over, an inline write-only value needs a leased runner too.
     if !lease_required && inline_credentials && bound.lease_sha256.is_none() {
         lease_required = banner_period_over(conn, now).await?;
     }
@@ -2226,7 +2227,7 @@ pub(crate) async fn resolve_at(
         allowed_hosts
     };
     refuse_url_placeholders_after_banner(conn, &synthetic, has_shared_variables, now).await?;
-    // After the splice, so a child's write-only step value also turns capture off (D277).
+    // After the splice, so a child's write-only step value also turns capture off.
     if lease_required || inline_credentials {
         crate::service::force_capture_off(&mut synthetic);
     }
@@ -2673,7 +2674,7 @@ fn carried_pins(rows: &[org_secrets::Model]) -> Result<Vec<Vec<PinPattern>>, Sec
 }
 
 /// The intersection of the carried host lists as https origins, else the target's origin; never
-/// empty, since an empty list would read as "no limit" (R8-02, R9-16, R13-02).
+/// empty, since an empty list would read as "no limit".
 pub(crate) fn allowed_hosts(
     pins: &[Vec<PinPattern>],
     target: &str,
@@ -2821,7 +2822,7 @@ async fn banner_period_over<C: ConnectionTrait>(conn: &C, now: i64) -> anyhow::R
 }
 
 /// Once write-only values are live, an agent registered with a token minted before the cutover
-/// marker gets no write-only value (D296); nor does a probe presenting such a token for it.
+/// marker gets no write-only value; nor does a probe presenting such a token for it.
 async fn require_rotated_agent_token<C: ConnectionTrait>(
     conn: &C,
     agent: &synthetics_agents::SyntheticsAgentRecord,
@@ -2860,7 +2861,7 @@ async fn require_rotated_agent_token<C: ConnectionTrait>(
     Ok(())
 }
 
-/// T07: an inline write-only value may reach only the origins of the expanded check's
+/// An inline write-only value may reach only the origins of the expanded check's
 /// requests, all inside the slot origins checked at prepare; redirects stay off.
 fn inline_allowed_hosts(
     synthetic: &mut Synthetic,
@@ -3237,7 +3238,7 @@ async fn require_stored_child_slot_origins<C: ConnectionTrait>(
     .await
 }
 
-/// S03: an embedded child's write-only values go only to hosts they were typed for, judged by the
+/// An embedded child's write-only values go only to hosts they were typed for, judged by the
 /// expanded parent's requests under the parent's variables, per child environment.
 pub(crate) async fn require_child_slot_origins(
     parent: &Synthetic,
@@ -3253,7 +3254,7 @@ pub(crate) async fn require_child_slot_origins(
     crate::service::slot_origins_allowed(child, dek, &origins)
 }
 
-/// S03 at parent save: refuses an embedding whose journey would carry a child's write-only value
+/// At parent save, refuses an embedding whose journey would carry a child's write-only value
 /// to a host the value was not typed for.
 pub(crate) async fn refuse_child_host_change<C: ConnectionTrait>(
     conn: &C,
@@ -3355,7 +3356,7 @@ async fn expand_snapshot_with<C: ConnectionTrait>(
         if let Some(mut child) = child
             && child.check_type == SyntheticType::Browser
         {
-            // Split step values live in `config_secrets`; without this they splice in blank (D231).
+            // Split step values live in `config_secrets`; without this they splice in blank.
             if crate::service::has_encrypted_config(&mut child) {
                 if org_dek.is_none() {
                     org_dek =
@@ -4551,7 +4552,7 @@ mod tests {
             assert_eq!(run.as_deref(), Some("run"));
         }
 
-        /// F08: removing a check's credential mid-lease does not reopen uploads for an attempt
+        /// Removing a check's credential mid-lease does not reopen uploads for an attempt
         /// that was handed values.
         #[tokio::test]
         async fn a_credentialed_attempt_stays_capture_off_after_an_edit() {
@@ -4580,7 +4581,7 @@ mod tests {
             stamped_delivery_marker(&row)
         }
 
-        /// N04: a lease that expired or moved on while the resolve worked releases nothing.
+        /// A lease that expired or moved on while the resolve worked releases nothing.
         #[tokio::test]
         async fn a_resolve_seals_only_an_attempt_still_live_under_its_lease() {
             let db = jobs_db().await;
@@ -4609,7 +4610,7 @@ mod tests {
             assert!(superseded(seal_delivery(&db, &bound, None, || NOW).await));
         }
 
-        /// N04: a lease that expires while the marker write waits releases nothing.
+        /// A lease that expires while the marker write waits releases nothing.
         #[tokio::test]
         async fn a_lease_that_expires_during_the_seal_releases_nothing() {
             use std::sync::atomic::{AtomicI64, Ordering};
@@ -4628,7 +4629,7 @@ mod tests {
             }
         }
 
-        /// T02: a second resolve of one attempt that sent other values cannot narrow the marker.
+        /// A second resolve of one attempt that sent other values cannot narrow the marker.
         #[tokio::test]
         async fn a_second_resolve_with_other_values_marks_the_attempt_unverifiable() {
             let db = jobs_db().await;

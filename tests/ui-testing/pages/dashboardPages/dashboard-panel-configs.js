@@ -211,6 +211,20 @@ export default class DashboardPanelConfigs {
     this.nodeGraphLayoutOptions = page.locator(`[data-test="${this.nodeGraphLayoutId}-option"]`);
     this.nodeGraphShowEdgeLabels = page.locator('[data-test="dashboard-config-node_graph_show_edge_labels"]');
 
+    this.alertListFolderId = "dashboard-config-alert_list_folder";
+    this.alertListFolder = page.locator(`[data-test="${this.alertListFolderId}"]`);
+    this.alertListFolderTrigger = page.locator(`[data-test="${this.alertListFolderId}-trigger"]`);
+    this.alertListStateId = "dashboard-config-alert_list_state";
+    this.alertListState = page.locator(`[data-test="${this.alertListStateId}"]`);
+    this.alertListStateTrigger = page.locator(`[data-test="${this.alertListStateId}-trigger"]`);
+    this.alertListStateOptions = page.locator(`[data-test="${this.alertListStateId}-option"]`);
+    this.alertListStateOption = (value) => this.alertListStateOptions.and(page.locator(`[data-test-value="${value}"]`));
+    this.alertListSortId = "dashboard-config-alert_list_sort";
+    this.alertListSort = page.locator(`[data-test="${this.alertListSortId}"]`);
+    this.alertListSortTrigger = page.locator(`[data-test="${this.alertListSortId}-trigger"]`);
+    this.alertListMax = page.locator('[data-test="dashboard-config-alert_list_max"]');
+    this.alertListMaxField = page.locator('[data-test="dashboard-config-alert_list_max-field"]');
+
     //Box plot locators: Whiskers is an OSelect
     this.boxplotWhiskerId = "dashboard-config-boxplot_whisker";
     this.boxplotWhisker = page.locator(`[data-test="${this.boxplotWhiskerId}"]`);
@@ -2416,6 +2430,70 @@ export default class DashboardPanelConfigs {
     const current = (await this.sunburstShowLabelsBtn.getAttribute("aria-checked")) === "true";
     if (current !== on) await this.sunburstShowLabelsBtn.click();
     await this.expectSunburstShowLabels(on);
+  }
+
+  // ========== Alert list ==========
+
+  // The folder list is virtualised, so search first: on a busy org the folder may not be rendered.
+  async selectAlertListFolder(label) {
+    await this.scrollSidebarToElement(this.alertListFolderTrigger);
+    const { search } = await this._openSelectDropdown(this.alertListFolderId);
+    await search.fill(label);
+    await this._clickVirtualOption(this.alertListFolderId, label);
+    await expect(this.alertListFolderTrigger).not.toHaveAttribute("data-state", "open", { timeout: 5000 });
+  }
+
+  async selectAlertListSort(label) {
+    await this.selectConfigOption(this.alertListSortId, label);
+  }
+
+  async getAlertListSortOptionLabels() {
+    return this.getConfigSelectOptionLabels(this.alertListSortId);
+  }
+
+  // Options toggle, so only those whose selection differs are clicked; [] means All states.
+  async setAlertListStates(values) {
+    await this.openConfigSelect(this.alertListStateId);
+    await this.alertListStateOptions.first().waitFor({ state: "visible", timeout: 5000 });
+    for (const value of ["firing", "error", "pending", "ok", "paused"]) {
+      const option = this.alertListStateOption(value);
+      const selected = (await option.getAttribute("aria-selected")) === "true";
+      if (selected !== values.includes(value)) {
+        await option.click();
+        await expect(option).toHaveAttribute("aria-selected", String(!selected), { timeout: 5000 });
+      }
+    }
+    await this.page.keyboard.press("Escape");
+    await expect(this.alertListStateTrigger).not.toHaveAttribute("data-state", "open", { timeout: 5000 });
+  }
+
+  async expectAlertListFolderLabel(label) {
+    await this.scrollSidebarToElement(this.alertListFolderTrigger);
+    await expect(this.alertListFolderTrigger).toHaveAttribute("data-test-selected-label", label, { timeout: 15000 });
+  }
+
+  async expectAlertListMax(value, placeholder) {
+    await this.scrollSidebarToElement(this.alertListMax);
+    await expect(this.alertListMaxField).toHaveValue(String(value), { timeout: 15000 });
+    if (placeholder !== undefined) await expect(this.alertListMaxField).toHaveAttribute("placeholder", placeholder);
+  }
+
+  // An empty string drops the key, so the panel falls back to the default of 20.
+  async setAlertListMax(value) {
+    await this.scrollSidebarToElement(this.alertListMax);
+    await this.alertListMaxField.fill(String(value));
+    await this.alertListMaxField.press("Tab");
+  }
+
+  async expectAlertListOptionsVisible(visible = true) {
+    for (const option of [this.alertListFolder, this.alertListState, this.alertListSort, this.alertListMax]) {
+      if (visible) {
+        await this.scrollSidebarToElement(option);
+        await expect(option).toBeVisible();
+      } else {
+        await expect(option).toHaveCount(0);
+      }
+    }
   }
 
   // ========== Funnel ==========

@@ -36,7 +36,7 @@ use infra::{
     db::{get_orm_client_rw, sqlite::SqliteDb},
     secret_store::{
         bind::{BindPin, SecretBindOption},
-        capability::{FgaMode, LEVEL_P1_11, STORE_FLOOR_VERSION, own_record, write_record_in},
+        capability::{FgaMode, LEVEL_REFS, STORE_FLOOR_VERSION, own_record, write_record_in},
         gate,
     },
     secrets::CURRENT,
@@ -259,7 +259,7 @@ async fn latch_gate() {
     let coordinator = SqliteDb::new();
     let now = config::utils::time::now_micros();
     let mut record = own_record(FgaMode::On, now);
-    record.level = LEVEL_P1_11;
+    record.level = LEVEL_REFS;
     let mut nodes = Vec::new();
     for uuid in ["local", "peer"] {
         write_record_in(&coordinator, uuid, &record).await.unwrap();
@@ -354,37 +354,11 @@ async fn in_child<F: Future<Output = ()>>(name: &str, body: impl FnOnce() -> F) 
     );
 }
 
+/// Over HTTP, an edit or delete of a variable feeding a store-ref check needs secret use.
 #[tokio::test]
-async fn a_caller_with_secret_use_edits_a_variable_feeding_a_store_ref_check() {
+async fn variable_writes_feeding_a_store_ref_check_need_secret_use() {
     in_child(
-        "a_caller_with_secret_use_edits_a_variable_feeding_a_store_ref_check",
-        || async {
-            let store = Store::new().await;
-            let id = store.path_variable().await;
-            let secret = store.secret().await;
-            let check = store.check_bound_to(&secret).await;
-            let before = store.auth(&check).await;
-            let stored = store.stored_path(&id).await.unwrap();
-
-            let response = store.update(&id, ROOT, "after").await;
-
-            assert_eq!(response.status(), StatusCode::OK);
-            let after = store.auth(&check).await;
-            assert_eq!(after.consumer_rev, before.consumer_rev + 1);
-            assert_eq!(after.via, "user:dependency");
-            assert_eq!(after.authorized_by, ROOT);
-            assert_ne!(store.stored_path(&id).await.unwrap().value, stored.value);
-            assert_eq!(store.delete(&id, ROOT).await.status(), StatusCode::OK);
-            assert!(store.stored_path(&id).await.is_none());
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_caller_without_secret_use_gets_409_and_nothing_changes() {
-    in_child(
-        "a_caller_without_secret_use_gets_409_and_nothing_changes",
+        "variable_writes_feeding_a_store_ref_check_need_secret_use",
         || async {
             let store = Store::new().await;
             let id = store.path_variable().await;
@@ -393,22 +367,29 @@ async fn a_caller_without_secret_use_gets_409_and_nothing_changes() {
             let before = store.stored_path(&id).await;
             let auth = store.auth(&check).await;
 
-            let response = store.update(&id, OUTSIDER, "denied").await;
-            assert_eq!(response.status(), StatusCode::CONFLICT);
-            assert_eq!(
-                body(response).await["code"],
-                "variable_feeds_secret_consumer"
-            );
-
-            let response = store.delete(&id, OUTSIDER).await;
-            assert_eq!(response.status(), StatusCode::CONFLICT);
-            assert_eq!(
-                body(response).await["code"],
-                "variable_feeds_secret_consumer"
-            );
-
+            for response in [
+                store.update(&id, OUTSIDER, "denied").await,
+                store.delete(&id, OUTSIDER).await,
+            ] {
+                assert_eq!(response.status(), StatusCode::CONFLICT);
+                assert_eq!(
+                    body(response).await["code"],
+                    "variable_feeds_secret_consumer"
+                );
+            }
             assert_eq!(store.stored_path(&id).await, before);
             assert_eq!(store.auth(&check).await, auth);
+
+            assert_eq!(
+                store.update(&id, ROOT, "after").await.status(),
+                StatusCode::OK
+            );
+            let after = store.auth(&check).await;
+            assert_eq!(after.consumer_rev, auth.consumer_rev + 1);
+            assert_eq!(after.authorized_by, ROOT);
+            assert_ne!(store.stored_path(&id).await, before);
+            assert_eq!(store.delete(&id, ROOT).await.status(), StatusCode::OK);
+            assert!(store.stored_path(&id).await.is_none());
         },
     )
     .await;

@@ -324,7 +324,7 @@ pub const MAX_BROWSER_RETRIES: i32 = 2;
 pub const MAX_NET_RETRIES: i32 = 3;
 
 impl SyntheticType {
-    /// S03 slots, split only after the latch; kept out of `secret_config_paths` because
+    /// Write-only slots, split only after the latch; kept out of `secret_config_paths` because
     /// `for_each_secret` would encrypt a pre-latch plaintext body in place on a receiver.
     pub fn write_only_split_paths(&self) -> &'static [&'static str] {
         match self {
