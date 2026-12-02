@@ -2525,6 +2525,7 @@ dependencies = [
  "anyhow",
  "arrow-schema",
  "axum",
+ "base64 0.22.1",
  "bytes",
  "chrono",
  "config",
@@ -8019,6 +8020,7 @@ name = "openobserve-api-common"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "audit",
  "axum",
  "base64 0.22.1",
  "chrono",
@@ -8221,6 +8223,7 @@ dependencies = [
  "ingester",
  "itertools 0.14.0",
  "jsonschema 0.38.1",
+ "jsonwebtoken",
  "lettre",
  "log",
  "mime",
@@ -8247,6 +8250,8 @@ dependencies = [
  "search_service",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "sha256",
  "sqlparser",
  "stream",
  "svix-ksuid",

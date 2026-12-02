@@ -3221,7 +3221,7 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
         };
 
         // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
 
         let headers_to_forward = if forward_headers.is_empty() {
             None
@@ -3354,7 +3354,7 @@ pub async fn confirm_action(
         }
 
         // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
 
         let caller = parts
             .headers
@@ -3503,7 +3503,7 @@ pub async fn cancel(
             Ok(persisted) => persisted,
             Err(resp) => return resp,
         };
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
         let caller = parts
             .headers
             .get("user_id")
@@ -3676,7 +3676,7 @@ async fn chat_turn(
         }
 
         // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
         // Auth header is passed directly to agent - no need to extract user_token
 
         // Get global agent client singleton
@@ -4112,7 +4112,7 @@ async fn stream_turn(
             }
         };
 
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
         // Auth header is passed directly to agent - no need to extract user_token
         let replaces_turn_id = prompt_body.replaces_turn_id.clone();
 

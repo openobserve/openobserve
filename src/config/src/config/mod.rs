@@ -2914,6 +2914,18 @@ pub struct Common {
     )]
     pub org_invite_expiry: u32,
     #[env_config(
+        name = "ZO_SSO_LINK_LIFETIME_MINUTES",
+        default = 15,
+        help = "The number of minutes (default 15, minimum 1) an emailed SSO sign-in code stays valid for."
+    )]
+    pub sso_link_lifetime_minutes: u32,
+    #[env_config(
+        name = "ZO_SSO_CODE_WRONG_PER_DAY",
+        default = 20,
+        help = "Wrong emailed SSO codes one email may get in 24 hours before no more codes are sent to it."
+    )]
+    pub sso_code_wrong_per_day: usize,
+    #[env_config(
         name = "ZO_MIN_AUTO_REFRESH_INTERVAL",
         default = 5,
         help = "allow minimum auto refresh interval in seconds"

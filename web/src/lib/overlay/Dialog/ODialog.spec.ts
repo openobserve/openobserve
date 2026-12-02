@@ -495,15 +495,18 @@ describe("ODialog", () => {
       expect(panelOf(wrapper).style.top).toBe(centredTop(300));
     });
 
-    it("centres again after it is closed and reopened", async () => {
+    it.each([
+      ["it is closed and reopened", [{ open: false }, { open: true }]],
+      ["a multi-step form moves to its next step", [{ step: 2 }]],
+    ])("centres again after %s", async (_, changes) => {
       const wrapper = await openDialog();
       await wrapper.find('[data-testid="body"]').trigger("pointerdown");
       expect(panelOf(wrapper).style.top).toBe(centredTop(300));
 
-      await wrapper.setProps({ open: false });
-      await flushPromises();
-      await wrapper.setProps({ open: true });
-      await flushPromises();
+      for (const change of changes) {
+        await wrapper.setProps(change);
+        await flushPromises();
+      }
       expect(panelOf(wrapper).style.top).toBe("");
     });
 

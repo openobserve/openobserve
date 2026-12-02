@@ -61,6 +61,7 @@ pub mod short_url;
 pub mod slack;
 pub mod slo;
 pub mod sql;
+pub mod sso;
 pub mod status_pages;
 pub mod stream;
 pub mod stream_fold;

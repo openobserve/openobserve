@@ -57,6 +57,8 @@ GET /config/dex_refresh | browser-only SSO token refresh
 GET /config/logout | browser-only logout redirect
 GET /config/redirect | browser-only SSO redirect
 GET /config/reload | internal node config reload
+POST /config/sso_code/resend | browser-only SSO sign-in code resend
+POST /config/sso_code/verify | browser-only SSO sign-in code check
 GET /debug/profile/cpu | internal debug profiling
 GET /debug/profile/memory | internal debug profiling
 GET /debug/profile/stats | internal debug profiling

@@ -473,6 +473,20 @@ impl super::Db for NatsDb {
         Ok(())
     }
 
+    async fn delete_if_revision(&self, key: &str, revision: u64) -> Result<bool> {
+        let (bucket, new_key) = get_bucket_by_key(&self.prefix, key).await?;
+        match bucket
+            .purge_expect_revision(key_encode(new_key), Some(revision))
+            .await
+        {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == jetstream::kv::UpdateErrorKind::WrongLastRevision => {
+                Ok(false)
+            }
+            Err(error) => Err(Error::Message(format!("[NATS:delete_if_revision] {error}"))),
+        }
+    }
+
     async fn list(&self, prefix: &str) -> Result<HashMap<String, Bytes>> {
         let (bucket, new_key) = get_bucket_by_key(&self.prefix, prefix).await?;
         let bucket_prefix = "/".to_string() + bucket.name.trim_start_matches(&self.prefix);

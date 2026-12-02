@@ -20,7 +20,7 @@ import authService from "@/services/auth";
 import store from "@/stores";
 import { getUUID } from "@/utils/zincutils";
 import { expireSession } from "@/utils/sessionServices";
-import { attemptTokenRefresh } from "@/services/http";
+import { attemptTokenRefresh, endSession } from "@/services/http";
 import { patchLargeNumbersInJson } from "@/utils/nsFieldsPatch";
 import { isNetworkFailure } from "@/utils/networkFailure";
 
@@ -289,8 +289,9 @@ const useHttpStreaming = () => {
       // This mirrors the axios interceptor in http.ts for non-streaming requests.
       if (!response.ok && response.status === 401) {
         try {
-          await attemptTokenRefresh(url);
+          const outcome = await attemptTokenRefresh(url);
           response = await fetch(url, fetchOptions);
+          if (outcome === "refused" && response.status === 401) await endSession();
         } catch {
           // Refresh failed — logout/reload already handled inside attemptTokenRefresh
           return;
