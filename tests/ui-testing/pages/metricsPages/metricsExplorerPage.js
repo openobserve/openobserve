@@ -732,8 +732,9 @@ export class MetricsExplorerPage {
      */
     startRequestCounter(urlPart) {
         const counter = { count: 0, urls: [] };
+        const matches = typeof urlPart === 'function' ? urlPart : (url) => url.includes(urlPart);
         const handler = (request) => {
-            if (!request.url().includes(urlPart)) return;
+            if (!matches(request.url())) return;
             counter.count += 1;
             counter.urls.push(request.url());
         };
@@ -745,14 +746,21 @@ export class MetricsExplorerPage {
         return counter;
     }
 
+    /** The explorer's own unpaged metrics name list; the first-data notice pages the same path with offset/limit. */
+    isExplorerStreamListUrl(url) {
+        const parsed = new URL(url);
+        return parsed.pathname.endsWith('/streams') && parsed.searchParams.get('type') === 'metrics'
+            && !parsed.searchParams.has('offset') && !parsed.searchParams.has('limit') && !parsed.searchParams.has('keyword');
+    }
+
     startStreamListCounter() {
-        return this.startRequestCounter(this.streamListUrlPart);
+        return this.startRequestCounter((url) => this.isExplorerStreamListUrl(url));
     }
 
     /** Resolves on the next stream-list response — a reload landed, no UI-state race. */
     waitForStreamListResponse(timeout = 30000) {
         return this.page.waitForResponse(
-            (response) => response.url().includes(this.streamListUrlPart),
+            (response) => this.isExplorerStreamListUrl(response.url()),
             { timeout }
         );
     }

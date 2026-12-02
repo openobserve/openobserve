@@ -102,7 +102,7 @@ test.describe("assistant settings", () => {
     await expect(dialog).toContainText("Running answers will be stopped. Members keep their chat history.");
     await expect(dialog.locator('[data-test="o-dialog-secondary-btn"]')).toBeFocused();
     await dialog.locator('[data-test="o-dialog-primary-btn"]').click();
-    await expect(page.locator('[data-test="o-toast-message"]')).toHaveText(`${BRAND.autobot} turned off for default`);
+    await expect(page.locator('[data-test="o-toast-message"]')).toHaveText(`${BRAND.autobot} turned off for ${await harness.orgName()}`);
     expect(state.settingsPuts).toEqual([
       { enabled: false, permission_tier: "act_with_approval", org_sharing: true, public_sharing: true, data_sharing_level: "raw" },
     ]);

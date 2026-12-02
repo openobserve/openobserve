@@ -184,6 +184,11 @@ test.describe("assistant doors", () => {
   test("DOOR-05 the empty-state door names SQL mode and the absolute range", { tag: ["@mock"] }, async ({ page }) => {
     // Logs opens the filter builder by default, which hides the SQL editor this door needs.
     await page.addInitScript(() => localStorage.setItem("o2.logs.queryInput", "query"));
+    // Stream stats can lag fresh ingest by minutes, and stats that end before the window swap this door for the jump-to-latest card.
+    await harness.patchJson(page, new RegExp(`^/api/${harness.ENV.org}/streams$`), (body) => {
+      for (const stream of body?.list ?? [])
+        if (stream.name === "e2e_automate" && stream.stats) stream.stats.doc_time_max = Math.max(stream.stats.doc_time_max || 0, Date.now() * 1000);
+    });
     await gotoLogs(page);
     const editor = page.locator('[data-test="logs-search-bar-query-editor"] .monaco-editor').first();
     await editor.click();

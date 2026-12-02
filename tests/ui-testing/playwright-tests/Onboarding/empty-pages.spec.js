@@ -1,13 +1,15 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const { EmptyPagesPage } = require('../../pages/generalPages/emptyPagesPage.js');
-const { getAuthHeaders, authedRequest, isCloudEnvironment } = require('../utils/cloud-auth.js');
+const { getAuthHeaders, authedRequest, isCloudEnvironment, getOrgIdentifier } = require('../utils/cloud-auth.js');
 const { ingestBase } = require('../utils/ingest-url.js');
 
 const base = () => process.env.ZO_BASE_URL.replace(/\/$/, '');
 const ingestionBase = () => (process.env.INGESTION_URL || process.env.ZO_BASE_URL).replace(/\/$/, '');
 
-async function createEmptyOrg(page, prefix) {
+async function createEmptyOrg(page, ep, prefix) {
+    // Orgs cannot be deleted off-cloud, so skip before creating one; the flag is server-wide, so the test's own org reports it.
+    test.skip(!(await ep.restrictedRoutesOn(getOrgIdentifier())), 'needs ZO_RESTRICTED_ROUTES_ON_EMPTY_DATA=true');
     const res = await authedRequest(page, 'post', `${base()}/api/organizations`, {
         data: { name: `${prefix}_${Date.now()}` },
     });
@@ -31,10 +33,9 @@ test.describe('Pages before data', () => {
     }, async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
         await navigateToBase(page);
-        const orgId = await createEmptyOrg(page, 'e2e_empty');
         const ep = new EmptyPagesPage(page);
+        const orgId = await createEmptyOrg(page, ep, 'e2e_empty');
         try {
-            test.skip(!(await ep.restrictedRoutesOn(orgId)), 'needs ZO_RESTRICTED_ROUTES_ON_EMPTY_DATA=true');
             await ep.setPick(orgId, 'kubernetes');
 
             await ep.open('logs', orgId);
@@ -84,10 +85,9 @@ test.describe('Pages before data', () => {
     }, async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
         await navigateToBase(page);
-        const orgId = await createEmptyOrg(page, 'e2e_dash_nodata');
         const ep = new EmptyPagesPage(page);
+        const orgId = await createEmptyOrg(page, ep, 'e2e_dash_nodata');
         try {
-            test.skip(!(await ep.restrictedRoutesOn(orgId)), 'needs ZO_RESTRICTED_ROUTES_ON_EMPTY_DATA=true');
             await ep.setPick(orgId, 'kubernetes');
             const created = await authedRequest(page, 'post', `${base()}/api/${orgId}/dashboards?folder=default`, {
                 data: { version: 8, title: 'Imported before data', description: '', tabs: [{ tabId: 'default', name: 'Default', panels: [] }] },
@@ -116,10 +116,9 @@ test.describe('Pages before data', () => {
     }, async ({ page, request }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
         await navigateToBase(page);
-        const orgId = await createEmptyOrg(page, 'e2e_metrics_only');
         const ep = new EmptyPagesPage(page);
+        const orgId = await createEmptyOrg(page, ep, 'e2e_metrics_only');
         try {
-            test.skip(!(await ep.restrictedRoutesOn(orgId)), 'needs ZO_RESTRICTED_ROUTES_ON_EMPTY_DATA=true');
             const metric = await request.post(`${ingestBase(ingestionBase())}/api/${orgId}/ingest/metrics/_json`, {
                 headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
                 data: [{ __name__: 'e2e_first_data_gauge', __type__: 'gauge', _timestamp: Date.now(), value: 1 }],
@@ -156,10 +155,9 @@ test.describe('Pages before data', () => {
     }, async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
         await navigateToBase(page);
-        const orgId = await createEmptyOrg(page, 'e2e_no_pick');
         const ep = new EmptyPagesPage(page);
+        const orgId = await createEmptyOrg(page, ep, 'e2e_no_pick');
         try {
-            test.skip(!(await ep.restrictedRoutesOn(orgId)), 'needs ZO_RESTRICTED_ROUTES_ON_EMPTY_DATA=true');
             await ep.open('logs', orgId);
             await expect(ep.panelFor('logs')).toHaveAttribute('data-pick', 'none', { timeout: 20000 });
             await expect(ep.codeBlock).toHaveCount(0);

@@ -97,7 +97,7 @@ export class ModelPricingPage {
         this.importNameInput        = page.locator('[data-test="model-pricing-import-name-input"]');
         this.importPatternInput     = page.locator('[data-test="model-pricing-import-pattern-input"]');
         this.importCreationTitle    = page.locator('[data-test="model-pricing-import-creation-title"]');
-        this.importFileInput        = page.locator('input[type="file"]');
+        this.importFileInput        = page.locator('[data-test="model-pricing-import-json-file-input-field"]');
 
         // ============================================================
         // Test Match Dialog
@@ -190,7 +190,7 @@ export class ModelPricingPage {
 
     async clickImport() {
         await this.importBtn.click();
-        await this.page.waitForSelector('input[type="file"]', { timeout: 10000 });
+        await this.importFileInput.waitFor({ state: 'visible', timeout: 10000 });
     }
 
     async clickTestMatch() {

@@ -11,6 +11,15 @@ test.describe("assistant history", () => {
   let assistant;
   let harness;
   let state;
+  let createdUser = null;
+
+  // Cleanup runs after a failure or timeout too, and its own failure must not hide the test's.
+  test.afterEach(async () => {
+    if (!createdUser) return;
+    const user = createdUser;
+    createdUser = null;
+    await harness.deleteUser(user).catch((error) => console.warn(`could not delete e2e user ${user}: ${error.message}`));
+  });
 
   const logsUrl = () =>
     `${harness.ENV.appUrl}/logs?org_identifier=${harness.ENV.org}&stream=e2e_automate&stream_type=logs`;
@@ -156,7 +165,9 @@ test.describe("assistant history", () => {
     await assistant.composer().fill("a draft only the first user wrote");
     await signOut(page);
     expect((await atRest(page)).rows).toContain("Checkout 5xx spike in prod");
-    await harness.login(page, await harness.createUser());
+    const second = await harness.createUser();
+    createdUser = second.user;
+    await harness.login(page, second);
     await openOnLogs(page);
     await expect(assistant.composer()).toHaveValue("");
     await assistant.composer().press("ArrowUp");

@@ -210,10 +210,13 @@ test.describe("Query Values variables - metrics and PromQL", { tag: ["@dashboard
     expect(await qv.previewTexts()).toEqual(expect.arrayContaining(["cluster", "job", "namespace", "pod"]));
 
     await qv.fillQuery("label_names()");
+    // label_names() lists every label in the org, so on a shared org the default 10-record cap hides ours.
+    await qv.setMaxRecordSize(1000);
     await expect.poll(async () => {
       await qv.runPreview();
       return qv.previewTexts().catch(() => []);
     }, { timeout: 60000 }).toEqual(expect.arrayContaining(["cluster", "namespace", "pod"]));
+    await qv.setMaxRecordSize("");
 
     await qv.fillQuery("metrics(e2e_qv_.*)");
     await expect.poll(async () => {

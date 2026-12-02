@@ -6,6 +6,7 @@ const { expect } = require('@playwright/test');
 const testLogger = require('./test-logger.js');
 const { rumTestContext, basicAuthHeader } = require('./rum-env.js');
 const { ingestBase } = require('./ingest-url.js');
+const { ingestWithRetry } = require('./ingest-retry.js');
 
 const TRACE_ID_FIELD = '_o2_trace_id';
 const TRACES_STREAM = 'default';
@@ -339,7 +340,7 @@ function apiContext() {
 
 async function post(page, url, data, what) {
   const { headers } = apiContext();
-  const res = await page.request.post(url, { headers, data });
+  const res = await ingestWithRetry(() => page.request.post(url, { headers, data }), { label: `${what} ingest` });
   const body = await res.text();
   if (!res.ok()) throw new Error(`${what} ingest failed: HTTP ${res.status()} ${body.slice(0, 500)}`);
   let parsed = null;

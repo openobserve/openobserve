@@ -327,7 +327,7 @@ export class PipelinesPage {
           '[data-test-message="Please connect all nodes before saving"]'
         ).first();
         this.logsOptionRole = page.getByRole("option", { name: "logs" });
-        this.fileInput = page.locator('input[type="file"]');
+        this.fileInput = page.locator('[data-test="add-enrichment-table-file-field"]');
 
         // Scheduled Pipeline Validation locators (Issue #9901 regression tests)
         this.validateAndCloseBtn = page.locator('[data-test="stream-routing-query-save-btn"]');
@@ -1101,7 +1101,7 @@ export class PipelinesPage {
 
     async uploadEnrichmentTable(fileName, fileContentPath) {
         // Set the file to be uploaded
-        const inputFile = await this.page.locator('input[type="file"]');
+        const inputFile = this.fileInput;
         await inputFile.setInputFiles(fileContentPath);
 
         // Enter the file name

@@ -535,6 +535,8 @@ export class LogsPage {
         // The settled status dot is the only analyze-mode id besides the in-flight elapsed counter.
         this.queryPlanAnalyzeSettled = `${this.queryPlanDialog} [data-test^="query-plan-mode-analyze-"]:not([data-test$="-elapsed"])`;
         this.queryPlanModeAnalyzeDone = `${this.queryPlanDialog} [data-test="query-plan-mode-analyze-done"]`;
+        this.queryPlanModeAnalyzeFailed = `${this.queryPlanDialog} [data-test="query-plan-mode-analyze-failed"]`;
+        this.queryPlanAnalyzeNotice = `${this.queryPlanDialog} [data-test="query-plan-analyze-notice"]`;
         this.queryPlanAnalyzeWarning = `${this.queryPlanDialog} [data-test="query-plan-analyze-warning"]`;
         this.queryPlanAnalyzeBarWarning = `${this.queryPlanDialog} [data-test="query-plan-analyze-bar-warning"]`;
         this.queryPlanAnalyzeBarSuccess = `${this.queryPlanDialog} [data-test="query-plan-analyze-bar-success"]`;
@@ -11728,6 +11730,13 @@ export class LogsPage {
     async expectAnalyzeShownAsPartial() {
         await expect(this.page.locator(this.queryPlanAnalyzeBarWarning)).toBeVisible();
         await expect(this.page.locator(this.queryPlanAnalyzeWarning)).toBeVisible();
+        await expect(this.page.locator(this.queryPlanAnalyzeBarSuccess)).toHaveCount(0);
+    }
+
+    /** A failed EXPLAIN ANALYZE run must show the failed marker and the error notice, never the success bar. */
+    async expectAnalyzeShownAsFailed() {
+        await expect(this.page.locator(this.queryPlanModeAnalyzeFailed)).toBeVisible();
+        await expect(this.page.locator(this.queryPlanAnalyzeNotice)).toBeVisible();
         await expect(this.page.locator(this.queryPlanAnalyzeBarSuccess)).toHaveCount(0);
     }
 

@@ -5,6 +5,7 @@ import { expect } from '@playwright/test';
 import { getAuthHeaders, getOrgIdentifier } from '../playwright-tests/utils/cloud-auth.js';
 import testLogger from '../playwright-tests/utils/test-logger.js';
 import { ingestBase } from '../playwright-tests/utils/ingest-url.js';
+import { ingestWithRetry } from '../playwright-tests/utils/ingest-retry.js';
 import { gotoWithAlpha1Reauth } from '../playwright-tests/utils/reauth-alpha1.js';
 
 // Left-nav group flyouts.
@@ -480,10 +481,10 @@ export class CommonActions {
 
         testLogger.info(`Initializing alert test stream: ${streamName}`);
 
-        const response = await this.page.request.post(`${ingestBase(baseUrl)}/api/${orgName}/${streamName}/_json`, {
+        const response = await ingestWithRetry(() => this.page.request.post(`${ingestBase(baseUrl)}/api/${orgName}/${streamName}/_json`, {
             headers,
             data: initialData
-        });
+        }), { label: `stream init ${streamName}` });
         const responseData = await response.json().catch(() => ({ error: 'Failed to parse JSON' }));
         testLogger.debug('Stream initialization response', { response: responseData });
         if (!response.ok()) {

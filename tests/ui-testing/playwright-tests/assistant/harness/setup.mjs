@@ -226,6 +226,8 @@ async function patchedConfig(route, request, state) {
     ...(state.licensed && body.features && { features: unlockFeatures(body.features) }),
     // A non-admin role only means something with RBAC on; the OSS test backend reports it off.
     ...(state.role !== "admin" && state.configPatch.rbac_enabled === undefined && { rbac_enabled: true }),
+    // The browser RUM tracer rewraps fetch headers and would record test sessions into the env's own RUM org.
+    ...(body.rum && { rum: { ...body.rum, enabled: false } }),
   };
   return route.fulfill({ status: response.status(), headers: { ...cleanHeaders(response, request), "content-type": "application/json" }, body: JSON.stringify({ ...body, ...state.configPatch, ...knobs }) });
 }
@@ -316,7 +318,8 @@ async function handleAi(route, request, state) {
   }
   // The access probe (00 §9) arrives by XHR (the shim answers fetch cancels); a viewer is refused, any other role reaches the handler.
   if (m === "POST" && /^\/api\/[^/]+\/ai\/chats\/[^/]+\/cancel$/.test(p)) {
-    if (state.probeDelayMs) await new Promise((r) => setTimeout(r, state.probeDelayMs));
+    // Only the test org's probe is held: a held post-login probe in another org settles unfulfilled and trips the env's org-leak guard.
+    if (state.probeDelayMs && p.startsWith(`/api/${ENV.org}/`)) await new Promise((r) => setTimeout(r, state.probeDelayMs));
     const status = state.probeStatus ?? (state.role === "viewer" ? 403 : 404);
     if (status === 403) return json(route, { code: 403, message: "Forbidden" }, 403), true;
     return json(route, { code: 404, message: "conversation not found" }, 404), true;
@@ -459,6 +462,11 @@ async function handleAi(route, request, state) {
     if (m === "GET" && state.overage.payer && p.split("/")[2] === state.overage.payer.org_id)
       return json(route, { ...state.overage, organization: state.overage.payer, payer: null }), true;
     return json(route, state.overage), true;
+  }
+  // An unmocked AI write would reach the real server and change shared state there, so it fails closed.
+  if (/^\/api\/[^/]+\/ai\//.test(p) && ["POST", "PUT", "PATCH", "DELETE"].includes(m)) {
+    console.warn(`[assistant mock] refused unmocked AI write ${m} ${p}`);
+    return json(route, { code: 501, message: `assistant e2e mock: no handler for ${m} ${p}; add one in harness/setup.mjs handleAi` }, 501), true;
   }
   return false;
 }
@@ -656,6 +664,29 @@ export async function forceEnterpriseBuild(context) {
   await rewriteEdition(context, [[/isEnterprise: [^,]+,/, 'isEnterprise: "true",']], "stack-ee");
 }
 
+/** Rewrites the JSON body of the real API responses on `page` whose path matches `path`; `patch` edits the body in place. */
+export async function patchJson(page, path, patch) {
+  await page.route((url) => path.test(url.pathname), async (route) => {
+    const request = route.request();
+    const url = ENV.backend ? request.url().replace(ENV.apiOrigin, ENV.backend) : request.url();
+    let response;
+    try {
+      response = await route.fetch({ url });
+    } catch (_) {
+      return route.abort().catch(() => {});
+    }
+    const raw = await response.body();
+    let body = raw;
+    try {
+      const json = JSON.parse(raw.toString());
+      patch(json);
+      body = JSON.stringify(json);
+    } catch (_) {}
+    // A page that closes mid-request rejects the fulfil; that must not fail the test that already ended.
+    await route.fulfill({ status: response.status(), headers: cleanHeaders(response, request), body }).catch(() => {});
+  });
+}
+
 export async function setOnline(page, online) {
   await page.context().setOffline(!online);
 }
@@ -694,8 +725,15 @@ export async function login(page, as = { user: ENV.user, pass: ENV.pass }) {
   if (!as.user || !as.pass) throw new Error("Set ZO_ROOT_USER_EMAIL and ZO_ROOT_USER_PASSWORD (as for every tests/ui-testing suite).");
   await page.goto(`${ENV.appUrl}/login`, { waitUntil: "domcontentloaded" });
   const internal = page.locator('[data-test="login-as-internal-user"]');
-  if (await internal.isVisible({ timeout: 3000 }).catch(() => false)) await internal.click();
-  await page.locator('[data-test="login-user-id-field"]').fill(as.user);
+  const userField = page.locator('[data-test="login-user-id-field"]');
+  await internal.or(userField).first().waitFor({ state: "visible", timeout: 30_000 });
+  // With SSO on, the chooser replaces the native form only once /config lands, so the choice waits for the page's requests to settle.
+  const chooser = await Promise.race([
+    internal.waitFor({ state: "visible", timeout: 10_000 }).then(() => true, () => false),
+    page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {}).then(() => internal.isVisible()),
+  ]);
+  if (chooser) await internal.click();
+  await userField.fill(as.user);
   await page.locator('[data-test="login-password-field"]').fill(as.pass);
   await page.locator('[data-test="login-sign-in"]').click();
   await page.waitForURL((u) => !u.pathname.endsWith("/login"), { timeout: 30000 });
@@ -747,9 +785,31 @@ export async function createUser(prefix = "second") {
   return { user, pass };
 }
 
-/** The identifier of the organization named `name`, created once per backend (organizations cannot be deleted here). */
+/** Removes a user `createUser` made from the test org. */
+export async function deleteUser(user) {
+  await rootApi("DELETE", `/api/${ENV.org}/users/${encodeURIComponent(user)}`);
+}
+
+/** The display name of the organization `identifier`, as the UI labels it. */
+export async function orgName(identifier = ENV.org) {
+  const { data = [] } = await rootApi("GET", "/api/organizations");
+  return data.find((o) => o.identifier === identifier)?.name ?? identifier;
+}
+
+/** A second organization's identifier: `O2_SECOND_ORG` (an identifier) when set, else the org named `name`, created once on a `default`-org server. */
 export async function ensureOrg(name) {
   const { data = [] } = await rootApi("GET", "/api/organizations");
+  const given = process.env.O2_SECOND_ORG;
+  if (given) {
+    const org = data.find((o) => o.identifier === given);
+    if (!org || org.identifier === ENV.org) throw new Error(`O2_SECOND_ORG "${given}" must be the identifier of an existing organization other than ORGNAME "${ENV.org}"`);
+    return org.identifier;
+  }
+  // A non-default ORGNAME means a shared server, where an organization made here can never be deleted.
+  if (ENV.org !== "default") {
+    const { test } = await import("@playwright/test");
+    test.skip(true, `set O2_SECOND_ORG to another existing organization; ORGNAME "${ENV.org}" marks a shared server where no organization is created`);
+  }
   const found = data.find((o) => o.name === name);
   return found ? found.identifier : (await rootApi("POST", "/api/organizations", { name })).identifier;
 }

@@ -3,6 +3,7 @@ const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const { getAuthHeaders, getOrgIdentifier } = require('../utils/cloud-auth.js');
 const { ingestBase } = require('../utils/ingest-url.js');
+const { ingestWithRetry, INGEST_RETRY_BUDGET_MS } = require('../utils/ingest-retry.js');
 
 // Helper function to ingest a SINGLE log entry with retry logic
 async function ingestSingleLog(page, streamName, fieldName, fieldValue, maxRetries = 5) {
@@ -24,8 +25,9 @@ async function ingestSingleLog(page, streamName, fieldName, fieldValue, maxRetri
   testLogger.info(`Ingesting single log with ${fieldName}: ${fieldValue}`);
 
   //Retry ingestion with exponential backoff for "stream being deleted" errors
+  const retryDeadline = Date.now() + INGEST_RETRY_BUDGET_MS;
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    const response = await page.evaluate(async ({ url, headers, orgId, streamName, logData }) => {
+    const response = await ingestWithRetry(() => page.evaluate(async ({ url, headers, orgId, streamName, logData }) => {
       const fetchResponse = await fetch(`${url}/api/${orgId}/${streamName}/_json`, {
         method: 'POST',
         headers: headers,
@@ -43,7 +45,7 @@ async function ingestSingleLog(page, streamName, fieldName, fieldValue, maxRetri
       orgId: orgId,
       streamName: streamName,
       logData: logEntry
-    });
+    }).then((result) => ({ ...result, text: async () => JSON.stringify(result.body) })), { label: `ingest ${streamName}`, deadline: retryDeadline });
 
     testLogger.info(`Ingestion API response (attempt ${attempt}/${maxRetries}) - Status: ${response.status}, Body:`, response.body);
 

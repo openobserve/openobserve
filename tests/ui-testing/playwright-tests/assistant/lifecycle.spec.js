@@ -96,6 +96,8 @@ test.describe("assistant lifecycle", () => {
 
   async function switchOrg(page, identifier) {
     await page.locator('[data-test="navbar-organizations-select-trigger"]').click();
+    // The switcher renders only the rows in view, so on a server with many orgs the target row exists only after a search.
+    await page.locator('[data-test="organization-search-input-field"]').fill(identifier);
     await page
       .locator(`[data-test="organization-menu-item-label-item-label"][data-test-org-identifier="${identifier}"]`)
       .click();
@@ -106,7 +108,6 @@ test.describe("assistant lifecycle", () => {
     state = harness.createMockState();
     await harness.installMocks(context, state);
     await harness.login(page);
-    secondOrg = await harness.ensureOrg(SECOND_ORG);
   });
 
   test("XTAB-05 sign-out in B asks first, cancels A's answer and A stops without a reload", { tag: ["@mock", "@stack-ee"] }, async ({
@@ -178,6 +179,7 @@ test.describe("assistant lifecycle", () => {
   test("LIFE-01 org switch → Keep: the answer keeps running in its org and never shows in the next one", { tag: ["@mock", "@stack-ee"] }, async ({
     page,
   }) => {
+    secondOrg = await harness.ensureOrg(SECOND_ORG);
     const a = await openLogs(page);
     await startTurn(a, "why 5xx in default?", "slow");
     await a.close();
@@ -200,6 +202,7 @@ test.describe("assistant lifecycle", () => {
   });
 
   test("LIFE-02 org switch → Stop cancels the running answer and nothing streams on", { tag: ["@mock"] }, async ({ page }) => {
+    secondOrg = await harness.ensureOrg(SECOND_ORG);
     const a = await openLogs(page);
     await startTurn(a, "why 5xx before switching?");
     await a.close();
@@ -221,6 +224,7 @@ test.describe("assistant lifecycle", () => {
     context,
     page,
   }) => {
+    secondOrg = await harness.ensureOrg(SECOND_ORG);
     await keepCancels(page);
     const a = await openLogs(page, secondOrg);
     await startTurn(a, "why 5xx in the second org?");
@@ -248,6 +252,7 @@ test.describe("assistant lifecycle", () => {
     context,
     page,
   }) => {
+    secondOrg = await harness.ensureOrg(SECOND_ORG);
     await trackChannels(page);
     const a = await openLogs(page);
     await startTurn(a, "why 5xx while frozen?");

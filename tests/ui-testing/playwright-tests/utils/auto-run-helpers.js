@@ -16,6 +16,7 @@
 // Shared helpers for the Logs Auto Run specs (item 2): request classification, fixtures, stats.
 const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
 const { ingestBase } = require('./ingest-url.js');
+const { ingestWithRetry, INGEST_RETRY_BUDGET_MS } = require('./ingest-retry.js');
 
 const MINUTE_US = 60 * 1_000_000;
 
@@ -66,11 +67,12 @@ function trackSearches(page) {
 
 async function ingestRows(request, org, stream, rows) {
   const headers = { ...getAuthHeaders(), 'Content-Type': 'application/json' };
+  const retryDeadline = Date.now() + INGEST_RETRY_BUDGET_MS;
   for (let i = 0; i < rows.length; i += 2000) {
-    const response = await request.post(`${ingestBase(apiBase())}/api/${org}/${stream}/_json`, {
+    const response = await ingestWithRetry(() => request.post(`${ingestBase(apiBase())}/api/${org}/${stream}/_json`, {
       headers,
       data: rows.slice(i, i + 2000),
-    });
+    }), { label: `ingest ${stream}`, deadline: retryDeadline });
     if (!response.ok()) throw new Error(`ingest failed: ${response.status()} ${await response.text()}`);
   }
 }

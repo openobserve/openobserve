@@ -36,7 +36,7 @@ export class PipelinesEP {
         this.pipelineMoreOptionsButton = (name) => `[data-test="pipeline-list-${name}-more-options"]`;
         // Note: Export and Delete are now in the more options menu (three-dot menu)
         this.confirmButton = '[data-test="confirm-dialog"] [data-test="o-dialog-primary-btn"]';
-        this.fileInput = page.locator('input[type="file"]');
+        this.fileInput = page.locator('[data-test="pipeline-import-json-file-input-field"]');
         this.sourceStreamNameInput = '[data-test="pipeline-import-source-stream-name-input"]';
         this.destinationFunctionNameInput = '[data-test="pipeline-import-destination-function-name-input"]';
         this.destinationFunctionNameDataTest = 'pipeline-import-destination-function-name-input';
