@@ -11,11 +11,14 @@ test.describe("Cross-Linking testcases", () => {
     test.describe.configure({ mode: 'default' });
     let pm;
     let dataIngested = false;
+    let crossLinkingOff;
 
     test.beforeEach(async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
         await navigateToBase(page);
         pm = new PageManager(page);
+        crossLinkingOff ??= await pm.crossLinkPage.isCrossLinkingOffByConfig();
+        test.skip(crossLinkingOff, 'ZO_ENABLE_CROSS_LINKING is off on this server');
         await page.waitForTimeout(1000);
 
         // Ingest data once on first test, skip on subsequent tests
@@ -82,12 +85,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        // Verify the cross-linking tab is present (uses waitFor with timeout)
-        const isVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-
-        if (!isVisible) {
-            test.skip(true, 'Cross-linking tab not visible - feature flag may be disabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
         // Verify the Add Cross-Link button is visible (always present on stream-level manager)
@@ -106,10 +104,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -141,10 +136,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
         await pm.crossLinkPage.clickAddCrossLink();
@@ -169,10 +161,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -205,10 +194,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
         await pm.crossLinkPage.clickAddCrossLink();
@@ -249,10 +235,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
         await pm.crossLinkPage.clickAddCrossLink();
@@ -284,10 +267,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -330,10 +310,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -369,10 +346,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -407,10 +381,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -540,10 +511,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -684,10 +652,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -742,10 +707,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -800,10 +762,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -861,10 +820,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -899,41 +855,18 @@ test.describe("Cross-Linking testcases", () => {
         // toggled by `o2-table-expand-<index>`, the same path test 10 uses).
         await pm.crossLinkPage.expandFirstLogRow();
 
-        // Check the configured field — cross-link SHOULD appear
-        // Resolve the configured field row via PO/data-test (no class/text selectors)
-        const configuredFieldRow = pm.crossLinkPage.getLogDetailRowLocator('kubernetes_container_name');
-        const configuredVisible = await configuredFieldRow.isVisible().catch(() => false);
+        await expect(pm.crossLinkPage.getLogDetailRowLocator('kubernetes_container_name')).toBeVisible();
+        // Polls with a reopen per try: the link list arrives with a later result_schema response.
+        const configuredHasLink = await pm.crossLinkPage.expectLogCrossLinkVisible('kubernetes_container_name', crossLinkName);
+        expect(configuredHasLink, `cross-link "${crossLinkName}" should be offered on kubernetes_container_name`).toBe(true);
+        await pm.crossLinkPage.closeFieldActionDropdown();
 
-        if (configuredVisible) {
-            await pm.crossLinkPage.openFieldActionDropdown('kubernetes_container_name');
-
-            const hasCrossLink = await pm.crossLinkPage.isLogCrossLinkVisible(crossLinkName);
-
-            if (hasCrossLink) {
-                testLogger.info('Cross-link correctly appears for configured field');
-            } else {
-                testLogger.info('Cross-link not loaded for configured field (may need result_schema)');
-            }
-
-            await page.keyboard.press('Escape');
-            await page.waitForTimeout(500);
-        }
-
-        // Check a different field — cross-link should NOT appear
-        const otherFieldRow = pm.crossLinkPage.getLogDetailRowLocator('_timestamp');
-        const otherVisible = await otherFieldRow.isVisible().catch(() => false);
-
-        if (otherVisible) {
-            await pm.crossLinkPage.openFieldActionDropdown('_timestamp');
-
-            const hasCrossLinkInOther = await pm.crossLinkPage.isLogCrossLinkVisible(crossLinkName);
-
-            // Cross-link should NOT appear for _timestamp since it's not in the configured fields
-            expect(hasCrossLinkInOther).toBe(false);
-            testLogger.info('Cross-link correctly absent for non-configured field (_timestamp)');
-
-            await page.keyboard.press('Escape');
-        }
+        // The link list is loaded by now, so its absence here is real scoping, not a slow response.
+        await expect(pm.crossLinkPage.getLogDetailRowLocator('_timestamp')).toBeVisible();
+        await pm.crossLinkPage.openFieldActionDropdown('_timestamp');
+        const otherHasLink = await pm.crossLinkPage.isLogCrossLinkVisible(crossLinkName);
+        expect(otherHasLink, `cross-link "${crossLinkName}" must not be offered on _timestamp`).toBe(false);
+        await pm.crossLinkPage.closeFieldActionDropdown();
 
         testLogger.info('Field scoping verification completed');
     });

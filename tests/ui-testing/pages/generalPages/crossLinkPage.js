@@ -228,6 +228,13 @@ export class CrossLinkPage {
         await expect(this.page.locator(this.addCrossLinkBtn).first()).toBeVisible({ timeout: 15000 });
     }
 
+    async expectCrossLinkingTabVisible() {
+        await expect(
+            this.page.locator('[data-test="schema-cross-linking-tab"]'),
+            'cross-linking is enabled on the server but the stream schema has no cross-linking tab',
+        ).toBeVisible({ timeout: 20000 });
+    }
+
     async isCrossLinkingTabVisible() {
         testLogger.debug('Checking if cross-linking tab is visible');
         const tab = this.page.locator('[data-test="schema-cross-linking-tab"]');
@@ -579,6 +586,12 @@ export class CrossLinkPage {
         );
         if (!res.ok()) throw new Error(`GET /api/${getOrgIdentifier()}/config answered HTTP ${res.status()}`);
         return (await res.json())?.enable_cross_linking === true;
+    }
+
+    // CI boots the server with ZO_ENABLE_CROSS_LINKING=true and exports it to the runner, so there a disabled server must fail, not skip.
+    async isCrossLinkingOffByConfig() {
+        if (process.env.ZO_ENABLE_CROSS_LINKING === 'true') return false;
+        return !(await this.isCrossLinkingEnabledOnServer());
     }
 
     /** For cleanup: Save stays disabled when no link was there to delete, and a click on it would time out. */
