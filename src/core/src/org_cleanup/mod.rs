@@ -2728,8 +2728,8 @@ mod tests {
             include_str!("../../../infra/src/table/alerts/mod.rs"),
         ),
         (
-            "infra/src/table/anomaly_detection/config.rs",
-            include_str!("../../../infra/src/table/anomaly_detection/config.rs"),
+            "infra/src/table/anomaly_detection/config/mod.rs",
+            include_str!("../../../infra/src/table/anomaly_detection/config/mod.rs"),
         ),
         (
             "infra/src/table/anomaly_detection/models.rs",
@@ -2916,8 +2916,8 @@ mod tests {
             include_str!("../../../infra/src/table/synthetics_agents.rs"),
         ),
         (
-            "infra/src/table/synthetics_checks.rs",
-            include_str!("../../../infra/src/table/synthetics_checks.rs"),
+            "infra/src/table/synthetics_checks/mod.rs",
+            include_str!("../../../infra/src/table/synthetics_checks/mod.rs"),
         ),
         (
             "infra/src/table/synthetics_env_retired.rs",

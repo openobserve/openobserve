@@ -738,6 +738,10 @@ async fn pre_latch_saves_keep_main_rules_and_a_suspended_gate_still_writes_slot_
                 .await
                 .unwrap()
                 .unwrap();
+            assert!(
+                synthetics_checks::cache::list(&store.org)
+                    .contains(&synthetics_checks::CheckSummary::from(&stored))
+            );
             for key in crate::service::write_only_slot_keys(&stored) {
                 assert!(
                     stored.config_secrets.contains_key(&format!("#m/{key}")),

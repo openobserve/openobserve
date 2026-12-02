@@ -1718,7 +1718,7 @@ async fn save_check(
     if latched {
         WRITE_ONLY_READS.store(true, Ordering::Relaxed);
     }
-    synthetics_checks::invalidate_and_publish(org_id, &saved.id).await;
+    synthetics_checks::publish_saved(&saved).await;
     Ok((saved, request))
 }
 
