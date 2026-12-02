@@ -879,11 +879,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
 
     cache_module_summaries().await;
 
-    // Every node type but a single-role router, which returned above; its lookups read the DB.
-    infra::table::folders::cache::init()
-        .await
-        .expect("folders cache failed");
-
     #[cfg(feature = "enterprise")]
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() {
         tokio::task::spawn(db::session::watch());
@@ -1771,6 +1766,9 @@ async fn cache_module_summaries() {
     infra::table::anomaly_detection::config::cache::init()
         .await
         .expect("anomaly detection config cache failed");
+    infra::table::folders::cache::init()
+        .await
+        .expect("folders cache failed");
 }
 
 /// Follows the `scheduler::run` election, never holds one; a failed read fails CLOSED.
