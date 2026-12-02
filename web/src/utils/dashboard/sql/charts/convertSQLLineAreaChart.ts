@@ -60,16 +60,14 @@ export function applyLineAreaScatterBarChart(ctx: SQLContext): void {
       },
       formatter: function (params: any) {
         try {
-          if (params?.axisDimension == "y")
-            return formatUnitValue(
-              getUnitValue(
-                params?.value,
-                panelSchema.config?.unit,
-                panelSchema.config?.unit_custom,
-                panelSchema.config?.decimals,
-              ),
-            );
-          return params?.value?.toString();
+          return formatUnitValue(
+            getUnitValue(
+              params?.value,
+              panelSchema.config?.unit,
+              panelSchema.config?.unit_custom,
+              panelSchema.config?.decimals,
+            ),
+          );
         } catch (error) {
           return params?.value?.toString() ?? "";
         }

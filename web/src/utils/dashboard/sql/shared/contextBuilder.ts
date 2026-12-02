@@ -36,6 +36,7 @@ import {
   chartAxisTextColor,
   chartColor,
   dataZoomBrushStyle,
+  hiddenAxisPointerLabel,
 } from "@/utils/chartTheme";
 import { getPropsByChartTypeForSeries } from "../../sqlChartSeriesProps";
 import {
@@ -547,48 +548,14 @@ export function buildSQLContext(
           backgroundColor: chartColor("--color-chart-crosshair-bg"),
           formatter: function (params: any) {
             try {
-              let lineBreaks = "";
-              if (panelSchema.type === "h-bar" || panelSchema.type === "h-stacked") {
-                if (params?.axisDimension == "x")
-                  return formatUnitValue(
-                    getUnitValue(
-                      params?.value,
-                      panelSchema.config?.unit,
-                      panelSchema.config?.unit_custom,
-                      panelSchema.config?.decimals,
-                    ),
-                  );
-
-                //we does not required any linebreaks for h-stacked because we only use one x axis
-                if (panelSchema.type === "h-stacked") return params?.value?.toString();
-                for (
-                  let i = 0;
-                  i < xAxisKeys.length + breakDownKeys.length - params?.axisIndex - 1;
-                  i++
-                ) {
-                  lineBreaks += " \n \n";
-                }
-                params.value = params?.value?.toString();
-                return `${lineBreaks}  ${params?.value}`;
-              }
-              if (params?.axisDimension == "y")
-                return formatUnitValue(
-                  getUnitValue(
-                    params?.value,
-                    panelSchema.config?.unit,
-                    panelSchema.config?.unit_custom,
-                    panelSchema.config?.decimals,
-                  ),
-                );
-              for (
-                let i = 0;
-                i < xAxisKeys.length + breakDownKeys.length - params?.axisIndex - 1;
-                i++
-              ) {
-                lineBreaks += " \n \n";
-              }
-              params.value = params?.value?.toString();
-              return `${lineBreaks}  ${params?.value}`;
+              return formatUnitValue(
+                getUnitValue(
+                  params?.value,
+                  panelSchema.config?.unit,
+                  panelSchema.config?.unit_custom,
+                  panelSchema.config?.decimals,
+                ),
+              );
             } catch (error) {
               return params?.value?.toString() ?? "";
             }
@@ -698,6 +665,7 @@ export function buildSQLContext(
 
       return {
         type: "category",
+        axisPointer: hiddenAxisPointerLabel(),
         position: panelSchema.type == "h-bar" ? "left" : "bottom",
         // inverse data for h-stacked and h-bar
         inverse: ["h-stacked", "h-bar"].includes(panelSchema.type),

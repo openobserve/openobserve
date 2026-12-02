@@ -205,12 +205,4 @@ describe("applyStackedChart", () => {
     applyStackedChart(ctx);
     expect(typeof ctx.options.tooltip.axisPointer.label.formatter).toBe("function");
   });
-
-  it("tooltip formatter returns value string for x dimension", () => {
-    const ctx = makeMockContext();
-    applyStackedChart(ctx);
-    const formatter = ctx.options.tooltip.axisPointer.label.formatter;
-    const result = formatter({ axisDimension: "x", value: "TestLabel" });
-    expect(result).toBe("TestLabel");
-  });
 });
