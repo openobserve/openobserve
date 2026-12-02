@@ -324,6 +324,7 @@ mod m20261231_000002_drop_secret_backend_cache_ages;
 mod m20261231_000003_add_alert_warning_destinations;
 mod m20261231_000004_add_autoresolve_run_declined_by;
 mod m20261231_000005_create_security_entity_evaluations;
+mod m20261231_000006_create_push_relay_registration;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1093,6 +1094,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000003_add_alert_warning_destinations::Migration),
             Box::new(m20261231_000004_add_autoresolve_run_declined_by::Migration),
             Box::new(m20261231_000005_create_security_entity_evaluations::Migration),
+            Box::new(m20261231_000006_create_push_relay_registration::Migration),
         ]
     }
 }
@@ -1269,6 +1271,7 @@ mod tests {
         (188, "m20261231_000003_add_alert_warning_destinations"),
         (189, "m20261231_000004_add_autoresolve_run_declined_by"),
         (190, "m20261231_000005_create_security_entity_evaluations"),
+        (191, "m20261231_000006_create_push_relay_registration"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
