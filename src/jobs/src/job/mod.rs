@@ -877,22 +877,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         });
     }
 
-    // Every node but a single-role router, which returned above and reads no pipeline refs.
-    // Ingesters, queriers and schedulers also compile pipelines from its events.
-    openobserve_core::pipeline::db::cache_refs_and_watch()
-        .await
-        .expect("pipeline refs cache failed");
-
-    // Every node but a single-role router, which returned above: it proxies API calls and
-    // runs no handler that checks dashboard ownership.
-    db::dashboards::cache()
-        .await
-        .expect("dashboards cache failed");
-
-    // Every node type but a single-role router, which returned above: composites list from memory.
-    infra::table::alert_composites::cache::init()
-        .await
-        .expect("composite alerts cache failed");
+    cache_module_summaries().await;
 
     #[cfg(feature = "enterprise")]
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() {
@@ -1764,6 +1749,26 @@ pub async fn init() -> Result<(), anyhow::Error> {
     log::info!("Job initialization complete");
 
     Ok(())
+}
+
+/// Called after the single-role router return: a router proxies API calls and reads none of these.
+async fn cache_module_summaries() {
+    // Ingesters, queriers and schedulers also compile pipelines from its events.
+    openobserve_core::pipeline::db::cache_refs_and_watch()
+        .await
+        .expect("pipeline refs cache failed");
+    db::dashboards::cache()
+        .await
+        .expect("dashboards cache failed");
+    infra::table::alert_composites::cache::init()
+        .await
+        .expect("composite alerts cache failed");
+    infra::table::anomaly_detection::config::cache::init()
+        .await
+        .expect("anomaly detection config cache failed");
+    infra::table::folders::cache::init()
+        .await
+        .expect("folders cache failed");
 }
 
 /// Follows the `scheduler::run` election, never holds one; a failed read fails CLOSED.

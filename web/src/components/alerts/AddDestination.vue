@@ -852,7 +852,7 @@ const secretConsumer = useSecretConsumer(
   computed(() => props.destination?.id),
 );
 const formIsDirty = form.useStore((s: any) => !!s.isDirty);
-// A draft that carries a store ref is refused before any decryption (V37), so test only saved, unchanged ones.
+// A draft that carries a store ref is refused before any decryption, so test only saved, unchanged ones.
 const testNeedsSave = computed(
   () =>
     isCustomWebhook.value &&

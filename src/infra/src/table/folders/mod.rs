@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub mod cache;
+
 use config::meta::folder::{Folder, FolderType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
@@ -25,6 +27,19 @@ use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors::{self, FromStrError},
 };
+
+/// A folder without its description or icon; `id` is the primary key other tables store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderRef {
+    pub id: String,
+    pub org: String,
+    pub folder_type: FolderType,
+    pub folder_id: String,
+    pub name: String,
+}
+
+/// `(id, org, type, folder_id, name)`, so no description or icon is read.
+type RefRow = (String, String, i16, String, String);
 
 impl From<Model> for Folder {
     fn from(value: Model) -> Self {
@@ -171,7 +186,14 @@ pub async fn put(
         }
     };
 
-    publish_put(org_id, folder_type, &model.folder_id).await;
+    publish_put(FolderRef {
+        id: model.id.clone(),
+        org: model.org.clone(),
+        folder_type,
+        folder_id: model.folder_id.clone(),
+        name: model.name.clone(),
+    })
+    .await;
     Ok((model_ksuid(&model)?, model.into()))
 }
 
@@ -190,7 +212,14 @@ pub async fn get_or_create(
     let created =
         get_or_create_with(get_orm_client_rw().await, org_id, folder, folder_type).await?;
     if created.2 {
-        publish_put(org_id, folder_type, &created.1.folder_id).await;
+        publish_put(FolderRef {
+            id: created.0.to_string(),
+            org: org_id.to_string(),
+            folder_type,
+            folder_id: created.1.folder_id.clone(),
+            name: created.1.name.clone(),
+        })
+        .await;
     }
     Ok(created)
 }
@@ -290,11 +319,12 @@ pub async fn get_pk<C: ConnectionTrait>(
         .map(|model| model.id))
 }
 
-/// Returns the folder name (`folder_id` column) for the given primary-key `id`.
-///
-/// Used to translate the stored PK back to the user-visible name when building
-/// API responses for anomaly detection configs.
+/// The public `folder_id` of the folder with primary key `pk`. A cache miss reads the database
+/// but never fills the cache, so a stale read cannot bring back a deleted folder.
 pub async fn get_name_by_pk(pk: &str) -> Result<Option<String>, errors::Error> {
+    if let Some(folder) = cache::get_by_pk(pk) {
+        return Ok(Some(folder.folder_id));
+    }
     let client = get_orm_client_ro().await;
     Ok(Entity::find_by_id(pk)
         .one(client)
@@ -351,13 +381,13 @@ pub async fn get_pks_by_names<C: ConnectionTrait>(
         .collect())
 }
 
-/// Returns `(folder name, display name)` for the given primary-key `id`.
-///
-/// Both values are needed when building API list responses for anomaly configs
-/// (mirrors the `folder_id` + `folder_name` fields returned for regular alerts).
+/// `(folder_id, name)` of the folder with primary key `pk`; a miss reads but never fills the cache.
 pub async fn get_name_and_display_name_by_pk(
     pk: &str,
 ) -> Result<Option<(String, String)>, errors::Error> {
+    if let Some(folder) = cache::get_by_pk(pk) {
+        return Ok(Some((folder.folder_id, folder.name)));
+    }
     let client = get_orm_client_ro().await;
     Ok(Entity::find_by_id(pk)
         .one(client)
@@ -420,10 +450,73 @@ async fn list_models(
         .await
 }
 
+/// Every folder of every org and type, read from the primary for the cache load.
+async fn list_refs_primary() -> Result<Vec<FolderRef>, errors::Error> {
+    Ok(list_refs_with(get_orm_client_rw().await).await?)
+}
+
+/// One folder's [`FolderRef`], read from the primary for a put event.
+async fn get_ref_primary(
+    org_id: &str,
+    folder_type: FolderType,
+    folder_id: &str,
+) -> Result<Option<FolderRef>, errors::Error> {
+    Ok(get_ref_with(get_orm_client_rw().await, org_id, folder_type, folder_id).await?)
+}
+
+async fn list_refs_with<C: ConnectionTrait>(db: &C) -> Result<Vec<FolderRef>, sea_orm::DbErr> {
+    let rows: Vec<RefRow> = refs_select().into_tuple().all(db).await?;
+    Ok(rows.into_iter().filter_map(into_ref).collect())
+}
+
+async fn get_ref_with<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+    folder_type: FolderType,
+    folder_id: &str,
+) -> Result<Option<FolderRef>, sea_orm::DbErr> {
+    let row: Option<RefRow> = refs_select()
+        .filter(Column::Org.eq(org_id))
+        .filter(Column::Type.eq(folder_type_into_i16(folder_type)))
+        .filter(Column::FolderId.eq(folder_id))
+        .into_tuple()
+        .one(db)
+        .await?;
+    Ok(row.and_then(into_ref))
+}
+
+fn refs_select() -> sea_orm::Select<Entity> {
+    Entity::find().select_only().columns([
+        Column::Id,
+        Column::Org,
+        Column::Type,
+        Column::FolderId,
+        Column::Name,
+    ])
+}
+
+/// A row of a type no [`FolderType`] maps is skipped: no lookup can name its type.
+fn into_ref((id, org, folder_type, folder_id, name): RefRow) -> Option<FolderRef> {
+    Some(FolderRef {
+        id,
+        org,
+        folder_type: folder_type_from_i16(folder_type)?,
+        folder_id,
+        name,
+    })
+}
+
 /// Sent after the write is durable; a failure is logged because the folder already changed.
-async fn publish_put(org_id: &str, folder_type: FolderType, folder_id: &str) {
+/// Cached first: the event's re-read of the primary must land last, in case a delete raced.
+async fn publish_put(folder: FolderRef) {
+    let (org_id, folder_type, folder_id) = (
+        folder.org.clone(),
+        folder.folder_type,
+        folder.folder_id.clone(),
+    );
+    cache::upsert(folder);
     if let Err(e) =
-        crate::coordinator::folders::emit_put_event(org_id, folder_type, folder_id).await
+        crate::coordinator::folders::emit_put_event(&org_id, folder_type, &folder_id).await
     {
         log::error!("[FOLDERS] put event failed for {org_id}/{folder_id}: {e}");
     }
@@ -468,6 +561,71 @@ pub async fn delete_by_org(org_id: &str) -> Result<Vec<(String, i16)>, errors::E
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two orgs' folders and a row whose type no [`FolderType`] maps.
+    async fn refs_test_db() -> DatabaseConnection {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let backend = db.get_database_backend();
+        let table = sea_orm::Schema::new(backend).create_table_from_entity(Entity);
+        db.execute(backend.build(&table)).await.unwrap();
+        for (id, org, folder_type, folder_id) in [
+            ("pk1", "org", 1, "ops"),
+            ("pk2", "org", 0, "ops"),
+            ("pk3", "other", 1, "ops"),
+            ("pk4", "org", 99, "future"),
+        ] {
+            ActiveModel {
+                id: Set(id.to_string()),
+                org: Set(org.to_string()),
+                folder_id: Set(folder_id.to_string()),
+                name: Set(format!("Name {id}")),
+                description: Set(Some("not read".to_string())),
+                icon: Set(None),
+                r#type: Set(folder_type),
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+        }
+        db
+    }
+
+    fn folder_ref(id: &str, org: &str, folder_type: FolderType) -> FolderRef {
+        FolderRef {
+            id: id.to_string(),
+            org: org.to_string(),
+            folder_type,
+            folder_id: "ops".to_string(),
+            name: format!("Name {id}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn list_refs_reads_every_org_and_type_and_skips_unknown_types() {
+        let db = refs_test_db().await;
+        let mut refs = list_refs_with(&db).await.unwrap();
+        refs.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(
+            refs,
+            [
+                folder_ref("pk1", "org", FolderType::Alerts),
+                folder_ref("pk2", "org", FolderType::Dashboards),
+                folder_ref("pk3", "other", FolderType::Alerts),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn get_ref_finds_only_the_named_org_and_type() {
+        let db = refs_test_db().await;
+        let get = |org: &'static str, folder_type| get_ref_with(&db, org, folder_type, "ops");
+        assert_eq!(
+            get("org", FolderType::Dashboards).await.unwrap(),
+            Some(folder_ref("pk2", "org", FolderType::Dashboards))
+        );
+        assert_eq!(get("other", FolderType::Dashboards).await.unwrap(), None);
+        assert_eq!(get("org", FolderType::Reports).await.unwrap(), None);
+    }
 
     #[test]
     fn test_folder_type_into_i16() {

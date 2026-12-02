@@ -36,7 +36,8 @@ use crate::{
 
 /// Prefix of every ciphertext sealed with associated data.
 pub const AD_PREFIX: &str = "o2ad1:";
-/// Stored `owner_kind` of a named store value, a P1-E pointer row and an owned probe token.
+/// Stored `owner_kind` of a named store value, an external-store pointer row and an owned probe
+/// token.
 pub const OWNER_KIND_ORG_SECRET: &str = "org_secret";
 pub const OWNER_KIND_ORG_SECRET_POINTER: &str = "org_secret_pointer";
 pub const OWNER_KIND_PROBE_TOKEN: &str = "probe_token";
@@ -345,18 +346,6 @@ pub async fn find_state<C: ConnectionTrait>(
         .filter(Column::SecretRef.eq(secret_ref))
         .filter(Column::State.eq(state))
         .one(db)
-        .await
-}
-
-pub async fn find_all_by_ref<C: ConnectionTrait>(
-    db: &C,
-    org_id: &str,
-    secret_ref: &str,
-) -> Result<Vec<Model>, sea_orm::DbErr> {
-    Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::SecretRef.eq(secret_ref))
-        .all(db)
         .await
 }
 

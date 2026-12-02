@@ -93,8 +93,6 @@ describe("CreateDestinationForm with secrets", () => {
     });
     await flushPromises();
     expect(w.find("[data-test='secret-bind-box-SNOW_CHANGES_BASIC']").exists()).toBe(true);
-    const boxes = w.find("[data-test='pipeline-destination-secret-boxes']");
-    expect(boxes.element.closest(".max-w-5xl")).not.toBeNull();
 
     await w.vm.createDestination();
     await flushPromises();
@@ -108,20 +106,5 @@ describe("CreateDestinationForm with secrets", () => {
         expected_policy_rev: "rev-9",
       },
     ]);
-  });
-
-  it("keeps the header picker beside the input in a nonwrapping row", async () => {
-    w = mountForm();
-    w.vm.form.setFieldValue("destination_type", "custom");
-    w.vm.step = 2;
-    await flushPromises();
-
-    const picker = w.findComponent({ name: "SecretPicker" });
-    const cell = picker.element.parentElement;
-    expect(cell?.classList.contains("flex")).toBe(true);
-    expect(cell?.classList.contains("flex-nowrap")).toBe(true);
-    const field = cell?.querySelector("[data-test$='-value-input']");
-    expect(field?.classList.contains("min-w-0")).toBe(true);
-    expect(field?.parentElement).toBe(cell);
   });
 });

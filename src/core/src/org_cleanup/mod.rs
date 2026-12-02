@@ -2728,8 +2728,8 @@ mod tests {
             include_str!("../../../infra/src/table/alerts/mod.rs"),
         ),
         (
-            "infra/src/table/anomaly_detection/config.rs",
-            include_str!("../../../infra/src/table/anomaly_detection/config.rs"),
+            "infra/src/table/anomaly_detection/config/mod.rs",
+            include_str!("../../../infra/src/table/anomaly_detection/config/mod.rs"),
         ),
         (
             "infra/src/table/anomaly_detection/models.rs",
@@ -2776,8 +2776,8 @@ mod tests {
             include_str!("../../../infra/src/table/external_alerts.rs"),
         ),
         (
-            "infra/src/table/folders.rs",
-            include_str!("../../../infra/src/table/folders.rs"),
+            "infra/src/table/folders/mod.rs",
+            include_str!("../../../infra/src/table/folders/mod.rs"),
         ),
         (
             "infra/src/table/gen_ai_agents.rs",
