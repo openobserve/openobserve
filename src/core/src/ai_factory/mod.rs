@@ -316,7 +316,7 @@ fn incident_ref(row: alert_incidents::Model, labels: Option<Labels>) -> Incident
 }
 
 /// Rolls up every org that exports GPU series; an org with none costs one schema lookup.
-/// `owns_claim` is asked again before each org, because another region can take the claim mid-pass.
+/// `owns_claim` is read under each org's lock, because another region can take the claim mid-pass.
 pub async fn run_rollups<F, Fut>(owns_claim: F) -> anyhow::Result<()>
 where
     F: Fn() -> Fut,
@@ -329,15 +329,17 @@ where
     }
     let orgs = crate::organization::list_all_orgs(None).await?;
     let orgs = orgs.into_iter().map(|o| o.identifier);
+    let owns_claim = &owns_claim;
     roll_each(
         orgs,
         |o| async move { has_gpu_series(&o).await },
-        owns_claim,
         |org| async move {
-            match run_org_locked(&org).await {
-                Ok(summary) => log::debug!("[AI_FACTORY] {org}: {summary:?}"),
+            match run_org_locked(&org, owns_claim).await {
+                Ok(Some(summary)) => log::debug!("[AI_FACTORY] {org}: {summary:?}"),
+                Ok(None) => return false,
                 Err(e) => log::error!("[AI_FACTORY] rollup of {org} failed: {e}"),
             }
+            true
         },
     )
     .await;
@@ -345,41 +347,71 @@ where
 }
 
 /// One node rolls an org at a time, so a window is never read while another node still writes it.
-async fn run_org_locked(org: &str) -> anyhow::Result<rollup::RunSummary> {
-    let locker = infra::dist_lock::lock(&format!("/ai_factory/rollup/{org}"), 0).await?;
-    let result = rollup::run_org(&CorePort, org).await;
-    infra::dist_lock::unlock(&locker).await?;
-    result
+async fn run_org_locked<F, Fut>(
+    org: &str,
+    owns_claim: &F,
+) -> anyhow::Result<Option<rollup::RunSummary>>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    roll_under_lock(
+        async { Ok(infra::dist_lock::lock(&format!("/ai_factory/rollup/{org}"), 0).await?) },
+        async |locker| Ok(infra::dist_lock::unlock(&locker).await?),
+        owns_claim,
+        || rollup::run_org(&CorePort, org),
+    )
+    .await
 }
 
-/// Rolls each GPU org while `owns_claim` holds and returns how many it rolled.
-async fn roll_each<G, GFut, F, Fut, R, RFut>(
+/// Rolls each GPU org until `roll` reports that the claim moved, and returns how many it rolled.
+async fn roll_each<G, GFut, R, RFut>(
     orgs: impl IntoIterator<Item = String>,
     has_gpus: G,
-    owns_claim: F,
     mut roll: R,
 ) -> usize
 where
     G: Fn(String) -> GFut,
     GFut: std::future::Future<Output = bool>,
-    F: Fn() -> Fut,
-    Fut: std::future::Future<Output = bool>,
     R: FnMut(String) -> RFut,
-    RFut: std::future::Future<Output = ()>,
+    RFut: std::future::Future<Output = bool>,
 {
     let mut rolled = 0;
     for org in orgs {
         if !has_gpus(org.clone()).await {
             continue;
         }
-        if !owns_claim().await {
+        if !roll(org).await {
             log::info!("[AI_FACTORY] this cluster no longer holds the job claim, ending the pass");
             break;
         }
-        roll(org).await;
         rolled += 1;
     }
     rolled
+}
+
+/// The claim is read after the lock, so a node that waited for the lock does not roll a lost org.
+/// The election is advisory: two regions that start together can both hold it, a known limit.
+async fn roll_under_lock<L, T, F, Fut, R, RFut>(
+    acquire: impl std::future::Future<Output = anyhow::Result<L>>,
+    release: impl AsyncFnOnce(L) -> anyhow::Result<()>,
+    owns_claim: &F,
+    roll: R,
+) -> anyhow::Result<Option<T>>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+    R: FnOnce() -> RFut,
+    RFut: std::future::Future<Output = anyhow::Result<T>>,
+{
+    let locker = acquire.await?;
+    let result = if owns_claim().await {
+        roll().await.map(Some)
+    } else {
+        Ok(None)
+    };
+    release(locker).await?;
+    result
 }
 
 /// A failed chunk may have landed in part, so it is not resent here: the rollup's next pass
@@ -448,31 +480,58 @@ mod tests {
 
     #[tokio::test]
     async fn a_pass_stops_at_the_first_org_after_the_claim_moves() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let asked = AtomicUsize::new(0);
-        let owns = || {
-            let n = asked.fetch_add(1, Ordering::SeqCst);
-            async move { n < 1 }
-        };
-        let mut rolled = vec![];
+        let mut tried = vec![];
         let orgs = ["a", "b", "c"].map(String::from);
         let n = roll_each(
             orgs,
             |_| async { true },
-            owns,
             |o| {
-                rolled.push(o);
-                async {}
+                let owner = tried.is_empty();
+                tried.push(o);
+                async move { owner }
             },
         )
         .await;
         assert_eq!(n, 1);
-        assert_eq!(rolled, vec!["a".to_string()]);
-        assert_eq!(
-            asked.load(Ordering::SeqCst),
-            2,
-            "the claim is read before each org"
-        );
+        assert_eq!(tried, vec!["a".to_string(), "b".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_claim_that_moves_while_waiting_for_the_lock_skips_the_org() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let owner = AtomicBool::new(true);
+        let released = AtomicBool::new(false);
+        let rolled = AtomicBool::new(false);
+        let out = roll_under_lock(
+            async {
+                owner.store(false, Ordering::SeqCst);
+                Ok(())
+            },
+            async |()| {
+                released.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            &|| async { owner.load(Ordering::SeqCst) },
+            || async {
+                rolled.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert!(out.is_none());
+        assert!(!rolled.load(Ordering::SeqCst), "the org is not rolled");
+        assert!(released.load(Ordering::SeqCst), "the lock is released");
+
+        let out = roll_under_lock(
+            async { Ok(()) },
+            async |()| Ok(()),
+            &|| async { true },
+            || async { Ok(7) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(out, Some(7));
     }
 
     #[test]
