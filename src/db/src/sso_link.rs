@@ -79,6 +79,12 @@ pub enum LinkPurpose {
         identity: Identity,
         subject_kind: SubjectKind,
     },
+    /// Proves a first sign-up's email: binds the identity before any account holds the email,
+    /// and its next sign-in creates the account.
+    SignUp {
+        identity: Identity,
+        subject_kind: SubjectKind,
+    },
     /// Accepts a Cloud invite the signed-in identity could not prove the email for, and binds
     /// that identity.
     Invite {

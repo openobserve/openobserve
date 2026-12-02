@@ -15,6 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
+import { computed } from "vue";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -23,12 +24,14 @@ import { ssoLinkMinutes } from "@/utils/ssoLink";
 import SsoCodeFields from "./SsoCodeFields.vue";
 import { useSsoCode } from "./useSsoCode";
 
-// Every refused SSO sign-in lands here with the same words, whatever the reason; only the
-// masked email differs, and no sign-in method is named.
+// Every refused SSO sign-in gets the same words, whatever the reason, and a first sign-up its
+// own set; only the masked email differs, and no sign-in method is named.
 const props = defineProps<{
   /** `admin` while this instance cannot email codes. */
   mode: "code" | "admin";
   hint: string;
+  /** A first sign-up confirms its email instead of adding a way to sign in. */
+  signUp?: boolean;
 }>();
 
 const emit = defineEmits<{ continue: []; back: [] }>();
@@ -36,6 +39,23 @@ const emit = defineEmits<{ continue: []; back: [] }>();
 const store = useStore();
 const { t } = useI18nTyped();
 const code = useSsoCode(ssoLinkMinutes(store.state.zoConfig));
+const words = computed(() =>
+  props.signUp
+    ? ({
+        title: "login.ssoSignUpCode.title",
+        body: "login.ssoSignUpCode.body",
+        footnote: "login.ssoSignUpCode.footnote",
+        successTitle: "login.ssoSignUpCode.successTitle",
+        successBody: "login.ssoSignUpCode.successBody",
+      } as const)
+    : ({
+        title: "login.ssoCode.title",
+        body: "login.ssoCode.body",
+        footnote: "login.ssoCode.footnote",
+        successTitle: "login.ssoCode.successTitle",
+        successBody: "login.ssoCode.successBody",
+      } as const),
+);
 </script>
 
 <template>
@@ -59,11 +79,11 @@ const code = useSsoCode(ssoLinkMinutes(store.state.zoConfig));
     data-test="sso-code-success"
   >
     <h1 class="text-text-heading text-center text-xl font-semibold">
-      {{ t("login.ssoCode.successTitle") }}
+      {{ t(words.successTitle) }}
     </h1>
     <OIcon name="check-circle" size="xl" class="text-status-positive" />
     <p class="text-text-body text-center text-sm">
-      {{ t("login.ssoCode.successBody") }}
+      {{ t(words.successBody) }}
     </p>
     <OButton
       variant="primary"
@@ -78,9 +98,9 @@ const code = useSsoCode(ssoLinkMinutes(store.state.zoConfig));
 
   <section v-else class="flex flex-col" data-test="sso-code-page">
     <h1 class="text-text-heading pb-3 text-center text-xl font-semibold">
-      {{ t("login.ssoCode.title") }}
+      {{ t(words.title) }}
     </h1>
-    <i18n-t keypath="login.ssoCode.body" tag="p" class="text-text-body pb-4 text-sm">
+    <i18n-t :keypath="words.body" tag="p" class="text-text-body pb-4 text-sm">
       <template #email
         ><b class="text-text-heading">{{ hint }}</b></template
       >
@@ -105,7 +125,7 @@ const code = useSsoCode(ssoLinkMinutes(store.state.zoConfig));
       </template>
     </SsoCodeFields>
     <p class="text-text-secondary pt-2 text-center text-xs" data-test="sso-code-footnote">
-      {{ t("login.ssoCode.footnote") }}
+      {{ t(words.footnote) }}
     </p>
   </section>
 </template>

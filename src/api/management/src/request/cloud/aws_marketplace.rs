@@ -59,7 +59,7 @@ pub async fn aws_marketplace_register(
         form.agreement_id
     );
 
-    let (login_url, state) = match crate::request::status::start_dex_login().await {
+    let (login_url, state) = match crate::request::status::start_dex_login(None).await {
         Ok(login) => (login.url, login.state),
         Err(e) => return crate::request::status::login_state_unavailable(&e),
     };

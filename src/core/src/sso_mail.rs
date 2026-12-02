@@ -28,26 +28,36 @@ pub struct CodeMail<'a> {
     pub lifetime: &'a str,
     pub at: i64,
     pub user_agent: &'a str,
-    /// The org an invite accepted in the app joins; that code only proves the email.
-    pub org: Option<&'a str>,
+    pub purpose: CodeFor<'a>,
 }
 
 impl CodeMail<'_> {
     pub fn subject(&self) -> String {
-        match self.org {
-            Some(org) => format!("Your code to join {org} on OpenObserve"),
-            None => "Your code to add a new way to sign in to OpenObserve".to_string(),
+        match self.purpose {
+            CodeFor::Join(org) => format!("Your code to join {org} on OpenObserve"),
+            CodeFor::SignUp => "Your code to finish signing up for OpenObserve".to_string(),
+            CodeFor::NewMethod => {
+                "Your code to add a new way to sign in to OpenObserve".to_string()
+            }
         }
     }
 
     /// The body never holds a link: the code is typed into the browser that asked for it.
     pub fn body(&self) -> String {
-        let (lead, again) = match self.org {
-            Some(org) => (
+        let (lead, again) = match self.purpose {
+            CodeFor::Join(org) => (
                 format!("<p>Enter this code to join {}.</p>", escape_html(org)),
                 "If it expires, request a new code from the invitation.".to_string(),
             ),
-            None => (
+            CodeFor::SignUp => (
+                format!(
+                    "<p>Someone is signing up for OpenObserve with {}.</p><p>Enter this code on \
+                     the page where you were signing up to confirm your email:</p>",
+                    escape_html(self.to),
+                ),
+                "If it expires, sign in again the same way to get a new one.".to_string(),
+            ),
+            CodeFor::NewMethod => (
                 format!(
                     "<p>Someone is adding a new way to sign in to the OpenObserve account for \
                      {}.</p><p>Enter this code on the page where you were signing in:</p>",
@@ -70,6 +80,17 @@ impl CodeMail<'_> {
             lifetime = escape_html(self.lifetime),
         )
     }
+}
+
+/// What a code email asks its reader to confirm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeFor<'a> {
+    /// A new way to sign in to an existing account.
+    NewMethod,
+    /// The email of a first sign-up, before any account holds it.
+    SignUp,
+    /// Joining the org an invite accepted in the app names; that code only proves the email.
+    Join(&'a str),
 }
 
 /// How a new sign-in method was added, as the notice names it.
@@ -234,15 +255,21 @@ mod tests {
 
     #[test]
     fn the_code_email_names_the_attempt_and_holds_no_link() {
-        for (org, subject, lead, again) in [
+        for (purpose, subject, lead, again) in [
             (
-                None,
+                CodeFor::NewMethod,
                 "Your code to add a new way to sign in to OpenObserve",
                 "Someone is adding a new way to sign in to the OpenObserve account for a&amp;b@x.io.",
                 "If it expires, sign in again the same way to get a new one.",
             ),
             (
-                Some("A&B <Corp>"),
+                CodeFor::SignUp,
+                "Your code to finish signing up for OpenObserve",
+                "Someone is signing up for OpenObserve with a&amp;b@x.io.",
+                "If it expires, sign in again the same way to get a new one.",
+            ),
+            (
+                CodeFor::Join("A&B <Corp>"),
                 "Your code to join A&B <Corp> on OpenObserve",
                 "<p>Enter this code to join A&amp;B &lt;Corp&gt;.</p><p style=",
                 "If it expires, request a new code from the invitation.",
@@ -254,11 +281,12 @@ mod tests {
                 lifetime: "15 minutes",
                 at: AT,
                 user_agent: CHROME_MAC,
-                org,
+                purpose,
             };
             let body = mail.body();
             assert_eq!(mail.subject(), subject);
-            assert_eq!(body.contains("Someone is adding"), org.is_none(), "{body}");
+            let new_method = purpose == CodeFor::NewMethod;
+            assert_eq!(body.contains("Someone is adding"), new_method, "{body}");
             for want in [
                 lead,
                 ">482 913</p>",

@@ -44,6 +44,14 @@ impl InviteProof {
     }
 }
 
+/// The invitation email's secret and the invite it belongs to, as a browser carries them into
+/// an SSO sign-in; kept with the sign-in's login state until its callback.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CarriedProof {
+    pub invite_token: String,
+    pub secret: String,
+}
+
 /// Stores a proof for the invite and returns its secret, which only the invite email holds.
 pub async fn issue(
     email: &str,
@@ -66,6 +74,19 @@ pub async fn issue(
         anyhow::bail!("an invite proof with the same hash exists");
     }
     Ok(secret)
+}
+
+/// Whether the carried proof still accepts its invite for `email`; a sign-in reads it and never
+/// spends it, and a proof this region has not seen yet proves nothing.
+pub async fn proves(carried: &CarriedProof, email: &str, now: i64) -> bool {
+    match load(&carried.secret).await {
+        Ok(Some((proof, _))) => proof.accepts(email, &carried.invite_token, now),
+        Ok(None) => false,
+        Err(e) => {
+            log::error!("[SSO] reading {email}'s invite proof failed: {e}");
+            false
+        }
+    }
 }
 
 /// Runs `accept` when the proof accepts this invite and spends the proof only after it succeeded,
@@ -205,6 +226,14 @@ mod tests {
             !String::from_utf8_lossy(&stored).contains(&secret),
             "only the hash is stored"
         );
+        let carried = |secret: &str, token: &str| CarriedProof {
+            invite_token: token.to_string(),
+            secret: secret.to_string(),
+        };
+        assert!(
+            proves(&carried(&secret, &token), &email.to_uppercase(), run).await,
+            "a sign-in of the invited email"
+        );
         let wrong = config::utils::rand::generate_random_string(SECRET_LEN);
         for (name, secret, email, token) in [
             (
@@ -226,6 +255,8 @@ mod tests {
                 "other-invite",
             ),
         ] {
+            let proven = proves(&carried(secret, token), &email, run).await;
+            assert!(!proven, "{name}: a sign-in");
             assert!(!spend(secret, &email, token, run).await.unwrap(), "{name}");
         }
         let upper = email.to_uppercase();
@@ -241,6 +272,8 @@ mod tests {
             1
         );
         assert!(!spend(&secret, &email, &token, run).await.unwrap(), "used");
+        let after = proves(&carried(&secret, &token), &email, run).await;
+        assert!(!after, "a sign-in after the accept spent it");
         let tombstone = load(&secret).await.unwrap().expect("a spent proof stays");
         assert!(tombstone.0.used_at.is_some(), "as its tombstone");
         let original = InviteProof {

@@ -160,7 +160,8 @@ pub struct Binding {
     /// For a pending remap, the connector whose bindings the confirming login retires.
     #[serde(default)]
     pub remap_from: Option<String>,
-    /// The `users.id` it was made for; `None` when written before ids were recorded.
+    /// The `users.id` it was made for; `None` when written before ids were recorded, or for a
+    /// sign-up code's pair, made before its row exists.
     #[serde(default)]
     pub account_id: Option<String>,
     /// sha256 of the access token whose sign-in created the row: the one token minted before the

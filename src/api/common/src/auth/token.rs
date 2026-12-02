@@ -638,7 +638,6 @@ mod tests {
                 Some(iat),
                 None,
                 None,
-                None,
                 "/config/redirect",
             )
         };

@@ -8223,6 +8223,7 @@ dependencies = [
  "ingester",
  "itertools 0.14.0",
  "jsonschema 0.38.1",
+ "jsonwebtoken",
  "lettre",
  "log",
  "mime",

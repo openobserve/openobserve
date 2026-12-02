@@ -4289,6 +4289,13 @@
       "verifyAndJoin": "Verify and join",
       "joined": "You joined {org}"
     },
+    "ssoSignUpCode": {
+      "title": "Confirm your email",
+      "body": "We've sent a 6-digit code to {email}. Enter it to confirm your email and finish signing up.",
+      "footnote": "No email? Check your spam folder, or send a new code.",
+      "successTitle": "Email confirmed",
+      "successBody": "Continue to finish signing up."
+    },
     "openObserveLogoAlt": "OpenObserve Logo",
     "getStartedBannerMessage": "Try OpenObserve today for more efficient and performant observability.",
     "getStartedBannerAlt": "Get Started Banner",

@@ -28,9 +28,9 @@ vi.mock("@/services/ssoCode", () => ({
 const t = i18n.global.t;
 const store = createStore({ state: { zoConfig: { sso_link_lifetime_minutes: 15 } } });
 
-const mountPage = (mode: "code" | "admin" = "code") =>
+const mountPage = (mode: "code" | "admin" = "code", signUp = false) =>
   mount(SsoCodeCheck, {
-    props: { mode, hint: "a•••e@acme.io" },
+    props: { mode, hint: "a•••e@acme.io", signUp },
     global: { plugins: [i18n, store] },
     attachTo: document.body,
   });
@@ -149,11 +149,19 @@ describe("SsoCodeCheck", () => {
     expect(verify).not.toHaveBeenCalled();
   });
 
-  it("says a way to sign in was added on success and continues", async () => {
+  it.each([
+    ["a new way to sign in", false, "login.ssoCode"],
+    ["a first sign-up", true, "login.ssoSignUpCode"],
+  ] as const)("words %s by its purpose, and continues on success", async (_name, signUp, set) => {
     verify.mockResolvedValue({ data: { status: "ok" } });
-    const wrapper = mountPage();
+    const wrapper = mountPage("code", signUp);
+    for (const key of ["title", "footnote"] as const) {
+      expect(wrapper.text()).toContain(t(`${set}.${key}`));
+    }
+    expect(wrapper.text()).toContain(t(`${set}.body`, { email: "a•••e@acme.io" }));
     await typeCode(wrapper, "482913");
-    expect(wrapper.text()).toContain(t("login.ssoCode.successTitle"));
+    expect(wrapper.text()).toContain(t(`${set}.successTitle`));
+    expect(wrapper.text()).toContain(t(`${set}.successBody`));
     await wrapper.find('[data-test="sso-code-continue"]').trigger("click");
     expect(wrapper.emitted("continue")).toHaveLength(1);
   });
@@ -168,10 +176,12 @@ describe("SsoCodeCheck", () => {
 
   it("names no sign-in method and leaves no placeholder on any of its pages", async () => {
     verify.mockResolvedValue({ data: { status: "ok" } });
-    const code = mountPage();
-    const pages = [code.text(), mountPage("admin").text()];
+    const [code, signUp] = [mountPage(), mountPage("code", true)];
+    const pages = [code.text(), signUp.text(), mountPage("admin").text()];
     await typeCode(code, "482913");
     pages.push(code.text());
+    await typeCode(signUp, "482913");
+    pages.push(signUp.text());
     for (const text of pages) expect(text).not.toMatch(/[{}]/);
   });
 });

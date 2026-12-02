@@ -93,6 +93,7 @@ pub async fn process_token(
     ),
     access_token: &str,
     path: &str,
+    invite: Option<&db::sso_invite_proof::CarriedProof>,
 ) -> Result<Option<(bool, bool)>, anyhow::Error> {
     let dec_token = res.1.unwrap();
 
@@ -139,12 +140,16 @@ pub async fn process_token(
     // The id of the row a sign-up creates is fixed here, so its first binding names that row.
     let sign_up = config::ider::ksuid();
     let token_sha256 = db::sso_binding::token_sha256(access_token);
+    let claim = sso_binding::SignUpClaim {
+        id: &sign_up,
+        token_sha256: &token_sha256,
+        invite,
+    };
     sso_binding::bind_or_check(
         &user_email,
         subject.as_ref(),
         iat,
-        Some(sign_up.as_str()),
-        Some(token_sha256.as_str()),
+        Some(claim),
         entry.as_ref(),
         path,
     )
@@ -2030,6 +2035,7 @@ mod tests {
             (validation_response, Some(token_data)),
             "t",
             "/config/redirect",
+            None,
         )
         .await
         .unwrap();
@@ -2253,7 +2259,7 @@ mod tests {
                 claims,
             };
             let retry = (validation.clone(), Some(token.clone()));
-            let err = process_token((validation, Some(token)), "t", "/config/redirect")
+            let err = process_token((validation, Some(token)), "t", "/config/redirect", None)
                 .await
                 .unwrap_err();
             assert_eq!(
@@ -2276,7 +2282,7 @@ mod tests {
                 openobserve_core::sign_in_methods::allow_identity(&token_email, &identity, kind)
                     .await
                     .unwrap();
-                let signed_in = process_token(retry, "t", "/config/redirect").await;
+                let signed_in = process_token(retry, "t", "/config/redirect", None).await;
                 assert!(
                     matches!(signed_in, Ok(None)),
                     "{token_email}: {signed_in:?}"
@@ -2433,7 +2439,8 @@ mod tests {
                 header: jsonwebtoken::Header::default(),
                 claims,
             };
-            let signed_in = process_token((validation, Some(token)), "t", "/config/redirect").await;
+            let signed_in =
+                process_token((validation, Some(token)), "t", "/config/redirect", None).await;
             assert_eq!(signed_in.is_ok(), want_ok, "{name}: {signed_in:?}");
 
             let row = infra::table::users::find_by_email(&email).await.unwrap();
@@ -2549,7 +2556,7 @@ mod tests {
             header: jsonwebtoken::Header::default(),
             claims,
         };
-        let err = process_token((validation, Some(token)), "t", "/config/redirect")
+        let err = process_token((validation, Some(token)), "t", "/config/redirect", None)
             .await
             .unwrap_err();
         assert_eq!(

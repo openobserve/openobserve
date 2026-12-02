@@ -101,6 +101,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else-if="ssoCodePage"
         :mode="ssoCodePage.mode"
         :hint="ssoCodePage.hint"
+        :sign-up="ssoCodePage.signUp"
         @continue="continueAfterCode"
         @back="backToLogin"
       />
@@ -311,7 +312,7 @@ export default defineComponent({
       const mode =
         ssoError.value === "check_email" ? "code" : ssoError.value === "ask_admin" ? "admin" : null;
       if (!mode) return null;
-      return { mode, hint: queryText("hint") } as const;
+      return { mode, hint: queryText("hint"), signUp: queryText("purpose") === "sign_up" } as const;
     });
     const ssoSignInFailed = computed(() => ssoError.value !== undefined && !ssoCodePage.value);
     // The one refusal named here: it states the domain rule and never whether an account exists.
@@ -401,7 +402,7 @@ export default defineComponent({
     };
 
     const continueAfterCode = () => {
-      if (ssoCodePage.value) rememberAddedSignIn();
+      if (ssoCodePage.value && !ssoCodePage.value.signUp) rememberAddedSignIn();
       void loginWithSSo(queryText("connector") || undefined);
     };
 

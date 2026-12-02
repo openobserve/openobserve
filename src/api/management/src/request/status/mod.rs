@@ -71,6 +71,7 @@ use {
     axum::{Extension, http::HeaderMap},
     common::utils::jwt::{TokenPurpose, verify_dex_token},
     config::{axum::middlewares::RealIp, utils::time::now_micros},
+    db::sso_invite_proof::CarriedProof,
     o2_dex::{
         config::{get_config as get_dex_config, refresh_config as refresh_dex_config},
         meta::auth::PreLoginData,
@@ -145,6 +146,8 @@ const LOGIN_STATE_COOKIE: &str = "o2_login_state";
 const LOGIN_STATE_HOST_COOKIE: &str = "__Host-o2_login_state";
 #[cfg(feature = "enterprise")]
 const LOGIN_STATE_MAX_AGE_SECS: i64 = 600;
+/// The header a browser starting a sign-in sends its invitation email's proof in.
+pub const INVITE_PROOF_HEADER: &str = "o2-invite-proof";
 // Bounds the IdP exchange of a refresh; nothing in the database is held while it runs.
 #[cfg(feature = "enterprise")]
 const RENEWAL_EXCHANGE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -162,6 +165,8 @@ enum LoginStateFailure {
 struct LoginState {
     verifier: String,
     expires_at_us: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    invite: Option<CarriedProof>,
 }
 
 #[derive(Serialize, serde::Deserialize, ToSchema)]
@@ -1389,8 +1394,8 @@ pub async fn redirect(
     let state_cookie = cookies
         .get(login_state_cookie_name(&get_config()))
         .map(|c| c.value());
-    let verifier = match validate_login_state(query.get("state"), state_cookie).await {
-        Ok(verifier) => verifier,
+    let (verifier, invite) = match validate_login_state(query.get("state"), state_cookie).await {
+        Ok(taken) => taken,
         Err(failure) => {
             let response = login_state_failure_response(failure, &get_config());
             let reason = match failure {
@@ -1476,8 +1481,13 @@ pub async fn redirect(
                         "is_valid": res.0.is_valid,
                     }))
                     .unwrap();
-                    let url_params = match process_token(res, &access_token, "/config/redirect")
-                        .await
+                    let url_params = match process_token(
+                        res,
+                        &access_token,
+                        "/config/redirect",
+                        invite.as_ref(),
+                    )
+                    .await
                     {
                         Ok(v) => v.map(|(new_user, pending_invites)| {
                             format!("&new_user_login={new_user}&pending_invites={pending_invites}")
@@ -1584,23 +1594,25 @@ pub async fn redirect(
 }
 
 #[cfg(feature = "enterprise")]
-pub async fn dex_login() -> impl IntoResponse {
+pub async fn dex_login(headers: HeaderMap) -> impl IntoResponse {
     if block_feature_for_report_failure().await {
         return common::meta::http::HttpResponse::internal_error(
             "feature blocked due to usage reporting failure",
         );
     }
 
-    dex_login_saved_response(start_dex_login().await)
+    dex_login_saved_response(start_dex_login(carried_invite(&headers)).await)
 }
 
-/// Starts a Dex sign-in: its PKCE verifier is stored under the login `state` for 600 s.
+/// Starts a Dex sign-in: its PKCE verifier, and the invitation email's proof when the browser
+/// sent one, are stored under the login `state` for 600 s.
 #[cfg(feature = "enterprise")]
-pub async fn start_dex_login() -> Result<PreLoginData, anyhow::Error> {
+pub async fn start_dex_login(invite: Option<CarriedProof>) -> Result<PreLoginData, anyhow::Error> {
     let login = get_dex_login();
     let saved = json::to_string(&LoginState {
         verifier: login.code_verifier.clone(),
         expires_at_us: now_micros() + LOGIN_STATE_MAX_AGE_SECS * 1_000_000,
+        invite,
     })?;
     openobserve_core::kv::set(PKCE_STATE_ORG, &login.state, saved.into()).await?;
     Ok(login)
@@ -2068,7 +2080,7 @@ fn classify_login_state(
     cookie: Option<&str>,
     saved: Result<Option<&[u8]>, ()>,
     now_us: i64,
-) -> Result<String, LoginStateFailure> {
+) -> Result<(String, Option<CarriedProof>), LoginStateFailure> {
     let Some(state) = state else {
         return Err(LoginStateFailure::Invalid {
             clear_cookie: false,
@@ -2082,7 +2094,7 @@ fn classify_login_state(
     match saved {
         Ok(Some(value)) => match json::from_slice::<LoginState>(value) {
             Ok(saved) if !saved.verifier.is_empty() && saved.expires_at_us > now_us => {
-                Ok(saved.verifier)
+                Ok((saved.verifier, saved.invite))
             }
             // Expired, verifier-less and pre-PKCE plain-state rows are never usable.
             _ => Err(LoginStateFailure::Invalid { clear_cookie: true }),
@@ -2174,7 +2186,6 @@ async fn refresh_binding_refusal(
         subject.as_ref(),
         iat,
         None,
-        None,
         entry.as_ref(),
         "/config/dex_refresh",
     )
@@ -2198,11 +2209,26 @@ fn dex_login_saved_response(login: Result<PreLoginData, anyhow::Error>) -> Respo
     }
 }
 
+/// The invitation email's proof a browser sends as `invite:secret` when it starts a sign-in;
+/// anything malformed is dropped, so that sign-in proves its email the usual way.
+#[cfg(feature = "enterprise")]
+fn carried_invite(headers: &HeaderMap) -> Option<CarriedProof> {
+    let value = headers.get(INVITE_PROOF_HEADER)?.to_str().ok()?;
+    let (invite_token, secret) = value.split_once(':')?;
+    let alnum = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric());
+    (alnum(invite_token) && invite_token.len() <= 64 && alnum(secret) && secret.len() == 43).then(
+        || CarriedProof {
+            invite_token: invite_token.to_string(),
+            secret: secret.to_string(),
+        },
+    )
+}
+
 #[cfg(feature = "enterprise")]
 async fn validate_login_state(
     state: Option<&String>,
     cookie: Option<&str>,
-) -> Result<String, LoginStateFailure> {
+) -> Result<(String, Option<CarriedProof>), LoginStateFailure> {
     let Some(state) = state else {
         return Err(LoginStateFailure::Invalid {
             clear_cookie: false,
@@ -2226,21 +2252,21 @@ async fn validate_login_state(
             return Err(LoginStateFailure::StoreFailure);
         }
     };
-    let verifier = classify_login_state(Some(state), cookie, Ok(saved.as_deref()), now_micros())
+    let taken = classify_login_state(Some(state), cookie, Ok(saved.as_deref()), now_micros())
         .inspect_err(|_| {
             log::warn!(
                 "[SSO] login callback refused: its saved login state is missing, expired or from an older version"
             );
         })?;
     // Only the callback whose delete removes the row goes on, so a replayed state is refused.
-    let taken = openobserve_core::kv::compare_and_delete(
+    let removed = openobserve_core::kv::compare_and_delete(
         PKCE_STATE_ORG,
         state,
         saved.as_deref().unwrap_or_default(),
     )
     .await;
-    match taken {
-        Ok(true) => Ok(verifier),
+    match removed {
+        Ok(true) => Ok(taken),
         Ok(false) => Err(LoginStateFailure::Invalid { clear_cookie: true }),
         Err(error) => {
             log::error!("failed to take login state: {error}");
@@ -3138,6 +3164,16 @@ mod tests {
         let (live, expired) = (row("v", now + 1), row("v", now));
         let no_verifier = format!(r#"{{"expires_at_us":{}}}"#, now + 1);
         let empty_verifier = row("", now + 1);
+        let carried = CarriedProof {
+            invite_token: "tok".into(),
+            secret: "s".repeat(43),
+        };
+        let with_invite = json::to_string(&LoginState {
+            verifier: "v".into(),
+            expires_at_us: now + 1,
+            invite: Some(carried.clone()),
+        })
+        .unwrap();
         let unusable = || Err(LoginStateFailure::Invalid { clear_cookie: true });
         for (callback, cookie, saved, expected) in [
             (
@@ -3198,7 +3234,13 @@ mod tests {
                 Some(state),
                 Some(state),
                 Ok(Some(live.as_bytes())),
-                Ok("v".to_string()),
+                Ok(("v".to_string(), None)),
+            ),
+            (
+                Some(state),
+                Some(state),
+                Ok(Some(with_invite.as_bytes())),
+                Ok(("v".to_string(), Some(carried.clone()))),
             ),
             (
                 Some(state),

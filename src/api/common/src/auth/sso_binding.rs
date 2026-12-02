@@ -38,6 +38,8 @@ pub struct LinkRequired {
     pub subject_kind: SubjectKind,
     /// The `users.id` the decision was made for; the link binds only while the row keeps it.
     pub account_id: String,
+    /// A first sign-up: no row holds the email yet, and `account_id` is the id it will get.
+    pub sign_up: bool,
 }
 
 impl std::fmt::Display for LinkRequired {
@@ -88,6 +90,8 @@ pub enum LoginAction {
         confirms_remap: bool,
     },
     Link,
+    /// A first sign-up that goes on only after the emailed code; nothing is written.
+    ConfirmSignUp,
     Refuse(SsoRefusal),
     /// Move `old` to `binding`: the same row and connector under the subject form the policy names.
     Rewrite {
@@ -118,6 +122,8 @@ pub struct LoginFacts<'a> {
     pub domain: &'a DomainAuthority,
     /// The row is a native account that signs in with a password.
     pub password_row: bool,
+    /// The sign-in carries its invitation email's unspent proof for this email.
+    pub invite_proven: bool,
 }
 
 /// Who speaks for an email's domain at sign-in.
@@ -216,6 +222,16 @@ pub enum RefusedNote {
     Keep,
 }
 
+/// What a sign-in that may create the account brings: the id its row gets, the sha256 of its
+/// access token, and its invitation email's proof when the browser holds one.
+#[cfg(feature = "enterprise")]
+#[derive(Clone, Copy)]
+pub struct SignUpClaim<'a> {
+    pub id: &'a str,
+    pub token_sha256: &'a str,
+    pub invite: Option<&'a db::sso_invite_proof::CarriedProof>,
+}
+
 /// A sign-in's claims, decided under the email's lock and, for a write, under the locks it needs.
 #[cfg(feature = "enterprise")]
 #[derive(Clone, Copy)]
@@ -223,8 +239,7 @@ struct SignIn<'a> {
     email: &'a str,
     subject: Option<&'a DexSubject>,
     iat: Option<i64>,
-    sign_up_id: Option<&'a str>,
-    token_sha256: Option<&'a str>,
+    sign_up: Option<SignUpClaim<'a>>,
     entry: Option<&'a ConnectorPolicy>,
     path: &'a str,
 }
@@ -329,8 +344,7 @@ pub async fn bind_or_check(
     email: &str,
     subject: Option<&DexSubject>,
     iat: Option<i64>,
-    sign_up_id: Option<&str>,
-    token_sha256: Option<&str>,
+    sign_up: Option<SignUpClaim<'_>>,
     entry: Option<&ConnectorPolicy>,
     path: &str,
 ) -> anyhow::Result<()> {
@@ -341,8 +355,7 @@ pub async fn bind_or_check(
         email,
         subject,
         iat,
-        sign_up_id,
-        token_sha256,
+        sign_up,
         entry,
         path,
     };
@@ -796,9 +809,12 @@ fn decide_for_row(facts: &LoginFacts<'_>, now: i64) -> LoginAction {
             // Decided with no other pair of the account: one another region decided at the same
             // time makes a conflict both regions see once replication lands.
             let first = !live_other;
+            let signs_up = !pending && account.is_none() && !live_other;
             if proof == LinkDecision::Proven {
                 write(fresh(BindMethod::Domain, first), revision, pending)
-            } else if !pending && account.is_none() && !live_other {
+            } else if signs_up && facts.smtp_enabled && !sign_up_proven(facts, now) {
+                LoginAction::ConfirmSignUp
+            } else if signs_up {
                 write(fresh(BindMethod::SignUp, first), revision, false)
             } else if account.is_some() && unbound {
                 write(fresh(BindMethod::Sighting, first), revision, false)
@@ -809,6 +825,41 @@ fn decide_for_row(facts: &LoginFacts<'_>, now: i64) -> LoginAction {
             }
         }
     }
+}
+
+/// Whether a sign-in's invitation still proves its email: its proof is unspent and its invite is
+/// pending, as accepting it requires; a failed read proves nothing.
+#[cfg(feature = "cloud")]
+async fn invite_proves(carried: &db::sso_invite_proof::CarriedProof, email: &str) -> bool {
+    let now = config::utils::time::now_micros();
+    if !db::sso_invite_proof::proves(carried, email, now).await {
+        return false;
+    }
+    let token = &carried.invite_token;
+    match openobserve_core::organization::pending_invitation(email, token).await {
+        Ok(_) => true,
+        Err(e) => {
+            log::info!("[SSO] {email}'s invitation no longer proves the email: {e}");
+            false
+        }
+    }
+}
+
+#[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+async fn invite_proves(_carried: &db::sso_invite_proof::CarriedProof, _email: &str) -> bool {
+    false
+}
+
+/// A first sign-up's email is proven by its invitation email, or by the sign-up code this
+/// identity redeemed: a provisional link pair naming no account, unlike any account's link.
+fn sign_up_proven(facts: &LoginFacts<'_>, now: i64) -> bool {
+    let redeemed = facts.pair.is_some_and(|(held, _)| {
+        held.email == facts.email
+            && held.bind_method == BindMethod::Link
+            && held.account_id.is_none()
+            && db::sso_binding::settling(held, now)
+    });
+    facts.invite_proven || redeemed
 }
 
 /// A pair a sign-in wrote bound whose history it never recorded: its settle failed or crashed, so
@@ -1379,14 +1430,14 @@ async fn decide_and_bind(sign_in: &SignIn<'_>, locks: Locks) -> anyhow::Result<(
         email,
         subject,
         iat,
-        sign_up_id,
-        token_sha256,
+        sign_up,
         entry,
         path,
     } = *sign_in;
     if subject.is_some_and(is_exchange) {
         return Ok(());
     }
+    let sign_up_id = sign_up.map(|claim| claim.id);
     let email = db::sso_binding::normalize_email(email);
     let connector = subject.map(|s| s.connector.as_str());
     let refuse = |refusal: SsoRefusal| -> anyhow::Result<()> {
@@ -1421,6 +1472,13 @@ async fn decide_and_bind(sign_in: &SignIn<'_>, locks: Locks) -> anyhow::Result<(
     let created_at = row.as_ref().map(|row| row.created_at);
     let decided = row.as_ref().map(|row| row.id.clone());
     check_token_age(&email, connector, iat, created_at, || false, path)?;
+    let smtp_enabled = config::meta::sso::email_links_available();
+    // Read only where it can matter: a sign-up that would otherwise wait for the emailed code.
+    let invite = sign_up.and_then(|claim| claim.invite);
+    let invite_proven = match invite {
+        Some(carried) if smtp_enabled && row.is_none() => invite_proves(carried, &email).await,
+        _ => false,
+    };
     let facts = LoginFacts {
         email: &email,
         identity: &identity,
@@ -1430,10 +1488,11 @@ async fn decide_and_bind(sign_in: &SignIn<'_>, locks: Locks) -> anyhow::Result<(
         pair: pair.as_ref().map(|(b, rev)| (b, *rev)),
         account_id: row.as_ref().map(|row| row.id.as_str()),
         sign_up_id,
-        sign_up_token: token_sha256,
-        smtp_enabled: config::meta::sso::email_links_available(),
+        sign_up_token: sign_up.map(|claim| claim.token_sha256),
+        smtp_enabled,
         domain: &domain,
         password_row,
+        invite_proven,
     };
     let trusted = db::sso_binding::cache_ready();
     let (binding, pair_revision, confirms_remap) =
@@ -1463,6 +1522,21 @@ async fn decide_and_bind(sign_in: &SignIn<'_>, locks: Locks) -> anyhow::Result<(
                     identity,
                     subject_kind,
                     account_id: row.id,
+                    sign_up: false,
+                }
+                .into());
+            }
+            LoginAction::ConfirmSignUp => {
+                log_refusal(&email, connector, path, SsoRefusal::LinkPending);
+                let Some(id) = sign_up_id else {
+                    return Err(SsoRefusal::LinkPending.into());
+                };
+                return Err(LinkRequired {
+                    email,
+                    identity,
+                    subject_kind,
+                    account_id: id.to_string(),
+                    sign_up: true,
                 }
                 .into());
             }
@@ -2113,6 +2187,7 @@ mod tests {
         Accept,
         Write(BindingState, BindMethod),
         Link,
+        ConfirmSignUp,
         Refuse(SsoRefusal),
         Rewrite(SubjectKind),
         Settle(Vec<String>),
@@ -2367,6 +2442,7 @@ mod tests {
                 sign_up_token: Some("h"),
                 smtp_enabled: false,
                 password_row: false,
+                invite_proven: false,
                 domain: &DomainAuthority::Policy,
             };
             let got = match decide_login(&facts, 9) {
@@ -2389,6 +2465,7 @@ mod tests {
                     Want::Write(binding.state, binding.bind_method)
                 }
                 LoginAction::Link => Want::Link,
+                LoginAction::ConfirmSignUp => Want::ConfirmSignUp,
                 LoginAction::Refuse(refusal) => Want::Refuse(refusal),
                 LoginAction::Rewrite { old, binding } => {
                     assert_eq!(old.identity.connector_id, binding.identity.connector_id);
@@ -2398,6 +2475,60 @@ mod tests {
                 LoginAction::Settle { retire } => {
                     Want::Settle(retire.into_iter().map(|i| i.connector_id).collect())
                 }
+            };
+            assert_eq!(got, want, "{name}");
+        }
+        // With SMTP a first sign-up waits for the emailed code unless its invitation email or a
+        // code it redeemed proved the email; a domain's bound connector is in the next table.
+        let redeemed = no_id(binding(EMAIL, &google, Provisional, Link));
+        let max_age = i64::try_from(db::sso_binding::PROVISIONAL_MAX_AGE.as_micros()).unwrap();
+        let expired = Binding {
+            updated_at: 9 - max_age,
+            ..redeemed.clone()
+        };
+        let expired_held = CachedBindings {
+            bindings: vec![expired.clone()],
+            ..Default::default()
+        };
+        let redeemed_held = CachedBindings {
+            bindings: vec![redeemed.clone()],
+            ..Default::default()
+        };
+        let (unsettled, linked) = (held(Provisional, Link), held(Bound, Link));
+        #[rustfmt::skip]
+        let sign_ups = [
+            ("a first sign-up, no SMTP", &none, None, false, false, Want::Write(Bound, SignUp)),
+            ("a first sign-up waits for the emailed code", &none, None, true, false, Want::ConfirmSignUp),
+            ("a first sign-up from its invitation email", &none, None, true, true, Want::Write(Bound, SignUp)),
+            ("the sign-in after its sign-up code was redeemed", &redeemed_held, Some(redeemed), true, false, Want::Write(Bound, SignUp)),
+            ("a sign-up code redeemed too long ago proves nothing", &expired_held, Some(expired), true, false, Want::ConfirmSignUp),
+            ("a pair left by a deleted account proves nothing", &bound, Some(same(Bound)), true, false, Want::ConfirmSignUp),
+            ("a deleted account's linked pair proves nothing", &linked, Some(binding(EMAIL, &google, Bound, Link)), true, false, Want::ConfirmSignUp),
+            ("a deleted account's unsettled link proves nothing", &unsettled, Some(binding(EMAIL, &google, Provisional, Link)), true, false, Want::ConfirmSignUp),
+        ];
+        for (name, current, pair, smtp, invite, want) in sign_ups {
+            let facts = LoginFacts {
+                email: EMAIL,
+                identity: &google,
+                subject_kind: SubjectKind::Upstream,
+                entry: policies.get("google"),
+                current,
+                pair: pair.as_ref().map(|b| (b, 7)),
+                account_id: None,
+                sign_up_id: Some("signup"),
+                sign_up_token: Some("h"),
+                smtp_enabled: smtp,
+                password_row: false,
+                invite_proven: invite,
+                domain: &DomainAuthority::Policy,
+            };
+            let got = match decide_login(&facts, 9) {
+                LoginAction::Write { binding, .. } => {
+                    assert_eq!(binding.account_id.as_deref(), Some("signup"), "{name}");
+                    Want::Write(binding.state, binding.bind_method)
+                }
+                LoginAction::ConfirmSignUp => Want::ConfirmSignUp,
+                other => panic!("{name}: {other:?}"),
             };
             assert_eq!(got, want, "{name}");
         }
@@ -2413,6 +2544,7 @@ mod tests {
             sign_up_token: None,
             smtp_enabled: false,
             password_row: false,
+            invite_proven: false,
             domain: &DomainAuthority::Policy,
         };
         assert_eq!(
@@ -2480,6 +2612,7 @@ mod tests {
                 sign_up_token: Some("h"),
                 smtp_enabled: true,
                 password_row: false,
+                invite_proven: false,
                 domain: &domain,
             };
             let got = match decide_login(&facts, 9) {
@@ -2488,6 +2621,7 @@ mod tests {
                     Want::Write(binding.state, binding.bind_method)
                 }
                 LoginAction::Link => Want::Link,
+                LoginAction::ConfirmSignUp => Want::ConfirmSignUp,
                 LoginAction::Refuse(refusal) => Want::Refuse(refusal),
                 LoginAction::Rewrite { old, binding } => {
                     assert_eq!(old.identity.connector_id, binding.identity.connector_id);
@@ -2570,6 +2704,7 @@ mod tests {
             sign_up_token: None,
             smtp_enabled: false,
             password_row: false,
+            invite_proven: false,
             domain: &DomainAuthority::Policy,
         };
         assert_eq!(
@@ -2615,6 +2750,7 @@ mod tests {
             identity: identity("google", "g2"),
             subject_kind: SubjectKind::Upstream,
             account_id: "acct".into(),
+            sign_up: false,
         };
         #[rustfmt::skip]
         let cases: Vec<NoteCase<'_>> = vec![
@@ -2832,6 +2968,7 @@ mod tests {
                         sign_up_token: None,
                         smtp_enabled: false,
                         password_row: false,
+                        invite_proven: false,
                         domain: &DomainAuthority::Policy,
                     };
                     let next = decide_login(&facts, config::utils::time::now_micros());
@@ -2978,6 +3115,7 @@ mod tests {
                         sign_up_token: None,
                         smtp_enabled: false,
                         password_row: false,
+                        invite_proven: false,
                         domain: &domain,
                     };
                     match decide_under(&facts, locks, 9, true)? {
@@ -3008,6 +3146,7 @@ mod tests {
             sign_up_token: None,
             smtp_enabled: false,
             password_row: false,
+            invite_proven: false,
             domain: &DomainAuthority::Policy,
         };
         for (name, trusted, want) in [
@@ -3114,6 +3253,7 @@ mod tests {
                     smtp_enabled: smtp,
                     domain: &DomainAuthority::Policy,
                     password_row: true,
+                    invite_proven: false,
                 };
                 let got = match decide_login(&facts, 9) {
                     LoginAction::Accept => Want::Accept,
@@ -3162,6 +3302,7 @@ mod tests {
             sign_up_token: None,
             smtp_enabled: false,
             password_row: false,
+            invite_proven: false,
             domain: &DomainAuthority::Policy,
         };
         assert!(matches!(

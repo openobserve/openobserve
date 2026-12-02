@@ -56,6 +56,17 @@ export function heldInviteProof(invite: string): string | null {
   }
 }
 
+/** The held proof as `invite:proof`, which an SSO sign-in this tab starts carries to the server. */
+export function carriedInviteProof(): string | null {
+  try {
+    const held = JSON.parse(window.sessionStorage.getItem(STORAGE_ITEM) ?? "null");
+    const whole = typeof held?.invite === "string" && typeof held.proof === "string";
+    return whole ? `${held.invite}:${held.proof}` : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Accept spends the proof, so it is dropped once an invite is accepted. */
 export function dropInviteProof(): void {
   try {

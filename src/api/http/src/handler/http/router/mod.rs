@@ -162,6 +162,7 @@ pub fn cors_layer() -> CorsLayer {
             header::HeaderName::from_static("last-event-id"),
             // The public dashboard viewer polls conditionally.
             header::IF_NONE_MATCH,
+            header::HeaderName::from_static(status::INVITE_PROOF_HEADER),
         ])
         // Its validator, poll hint and clock source, unreadable cross-origin unless exposed.
         .expose_headers([header::ETAG, header::RETRY_AFTER, header::DATE])

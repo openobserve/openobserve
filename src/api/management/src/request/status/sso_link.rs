@@ -13,8 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The emailed code that proves an existing account owns a new SSO identity, and the one page
-//! every refused SSO sign-in lands on. A matched code binds the identity; it never mints a session.
+//! The emailed code that proves a new SSO identity's email, for an existing account or a first
+//! sign-up, and the one page every refused SSO sign-in lands on. A code never mints a session.
 
 use std::time::Duration;
 
@@ -41,7 +41,7 @@ use openobserve_api_common::auth::{
     },
     sso_identity::SsoRefusal,
 };
-use openobserve_core::sso_mail::{AddedHow, CodeMail};
+use openobserve_core::sso_mail::{AddedHow, CodeFor, CodeMail};
 use serde::{Deserialize, Serialize};
 
 use crate::request::{LoginFailure, audit_login_failure};
@@ -68,6 +68,8 @@ const INVITE_ROUTE: (&str, &str, StatusCode) = (
 pub const CHECK_EMAIL: &str = "check_email";
 /// The `sso_error` of the page shown while email cannot carry a code.
 pub const ASK_ADMIN: &str = "ask_admin";
+/// The `purpose` of a code page that finishes a first sign-up, so it words the code that way.
+pub const SIGN_UP: &str = "sign_up";
 
 /// What asking for a code did; only `Sent` emailed one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,9 +129,17 @@ pub async fn link_pending_response(
     required: &LinkRequired,
     cookies: &CookieJar,
 ) -> Response {
-    let purpose = LinkPurpose::Link {
-        identity: required.identity.clone(),
-        subject_kind: required.subject_kind,
+    let (identity, subject_kind) = (required.identity.clone(), required.subject_kind);
+    let purpose = if required.sign_up {
+        LinkPurpose::SignUp {
+            identity,
+            subject_kind,
+        }
+    } else {
+        LinkPurpose::Link {
+            identity,
+            subject_kind,
+        }
     };
     let connector = required.identity.connector_id.clone();
     refused_page(
@@ -343,6 +353,9 @@ async fn refused_page(
         Some((account_id, purpose, note)) => (account_id, purpose, Some(note)),
         None => ("", LinkPurpose::Refused, None),
     };
+    // No account holds a sign-up's email, so there is nothing for an admin to allow.
+    let sign_up = matches!(purpose, LinkPurpose::SignUp { .. });
+    let note = note.filter(|_| !sign_up);
     // Held with email off too, so a resend answers alike whether or not a code was owed.
     let ask = Ask {
         email: &email,
@@ -357,7 +370,7 @@ async fn refused_page(
     let page = if email_off { ASK_ADMIN } else { CHECK_EMAIL };
     let lifetime = link_times(conf.common.sso_link_lifetime_minutes, 0).cookie_max_age_secs;
     let mut response = super::sign_in_failed_redirect(&conf, true);
-    if let Some(location) = code_page_url(&conf, started, page, &email, connector) {
+    if let Some(location) = code_page_url(&conf, started, page, &email, connector, sign_up) {
         if let Ok(location) = location.parse() {
             response.headers_mut().insert(header::LOCATION, location);
         }
@@ -411,13 +424,16 @@ async fn org_name(org_id: &str) -> String {
 
 /// The login page in the state `page` names; the email is masked, so the address never travels
 /// in a URL.
-fn page_url(conf: &Config, page: &str, email: &str, connector: &str) -> String {
-    let query = url::form_urlencoded::Serializer::new(String::new())
+fn page_url(conf: &Config, page: &str, email: &str, connector: &str, sign_up: bool) -> String {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query
         .append_pair("sso_error", page)
         .append_pair("hint", &masked_email(email))
-        .append_pair("connector", connector)
-        .finish();
-    format!("{}?{query}", super::login_page_url(conf))
+        .append_pair("connector", connector);
+    if sign_up {
+        query.append_pair("purpose", SIGN_UP);
+    }
+    format!("{}?{}", super::login_page_url(conf), query.finish())
 }
 
 /// The code page a refused sign-in lands on; none when its ask was not stored, so the sign-in
@@ -428,8 +444,9 @@ fn code_page_url(
     page: &str,
     email: &str,
     connector: &str,
+    sign_up: bool,
 ) -> Option<String> {
-    (started != Started::Failed).then(|| page_url(conf, page, email, connector))
+    (started != Started::Failed).then(|| page_url(conf, page, email, connector, sign_up))
 }
 
 /// "a•••e@acme.io": the first and last letters only, with a fixed run of dots.
@@ -748,7 +765,13 @@ async fn code_account(ask: &mut Ask<'_>) -> anyhow::Result<Option<String>> {
     // A refusal reads the same rows, so it takes as long as an ask that gets a code.
     let current = db::sso_binding::load(ask.email).await?;
     let row = infra::table::users::get_id_by_email(ask.email).await?;
-    let same_row = row.as_deref() == Some(ask.account_id);
+    let sign_up = matches!(ask.purpose, LinkPurpose::SignUp { .. });
+    // A sign-up's code is for an email no row holds yet.
+    let same_row = if sign_up {
+        row.is_none()
+    } else {
+        row.as_deref() == Some(ask.account_id)
+    };
     let user = infra::table::users::find_by_email(ask.email).await?;
     let root = user.is_some_and(|user| user.is_root)
         || openobserve_core::sign_in_methods::is_root(ask.email);
@@ -763,7 +786,7 @@ async fn code_account(ask: &mut Ask<'_>) -> anyhow::Result<Option<String>> {
         ask.purpose = LinkPurpose::Refused;
         return Ok(None);
     }
-    Ok(current.account_key)
+    Ok(current.account_key.filter(|_| !sign_up))
 }
 
 /// Hands the code to a spawned send and answers at once, so a sign-in that gets a code answers
@@ -775,9 +798,10 @@ fn send_code(
     user_agent: &str,
     note: Option<LinkRequired>,
 ) -> Started {
-    let org_id = match &request.purpose {
-        LinkPurpose::Link { .. } => None,
-        LinkPurpose::Invite { org_id, .. } => Some(org_id.clone()),
+    let (org_id, sign_up) = match &request.purpose {
+        LinkPurpose::Link { .. } => (None, false),
+        LinkPurpose::SignUp { .. } => (None, true),
+        LinkPurpose::Invite { org_id, .. } => (Some(org_id.clone()), false),
         LinkPurpose::Refused => return Started::Held,
     };
     let email = request.email;
@@ -803,13 +827,18 @@ fn send_code(
                 Some(org_id) => Some(org_name(org_id).await),
                 None => None,
             };
+            let purpose = match org.as_deref() {
+                Some(org) => CodeFor::Join(org),
+                None if sign_up => CodeFor::SignUp,
+                None => CodeFor::NewMethod,
+            };
             let mail = CodeMail {
                 to: &email,
                 code: &code,
                 lifetime: &lifetime,
                 at,
                 user_agent: &user_agent,
-                org: org.as_deref(),
+                purpose,
             };
             let sent = openobserve_core::sso_mail::send_code(&mail).await;
             config::meta::sso::note_email_link_delivery(sent.is_ok());
@@ -983,6 +1012,18 @@ async fn apply_link(
             );
             Ok(super::login_page_url(conf))
         }
+        LinkPurpose::SignUp {
+            identity,
+            subject_kind,
+        } => {
+            bind_linked(request, identity, *subject_kind, now, agent).await?;
+            log::info!(
+                "[SSO] {} confirmed a sign-up through connector {} by the emailed code",
+                request.email,
+                identity.connector_id
+            );
+            Ok(super::login_page_url(conf))
+        }
         LinkPurpose::Invite {
             org_id,
             invite_token,
@@ -1029,7 +1070,9 @@ async fn bind_linked(
     let added = outcome.as_ref().is_ok_and(|added| *added);
     settle_refused_sign_in(outcome.map(drop), &request.email, identity, subject_kind).await?;
     // Told now, since a retry after a later step failed finds the identity bound and adds nothing.
-    if added {
+    // A sign-up has no other method to warn about.
+    let sign_up = matches!(request.purpose, LinkPurpose::SignUp { .. });
+    if added && !sign_up {
         let connector = &identity.connector_id;
         let agent = Some(agent);
         openobserve_core::sso_mail::notify_method_added(
@@ -1049,6 +1092,7 @@ async fn commit_link(
     now: i64,
 ) -> anyhow::Result<bool> {
     let email = request.email.as_str();
+    let sign_up = matches!(request.purpose, LinkPurpose::SignUp { .. });
     for _ in 0..LINK_ATTEMPTS {
         // Each attempt re-reads: an admin or the domain's org may have acted since it was sent.
         let (current, seen) = db::sso_binding::load_snapshot(email).await?;
@@ -1089,16 +1133,15 @@ async fn commit_link(
             rows: Default::default(),
             first: false,
             moved_to: None,
-            account_id: Some(account.clone()),
+            // A sign-up's pair names no account: no row exists until the sign-in after the code.
+            account_id: (!sign_up).then(|| account.clone()),
             created_at: now,
             updated_at: now,
         };
         let revision = pair.map(|(_, rev)| rev);
         // Re-read just before the commit: a code claimed before a delete and re-create names the
         // deleted row, never the new one.
-        if ensure_sso_user(email).await? != account {
-            anyhow::bail!("the account was re-created since the code was sent");
-        }
+        still_for(request, &account, &current, identity, now).await?;
         // A retire-all written just before the listing refuses on the re-read after it.
         let retired = |current: &CachedBindings| current.all_retired(&account);
         // The code proves this identity, so the others that raced it as first sightings go.
@@ -1118,7 +1161,12 @@ async fn commit_link(
         }
         let connector = &identity.connector_id;
         let reread = || domain_authority_of(email, connector, AuthorityRead::Primary);
-        if fresh && let Some(refusal) = settle_new_pair(&binding, &domain, reread).await? {
+        // A sign-up's pair stays provisional: it proves the code only to the sign-in that creates
+        // the account, and the sweeper deletes it when that sign-in never comes.
+        if fresh
+            && !sign_up
+            && let Some(refusal) = settle_new_pair(&binding, &domain, reread).await?
+        {
             anyhow::bail!("{refusal}: the domain was bound to another connector during the code");
         }
         return Ok(fresh);
@@ -1129,6 +1177,9 @@ async fn commit_link(
 /// The users row here of the account a code was issued for: a keyed code redeems in any region
 /// while its key is the live one, a legacy one only for the row it names.
 async fn linked_account(request: &LinkRequest, current: &CachedBindings) -> anyhow::Result<String> {
+    if matches!(request.purpose, LinkPurpose::SignUp { .. }) {
+        return Ok(request.account_id.clone());
+    }
     let Some(key) = &request.account_key else {
         return Ok(request.account_id.clone());
     };
@@ -1136,6 +1187,37 @@ async fn linked_account(request: &LinkRequest, current: &CachedBindings) -> anyh
         anyhow::bail!("the account was deleted since the code was sent");
     }
     ensure_sso_user(&request.email).await
+}
+
+/// Whether the code still proves what it was issued for: a link, the row it names; a sign-up, an
+/// email no row holds and no other identity holds, as a sign-up's decision requires.
+async fn still_for(
+    request: &LinkRequest,
+    account: &str,
+    current: &CachedBindings,
+    identity: &Identity,
+    now: i64,
+) -> anyhow::Result<()> {
+    if !matches!(request.purpose, LinkPurpose::SignUp { .. }) {
+        if ensure_sso_user(&request.email).await? != account {
+            anyhow::bail!("the account was re-created since the code was sent");
+        }
+        return Ok(());
+    }
+    if infra::table::users::get_id_by_email(&request.email)
+        .await?
+        .is_some()
+    {
+        anyhow::bail!("an account holds the email since the sign-up code was sent");
+    }
+    let other = current.bindings.iter().any(|b| {
+        let held = b.state.is_live() || db::sso_binding::settling(b, now);
+        held && b.identity != *identity
+    });
+    if other {
+        anyhow::bail!("another method holds the email since the sign-up code was sent");
+    }
+    Ok(())
 }
 
 /// The account a code proves, an SSO row or a password row that keeps its password; never root.
@@ -1200,6 +1282,32 @@ mod tests {
             .await
             .unwrap()
             .unwrap()
+    }
+
+    /// Emails `identity` a sign-up code for `email` at `at` and redeems it then.
+    async fn redeem_sign_up(email: &str, identity: &Identity, at: i64) -> anyhow::Result<String> {
+        let cookie = config::utils::rand::generate_random_string(43);
+        let row = LinkRequest {
+            email: email.to_string(),
+            purpose: LinkPurpose::SignUp {
+                identity: identity.clone(),
+                subject_kind: SubjectKind::Upstream,
+            },
+            cookie_hash: sha256::digest(&cookie),
+            account_id: format!("signup{at}"),
+            account_key: None,
+            created_at: at,
+            expires_at: at + 60_000_000,
+            used_at: None,
+            code_hash: Some(db::sso_link::code_hash(&cookie, "482913")),
+            tries: 0,
+            sends: vec![at],
+        };
+        assert!(db::sso_link::put(&row, None).await?);
+        let (verdict, matched) = check_code(&cookie, "482913", at).await?;
+        assert_eq!(verdict, CodeVerdict::Matched);
+        let (request, revision) = matched.unwrap();
+        redeem_claimed(&request, revision, at, &get_config(), "").await
     }
 
     fn ask<'a>(
@@ -1278,15 +1386,26 @@ mod tests {
         let mut conf = Config::default();
         conf.common.web_url = "https://o2.example".into();
         assert_eq!(
-            page_url(&conf, CHECK_EMAIL, "alice@acme.io", "github"),
+            page_url(&conf, CHECK_EMAIL, "alice@acme.io", "github", false),
             "https://o2.example/web/login?sso_error=check_email&hint=a%E2%80%A2%E2%80%A2%E2%80%A2e%40acme.io&connector=github"
+        );
+        assert_eq!(
+            page_url(&conf, CHECK_EMAIL, "alice@acme.io", "github", true),
+            "https://o2.example/web/login?sso_error=check_email&hint=a%E2%80%A2%E2%80%A2%E2%80%A2e%40acme.io&connector=github&purpose=sign_up"
         );
         for (started, shown) in [
             (Started::Held, true),
             (Started::Limited(1), true),
             (Started::Failed, false),
         ] {
-            let url = code_page_url(&conf, started, CHECK_EMAIL, "alice@acme.io", "github");
+            let url = code_page_url(
+                &conf,
+                started,
+                CHECK_EMAIL,
+                "alice@acme.io",
+                "github",
+                false,
+            );
             assert_eq!(url.is_some(), shown, "the code page after {started:?}");
         }
         let jar = |names: &[&'static str]| {
@@ -1686,6 +1805,101 @@ mod tests {
         }
     }
 
+    // A sign-up's code leaves a provisional pair and no row, and the sign-in it goes on to creates
+    // the account; a code whose sign-in never came holds the email only until its pair expires.
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn a_redeemed_sign_up_code_lets_its_next_sign_in_create_the_account() {
+        use common::meta::user::TokenValidationResponse;
+        use openobserve_api_common::auth::{
+            jwt::process_token,
+            sso_binding::{DomainAuthority, LoginAction, LoginFacts, decide_login, identity_for},
+            sso_identity::binding_subject,
+        };
+        use serde_json::Value;
+
+        let _ = infra::db::create_table().await;
+        let _ = infra::table::create_user_tables().await;
+        db::sso_binding::cache().await.unwrap();
+        let run = now_micros();
+        let email = format!("new@signup{run}.io");
+        let user_id = format!("new{run}");
+        let mut sub = vec![0x0a, user_id.len() as u8];
+        sub.extend(user_id.bytes());
+        sub.extend([0x12, 5]);
+        sub.extend(b"local");
+        let sub = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, sub);
+        let (identity, subject_kind) = identity_for(&binding_subject(&sub).unwrap(), None, &email);
+        let account = || infra::table::users::get_id_by_email(&email);
+        let max_age = i64::try_from(db::sso_binding::PROVISIONAL_MAX_AGE.as_micros()).unwrap();
+        let left_at = run - max_age - 1;
+        let left = google(&format!("left{run}"));
+        redeem_sign_up(&email, &left, left_at).await.unwrap();
+        let held = redeem_sign_up(&email, &identity, left_at + 1).await;
+        let held = held.unwrap_err().to_string();
+        assert!(held.contains("another method holds the email"), "{held}");
+        redeem_sign_up(&email, &identity, run).await.unwrap();
+        assert_eq!(
+            account().await.unwrap(),
+            None,
+            "no row until the next sign-in"
+        );
+        let current = db::sso_binding::load(&email).await.unwrap();
+        let (pair, revision) = db::sso_binding::get_pair(&identity).await.unwrap().unwrap();
+        assert_eq!(
+            (pair.state, pair.bind_method),
+            (BindingState::Provisional, BindMethod::Link)
+        );
+        let facts = LoginFacts {
+            email: &email,
+            identity: &identity,
+            subject_kind,
+            entry: None,
+            current: &current,
+            pair: Some((&pair, revision)),
+            account_id: None,
+            sign_up_id: Some("next"),
+            sign_up_token: Some("h"),
+            smtp_enabled: true,
+            domain: &DomainAuthority::Policy,
+            password_row: false,
+            invite_proven: false,
+        };
+        let LoginAction::Write { binding, .. } = decide_login(&facts, now_micros()) else {
+            panic!("the sign-in after the code writes its sign-up binding");
+        };
+        assert_eq!(binding.bind_method, BindMethod::SignUp);
+
+        let validation = TokenValidationResponse {
+            user_name: String::new(),
+            family_name: String::new(),
+            given_name: String::new(),
+            is_internal_user: false,
+            user_email: email.clone(),
+            is_valid: true,
+            user_role: None,
+        };
+        let claims = std::collections::HashMap::from([
+            ("email".to_string(), Value::String(email.clone())),
+            ("sub".to_string(), Value::String(sub)),
+            ("iat".to_string(), Value::from(run / 1_000_000)),
+        ]);
+        let token = jsonwebtoken::TokenData {
+            header: jsonwebtoken::Header::default(),
+            claims,
+        };
+        let signed_in = process_token((validation, Some(token)), "t", "/config/redirect", None);
+        let signed_in = signed_in.await;
+        assert!(matches!(signed_in, Ok(None)), "{signed_in:?}");
+        let row = account().await.unwrap();
+        assert!(row.is_some(), "the sign-in created the account");
+        let (made, _) = db::sso_binding::get_pair(&identity).await.unwrap().unwrap();
+        assert_eq!(
+            (made.state, made.bind_method, made.account_id),
+            (BindingState::Bound, BindMethod::SignUp, row)
+        );
+    }
+
     // Only a code that went out reads as emailed to the admin; an unsent one offers Allow.
     #[tokio::test]
     async fn a_sent_code_is_listed_with_its_send_time() {
@@ -1697,6 +1911,7 @@ mod tests {
                 identity: google(&format!("g-{sent}")),
                 subject_kind: SubjectKind::Upstream,
                 account_id: "acct".into(),
+                sign_up: false,
             };
             note_link(&required, sent).await;
         }

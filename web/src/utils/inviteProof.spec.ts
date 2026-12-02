@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { captureInviteProof, heldInviteProof } from "./inviteProof";
+import { captureInviteProof, carriedInviteProof, heldInviteProof } from "./inviteProof";
 
 const PROOF = "Ab3".repeat(14) + "x";
 const INVITE = "2aXk".repeat(6) + "abc";
@@ -31,6 +31,7 @@ describe("captureInviteProof", () => {
     const history = { state: null, replaceState: vi.fn() };
     captureInviteProof({ hash, pathname: page, search: "" }, history);
     expect(heldInviteProof(INVITE)).toBe(held);
+    expect(carriedInviteProof(), "what a sign-in carries").toBe(held && `${INVITE}:${held}`);
     expect(history.replaceState).toHaveBeenCalledWith(null, "", url);
   });
 
