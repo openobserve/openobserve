@@ -4,6 +4,7 @@
 
 const testLogger = require('./test-logger.js');
 const { getAuthHeaders } = require('./cloud-auth.js');
+const { ingestWithRetry } = require('./ingest-retry.js');
 const {
   api,
   baseUrl,
@@ -337,7 +338,7 @@ function incidentRows(services, minutes = 1) {
 }
 
 async function ingestRows(page, stream, rows) {
-  const res = await api(page, 'post', `${ingestUrl()}/api/${orgId()}/${stream}/_json`, rows);
+  const res = await ingestWithRetry(() => api(page, 'post', `${ingestUrl()}/api/${orgId()}/${stream}/_json`, rows), { label: `ingest ${stream}` });
   return must(res, `Ingest ${rows.length} rows into ${stream}`);
 }
 

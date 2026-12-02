@@ -76,8 +76,9 @@ test.describe('Logs Explain query: Plan and Analyze', () => {
     await pm.logsPage.openExplainForQuery(STREAM, `SELECT CAST(log AS INT) x FROM "${STREAM}" LIMIT 5`, { expectRows: false });
     await pm.logsPage.switchQueryPlanToAnalyze();
     const { state } = await pm.logsPage.runQueryPlanAnalyze();
-    // #16511 item 2: a partial run keeps the done state, so the warning bar and banner are what tell it apart from a success.
-    expect(state).toBe('done');
-    await pm.logsPage.expectAnalyzeShownAsPartial();
+    // One node returns the cast failure as a partial run (#16511 item 2), a cluster as an error event; neither may look like success.
+    expect(['done', 'failed']).toContain(state);
+    if (state === 'done') await pm.logsPage.expectAnalyzeShownAsPartial();
+    else await pm.logsPage.expectAnalyzeShownAsFailed();
   });
 });

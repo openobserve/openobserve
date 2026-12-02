@@ -70,6 +70,8 @@ export default class DashboardQueryVariable {
   async openDashboard(url) {
     await this.page.goto(url);
     await this.page.locator(SELECTORS.MORE_OPTIONS_BTN).waitFor({ state: "visible", timeout: 30000 });
+    // The toolbar renders before the dashboard JSON arrives; the title fills only once it has.
+    await expect(this.page.locator(tid("dashboard-name-title"))).not.toBeEmpty({ timeout: 30000 });
   }
 
   async openVariablesSettings() {
