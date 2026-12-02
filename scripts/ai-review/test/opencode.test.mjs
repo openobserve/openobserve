@@ -564,6 +564,9 @@ test("the review runs on the anthropic-review provider, the only one the policie
   const provider = base.providers["anthropic-review"];
   assert.equal(provider.package, "@opencode/ai/providers/anthropic");
   assert.deepEqual(provider.env, ["ANTHROPIC_REVIEW_API_KEY"]);
+  for (const { file } of Object.values(OPENCODE_CONFIGS)) {
+    assert.deepEqual(loadConfig(file).providers["anthropic-review"].settings, { baseURL: "https://shared.gateway.nautili.ai/v1" }, file);
+  }
   const model = provider.models["claude-sonnet-5-5"];
   assert.deepEqual(model.variants, ["low", "medium", "high", "xhigh", "max"].map(id => ({ id, settings: { thinking: { type: "adaptive" }, effort: id } })));
   assert.deepEqual(modelVariantIds(base, "anthropic-review", "claude-sonnet-5-5"), ["low", "medium", "high", "xhigh", "max"]);
@@ -573,7 +576,7 @@ test("the review runs on the anthropic-review provider, the only one the policie
   assert.doesNotMatch(workflow, /model_variant/, "the effort variable is the only source of the variant");
   assert.match(workflow, /REVIEW_MODEL_VARIANT: \$\{\{ vars\.AI_REVIEW_EFFORT \|\| 'high' \}\}/);
   assert.match(workflow, /REVIEW_COORDINATOR_VARIANT: \$\{\{ vars\.AI_REVIEW_COORDINATOR_EFFORT \|\| vars\.AI_REVIEW_EFFORT \|\| 'high' \}\}/);
-  assert.match(workflow, /ANTHROPIC_REVIEW_API_KEY: \$\{\{ secrets\.USAGE_CREDIT_API_KEY \}\}/);
+  assert.match(workflow, /ANTHROPIC_REVIEW_API_KEY: \$\{\{ secrets\.NAUTILI_REVIEW_API_KEY \}\}/);
 });
 
 test("SSE parser handles split frames, CRLF and multi-line data", () => {
@@ -694,6 +697,7 @@ test("a dry run's private config names the one selected provider, denies every o
   // The Anthropic leg can be selected too, still alone.
   const anthropic = deriveSelectedConfig(loadConfig("opencode.jsonc"), { providerId: "anthropic-review", modelId: "claude-sonnet-5-5", keyEnv: "ANTHROPIC_REVIEW_API_KEY" });
   assert.deepEqual(Object.keys(anthropic.providers), ["anthropic-review"]);
+  assert.equal(anthropic.providers["anthropic-review"].settings.baseURL, "https://shared.gateway.nautili.ai/v1");
 });
 
 test("the selection is validated: an unknown provider or model, or another provider's key variable, is refused", () => {
