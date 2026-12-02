@@ -671,7 +671,7 @@ pub async fn search_partition(
     let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
 
     if ctx.use_single_partition
-        || (ctx.is_streaming_aggregate && total_secs <= cfg.limit.aggs_min_num_partition_secs)
+        || (ctx.agg_cache_fields.is_some() && total_secs <= cfg.limit.aggs_min_num_partition_secs)
     {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because (using single partition {}) or (total_secs ({total_secs}) <= aggs_min_num_partition_secs ({})) is true",

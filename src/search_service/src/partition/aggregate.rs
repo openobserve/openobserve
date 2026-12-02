@@ -45,8 +45,23 @@ use crate::{
     sql::Sql,
 };
 
-/// GROUP BY fields of the query's cache point, or `None` when its plan has no cache point.
-pub async fn agg_cache_group_by_fields(sql: &Sql) -> Option<Vec<String>> {
+/// GROUP BY fields of the query's cache point when the aggregation cache serves this request.
+pub async fn agg_cache_group_by_fields(
+    req: &SearchPartitionRequest,
+    sql: &Sql,
+    ts_column: Option<&str>,
+    time_splittable: bool,
+) -> Option<Vec<String>> {
+    // The result cache keeps time-ordered splittable queries; this SQL check stays until the
+    // plan analyzer gains a final-row cut (o2-enterprise#3810).
+    let prefers_agg_cache =
+        ts_column.is_none() || is_ranked_histogram(sql, ts_column) || !time_splittable;
+    if !req.streaming_output
+        || !config::get_config().search.feature_query_streaming_aggs
+        || !prefers_agg_cache
+    {
+        return None;
+    }
     match streaming_cache_point(sql).await {
         Ok(point) => point.map(|point| point.group_by_fields),
         Err(e) => {
@@ -136,7 +151,7 @@ pub async fn prepare_streaming_aggregate(
 
     let org_id = &ctx.sql.org_id;
     let stream_type = ctx.sql.stream_type;
-    let streaming_id = if req.streaming_output && ctx.is_streaming_aggregate {
+    let streaming_id = if ctx.agg_cache_fields.is_some() {
         let (stream_name, _all_streams) = match resolve_stream_names(&req.sql) {
             // TODO: cache don't not support multiple stream names
             Ok(v) => (v[0].clone(), v.join(",")),
@@ -285,7 +300,7 @@ pub async fn prepare_streaming_aggregate(
 
 /// GROUP BY fields whose distinct counts size the aggregation cache chunks.
 pub(crate) fn cardinality_fields(ctx: &PartitionSqlContext) -> Vec<String> {
-    let mut fields = ctx.streaming_group_by_fields.clone();
+    let mut fields = ctx.agg_cache_fields.clone().unwrap_or_default();
     // A chunk holds a bounded number of histogram buckets, not one per distinct _timestamp.
     if ctx.sql.histogram_interval.is_some() {
         fields.retain(|field| field != TIMESTAMP_COL_NAME);
