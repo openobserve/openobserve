@@ -326,6 +326,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :label="t('alerts.alertSettings.warningDestinations')"
             :tooltip="t('alerts.alertSettings.warningDestinationsTooltip')"
             :supports-workflows="false"
+            data-test-prefix="warning-"
             @update:destinations="$emit('update:warningDestinations', $event)"
             @refresh="$emit('refresh:destinations')"
           />
