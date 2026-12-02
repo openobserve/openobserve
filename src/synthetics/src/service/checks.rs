@@ -1718,7 +1718,7 @@ async fn save_check(
     if latched {
         WRITE_ONLY_READS.store(true, Ordering::Relaxed);
     }
-    synthetics_checks::invalidate_and_publish(org_id, &saved.id).await;
+    synthetics_checks::publish_saved(&saved).await;
     Ok((saved, request))
 }
 
@@ -3525,12 +3525,23 @@ mod tests {
 
     #[tokio::test]
     async fn a_parent_save_racing_a_child_delete_cannot_commit_a_dangling_reference() {
+        // The save reads the write-only marker from `kv_store` through the global connection.
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
         race_parent_save_against_child_delete("org-t1-save-first", true).await;
         race_parent_save_against_child_delete("org-t1-delete-first", false).await;
     }
 
     async fn race_parent_save_against_child_delete(org: &str, save_polled_first: bool) {
+        use sea_orm::{ConnectionTrait, Schema};
         let db = db_with_jobs().await;
+        // Another test can latch the shared global DB; the write-only save then reads `db` too.
+        let backend = db.get_database_backend();
+        db.execute(backend.build(
+            &Schema::new(backend).create_table_from_entity(infra::table::entity::kv_store::Entity),
+        ))
+        .await
+        .unwrap();
         let nav = serde_json::json!({ "id": "s0", "action": "navigate", "url": "https://x" });
         synthetics_checks::create(
             &db,

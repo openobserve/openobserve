@@ -616,6 +616,7 @@ describe("OButton", () => {
     "sidebar-button",
     "sidebar-toggle",
     "ai-gradient",
+    "ai-subtle",
     "on-dark-primary",
     "on-dark-ghost",
     "preview-slack",

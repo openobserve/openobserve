@@ -21,17 +21,14 @@ use axum::{extract::Path, response::Response};
 #[cfg(feature = "enterprise")]
 use axum::{http::StatusCode, response::IntoResponse};
 use common::meta::http::HttpResponse;
-#[cfg(feature = "enterprise")]
-use config::meta::secret_store::api::{
-    CreateSecretResponse, PolicyResponse, PrescanPage, SecretDetail, SecretErrorBody,
-    SecretGrantsResponse, SecretListPage, StoreStatus, UsagePage, ValueWriteResponse,
-};
 use config::meta::secret_store::{
     GateState::{self, Closed, Latched, Writable},
     api::{
-        CreateGrantsAll, CreateSecretRequest, DeleteSecretQuery, DescribeSecretRequest,
-        ListSecretsQuery, PolicyQuery, PolicyRequest, PutValueRequest, RenameSecretRequest,
-        SecretGrants, UsageQuery,
+        CreateGrantsAll, CreateSecretRequest, CreateSecretResponse, DeleteSecretQuery,
+        DescribeSecretRequest, ListSecretsQuery, PolicyQuery, PolicyRequest, PolicyResponse,
+        PrescanPage, PutValueRequest, RenameSecretRequest, SecretDetail, SecretErrorBody,
+        SecretGrants, SecretGrantsResponse, SecretListPage, StoreStatus, UsagePage, UsageQuery,
+        ValueWriteResponse,
     },
 };
 #[cfg(feature = "enterprise")]
@@ -159,7 +156,7 @@ pub const SECRET_ROUTE_GATES: &[(&str, &str, Option<GateState>)] = &[
     ),
 ];
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     get,
     path = "/{org_id}/secrets",
     context_path = "/api",
@@ -180,31 +177,14 @@ pub const SECRET_ROUTE_GATES: &[(&str, &str, Option<GateState>)] = &[
         (status = 409, description = "Conflict", body = SecretErrorBody, content_type = "application/json"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "category": "secrets"})),
+        ("x-o2-mcp" = json!(if cfg!(feature = "enterprise") {
+            serde_json::json!({"enabled": true, "category": "secrets"})
+        } else {
+            serde_json::json!({"enabled": false})
+        })),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "list"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    get,
-    path = "/{org_id}/secrets",
-    context_path = "/api",
-    operation_id = "ListSecrets",
-    tag = "Secrets",
-    summary = "List secrets and variables (secret values are write-only and never returned)",
-    description = "Lists metadata, or picker entries when filtering by consumer. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ListSecretsQuery,
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "list"}))
-    )
-))]
+)]
 pub async fn list(
     Path(org_id): Path<String>,
     #[cfg(feature = "enterprise")] Query(query): Query<ListSecretsQuery>,
@@ -229,7 +209,7 @@ pub async fn list(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     post,
     path = "/{org_id}/secrets",
     context_path = "/api",
@@ -253,28 +233,7 @@ pub async fn list(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "create"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    post,
-    path = "/{org_id}/secrets",
-    context_path = "/api",
-    operation_id = "CreateSecret",
-    tag = "Secrets",
-    summary = "Create a secret or variable (secret values are write-only and never returned)",
-    description = "Creates a named secret or variable with its initial values and consumer policy. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-    ),
-    request_body(content = CreateSecretRequest, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "create"}))
-    )
-))]
+)]
 pub async fn create(
     Path(org_id): Path<String>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -296,7 +255,7 @@ pub async fn create(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     get,
     path = "/{org_id}/secrets/status",
     context_path = "/api",
@@ -319,27 +278,7 @@ pub async fn create(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "list"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    get,
-    path = "/{org_id}/secrets/status",
-    context_path = "/api",
-    operation_id = "GetSecretStoreStatus",
-    tag = "Secrets",
-    summary = "Get secret store status (secret values are write-only and never returned)",
-    description = "Returns organization readiness, or gate and node details for the _meta organization. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "list"}))
-    )
-))]
+)]
 pub async fn status(
     Path(org_id): Path<String>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -371,7 +310,7 @@ pub async fn status(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     get,
     path = "/{org_id}/secrets/prescan",
     context_path = "/api",
@@ -394,27 +333,7 @@ pub async fn status(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "list"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    get,
-    path = "/{org_id}/secrets/prescan",
-    context_path = "/api",
-    operation_id = "ListSecretPrescanHits",
-    tag = "Secrets",
-    summary = "List secret prescan hits (secret values are write-only and never returned)",
-    description = "Lists consumer fields containing tokens identified by the prescan. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "list"}))
-    )
-))]
+)]
 pub async fn prescan(
     Path(org_id): Path<String>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -436,7 +355,7 @@ pub async fn prescan(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     get,
     path = "/{org_id}/secrets/_all/grants",
     context_path = "/api",
@@ -459,27 +378,7 @@ pub async fn prescan(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    get,
-    path = "/{org_id}/secrets/_all/grants",
-    context_path = "/api",
-    operation_id = "GetSecretCreateGrants",
-    tag = "Secrets",
-    summary = "Get secret creation grants (secret values are write-only and never returned)",
-    description = "Lists the roles with permission to create secrets in this organization. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
-    )
-))]
+)]
 pub async fn get_create_grants(
     Path(org_id): Path<String>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -501,7 +400,7 @@ pub async fn get_create_grants(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     put,
     path = "/{org_id}/secrets/_all/grants",
     context_path = "/api",
@@ -525,28 +424,7 @@ pub async fn get_create_grants(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    put,
-    path = "/{org_id}/secrets/_all/grants",
-    context_path = "/api",
-    operation_id = "UpdateSecretCreateGrants",
-    tag = "Secrets",
-    summary = "Update secret creation grants (secret values are write-only and never returned)",
-    description = "Replaces the roles with permission to create secrets in this organization. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-    ),
-    request_body(content = CreateGrantsAll, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn put_create_grants(
     Path(org_id): Path<String>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -568,7 +446,7 @@ pub async fn put_create_grants(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     get,
     path = "/{org_id}/secrets/{secret_id}",
     context_path = "/api",
@@ -589,31 +467,14 @@ pub async fn put_create_grants(
         (status = 409, description = "Conflict", body = SecretErrorBody, content_type = "application/json"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "category": "secrets"})),
+        ("x-o2-mcp" = json!(if cfg!(feature = "enterprise") {
+            serde_json::json!({"enabled": true, "category": "secrets"})
+        } else {
+            serde_json::json!({"enabled": false})
+        })),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    get,
-    path = "/{org_id}/secrets/{secret_id}",
-    context_path = "/api",
-    operation_id = "GetSecret",
-    tag = "Secrets",
-    summary = "Get secret or variable details (secret values are write-only and never returned)",
-    description = "Returns metadata, environment states, and consumer policy for one secret or variable. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret or variable ID"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
-    )
-))]
+)]
 pub async fn get(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -638,7 +499,7 @@ pub async fn get(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     put,
     path = "/{org_id}/secrets/{secret_id}",
     context_path = "/api",
@@ -663,29 +524,7 @@ pub async fn get(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    put,
-    path = "/{org_id}/secrets/{secret_id}",
-    context_path = "/api",
-    operation_id = "UpdateSecretDescription",
-    tag = "Secrets",
-    summary = "Update a secret description (secret values are write-only and never returned)",
-    description = "Replaces the description of a secret or variable. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret or variable ID"),
-    ),
-    request_body(content = DescribeSecretRequest, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn describe(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -708,7 +547,7 @@ pub async fn describe(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     delete,
     path = "/{org_id}/secrets/{secret_id}",
     context_path = "/api",
@@ -733,29 +572,7 @@ pub async fn describe(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "delete"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    delete,
-    path = "/{org_id}/secrets/{secret_id}",
-    context_path = "/api",
-    operation_id = "DeleteSecret",
-    tag = "Secrets",
-    summary = "Delete a secret or variable (secret values are write-only and never returned)",
-    description = "Deletes the selected secret or variable. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret or variable ID"),
-        DeleteSecretQuery,
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "delete"}))
-    )
-))]
+)]
 pub async fn delete(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Query(query): Query<DeleteSecretQuery>,
@@ -785,7 +602,7 @@ pub async fn delete(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     put,
     path = "/{org_id}/secrets/{secret_id}/values/{env}",
     context_path = "/api",
@@ -811,30 +628,7 @@ pub async fn delete(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    put,
-    path = "/{org_id}/secrets/{secret_id}/values/{env}",
-    context_path = "/api",
-    operation_id = "PutSecretValue",
-    tag = "Secrets",
-    summary = "Write a secret or variable value (secret values are write-only and never returned)",
-    description = "Writes or unsets the value in the specified environment or organization scope. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret or variable ID"),
-        ("env" = String, Path, description = "Environment name or _org for organization scope"),
-    ),
-    request_body(content = PutValueRequest, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn put_value(
     Path(path): Path<(String, String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -865,7 +659,7 @@ pub async fn put_value(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     delete,
     path = "/{org_id}/secrets/{secret_id}/values/{env}",
     context_path = "/api",
@@ -890,29 +684,7 @@ pub async fn put_value(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "delete"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    delete,
-    path = "/{org_id}/secrets/{secret_id}/values/{env}",
-    context_path = "/api",
-    operation_id = "DeleteSecretValue",
-    tag = "Secrets",
-    summary = "Delete a secret or variable value (secret values are write-only and never returned)",
-    description = "Deletes the value in the specified environment or organization scope. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret or variable ID"),
-        ("env" = String, Path, description = "Environment name or _org for organization scope"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "delete"}))
-    )
-))]
+)]
 pub async fn delete_value(
     Path(path): Path<(String, String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -935,7 +707,7 @@ pub async fn delete_value(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     put,
     path = "/{org_id}/secrets/{secret_id}/policy",
     context_path = "/api",
@@ -961,30 +733,7 @@ pub async fn delete_value(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    put,
-    path = "/{org_id}/secrets/{secret_id}/policy",
-    context_path = "/api",
-    operation_id = "UpdateSecretPolicy",
-    tag = "Secrets",
-    summary = "Update a secret consumer policy (secret values are write-only and never returned)",
-    description = "Updates the consumer policy, or lists affected consumers during a dry run. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret or variable ID"),
-        PolicyQuery,
-    ),
-    request_body(content = PolicyRequest, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn put_policy(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Query(query): Query<PolicyQuery>,
@@ -1016,7 +765,7 @@ pub async fn put_policy(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     get,
     path = "/{org_id}/secrets/{secret_id}/grants",
     context_path = "/api",
@@ -1040,28 +789,7 @@ pub async fn put_policy(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    get,
-    path = "/{org_id}/secrets/{secret_id}/grants",
-    context_path = "/api",
-    operation_id = "GetSecretGrants",
-    tag = "Secrets",
-    summary = "Get access grants for a secret (secret values are write-only and never returned)",
-    description = "Lists the roles granted access to the selected secret or variable. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret or variable ID"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
-    )
-))]
+)]
 pub async fn get_grants(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -1092,7 +820,7 @@ pub async fn get_grants(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     put,
     path = "/{org_id}/secrets/{secret_id}/grants",
     context_path = "/api",
@@ -1117,29 +845,7 @@ pub async fn get_grants(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    put,
-    path = "/{org_id}/secrets/{secret_id}/grants",
-    context_path = "/api",
-    operation_id = "UpdateSecretGrants",
-    tag = "Secrets",
-    summary = "Update access grants for a secret (secret values are write-only and never returned)",
-    description = "Replaces the access grants for the selected secret or variable. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret or variable ID"),
-    ),
-    request_body(content = SecretGrants, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn put_grants(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -1170,7 +876,7 @@ pub async fn put_grants(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     get,
     path = "/{org_id}/secrets/{secret_id}/usage",
     context_path = "/api",
@@ -1195,29 +901,7 @@ pub async fn put_grants(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "list"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    get,
-    path = "/{org_id}/secrets/{secret_id}/usage",
-    context_path = "/api",
-    operation_id = "GetSecretUsage",
-    tag = "Secrets",
-    summary = "List consumers using a secret (secret values are write-only and never returned)",
-    description = "Lists the consumer paths and fields that reference the selected secret or variable. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret or variable ID"),
-        UsageQuery,
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "list"}))
-    )
-))]
+)]
 pub async fn usage(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Query(query): Query<UsageQuery>,
@@ -1245,7 +929,7 @@ pub async fn usage(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     post,
     path = "/{org_id}/secrets/{secret_id}/restore",
     context_path = "/api",
@@ -1269,28 +953,7 @@ pub async fn usage(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    post,
-    path = "/{org_id}/secrets/{secret_id}/restore",
-    context_path = "/api",
-    operation_id = "RestoreSecret",
-    tag = "Secrets",
-    summary = "Restore a deleted secret or variable (secret values are write-only and never returned)",
-    description = "Restores the selected deleted secret or variable. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret or variable ID"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn restore(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -1312,7 +975,7 @@ pub async fn restore(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     post,
     path = "/{org_id}/secrets/{secret_id}/purge",
     context_path = "/api",
@@ -1336,28 +999,7 @@ pub async fn restore(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    post,
-    path = "/{org_id}/secrets/{secret_id}/purge",
-    context_path = "/api",
-    operation_id = "PurgeSecret",
-    tag = "Secrets",
-    summary = "Purge a deleted secret or variable (secret values are write-only and never returned)",
-    description = "Permanently purges the selected deleted secret or variable. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret or variable ID"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn purge(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -1379,7 +1021,7 @@ pub async fn purge(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     put,
     path = "/{org_id}/secrets/{secret_id}/rename",
     context_path = "/api",
@@ -1404,29 +1046,7 @@ pub async fn purge(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    put,
-    path = "/{org_id}/secrets/{secret_id}/rename",
-    context_path = "/api",
-    operation_id = "RenameSecret",
-    tag = "Secrets",
-    summary = "Rename a secret or variable (secret values are write-only and never returned)",
-    description = "Changes the name of the selected secret or variable. Secret values are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("secret_id" = String, Path, description = "Secret or variable ID"),
-    ),
-    request_body(content = RenameSecretRequest, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn rename(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,

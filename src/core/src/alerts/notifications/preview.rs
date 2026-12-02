@@ -21,6 +21,8 @@
 //! [`render`] functions Task 9's `send_notification` calls, never a
 //! reimplementation. See `preview_uses_production_renderer` below.
 
+use std::collections::HashMap;
+
 use config::meta::alerts::{
     content_spec::ContentSpec,
     level::AlertLevel,
@@ -33,8 +35,11 @@ use super::{
     STATUS_FIRING, STATUS_RESOLVED,
     context::NotificationContext,
     format::ChannelFormat,
-    render::{RenderedMessage, markdown::markdown_to_html, render, severity_color},
-    resolve::{LinkRole, empty_variables, escaped_body_markdown, resolve_content},
+    render::{RenderedMessage, markdown::markdown_to_html, render},
+    resolve::{
+        LinkRole, empty_variables, escaped_body_markdown, every_variable_blank, resolve_content,
+        status_color, substitute_raw, uses_kind_variable, var_value,
+    },
 };
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -68,6 +73,10 @@ pub struct PreviewResponse {
     pub variables: Vec<String>,
     /// `common` and one group per kind whose producer renders templates in this release.
     pub variable_groups: Vec<super::examples::VariableGroup>,
+    /// The sample value of every variable in `variable_groups` for the previewed kind.
+    pub variable_samples: HashMap<String, String>,
+    /// The same samples for every shipped kind, so a kind tab needs no request.
+    pub variable_samples_by_kind: HashMap<String, HashMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -316,7 +325,8 @@ pub fn preview(req: &PreviewRequest) -> Result<PreviewResponse, PreviewError> {
                 url: l.url.clone(),
             })
             .collect(),
-        color: severity_color(level).to_string(),
+        // The Slack bar's color, so the preview matches the sent attachment.
+        color: status_color(&ctx).to_string(),
         severity: req.severity.clone(),
         footer,
         footer_label,
@@ -337,14 +347,44 @@ pub fn preview(req: &PreviewRequest) -> Result<PreviewResponse, PreviewError> {
         row_lines: content.row_lines.clone(),
     };
 
+    let variable_groups = super::examples::variable_groups();
+    let variable_samples = variable_samples(&variable_groups, &ctx);
+    // The previewed kind keeps the preview's own context, so its values match the Playground.
+    let variable_samples_by_kind = super::examples::SHIPPED_KINDS
+        .iter()
+        .map(|&kind| {
+            let samples = if kind == req.kind {
+                variable_samples.clone()
+            } else {
+                let example = super::examples::example_context(kind, false);
+                self::variable_samples(&variable_groups, &example)
+            };
+            (kind.as_str().to_string(), samples)
+        })
+        .collect();
     Ok(PreviewResponse {
         payload,
         preview_model,
         unknown_variables: content.unknown_variables,
         empty_variables,
         variables: super::examples::variables_for(req.kind),
-        variable_groups: super::examples::variable_groups(),
+        variable_samples,
+        variable_samples_by_kind,
+        variable_groups,
     })
+}
+
+/// Each variable's value for `ctx`; `group.<label>` is a pattern, not a variable.
+fn variable_samples(
+    groups: &[super::examples::VariableGroup],
+    ctx: &NotificationContext,
+) -> HashMap<String, String> {
+    groups
+        .iter()
+        .flat_map(|g| &g.variables)
+        .filter(|name| !name.starts_with("group."))
+        .map(|name| (name.clone(), var_value(name, ctx).unwrap_or_default()))
+        .collect()
 }
 
 /// Every authored surface of the draft that the channel renders, checked for blank variables.
@@ -358,10 +398,31 @@ fn draft_empty_variables(
         .get(channel_family)
         .unwrap_or(&spec.title);
     let mut text = vec![title.as_str(), spec.body.as_str()];
-    for f in &spec.fields {
+    // The field and link rules of `resolve_content`: text that the message drops is not counted.
+    let (fields, default_fields) = super::default_template::fields_for(&spec.fields, ctx.kind);
+    for f in fields.iter() {
+        let hidden = f.show_when.as_ref().is_some_and(|w| !w.matches(ctx.level))
+            || (default_fields && !super::default_template::default_field_applies(f, ctx.kind));
+        if hidden
+            || substitute_raw(&f.value, ctx).0.trim().is_empty()
+            || every_variable_blank(&f.value, ctx)
+        {
+            continue;
+        }
         text.extend([f.label.as_str(), f.value.as_str()]);
     }
+    let primary_url = ctx.alert_url.trim();
     for l in &spec.links {
+        let url = substitute_raw(&l.url, ctx).0;
+        let hidden = l.show_when.as_ref().is_some_and(|w| !w.matches(ctx.level));
+        let dropped = url.trim().is_empty()
+            && (ctx.kind != NotificationKind::Alert || uses_kind_variable(&l.url));
+        let repeats_primary = ctx.kind == NotificationKind::Anomaly
+            && !primary_url.is_empty()
+            && url.trim() == primary_url;
+        if hidden || dropped || repeats_primary {
+            continue;
+        }
         text.extend([l.label.as_str(), l.url.as_str()]);
     }
     empty_variables(&text.join("\n"), ctx)
@@ -408,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn the_slack_payload_puts_the_title_above_the_bar_and_the_card_keeps_the_dot() {
+    fn an_authored_dot_stays_in_the_slack_title_and_the_card() {
         let req = PreviewRequest {
             definition: ContentSpec {
                 title: "{status_dot} {alert_name} fired".into(),
@@ -421,9 +482,8 @@ mod tests {
         };
         let resp = preview(&req).unwrap();
         let title = resp.payload["blocks"][0]["text"]["text"].as_str().unwrap();
-        assert!(!title.contains('🔴'), "{title}");
+        assert!(title.contains('🔴'), "{title}");
         assert!(!resp.payload["attachments"].as_array().unwrap().is_empty());
-        // The card draws no bar, so the dot is its only severity sign.
         assert!(
             resp.preview_model.title.starts_with("🔴 "),
             "{}",
@@ -838,7 +898,8 @@ mod tests {
         let model = |severity: &str| {
             let req = PreviewRequest {
                 definition: super::super::default_template::compiled_default_content(),
-                channel: "slack".into(),
+                // Slack drops the dot for its color bar; email keeps it.
+                channel: "email".into(),
                 severity: Some(severity.into()),
                 sample: None,
                 kind: NotificationKind::Alert,
@@ -964,5 +1025,163 @@ mod tests {
                 "{channel} preview"
             );
         }
+    }
+
+    fn preview_of(spec: ContentSpec, channel: &str, kind: NotificationKind) -> PreviewResponse {
+        preview(&PreviewRequest {
+            definition: spec,
+            channel: channel.into(),
+            severity: Some("critical".into()),
+            sample: None,
+            kind,
+        })
+        .unwrap()
+    }
+
+    const KINDS: [NotificationKind; 6] = [
+        NotificationKind::Alert,
+        NotificationKind::Incident,
+        NotificationKind::Anomaly,
+        NotificationKind::Synthetics,
+        NotificationKind::Downtime,
+        NotificationKind::OnCall,
+    ];
+
+    #[test]
+    fn the_default_previews_without_a_dot_on_slack_and_with_it_on_email() {
+        let default = super::super::default_template::compiled_default_content;
+        let slack = preview_of(default(), "slack", NotificationKind::Alert);
+        assert_eq!(slack.preview_model.title, "Sample CPU alert firing");
+        assert!(!slack.preview_model.color.is_empty());
+        let email = preview_of(default(), "email", NotificationKind::Alert);
+        assert_eq!(email.preview_model.title, "🔴 Sample CPU alert firing");
+    }
+
+    #[test]
+    fn the_default_has_no_empty_variable_for_any_kind() {
+        for kind in KINDS {
+            for channel in ["slack", "email"] {
+                let got = preview_of(
+                    super::super::default_template::compiled_default_content(),
+                    channel,
+                    kind,
+                );
+                assert!(
+                    got.empty_variables.is_empty(),
+                    "{kind:?} {channel}: {got:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_title_variable_of_another_kind_is_empty_only_for_that_kind() {
+        let spec = || ContentSpec {
+            title: "{check_name} failed".into(),
+            body: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(
+            preview_of(spec(), "slack", NotificationKind::Anomaly).empty_variables,
+            vec!["check_name".to_string()]
+        );
+        assert!(
+            preview_of(spec(), "slack", NotificationKind::Synthetics)
+                .empty_variables
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_field_the_renderer_drops_is_not_counted_and_a_shown_field_is() {
+        let field = |label: &str, value: &str| ContentField {
+            label: label.into(),
+            value: value.into(),
+            show_when: None,
+        };
+        let spec = ContentSpec {
+            title: "{alert_name}".into(),
+            body: String::new(),
+            fields: vec![
+                field("Threshold", "{alert_operator} {alert_threshold}"),
+                field("Owner", "{check_name} on {stream_name}"),
+            ],
+            ..Default::default()
+        };
+        let got = preview_of(spec, "slack", NotificationKind::Anomaly);
+        assert_eq!(got.empty_variables, vec!["check_name".to_string()]);
+    }
+
+    #[test]
+    fn the_response_carries_a_sample_for_every_grouped_variable() {
+        let got = preview_of(sample_spec(), "slack", NotificationKind::Anomaly);
+        for group in &got.variable_groups {
+            for name in group.variables.iter().filter(|n| !n.starts_with("group.")) {
+                assert!(got.variable_samples.contains_key(name), "{name}");
+            }
+        }
+        assert!(!got.variable_samples.keys().any(|n| n.starts_with("group.")));
+        assert!(!got.variable_samples["alert_name"].is_empty());
+        assert!(!got.variable_samples["anomaly_headline"].is_empty());
+        assert_eq!(got.variable_samples["check_name"], "");
+    }
+
+    #[test]
+    fn a_blank_valued_field_and_an_anomaly_link_to_alert_url_are_not_counted() {
+        let spec = ContentSpec {
+            title: "{alert_name}".into(),
+            body: String::new(),
+            fields: vec![ContentField {
+                label: "{check_name}".into(),
+                value: String::new(),
+                show_when: None,
+            }],
+            links: vec![ContentLink {
+                label: "{check_name}".into(),
+                url: "{alert_url}".into(),
+                show_when: None,
+            }],
+            ..Default::default()
+        };
+        let got = preview_of(spec, "slack", NotificationKind::Anomaly);
+        assert!(got.empty_variables.is_empty(), "{:?}", got.empty_variables);
+    }
+
+    #[test]
+    fn the_preview_color_is_the_slack_bar_color() {
+        for severity in ["critical", "warning", "no_data", "ok"] {
+            let req = PreviewRequest {
+                definition: sample_spec(),
+                channel: "slack".into(),
+                severity: Some(severity.into()),
+                sample: None,
+                kind: NotificationKind::Alert,
+            };
+            let resp = preview(&req).unwrap();
+            assert_eq!(
+                resp.payload["attachments"][0]["color"], resp.preview_model.color,
+                "{severity}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_response_carries_the_samples_of_every_kind() {
+        let got = preview_of(sample_spec(), "slack", NotificationKind::Anomaly);
+        let by_kind = &got.variable_samples_by_kind;
+        for kind in KINDS {
+            assert!(by_kind.contains_key(kind.as_str()), "{kind:?}");
+        }
+        // The previewed kind keeps the preview's own samples.
+        assert_eq!(by_kind["anomaly"], got.variable_samples);
+        let example = super::super::examples::example_context(NotificationKind::Synthetics, false);
+        let synthetics = &by_kind["synthetics"];
+        assert_eq!(
+            synthetics["check_name"],
+            var_value("check_name", &example).unwrap_or_default()
+        );
+        assert!(!synthetics["check_name"].is_empty());
+        assert!(!by_kind["on_call"]["oncall_team"].is_empty());
+        assert_eq!(by_kind["anomaly"]["check_name"], "");
     }
 }

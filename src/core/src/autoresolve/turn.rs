@@ -275,12 +275,17 @@ pub(super) fn end_message(
     running: Option<i32>,
     first_unrun: Option<i32>,
 ) -> String {
+    let timed_out = turn_error == Some(TURN_TIMED_OUT);
     match (state, refusal, running, first_unrun) {
         (RunState::Proceeding, _, Some(seq), _) => unknown_result(seq),
         (RunState::Proceeding, _, None, Some(seq)) => {
             format!("The run ended before step {seq} ran")
         }
         (RunState::Checking, ..) => check_unfinished(&check_reason(text, refusal, turn_error)),
+        // The turn limit ended it: an earlier refusal the agent went on past is not why.
+        (RunState::Investigating, ..) if timed_out => {
+            investigation_timed_out(get_o2_config().autoresolve.turn_timeout_secs)
+        }
         // Investigating takes plans and outcomes alike, so the prefix names neither.
         (RunState::Investigating, Some(refusal), ..) => {
             format!("The run's report was refused: {refusal}")
@@ -289,6 +294,16 @@ pub(super) fn end_message(
             .and_then(turn_failure)
             .unwrap_or_else(|| text.to_string()),
     }
+}
+
+/// Why an investigation ended at the turn limit, with the limit in words.
+fn investigation_timed_out(limit_secs: u64) -> String {
+    let limit = match limit_secs {
+        s if s % 60 == 0 && s >= 120 => format!("{} minutes", s / 60),
+        60 => "1 minute".to_string(),
+        s => format!("{s} seconds"),
+    };
+    format!("The investigation took longer than {limit} and was stopped.")
 }
 
 /// Why a run ended `outcome_unknown`, wherever that is decided.
@@ -1105,6 +1120,13 @@ mod tests {
     use crate::autoresolve::test_support::{ORG, memory_db, new_run};
 
     #[test]
+    fn the_turn_limit_reads_in_minutes() {
+        assert!(investigation_timed_out(900).contains("15 minutes"));
+        assert!(investigation_timed_out(60).contains("1 minute "));
+        assert!(investigation_timed_out(90).contains("90 seconds"));
+    }
+
+    #[test]
     fn turn_end_settles_the_run() {
         let (plan, exec, check) = (Phase::Plan, Phase::Execute, Phase::Check);
         let provider = Some("Insufficient Balance (request_id: [redacted])");
@@ -1137,7 +1159,9 @@ mod tests {
             ("retry_failed", Checking, check, None, None, false, true, None, provider, Some(OutcomeUnknown), "The steps ran. The check could not finish: the AI model did not answer (Insufficient Balance).", ended),
             ("retry_provider_words_kept", Checking, check, None, None, false, true, None, Some("TLS handshake failed: peer closed"), Some(OutcomeUnknown), "could not finish: the AI model did not answer (TLS handshake failed, peer closed).", ended),
             ("retry_refused", Checking, check, None, None, false, true, Some("This run is not waiting for an outcome."), None, Some(OutcomeUnknown), "could not finish: its report was refused (this run is not waiting for an outcome).", ended),
-            ("plan_timed_out", Investigating, plan, None, None, false, false, None, backstop, Some(Failed), "The AI model did not answer in time.", timed_out),
+            ("plan_timed_out", Investigating, plan, None, None, false, false, None, backstop, Some(Failed), "The investigation took longer than 15 minutes and was stopped.", timed_out),
+            // B3: a plan refused early, then the agent read on until the turn limit.
+            ("refused_then_timed_out", Investigating, plan, None, None, false, false, Some("A plan needs at least one option or a missing capability."), backstop, Some(Failed), "The investigation took longer than 15 minutes", timed_out),
             ("plan_stalled", Investigating, plan, None, None, false, false, None, stalled, Some(Failed), "The AI model stopped responding and did not recover on a retry.", ended),
             ("retry_timed_out", Checking, check, None, None, false, true, None, backstop, Some(OutcomeUnknown), "The steps ran. The check could not finish: the AI model did not answer in time.", timed_out),
             ("retry_stalled", Checking, check, None, None, false, true, None, stalled, Some(OutcomeUnknown), "could not finish: the AI model stopped responding and did not recover on a retry.", ended),

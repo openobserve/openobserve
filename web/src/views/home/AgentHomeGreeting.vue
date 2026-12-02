@@ -20,7 +20,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="agent-home-greeting"
   >
     <div class="flex min-w-0 items-center gap-3">
-      <AssistantSpark :size="32" class="max-md:size-6" />
+      <img
+        :src="logoLight"
+        alt=""
+        draggable="false"
+        class="size-10 shrink-0 object-contain max-md:size-8 dark:hidden"
+        data-test="agent-home-greeting-logo"
+      />
+      <img
+        :src="logoDark"
+        alt=""
+        draggable="false"
+        class="hidden size-10 shrink-0 object-contain max-md:size-8 dark:block"
+      />
       <i18n-t
         v-if="displayName"
         :keypath="namedKey"
@@ -43,7 +55,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed } from "vue";
 import { useStore } from "vuex";
 
-import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
+import logoLight from "@/assets/images/common/o2_ai_logo.svg";
+import logoDark from "@/assets/images/common/o2_ai_logo_dark.svg";
 import { useGreeting } from "@/components/ai-assistant/welcome/useGreeting";
 import { useI18nTyped, type I18nKey } from "@/types/i18n";
 

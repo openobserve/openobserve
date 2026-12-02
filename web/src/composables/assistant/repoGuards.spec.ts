@@ -150,6 +150,8 @@ const ROUNDED_FULL_FILES = [
   "components/ai-assistant/transcript/AssistantTranscript.vue",
   // The floating launcher's working-dots pill.
   "components/ai-assistant/shell/AssistantFloatingLauncher.vue",
+  // The minimised chats' row dot, shown when a chat has no signal.
+  "components/ai-assistant/shell/AssistantMinimisedEdge.vue",
 ];
 
 const PURE_CONSTRUCTORS = new Set(["Set", "Map"]);
@@ -302,10 +304,13 @@ describe("assistant repo guards", () => {
     ["uppercase", /\buppercase\b/],
     ['OIcon name="', /<OIcon[^>]*\sname="/],
   ])("bans %s in assistant components", (_label, pattern) => {
-    // The header AI button keeps the app-wide gradient look, so it alone may use the AI tokens.
+    // The header AI button and the minimised chats tab keep the app-wide gradient look, so only they may use the AI tokens.
     const allowed = (path: string) =>
       /gradient-ai|ai-gradient/.test(pattern.source) &&
-      path === "components/ai-assistant/shell/AssistantHeaderButton.vue";
+      [
+        "components/ai-assistant/shell/AssistantHeaderButton.vue",
+        "components/ai-assistant/shell/AssistantMinimisedEdge.vue",
+      ].includes(path);
     expect(
       offenders((f) => inAssistantUi(f.path) && !allowed(f.path) && pattern.test(f.text)),
     ).toEqual([]);

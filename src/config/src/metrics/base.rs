@@ -16,8 +16,8 @@
 use std::sync::LazyLock as Lazy;
 
 use prometheus::{
-    CounterVec, HistogramOpts, HistogramVec, IntCounter, IntCounterVec, IntGauge, IntGaugeVec,
-    Opts, Registry,
+    CounterVec, Histogram, HistogramOpts, HistogramVec, IntCounter, IntCounterVec, IntGauge,
+    IntGaugeVec, Opts, Registry,
 };
 
 use super::{HELP_SUFFIX, NAMESPACE, create_const_labels};
@@ -3071,6 +3071,116 @@ pub static RCA_LIVE_STREAMS: Lazy<IntGaugeVec> = Lazy::new(|| {
     )
     .expect("Metric created")
 });
+// AI chat live sync (see core::ai_chat::live)
+pub static AI_LIVE_STREAMS: Lazy<IntGaugeVec> = Lazy::new(|| {
+    IntGaugeVec::new(
+        Opts::new(
+            "ai_live_streams",
+            "Open AI chat live-sync streams on this node",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["organization"],
+    )
+    .expect("Metric created")
+});
+pub static AI_LIVE_DEGRADED: Lazy<IntGauge> = Lazy::new(|| {
+    IntGauge::with_opts(
+        Opts::new(
+            "ai_live_degraded",
+            "1 while this node's AI chat live-sync fan-out is degraded",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+    )
+    .expect("Metric created")
+});
+pub static AI_LIVE_EVENTS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "ai_live_events_total",
+            "AI chat live-sync events, by result: sent, dropped or overflow",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["result"],
+    )
+    .expect("Metric created")
+});
+pub static AI_LIVE_FANOUT_SECONDS: Lazy<Histogram> = Lazy::new(|| {
+    Histogram::with_opts(
+        HistogramOpts::new(
+            "ai_live_fanout_seconds",
+            "Seconds from an AI chat live-sync publish to its stream write",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels())
+        .buckets(vec![
+            0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0,
+        ]),
+    )
+    .expect("Metric created")
+});
+pub static AI_LIVE_STREAM_CLOSES_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "ai_live_stream_closes_total",
+            "AI chat live-sync streams closed or refused, by reason",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["reason"],
+    )
+    .expect("Metric created")
+});
+pub static AI_LIVE_REREADS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "ai_live_rereads_total",
+            "AI chat live-sync version re-reads, by trigger and whether a version moved",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["trigger", "moved"],
+    )
+    .expect("Metric created")
+});
+pub static AI_LIVE_CANARY_PROBES_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "ai_live_canary_probes_total",
+            "AI chat live-sync NATS canary probes, by probe and result",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["probe", "result"],
+    )
+    .expect("Metric created")
+});
+pub static AI_CHATS_LIST_REQUESTS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "ai_chats_list_requests_total",
+            "Active AI chat list reads, by result and whether they fell back to the primary",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["result", "primary"],
+    )
+    .expect("Metric created")
+});
+pub static AI_LIVE_FALLBACK_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "ai_live_fallback_total",
+            "AI chat list polls a client made in live-sync fallback, by reason",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["reason"],
+    )
+    .expect("Metric created")
+});
 // AutoObserve's own health, set by the enterprise engine: the path that works when Slack does not.
 pub static AUTOOBSERVE_FEED_FAILING: Lazy<IntGaugeVec> = Lazy::new(|| {
     IntGaugeVec::new(
@@ -3955,6 +4065,15 @@ pub(crate) fn register(registry: &Registry) {
         Box::new(RCA_ANSWER_WAIT_SECONDS.clone()),
         Box::new(RCA_RESUME_TOTAL.clone()),
         Box::new(RCA_LIVE_STREAMS.clone()),
+        Box::new(AI_LIVE_STREAMS.clone()),
+        Box::new(AI_LIVE_DEGRADED.clone()),
+        Box::new(AI_LIVE_EVENTS_TOTAL.clone()),
+        Box::new(AI_LIVE_FANOUT_SECONDS.clone()),
+        Box::new(AI_LIVE_STREAM_CLOSES_TOTAL.clone()),
+        Box::new(AI_LIVE_REREADS_TOTAL.clone()),
+        Box::new(AI_LIVE_CANARY_PROBES_TOTAL.clone()),
+        Box::new(AI_CHATS_LIST_REQUESTS_TOTAL.clone()),
+        Box::new(AI_LIVE_FALLBACK_TOTAL.clone()),
         Box::new(AUTOOBSERVE_FEED_FAILING.clone()),
         Box::new(AUTOOBSERVE_HEARTBEAT_AGE_SECONDS.clone()),
         Box::new(PUBLIC_DASHBOARD_READS_TOTAL.clone()),

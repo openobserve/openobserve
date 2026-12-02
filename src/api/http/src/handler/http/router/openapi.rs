@@ -1393,6 +1393,20 @@ pub struct ApiDoc;
     openobserve_api_management::request::db_monitoring::handler::get_dbm_deadlocks,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_blocking,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_table_health,
+    openobserve_api_management::request::ai_factory::handler::get_overview,
+    openobserve_api_management::request::ai_factory::handler::get_attribution,
+    openobserve_api_management::request::ai_factory::handler::get_racks,
+    openobserve_api_management::request::ai_factory::handler::get_rack,
+    openobserve_api_management::request::ai_factory::handler::get_host,
+    openobserve_api_management::request::ai_factory::handler::get_gpu,
+    openobserve_api_management::request::ai_factory::handler::get_workloads,
+    openobserve_api_management::request::ai_factory::handler::get_workload,
+    openobserve_api_management::request::ai_factory::handler::get_tenants,
+    openobserve_api_management::request::ai_factory::handler::get_tenant,
+    openobserve_api_management::request::ai_factory::handler::get_incident_impact,
+    openobserve_api_management::request::ai_factory::settings::get_ai_factory_settings,
+    openobserve_api_management::request::ai_factory::settings::put_ai_factory_settings,
+    openobserve_api_management::request::ai_factory::dashboards::get_ai_factory_dashboard,
     openobserve_api_management::request::anomaly_detection::list_configs,
     openobserve_api_management::request::anomaly_detection::get_config,
     openobserve_api_management::request::anomaly_detection::create_config,
@@ -1422,10 +1436,13 @@ pub struct ApiDoc;
     openobserve_api_management::request::ai::activity::list_activity,
     openobserve_api_management::request::ai::activity::undo_action,
     openobserve_api_management::request::ai::branch::branch,
+    openobserve_api_management::request::ai::handoff::handoff_summary,
     openobserve_api_management::request::ai::seeded::create_seeded,
     openobserve_api_management::request::ai::capabilities::get_capabilities,
     openobserve_api_management::request::ai::capabilities::test_capabilities,
+    openobserve_api_management::request::ai::events::events,
     openobserve_api_management::request::ai::chat::cancel,
+    openobserve_api_management::request::ai::chat::steer,
     openobserve_api_management::request::ai::chat::chat,
     openobserve_api_management::request::ai::chat::chat_stream,
     openobserve_api_management::request::ai::chat::confirm_action,
@@ -1696,6 +1713,7 @@ pub struct ApiDoc;
 #[openapi(tags(
     (name = "AutoObserve", description = "Monitoring coverage, suggestions and entity marks from the AutoObserve engine (enterprise)"),
     (name = "AutoResolve", description = "Runs that plan changes through registered MCP connections and make them after a person approves (enterprise)"),
+    (name = "AI Factory", description = "Power, GPU, workload and tenant views of an AI factory, and their settings (enterprise)"),
 ))]
 #[openapi(components(schemas(
     openobserve_api_management::models::experiments::ExperimentResultRowSortBody,
@@ -1794,6 +1812,12 @@ struct WorkflowHttpTriggerApiDoc;
 ))]
 struct CloudQuotaApiDoc;
 
+/// The OSS build's stubs of enterprise assistant routes.
+#[cfg(not(feature = "enterprise"))]
+#[derive(OpenApi)]
+#[openapi(paths(openobserve_api_management::request::ai_oss::handoff_summary))]
+struct OssAiStubApiDoc;
+
 pub struct SecurityAddon;
 
 impl Modify for SecurityAddon {
@@ -1811,6 +1835,8 @@ impl Modify for SecurityAddon {
         overlay_doc(openapi, WorkflowHttpTriggerApiDoc::openapi());
         #[cfg(feature = "cloud")]
         overlay_doc(openapi, CloudQuotaApiDoc::openapi());
+        #[cfg(not(feature = "enterprise"))]
+        overlay_doc(openapi, OssAiStubApiDoc::openapi());
         // The hand-written history params cannot be cfg-gated, and `siem` is enterprise-only.
         #[cfg(not(feature = "enterprise"))]
         if let Some(params) = openapi
@@ -1822,6 +1848,8 @@ impl Modify for SecurityAddon {
         {
             params.retain(|param| param.name != "siem");
         }
+        #[cfg(not(feature = "enterprise"))]
+        document_secret_stubs(openapi);
         opt_out_of_mcp(openapi);
         let cfg = get_config();
         if !cfg.common.base_uri.is_empty() {
@@ -1928,7 +1956,6 @@ pub async fn openapi_info() -> OpenapiInfo {
     tag_operations
 }
 
-#[cfg(any(feature = "enterprise", feature = "cloud"))]
 fn overlay_doc(openapi: &mut utoipa::openapi::OpenApi, extra: utoipa::openapi::OpenApi) {
     overlay_paths(&mut openapi.paths, extra.paths);
     if let (Some(components), Some(extra_components)) =
@@ -1940,13 +1967,33 @@ fn overlay_doc(openapi: &mut utoipa::openapi::OpenApi, extra: utoipa::openapi::O
 }
 
 /// Lays `extra` over `paths` per method: its operations win, the base keeps methods `extra` lacks.
-#[cfg(any(feature = "enterprise", feature = "cloud"))]
 fn overlay_paths(paths: &mut utoipa::openapi::Paths, extra: utoipa::openapi::Paths) {
     for (path, mut item) in extra.paths {
         if let Some(base) = paths.paths.remove(&path) {
             item.merge_operations(base);
         }
         paths.paths.insert(path, item);
+    }
+}
+
+/// The OSS secrets handlers are stubs, so they publish only the refusal they send.
+#[cfg(not(feature = "enterprise"))]
+fn document_secret_stubs(openapi: &mut utoipa::openapi::OpenApi) {
+    for item in openapi.paths.paths.values_mut() {
+        let operations = [
+            item.get.as_mut(),
+            item.post.as_mut(),
+            item.put.as_mut(),
+            item.delete.as_mut(),
+        ];
+        for operation in operations.into_iter().flatten() {
+            if operation.tags.iter().flatten().any(|tag| tag == "Secrets") {
+                let refusal = utoipa::openapi::Response::new("Not available in this edition");
+                operation.responses = utoipa::openapi::ResponsesBuilder::new()
+                    .response("403", refusal)
+                    .build();
+            }
+        }
     }
 }
 

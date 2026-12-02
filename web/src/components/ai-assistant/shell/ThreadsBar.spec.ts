@@ -22,9 +22,6 @@ import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 
-import { setLauncherDismissed } from "@/composables/assistant/prefs";
-import { registerHistoryTarget } from "@/composables/assistant/shortcuts";
-
 import ThreadsBar from "./ThreadsBar.vue";
 
 const mocks = vi.hoisted(() => ({
@@ -50,11 +47,7 @@ vi.mock("@tanstack/vue-query", async () => {
 vi.mock("@/composables/assistant", async () => {
   const { computed, reactive: live } = await import("vue");
   const rows = live(mocks.rows);
-  const prefs = await import("@/composables/assistant/prefs");
-  const shortcuts = await import("@/composables/assistant/shortcuts");
   return {
-    historyTargetAbove: shortcuts.historyTargetAbove,
-    setLauncherDismissed: prefs.setLauncherDismissed,
     useAssistantRuns: () => ({ rows: computed(() => rows.value), open: vi.fn() }),
     useAssistantStore: () => ({
       state: { sessions: { s1: { sid: "s1", turn: { state: "idle" } } }, userOrgKey: "u1:o1" },
@@ -127,55 +120,25 @@ describe("ThreadsBar", () => {
     localStorage.clear();
   });
 
-  it("ignores a Threads chip dismissal stored before the chip lost its close button", async () => {
-    setLauncherDismissed("u1:o1", true);
+  it("draws no Threads chip, only the panel the shortcut opens", async () => {
+    const wrapper = mountBar();
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-launcher-toggle"]').exists()).toBe(false);
+    mocks.shortcut?.();
+    await flushPromises();
+    expect(wrapper.find('[data-test="threads-bar-panel"]').exists()).toBe(true);
+  });
+
+  it("shows no bar for minimised chats alone, which sit on the side rail", async () => {
+    reactive(mocks.incidents).value = [];
+    reactive(mocks.rows).value = [];
     const wrapper = mount(ThreadsBar, {
       props: { order: ["s1"] },
       global: { plugins: [i18n, store] },
       attachTo: document.body,
     });
     await flushPromises();
-    expect(wrapper.find('[data-test="assistant-launcher-toggle"]').exists()).toBe(true);
-    expect(wrapper.get('[data-test="assistant-tray-chip"]').attributes("data-sid")).toBe("s1");
-    setLauncherDismissed("u1:o1", false);
-  });
-
-  it("counts chats and live incidents off screen on the Threads chip, with the most urgent signal", async () => {
-    const wrapper = mountBar();
-    await flushPromises();
-    const chip = wrapper.get('[data-test="assistant-launcher-toggle"]');
-    expect(chip.get('[data-test="assistant-launcher-count"]').text()).toBe("7");
-    expect(chip.attributes("data-signal")).toBe("attention");
-  });
-
-  it("steps the Chats chip aside while a chat is on screen, unless another chat needs you", async () => {
-    reactive(mocks.rows).value = [{ sid: "s2", title: "Why slow", group: "answering" }];
-    const wrapper = mountBar();
-    await flushPromises();
-    await wrapper.setProps({ chatOpen: true });
-    expect(wrapper.find('[data-test="assistant-launcher-toggle"]').exists()).toBe(false);
-    reactive(mocks.rows).value = [
-      { sid: "s1", title: "Add a p95 panel", group: "needs_you" },
-      { sid: "s2", title: "Why slow", group: "answering" },
-    ];
-    await flushPromises();
-    const chip = wrapper.get('[data-test="assistant-launcher-toggle"]');
-    expect(chip.text()).toContain("Chats");
-    expect(chip.attributes("data-signal")).toBe("attention");
-  });
-
-  it("hides the Chats chip while a chat list rail is on the page, and brings it back when it goes", async () => {
-    const wrapper = mountBar();
-    await flushPromises();
-    const rail = document.createElement("aside");
-    document.body.append(rail);
-    const unregister = registerHistoryTarget({ el: () => rail, priority: 2, run: () => {} });
-    await flushPromises();
-    expect(wrapper.find('[data-test="assistant-launcher-toggle"]').exists()).toBe(false);
-    unregister();
-    rail.remove();
-    await flushPromises();
-    expect(wrapper.find('[data-test="assistant-launcher-toggle"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="threads-bar"]').exists()).toBe(false);
   });
 
   it("draws no incidents section or note when no run is live", async () => {
@@ -266,7 +229,8 @@ describe("ThreadsBar", () => {
   it("opens a listed chat as Float", async () => {
     const wrapper = mountBar();
     await flushPromises();
-    await wrapper.get('[data-test="assistant-launcher-toggle"]').trigger("click");
+    mocks.shortcut?.();
+    await flushPromises();
     await wrapper.get('[data-test="threads-bar-thread-s1"]').trigger("click");
     expect(mocks.floatChat).toHaveBeenCalledWith("s1");
   });
@@ -277,7 +241,8 @@ describe("ThreadsBar", () => {
     try {
       const wrapper = mountBar();
       await flushPromises();
-      await wrapper.get('[data-test="assistant-launcher-toggle"]').trigger("click");
+      mocks.shortcut?.();
+      await flushPromises();
       await wrapper.get('[data-test="threads-bar-thread-s1"]').trigger("click");
       expect(mocks.floatChat).not.toHaveBeenCalled();
       expect(mocks.open).toHaveBeenCalledWith({ kind: "full" }, { sid: "s1", focus: "composer" });
@@ -289,34 +254,6 @@ describe("ThreadsBar", () => {
       stopListening();
       mocks.route.name = "logs";
     }
-  });
-
-  it("restores a minimised window from its chip even on Home, leaving the other chips", async () => {
-    mocks.route.name = "home";
-    const stopListening = onOverviewFocusRequest(() => undefined);
-    try {
-      const wrapper = mount(ThreadsBar, {
-        props: { order: ["s1", "s2"] },
-        global: { plugins: [i18n, store] },
-        attachTo: document.body,
-      });
-      await flushPromises();
-      mocks.open.mockClear();
-      await wrapper.get('[data-test="assistant-tray-chip-restore"]').trigger("click");
-      expect(wrapper.emitted("restore")?.[0]).toEqual(["s1"]);
-      expect(mocks.open).not.toHaveBeenCalled();
-      expect(mocks.push).not.toHaveBeenCalled();
-    } finally {
-      stopListening();
-      mocks.route.name = "logs";
-    }
-  });
-
-  it("opens the Threads panel from its chip", async () => {
-    const wrapper = mountBar();
-    await flushPromises();
-    await wrapper.get('[data-test="assistant-launcher-toggle"]').trigger("click");
-    expect(wrapper.find('[data-test="threads-bar-panel"]').exists()).toBe(true);
   });
 
   it("hides the whole icon when there is nothing to list", async () => {
