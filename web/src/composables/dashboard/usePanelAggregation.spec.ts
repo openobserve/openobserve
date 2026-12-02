@@ -855,6 +855,21 @@ describe("usePanelAggregation", () => {
         expect(stages.breakdown).toEqual([]);
       });
 
+      it("drops a time bucket from the stage field, keeping a plain one", () => {
+        const bucket = { alias: "x_axis_1", column: "_timestamp", functionName: "histogram" };
+        const plain = { alias: "x_axis_2", functionName: null };
+        const funnel = makePanelData("funnel");
+        const stages = funnel.data.queries[0].fields;
+        stages.x = [bucket];
+        stages.y = [yField("count")];
+        makeAggregation(funnel).resetAggregationFunction();
+        expect(stages.x).toEqual([]);
+
+        stages.x = [bucket, plain];
+        makeAggregation(funnel).resetAggregationFunction();
+        expect(stages.x).toEqual([plain]);
+      });
+
       const funnelSettings = {
         unit: "bytes",
         funnel_sort: "none",
