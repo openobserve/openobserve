@@ -22965,6 +22965,7 @@
   },
   "synthetics": {
     "script": {
+      "advanced": "Advanced",
       "mode": {
         "label": "Mode",
         "record": "Record steps",
@@ -23013,7 +23014,7 @@
         "secret": "Secret",
         "variable": "Variable",
         "secretWarning": "A secret turns off the trace and the screenshots for this check, so that the secret is not stored in them.",
-        "undefinedCount": "{count} names not defined"
+        "undefinedCount": "{count} name not defined | {count} names not defined"
       },
       "grep": {
         "label": "Test filter",

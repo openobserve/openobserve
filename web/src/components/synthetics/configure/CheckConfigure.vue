@@ -15,8 +15,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed } from "vue";
-import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { computed, ref } from "vue";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { SCRIPT_GREP_MAX } from "@/utils/synthetics/playwrightScript";
+import OInput from "@/lib/forms/Input/OInput.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
+import OPopover from "@/lib/overlay/Popover/OPopover.vue";
+import OText from "@/lib/core/Typography/OText.vue";
 import type {
   BrowserCheck,
   SyntheticCheckType,
@@ -61,6 +66,11 @@ const props = withDefaults(
     variableSuggestions?: VariableSuggestion[];
     /** Host-owned Variables panel state; undefined keeps the panel always open. */
     variablesPanelOpen?: boolean;
+    /** A Playwright script check: no auth panel, private locations only, a Test filter. */
+    scriptMode?: boolean;
+    scriptReadOnly?: boolean;
+    /** Shown under the Test filter after a failed save. */
+    scriptGrepError?: string;
   }>(),
   // An explicit undefined default stops Vue casting an omitted Boolean prop to false.
   { variablesPanelOpen: undefined },
@@ -84,9 +94,27 @@ const targetPlaceholder = computed(() => {
 });
 // Basic auth + variables only make sense where the probe sends them today.
 const showAuthNetwork = computed(() => ["browser", "http"].includes(props.checkType ?? "browser"));
+// A script reads variables and secrets itself, so the auth panel is not rendered.
+const showAuthPanel = computed(() => showAuthNetwork.value && !props.scriptMode);
+
+const grepAboutOpen = ref(false);
+const grep = computed(() => props.check.script?.grep ?? "");
+const grepError = computed<I18nText | undefined>(() => {
+  if (props.scriptGrepError) return raw(props.scriptGrepError);
+  if (grep.value.length > SCRIPT_GREP_MAX) return t("synthetics.script.grep.tooLong");
+  return undefined;
+});
+function onGrep(value: string | number | null | undefined) {
+  if (!props.check.script || props.scriptReadOnly) return;
+  const text = String(value ?? "");
+  emit("update:check", {
+    ...props.check,
+    script: { ...props.check.script, grep: text ? text : null },
+  });
+}
 
 const showVariablesPanel = computed(
-  () => showAuthNetwork.value && (props.variablesPanelOpen ?? true),
+  () => showAuthNetwork.value && !props.scriptMode && (props.variablesPanelOpen ?? true),
 );
 
 // Shared with the Journey page so a drag on either page carries to the other.
@@ -142,7 +170,7 @@ function handleUpdate(value: BrowserCheck) {
             <!-- Per-type request/config card (protocol checks) — filled by the parent view -->
             <slot name="type-config" />
             <CheckAuthNetwork
-              v-if="showAuthNetwork"
+              v-if="showAuthPanel"
               :check="check"
               :validation-errors="props.validationErrors ?? {}"
               data-test="synthetics-check-configure-auth-network"
@@ -171,7 +199,8 @@ function handleUpdate(value: BrowserCheck) {
             <CheckLocations
               :check="check"
               :locations="locations ?? []"
-              :allow-private="allowPrivateLocations"
+              :allow-private="allowPrivateLocations || scriptMode"
+              :script-mode="scriptMode"
               :validation-errors="props.validationErrors ?? {}"
               :loading-locations="loadingLocations ?? false"
               data-test="synthetics-check-configure-locations"
@@ -204,9 +233,60 @@ function handleUpdate(value: BrowserCheck) {
             <CheckCapture
               v-if="(checkType ?? 'browser') === 'browser'"
               :check="check"
+              :script-mode="scriptMode"
               data-test="synthetics-check-configure-capture"
               @update:check="handleUpdate"
             />
+            <div
+              v-if="scriptMode"
+              class="rounded-default border-border-default mb-4 border"
+              data-test="synthetics-check-configure-script-advanced"
+            >
+              <div class="border-border-default flex items-center border-b px-3 py-2.5">
+                <div class="rounded-default bg-accent me-2 h-4 w-[0.1875rem] shrink-0" />
+                <h3 class="text-text-heading text-base font-semibold">
+                  {{ t("synthetics.script.advanced") }}
+                </h3>
+              </div>
+              <div class="flex flex-col gap-1 px-3 py-2">
+                <div class="flex items-center gap-1">
+                  <label for="synthetics-script-grep" class="text-text-body text-sm font-medium">{{
+                    t("synthetics.script.grep.label")
+                  }}</label>
+                  <OPopover
+                    v-model:open="grepAboutOpen"
+                    side="bottom"
+                    align="start"
+                    :aria-label="t('synthetics.script.grep.about')"
+                  >
+                    <template #trigger>
+                      <OButton
+                        variant="ghost"
+                        size="xs"
+                        icon-left="info-outline"
+                        data-test="synthetics-script-grep-about-btn"
+                      >
+                        <span class="max-md:sr-only">{{ t("synthetics.script.grep.about") }}</span>
+                      </OButton>
+                    </template>
+                    <p class="w-96 max-w-[calc(100vw-1.5rem)] p-3 leading-5">
+                      <OText variant="meta">{{ t("synthetics.script.grep.aboutBody") }}</OText>
+                    </p>
+                  </OPopover>
+                </div>
+                <OInput
+                  id="synthetics-script-grep"
+                  :model-value="grep"
+                  :placeholder="t('synthetics.script.grep.placeholder')"
+                  :maxlength="SCRIPT_GREP_MAX + 1"
+                  :readonly="scriptReadOnly"
+                  :error="!!grepError"
+                  :error-message="grepError"
+                  data-test="synthetics-script-grep-input"
+                  @update:model-value="onGrep"
+                />
+              </div>
+            </div>
             <slot name="after-sections" />
           </div>
         </div>

@@ -1272,6 +1272,10 @@ export default defineComponent({
       if (language === "javascript") {
         await import("monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution.js");
       }
+      // Playwright script checks, e.g. the synthetics script editor.
+      if (language === "typescript") {
+        await import("monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution.js");
+      }
       if (language === "yaml") {
         await import("monaco-editor/esm/vs/basic-languages/yaml/yaml.contribution.js");
       }

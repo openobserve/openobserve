@@ -405,3 +405,21 @@ export function formatSeconds(ms: number): string {
 export function formatOffset(ms: number): string {
   return `+${formatSeconds(ms)}`;
 }
+
+// ── Save checks ─────────────────────────────────────────────────────────────
+
+export interface ScriptSaveIssues {
+  filename?: true;
+  source?: "empty" | "tooLarge";
+  grep?: true;
+}
+
+/** The checks the server also makes, run before save so the errors land on the fields. */
+export function validateScriptForSave(script: BrowserScript): ScriptSaveIssues {
+  const issues: ScriptSaveIssues = {};
+  if (!validateScriptFilename(script.filename)) issues.filename = true;
+  if (!script.source.trim()) issues.source = "empty";
+  else if (scriptByteSize(script.source) > SCRIPT_MAX_BYTES) issues.source = "tooLarge";
+  if ((script.grep ?? "").length > SCRIPT_GREP_MAX) issues.grep = true;
+  return issues;
+}

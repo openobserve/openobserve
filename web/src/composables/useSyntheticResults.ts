@@ -243,6 +243,7 @@ export function useSyntheticResults(t: TranslateFn) {
     environment?: string,
   ): Promise<StepStatsResult | null> {
     let hasStepEnvField = false;
+    let stepShape: { hasOutcome?: boolean } = {};
     try {
       const stream: any = await getStream(SYNTHETIC_STEP_RESULTS_STREAM, "logs", true);
       const schema: { name: string }[] = stream?.schema ?? [];
@@ -252,6 +253,7 @@ export function useSyntheticResults(t: TranslateFn) {
       // would turn a partially-created stream into four failed queries.
       if (!schema.some((f) => f.name === "step_id")) return null;
       hasStepEnvField = schema.some((f) => f.name === "environment");
+      stepShape = { hasOutcome: schema.some((f) => f.name === "outcome") };
     } catch {
       return null;
     }
@@ -261,19 +263,19 @@ export function useSyntheticResults(t: TranslateFn) {
       const stepEnv = environment || undefined;
       const [aggHits, dimHits, sparkHits, defHits] = await Promise.all([
         executeQuery(
-          buildStepAggregateSql(monitorId, stepEnv),
+          buildStepAggregateSql(monitorId, stepEnv, stepShape),
           startTime,
           endTime,
           "logs",
         ) as Promise<Record<string, unknown>[]>,
         executeQuery(
-          buildStepDimensionSql(monitorId, stepEnv),
+          buildStepDimensionSql(monitorId, stepEnv, stepShape),
           startTime,
           endTime,
           "logs",
         ) as Promise<Record<string, unknown>[]>,
         executeQuery(
-          buildStepSparklineSql(monitorId, 2000, stepEnv),
+          buildStepSparklineSql(monitorId, 2000, stepEnv, stepShape),
           startTime,
           endTime,
           "logs",
