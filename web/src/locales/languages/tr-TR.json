@@ -13775,6 +13775,8 @@
       "notifyOnRecoveryTemplateHint": "Şablonunuzu yeniden kullanan hedefler {'{'}alert_status{'}'} içermelidir, aksi halde düzelme mesajı yeni bir uyarı gibi görünür.",
       "recoveryDestinations": "Düzelme hedefi",
       "recoveryDestinationsTooltip": "Düzelmeyi uyarının tetiklendiği her yerde duyurmak için boş bırakın. Bunun yerine başka bir yere göndermek için buradan hedefleri seçin. PagerDuty, Opsgenie ve ServiceNow kendi tetiklenmelerinin açtığı talebi yine de kapatır.",
+      "warningDestinations": "Uyarı düzeyi hedefleri",
+      "warningDestinationsTooltip": "Uyarı düzeyindeki bildirimlerin gideceği yer. Her düzey için uyarının ana hedeflerini kullanmak üzere boş bırakın. Kritik düzeydeki bildirimler her zaman ana hedefleri kullanır.",
       "recoveryResolvesIncident": "vakayı çözer",
       "recoveryClosesAlert": "uyarıyı kapatır",
       "recoveryChatMessage": "yeni \"Çözüldü\" mesajı",
