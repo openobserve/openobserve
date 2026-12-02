@@ -66,7 +66,7 @@ export const pickerState = (item: SecretPickerItem): PickerState => {
   return "pinned";
 };
 
-/** Any-host and not-allowed secrets bind only for manage-access holders (V40, §3.6.1). */
+/** Any-host and not-allowed secrets bind only for manage-access holders. */
 export const pickerDisabled = (item: SecretPickerItem): boolean => {
   const state = pickerState(item);
   if (state !== "not-allowed" && state !== "any-host") return false;
@@ -81,7 +81,7 @@ export const savedTestOutcomeOf = (
   ok: data.ok ?? data.success === true,
 });
 
-/** "Delivered (HTTP 200)" or "Failed: http_4xx (401)"; nothing from the remote's response body (V37). */
+/** "Delivered (HTTP 200)" or "Failed: http_4xx (401)"; nothing from the remote's response body. */
 export const formatTestOutcome = (
   t: TranslateFn,
   o: StatusOnlyOutcome & { message?: string },

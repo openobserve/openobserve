@@ -30,7 +30,7 @@ export const AI_TOOLSET_NAME_MAX = 64;
 // free-form and optional (a blank starter row is valid — only non-empty rows are
 // persisted on save). `visible` is the per-row password-visibility UI flag; it is
 // form-owned bookkeeping excluded from the saved payload.
-// `set` and `replaced` track a write-only value the server kept (V37); never sent as is.
+// `set` and `replaced` track a write-only value the server kept; never sent as is.
 const setMetaSchema = z.object({ updated_at: z.number(), updated_by: z.string() });
 
 export const secretRowSchema = z.object({

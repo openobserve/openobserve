@@ -120,7 +120,7 @@ export const secretPolicyDefaults = (detail: SecretDetail): SecretPolicyForm => 
   private_locations_reason: detail.private_locations_reason ?? "",
 });
 
-/** Builds the PUT body; a P2 `legacy` private-locations value is left untouched unless turned on. */
+/** Builds the PUT body; a `legacy` private-locations value is left untouched unless turned on. */
 export const buildPolicyRequest = (v: SecretPolicyForm, detail: SecretDetail): PolicyRequest => {
   const allowed_consumers: AllowedConsumer[] = CONSUMER_TYPES.filter(
     (type) => v.consumers[type].enabled,

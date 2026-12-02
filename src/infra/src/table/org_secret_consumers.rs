@@ -55,23 +55,6 @@ pub async fn add_in<C: ConnectionTrait>(conn: &C, row: ActiveModel) -> Result<()
     Ok(())
 }
 
-pub async fn remove_in<C: ConnectionTrait>(
-    conn: &C,
-    org_id: &str,
-    secret_id: &str,
-    consumer_type: &str,
-    consumer_id: &str,
-) -> Result<u64, Error> {
-    let res = Entity::delete_many()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::SecretId.eq(secret_id))
-        .filter(Column::ConsumerType.eq(consumer_type))
-        .filter(Column::ConsumerId.eq(consumer_id))
-        .exec(conn)
-        .await?;
-    Ok(res.rows_affected)
-}
-
 pub async fn delete_for_secret_in<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,

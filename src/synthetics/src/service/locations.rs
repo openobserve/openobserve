@@ -9,7 +9,7 @@ use super::*;
 const PUBLIC_BASE_TYPES: &[&str] = &["http", "api", "tcp", "tls", "ssh", "dns", "browser"];
 
 /// An agent counts as an old runner while it resolved a credentialed check without a lease within
-/// this window (design S01 banner).
+/// this window.
 const OLD_RUNNER_WINDOW_US: i64 = 7 * 24 * 3_600_000_000;
 
 /// An agent is considered live while its `last_seen_at` is within this window
@@ -893,7 +893,7 @@ mod tests {
         }
     }
 
-    /// T06: only a recent tokenless credential resolve marks an agent as an old runner.
+    /// Only a recent tokenless credential resolve marks an agent as an old runner.
     #[test]
     fn an_agent_is_old_only_after_a_recent_tokenless_credential_resolve() {
         let now = 100 * OLD_RUNNER_WINDOW_US;

@@ -15,7 +15,7 @@
 
 import { GRANT_RIGHTS, type GrantRight, type SecretGrants } from "@/services/secrets";
 
-/** One grant edit may write and delete at most this many tuples (R14-14). */
+/** One grant edit may write and delete at most this many tuples. */
 export const GRANT_EDIT_LIMIT = 100;
 
 export type GrantRow = { role: string } & Record<GrantRight, boolean>;

@@ -437,7 +437,7 @@ pub async fn lease_batch_for_org<C: ConnectionTrait>(
     // blocks on the row lock, then re-evaluates `status = 0` (now false) and
     // claims nothing for that row. Without this guard both would "win" the row
     // and run the check twice (duplicate results).
-    // T05: the hash is written by the claim itself, so no committed claim lacks it.
+    // The hash is written by the claim itself, so no committed claim lacks it.
     let tokens: HashMap<String, LeaseToken> = match issuer {
         Some(_) => ids
             .iter()
@@ -501,7 +501,7 @@ fn lease_hash_expr(tokens: &HashMap<String, LeaseToken>) -> SimpleExpr {
     case.finally(Expr::value(None::<String>)).into()
 }
 
-/// Client `lease_secs` bounded by the configured floor and ceiling (R8-42).
+/// Client `lease_secs` bounded by the configured floor and ceiling.
 pub fn clamp_lease_secs(requested: i64) -> i64 {
     let cfg = &config::get_config().synthetics;
     requested.clamp(
@@ -1260,7 +1260,7 @@ mod tests {
         leased.pop().unwrap()
     }
 
-    /// D222: a claimer without `runner_contract=1` gets no token and keeps today's ack.
+    /// A claimer without `runner_contract=1` gets no token and keeps today's ack.
     #[tokio::test]
     async fn a_legacy_claim_mints_nothing_and_acks_with_the_old_predicate() {
         let db = jobs_db().await;
@@ -1358,7 +1358,7 @@ mod tests {
         assert!(done.is_some());
     }
 
-    /// T05: a capable claim never commits a leased row without its hash, so a tokenless ack has
+    /// A capable claim never commits a leased row without its hash, so a tokenless ack has
     /// no window in which it can complete a just-claimed attempt.
     #[tokio::test]
     async fn a_capable_claim_writes_the_hash_in_the_claim_itself() {
@@ -1404,7 +1404,7 @@ mod tests {
         assert_eq!(distinct.len(), 3);
     }
 
-    /// R15-F11: ack and requeue keep the hash; only the next claim rewrites it.
+    /// Ack and requeue keep the hash; only the next claim rewrites it.
     #[tokio::test]
     async fn only_a_claim_overwrites_the_lease_hash() {
         let db = jobs_db().await;
@@ -1439,7 +1439,7 @@ mod tests {
         assert_eq!(stored(&db, &legacy.row.id).await, (None, None));
     }
 
-    /// R8-42: any client `lease_secs` lands inside [job_lease_secs, job_lease_max_secs].
+    /// Any client `lease_secs` lands inside [job_lease_secs, job_lease_max_secs].
     #[tokio::test]
     async fn requested_lease_lifetimes_are_clamped_without_overflow() {
         let cfg = &config::get_config().synthetics;

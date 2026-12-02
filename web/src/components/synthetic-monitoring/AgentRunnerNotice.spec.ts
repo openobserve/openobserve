@@ -29,11 +29,12 @@ const agent = (name: string, runner_contract?: number) => ({
 });
 
 describe("AgentRunnerNotice", () => {
-  it("names only agents the server reports as lacking runner_contract=1", () => {
+  it("names only agents lacking runner_contract=1, the enforced version and the deadline", () => {
     const w = mount(AgentRunnerNotice, {
       props: {
         agents: [agent("old-1", 0), agent("unknown-1"), agent("new-1", 1)],
         minRunnerVersion: "2.0.0",
+        leaseDeadlineUs: Date.UTC(2026, 11, 3, 12) * 1000,
       },
       global: { plugins: [i18n] },
     });
@@ -41,35 +42,16 @@ describe("AgentRunnerNotice", () => {
     expect(text).toContain("old-1");
     expect(text).not.toContain("unknown-1");
     expect(text).not.toContain("new-1");
-  });
-
-  it.each([undefined, ""])("hides the notice when enforcement has no version (%s)", (version) => {
-    const w = mount(AgentRunnerNotice, {
-      props: { agents: [agent("old-1", 0)], minRunnerVersion: version },
-      global: { plugins: [i18n] },
-    });
-    expect(w.find("[data-test='synthetics-old-runner-notice']").exists()).toBe(false);
-  });
-
-  it("names the enforced version and formats the microsecond deadline", () => {
-    const w = mount(AgentRunnerNotice, {
-      props: {
-        agents: [agent("old-1", 0)],
-        minRunnerVersion: "2.0.0",
-        leaseDeadlineUs: Date.UTC(2026, 11, 3, 12) * 1000,
-      },
-      global: { plugins: [i18n] },
-    });
-    const text = w.get("[data-test='synthetics-old-runner-notice']").text();
     expect(text).toContain("Upgrade to 2.0.0 or later by Dec 3, 2026");
     expect(text).not.toContain("—");
   });
 
-  it("shows nothing when no agent is reported old", () => {
-    const w = mount(AgentRunnerNotice, {
-      props: { agents: [agent("unknown-1"), agent("new-1", 1)] },
-      global: { plugins: [i18n] },
-    });
+  it.each([
+    { agents: [agent("old-1", 0)], minRunnerVersion: undefined },
+    { agents: [agent("old-1", 0)], minRunnerVersion: "" },
+    { agents: [agent("unknown-1"), agent("new-1", 1)], minRunnerVersion: "2.0.0" },
+  ])("hides the notice without an enforced version or an old agent (%#)", (props) => {
+    const w = mount(AgentRunnerNotice, { props, global: { plugins: [i18n] } });
     expect(w.find("[data-test='synthetics-old-runner-notice']").exists()).toBe(false);
   });
 });

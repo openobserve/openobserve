@@ -41,18 +41,6 @@ pub async fn get_in<C: ConnectionTrait>(
         .await?)
 }
 
-pub async fn get_by_name_in<C: ConnectionTrait>(
-    conn: &C,
-    org_id: &str,
-    name: &str,
-) -> Result<Option<Model>, Error> {
-    Ok(Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::Name.eq(name))
-        .one(conn)
-        .await?)
-}
-
 pub async fn list_in<C: ConnectionTrait>(conn: &C, org_id: &str) -> Result<Vec<Model>, Error> {
     Ok(Entity::find()
         .filter(Column::OrgId.eq(org_id))

@@ -866,27 +866,10 @@ mod tests {
 
     #[tokio::test]
     async fn transactional_respell() {
-        if !testing::meta_store().await {
-            return;
-        }
         const CASE: &str = "secret_store::respell::tests::transactional_respell";
-        const CHILD: &str = "O2_RESPELL_TEST_CHILD";
-        // The cipher tests need a process with no master key installed.
-        if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", CASE, "--nocapture"])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.status.success() && stdout.contains("1 passed"),
-                "{stdout}\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+        if !testing::isolated_store_case(CASE, &[]).await {
             return;
         }
-        cipher::install_master_key(Ok(cipher::MasterKeyMode::None)).unwrap();
         pass_obeys_mode_and_gate_and_skips_stale().await;
         pass_skips_inside_the_gap_and_scans_only_its_window().await;
         respell_preserves_delivery_digest().await;

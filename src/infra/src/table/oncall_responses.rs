@@ -1053,7 +1053,7 @@ async fn find_in(
 }
 
 /// Writes the handoff computed from `existing` only while the row still carries its revision, so a
-/// racing handoff's team and requester are never overwritten with the stale ones (S2-03).
+/// racing handoff's team and requester are never overwritten with the stale ones.
 async fn write_hand_over(
     client: &impl ConnectionTrait,
     existing: &oncall_responses::Model,
@@ -2514,7 +2514,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn s2_03_a_handoff_read_before_a_team_handoff_does_not_restore_the_old_team() {
+    async fn a_handoff_read_before_a_team_handoff_does_not_restore_the_old_team() {
         let asked = oncall_responses::Model {
             requested_by: Some("ana@o2.ai".into()),
             team_id: Some("team_1".into()),
@@ -2541,7 +2541,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn s3_01_a_person_handoff_checked_on_one_team_does_not_restart_another() {
+    async fn a_person_handoff_checked_on_one_team_does_not_restart_another() {
         let checked_on_team_1 = oncall_responses::Model {
             team_id: Some("team_1".into()),
             ..model()

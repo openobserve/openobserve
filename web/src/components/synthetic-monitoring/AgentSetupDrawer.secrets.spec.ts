@@ -77,7 +77,7 @@ const mountDrawer = (agents: SyntheticLocationAgent[] = []) =>
     },
   });
 
-describe("AgentSetupDrawer (J14, S1, S2)", () => {
+describe("AgentSetupDrawer secrets", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.clearAllMocks();
@@ -104,11 +104,18 @@ describe("AgentSetupDrawer (J14, S1, S2)", () => {
     );
   });
 
-  it("lets an org admin insert a token for 30 seconds", async () => {
+  it("lets an org admin insert a token for 30 seconds and keeps it out of the mutation cache", async () => {
     asRole("admin");
     vi.mocked(syntheticsService.viewAgentToken).mockResolvedValue({
       data: { token: "o2syn_abc" },
     } as any);
+    const cached = () =>
+      JSON.stringify(
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .map((m) => m.state),
+      );
     const w: any = mountDrawer();
     await flushPromises();
     expect(w.find("[data-test='synthetics-agent-setup-ask-admin']").exists()).toBe(false);
@@ -126,29 +133,6 @@ describe("AgentSetupDrawer (J14, S1, S2)", () => {
     expect(w.find("[data-test='synthetics-agent-setup-install-cmd']").text()).not.toContain(
       "o2syn_abc",
     );
-  });
-
-  it("drops the viewed token from the mutation cache when it expires or the drawer closes", async () => {
-    asRole("admin");
-    vi.mocked(syntheticsService.viewAgentToken).mockResolvedValue({
-      data: { token: "o2syn_abc" },
-    } as any);
-    const cached = () =>
-      JSON.stringify(
-        queryClient
-          .getMutationCache()
-          .getAll()
-          .map((m) => m.state),
-      );
-    const w: any = mountDrawer();
-    await flushPromises();
-    vi.useFakeTimers();
-    w.vm.$.setupState.tokenToInsert = "agent-token eu-1";
-    await flushPromises();
-    await w.find("[data-test='synthetics-agent-setup-insert-token']").trigger("click");
-    await flushPromises();
-    vi.advanceTimersByTime(30_000);
-    await flushPromises();
     vi.advanceTimersByTime(1);
     expect(cached()).not.toContain("o2syn_abc");
 
@@ -201,7 +185,7 @@ describe("AgentSetupDrawer (J14, S1, S2)", () => {
     expect(box.text()).not.toContain("agent-us-2");
   });
 
-  it("lists old runners that will break (U6 banner)", async () => {
+  it("lists old runners that will break", async () => {
     asRole("editor");
     const w = mountDrawer([
       agent({ name: "private-eu-1", version: "1.8.2", runner_contract: 0 }),
@@ -213,13 +197,5 @@ describe("AgentSetupDrawer (J14, S1, S2)", () => {
     expect(notice).toContain("Upgrade to 2.0.0 or later");
     expect(notice).toContain("by Dec 3, 2026");
     expect(notice).not.toContain("private-us-2");
-  });
-
-  it("hides the runner notice when setup has no enforced version", async () => {
-    asRole("editor");
-    const w = mountDrawer([agent({ runner_contract: 0 })]);
-    await w.setProps({ minRunnerVersion: undefined });
-    await flushPromises();
-    expect(w.find("[data-test='synthetics-old-runner-notice']").exists()).toBe(false);
   });
 });

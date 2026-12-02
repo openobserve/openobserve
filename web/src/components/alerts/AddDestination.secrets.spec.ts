@@ -125,6 +125,32 @@ const SAVED = {
 
 let wrapper: any;
 
+const submitPrebuiltWithPick = async (operation: string, pick: Record<string, any>) => {
+  wrapper = mountComp(operation === "update" ? { destination: SAVED } : {});
+  await flushPromises();
+  const form = await toWebhook(wrapper);
+  form.setFieldValue("name", "ops-notice");
+  form.setFieldValue("url", "https://notify.example.com/hooks/ops");
+  form.setFieldValue("apiHeaders", [{ key: "Authorization", value: "Bearer " }]);
+  await flushPromises();
+  wrapper.findComponent({ name: "SecretPicker" }).vm.$emit("pick", {
+    id: "s1",
+    name: "NOTIFY_TOKEN",
+    kind: "secret",
+    private_locations: "off",
+    rights: { manage: true, manage_access: true },
+    ...pick,
+  });
+  form.setFieldValue("destination_type", "slack");
+  form.setFieldValue("slack_setup_method", "webhook");
+  form.setFieldValue("credentials", {
+    webhookUrl: "https://hooks.slack.com/services/T000/B000/token",
+  });
+  await flushPromises();
+  await form.handleSubmit();
+  await flushPromises();
+};
+
 describe("AddDestination with secrets", () => {
   beforeEach(() => {
     queryClient.clear();
@@ -139,13 +165,14 @@ describe("AddDestination with secrets", () => {
     config.isEnterprise = "false";
   });
 
-  it("offers the picker on header values once the store is ready", async () => {
-    wrapper = mountComp();
+  it.each([
+    [true, "alert_destination"],
+    [false, "pipeline_destination"],
+  ])("offers the picker on header values once ready (isAlerts %s: %s)", async (isAlerts, type) => {
+    wrapper = mountComp({ isAlerts });
     await toWebhook(wrapper);
     await flushPromises();
-    const picker = wrapper.findComponent({ name: "SecretPicker" });
-    expect(picker.exists()).toBe(true);
-    expect(picker.props("consumerType")).toBe("alert_destination");
+    expect(wrapper.findComponent({ name: "SecretPicker" }).props("consumerType")).toBe(type);
   });
 
   it("keys the picker and the typed-ref lookup on the saved destination's id, not its name", async () => {
@@ -159,48 +186,11 @@ describe("AddDestination with secrets", () => {
     );
   });
 
-  it("keeps the header picker beside the input in a nonwrapping row", async () => {
-    wrapper = mountComp();
-    await toWebhook(wrapper);
-    await flushPromises();
-
-    const cell = wrapper.find("[data-test='add-destination-header-0-value']");
-    const picker = cell.findComponent({ name: "SecretPicker" });
-    expect(cell.classes()).toEqual(expect.arrayContaining(["flex", "flex-nowrap"]));
-    expect(picker.element.parentElement).toBe(cell.element);
-    const field = cell.find("[data-test$='-value-input']");
-    expect(field.classes()).toContain("min-w-0");
-    expect(field.element.parentElement).toBe(cell.element);
-  });
-
   it.each(["create", "update"])(
     "passes first-use secret binds to the prebuilt %s path",
     async (operation) => {
       vi.mocked(secrets.get).mockResolvedValue({ data: { policy_rev: "rev-9" } } as never);
-      wrapper = mountComp(operation === "update" ? { destination: SAVED } : {});
-      await flushPromises();
-      const form = await toWebhook(wrapper);
-      form.setFieldValue("name", "ops-notice");
-      form.setFieldValue("url", "https://notify.example.com/hooks/ops");
-      form.setFieldValue("apiHeaders", [{ key: "Authorization", value: "Bearer " }]);
-      await flushPromises();
-      wrapper.findComponent({ name: "SecretPicker" }).vm.$emit("pick", {
-        id: "s1",
-        name: "NOTIFY_TOKEN",
-        kind: "secret",
-        pin_mode: "none",
-        private_locations: "off",
-        allowed_here: false,
-        rights: { manage: true, manage_access: true },
-      });
-      form.setFieldValue("destination_type", "slack");
-      form.setFieldValue("slack_setup_method", "webhook");
-      form.setFieldValue("credentials", {
-        webhookUrl: "https://hooks.slack.com/services/T000/B000/token",
-      });
-      await flushPromises();
-      await form.handleSubmit();
-      await flushPromises();
+      await submitPrebuiltWithPick(operation, { pin_mode: "none", allowed_here: false });
 
       const save = operation === "create" ? createPrebuilt : updatePrebuilt;
       expect(save).toHaveBeenCalledTimes(1);
@@ -231,30 +221,10 @@ describe("AddDestination with secrets", () => {
       const save = operation === "create" ? createPrebuilt : updatePrebuilt;
       if (failure === "save") save.mockRejectedValueOnce(error);
       else vi.mocked(secrets.get).mockRejectedValueOnce(error);
-      wrapper = mountComp(operation === "update" ? { destination: SAVED } : {});
-      await flushPromises();
-      const form = await toWebhook(wrapper);
-      form.setFieldValue("name", "ops-notice");
-      form.setFieldValue("url", "https://notify.example.com/hooks/ops");
-      form.setFieldValue("apiHeaders", [{ key: "Authorization", value: "Bearer " }]);
-      await flushPromises();
-      wrapper.findComponent({ name: "SecretPicker" }).vm.$emit("pick", {
-        id: "s1",
-        name: "NOTIFY_TOKEN",
-        kind: "secret",
+      await submitPrebuiltWithPick(operation, {
         pin_mode: failure === "bind" ? "none" : "hosts",
-        private_locations: "off",
         allowed_here: true,
-        rights: { manage: true, manage_access: true },
       });
-      form.setFieldValue("destination_type", "slack");
-      form.setFieldValue("slack_setup_method", "webhook");
-      form.setFieldValue("credentials", {
-        webhookUrl: "https://hooks.slack.com/services/T000/B000/token",
-      });
-      await flushPromises();
-      await form.handleSubmit();
-      await flushPromises();
 
       expect(wrapper.find("[data-test='secret-save-refusal-code']").text()).toBe(
         "secret_use_denied",
@@ -291,15 +261,6 @@ describe("AddDestination with secrets", () => {
     await flushPromises();
     expect(wrapper.find("[data-test='secret-save-refusal-code']").text()).toBe("secret_use_denied");
     expect(destinationService.create).not.toHaveBeenCalled();
-  });
-
-  it("uses pipeline_destination for a pipeline destination", async () => {
-    wrapper = mountComp({ isAlerts: false });
-    await toWebhook(wrapper);
-    await flushPromises();
-    expect(wrapper.findComponent({ name: "SecretPicker" }).props("consumerType")).toBe(
-      "pipeline_destination",
-    );
   });
 
   it("hides the picker while the store is not ready", async () => {

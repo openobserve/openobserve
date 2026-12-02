@@ -96,7 +96,7 @@ function pickPassword(item: SecretPickerItem) {
   });
 }
 
-// ── Browser secrets (write-only, V39) ─────────────────────────────────────────
+// ── Browser secrets (write-only) ─────────────────────────────────────────
 
 const browserSecrets = computed(() => props.check.secrets ?? []);
 
@@ -241,7 +241,7 @@ function setCookieSecure(index: number, secure: boolean) {
         </template>
       </div>
 
-      <!-- Browser secrets and cookies saved on the check: values are write-only (V39). -->
+      <!-- Browser secrets and cookies saved on the check: values are write-only. -->
       <template v-if="browserSecrets.length">
         <OSeparator />
         <div class="flex flex-col gap-2" data-test="synthetics-check-auth-network-browser-secrets">

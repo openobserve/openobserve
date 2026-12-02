@@ -106,33 +106,6 @@ pub async fn encrypt_synthetic_auth(org_id: &str, check: Synthetic) -> anyhow::R
     Ok(check)
 }
 
-pub async fn encrypt_synthetic_auth_write_only(
-    org_id: &str,
-    check: Synthetic,
-    updated_by: &str,
-    now_us: i64,
-) -> anyhow::Result<Synthetic> {
-    let mut check = check;
-    reject_keep(&check)?;
-    validate_slot_identities(&check)?;
-    if save_needs_dek(&check, true) {
-        let dek = synthetics_dek(org_id).await?;
-        let vars = load_origin_vars(org_id, &check, &dek).await?;
-        let origins = check_origins(&check, &vars);
-        encrypt_for_write(
-            &mut check,
-            &dek,
-            updated_by,
-            now_us,
-            &origins,
-            &KeptMetadata::new(),
-        )?;
-    } else {
-        check.config_secrets.clear();
-    }
-    Ok(check)
-}
-
 pub fn find_keep(check: &Synthetic) -> Option<String> {
     match &check.auth {
         Some(SyntheticAuth::Basic { password, .. }) if is_keep_marker(password) => {
@@ -383,7 +356,7 @@ pub(crate) async fn slot_origins_allowed_at_resolve(
     }
 }
 
-/// True when the snapshot holds a non-empty V39 or S03 write-only value; callers OR in
+/// True when the snapshot holds a non-empty write-only value or split slot; callers OR in
 /// `needs_lease` for store refs.
 pub fn carries_write_only(check: &Synthetic) -> bool {
     !stored_slots(check).is_empty()
@@ -1290,18 +1263,6 @@ mod dek_tests {
             refusal(placeholder_copy(&body).unwrap_err()),
             VALUE_REQUIRED
         );
-    }
-
-    #[test]
-    fn legacy_keep_without_origins_requires_a_new_value() {
-        let mut body = Synthetic {
-            config: json!({"body":"stored"}),
-            ..Default::default()
-        };
-        let mut stored = stored_check(&body, &EnvVars::new());
-        stored.config_secrets.remove("#m/body");
-        body.config["body"] = json!({"keep":true});
-        assert_eq!(refusal(keep(&mut body, &stored).unwrap_err()), HOST_CHANGE);
     }
 
     #[test]

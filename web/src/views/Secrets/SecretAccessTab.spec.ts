@@ -82,37 +82,7 @@ describe("SecretAccessTab", () => {
     expect(w.find("[data-test='secret-access-table']").exists()).toBe(false);
   });
 
-  it("lists roles with a fixed admin row and saves an edited grant", async () => {
-    vi.mocked(secrets.getGrants).mockResolvedValue({
-      data: { see: ["sre"], use: ["sre"], manage: [], manage_access: [], grants_rev: "rev-get" },
-    } as any);
-    vi.mocked(secrets.putGrants).mockResolvedValue({
-      data: {
-        see: ["sre"],
-        use: ["sre"],
-        manage: ["sre"],
-        manage_access: [],
-        grants_rev: "rev-put",
-      },
-    } as Awaited<ReturnType<typeof secrets.putGrants>>);
-    const w: any = await mountTab();
-    expect(w.find("[data-test='row-admin']").text()).toContain("Org admins · always");
-    expect(w.find("[data-test='secret-access-sre-remove']").exists()).toBe(true);
-    expect(w.find("[data-test='secret-access-admin-remove']").exists()).toBe(false);
-    w.vm.$.setupState.setRight("sre", "manage", true);
-    await flushPromises();
-    await w.find("[data-test='secret-access-save']").trigger("click");
-    await flushPromises();
-    expect(secrets.putGrants).toHaveBeenCalledWith("default", "s1", {
-      see: ["sre"],
-      use: ["sre"],
-      manage: ["sre"],
-      manage_access: [],
-      expected_grants_rev: "rev-get",
-    });
-  });
-
-  it("sends the GET grants revision, then the PUT revision on the next save", async () => {
+  it("lists roles under a fixed admin row and saves with the GET, then the PUT, revision", async () => {
     const initial = {
       see: ["sre"],
       use: ["sre"],
@@ -131,6 +101,9 @@ describe("SecretAccessTab", () => {
         data: { ...initial, manage: ["sre"], manage_access: ["sre"], grants_rev: "rev-put-2" },
       } as Awaited<ReturnType<typeof secrets.putGrants>>);
     const w = await mountTab();
+    expect(w.find("[data-test='row-admin']").text()).toContain("Org admins · always");
+    expect(w.find("[data-test='secret-access-sre-remove']").exists()).toBe(true);
+    expect(w.find("[data-test='secret-access-admin-remove']").exists()).toBe(false);
     await w.find("[data-test='secret-access-sre-manage'] button").trigger("click");
     await w.find("[data-test='secret-access-save']").trigger("click");
     await flushPromises();

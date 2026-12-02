@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- Old runners can't hold leases, so checks with secrets or saved credentials stop on them (V40 N1). -->
+<!-- Old runners can't hold leases, so checks with secrets or saved credentials stop on them. -->
 <template>
   <OBanner
     v-if="minRunnerVersion && oldAgents.length"
