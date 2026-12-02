@@ -238,6 +238,7 @@ impl Store {
             Headers(UserEmail {
                 user_id: user.into(),
             }),
+            axum::http::HeaderMap::new(),
             Json(path(value)),
         )
         .await
@@ -250,6 +251,7 @@ impl Store {
             Headers(UserEmail {
                 user_id: user.into(),
             }),
+            axum::http::HeaderMap::new(),
         )
         .await
     }

@@ -201,6 +201,7 @@ mod tests {
             last_check_at: Some(111),
             last_response_ms: Some(1.0),
             steps: None,
+            browser_mode: None,
             referenced_by: 0,
             references: None,
             reference_state: None,

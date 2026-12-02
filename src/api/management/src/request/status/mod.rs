@@ -286,6 +286,8 @@ struct ConfigResponse<'a> {
     autoobserve_next_step_enabled: bool,
     composite_alerts_available: bool,
     synthetics_enabled: bool,
+    /// Playwright script checks are on: the server flag, and never on Cloud.
+    synthetics_scripts_enabled: bool,
     /// Hides the publish button and the Public links view when the feature is off.
     public_dashboards_enabled: bool,
     /// The clamped operator refresh floor; the share form shows each range's floor from it.
@@ -860,6 +862,9 @@ pub async fn zo_config(
         autoobserve_next_step_enabled,
         composite_alerts_available,
         synthetics_enabled,
+        synthetics_scripts_enabled: synthetics_enabled
+            && !cfg!(feature = "cloud")
+            && infra::table::synthetics_jobs::scripts_available(),
         public_dashboards_enabled: cfg.public_dashboards.enabled,
         public_dashboard_min_refresh_secs: cfg.public_dashboards.min_refresh_secs,
         oncall_enabled,

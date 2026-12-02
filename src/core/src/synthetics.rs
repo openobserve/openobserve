@@ -807,6 +807,72 @@ pub fn downtime_mute_check(
     })
 }
 
+/// The Q1 permission of a Playwright script author (PUT on the default synthetics folder, the
+/// same rule as deploying agents), for `register_script_author_check`. Re-checked at enqueue
+/// and at resolve for the last editor of the script.
+pub fn script_author_allowed(
+    org: &str,
+    user: &str,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'static>> {
+    let (org, user) = (org.to_owned(), user.to_owned());
+    Box::pin(async move {
+        #[cfg(feature = "enterprise")]
+        {
+            crate::auth::check_permissions(
+                config::meta::folder::DEFAULT_FOLDER,
+                &org,
+                &user,
+                "synthetic_folder",
+                "PUT",
+                None,
+                false,
+                false,
+                true,
+            )
+            .await
+        }
+        #[cfg(not(feature = "enterprise"))]
+        {
+            // Without enterprise no agent can lease a job, so the rule has nothing to guard.
+            let _ = (org, user);
+            true
+        }
+    })
+}
+
+/// The first environment (by name) `user` may not GET, for `register_script_secret_check`.
+/// A script may receive a secret only from an environment its editor can read.
+pub fn script_secret_denied(
+    org: &str,
+    user: &str,
+    environments: Vec<String>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'static>> {
+    let (org, user) = (org.to_owned(), user.to_owned());
+    Box::pin(async move {
+        #[cfg(feature = "enterprise")]
+        for name in environments {
+            if !crate::auth::check_permissions(
+                &name,
+                &org,
+                &user,
+                "synthetic_environment",
+                "GET",
+                None,
+                false,
+                false,
+                true,
+            )
+            .await
+            {
+                return Some(name);
+            }
+        }
+        #[cfg(not(feature = "enterprise"))]
+        let _ = (org, user, environments);
+        None
+    })
+}
+
 /// Whether the org can mute a check now, from the downtime cache, for `register_mute_check`.
 pub fn downtime_may_mute(org: &str) -> bool {
     crate::alerts::downtimes::any_for(org, config::meta::downtimes::TargetModule::Synthetics)

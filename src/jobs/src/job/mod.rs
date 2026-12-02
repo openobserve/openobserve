@@ -1050,6 +1050,13 @@ pub async fn init() -> Result<(), anyhow::Error> {
     }
     // A run a confirm job kept open can finalize in the reaper or the dispatcher, where no ack
     // sends its alert.
+    openobserve_synthetics::scripts::register_script_author_check(
+        openobserve_core::synthetics::script_author_allowed,
+    );
+    openobserve_synthetics::scripts::register_script_secret_check(
+        openobserve_core::synthetics::script_secret_denied,
+    );
+    tokio::task::spawn(openobserve_synthetics::scripts::log_enabled_script_checks());
     #[cfg(feature = "enterprise")]
     openobserve_synthetics::job_api::register_run_notifier(
         openobserve_core::synthetics::notify_finalized_run,
