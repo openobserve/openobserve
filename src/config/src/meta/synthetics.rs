@@ -2178,17 +2178,16 @@ impl Synthetic {
                             mode.detail(format_args!(": {e}"))
                         )
                     })?;
-                if cfg.script.is_some()
+                if (cfg.script.is_some()
                     || cfg.runtime.as_deref()
-                        == Some(super::synthetics_script::RUNTIME_PLAYWRIGHT_TEST)
+                        == Some(super::synthetics_script::RUNTIME_PLAYWRIGHT_TEST))
+                    && (self.auth.is_some() || !self.cookies.is_empty())
                 {
-                    if self.auth.is_some() || !self.cookies.is_empty() {
-                        return Err(
-                            "auth: a Playwright script check signs in itself with variables and \
-                             secrets; remove auth and cookies"
-                                .to_string(),
-                        );
-                    }
+                    return Err(
+                        "auth: a Playwright script check signs in itself with variables and \
+                         secrets; remove auth and cookies"
+                            .to_string(),
+                    );
                 }
                 validate_browser_config(
                     &cfg,
