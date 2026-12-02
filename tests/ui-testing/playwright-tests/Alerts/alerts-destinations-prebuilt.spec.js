@@ -294,7 +294,8 @@ test.describe("Prebuilt Alert Destinations E2E", () => {
     await pm.alertDestinationsPage.clickNewDestination();
     await pm.alertDestinationsPage.selectDestinationType('custom');
     await pm.alertDestinationsPage.fillDestinationName(destinationName);
-    await pm.alertDestinationsPage.selectTemplate(); // Select first available template
+    // prebuilt_default can't be deleted; "first available" may be another spec's temp template.
+    await pm.alertDestinationsPage.selectTemplate('prebuilt_default');
     await pm.alertDestinationsPage.fillCustomUrl(originalUrl);
     await pm.alertDestinationsPage.selectHttpMethod('POST');
     await pm.alertDestinationsPage.clickSave();
