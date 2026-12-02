@@ -17,7 +17,6 @@ export class AiToolsetsFormValidationPage {
 
         // ── List page ─────────────────────────────────────────────────────────
         this.addToolsetBtn = '[data-test="ai-toolsets-add-btn"]';
-        // AI Toolsets lives under Settings › Assistant › Toolsets since #17228.
         this.settingsMenuEntry = '[data-test="settings-assistant-tab"]';
         this.toolsetsTab = '[data-test="settings-assistant-tab-toolsets"]';
 

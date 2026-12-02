@@ -20,6 +20,8 @@ export const decodeUrlSafeBase64 = (text) =>
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment, authedRequest } = require('../../playwright-tests/utils/cloud-auth.js');
 const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
+const { decodeSql } = require('../../playwright-tests/utils/dashboard-auto-run-fixtures.js');
+const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
 
 export class LogsPage {
     /**
@@ -14193,7 +14195,7 @@ export class LogsPage {
         return this.page.locator(this.logsSearchResultLogsTable);
     }
 
-    /** Refreshes and waits for the results table to render. */
+    /** Refreshes, waits for the results table to render and returns this click's results-search response. */
     async runSearchAndWaitForResults(timeout = 30000) {
         // The button reads Run before the load-time search starts, so first wait for that search to have produced a state.
         await expect(this.page.locator(this.searchSettledStates).first()).toBeVisible({ timeout });
@@ -14216,6 +14218,7 @@ export class LogsPage {
         }
         await this.waitForRunQueryButton(timeout);
         await expect(this.resultsTable()).toBeVisible({ timeout });
+        return response;
     }
 
     /** Body cells of one column in the results table. */
@@ -14720,16 +14723,6 @@ export class LogsPage {
         });
     }
 
-    /** Overrides fields of the /config response, for UI flags the server reads once at start. */
-    async routeConfigOverrides(overrides) {
-        await this.page.route(/\/api\/[^/]+\/config(\?.*)?$/, async (route) => {
-            if (route.request().method() !== 'GET') return route.continue();
-            const response = await route.fetch();
-            const body = await response.json().catch(() => ({}));
-            await route.fulfill({ response, json: { ...body, ...overrides } });
-        });
-    }
-
     async clickJumpToLatestData() {
         const card = this.page.locator('[data-test="logs-no-events-jump-to-data-card"]');
         await card.waitFor({ state: 'visible', timeout: 30000 });
@@ -14750,7 +14743,7 @@ export class LogsPage {
     async turnOnSqlModeFromMenu() {
         await this.page.locator(this.utilitiesMenuButton).click();
         await this.page.locator('[data-test="logs-search-bar-menu-sql-mode-toggle-btn"]').click();
-        await this.page.keyboard.press('Escape').catch(() => {});
+        await this.page.keyboard.press('Escape');
     }
 
     drillDownSqlModeMessage() {
@@ -14764,16 +14757,6 @@ export class LogsPage {
     /** Sets the user's display timezone before the app boots; call before the first navigation. */
     async setUserTimezoneBeforeLoad(zone) {
         await this.page.addInitScript((tz) => window.localStorage.setItem('timezone', tz), zone);
-    }
-
-    /** Date-time texts drawn on visible chart canvases; needs TracesRegressionPage.recordCanvasText before navigation. */
-    async chartCanvasDateTimeTexts() {
-        return this.page.evaluate(() =>
-            [...(window.__e2eCanvasText?.entries() ?? [])]
-                .filter(([canvas]) => canvas.isConnected && canvas.getBoundingClientRect().width > 0)
-                .flatMap(([, texts]) => texts.map((t) => String(t.text)))
-                .filter((text) => /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(text)),
-        );
     }
 
     // Visualize keeps a hidden second copy of the panel, whose No Data state must not count.
@@ -14804,22 +14787,6 @@ export class LogsPage {
         return this.page.locator(`[data-test="logs-search-bar-menu-saved-views-favorite-${viewId}"]`);
     }
 
-    async setQueryFunctionAndWaitCommitted(vrl) {
-        await this.toggleVrlEditor();
-        const selector = '[data-test="logs-vrl-function-editor"]';
-        await this.page.locator(selector).first().waitFor({ state: 'visible', timeout: 15000 });
-        await this.page.waitForFunction((sel) => {
-            const host = document.querySelector(sel);
-            return (window.monaco?.editor?.getEditors?.() ?? []).some((e) => host?.contains(e.getDomNode?.()));
-        }, selector, { timeout: 15000 });
-        await this.page.evaluate(({ sel, value }) => {
-            const host = document.querySelector(sel);
-            const ed = (window.monaco?.editor?.getEditors?.() ?? []).find((e) => host?.contains(e.getDomNode?.()));
-            ed.getModel().setValue(value);
-        }, { sel: selector, value: vrl });
-        await this.waitForVrlFunctionCommitted(vrl);
-    }
-
     async readFunctionErrorPanelText() {
         const panel = this.page.locator('[data-test="log-search-result-function-error"]').first();
         await panel.waitFor({ state: 'visible', timeout: 30000 });
@@ -14832,8 +14799,6 @@ export class LogsPage {
     async openCreateAlertFromLogs() {
         await this.clickMoreOptionsButton();
         await this.page.locator('[data-test="logs-create-alert-btn"]').first().click();
-        const confirm = this.page.locator('[role="dialog"]:visible [data-test="o-dialog-primary-btn"]').first();
-        if (await confirm.isVisible({ timeout: 3000 }).catch(() => false)) await confirm.click();
         await this.page.waitForURL(/\/alerts\/add\?.*prefill=logs/, { timeout: 30000 });
     }
 
@@ -14914,6 +14879,42 @@ export class LogsPage {
         }, mode);
     }
 
+    /** Sets the browser's remembered Auto Run toggle for the next page load. */
+    async setAutoRunBeforeLoad(enabled) {
+        await this.page.addInitScript((value) => localStorage.setItem('oo_toggle_auto_run', value), String(enabled));
+    }
+
+    /** Opens Logs on `stream` with the filter builder as query input; `queryText` seeds its chips. Returns the builder. */
+    async openLogsInFilterBuilder(stream, { queryText, period = '1h' } = {}) {
+        await this.setQueryInputModeBeforeLoad('builder');
+        await this.openLogsWithParams(stream, {
+            period,
+            sql_mode: 'false',
+            quick_mode: 'false',
+            ...(queryText ? { query: Buffer.from(queryText, 'utf8').toString('base64') } : {}),
+        });
+        const builder = new FilterBuilderDriver(this.page, 'logs-search-bar-filter-builder-bar');
+        await expect(builder.barInput).toBeVisible({ timeout: 30000 });
+        return builder;
+    }
+
+    async openLogsInQueryEditor(stream, period = '1h') {
+        await this.setQueryInputModeBeforeLoad('editor');
+        await this.openLogsWithParams(stream, { period, sql_mode: 'false', quick_mode: 'false' });
+    }
+
+    /** Runs the query and returns this run's hit count, failing unless its results search is answered 200. */
+    async runQueryAndReadHitsCount() {
+        const response = await this.runSearchAndWaitForResults(60000);
+        expect(response.status(), 'the results search must succeed').toBe(200);
+        return this.getResultHitsCount();
+    }
+
+    /** Clicks the query editor's text, the way a user focuses it. */
+    async clickQueryEditorLines() {
+        await this.page.locator(this.queryEditorViewLines).click();
+    }
+
     /** Returns a live list of the decoded SQL of every results search from now on; histogram and page-count searches are left out. */
     trackResultSearchSql() {
         const seen = [];
@@ -14923,11 +14924,9 @@ export class LogsPage {
             try {
                 const body = JSON.parse(req.postData() || '{}');
                 const query = body.query && typeof body.query === 'object' ? body.query : body;
-                if (query.size === 0 || typeof query.sql !== 'string') return;
-                const sql = body.encoding === 'base64'
-                    ? Buffer.from(query.sql.replace(/-/g, '+').replace(/_/g, '/').replace(/\./g, '='), 'base64').toString('utf-8')
-                    : query.sql;
-                if (!/histogram\(/i.test(sql)) seen.push(sql);
+                if (query.size === 0) return;
+                const sql = decodeSql(body);
+                if (sql && !/histogram\(/i.test(sql)) seen.push(sql);
             } catch { /* non-JSON body */ }
         });
         return seen;

@@ -3,6 +3,11 @@
 import { expect } from "@playwright/test";
 import { decodedSqlOf } from "./tracesPage.js";
 import { getOrgIdentifier } from "../../playwright-tests/utils/cloud-auth.js";
+import {
+  recordCanvasText,
+  canvasTextBoxes,
+} from "../../playwright-tests/utils/canvas-text-recorder.js";
+import { LogsDrillDownPage } from "../logsPages/logsDrillDownPage.js";
 
 const b64 = (s) => Buffer.from(s).toString("base64");
 
@@ -54,6 +59,7 @@ export class TracesRegressionPage {
     this.resultList = '[data-test="traces-search-result-list"]';
     this.resultTable = '[data-test="o2-table"]';
     this.tooltip = '[data-test="o-tooltip-content"]';
+    this.drillDown = new LogsDrillDownPage(page);
   }
 
   baseUrl() {
@@ -346,118 +352,35 @@ export class TracesRegressionPage {
   }
 
   async openDrillDown() {
-    await this.page.locator('[data-test="logs-drilldown-toggle"]').click();
-    await expect(
-      this.page.locator('[data-test="logs-drill-down-page"]'),
-    ).toBeVisible({ timeout: 15000 });
+    await this.drillDown.openDrillDown();
   }
 
   async waitForDrillDownDashboard() {
-    await expect(
-      this.page.locator('[data-test="dimension-selector-sidebar"]'),
-      "the Drill down dimension list must load",
-    ).toBeVisible({ timeout: 30000 });
+    await this.drillDown.waitForDrillDownDashboard();
   }
 
   dimensionCheckbox(field) {
-    return this.page.locator(`[data-test="dimension-checkbox-${field}"]`);
+    return this.drillDown.dimensionCheckbox(field);
   }
 
   async isDimensionSelected(field) {
-    return this.dimensionCheckbox(field).evaluate((el) => {
-      const box = el.matches("[role=checkbox]")
-        ? el
-        : el.querySelector("[role=checkbox]");
-      return box?.getAttribute("aria-checked") === "true";
-    });
+    return this.drillDown.isDimensionSelected(field);
   }
 
-  /** Clicks the dimension's name, not its checkbox. */
   async clickDimensionName(field) {
-    const row = this.page.locator("li.dimension-list-item", {
-      has: this.dimensionCheckbox(field),
-    });
-    await row.locator(".dimension-label").click();
+    await this.drillDown.clickDimensionName(field);
   }
 
   async selectedDimensionNames() {
-    return this.page
-      .locator('[data-test^="dimension-checkbox-"]')
-      .evaluateAll((els) =>
-        els
-          .filter(
-            (el) =>
-              (el.matches("[role=checkbox]")
-                ? el
-                : el.querySelector("[role=checkbox]")
-              )?.getAttribute("aria-checked") === "true",
-          )
-          .map((el) =>
-            el.getAttribute("data-test").replace("dimension-checkbox-", ""),
-          ),
-      );
+    return this.drillDown.selectedDimensionNames();
   }
 
-  /** Records each canvas's last-frame fillText boxes, since chart text is drawn on canvas and has no DOM. Call before navigating. */
   async recordCanvasText() {
-    await this.page.addInitScript(() => {
-      const frames = new Map();
-      window.__e2eCanvasText = frames;
-      const proto = CanvasRenderingContext2D.prototype;
-      const clearRect = proto.clearRect;
-      proto.clearRect = function (x, y, w, h) {
-        if (
-          x <= 0 &&
-          y <= 0 &&
-          w >= this.canvas.width &&
-          h >= this.canvas.height
-        )
-          frames.set(this.canvas, []);
-        return clearRect.apply(this, arguments);
-      };
-      const fillText = proto.fillText;
-      proto.fillText = function (text, x, y) {
-        try {
-          const m = this.getTransform();
-          const t = this.measureText(text);
-          const corners = [
-            [x - t.actualBoundingBoxLeft, y - t.actualBoundingBoxAscent],
-            [x + t.actualBoundingBoxRight, y - t.actualBoundingBoxAscent],
-            [x + t.actualBoundingBoxRight, y + t.actualBoundingBoxDescent],
-            [x - t.actualBoundingBoxLeft, y + t.actualBoundingBoxDescent],
-          ].map(([px, py]) => [
-            m.a * px + m.c * py + m.e,
-            m.b * px + m.d * py + m.f,
-          ]);
-          if (!frames.has(this.canvas)) frames.set(this.canvas, []);
-          frames.get(this.canvas).push({
-            text: String(text),
-            corners,
-            rotated: Math.abs(m.b) > 1e-6,
-          });
-        } catch {
-          // a failed measurement must never break the chart's own drawing
-        }
-        return fillText.apply(this, arguments);
-      };
-    });
+    await recordCanvasText(this.page);
   }
 
-  /** Per visible chart canvas: its drawn texts as page-pixel polygons. */
   async canvasTextBoxes() {
-    return this.page.evaluate(() =>
-      [...(window.__e2eCanvasText?.entries() ?? [])]
-        .filter(([c]) => c.isConnected && c.getBoundingClientRect().width > 0)
-        .map(([c, texts]) => {
-          const r = c.getBoundingClientRect();
-          const sx = r.width / c.width;
-          const sy = r.height / c.height;
-          return texts.map((t) => ({
-            ...t,
-            corners: t.corners.map(([x, y]) => [r.x + x * sx, r.y + y * sy]),
-          }));
-        }),
-    );
+    return canvasTextBoxes(this.page);
   }
 
   /** Drags across the Logs histogram from one fraction of its width to another. */

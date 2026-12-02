@@ -9,20 +9,17 @@ const {
   ingestRows,
   waitForSearchable,
   deleteStreamOrFail,
+  deleteSavedViewOrFail,
 } = require("../../utils/auto-run-helpers.js");
 const { pinAutoQuery } = require("../../utils/dashboard-auto-run-fixtures.js");
+const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
+const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 const {
-  getOrgIdentifier,
-  getAuthHeaders,
-} = require("../../utils/cloud-auth.js");
-const {
-  TracesRegressionPage,
-} = require("../../../pages/tracesPages/tracesRegressionPage.js");
+  recordCanvasText,
+  canvasDateTimeTexts,
+} = require("../../utils/canvas-text-recorder.js");
 
 const ORG = getOrgIdentifier() || "default";
-const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-const STREAM = `e2e_17052_vn_${RUN}`;
-const MISSING_STREAM = `e2e_17052_gone_${RUN}`;
 const MINUTE_US = 60 * 1e6;
 const STEP_US = 47 * 1e6;
 const ROW_COUNT = 60;
@@ -41,42 +38,33 @@ const ROWS = Array.from({ length: ROW_COUNT }, (_, i) => ({
   message: `${NON_ASCII} row ${i}`,
 }));
 const OLDEST_US = ROWS[ROWS.length - 1]._timestamp;
-const count = (pred) => ROWS.filter(pred).length;
 
 test.describe("Logs views, navigation and error messages (#17052)", () => {
-  // Every test reads the one stream that beforeAll seeds.
-  test.describe.configure({ mode: "serial" });
+  // Tests run fully parallel and beforeAll runs once per worker, so each worker seeds its own stream.
+  // Each test creates the saved views it reads under unique names; afterAll deletes this worker's.
   const createdViews = [];
+  let RUN;
+  let STREAM;
+  let MISSING_STREAM;
   let pm;
 
-  test.beforeAll(async ({ request }) => {
+  test.beforeAll(async ({ request }, workerInfo) => {
+    RUN = `w${workerInfo.workerIndex}_${uniqueSuffix()}`;
+    STREAM = `e2e_17052_vn_${RUN}`;
+    MISSING_STREAM = `e2e_17052_gone_${RUN}`;
     await ingestRows(request, ORG, STREAM, ROWS);
     await waitForSearchable(request, ORG, STREAM, ROW_COUNT);
   });
 
   test.afterAll(async ({ request }) => {
     const errors = [];
-    const base = (process.env.INGESTION_URL || process.env.ZO_BASE_URL).replace(
-      /\/$/,
-      "",
+    for (const id of createdViews)
+      await deleteSavedViewOrFail(request, ORG, id).catch((e) =>
+        errors.push(e.message),
+      );
+    await deleteStreamOrFail(request, ORG, STREAM).catch((e) =>
+      errors.push(e.message),
     );
-    for (const id of createdViews) {
-      try {
-        const res = await request.delete(
-          `${base}/api/${ORG}/savedviews/${id}`,
-          { headers: getAuthHeaders() },
-        );
-        if (!res.ok())
-          errors.push(`saved view ${id}: ${res.status()} ${await res.text()}`);
-      } catch (e) {
-        errors.push(`saved view ${id}: ${e.message}`);
-      }
-    }
-    try {
-      await deleteStreamOrFail(request, ORG, STREAM);
-    } catch (e) {
-      errors.push(e.message);
-    }
     if (errors.length) throw new Error(`cleanup failed: ${errors.join("; ")}`);
   });
 
@@ -90,13 +78,8 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
     "#17052 P2: the download item reads Download current page and the CSV starts with a UTF-8 BOM",
     { tag: ["@bug-17052", "@P2", "@regression", "@logsRegression"] },
     async () => {
-      const warnRows = count((r) => r.level === "warn");
-      await pm.logsPage.openLogsWithParams(STREAM, {
-        period: "6h",
-        sql_mode: "false",
-        quick_mode: "false",
-        query: Buffer.from("level = 'warn'").toString("base64"),
-      });
+      const warnRows = ROWS.filter((r) => r.level === "warn").length;
+      await pm.logsPage.openLogsWithQueryText(STREAM, "level = 'warn'", "6h");
       await pm.logsPage.runQueryAndWaitForResults();
       expect(await pm.logsPage.getResultHitsCount()).toBe(warnRows);
 
@@ -126,7 +109,9 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
     async ({ page }) => {
       const from = NEWEST_US - 15 * MINUTE_US;
       const to = NEWEST_US + 1e6;
-      const inWindow = count((r) => r._timestamp >= from && r._timestamp <= to);
+      const inWindow = ROWS.filter(
+        (r) => r._timestamp >= from && r._timestamp <= to,
+      ).length;
       await pinAutoQuery(page, false);
       await pm.logsPage.routeStreamDocTimeRange(STREAM, OLDEST_US, NEWEST_US);
       await pm.logsPage.openLogsWithParams(STREAM, {
@@ -174,7 +159,7 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
       const sql = `SELECT * FROM "${STREAM}" WHERE service = 'api'`;
       await pm.logsPage.openLogsWithSqlQuery(STREAM, sql, "6h");
       await pm.logsPage.runQueryAndWaitForResults();
-      const apiRows = count((r) => r.service === "api");
+      const apiRows = ROWS.filter((r) => r.service === "api").length;
       expect(await pm.logsPage.getResultHitsCount()).toBe(apiRows);
 
       await pm.logsPage.applySavedViewByName(viewName);
@@ -213,16 +198,15 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
   test(
     "#17052 P3: the Drill down SQL-mode message turns SQL mode off and shows the dimensions",
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
-    async ({ page }) => {
-      const tr = new TracesRegressionPage(page);
+    async () => {
       await pm.logsPage.openLogsWithParams(STREAM, {
         period: "6h",
         sql_mode: "false",
         quick_mode: "false",
       });
       await pm.logsPage.runQueryAndWaitForResults();
-      await tr.openDrillDown();
-      await tr.waitForDrillDownDashboard();
+      await pm.logsDrillDownPage.openDrillDown();
+      await pm.logsDrillDownPage.waitForDrillDownDashboard();
       await pm.logsPage.turnOnSqlModeFromMenu();
       await expect(pm.logsPage.drillDownSqlModeMessage()).toBeVisible();
 
@@ -232,29 +216,34 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
         .poll(() => pm.logsPage._isSqlModeEnabledViaVue())
         .toBe(false);
       await expect(pm.logsPage.drillDownSqlModeMessage()).toBeHidden();
-      await tr.waitForDrillDownDashboard();
+      await pm.logsDrillDownPage.waitForDrillDownDashboard();
     },
   );
 
   test(
     "#17052 P3: Drill down leaves a numeric measure (latency_ms) out of the default dimensions",
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
-    async ({ page }) => {
-      const tr = new TracesRegressionPage(page);
+    async () => {
       await pm.logsPage.openLogsWithParams(STREAM, {
         period: "6h",
         sql_mode: "false",
         quick_mode: "false",
       });
       await pm.logsPage.runQueryAndWaitForResults();
-      await tr.openDrillDown();
-      await tr.waitForDrillDownDashboard();
+      await pm.logsDrillDownPage.openDrillDown();
+      await pm.logsDrillDownPage.waitForDrillDownDashboard();
 
       await expect
-        .poll(() => tr.selectedDimensionNames(), { timeout: 30000 })
+        .poll(() => pm.logsDrillDownPage.selectedDimensionNames(), {
+          timeout: 30000,
+        })
         .toContain("service");
-      await expect(tr.dimensionCheckbox("latency_ms")).toBeVisible();
-      expect(await tr.selectedDimensionNames()).not.toContain("latency_ms");
+      await expect(
+        pm.logsDrillDownPage.dimensionCheckbox("latency_ms"),
+      ).toBeVisible();
+      expect(await pm.logsDrillDownPage.selectedDimensionNames()).not.toContain(
+        "latency_ms",
+      );
     },
   );
 
@@ -262,9 +251,8 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
     "#17052 P3: Visualize Pie legend shows time buckets in the user's timezone",
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
     async ({ page }) => {
-      const tr = new TracesRegressionPage(page);
       await pm.logsPage.setUserTimezoneBeforeLoad("Asia/Kolkata");
-      await tr.recordCanvasText();
+      await recordCanvasText(page);
       await pm.logsPage.openLogsWithParams(STREAM, {
         period: "6h",
         sql_mode: "false",
@@ -277,10 +265,9 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
 
       let labels = [];
       await expect
-        .poll(
-          async () => (labels = await pm.logsPage.chartCanvasDateTimeTexts()),
-          { timeout: 30000 },
-        )
+        .poll(async () => (labels = await canvasDateTimeTexts(page)), {
+          timeout: 30000,
+        })
         .not.toEqual([]);
       testLogger.info("Pie legend time labels", { labels });
       // Read as Kolkata wall-clock, every bucket must start within the seeded rows' last hour.
@@ -304,12 +291,9 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
   test(
     "#17052 P3: Timechart Add To Dashboard is enabled once the chart loads, with no manual Run",
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
-    async () => {
-      // The Timechart tab, where this button lives, renders only with timechart_enabled.
-      await pm.logsPage.routeConfigOverrides({
-        auto_query_enabled: false,
-        timechart_enabled: true,
-      });
+    async ({ page }) => {
+      // The Timechart tab holding this button needs ZO_TIMECHART_ENABLED, which both regression workflows set.
+      await pinAutoQuery(page, false);
       await pm.logsPage.openLogsWithParams(STREAM, {
         period: "6h",
         sql_mode: "false",
@@ -399,13 +383,17 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
         sql_mode: "false",
         quick_mode: "false",
       });
-      await pm.logsPage.setQueryFunctionAndWaitCommitted(".x = to_int!(.n)\n.");
+      const vrl = ".x = to_int!(.n)\n.";
+      await pm.logsPage.ensureVrlEditorOpen();
+      await pm.logsPage.expectVrlEditorReady();
+      await pm.logsPage.setVrlFunction(vrl);
+      await pm.logsPage.waitForVrlFunctionCommitted(vrl);
       await pm.logsPage.runQueryAndWaitForResults();
 
       const text = await pm.logsPage.readFunctionErrorPanelText();
       expect(text).toMatch(
         new RegExp(
-          `Query function failed on ${count((r) => r.n === "abc")} of \\d+ rows`,
+          `Query function failed on ${ROWS.filter((r) => r.n === "abc").length} of \\d+ rows`,
         ),
       );
       expect(text).toContain('Invalid integer "abc"');
@@ -417,12 +405,7 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
     "#17052 P3: Add Alert from a simple Logs filter does not say it was converted to SQL",
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
     async () => {
-      const b64 = (s) => Buffer.from(s).toString("base64");
-      await pm.logsPage.openLogsWithParams(STREAM, {
-        period: "6h",
-        sql_mode: "false",
-        query: b64("level = 'warn'"),
-      });
+      await pm.logsPage.openLogsWithQueryText(STREAM, "level = 'warn'", "6h");
       await pm.logsPage.runQueryAndWaitForResults();
       await pm.logsPage.openCreateAlertFromLogs();
       await pm.logsPage.expectToastMessage(
@@ -434,11 +417,11 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
       ).toHaveCount(0);
 
       // Control: a filter the condition builder cannot draw still gets the note.
-      await pm.logsPage.openLogsWithParams(STREAM, {
-        period: "6h",
-        sql_mode: "false",
-        query: b64("latency_ms * 2 > 50 AND level = 'warn'"),
-      });
+      await pm.logsPage.openLogsWithQueryText(
+        STREAM,
+        "latency_ms * 2 > 50 AND level = 'warn'",
+        "6h",
+      );
       await pm.logsPage.runQueryAndWaitForResults();
       await pm.logsPage.openCreateAlertFromLogs();
       await expect(

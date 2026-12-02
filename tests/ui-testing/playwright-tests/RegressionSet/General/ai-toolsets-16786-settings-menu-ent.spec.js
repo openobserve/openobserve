@@ -1,4 +1,4 @@
-// Settings › Assistant › Toolsets opens AI Toolsets and keeps the menu entry highlighted (#16786; moved in #17228).
+// Settings › Assistant › Toolsets opens AI Toolsets and keeps the menu entry highlighted (#16786).
 
 const { test, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');

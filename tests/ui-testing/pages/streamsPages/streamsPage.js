@@ -1283,7 +1283,7 @@ export class StreamsPage {
     }
 
     async getStreamDetailTimeRange() {
-        const range = this.page.locator('div:has(> span:text-is("→"))').first();
+        const range = this.page.locator('[data-test="schema-drawer"] div:has(> span:text-is("→"))').first();
         await expect(range).toBeVisible({ timeout: 15000 });
         return (await range.innerText()).replace(/\s+/g, ' ').trim();
     }
