@@ -432,8 +432,8 @@ fn summaries_select() -> sea_orm::Select<alert_composites::Entity> {
     ])
 }
 
-/// The resource search's SIEM rule: the `siem` attribute is the string `"true"`.
-fn marks_siem(attributes: Option<&serde_json::Value>) -> bool {
+/// A composite's SIEM rule: the `siem` attribute is the string `"true"`.
+pub fn marks_siem(attributes: Option<&serde_json::Value>) -> bool {
     attributes
         .and_then(|attributes| attributes.get(SIEM_ATTRIBUTE))
         .and_then(serde_json::Value::as_str)

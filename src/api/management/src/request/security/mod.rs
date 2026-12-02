@@ -88,13 +88,7 @@ pub fn marks_siem(attrs: Option<&HashMap<String, String>>) -> bool {
 
 /// True when a stored composite's context attributes mark it as a SIEM detection.
 pub fn composite_marks_siem(definition: &infra::table::entity::alert_composites::Model) -> bool {
-    use serde::Deserialize;
-
-    let attrs = definition
-        .context_attributes
-        .as_ref()
-        .and_then(|attrs| HashMap::<String, String>::deserialize(attrs).ok());
-    marks_siem(attrs.as_ref())
+    infra::table::alert_composites::marks_siem(definition.context_attributes.as_ref())
 }
 
 /// True when the stored alert `alert_id` is one of the org's SIEM detections.
