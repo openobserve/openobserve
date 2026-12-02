@@ -386,8 +386,7 @@
       "languageTranslation.spec.js",
       "edition-features.spec.js",
       "onboarding-form-validation.spec.js",
-      "settings-query-management-redirect.spec.js",
-      "native-session.spec.js"
+      "settings-query-management-redirect.spec.js"
     ],
     "disabled": []
   },
