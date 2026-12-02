@@ -379,7 +379,7 @@ mod tests {
         physical_optimizer::{
             context::{RemoteScanContext, StreamingAggregationContext},
             remote_scan::RemoteScanRule,
-            stream_aggregate::plan_cache_point,
+            stream_aggregate::cache_point::plan_cache_point,
         },
         physical_plan::streaming_aggs_exec::registry,
         udf::time::histogram,

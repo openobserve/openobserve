@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use ::search::datafusion::{
-    physical_optimizer::stream_aggregate::streaming_cache_point,
+    physical_optimizer::stream_aggregate::cache_point::streaming_cache_point,
     physical_plan::streaming_aggs_exec::{
         files::{create_aggregation_cache_file_path, get_aggregation_cache_key_from_request},
         partition::{
