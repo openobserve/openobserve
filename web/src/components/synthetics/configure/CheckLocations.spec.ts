@@ -996,3 +996,33 @@ describe("CheckLocations script mode", () => {
     w.unmount();
   });
 });
+
+describe("CheckLocations phone overflow", () => {
+  const DropdownStub = { template: '<div><slot name="trigger" /><slot /></div>' };
+  const DropdownItemStub = {
+    emits: ["select"],
+    template: '<button v-bind="$attrs" @click="$emit(\'select\')"><slot /></button>',
+  };
+
+  it("moves New location into an overflow menu shown only below md", async () => {
+    const w = mount(CheckLocations, {
+      props: {
+        check: mockMonitorHttp,
+        locations: [...mockLocations, ...mockPrivateLocations],
+        allowPrivate: true,
+      },
+      global: {
+        stubs: { ...STUBS, ODropdown: DropdownStub, ODropdownItem: DropdownItemStub },
+      },
+    }) as VueWrapper;
+    expect(w.find('[data-test="synthetics-check-locations-new-location-btn"]').classes()).toContain(
+      "max-md:hidden",
+    );
+    expect(w.find('[data-test="synthetics-check-locations-overflow-btn"]').classes()).toContain(
+      "md:hidden",
+    );
+    await w.find('[data-test="synthetics-check-locations-new-location-item"]').trigger("click");
+    expect(w.emitted("new-location")).toHaveLength(1);
+    w.unmount();
+  });
+});

@@ -302,7 +302,7 @@ const uploadErrorText = computed<I18nText | null>(() => {
     >
       <span class="font-medium">{{ t("synthetics.script.editor.versionMismatch") }}</span>
       {{ t("synthetics.script.editor.versionMismatchBody") }}
-      <ul class="m-0 mt-1 list-disc pl-5">
+      <ul class="m-0 mt-1 list-disc ps-5">
         <li v-for="v in versions.versions" :key="v.version">
           {{
             t("synthetics.script.editor.versionAt", {

@@ -3936,4 +3936,11 @@ describe("CreateBrowserTest script mode", () => {
     expect(w.find('[data-test="synthetics-create-mode-script"]').exists()).toBe(false);
     w.unmount();
   });
+
+  it("shows the mode locked on a saved recorded check too (AC 62)", async () => {
+    const w = await mountValidEdit();
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-create-mode-locked"]').exists()).toBe(true);
+    w.unmount();
+  });
 });

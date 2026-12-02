@@ -33,6 +33,8 @@ import { formatTimeAgoUs } from "@/utils/synthetics/format";
 import { locationLiveStatus as liveStatus } from "@/utils/synthetics/locationLiveStatus";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import {
   locationRequiresSignature,
@@ -516,14 +518,37 @@ const selectedLocations = computed({
                   <OText variant="meta">{{ t("synthetics.script.locations.aboutBody") }}</OText>
                 </p>
               </OPopover>
+              <!-- On a phone, "New location" moves into the overflow menu. -->
               <OButton
                 variant="primary"
                 size="xs"
+                class="max-md:hidden"
                 data-test="synthetics-check-locations-new-location-btn"
                 @click="emit('new-location')"
               >
                 {{ t("synthetics.locations.newLocation") }}
               </OButton>
+              <ODropdown side="bottom" align="end">
+                <template #trigger>
+                  <OButton
+                    :aria-label="t('common.more')"
+                    variant="ghost"
+                    size="icon-xs-sq"
+                    icon-left="more-vert"
+                    class="md:hidden"
+                    data-test="synthetics-check-locations-overflow-btn"
+                  />
+                </template>
+                <ODropdownItem
+                  data-test="synthetics-check-locations-new-location-item"
+                  @select="emit('new-location')"
+                >
+                  <template #icon-left>
+                    <OIcon name="add" size="sm" />
+                  </template>
+                  {{ t("synthetics.locations.newLocation") }}
+                </ODropdownItem>
+              </ODropdown>
             </div>
 
             <!-- ── Private location rows ─────────────────────────────────── -->

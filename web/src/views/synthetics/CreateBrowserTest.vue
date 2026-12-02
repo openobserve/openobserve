@@ -2564,6 +2564,15 @@ function onClearResults() {
             >
               <template #before>
                 <div class="border-border-default h-full min-h-0 overflow-y-auto border-t">
+                  <!-- A saved recorded check shows its mode locked too (AC 62). -->
+                  <div v-if="props.editId && !isCloudBuild && scriptsEnabled" class="px-3 pt-3">
+                    <ScriptModeChoice
+                      v-model="checkMode"
+                      :scripts-enabled="scriptsEnabled"
+                      :can-author="canAuthorScripts"
+                      locked
+                    />
+                  </div>
                   <BrowserJourney
                     ref="journeyRef"
                     v-model="check.journey"

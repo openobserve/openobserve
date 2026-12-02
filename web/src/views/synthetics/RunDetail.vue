@@ -91,11 +91,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </template>
         <template #actions>
+          <!-- On a phone, a script run moves Download trace and Re-run into an overflow menu. -->
           <OButton
             v-if="isScriptRun && scriptTraceKey"
             variant="outline"
             size="sm"
             icon-left="download"
+            class="max-md:hidden"
             data-test="synthetics-run-detail-trace-download-btn"
             @click="openScriptArtifact(scriptTraceKey)"
           >
@@ -114,10 +116,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="outline"
             size="sm"
             icon-left="replay"
+            :class="isScriptRun ? 'max-md:hidden' : undefined"
             data-test="synthetics-run-detail-rerun-btn"
           >
             {{ t("synthetics.journey.reRun") }}
           </OButton>
+          <ODropdown v-if="isScriptRun" align="end">
+            <template #trigger>
+              <OButton
+                :aria-label="t('common.more')"
+                variant="outline"
+                size="icon-sm"
+                icon-left="more-vert"
+                class="md:hidden"
+                data-test="synthetics-run-detail-overflow-btn"
+              />
+            </template>
+            <ODropdownItem
+              v-if="scriptTraceKey"
+              data-test="synthetics-run-detail-trace-download-item"
+              @select="openScriptArtifact(scriptTraceKey)"
+            >
+              <template #icon-left>
+                <OIcon name="download" size="sm" />
+              </template>
+              {{ t("synthetics.runDetail.openTrace") }}
+            </ODropdownItem>
+            <ODropdownItem data-test="synthetics-run-detail-rerun-item">
+              <template #icon-left>
+                <OIcon name="replay" size="sm" />
+              </template>
+              {{ t("synthetics.journey.reRun") }}
+            </ODropdownItem>
+          </ODropdown>
         </template>
       </OPageHeader>
     </template>
@@ -721,6 +752,8 @@ import OCardSection from "@/lib/core/Card/OCardSection.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import StepEvidence from "@/components/synthetics/StepEvidence.vue";
 import StepPageActivity from "@/components/synthetics/results/StepPageActivity.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
