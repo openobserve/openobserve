@@ -185,12 +185,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div
               v-else
               data-test="main-content-pending"
-              aria-busy="true"
               class="flex h-full flex-1 flex-col gap-3 overflow-hidden p-4"
             >
-              <OSkeleton type="text" class="h-6 w-48" />
-              <OSkeleton class="h-8 w-full" />
-              <OSkeleton v-for="n in 8" :key="n" class="h-9 w-full" />
+              <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
+              <OSkeleton type="text" class="h-6 w-48" aria-hidden="true" />
+              <OSkeleton class="h-8 w-full" aria-hidden="true" />
+              <OSkeleton v-for="n in 8" :key="n" class="h-9 w-full" aria-hidden="true" />
             </div>
           </div>
         </main>

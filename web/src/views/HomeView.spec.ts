@@ -1133,6 +1133,20 @@ describe("HomeView", () => {
         );
       });
 
+      it("goes back to the AI tab's Ask box when the selected AI tab is picked again (#12)", async () => {
+        reactive(wide).value = false;
+        await router.replace({ name: "home", query: { tab: "ai", thread: "abc" } });
+        wrapper = mountHome();
+        await resolveKey("k1");
+        expect(has("home-full-thread")).toBe(true);
+        await wrapper.get('[data-test="home-tab-ai"]').trigger("click");
+        await flushPromises();
+        expect(router.currentRoute.value.query.thread).toBeUndefined();
+        expect(router.currentRoute.value.query.tab).toBe("ai");
+        expect(has("home-full-thread")).toBe(false);
+        expect(has("assistant-home-tab-stub")).toBe(true);
+      });
+
       it("drops the thread when the user leaves the AI tab", async () => {
         await router.replace({ name: "home", query: { tab: "ai", thread: "abc" } });
         wrapper = mountHome();
