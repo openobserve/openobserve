@@ -1049,6 +1049,14 @@ export default defineComponent({
   background-color: color-mix(in srgb, var(--color-accent) 20%, transparent);
 }
 
+/* Light mode: span hover and selection use the shared neutral fills, not the accent. */
+:global(:root:not(.dark)) .span-row:hover::before {
+  background-color: var(--color-surface-hover);
+}
+:global(:root:not(.dark)) .span-row.span-row-selected::before {
+  background-color: var(--color-selected-neutral-bg);
+}
+
 .span-row:hover .operation-name-container {
   background-color: transparent !important;
 }

@@ -333,7 +333,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             aria-valuemin="0"
             aria-valuemax="100"
             :aria-valuenow="resultsProgressWidth"
-            class="bg-accent h-full transition-[width] duration-300 ease-out"
+            class="h-full bg-[var(--color-loading-bar)] transition-[width] duration-300 ease-out"
             :style="{ width: `${resultsProgressWidth}%` }"
           />
           <span

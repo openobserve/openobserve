@@ -1587,6 +1587,18 @@ function openInLogs() {
   background: color-mix(in srgb, var(--color-accent) 5%, transparent);
 }
 
+/* Light mode: hover and the current row use the shared neutral fills, not the accent. */
+:global(:root:not(.dark)) :is(.dld-ctx-row:hover, .dld-pat-row:hover) {
+  background: var(--color-surface-hover);
+}
+:global(:root:not(.dark)) .dld-ctx-row--current {
+  background: var(--color-selected-neutral-bg);
+}
+:global(:root:not(.dark)) .dld-ctx-row--current:hover,
+:global(:root:not(.dark)) .dld-ctx-row--expanded.dld-ctx-row--current:hover {
+  background: var(--color-selected-neutral-bg);
+}
+
 .dld-ctx-spine {
   display: flex;
   flex-direction: column;
