@@ -1666,28 +1666,25 @@ pub enum CardinalityLevel {
     Low,
     Medium,
     High,
-    VeryHigh,
     Huge,
 }
 
 impl From<f64> for CardinalityLevel {
     fn from(value: f64) -> Self {
-        if value < 10_000.0 {
+        if value < 100_000.0 {
             CardinalityLevel::Low
-        } else if value < 100_000.0 {
-            CardinalityLevel::Medium
         } else if value < 1_000_000.0 {
-            CardinalityLevel::High
+            CardinalityLevel::Medium
         } else if value < 5_000_000.0 {
-            CardinalityLevel::VeryHigh
+            CardinalityLevel::High
         } else {
             CardinalityLevel::Huge
         }
     }
 }
 
-/// Low cardinality follows the range table; higher levels cap the interval because a
-/// partition's group state grows with its interval.
+/// Higher cardinality levels cap the range table's interval; Huge skips the cache because
+/// even one partition's group state may not fit the query memory pool.
 pub fn generate_aggregation_search_interval(
     start_time: i64,
     end_time: i64,
@@ -1695,9 +1692,8 @@ pub fn generate_aggregation_search_interval(
 ) -> Interval {
     let cap = match cardinality_level {
         CardinalityLevel::Low => Interval::TwoDays,
-        CardinalityLevel::Medium => Interval::TwelveHours,
+        CardinalityLevel::Medium => Interval::OneDay,
         CardinalityLevel::High => Interval::SixHours,
-        CardinalityLevel::VeryHigh => Interval::TwoHours,
         CardinalityLevel::Huge => return Interval::Zero,
     };
     let range = end_time - start_time;
@@ -3277,13 +3273,11 @@ mod tests {
     fn test_cardinality_level_from_f64() {
         let cases = [
             (0.0, CardinalityLevel::Low),
-            (9_999.9, CardinalityLevel::Low),
-            (10_000.0, CardinalityLevel::Medium),
-            (99_999.9, CardinalityLevel::Medium),
-            (100_000.0, CardinalityLevel::High),
-            (999_999.9, CardinalityLevel::High),
-            (1_000_000.0, CardinalityLevel::VeryHigh),
-            (4_999_999.9, CardinalityLevel::VeryHigh),
+            (99_999.9, CardinalityLevel::Low),
+            (100_000.0, CardinalityLevel::Medium),
+            (999_999.9, CardinalityLevel::Medium),
+            (1_000_000.0, CardinalityLevel::High),
+            (4_999_999.9, CardinalityLevel::High),
             (5_000_000.0, CardinalityLevel::Huge),
             (50_000_000.0, CardinalityLevel::Huge),
         ];
@@ -3337,32 +3331,27 @@ mod tests {
         let day = DAY_MICROS;
         let hour = HOUR_MICROS;
         let cases = [
-            (CardinalityLevel::Low, 180 * day, Interval::TwoDays),
+            (CardinalityLevel::Low, 7 * day, Interval::TwoHours),
             (CardinalityLevel::Low, 30 * day, Interval::TwelveHours),
-            (CardinalityLevel::Medium, 180 * day, Interval::TwelveHours),
-            (CardinalityLevel::Medium, 30 * day, Interval::TwelveHours),
-            (CardinalityLevel::Medium, 21 * day, Interval::SixHours),
+            (CardinalityLevel::Low, 180 * day, Interval::TwoDays),
             (CardinalityLevel::Medium, 7 * day, Interval::TwoHours),
-            (CardinalityLevel::High, 180 * day, Interval::SixHours),
-            (CardinalityLevel::High, 30 * day, Interval::SixHours),
-            (CardinalityLevel::High, 14 * day, Interval::SixHours),
+            (CardinalityLevel::Medium, 30 * day, Interval::TwelveHours),
+            (CardinalityLevel::Medium, 60 * day, Interval::OneDay),
+            (CardinalityLevel::Medium, 90 * day + 1, Interval::OneDay),
+            (CardinalityLevel::Medium, 180 * day, Interval::OneDay),
             (CardinalityLevel::High, 7 * day, Interval::TwoHours),
+            (CardinalityLevel::High, 14 * day, Interval::SixHours),
+            (CardinalityLevel::High, 30 * day, Interval::SixHours),
+            (CardinalityLevel::High, 180 * day, Interval::SixHours),
             (CardinalityLevel::High, 8 * hour, Interval::OneHour),
             (
                 CardinalityLevel::High,
                 10 * 60 * 1_000_000,
                 Interval::FiveMinutes,
             ),
-            (CardinalityLevel::VeryHigh, 180 * day, Interval::TwoHours),
-            (CardinalityLevel::VeryHigh, 30 * day, Interval::TwoHours),
-            (CardinalityLevel::VeryHigh, 3 * day, Interval::TwoHours),
-            (
-                CardinalityLevel::VeryHigh,
-                2 * hour,
-                Interval::ThirtyMinutes,
-            ),
-            (CardinalityLevel::Huge, 180 * day, Interval::Zero),
+            (CardinalityLevel::Huge, 7 * day, Interval::Zero),
             (CardinalityLevel::Huge, 30 * day, Interval::Zero),
+            (CardinalityLevel::Huge, 180 * day, Interval::Zero),
             (CardinalityLevel::Huge, 2 * hour, Interval::Zero),
         ];
         for (level, range, expected) in cases {
