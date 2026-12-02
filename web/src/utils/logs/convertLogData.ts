@@ -6,7 +6,7 @@ import {
 import { formatUnitValue, getUnitValue } from "@/utils/dashboard/convertDataIntoUnitValue";
 import {
   chartBg,
-  chartSeriesPrimary,
+  chartSeriesSoft,
   chartAxisLine,
   chartCrosshairLabel,
   chartGridLine,
@@ -117,7 +117,7 @@ export const convertLogData = (
         itemStyle: params.itemStyle
           ? params.itemStyle
           : {
-              color: chartSeriesPrimary(),
+              color: chartSeriesSoft(),
               ...(modern ? MODERN_BAR_STYLE : {}),
             },
       },
@@ -302,7 +302,7 @@ export const convertStackedLogData = (
       ]),
       itemStyle: {
         color: isEmpty
-          ? chartSeriesPrimary()
+          ? chartSeriesSoft()
           : getSemanticColor(label, isDarkTheme, palette, params.breakdownField),
         ...(modern ? MODERN_BAR_STYLE : {}),
         // A card-colour seam between stacked segments, so adjacent levels are not told apart by hue alone.

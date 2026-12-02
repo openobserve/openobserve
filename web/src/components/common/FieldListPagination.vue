@@ -146,7 +146,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="ring-1 ring-inset"
             :class="
               currentPage === page
-                ? 'text-selected-fg! bg-[color-mix(in_srgb,var(--color-accent)_12%,transparent)]! ring-transparent'
+                ? 'text-pagination-item-active-text! bg-pagination-item-active-bg! ring-transparent dark:bg-[color-mix(in_srgb,var(--color-accent)_12%,transparent)]!'
                 : 'text-text-secondary! ring-transparent'
             "
             :aria-current="currentPage === page ? 'page' : undefined"

@@ -271,6 +271,15 @@ function mixToWhite(hex: string, amount: number): string {
   return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
 }
 
+/** Single-series histogram bars: the theme accent, one step lighter on a light canvas so a wall of bars stays calm. */
+export const chartSeriesSoft = (): string => {
+  const accent = chartAccent();
+  if (!HEX_RE.test(accent)) return accent;
+  const dark =
+    typeof document !== "undefined" && document.documentElement.classList.contains("dark");
+  return dark ? accent : mixToWhite(accent, 0.25);
+};
+
 /** Lightens `hex` toward white in steps until it clears 3:1 contrast against `backgroundHex`, or white is reached if that ratio isn't achievable. */
 export function lightenForContrast(hex: string, backgroundHex: string): string {
   if (!HEX_RE.test(hex) || !HEX_RE.test(backgroundHex)) return hex;
