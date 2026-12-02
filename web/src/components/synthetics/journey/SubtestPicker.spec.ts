@@ -82,6 +82,25 @@ describe("SubtestPicker", () => {
     expect(options.filter((o) => !o.header).map((o) => o.value)).toEqual(["login-test"]);
   });
 
+  it("hides Playwright script checks (AC 75)", async () => {
+    (syntheticsService.listByFolderId as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: {
+        checks: [
+          ...CHECKS,
+          { id: "script-1", name: "Checkout script", type: "browser", browser_mode: "script" },
+          { id: "steps-1", name: "Steps", type: "browser", browser_mode: "steps" },
+        ],
+      },
+    });
+    const w = mountPicker();
+    await flushPromises();
+    const options = w.findComponent(OSelect).props("options") as unknown as {
+      header?: boolean;
+      value?: string;
+    }[];
+    expect(options.filter((o) => !o.header).map((o) => o.value)).toEqual(["login-test", "steps-1"]);
+  });
+
   it("emits the reference and states the executed-step delta and the run time", async () => {
     (syntheticsService.listByFolderId as ReturnType<typeof vi.fn>).mockResolvedValue({
       data: { checks: CHECKS },

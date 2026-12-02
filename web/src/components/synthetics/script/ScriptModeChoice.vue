@@ -67,7 +67,9 @@ const mode = computed({
 <template>
   <div class="flex flex-col gap-2">
     <div class="flex flex-wrap items-center gap-2">
-      <span class="text-text-label text-sm font-medium">{{ t("synthetics.script.mode.label") }}</span>
+      <span class="text-text-label text-sm font-medium">{{
+        t("synthetics.script.mode.label")
+      }}</span>
       <div :data-test="locked ? 'synthetics-create-mode-locked' : undefined">
         <OToggleGroup
           v-model="mode"

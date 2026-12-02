@@ -47,7 +47,9 @@ import {
   scriptEligibleLocations,
   validateScriptForSave,
 } from "@/utils/synthetics/playwrightScript";
-import ScriptModeChoice, { type CheckMode } from "@/components/synthetics/script/ScriptModeChoice.vue";
+import ScriptModeChoice, {
+  type CheckMode,
+} from "@/components/synthetics/script/ScriptModeChoice.vue";
 import ScriptEditorStep from "@/components/synthetics/script/ScriptEditorStep.vue";
 import ScriptVariablesPanel from "@/components/synthetics/script/ScriptVariablesPanel.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -2508,7 +2510,9 @@ function onClearResults() {
               :open="variablesPanelOpen"
               :title="t('synthetics.script.env.title')"
               size="md"
-              @update:open="(open: boolean) => (open ? (variablesPanelOpen = true) : closeVariablesPanel())"
+              @update:open="
+                (open: boolean) => (open ? (variablesPanelOpen = true) : closeVariablesPanel())
+              "
             >
               <CheckVariablesPanel
                 v-if="scriptPanelView === 'variables'"

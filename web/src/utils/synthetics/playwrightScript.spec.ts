@@ -16,6 +16,9 @@
 import { describe, expect, it } from "vitest";
 import type { SyntheticsLocation } from "@/types/synthetics";
 import {
+  agentCanBeApproved,
+  agentScriptsState,
+  validateScriptForSave,
   buildScriptTree,
   countScriptTests,
   findScriptEnvNames,
@@ -235,5 +238,46 @@ describe("source line highlight (AC 66)", () => {
     expect(scriptChangedSinceRun("a", "a")).toBe(false);
     expect(scriptChangedSinceRun("a", "b")).toBe(true);
     expect(scriptChangedSinceRun(undefined, "b")).toBe(true);
+  });
+});
+
+describe("agent script approval (AC 80)", () => {
+  it("shows waiting for an unapproved agent that advertises scripts", () => {
+    expect(agentScriptsState({ capabilities: { types: ["browser", "browser-script"] } })).toBe(
+      "waiting",
+    );
+    expect(agentScriptsState({ scripts_approved: true })).toBe("approved");
+    expect(agentScriptsState({ capabilities: { types: ["browser"] } })).toBe("notApproved");
+  });
+
+  it("offers no approval to a probe token or a shared token", () => {
+    expect(agentCanBeApproved({ token_kind: "probe" })).toBe(false);
+    expect(agentCanBeApproved({ token_kind: "script_agent", shared_token: true })).toBe(false);
+    expect(agentCanBeApproved({ token_kind: "script_agent" })).toBe(true);
+  });
+});
+
+describe("script save checks (AC 70)", () => {
+  it("refuses a bad name, an empty source and a filter over 200 characters", () => {
+    expect(
+      validateScriptForSave({
+        filename: "x.ts",
+        source: " ",
+        grep: "x".repeat(201),
+        env: [],
+        signature: null,
+        signed_revision: null,
+      }),
+    ).toEqual({ filename: true, source: "empty", grep: true });
+    expect(
+      validateScriptForSave({
+        filename: "a.spec.ts",
+        source: "test()",
+        grep: "x".repeat(200),
+        env: [],
+        signature: null,
+        signed_revision: null,
+      }),
+    ).toEqual({});
   });
 });

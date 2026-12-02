@@ -2019,3 +2019,55 @@ describe("confirm jobs in uptime", () => {
     );
   });
 });
+
+describe("Playwright script runs (AC 25, 69)", () => {
+  it("counts only unexpected outcomes as step failures once the stream has outcome", () => {
+    const sql = buildStepAggregateSql("chk", undefined, { hasOutcome: true });
+    expect(sql).toContain("outcome = 'unexpected'");
+    expect(sql).toContain("kind IN ('step', 'test')");
+    expect(buildStepDimensionSql("chk", undefined, { hasOutcome: true })).toContain(
+      "outcome = 'unexpected'",
+    );
+    expect(buildStepSparklineSql("chk", 10, undefined, { hasOutcome: true })).toContain("outcome");
+  });
+
+  it("never names outcome on a stream without it", () => {
+    for (const sql of [
+      buildStepAggregateSql("chk"),
+      buildStepDimensionSql("chk"),
+      buildStepSparklineSql("chk"),
+    ]) {
+      expect(sql).not.toContain("outcome");
+      expect(sql).toContain("kind = 'step'");
+    }
+  });
+
+  it("reads the script fields of a run and falls back when the stream lacks them", () => {
+    expect(buildRunDetailSql("chk", "r", "e", new Set(["run_id"]))).toContain("'' as stdout");
+    const detail = mapRunDetail({
+      ts: 1,
+      status: "failed",
+      runtime: "playwright-test",
+      runner_version: "1.62.1",
+      script_sha256: "abc",
+      stdout: "out",
+      stderr: "err",
+      stdout_truncated: true,
+      artifacts_withheld: "secret used",
+      last_attempt_steps: JSON.stringify([
+        { step_id: "t1", kind: "test", raw_status: "failed", outcome: "unexpected" },
+      ]),
+    });
+    expect(detail?.script).toMatchObject({
+      runnerVersion: "1.62.1",
+      sha256: "abc",
+      stdout: "out",
+      stderr: "err",
+      stdoutTruncated: true,
+      stderrTruncated: false,
+      artifactsWithheld: "secret used",
+    });
+    expect((detail?.lastAttemptSteps[0] as any).outcome).toBe("unexpected");
+    expect(mapRunDetail({ ts: 1, status: "passed" })?.script).toBeNull();
+  });
+});

@@ -389,3 +389,50 @@ describe("CheckConfigure", () => {
     });
   });
 });
+
+// ── Playwright script mode (AC 64, 70) ──────────────────────────────────────
+
+describe("CheckConfigure script mode", () => {
+  const script = {
+    filename: "checkout.spec.ts",
+    source: "",
+    grep: null,
+    env: [],
+    signature: null,
+    signed_revision: null,
+  };
+  const scriptStubs = {
+    ...STUBS,
+    OPopover: { template: '<div><slot name="trigger" /><slot /></div>' },
+  };
+  function mountScript(props: Record<string, unknown> = {}) {
+    return mount(CheckConfigure, {
+      props: { check: { ...mockMonitorHttp, script }, scriptMode: true, ...props },
+      global: { stubs: scriptStubs },
+    }) as VueWrapper;
+  }
+
+  it("does not render the auth panel", () => {
+    const w = mountScript();
+    expect(w.find(".check-auth-network-stub").exists()).toBe(false);
+    expect(mountConfigure().find(".check-auth-network-stub").exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("saves the Test filter as script.grep, with an about popover", async () => {
+    const w = mountScript();
+    expect(w.find('[data-test="synthetics-script-grep-about-btn"]').exists()).toBe(true);
+    await w.find('[data-test="synthetics-script-grep-input"] input').setValue("@smoke");
+    const sent = w.emitted("update:check")?.at(-1)?.[0] as any;
+    expect(sent.script.grep).toBe("@smoke");
+    w.unmount();
+  });
+
+  it("refuses a filter of 201 characters", () => {
+    const w = mountScript({
+      check: { ...mockMonitorHttp, script: { ...script, grep: "x".repeat(201) } },
+    });
+    expect(w.text()).toContain("synthetics.script.grep.tooLong");
+    w.unmount();
+  });
+});

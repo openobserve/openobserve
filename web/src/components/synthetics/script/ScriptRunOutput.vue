@@ -42,16 +42,14 @@ const { t } = useI18nTyped();
       <pre
         class="bg-surface-subtle rounded-default m-0 max-h-96 overflow-auto p-2 text-xs whitespace-pre-wrap"
         data-test="synthetics-run-detail-stdout"
-        >{{ info.stdout || t("synthetics.script.run.noOutput") }}</pre
-      >
+        >{{ info.stdout || t("synthetics.script.run.noOutput") }}</pre>
     </section>
     <section class="flex flex-col gap-1">
       <h4 class="m-0 font-mono text-xs font-semibold">{{ t("synthetics.script.run.stderr") }}</h4>
       <pre
         class="bg-surface-subtle rounded-default m-0 max-h-96 overflow-auto p-2 text-xs whitespace-pre-wrap"
         data-test="synthetics-run-detail-stderr"
-        >{{ info.stderr || t("synthetics.script.run.noOutput") }}</pre
-      >
+        >{{ info.stderr || t("synthetics.script.run.noOutput") }}</pre>
     </section>
   </div>
 </template>

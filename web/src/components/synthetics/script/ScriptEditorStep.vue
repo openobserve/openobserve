@@ -117,13 +117,24 @@ function openUpload() {
   fileRef.value?.open();
 }
 
+/** `Blob.text()` where the browser has it, FileReader otherwise. */
+function readText(file: File): Promise<string> {
+  if (typeof file.text === "function") return file.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(file);
+  });
+}
+
 async function onFile(value: File | File[] | null) {
   const file = Array.isArray(value) ? value[0] : value;
   if (!file) return;
   const error = validateScriptUpload(file.name, file.size);
   uploadError.value = error;
   if (error) return;
-  const source = await file.text();
+  const source = await readText(file);
   if (scriptByteSize(source) > SCRIPT_MAX_BYTES) {
     uploadError.value = "tooLarge";
     return;
@@ -172,7 +183,9 @@ const uploadErrorText = computed<I18nText | null>(() => {
             :variant="versions.mismatch ? 'warning-outline' : 'default-outline'"
             size="sm"
             :data-test="
-              versions.mismatch ? 'synthetics-script-version-mismatch' : 'synthetics-script-runner-version'
+              versions.mismatch
+                ? 'synthetics-script-version-mismatch'
+                : 'synthetics-script-runner-version'
             "
           >
             {{ t("synthetics.script.editor.runnerVersion", { version: v.version }) }}
@@ -233,7 +246,9 @@ const uploadErrorText = computed<I18nText | null>(() => {
             :key="v.version"
             disabled
             :data-test="
-              versions.mismatch ? 'synthetics-script-version-mismatch' : 'synthetics-script-runner-version'
+              versions.mismatch
+                ? 'synthetics-script-version-mismatch'
+                : 'synthetics-script-runner-version'
             "
           >
             {{ t("synthetics.script.editor.runnerVersion", { version: v.version }) }}

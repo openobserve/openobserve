@@ -906,3 +906,93 @@ describe("CheckLocations", () => {
     });
   });
 });
+
+// ── Playwright script mode (AC 64, 67) ──────────────────────────────────────
+
+describe("CheckLocations script mode", () => {
+  const BannerStub = {
+    props: ["variant", "content", "dense"],
+    template: '<div v-bind="$attrs">{{ content }}<slot /><slot name="actions" /></div>',
+  };
+  const PopoverStub = { template: '<div><slot name="trigger" /><slot /></div>' };
+  const scriptLocations: SyntheticsLocation[] = [
+    {
+      ...mockPrivateLocations[0],
+      script_agents: 1,
+      requires_signature: true,
+      playwright_versions: [{ version: "1.62.1", agents: 1 }],
+    },
+    { ...mockPrivateLocations[1], script_agents: 0, script_agents_waiting: 2 },
+    {
+      ...mockPrivateLocations[2],
+      live_status_unknown: true,
+      script_agents: 0,
+    } as SyntheticsLocation,
+  ];
+
+  function mountScript(locations: string[] = []) {
+    return mount(CheckLocations, {
+      props: {
+        check: { ...mockMonitorHttp, locations },
+        locations: scriptLocations,
+        allowPrivate: true,
+        scriptMode: true,
+      },
+      global: { stubs: { ...STUBS, OBanner: BannerStub, OPopover: PopoverStub } },
+    }) as VueWrapper;
+  }
+
+  it("shows Scripts on only for a location with an approved live script agent", () => {
+    const w = mountScript();
+    const on = w.find('[data-test="synthetics-check-locations-script-badge-private-mumbai-1"]');
+    expect(on.text()).toBe("synthetics.script.locations.scriptsOn");
+    expect(on.attributes("data-variant")).toBe("success-outline");
+    // Waiting agents are not approved, so they never count.
+    const off = w.find('[data-test="synthetics-check-locations-script-badge-private-blr-1"]');
+    expect(off.text()).toBe("synthetics.script.locations.noScriptAgent");
+    w.unmount();
+  });
+
+  it("keeps today's unknown state with no script message", () => {
+    const w = mountScript(["private-pending-1"]);
+    expect(
+      w.find('[data-test="synthetics-check-locations-script-badge-private-pending-1"]').exists(),
+    ).toBe(false);
+    expect(
+      w.find('[data-test="synthetics-check-locations-no-script-agent-private-pending-1"]').exists(),
+    ).toBe(false);
+    w.unmount();
+  });
+
+  it("marks signed-only locations and lists runner versions in the caption", () => {
+    const w = mountScript();
+    expect(
+      w.find('[data-test="synthetics-check-locations-signed-badge-private-mumbai-1"]').exists(),
+    ).toBe(true);
+    expect(
+      w.find('[data-test="synthetics-check-locations-signed-badge-private-blr-1"]').exists(),
+    ).toBe(false);
+    expect(
+      w.find('[data-test="synthetics-check-locations-option-private-mumbai-1"]').text(),
+    ).toContain("1.62.1");
+    w.unmount();
+  });
+
+  it("warns for a ticked location with no script agent and offers agent setup", async () => {
+    const w = mountScript(["private-blr-1"]);
+    const banner = w.find('[data-test="synthetics-check-locations-no-script-agent-private-blr-1"]');
+    expect(banner.text()).toContain("synthetics.script.locations.noScriptAgentBanner");
+    await banner
+      .find('[data-test="synthetics-check-locations-no-script-agent-setup-private-blr-1"]')
+      .trigger("click");
+    expect(w.emitted("add-agent")?.[0]).toEqual(["private-blr-1"]);
+    w.unmount();
+  });
+
+  it("shows the about popover button and no public section", () => {
+    const w = mountScript();
+    expect(w.find('[data-test="synthetics-check-locations-script-about-btn"]').exists()).toBe(true);
+    expect(w.text()).not.toContain("synthetics.locations.publicTitle");
+    w.unmount();
+  });
+});

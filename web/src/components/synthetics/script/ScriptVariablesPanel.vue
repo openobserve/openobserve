@@ -144,7 +144,9 @@ const picks = computed({
               </template>
             </OCheckbox>
             <OBadge v-if="row.defined" variant="default-outline" size="xs">
-              {{ row.secret ? t("synthetics.script.env.secret") : t("synthetics.script.env.variable") }}
+              {{
+                row.secret ? t("synthetics.script.env.secret") : t("synthetics.script.env.variable")
+              }}
             </OBadge>
             <OBadge v-if="row.inSource" variant="primary-outline" size="xs">
               {{ t("synthetics.script.env.found") }}

@@ -359,8 +359,7 @@ function scriptVersions(location: SyntheticsLocation): string {
 const noScriptAgentChosen = computed(() =>
   props.scriptMode
     ? privateLocations.value.filter(
-        (l) =>
-          props.check.locations.includes(l.id) && locationScriptState(l) === "no-script-agent",
+        (l) => props.check.locations.includes(l.id) && locationScriptState(l) === "no-script-agent",
       )
     : [],
 );
@@ -507,7 +506,7 @@ const selectedLocations = computed({
                     variant="ghost"
                     size="xs"
                     icon-left="info-outline"
-                    class="me-auto ms-1"
+                    class="ms-1 me-auto"
                     data-test="synthetics-check-locations-script-about-btn"
                   >
                     <span class="max-md:sr-only">{{ t("synthetics.script.locations.about") }}</span>
@@ -593,7 +592,11 @@ const selectedLocations = computed({
                         v-if="scriptMode && scriptVersions(location)"
                         class="text-text-secondary text-xs"
                       >
-                        {{ t("synthetics.script.locations.versions", { versions: scriptVersions(location) }) }}
+                        {{
+                          t("synthetics.script.locations.versions", {
+                            versions: scriptVersions(location),
+                          })
+                        }}
                       </span>
                       <span class="text-text-label text-xs">
                         {{ agents.statusText

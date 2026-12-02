@@ -86,7 +86,10 @@ const screenshotKey = computed(() =>
   selected.value ? rowScreenshotKey(selected.value, flat.value) : null,
 );
 
-const LABEL_VARIANT: Record<ScriptRowLabel, "success-outline" | "error-outline" | "default-outline" | "warning-outline"> = {
+const LABEL_VARIANT: Record<
+  ScriptRowLabel,
+  "success-outline" | "error-outline" | "default-outline" | "warning-outline"
+> = {
   passed: "success-outline",
   failed: "error-outline",
   failedAsExpected: "default-outline",
@@ -168,7 +171,9 @@ const withheldText = computed(() => {
             :aria-current="row.id === selectedId ? 'true' : undefined"
           >
             <OBadge variant="default" size="xs">{{
-              row.kind === "test" ? t("synthetics.script.run.test") : t("synthetics.script.run.step")
+              row.kind === "test"
+                ? t("synthetics.script.run.test")
+                : t("synthetics.script.run.step")
             }}</OBadge>
             <span class="truncate">{{ row.title }}</span>
           </span>
@@ -203,13 +208,14 @@ const withheldText = computed(() => {
             <pre
               class="bg-surface-subtle rounded-default text-status-error-text m-0 max-h-64 overflow-auto p-2 text-xs whitespace-pre-wrap"
               data-test="synthetics-run-detail-step-error"
-              >{{ selected.error }}</pre
-            >
+              >{{ selected.error }}</pre>
             <span
               v-if="selected.errorLocation"
               class="text-text-secondary font-mono text-xs"
               data-test="synthetics-run-detail-error-location"
-              >{{ t("synthetics.script.run.errorLocation", { location: selected.errorLocation }) }}</span
+              >{{
+                t("synthetics.script.run.errorLocation", { location: selected.errorLocation })
+              }}</span
             >
           </template>
           <div v-if="screenshotKey" class="flex items-end gap-2">

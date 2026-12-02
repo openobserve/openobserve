@@ -269,7 +269,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-else-if="scriptInfo && scriptRows.length"
                 :rows="scriptRows"
                 :info="scriptInfo"
-                :execution-error="isErrorRun ? currentRun.error : null"
+                :execution-error="
+                  isErrorRun
+                    ? synthetics.runDetail.value?.error || currentRun.errorReason || null
+                    : null
+                "
                 :source="scriptSource"
                 :artifact-url="scriptArtifactUrl"
               />
@@ -1512,11 +1516,14 @@ const isScriptRun = computed(() => !!scriptInfo.value);
 const scriptRows = computed<ScriptRowRaw[]>(() => {
   const detail = synthetics.runDetail.value;
   if (!detail?.script) return [];
-  const rows = (currentAttempt.value?.steps ?? detail.lastAttemptSteps) as unknown as ScriptRowRaw[];
+  const rows = (currentAttempt.value?.steps ??
+    detail.lastAttemptSteps) as unknown as ScriptRowRaw[];
   return rows.filter((r) => r.kind === "test" || r.kind === "step");
 });
 const scriptTraceKey = computed(() =>
-  isScriptRun.value ? (currentAttempt.value?.traceKey ?? synthetics.runDetail.value?.traceKey) : null,
+  isScriptRun.value
+    ? (currentAttempt.value?.traceKey ?? synthetics.runDetail.value?.traceKey)
+    : null,
 );
 const scriptSource = ref<ScriptSource | "forbidden" | "error" | null>(null);
 

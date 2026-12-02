@@ -423,3 +423,27 @@ export function validateScriptForSave(script: BrowserScript): ScriptSaveIssues {
   if ((script.grep ?? "").length > SCRIPT_GREP_MAX) issues.grep = true;
   return issues;
 }
+
+// ── Agent approval ──────────────────────────────────────────────────────────
+
+export type AgentScriptsState = "approved" | "waiting" | "notApproved";
+
+interface AgentScriptsSource {
+  scripts_approved?: boolean;
+  capabilities?: { types?: string[] } | null;
+}
+
+/** The Scripts column: an agent that advertises scripts but is not approved is waiting for an admin. */
+export function agentScriptsState(agent: AgentScriptsSource): AgentScriptsState {
+  if (agent.scripts_approved) return "approved";
+  if ((agent.capabilities?.types ?? []).includes("browser-script")) return "waiting";
+  return "notApproved";
+}
+
+/** An agent on a probe token, or sharing its token, cannot run scripts, so it gets no toggle. */
+export function agentCanBeApproved(agent: {
+  token_kind?: string;
+  shared_token?: boolean;
+}): boolean {
+  return agent.token_kind !== "probe" && !agent.shared_token;
+}
