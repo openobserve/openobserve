@@ -69,8 +69,6 @@ pub mod sorting;
 pub mod utils;
 
 // Re-export commonly used functions for easier access
-#[cfg(feature = "enterprise")]
-pub use cache::write_partial_results_to_cache;
 pub use cache::{
     handle_cache_responses_and_deltas, summarize_results, write_first_page_to_cache,
     write_results_to_cache,
@@ -434,19 +432,6 @@ pub async fn process_search_stream_request(
                     }
                 }
 
-                // write the partial results to cache if search is cancelled
-                #[cfg(feature = "enterprise")]
-                write_partial_results_to_cache(
-                    &e,
-                    &trace_id,
-                    c_resp,
-                    start_time,
-                    end_time,
-                    &mut accumulated_results,
-                    req.clear_cache,
-                )
-                .await;
-
                 if sender.send(Err(e)).await.is_err() {
                     log::warn!(
                         "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending message to client",
@@ -518,19 +503,6 @@ pub async fn process_search_stream_request(
                         .await;
                     }
                 }
-
-                // write the partial results to cache if search is cancelled
-                #[cfg(feature = "enterprise")]
-                write_partial_results_to_cache(
-                    &e,
-                    &trace_id,
-                    c_resp,
-                    start_time,
-                    end_time,
-                    &mut accumulated_results,
-                    req.clear_cache,
-                )
-                .await;
 
                 if sender.send(Err(e)).await.is_err() {
                     log::warn!(

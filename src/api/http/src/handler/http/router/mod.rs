@@ -7517,15 +7517,7 @@ mod tests {
     // OSS documents enterprise-only operations without routing them, so this holds only there.
     #[cfg(feature = "enterprise")]
     /// `METHOD /path` OpenAPI operations a non-router node does not route.
-    const UNROUTED_OPENAPI_OPERATIONS: &[&str] = &[
-        // The deprecated v1 folder API is still documented; only `/v2/{org_id}/folders` is routed.
-        "DELETE /api/{org_id}/folders/{folder_id}",
-        "GET /api/{org_id}/folders",
-        "GET /api/{org_id}/folders/name/{folder_name}",
-        "GET /api/{org_id}/folders/{folder_id}",
-        "POST /api/{org_id}/folders",
-        "PUT /api/{org_id}/folders/{folder_id}",
-    ];
+    const UNROUTED_OPENAPI_OPERATIONS: &[&str] = &[];
 
     #[cfg(feature = "enterprise")]
     fn any_param(template: &str) -> String {

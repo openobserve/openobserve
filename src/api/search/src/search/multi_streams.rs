@@ -69,7 +69,7 @@ use crate::{
             get_clear_cache_from_request, get_dashboard_info_from_request,
             get_fallback_order_by_col_from_request, get_or_create_trace_id,
             get_search_event_context_from_request, get_search_type_from_request,
-            get_stream_type_from_request, get_use_cache_from_request,
+            get_stream_type_from_request,
         },
     },
     search::{error_utils::map_error_to_http_response, utils::SearchStreamGuard},
@@ -1406,18 +1406,12 @@ pub async fn search_multi_stream(
         }
     }
 
-    // Set each of the sql queries with use_cache from query params
     let clear_cache = get_clear_cache_from_request(&query);
-    #[allow(unused_assignments)]
-    let mut use_cache = get_use_cache_from_request(&query) && !clear_cache;
-    // Disable cache temporarily for `multi_stream_search`
-    // TODO: fix cache
-    use_cache = false;
 
     // Before making any requests, first check the sql expressions can be decoded correctly
     for req in queries.iter_mut() {
-        // Update `use_cache` & `clear_cache` from query params
-        req.use_cache = use_cache;
+        // Multi-stream search ignores the `use_cache` query param: its result cache is off (#9249).
+        req.use_cache = false;
         req.clear_cache = clear_cache;
 
         // VRL propagation:
