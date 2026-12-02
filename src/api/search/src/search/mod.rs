@@ -2245,7 +2245,11 @@ mod tests {
     #[test]
     fn values_refuse_a_protected_stream_whatever_fields_it_names() {
         let refused = protected_values_refusal("_o2_ai_chat_events", "t").expect("refused");
-        assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        let code = refused
+            .headers()
+            .get(crate::common::meta::http::ERROR_HEADER);
+        assert_eq!(code.unwrap().to_str().unwrap(), "20002");
         assert!(protected_values_refusal("default", "t").is_none());
         for (file, text, signature) in [
             ("mod.rs", include_str!("mod.rs"), "async fn values_inner("),
