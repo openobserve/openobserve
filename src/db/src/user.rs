@@ -664,8 +664,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_user() {
-        infra_db::create_table().await.unwrap();
-        infra_table::create_user_tables().await.unwrap();
+        user_tables().await;
         crate::organization::save_org(&Organization {
             identifier: "dummy".to_string(),
             name: "dummy".to_string(),
@@ -985,9 +984,15 @@ mod tests {
         let _ = delete(&stored).await;
     }
 
-    async fn save_orgs(orgs: &[&str]) {
+    // CI seeds test slots from a released build, so the schema can lag these migrations.
+    async fn user_tables() {
         infra_db::create_table().await.unwrap();
+        infra_table::migrate().await.unwrap();
         infra_table::create_user_tables().await.unwrap();
+    }
+
+    async fn save_orgs(orgs: &[&str]) {
+        user_tables().await;
         for org in orgs {
             crate::organization::save_org(&Organization {
                 identifier: org.to_string(),
