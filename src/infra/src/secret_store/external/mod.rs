@@ -32,7 +32,7 @@ use config::meta::secret_store::{
     },
 };
 use parking_lot::RwLock;
-pub use pointer::{P1E1_RELEASE, PointerWrite, write_pointer_in};
+pub use pointer::{EXTERNAL_STORE_RELEASE, PointerWrite, write_pointer_in};
 
 use crate::table::secret_backends;
 

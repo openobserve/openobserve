@@ -715,7 +715,7 @@ pub async fn resolve_record(
 }
 
 /// The stored owner kind and id must equal the caller's before anything is decrypted, so a
-/// row of another kind (a P1-E pointer included) fails without being opened.
+/// row of another kind (an external-store pointer included) fails without being opened.
 pub async fn resolve_value_in<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,

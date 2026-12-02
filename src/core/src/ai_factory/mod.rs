@@ -39,7 +39,7 @@ use serde_json::Value;
 
 use crate::{
     db_monitoring::{hits_or_partial_error, rollup::dbm_search_request},
-    ingestion::feature_writer::{self, FeatureWriter, GrpcTransport},
+    ingestion::feature_writer::{self, FeatureWriter, GrpcTransport, WriterToken, WriterTransport},
     traces::service_graph::v4::writer::{chunk, max_request_bytes},
 };
 
@@ -47,8 +47,6 @@ use crate::{
 const SEARCH_SIZE: i64 = 1_000_000;
 const SEARCH_TIMEOUT_SECS: i64 = 300;
 const INCIDENT_LIMIT: u64 = 500;
-const CHUNK_ATTEMPTS: u32 = 3;
-const CHUNK_BACKOFF_MS: u64 = 500;
 const LABEL_KEYS_RACK: [&str; 2] = ["rack", "rack_location_id"];
 
 /// The enterprise crate's view of this node.
@@ -116,22 +114,13 @@ impl AiFactoryPort for CorePort {
             return Ok(());
         }
         let token = feature_writer::token(FeatureWriter::AiFactory, org).await?;
-        let chunks = chunk(&rows, max_request_bytes());
-        let total = chunks.len();
-        for (i, data) in chunks.into_iter().enumerate() {
-            // Only the failed chunk is sent again; the rollup's retry skips rows that landed.
-            let mut attempt = 1;
-            while let Err(e) =
-                feature_writer::write(&GrpcTransport, &token, stream, data.clone()).await
-            {
-                if attempt >= CHUNK_ATTEMPTS {
-                    anyhow::bail!("chunk {}/{total} of {stream} for {org}: {e}", i + 1);
-                }
-                tokio::time::sleep(chunk_backoff(attempt)).await;
-                attempt += 1;
-            }
-        }
-        Ok(())
+        write_chunks(
+            &GrpcTransport,
+            &token,
+            stream,
+            chunk(&rows, max_request_bytes()),
+        )
+        .await
     }
 
     async fn load_settings(&self, org: &str) -> anyhow::Result<Option<Value>> {
@@ -327,31 +316,123 @@ fn incident_ref(row: alert_incidents::Model, labels: Option<Labels>) -> Incident
 }
 
 /// Rolls up every org that exports GPU series; an org with none costs one schema lookup.
-pub async fn run_rollups() -> anyhow::Result<()> {
+/// `owns_claim` is read under each org's lock, because another region can take the claim mid-pass.
+pub async fn run_rollups<F, Fut>(owns_claim: F) -> anyhow::Result<()>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
     if !o2_enterprise::enterprise::license::check_features(&[
         config::meta::feature::Feature::AiFactory,
     ]) {
         return Ok(());
     }
-    for org in crate::organization::list_all_orgs(None).await? {
-        let org = org.identifier;
-        if !has_gpu_series(&org).await {
-            continue;
-        }
-        match run_org_locked(&org).await {
-            Ok(summary) => log::debug!("[AI_FACTORY] {org}: {summary:?}"),
-            Err(e) => log::error!("[AI_FACTORY] rollup of {org} failed: {e}"),
-        }
-    }
+    let orgs = crate::organization::list_all_orgs(None).await?;
+    let orgs = orgs.into_iter().map(|o| o.identifier);
+    let owns_claim = &owns_claim;
+    roll_each(
+        orgs,
+        |o| async move { has_gpu_series(&o).await },
+        |org| async move {
+            match run_org_locked(&org, owns_claim).await {
+                Ok(Some(summary)) => log::debug!("[AI_FACTORY] {org}: {summary:?}"),
+                Ok(None) => return false,
+                Err(e) => log::error!("[AI_FACTORY] rollup of {org} failed: {e}"),
+            }
+            true
+        },
+    )
+    .await;
     Ok(())
 }
 
 /// One node rolls an org at a time, so a window is never read while another node still writes it.
-async fn run_org_locked(org: &str) -> anyhow::Result<rollup::RunSummary> {
-    let locker = infra::dist_lock::lock(&format!("/ai_factory/rollup/{org}"), 0).await?;
-    let result = rollup::run_org(&CorePort, org).await;
-    infra::dist_lock::unlock(&locker).await?;
+async fn run_org_locked<F, Fut>(
+    org: &str,
+    owns_claim: &F,
+) -> anyhow::Result<Option<rollup::RunSummary>>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    roll_under_lock(
+        async { Ok(infra::dist_lock::lock(&format!("/ai_factory/rollup/{org}"), 0).await?) },
+        async |locker| Ok(infra::dist_lock::unlock(&locker).await?),
+        owns_claim,
+        || rollup::run_org(&CorePort, org),
+    )
+    .await
+}
+
+/// Rolls each GPU org until `roll` reports that the claim moved, and returns how many it rolled.
+async fn roll_each<G, GFut, R, RFut>(
+    orgs: impl IntoIterator<Item = String>,
+    has_gpus: G,
+    mut roll: R,
+) -> usize
+where
+    G: Fn(String) -> GFut,
+    GFut: std::future::Future<Output = bool>,
+    R: FnMut(String) -> RFut,
+    RFut: std::future::Future<Output = bool>,
+{
+    let mut rolled = 0;
+    for org in orgs {
+        if !has_gpus(org.clone()).await {
+            continue;
+        }
+        if !roll(org).await {
+            log::info!("[AI_FACTORY] this cluster no longer holds the job claim, ending the pass");
+            break;
+        }
+        rolled += 1;
+    }
+    rolled
+}
+
+/// The claim is read after the lock, so a node that waited for the lock does not roll a lost org.
+/// The election is advisory: two regions that start together can both hold it, a known limit.
+async fn roll_under_lock<L, T, F, Fut, R, RFut>(
+    acquire: impl std::future::Future<Output = anyhow::Result<L>>,
+    release: impl AsyncFnOnce(L) -> anyhow::Result<()>,
+    owns_claim: &F,
+    roll: R,
+) -> anyhow::Result<Option<T>>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+    R: FnOnce() -> RFut,
+    RFut: std::future::Future<Output = anyhow::Result<T>>,
+{
+    let locker = acquire.await?;
+    let result = if owns_claim().await {
+        roll().await.map(Some)
+    } else {
+        Ok(None)
+    };
+    release(locker).await?;
     result
+}
+
+/// A failed chunk may have landed in part, so it is not resent here: the rollup's next pass
+/// probes the stream and sends only the rows it does not hold.
+async fn write_chunks(
+    transport: &dyn WriterTransport,
+    token: &WriterToken,
+    stream: &str,
+    chunks: Vec<Vec<u8>>,
+) -> anyhow::Result<()> {
+    let total = chunks.len();
+    for (i, data) in chunks.into_iter().enumerate() {
+        if let Err(e) = feature_writer::write(transport, token, stream, data).await {
+            anyhow::bail!(
+                "chunk {}/{total} of {stream} for {}: {e}",
+                i + 1,
+                token.org()
+            );
+        }
+    }
+    Ok(())
 }
 
 async fn has_gpu_series(org: &str) -> bool {
@@ -367,18 +448,90 @@ fn ensure_complete(rows: usize) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn chunk_backoff(attempt: u32) -> std::time::Duration {
-    std::time::Duration::from_millis(CHUNK_BACKOFF_MS << (attempt - 1))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use config::meta::ai_factory::RACK_STREAM;
 
-    #[test]
-    fn chunk_retries_back_off() {
-        assert_eq!(chunk_backoff(1).as_millis(), 500);
-        assert_eq!(chunk_backoff(2).as_millis(), 1000);
+    use super::*;
+    use crate::ingestion::feature_writer::tests::RecordingTransport;
+
+    #[tokio::test]
+    async fn a_failed_chunk_is_not_resent_so_rows_it_landed_do_not_double() {
+        let transport = RecordingTransport::answering(207);
+        let token = WriterToken::for_tests(FeatureWriter::AiFactory, "o", "t");
+        let chunks = vec![b"[{}]".to_vec(), b"[{}]".to_vec()];
+        let err = write_chunks(&transport, &token, RACK_STREAM, chunks)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("chunk 1/2"), "{err}");
+        assert_eq!(transport.sent.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn every_chunk_is_sent_once_when_ingest_accepts_them() {
+        let transport = RecordingTransport::answering(200);
+        let token = WriterToken::for_tests(FeatureWriter::AiFactory, "o", "t");
+        let chunks = vec![b"[{}]".to_vec(), b"[{}]".to_vec()];
+        write_chunks(&transport, &token, RACK_STREAM, chunks)
+            .await
+            .unwrap();
+        assert_eq!(transport.sent.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_pass_stops_at_the_first_org_after_the_claim_moves() {
+        let mut tried = vec![];
+        let orgs = ["a", "b", "c"].map(String::from);
+        let n = roll_each(
+            orgs,
+            |_| async { true },
+            |o| {
+                let owner = tried.is_empty();
+                tried.push(o);
+                async move { owner }
+            },
+        )
+        .await;
+        assert_eq!(n, 1);
+        assert_eq!(tried, vec!["a".to_string(), "b".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_claim_that_moves_while_waiting_for_the_lock_skips_the_org() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let owner = AtomicBool::new(true);
+        let released = AtomicBool::new(false);
+        let rolled = AtomicBool::new(false);
+        let out = roll_under_lock(
+            async {
+                owner.store(false, Ordering::SeqCst);
+                Ok(())
+            },
+            async |()| {
+                released.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            &|| async { owner.load(Ordering::SeqCst) },
+            || async {
+                rolled.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert!(out.is_none());
+        assert!(!rolled.load(Ordering::SeqCst), "the org is not rolled");
+        assert!(released.load(Ordering::SeqCst), "the lock is released");
+
+        let out = roll_under_lock(
+            async { Ok(()) },
+            async |()| Ok(()),
+            &|| async { true },
+            || async { Ok(7) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(out, Some(7));
     }
 
     #[test]

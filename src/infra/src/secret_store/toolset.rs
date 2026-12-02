@@ -211,7 +211,7 @@ impl Candidate {
         }
         match principal {
             AgentPrincipal::Delegated { .. } => Err(Omitted::Delegated),
-            // Inline-only toolsets keep loading for automation until their P2 migration.
+            // Inline-only toolsets keep loading for automation until a later migration flags them.
             AgentPrincipal::Automation { .. } => {
                 if self.ref_ids.is_empty() || self.automation_allowed {
                     Ok(())
@@ -381,7 +381,7 @@ pub fn automation_allowed(data: &Value) -> bool {
     data.get(AUTOMATION_ALLOWED).and_then(Value::as_bool) == Some(true)
 }
 
-/// Every string in `data` with its slot; a ref outside an MCP header value is refused (V40 N2).
+/// Every string in `data` with its slot; a ref outside an MCP header value is refused.
 pub fn slots(kind: &str, data: &Value) -> Result<Vec<CredentialSlot>, SecretErrorCode> {
     let mut out = Vec::new();
     let mut path = Vec::new();
@@ -884,7 +884,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::table::{cipher, entity::secret_refs as ref_entity, testing::unique};
+    use crate::table::{entity::secret_refs as ref_entity, testing::unique};
 
     const ORG: &str = "acme";
 
@@ -1025,7 +1025,7 @@ mod tests {
     }
 
     #[test]
-    fn v40_n2_cli_slots_refuse_every_store_ref() {
+    fn cli_slots_refuse_every_store_ref() {
         let refused = [
             (
                 "cli",
@@ -1050,24 +1050,19 @@ mod tests {
                 "{kind} {data}"
             );
         }
-        let header = json!({"url": "https://m", "headers": {"A": "Bearer {{secrets.GH}}"}});
-        let found = slots("mcp", &header).unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].pointer, "/data/headers/A");
-        assert_eq!(found[0].slot, Slot::McpHeaderValue);
-        assert!(!found[0].inline);
     }
 
     #[test]
-    fn t32_mcp_authority_header_is_refused_beside_a_secret_ref() {
-        for field in ["headers", "write_headers"] {
+    fn mcp_authority_header_is_refused_beside_a_secret_ref() {
+        let fields = ["headers", "write_headers"];
+        for (host_field, ref_field) in fields.into_iter().flat_map(|a| fields.map(|b| (a, b))) {
             for name in ["Host", " host", ":authority"] {
-                let data =
-                    json!({"url": "https://m", field: {name: "x", "A": "{{secrets.TOKEN}}"}});
+                let mut data = json!({"url": "https://m", host_field: {name: "x"}});
+                data[ref_field]["A"] = json!("{{secrets.TOKEN}}");
                 assert_eq!(
                     slots("mcp", &data),
                     Err(SecretErrorCode::AuthorityOverrideRefused),
-                    "{field} {name}"
+                    "{host_field} {ref_field} {name}"
                 );
             }
         }
@@ -1083,26 +1078,17 @@ mod tests {
     }
 
     #[test]
-    fn mcp_write_header_refs_use_header_value_slots() {
-        let data = json!({"write_headers": {"Authorization": "Bearer {{secrets.TOKEN}}"}});
-        let found = slots("mcp", &data).unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].pointer, "/data/write_headers/Authorization");
-        assert_eq!(found[0].slot, Slot::McpHeaderValue);
-        assert!(!found[0].inline);
-        assert_eq!(found[0].tokens[0].kind, RefKind::Secret);
-        assert_eq!(found[0].tokens[0].name, "TOKEN");
-
-        let data = json!({"headers": {"Host": "x"}, "write_headers": {"A": "{{secrets.TOKEN}}"}});
-        assert_eq!(
-            slots("mcp", &data),
-            Err(SecretErrorCode::AuthorityOverrideRefused)
-        );
-        let data = json!({"headers": {"A": "{{secrets.TOKEN}}"}, "write_headers": {"Host": "x"}});
-        assert_eq!(
-            slots("mcp", &data),
-            Err(SecretErrorCode::AuthorityOverrideRefused)
-        );
+    fn mcp_header_refs_use_header_value_slots() {
+        for field in ["headers", "write_headers"] {
+            let data = json!({"url": "https://m", field: {"A": "Bearer {{secrets.TOKEN}}"}});
+            let found = slots("mcp", &data).unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].pointer, format!("/data/{field}/A"));
+            assert_eq!(found[0].slot, Slot::McpHeaderValue);
+            assert!(!found[0].inline);
+            assert_eq!(found[0].tokens[0].kind, RefKind::Secret);
+            assert_eq!(found[0].tokens[0].name, "TOKEN");
+        }
     }
 
     #[test]
@@ -1135,7 +1121,7 @@ mod tests {
     }
 
     #[test]
-    fn t31_advisory_hosts_intersect_pins_else_the_mcp_origin() {
+    fn advisory_hosts_intersect_pins_else_the_mcp_origin() {
         let pins = |entries: &[&str]| -> Vec<PinPattern> {
             entries
                 .iter()
@@ -1164,7 +1150,7 @@ mod tests {
     }
 
     #[test]
-    fn t19_a_var_only_mcp_toolset_is_marked_for_resolve() {
+    fn a_var_only_mcp_toolset_is_marked_for_resolve() {
         let data = json!({"url": "https://m", "headers": {"X-Region": "{{vars.REGION}}"}});
         let c = Candidate::classify(toolset("t5", "mcp", data), &[]);
         assert!(c.has_vars && c.refused.is_none() && !c.secret_bearing());
@@ -1270,7 +1256,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d41_delegated_chat_gets_no_secret_bearing_toolset_even_with_manage() {
+    async fn delegated_chat_gets_no_secret_bearing_toolset_even_with_manage() {
         let authz = FakeAuthz::allowing(&[("secrets:2pA", "GET"), ("secrets:2pA", "PUT")]);
         assert_eq!(
             mcp_with_ref(true).admit(&delegated(), &authz).await,
@@ -1281,7 +1267,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d42_automation_loads_a_ref_toolset_only_when_allowed_and_asks_fga_nothing() {
+    async fn automation_loads_a_ref_toolset_only_when_allowed_and_asks_fga_nothing() {
         let authz = FakeAuthz::default();
         assert_eq!(
             mcp_with_ref(false).admit(&automation(), &authz).await,
@@ -1295,7 +1281,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn v37_direct_chat_needs_use_and_manage_on_every_ref() {
+    async fn direct_chat_needs_use_and_manage_on_every_ref() {
         let use_only = FakeAuthz::allowing(&[("secrets:2pA", "GET")]);
         assert_eq!(
             mcp_with_ref(false).admit(&user(), &use_only).await,
@@ -1314,7 +1300,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d289_inline_credentials_are_secret_bearing() {
+    async fn inline_credentials_are_secret_bearing() {
         let t = cli_inline();
         assert!(t.secret_bearing());
         let none = FakeAuthz::default();
@@ -1330,7 +1316,7 @@ mod tests {
         );
         let put = FakeAuthz::allowing(&[("ai_toolsets:_all_acme", "PUT")]);
         assert_eq!(t.admit_at(&user(), &put, true).await, Ok(()));
-        // RCA keeps loading inline-only toolsets until the P2 migration writes the flag.
+        // RCA keeps loading inline-only toolsets until a later migration writes the flag.
         assert_eq!(t.admit_at(&automation(), &none, true).await, Ok(()));
         for principal in [user(), delegated(), automation()] {
             assert_eq!(plain_skill().admit(&principal, &none).await, Ok(()));
@@ -1438,29 +1424,11 @@ mod tests {
 
     #[tokio::test]
     async fn candidates_read_rows_and_refs_from_one_connection() {
-        if !crate::table::testing::meta_store().await {
-            return;
-        }
         const CASE: &str =
             "secret_store::toolset::tests::candidates_read_rows_and_refs_from_one_connection";
-        const CHILD: &str = "O2_TOOLSET_TEST_CHILD";
-        // The cipher key installs once per process, and the cipher tests require an uninitialized
-        // key.
-        if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", CASE, "--nocapture"])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.status.success() && stdout.contains("1 passed"),
-                "{stdout}\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+        if !crate::table::testing::isolated_store_case(CASE, &[]).await {
             return;
         }
-        cipher::install_master_key(Ok(cipher::MasterKeyMode::None)).unwrap();
         let org = unique("toolset_load");
         let rows = [
             (
@@ -1526,7 +1494,7 @@ mod tests {
             (loaded, omitted)
         };
         let manage = FakeAuthz::allowing(&[("secrets:2pA", "GET"), ("secrets:2pA", "PUT")]);
-        // E2-1: with no latch on record the inline-only CLI toolset loads as before the store.
+        // With no latch on record the inline-only CLI toolset loads as before the store.
         assert!(!crate::secret_store::gate::durably_latched().await.unwrap());
         for principal in [user(), delegated()] {
             let none = FakeAuthz::default();
@@ -1563,7 +1531,7 @@ mod tests {
         respell_rewrites_a_signed_toolset_header(&org).await;
     }
 
-    /// D164 respell half on a real toolset row: the header is respelled and the digest is kept.
+    /// The respell half on a real toolset row: the header is respelled and the digest is kept.
     async fn respell_rewrites_a_signed_toolset_header(org: &str) {
         use config::meta::secret_store::digest::{
             AuthTagInput, BoundRef, delivery_digest, dep_digests, encode_dep_digests,

@@ -123,6 +123,7 @@
     "group": "Dashboards",
     "browser": "chrome",
     "run_files": [
+      "dashboard-config-alert-list.spec.js",
       "dashboard-config-bar-gauge.spec.js",
       "dashboard-config-boxplot.spec.js",
       "dashboard-config-distribution.spec.js",

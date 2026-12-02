@@ -2766,32 +2766,6 @@ export class AlertDestinationsPage {
         testLogger.debug('Selected HTTP method', { method });
     }
 
-    /**
-     * Select template for custom destination
-     * @param {string} templateName - Template name (optional, selects first if not provided)
-     */
-    async selectTemplate(templateName = null) {
-        const select = this.page.locator(this.templateSelect);
-        await select.waitFor({ state: 'visible', timeout: 15000 });
-
-        // Click to open OSelect popover
-        await select.click();
-        const popover = this.page.locator(this.templateSelectPopover);
-        await popover.waitFor({ state: 'visible', timeout: 5000 });
-
-        // Resolve via data-test-value when name given; otherwise grab the first available option
-        let option;
-        if (templateName) {
-            option = popover.locator(`[data-test-value="${templateName}"]`).first();
-        } else {
-            option = popover.locator('[data-test="add-destination-template-select-option"]').first();
-        }
-        await option.waitFor({ state: 'visible', timeout: 5000 });
-        await option.click();
-        await popover.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
-        testLogger.debug('Selected template', { templateName: templateName || 'first available' });
-    }
-
     // ============================================================================
     // USED-BY CELL + IMPACT DIALOG (dependency-impact)
     // ============================================================================

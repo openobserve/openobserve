@@ -20,7 +20,6 @@ import {
   checkRefTexts,
   defaultHeaderSecure,
   isKept,
-  readSlot,
   setReplaced,
   slotKey,
   stepUrlRefusal,
@@ -59,7 +58,7 @@ const savedCheck = () =>
     },
   });
 
-describe("write-only check credentials (V39)", () => {
+describe("write-only check credentials", () => {
   it("never puts a kept value in the form model", () => {
     const check = savedCheck();
     expect(check.auth?.password).toBe("");
@@ -83,13 +82,15 @@ describe("write-only check credentials (V39)", () => {
     expect(payload.replacedSlots).toBeUndefined();
   });
 
-  it("sends the typed value once a slot is replaced", () => {
+  it("sends the typed value once a slot is replaced, or when typed without Replace", () => {
     let check = setReplaced(savedCheck(), slotKey.authPassword(), true);
     check = { ...check, auth: { ...check.auth!, password: "n3w" } };
     expect(isKept(check, slotKey.authPassword())).toBe(false);
     expect((buildCreateProtocolCheckPayload(check) as any).auth.password).toBe("n3w");
     const back = setReplaced(check, slotKey.authPassword(), false);
     expect(writeSlot(back, slotKey.authPassword(), "")).toEqual(KEEP);
+    const typed = { ...savedCheck(), auth: { ...savedCheck().auth!, password: "typed" } };
+    expect((buildCreateProtocolCheckPayload(typed) as any).auth.password).toBe("typed");
   });
 
   it("reads a kept HTTP body as a set marker and saves it back as a keep", () => {
@@ -113,12 +114,6 @@ describe("write-only check credentials (V39)", () => {
     expect((buildCreateProtocolCheckPayload(cleared) as any).config).not.toHaveProperty("body");
   });
 
-  it("sends a value typed into a kept slot even without Replace", () => {
-    const check = savedCheck();
-    const typed = { ...check, auth: { ...check.auth!, password: "typed" } };
-    expect((buildCreateProtocolCheckPayload(typed) as any).auth.password).toBe("typed");
-  });
-
   it("applies the server's name rule when a header has no secure flag", () => {
     for (const name of [
       "Authorization",
@@ -134,17 +129,11 @@ describe("write-only check credentials (V39)", () => {
       expect(defaultHeaderSecure(name)).toBe(false);
     }
   });
-
-  it("reads a plain value as is", () => {
-    const meta = {};
-    expect(readSlot("abc", "k", meta)).toBe("abc");
-    expect(meta).toEqual({});
-  });
 });
 
-describe("no secrets in a check URL (V34, R15 F01)", () => {
+describe("no secrets in a check URL", () => {
   const secure = new Set(["CHECKOUT_PIN"]);
-  it("refuses a secret ref, a secure variable and an auth placeholder", () => {
+  it("refuses a secret ref, a secure variable and an auth placeholder, not a plain variable", () => {
     expect(urlRefRefusal("https://h/x?k={{secrets.API_TOKEN}}", secure, true)).toMatchObject({
       name: "API_TOKEN",
       kind: "secret",
@@ -155,6 +144,9 @@ describe("no secrets in a check URL (V34, R15 F01)", () => {
       code: "ref_not_allowed_in_field",
     });
     expect(urlRefRefusal("https://h/{{O2_AUTH_TOKEN}}", secure, true)?.kind).toBe("auth_value");
+    expect(
+      urlRefRefusal("https://{{API_HOST}}/v1/health?t={{TENANT_ID}}", secure, true),
+    ).toBeNull();
   });
 
   it("refuses nothing before the store latches, as the server saves such URLs then", () => {
@@ -164,12 +156,6 @@ describe("no secrets in a check URL (V34, R15 F01)", () => {
       "https://h/{{O2_AUTH_TOKEN}}",
     ])
       expect(urlRefRefusal(url, secure, false)).toBeNull();
-  });
-
-  it("allows a plain variable", () => {
-    expect(
-      urlRefRefusal("https://{{API_HOST}}/v1/health?t={{TENANT_ID}}", secure, true),
-    ).toBeNull();
   });
 });
 
@@ -185,7 +171,7 @@ describe("ref texts for first-use binds", () => {
   });
 });
 
-describe("capture note trigger (R16 A-05)", () => {
+describe("capture note trigger", () => {
   it("is on for a kept credential and off for a plain check", () => {
     expect(carriesWriteOnly(savedCheck())).toBe(true);
     const plain = {
@@ -199,7 +185,7 @@ describe("capture note trigger (R16 A-05)", () => {
   });
 });
 
-describe("browser check write-only slots (U5b, D269)", () => {
+describe("browser check write-only slots", () => {
   const savedBrowser = () =>
     mapResponseToBrowserCheck({
       id: "b1",
@@ -228,7 +214,7 @@ describe("browser check write-only slots (U5b, D269)", () => {
     });
   });
 
-  it("saves an untouched step value and cookie as keeps, with the cookie's identity", () => {
+  it("saves an untouched step value and cookie as keeps, and a replaced step value as typed", () => {
     const body = buildCreateBrowserTestPayload(savedBrowser()) as any;
     expect(body.config.steps[1]).toMatchObject({ id: "step-b", value: KEEP });
     expect(body.cookies[0]).toEqual({
@@ -238,13 +224,9 @@ describe("browser check write-only slots (U5b, D269)", () => {
       path: "/",
       secure: true,
     });
-  });
-
-  it("sends a replaced step value as typed", () => {
     const check = savedBrowser();
     check.journey[1] = { ...check.journey[1], valueReplaced: true, value: "new-pin" };
-    const body = buildCreateBrowserTestPayload(check) as any;
-    expect(body.config.steps[1].value).toBe("new-pin");
+    expect((buildCreateBrowserTestPayload(check) as any).config.steps[1].value).toBe("new-pin");
   });
 
   it("sends a cookie that holds a secret as Secure", () => {

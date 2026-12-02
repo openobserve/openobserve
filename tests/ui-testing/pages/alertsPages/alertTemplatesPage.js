@@ -1422,7 +1422,7 @@ export class AlertTemplatesPage {
     /** Clicks "Use for all kinds", checks the dialog text, and accepts it. */
     async useForAllKinds(dialogParts) {
         await this.page.locator('[data-test="add-template-use-all-kinds-btn"]').click();
-        const dialog = this.page.locator(this.confirmDialog).filter({ hasText: dialogParts[0] });
+        const dialog = this.page.locator('[data-test="add-template-use-all-kinds-dialog"]').filter({ hasText: dialogParts[0] });
         await expect(dialog).toBeVisible({ timeout: 10000 });
         for (const part of dialogParts) await expect(dialog).toContainText(part);
         await dialog.locator('[data-test="o-dialog-primary-btn"]').click();

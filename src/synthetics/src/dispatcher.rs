@@ -112,7 +112,7 @@ async fn dispatcher_pools() -> Vec<String> {
     pools
 }
 
-/// Lease tokens go only to a Lambda runner that declares `runner_contract=1` (R12 N12).
+/// Lease tokens go only to a Lambda runner that declares `runner_contract=1`.
 fn lambda_lease_issuer() -> Option<synthetics_jobs::LeaseIssuer> {
     (config::get_config().synthetics.lambda_runner_contract >= 1)
         .then_some(synthetics_jobs::LeaseIssuer::Dispatcher)
@@ -124,7 +124,7 @@ fn served_publicly(location: Option<&SyntheticsLocationRecord>) -> bool {
     location.is_none_or(|l| l.org_id.is_none() || is_managed_pool(&l.pool))
 }
 
-/// F03: a private row created before the `private-` rule may hold one of these names; it must
+/// A private row created before the `private-` rule may hold one of these names; it must
 /// not stop the venue for every org, and the scheduler routes nothing to it.
 pub(crate) fn is_managed_pool(pool: &str) -> bool {
     pool == BROWSER_POOL || pool.starts_with("net-")
@@ -563,7 +563,7 @@ async fn invoke_probe(lease: synthetics_jobs::Lease, stop: crate::StopToken) {
         }
     };
 
-    // Step 2 (R8-04): a runner with a lease authenticates with it alone, so no probe token travels.
+    // Step 2: a runner with a lease authenticates with it alone, so no probe token travels.
     let probe_token = match lease_token {
         Some(_) => None,
         None => match default_probe_token(&row).await {
@@ -718,7 +718,7 @@ fn lambda_payload(
     payload
 }
 
-/// The function's payload can echo a resolved secret (D177): only its metadata is kept.
+/// The function's payload can echo a resolved secret, so only its metadata is kept.
 fn function_error_text(
     fn_name: &str,
     region: &str,
@@ -851,7 +851,7 @@ mod lease_batch_tests {
         ))));
     }
 
-    /// F03 upgrade: a private row made before the `private-` rule cannot block a managed venue.
+    /// On upgrade, a private row made before the `private-` rule cannot block a managed venue.
     #[test]
     fn a_legacy_private_row_on_a_managed_pool_does_not_block_it() {
         for pool in [super::BROWSER_POOL, "net-aws-us-east-1"] {

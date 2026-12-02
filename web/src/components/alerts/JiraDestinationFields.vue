@@ -75,7 +75,7 @@ const priorityOptions = computed(() => toOptions(priorities.value));
 
 const set = (key: string, value: unknown) => form.setFieldValue(`credentials.${key}`, value);
 
-// Setup sends the token to the typed Jira URL, so a saved secret can't be used there (S11).
+// Setup sends the token to the typed Jira URL, so a saved secret can't be used there.
 const LITERAL_TOKEN_CODE = "jira_setup_needs_literal_token";
 const literalTokenError = (): I18nText =>
   t("alerts.prebuiltDestinations.jiraSetupNeedsLiteralToken", { code: raw(LITERAL_TOKEN_CODE) });
