@@ -501,7 +501,6 @@
       "noDetections": "Noch keine Detektionen aufgezeichnet",
       "firedTimes": "{n}-mal ausgelöst | {n}-mal ausgelöst",
       "entities": "Betroffene Entitäten",
-      "noEntities": "Die Korrelations-Engine hat für diesen Fall keine Gruppierungsdimensionen aufgezeichnet.",
       "noAlerts": "Keine Alarme aufgezeichnet",
       "external": "Extern",
       "reason": {
@@ -690,7 +689,6 @@
         "error": "Ähnliche Alerts konnten nicht unterdrückt werden",
         "noEntity": "Ähnliche unterdrücken ist nicht verfügbar: Dieser Fall nennt keinen Host, Benutzer und keine Adresse"
       },
-      "idWithDetections": "{n} Erkennungen · {id}",
       "moreEntities": "+{n}",
       "closeSuppress": "Als harmlos schließen und unterdrücken",
       "moreActions": "Weitere Aktionen",

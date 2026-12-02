@@ -47,6 +47,8 @@ pub mod alert;
 pub mod alert_calibration;
 pub mod auto_investigate_decisions;
 pub mod backfill;
+#[cfg(feature = "enterprise")]
+mod case_reasons;
 pub mod composite;
 pub mod composite_graph_lock;
 pub mod derived_streams;

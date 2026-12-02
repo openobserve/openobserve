@@ -501,7 +501,6 @@
       "noDetections": "Aucune détection enregistrée pour l'instant",
       "firedTimes": "déclenchée {n} fois | déclenchée {n} fois",
       "entities": "Entités concernées",
-      "noEntities": "Le moteur de corrélation n'a enregistré aucune dimension de regroupement pour ce cas.",
       "noAlerts": "Aucune alerte enregistrée",
       "external": "Externe",
       "reason": {
@@ -690,7 +689,6 @@
         "error": "Impossible de supprimer les alertes similaires",
         "noEntity": "Supprimer les similaires est indisponible : ce cas ne désigne aucun hôte, utilisateur ni adresse"
       },
-      "idWithDetections": "{n} détections · {id}",
       "moreEntities": "+{n}",
       "closeSuppress": "Clore comme bénin et supprimer",
       "moreActions": "Plus d'actions",

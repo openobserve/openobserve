@@ -501,7 +501,6 @@
       "noDetections": "Brak zarejestrowanych wykryć",
       "firedTimes": "wyzwolono {n} raz | wyzwolono {n} razy",
       "entities": "Powiązane encje",
-      "noEntities": "Silnik korelacji nie zarejestrował żadnych wymiarów grupowania dla tej sprawy.",
       "noAlerts": "Brak zarejestrowanych alertów",
       "external": "Zewnętrzne",
       "reason": {
@@ -690,7 +689,6 @@
         "error": "Nie udało się wyciszyć podobnych alertów",
         "noEntity": "Wyciszanie podobnych jest niedostępne: ta sprawa nie wskazuje hosta, użytkownika ani adresu"
       },
-      "idWithDetections": "wykrycia: {n} · {id}",
       "moreEntities": "+{n}",
       "closeSuppress": "Zamknij jako nieszkodliwy i wycisz",
       "moreActions": "Więcej działań",

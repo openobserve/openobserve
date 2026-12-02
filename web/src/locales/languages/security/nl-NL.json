@@ -501,7 +501,6 @@
       "noDetections": "Nog geen detecties vastgelegd",
       "firedTimes": "{n} keer afgegaan | {n} keer afgegaan",
       "entities": "Betrokken entiteiten",
-      "noEntities": "De correlatie-engine heeft voor deze zaak geen groeperingsdimensies vastgelegd.",
       "noAlerts": "Geen alarmen vastgelegd",
       "external": "Extern",
       "reason": {
@@ -690,7 +689,6 @@
         "error": "Kon vergelijkbare alarmen niet onderdrukken",
         "noEntity": "Vergelijkbare onderdrukken is niet beschikbaar: deze casus noemt geen host, gebruiker of adres"
       },
-      "idWithDetections": "{n} detecties · {id}",
       "moreEntities": "+{n}",
       "closeSuppress": "Sluiten als onschuldig en onderdrukken",
       "moreActions": "Meer acties",

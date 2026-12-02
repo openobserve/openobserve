@@ -501,7 +501,6 @@
       "noDetections": "Chưa ghi nhận phát hiện nào",
       "firedTimes": "đã kích hoạt {n} lần | đã kích hoạt {n} lần",
       "entities": "Thực thể bị ảnh hưởng",
-      "noEntities": "Công cụ tương quan không ghi nhận chiều nhóm nào cho vụ việc này.",
       "noAlerts": "Chưa ghi nhận cảnh báo nào",
       "external": "Bên ngoài",
       "reason": {
@@ -690,7 +689,6 @@
         "error": "Không thể chặn các cảnh báo tương tự",
         "noEntity": "Không thể chặn các mục tương tự: vụ việc này không nêu máy chủ, người dùng hay địa chỉ nào"
       },
-      "idWithDetections": "{n} phát hiện · {id}",
       "moreEntities": "+{n}",
       "closeSuppress": "Đóng là vô hại và chặn",
       "moreActions": "Thao tác khác",

@@ -501,7 +501,6 @@
       "noDetections": "検出はまだ記録されていません",
       "firedTimes": "{n} 回発火 | {n} 回発火",
       "entities": "影響を受けたエンティティ",
-      "noEntities": "相関エンジンはこのケースのグループ化ディメンションを記録していません。",
       "noAlerts": "アラートは記録されていません",
       "external": "外部",
       "reason": {
@@ -690,7 +689,6 @@
         "error": "類似アラートを抑制できませんでした",
         "noEntity": "類似を抑制は使用できません: このケースにはホスト、ユーザー、アドレスがありません"
       },
-      "idWithDetections": "検出 {n} 件 · {id}",
       "moreEntities": "+{n}",
       "closeSuppress": "無害としてクローズし抑制",
       "moreActions": "その他の操作",

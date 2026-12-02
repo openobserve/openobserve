@@ -501,7 +501,6 @@
       "noDetections": "尚未记录检测",
       "firedTimes": "已触发 {n} 次 | 已触发 {n} 次",
       "entities": "受影响实体",
-      "noEntities": "关联引擎未记录此案件的分组维度。",
       "noAlerts": "未记录任何告警",
       "external": "外部",
       "reason": {
@@ -690,7 +689,6 @@
         "error": "无法抑制类似告警",
         "noEntity": "无法抑制类似项：此案例未指明主机、用户或地址"
       },
-      "idWithDetections": "{n} 个检测 · {id}",
       "moreEntities": "+{n}",
       "closeSuppress": "以良性关闭并抑制",
       "moreActions": "更多操作",

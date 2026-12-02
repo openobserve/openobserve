@@ -189,6 +189,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :label="findingBadge.label"
             data-test="incident-detail-security-source"
           />
+          <LinkedRecordTag
+            v-if="incidentDetails.linked_ids?.length"
+            kind="case"
+            size="sm"
+            :ids="incidentDetails.linked_ids"
+          />
         </template>
       </template>
 
@@ -1240,6 +1246,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { useDowntimeLookup } from "@/composables/downtimes/useDowntimeLookup";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import LinkedRecordTag from "@/components/shared/LinkedRecordTag.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import {
@@ -1419,6 +1426,7 @@ const SHOWN_SERVICES = 3;
 export default defineComponent({
   name: "IncidentDetailDrawer",
   components: {
+    LinkedRecordTag,
     OPageLayout,
     OTabs,
     OTab,

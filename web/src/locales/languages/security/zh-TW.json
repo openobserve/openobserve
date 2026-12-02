@@ -501,7 +501,6 @@
       "noDetections": "尚未記錄任何偵測",
       "firedTimes": "已觸發 {n} 次 | 已觸發 {n} 次",
       "entities": "受影響的實體",
-      "noEntities": "關聯引擎未為此案件記錄任何分組維度。",
       "noAlerts": "未記錄任何警示",
       "external": "外部",
       "reason": {
@@ -690,7 +689,6 @@
         "error": "無法抑制類似警示",
         "noEntity": "無法抑制類似項：此案件未指明主機、使用者或位址"
       },
-      "idWithDetections": "{n} 個偵測 · {id}",
       "moreEntities": "+{n}",
       "closeSuppress": "以良性關閉並抑制",
       "moreActions": "更多動作",

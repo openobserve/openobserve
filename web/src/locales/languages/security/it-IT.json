@@ -501,7 +501,6 @@
       "noDetections": "Nessun rilevamento registrato finora",
       "firedTimes": "attivato {n} volta | attivato {n} volte",
       "entities": "Entità interessate",
-      "noEntities": "Il motore di correlazione non ha registrato dimensioni di raggruppamento per questo caso.",
       "noAlerts": "Nessun avviso registrato",
       "external": "Esterno",
       "reason": {
@@ -690,7 +689,6 @@
         "error": "Impossibile sopprimere gli avvisi simili",
         "noEntity": "Sopprimi simili non è disponibile: questo caso non indica alcun host, utente o indirizzo"
       },
-      "idWithDetections": "{n} rilevamenti · {id}",
       "moreEntities": "+{n}",
       "closeSuppress": "Chiudi come benigno e sopprimi",
       "moreActions": "Altre azioni",

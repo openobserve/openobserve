@@ -501,7 +501,6 @@
       "noDetections": "아직 기록된 탐지가 없습니다",
       "firedTimes": "발생 {n}회 | 발생 {n}회",
       "entities": "영향받은 엔터티",
-      "noEntities": "상관 관계 엔진이 이 케이스에 대한 그룹화 차원을 기록하지 않았습니다.",
       "noAlerts": "기록된 알림 없음",
       "external": "외부",
       "reason": {
@@ -690,7 +689,6 @@
         "error": "유사 알림을 억제할 수 없습니다",
         "noEntity": "유사 항목 억제를 사용할 수 없습니다: 이 케이스에는 호스트, 사용자, 주소가 없습니다"
       },
-      "idWithDetections": "탐지 {n}개 · {id}",
       "moreEntities": "+{n}",
       "closeSuppress": "무해로 종료하고 억제",
       "moreActions": "추가 작업",

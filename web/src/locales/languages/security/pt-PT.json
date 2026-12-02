@@ -501,7 +501,6 @@
       "noDetections": "Ainda não foram registadas deteções",
       "firedTimes": "disparou {n} vez | disparou {n} vezes",
       "entities": "Entidades afetadas",
-      "noEntities": "O motor de correlação não registou dimensões de agrupamento para este caso.",
       "noAlerts": "Nenhum alerta registado",
       "external": "Externo",
       "reason": {
@@ -690,7 +689,6 @@
         "error": "Não foi possível suprimir os alertas semelhantes",
         "noEntity": "Suprimir semelhantes não está disponível: este caso não indica nenhum anfitrião, utilizador ou endereço"
       },
-      "idWithDetections": "{n} deteções · {id}",
       "moreEntities": "+{n}",
       "closeSuppress": "Fechar como benigno e suprimir",
       "moreActions": "Mais ações",

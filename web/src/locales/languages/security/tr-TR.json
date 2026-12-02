@@ -501,7 +501,6 @@
       "noDetections": "Henüz tespit kaydedilmedi",
       "firedTimes": "{n} kez tetiklendi | {n} kez tetiklendi",
       "entities": "Etkilenen varlıklar",
-      "noEntities": "Korelasyon motoru bu vaka için hiçbir gruplama boyutu kaydetmedi.",
       "noAlerts": "Uyarı kaydedilmedi",
       "external": "Harici",
       "reason": {
@@ -690,7 +689,6 @@
         "error": "Benzer uyarılar bastırılamadı",
         "noEntity": "Benzerlerini bastır kullanılamıyor: bu vaka bir ana bilgisayar, kullanıcı veya adres belirtmiyor"
       },
-      "idWithDetections": "{n} tespit · {id}",
       "moreEntities": "+{n}",
       "closeSuppress": "Zararsız olarak kapat ve bastır",
       "moreActions": "Diğer işlemler",
