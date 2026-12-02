@@ -273,7 +273,7 @@ export function buildSQLContext(
 
   const legendConfig = createBaseLegendConfig(panelSchema, hoveredSeriesState);
 
-  const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config);
+  const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config, () => options.series);
 
   const isHorizontalChart = panelSchema.type === "h-bar" || panelSchema.type === "h-stacked";
 

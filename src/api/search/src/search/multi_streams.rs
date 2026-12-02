@@ -325,8 +325,10 @@ pub async fn search_multi(
             {
                 req.query.start_time = clamped;
                 range_error = format!(
-                    "{} Query duration for stream {} is modified due to query range restriction of {} hours",
-                    range_error, stream_name, max_query_range
+                    "{} Query duration for stream {} is modified due to query range restriction of {}",
+                    range_error,
+                    stream_name,
+                    config::utils::query_range::format_hours(max_query_range)
                 );
 
                 if multi_res.new_start_time.is_none() {

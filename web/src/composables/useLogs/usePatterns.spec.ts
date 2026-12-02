@@ -28,7 +28,7 @@ describe("usePatterns partial warning", () => {
         patterns: [],
         statistics: { total_logs_analyzed: 0 },
         is_partial: true,
-        function_error: ["Query duration is modified due to query range restriction of 1 hours"],
+        function_error: ["Query duration is modified due to query range restriction of 1 hour"],
       },
     } as never);
 
@@ -36,7 +36,7 @@ describe("usePatterns partial warning", () => {
 
     expect(patternsState.value.patterns?.is_partial).toBe(true);
     expect(patternsState.value.patterns?.function_error).toEqual([
-      "Query duration is modified due to query range restriction of 1 hours",
+      "Query duration is modified due to query range restriction of 1 hour",
     ]);
   });
 

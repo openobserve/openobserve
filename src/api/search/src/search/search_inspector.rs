@@ -188,7 +188,8 @@ pub async fn get_search_profile(
         ) {
             req.query.start_time = clamped;
             range_error = format!(
-                "Query duration is modified due to query range restriction of {max_query_range} hours"
+                "Query duration is modified due to query range restriction of {}",
+                config::utils::query_range::format_hours(max_query_range)
             );
         }
     }
