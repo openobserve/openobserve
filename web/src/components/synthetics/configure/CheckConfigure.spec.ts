@@ -435,4 +435,21 @@ describe("CheckConfigure script mode", () => {
     expect(w.text()).toContain("synthetics.script.grep.tooLong");
     w.unmount();
   });
+
+  it("makes every Configure field read-only without the Q1 permission", async () => {
+    const w = mountScript({ scriptReadOnly: true });
+    const fieldset = w.find('[data-test="synthetics-check-configure-fieldset"]');
+    expect(fieldset.attributes("disabled")).toBeDefined();
+    await w.findComponent(CheckDetailsStub).vm.$emit("update:check", {
+      ...mockMonitorHttp,
+      name: "Changed",
+    });
+    expect(w.emitted("update:check")).toBeFalsy();
+    w.unmount();
+    const editable = mountScript();
+    expect(
+      editable.find('[data-test="synthetics-check-configure-fieldset"]').attributes("disabled"),
+    ).toBeUndefined();
+    editable.unmount();
+  });
 });

@@ -138,6 +138,8 @@ const emit = defineEmits<{
 }>();
 
 function handleUpdate(value: BrowserCheck) {
+  // A read-only script check keeps its saved configuration.
+  if (props.scriptReadOnly) return;
   emit("update:check", value);
 }
 </script>
@@ -153,7 +155,12 @@ function handleUpdate(value: BrowserCheck) {
     <template #before>
       <div class="h-full min-h-0 overflow-y-auto">
         <div class="w-full px-6 py-4">
-          <div class="max-w-[53.75rem]">
+          <!-- A fieldset disables every native control inside it for a read-only script check. -->
+          <fieldset
+            :disabled="scriptReadOnly"
+            class="m-0 max-w-[53.75rem] min-w-0 border-0 p-0"
+            data-test="synthetics-check-configure-fieldset"
+          >
             <slot name="before-sections" />
             <CheckDetails
               :check="check"
@@ -288,7 +295,7 @@ function handleUpdate(value: BrowserCheck) {
               </div>
             </div>
             <slot name="after-sections" />
-          </div>
+          </fieldset>
         </div>
       </div>
     </template>

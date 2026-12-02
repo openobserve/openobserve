@@ -1007,3 +1007,23 @@ describe("MonitorTable", () => {
     });
   });
 });
+
+describe("MonitorTable script check actions", () => {
+  const scriptRow = { ...mockMonitorList[0], id: "script-1", browserMode: "script" };
+
+  it("hides Enable, Pause and Run now on a script check without the Q1 permission", () => {
+    const w = mountMonitorTable({ data: [scriptRow] });
+    expect(w.find('[data-test="monitor-table-pause-btn"]').exists()).toBe(false);
+    expect(w.find('[data-test="monitor-table-pause-btn-menu"]').exists()).toBe(false);
+    expect(w.find('[data-test="monitor-table-run-item"]').exists()).toBe(false);
+    expect(w.find('[data-test="monitor-table-toggle-hidden"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("keeps them with the Q1 permission", () => {
+    const w = mountMonitorTable({ data: [scriptRow], canRunScripts: true });
+    expect(w.find('[data-test="monitor-table-pause-btn"]').exists()).toBe(true);
+    expect(w.find('[data-test="monitor-table-run-item"]').exists()).toBe(true);
+    w.unmount();
+  });
+});

@@ -161,6 +161,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :trigger-loading-map="triggerLoadingMap"
           :bulk-action-loading="bulkActionLoading"
           :has-filters="hasActiveFilters"
+          :can-run-scripts="scriptsCanAuthor"
           @row-click="openDetail"
           @retry="refreshMonitors"
           @edit="openEdit"
@@ -627,6 +628,8 @@ interface ApiMonitor {
   /** Absent for a check with no subtest reference. */
   reference_state?: "ok" | "missing" | "nested";
   active_downtime?: ActiveDowntime | null;
+  /** "script" for a Playwright script check; absent on older servers. */
+  browser_mode?: "steps" | "script";
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────
@@ -702,6 +705,7 @@ function mapMonitor(m: ApiMonitor) {
     referencedBy: m.referenced_by,
     referenceState: m.reference_state,
     active_downtime: m.active_downtime ?? null,
+    browserMode: m.browser_mode ?? "steps",
   };
 }
 
@@ -1425,6 +1429,8 @@ const locationOpts = ref<{ label: I18nText; value: string }[]>([
 // id -> "Name (region)" — checks store locations as ids (KSUID for private,
 // "aws-us-east-1" for public); the table/tooltip need the human label.
 const locationNames = ref<Record<string, string>>({});
+/** The Q1 permission: without it a script check shows no Enable, Pause or Run now. */
+const scriptsCanAuthor = ref(false);
 
 async function loadLocations() {
   try {
@@ -1441,6 +1447,7 @@ async function loadLocations() {
     locationNames.value = Object.fromEntries(
       locations.map((loc) => [loc.id, locationDisplayLabel(loc.label, loc.region)]),
     );
+    scriptsCanAuthor.value = !!(res.data as any).scripts?.can_author;
   } catch (err) {
     console.error("[synthetics] failed to load locations", err);
   }
@@ -1618,8 +1625,13 @@ const selectedMonitors = computed(() =>
 
 // ── Bulk actions ─────────────────────────────────────────────────────────
 
+/** A script check can be enabled, paused or run only with the Q1 permission. */
+function scriptActionAllowed(m: { browserMode?: string }) {
+  return m.browserMode !== "script" || scriptsCanAuthor.value;
+}
+
 async function bulkPauseMonitors() {
-  const toPause = selectedMonitors.value.filter((m) => m.enabled);
+  const toPause = selectedMonitors.value.filter((m) => m.enabled && scriptActionAllowed(m));
   if (toPause.length === 0) {
     toast({ variant: "error", message: t("synthetics.table.noEnabledToPause") });
     return;
@@ -1657,7 +1669,7 @@ async function bulkPauseMonitors() {
 }
 
 async function bulkEnableMonitors() {
-  const toEnable = selectedMonitors.value.filter((m) => !m.enabled);
+  const toEnable = selectedMonitors.value.filter((m) => !m.enabled && scriptActionAllowed(m));
   if (toEnable.length === 0) {
     toast({ variant: "error", message: t("synthetics.table.noDisabledToEnable") });
     return;
@@ -1695,7 +1707,7 @@ async function bulkEnableMonitors() {
 }
 
 async function bulkTriggerMonitors() {
-  const toTrigger = selectedMonitors.value.filter((m) => m.enabled);
+  const toTrigger = selectedMonitors.value.filter((m) => m.enabled && scriptActionAllowed(m));
   if (toTrigger.length === 0) {
     toast({ variant: "error", message: t("synthetics.table.noEnabledToTrigger") });
     return;
