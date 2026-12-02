@@ -1,5 +1,6 @@
 use std::sync::LazyLock as Lazy;
 
+use anyhow::Context;
 use chromiumoxide::{
     Page,
     browser::{Browser, BrowserConfig, BrowserConfigBuilder},
@@ -18,7 +19,10 @@ use lettre::{
         client::{Tls, TlsParameters},
     },
 };
-use tokio::time::{Duration, sleep};
+use tokio::{
+    task::JoinHandle,
+    time::{Duration, sleep},
+};
 
 use crate::models::{self, ReportType};
 
@@ -176,7 +180,9 @@ pub async fn generate_report(
         .user_data_dir(user_tmp_dir.path())
         .build()
         .map_err(|e| anyhow::anyhow!("Error building browser config: {e}"))?;
-    let (mut browser, mut handler) = Browser::launch(browser_config).await?;
+    let (mut browser, mut handler) = Browser::launch(browser_config)
+        .await
+        .context("headless: launch browser")?;
     log::info!("browser launched");
 
     let handle = tokio::task::spawn(async move {
@@ -191,14 +197,22 @@ pub async fn generate_report(
     log::info!("Navigating to web url: {web_url}/login?login_as_internal_user=true");
     let page = browser
         .new_page(&format!("{web_url}/login?login_as_internal_user=true"))
-        .await?;
-    page.disable_log().await?;
+        .await
+        .context("headless: open login page")?;
+    page.disable_log()
+        .await
+        .context("headless: disable page log")?;
     log::info!("headless: new page created");
     sleep(Duration::from_secs(5)).await;
 
     match page.find_element("input[type='email']").await {
         Ok(elem) => {
-            elem.click().await?.type_str(user_id).await?;
+            elem.click()
+                .await
+                .context("headless: click email input")?
+                .type_str(user_id)
+                .await
+                .context("headless: type email")?;
         }
         Err(e) => {
             let page_url = page.url().await;
@@ -213,11 +227,14 @@ pub async fn generate_report(
     match page.find_element("input[type='password']").await {
         Ok(elem) => {
             elem.click()
-                .await?
+                .await
+                .context("headless: click password input")?
                 .type_str(user_pass)
-                .await?
+                .await
+                .context("headless: type password")?
                 .press_key("Enter")
-                .await?;
+                .await
+                .context("headless: submit login")?;
         }
         Err(e) => {
             let page_url = page.url().await;
@@ -230,7 +247,9 @@ pub async fn generate_report(
     log::info!("headless: password input filled");
 
     // Does not seem to work for single page client application
-    page.wait_for_navigation().await?;
+    page.wait_for_navigation()
+        .await
+        .context("headless: wait for login")?;
     sleep(Duration::from_secs(5)).await;
 
     let timerange = &dashboard.timerange;
@@ -305,8 +324,11 @@ pub async fn generate_report(
     log::info!("headless: navigating to organization: {web_url}/?org_identifier={org_id}");
     // First navigate to the correct org
     page.goto(&format!("{web_url}/?org_identifier={org_id}"))
-        .await?;
-    page.wait_for_navigation().await?;
+        .await
+        .context("headless: navigate to organization")?;
+    page.wait_for_navigation()
+        .await
+        .context("headless: wait for organization page")?;
     sleep(Duration::from_secs(2)).await;
 
     log::info!("headless: navigated to the organization {org_id}");
@@ -317,11 +339,13 @@ pub async fn generate_report(
         log::error!(
             "Error navigating to dashboard url {dashb_url}: current uri: {page_url:#?} error: {e}"
         );
-        return Err(anyhow::anyhow!("{e}"));
+        return Err(e).context("headless: navigate to dashboard");
     }
 
     // Wait for navigation does not really wait until it is fully loaded
-    page.wait_for_navigation().await?;
+    page.wait_for_navigation()
+        .await
+        .context("headless: wait for dashboard")?;
 
     log::info!("waiting for data to load for dashboard {dashboard_id}");
 
@@ -345,9 +369,7 @@ pub async fn generate_report(
 
     if let Err(e) = page.find_element("main").await {
         let page_url = page.url().await;
-        browser.close().await?;
-        browser.wait().await?;
-        handle.await?;
+        close_browser(&mut browser, handle).await?;
         if let Err(e) = user_tmp_dir.close() {
             log::error!("Error closing temporary directory: {e}");
         }
@@ -358,9 +380,7 @@ pub async fn generate_report(
     }
     if let Err(e) = page.find_element("div.displayDiv").await {
         let page_url = page.url().await;
-        browser.close().await?;
-        browser.wait().await?;
-        handle.await?;
+        close_browser(&mut browser, handle).await?;
         if let Err(e) = user_tmp_dir.close() {
             log::error!("Error closing temporary directory: {e}");
         }
@@ -373,20 +393,18 @@ pub async fn generate_report(
     // Last two elements loaded means atleast the metric components have loaded.
     // Convert the page into pdf
     let pdf_data = match report_type {
-        ReportType::PDF => {
-            page.pdf(PrintToPdfParams {
+        ReportType::PDF => page
+            .pdf(PrintToPdfParams {
                 landscape: Some(true),
                 ..Default::default()
             })
-            .await?
-        }
+            .await
+            .context("headless: print pdf")?,
         // No need to capture pdf when report type is cache
         ReportType::Cache => vec![],
     };
 
-    browser.close().await?;
-    browser.wait().await?;
-    handle.await?;
+    close_browser(&mut browser, handle).await?;
     log::debug!("done with headless browser");
     if let Err(e) = user_tmp_dir.close() {
         log::error!("Error closing temporary directory: {e}");
@@ -490,6 +508,16 @@ fn search_type_params(report_type: &ReportType, org_id: &str, report_name: &str)
         ReportType::Cache => "searchtype=ui".to_string(),
         _ => format!("searchtype=reports&report_id={org_id}-{report_name}"),
     }
+}
+
+async fn close_browser(browser: &mut Browser, handle: JoinHandle<()>) -> Result<(), anyhow::Error> {
+    browser.close().await.context("headless: close browser")?;
+    browser
+        .wait()
+        .await
+        .context("headless: wait for browser exit")?;
+    handle.await.context("headless: join browser handler")?;
+    Ok(())
 }
 
 #[cfg(test)]
