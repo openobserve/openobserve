@@ -69,7 +69,7 @@
   --color-sidebar-flyout-border: var(--color-border-subtle);
   --selected-tint: color-mix(in srgb, var(--color-accent) 12%, transparent);
   --toggle-pill: var(--color-surface-raised);
-  --color-log-key: #1e3a8a;
+  --color-log-key: #1d4fd1;
   --color-selected-border: var(--color-accent-text);
   /* Opaque twin of the selected fill, so sticky table cells stay solid. */
   --color-table-row-selected-bg: color-mix(
@@ -112,6 +112,7 @@
 
 /* ── Dark ────────────────────────────────────────────────── */
 :root.dark {
+  --color-editor-bg: var(--color-surface-panel);
   --shadow-sticky-right-c: color-mix(in srgb, black 60%, transparent);
   --color-chart-axis-text: color-mix(
     in srgb,
@@ -434,54 +435,254 @@
 
 /* Light work area is white; the table header keeps a light band so it separates from the chart above, and rows split on a visible hairline. */
 :root:not(.dark) {
-  --color-button-outline-text: var(--color-text-body);
+  /* A theme may tint these inline on :root; light chrome stays neutral and only the primary action carries the accent. */
+  --color-button-secondary: var(--color-surface-raised) !important;
+  --color-button-secondary-foreground: var(--color-text-body) !important;
+  --color-button-secondary-border: var(--color-border-button) !important;
+  --color-button-outline-text: var(--color-text-body) !important;
+  --color-button-outline-border: var(--color-border-button) !important;
+  --color-button-ghost-text: var(--color-text-body) !important;
+  /* One selected fill for the sidebar, folders, field rows and pager, derived from the accent. */
+  /* The selected tint mixes over its own base, so softening the card never shifts the nav or field-list selection. */
+  --selected-base: #fafafc;
+  --selected-tint: color-mix(in srgb, var(--color-accent) 17%, var(--selected-base));
   --color-field-list-label-text: var(--color-text-body);
   --color-field-list-group-text: var(--color-grey-600);
-  --color-table-header-text: var(--color-grey-600);
+  --color-table-header-text: var(--color-text-heading);
   --color-field-list-row-selected-bg: var(--selected-tint);
   /* Every row carries its level as a strip (info and debug too), so the table shows the data's colour. */
   --color-log-strip-info: #5b8ff0;
   --color-log-strip-debug: #5eb5c4;
-  /* The shell is a wash of the theme accent so the frame reads as branded, not disabled grey. */
-  --color-surface-shell: color-mix(in srgb, var(--color-accent) 9%, #ffffff);
-  --color-surface-band: #f3f3f6;
-  --color-surface-hover: #ececf0;
+  /* Near-neutral cool chrome and panels with deep text, so every label clears 4.5:1 without a heavy tint. */
+  /* Off-white card and shell: pure white is the brightest pixel a screen shows, and it glares in a dim room. */
+  --color-surface-shell: #f0f2f6;
+  --color-surface-card: #f8f9fb;
+  /* Dialogs, menus and popovers are the largest bright panels; small fields stay white as the raised cue. */
+  --color-surface-overlay: #fcfcfd;
+  /* The editor is content you write, so it shares the card tone with the results; the field list keeps the panel tone. */
+  --color-editor-bg: var(--color-surface-card);
+  /* Dialog and drawer titles sit on the panel tone, one step below the body, so the header reads as its own band. */
+  --color-dialog-header-bg: var(--color-surface-panel);
+  --color-surface-raised: #fdfdfe;
+  --color-surface-panel: #f4f5f8;
+  --color-surface-band: #eff1f5;
+  --color-surface-hover: #eff1fd;
   --color-surface-subtle-hover: #f6f6f9;
-  --color-border-subtle: #ebebee;
-  --color-border-button: #e6e6e7;
-  --color-card-edge: color-mix(in srgb, var(--color-accent) 12%, #e0e4eb);
+  /* Cool slate text tied to the shell hue: strong enough to read without effort, never pure black, which halates on bright screens. */
+  --color-text-heading: #181b27;
+  --color-text-body: #292e3d;
+  --color-text-secondary: #424a5e;
+  --color-border-subtle: #dfe1e5;
+  --color-border-button: #d3d5db;
+  --color-card-edge: #d3d5db;
   /* eslint-disable local/no-hardcoded-px -- optical shadow geometry, not layout */
   --shadow-card:
     0 1px 2px rgb(15 23 42 / 0.06),
     0 6px 16px -8px color-mix(in srgb, var(--color-accent) 25%, transparent);
   /* eslint-enable local/no-hardcoded-px */
-  --color-table-header-bg: #fafafd;
-  --color-table-header-border: #ebebee;
-  --color-table-row-divider: #ebebee;
+  --color-table-header-bg: #eef0f4;
+  --color-table-cell-text: var(--color-text-heading);
+  /* Loading blocks read as quiet placeholders, not as content: a soft slate wash and a half-strength sweep. */
+  --color-skeleton-base: color-mix(
+    in srgb,
+    var(--color-text-secondary) 13%,
+    var(--color-surface-card)
+  );
+  --color-skeleton-highlight: color-mix(
+    in srgb,
+    var(--color-text-secondary) 7%,
+    var(--color-surface-card)
+  );
+  --color-skeleton-shimmer: color-mix(in srgb, var(--color-surface-card) 55%, transparent);
+  --color-table-row-hover-bg: var(--color-surface-hover);
+  /* One selected recipe everywhere: tinted fill, and label plus icon in --color-selected-fg. */
+  --color-toggle-item-active-text: var(--color-selected-fg);
+  --color-tabs-active-text: var(--color-selected-fg);
+  --color-field-list-row-selected-text: var(--color-selected-fg);
+  --color-table-header-border: #dfe1e5;
+  --color-table-row-divider: #dfe1e5;
 }
 /* Light chrome text steps down from data text; table headers get a heavier weight to stay distinct. */
 :root:not(.dark) thead[data-test="o2-table-header"] th {
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
 }
 /* Light toolbar buttons and the date picker at regular weight: 500 Geist read as bold next to the 400 tabs and menu. */
 :root:not(.dark) :is(.toolbar-btn-rest, #date-time-button, #date-time-button .date-time-label) {
   font-weight: var(--font-normal);
 }
-/* The query editor box shares the panel tone with the Monaco surface inside it, as dark does. */
-:root:not(.dark) .logs-query-editor {
-  background-color: var(--color-surface-panel);
+/* The query editor box and the Monaco surface inside it both read --color-editor-bg, so they always match. */
+:root .logs-query-editor {
+  background-color: var(--color-editor-bg);
 }
 /* Layered `text-*!` utilities beat unlayered !important, so scope the variables they read instead. */
 :root:not(.dark) .toolbar-btn-rest {
   --color-button-ghost-text: var(--color-text-body);
 }
-/* Active sidebar row: a light tint of the theme accent with accent text and icon. */
+/* Variable fonts take intermediate weights; 450 keeps dense table data from reading thin without looking bold. */
+:root:not(.dark) td[data-test^="o2-table-cell-"] {
+  font-weight: 450;
+}
+/* The quick-mode dot is a 14px glyph in its 24px hit area; the doubled class outranks the generic glyph-size rules above. */
+:root
+  [data-o2-btn][data-test^="log-search-index-list-interesting-"]
+  span.inline-flex.shrink-0.align-middle.align-middle {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+/* A quick-mode field's filled dot is a mid-tone accent (3:1 or better), so a column of them stays quieter than the field names. */
+:root:not(.dark) [data-test^="log-search-index-list-interesting-"].opacity-100 {
+  --color-selected-fg: color-mix(in srgb, var(--color-accent) 88%, var(--selected-base));
+}
+/* Tabs match the nav and field list at regular weight; the pill and colour carry the selection, and a weight change would shift the row. */
+:root:not(.dark) [data-otoggle-value] {
+  font-weight: var(--font-normal);
+}
+/* The AI entry wears the sparkle's own purple (violet to magenta), not the brand accent, so it reads as the AI family on any theme. */
+@property --ai-ring-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+:root:not(.dark) :is([data-entry="ai-entry-header-ask"], [data-test="menu-link-ai-locked"]) {
+  border-radius: 9999px;
+  background-color: color-mix(in srgb, var(--color-assistant-spark-via) 8%, transparent);
+  transition:
+    background-color 0.12s ease,
+    background-image 0.12s ease;
+}
+:root:not(.dark) :is([data-entry="ai-entry-header-ask"], [data-test="menu-link-ai-locked"]):hover {
+  background-image: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--color-assistant-spark-from) 22%, transparent),
+    color-mix(in srgb, var(--color-assistant-spark-to) 22%, transparent)
+  );
+}
+:root:not(.dark) :is([data-entry="ai-entry-header-ask"], [data-test="menu-link-ai-locked"])::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 0.0625rem;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--ai-ring-angle),
+    var(--color-assistant-spark-from),
+    var(--color-assistant-spark-to),
+    var(--color-assistant-spark-via),
+    var(--color-assistant-spark-from)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  animation: ai-ring-turn 5s linear infinite;
+}
+:root:not(.dark)
+  :is([data-entry="ai-entry-header-ask"], [data-test="menu-link-ai-locked"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 38%, rgb(255 255 255 / 0.7) 50%, transparent 62%);
+  background-size: 260% 100%;
+  background-position: 130% 0;
+  animation: ai-sheen 6s ease-in-out infinite;
+}
+@keyframes ai-ring-turn {
+  to {
+    --ai-ring-angle: 360deg;
+  }
+}
+@keyframes ai-sheen {
+  0%,
+  62% {
+    background-position: 130% 0;
+  }
+  100% {
+    background-position: -30% 0;
+  }
+}
+:root:not(.dark) .ai-entry__label {
+  color: color-mix(in srgb, var(--color-assistant-spark-via) 65%, black);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not(.dark)
+    :is([data-entry="ai-entry-header-ask"], [data-test="menu-link-ai-locked"])::after,
+  :root:not(.dark)
+    :is([data-entry="ai-entry-header-ask"], [data-test="menu-link-ai-locked"])::before {
+    animation: none;
+  }
+}
+/* A short ease on the nav fill and label; off for reduced motion. */
+:root:not(.dark) [data-test="sidebar"] a {
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not(.dark) [data-test="sidebar"] a {
+    transition: none;
+  }
+}
+/* Active sidebar row: the shared selected fill, with label and icon in the shared selected colour. */
 :root:not(.dark) [data-test="sidebar"] a[aria-current="page"] {
   --color-text-body: var(--color-selected-fg);
   background-color: var(--selected-tint);
 }
 :root:not(.dark) [data-test="sidebar"] a[aria-current="page"] :is(span, svg) {
   color: var(--color-selected-fg);
+}
+
+/* The hover strip hides with visibility, not display: a tooltip on one of its buttons measures a zero-size trigger the moment display is none and jumps to the top-left corner while it fades out. */
+:root .o-field-row .o-field-row__actions {
+  display: flex;
+  visibility: hidden;
+}
+:root .o-field-row:is(:hover, :focus-within) .o-field-row__actions {
+  visibility: visible;
+}
+@media (max-width: 47.99rem) {
+  :root .o-field-row .o-field-row__actions {
+    visibility: visible;
+  }
+}
+/* Every field list shares this: the row pins --field-row-bg to a translucent tint, so the strip paints its own opaque twin. */
+:root:not(.dark) .o-field-row .o-field-row__actions {
+  background: var(--color-surface-hover);
+  padding-inline-start: 0.25rem;
+  border-inline-start: 0.0625rem solid
+    color-mix(in srgb, var(--color-text-secondary) 30%, transparent);
+}
+:root:not(.dark) .o-field-row.o-field-row--selected .o-field-row__actions {
+  background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface-hover));
+  border-inline-start-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
+}
+
+/* Comfort light: dimmer surfaces and softer text for evenings; every pair keeps at least 4.5:1. Dark mode never sees it. */
+:root:not(.dark).comfort {
+  --color-surface-shell: #e4e6eb;
+  --selected-base: #f1f2f5;
+  --color-surface-card: #f1f2f5;
+  --color-surface-raised: #f6f7f9;
+  --color-surface-overlay: #f4f5f8;
+  --color-surface-panel: #eaecf0;
+  --color-surface-band: #e6e8ed;
+  --color-surface-hover: #e4e7f3;
+  --color-surface-subtle-hover: #eaebef;
+  --color-text-heading: #1e2029;
+  --color-text-body: #30333d;
+  --color-text-secondary: #484c59;
+  --color-border-subtle: #d6d9df;
+  --color-border-button: #c9ccd3;
+  --color-card-edge: #c9ccd3;
+  --color-table-header-bg: #e6e8ed;
+  --color-table-header-border: #d6d9df;
+  --color-table-row-divider: #d6d9df;
+  --toolbar-btn-rest-bg: #eceef2;
 }
 
 /* ── Shell: content sits in an inset card with its own edge and, in light, a faint lift ── */
@@ -773,10 +974,23 @@
 /* Light toolbar buttons are a light borderless fill with a soft drop, so they read as buttons without turning grey. */
 :root:not(.dark) {
   --toolbar-btn-rest-bg: #f3f4f7;
+  --toolbar-btn-rest-edge: color-mix(in srgb, var(--color-border-button) 40%, transparent);
   /* eslint-disable-next-line local/no-hardcoded-px -- optical shadow geometry, not layout */
   --toolbar-btn-rest-shadow: 0 1px 1px rgb(16 24 40 / 0.05);
   /* On white, near-black glyphs feel heavy; mid grey still reads as enabled. */
   --toolbar-btn-rest-fg: var(--color-text-body);
+}
+/* Toolbar buttons keep their fill and a faint edge at rest; it firms up while the pointer or focus is inside their group. */
+:root:not(.dark) .toolbar-btn-rest {
+  transition: box-shadow 0.12s ease;
+}
+:root:not(.dark) :is(:hover, :focus-within) > :is(.toolbar-btn-rest, #date-time-button) {
+  --toolbar-btn-rest-edge: var(--color-border-button);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not(.dark) .toolbar-btn-rest {
+    transition: none;
+  }
 }
 /* The light rest fill is close to the shared hover grey, so toolbar buttons hover one step darker. */
 :root:not(.dark) :is(.toolbar-btn-rest, #date-time-button) {
@@ -832,6 +1046,10 @@
   /* eslint-disable-next-line local/no-hardcoded-px -- icon stroke width */
   stroke-width: 0.75px;
   stroke-linejoin: round;
+}
+/* The selected toggle's glyph follows its label, so icon and text share one color. */
+:root:not(.dark) [data-otoggle-value][data-state="on"] span.inline-flex.shrink-0.align-middle {
+  color: var(--color-toggle-item-active-text);
 }
 /* Light mode: resting toolbar and header icons sit one step below the secondary text, so the heavier strokes do not read as black. */
 :root:not(.dark)

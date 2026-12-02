@@ -419,7 +419,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
 
           <!-- Same no-data treatment as dashboard panels (PanelSchemaRenderer);
-               inline min-height/padding overridden to fit the 7.75rem strip. -->
+               inline min-height/padding overridden to fit the 6.0625rem strip. -->
           <OEmptyState
             v-else-if="histogramView.phase === 'empty'"
             size="inline"
@@ -594,7 +594,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     !searchObj.meta.showHistogram ||
                     (searchObj.meta.showHistogram && searchObj.data.histogram.errorCode == -1)
                       ? 'min-h-full!'
-                      : 'min-h-[calc(100%-7.75rem)]!',
+                      : 'min-h-[calc(100%-6.0625rem)]!',
                     showStaleRows ? 'pointer-events-none' : '',
                     rowsDimmed ? STALE_DIM : '',
                     searchObj.meta.toggleSourceWrap ? 'logs-results-otable--wrap' : '',
@@ -834,7 +834,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             !searchObj.meta.showHistogram ||
             (searchObj.meta.showHistogram && searchObj.data.histogram.errorCode == -1)
               ? 'min-h-full!'
-              : 'min-h-[calc(100%-7.75rem)]!',
+              : 'min-h-[calc(100%-6.0625rem)]!',
           ]"
         >
           <div
@@ -3566,9 +3566,8 @@ export default defineComponent({
    rendered by OTableBodyCell, so the rule must reach them through :deep(), and it
    is scoped to the DATA cells so the expanded row keeps its own typography. */
 .logs-results-otable :deep(td[data-test^="o2-table-cell-"]) {
-  /* Mono only for the log body, timestamp and ID columns; the rest is tabular sans. */
-  font-family: var(--font-sans);
-  font-size: var(--text-compact);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   /* Cap the line box so a single log line can't grow the row height. */
   line-height: 1.25rem;
@@ -3812,7 +3811,7 @@ export default defineComponent({
 }
 
 .histogram-container--visible {
-  height: 7.75rem;
+  height: 6.0625rem;
   opacity: 1;
   transition: all 0.3s ease-in-out;
 }
@@ -3828,12 +3827,12 @@ export default defineComponent({
   /* Explicit height (not just max-height): the ChartRenderer inside sizes
      with h-full, and a percentage height collapses to 0 against an
      auto-height parent — which renders an empty histogram strip. */
-  height: 7.75rem;
+  height: 6.0625rem;
   border-radius: 0.5rem;
 }
 
 .histogram-empty {
-  height: 7.75rem;
+  height: 6.0625rem;
   border-radius: 0.5rem;
 }
 
@@ -3852,7 +3851,7 @@ export default defineComponent({
     --hsk-shimmer: color-mix(in srgb, var(--color-white) 6%, transparent);
   }
 
-  height: 7.75rem;
+  height: 6.0625rem;
   display: flex;
   flex-direction: column;
   padding-top: 0.25rem;

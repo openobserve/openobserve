@@ -88,8 +88,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </div>
         </div>
-        <div class="folders-tabs flex-1 overflow-y-auto px-1">
+        <div
+          class="folders-tabs flex-1 overflow-y-auto px-1"
+          :aria-busy="folderListBusy ? 'true' : undefined"
+        >
+          <div
+            v-if="showSkeleton"
+            class="flex flex-col gap-1 py-0.5"
+            aria-hidden="true"
+            data-test="folder-list-skeleton"
+          >
+            <div
+              v-for="(width, i) in SKELETON_WIDTHS"
+              :key="i"
+              class="flex min-h-6 items-center gap-1.5 px-2"
+            >
+              <OSkeleton type="rect" class="rounded-default size-4 shrink-0" />
+              <OSkeleton type="text" class="h-3" :class="width" />
+            </div>
+          </div>
           <OTabs
+            v-else-if="!folderListBusy"
+            :class="ENTER_FADE"
             orientation="vertical"
             dense
             :model-value="hideActive ? '' : activeFolderId"
@@ -206,6 +226,9 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 // @ts-nocheck
 import { computed, defineComponent, onMounted, ref, watch } from "vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import { useDelayedFlag } from "@/composables/shared/useDelayedFlag";
+import { ENTER_FADE } from "@/lib/styles/motion";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useStore } from "vuex";
 import { useI18nTyped, raw } from "@/types/i18n";
@@ -237,6 +260,7 @@ export default defineComponent({
     AddFolder,
     OTabs,
     OTab,
+    OSkeleton,
     OButton,
     OSearchInput,
     ODrawer,
@@ -329,11 +353,23 @@ export default defineComponent({
           ) ?? "")
         : urlFolder || "default";
 
+    const SKELETON_WIDTHS = ["w-20", "w-28", "w-24", "w-32", "w-16", "w-24"];
+    const foldersLoading = ref(true);
+    const hasFolders = computed(
+      () => (store.state.organizationData.foldersByType[props.type] ?? []).length > 0,
+    );
+    // Cached folders show at once while they refresh; the skeleton is only for a cold, slow fetch.
+    const folderListBusy = computed(() => foldersLoading.value && !hasFolders.value);
+    const showSkeleton = useDelayedFlag(() => folderListBusy.value, 150);
+
     onMounted(async () => {
       // A folder-list 403 must not strand the folder selection below.
       await getFoldersListByType(store, props.type)
         .then(() => emit("folders-loaded"))
-        .catch(() => null);
+        .catch(() => null)
+        .finally(() => {
+          foldersLoading.value = false;
+        });
       const urlFolder = router.currentRoute.value.query.folder as string | undefined;
       if (urlFolder) {
         activeFolderId.value = fallbackFolder(urlFolder);
@@ -454,6 +490,10 @@ export default defineComponent({
     });
 
     return {
+      SKELETON_WIDTHS,
+      ENTER_FADE,
+      folderListBusy,
+      showSkeleton,
       isMobile,
       mobileDrawerOpen,
       mobileRail,

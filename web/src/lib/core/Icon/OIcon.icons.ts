@@ -112,6 +112,7 @@ import HowToReg from "~icons/material-symbols-light/how-to-reg-outline";
 import HelpOutline from "~icons/material-symbols-light/help-outline";
 import History from "~icons/material-symbols-light/history-outline";
 import InfoFilled from "~icons/material-symbols-light/info";
+import InfoFilledStrong from "~icons/material-symbols/info";
 import Info from "~icons/material-symbols-light/info-outline";
 import InfoOutline from "~icons/material-symbols-light/info-outline";
 import AccountBalance from "~icons/material-symbols-light/account-balance-outline";
@@ -546,6 +547,7 @@ export const iconRegistry = {
   history: History,
   info: Info,
   "info-filled": InfoFilled,
+  "info-filled-strong": InfoFilledStrong,
   "info-outline": InfoOutline,
   "account-balance": AccountBalance,
   "account-tree": AccountTree,

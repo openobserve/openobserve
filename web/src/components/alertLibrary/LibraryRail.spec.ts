@@ -301,3 +301,26 @@ describe("LibraryRail", () => {
     expect(label.attributes("data-o-tooltip-trigger")).toBe("overflow");
   });
 });
+
+describe("LibraryRail while the catalogue loads", () => {
+  const SKELETON = '[data-test="alert-library-rail-skeleton"]';
+  const EMPTY = '[data-test="alert-library-rail-empty-categories"]';
+
+  it("shows placeholders, not 'no categories match', before any category exists", () => {
+    const wrapper = mountRail({ categories: [], loading: true });
+    expect(wrapper.find(SKELETON).exists()).toBe(true);
+    expect(wrapper.find(EMPTY).exists()).toBe(false);
+  });
+
+  it("says no categories match only once loading has finished", () => {
+    const wrapper = mountRail({ categories: [], loading: false });
+    expect(wrapper.find(SKELETON).exists()).toBe(false);
+    expect(wrapper.find(EMPTY).exists()).toBe(true);
+  });
+
+  it("keeps real categories on screen when a refresh runs", () => {
+    const wrapper = mountRail({ loading: true });
+    expect(wrapper.find(SKELETON).exists()).toBe(false);
+    expect(wrapper.text()).toContain("Kafka");
+  });
+});

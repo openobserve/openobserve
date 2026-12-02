@@ -44,7 +44,7 @@ export const convertLogData = (
       left: "20",
       right: "20",
       // `containLabel` skips the half of the top y label above its tick, so keep room for it.
-      top: "6",
+      top: "11",
       bottom: "5",
     },
     tooltip: {
@@ -329,7 +329,7 @@ export const convertStackedLogData = (
         left: "20",
         right: "20",
         // A breakdown's legend sits on one line at the top right, so the axis keeps the bottom.
-        top: series.length > 1 ? "30" : "6",
+        top: series.length > 1 ? "30" : "11",
         bottom: "5",
       },
       tooltip: {

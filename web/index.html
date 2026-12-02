@@ -6,6 +6,258 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>OpenObserve</title>
     <base href="/" />
+    <style>
+      html {
+        background: #f0f2f6;
+      }
+      html.comfort {
+        background: #e4e6eb;
+      }
+      html.dark {
+        background: #0d1016;
+      }
+      #o2-boot {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483000;
+        background: #f0f2f6;
+        opacity: 0;
+        animation: o2-boot-in 0.2s ease-out 0.25s forwards;
+      }
+      html.comfort #o2-boot {
+        background: #e4e6eb;
+      }
+      html.dark #o2-boot {
+        background: #0d1016;
+      }
+      .o2-boot__stage {
+        position: absolute;
+        inset: 2.5rem 0.75rem 0.75rem 10rem;
+        display: grid;
+        place-items: center;
+        background: #f8f9fb;
+        border: 1px solid #d3d5db;
+        border-radius: 0.625rem;
+        box-shadow: 0 1px 2px rgb(15 23 42 / 0.06);
+      }
+      html.comfort .o2-boot__stage {
+        background: #f1f2f5;
+        border-color: #c9ccd3;
+      }
+      html.dark .o2-boot__stage {
+        background: #161618;
+        border-color: #252a33;
+        box-shadow: none;
+      }
+      @media (max-width: 47.99rem) {
+        .o2-boot__stage {
+          inset: 2.5rem 0.75rem 0.75rem;
+        }
+      }
+      .o2-boot__col {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 1rem;
+      }
+      .o2-boot__mark {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 8.25rem;
+        height: 8.25rem;
+      }
+      .o2-boot__glow {
+        position: absolute;
+        inset: -2.5rem;
+        border-radius: 9999px;
+        background: radial-gradient(
+          closest-side,
+          color-mix(in srgb, var(--o2-boot-accent, #575fc5) 28%, transparent),
+          color-mix(in srgb, var(--o2-boot-accent, #575fc5) 12%, transparent) 55%,
+          transparent 75%
+        );
+        animation: o2-boot-glow 2s ease-out infinite;
+      }
+      .o2-boot__logo {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        width: 4.75rem;
+        height: 4.75rem;
+        border-radius: 9999px;
+        background: #fff;
+        box-shadow: 0 0 0 0.0625rem #e4e4e7;
+        animation: o2-boot-pop 2s ease-out infinite;
+      }
+      html.dark .o2-boot__logo {
+        background: #161618;
+        box-shadow: 0 0 0 0.0625rem #2a2a2e;
+      }
+      .o2-boot__logo img {
+        width: 3rem;
+        height: 3rem;
+      }
+      .o2-boot__dark {
+        display: none;
+      }
+      html.dark .o2-boot__dark {
+        display: block;
+      }
+      html.dark .o2-boot__light {
+        display: none;
+      }
+      .o2-boot__scan {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        mix-blend-mode: plus-lighter;
+      }
+      .o2-boot__scan::before {
+        content: "";
+        position: absolute;
+        inset-block: 0;
+        left: 0;
+        width: 2.125rem;
+        background: linear-gradient(
+          90deg,
+          transparent,
+          color-mix(in srgb, var(--o2-boot-accent, #575fc5) 55%, transparent) 45%,
+          rgb(255 255 255 / 0.9) 55%,
+          transparent
+        );
+        filter: blur(0.0625rem);
+        animation: o2-boot-sweep 2s cubic-bezier(0.45, 0, 0.3, 1) infinite;
+      }
+      .o2-boot__status {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        height: 1.25rem;
+        margin: 0;
+        font:
+          0.8125rem/1.25rem system-ui,
+          sans-serif;
+        color: #424a5e;
+      }
+      html.dark .o2-boot__status {
+        color: #92949d;
+      }
+      .o2-boot__dots {
+        display: inline-flex;
+        gap: 0.1875rem;
+      }
+      .o2-boot__dots i {
+        width: 0.25rem;
+        height: 0.25rem;
+        border-radius: 9999px;
+        background: currentColor;
+        animation: o2-boot-dot 1.2s ease-in-out infinite;
+      }
+      .o2-boot__dots i:nth-child(2) {
+        animation-delay: 0.15s;
+      }
+      .o2-boot__dots i:nth-child(3) {
+        animation-delay: 0.3s;
+      }
+      @keyframes o2-boot-in {
+        to {
+          opacity: 1;
+        }
+      }
+      @keyframes o2-boot-dot {
+        0%,
+        80%,
+        100% {
+          opacity: 0.25;
+        }
+        40% {
+          opacity: 1;
+        }
+      }
+      @keyframes o2-boot-sweep {
+        0% {
+          transform: translateX(-2.5rem);
+          opacity: 0;
+        }
+        8% {
+          opacity: 1;
+        }
+        62% {
+          transform: translateX(5rem);
+          opacity: 1;
+        }
+        72%,
+        100% {
+          transform: translateX(5rem);
+          opacity: 0;
+        }
+      }
+      @keyframes o2-boot-pop {
+        0%,
+        34%,
+        46%,
+        60%,
+        100% {
+          transform: scale(1);
+        }
+        40% {
+          transform: scale(1.09);
+        }
+        52% {
+          transform: scale(1.05);
+        }
+      }
+      @keyframes o2-boot-glow {
+        0%,
+        30%,
+        100% {
+          opacity: 0.5;
+          transform: scale(0.95);
+        }
+        40% {
+          opacity: 1;
+          transform: scale(1.12);
+        }
+        55% {
+          opacity: 0.6;
+          transform: scale(1);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #o2-boot,
+        .o2-boot__glow,
+        .o2-boot__logo,
+        .o2-boot__scan::before,
+        .o2-boot__dots i {
+          animation: none;
+        }
+        #o2-boot {
+          opacity: 1;
+        }
+      }
+    </style>
+    <script>
+      (function () {
+        try {
+          var r = document.documentElement;
+          var p = localStorage.getItem("themePreference");
+          var sys = matchMedia("(prefers-color-scheme: dark)").matches;
+          var dark =
+            p === "dark" ||
+            (p !== "light" &&
+              (p === "system" ? sys : localStorage.getItem("theme") === "dark" || sys));
+          var m = localStorage.getItem("lightComfort");
+          var h = new Date().getHours();
+          var c = localStorage.getItem(dark ? "customDarkColor" : "customLightColor");
+          if (c && /^#[0-9a-f]{3,8}$/i.test(c)) r.style.setProperty("--o2-boot-accent", c);
+          if (dark) r.classList.add("dark");
+          else if (m === "on" || (m === "auto" && (h >= 19 || h < 7))) r.classList.add("comfort");
+        } catch (e) {}
+      })();
+    </script>
     <link
       rel="preload"
       href="/src/styles/fonts/Geist-Variable.woff2"
@@ -17,6 +269,32 @@
 
   <body>
     <div id="app"></div>
+    <div id="o2-boot" role="status" aria-busy="true">
+      <div class="o2-boot__stage">
+        <div class="o2-boot__col">
+          <div class="o2-boot__mark">
+            <div class="o2-boot__glow"></div>
+            <div class="o2-boot__logo">
+              <img
+                class="o2-boot__light"
+                src="/src/assets/images/common/openobserve_mark_light.svg"
+                alt=""
+              />
+              <img
+                class="o2-boot__dark"
+                src="/src/assets/images/common/openobserve_mark_dark.svg"
+                alt=""
+              />
+              <div class="o2-boot__scan"></div>
+            </div>
+          </div>
+          <p class="o2-boot__status">
+            <span>Loading your workspace</span>
+            <span class="o2-boot__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          </p>
+        </div>
+      </div>
+    </div>
     <script>
       window.global = window;
       var exports = {};

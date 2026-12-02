@@ -123,7 +123,7 @@
       <!-- Empty State -->
       <div
         v-if="!hasData"
-        class="absolute inset-0 flex items-center justify-center bg-white"
+        class="bg-surface-card absolute inset-0 flex items-center justify-center"
         style="top: 3.75rem"
       >
         <div class="text-text-secondary text-center">

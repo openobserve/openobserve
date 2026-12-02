@@ -67,6 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :severities="severityFacets"
             :severity="severity"
             :search="railSearch"
+            :loading="isBusy"
             @update:search="railSearch = $event"
             @update:selected-categories="selectedCategories = $event"
             @update:severity="severity = $event"
@@ -88,6 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :severities="severityFacets"
             :severity="severity"
             :search="railSearch"
+            :loading="isBusy"
             @update:search="railSearch = $event"
             @update:selected-categories="selectedCategories = $event"
             @update:severity="severity = $event"
@@ -246,12 +248,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="alert-library-grid"
             >
               <div v-if="isBusy" class="grid gap-3 py-1 md:grid-cols-2 xl:grid-cols-3">
-                <OSkeleton
+                <div
                   v-for="index in 6"
                   :key="index"
-                  type="rect"
-                  class="rounded-surface h-32 w-full"
-                />
+                  class="rounded-surface border-border-default bg-surface-card flex h-32 flex-col gap-2 border p-3"
+                  data-test="alert-library-card-skeleton"
+                >
+                  <OSkeleton type="text" class="h-4 w-3/5" />
+                  <OSkeleton type="text" class="h-3 w-full" />
+                  <OSkeleton type="text" class="h-3 w-4/5" />
+                  <div class="mt-auto flex gap-2">
+                    <OSkeleton type="rect" class="rounded-default h-5 w-14" />
+                    <OSkeleton type="rect" class="rounded-default h-5 w-16" />
+                  </div>
+                </div>
               </div>
 
               <!-- A catalog that loaded but holds nothing is not a filter
@@ -287,7 +297,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
 
               <template v-else>
-                <section v-for="group in groupedEntries" :key="group.id" class="pt-3">
+                <section
+                  v-for="group in groupedEntries"
+                  :key="group.id"
+                  class="pt-3"
+                  :class="ENTER_FADE"
+                >
                   <!-- A sibling of the heading: inside it, it would rename the heading. -->
                   <div class="flex items-center gap-2 pb-2">
                     <h2
@@ -413,6 +428,7 @@ import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { ENTER_FADE } from "@/lib/styles/motion";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
 import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";

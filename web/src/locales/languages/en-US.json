@@ -2116,6 +2116,10 @@
     "filterNotChartableNotice": "This filter can't be charted in the builder. Your Search filter is unchanged; switch to {custom} to chart it."
   },
   "menu": {
+    "comfortLight": "Comfort light",
+    "comfortOff": "Off",
+    "comfortAuto": "Evenings",
+    "comfortOn": "On",
     "alertCalibration": "Alert Calibration",
     "autoresolve": "AutoResolve",
     "autoobserve": "AutoObserve",
