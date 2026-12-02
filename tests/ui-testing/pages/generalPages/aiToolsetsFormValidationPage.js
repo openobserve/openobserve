@@ -17,7 +17,8 @@ export class AiToolsetsFormValidationPage {
 
         // ── List page ─────────────────────────────────────────────────────────
         this.addToolsetBtn = '[data-test="ai-toolsets-add-btn"]';
-        this.settingsMenuEntry = '[data-test="ai-toolsets-tab"]';
+        this.settingsMenuEntry = '[data-test="settings-assistant-tab"]';
+        this.toolsetsTab = '[data-test="settings-assistant-tab-toolsets"]';
 
         // ── AddAiToolset form ─────────────────────────────────────────────────
         // OInput data-test="ai-toolset-name-input" → -field / -error
@@ -82,14 +83,19 @@ export class AiToolsetsFormValidationPage {
 
     async openAiToolsetsFromSettingsMenu() {
         const entry = this.page.locator(this.settingsMenuEntry);
-        await expect(entry, 'Settings must list AI Toolsets').toBeVisible({ timeout: 15000 });
+        await expect(entry, 'Settings must list Assistant').toBeVisible({ timeout: 15000 });
         await entry.click();
-        await this.page.waitForURL(/\/settings\/ai_toolsets/, { timeout: 15000 });
+        await this.page.waitForURL(/\/settings\/assistant\//, { timeout: 15000 });
+        const tab = this.page.locator(this.toolsetsTab);
+        await expect(tab, 'Assistant settings must offer a Toolsets tab').toBeVisible({ timeout: 15000 });
+        await tab.click();
+        await this.page.waitForURL(/\/settings\/assistant\/toolsets/, { timeout: 15000 });
         await expect(this.page.locator(this.addToolsetBtn)).toBeVisible({ timeout: 15000 });
     }
 
     async expectSettingsMenuEntryActive() {
         await expect(this.page.locator(this.settingsMenuEntry)).toHaveAttribute('aria-selected', 'true', { timeout: 10000 });
+        await expect(this.page.locator(this.toolsetsTab)).toHaveAttribute('aria-selected', 'true', { timeout: 10000 });
     }
 
     // ── List page actions ─────────────────────────────────────────────────────
