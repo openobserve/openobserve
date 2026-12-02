@@ -44,8 +44,15 @@ pub const NO_SEQ: i64 = -1;
 /// Deleted chats keep being purged this long, for replicas that were down at delete time.
 pub const REPLICA_REPURGE_WINDOW_MICROS: i64 = 7 * 24 * 60 * 60 * 1_000_000;
 
-/// Cap on `search_text`; the newest prompts win.
+/// Cap on the typed prompts in `search_text`; the newest prompts win.
 pub const SEARCH_TEXT_MAX_CHARS: usize = 8192;
+/// Cap on the steers and answers in `search_text`, a budget of their own so neither kind of
+/// text evicts the other; the newest answers win.
+pub const ANSWER_SEARCH_MAX_CHARS: usize = 8192;
+/// What one finished turn adds to the answers at most, so one long answer does not fill them.
+pub const TURN_SEARCH_CHARS: usize = 2048;
+/// Ends the prompts in `search_text`; the text itself never holds it, so no `q` reads it.
+const SEARCH_SECTIONS: char = '\u{1e}';
 
 /// Outcome of [`bind_opencode_session`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +73,8 @@ pub struct ListCursor {
 /// Narrows [`list_for_user`]: all empty lists every chat.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListFilter {
-    /// Case-insensitive text matched against the title and the typed prompts.
+    /// Case-insensitive text matched against the title, the typed prompts and steers, and the
+    /// start of each answer.
     pub q: Option<String>,
     /// Only these agent types (when non-empty).
     pub agent_types: Vec<String>,
@@ -208,11 +216,51 @@ fn db_err(e: impl ToString) -> errors::Error {
     errors::DbError::SeaORMError(e.to_string()).into()
 }
 
-/// Lowercased, newest `SEARCH_TEXT_MAX_CHARS` characters.
-fn capped_search_text(text: &str) -> String {
-    let lower = text.to_lowercase();
-    let skip = lower.chars().count().saturating_sub(SEARCH_TEXT_MAX_CHARS);
+/// Lowercased, newest `max` characters, with no section separator left in them.
+fn capped_search_text(text: &str, max: usize) -> String {
+    let lower = text.to_lowercase().replace(SEARCH_SECTIONS, " ");
+    let skip = lower.chars().count().saturating_sub(max);
     lower.chars().skip(skip).collect()
+}
+
+/// `search_text` as its prompts and its answers; a value with no separator holds prompts only.
+fn search_sections(text: Option<&str>) -> (&str, &str) {
+    let text = text.unwrap_or_default();
+    text.split_once(SEARCH_SECTIONS).unwrap_or((text, ""))
+}
+
+fn joined_sections(prompts: &str, answers: &str) -> String {
+    if answers.is_empty() {
+        return prompts.to_string();
+    }
+    format!("{prompts}{SEARCH_SECTIONS}{answers}")
+}
+
+/// `section` with `text` on a new line, its newest `max` characters.
+fn appended_section(section: &str, text: &str, max: usize) -> String {
+    if section.is_empty() {
+        return capped_search_text(text, max);
+    }
+    capped_search_text(&format!("{section}\n{text}"), max)
+}
+
+/// `search_text` with a typed prompt added to its prompts.
+fn with_prompt(old: Option<&str>, prompt: &str) -> String {
+    let (prompts, answers) = search_sections(old);
+    joined_sections(
+        &appended_section(prompts, prompt, SEARCH_TEXT_MAX_CHARS),
+        answers,
+    )
+}
+
+/// `search_text` with the start of a finished turn's steers and answer added to its answers.
+fn with_turn(old: Option<&str>, turn: &str) -> String {
+    let (prompts, answers) = search_sections(old);
+    let head: String = turn.chars().take(TURN_SEARCH_CHARS).collect();
+    joined_sections(
+        prompts,
+        &appended_section(answers, &head, ANSWER_SEARCH_MAX_CHARS),
+    )
 }
 
 /// [`hand_off_with`] plus the owner's list version, which follows the agent filter.
@@ -262,6 +310,35 @@ async fn commit_bumping_session(
         user_versions::announce(org_id, &user_id, version, change);
     }
     Ok(())
+}
+
+/// Rewrites `search_text` to `next(old)`.
+async fn write_search_text<C: ConnectionTrait + TransactionTrait>(
+    conn: &C,
+    (org_id, session_id): (&str, &str),
+    next: impl FnOnce(Option<&str>) -> String,
+) -> Result<(), errors::Error> {
+    let txn = conn.begin().await.map_err(db_err)?;
+    // A turn's index and the next prompt's append run concurrently; unlocked, one would be lost.
+    let Some(row) = row_for_update(org_id, session_id)
+        .one(&txn)
+        .await
+        .map_err(db_err)?
+    else {
+        return Ok(());
+    };
+    let text = next(row.search_text.as_deref());
+    let result = Entity::update_many()
+        .col_expr(Column::SearchText, Expr::value(Some(text)))
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::SessionId.eq(session_id))
+        .exec(&txn)
+        .await
+        .map_err(db_err)?;
+    // A history read with `q` can now match the chat, and it carries the version too.
+    let now = config::utils::time::now_micros();
+    let change = (result.rows_affected == 1).then_some(Change::Quiet);
+    commit_bumping_session(txn, (org_id, session_id), change, now).await
 }
 
 /// Locks the matching chat rows by `session_id`, the one order every bulk writer takes them in.
@@ -374,6 +451,10 @@ pub(crate) fn escape_like(text: &str) -> String {
     out
 }
 
+fn row_for_update(org_id: &str, session_id: &str) -> Select<Entity> {
+    Entity::find_by_id((org_id.to_string(), session_id.to_string())).lock_exclusive()
+}
+
 /// Every column but `seed`, read as NULL: a fork's or an import's turns, which no list needs.
 fn without_seed() -> Select<Entity> {
     Entity::find()
@@ -412,7 +493,10 @@ async fn insert_import_with<C: ConnectionTrait>(
         pinned: Set(import.pinned),
         pinned_at: Set(import.pinned.then_some(now)),
         seed: Set(Some(serde_json::json!({ "turns": turns }).to_string())),
-        search_text: Set(Some(capped_search_text(import.search_text))),
+        search_text: Set(Some(capped_search_text(
+            import.search_text,
+            SEARCH_TEXT_MAX_CHARS,
+        ))),
         branched_from: Set(None),
         import_client_id: Set(Some(import.client_id.to_string())),
         seen_turn_id: Set(None),
@@ -1274,7 +1358,7 @@ pub async fn set_pinned_with<C: ConnectionTrait + TransactionTrait>(
     Ok(changed)
 }
 
-/// Adds a typed prompt to what `q` searches; best effort, so a lost race only loses one prompt.
+/// Adds a typed prompt to what `q` searches; best effort, so a failed write only loses one prompt.
 pub async fn append_search_text(
     org_id: &str,
     session_id: &str,
@@ -1289,28 +1373,30 @@ pub async fn append_search_text_with<C: ConnectionTrait + TransactionTrait>(
     session_id: &str,
     prompt: &str,
 ) -> Result<(), errors::Error> {
-    let txn = conn.begin().await.map_err(db_err)?;
-    let Some(row) = get_with(&txn, org_id, session_id).await? else {
+    write_search_text(conn, (org_id, session_id), |old| with_prompt(old, prompt)).await
+}
+
+/// Adds the start of a finished turn's steers and answer to what `q` searches; best effort, like
+/// [`append_search_text`].
+pub async fn append_turn_search_text(
+    org_id: &str,
+    session_id: &str,
+    text: &str,
+) -> Result<(), errors::Error> {
+    append_turn_search_text_with(get_orm_client_rw().await, org_id, session_id, text).await
+}
+
+pub async fn append_turn_search_text_with<C: ConnectionTrait + TransactionTrait>(
+    conn: &C,
+    org_id: &str,
+    session_id: &str,
+    text: &str,
+) -> Result<(), errors::Error> {
+    let text = text.trim();
+    if text.is_empty() {
         return Ok(());
-    };
-    let joined = match row.search_text.as_deref().filter(|t| !t.is_empty()) {
-        Some(old) => format!("{old}\n{prompt}"),
-        None => prompt.to_string(),
-    };
-    let result = Entity::update_many()
-        .col_expr(
-            Column::SearchText,
-            Expr::value(Some(capped_search_text(&joined))),
-        )
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::SessionId.eq(session_id))
-        .exec(&txn)
-        .await
-        .map_err(db_err)?;
-    // A history read with `q` can now match the chat, and it carries the version too.
-    let now = config::utils::time::now_micros();
-    let change = (result.rows_affected == 1).then_some(Change::Quiet);
-    commit_bumping_session(txn, (org_id, session_id), change, now).await
+    }
+    write_search_text(conn, (org_id, session_id), |old| with_turn(old, text)).await
 }
 
 /// Tombstone a chat so every read and write stops; `false` without an active chat of `user_id`.
@@ -2669,10 +2755,196 @@ mod tests {
         assert_eq!((row.pinned, row.pinned_at), (false, None));
     }
 
+    /// #8: answers are searchable, and prompts and answers keep separate budgets, so neither
+    /// evicts the other.
+    #[tokio::test]
+    async fn answers_are_searchable_and_never_evict_the_prompts() {
+        let db = db().await;
+        used_chat(&db, "s1", ALICE, 100).await;
+        append_search_text_with(&db, ORG, "s1", "Why did checkout fail?")
+            .await
+            .unwrap();
+        let tail = "a long result table row ".repeat(SEARCH_TEXT_MAX_CHARS);
+        let turn = format!("also check the eu region\nThe payment circuit BREAKER opened.\n{tail}");
+        append_turn_search_text_with(&db, ORG, "s1", &turn)
+            .await
+            .unwrap();
+        let ids = |q: &str| {
+            let (db, filter) = (
+                &db,
+                ListFilter {
+                    q: Some(q.to_string()),
+                    ..Default::default()
+                },
+            );
+            async move {
+                list_for_user_with(db, (ORG, ALICE), (None, 10), &filter, 0)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|r| r.session_id)
+                    .collect::<Vec<_>>()
+            }
+        };
+        let stored = || {
+            let db = &db;
+            async move {
+                let row = get_with(db, ORG, "s1").await.unwrap().unwrap();
+                row.search_text.unwrap_or_default()
+            }
+        };
+        assert_eq!(ids("breaker").await, ["s1"]);
+        assert_eq!(ids("eu region").await, ["s1"]);
+        for n in 0..6 {
+            append_search_text_with(&db, ORG, "s1", &format!("follow-up {n}"))
+                .await
+                .unwrap();
+            let turn = format!("answer {n} spent its budget\n{tail}");
+            append_turn_search_text_with(&db, ORG, "s1", &turn)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            ids("checkout").await,
+            ["s1"],
+            "the first prompt survives long answers"
+        );
+        assert_eq!(ids("follow-up 5").await, ["s1"]);
+        assert_eq!(
+            ids("answer 5 spent").await,
+            ["s1"],
+            "the newest answer is searched"
+        );
+        assert!(
+            ids("breaker").await.is_empty(),
+            "the oldest answer gave way"
+        );
+        let full = stored().await;
+        let (prompts, answers) = search_sections(Some(&full));
+        assert!(prompts.starts_with("why did checkout fail?\nfollow-up 0"));
+        assert_eq!(answers.chars().count(), ANSWER_SEARCH_MAX_CHARS);
+        append_turn_search_text_with(&db, ORG, "s1", " \n ")
+            .await
+            .unwrap();
+        assert_eq!(stored().await, full, "a turn with no text adds nothing");
+    }
+
+    #[test]
+    fn prompts_and_answers_fill_their_own_sections() {
+        type Append = fn(Option<&str>, &str) -> String;
+        let (prompt, turn): (Append, Append) = (with_prompt, with_turn);
+        let sep = SEARCH_SECTIONS;
+        let prompts = "p".repeat(SEARCH_TEXT_MAX_CHARS);
+        let answers = "a".repeat(ANSWER_SEARCH_MAX_CHARS);
+        let typed = format!("b{sep}c");
+        let cases: [(&str, Append, Option<String>, &str, String); 9] = [
+            ("first prompt", prompt, None, "Why?", "why?".into()),
+            (
+                "first answer",
+                turn,
+                None,
+                "Because",
+                format!("{sep}because"),
+            ),
+            (
+                "legacy prompts",
+                prompt,
+                Some("a\nb".into()),
+                "C",
+                "a\nb\nc".into(),
+            ),
+            (
+                "answer after legacy",
+                turn,
+                Some("a".into()),
+                "X",
+                format!("a{sep}x"),
+            ),
+            (
+                "prompt",
+                prompt,
+                Some(format!("a{sep}x")),
+                "B",
+                format!("a\nb{sep}x"),
+            ),
+            (
+                "answer",
+                turn,
+                Some(format!("a{sep}x")),
+                "Y",
+                format!("a{sep}x\ny"),
+            ),
+            (
+                "separator typed",
+                prompt,
+                Some(format!("a{sep}x")),
+                &typed,
+                format!("a\nb c{sep}x"),
+            ),
+            (
+                "full prompts keep the answers",
+                prompt,
+                Some(format!("{prompts}{sep}x")),
+                "Q",
+                format!("{}\nq{sep}x", &prompts[2..]),
+            ),
+            (
+                "full answers keep the prompts",
+                turn,
+                Some(format!("a{sep}{answers}")),
+                "Y",
+                format!("a{sep}{}\ny", &answers[2..]),
+            ),
+        ];
+        for (name, append, old, text, want) in cases {
+            assert_eq!(append(old.as_deref(), text), want, "{name}");
+        }
+        let long = with_turn(None, &"y".repeat(TURN_SEARCH_CHARS + 10));
+        assert_eq!(
+            search_sections(Some(&long)).1.chars().count(),
+            TURN_SEARCH_CHARS
+        );
+    }
+
+    #[test]
+    fn a_search_text_write_locks_the_chat_row() {
+        let sql = row_for_update(ORG, SID)
+            .build(sea_orm::DbBackend::Postgres)
+            .to_string();
+        assert!(sql.ends_with("FOR UPDATE"), "{sql}");
+    }
+
+    #[tokio::test]
+    async fn a_turn_indexed_while_a_prompt_is_appended_keeps_both() {
+        for db in crate::table::ai_chat_user_versions::ai_chat_dbs_for_test("index_race_").await {
+            if db.get_database_backend() != sea_orm::DbBackend::Postgres {
+                continue;
+            }
+            chat(&db, "a1", ALICE, 1).await;
+            let prompt = db.begin().await.unwrap();
+            append_search_text_with(&prompt, ORG, "a1", "why did checkout fail")
+                .await
+                .unwrap();
+            let (indexed, ()) = tokio::join!(
+                append_turn_search_text_with(&db, ORG, "a1", "the breaker opened"),
+                async {
+                    until_a_writer_waits(&db).await;
+                    prompt.commit().await.unwrap();
+                }
+            );
+            indexed.unwrap();
+            let row = get_with(&db, ORG, "a1").await.unwrap().unwrap();
+            assert_eq!(
+                search_sections(row.search_text.as_deref()),
+                ("why did checkout fail", "the breaker opened")
+            );
+        }
+    }
+
     #[test]
     fn search_text_keeps_the_newest_characters_lowercased() {
         let long = format!("{}TAIL", "x".repeat(SEARCH_TEXT_MAX_CHARS));
-        let capped = capped_search_text(&long);
+        let capped = capped_search_text(&long, SEARCH_TEXT_MAX_CHARS);
         assert_eq!(capped.chars().count(), SEARCH_TEXT_MAX_CHARS);
         assert!(capped.ends_with("tail"));
         assert_eq!(escape_like("a%b_c\\"), "a\\%b\\_c\\\\");
