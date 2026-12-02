@@ -789,7 +789,7 @@ async fn merge_files(
         id: format!("{trace_id}-{schema_key}"),
         storage_type: StorageType::Wal,
         work_group: None,
-        target_partitions: config::DATAFUSION_MIN_PARTITIONS,
+        target_partitions: 0,
     };
     let tables = TableBuilder::new()
         .sort_order(FileSortOrder::TimestampDesc)
