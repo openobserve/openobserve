@@ -572,6 +572,24 @@ describe("turnReducer: every transition", () => {
     );
   });
 
+  it("names the waiting approvals when they hold the member's run limit", () => {
+    const limited = {
+      code: "run_limit_member" as const,
+      phase: "pre_admission" as const,
+      retryable: false,
+      action: "show_running" as const,
+      limit: 3,
+    };
+    expect(errorTitle({ ...limited, waitingApprovals: 2 })).toEqual({
+      key: "assistant.error.run_limit_member.titleWaiting",
+      params: { n: 2 },
+    });
+    expect(errorTitle(limited).key).toBe("assistant.error.run_limit_member.title");
+    expect(t("assistant.error.run_limit_member.titleWaiting", { n: 2 })).toBe(
+      "Approvals waiting for you: 2. Approve or deny one to continue.",
+    );
+  });
+
   it("drops the no-change claim from the title once an approved change ran (D7 §3.2)", () => {
     const failed = (code: "agent_unavailable" | "stream_dropped" | "approval_expired") => ({
       code,

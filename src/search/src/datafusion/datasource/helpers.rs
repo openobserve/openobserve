@@ -58,7 +58,7 @@ pub fn generate_access_plan(file: &mut PartitionedFile) {
 
     match file_format {
         FileFormat::Parquet => match selection {
-            FileSelection::Rows(row_ids) => {
+            FileSelection::Rows { rows: row_ids, .. } => {
                 let selection = RowSelection::from_boolean_buffer((*row_ids).clone());
                 file.extensions.insert(ParquetRowSelection::new(selection));
             }
@@ -71,7 +71,7 @@ pub fn generate_access_plan(file: &mut PartitionedFile) {
             }
         },
         FileFormat::Vortex => match selection {
-            FileSelection::Rows(row_ids) => {
+            FileSelection::Rows { rows: row_ids, .. } => {
                 if let Some(access_plan) = generate_vortex_access_plan(&row_ids) {
                     file.extensions.insert(access_plan);
                 }
@@ -122,7 +122,6 @@ pub fn apply_combined_filter(
     index_condition: Option<&IndexCondition>,
     timestamp_filter: Option<(i64, i64)>,
     schema: &arrow_schema::Schema,
-    fst_fields: &[String],
     exec_plan: Arc<dyn ExecutionPlan>,
     filter_projection: Option<&[usize]>,
 ) -> Result<Arc<dyn ExecutionPlan>> {
@@ -135,7 +134,7 @@ pub fn apply_combined_filter(
     // add index condition filter if present
     if let Some(condition) = index_condition {
         let expr = condition
-            .to_physical_expr(schema, fst_fields)
+            .to_physical_expr(schema)
             .map_err(|e| DataFusionError::External(e.into()))?;
         filter_exprs.push(expr);
     }
@@ -239,15 +238,11 @@ mod tests {
         selection: FileSelection,
         num_rows: Option<usize>,
     ) -> PartitionedFile {
-        let format = FileFormat::from_extension(file_key).unwrap().to_string();
         let mut file = FileKey::from_file_name(file_key);
         file.with_selection(selection);
-        storage::file_list::set(trace_id, "schema", &format, vec![file]).await;
-        let location =
-            storage::file_list::get(&format!("{trace_id}/schema=schema/format={format}"))
-                .unwrap()
-                .remove(0)
-                .location;
+        let key = format!("{trace_id}/schema=schema");
+        storage::file_list::set(&key, vec![file]).await;
+        let location = storage::file_list::get(&key).unwrap().remove(0).location;
         let mut partitioned_file = PartitionedFile::new(location.to_string(), 100);
         if let Some(num_rows) = num_rows {
             let mut stats = Statistics::new_unknown(&Schema::empty());
@@ -267,7 +262,10 @@ mod tests {
         let file = attach_plan(
             "helpers_parquet_mask",
             "files/org/logs/app/2026/01/01/00/indexed-v1-1.parquet",
-            FileSelection::Rows(row_ids.clone()),
+            FileSelection::Rows {
+                rows: row_ids.clone(),
+                exact: true,
+            },
             None,
         )
         .await;
@@ -353,7 +351,7 @@ mod tests {
         let exec = make_exec();
         let schema = exec.schema();
         let schema_ref: arrow_schema::Schema = schema.as_ref().clone();
-        let result = apply_combined_filter(None, None, &schema_ref, &[], exec.clone(), None);
+        let result = apply_combined_filter(None, None, &schema_ref, exec.clone(), None);
         assert!(result.is_ok());
         // should return the same plan (EmptyExec) since no filters
         let plan = result.unwrap();
@@ -381,7 +379,7 @@ mod tests {
         ]));
         let exec = Arc::new(EmptyExec::new(schema.clone())) as Arc<dyn ExecutionPlan>;
         let schema_ref: arrow_schema::Schema = schema.as_ref().clone();
-        let result = apply_combined_filter(None, Some((1000, 2000)), &schema_ref, &[], exec, None);
+        let result = apply_combined_filter(None, Some((1000, 2000)), &schema_ref, exec, None);
         assert!(result.is_ok());
         assert_eq!(result.unwrap().name(), "FilterExec");
     }

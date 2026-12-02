@@ -21,14 +21,17 @@ use std::{
 };
 
 use config::{
-    meta::oncall::confidence::{ToolsetNames, strip_call_ref},
+    meta::{
+        alerts::rca_steering::parse_chat_steers,
+        oncall::confidence::{ToolsetNames, strip_call_ref},
+    },
     utils::{
         json::{Map, Value, json},
-        redact::redact_internal_details,
+        redact::{REDACTED, redact_internal_details, redact_preview_secrets, redact_secrets},
     },
 };
 use o2_enterprise::enterprise::ai::chat::batcher::DurableEvent;
-use regex::{NoExpand, Regex};
+use regex::{Captures, NoExpand, Regex};
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -65,6 +68,10 @@ const FOLLOW_UPS_MAX: usize = 3;
 const FOLLOW_UP_CHARS_MAX: usize = 200;
 const FINDINGS_SCHEMA_JSON: &str = include_str!("findings.schema.json");
 const QUERY_AGENT: &str = "generate-query";
+/// o2-ai's record of the chat steers a turn's end left unread.
+const STEER_UNREAD_RECORD: &str = "o2.steer.unread";
+/// o2-ai's record of the steer ids that reached the session; no frames, only the turn's span.
+const STEER_DELIVERED_RECORD: &str = "o2.steer.delivered";
 // A model's `[^N]` step reference is its position among the turn's calls.
 const CALL_POSITION_MAX_DIGITS: usize = 3;
 
@@ -79,6 +86,41 @@ const MCP_SERVER_PREFIXES: [&str; 1] = ["o2"];
 const SEARCH_SQL_MAX_HITS: usize = 10;
 const TEST_FUNCTION_MAX_INPUT_EVENTS: usize = 5;
 const TEST_FUNCTION_MAX_OUTPUT_RESULTS: usize = 5;
+// o2-ai's `RESULT_PREVIEW_*`: a non-query tool result as the walkthrough shows it.
+const PREVIEW_MAX_ITEMS: usize = 10;
+const PREVIEW_MAX_COLUMNS: usize = 6;
+const PREVIEW_MAX_FIELDS: usize = 12;
+const PREVIEW_MAX_CHARS: usize = 200;
+const PREVIEW_MAX_IDS: usize = 8;
+const PREVIEW_MAX_KEY_CHARS: usize = 64;
+const PREVIEW_LIST_KEYS: [&str; 8] = [
+    "list",
+    "data",
+    "items",
+    "hits",
+    "dashboards",
+    "incidents",
+    "alerts",
+    "streams",
+];
+const PREVIEW_LEAD_KEYS: [&str; 9] = [
+    "name",
+    "title",
+    "stream_type",
+    "type",
+    "status",
+    "state",
+    "severity",
+    "enabled",
+    "stats.doc_num",
+];
+const PREVIEW_VERSIONS: [&str; 4] = ["v8", "v7", "v6", "v5"];
+// The redactor reads this far past the display cut, so a secret straddling the cut is seen whole.
+const PREVIEW_SCAN_CHARS: usize = 2 * PREVIEW_MAX_CHARS;
+// A query's rows keep the trail's longer cells; a preview's cells are cut at PREVIEW_MAX_CHARS.
+const HIT_MAX_CHARS: usize = 500;
+// A bare SearchSQL body, as opencode hands it over, carries at least one of these.
+const SQL_BODY_KEYS: [&str; 3] = ["hits", "total", "took"];
 const ERROR_DUMP_CHARS: usize = 500;
 const FIRST_ERR_CHARS: usize = 200;
 const SCRUB_TERMS_JSON: &str = include_str!("scrub_terms.json");
@@ -126,7 +168,11 @@ const NAVIGATION_ACTION: &str = "navigation_action";
 const STREAM_NAME_KEYS: [&str; 3] = ["stream_name", "stream", "streamName"];
 const STREAM_TYPE_KEYS: [&str; 3] = ["stream_type", "streamType", "type"];
 const SQL_TOOLS: [&str; 1] = ["SearchSQL"];
-const PROMQL_TOOLS: [&str; 2] = ["PrometheusQuery", "PrometheusRangeQuery"];
+const PROMQL_TOOLS: [&str; 3] = [
+    "PrometheusQuery",
+    "PrometheusRangeQuery",
+    "PrometheusRangeQueryPost",
+];
 const TRACE_TOOLS: [&str; 2] = ["SearchTraces", "GetLatestTraces"];
 // Below these a number is seconds or milliseconds, not microseconds.
 const SECONDS_MAX: f64 = 1e11;
@@ -157,6 +203,8 @@ const STREAMLESS_TOOLS: [&str; 18] = [
     "testFunction",
     "create_navigation",
 ];
+// Streamless steps that list nothing; every other one lists objects no stream check covers.
+const UNLISTED_STREAMLESS_TOOLS: [&str; 2] = ["testFunction", "create_navigation"];
 const TRUNCATED_SUFFIX: &str = " (truncated)";
 // `error_type` of a call that never ran: queued behind a card, or refused by the org's policy.
 const APPROVAL_PENDING: &str = "approval_pending";
@@ -164,6 +212,16 @@ const POLICY_REFUSED: &str = "policy_refused";
 const REFUSED_PREFIX: &str = "Refused by this organization's assistant policy";
 // For the model only; a person reading the refusal gets the text without it.
 const REFUSED_ADVICE: &str = " Tell the user; do not retry.";
+const MEMORY_TOOL: &str = "update_memory";
+/// How a memory refusal the model can fix begins; a later write of the turn supersedes it.
+const MEMORY_RETRY: &str = "Not saved yet: ";
+/// The tool opencode runs in place of a call it could not resolve; its input is {tool, error}.
+const INVALID_TOOL: &str = "invalid";
+const TOOL_LIST: &str = "Available tools:";
+const INVALID_NAME_MAX: usize = 64;
+/// A toolset data marker; a source never holds "]" or a newline.
+const BLOCK_MARKER: &str =
+    r"\[(?:toolset data from [^\]\n]{1,300}, block|end of block) [0-9a-f]{16}\]";
 
 /// Tools no projection shows; the sentinels at the end are RCA and AutoResolve thread structure.
 pub(crate) const HIDDEN_TOOLS: [&str; 29] = [
@@ -298,10 +356,67 @@ static CLAIM_MARKER: LazyLock<Regex> = LazyLock::new(|| {
 static SQL_FROM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)\bFROM\s+(?:"([^"]+)"|([A-Za-z0-9_.-]+))"#).expect("valid sql from")
 });
+// Only a tool that lists or searches shows rows; a read of one object keeps its fields.
+static PREVIEW_LISTING_TOOL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(list|search)|(list|history|traces|values|patterns)$")
+        .expect("valid listing tool")
+});
+// The web builds a resource's link from these, so an object preview keeps them beside its fields.
+static PREVIEW_ID_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(id|name|folder|.+_id|.+Id)$").expect("valid preview id key"));
+// The web redactor's secret keys, plus webhook, passcode and access key fields, which are
+// credentials whatever they hold.
+static PREVIEW_SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)token|secret|passw(or)?d|pwd|authorization|api[-_]?key|cookie|credential|private[-_]?key|webhook|passcode|access[-_]?key",
+    )
+    .expect("valid preview secret key")
+});
+// A cookie header to its line end; a credential under a key to its unescaped end; and a JWT the
+// scan cut before its last segment.
+static PREVIEW_SECRET_SHAPES: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+    [
+        r#"(?i)((?:set-)?cookie\s*:\s*)[^\r\n"'\\\[]+"#,
+        concat!(
+            r#"(?i)((?:authorization|cookie|private[-_]?key|passcode|access[-_]?key|credential|passw(?:or)?d|pwd|secret|token|api[-_]?key|webhook)[a-z0-9_.-]{0,64}\\?["']?\s*[:=]\s*)"#,
+            r#"(?:\\"(?:[^\\"]|\\[^"\\]|\\\\(?:[^\\]|\\[\s\S]))*(?:\\")?"#,
+            r#"|"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?"#,
+            r#"|\[(?:[^\]"\\]|"(?:[^"\\]|\\[\s\S])*"?"#,
+            r#"|\\"(?:[^\\"]|\\[^"\\]|\\\\(?:[^\\]|\\[\s\S]))*(?:\\")?|\\[^"])*\]?"#,
+            r#"|[^\s&,;"'\\\[]+)"#,
+        ),
+        r"(?i)(^|[^a-z0-9_-])eyJ[a-z0-9_-]{8,}(?:\.[a-z0-9_-]*){0,2}$",
+    ]
+    .map(|pattern| Regex::new(pattern).expect("valid preview secret shape"))
+});
+// A signed URL's query parameter, whose name and separators may be percent-encoded.
+static SIGNED_PARAM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:[?&]|%3[fF]|%26)((?:[A-Za-z0-9_.-]|%(?:[014-9A-Fa-f][0-9A-Fa-f]|2[0-57-9A-Fa-f]|3[0-9A-Ca-cEe])){1,128})(?:=|%3[dD])")
+        .expect("valid signed parameter")
+});
+static SIGNED_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^(?:[^&#\s"'%]|%(?:[013-9A-Fa-f][0-9A-Fa-f]|2[0-57-9A-Fa-f]))+"#)
+        .expect("valid signed value")
+});
+static SIGNED_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"sig|credential|token|key|auth|secret|session").expect("valid signed name")
+});
+// A webhook's secret is its path, so a URL under such a key keeps only its host.
+static PREVIEW_URL_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)url|uri|endpoint|dsn").expect("valid preview url key"));
+static PREVIEW_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)^([a-z][a-z0-9+.-]*://)([^/?#@\s]*@)?([^/?#\s]*)(.*)$")
+        .expect("valid preview url")
+});
 static LEGACY_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^--- (.+?) (?:\(lines \d+-\d+\) )?---\n[\s\S]*?\n--- end ---$")
         .expect("valid legacy block")
 });
+static MARKER_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"(?m)^[ \t]*{BLOCK_MARKER}[ \t]*(?:\n|\z)")).expect("valid marker line")
+});
+static MARKER_INLINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"{BLOCK_MARKER}[ \t]*")).expect("valid marker"));
 
 /// A tool call as the live mapper remembers it until its result arrives.
 #[derive(Clone)]
@@ -338,6 +453,10 @@ struct StreamState {
     block_closed: bool,
     /// The answer's text as o2-ai's `response_text` records it.
     said: String,
+    /// Memory writes announced but not settled; they show nothing until their outcome.
+    memory_calls: HashMap<String, Map<String, Value>>,
+    /// A fixable memory refusal's frames: the next write drops them, anything else shows them.
+    memory_retry: Option<(String, Vec<Value>)>,
 }
 
 impl StreamState {
@@ -497,6 +616,7 @@ impl StreamState {
         if delta.is_empty() {
             return;
         }
+        self.release_memory_retry(frames);
         let buf = std::mem::take(&mut self.text_buffer) + delta;
         let flush = buf.chars().count() >= FLUSH_CHARS
             || buf
@@ -511,6 +631,7 @@ impl StreamState {
     }
 
     fn flush_text_buffer(&mut self, frames: &mut Vec<Value>) {
+        self.release_memory_retry(frames);
         let buf = std::mem::take(&mut self.text_buffer);
         self.emit_scrubbed(&buf, true, frames);
     }
@@ -575,18 +696,39 @@ impl StreamState {
         tool_state: &Map<String, Value>,
         frames: &mut Vec<Value>,
     ) {
-        let tool_input: Map<String, Value> = obj(tool_state.get("input"))
-            .map(|input| {
-                input
-                    .iter()
-                    .filter(|(k, _)| k.as_str() != SESSION_ARG)
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let raw_input = obj(tool_state.get("input")).cloned().unwrap_or_default();
+        if tool_name == MEMORY_TOOL && !call_id.is_empty() {
+            self.drop_memory_retry();
+            self.memory_calls.insert(call_id.to_string(), raw_input);
+            self.note_call(call_id);
+            return;
+        }
+        self.announce_call(call_id, tool_name, &raw_input, frames);
+    }
+
+    fn note_call(&mut self, call_id: &str) {
         if !call_id.is_empty() && !self.turn_call_ids.iter().any(|id| id == call_id) {
             self.turn_call_ids.push(call_id.to_string());
         }
+    }
+
+    fn announce_call(
+        &mut self,
+        call_id: &str,
+        tool_name: &str,
+        raw_input: &Map<String, Value>,
+        frames: &mut Vec<Value>,
+    ) {
+        self.release_memory_retry(frames);
+        let mut tool_input: Map<String, Value> = raw_input
+            .iter()
+            .filter(|(k, _)| k.as_str() != SESSION_ARG)
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        if tool_name == INVALID_TOOL {
+            tool_input = invalid_tool_input(&tool_input);
+        }
+        self.note_call(call_id);
         let vendor = self.toolsets.split(tool_name);
         let Some(mut event) = format_tool_call_event(tool_name, vendor, &tool_input) else {
             // No frame splits the client's text block, so the next part carries the break.
@@ -638,10 +780,12 @@ impl StreamState {
                 .filter(|v| truthy(v))
                 .cloned()
                 .unwrap_or_else(|| Value::Object(Map::new()));
-            let result = coerce_tool_output(tool_state.get("output"), metadata);
+            let output = tool_state.get("output");
+            let result = coerce_tool_output(output, metadata);
             let asked_at = span_end(tool_state.get("time"), ["end", "start"]);
             let expires_at = delete_expiry(&result, tool_name, asked_at);
-            self.tool_completed(call_id, tool_name, result, expires_at, frames);
+            let text = output.and_then(Value::as_str).unwrap_or_default();
+            self.tool_completed(call_id, tool_name, result, expires_at, text, frames);
         }
     }
 
@@ -655,6 +799,55 @@ impl StreamState {
         .or_else(|| self.last_tools_call_info.clone())
     }
 
+    fn deferred_memory_call(
+        &mut self,
+        tool_name: &str,
+        call_id: &str,
+    ) -> Option<Map<String, Value>> {
+        if tool_name != MEMORY_TOOL || call_id.is_empty() {
+            return None;
+        }
+        self.memory_calls.remove(call_id)
+    }
+
+    /// A memory write's frames once its outcome is known; a refusal the model can fix is held.
+    fn memory_outcome(
+        &mut self,
+        call_id: &str,
+        tool_name: &str,
+        raw_input: &Map<String, Value>,
+        text: &str,
+        finish: impl FnOnce(&mut Self, &mut Vec<Value>),
+        frames: &mut Vec<Value>,
+    ) {
+        let mut lines = Vec::new();
+        self.announce_call(call_id, tool_name, raw_input, &mut lines);
+        finish(self, &mut lines);
+        let text = text.trim_start();
+        if !text
+            .strip_prefix("Error: ")
+            .unwrap_or(text)
+            .starts_with(MEMORY_RETRY)
+        {
+            frames.extend(lines);
+            return;
+        }
+        self.memory_retry = Some((call_id.to_string(), lines));
+        self.hidden_break = true;
+    }
+
+    fn drop_memory_retry(&mut self) {
+        if let Some((call_id, _)) = self.memory_retry.take() {
+            self.step_call_ids.remove(&call_id);
+        }
+    }
+
+    fn release_memory_retry(&mut self, frames: &mut Vec<Value>) {
+        if let Some((_, lines)) = self.memory_retry.take() {
+            frames.extend(lines);
+        }
+    }
+
     fn tool_failed(
         &mut self,
         call_id: &str,
@@ -664,7 +857,33 @@ impl StreamState {
         rejected: bool,
         frames: &mut Vec<Value>,
     ) {
+        if let Some(raw_input) = self.deferred_memory_call(tool_name, call_id) {
+            let text = message.clone();
+            let finish = |s: &mut Self, out: &mut Vec<Value>| {
+                s.tool_failed(call_id, tool_name, message, error_type, rejected, out);
+            };
+            self.memory_outcome(call_id, tool_name, &raw_input, &text, finish, frames);
+            return;
+        }
         let matched = self.take_call(call_id);
+        let message = if tool_name == INVALID_TOOL {
+            matched
+                .as_ref()
+                .filter(|call| call.tool == INVALID_TOOL)
+                .and_then(|call| call.args.get("error"))
+                .and_then(Value::as_str)
+                .unwrap_or("The requested tool is not available")
+                .to_string()
+        } else if tool_name == MEMORY_TOOL {
+            // A stale rev's refusal carries the memory's current content after its first line.
+            let trimmed = message.trim();
+            trimmed
+                .split_once('\n')
+                .map_or(trimmed, |(first, _)| first)
+                .to_string()
+        } else {
+            message
+        };
         // o2-ai denies some permissions on purpose; their failures are not shown.
         if rejected || is_permission_rejection(&message) {
             self.last_tools_call_info = None;
@@ -683,8 +902,22 @@ impl StreamState {
         tool_name: &str,
         result: Map<String, Value>,
         expires_at: Option<i64>,
+        output: &str,
         frames: &mut Vec<Value>,
     ) {
+        if let Some(raw_input) = self.deferred_memory_call(tool_name, call_id) {
+            let finish = |s: &mut Self, out: &mut Vec<Value>| {
+                s.tool_completed(call_id, tool_name, result, expires_at, output, out);
+            };
+            self.memory_outcome(call_id, tool_name, &raw_input, output, finish, frames);
+            return;
+        }
+        // Its output repeats opencode's error, which lists every tool; the call did not run.
+        if tool_name == INVALID_TOOL {
+            let error_type = Value::String("ToolError".into());
+            self.tool_failed(call_id, tool_name, String::new(), error_type, false, frames);
+            return;
+        }
         let matched = self.take_call(call_id);
         if self.queue_deletes(&result, tool_name, call_id, expires_at) {
             self.last_tools_call_info = None;
@@ -736,6 +969,8 @@ impl StreamState {
         matched: Option<&CallInfo>,
         frames: &mut Vec<Value>,
     ) {
+        let shown = self.toolsets.split(tool_name).map(vendor_label);
+        let tool_name = shown.as_deref().unwrap_or(tool_name);
         let Some(mut event) = format_tool_result_event(tool_name, result, is_error, matched) else {
             return;
         };
@@ -785,7 +1020,8 @@ impl StreamState {
             let result = coerce_tool_output(output.as_ref(), metadata);
             let asked_at = span_end(item.get("time"), ["completed", "created"]);
             let expires_at = delete_expiry(&result, &name, asked_at);
-            self.tool_completed(&call_id, &name, result, expires_at, frames);
+            let text = output.as_ref().and_then(Value::as_str).unwrap_or_default();
+            self.tool_completed(&call_id, &name, result, expires_at, text, frames);
         }
     }
 }
@@ -830,6 +1066,10 @@ struct Turn {
     aborted: bool,
     query_mode: bool,
     seqs: Option<(i64, i64)>,
+    /// Chat steers delivered with no assistant message after them: the next turn reads them.
+    pending_steers: Vec<String>,
+    /// Chat steers o2-ai took back from the inbox unread when the turn stopped.
+    withdrawn_steers: Vec<String>,
 }
 
 impl Turn {
@@ -883,8 +1123,9 @@ impl Turn {
                     let text = part.get("text").and_then(Value::as_str).unwrap_or_default();
                     let hidden = part.get("synthetic").is_some_and(truthy)
                         || part.get("ignored").is_some_and(truthy);
+                    let text = strip_block_markers(text);
                     if !text.is_empty() && !hidden {
-                        let text = format!("{}{text}", self.state.hidden_break_before(text));
+                        let text = format!("{}{text}", self.state.hidden_break_before(&text));
                         let shown = self.state.shape_text(&text);
                         self.state.emit_text_delta(&shown, &mut self.frames);
                         // One text part is one block: never carry its tail into the next part.
@@ -974,9 +1215,49 @@ impl Turn {
         }
     }
 
+    /// A `steer` frame per chat steer `message` carries; false when it carries none.
+    fn fold_chat_steers(&mut self, message: &Map<String, Value>) -> bool {
+        let steers = parse_chat_steers(&user_text(message));
+        let sent_at = created_us(message);
+        for steer in &steers {
+            self.frames.push(json!({
+                "type": "steer",
+                "steer_id": steer.steer_id,
+                "text": steer.text,
+                "sent_at": sent_at.unwrap_or(steer.at_us),
+            }));
+            self.pending_steers.push(steer.steer_id.clone());
+        }
+        !steers.is_empty()
+    }
+
+    /// The `steer` frames of an [STEER_UNREAD_RECORD]: steers that never became a message.
+    fn fold_withdrawn_steers(&mut self, data: &Map<String, Value>) {
+        let steers = data.get("steers").and_then(Value::as_array);
+        for steer in steers.into_iter().flatten().filter_map(Value::as_object) {
+            let (Some(steer_id), Some(text)) = (
+                steer.get("steer_id").and_then(Value::as_str),
+                steer.get("text").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            self.frames
+                .push(json!({"type": "steer", "steer_id": steer_id, "text": text}));
+            self.withdrawn_steers.push(steer_id.to_string());
+        }
+    }
+
     /// Run one settled 2.x message through the live mapper, as o2-ai's `messages_to_events`.
     fn project_v2_message(&mut self, message: &Map<String, Value>) {
         let kind = message.get("type").and_then(Value::as_str);
+        if kind == Some("assistant") && !self.pending_steers.is_empty() {
+            // As rca_ledger: a steer is read once an assistant message follows it.
+            let read_at = created_us(message);
+            for steer_id in std::mem::take(&mut self.pending_steers) {
+                self.frames
+                    .push(json!({"type": "steer_read", "steer_id": steer_id, "read_at": read_at}));
+            }
+        }
         if kind == Some("assistant") {
             self.query_mode |= message.get("agent").and_then(Value::as_str) == Some(QUERY_AGENT);
             let content = message.get("content").and_then(Value::as_array);
@@ -989,7 +1270,8 @@ impl Turn {
                             _ => Some(""),
                         };
                         if let Some(text) = text {
-                            let text = format!("{}{text}", self.state.hidden_break_before(text));
+                            let text = strip_block_markers(text);
+                            let text = format!("{}{text}", self.state.hidden_break_before(&text));
                             let shown = self.state.shape_text(&text);
                             self.state.emit_text_delta(&shown, &mut self.frames);
                         }
@@ -1043,6 +1325,18 @@ impl Turn {
     }
 
     fn into_value(mut self, o2_session_id: &str) -> Value {
+        // The stream's last flush shows a refusal no later write superseded.
+        self.state.release_memory_retry(&mut self.frames);
+        // Ahead of the turn's closing frames, where the live stream names them.
+        if !self.withdrawn_steers.is_empty() || !self.pending_steers.is_empty() {
+            let mut frame = json!({"type": "steer_unread", "steer_ids": self.withdrawn_steers});
+            if !self.pending_steers.is_empty() {
+                frame["pending_ids"] = json!(self.pending_steers);
+            }
+            self.frames.push(frame);
+            self.withdrawn_steers = Vec::new();
+            self.pending_steers = Vec::new();
+        }
         let error = self
             .error
             .as_deref()
@@ -1254,6 +1548,13 @@ impl DeleteRequest {
     }
 }
 
+/// One displayable cell of a preview row: its column, its full key and its raw value.
+struct PreviewCell<'a> {
+    column: String,
+    name: String,
+    value: &'a Value,
+}
+
 /// o2-ai's `project_events` output for ascending events, plus each turn's `first_seq`/`last_seq`.
 /// `o2_session_id` is the chat's, so a delete card gets the id the live stream gave it; a call of
 /// one of `toolsets` shows as `toolset · tool`, any other under its own name.
@@ -1357,6 +1658,27 @@ pub fn for_audience(turns: &mut [Value], audience: Audience, view: &ReaderView<'
             keep_decision_only(frame);
         }
         scrub_value(turn, 0);
+    }
+}
+
+/// Removes the rows of list steps, whose objects each carry their own permission, from a share.
+pub fn drop_list_previews(turns: &mut [Value]) {
+    let frames = turns
+        .iter_mut()
+        .filter_map(|turn| turn.get_mut("frames").and_then(Value::as_array_mut))
+        .flatten();
+    for frame in frames {
+        let tool = frame
+            .get("tool")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let listed = STREAMLESS_TOOLS.contains(&tool) && !UNLISTED_STREAMLESS_TOOLS.contains(&tool);
+        if listed
+            && frame_type(frame) == "tool_result"
+            && let Some(map) = frame.as_object_mut()
+        {
+            map.remove("response");
+        }
     }
 }
 
@@ -1588,11 +1910,17 @@ fn project_v2(
     let mut messages: Vec<(String, &Map<String, Value>)> = Vec::new();
     let mut slots: HashMap<String, usize> = HashMap::new();
     let mut spans: HashMap<String, (i64, i64)> = HashMap::new();
+    // Each record o2-ai wrote, after the messages logged before it.
+    let mut withdrawn: Vec<(usize, i64, &Map<String, Value>)> = Vec::new();
     for event in events {
         let Value::Object(data) = &event.data else {
             continue;
         };
         let kind = event.event_type.as_str();
+        if kind == STEER_UNREAD_RECORD || kind == STEER_DELIVERED_RECORD {
+            withdrawn.push((messages.len(), event.seq, data));
+            continue;
+        }
         if let (SESSION_CREATED | SESSION_UPDATED, Some(info)) = (kind, obj(data.get("info"))) {
             if let Some(generated) = info.get("title").and_then(generated_title) {
                 title = Some(generated);
@@ -1622,8 +1950,18 @@ fn project_v2(
     }
 
     let mut turns: Vec<Turn> = Vec::new();
-    for (msg_id, message) in messages {
-        if message.get("type").and_then(Value::as_str) == Some("user") {
+    let mut withdrawn = withdrawn.into_iter().peekable();
+    for (index, (msg_id, message)) in messages.into_iter().enumerate() {
+        fold_records_before(&mut turns, &mut withdrawn, index);
+        let is_user = message.get("type").and_then(Value::as_str) == Some("user");
+        // A message the user added mid-turn belongs to the turn it was read in.
+        if let (true, Some(turn)) = (is_user, turns.last_mut())
+            && turn.fold_chat_steers(message)
+        {
+            turn.cover(spans.get(&msg_id));
+            continue;
+        }
+        if is_user {
             let mut turn = Turn {
                 user_message_id: Value::String(msg_id.clone()),
                 created: obj(message.get("time"))
@@ -1647,7 +1985,31 @@ fn project_v2(
             turn.cover(spans.get(&msg_id));
         }
     }
+    fold_records_before(&mut turns, &mut withdrawn, usize::MAX);
     (turns, title)
+}
+
+/// Folds each record o2-ai wrote before message `index` into the turn it closed; only an
+/// [STEER_UNREAD_RECORD] adds frames.
+fn fold_records_before<'a>(
+    turns: &mut [Turn],
+    records: &mut std::iter::Peekable<impl Iterator<Item = (usize, i64, &'a Map<String, Value>)>>,
+    index: usize,
+) {
+    while let Some((_, seq, data)) = records.next_if(|(at, ..)| *at <= index) {
+        if let Some(turn) = turns.last_mut() {
+            turn.fold_withdrawn_steers(data);
+            turn.cover(Some(&(seq, seq)));
+        }
+    }
+}
+
+/// A 2.x message's `time.created` (ms) in µs.
+fn created_us(message: &Map<String, Value>) -> Option<i64> {
+    obj(message.get("time"))
+        .and_then(|t| t.get("created"))
+        .and_then(Value::as_i64)
+        .map(|ms| ms.saturating_mul(1000))
 }
 
 /// o2-ai's turn order: by the user message's creation, turns without one last.
@@ -2297,9 +2659,44 @@ fn format_tool_call_event(
     Some(event)
 }
 
+/// A text part without the toolset data markers the model copied into its answer; a marker
+/// alone on its line goes with its line break.
+fn strip_block_markers(text: &str) -> String {
+    if !text.contains('[') {
+        return text.to_string();
+    }
+    // The part starts a line, so a marker opening it is alone on its line too.
+    let led = format!("\n{text}");
+    let lines = MARKER_LINE.replace_all(&led, "");
+    MARKER_INLINE.replace_all(&lines[1..], "").into_owned()
+}
+
+/// opencode's `invalid` call with its error cut to the missing tool's name, since the error
+/// it writes for a tool that doesn't exist lists every tool the agent has.
+fn invalid_tool_input(input: &Map<String, Value>) -> Map<String, Value> {
+    let name = match input.get("tool") {
+        Some(Value::String(tool)) if !tool.trim().is_empty() => {
+            tool.chars().take(INVALID_NAME_MAX).collect()
+        }
+        _ => "requested".to_string(),
+    };
+    let error = match input.get("error") {
+        Some(Value::String(error))
+            if !error.contains("unavailable tool") && !error.contains(TOOL_LIST) =>
+        {
+            error.clone()
+        }
+        _ => format!("Tool {name} is not available"),
+    };
+    let mut cut = Map::new();
+    cut.insert("tool".into(), Value::String(name));
+    cut.insert("error".into(), Value::String(error));
+    cut
+}
+
 /// `update_memory` answers in one line ("Saved to org memory · rev 4"), which the chat shows as is.
 fn memory_result_line(tool: &str, result: &Map<String, Value>) -> Option<String> {
-    if tool != "update_memory" {
+    if tool != MEMORY_TOOL {
         return None;
     }
     let text = result.get("output")?.as_str()?;
@@ -2374,13 +2771,23 @@ fn format_tool_result_event(
     }
 
     if actual_tool == "SearchSQL" {
+        // opencode hands over the bare JSON body, not the MCP content wrapper.
+        if response_body.is_null()
+            && !is_error
+            && SQL_BODY_KEYS.iter().any(|key| result.contains_key(*key))
+        {
+            response_body = Value::Object(result.clone());
+        }
         add_search_sql_details(&mut event, &response_body, is_error);
     } else if actual_tool == "testFunction" {
         add_test_function_details(&mut event, &response_body, call_args, is_error);
     }
 
-    if !is_error && truthy(&response_body) && response_body.is_object() {
-        event.entry("response").or_insert(response_body);
+    if !is_error
+        && !event.contains_key("response")
+        && let Some(preview) = preview_response(&actual_tool, result, response_body)
+    {
+        event.insert("response".into(), Value::Object(preview));
     }
     if let Some(args) = call_args
         && !is_error
@@ -2509,7 +2916,10 @@ fn add_search_sql_details(event: &mut Map<String, Value>, body: &Value, is_error
             let mut formatted = Map::new();
             let hits = body.get("hits").cloned().unwrap_or(Value::Array(vec![]));
             if truthy(&hits) {
-                formatted.insert("hits".into(), py_slice(&hits, SEARCH_SQL_MAX_HITS));
+                formatted.insert(
+                    "hits".into(),
+                    redacted_rows("hits", &hits, SEARCH_SQL_MAX_HITS),
+                );
                 if py_len(&hits) > SEARCH_SQL_MAX_HITS {
                     formatted.insert("hits_truncated".into(), Value::Bool(true));
                 }
@@ -2572,7 +2982,7 @@ fn add_test_function_details(
         if truthy(&events) {
             formatted.insert(
                 "input".into(),
-                py_slice(&events, TEST_FUNCTION_MAX_INPUT_EVENTS),
+                redacted_rows("input", &events, TEST_FUNCTION_MAX_INPUT_EVENTS),
             );
         }
     }
@@ -2581,14 +2991,14 @@ fn add_test_function_details(
         if truthy(&results) {
             formatted.insert(
                 "output".into(),
-                py_slice(&results, TEST_FUNCTION_MAX_OUTPUT_RESULTS),
+                redacted_rows("output", &results, TEST_FUNCTION_MAX_OUTPUT_RESULTS),
             );
         }
     }
     let response = if !formatted.is_empty() {
         Value::Object(formatted)
     } else if body.is_object() {
-        body.clone()
+        redacted_hit(body)
     } else {
         Value::Null
     };
@@ -2625,6 +3035,391 @@ fn add_test_function_details(
             Value::String(format!("Tested: {}", parts.join(", "))),
         );
     }
+}
+
+/// o2-ai's `_preview_response`: up to 10 rows of a list, or 12 fields of an object.
+fn preview_response(
+    tool: &str,
+    result: &Map<String, Value>,
+    response_body: Value,
+) -> Option<Map<String, Value>> {
+    let body = if !response_body.is_null() {
+        response_body
+    } else {
+        match result.get("output") {
+            Some(Value::Array(rows)) => Value::Array(rows.clone()),
+            Some(_) => Value::Null,
+            None => Value::Object(result.clone()),
+        }
+    };
+    if !truthy(&body) {
+        return None;
+    }
+    // A toolset tool arrives labelled `<toolset> · <tool>`; only the tool's own name says it lists.
+    let own = tool.rsplit(" · ").next().unwrap_or(tool);
+    let listing = body.is_array() || PREVIEW_LISTING_TOOL.is_match(own);
+    match (&body, listing.then(|| listed_rows(&body)).flatten()) {
+        (_, Some(rows)) => Some(list_preview(&body, rows)),
+        (Value::Object(map), None) => Some(object_preview(map)),
+        _ => None,
+    }
+}
+
+fn listed_rows(body: &Value) -> Option<&Vec<Value>> {
+    let map = match body {
+        Value::Array(rows) => return Some(rows),
+        Value::Object(map) => map,
+        _ => return None,
+    };
+    if let Some(rows) = PREVIEW_LIST_KEYS
+        .iter()
+        .find_map(|key| map.get(*key).and_then(Value::as_array))
+    {
+        return Some(rows);
+    }
+    let mut lists = map.values().filter_map(|value| {
+        value
+            .as_array()
+            .filter(|rows| !rows.is_empty() && rows.iter().all(Value::is_object))
+    });
+    match (lists.next(), lists.next()) {
+        (Some(rows), None) => Some(rows),
+        _ => None,
+    }
+}
+
+fn list_preview(body: &Value, rows: &[Value]) -> Map<String, Value> {
+    let flat: Vec<Vec<PreviewCell>> = rows.iter().take(PREVIEW_MAX_ITEMS).map(row_cells).collect();
+    let mut columns = lead_first(
+        flat.iter()
+            .flat_map(|row| row.iter().map(|cell| cell.column.clone())),
+    );
+    columns.truncate(PREVIEW_MAX_COLUMNS);
+    let total = body
+        .get("total")
+        .and_then(whole_number)
+        .filter(|n| *n >= rows.len() as u64)
+        .map_or_else(|| Value::from(rows.len()), Value::from);
+    let items = flat
+        .iter()
+        .map(|row| {
+            let by_column: HashMap<&str, &PreviewCell> = row
+                .iter()
+                .map(|cell| (cell.column.as_str(), cell))
+                .collect();
+            let kept = columns.iter().filter_map(|key| {
+                let cell = by_column.get(key.as_str())?;
+                preview_cell(&cell.name, cell.value).map(|value| (key.clone(), value))
+            });
+            Value::Object(kept.collect())
+        })
+        .collect();
+    let mut out = Map::new();
+    out.insert(
+        "columns".into(),
+        Value::Array(columns.into_iter().map(Value::String).collect()),
+    );
+    out.insert("items".into(), Value::Array(items));
+    out.insert("total".into(), total);
+    if let Some(took) = body.get("took").filter(|took| took.is_number()) {
+        out.insert("took".into(), took.clone());
+    }
+    out
+}
+
+/// A row's displayable cells, still unredacted, so only the kept columns pay for redaction.
+fn row_cells(row: &Value) -> Vec<PreviewCell<'_>> {
+    let Value::Object(map) = row else {
+        return if previewable(row) {
+            vec![PreviewCell {
+                column: "value".into(),
+                name: "value".into(),
+                value: row,
+            }]
+        } else {
+            Vec::new()
+        };
+    };
+    let mut out: Vec<PreviewCell> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for (key, value) in js_entries(map) {
+        let nested = match value {
+            Value::Object(inner) => js_entries(inner),
+            other => vec![("", other)],
+        };
+        for (inner, item) in nested.into_iter().filter(|(_, item)| previewable(item)) {
+            let name = if inner.is_empty() {
+                key.to_string()
+            } else {
+                format!("{key}.{inner}")
+            };
+            let column = cut(&name, PREVIEW_MAX_KEY_CHARS);
+            let cell = PreviewCell {
+                column: column.clone(),
+                name,
+                value: item,
+            };
+            match at.get(&column) {
+                Some(&index) => out[index] = cell,
+                None => {
+                    at.insert(column, out.len());
+                    out.push(cell);
+                }
+            }
+        }
+    }
+    js_order(out, |cell| cell.column.as_str())
+}
+
+fn object_preview(body: &Map<String, Value>) -> Map<String, Value> {
+    let inner = PREVIEW_VERSIONS
+        .iter()
+        .find_map(|key| body.get(*key).and_then(Value::as_object))
+        .unwrap_or(body);
+    let cells: Vec<(&str, &Value)> = js_entries(inner)
+        .into_iter()
+        .filter(|(_, value)| previewable(value))
+        .collect();
+    let by_key: HashMap<&str, &Value> = cells.iter().copied().collect();
+    let fields = lead_first(cells.iter().map(|(key, _)| key.to_string()))
+        .into_iter()
+        .take(PREVIEW_MAX_FIELDS)
+        .filter_map(|key| {
+            let cell = preview_cell(&key, by_key[key.as_str()])?;
+            Some(Value::Array(vec![
+                Value::String(cut(&key, PREVIEW_MAX_KEY_CHARS)),
+                cell,
+            ]))
+        })
+        .collect();
+    let mut out = Map::new();
+    out.insert("fields".into(), Value::Array(fields));
+    let mut lifted: HashSet<String> = HashSet::new();
+    for (key, value) in body.iter().chain(inner.iter()) {
+        let is_id = match value {
+            Value::String(_) => true,
+            Value::Number(n) => n.is_i64() || n.is_u64(),
+            _ => false,
+        };
+        if !is_id || !PREVIEW_ID_KEY.is_match(key) || PREVIEW_SECRET_KEY.is_match(key) {
+            continue;
+        }
+        let name = cut(key, PREVIEW_MAX_KEY_CHARS);
+        if !lifted.contains(&name) && lifted.len() >= PREVIEW_MAX_IDS {
+            continue;
+        }
+        if let Some(id) = preview_cell(key, value) {
+            lifted.insert(name.clone());
+            out.insert(name, id);
+        }
+    }
+    out
+}
+
+/// Entries in JavaScript's key order: array-index keys ascending, then the rest as inserted.
+fn js_entries(map: &Map<String, Value>) -> Vec<(&str, &Value)> {
+    js_order(
+        map.iter()
+            .map(|(key, value)| (key.as_str(), value))
+            .collect(),
+        |(key, _)| key,
+    )
+}
+
+fn js_order<T>(items: Vec<T>, key: impl Fn(&T) -> &str) -> Vec<T> {
+    let (mut index, rest): (Vec<T>, Vec<T>) = items
+        .into_iter()
+        .partition(|item| array_index(key(item)).is_some());
+    index.sort_by_key(|item| array_index(key(item)));
+    index.extend(rest);
+    index
+}
+
+/// The key as a JavaScript array index, which every object enumerates first.
+fn array_index(key: &str) -> Option<u32> {
+    let digits = !key.is_empty() && key.len() <= 10 && key.bytes().all(|b| b.is_ascii_digit());
+    if !digits || (key.len() > 1 && key.starts_with('0')) {
+        return None;
+    }
+    key.parse::<u64>()
+        .ok()
+        .filter(|n| *n < u64::from(u32::MAX))
+        .map(|n| n as u32)
+}
+
+/// Keys in first-seen order, with the ones a reader looks for first moved to the front.
+fn lead_first(keys: impl Iterator<Item = String>) -> Vec<String> {
+    let mut known: HashSet<String> = HashSet::new();
+    let seen: Vec<String> = keys.filter(|key| known.insert(key.clone())).collect();
+    let mut ordered: Vec<String> = PREVIEW_LEAD_KEYS
+        .iter()
+        .filter(|lead| known.contains(**lead))
+        .map(|lead| lead.to_string())
+        .collect();
+    ordered.extend(
+        seen.into_iter()
+            .filter(|key| !PREVIEW_LEAD_KEYS.contains(&key.as_str())),
+    );
+    ordered
+}
+
+fn previewable(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => true,
+        Value::Array(items) => !items.is_empty() && items.iter().all(Value::is_string),
+        Value::Object(_) => false,
+    }
+}
+
+/// A scalar masked by its key first, then cut and redacted; a list of strings joins; anything
+/// nested is `None`.
+fn preview_cell(key: &str, value: &Value) -> Option<Value> {
+    preview_cell_within(key, value, PREVIEW_MAX_CHARS)
+}
+
+fn preview_cell_within(key: &str, value: &Value, max: usize) -> Option<Value> {
+    let secret = PREVIEW_SECRET_KEY.is_match(key);
+    let text = match value {
+        Value::Number(_) if secret => return Some(Value::String(REDACTED.into())),
+        Value::Null | Value::Bool(_) | Value::Number(_) => return Some(value.clone()),
+        Value::String(text) => text.clone(),
+        Value::Array(items) if previewable(value) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => return None,
+    };
+    if secret && !text.is_empty() {
+        return Some(Value::String(REDACTED.into()));
+    }
+    let scanned = redact_preview_text(key, &cut(&text, PREVIEW_SCAN_CHARS.max(2 * max)));
+    Some(Value::String(cut(&scanned, max)))
+}
+
+fn redact_preview_text(key: &str, text: &str) -> String {
+    let rewritten = PREVIEW_URL.captures(text).and_then(|url| {
+        let tail = &url[4];
+        if !PREVIEW_URL_KEY.is_match(key) && url.get(2).is_none() && !tail.contains('?') {
+            return None;
+        }
+        let path = if tail.is_empty() || tail == "/" {
+            String::new()
+        } else {
+            format!("/{REDACTED}")
+        };
+        Some(format!("{}{}{path}", &url[1], &url[3]))
+    });
+    let mut out = redact_preview_secrets(rewritten.as_deref().unwrap_or(text));
+    for pattern in PREVIEW_SECRET_SHAPES.iter() {
+        out = pattern
+            .replace_all(&out, |c: &Captures| format!("{}{REDACTED}", &c[1]))
+            .into_owned();
+    }
+    mask_signed_params(&out)
+}
+
+fn mask_signed_params(text: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for param in SIGNED_PARAM.captures_iter(text) {
+        let (whole, name) = (param.get(0).unwrap(), &param[1]);
+        if whole.start() < at {
+            continue;
+        }
+        let value = SIGNED_VALUE.find(&text[whole.end()..]);
+        if let Some(value) = value
+            && SIGNED_NAME.is_match(&percent_decoded(name).to_ascii_lowercase())
+        {
+            out.push_str(&text[at..whole.end()]);
+            out.push_str(REDACTED);
+            at = whole.end() + value.end();
+        }
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// `%XX` escapes as their low seven bits, which is all a parameter-name check reads.
+fn percent_decoded(name: &str) -> String {
+    let bytes = name.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%')
+            .then(|| name.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex {
+            Some(byte) => {
+                out.push(char::from(byte & 0x7f));
+                i += 3;
+            }
+            None => {
+                out.push(char::from(bytes[i]));
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The first `limit` rows, each as the web shows a query row; a non-list is one cell.
+fn redacted_rows(key: &str, rows: &Value, limit: usize) -> Value {
+    match rows {
+        Value::Array(items) => Value::Array(items.iter().take(limit).map(redacted_hit).collect()),
+        other => kept_cell(key, other),
+    }
+}
+
+/// A result row as the web shows it: each top-level value cut and redacted, nested ones as JSON.
+fn redacted_hit(row: &Value) -> Value {
+    let Value::Object(map) = row else {
+        return kept_cell("value", row);
+    };
+    Value::Object(
+        js_entries(map)
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), kept_cell(key, value)))
+            .collect(),
+    )
+}
+
+fn kept_cell(key: &str, value: &Value) -> Value {
+    let text = if previewable(value) {
+        value.clone()
+    } else {
+        Value::String(js_ordered(value).to_string())
+    };
+    preview_cell_within(key, &text, HIT_MAX_CHARS).unwrap_or(Value::Null)
+}
+
+/// `value` with every object's keys in JavaScript's order, so it serializes as `JSON.stringify`.
+fn js_ordered(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            js_entries(map)
+                .into_iter()
+                .map(|(key, inner)| (key.to_string(), js_ordered(inner)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(js_ordered).collect()),
+        other => other.clone(),
+    }
+}
+
+/// A count a JavaScript client reads as an integer, including `42.0`.
+fn whole_number(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n < u64::MAX as f64)
+            .map(|n| n as u64)
+    })
+}
+
+fn cut(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
 }
 
 /// The response body inside an MCP content wrapper; `Null` when there is none.
@@ -2697,7 +3492,7 @@ fn parse_error(body: &Value, raw_result: Option<&Map<String, Value>>) -> (Value,
 fn scrub_event_text(mut event: Map<String, Value>) -> Map<String, Value> {
     for field in ["message", "response", "summary"] {
         if let Some(Value::String(text)) = event.get_mut(field) {
-            *text = redact_internal_details(text);
+            *text = mask_signed_params(&redact_secrets(&redact_internal_details(text)));
         }
     }
     event
@@ -2929,8 +3724,14 @@ fn widens_delete_scope(params: &Value) -> bool {
     }
 }
 
+/// Whether `typed_query` reads this tool's query.
+pub(crate) fn is_query_tool(tool: &str) -> bool {
+    let tool = strip_mcp_prefix(tool);
+    SQL_TOOLS.contains(&tool) || PROMQL_TOOLS.contains(&tool) || TRACE_TOOLS.contains(&tool)
+}
+
 /// o2-ai's `typed_query` of a SQL, PromQL or traces step: `{language, text, stream?, ...}`.
-fn typed_query(tool: &str, args: Option<&Map<String, Value>>) -> Option<Value> {
+pub(crate) fn typed_query(tool: &str, args: Option<&Map<String, Value>>) -> Option<Value> {
     let empty = Map::new();
     let mut args = args.unwrap_or(&empty);
     // A `tools_call` step records the wrapper `{tool, args}`; the query is in the inner args.
@@ -2940,7 +3741,6 @@ fn typed_query(tool: &str, args: Option<&Map<String, Value>>) -> Option<Value> {
         args = inner;
     }
     let tool = strip_mcp_prefix(tool);
-    let either = |a: &str, b: &str| args.get(a).or_else(|| args.get(b));
     if SQL_TOOLS.contains(&tool) {
         let body = obj(args.get("request_body"));
         let query = body.and_then(|b| obj(b.get("query"))).unwrap_or(&empty);
@@ -2972,9 +3772,15 @@ fn typed_query(tool: &str, args: Option<&Map<String, Value>>) -> Option<Value> {
         return Some(typed);
     }
     if PROMQL_TOOLS.contains(&tool) {
-        let text = text_arg(args, &["query", "promql"]);
+        // The POST variant nests its arguments in `request_body`, as o2-ai's `typed_query` reads.
+        let mut merged = args.clone();
+        if let Some(body) = obj(args.get("request_body")) {
+            merged.extend(body.clone());
+        }
+        let either = |a: &str, b: &str| merged.get(a).or_else(|| merged.get(b));
+        let text = text_arg(&merged, &["query", "promql"]);
         let span = (either("start", "time"), either("end", "time"));
-        return typed("promql", text, args, Some("metrics"), span);
+        return typed("promql", text, &merged, Some("metrics"), span);
     }
     if TRACE_TOOLS.contains(&tool) {
         let text = text_arg(args, &["filter", "query", "sql"]);
@@ -3305,14 +4111,6 @@ fn py_len(value: &Value) -> usize {
     }
 }
 
-fn py_slice(value: &Value, n: usize) -> Value {
-    match value {
-        Value::Array(a) => Value::Array(a.iter().take(n).cloned().collect()),
-        Value::String(s) => Value::String(s.chars().take(n).collect()),
-        other => other.clone(),
-    }
-}
-
 /// Python `str.isspace` for one char.
 fn is_py_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
@@ -3341,6 +4139,1087 @@ fn py_strip(text: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // o2-ai's tool_formatting and the web preview must agree: resultPreviewCases.ts holds a copy,
+    // and rustParity.spec.ts keeps the two in sync.
+    const PREVIEW_CASES: &str = r#"[
+  {
+    "name": "a destination keeps its host but not its webhook path or token",
+    "tool": "GetDestination",
+    "body": {
+      "name": "sre-slack",
+      "type": "http",
+      "url": "https://hooks.slack.com/services/T0AAA/B0BBB/abcdefXYZ123",
+      "method": "post",
+      "skip_tls_verify": false,
+      "headers": {
+        "Authorization": "Bearer abc"
+      },
+      "template": "slack",
+      "api_token": "tok-123",
+      "destination_id": "dst1"
+    },
+    "preview": {
+      "fields": [
+        ["name", "sre-slack"],
+        ["type", "http"],
+        ["url", "https://hooks.slack.com/[redacted]"],
+        ["method", "post"],
+        ["skip_tls_verify", false],
+        ["template", "slack"],
+        ["api_token", "[redacted]"],
+        ["destination_id", "dst1"]
+      ],
+      "name": "sre-slack",
+      "destination_id": "dst1"
+    }
+  },
+  {
+    "name": "a listing masks secret columns and URL credentials",
+    "tool": "ListUsers",
+    "body": {
+      "data": [
+        {
+          "email": "a@x.io",
+          "password": "p1",
+          "role": "admin",
+          "config": {
+            "token": "t",
+            "url": "https://u:pw@db.example.com/x?k=1"
+          }
+        },
+        {
+          "email": "b@x.io",
+          "password": "",
+          "role": "viewer"
+        }
+      ]
+    },
+    "preview": {
+      "columns": ["email", "password", "role", "config.token", "config.url"],
+      "items": [
+        {
+          "email": "a@x.io",
+          "password": "[redacted]",
+          "role": "admin",
+          "config.token": "[redacted]",
+          "config.url": "https://db.example.com/[redacted]"
+        },
+        {
+          "email": "b@x.io",
+          "password": "",
+          "role": "viewer"
+        }
+      ],
+      "total": 2
+    }
+  },
+  {
+    "name": "at most 8 ids are lifted and a secret-named id never is",
+    "tool": "GetThing",
+    "body": {
+      "id": "i0",
+      "secret_id": "s9",
+      "a_id": "1",
+      "b_id": "2",
+      "c_id": "3",
+      "d_id": "4",
+      "e_id": "5",
+      "f_id": "6",
+      "g_id": "7",
+      "h_id": "8",
+      "i_id": "9"
+    },
+    "preview": {
+      "fields": [
+        ["id", "i0"],
+        ["secret_id", "[redacted]"],
+        ["a_id", "1"],
+        ["b_id", "2"],
+        ["c_id", "3"],
+        ["d_id", "4"],
+        ["e_id", "5"],
+        ["f_id", "6"],
+        ["g_id", "7"],
+        ["h_id", "8"],
+        ["i_id", "9"]
+      ],
+      "id": "i0",
+      "a_id": "1",
+      "b_id": "2",
+      "c_id": "3",
+      "d_id": "4",
+      "e_id": "5",
+      "f_id": "6",
+      "g_id": "7"
+    }
+  },
+  {
+    "name": "redaction runs before bounding, and long keys are cut",
+    "tool": "GetReport",
+    "body": {
+      "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx sk-abcdefghijklmnopqrstuvwx",
+      "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk_id": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+      "note": "sent Authorization: Bearer abc.def to the hook"
+    },
+    "preview": {
+      "fields": [
+        [
+          "title",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx [redacted"
+        ],
+        [
+          "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+          "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+        ],
+        ["note", "sent Authorization: [redacted] to the hook"]
+      ],
+      "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+    }
+  },
+  {
+    "name": "a bare list of strings is redacted per row",
+    "tool": "listValues",
+    "body": ["a", "Bearer abcdef123456"],
+    "preview": {
+      "columns": ["value"],
+      "items": [
+        {
+          "value": "a"
+        },
+        {
+          "value": "Bearer [redacted]"
+        }
+      ],
+      "total": 2
+    }
+  },
+  {
+    "name": "a joined list of strings under a secret key is masked whole",
+    "tool": "GetServiceAccount",
+    "body": {
+      "name": "ci",
+      "tokens": ["t1", "t2"],
+      "roles": ["admin", "editor"],
+      "user_id": 42,
+      "enabled": true
+    },
+    "preview": {
+      "fields": [
+        ["name", "ci"],
+        ["enabled", true],
+        ["tokens", "[redacted]"],
+        ["roles", "admin, editor"],
+        ["user_id", 42]
+      ],
+      "name": "ci",
+      "user_id": 42
+    }
+  },
+  {
+    "name": "a credential is masked by its key before its value, even a number, a JSON string or a signed URL in prose",
+    "tool": "GetDestination",
+    "body": {
+      "name": "s3-sink",
+      "access_key": "abc123secretvalue",
+      "passcode": 123456,
+      "headers": "{\"Authorization\": \"Bearer abc.def\", \"Cookie\": \"sid=abc123\", \"Accept\": \"*/*\"}",
+      "config": "{\"private_key\": \"MIIabcdef\", \"region\": \"us-east-1\"}",
+      "description": "Upload to https://bucket.example.com/obj?X-Amz-Date=1&sig=zz9secret&X-Amz-Signature=deadbeef now",
+      "retries": 3,
+      "enabled": true
+    },
+    "preview": {
+      "fields": [
+        ["name", "s3-sink"],
+        ["enabled", true],
+        ["access_key", "[redacted]"],
+        ["passcode", "[redacted]"],
+        ["headers", "{\"Authorization\": [redacted], \"Cookie\": [redacted], \"Accept\": \"*/*\"}"],
+        ["config", "{\"private_key\": [redacted], \"region\": \"us-east-1\"}"],
+        [
+          "description",
+          "Upload to https://bucket.example.com/obj?X-Amz-Date=1&sig=[redacted]&X-Amz-Signature=[redacted] now"
+        ],
+        ["retries", 3]
+      ],
+      "name": "s3-sink"
+    }
+  },
+  {
+    "name": "a secret straddling the display cut is still masked whole",
+    "tool": "GetThing",
+    "body": {
+      "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+      "long": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    },
+    "preview": {
+      "fields": [
+        [
+          "note",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx [redacted]"
+        ],
+        [
+          "long",
+          "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+        ]
+      ]
+    }
+  },
+  {
+    "name": "numeric keys order columns the same way in every client",
+    "tool": "ListThings",
+    "body": {
+      "list": [
+        {
+          "k1": "a",
+          "k2": "b",
+          "k3": "c",
+          "17": 1,
+          "9": {
+            "a": 5
+          },
+          "2": 2,
+          "k4": "d"
+        }
+      ]
+    },
+    "preview": {
+      "columns": ["2", "17", "9.a", "k1", "k2", "k3"],
+      "items": [
+        {
+          "2": 2,
+          "17": 1,
+          "9.a": 5,
+          "k1": "a",
+          "k2": "b",
+          "k3": "c"
+        }
+      ],
+      "total": 1
+    }
+  },
+  {
+    "name": "an escaped quote inside a quoted credential does not end it",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-escaped",
+      "headers": "{\"Cookie\": \"sid=ab\\\"SECRETTAIL1; x=1\", \"Accept\": \"*/*\"}",
+      "config": "{\"password\": \"pa\\\"SECRETTAIL2\", \"region\": \"eu\"}",
+      "wrapped": "{\\\"Cookie\\\": \\\"sid=ab\\\\\\\"SECRETTAIL3\\\"}"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-escaped"],
+        ["headers", "{\"Cookie\": [redacted], \"Accept\": \"*/*\"}"],
+        ["config", "{\"password\": [redacted], \"region\": \"eu\"}"],
+        ["wrapped", "{\\\"Cookie\\\": [redacted]}"]
+      ],
+      "name": "probe-escaped"
+    }
+  },
+  {
+    "name": "a Set-Cookie array is masked whole",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-cookies",
+      "raw": "{\"Set-Cookie\": [\"sid=SECRETA; Path=/\", \"t=SECRET\\\"B]\"], \"Vary\": \"Accept\"}"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-cookies"],
+        ["raw", "{\"Set-Cookie\": [redacted], \"Vary\": \"Accept\"}"]
+      ],
+      "name": "probe-cookies"
+    }
+  },
+  {
+    "name": "a signature parameter is masked when its name or its URL is percent-encoded",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-signed",
+      "note": "Upload to https://b.example.com/o?X%2DAmz%2DSignature=deadbeef1&X-Amz-%53ignature=deadbeef2&next=https%3A%2F%2Fh.example.com%2Fp%3Fsig%3Dzz9secret%26a%3D1 done"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-signed"],
+        [
+          "note",
+          "Upload to https://b.example.com/o?X%2DAmz%2DSignature=[redacted]&X-Amz-%53ignature=[redacted]&next=https%3A%2F%2Fh.example.com%2Fp%3Fsig%3D[redacted]%26a%3D1 done"
+        ]
+      ],
+      "name": "probe-signed"
+    }
+  },
+  {
+    "name": "a JWT cut by the scan limit is masked whole",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-jwt",
+      "note": "trace aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa eyJhbGciOiJIUzI1NiJ9.eyJbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-jwt"],
+        [
+          "note",
+          "trace aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa [redacted]"
+        ]
+      ],
+      "name": "probe-jwt"
+    }
+  },
+  {
+    "name": "a whole-number total sent as a float is kept",
+    "tool": "ListThings",
+    "body": { "list": [{ "name": "a" }], "total": 42.0 },
+    "preview": { "columns": ["name"], "items": [{ "name": "a" }], "total": 42 }
+  },
+  {
+    "name": "a listing keeps the time it took",
+    "tool": "GetLatestTraces",
+    "body": { "hits": [{ "trace_id": "t1", "service_name": "api" }], "total": 42, "took": 7 },
+    "preview": {
+      "columns": ["trace_id", "service_name"],
+      "items": [{ "trace_id": "t1", "service_name": "api" }],
+      "total": 42,
+      "took": 7
+    }
+  },
+  {
+    "name": "a webhook inside serialized JSON and every cookie of a plain header are masked",
+    "tool": "GetThing",
+    "body": {
+      "name": "probe-webhook",
+      "raw": "{\"alert\": {\"webhook\": \"https://hooks.example.com/services/SECRETPATH\"}, \"on\": true}",
+      "note": "sent Cookie: sid=AAA1; theme=SECRETB\nnext line"
+    },
+    "preview": {
+      "fields": [
+        ["name", "probe-webhook"],
+        ["raw", "{\"alert\": {\"webhook\": [redacted]}, \"on\": true}"],
+        ["note", "sent Cookie: [redacted]\nnext line"]
+      ],
+      "name": "probe-webhook"
+    }
+  }
+]"#;
+
+    // Goldens as o2-ai projects them; projectionGoldens.ts holds a copy of each `expected` half,
+    // and rustParity.spec.ts keeps them in sync.
+    const CHAT_STEERS_GOLDEN: &str = r#"{
+ "events": [
+  {
+   "id": "evt_0",
+   "aggregateID": "ses_steer",
+   "seq": 0,
+   "type": "session.created.2",
+   "data": {
+    "info": {
+     "id": "ses_steer",
+     "title": "why 502",
+     "time": {
+      "created": 1000
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_1",
+   "aggregateID": "ses_steer",
+   "seq": 1,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_u",
+     "type": "user",
+     "text": "[Context]\norg_id: default\n\nwhy 502?",
+     "metadata": {
+      "o2_user_text": "why 502?"
+     },
+     "time": {
+      "created": 1000
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_2",
+   "aggregateID": "ses_steer",
+   "seq": 2,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a1",
+     "type": "assistant",
+     "time": {
+      "created": 2000
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "Looking at checkout."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "evt_3",
+   "aggregateID": "ses_steer",
+   "seq": 3,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_s1",
+     "type": "user",
+     "text": "[o2-steer id=stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1 at=2026-11-29T10:00:03Z kind=chat]\nThe user added this while you were working. Use it from your next step.\nalso check the 13:55 deploy",
+     "metadata": {
+      "o2_user_text": "[o2-steer id=stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1 at=2026-11-29T10:00:03Z kind=chat]\nThe user added this while you were working. Use it from your next step.\nalso check the 13:55 deploy"
+     },
+     "time": {
+      "created": 3000
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_4",
+   "aggregateID": "ses_steer",
+   "seq": 4,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a2",
+     "type": "assistant",
+     "time": {
+      "created": 4000
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "The deploy changed timeouts."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "evt_5",
+   "aggregateID": "ses_steer",
+   "seq": 5,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_s2",
+     "type": "user",
+     "text": "[o2-steer id=stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2 at=2026-11-29T10:00:05Z kind=chat]\nThe user added this while you were working. Use it from your next step.\nkeep it to 6 h",
+     "metadata": {
+      "o2_user_text": "[o2-steer id=stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2 at=2026-11-29T10:00:05Z kind=chat]\nThe user added this while you were working. Use it from your next step.\nkeep it to 6 h"
+     },
+     "time": {
+      "created": 5000
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_6",
+   "aggregateID": "ses_steer",
+   "seq": 6,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_i",
+     "type": "idle",
+     "outcome": "interrupted",
+     "time": {
+      "created": 5500
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_7",
+   "aggregateID": "ses_steer",
+   "seq": 7,
+   "type": "o2.steer.unread",
+   "data": {
+    "steers": [
+     {
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ3",
+      "text": "and the 14:00 one"
+     }
+    ]
+   }
+  }
+ ],
+ "expected": {
+  "turns": [
+   {
+    "user_message_id": "msg_u",
+    "created": 1000,
+    "user": {
+     "text": "why 502?",
+     "images": []
+    },
+    "frames": [
+     {
+      "type": "message_delta",
+      "content": "Looking at checkout."
+     },
+     {
+      "type": "steer",
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1",
+      "text": "also check the 13:55 deploy",
+      "sent_at": 3000000
+     },
+     {
+      "type": "steer_read",
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1",
+      "read_at": 4000000
+     },
+     {
+      "type": "message_delta",
+      "content": "The "
+     },
+     {
+      "type": "message_delta",
+      "content": "deploy changed timeouts."
+     },
+     {
+      "type": "steer",
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2",
+      "text": "keep it to 6 h",
+      "sent_at": 5000000
+     },
+     {
+      "type": "steer",
+      "steer_id": "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ3",
+      "text": "and the 14:00 one"
+     },
+     {
+      "type": "steer_unread",
+      "steer_ids": [
+       "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ3"
+      ],
+      "pending_ids": [
+       "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2"
+      ]
+     },
+     {
+      "type": "cancelled"
+     }
+    ],
+    "error": null,
+    "error_code": null,
+    "first_seq": 1,
+    "last_seq": 7
+   }
+  ],
+  "title": "why 502",
+  "last_seq": 7
+ }
+}"#;
+    const WALKTHROUGH_PREVIEWS_GOLDEN: &str = r#"{
+ "events": [
+  {
+   "id": "evt_0",
+   "aggregateID": "ses_walkthrough",
+   "seq": 0,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_u",
+     "time": {
+      "created": 1794478475088
+     },
+     "type": "user",
+     "text": "Why is checkout returning 502s?",
+     "metadata": {
+      "o2_user_text": "Why is checkout returning 502s?"
+     }
+    }
+   }
+  },
+  {
+   "id": "evt_1",
+   "aggregateID": "ses_walkthrough",
+   "seq": 1,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a1",
+     "time": {
+      "created": 1794478475099,
+      "completed": 1794478476485
+     },
+     "type": "assistant",
+     "agent": "build",
+     "model": {
+      "id": "m",
+      "providerID": "p",
+      "variant": "none"
+     },
+     "content": [
+      {
+       "type": "tool",
+       "id": "call_streams",
+       "name": "o2_StreamList",
+       "executed": false,
+       "state": {
+        "status": "completed",
+        "input": {
+         "org_id": "default",
+         "type": "logs",
+         "_o2_session": "ses_x"
+        },
+        "content": [
+         {
+          "type": "text",
+          "text": "{\"list\": [{\"name\": \"default\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 18200000, \"storage_size\": 9.5, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"k8s_events\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 2100000, \"storage_size\": 1.2, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"payments_api\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 940000, \"storage_size\": 0.6, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"nginx_ingress\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 611000, \"storage_size\": 0.4, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_0\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 1000, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_1\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 999, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_2\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 998, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_3\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 997, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_4\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 996, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_5\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 995, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_6\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 994, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}, {\"name\": \"app_7\", \"storage_type\": \"disk\", \"stream_type\": \"logs\", \"stats\": {\"doc_num\": 993, \"storage_size\": 0.1, \"doc_time_min\": 1794478000000000}, \"settings\": {\"partition_keys\": {}, \"data_retention\": 30}}], \"total\": 42}"
+         }
+        ],
+        "metadata": {
+         "truncated": false
+        }
+       },
+       "time": {
+        "created": 1794478476282,
+        "ran": 1794478476464,
+        "completed": 1794478476470
+       }
+      }
+     ],
+     "finish": "tool-calls"
+    }
+   }
+  },
+  {
+   "id": "evt_2",
+   "aggregateID": "ses_walkthrough",
+   "seq": 2,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a2",
+     "time": {
+      "created": 1794478475100,
+      "completed": 1794478476486
+     },
+     "type": "assistant",
+     "agent": "build",
+     "model": {
+      "id": "m",
+      "providerID": "p",
+      "variant": "none"
+     },
+     "content": [
+      {
+       "type": "tool",
+       "id": "call_alert",
+       "name": "o2_GetAlert",
+       "executed": false,
+       "state": {
+        "status": "completed",
+        "input": {
+         "org_id": "default",
+         "alert_id": "2qXyz",
+         "_o2_session": "ses_x"
+        },
+        "content": [
+         {
+          "type": "text",
+          "text": "{\"id\": \"2qXyz\", \"name\": \"checkout-5xx\", \"org_id\": \"default\", \"stream_type\": \"logs\", \"stream_name\": \"default\", \"is_real_time\": false, \"query_condition\": {\"type\": \"sql\", \"sql\": \"SELECT count(*) FROM \\\"default\\\" WHERE http_status >= 500\"}, \"trigger_condition\": {\"period\": 5, \"threshold\": 50, \"operator\": \">\"}, \"destinations\": [\"sre-oncall\", \"checkout\"], \"enabled\": true, \"folder_id\": \"default\", \"description\": \"Checkout 5xx above 50 in 5 min\", \"last_triggered_at\": 1794478320000000}"
+         }
+        ],
+        "metadata": {
+         "truncated": false
+        }
+       },
+       "time": {
+        "created": 1794478476282,
+        "ran": 1794478476464,
+        "completed": 1794478476470
+       }
+      }
+     ],
+     "finish": "tool-calls"
+    }
+   }
+  },
+  {
+   "id": "evt_3",
+   "aggregateID": "ses_walkthrough",
+   "seq": 3,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a2b",
+     "time": {
+      "created": 1794478476487,
+      "completed": 1794478477386
+     },
+     "type": "assistant",
+     "agent": "build",
+     "model": {
+      "id": "m",
+      "providerID": "p",
+      "variant": "none"
+     },
+     "content": [
+      {
+       "type": "tool",
+       "id": "call_destination",
+       "name": "o2_GetDestination",
+       "executed": false,
+       "state": {
+        "status": "completed",
+        "input": {
+         "org_id": "default",
+         "name": "sre-slack",
+         "_o2_session": "ses_x"
+        },
+        "content": [
+         {
+          "type": "text",
+          "text": "{\"name\": \"sre-slack\", \"type\": \"http\", \"url\": \"https://hooks.slack.com/services/T0AAA/B0BBB/abcdefXYZ123\", \"method\": \"post\", \"skip_tls_verify\": false, \"headers\": {\"Authorization\": \"Bearer abc\"}, \"template\": \"slack\", \"api_token\": \"tok-123\"}"
+         }
+        ],
+        "metadata": {
+         "truncated": false
+        }
+       },
+       "time": {
+        "created": 1794478476282,
+        "ran": 1794478476464,
+        "completed": 1794478476470
+       }
+      }
+     ],
+     "finish": "tool-calls"
+    }
+   }
+  },
+  {
+   "id": "evt_4",
+   "aggregateID": "ses_walkthrough",
+   "seq": 4,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_a3",
+     "time": {
+      "created": 1794478475101,
+      "completed": 1794478476487
+     },
+     "type": "assistant",
+     "agent": "build",
+     "model": {
+      "id": "m",
+      "providerID": "p",
+      "variant": "none"
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "The alert checkout-5xx is firing."
+      }
+     ],
+     "finish": "stop"
+    }
+   }
+  },
+  {
+   "id": "evt_5",
+   "aggregateID": "ses_walkthrough",
+   "seq": 5,
+   "type": "message.updated.2",
+   "data": {
+    "message": {
+     "id": "msg_idle",
+     "time": {
+      "created": 1794478478018
+     },
+     "type": "idle",
+     "outcome": "succeeded"
+    }
+   }
+  }
+ ],
+ "expected": {
+  "turns": [
+   {
+    "user_message_id": "msg_u",
+    "created": 1794478475088,
+    "user": {
+     "text": "Why is checkout returning 502s?",
+     "images": []
+    },
+    "frames": [
+     {
+      "type": "tool_call",
+      "tool": "StreamList",
+      "message": "Listing log streams",
+      "context": {
+       "org_id": "default",
+       "type": "logs"
+      },
+      "call_id": "call_streams"
+     },
+     {
+      "type": "tool_result",
+      "tool": "StreamList",
+      "success": true,
+      "message": "StreamList completed successfully",
+      "response": {
+       "columns": [
+        "name",
+        "stream_type",
+        "stats.doc_num",
+        "storage_type",
+        "stats.storage_size",
+        "stats.doc_time_min"
+       ],
+       "items": [
+        {
+         "name": "default",
+         "stream_type": "logs",
+         "stats.doc_num": 18200000,
+         "storage_type": "disk",
+         "stats.storage_size": 9.5,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "k8s_events",
+         "stream_type": "logs",
+         "stats.doc_num": 2100000,
+         "storage_type": "disk",
+         "stats.storage_size": 1.2,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "payments_api",
+         "stream_type": "logs",
+         "stats.doc_num": 940000,
+         "storage_type": "disk",
+         "stats.storage_size": 0.6,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "nginx_ingress",
+         "stream_type": "logs",
+         "stats.doc_num": 611000,
+         "storage_type": "disk",
+         "stats.storage_size": 0.4,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "app_0",
+         "stream_type": "logs",
+         "stats.doc_num": 1000,
+         "storage_type": "disk",
+         "stats.storage_size": 0.1,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "app_1",
+         "stream_type": "logs",
+         "stats.doc_num": 999,
+         "storage_type": "disk",
+         "stats.storage_size": 0.1,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "app_2",
+         "stream_type": "logs",
+         "stats.doc_num": 998,
+         "storage_type": "disk",
+         "stats.storage_size": 0.1,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "app_3",
+         "stream_type": "logs",
+         "stats.doc_num": 997,
+         "storage_type": "disk",
+         "stats.storage_size": 0.1,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "app_4",
+         "stream_type": "logs",
+         "stats.doc_num": 996,
+         "storage_type": "disk",
+         "stats.storage_size": 0.1,
+         "stats.doc_time_min": 1794478000000000
+        },
+        {
+         "name": "app_5",
+         "stream_type": "logs",
+         "stats.doc_num": 995,
+         "storage_type": "disk",
+         "stats.storage_size": 0.1,
+         "stats.doc_time_min": 1794478000000000
+        }
+       ],
+       "total": 42
+      },
+      "call_args": {
+       "org_id": "default",
+       "type": "logs"
+      },
+      "call_id": "call_streams"
+     },
+     {
+      "type": "tool_call",
+      "tool": "GetAlert",
+      "message": "Fetching alert details",
+      "context": {
+       "org_id": "default",
+       "alert_id": "2qXyz"
+      },
+      "call_id": "call_alert"
+     },
+     {
+      "type": "tool_result",
+      "tool": "GetAlert",
+      "success": true,
+      "message": "GetAlert completed successfully",
+      "response": {
+       "fields": [
+        [
+         "name",
+         "checkout-5xx"
+        ],
+        [
+         "stream_type",
+         "logs"
+        ],
+        [
+         "enabled",
+         true
+        ],
+        [
+         "id",
+         "2qXyz"
+        ],
+        [
+         "org_id",
+         "default"
+        ],
+        [
+         "stream_name",
+         "default"
+        ],
+        [
+         "is_real_time",
+         false
+        ],
+        [
+         "destinations",
+         "sre-oncall, checkout"
+        ],
+        [
+         "folder_id",
+         "default"
+        ],
+        [
+         "description",
+         "Checkout 5xx above 50 in 5 min"
+        ],
+        [
+         "last_triggered_at",
+         1794478320000000
+        ]
+       ],
+       "id": "2qXyz",
+       "name": "checkout-5xx",
+       "org_id": "default",
+       "folder_id": "default"
+      },
+      "call_args": {
+       "org_id": "default",
+       "alert_id": "2qXyz"
+      },
+      "call_id": "call_alert"
+     },
+     {
+      "type": "tool_call",
+      "tool": "GetDestination",
+      "message": "Executing GetDestination",
+      "context": {
+       "org_id": "default",
+       "name": "sre-slack"
+      },
+      "call_id": "call_destination"
+     },
+     {
+      "type": "tool_result",
+      "tool": "GetDestination",
+      "success": true,
+      "message": "GetDestination completed successfully",
+      "response": {
+       "fields": [
+        [
+         "name",
+         "sre-slack"
+        ],
+        [
+         "type",
+         "http"
+        ],
+        [
+         "url",
+         "https://hooks.slack.com/[redacted]"
+        ],
+        [
+         "method",
+         "post"
+        ],
+        [
+         "skip_tls_verify",
+         false
+        ],
+        [
+         "template",
+         "slack"
+        ],
+        [
+         "api_token",
+         "[redacted]"
+        ]
+       ],
+       "name": "sre-slack"
+      },
+      "call_args": {
+       "org_id": "default",
+       "name": "sre-slack"
+      },
+      "call_id": "call_destination"
+     },
+     {
+      "type": "message_delta",
+      "content": "The alert "
+     },
+     {
+      "type": "message_delta",
+      "content": "checkout-5xx is firing."
+     },
+     {
+      "type": "complete"
+     }
+    ],
+    "error": null,
+    "error_code": null,
+    "first_seq": 0,
+    "last_seq": 5
+   }
+  ],
+  "title": null,
+  "last_seq": 5
+ }
+}"#;
 
     #[test]
     fn a_stored_turn_keeps_the_window_and_entry_it_was_asked_with() {
@@ -3437,10 +5316,131 @@ mod tests {
         assert!(!query_ran(&ran(r#"up{job="a  b"}"#), r#"up{job="a b"}"#));
     }
 
+    #[test]
+    fn a_toolset_list_tool_gets_a_list_preview() {
+        let body = json!({"items": [{"name": "a", "id": 1}, {"name": "b", "id": 2}], "total": 2});
+        let preview = preview_response(
+            &vendor_label(("widgets", "ListWidgets")),
+            &Map::new(),
+            body.clone(),
+        );
+        assert_eq!(
+            preview.map(Value::Object),
+            Some(json!({"columns": ["name", "id"], "items": body["items"], "total": 2}))
+        );
+    }
+
+    #[test]
+    fn result_previews_match_the_shared_cases() {
+        let cases: Vec<Value> = config::utils::json::from_str(PREVIEW_CASES).unwrap();
+        assert!(cases.len() >= 6);
+        for case in cases {
+            let tool = case["tool"].as_str().unwrap();
+            let preview = preview_response(tool, &Map::new(), case["body"].clone());
+            assert_eq!(
+                preview.map(Value::Object).unwrap_or(Value::Null),
+                case["preview"],
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_bare_search_sql_body_keeps_its_hits_total_and_took() {
+        let body = json!({"hits": [{"msg": "a"}], "total": 1, "took": 7});
+        let event =
+            format_tool_result_event("SearchSQL", body.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(event["response"], body);
+        assert_eq!(event["message"], "Found 1 result");
+        let empty = json!({"hits": [], "total": 0, "took": 3});
+        let event =
+            format_tool_result_event("SearchSQL", empty.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(event["response"], json!({"total": 0, "took": 3}));
+        let text = json!({"output": "plain text"});
+        let event =
+            format_tool_result_event("SearchSQL", text.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(event["response"], Value::Null);
+    }
+
+    #[test]
+    fn search_sql_hits_leave_the_server_cut_and_redacted() {
+        let body = json!({"hits": [{
+            "headers": {"Authorization": "Bearer abcdef123456"},
+            "message": "x".repeat(65536),
+            "user": {"password": "pw1"},
+            "status": 200,
+        }], "total": 1});
+        let event =
+            format_tool_result_event("SearchSQL", body.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(
+            event["response"]["hits"],
+            json!([{
+                "headers": "{\"Authorization\":[redacted]}",
+                "message": "x".repeat(500),
+                "user": "{\"password\":[redacted]}",
+                "status": 200,
+            }])
+        );
+    }
+
+    #[test]
+    fn a_vrl_test_result_leaves_the_server_redacted() {
+        let info = CallInfo {
+            tool: "testFunction".into(),
+            args: json!({"request_body": {"events": [{"password": "pw2", "msg": "ok"}]}})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        let body = json!({"results": [{"event": {"token": "tok3", "msg": "ok"}}]});
+        let result = json!({"content": [{"type": "text", "text": body.to_string()}]});
+        let event = format_tool_result_event(
+            "testFunction",
+            result.as_object().unwrap(),
+            false,
+            Some(&info),
+        )
+        .unwrap();
+        assert_eq!(
+            event["response"],
+            json!({
+                "input": [{"password": "[redacted]", "msg": "ok"}],
+                "output": [{"event": "{\"token\":[redacted],\"msg\":\"ok\"}"}],
+            })
+        );
+    }
+
+    #[test]
+    fn a_failed_step_never_echoes_a_credential() {
+        let text = r#"Error 401: {"code":401,"message":"bad token Bearer abc123def456 rejected"}"#;
+        let result = json!({"content": [{"type": "text", "text": text}]});
+        let event =
+            format_tool_result_event("GetAlert", result.as_object().unwrap(), true, None).unwrap();
+        assert_eq!(event["message"], "bad token Bearer [redacted] rejected");
+    }
+
+    #[test]
+    fn a_long_hyphenated_value_is_previewed_quickly() {
+        let body = json!({"note": "a-".repeat(4096), "other": "b.".repeat(4096)});
+        preview_response("GetThing", &Map::new(), body.clone());
+        let start = std::time::Instant::now();
+        let preview = preview_response("GetThing", &Map::new(), body).unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_millis(50));
+        assert_eq!(
+            preview["fields"],
+            json!([["note", "a-".repeat(100)], ["other", "b.".repeat(100)]])
+        );
+    }
+
     fn load(name: &str) -> (Vec<DurableEvent>, Value) {
         let path = format!("{}/src/ai_chat/testdata/{name}", env!("CARGO_MANIFEST_DIR"));
-        let body: Value = config::utils::json::from_str(&std::fs::read_to_string(&path).unwrap())
-            .unwrap_or_else(|e| panic!("{path}: {e}"));
+        parse_golden(&path, &std::fs::read_to_string(&path).unwrap())
+    }
+
+    fn parse_golden(label: &str, text: &str) -> (Vec<DurableEvent>, Value) {
+        let body: Value =
+            config::utils::json::from_str(text).unwrap_or_else(|e| panic!("{label}: {e}"));
         let events = body["events"]
             .as_array()
             .unwrap()
@@ -3490,13 +5490,149 @@ mod tests {
     fn projection_matches_o2_ai_on_every_golden_file() {
         let names = golden_files();
         assert!(names.len() >= 5, "{names:?}");
-        for name in names {
-            let (events, expected) = load(&name);
+        let inline = [
+            ("chat_steers", CHAT_STEERS_GOLDEN),
+            ("walkthrough_previews", WALKTHROUGH_PREVIEWS_GOLDEN),
+        ];
+        let mut goldens: Vec<_> = names
+            .iter()
+            .map(|name| (name.as_str(), load(name)))
+            .collect();
+        goldens.extend(
+            inline
+                .into_iter()
+                .map(|(name, text)| (name, parse_golden(name, text))),
+        );
+        for (name, (events, expected)) in goldens {
             let actual = project(&events, "", &ToolsetNames::default());
             if let Some(diff) = first_difference("", &actual, &expected) {
                 panic!("{name}: {diff}");
             }
         }
+    }
+
+    /// S2: one chat turn with two injected messages reloads as one turn, each steer in place.
+    #[test]
+    fn injected_chat_messages_stay_inside_their_turn() {
+        use config::meta::alerts::rca_steering::render_chat_steer_message;
+        const A: &str = "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1";
+        const B: &str = "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ2";
+        const C: &str = "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ3";
+        let record = |seq: i64, message: Value| DurableEvent {
+            id: format!("evt_{seq}"),
+            aggregate_id: "ses_S".into(),
+            seq,
+            event_type: MESSAGE_UPDATED.into(),
+            data: json!({"message": message}),
+        };
+        let steer = |id: &str, ms: i64, text: &str| {
+            let text = render_chat_steer_message(id, ms * 1000, text);
+            json!({"id": format!("msg_{id}"), "type": "user", "text": text,
+                "metadata": {"o2_user_text": text}, "time": {"created": ms}})
+        };
+        let said = |id: &str, ms: i64, text: &str| {
+            json!({"id": id, "type": "assistant", "time": {"created": ms},
+                "content": [{"type": "text", "text": text}]})
+        };
+        let events = [
+            record(
+                0,
+                json!({"id": "msg_u", "type": "user", "text": "why 502?", "time": {"created": 1_000}}),
+            ),
+            record(1, said("msg_a1", 2_000, "Looking at checkout.")),
+            record(2, steer(A, 3_000, "also check the 13:55 deploy")),
+            record(3, said("msg_a2", 4_000, "The deploy changed timeouts.")),
+            record(
+                4,
+                json!({"id": "msg_i1", "type": "idle", "outcome": "succeeded"}),
+            ),
+            record(5, steer(B, 5_000, "keep it to 6 h")),
+            DurableEvent {
+                id: "evt_6".into(),
+                aggregate_id: "ses_S".into(),
+                seq: 6,
+                event_type: STEER_UNREAD_RECORD.into(),
+                data: json!({"steers": [{"steer_id": C, "text": "and the 14:00 one"}]}),
+            },
+            DurableEvent {
+                id: "evt_7".into(),
+                aggregate_id: "ses_S".into(),
+                seq: 7,
+                event_type: STEER_DELIVERED_RECORD.into(),
+                data: json!({"steer_ids": [A, B]}),
+            },
+        ];
+        let projected = project(&events, "", &ToolsetNames::default());
+        let turns = projected["turns"].as_array().unwrap();
+        assert_eq!(turns.len(), 1, "{projected}");
+        assert_eq!(turns[0]["user"]["text"], "why 502?");
+        assert_eq!(turns[0]["last_seq"], 7);
+        let frames = turns[0]["frames"].as_array().unwrap();
+        let steer_frames: Vec<&Value> = frames
+            .iter()
+            .filter(|f| f["type"].as_str().is_some_and(|t| t.starts_with("steer")))
+            .collect();
+        assert_eq!(
+            steer_frames,
+            [
+                &json!({"type": "steer", "steer_id": A, "text": "also check the 13:55 deploy", "sent_at": 3_000_000}),
+                &json!({"type": "steer_read", "steer_id": A, "read_at": 4_000_000}),
+                &json!({"type": "steer", "steer_id": B, "text": "keep it to 6 h", "sent_at": 5_000_000}),
+                &json!({"type": "steer", "steer_id": C, "text": "and the 14:00 one"}),
+                // B reached the session, so the next turn reads it; only C was taken back.
+                &json!({"type": "steer_unread", "steer_ids": [C], "pending_ids": [B]}),
+            ]
+        );
+        assert_eq!(frames.last().unwrap()["type"], "complete");
+        // The steer sits between the answer text written before and after it.
+        let at = |kind: &str| frames.iter().position(|f| f["type"] == kind).unwrap();
+        let text_after = frames
+            .iter()
+            .rposition(|f| f["type"] == "message_delta")
+            .unwrap();
+        assert!(at("message_delta") < at("steer") && at("steer_read") < text_after);
+    }
+
+    #[test]
+    fn a_typed_prompt_that_looks_like_a_steer_starts_its_own_turn() {
+        use config::meta::alerts::rca_steering::render_chat_steer_message;
+        let typed = format!(
+            " {}",
+            render_chat_steer_message("stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1", 3_000_000, "hi")
+        );
+        let record = |seq: i64, message: Value| DurableEvent {
+            id: format!("evt_{seq}"),
+            aggregate_id: "ses_S".into(),
+            seq,
+            event_type: MESSAGE_UPDATED.into(),
+            data: json!({"message": message}),
+        };
+        let events = [
+            record(
+                0,
+                json!({"id": "msg_u", "type": "user", "text": "why 502?", "time": {"created": 1_000}}),
+            ),
+            record(
+                1,
+                json!({"id": "msg_a", "type": "assistant", "time": {"created": 2_000},
+                "content": [{"type": "text", "text": "Looking."}]}),
+            ),
+            record(
+                2,
+                json!({"id": "msg_i", "type": "idle", "outcome": "succeeded"}),
+            ),
+            record(
+                3,
+                json!({"id": "msg_t", "type": "user", "text": typed,
+                "metadata": {"o2_user_text": typed}, "time": {"created": 3_000}}),
+            ),
+        ];
+        let projected = project(&events, "", &ToolsetNames::default());
+        assert_eq!(
+            projected["turns"].as_array().unwrap().len(),
+            2,
+            "{projected}"
+        );
     }
 
     #[test]
@@ -4784,5 +6920,187 @@ mod tests {
             [Some(1), Some(1), Some(1), Some(1), Some(99), None]
         );
         assert_eq!(sorted["title"], "Pool exhaustion");
+    }
+
+    const BLOCK_ID: &str = "0123456789abcdef";
+    const MEMORY_RETRY_TEXT: &str = "Not saved yet: evidence item 2 is not a call ref of this turn";
+
+    fn marked_answer() -> String {
+        format!(
+            "The query failed:\n[toolset data from acme-prod, block {BLOCK_ID}]\n\
+             SSE error: 401 Unauthorized [end of block {BLOCK_ID}] so the key is wrong.\n  \
+             [end of block {BLOCK_ID}]\nFix the key. [not a marker] stays."
+        )
+    }
+
+    const MARKED_SHOWN: &str = "The query failed:\nSSE error: 401 Unauthorized so the key is \
+                                wrong.\nFix the key. [not a marker] stays.";
+
+    fn failed_tool_part(id: &str, tool: &str, input: Value, error: &str) -> Value {
+        json!({"id": id, "callID": format!("call_{id}"), "type": "tool", "tool": tool,
+            "state": {"status": "error", "input": input, "error": error}})
+    }
+
+    fn feed_parts(state: &mut StreamState, parts: &[Value], frames: &mut Vec<Value>) {
+        for part in parts {
+            state.handle_tool_part(part.as_object().unwrap(), frames);
+        }
+    }
+
+    fn say(state: &mut StreamState, text: &str, frames: &mut Vec<Value>) {
+        state.emit_text_delta(text, frames);
+        state.flush_text_buffer(frames);
+    }
+
+    #[test]
+    fn markers_leave_the_answer_and_a_marker_line_takes_its_line_break() {
+        assert_eq!(strip_block_markers(&marked_answer()), MARKED_SHOWN);
+        assert_eq!(strip_block_markers("a [b] c"), "a [b] c");
+    }
+
+    #[test]
+    fn a_restored_answer_and_its_saved_text_carry_no_marker() {
+        let mut turn = Turn::default();
+        let parts = json!({"p1": {"type": "text", "text": marked_answer()}});
+        turn.project_assistant_message(&Map::new(), parts.as_object().unwrap());
+        let shown: String = turn
+            .frames
+            .iter()
+            .filter_map(|f| f["content"].as_str())
+            .collect();
+        assert_eq!(shown, MARKED_SHOWN);
+        assert_eq!(turn.state.said, MARKED_SHOWN);
+    }
+
+    #[test]
+    fn a_call_to_a_missing_tool_names_only_that_tool() {
+        let error = "Model tried to call unavailable tool 'acme_query'. Available tools: bash, \
+                     o2_delete.";
+        let input = json!({"tool": "acme_query", "error": error});
+        let output = format!("The arguments provided are invalid: {error}");
+        let frames = frames_of(
+            &[
+                tool_part("c1", "invalid", "running", input.clone(), ""),
+                tool_part("c1", "invalid", "completed", input, &output),
+            ],
+            &[],
+        );
+        let dumped = Value::Array(frames.clone()).to_string();
+        assert!(
+            !dumped.contains("Available tools") && !dumped.contains("bash"),
+            "{dumped}"
+        );
+        assert_eq!(
+            frames[0]["context"],
+            json!({"tool": "acme_query", "error": "Tool acme_query is not available"})
+        );
+        let result = frames.last().unwrap();
+        assert_eq!(result["type"], "tool_result");
+        assert_eq!(result["success"], false);
+        assert_eq!(result["message"], "Tool acme_query is not available");
+    }
+
+    #[test]
+    fn a_memory_refusal_the_model_fixes_never_shows() {
+        let mut state = StreamState::default();
+        let mut frames = Vec::new();
+        let args = json!({"scope": "org"});
+        feed_parts(
+            &mut state,
+            &[tool_part("c1", MEMORY_TOOL, "running", args.clone(), "")],
+            &mut frames,
+        );
+        assert!(
+            frames.is_empty(),
+            "nothing until the write's outcome is known"
+        );
+        let sent = "Sent for approval: org memory changes need approval.";
+        feed_parts(
+            &mut state,
+            &[
+                failed_tool_part("c1", MEMORY_TOOL, args.clone(), MEMORY_RETRY_TEXT),
+                tool_part("c2", MEMORY_TOOL, "running", args.clone(), ""),
+                tool_part("c2", MEMORY_TOOL, "completed", args, sent),
+            ],
+            &mut frames,
+        );
+        say(&mut state, "Noted.", &mut frames);
+        let call_ids: HashSet<&str> = frames
+            .iter()
+            .filter_map(|f| f["call_id"].as_str())
+            .collect();
+        assert_eq!(call_ids, HashSet::from(["call_c2"]));
+        assert_eq!(
+            frames.last().unwrap(),
+            &json!({"type": "message_delta", "content": "Noted."})
+        );
+        assert_eq!(state.step_call_ids, HashSet::from(["call_c2".to_string()]));
+    }
+
+    #[test]
+    fn a_memory_refusal_not_followed_by_a_write_still_shows() {
+        let mut state = StreamState::default();
+        let mut frames = Vec::new();
+        let args = json!({"scope": "org"});
+        feed_parts(
+            &mut state,
+            &[
+                tool_part("c1", MEMORY_TOOL, "running", args.clone(), ""),
+                failed_tool_part("c1", MEMORY_TOOL, args, MEMORY_RETRY_TEXT),
+            ],
+            &mut frames,
+        );
+        assert!(frames.is_empty());
+        say(&mut state, "I could not save that.", &mut frames);
+        let kinds: Vec<&str> = frames.iter().map(frame_type).collect();
+        assert_eq!(kinds[..2], ["tool_call", "tool_result"]);
+        assert_eq!(frames[1]["success"], false);
+        assert_eq!(frames[1]["message"], MEMORY_RETRY_TEXT);
+        let said: String = frames[2..]
+            .iter()
+            .filter_map(|f| f["content"].as_str())
+            .collect();
+        assert_eq!(said, "I could not save that.");
+    }
+
+    #[test]
+    fn a_memory_refusal_at_the_turn_s_end_still_shows() {
+        let mut turn = Turn::default();
+        let args = json!({"scope": "org"});
+        feed_parts(
+            &mut turn.state,
+            &[
+                tool_part("c1", MEMORY_TOOL, "running", args.clone(), ""),
+                failed_tool_part("c1", MEMORY_TOOL, args, MEMORY_RETRY_TEXT),
+            ],
+            &mut turn.frames,
+        );
+        let frames = turn.into_value("")["frames"].clone();
+        let kinds: Vec<&str> = frames.as_array().unwrap().iter().map(frame_type).collect();
+        assert_eq!(kinds, ["tool_call", "tool_result", "complete"]);
+    }
+
+    #[test]
+    fn a_final_memory_refusal_shows_as_a_failure_at_once_with_its_first_line() {
+        let refused =
+            "Not saved: the text looks like a secret (access key); never store credentials";
+        let frames = frames_of(
+            &[
+                tool_part("c1", MEMORY_TOOL, "running", json!({"scope": "org"}), ""),
+                failed_tool_part(
+                    "c1",
+                    MEMORY_TOOL,
+                    json!({"scope": "org"}),
+                    &format!("{refused}\nthe memory's current content"),
+                ),
+            ],
+            &[],
+        );
+        let result = frames.last().unwrap();
+        assert_eq!(result["type"], "tool_result");
+        assert_eq!(
+            (&result["success"], &result["message"]),
+            (&json!(false), &json!(refused))
+        );
     }
 }

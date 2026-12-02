@@ -194,14 +194,13 @@ export class AlertTemplatesPage {
     }
 
     /**
-     * Bounding boxes of the list toolbar: Applies to filter, search box, and Refresh.
-     * Waits until the search box is attached, then reads all three.
+     * Bounding boxes of the list toolbar: search box and Refresh.
+     * Waits until the search box is attached, then reads both.
      */
     async getToolbarBoxes() {
         const search = this.page.locator('[data-test="template-list-search-input"]').first();
         await search.waitFor({ state: 'attached', timeout: 30000 });
         return {
-            filter: await this.page.locator('[data-test="template-list-applies-to-filter"]').first().boundingBox(),
             search: await search.boundingBox(),
             refresh: await this.page.locator('[data-test="template-list-refresh-btn"]').first().boundingBox(),
         };
@@ -1362,7 +1361,7 @@ export class AlertTemplatesPage {
     }
 
     templateRow(templateName) {
-        return this.page.locator(`[data-test="alert-template-list-${templateName}-applies-to"]`);
+        return this.page.locator(`[data-test="alert-template-list-${templateName}-name"]`);
     }
 
     async expectTemplateRowsShown(names) {
@@ -1410,22 +1409,25 @@ export class AlertTemplatesPage {
         return (await response.json()).applies_to || [];
     }
 
-    /** Toggle Applies to kinds in the given order, then close the picker. */
-    async toggleAppliesToKinds(kinds) {
-        const popover = this.page.locator('[data-test="add-template-applies-to-select-popover"]');
-        await this.page.locator('[data-test="add-template-applies-to-select-trigger"]').click();
-        await popover.waitFor({ state: 'visible', timeout: 10000 });
-        for (const kind of kinds) {
-            await popover.locator(`[data-test="add-template-applies-to-select-option"][data-test-value="${kind}"]`).click();
-        }
-        await this.page.keyboard.press('Escape');
-        await popover.waitFor({ state: 'hidden', timeout: 10000 });
+    limitedChip(templateName) {
+        return this.page.locator(`[data-test="alert-template-list-${templateName}-limited-chip"]`);
     }
 
-    /** `kinds` in the form's kind order, as the trigger joins them. */
-    async expectAppliesToSelected(kinds) {
-        await expect(this.page.locator('[data-test="add-template-applies-to-select-trigger"]'))
-            .toHaveAttribute('data-test-selected-value', kinds.join(','), { timeout: 10000 });
+    async expectLimitedNote(parts) {
+        const note = this.page.locator('[data-test="add-template-limited-note"]');
+        await expect(note).toBeVisible({ timeout: 10000 });
+        for (const part of parts) await expect(note).toContainText(part);
+    }
+
+    /** Clicks "Use for all kinds", checks the dialog text, and accepts it. */
+    async useForAllKinds(dialogParts) {
+        await this.page.locator('[data-test="add-template-use-all-kinds-btn"]').click();
+        const dialog = this.page.locator(this.confirmDialog).filter({ hasText: dialogParts[0] });
+        await expect(dialog).toBeVisible({ timeout: 10000 });
+        for (const part of dialogParts) await expect(dialog).toContainText(part);
+        await dialog.locator('[data-test="o-dialog-primary-btn"]').click();
+        await expect(this.page.locator('[data-test="add-template-limited-note"]')).toHaveCount(0);
+        await expect(this.page.locator('[data-test="add-template-use-all-kinds-pending"]')).toBeVisible();
     }
 
     async submitTemplateAndWaitForSave(templateName) {
@@ -1435,11 +1437,5 @@ export class AlertTemplatesPage {
             this.page.locator(this.templateSubmitButton).click(),
         ]);
         return response.status();
-    }
-
-    async expectAppliesToError(parts) {
-        const error = this.page.locator('[data-test="add-template-applies-to-select-error"]');
-        await expect(error).toBeVisible({ timeout: 10000 });
-        for (const part of parts) await expect(error).toContainText(part);
     }
 }

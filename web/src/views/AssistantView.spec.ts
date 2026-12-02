@@ -50,6 +50,17 @@ vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
   trackAssistant: vi.fn(),
 }));
+// The memory panel ships with toolsets, an enterprise feature.
+vi.mock("@/utils/enterpriseFeatures", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/enterpriseFeatures")>();
+  return {
+    ...actual,
+    checkFeatureAccess: (key: Parameters<typeof actual.checkFeatureAccess>[0], ctx: any) =>
+      key === "aiToolsets"
+        ? { ...actual.checkFeatureAccess(key, ctx), allowed: true }
+        : actual.checkFeatureAccess(key, ctx),
+  };
+});
 vi.mock("@/views/Error404.vue", () => ({
   default: { template: '<div data-test="error-404">not found</div>' },
 }));
@@ -111,6 +122,11 @@ describe("viewFor and chatRef", () => {
     ["available", false, "shell"],
   ] as const)("renders %s for admin=%s as %s", (gate, admin, view) => {
     expect(viewFor(gate, admin)).toBe(view);
+  });
+
+  it("opens a read-only role's own chat in the shell, and only a chat", () => {
+    expect(viewFor("no_permission", false, true)).toBe("shell");
+    expect(viewFor("off_for_org", false, true)).toBe("gate");
   });
 
   it("reads a session id or a local chat id from the route", () => {
@@ -505,12 +521,10 @@ describe("AssistantView", () => {
       .findAll("button")
       .map((button) => button.attributes("data-test"))
       .filter(Boolean);
-    // Every header carries New, Memory and the moves; what it sees opens from the composer.
+    // Memory lives in More, and the mode already shown has no move button.
     expect(ids).toEqual([
       "assistant-thread-heading-edit-trigger",
       "assistant-thread-new",
-      "ai-memory-panel-btn",
-      "assistant-shell-place-full",
       "assistant-shell-place-sidebar",
       "assistant-thread-more",
     ]);

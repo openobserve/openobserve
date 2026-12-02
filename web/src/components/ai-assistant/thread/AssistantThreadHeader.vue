@@ -64,6 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :readonly="!chatActions"
           :pending="renamePending"
           :maxlength="MAX_TITLE"
+          size="md"
           @commit="saveTitle"
         />
       </div>
@@ -80,7 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <slot name="container-actions" :narrow="narrow" />
       </div>
       <div
-        v-if="!toolbar || chatActions"
+        v-if="!toolbar || chatActions || hasExtra"
         :class="['relative flex items-center gap-1', toolbar ? 'shrink-0' : 'min-w-0 flex-1']"
       >
         <div
@@ -117,6 +118,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :align="toolbar ? 'end' : 'start'"
             privacy="mask"
             :content-class="menuWidth"
+            @close-auto-focus="runAfterClose"
           >
             <template #trigger>
               <AssistantIconButton
@@ -167,12 +169,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <AssistantTitleMenu
               :sid="sid"
               :new-chat="newInMenu && !readonly && !windowsFull"
-              :actions-only="(placement === 'full' || toolbar) && chatActions"
+              :actions-only="toolbar || (placement === 'full' && chatActions)"
               @new="askNew"
               @open="openChat"
               @all="openChats"
             >
-              <template v-if="chatActions || foldedLayout" #default>
+              <template v-if="chatActions || foldedLayout || hasExtra" #default>
                 <template v-if="chatActions">
                   <div
                     class="flex min-w-0 flex-col gap-1 px-3 py-1.5"
@@ -189,7 +191,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </div>
                   <slot name="menu-share" />
                   <ODropdownItem
-                    :icon-left="assistantGlyph.pin"
+                    :icon-left="pinned ? assistantGlyph.unpin : assistantGlyph.pin"
                     data-test="assistant-thread-menu-pin"
                     @select="togglePin"
                   >
@@ -213,6 +215,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("assistant.thread.downloadJson") }}
                     </ODropdownItem>
                   </ODropdownSub>
+                  <ODropdownItem
+                    :icon-left="assistantGlyph.codingAgent"
+                    :disabled="running"
+                    :description="running ? t('assistant.thread.copyForAgentBusy') : null"
+                    data-test="assistant-thread-menu-copy-for-agent"
+                    @select="handoffOpen = true"
+                  >
+                    {{ t("assistant.thread.copyForAgent") }}
+                  </ODropdownItem>
                 </template>
                 <slot v-if="foldedLayout && layoutDirect" name="menu-layout" />
                 <ODropdownSub v-else-if="foldedLayout" :text-value="t('assistant.shell.openAs')">
@@ -226,6 +237,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </template>
                   <slot name="menu-layout" />
                 </ODropdownSub>
+                <ODropdownSeparator v-if="hasExtra && (chatActions || foldedLayout)" />
+                <slot name="menu-extra" :after-close="afterMenuClose" />
                 <template v-if="chatActions">
                   <ODropdownSeparator />
                   <ODropdownItem
@@ -266,6 +279,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </template>
 
+    <AssistantHandoffDialog
+      v-if="sid && handoffOpen"
+      :open="handoffOpen"
+      :org="org"
+      :sid="sid"
+      :turn-id="lastTurnId"
+      @update:open="(open) => (handoffOpen = open)"
+    />
     <AssistantHistoryConfirm
       v-if="sid"
       kind="delete"
@@ -366,9 +387,11 @@ import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import ODropdownSub from "@/lib/overlay/Dropdown/ODropdownSub.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { footerOf } from "@/composables/assistant/pure";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
+import AssistantHandoffDialog from "./AssistantHandoffDialog.vue";
 import AssistantTitleEdit from "./AssistantTitleEdit.vue";
 import AssistantTitleMenu from "./AssistantTitleMenu.vue";
 
@@ -378,6 +401,8 @@ defineSlots<{
   "container-actions"?: (props: { narrow: boolean }) => unknown;
   "menu-layout"?: () => unknown;
   "menu-share"?: () => unknown;
+  /** Container items after the chat's own; `afterClose` runs once the menu has closed and let go of focus. */
+  "menu-extra"?: (props: { afterClose: (run: () => void) => void }) => unknown;
   "title-anchor"?: () => unknown;
 }>();
 
@@ -396,6 +421,7 @@ const titleEdit = ref<InstanceType<typeof AssistantTitleEdit> | null>(null);
 const backButton = ref<InstanceType<typeof AssistantIconButton> | null>(null);
 const menuOpen = ref(false);
 const deleteOpen = ref(false);
+const handoffOpen = ref(false);
 const widthRem = ref(Number.POSITIVE_INFINITY);
 const headingTitleId = `assistant-thread-${useId()}-title`;
 const saveTagId = `assistant-thread-${useId()}-save`;
@@ -478,6 +504,7 @@ const foldedLayout = computed(
     (props.placement === "sheet" || (props.placement === "window" && narrow.value)) &&
     !!slots["menu-layout"],
 );
+const hasExtra = computed(() => !!slots["menu-extra"]);
 const menuWidth = computed(() => {
   if (narrow.value) return "w-70 max-w-[calc(100vw-1rem)]";
   return props.placement === "window" ? "w-75" : "w-80";
@@ -518,9 +545,39 @@ const titleTooltip = computed<I18nText>(() => {
   });
 });
 const downloading = computed(() => !!props.sid && exporter.busy.value.has(props.sid));
+// A saved chat reopened from history has no live footer; its replayed prompts carry the stored turn id.
+const lastTurnId = computed(() => {
+  const messages = session.value?.messages ?? [];
+  const stored = session.value?.record.serverBacked === true;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role === "assistant") {
+      const served = footerOf(message)?.serverTurnId;
+      if (served) return served;
+    } else if (message.role === "user") {
+      return stored && message.turnId ? message.turnId : null;
+    }
+  }
+  return null;
+});
 
 function startRename(): void {
   if (chatActions.value && !renamePending.value) void titleEdit.value?.focus();
+}
+
+let pendingAfterClose: (() => void) | null = null;
+
+function afterMenuClose(run: () => void): void {
+  pendingAfterClose = run;
+}
+
+// An item that opens another surface keeps focus off the trigger, so the surface it opens can take it.
+function runAfterClose(event: Event): void {
+  const run = pendingAfterClose;
+  pendingAfterClose = null;
+  if (!run) return;
+  event.preventDefault();
+  run();
 }
 
 function focusTitle(): void {

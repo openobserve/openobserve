@@ -165,7 +165,12 @@ const stored = computed(() => {
 });
 const sharesRead = useQuery(() =>
   Object.assign(chatSharesQuery(org.value, props.sid), {
-    enabled: !!org.value && !!props.sid && capability.value.persistence && stored.value,
+    enabled:
+      !!org.value &&
+      !!props.sid &&
+      capability.value.persistence &&
+      capability.value.canShareRead !== "no" &&
+      stored.value,
   }),
 );
 const shares = computed<ShareView[]>(() => {

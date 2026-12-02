@@ -18,7 +18,6 @@ use config::{
     DEFAULT_ORG, META_ORG_ID, ider,
     meta::{
         alerts::alert::ListAlertsParams,
-        dashboards::ListDashboardsParams,
         pipeline::components::PipelineSource,
         self_reporting::usage,
         stream::StreamType,
@@ -212,16 +211,13 @@ pub async fn get_summary(org_id: &str) -> OrgSummary {
     };
 
     let functions = db::functions::list(org_id).await.unwrap_or_default();
-    let dashboards = table::dashboards::list(ListDashboardsParams::new(org_id))
-        .await
-        .unwrap_or_default();
 
     OrgSummary {
         streams: stream_summary,
         pipelines: pipeline_summary,
         alerts: alert_summary,
         total_functions: functions.len() as i64,
-        total_dashboards: dashboards.len() as i64,
+        total_dashboards: db::dashboards::list_by_org(org_id).len() as i64,
     }
 }
 
@@ -652,7 +648,7 @@ pub async fn create_org(
         ));
     }
 
-    org.identifier = ider::uuid();
+    org.identifier = ider::ksuid();
     #[cfg(not(feature = "cloud"))]
     let org_type = CUSTOM.to_owned();
     #[cfg(feature = "cloud")]

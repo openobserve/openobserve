@@ -163,6 +163,55 @@ describe("AiMemoryEditor", () => {
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
   });
 
+  it("shows the text read-only, with no Save, when the server says the caller cannot edit", async () => {
+    vi.mocked(aiMemory.get).mockResolvedValue({
+      data: memory({ can_apply: false, can_edit: false, can_propose: false }),
+    } as any);
+    const w = await mountEditor();
+    expect(w.find('[data-test="ai-memory-readonly"]').text()).toBe("old");
+    expect(w.find("form").exists()).toBe(false);
+    expect(w.find('[data-test="ai-memory-save"]').exists()).toBe(false);
+    expect((w.vm as any).canEdit).toBe(false);
+  });
+
+  it("labels Save from can_propose when the server sends it", async () => {
+    vi.mocked(aiMemory.get).mockResolvedValue({
+      data: memory({ can_apply: false, can_edit: true, can_propose: false }),
+    } as any);
+    const w = await mountEditor();
+    expect(w.find('[data-test="ai-memory-save"]').text()).toBe("Save");
+    vi.mocked(aiMemory.get).mockResolvedValue({
+      data: memory({ can_apply: true, can_edit: true, can_propose: true }),
+    } as any);
+    const proposer = await mountEditor();
+    expect(proposer.find('[data-test="ai-memory-save"]').text()).toBe("Submit for approval");
+  });
+
+  it("turns Save off past the size limit and names the overage", async () => {
+    vi.mocked(aiMemory.get).mockResolvedValue({
+      data: memory({ scope: "user", max_bytes: 2048 }),
+    } as any);
+    const w = await mountEditor({ target: { scope: "user" }, title: "My notes", compact: true });
+    await text(w).setValue("x".repeat(2200));
+    await flushPromises();
+    expect(w.find('[data-test="ai-memory-save"]').attributes("disabled")).toBeDefined();
+    expect(w.find('[data-test="ai-memory-size"]').text()).toBe("Too large: 2.1 KiB of 2.0 KiB");
+    await submit(w);
+    expect(aiMemory.update).not.toHaveBeenCalled();
+    await text(w).setValue("x".repeat(2048));
+    await flushPromises();
+    expect(w.find('[data-test="ai-memory-save"]').attributes("disabled")).toBeUndefined();
+  });
+
+  it("says the notes are empty, not never saved, once a revision exists", async () => {
+    vi.mocked(aiMemory.get).mockResolvedValue({ data: memory({ content: "", rev: 9 }) } as any);
+    const cleared = await mountEditor({ readonly: true, compact: true });
+    expect(cleared.find('[data-test="ai-memory-view"]').text()).toBe("Notes are empty.");
+    vi.mocked(aiMemory.get).mockResolvedValue({ data: memory({ content: "", rev: 0 }) } as any);
+    const fresh = await mountEditor({ readonly: true, compact: true });
+    expect(fresh.find('[data-test="ai-memory-view"]').text()).toBe("No org memory yet.");
+  });
+
   it("turns the AI's writes to my notes on and off with the switch", async () => {
     vi.mocked(aiMemory.get).mockResolvedValue({
       data: memory({ scope: "user", agent_memory_writes_effective: "on", can_apply: true }),
@@ -211,7 +260,7 @@ describe("AiMemoryEditor", () => {
       const w = await mountEditor(user);
       expect(w.find('[data-test="ai-memory-rev"]').exists()).toBe(false);
       expect(w.find('[data-test="ai-memory-saved-at"]').exists()).toBe(false);
-      expect(w.find('[data-test="ai-memory-size"]').classes()).toContain("invisible");
+      expect(w.find('[data-test="ai-memory-size"]').exists()).toBe(false);
       expect(w.find('[data-test="ai-memory-save"]').exists()).toBe(true);
       expect(w.find('[data-test="ai-memory-description"]').text()).toBe(
         "Only you see these. The AI reads them in every chat you start.",
@@ -235,7 +284,7 @@ describe("AiMemoryEditor", () => {
       expect(w.find('[data-test="ai-memory-saved-at"]').text()).toContain("Saved");
       await text(w).setValue("123456789");
       await flushPromises();
-      expect(w.find('[data-test="ai-memory-size"]').classes()).not.toContain("invisible");
+      expect(w.find('[data-test="ai-memory-size"]').exists()).toBe(true);
     });
 
     it("describes org memory", async () => {
@@ -244,7 +293,7 @@ describe("AiMemoryEditor", () => {
         "Everyone in this org shares these. The AI reads them in every chat.",
       );
     });
-    it("shows long text in a fixed-height wrapping scroll box with no toggle", async () => {
+    it("shows long text in a capped wrapping scroll box with no toggle", async () => {
       const long = `${"line\n".repeat(40)}${"x".repeat(300)}`;
       vi.mocked(aiMemory.get).mockResolvedValue({ data: memory({ content: long }) } as any);
       const w = await mountEditor({ readonly: true, compact: true });
@@ -253,22 +302,19 @@ describe("AiMemoryEditor", () => {
         expect.arrayContaining(["whitespace-pre-wrap", "break-words"]),
       );
       const box = view.element.parentElement!;
-      ["h-28", "overflow-y-auto", "overflow-x-hidden"].forEach((c) =>
+      ["max-h-28", "overflow-y-auto", "overflow-x-hidden"].forEach((c) =>
         expect(box.classList.contains(c)).toBe(true),
       );
       expect(w.find('[data-test="ai-memory-toggle"]').exists()).toBe(false);
     });
 
-    it("keeps the same fixed box for short and empty text", async () => {
-      const w = await mountEditor({ readonly: true, compact: true });
-      expect(w.find('[data-test="ai-memory-view"]').element.parentElement!.classList).toContain(
-        "h-28",
-      );
+    it("says an empty org memory as quiet text, with no box around it", async () => {
       vi.mocked(aiMemory.get).mockResolvedValue({ data: memory({ content: "", rev: 0 }) } as any);
       const e = await mountEditor({ readonly: true, compact: true });
-      expect(e.find('[data-test="ai-memory-view"]').element.parentElement!.classList).toContain(
-        "h-28",
-      );
+      const view = e.find('[data-test="ai-memory-view"]');
+      expect(view.text()).toBe("No org memory yet.");
+      expect(view.classes()).toContain("text-text-secondary");
+      expect(view.element.parentElement!.classList).not.toContain("border");
     });
 
     it("shows the saved time inline after the title with a separator", async () => {

@@ -90,7 +90,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @click="refresh"
         />
         <OButton
-          v-if="canEdit && superCluster"
+          v-if="canCreate && superCluster"
           variant="outline"
           size="sm-action"
           class="max-md:min-h-11"
@@ -146,7 +146,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span class="flex min-w-0 items-center gap-1">
           <ONameLinkCell
             class="min-w-0 truncate"
-            :to="canEdit ? () => openForm('edit', row.id) : undefined"
+            :to="canEditRow(row.id) ? () => openForm('edit', row.id) : undefined"
             :data-test="`ai-toolset-${row.name}-name`"
             >{{ raw(row.name) }}</ONameLinkCell
           >
@@ -247,6 +247,8 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import aiToolsetsService from "@/services/ai_toolsets";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { aiToolsetPresetsQuery, aiToolsetsQuery } from "@/services/ai_toolsets.queries";
+import { aiToolsetKeys } from "@/services/ai_toolsets.querykeys";
+import { NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
 import { capabilitiesQuery } from "@/services/assistant.queries";
 import {
   setToolsetEnabledMutation,
@@ -330,6 +332,24 @@ const writeForbidden = ref(false);
 const canEdit = computed(() => !writeForbidden.value && state.value !== "forbidden");
 // Creating needs Update on every toolset of the org; a grant on one toolset only edits that one.
 const canCreate = computed(() => canEdit.value && list.data.value?.canCreate !== false);
+// Without the org-wide grant, the server lists the toolsets this caller may update.
+const editable = useQuery(
+  computed(() => ({
+    queryKey: [...aiToolsetKeys.all(page.org.value), "editable"],
+    queryFn: async (): Promise<Set<string>> => {
+      const params = { limit: 100000, permission: "update" as const };
+      const data = (await aiToolsetsService.list(page.org.value, params)).data;
+      return new Set((data?.toolsets ?? []).map((row: { id: string }) => row.id));
+    },
+    enabled: !!page.org.value && !toolsetsLocked.value && list.data.value?.canCreate === false,
+    staleTime: NORMAL_STALE_TIME,
+  })),
+);
+const editableUnknown = computed(
+  () => list.data.value?.canCreate === false && editable.isPending.value,
+);
+const canEditRow = (id: string) =>
+  canEdit.value && (list.data.value?.canCreate !== false || !!editable.data.value?.has(id));
 // A switched row shows its new state while the request runs.
 const visibleRows = computed(() =>
   rows.value
@@ -341,7 +361,7 @@ const FORM_ACTIONS = new Set(["add", "edit"]);
 const formMode = computed(() => {
   const action = router.currentRoute.value.query.action;
   if (action === "add") return canCreate.value ? action : null;
-  return canEdit.value && action === "edit" ? action : null;
+  return action === "edit" && canEditRow(editId.value) ? action : null;
 });
 const editId = computed(() => String(router.currentRoute.value.query.id ?? ""));
 
@@ -355,7 +375,7 @@ const rowActions = computed<OTableRowAction<ToolsetRow>[]>(() => [
     id: "edit",
     label: t("common.edit"),
     icon: "edit",
-    visible: () => canEdit.value,
+    visible: (row) => canEditRow(row.id),
     onSelect: (row) => openForm("edit", row.id),
     dataTest: (row) => `ai-toolset-${row.name}-edit`,
   },
@@ -366,7 +386,7 @@ const rowActions = computed<OTableRowAction<ToolsetRow>[]>(() => [
     tone: (row) => (row.enabled === false ? "success" : "destructive"),
     shortcut: (row) => (row.enabled === false ? "resume" : "pause"),
     inline: true,
-    visible: () => health.value && canEdit.value,
+    visible: (row) => health.value && canEditRow(row.id),
     loading: (row) => pendingEnable.has(row.id),
     onSelect: (row) => void setEnabled(row, row.enabled === false),
     dataTest: (row) => `ai-toolset-${row.name}-enabled`,
@@ -375,7 +395,7 @@ const rowActions = computed<OTableRowAction<ToolsetRow>[]>(() => [
     id: "test",
     label: t("assistant.toolsets.test"),
     icon: "network-check",
-    visible: () => health.value && canEdit.value,
+    visible: (row) => health.value && canEditRow(row.id),
     loading: (row) => tests[row.id] === "running" && { label: t("assistant.toolsets.testing") },
     onSelect: (row) => void runTest(row),
     dataTest: (row) => `ai-toolset-${row.name}-test`,
@@ -384,7 +404,7 @@ const rowActions = computed<OTableRowAction<ToolsetRow>[]>(() => [
     id: "review-preset",
     label: t("aiToolset.reviewPresetUpdate"),
     icon: "update",
-    visible: (row) => canEdit.value && presetUpdated(row),
+    visible: (row) => canEditRow(row.id) && presetUpdated(row),
     onSelect: openReview,
     dataTest: (row) => `ai-toolset-${row.name}-review-preset`,
   },
@@ -392,7 +412,7 @@ const rowActions = computed<OTableRowAction<ToolsetRow>[]>(() => [
     id: "choose-tools",
     label: t("aiToolset.chooseTools"),
     icon: "checklist",
-    visible: (row) => canEdit.value && !!row.badges?.includes("allTools"),
+    visible: (row) => canEditRow(row.id) && !!row.badges?.includes("allTools"),
     onSelect: chooseTools,
     dataTest: (row) => `ai-toolset-${row.name}-choose-tools`,
   },
@@ -400,7 +420,7 @@ const rowActions = computed<OTableRowAction<ToolsetRow>[]>(() => [
     id: "delete",
     label: t("common.delete"),
     icon: "delete",
-    visible: () => canEdit.value,
+    visible: (row) => canEditRow(row.id),
     onSelect: (row) => void remove(row),
     dataTest: (row) => `ai-toolset-${row.name}-delete`,
   },
@@ -444,13 +464,18 @@ const columns = computed<OTableColumnDef[]>(() => [
         },
       ]
     : []),
-  {
-    id: "actions",
-    header: t("assistant.toolsets.columns.actions"),
-    isAction: true,
-    pinned: "right",
-    meta: { align: "right" },
-  },
+  // Every row action needs edit rights, so a read-only user gets no Actions column.
+  ...(rows.value.some((row) => canEditRow(row.id))
+    ? [
+        {
+          id: "actions",
+          header: t("assistant.toolsets.columns.actions"),
+          isAction: true,
+          pinned: "right" as const,
+          meta: { align: "right" as const },
+        },
+      ]
+    : []),
 ]);
 
 watch(
@@ -572,7 +597,10 @@ function closeForm(replace = false) {
 
 // The page header names the form from the URL, so a form this caller can't open leaves the URL too.
 watch(
-  () => FORM_ACTIONS.has(String(router.currentRoute.value.query.action)) && !formMode.value,
+  () =>
+    FORM_ACTIONS.has(String(router.currentRoute.value.query.action)) &&
+    !formMode.value &&
+    !editableUnknown.value,
   (stale) => {
     if (stale) closeForm(true);
   },

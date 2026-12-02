@@ -14,7 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
+    ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, QuerySelect,
+    TransactionTrait,
     sea_query::{CaseStatement, Expr, Func, OnConflict},
 };
 
@@ -37,12 +38,20 @@ pub enum Spend {
     Exhausted { used: i64, limit: i64 },
 }
 
-/// One consent change: the pool it is for, the new value and the authenticated user making it.
+/// One consent change: the new value and the authenticated user making it.
 #[derive(Debug, Clone, Copy)]
 pub struct PaidOverageConsent<'a> {
-    pub pool: &'a str,
     pub enabled: bool,
     pub actor: &'a str,
+}
+
+/// Who last turned a pool's paid usage on or off, as its seed row holds it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, FromQueryResult)]
+pub struct PaidOverageAttribution {
+    pub enabled_by_email: Option<String>,
+    pub enabled_at: Option<i64>,
+    pub disabled_by_email: Option<String>,
+    pub disabled_at: Option<i64>,
 }
 
 /// One settled window's free steps per pool. `month` scopes the status pool alone.
@@ -285,6 +294,7 @@ async fn set_usage_limit_for_org_in<C: ConnectionTrait + TransactionTrait>(
         // A raised limit belongs to no month; the monthly row keeps its own period.
         period: sea_orm::ActiveValue::Set(LIFETIME_PERIOD),
         paid_overage_enabled: sea_orm::ActiveValue::Set(false),
+        ..Default::default()
     };
 
     trial_quota_usage::Entity::insert(active_model)
@@ -339,11 +349,7 @@ async fn set_paid_overage_enabled_for_features_in<C: ConnectionTrait + Transacti
     consent: PaidOverageConsent<'_>,
     features: &[&str],
 ) -> Result<(), sea_orm::DbErr> {
-    let PaidOverageConsent {
-        pool,
-        enabled,
-        actor,
-    } = consent;
+    let PaidOverageConsent { enabled, actor } = consent;
     let Some(seed) = features.first() else {
         return Ok(());
     };
@@ -357,21 +363,49 @@ async fn set_paid_overage_enabled_for_features_in<C: ConnectionTrait + Transacti
         .await?
         .is_some_and(|row| row.paid_overage_enabled);
     upsert_consent_rows(&txn, org_id, features, enabled, now).await?;
-    if enabled {
-        // A repeat enable keeps the first enabler; an enable is never stored without one.
-        if !was_enabled {
-            super::paid_overage_attribution::record_in(&txn, org_id, pool, true, actor, now)
-                .await?;
-        }
-        return txn.commit().await;
+    // A repeat enable keeps the first enabler.
+    if !(enabled && was_enabled) {
+        record_attribution(&txn, org_id, seed, enabled, actor, now).await?;
     }
-    txn.commit().await?;
-    // Best effort after the commit: a failed attribution write must never undo a revoke.
-    if let Err(e) =
-        super::paid_overage_attribution::record_in(conn, org_id, pool, false, actor, now).await
-    {
-        log::warn!("[TRIAL_QUOTA] revoke attribution not recorded for org={org_id}: {e}");
-    }
+    txn.commit().await
+}
+
+/// Records `actor` as enabler or revoker on the seed row and clears the other side.
+async fn record_attribution<C: ConnectionTrait>(
+    txn: &C,
+    org_id: &str,
+    seed: &str,
+    enabled: bool,
+    actor: &str,
+    now: i64,
+) -> Result<(), sea_orm::DbErr> {
+    let (by, at) = (Some(actor.to_string()), Some(now));
+    let (enabled_by, enabled_at, disabled_by, disabled_at) = if enabled {
+        (by, at, None, None)
+    } else {
+        (None, None, by, at)
+    };
+    trial_quota_usage::Entity::update_many()
+        .filter(trial_quota_usage::Column::OrgId.eq(org_id))
+        .filter(trial_quota_usage::Column::Feature.eq(seed))
+        .col_expr(
+            trial_quota_usage::Column::PaidOverageEnabledBy,
+            Expr::value(enabled_by),
+        )
+        .col_expr(
+            trial_quota_usage::Column::PaidOverageEnabledAt,
+            Expr::value(enabled_at),
+        )
+        .col_expr(
+            trial_quota_usage::Column::PaidOverageDisabledBy,
+            Expr::value(disabled_by),
+        )
+        .col_expr(
+            trial_quota_usage::Column::PaidOverageDisabledAt,
+            Expr::value(disabled_at),
+        )
+        .exec(txn)
+        .await?;
     Ok(())
 }
 
@@ -393,6 +427,7 @@ async fn upsert_consent_rows<C: ConnectionTrait>(
             updated_at: sea_orm::ActiveValue::Set(now),
             notified_checkpoint: sea_orm::ActiveValue::Set(0),
             period: sea_orm::ActiveValue::Set(LIFETIME_PERIOD),
+            ..Default::default()
         };
         trial_quota_usage::Entity::insert(active_model)
             .on_conflict(
@@ -411,6 +446,44 @@ async fn upsert_consent_rows<C: ConnectionTrait>(
             .await?;
     }
     Ok(())
+}
+
+/// The pool's attribution, read from its seed row; `None` while the row is missing.
+pub async fn get_paid_overage_attribution(
+    org_id: &str,
+    seed_feature: &str,
+) -> Result<Option<PaidOverageAttribution>, sea_orm::DbErr> {
+    get_paid_overage_attribution_in(get_orm_client_ro().await, org_id, seed_feature).await
+}
+
+async fn get_paid_overage_attribution_in<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    seed_feature: &str,
+) -> Result<Option<PaidOverageAttribution>, sea_orm::DbErr> {
+    trial_quota_usage::Entity::find()
+        .select_only()
+        .column_as(
+            trial_quota_usage::Column::PaidOverageEnabledBy,
+            "enabled_by_email",
+        )
+        .column_as(
+            trial_quota_usage::Column::PaidOverageEnabledAt,
+            "enabled_at",
+        )
+        .column_as(
+            trial_quota_usage::Column::PaidOverageDisabledBy,
+            "disabled_by_email",
+        )
+        .column_as(
+            trial_quota_usage::Column::PaidOverageDisabledAt,
+            "disabled_at",
+        )
+        .filter(trial_quota_usage::Column::OrgId.eq(org_id))
+        .filter(trial_quota_usage::Column::Feature.eq(seed_feature))
+        .into_model::<PaidOverageAttribution>()
+        .one(conn)
+        .await
 }
 
 /// Load every exact consent row for startup and periodic reconciliation.
@@ -639,6 +712,7 @@ async fn increment_monthly_row<C: ConnectionTrait>(
         notified_checkpoint: sea_orm::ActiveValue::Set(0),
         period: sea_orm::ActiveValue::Set(month),
         paid_overage_enabled: sea_orm::ActiveValue::Set(false),
+        ..Default::default()
     };
 
     trial_quota_usage::Entity::insert(active_model)
@@ -673,6 +747,7 @@ async fn increment_lifetime_row<C: ConnectionTrait>(
         notified_checkpoint: sea_orm::ActiveValue::Set(0),
         period: sea_orm::ActiveValue::Set(LIFETIME_PERIOD),
         paid_overage_enabled: sea_orm::ActiveValue::Set(false),
+        ..Default::default()
     };
 
     trial_quota_usage::Entity::insert(active_model)
@@ -719,23 +794,6 @@ mod tests {
 
     /// One connection, not a pool: two connections to `sqlite::memory:` are two databases.
     async fn db() -> DatabaseConnection {
-        let db = quota_only_db().await;
-        let backend = db.get_database_backend();
-        let schema = Schema::new(backend);
-        db.execute(
-            backend.build(
-                &schema.create_table_from_entity(
-                    crate::table::entity::paid_overage_attribution::Entity,
-                ),
-            ),
-        )
-        .await
-        .unwrap();
-        db
-    }
-
-    /// No `paid_overage_attribution` table, so every attribution write fails.
-    async fn quota_only_db() -> DatabaseConnection {
         let mut opts = ConnectOptions::new("sqlite::memory:".to_string());
         opts.max_connections(1);
         let db = Database::connect(opts).await.unwrap();
@@ -752,18 +810,18 @@ mod tests {
     }
 
     fn consent_by(enabled: bool, actor: &str) -> PaidOverageConsent<'_> {
-        PaidOverageConsent {
-            pool: "ai_credits",
-            enabled,
-            actor,
-        }
+        PaidOverageConsent { enabled, actor }
+    }
+
+    async fn attribution_of(db: &DatabaseConnection) -> PaidOverageAttribution {
+        get_paid_overage_attribution_in(db, ORG, AI)
+            .await
+            .unwrap()
+            .expect("the seed row holds the attribution")
     }
 
     async fn enabler_of(db: &DatabaseConnection) -> Option<String> {
-        crate::table::paid_overage_attribution::get_in(db, ORG, "ai_credits")
-            .await
-            .unwrap()
-            .and_then(|row| row.enabled_by_email)
+        attribution_of(db).await.enabled_by_email
     }
 
     async fn seed(db: &DatabaseConnection, org_id: &str, feature: &str, usage_count: i64) {
@@ -786,6 +844,7 @@ mod tests {
             updated_at: ActiveValue::Set(0),
             notified_checkpoint: ActiveValue::Set(notified_checkpoint),
             period: ActiveValue::Set(LIFETIME_PERIOD),
+            ..Default::default()
         }
     }
 
@@ -921,11 +980,15 @@ mod tests {
         let ai = row_of(&db, ORG, AI).await;
         assert_eq!(ai.usage_count, 340);
         assert_eq!(ai.usage_limit, Some(10_000));
-        let actor = crate::table::paid_overage_attribution::get_in(&db, ORG, "ai_credits")
-            .await
-            .unwrap()
-            .unwrap();
+        let actor = attribution_of(&db).await;
         assert_eq!(actor.enabled_by_email.as_deref(), Some("admin@acme.io"));
+        assert_eq!(
+            row_of(&db, ORG, "new_incident")
+                .await
+                .paid_overage_enabled_by,
+            None,
+            "only the seed row carries the attribution",
+        );
     }
 
     #[tokio::test]
@@ -946,10 +1009,7 @@ mod tests {
         let ai = row_of(&db, ORG, AI).await;
         assert_eq!(ai.usage_count, 340);
         assert_eq!(ai.usage_limit, Some(10_000));
-        let actor = crate::table::paid_overage_attribution::get_in(&db, ORG, "ai_credits")
-            .await
-            .unwrap()
-            .unwrap();
+        let actor = attribution_of(&db).await;
         assert_eq!(actor.enabled_by_email, None);
         assert_eq!(actor.disabled_by_email.as_deref(), Some("admin@acme.io"));
     }
@@ -994,41 +1054,32 @@ mod tests {
         );
     }
 
+    /// The revoker lands in the revoke's own transaction, so it can never be lost after it.
     #[tokio::test]
-    async fn a_revoke_commits_even_when_its_attribution_cannot_be_written() {
-        let db = quota_only_db().await;
-        seed_row(&db, ORG, AI, 340, None).await;
-        trial_quota_usage::Entity::update_many()
-            .col_expr(
-                trial_quota_usage::Column::PaidOverageEnabled,
-                Expr::value(true),
-            )
-            .exec(&db)
-            .await
-            .unwrap();
+    async fn a_revoke_and_its_revoker_commit_together() {
+        let seed_read = 1;
+        let attribution = 1;
+        let writes = seed_read + AI_FEATURES.len() + attribution;
+        let db = MockDatabase::new(DatabaseBackend::Sqlite)
+            .append_query_results([Vec::<trial_quota_usage::Model>::new()])
+            .append_exec_results(vec![
+                MockExecResult {
+                    last_insert_id: 0,
+                    rows_affected: 1,
+                };
+                AI_FEATURES.len() + attribution
+            ])
+            .into_connection();
 
         set_paid_overage_enabled_for_features_in(&db, ORG, consent(false), AI_FEATURES)
             .await
             .unwrap();
 
-        for feature in AI_FEATURES {
-            assert!(!row_of(&db, ORG, feature).await.paid_overage_enabled);
-        }
-    }
-
-    #[tokio::test]
-    async fn an_enable_without_its_enabler_is_rolled_back() {
-        let db = quota_only_db().await;
-        seed_row(&db, ORG, AI, 340, None).await;
-
-        assert!(
-            set_paid_overage_enabled_for_features_in(&db, ORG, consent(true), AI_FEATURES)
-                .await
-                .is_err()
+        assert_one_transaction(
+            &db.into_transaction_log(),
+            writes,
+            "a revoke with its revoker",
         );
-
-        assert!(!row_of(&db, ORG, AI).await.paid_overage_enabled);
-        assert!(has_no_row(&db, ORG, "new_incident").await);
     }
 
     #[tokio::test]

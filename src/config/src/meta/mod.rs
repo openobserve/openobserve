@@ -16,6 +16,7 @@
 pub mod agent_format;
 pub mod agent_signals;
 pub mod ai;
+pub mod ai_factory;
 pub mod alerts;
 pub mod anomaly_detection;
 pub mod autoobserve;
@@ -50,6 +51,7 @@ pub mod queue_store;
 pub mod ratelimit;
 pub mod resources;
 pub mod search;
+pub mod secret_store;
 pub mod self_reporting;
 pub mod service_graph;
 pub mod service_identity;

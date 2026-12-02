@@ -42,6 +42,9 @@ export interface ToolsetSchemaOptions {
   missingSecretOk?: () => boolean;
 }
 
+/** Form fields the token request sets itself, which the server refuses as extra params. */
+const OWN_TOKEN_PARAMS = new Set(["grant_type", "client_id", "client_secret", "scope"]);
+
 /** What a merging server reads as "keep the stored value". */
 export const SECRET_MASK = "***";
 
@@ -61,7 +64,9 @@ const authSchema = z.object({
   client_id: z.string(),
   scope: z.string(),
   secret: secretRow,
-  /** Stored keys this form doesn't edit (e.g. `extra_params`), sent back as they are. */
+  /** `extra_params`: extra token request fields, each value a secret like a header's. */
+  params: z.array(secretRow).default([]),
+  /** Stored keys this form doesn't edit (e.g. `client_auth`), sent back as they are. */
   extra: z.record(z.string(), z.any()),
 });
 
@@ -92,6 +97,7 @@ export const makeToolsetFormSchema = (t: Translate, options: ToolsetSchemaOption
       kind: z.enum(["mcp", "skill"]),
       description: z.string(),
       region_only: z.boolean(),
+      automation_allowed: z.boolean(),
       mcp: z.object({
         url: z.string(),
         timeout_seconds: z.coerce.number().int(whole).positive(whole),
@@ -151,7 +157,7 @@ function refineAuth(
 ) {
   const { auth } = mcp;
   const secret = auth.secret;
-  const typed = secret.state !== "unchanged" && !!secret.value;
+  const typed = replaces([secret]) || replaces(auth.params);
   if (!usesClientCredentials(auth)) {
     // Without a client id the secret would be dropped without a word.
     if (typed) issue(["mcp", "auth", "client_id"], t("aiToolset.clientIdRequired"));
@@ -170,6 +176,29 @@ function refineAuth(
     if (isAuthorizationHeader(row) && row.state !== "unchanged" && !!row.value)
       issue(["mcp", "headers", i, "key"], t("aiToolset.authorizationWithOauth"));
   });
+  refineParams(auth.params, issue, t, options);
+}
+
+function refineParams(
+  params: SecretRow[],
+  issue: Issue,
+  t: Translate,
+  options: ToolsetSchemaOptions,
+) {
+  const at = (i: number, field: "key" | "value") => ["mcp", "auth", "params", i, field];
+  params.forEach((row, i) => {
+    const key = row.key.trim();
+    if (!key) {
+      if (row.value) issue(at(i, "key"), t("aiToolset.extraParamNameRequired"));
+      return;
+    }
+    if (OWN_TOKEN_PARAMS.has(key.toLowerCase()))
+      issue(at(i, "key"), t("aiToolset.extraParamReserved", { name: key }));
+    if (row.state === "unchanged" || options.missingSecretOk?.()) return;
+    if (!row.value) issue(at(i, "value"), t("assistant.toolsets.form.enterAgain"));
+    else if (row.value === SECRET_MASK)
+      issue(at(i, "value"), t("assistant.toolsets.form.maskValue"));
+  });
 }
 
 export type ToolsetFormValues = z.infer<ReturnType<typeof makeToolsetFormSchema>>;
@@ -181,6 +210,7 @@ export const emptyFormAuth = (): ToolsetFormAuth => ({
   client_id: "",
   scope: "",
   secret: emptySecret(),
+  params: [],
   extra: {},
 });
 
@@ -190,6 +220,7 @@ export const toolsetFormDefaults = (): ToolsetFormValues => ({
   kind: "mcp",
   description: "",
   region_only: false,
+  automation_allowed: false,
   mcp: {
     url: "",
     timeout_seconds: 30,
@@ -235,6 +266,7 @@ export function toolsetFormOf(record: unknown, mergeSecrets: boolean): ToolsetFo
   if (record.kind === "mcp" || record.kind === "skill") values.kind = record.kind;
   values.description = typeof record.description === "string" ? record.description : "";
   values.region_only = record.region_only === true;
+  values.automation_allowed = record.automation_allowed === true;
   const num = (v: unknown, fallback: number) =>
     typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : null);
@@ -261,6 +293,7 @@ export function toolsetFormOf(record: unknown, mergeSecrets: boolean): ToolsetFo
 function formAuthOf(stored: unknown, mergeSecrets: boolean): ToolsetFormAuth {
   const auth = authFromData(isRecord(stored) ? stored : null);
   const kept = mergeSecrets && !!auth.client_secret;
+  const { extra_params, ...extra } = auth.extra;
   return {
     token_url: auth.token_url,
     client_id: auth.client_id,
@@ -268,7 +301,8 @@ function formAuthOf(stored: unknown, mergeSecrets: boolean): ToolsetFormAuth {
     secret: kept
       ? { key: "client_secret", value: null, state: "unchanged", stored: "client_secret" }
       : emptySecret(),
-    extra: auth.extra,
+    params: secretRowsOf(extra_params, mergeSecrets),
+    extra,
   };
 }
 
@@ -295,6 +329,15 @@ function secretMap(rows: SecretRow[], mergeSecrets: boolean): Record<string, str
     if (row.value && row.value !== SECRET_MASK) out[key] = row.value;
   }
   return out;
+}
+
+/** `auth`'s other keys with the extra params; none is no `extra_params`, which the server stores as none. */
+export function withExtraParams(
+  extra: Record<string, unknown>,
+  params: Record<string, string>,
+): Record<string, unknown> {
+  const { extra_params: _stale, ...rest } = extra;
+  return Object.keys(params).length ? { ...rest, extra_params: params } : rest;
 }
 
 /** `writeHeaders`: AutoResolve is on, so the body carries its write credential; otherwise the server keeps the stored one. */
@@ -324,7 +367,11 @@ function mcpDataOf(
     timeout_seconds: Number(mcp.timeout_seconds),
   };
   const secret = secretMap([mcp.auth.secret], mergeSecrets).client_secret ?? "";
-  const auth = authPayload({ ...mcp.auth, client_secret: secret });
+  const auth = authPayload({
+    ...mcp.auth,
+    client_secret: secret,
+    extra: withExtraParams(mcp.auth.extra, secretMap(mcp.auth.params, mergeSecrets)),
+  });
   if (auth) data.auth = auth;
   if (mcp.allowed_tools !== null) data.allowed_tools = mcp.allowed_tools;
   if (mcp.blocked_tools !== null) data.blocked_tools = mcp.blocked_tools;
@@ -351,7 +398,9 @@ export function reenterReason(
 ): ReenterReason | null {
   if (!loaded || values.kind !== "mcp") return null;
   const keptHeader = mergeSecrets && values.mcp.headers.some(isKept);
-  const authKept = mergeSecrets && values.mcp.auth.secret.state === "unchanged";
+  const authKept =
+    mergeSecrets &&
+    (values.mcp.auth.secret.state === "unchanged" || values.mcp.auth.params.some(isKept));
   const keptWrite = writeHeaders && values.mcp.writeHeaders.some(isKept);
   if (!keptHeader && !authKept && !keptWrite) return null;
   if (values.mcp.url.trim() !== loaded.mcp.url.trim()) return "destination";
@@ -371,24 +420,49 @@ export function refusedSecretPaths(
   writeHeaders = false,
 ): string[] {
   const reason = reenterReason(values, loaded, mergeSecrets, writeHeaders);
-  if (!reason || values.kind !== "mcp") return [];
+  if (!reason || !loaded || values.kind !== "mcp") return [];
+  // As the server: headers go to the MCP URL only; `auth` secrets also to the token URL.
+  const urlMoved = values.mcp.url.trim() !== loaded.mcp.url.trim();
+  const authMoved =
+    urlMoved || values.mcp.auth.token_url.trim() !== loaded.mcp.auth.token_url.trim();
   const refused = (field: "headers" | "writeHeaders", on: boolean) =>
-    on && (reason === "destination" || replaces(values.mcp[field]))
+    on && (urlMoved || replaces(values.mcp[field]))
       ? values.mcp[field].flatMap((row, i) =>
           row.state === "unchanged" ? [`mcp.${field}[${i}]`] : [],
         )
       : [];
   // The client secret travels with the plain headers, so it is refused whenever they are.
-  const authRefused =
-    mergeSecrets &&
-    values.mcp.auth.secret.state === "unchanged" &&
-    (reason === "destination" || replaces(values.mcp.headers));
+  const authRefused = mergeSecrets && (authMoved || replaces(values.mcp.headers));
   return [
     ...refused("headers", mergeSecrets),
-    ...(authRefused ? ["mcp.auth.secret"] : []),
+    ...(authRefused ? authKeptPaths(values) : []),
     ...refused("writeHeaders", writeHeaders),
   ];
 }
+
+/** Which secret lists a merging server would refuse to keep because a URL they go to changed. */
+export function keepRefusedForUrl(
+  values: ToolsetFormValues,
+  loaded: ToolsetFormValues | null,
+  mergeSecrets: boolean,
+  writeHeaders = false,
+): { headers: boolean; auth: boolean; writeHeaders: boolean } {
+  if (!loaded || values.kind !== "mcp") return { headers: false, auth: false, writeHeaders: false };
+  const urlMoved = values.mcp.url.trim() !== loaded.mcp.url.trim();
+  const tokenMoved = values.mcp.auth.token_url.trim() !== loaded.mcp.auth.token_url.trim();
+  return {
+    headers: mergeSecrets && urlMoved,
+    auth: mergeSecrets && (urlMoved || tokenMoved),
+    writeHeaders: writeHeaders && urlMoved,
+  };
+}
+
+const authKeptPaths = (values: ToolsetFormValues): string[] => [
+  ...(values.mcp.auth.secret.state === "unchanged" ? ["mcp.auth.secret"] : []),
+  ...values.mcp.auth.params.flatMap((row, i) =>
+    row.state === "unchanged" ? [`mcp.auth.params[${i}]`] : [],
+  ),
+];
 
 /** Field paths of every kept secret, which must be typed again before the server accepts the save. */
 export function keptSecretPaths(values: ToolsetFormValues, writeHeaders = false): string[] {
@@ -397,6 +471,9 @@ export function keptSecretPaths(values: ToolsetFormValues, writeHeaders = false)
     values.mcp[field].flatMap((row, i) =>
       row.state === "unchanged" ? [`mcp.${field}[${i}]`] : [],
     );
-  const auth = values.mcp.auth.secret.state === "unchanged" ? ["mcp.auth.secret"] : [];
-  return [...kept("headers"), ...auth, ...(writeHeaders ? kept("writeHeaders") : [])];
+  return [
+    ...kept("headers"),
+    ...authKeptPaths(values),
+    ...(writeHeaders ? kept("writeHeaders") : []),
+  ];
 }

@@ -24,7 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <template v-else-if="view.state !== 'hidden'">
     <OButton
       ref="button"
-      variant="ghost"
+      variant="ai-subtle"
       size="icon-xs-sq"
       data-test="menu-link-ai-item"
       data-entry="ai-entry-header-ask"
@@ -37,11 +37,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @click="onClick"
     >
       <span class="relative inline-flex">
-        <AssistantSpark
-          :size="20"
-          :working="view.state === 'working'"
-          :muted="view.state === 'off'"
-        />
+        <span
+          class="inline-flex transition-transform duration-600 ease-in-out group-hover:rotate-180 motion-reduce:transition-none"
+        >
+          <AssistantSpark
+            :size="20"
+            :working="view.state === 'working'"
+            :muted="view.state === 'off'"
+          />
+        </span>
         <!-- Anchored by its start edge so a needs-you count grows away from the icon, not over it -->
         <span
           v-if="view.signal"

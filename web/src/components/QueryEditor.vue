@@ -127,12 +127,12 @@
       <OButton
         v-if="aiFeatureVisible && !hideNlToggle && !isAIMode"
         :data-test="`${dataTestPrefix}-ai-toggle-btn`"
-        variant="ghost"
+        variant="ai-subtle"
         size="icon-toolbar"
         :disabled="props.disableAi"
         @click="onAiToggleClick"
         :aria-label="t('search.aiModeIconAlt')"
-        class="rounded-default border-card-glass-border! absolute! top-0.75 z-100 h-7.5! min-h-7.5! w-7.5! min-w-7.5! border!"
+        class="rounded-default absolute! top-0.75 z-100 h-7.5! min-h-7.5! w-7.5! min-w-7.5!"
         :style="props.hasExpandButton ? { right: '2.375rem' } : { right: '0.25rem' }"
       >
         <AssistantSpark :size="16" :muted="props.disableAi" />

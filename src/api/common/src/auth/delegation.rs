@@ -1203,6 +1203,28 @@ mod tests {
     }
 
     #[test]
+    fn assistant_scope_refuses_secret_store_routes() {
+        for path in [
+            "o1/secrets",
+            "o1/secrets/S1",
+            "o1/secrets/S1/values/_org",
+            "o1/secrets/status",
+            "o1/secrets/_all/grants",
+        ] {
+            for method in [Method::GET, Method::POST, Method::PUT, Method::DELETE] {
+                assert!(!in_scope(ASSISTANT_SCOPE, &method, path), "{method} {path}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stream_named_secrets_is_readable_like_any_other_stream() {
+        for path in ["o1/secrets/_values", "o1/secrets/_around"] {
+            assert!(in_scope(ASSISTANT_SCOPE, &Method::GET, path), "{path}");
+        }
+    }
+
+    #[test]
     fn assistant_scope_refuses_everything_else() {
         for (method, path) in [
             (Method::DELETE, "acme/mcp"),

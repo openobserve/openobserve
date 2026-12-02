@@ -15,7 +15,6 @@
 
 //! Slack Block Kit renderer (§5.2).
 
-use config::meta::slack::without_status_dot;
 use serde_json::{Value, json};
 
 use super::{
@@ -169,13 +168,8 @@ pub fn render_slack(c: &RenderedContent, ctx: &NotificationContext) -> Value {
         .filter(|part| !part.is_empty())
         .map(|part| json!({"color": color, "blocks": part}))
         .collect();
-    // The title sits above the bar; with a bar it drops the dot, which shows the same severity.
-    let title = if attachments.is_empty() {
-        c.title.clone()
-    } else {
-        without_status_dot(&c.title)
-    };
-    json!({ "blocks": [title_block(&title, ctx)], "attachments": attachments })
+    // The default drops its dot through a Slack title override; an authored dot stays.
+    json!({ "blocks": [title_block(&c.title, ctx)], "attachments": attachments })
 }
 
 fn title_block(title: &str, ctx: &NotificationContext) -> Value {
@@ -503,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn the_title_sits_above_a_bar_in_the_dot_color_and_drops_the_dot() {
+    fn the_title_sits_above_a_bar_in_the_dot_color_and_keeps_an_authored_dot() {
         use config::meta::alerts::notification_kind::NotificationEvent;
 
         use super::{Link, RenderedContent};
@@ -530,7 +524,7 @@ mod tests {
         );
         let top = v["blocks"].as_array().unwrap();
         assert_eq!(top.len(), 1, "{v}");
-        assert_eq!(top[0]["text"]["text"], "cpu", "{v}");
+        assert_eq!(top[0]["text"]["text"], "🟠 cpu", "{v}");
         let attachments = v["attachments"].as_array().unwrap();
         assert_eq!(attachments.len(), 2, "{v}");
         assert!(attachments.iter().all(|a| a["color"] == "#F2952F"), "{v}");

@@ -193,6 +193,16 @@ describe("AssistantMessageActions", () => {
     });
     afterEach(() => vi.unstubAllGlobals());
 
+    it("offers a role that cannot chat no Re-run or Branch, only what reads", () => {
+      fake.current.capability.value = { ...fake.current.capability.value, gate: "no_permission" };
+      const wrapper = mount(AssistantMessageActions, {
+        props: { sid: fake.current.sid, isLast: true, message: answer, prompt, turnId: "t1" },
+      });
+      expect(wrapper.find('[data-test="assistant-msg-regenerate"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="assistant-msg-branch"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="assistant-msg-copy-answer"]').exists()).toBe(true);
+    });
+
     it("orders Copy, Share link, Regenerate, the stepper, Branch", () => {
       const wrapper = mount(AssistantMessageActions, {
         props: { sid: fake.current.sid, isLast: true, message: answer, prompt, turnId: "t1" },

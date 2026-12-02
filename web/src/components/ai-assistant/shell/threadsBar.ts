@@ -82,6 +82,25 @@ export function threadPills(
   return out.slice(0, THREAD_PILLS);
 }
 
+const TRAY_SIGNAL: Partial<Record<TrayState, ThreadPill["signal"]>> = {
+  needsYou: "approval",
+  working: "running",
+  failed: "failed",
+};
+
+/** A minimised chat's pill: its title, or the new-chat name, and its most urgent state. */
+export function minimisedPill(
+  sid: string,
+  session: AssistantSession | undefined,
+  untitled: string,
+): ThreadPill {
+  return {
+    sid,
+    title: String(session?.title ?? untitled),
+    signal: TRAY_SIGNAL[trayState(session)] ?? (session?.unread ? "unread" : "idle"),
+  };
+}
+
 /** A run that is still working or waiting for a person; a stale one has stopped reporting. */
 export function isLive(incident: Pick<Incident, "rca">): boolean {
   const rca = incident.rca;

@@ -31,15 +31,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <h3 :id="headingId" class="text-text-secondary min-w-0 flex-1 text-xs font-medium">
           {{ t("assistant.welcome.launcher.recentThreads") }}
         </h3>
-        <OButton
-          variant="ghost-muted"
-          size="chip"
-          :class="['shrink-0', TOUCH_TARGET_CLASS]"
-          data-test="assistant-recent-chats-all"
-          @click="emit('view-all')"
-        >
-          {{ t("assistant.welcome.viewAll") }}
-        </OButton>
       </div>
       <ul class="grid min-w-0 grid-cols-3 gap-2 max-md:grid-cols-1">
         <li v-for="(card, index) in cards" :key="card.sid" class="flex min-w-0">
@@ -107,7 +98,6 @@ import type { Sid } from "@/composables/assistant";
 export interface AssistantNewChatBelowEmits {
   (e: "ask", prompt: string): void;
   (e: "open-chat", sid: Sid): void;
-  (e: "view-all"): void;
 }
 
 /** Recent chats a new chat offers, like the recents of a chat app's start page. */
@@ -129,13 +119,14 @@ import { computed, onMounted, useId } from "vue";
 import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
 import {
   chatStatusClass,
-  chatStatusOf,
   chatStatusWord,
+  editableTitle,
   inProgressFirst,
   isInProgress,
   type ChatStatus,
 } from "@/components/ai-assistant/history/chatStatus";
-import { useAssistantHistory, useAssistantStore } from "@/composables/assistant";
+import { useLiveChatStatus } from "@/components/ai-assistant/history/useLiveChatStatus";
+import { useAssistantHistory } from "@/composables/assistant";
 import OButton from "@/lib/core/Button/OButton.vue";
 import { useI18nTyped } from "@/types/i18n";
 import { formatRelative } from "@/utils/formatters";
@@ -144,7 +135,7 @@ const emit = defineEmits<AssistantNewChatBelowEmits>();
 
 const { t } = useI18nTyped();
 const history = useAssistantHistory();
-const assistant = useAssistantStore();
+const liveStatusOf = useLiveChatStatus();
 const headingId = `assistant-recent-chats-${useId()}`;
 const rows = history.recent(RECENT_LOOKUP);
 
@@ -152,8 +143,8 @@ const cards = computed(() =>
   inProgressFirst(
     rows.value.map((row) => ({
       sid: row.sid,
-      title: row.title,
-      status: liveStatus(chatStatusOf(row, assistant.state.sessions[row.sid]?.turn.state)),
+      title: editableTitle(String(row.title)),
+      status: liveStatus(liveStatusOf(row)),
       age: row.updatedAt ? formatRelative(row.updatedAt) : "",
     })),
     (card) => card.status,

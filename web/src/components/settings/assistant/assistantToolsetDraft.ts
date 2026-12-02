@@ -28,12 +28,13 @@ export type ToolsetDraft = Omit<ToolsetFormValues, "mcp"> & {
 };
 
 export type DraftFieldLabel =
-  { kind: "url" | "token_url" | "client_secret" } | { kind: "header"; name: string };
+  { kind: "url" | "token_url" | "client_secret" } | { kind: "header" | "param"; name: string };
 
 const URL_PATH = "/mcp/url";
 const TOKEN_URL_PATH = "/mcp/auth/token_url";
 const CLIENT_SECRET_PATH = "/mcp/auth/secret/value";
 const HEADER_PATH = /^\/mcp\/(headers|writeHeaders)\/(\d+)\/value$/;
+const PARAM_PATH = /^\/mcp\/auth\/params\/(\d+)\/value$/;
 const SECRET_STATES = new Set<SecretRow["state"]>(["unchanged", "replacing", "new"]);
 
 export function toolsetDraftOf(values: ToolsetFormValues): ToolsetDraft {
@@ -41,7 +42,7 @@ export function toolsetDraftOf(values: ToolsetFormValues): ToolsetDraft {
   return JSON.parse(JSON.stringify({ ...values, mcp })) as ToolsetDraft;
 }
 
-/** Header values, write headers included, and the client secret are secrets and a URL can embed a token, so none is drafted. */
+/** Header, extra param and client secret values are secrets and a URL can embed a token, so none is drafted. */
 export function redactToolsetDraft(draft: ToolsetDraft): { data: ToolsetDraft; paths: string[] } {
   const data = JSON.parse(JSON.stringify(draft)) as ToolsetDraft;
   const paths: string[] = [];
@@ -66,6 +67,11 @@ export function redactToolsetDraft(draft: ToolsetDraft): { data: ToolsetDraft; p
       paths.push(`/mcp/${field}/${index}/value`);
     });
   }
+  (mcp.auth?.params ?? []).forEach((row, index) => {
+    if (typeof row.value !== "string" || !row.value) return;
+    row.value = "";
+    paths.push(`/mcp/auth/params/${index}/value`);
+  });
   return { data, paths };
 }
 
@@ -82,6 +88,9 @@ export function draftRedactedLabels(paths: string[], data: ToolsetDraft): DraftF
       const field = match?.[1] as "headers" | "writeHeaders" | undefined;
       if (match && field)
         label = { kind: "header", name: data.mcp?.[field]?.[Number(match[2])]?.key ?? "" };
+      const param = PARAM_PATH.exec(path);
+      if (param)
+        label = { kind: "param", name: data.mcp?.auth?.params?.[Number(param[1])]?.key ?? "" };
     }
     const key = JSON.stringify(label);
     if (!label || seen.has(key)) return [];
@@ -96,7 +105,9 @@ export function draftFieldName(path: string): string | null {
   if (path === TOKEN_URL_PATH) return "mcp.auth.token_url";
   if (path === CLIENT_SECRET_PATH) return "mcp.auth.secret.value";
   const match = HEADER_PATH.exec(path);
-  return match ? `mcp.${match[1]}[${match[2]}].value` : null;
+  if (match) return `mcp.${match[1]}[${match[2]}].value`;
+  const param = PARAM_PATH.exec(path);
+  return param ? `mcp.auth.params[${param[1]}].value` : null;
 }
 
 const str = (value: unknown, fallback = ""): string =>
@@ -126,6 +137,7 @@ export function toolsetFormOfDraft(draft: unknown): ToolsetFormValues {
   if (draft.kind === "mcp" || draft.kind === "skill") values.kind = draft.kind;
   values.description = str(draft.description);
   values.region_only = draft.region_only === true;
+  values.automation_allowed = draft.automation_allowed === true;
   const skill = isRecord(draft.skill) ? draft.skill : {};
   values.skill = { content: str(skill.content) };
   const mcp = isRecord(draft.mcp) ? draft.mcp : {};
@@ -148,6 +160,7 @@ export function toolsetFormOfDraft(draft: unknown): ToolsetFormValues {
       secret: isRecord(auth.secret)
         ? secretRowOf(auth.secret, "client_secret")
         : emptyFormAuth().secret,
+      params: (Array.isArray(auth.params) ? auth.params : []).map((row) => secretRowOf(row)),
       extra: isRecord(auth.extra) ? auth.extra : {},
     },
     allowed_tools: "allowed_tools" in mcp ? list(mcp.allowed_tools) : values.mcp.allowed_tools,

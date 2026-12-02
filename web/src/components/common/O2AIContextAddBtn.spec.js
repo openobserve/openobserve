@@ -79,7 +79,7 @@ describe("O2AIContextAddBtn", () => {
 
   it("draws the assistant spark, snapped to the requested size", async () => {
     const spark = () => wrapper.get('[data-test="assistant-spark"]');
-    expect(wrapper.find("img").exists()).toBe(false);
+    expect(spark().find("img").exists()).toBe(true);
     expect(spark().attributes("data-size")).toBe("20");
     await wrapper.setProps({ imageHeight: "14", imageWidth: "14" });
     expect(spark().attributes("data-size")).toBe("16");
@@ -90,6 +90,7 @@ describe("O2AIContextAddBtn", () => {
   it("has correct button attributes", () => {
     const button = wrapper.find('[data-test="o2-ai-context-add-btn"]');
     expect(button.attributes("flat")).toBe(undefined);
-    expect(button.classes().join(" ")).not.toContain("gradient-ai");
+    expect(button.classes()).toContain("bg-gradient-ai-subtle");
+    expect(button.classes()).not.toContain("bg-gradient-ai");
   });
 });

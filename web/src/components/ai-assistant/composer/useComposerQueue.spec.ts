@@ -25,14 +25,16 @@ import type {
   TurnState,
   TurnTerminal,
 } from "@/composables/assistant";
-import { queuedDraftSid } from "@/composables/assistant";
+import { QUEUE_LIMIT, queuedDraftSid } from "@/composables/assistant";
 import { raw } from "@/types/i18n";
 
 import { fakeAssistant } from "../__tests__/fakeAssistant";
 
 import {
+  queueFirst,
   queuedOf,
   resetComposerQueueForTests,
+  postSteer,
   takeQueued,
   useComposerQueue,
   type ComposerQueue,
@@ -70,6 +72,15 @@ const WINDOW = { from: 1_700_000_000_000_000, to: 1_700_000_900_000_000, period:
 const DONE = { state: "done", saved: "server" } as TurnState;
 const STOPPED = { state: "stopped", steps: 1, partial: true } as TurnState;
 const REFUSED = { state: "refused", error: { code: "turn_locked" } } as unknown as TurnTerminal;
+
+const SNAPSHOT: ComposerSnapshot = {
+  text: "",
+  chips: [],
+  images: [],
+  mentions: [],
+  timeOverride: null,
+  removedPageKeys: [],
+};
 
 const composerOf = (text = ""): FakeComposer => ({
   text,
@@ -157,16 +168,87 @@ const sentText = (store: Store) => [
 
 afterEach(() => resetComposerQueueForTests());
 
-describe("useComposerQueue: Enter while answering queues one message", () => {
-  it("holds one message and refuses a second until the answer ends", () => {
+const texts = (sid = "s1") => queuedOf(sid).map((item) => item.text);
+
+describe("useComposerQueue: Enter while answering queues messages", () => {
+  it("D11: holds five messages in order, refuses a sixth and a text over 2,000 characters", () => {
     const { queue, store } = harness();
-    type(store, "first");
-    expect(queue().enqueue()).toBe(true);
-    type(store, "second");
-    expect(queue().enqueue()).toBe(false);
+    for (const text of ["one", "two", "three", "four", "five"]) {
+      type(store, text);
+      expect(queue().enqueue()).toBe("queued");
+    }
+    type(store, "six");
+    expect(queue().enqueue()).toBe("full");
+    expect(composer(store).text).toBe("six");
+    expect(texts()).toEqual(["one", "two", "three", "four", "five"]);
+    queue().remove(0);
+    type(store, "x".repeat(2_001));
+    expect(queue().enqueue()).toBe("too_long");
     type(store, "   ");
-    expect(queue().enqueue()).toBe(false);
-    expect(queue().queued.value?.text).toBe("first");
+    expect(queue().enqueue()).toBe("empty");
+  });
+
+  it("D1: sends every queued message as one turn, joined by a blank line, with the first one's chips and window", async () => {
+    const { queue, store } = harness();
+    Object.assign(composer(store), { text: "draft an alert", chips: [ROW], timeOverride: WINDOW });
+    queue().enqueue();
+    type(store, "keep it to 6 h");
+    queue().enqueue();
+    store.state.sessions.s1!.turn = DONE;
+    await flushPromises();
+    expect(store.send).toHaveBeenCalledTimes(1);
+    expect(store.sentComposer[0]).toMatchObject({
+      text: "draft an alert\n\nkeep it to 6 h",
+      chips: [ROW],
+      timeOverride: WINDOW,
+    });
+    expect(queuedOf("s1")).toEqual([]);
+  });
+
+  it("Remove deletes only that message", () => {
+    const { queue, store } = harness();
+    for (const text of ["one", "two", "three"]) {
+      type(store, text);
+      queue().enqueue();
+    }
+    queue().remove(1);
+    expect(texts()).toEqual(["one", "three"]);
+  });
+
+  it("E1: a stopped answer holds the queue until Send, which sends it as one turn", async () => {
+    const { queue, store } = harness();
+    for (const text of ["one", "two"]) {
+      type(store, text);
+      queue().enqueue();
+    }
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    expect(store.send).not.toHaveBeenCalled();
+    expect(queue().held.value).toBe(true);
+    expect(queue().sendHeld()).toBe(true);
+    await flushPromises();
+    expect(store.sentComposer.map((c) => c.text)).toEqual(["one\n\ntwo"]);
+  });
+
+  it("Send waits while an answer runs", () => {
+    const { queue, store } = harness();
+    type(store, "one");
+    queue().enqueue();
+    expect(queue().sendHeld()).toBe(false);
+    expect(texts()).toEqual(["one"]);
+  });
+
+  it("AC 6: a message the answer did not take goes first; held only once the answer ended", async () => {
+    const { queue, store } = harness();
+    type(store, "queued");
+    queue().enqueue();
+    queueFirst("s1", { ...SNAPSHOT, text: "injected" }, false);
+    expect(texts()).toEqual(["injected", "queued"]);
+    store.state.sessions.s1!.turn = DONE;
+    await flushPromises();
+    expect(store.sentComposer.map((c) => c.text)).toEqual(["injected\n\nqueued"]);
+    queueFirst("s1", { ...SNAPSHOT, text: "late" }, true);
+    expect(queue().queued.value).toMatchObject([{ text: "late", held: true }]);
   });
 
   it("Q1: queues the staged chip, image and time window with the text and clears them from the field", () => {
@@ -177,8 +259,8 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
       images: [IMAGE],
       timeOverride: WINDOW,
     });
-    expect(queue().enqueue()).toBe(true);
-    expect(queuedOf("s1")?.snapshot).toMatchObject({
+    expect(queue().enqueue()).toBe("queued");
+    expect(queuedOf("s1")[0]?.snapshot).toMatchObject({
       text: "why these errors?",
       chips: [ROW],
       images: [IMAGE],
@@ -200,7 +282,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
       chips: [ROW],
       timeOverride: WINDOW,
     });
-    expect(queuedOf("s1")).toBeNull();
+    expect(queuedOf("s1")).toEqual([]);
   });
 
   it("a page chip alone is not a draft, so the queued message still goes through the composer", async () => {
@@ -234,7 +316,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
     expect(composer(store).text).toBe("and the p95?");
-    expect(queuedOf("s1")).toBeNull();
+    expect(queuedOf("s1")).toEqual([]);
   });
 
   it("Q3: a send that throws hands the message back instead of losing it", async () => {
@@ -247,7 +329,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     });
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
-    expect(composer(store).text).toBe("and the p95?");
+    expect(queuedOf("s1")).toMatchObject([{ text: "and the p95?", held: true }]);
   });
 
   it("Q3: a refused send with a draft typed since keeps the message queued for Edit, and never retries it alone", async () => {
@@ -260,7 +342,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     await flushPromises();
     await flushPromises();
     expect(store.resend).toHaveBeenCalledTimes(1);
-    expect(queuedOf("s1")).toMatchObject({ text: "queued", held: true });
+    expect(queuedOf("s1")).toMatchObject([{ text: "queued", held: true }]);
     expect(composer(store).text).toBe("typed later");
   });
 
@@ -272,8 +354,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
     expect(store.send).not.toHaveBeenCalled();
-    expect(composer(store).text).toBe("next");
-    expect(queuedOf("s1")).toBeNull();
+    expect(queuedOf("s1")).toMatchObject([{ text: "next", held: true }]);
   });
 
   it("Q3: a held message with a draft typed since stays queued, unsent", async () => {
@@ -284,18 +365,18 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
     expect(store.resend).not.toHaveBeenCalled();
-    expect(queuedOf("s1")).toMatchObject({ text: "next", held: true });
+    expect(queuedOf("s1")).toMatchObject([{ text: "next", held: true }]);
   });
 
-  it("hands the message back into an empty field after an answer that did not finish", async () => {
+  it("E1: holds the queue, never sending it, after an answer that did not finish", async () => {
     const { queue, store } = harness();
     Object.assign(composer(store), { text: "and the p95?", chips: [ROW] });
     queue().enqueue();
     store.state.sessions.s1!.turn = STOPPED;
     await flushPromises();
     expect(store.send).not.toHaveBeenCalled();
-    expect(composer(store)).toMatchObject({ text: "and the p95?", chips: [ROW] });
-    expect(queuedOf("s1")).toBeNull();
+    expect(composer(store).text).toBe("");
+    expect(queuedOf("s1")).toMatchObject([{ text: "and the p95?", held: true }]);
   });
 
   it("B-composer-12: keeps the message queued, never joined, when the field holds a draft after a stop", async () => {
@@ -307,7 +388,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     await flushPromises();
     expect(store.resend).not.toHaveBeenCalled();
     expect(composer(store).text).toBe("second");
-    expect(queuedOf("s1")?.text).toBe("first");
+    expect(texts()).toEqual(["first"]);
   });
 
   it("Edit swaps the queued message and the draft, chips included, never joining them", () => {
@@ -315,9 +396,9 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     Object.assign(composer(store), { text: "first", chips: [ROW] });
     queue().enqueue();
     type(store, "more");
-    queue().edit();
+    queue().edit(0);
     expect(composer(store)).toMatchObject({ text: "first", chips: [ROW] });
-    expect(queuedOf("s1")?.text).toBe("more");
+    expect(texts()).toEqual(["more"]);
     expect(focus).toHaveBeenCalled();
   });
 
@@ -328,21 +409,21 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     type(store, "typed later");
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
-    queue().edit();
+    queue().edit(0);
     await flushPromises();
     expect(store.send).not.toHaveBeenCalled();
     expect(store.resend).not.toHaveBeenCalled();
     expect(composer(store).text).toBe("first");
-    expect(queuedOf("s1")).toMatchObject({ text: "typed later", held: true });
+    expect(queuedOf("s1")).toMatchObject([{ text: "typed later", held: true }]);
   });
 
   it("Edit with an empty field takes the message out of the queue", () => {
     const { queue, store } = harness();
     type(store, "first");
     queue().enqueue();
-    queue().edit();
+    queue().edit(0);
     expect(composer(store).text).toBe("first");
-    expect(queue().queued.value).toBeNull();
+    expect(queue().queued.value).toEqual([]);
   });
 
   it("shares one queue per chat, so a second composer on it never sends twice", async () => {
@@ -351,7 +432,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     const two = harness("s1", store);
     type(store, "only once");
     one.queue().enqueue();
-    expect(two.queue().queued.value?.text).toBe("only once");
+    expect(two.queue().queued.value[0]?.text).toBe("only once");
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
     expect(store.send).toHaveBeenCalledTimes(1);
@@ -366,10 +447,10 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     store.state.sessions.s1!.turn = DONE;
     await flushPromises();
     expect(sentText(store)).toEqual(["Now say only: QUEUED-SWITCH"]);
-    expect(queuedOf("s1")).toBeNull();
+    expect(queuedOf("s1")).toEqual([]);
   });
 
-  it("B-composer-8: off screen, a stopped turn hands the message back into the empty field", async () => {
+  it("B-composer-8: off screen, a stopped turn holds the queue", async () => {
     const { queue, store, shown } = harness();
     type(store, "follow-up");
     queue().enqueue();
@@ -377,7 +458,7 @@ describe("useComposerQueue: Enter while answering queues one message", () => {
     store.state.sessions.s1!.turn = STOPPED;
     await flushPromises();
     expect(store.send).not.toHaveBeenCalled();
-    expect(composer(store).text).toBe("follow-up");
+    expect(queuedOf("s1")).toMatchObject([{ text: "follow-up", held: true }]);
   });
 
   it("B-composer-8: off screen, a draft typed since stays and the queued text still goes", async () => {
@@ -413,7 +494,7 @@ describe("useComposerQueue: a queued message leaves with its chat (S2-5)", () =>
         }),
       );
       session.composer.text = "and the one before?";
-      expect(queue.enqueue()).toBe(true);
+      expect(queue.enqueue()).toBe("queued");
       store.drafts.flush();
       expect(store.drafts.read(session.userOrgKey, queuedDraftSid(sid))).toMatchObject({
         text: "and the one before?",
@@ -422,7 +503,7 @@ describe("useComposerQueue: a queued message leaves with its chat (S2-5)", () =>
       if (how === "dropSession") store.dropSession(sid);
       else store.reset();
       await flushPromises();
-      expect(queuedOf(sid)).toBeNull();
+      expect(queuedOf(sid)).toEqual([]);
       if (how === "dropSession") expect(store.drafts.read(key, queuedDraftSid(sid))).toBeNull();
     },
   );
@@ -431,7 +512,7 @@ describe("useComposerQueue: a queued message leaves with its chat (S2-5)", () =>
 describe("useComposerQueue: a queued message survives a reload (Q2)", () => {
   const KEY = "u1:default|s1:queued";
 
-  it("stores the queued message beside the chat's draft, without its images, and removes it once taken", () => {
+  it("stores the queued message beside the chat's draft, without its images, and keeps it once taken", () => {
     const { queue, store } = harness();
     Object.assign(composer(store), { text: "next", chips: [ROW], images: [IMAGE] });
     queue().enqueue();
@@ -441,14 +522,20 @@ describe("useComposerQueue: a queued message survives a reload (Q2)", () => {
       timeOverride: null,
       removedPageKeys: [],
     });
+    // Its turn is not admitted yet, so a reload must still find it.
     takeQueued("s1");
-    expect(store.drafts.saved.has(KEY)).toBe(false);
+    expect(store.drafts.saved.has(KEY)).toBe(true);
   });
 
-  it("after a reload, gives the message back into the empty field instead of sending it", async () => {
+  it("E5: after a reload, every queued message comes back held, in order, and is never sent on its own", async () => {
     const before = harness();
     Object.assign(composer(before.store), { text: "next", chips: [ROW], timeOverride: WINDOW });
     before.queue().enqueue();
+    type(before.store, "and then");
+    before.queue().enqueue();
+    expect(before.store.drafts.saved.get("u1:default|s1:queued:1")).toMatchObject({
+      text: "and then",
+    });
     before.wrapper.unmount();
     resetComposerQueueForTests();
     const store = fakeStore(fakeDrafts(before.store.drafts.saved));
@@ -456,8 +543,20 @@ describe("useComposerQueue: a queued message survives a reload (Q2)", () => {
     harness("s1", store);
     await flushPromises();
     expect(store.send).not.toHaveBeenCalled();
-    expect(composer(store)).toMatchObject({ text: "next", chips: [ROW], timeOverride: WINDOW });
-    expect(store.drafts.saved.has(KEY)).toBe(false);
+    expect(queuedOf("s1")).toMatchObject([
+      { text: "next", held: true, snapshot: { chips: [ROW], timeOverride: WINDOW } },
+      { text: "and then", held: true },
+    ]);
+  });
+
+  it("restores a single message stored before the queue held several", async () => {
+    const drafts = fakeDrafts();
+    drafts.saved.set(KEY, { text: "old", chips: [], timeOverride: null, removedPageKeys: [] });
+    const store = fakeStore(drafts);
+    store.state.sessions.s1!.turn = DONE;
+    harness("s1", store);
+    await flushPromises();
+    expect(queuedOf("s1")).toMatchObject([{ text: "old", held: true }]);
   });
 
   it("after a reload with a draft in the field, keeps the message queued for Edit", async () => {
@@ -472,6 +571,254 @@ describe("useComposerQueue: a queued message survives a reload (Q2)", () => {
     await flushPromises();
     expect(store.send).not.toHaveBeenCalled();
     expect(store.resend).not.toHaveBeenCalled();
-    expect(queuedOf("s1")).toMatchObject({ text: "next", held: true });
+    expect(queuedOf("s1")).toMatchObject([{ text: "next", held: true }]);
+  });
+});
+
+describe("useComposerQueue: a message posted into the answer that no step read (F1)", () => {
+  const steerBlock = (id: string, text: string, state: string) => ({
+    type: "steer",
+    steer: { id, text, state },
+  });
+  const answer = (store: Store, ...blocks: ReturnType<typeof steerBlock>[]) => {
+    (store.state.sessions.s1 as Record<string, unknown>).messages = [
+      { role: "assistant", contentBlocks: blocks },
+    ];
+  };
+
+  it("a full queue takes a refused message into its first one, so the cap and the stored keys agree", async () => {
+    const { queue, store } = harness();
+    for (const text of ["one", "two", "three", "four", "five"]) {
+      type(store, text);
+      queue().enqueue();
+    }
+    queueFirst("s1", { ...SNAPSHOT, text: "injected", chips: [ROW] }, false);
+    expect(queuedOf("s1")).toHaveLength(QUEUE_LIMIT);
+    expect(queuedOf("s1")[0]).toMatchObject({
+      text: "injected\n\none",
+      snapshot: { chips: [ROW] },
+    });
+    await flushPromises();
+    const keys = [...store.drafts.saved.keys()].filter((key) => key.includes(":queued"));
+    expect(keys).toHaveLength(QUEUE_LIMIT);
+    expect(keys).not.toContain(`u1:default|${queuedDraftSid("s1", QUEUE_LIMIT)}`);
+  });
+
+  it("D1: the joined message keeps every item's chips and only the first item's time window", async () => {
+    const { queue, store } = harness();
+    type(store, "first");
+    queue().enqueue();
+    Object.assign(composer(store), { text: "second", chips: [ROW], timeOverride: WINDOW });
+    queue().enqueue();
+    store.state.sessions.s1!.turn = DONE;
+    await flushPromises();
+    expect(store.sentComposer[0]).toMatchObject({
+      text: "first\n\nsecond",
+      chips: [ROW],
+      timeOverride: null,
+    });
+  });
+
+  it("a steer whose answer ends before its 200 is queued at once with its chips, once", async () => {
+    const { store } = harness();
+    let answered!: (body: unknown) => void;
+    const posted = postSteer(
+      "s1",
+      "stg_a",
+      { ...SNAPSHOT, text: "check the deploy", chips: [PAGE] },
+      () => new Promise((resolve) => (answered = resolve)),
+    );
+    answer(store, steerBlock("stg_a", "check the deploy", "unread"));
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    const queued = [
+      { text: "check the deploy", held: true, steerIds: ["stg_a"], snapshot: { chips: [PAGE] } },
+    ];
+    expect(queuedOf("s1")).toMatchObject(queued);
+    answered({ steer_id: "stg_a" });
+    await posted;
+    await flushPromises();
+    expect(queuedOf("s1")).toMatchObject(queued);
+  });
+
+  it("keeps watching a posted message after its composer is gone", async () => {
+    const { store, wrapper } = harness();
+    await postSteer("s1", "stg_a", { ...SNAPSHOT, text: "check the deploy" }, async () => ({
+      steer_id: "stg_a",
+    }));
+    wrapper.unmount();
+    answer(store, steerBlock("stg_a", "check the deploy", "unread"));
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    expect(texts()).toEqual(["check the deploy"]);
+  });
+
+  it("a steer read or held by the session is let go; one the answer never settled is queued", async () => {
+    const { store } = harness();
+    for (const id of ["stg_a", "stg_b", "stg_c"])
+      await postSteer("s1", id, { ...SNAPSHOT, text: id }, async () => ({ steer_id: id }));
+    answer(store, steerBlock("stg_a", "a", "read"), steerBlock("stg_b", "b", "pending"));
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    // An ephemeral stop or an ignored interrupt leaves no fate; the server drops a delivered copy.
+    expect(queuedOf("s1")).toMatchObject([{ text: "stg_c", held: true, steerIds: ["stg_c"] }]);
+  });
+
+  it("a steer posted before a reload comes back held, and a removed one never comes back", async () => {
+    const { store } = harness();
+    void postSteer(
+      "s1",
+      "stg_a",
+      { ...SNAPSHOT, text: "check the deploy" },
+      () => new Promise(() => {}),
+    );
+    await flushPromises();
+    expect(texts()).toEqual([]);
+    const reload = (saved: Map<string, Stored>) => {
+      resetComposerQueueForTests();
+      const reloaded = fakeStore(fakeDrafts(saved));
+      (reloaded.state.sessions.s1 as Record<string, unknown>).messages = [
+        { role: "assistant", contentBlocks: [steerBlock("stg_b", "keep it to 6 h", "unread")] },
+      ];
+      reloaded.state.sessions.s1!.turn = STOPPED;
+      return harness("s1", reloaded);
+    };
+    const first = reload(store.drafts.saved);
+    await flushPromises();
+    expect(queuedOf("s1")).toMatchObject([
+      { text: "keep it to 6 h", held: true, steerIds: ["stg_b"] },
+      { text: "check the deploy", held: true, steerIds: ["stg_a"] },
+    ]);
+    first.queue().remove(1);
+    first.queue().remove(0);
+    await flushPromises();
+    reload(first.store.drafts.saved);
+    await flushPromises();
+    expect(texts()).toEqual([]);
+  });
+
+  it("a queued copy leaves the queue once a later snapshot shows the agent read it", async () => {
+    const { store } = harness();
+    queueFirst("s1", { ...SNAPSHOT, text: "check the deploy" }, false, "stg_a");
+    expect(texts()).toEqual(["check the deploy"]);
+    answer(store, steerBlock("stg_a", "check the deploy", "read"));
+    await flushPromises();
+    expect(texts()).toEqual([]);
+  });
+
+  it("a drained queue names each part's steer, so the server can drop a delivered copy", async () => {
+    const { queue, store } = harness();
+    queueFirst("s1", { ...SNAPSHOT, text: "check the deploy" }, false, "stg_a");
+    type(store, "and the error rate?");
+    queue().enqueue();
+    store.state.sessions.s1!.turn = DONE;
+    await flushPromises();
+    expect(store.sentComposer[0]).toMatchObject({
+      text: "check the deploy\n\nand the error rate?",
+      queuedParts: [
+        { text: "check the deploy", steerId: "stg_a" },
+        { text: "and the error rate?" },
+      ],
+    });
+  });
+
+  it("a late refusal of a steer the stopped answer already queued does not queue it twice", async () => {
+    const { store } = harness();
+    let refuse!: (error: unknown) => void;
+    const posted = postSteer(
+      "s1",
+      "stg_a",
+      { ...SNAPSHOT, text: "check the deploy" },
+      () => new Promise((_, reject) => (refuse = reject)),
+    );
+    answer(store, steerBlock("stg_a", "check the deploy", "unread"));
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    refuse({ response: { status: 409 } });
+    await posted.catch(() =>
+      queueFirst("s1", { ...SNAPSHOT, text: "check the deploy" }, true, "stg_a"),
+    );
+    await flushPromises();
+    expect(queuedOf("s1")).toMatchObject([{ text: "check the deploy", steerIds: ["stg_a"] }]);
+  });
+
+  it("a late refusal of a steer the user removed after Stop does not queue it again", async () => {
+    const { queue, store } = harness();
+    let refuse!: (error: unknown) => void;
+    const posted = postSteer(
+      "s1",
+      "stg_a",
+      { ...SNAPSHOT, text: "check the deploy" },
+      () => new Promise((_, reject) => (refuse = reject)),
+    );
+    answer(store, steerBlock("stg_a", "check the deploy", "unread"));
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    queue().remove(0);
+    refuse({ response: { status: 503 } });
+    await posted.catch(() =>
+      queueFirst("s1", { ...SNAPSHOT, text: "check the deploy" }, true, "stg_a"),
+    );
+    await flushPromises();
+    expect(texts()).toEqual([]);
+  });
+
+  it("a steer merged into a full queue keeps its own part across a reload and leaves alone once read", async () => {
+    const { queue, store } = harness();
+    for (const text of ["one", "two", "three", "four", "five"]) {
+      type(store, text);
+      queue().enqueue();
+    }
+    queueFirst("s1", { ...SNAPSHOT, text: "check the deploy" }, false, "stg_a");
+    await flushPromises();
+    resetComposerQueueForTests();
+    const reloaded = fakeStore(fakeDrafts(store.drafts.saved));
+    reloaded.state.sessions.s1!.turn = STOPPED;
+    harness("s1", reloaded);
+    await flushPromises();
+    expect(queuedOf("s1")[0]!.snapshot.queuedParts).toEqual([
+      { text: "check the deploy", steerId: "stg_a" },
+      { text: "one" },
+    ]);
+    answer(reloaded, steerBlock("stg_a", "check the deploy", "read"));
+    await flushPromises();
+    expect(texts()).toEqual(["one", "two", "three", "four", "five"]);
+    expect(queuedOf("s1")[0]).not.toHaveProperty("steerIds");
+  });
+
+  it("a held queue sent with a draft in the field stays stored until the turn is admitted", async () => {
+    const { queue, store } = harness();
+    store.state.sessions.s1!.turn = STOPPED;
+    queueFirst("s1", { ...SNAPSHOT, text: "check the deploy" }, true, "stg_a");
+    type(store, "a separate draft");
+    // Like the engine, the turn is queued before the page context is read and the request posted.
+    store.resend.mockImplementation(() => {
+      store.state.sessions.s1!.turn = { state: "queued" } as TurnState;
+      return new Promise(() => {});
+    });
+    expect(queue().sendHeld()).toBe(true);
+    await flushPromises();
+    const key = `u1:default|${queuedDraftSid("s1", 0)}`;
+    expect(store.drafts.saved.get(key)).toMatchObject({ text: "check the deploy" });
+    store.state.sessions.s1!.turn = { state: "responding.writing" } as TurnState;
+    await flushPromises();
+    expect(store.drafts.saved.has(key)).toBe(false);
+  });
+
+  it("E5: after a reload, the last answer's unread steer is queued once, not again on the next reload", async () => {
+    const { store } = harness();
+    answer(store, steerBlock("stg_a", "check the deploy", "unread"));
+    store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    expect(queuedOf("s1")).toMatchObject([{ text: "check the deploy", held: true }]);
+    resetComposerQueueForTests();
+    const reloaded = fakeStore(fakeDrafts(store.drafts.saved));
+    (reloaded.state.sessions.s1 as Record<string, unknown>).messages = (
+      store.state.sessions.s1 as Record<string, unknown>
+    ).messages;
+    reloaded.state.sessions.s1!.turn = STOPPED;
+    harness("s1", reloaded);
+    await flushPromises();
+    expect(texts()).toEqual(["check the deploy"]);
   });
 });
