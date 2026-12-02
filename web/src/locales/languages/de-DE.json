@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "Zeilen mit diesem Feld: Auswahl {selection} · Basislinie {baseline}",
     "differenceValue": "Unterschied {value}",
     "dragToCompare": "Ziehen, um ein Zeitfenster zu vergleichen",
+    "dragToSelect": "Ziehen Sie im Histogramm, um ein Zeitfenster auszuwählen",
     "emptyValue": "(leer)",
     "expandFields": "Felder ausklappen",
     "fieldActions": "Aktionen für {field}",

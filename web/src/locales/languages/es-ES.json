@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "Filas con este campo: Selección {selection} · Referencia {baseline}",
     "differenceValue": "Diferencia {value}",
     "dragToCompare": "Arrastra para comparar una ventana",
+    "dragToSelect": "Arrastra en el histograma para seleccionar una ventana",
     "emptyValue": "(vacío)",
     "expandFields": "Expandir campos",
     "fieldActions": "Acciones para {field}",

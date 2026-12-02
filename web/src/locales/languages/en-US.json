@@ -39391,6 +39391,7 @@
     "coverageInfoCompared": "Rows with this field: Selected {selection} · Baseline {baseline}",
     "differenceValue": "Difference {value}",
     "dragToCompare": "Drag to compare a window",
+    "dragToSelect": "Drag on the histogram to select a window",
     "emptyValue": "(empty)",
     "expandFields": "Expand fields",
     "fieldActions": "Actions for {field}",

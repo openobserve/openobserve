@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "このフィールドを持つ行: 選択 {selection} · ベースライン {baseline}",
     "differenceValue": "差分 {value}",
     "dragToCompare": "ドラッグして期間を比較",
+    "dragToSelect": "ヒストグラム上をドラッグして期間を選択",
     "emptyValue": "(空)",
     "expandFields": "フィールドを展開",
     "fieldActions": "{field} の操作",

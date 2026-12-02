@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "الصفوف التي تحتوي هذا الحقل: التحديد {selection} · خط الأساس {baseline}",
     "differenceValue": "الفرق {value}",
     "dragToCompare": "اسحب لمقارنة نافذة زمنية",
+    "dragToSelect": "اسحب على المدرج التكراري لتحديد نافذة زمنية",
     "emptyValue": "(فارغ)",
     "expandFields": "توسيع الحقول",
     "fieldActions": "إجراءات لـ {field}",

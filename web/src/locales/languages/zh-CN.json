@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "包含此字段的行：选区 {selection} · 基线 {baseline}",
     "differenceValue": "差异 {value}",
     "dragToCompare": "拖动以比较时间窗口",
+    "dragToSelect": "在直方图上拖动以选择时间窗口",
     "emptyValue": "(空)",
     "expandFields": "展开字段",
     "fieldActions": "{field} 的操作",

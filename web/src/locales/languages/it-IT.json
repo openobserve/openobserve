@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "Righe con questo campo: Selezione {selection} · Riferimento {baseline}",
     "differenceValue": "Differenza {value}",
     "dragToCompare": "Trascina per confrontare una finestra",
+    "dragToSelect": "Trascina sull'istogramma per selezionare una finestra",
     "emptyValue": "(vuoto)",
     "expandFields": "Espandi campi",
     "fieldActions": "Azioni per {field}",

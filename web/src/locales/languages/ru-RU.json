@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "Строки с этим полем: Выборка {selection} · Базовая линия {baseline}",
     "differenceValue": "Разница {value}",
     "dragToCompare": "Перетащите, чтобы сравнить окно",
+    "dragToSelect": "Перетащите по гистограмме, чтобы выбрать окно",
     "emptyValue": "(пусто)",
     "expandFields": "Развернуть поля",
     "fieldActions": "Действия для {field}",

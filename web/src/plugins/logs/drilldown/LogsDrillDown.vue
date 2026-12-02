@@ -136,6 +136,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="logs-drilldown-selected-chip"
               class="border-drilldown-selection/50 bg-drilldown-selection/15 text-text-heading rounded-default flex h-6 min-w-0 items-center gap-1.5 overflow-hidden border px-2 text-xs font-medium whitespace-nowrap"
             >
+              <OTooltip :content="t('drillDown.dragToSelect')" side="bottom" />
               <span class="bg-drilldown-selection size-2 shrink-0 rounded-full" />
               <span class="shrink-0">{{ t("drillDown.selection") }}</span>
               <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>

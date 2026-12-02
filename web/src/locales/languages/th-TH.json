@@ -39386,6 +39386,7 @@
     "coverageInfoCompared": "แถวที่มีฟิลด์นี้: ส่วนที่เลือก {selection} · ค่าฐาน {baseline}",
     "differenceValue": "ความต่าง {value}",
     "dragToCompare": "ลากเพื่อเปรียบเทียบช่วงเวลา",
+    "dragToSelect": "ลากบนฮิสโทแกรมเพื่อเลือกช่วงเวลา",
     "emptyValue": "(ว่าง)",
     "expandFields": "ขยายฟิลด์",
     "fieldActions": "การทำงานสำหรับ {field}",

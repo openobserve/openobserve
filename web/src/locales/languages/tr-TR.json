@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "Bu alana sahip satırlar: Seçim {selection} · Referans {baseline}",
     "differenceValue": "Fark {value}",
     "dragToCompare": "Bir pencereyi karşılaştırmak için sürükleyin",
+    "dragToSelect": "Bir pencere seçmek için histogram üzerinde sürükleyin",
     "emptyValue": "(boş)",
     "expandFields": "Alanları genişlet",
     "fieldActions": "{field} için işlemler",

@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "Số dòng có trường này: Vùng chọn {selection} · Đường cơ sở {baseline}",
     "differenceValue": "Chênh lệch {value}",
     "dragToCompare": "Kéo để so sánh một khoảng",
+    "dragToSelect": "Kéo trên biểu đồ để chọn một khoảng",
     "emptyValue": "(trống)",
     "expandFields": "Mở rộng trường",
     "fieldActions": "Thao tác cho {field}",

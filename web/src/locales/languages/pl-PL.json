@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "Wiersze z tym polem: Zaznaczenie {selection} · Odniesienie {baseline}",
     "differenceValue": "Różnica {value}",
     "dragToCompare": "Przeciągnij, aby porównać okno",
+    "dragToSelect": "Przeciągnij po histogramie, aby wybrać okno",
     "emptyValue": "(puste)",
     "expandFields": "Rozwiń pola",
     "fieldActions": "Akcje dla {field}",

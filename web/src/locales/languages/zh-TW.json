@@ -39383,6 +39383,7 @@
     "coverageInfoCompared": "包含此欄位的列：選取範圍 {selection} · 基準線 {baseline}",
     "differenceValue": "差異 {value}",
     "dragToCompare": "拖曳以比較時間視窗",
+    "dragToSelect": "在直方圖上拖曳以選擇時間視窗",
     "emptyValue": "(空)",
     "expandFields": "展開欄位",
     "fieldActions": "{field} 的操作",

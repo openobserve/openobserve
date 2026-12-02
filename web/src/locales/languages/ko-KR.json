@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "이 필드가 있는 행: 선택 {selection} · 기준선 {baseline}",
     "differenceValue": "차이 {value}",
     "dragToCompare": "드래그하여 구간 비교",
+    "dragToSelect": "히스토그램에서 드래그하여 구간 선택",
     "emptyValue": "(비어 있음)",
     "expandFields": "필드 펼치기",
     "fieldActions": "{field} 작업",

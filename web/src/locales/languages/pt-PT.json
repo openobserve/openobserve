@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "Linhas com este campo: Seleção {selection} · Referência {baseline}",
     "differenceValue": "Diferença {value}",
     "dragToCompare": "Arraste para comparar uma janela",
+    "dragToSelect": "Arraste no histograma para selecionar uma janela",
     "emptyValue": "(vazio)",
     "expandFields": "Expandir campos",
     "fieldActions": "Ações para {field}",

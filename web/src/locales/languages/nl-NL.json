@@ -39388,6 +39388,7 @@
     "coverageInfoCompared": "Rijen met dit veld: Selectie {selection} · Basislijn {baseline}",
     "differenceValue": "Verschil {value}",
     "dragToCompare": "Sleep om een venster te vergelijken",
+    "dragToSelect": "Sleep over het histogram om een venster te selecteren",
     "emptyValue": "(leeg)",
     "expandFields": "Velden uitklappen",
     "fieldActions": "Acties voor {field}",
