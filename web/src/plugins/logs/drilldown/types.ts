@@ -240,6 +240,8 @@ export interface DrillDownAnalysis {
   setVisibleFields?: (fields: string[]) => void;
   /** Scores the next `count` unscored candidates into the ranked list. */
   loadMore?: (count?: number) => void;
+  /** Refetches only the histogram for a breakdown that arrived after the run started. */
+  setHistogramBreakdown?: (breakdown: { field: string } | null) => void;
   /** Scores one field again with its current chart kind, keeping its place. */
   rescoreField?: (field: string) => void;
 }

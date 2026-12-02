@@ -128,6 +128,10 @@ interface RunContext {
   extras: Set<string>;
   /** Side totals come from this run's first batch, even while stale totals are on screen. */
   totalsSet: boolean;
+  /** Bumped per histogram query, so only the newest one (latest breakdown) may land. */
+  histogramGen: number;
+  /** Breakdown the histogram on screen was drawn for. */
+  histogramField: string | null;
 }
 
 interface SearchStoreState {
@@ -184,7 +188,7 @@ interface CacheEntry {
     | "baselineTotal"
     | "sides"
     | "comparing"
-  > & { slowThreshold: number | null; slowEmpty: boolean };
+  > & { slowThreshold: number | null; slowEmpty: boolean; histogramField: string | null };
   rows: Map<string, DrillDownRow>;
   distinct: Map<string, number>;
   numeric: RunContext["numeric"];
@@ -206,7 +210,6 @@ const viewKey = (c: RunContext): string =>
     c.input.preset,
     c.input.customSelection?.sql ?? null,
     c.input.baselineMode ?? "rest",
-    c.input.histogramBreakdown?.field ?? null,
     c.input.timestampColumn,
   ]);
 
@@ -221,7 +224,6 @@ const scopeKey = (c: RunContext): string =>
     c.input.preset,
     c.input.customSelection?.sql ?? null,
     c.input.baselineMode ?? "rest",
-    c.input.histogramBreakdown?.field ?? null,
     c.input.timestampColumn,
     c.candidateKey,
   ]);
@@ -410,6 +412,8 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
   };
 
   const runHistogram = async (c: RunContext) => {
+    const gen = ++c.histogramGen;
+    const latest = () => !isStale(c) && gen === c.histogramGen;
     try {
       const breakdown = c.input.histogramBreakdown?.field ? c.input.histogramBreakdown : null;
       const data = await c.schedule(() =>
@@ -423,7 +427,9 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
           ),
         ),
       );
+      if (!latest()) return;
       const interval = parseHistogramInterval(data);
+      c.histogramField = breakdown?.field ?? null;
       state.value.histogramInterval = interval;
       if (breakdown) {
         const parsed = parseBreakdownHistogram(hitsOf(data));
@@ -438,10 +444,36 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
         );
       }
     } catch (err) {
-      fail(c, err);
+      if (latest()) fail(c, err);
     } finally {
-      if (!isStale(c)) state.value.histogramLoading = false;
+      if (latest()) state.value.histogramLoading = false;
     }
+  };
+
+  /** Keeps a cached run's strip in step with the breakdown it was last drawn for. */
+  const syncHistogramCache = (c: RunContext) => {
+    const entry = c.cacheKey === undefined ? undefined : analysisCache.get(c.cacheKey);
+    if (!entry || c.cacheKey === undefined) return;
+    analysisCache.set(c.cacheKey, {
+      ...entry,
+      snapshot: {
+        ...entry.snapshot,
+        histogram: state.value.histogram,
+        histogramSeries: state.value.histogramSeries,
+        histogramInterval: state.value.histogramInterval,
+        histogramField: c.histogramField,
+      },
+    });
+  };
+
+  /** The page's breakdown arrives with its search results; only the histogram depends on it, so only it reruns. */
+  const setHistogramBreakdown = (breakdown: { field: string } | null) => {
+    const c = ctx;
+    const field = breakdown?.field ?? null;
+    if (!c || (c.input.histogramBreakdown?.field ?? null) === field) return;
+    c.input = { ...c.input, histogramBreakdown: breakdown };
+    state.value.histogramLoading = true;
+    void runHistogram(c).then(() => syncHistogramCache(c));
   };
 
   const scoreInto = async (
@@ -893,6 +925,8 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       stale: base ? base.stale : new Map(),
       extras: base ? base.extras : new Set(),
       totalsSet: base ? base.totalsSet : false,
+      histogramGen: 0,
+      histogramField: base ? base.histogramField : null,
     };
   };
 
@@ -967,6 +1001,11 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     const cached = readCache(key);
     if (cached) {
       restore(c, key, cached);
+      // The cached strip was drawn for another breakdown; only the histogram needs fetching again.
+      if (cached.snapshot.histogramField !== (input.histogramBreakdown?.field ?? null)) {
+        state.value.histogramLoading = true;
+        void runHistogram(c).then(() => syncHistogramCache(c));
+      }
       return;
     }
     if (refresh && prevCtx) {
@@ -993,6 +1032,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
           comparing: c.comparing,
           slowThreshold: state.value.slowThreshold ?? null,
           slowEmpty: state.value.slowEmpty ?? false,
+          histogramField: c.histogramField,
         },
         // Copies, so later bins, rescores and refreshes never edit what a restore replays.
         rows: new Map(c.rows),
@@ -1155,5 +1195,6 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     rescoreField,
     loadMore,
     setVisibleFields,
+    setHistogramBreakdown,
   };
 }

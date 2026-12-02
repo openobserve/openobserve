@@ -1206,12 +1206,17 @@ watch(
     props.selection?.start,
     props.selection?.end,
     props.customSelection?.sql,
-    props.histogramBreakdown?.field,
     baselineModeValue.value,
     props.preset,
     props.runKey,
   ],
   scheduleRun,
+);
+
+// The breakdown only shapes the histogram strip, so a change refetches that alone, never the field stats.
+watch(
+  () => props.histogramBreakdown?.field,
+  () => analysis.setHistogramBreakdown?.(props.histogramBreakdown ?? null),
 );
 
 onBeforeUnmount(() => {

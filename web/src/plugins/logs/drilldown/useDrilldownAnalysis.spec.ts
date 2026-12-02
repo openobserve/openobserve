@@ -1150,6 +1150,37 @@ describe("useDrilldownAnalysis histogram breakdown", () => {
     expect(state.value.histogram[0].count).toBe(5);
   });
 
+  it("refetches only the histogram when the page's breakdown arrives after the run started", async () => {
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      const sql = args.query.query.sql;
+      if (sql.includes("AS k,")) {
+        return Promise.resolve({
+          data: { hits: [{ t: "1970-01-01T00:00:00", k: "warn", c: 2 }] },
+        });
+      }
+      return Promise.resolve({ data: { hits: respond(sql) } });
+    }) as never);
+    const { state, run, setHistogramBreakdown } = useDrilldownAnalysis();
+    run(input({ selection: null }));
+    await flushPromises();
+    const before = sqls().length;
+
+    setHistogramBreakdown({ field: "level" });
+    await flushPromises();
+
+    const after = sqls().slice(before);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toContain("AS k,");
+    expect(state.value.histogramSeries).toEqual(["warn"]);
+    expect(state.value.histogramLoading).toBe(false);
+
+    // A rerun of the same view is answered from cache, its strip already drawn for that breakdown.
+    run(input({ selection: null, histogramBreakdown: { field: "level" } }));
+    await flushPromises();
+    expect(sqls()).toHaveLength(before + 1);
+    expect(state.value.histogramSeries).toEqual(["warn"]);
+  });
+
   it("leaves series unset without a breakdown", async () => {
     mockSearch();
     const { state, run } = useDrilldownAnalysis();
