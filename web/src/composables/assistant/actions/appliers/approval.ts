@@ -68,6 +68,7 @@ const CONFIRM_MS_PER_ITEM = 1_000;
 const MAX_CONFIRM_MS = 110_000;
 
 const APPROVAL_DECIDING = "approval_deciding";
+const APPROVAL_RESOLVED = "approval_resolved";
 
 const DENIED_STATE: Record<
   Extract<ApprovalDecision, { approved: false }>["reason"],
@@ -276,6 +277,14 @@ async function approvalApplier(
     return { ok: true, detail: resume ? { ...detail, resume } : detail };
   } catch (err) {
     const httpStatus = httpStatusOf(err);
+    const resume = decision.approved && httpStatus === 409 ? resolvedResumeOf(err) : null;
+    // The approve already ran and its answer was lost; the unspent resume reports it, writing nothing again.
+    if (resume) {
+      const outcome: ApprovalOutcome = { state: "approved", at: env.now(), decision };
+      store.annotate(sid, key, { approvalOutcome: outcome });
+      refreshAlerts(session.org, card, decision, outcome.state);
+      return { ok: true, detail: { outcome, resume } };
+    }
     const deciding = httpStatus === 409 && refusalReasonOf(err) === APPROVAL_DECIDING;
     const error = deciding ? decidingError() : deliveryError(httpStatus);
     const state = deciding ? "deciding" : httpFailed(httpStatus, decision.approved);
@@ -483,6 +492,12 @@ function httpFailed(httpStatus: number | undefined, approved: boolean): Approval
 
 function refusalReasonOf(err: unknown): unknown {
   return (err as { response?: { data?: { reason?: unknown } } } | null)?.response?.data?.reason;
+}
+
+function resolvedResumeOf(err: unknown): ApprovalResume | null {
+  const data = (err as { response?: { data?: Record<string, unknown> } } | null)?.response?.data;
+  if (!data || data.reason !== APPROVAL_RESOLVED || data.approved !== true) return null;
+  return approvalResumeOf(data as ConfirmResponse);
 }
 
 function httpStatusOf(err: unknown): number | undefined {

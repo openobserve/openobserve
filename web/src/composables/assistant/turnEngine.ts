@@ -1249,6 +1249,7 @@ function newRecord(
 
 function sourceOf(opts: Parameters<TurnEngine["send"]>[1] = {}): TurnSource {
   if (opts.input === "regenerate") return "regenerate";
+  if (opts.input === "continue" && opts.replyToApproval) return "internal";
   return opts.snapshot || opts.input === "edit_resend" ? "edit" : "composer";
 }
 

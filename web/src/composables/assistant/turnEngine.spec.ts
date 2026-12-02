@@ -751,6 +751,21 @@ describe("turnEngine: refusals and retry (HT-03)", () => {
     expect(h.session().composer).toMatchObject({ text: "", chips: [], images: [] });
   });
 
+  it("never puts a refused approval resume's marker into an empty composer", async () => {
+    const h = setup();
+    const query = "[o2-approval-result apr_0123456789abcdef0123]";
+    const snapshot = { text: query, chips: [], images: [], mentions: [], timeOverride: null };
+    h.results.push(refusal(409, { error_code: "turn_busy", active_turn_id: "running-1" }));
+    await expect(
+      h.store.resend(h.current.sid, snapshot, "continue", { replyToApproval: "apr_1" }),
+    ).resolves.toMatchObject({ state: "refused", error: { code: "turn_busy" } });
+    expect(h.session().composer.text).toBe("");
+    expect(h.session().messages).toEqual([]);
+    h.results.push(refusal(409, { error_code: "turn_busy", active_turn_id: "running-1" }));
+    await h.store.resend(h.current.sid, snapshot, "continue", { replyToApproval: "apr_1" });
+    expect(h.session().composer.text).toBe("");
+  });
+
   it("types a 409 lease as turn_busy carrying the running turn (SH-08)", async () => {
     const h = setup();
     h.type("q");

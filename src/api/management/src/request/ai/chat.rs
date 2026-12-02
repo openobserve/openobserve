@@ -1558,7 +1558,19 @@ fn confirm_refusal(status: u16, body: &str) -> Response {
             envelope = envelope.with(key, value.clone());
         }
     }
+    if let Some(resume) = resume_offer(&upstream) {
+        envelope = envelope.with("resume", resume);
+    }
     envelope.into_response()
+}
+
+/// The unspent follow-up turn a 409 for an approved card offers, as its two string fields.
+#[cfg(any(feature = "enterprise", test))]
+fn resume_offer(upstream: &Value) -> Option<Value> {
+    let resume = upstream.get("resume")?;
+    let approval_id = resume.get("approval_id")?.as_str()?;
+    let query = resume.get("query")?.as_str()?;
+    Some(serde_json::json!({"approval_id": approval_id, "query": query}))
 }
 
 /// Cross-site forms cannot send JSON without a CORS preflight, so every state change requires it.
@@ -2127,10 +2139,14 @@ async fn prepare_confirm(
     };
     let stored = stored_approval(org_id, session_id, caller, &forward).await;
     if let Some(row) = &stored {
-        if row.status != ai_approvals::STATUS_PENDING {
+        // Only o2-ai knows whether an approved card's resume is unspent; without the record it
+        // never adopts the card, so the decided write cannot run twice.
+        if is_decided(row) && row.status != ai_approvals::STATUS_APPROVED {
             return Err(already_decided(row));
         }
-        if let Ok(card) = serde_json::from_str::<Value>(&row.card) {
+        if !is_decided(row)
+            && let Ok(card) = serde_json::from_str::<Value>(&row.card)
+        {
             forward["approval_record"] = card;
         }
     }
@@ -2214,6 +2230,12 @@ fn set_version_history(
         _ if context.contains_key(FORK_SEED_CONTEXT_KEY) => {}
         _ => *history = None,
     }
+}
+
+/// Whether OpenObserve's record says the card was already decided.
+#[cfg(feature = "enterprise")]
+fn is_decided(row: &ai_approvals::Model) -> bool {
+    row.status != ai_approvals::STATUS_PENDING
 }
 
 /// The 409 o2-ai would give for a card decided on any replica, from OpenObserve's record.
@@ -3391,10 +3413,15 @@ pub async fn confirm_action(
                 let response_body = resp.text().await.unwrap_or_else(|_| "{}".to_string());
                 if !status.is_success() {
                     log::warn!("Agent confirm endpoint returned {status}");
-                    if status == StatusCode::CONFLICT && conflict_decided(&response_body) {
+                    let decided =
+                        status == StatusCode::CONFLICT && conflict_decided(&response_body);
+                    if decided {
                         record_known_decision(&org_id, &response_body).await;
                     } else {
                         release_claim(&org_id, deciding.as_deref()).await;
+                    }
+                    if let Some(row) = stored.as_ref().filter(|row| !decided && is_decided(row)) {
+                        return already_decided(row);
                     }
                     return confirm_refusal(status.as_u16(), &response_body);
                 }
@@ -6108,6 +6135,23 @@ mod tests {
         let failed = confirm_refusal(502, r#"{"code":"Weird Thing"}"#);
         assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(body_of(failed).await["code"], "approval_delivery_failed");
+    }
+
+    #[tokio::test]
+    async fn a_resolved_refusal_keeps_its_unspent_resume() {
+        let resolved = r#"{"code":"approval_resolved","id":"apr_1","approved":true,"resume":{"approval_id":"apr_1","query":"[o2-approval-result apr_1]","extra":{"x":1}}}"#;
+        let body = body_of(confirm_refusal(409, resolved)).await;
+        assert_eq!(
+            body["resume"],
+            serde_json::json!({"approval_id": "apr_1", "query": "[o2-approval-result apr_1]"})
+        );
+        let odd = r#"{"code":"approval_resolved","resume":{"approval_id":7}}"#;
+        assert!(
+            body_of(confirm_refusal(409, odd))
+                .await
+                .get("resume")
+                .is_none()
+        );
     }
 
     #[tokio::test]

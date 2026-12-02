@@ -866,17 +866,23 @@ function createFollowUps(
   // The 409 came from a turn this tab may not run, so the retry waits for one to end here or for a fallback.
   const afterBusyTurn = (sid: Sid, send: () => void) => {
     let seen = false;
+    // A send while a turn runs only joins that turn, so the retry always waits for an idle chat.
     const fire = () => {
       cancel();
-      if (sessionOf(sid)) send();
+      const turn = sessionOf(sid)?.turn;
+      if (!turn) return;
+      if (isRunning(turn)) afterTurn(sid, send);
+      else send();
     };
     const timer = setTimeout(fire, RESUME_RETRY_MS);
     const stop = watch(
       () => sessionOf(sid)?.turn.state,
       () => {
         const turn = sessionOf(sid)?.turn;
-        if (turn && isRunning(turn)) seen = true;
-        else if (seen) fire();
+        if (turn && isRunning(turn)) {
+          seen = true;
+          clearTimeout(timer);
+        } else if (seen) fire();
       },
     );
     const cancel = () => {

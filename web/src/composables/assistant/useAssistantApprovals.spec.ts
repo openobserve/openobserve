@@ -1299,6 +1299,20 @@ describe("resuming the agent after an approved write", () => {
     );
   });
 
+  it("resumes from a 409 approval_resolved whose answer was lost, without writing again", async () => {
+    const { sid, env, approvals, resend, outcome } = setup(CREATE);
+    const data = { code: "already_submitted", reason: "approval_resolved", approved: true };
+    env.confirm.mockRejectedValue({ response: { status: 409, data: { ...data, resume: RESUME } } });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(env.confirm).toHaveBeenCalledTimes(1);
+    expect(outcome()?.state).toBe("approved");
+    expect(resend).toHaveBeenCalledTimes(1);
+    expect(resend).toHaveBeenCalledWith(sid, expect.objectContaining({ text: QUERY }), "continue", {
+      replyToApproval: CREATE.id,
+    });
+  });
+
   it("sends nothing when the answer offers no resume", async () => {
     const { sid, env, approvals, resend } = setup(CREATE);
     env.confirm.mockResolvedValue({ approved: true, status: "done" });
@@ -1344,6 +1358,21 @@ describe("resuming the agent after an approved write", () => {
     await settled();
     session.turn = { state: "done", saved: "server" };
     await vi.runAllTimersAsync();
+    expect(resend).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a turn_busy retry for the end of a turn that outlives the fallback", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    resend.mockResolvedValue(busy as never);
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    session.turn = { state: "responding.writing" };
+    await settled();
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS * 2);
+    expect(resend).toHaveBeenCalledTimes(1);
+    session.turn = { state: "done", saved: "server" };
+    await settled();
     expect(resend).toHaveBeenCalledTimes(2);
   });
 

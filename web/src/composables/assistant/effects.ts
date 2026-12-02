@@ -54,7 +54,7 @@ export interface Effects {
 export type SessionWork = (session: AssistantSession) => Effects;
 
 /** Where a turn's prompt came from; a Retry keeps it, so a retried Regenerate stays a new version. */
-export type TurnSource = "composer" | "regenerate" | "edit";
+export type TurnSource = "composer" | "regenerate" | "edit" | "internal";
 
 /** What the engine knows about the turn an effect belongs to. */
 export interface EffectScope {
@@ -314,6 +314,8 @@ function restoreDraft(store: AssistantStoreInternal, sid: Sid, scope: EffectScop
   }
   if (scope.userIndex >= 0 && session.messages.length > scope.userIndex)
     session.messages.splice(scope.userIndex);
+  // An approval resume is a control marker the user never typed, so it never reaches the composer.
+  if (scope.source === "internal") return;
   // An edit never overwrites the user's draft; Retry still resends the edit's own snapshot.
   if (scope.source === "edit" && !composerEmpty(session)) return;
   if (scope.snapshot) store.restoreDraft(sid, scope.snapshot);
