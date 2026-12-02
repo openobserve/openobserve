@@ -4,11 +4,12 @@
 const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const PageManager = require('../../pages/page-manager.js');
 const sp = require('../utils/starter-packs-api.js');
+const testLogger = require('../utils/test-logger.js');
 
 test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] }, () => {
   // One org whose data grows test by test: default-only, then one k8s series, then full data.
   test.describe.configure({ mode: 'serial' });
-  test.setTimeout(8 * 60_000);
+  test.setTimeout(5 * 60_000);
 
   const tracker = sp.makeTracker();
   let org;
@@ -19,6 +20,7 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
     await sp.ingestLogs(request, org, 'default', sp.plainLogs());
     tracker.streams(org, { name: 'default', type: 'logs' });
     await sp.waitForStreams(request, org, 'logs', ['default']);
+    testLogger.info('Setup org ready', { org });
   });
 
   test.afterAll(async ({ request }) => {
@@ -27,7 +29,7 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
     await tracker.cleanup(request);
   });
 
-  test('Kubernetes is offered only once a k8s stream exists', async ({ browser, request }) => {
+  test('Kubernetes is offered only once a k8s stream exists', { tag: ['@P0'] }, async ({ browser, request }) => {
     const before = await sp.packSession(browser);
     try {
       await before.packs.gotoHome(org);
@@ -38,6 +40,7 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
       await before.context.close();
     }
 
+    testLogger.info('No Kubernetes offer before a k8s stream; ingesting one');
     await sp.ingestMetricsTracked(request, tracker, org, [sp.metric('k8s_pod_cpu_usage', 'gauge', { k8s_cluster: 'c1', k8s_pod_name: 'x' }, 1, Date.now() * 1000)]);
     await sp.waitForStreams(request, org, 'metrics', ['k8s_pod_cpu_usage']);
 
@@ -52,7 +55,7 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
     }
   });
 
-  test('Hosts: setup creates the folder, dashboard and alerts, and the pack page opens each one', async ({ page, request }) => {
+  test('Hosts: setup creates the folder, dashboard and alerts, and the pack page opens each one', { tag: ['@P0'] }, async ({ page, request }) => {
     await sp.ingestMetricsTracked(request, tracker, org, sp.hostRows());
     await sp.ingestK8sTracked(request, tracker, org);
     await sp.waitForStreams(request, org, 'metrics', ['system_cpu_time']);
@@ -71,6 +74,7 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
     const alertIds = createdAlerts.map((i) => i.id);
     const alertNames = await sp.libraryAlertTitles(request, createdAlerts.map((i) => i.copyOf ?? i.itemId));
 
+    testLogger.info('Hosts set up; checking View Pack links', { dashboard: dash.id, alerts: alertIds.length });
     await packs.openPack(org, 'hosts');
     await expect(packs.viewDashboardOpen).toBeVisible({ timeout: 60_000 });
     await expect(packs.viewGroupAlert).toBeVisible();
@@ -81,19 +85,18 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
     for (const name of shownNames) expect(alertNames, `View Pack row ${name}`).toContain(name);
     await expect(packs.undoOrRemove).toHaveCount(0);
     await packs.viewDashboardOpen.click();
-    await expect(page).toHaveURL(new RegExp(`/dashboards/view\\?.*dashboard=${dash.id}`), { timeout: 30_000 });
+    await packs.expectDashboardViewUrl(dash.id);
     const { body } = await sp.getDashboard(request, org, dash.id, dash.folderId);
     const title = (body[`v${body.version}`] ?? body).title;
     await packs.expectDashboardTitle(title);
 
     await packs.openPack(org, 'hosts');
     await packs.viewAlertRows.first().click();
-    await expect(page).toHaveURL(/\/alerts\/detail\/[^/?]+/, { timeout: 30_000 });
-    const openedAlert = new URL(page.url()).pathname.split('/').pop();
+    const openedAlert = await packs.openedAlertId();
     expect(alertIds).toContain(openedAlert);
   });
 
-  test('Kubernetes: setup creates folders, dashboard, alerts and the saved view, and the pack page opens', async ({ page, request }) => {
+  test('Kubernetes: setup creates folders, dashboard, alerts and the saved view, and the pack page opens', { tag: ['@P0'] }, async ({ page, request }) => {
     await sp.ingestK8sTracked(request, tracker, org);
     const pm = new PageManager(page);
     const packs = pm.starterPacksPage;
@@ -106,11 +109,12 @@ test.describe('Starter Packs · setup', { tag: ['@enterprise', '@starterPacks'] 
 
     await expect(packs.readyTitle).toBeVisible();
 
+    testLogger.info('Kubernetes set up; opening its pack page');
     await packs.openPack(org, 'kubernetes');
     await expect(packs.viewOrdinaryNote).toBeVisible({ timeout: 60_000 });
     await expect(packs.undoOrRemove).toHaveCount(0);
     const dash = record.items.find((i) => i.kind === 'dashboard' && i.status === 'created');
     await packs.openDashboardBtn.click();
-    await expect(page).toHaveURL(new RegExp(`/dashboards/view\\?.*dashboard=${dash.id}`), { timeout: 30_000 });
+    await packs.expectDashboardViewUrl(dash.id);
   });
 });

@@ -4,11 +4,12 @@
 const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const PageManager = require('../../pages/page-manager.js');
 const sp = require('../utils/starter-packs-api.js');
+const testLogger = require('../utils/test-logger.js');
 
 test.describe('Starter Packs · install records', { tag: ['@enterprise', '@starterPacks'] }, () => {
   // One org; each test leaves no pack record behind for the next.
   test.describe.configure({ mode: 'serial' });
-  test.setTimeout(8 * 60_000);
+  test.setTimeout(5 * 60_000);
 
   const tracker = sp.makeTracker();
   const tag = sp.runTag();
@@ -19,6 +20,7 @@ test.describe('Starter Packs · install records', { tag: ['@enterprise', '@start
     org = await sp.createOrg(request, `sp_e2e_us_${tag}`);
     await sp.ingestMetricsTracked(request, tracker, org, sp.hostRows());
     await sp.waitForStreams(request, org, 'metrics', ['system_cpu_time']);
+    testLogger.info('Record-safety org ready', { org });
   });
 
   test.afterAll(async ({ request }) => {
@@ -27,7 +29,7 @@ test.describe('Starter Packs · install records', { tag: ['@enterprise', '@start
     await tracker.cleanup(request);
   });
 
-  test('The same user in two tabs: the second is told and starts no run, and nothing is made twice', async ({ context, page, request }) => {
+  test('The same user in two tabs: the second is told and starts no run, and nothing is made twice', { tag: ['@P1'] }, async ({ context, page, request }) => {
     const dashBefore = (await sp.listDashboards(request, org)).filter((d) => d.title === 'Host Metrics').length;
     const tabA = new PageManager(page).starterPacksPage;
     const pageB = await context.newPage();
@@ -39,12 +41,13 @@ test.describe('Starter Packs · install records', { tag: ['@enterprise', '@start
     const hold = await tabA.holdFirstAlertCreate();
     await tabA.submitBtn.click();
     await hold.reached;
+    testLogger.info('Tab A run held; tab B presses Set up');
     await tabB.submitBtn.click();
     await expect(tabB.drawerSummary, 'tab B is told a run is going').toHaveText(tabB.busyYouText(), { timeout: 30_000 });
     await expect(tabB.runningBtn).toHaveCount(0);
     hold.release();
     expect(await tabA.waitForOutcome()).toBe('ready');
-    expect(tabBWrites.filter((w) => w.method === 'POST' && /\/(dashboards|alerts)\b/.test(w.url))).toEqual([]);
+    expect(tabB.objectCreates(tabBWrites)).toEqual([]);
 
     const records = await sp.packRecords(request, org, 'hosts');
     records.forEach((r) => tracker.fromRecord(org, r));
@@ -58,12 +61,13 @@ test.describe('Starter Packs · install records', { tag: ['@enterprise', '@start
     await sp.disposePack(request, org, 'hosts');
   });
 
-  test('View Pack does not list a dashboard that was deleted by hand', async ({ page, request }) => {
+  test('View Pack does not list a dashboard that was deleted by hand', { tag: ['@P1'] }, async ({ page, request }) => {
     const pm = new PageManager(page);
     const packs = pm.starterPacksPage;
     expect(await packs.setUpPack(org, 'hosts')).toBe('ready');
     const record = await sp.waitForRecordTracked(request, tracker, org, 'hosts');
     const dash = record.items.find((i) => i.kind === 'dashboard');
+    testLogger.info('Deleting the pack dashboard by hand', { dashboard: dash.id });
     expect((await sp.deleteDashboard(request, org, dash.id, dash.folderId)).status).toBe(200);
     expect((await sp.getDashboard(request, org, dash.id, dash.folderId)).status).toBe(404);
 

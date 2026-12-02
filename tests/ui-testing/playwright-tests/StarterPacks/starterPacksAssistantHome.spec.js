@@ -4,10 +4,11 @@
 const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const PageManager = require('../../pages/page-manager.js');
 const sp = require('../utils/starter-packs-api.js');
+const testLogger = require('../utils/test-logger.js');
 
 test.describe('Starter Packs · AI Home', { tag: ['@enterprise', '@starterPacks'] }, () => {
   test.describe.configure({ mode: 'serial' });
-  test.setTimeout(8 * 60_000);
+  test.setTimeout(5 * 60_000);
 
   const tracker = sp.makeTracker();
   let org;
@@ -17,6 +18,7 @@ test.describe('Starter Packs · AI Home', { tag: ['@enterprise', '@starterPacks'
     org = await sp.createOrg(request, `sp_e2e_ah_${sp.runTag()}`);
     await sp.ingestMetricsTracked(request, tracker, org, sp.hostRows());
     await sp.waitForStreams(request, org, 'metrics', ['system_cpu_time', 'system_memory_usage']);
+    testLogger.info('AI Home org ready', { org });
   });
 
   test.afterAll(async ({ request }) => {
@@ -25,11 +27,12 @@ test.describe('Starter Packs · AI Home', { tag: ['@enterprise', '@starterPacks'
     await tracker.cleanup(request);
   });
 
-  test('The Hosts card opens Review in the header popup, and once set up Home no longer offers it', async ({ page, request }) => {
+  test('The Hosts card opens Review in the header popup, and once set up Home no longer offers it', { tag: ['@P0'] }, async ({ page, request }) => {
     const packs = new PageManager(page).starterPacksPage;
     sp.skipOrFail(test, !(await packs.gotoAiHome(org)), sp.AI_TAB_ABSENT);
     sp.skipOrFail(test, !(await sp.waitForStreamStats(request, org, 'metrics', ['system_cpu_time'])), sp.NO_STREAM_STATS);
     await packs.gotoAiHome(org);
+    testLogger.info('Opening the Hosts card from AI Home');
     const card = packs.aiPackCard('hosts');
     await expect(card).toBeVisible({ timeout: 60_000 });
     await card.click();
@@ -40,6 +43,7 @@ test.describe('Starter Packs · AI Home', { tag: ['@enterprise', '@starterPacks'
     const record = await sp.waitForRecordTracked(request, tracker, org, 'hosts');
     expect((await sp.itemStatuses(request, org, record)).filter((s) => s.status !== 200)).toEqual([]);
 
+    testLogger.info('Hosts set up; checking Home no longer offers it');
     await packs.closePopup();
     await expect(packs.aiHome).toBeVisible();
     await expect(packs.aiPackAny('hosts')).toHaveCount(0, { timeout: 30_000 });

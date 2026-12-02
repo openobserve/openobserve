@@ -18,9 +18,18 @@
 import { expect } from '@playwright/test';
 const packStrings = require('../../../../web/src/locales/languages/en-US.json').starterPacks;
 
-const SETUP_TIMEOUT = 240_000;
+// Under the specs' 5-minute test cap, which waitForOutcome's two waits must fit in.
+const SETUP_TIMEOUT = 120_000;
 const PACK_WRITE_URL = /\/(kv|dashboards|alerts|folders|savedviews)\b/;
+const OBJECT_CREATE_URL = /\/(dashboards|alerts)\b/;
+const KV_URL = /\/kv\//;
+const API_URL = /\/api\//;
 const ALERT_CREATE_URL = /\/api\/v2\/[^/]+\/alerts(\?|$)/;
+const ALERT_FOLDERS_URL = /\/api\/v2\/[^/]+\/folders\/alerts/;
+const CATALOG_URL = '**/starter_packs/catalog';
+const ALERT_DETAIL_URL = /\/alerts\/detail\/[^/?]+/;
+const dashboardViewUrl = (dashId) => new RegExp(`/dashboards/view\\?.*dashboard=${dashId}`);
+const packClaimUrl = (packId) => new RegExp(`/kv/starter_pack\\.${packId}\\.`);
 
 export class StarterPacksPage {
   constructor(page) {
@@ -80,9 +89,38 @@ export class StarterPacksPage {
     return writes;
   }
 
+  /** The dashboard and alert creates among `writes`. */
+  objectCreates(writes) {
+    return writes.filter((w) => w.method === 'POST' && OBJECT_CREATE_URL.test(w.url));
+  }
+
+  /** The writes in `writes` that are not KV record writes. */
+  nonKvWrites(writes) {
+    return writes.filter((w) => !KV_URL.test(w.url));
+  }
+
+  /** The setup claims for `packId` among `writes`. */
+  packClaims(writes, packId) {
+    return writes.filter((w) => w.method === 'POST' && packClaimUrl(packId).test(w.url));
+  }
+
+  packClaimUrl(packId) {
+    return packClaimUrl(packId);
+  }
+
+  async expectDashboardViewUrl(dashId) {
+    await expect(this.page).toHaveURL(dashboardViewUrl(dashId), { timeout: 30_000 });
+  }
+
+  /** Waits for an alert detail page and returns the alert id from its URL. */
+  async openedAlertId() {
+    await expect(this.page).toHaveURL(ALERT_DETAIL_URL, { timeout: 30_000 });
+    return new URL(this.page.url()).pathname.split('/').pop();
+  }
+
   /** Routing turns off the HTTP cache, which would otherwise answer the next user's catalog read with this user's 5-minute copy. */
   async bypassCatalogCache() {
-    await this.page.context().route('**/starter_packs/catalog', (r) => r.continue());
+    await this.page.context().route(CATALOG_URL, (r) => r.continue());
   }
 
   /** This browser's saved Starter Packs keys for `email`. */
@@ -98,7 +136,7 @@ export class StarterPacksPage {
   /** Fails every alert-folder create with a 500 until the returned unblock() is called. */
   async failFolderCreate() {
     let block = true;
-    await this.page.route(/\/api\/v2\/[^/]+\/folders\/alerts/, (route) => (
+    await this.page.route(ALERT_FOLDERS_URL, (route) => (
       block && route.request().method() === 'POST'
         ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 500, message: 'injected folder failure' }) })
         : route.continue()
@@ -136,12 +174,12 @@ export class StarterPacksPage {
     if (this.apiErrors) return;
     this.apiErrors = [];
     this.page.on('response', (r) => {
-      if (/\/api\//.test(r.url()) && r.status() >= 400) {
+      if (API_URL.test(r.url()) && r.status() >= 400) {
         this.apiErrors.push(`${r.request().method()} ${r.status()} ${r.url().replace(/^https?:\/\/[^/]+/, '').slice(0, 140)}`);
       }
     });
     this.page.on('requestfailed', (r) => {
-      if (/\/api\//.test(r.url())) this.apiErrors.push(`${r.method()} FAILED(${r.failure()?.errorText}) ${r.url().replace(/^https?:\/\/[^/]+/, '').slice(0, 140)}`);
+      if (API_URL.test(r.url())) this.apiErrors.push(`${r.method()} FAILED(${r.failure()?.errorText}) ${r.url().replace(/^https?:\/\/[^/]+/, '').slice(0, 140)}`);
     });
   }
 
