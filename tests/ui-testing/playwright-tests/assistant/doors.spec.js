@@ -209,9 +209,10 @@ test.describe("assistant doors", () => {
     await focusRowToolbar(page);
     await tabTo(page, ROW_ADD);
     await page.keyboard.press("Enter");
-    // A door chip staged into a chat that just answered shows as the thread offer, which takes the strip from the chips.
+    // A chip staged into a chat that just answered brings the thread offer, and the chip still shows below it.
     await assistant.stop();
     await expect(assistant.container().locator('[data-test="assistant-composer-notice"][data-notice="thread"]')).toBeVisible();
+    await expect(assistant.allChips()).toHaveCount(1);
     expect(await streamRequests(page)).toBe(1);
   });
 
@@ -299,7 +300,7 @@ test.describe("assistant doors", () => {
       const prompt = assistant.transcript();
       await expect(prompt).toContainText("Explain the dashboard panel in the attached Panel block (table).");
       await expect(prompt).toContainText("Panel · Codes by count");
-      await expect(assistant.container()).toContainText("Dashboard · WP-07 doors");
+      await expect(assistant.container()).toContainText("Codes by count · WP-07 doors");
       await expect.poll(() => streamRequests(page)).toBe(1);
       expect((await streamBodies(page)).at(-1)).toContain("Codes by count");
     } finally {
