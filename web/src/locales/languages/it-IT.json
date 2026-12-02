@@ -1900,7 +1900,6 @@
     "errorCopyingLink": "Errore durante la copia del link.",
     "errorShorteningLink": "Errore durante l'abbreviazione del link.",
     "webUrlNotConfigured": "L'URL di condivisione è disabilitato finché ZO_WEB_URL non viene configurato dall'amministratore.",
-    "enableSqlOrSelectStream": "Abilita la modalità SQL o seleziona un singolo stream da visualizzare",
     "queryEmptyToVisualize": "La query è vuota, scrivi la query per visualizzarla",
     "multipleSqlNotAllowed": "Non è consentito visualizzare più query SQL",
     "aggregationFieldsNeedAlias": "I campi che utilizzano funzioni di aggregazione devono avere alias da visualizzare.",

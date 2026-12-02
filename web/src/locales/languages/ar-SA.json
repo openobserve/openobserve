@@ -1900,7 +1900,6 @@
     "errorCopyingLink": "خطأ أثناء نسخ الرابط.",
     "errorShorteningLink": "خطأ أثناء تقصير الرابط.",
     "webUrlNotConfigured": "يتم تعطيل رابط المشاركة حتى يتم إعداد ZO_WEB_URL من قبل المسؤول الخاص بك.",
-    "enableSqlOrSelectStream": "يرجى تفعيل وضع SQL أو اختيار تدفق واحد لاستخدام مخطط الوقت",
     "queryEmptyToVisualize": "الاستعلام فارغ، يرجى كتابة استعلام لاستخدام مخطط الوقت",
     "multipleSqlNotAllowed": "لا يسمح بعدة استعلامات SQL في مخطط الوقت",
     "aggregationFieldsNeedAlias": "يجب أن تحتوي الحقول التي تستخدم دوال التجميع على أسماء مستعارة لمخطط الوقت.",

@@ -1900,7 +1900,6 @@
     "errorCopyingLink": "Fout tijdens het kopiëren van de link.",
     "errorShorteningLink": "Fout bij het inkorten van de link.",
     "webUrlNotConfigured": "Share-URL is uitgeschakeld totdat ZO_WEB_URL is geconfigureerd door uw beheerder.",
-    "enableSqlOrSelectStream": "Schakel de SQL-modus in of selecteer een enkele stream om te visualiseren",
     "queryEmptyToVisualize": "Zoekopdracht is leeg, schrijf een vraag om deze te visualiseren",
     "multipleSqlNotAllowed": "Meerdere SQL-query's mogen niet worden gevisualiseerd",
     "aggregationFieldsNeedAlias": "Velden die aggregatiefuncties gebruiken, moeten aliassen hebben om ze te kunnen visualiseren.",

@@ -1900,7 +1900,6 @@
     "errorCopyingLink": "リンクをコピー中にエラーが発生しました。",
     "errorShorteningLink": "リンクを短縮中にエラーが発生しました。",
     "webUrlNotConfigured": "共有 URL は、管理者が ZO_WEB_URL を設定するまで無効になっています。",
-    "enableSqlOrSelectStream": "SQL モードを有効にするか、視覚化するストリームを 1 つ選択してください",
     "queryEmptyToVisualize": "クエリが空です。視覚化するにはクエリを書いてください",
     "multipleSqlNotAllowed": "複数の SQL クエリは表示できません",
     "aggregationFieldsNeedAlias": "集計関数を使用するフィールドには、視覚化するためのエイリアスが必要です。",

@@ -1900,7 +1900,6 @@
     "errorCopyingLink": "复制链接时出错。",
     "errorShorteningLink": "缩短链接时出错。",
     "webUrlNotConfigured": "在管理员配置 ZO_WEB_URL 之前，共享 URL 处于禁用状态。",
-    "enableSqlOrSelectStream": "请启用 SQL 模式或选择单个流进行可视化",
     "queryEmptyToVisualize": "查询为空，请写下查询进行可视化",
     "multipleSqlNotAllowed": "不允许对多个 SQL 查询进行可视化",
     "aggregationFieldsNeedAlias": "使用聚合函数的字段必须有别名才能可视化。",

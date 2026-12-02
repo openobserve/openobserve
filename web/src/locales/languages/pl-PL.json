@@ -1900,7 +1900,6 @@
     "errorCopyingLink": "Błąd podczas kopiowania linku.",
     "errorShorteningLink": "Błąd podczas skracania linku.",
     "webUrlNotConfigured": "Udostępnianie URL jest wyłączone, dopóki ZO_WEB_URL nie zostanie skonfigurowane przez administratora.",
-    "enableSqlOrSelectStream": "Włącz tryb SQL lub wybierz pojedynczy strumień, aby użyć timechart",
     "queryEmptyToVisualize": "Zapytanie jest puste, napisz zapytanie, aby użyć timechart",
     "multipleSqlNotAllowed": "Wiele zapytań SQL nie jest dozwolonych dla timechart",
     "aggregationFieldsNeedAlias": "Pola używające funkcji agregujących muszą mieć aliasy dla timechart.",

@@ -44,6 +44,7 @@ const router = createRouter({
 describe("SearchBar — Drill down mode toggle", () => {
   let wrapper: VueWrapper<any> | undefined;
   const originalIsEnterprise = config.isEnterprise;
+  const originalTimechart = store.state.zoConfig.timechart_enabled;
 
   // jsdom reports zero widths, which collapses the toggle group into the narrow-width dropdown.
   const mountSearchBar = (toolbarWidth = 0) => {
@@ -73,9 +74,18 @@ describe("SearchBar — Drill down mode toggle", () => {
       .filter((id) => /^logs-(logs|visualize|build|drilldown|patterns)-toggle$/.test(id ?? ""));
 
   afterEach(() => {
+    // searchObj is a module singleton, so the stream and run state a test writes would leak into the next.
+    const searchObj = wrapper?.vm.searchObj;
     wrapper?.unmount();
     wrapper = undefined;
+    if (searchObj) {
+      searchObj.meta.executed = null;
+      searchObj.meta.logsVisualizeToggle = "logs";
+      searchObj.data.stream.selectedStream = [];
+      searchObj.data.stream.streamType = "logs";
+    }
     (config as any).isEnterprise = originalIsEnterprise;
+    store.state.zoConfig.timechart_enabled = originalTimechart;
     vi.restoreAllMocks();
   });
 
@@ -165,6 +175,132 @@ describe("SearchBar — Drill down mode toggle", () => {
       (o: { value: string }) => o.value === "patterns",
     );
     expect(option.disabled).toBe(false);
+  });
+
+  // Without a completed run the "Run your query first" reason would block Timechart on its own.
+  const markExecuted = () => {
+    wrapper!.vm.searchObj.meta.executed = {
+      generation: 1,
+      signature: wrapper!.vm.autoRun.readSignature(),
+      req: {},
+      complete: true,
+    };
+  };
+
+  const timechartHolder = () =>
+    wrapper!.get('[data-test="logs-visualize-toggle"]').element.closest('[aria-disabled="true"]');
+
+  it.each(["traces", "metrics"])(
+    "disables Timechart on a %s stream with the logs-only reason",
+    async (streamType) => {
+      store.state.zoConfig.timechart_enabled = true;
+      wrapper = mountSearchBar(1600);
+      wrapper.vm.searchObj.data.stream.streamType = streamType;
+      markExecuted();
+      await flushPromises();
+
+      expect(timechartHolder()?.textContent ?? "").toContain(
+        i18n.global.t("search.timechartLogsOnly"),
+      );
+      const option = wrapper.vm.toggleViewOptions.find(
+        (o: { value: string }) => o.value === "visualize",
+      );
+      expect(option.disabled).toBe(true);
+    },
+  );
+
+  it("refuses the Timechart view on a metrics stream", async () => {
+    wrapper = mountSearchBar();
+    wrapper.vm.searchObj.data.stream.streamType = "metrics";
+    wrapper.vm.searchObj.data.stream.selectedStream = ["cpu_usage"];
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+    markExecuted();
+    await flushPromises();
+
+    await wrapper.vm.onLogsVisualizeToggleUpdate("visualize");
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.meta.logsVisualizeToggle).toBe("logs");
+  });
+
+  it("leaves the Timechart view when the stream switches to a metrics stream", async () => {
+    wrapper = mountSearchBar();
+    wrapper.vm.searchObj.data.stream.streamType = "logs";
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "visualize";
+    await flushPromises();
+
+    wrapper.vm.searchObj.data.stream.streamType = "metrics";
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.meta.logsVisualizeToggle).toBe("logs");
+  });
+
+  it("keeps Timechart enabled on a logs stream", async () => {
+    store.state.zoConfig.timechart_enabled = true;
+    wrapper = mountSearchBar(1600);
+    wrapper.vm.searchObj.data.stream.streamType = "logs";
+    markExecuted();
+    await flushPromises();
+
+    expect(timechartHolder()).toBeNull();
+    expect(wrapper.vm.visualizeReason).toBeNull();
+  });
+
+  it("names the logs-only reason before the SQL-mode one on several metrics streams", async () => {
+    store.state.zoConfig.timechart_enabled = true;
+    wrapper = mountSearchBar(1600);
+    wrapper.vm.searchObj.meta.sqlMode = false;
+    wrapper.vm.searchObj.data.stream.streamType = "metrics";
+    wrapper.vm.searchObj.data.stream.selectedStream = ["cpu_usage", "mem_usage"];
+    await flushPromises();
+
+    const reason = timechartHolder()?.textContent ?? "";
+    expect(reason).toContain(i18n.global.t("search.timechartLogsOnly"));
+    expect(reason).not.toContain(i18n.global.t("search.enableSqlModeOrSelectSingleStream"));
+  });
+
+  it("keeps the SQL-mode reason on several logs streams without SQL mode", async () => {
+    store.state.zoConfig.timechart_enabled = true;
+    wrapper = mountSearchBar(1600);
+    wrapper.vm.searchObj.meta.sqlMode = false;
+    wrapper.vm.searchObj.data.stream.streamType = "logs";
+    wrapper.vm.searchObj.data.stream.selectedStream = ["app_logs", "app_logs_b"];
+    markExecuted();
+    await flushPromises();
+
+    expect(timechartHolder()?.textContent ?? "").toContain(
+      i18n.global.t("search.enableSqlModeOrSelectSingleStream"),
+    );
+    const option = wrapper.vm.toggleViewOptions.find(
+      (o: { value: string }) => o.value === "visualize",
+    );
+    expect(option.disabled).toBe(true);
+  });
+
+  it("sends a Timechart view applied onto an open metrics stream back to Search", async () => {
+    wrapper = mountSearchBar();
+    wrapper.vm.searchObj.data.stream.streamType = "metrics";
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+    await flushPromises();
+
+    // A saved view merges its view mode in without changing the stream type.
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "visualize";
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.meta.logsVisualizeToggle).toBe("logs");
+  });
+
+  it("leaves Timechart on mount when the stream is already a metrics stream", async () => {
+    wrapper = mountSearchBar();
+    const { searchObj } = wrapper.vm;
+    wrapper.unmount();
+    searchObj.data.stream.streamType = "metrics";
+    searchObj.meta.logsVisualizeToggle = "visualize";
+
+    wrapper = mountSearchBar();
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.meta.logsVisualizeToggle).toBe("logs");
   });
 
   it("extracts patterns when switching from drill down to patterns", async () => {
