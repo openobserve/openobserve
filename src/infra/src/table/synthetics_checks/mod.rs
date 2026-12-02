@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub mod cache;
+
 use std::time::Duration;
 
 use config::meta::synthetics::{
@@ -49,6 +51,43 @@ static SYNTHETIC_CACHE: TtlCache<Synthetic> = TtlCache::new(SYNTHETIC_CACHE_TTL)
 
 const SYNTHETIC_CACHE_TTL: Duration = Duration::from_secs(15);
 
+/// `(id, org_id, name, folder_id, enabled)`; no definition or run-state column is read.
+type SummaryRow = (String, String, String, String, bool);
+
+/// A check's search fields; `folder_id` is the `folders.id` primary key, as the row stores it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckSummary {
+    pub id: String,
+    pub org_id: String,
+    pub name: String,
+    pub folder_id: String,
+    pub enabled: bool,
+}
+
+impl CheckSummary {
+    fn from_row((id, org_id, name, folder_id, enabled): SummaryRow) -> Self {
+        Self {
+            id,
+            org_id,
+            name,
+            folder_id,
+            enabled,
+        }
+    }
+}
+
+impl From<&Synthetic> for CheckSummary {
+    fn from(check: &Synthetic) -> Self {
+        Self {
+            id: check.id.clone(),
+            org_id: check.org_id.clone(),
+            name: check.name.clone(),
+            folder_id: check.folder_id.clone(),
+            enabled: check.enabled,
+        }
+    }
+}
+
 fn synthetic_cache_key(org_id: &str, id: &str) -> String {
     format!("{org_id}/{id}")
 }
@@ -64,7 +103,15 @@ pub fn invalidate_all_cache() {
     SYNTHETIC_CACHE.clear();
 }
 
+/// Records a committed check in this node's [`cache`], then announces it like
+/// [`invalidate_and_publish`]. Cached first: the event's re-read of the primary must land last.
+pub async fn publish_saved(check: &Synthetic) {
+    cache::upsert(CheckSummary::from(check));
+    invalidate_and_publish(&check.org_id, &check.id).await;
+}
+
 /// Invalidates locally **and** tells every other node to do the same.
+/// Only for a write that changes no field of [`CheckSummary`]; others call [`publish_saved`].
 ///
 /// Write paths call this; the coordinator watcher calls the plain
 /// [`invalidate_cache`], which is what stops an event from echoing forever.
@@ -86,6 +133,7 @@ pub async fn invalidate_and_publish(org_id: &str, id: &str) {
 /// writes a key; only a delete event removes it. Publishing a put on the delete
 /// path would leave one dead key per check ever created, growing without bound.
 async fn invalidate_and_publish_delete(org_id: &str, id: &str) {
+    cache::remove(org_id, id);
     invalidate_cache(org_id, id);
     if let Err(e) = crate::coordinator::synthetics::emit_check_delete(org_id, id).await {
         log::error!("[synthetics] emit check delete event failed for {org_id}/{id}: {e}");
@@ -450,11 +498,12 @@ pub async fn create<C: TransactionTrait>(
     let id = new_check_id(&check, use_given_id);
     let result = insert_row(&txn, org_id, &id, &check).await?;
     txn.commit().await?;
-    invalidate_and_publish(&result.org_id, &result.id).await;
+    publish_saved(&result).await;
     Ok(result)
 }
 
-/// Inserts a check under `id` without touching the cache; the caller announces it.
+/// Inserts a check under `id` without touching the caches; the caller calls [`publish_saved`] after
+/// its commit.
 pub async fn insert_row<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
@@ -493,11 +542,12 @@ pub async fn update<C: TransactionTrait>(
     let txn = conn.begin().await?;
     let result = update_row(&txn, org_id, id, &check).await?;
     txn.commit().await?;
-    invalidate_and_publish(&result.org_id, &result.id).await;
+    publish_saved(&result).await;
     Ok(result)
 }
 
-/// Updates a check's editable fields without touching the cache; the caller announces it.
+/// Updates a check's editable fields without touching the caches; the caller calls
+/// [`publish_saved`] after its commit.
 pub async fn update_row<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
@@ -561,7 +611,7 @@ pub async fn put<C: TransactionTrait>(
     )
     .await?;
     txn.commit().await?;
-    invalidate_and_publish(&result.org_id, &result.id).await;
+    publish_saved(&result).await;
     Ok(result)
 }
 
@@ -581,7 +631,14 @@ pub async fn delete<C: ConnectionTrait>(
 
 /// Deletes every check of an org and drops each from the definition cache on every node.
 pub async fn delete_by_org(org_id: &str) -> Result<u64, errors::Error> {
-    let conn = crate::db::get_orm_client_rw().await;
+    delete_by_org_with(crate::db::get_orm_client_rw().await, org_id).await
+}
+
+/// Events go out after the delete, so no node's re-read can find a row that is about to go.
+async fn delete_by_org_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+) -> Result<u64, errors::Error> {
     let delete = Entity::delete_many().filter(Column::OrgId.eq(org_id));
     let ids: Vec<String> = super::delete_returning(conn, delete, &[Column::Id]).await?;
     for id in &ids {
@@ -610,6 +667,7 @@ pub async fn move_to_folder<C: ConnectionTrait>(
         .filter(Column::Id.is_in(ids.to_vec()))
         .exec(conn)
         .await?;
+    cache::set_folder(org_id, ids, dst_folder_id);
     for id in ids {
         invalidate_and_publish(org_id, id).await;
     }
@@ -633,6 +691,7 @@ pub async fn set_enabled<C: ConnectionTrait>(
         .filter(Column::Id.eq(id))
         .exec(conn)
         .await?;
+    cache::set_enabled(org_id, id, enabled);
     invalidate_and_publish(org_id, id).await;
     Ok(res.rows_affected > 0)
 }
@@ -1740,6 +1799,50 @@ async fn get_model<C: ConnectionTrait>(
         .filter(Column::OrgId.eq(org_id))
         .one(conn)
         .await
+}
+
+/// Every check of every org, read from the primary for the [`cache`] load.
+async fn list_summaries_primary() -> Result<Vec<CheckSummary>, errors::Error> {
+    list_summaries_with(crate::db::get_orm_client_rw().await).await
+}
+
+/// One check's [`CheckSummary`], read from the primary for a put event.
+async fn get_summary_primary(
+    org_id: &str,
+    id: &str,
+) -> Result<Option<CheckSummary>, errors::Error> {
+    get_summary_with(crate::db::get_orm_client_rw().await, org_id, id).await
+}
+
+async fn list_summaries_with<C: ConnectionTrait>(
+    conn: &C,
+) -> Result<Vec<CheckSummary>, errors::Error> {
+    let rows: Vec<SummaryRow> = summaries_select().into_tuple().all(conn).await?;
+    Ok(rows.into_iter().map(CheckSummary::from_row).collect())
+}
+
+async fn get_summary_with<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<CheckSummary>, errors::Error> {
+    let row: Option<SummaryRow> = summaries_select()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Id.eq(id))
+        .into_tuple()
+        .one(conn)
+        .await?;
+    Ok(row.map(CheckSummary::from_row))
+}
+
+fn summaries_select() -> sea_orm::Select<Entity> {
+    Entity::find().select_only().columns([
+        Column::Id,
+        Column::OrgId,
+        Column::Name,
+        Column::FolderId,
+        Column::Enabled,
+    ])
 }
 
 fn has_json_filters(params: &ListSyntheticsParams) -> bool {
@@ -2988,5 +3091,143 @@ pub(crate) mod tests {
             sql.contains(r#"\"last_check_status\" <> $"#),
             "the transition test must be in the WHERE clause, not in Rust: {sql}"
         );
+    }
+
+    fn new_check(id: &str, name: &str, folder_id: &str) -> Synthetic {
+        Synthetic {
+            id: id.to_string(),
+            name: name.to_string(),
+            folder_id: folder_id.to_string(),
+            check_type: SyntheticType::Http,
+            enabled: true,
+            ..Synthetic::default()
+        }
+    }
+
+    fn summary(org_id: &str, id: &str, name: &str, folder_id: &str, enabled: bool) -> CheckSummary {
+        CheckSummary {
+            id: id.to_string(),
+            org_id: org_id.to_string(),
+            name: name.to_string(),
+            folder_id: folder_id.to_string(),
+            enabled,
+        }
+    }
+
+    /// A unique org per test, because every test shares the one process-wide cache.
+    fn test_org(name: &str) -> String {
+        format!("{name}-{}", config::ider::uuid())
+    }
+
+    fn cached(org_id: &str) -> Vec<CheckSummary> {
+        let mut checks = cache::list(org_id);
+        checks.sort_by(|a, b| a.id.cmp(&b.id));
+        checks
+    }
+
+    #[tokio::test]
+    async fn slim_selects_read_every_org_and_find_only_the_named_check() {
+        let db = crate::table::synthetics_refs::tests::db_with_synthetics_defaults().await;
+        for (org_id, id) in [("a", "c1"), ("a", "c2"), ("b", "c3")] {
+            insert_row(&db, org_id, id, &new_check(id, id, "pk-1"))
+                .await
+                .unwrap();
+        }
+        let mut all = list_summaries_with(&db).await.unwrap();
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(
+            all,
+            [
+                summary("a", "c1", "c1", "pk-1", true),
+                summary("a", "c2", "c2", "pk-1", true),
+                summary("b", "c3", "c3", "pk-1", true),
+            ]
+        );
+        assert_eq!(
+            get_summary_with(&db, "a", "c2").await.unwrap(),
+            Some(summary("a", "c2", "c2", "pk-1", true))
+        );
+        assert_eq!(get_summary_with(&db, "b", "c2").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn every_writer_updates_this_nodes_cache_after_it_commits() {
+        let db = crate::table::synthetics_refs::tests::db_with_synthetics_defaults().await;
+        let org = test_org("writer");
+        create(&db, &org, new_check("c1", "First", "pk-1"), true)
+            .await
+            .unwrap();
+        assert_eq!(cached(&org), [summary(&org, "c1", "First", "pk-1", true)]);
+
+        update(&db, &org, "c1", new_check("c1", "Renamed", "pk-2"))
+            .await
+            .unwrap();
+        put(&db, &org, new_check("c2", "Replicated", "pk-1"))
+            .await
+            .unwrap();
+        assert_eq!(
+            cached(&org),
+            [
+                summary(&org, "c1", "Renamed", "pk-2", true),
+                summary(&org, "c2", "Replicated", "pk-1", true),
+            ]
+        );
+
+        put(&db, &org, new_check("c2", "Replicated again", "pk-1"))
+            .await
+            .unwrap();
+        assert!(set_enabled(&db, &org, "c1", false).await.unwrap());
+        let ids = ["c1".to_string(), "c2".to_string()];
+        assert_eq!(move_to_folder(&db, &org, &ids, "pk-3").await.unwrap(), 2);
+        assert_eq!(
+            cached(&org),
+            [
+                summary(&org, "c1", "Renamed", "pk-3", false),
+                summary(&org, "c2", "Replicated again", "pk-3", true),
+            ]
+        );
+
+        // The variable promotion path: `update_row` in a transaction, announced after its commit.
+        let txn = db.begin().await.unwrap();
+        let promoted = update_row(&txn, &org, "c2", &new_check("c2", "Promoted", "pk-3"))
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
+        publish_saved(&promoted).await;
+        assert!(delete(&db, &org, "c1").await.unwrap());
+        assert_eq!(
+            cached(&org),
+            [summary(&org, "c2", "Promoted", "pk-3", true)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_write_that_fails_leaves_the_cache_alone() {
+        let db = crate::table::synthetics_refs::tests::db_with_synthetics_defaults().await;
+        let org = test_org("failed");
+        db.execute_unprepared("DROP TABLE synthetics_refs")
+            .await
+            .unwrap();
+        assert!(
+            create(&db, &org, new_check("c1", "First", "pk-1"), true)
+                .await
+                .is_err()
+        );
+        assert!(cache::list(&org).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_org_teardown_forgets_every_check_of_that_org() {
+        let db = crate::table::synthetics_refs::tests::db_with_synthetics_defaults().await;
+        let org = test_org("teardown");
+        let other = test_org("kept");
+        for (org_id, id) in [(&org, "c1"), (&org, "c2"), (&other, "c3")] {
+            create(&db, org_id, new_check(id, id, "pk-1"), true)
+                .await
+                .unwrap();
+        }
+        assert_eq!(delete_by_org_with(&db, &org).await.unwrap(), 2);
+        assert!(cache::list(&org).is_empty());
+        assert_eq!(cached(&other), [summary(&other, "c3", "c3", "pk-1", true)]);
     }
 }

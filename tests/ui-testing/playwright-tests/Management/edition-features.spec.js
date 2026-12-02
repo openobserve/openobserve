@@ -6,7 +6,7 @@
  * feature card's o2.ws documentation short link — each card is clicked and the
  * resulting popup must land on the expected openobserve.ai page.
  *
- * Exactly one of the two tests runs per environment: the active edition is
+ * Exactly one of the three tests (OSS, ENT, Cloud) runs per environment: the active edition is
  * detected from the rendered header button label (see
  * EditionFeaturesPage.detectEdition) — the button label is the most direct
  * signal of what the user sees and tolerates frontend/backend build mismatches
@@ -18,6 +18,7 @@ const PageManager = require('../../pages/page-manager.js');
 const testLogger = require('../utils/test-logger.js');
 const {
   ENTERPRISE_FEATURES,
+  CLOUD_FEATURES,
   HERO_LINKS,
 } = require('../../pages/generalPages/editionFeaturesPage.js');
 
@@ -34,24 +35,30 @@ async function validateEditionDialog(page, pm, editionConfig) {
   testLogger.step(`Verifying header button label: ${editionConfig.buttonLabel}`);
   await ef.expectEditionButtonLabel(editionConfig.buttonLabel);
 
-  // 2. Open the dialog and verify the edition-specific hero panel
+  // 2. Open the dialog and verify the edition-specific hero panel (Cloud has none)
   testLogger.step('Opening enterprise features dialog');
   await ef.openDialog();
-  await ef.expectHero(editionConfig.hero);
+  const { features, cloudLayout = false } = editionConfig;
+  if (cloudLayout) {
+    await ef.expectCloudLayout(editionConfig.featuresTitle);
+  } else {
+    await ef.expectHero(editionConfig.hero);
+  }
 
   // 3. Validate all feature cards (presence, link icon, BETA/HA badges)
-  testLogger.step(`Validating ${ENTERPRISE_FEATURES.length} feature cards`);
-  for (const feature of ENTERPRISE_FEATURES) {
-    await ef.expectFeatureCard(feature);
+  testLogger.step(`Validating ${features.length} feature cards`);
+  await ef.expectVisibleFeatureCount(features.length);
+  for (const feature of features) {
+    await ef.expectFeatureCard(feature, cloudLayout);
   }
-  await ef.expectCloudOnlyFeatureHidden();
+  await ef.expectCloudOnlyFeatureVisibility(cloudLayout);
 
   // 4. Click every feature card and verify the popup lands on the right
   //    openobserve.ai page (o2.ws short link redirect). Soft assertions so a
   //    single broken link reports alongside the rest instead of masking them.
   testLogger.step('Verifying documentation link navigation for every feature');
-  for (const feature of ENTERPRISE_FEATURES) {
-    const finalUrl = await ef.captureFeatureLinkUrl(feature.name);
+  for (const feature of features) {
+    const finalUrl = await ef.captureFeatureLinkUrl(feature.name, cloudLayout);
     testLogger.info(`Feature link resolved`, { feature: feature.name, slug: feature.slug, finalUrl });
     expect
       .soft(finalUrl, `"${feature.name}" (o2.ws/${feature.slug}) should land on openobserve.ai`)
@@ -94,6 +101,7 @@ test.describe('Edition Features Documentation Validation', () => {
 
     await validateEditionDialog(page, pm, {
       buttonLabel: 'Get OpenObserve Enterprise (Free)',
+      features: ENTERPRISE_FEATURES,
       hero: {
         heroTitle: 'Get Enterprise Edition',
         badgePattern: /Free up to \d+GB \/ day/,
@@ -130,6 +138,7 @@ test.describe('Edition Features Documentation Validation', () => {
     // shows "Manage License" + "Contact Sales" and will fail here loudly.
     await validateEditionDialog(page, pm, {
       buttonLabel: 'Edition: Enterprise',
+      features: ENTERPRISE_FEATURES,
       hero: {
         heroTitle: 'Enterprise Features',
         badgePattern: /Free up to \d+GB \/ day/,
@@ -149,5 +158,24 @@ test.describe('Edition Features Documentation Validation', () => {
     });
 
     testLogger.info('Enterprise edition features validation completed');
+  });
+
+  test('Cloud - validate features dialog and feature documentation links', {
+    tag: ['@editionFeatures', '@all', '@cloud'],
+  }, async ({ page }) => {
+    const edition = await pm.editionFeaturesPage.detectEdition();
+    test.skip(edition !== 'cloud', `Runs only on Cloud build (detected: ${edition})`);
+    test.setTimeout(480000); // 28 external link navigations
+
+    // Bring Your Own Bucket is cloud-only, so only this test covers o2.ws/byob.
+    await validateEditionDialog(page, pm, {
+      buttonLabel: 'OpenObserve Features',
+      features: CLOUD_FEATURES,
+      cloudLayout: true,
+      featuresTitle: 'OpenObserve Cloud Features',
+      heroLinkButtons: [],
+    });
+
+    testLogger.info('Cloud edition features validation completed');
   });
 });
