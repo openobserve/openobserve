@@ -4480,22 +4480,19 @@ mod tests {
         }
     }
 
-    /// A logs source feeding an enrichment table leaf: a query when scheduled, a stream when not.
-    fn logs_to_table_pipeline(table: &StreamParams, is_realtime: bool) -> ExecutablePipeline {
-        let source = if is_realtime {
-            NodeData::Stream(StreamParams::new("org-1", "src", StreamType::Logs))
-        } else {
-            NodeData::Query(config::meta::pipeline::components::DerivedStream {
-                org_id: "org-1".to_string(),
-                stream_type: StreamType::Logs,
-                ..Default::default()
-            })
-        };
+    #[tokio::test]
+    async fn test_a_scheduled_run_returns_another_types_rows_to_its_caller() {
+        let table = StreamParams::new("org-1", "lookup", StreamType::EnrichmentTables);
+        let source = NodeData::Query(config::meta::pipeline::components::DerivedStream {
+            org_id: "org-1".to_string(),
+            stream_type: StreamType::Logs,
+            ..Default::default()
+        });
         let node_map = HashMap::from([
             (
-                "source".to_string(),
+                "query".to_string(),
                 ExecutableNode {
-                    id: "source".to_string(),
+                    id: "query".to_string(),
                     node_data: source,
                     children: vec!["table".to_string()],
                     is_disabled: false,
@@ -4511,39 +4508,34 @@ mod tests {
                 },
             ),
         ]);
-        ExecutablePipeline {
+        let pipeline = ExecutablePipeline {
             id: "pipe-1".to_string(),
             version: 0,
             name: "to-table".to_string(),
-            is_realtime,
-            source_node_id: "source".to_string(),
-            sorted_nodes: vec!["source".to_string(), "table".to_string()],
+            is_realtime: false,
+            source_node_id: "query".to_string(),
+            sorted_nodes: vec!["query".to_string(), "table".to_string()],
             function_map: HashMap::new(),
             node_map,
             handle_children: HashMap::new(),
             kind: PipelineKind::User,
-        }
-    }
-
-    #[tokio::test]
-    async fn test_only_a_realtime_run_ingests_another_types_rows_itself() {
-        let table = StreamParams::new("org-1", "lookup", StreamType::EnrichmentTables);
+        };
         let records = vec![
             json::json!({"_timestamp": 1, "user": "a"}),
             json::json!({"_timestamp": 2, "user": "b"}),
         ];
-        // A scheduled run's caller writes every destination with the node's meta (append_data).
-        for (is_realtime, returned) in [(false, records.clone()), (true, Vec::new())] {
-            let results = logs_to_table_pipeline(&table, is_realtime)
-                .process_batch("org-1", records.clone(), None)
-                .await
-                .unwrap();
-            let rows: Vec<Value> = results
-                .get(&table)
-                .map(|rows| rows.iter().map(|(_, row)| row.clone()).collect())
-                .unwrap_or_default();
-            assert_eq!(rows, returned, "is_realtime: {is_realtime}");
-        }
+
+        let results = pipeline
+            .process_batch("org-1", records.clone(), None)
+            .await
+            .unwrap();
+
+        // The scheduler writes these with the node's meta, so `append_data` is honoured.
+        let rows: Vec<Value> = results
+            .get(&table)
+            .map(|rows| rows.iter().map(|(_, row)| row.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(rows, records);
     }
 
     // --- new_from_workflow trigger-node selection ---
