@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#![allow(clippy::large_unopt_stack_frames)]
+
 use std::hash::{Hash, Hasher};
 
 use chrono::{DateTime, FixedOffset};
@@ -3738,9 +3740,17 @@ mod tests {
             let schema = serde_json::to_value(T::schema()).unwrap();
             serde_json::from_value(schema["required"].clone()).unwrap_or_default()
         }
-        assert!(!required_of::<Panel>().contains(&"description".to_string()));
-        assert!(!required_of::<PanelConfig>().contains(&"show_legends".to_string()));
-        assert!(!required_of::<QueryConfig>().contains(&"promql_legend".to_string()));
-        assert!(required_of::<Panel>().contains(&"title".to_string()));
+        assert!(!required_of::<Panel>().iter().any(|i| i == "description"));
+        assert!(
+            !required_of::<PanelConfig>()
+                .iter()
+                .any(|i| i == "show_legends")
+        );
+        assert!(
+            !required_of::<QueryConfig>()
+                .iter()
+                .any(|i| i == "promql_legend")
+        );
+        assert!(required_of::<Panel>().iter().any(|i| i == "title"));
     }
 }

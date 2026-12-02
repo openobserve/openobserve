@@ -181,7 +181,7 @@ pub fn redact_synthetic_auth(check: &mut Synthetic) {
     check.config_secrets.clear();
     for path in check.check_type.secret_config_paths() {
         let _ = for_each_string_at_path(&mut check.config, path, &mut |s: &mut String| {
-            *s = String::new();
+            s.clear();
             Ok::<(), ()>(())
         });
     }

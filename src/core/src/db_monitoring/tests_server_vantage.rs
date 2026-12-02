@@ -7819,20 +7819,23 @@ fn idx_seed_is_a_secondary_index_never_fts_or_bloom() {
     assert!(
         settings
             .index_fields
-            .contains(&server_vantage::O2_DBM_KIND.to_string()),
+            .iter()
+            .any(|i: &String| i == server_vantage::O2_DBM_KIND),
         "the field must land in index_fields — that is the tantivy secondary index"
     );
     assert!(
         !settings
             .full_text_search_keys
-            .contains(&server_vantage::O2_DBM_KIND.to_string()),
+            .iter()
+            .any(|i: &String| i == server_vantage::O2_DBM_KIND),
         "the field must NEVER be a full-text-search key: wrong tokenizer, wrong column, and the \
          settings store rejects a field that is both FTS and secondary index"
     );
     assert!(
         !settings
             .bloom_filter_fields
-            .contains(&server_vantage::O2_DBM_KIND.to_string()),
+            .iter()
+            .any(|i: &String| i == server_vantage::O2_DBM_KIND),
         "the field must NOT be a bloom filter field: `activity` is present in nearly every file, \
          which is exactly what blooms are worst at"
     );
@@ -8080,7 +8083,8 @@ fn idx_seed_proceeds_when_the_field_is_a_bloom_filter_field() {
     assert!(
         settings
             .index_fields
-            .contains(&server_vantage::O2_DBM_KIND.to_string())
+            .iter()
+            .any(|i| i == server_vantage::O2_DBM_KIND)
     );
     assert_eq!(
         settings.bloom_filter_fields,
