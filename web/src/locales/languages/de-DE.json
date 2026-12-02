@@ -14067,6 +14067,14 @@
       "servicenowAssignmentGroupHelp": "Gruppe, der Vorfälle zugewiesen werden (z. B. IT-Betrieb)",
       "servicenowResolutionCode": "Lösungscode (optional)",
       "servicenowResolutionCodeHelp": "Muss mit einem gültigen Lösungscode in Ihrer ServiceNow-Instanz übereinstimmen. Wird verwendet, wenn OpenObserve den Vorfall behebt. Standard ist Solved (Permanently).",
+      "servicenowSignIn": "Wie sich OpenObserve anmeldet",
+      "servicenowSignInBasic": "Benutzername und Passwort",
+      "servicenowSignInApiKey": "API-Schlüssel",
+      "servicenowPickSecret": "Geheimnis auswählen",
+      "servicenowSecretHelp": "Wählen Sie ein Geheimnis aus Geheimnisse & Variablen. Sein Wert wird hier nie angezeigt.",
+      "servicenowSecretRequired": "Wählen Sie ein Geheimnis.",
+      "servicenowUsernameColon": "Der Benutzername darf keinen Doppelpunkt (:) enthalten.",
+      "servicenowPlainPassword": "Das Passwort wird im Klartext gespeichert. Wählen Sie ein Geheimnis, um es zu schützen.",
       "usernameRequired": "Benutzername ist erforderlich",
       "passwordRequired": "Passwort ist erforderlich",
       "emailRecipients": "E-Mail-Adressen der Empfänger",
@@ -39389,6 +39397,7 @@
       "emptyFgaOff": "Nur Org-Administratoren können Secrets verwenden, solange die feingranulare Zugriffskontrolle deaktiviert ist."
     },
     "consumer": {
+      "bindCheckFailed": "Das ausgewählte Geheimnis konnte nicht geprüft werden, daher wurde nichts gespeichert. Versuchen Sie es erneut.",
       "needsPin": "{name} benötigt einen Host-Pin.",
       "required": "Erforderlich",
       "pinTo": "Binden an",

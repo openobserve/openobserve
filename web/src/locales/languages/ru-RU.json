@@ -14067,6 +14067,14 @@
       "servicenowAssignmentGroupHelp": "Группа для назначения инцидентов (например, ИТ-операции)",
       "servicenowResolutionCode": "Код разрешения (необязательно)",
       "servicenowResolutionCodeHelp": "Должен совпадать с допустимым кодом разрешения в вашем экземпляре ServiceNow. Используется, когда OpenObserve закрывает инцидент. По умолчанию — Solved (Permanently).",
+      "servicenowSignIn": "Как OpenObserve выполняет вход",
+      "servicenowSignInBasic": "Имя пользователя и пароль",
+      "servicenowSignInApiKey": "Ключ API",
+      "servicenowPickSecret": "Выберите секрет",
+      "servicenowSecretHelp": "Выберите секрет в разделе «Секреты и переменные». Его значение здесь никогда не отображается.",
+      "servicenowSecretRequired": "Выберите секрет.",
+      "servicenowUsernameColon": "Имя пользователя не может содержать двоеточие (:).",
+      "servicenowPlainPassword": "Пароль хранится в открытом виде. Выберите секрет, чтобы защитить его.",
       "usernameRequired": "Требуется имя пользователя",
       "passwordRequired": "Требуется пароль",
       "emailRecipients": "Адреса электронной почты получателей",
@@ -39389,6 +39397,7 @@
       "emptyFgaOff": "Пока детальный контроль доступа отключён, использовать секреты могут только администраторы организации"
     },
     "consumer": {
+      "bindCheckFailed": "Не удалось проверить выбранный секрет, поэтому ничего не сохранено. Попробуйте снова.",
       "needsPin": "Для {name} требуется привязка к хосту",
       "required": "Обязательно",
       "pinTo": "Привязать к",

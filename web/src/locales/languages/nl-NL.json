@@ -14067,6 +14067,14 @@
       "servicenowAssignmentGroupHelp": "Groep waaraan incidenten worden toegewezen (bijv., IT Operations)",
       "servicenowResolutionCode": "Oplossingscode (optioneel)",
       "servicenowResolutionCodeHelp": "Moet overeenkomen met een geldige oplossingscode op uw ServiceNow-exemplaar. Wordt gebruikt wanneer OpenObserve het incident oplost. Standaard is Solved (Permanently).",
+      "servicenowSignIn": "Hoe OpenObserve inlogt",
+      "servicenowSignInBasic": "Gebruikersnaam en wachtwoord",
+      "servicenowSignInApiKey": "API-sleutel",
+      "servicenowPickSecret": "Kies een geheim",
+      "servicenowSecretHelp": "Kies een geheim uit Geheimen en variabelen. De waarde ervan wordt hier nooit getoond.",
+      "servicenowSecretRequired": "Kies een geheim.",
+      "servicenowUsernameColon": "De gebruikersnaam mag geen dubbele punt (:) bevatten.",
+      "servicenowPlainPassword": "Het wachtwoord wordt als platte tekst opgeslagen. Kies een geheim om het te beschermen.",
       "usernameRequired": "Gebruikersnaam is vereist",
       "passwordRequired": "Wachtwoord is vereist",
       "emailRecipients": "E-mailadressen van ontvangers",
@@ -39389,6 +39397,7 @@
       "emptyFgaOff": "Alleen org-beheerders kunnen geheimen gebruiken zolang fijnmazige toegang uit staat"
     },
     "consumer": {
+      "bindCheckFailed": "Het gekozen geheim kon niet worden gecontroleerd, dus er is niets opgeslagen. Probeer het opnieuw.",
       "needsPin": "{name} heeft een host-pin nodig",
       "required": "Vereist",
       "pinTo": "Vastzetten aan",
