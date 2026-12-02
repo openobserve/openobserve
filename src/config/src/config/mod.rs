@@ -200,7 +200,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 186: create ai_factory_jobs.
 // 187: drop secret_backends.ttl_secs and stale_max_secs.
 // 188: add alerts.warning_destinations.
-pub const DB_SCHEMA_VERSION: u64 = 188;
+// 189: create push_relay_registration, this cluster's sign-up at the push relay.
+pub const DB_SCHEMA_VERSION: u64 = 189;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
