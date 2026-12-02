@@ -3623,6 +3623,22 @@ fn oncall_routes(router: Router) -> Router {
         )
         .route("/{org_id}/oncall/my/teams", get(oncall::list_my_teams))
         .route(
+            "/{org_id}/oncall/my/devices",
+            get(oncall::devices::list_my_devices),
+        )
+        .route(
+            "/{org_id}/oncall/my/devices/{install_id}",
+            delete(oncall::devices::delete_my_device),
+        )
+        .route(
+            "/{org_id}/oncall/members/{user_email}/devices",
+            get(oncall::devices::list_member_devices),
+        )
+        .route(
+            "/{org_id}/oncall/members/{user_email}/devices/{install_id}",
+            delete(oncall::devices::delete_member_device),
+        )
+        .route(
             "/{org_id}/oncall/analytics/causes",
             get(oncall::cause_analytics),
         )
