@@ -894,7 +894,14 @@ const compareOptions = computed<CompareOption[]>(() => {
     info: t("drillDown.compareRecentInfo"),
   });
   return [
-    { value: NONE_OPTION, label: t("drillDown.compareNone"), info: t("drillDown.compareNoneInfo") },
+    {
+      value: NONE_OPTION,
+      label:
+        props.streamType === "traces"
+          ? t("drillDown.compareNoneSpans")
+          : t("drillDown.compareNone"),
+      info: t("drillDown.compareNoneInfo"),
+    },
     ...options,
   ];
 });

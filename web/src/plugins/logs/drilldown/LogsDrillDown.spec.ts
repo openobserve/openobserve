@@ -659,6 +659,18 @@ describe("LogsDrillDown", () => {
     expect(compareMenuOpen()).toBe(true);
   });
 
+  it("names the uncompared view after what it shows: all events, or all spans on Traces", async () => {
+    mountDrillDown();
+    await flushPromises();
+    expect(wrapper!.find('[data-test="logs-drilldown-preset-none"]').text()).toContain(
+      "All events",
+    );
+
+    mountDrillDown(null, { streamType: "traces" });
+    await flushPromises();
+    expect(wrapper!.find('[data-test="logs-drilldown-preset-none"]').text()).toContain("All spans");
+  });
+
   it("fills Compare with the accent until any comparison choice is made", async () => {
     const compareVariant = () =>
       wrapper!
