@@ -2332,6 +2332,28 @@ describe("turnEngine: WP-06 outcomes, Regenerate and Edit and resend", () => {
     expect(h.store.canRetry(h.current.sid)).toBe(true);
   });
 
+  it("offers no Retry when the approval result it resumed was already sent", async () => {
+    const h = setup();
+    h.results.push(
+      refusal(409, {
+        code: "resume_refused",
+        message: "This approval result was already sent to the assistant",
+        retryable: false,
+        action: "none",
+        error_code: "resume_refused",
+      }),
+    );
+    h.type("why?");
+    await h.store.send(h.current.sid);
+    const turn = h.session().turn;
+    expect(turn.state === "refused" && turn.error).toMatchObject({
+      code: "resume_refused",
+      retryable: false,
+      action: "none",
+    });
+    expect(h.store.canRetry(h.current.sid)).toBe(false);
+  });
+
   it.each(["dropSession", "reset"] as const)(
     "lets go of the ended turn's snapshot on %s, so a chat back under the same id offers no Retry (S2-2)",
     async (how) => {

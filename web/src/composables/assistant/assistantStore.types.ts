@@ -681,7 +681,8 @@ export type AssistantErrorCode =
   | "agent_not_permitted"
   | "agent_unreachable"
   | "handoff_failed"
-  | "prompt_too_large";
+  | "prompt_too_large"
+  | "resume_refused";
 
 /** The one action a terminal block offers (`80` §1.3); `none` renders Details only. */
 export type AssistantErrorAction =

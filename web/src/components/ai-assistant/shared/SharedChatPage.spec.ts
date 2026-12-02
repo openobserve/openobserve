@@ -115,6 +115,20 @@ describe("SharedChatPage", () => {
     expect(transcript.parentElement?.parentElement).toBe(root.element);
   });
 
+  it("caps the header and notices so a short window still shows the transcript", () => {
+    const wrapper = page(null, {
+      title: "t",
+      mode: "snapshot",
+      seq: 1,
+      created_at: 1,
+      shared_at: 1,
+      not_modified: false,
+      turns: [],
+    });
+    const head = wrapper.find('[data-test="assistant-shared-head"]');
+    expect(head.classes()).toEqual(expect.arrayContaining(["max-h-[50vh]", "overflow-y-auto"]));
+  });
+
   it("keeps other failures on the error state", () => {
     const wrapper = page(500);
     expect(wrapper.find('[data-test="shared-state"]').attributes("data-state")).toBe("error");

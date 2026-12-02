@@ -37086,6 +37086,9 @@
         "action": "Reload chat",
         "title": "This chat was reset on the server. Reload to continue."
       },
+      "resume_refused": {
+        "title": "This approval result was already sent to the assistant."
+      },
       "session_expired": {
         "action": "Sign in",
         "body": "Sign in opens a new tab; come back here to send.",

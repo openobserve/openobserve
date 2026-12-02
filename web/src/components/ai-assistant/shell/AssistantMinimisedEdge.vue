@@ -225,7 +225,10 @@ watch(open, (now) => {
 watch(
   () => props.pills.length,
   async (now, before) => {
-    if (!now) return hide();
+    if (!now) {
+      seen = new Set();
+      return hide();
+    }
     await nextTick();
     const tabEl = tab.value?.$el as Element | undefined;
     const fresh = props.pills.find((pill) => !seen.has(pill.sid));

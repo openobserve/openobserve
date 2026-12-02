@@ -96,6 +96,18 @@ describe("AssistantMinimisedEdge tray tab", () => {
     expect(q("assistant-minimised-count")!.textContent).toBe("1");
   });
 
+  it("announces a chat again when it is minimised after the tray emptied", async () => {
+    const wrapper = setup([]);
+    await minimise(wrapper, [pill("a", "one")]);
+    vi.advanceTimersByTime(4100);
+    await nextTick();
+    expect(expanded()).toBe(false);
+    await minimise(wrapper, []);
+    await minimise(wrapper, [pill("a", "one")]);
+    expect(expanded()).toBe(true);
+    expect(title().textContent).toBe("one");
+  });
+
   it("does not expand for a chat that was already minimised on load", async () => {
     landed.value = false;
     const wrapper = setup([]);

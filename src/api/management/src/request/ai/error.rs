@@ -58,10 +58,11 @@ pub enum AiErrorCode {
     RunLimitMember,
     RunLimitOrg,
     AgentUnreachable,
+    ResumeRefused,
 }
 
 impl AiErrorCode {
-    pub const ALL: [AiErrorCode; 32] = [
+    pub const ALL: [AiErrorCode; 33] = [
         AiErrorCode::SessionExpired,
         AiErrorCode::PermissionDenied,
         AiErrorCode::NotEnabled,
@@ -94,6 +95,7 @@ impl AiErrorCode {
         AiErrorCode::RunLimitMember,
         AiErrorCode::RunLimitOrg,
         AiErrorCode::AgentUnreachable,
+        AiErrorCode::ResumeRefused,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -130,6 +132,7 @@ impl AiErrorCode {
             AiErrorCode::RunLimitMember => "run_limit_member",
             AiErrorCode::RunLimitOrg => "run_limit_org",
             AiErrorCode::AgentUnreachable => "agent_unreachable",
+            AiErrorCode::ResumeRefused => "resume_refused",
         }
     }
 
@@ -213,7 +216,8 @@ impl AiErrorCode {
             | AiErrorCode::RestoreRequired
             | AiErrorCode::StaleEpoch
             | AiErrorCode::ChangedSince
-            | AiErrorCode::BelowUsage => StatusCode::CONFLICT,
+            | AiErrorCode::BelowUsage
+            | AiErrorCode::ResumeRefused => StatusCode::CONFLICT,
             AiErrorCode::NotFound => StatusCode::NOT_FOUND,
             AiErrorCode::TurnExpired | AiErrorCode::UndoExpired => StatusCode::GONE,
             AiErrorCode::PersistenceFailed
@@ -275,7 +279,8 @@ impl AiErrorCode {
             | AiErrorCode::Internal
             | AiErrorCode::ChangedSince
             | AiErrorCode::UndoExpired
-            | AiErrorCode::BelowUsage => Some(AiErrorAction::None),
+            | AiErrorCode::BelowUsage
+            | AiErrorCode::ResumeRefused => Some(AiErrorAction::None),
             AiErrorCode::AlreadySubmitted
             | AiErrorCode::RestoreRequired
             | AiErrorCode::StaleEpoch
@@ -599,6 +604,7 @@ mod tests {
                 "run_limit_member",
                 "run_limit_org",
                 "agent_unreachable",
+                "resume_refused",
             ]
         );
         for code in AiErrorCode::ALL {

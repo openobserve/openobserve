@@ -1105,7 +1105,10 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
     },
     canRetry(sid) {
       const session = sessionOf(sid);
-      return !!last.get(sid) && !record(sid) && !!session && isTerminal(session.turn);
+      if (!session || !isTerminal(session.turn)) return false;
+      // The resume is single-use, so the same turn again can only be refused again.
+      if ("error" in session.turn && session.turn.error.code === "resume_refused") return false;
+      return !!last.get(sid) && !record(sid);
     },
     async cancelTurn(sid, turnId) {
       const session = sessionOf(sid);

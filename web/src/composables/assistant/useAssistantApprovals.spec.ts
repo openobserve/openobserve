@@ -449,6 +449,22 @@ describe("useAssistantApprovals", () => {
     );
   });
 
+  it("still sends a typed deny reply queued before the user stopped the turn", async () => {
+    const { sid, approvals, resend, session } = setup(PERMISSION);
+    session.turn = { state: "awaiting_approval", callId: "per_1" };
+    await approvals.decide(sid, { approved: false, reason: "reply", reply: "use staging" });
+    expect(resend).not.toHaveBeenCalled();
+    session.turn = { state: "stopped", steps: 1, partial: true };
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resend).toHaveBeenCalledWith(
+      sid,
+      expect.objectContaining({ text: "use staging" }),
+      "typed",
+      { replyToApproval: "per_1" },
+    );
+  });
+
   it("asks for a narrowed batch again when the server takes no subset: the batch is declined and the kept items re-proposed", async () => {
     const batch = {
       ...DELETE,
@@ -1374,6 +1390,21 @@ describe("resuming the agent after an approved write", () => {
     session.turn = { state: "done", saved: "server" };
     await settled();
     expect(resend).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the queued resume when the user stops the turn it waited on", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    session.turn = { state: "responding.writing" };
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    session.turn = { state: "stopped", steps: 1, partial: true };
+    await settled();
+    expect(resend).not.toHaveBeenCalled();
+    session.turn = { state: "done", saved: "server" };
+    await settled();
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS * 2);
+    expect(resend).not.toHaveBeenCalled();
   });
 
   it("keeps waiting when a turn starts between the idle check and the resume send", async () => {

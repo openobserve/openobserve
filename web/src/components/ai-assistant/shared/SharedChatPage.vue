@@ -27,7 +27,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <div
       class="mx-auto flex w-full max-w-3xl min-w-0 shrink-0 flex-col gap-4 px-4 pt-6 max-md:px-3 max-md:pt-4"
-      :class="pageState === 'ready' ? 'pb-2' : 'pb-6 max-md:pb-4'"
+      :class="pageState === 'ready' ? 'max-h-[50vh] overflow-y-auto pb-2' : 'pb-6 max-md:pb-4'"
+      data-test="assistant-shared-head"
     >
       <SharedChatState
         v-if="pageState !== 'ready'"

@@ -862,7 +862,8 @@ function createFollowUps(
 } {
   const waiting = new Set<() => void>();
   const resumed = new Set<string>();
-  const afterTurn = (sid: Sid, send: () => void) => {
+  // Only the automatic resume drops on Stop; a follow-up the user typed is always sent.
+  const afterTurn = (sid: Sid, send: () => void, dropOnStop = false) => {
     const idle = () => {
       const turn = sessionOf(sid)?.turn;
       return !turn || turn.state === "idle" || isTerminal(turn);
@@ -872,7 +873,7 @@ function createFollowUps(
       setTimeout(() => {
         if (!sessionOf(sid)) return;
         if (idle()) send();
-        else afterTurn(sid, send);
+        else afterTurn(sid, send, dropOnStop);
       }, 0);
     if (idle()) return void later();
     const stop = watch(
@@ -881,7 +882,7 @@ function createFollowUps(
         if (!idle()) return;
         stop();
         waiting.delete(stop);
-        later();
+        if (!dropOnStop || sessionOf(sid)?.turn.state !== "stopped") later();
       },
     );
     waiting.add(stop);
@@ -894,7 +895,7 @@ function createFollowUps(
       cancel();
       const turn = sessionOf(sid)?.turn;
       if (!turn) return;
-      if (isRunning(turn)) afterTurn(sid, send);
+      if (isRunning(turn)) afterTurn(sid, send, true);
       else send();
     };
     const timer = setTimeout(fire, RESUME_RETRY_MS);
@@ -927,7 +928,7 @@ function createFollowUps(
     resume(sid, id, resume) {
       if (resumed.has(resume.approvalId)) return;
       resumed.add(resume.approvalId);
-      afterTurn(sid, () => sendResume(sid, id, resume.query, false));
+      afterTurn(sid, () => sendResume(sid, id, resume.query, false), true);
     },
     send(sid, id, decision, card, narrowed) {
       const text =

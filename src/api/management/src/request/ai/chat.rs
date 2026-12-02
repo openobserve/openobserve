@@ -1793,6 +1793,11 @@ fn upstream_failure(
             AiErrorCode::TurnBusy,
             "A response is still running in this conversation",
         ),
+        // The single-use resume was claimed already, so sending it again can only be refused again.
+        (_, Some(AiErrorCode::ResumeRefused)) => AiErrorEnvelope::new(
+            AiErrorCode::ResumeRefused,
+            "This approval result was already sent to the assistant",
+        ),
         (Some(StatusCode::TOO_MANY_REQUESTS), _) => AiErrorEnvelope::new(
             AiErrorCode::RateLimited,
             "The AI provider is rate-limiting requests; please retry shortly",
@@ -5243,6 +5248,17 @@ mod tests {
         assert_eq!(busy["code"], "turn_busy");
         assert_eq!(busy["retryable"], false);
         assert_eq!(busy["action"], "none");
+        let spent =
+            upstream_failure(false, false, Some(409), None, Some("resume_refused")).into_response();
+        assert_eq!(spent.status(), StatusCode::CONFLICT);
+        let spent = body_of(spent).await;
+        assert_eq!(spent["code"], "resume_refused");
+        assert_eq!(
+            spent["message"],
+            "This approval result was already sent to the assistant"
+        );
+        assert_eq!(spent["retryable"], false);
+        assert_eq!(spent["action"], "none");
         let crashed = upstream_failure(false, false, Some(500), None, None).into_response();
         assert_eq!(crashed.status(), StatusCode::INTERNAL_SERVER_ERROR);
         let crashed = body_of(crashed).await;
