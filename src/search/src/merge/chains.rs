@@ -73,7 +73,7 @@ async fn read_chains(schema: Arc<Schema>, files: Vec<FileKey>) -> Result<Vec<Vec
         id: ider::generate(),
         storage_type: StorageType::Memory,
         work_group: None,
-        target_partitions: 2,
+        target_partitions: DATAFUSION_MIN_PARTITIONS,
     };
     let trace_id = session.id.clone();
     let listed = list_file_chains(session, schema, files.clone(), sort_order).await;
