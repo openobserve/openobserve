@@ -1,0 +1,321 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+//! Mobile-app installs registered for on-call pages, one row per (org, person, install).
+
+use config::meta::oncall::PushDevice;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    TransactionTrait,
+};
+
+use super::entity::oncall_push_devices;
+use crate::{db::get_orm_client_rw, errors};
+
+/// One person's devices in one org, oldest first.
+pub async fn list_for(org_id: &str, user_email: &str) -> Result<Vec<PushDevice>, errors::Error> {
+    list_for_in(get_orm_client_rw().await, org_id, user_email).await
+}
+
+/// Deletes one person's registration of one install; `false` when there was none. [strong]
+pub async fn delete(
+    org_id: &str,
+    user_email: &str,
+    install_id: &str,
+) -> Result<bool, errors::Error> {
+    delete_in(get_orm_client_rw().await, org_id, user_email, install_id).await
+}
+
+/// Upserts a replicated row by id, replacing its install's row under another id. [strong]
+pub async fn put_replica(device: &PushDevice) -> Result<(), errors::Error> {
+    put_replica_in(get_orm_client_rw().await, device).await
+}
+
+pub async fn delete_by_org<C: ConnectionTrait>(db: &C, org_id: &str) -> Result<u64, errors::Error> {
+    Ok(oncall_push_devices::Entity::delete_many()
+        .filter(oncall_push_devices::Column::OrgId.eq(org_id))
+        .exec(db)
+        .await?
+        .rows_affected)
+}
+
+async fn list_for_in<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    user_email: &str,
+) -> Result<Vec<PushDevice>, errors::Error> {
+    Ok(oncall_push_devices::Entity::find()
+        .filter(oncall_push_devices::Column::OrgId.eq(org_id))
+        .filter(oncall_push_devices::Column::UserEmail.eq(user_email.to_lowercase()))
+        .order_by_asc(oncall_push_devices::Column::CreatedAt)
+        .order_by_asc(oncall_push_devices::Column::Id)
+        .all(conn)
+        .await?
+        .into_iter()
+        .map(to_device)
+        .collect())
+}
+
+async fn delete_in<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    user_email: &str,
+    install_id: &str,
+) -> Result<bool, errors::Error> {
+    let deleted = oncall_push_devices::Entity::delete_many()
+        .filter(oncall_push_devices::Column::OrgId.eq(org_id))
+        .filter(oncall_push_devices::Column::UserEmail.eq(user_email.to_lowercase()))
+        .filter(oncall_push_devices::Column::InstallId.eq(install_id))
+        .exec(conn)
+        .await?;
+    Ok(deleted.rows_affected > 0)
+}
+
+async fn put_replica_in<C: TransactionTrait>(
+    db: &C,
+    device: &PushDevice,
+) -> Result<(), errors::Error> {
+    let row = to_model(device);
+    let txn = db.begin().await?;
+    oncall_push_devices::Entity::delete_many()
+        .filter(oncall_push_devices::Column::OrgId.eq(&row.org_id))
+        .filter(oncall_push_devices::Column::UserEmail.eq(&row.user_email))
+        .filter(oncall_push_devices::Column::InstallId.eq(&row.install_id))
+        .filter(oncall_push_devices::Column::Id.ne(&row.id))
+        .exec(&txn)
+        .await?;
+    let exists = oncall_push_devices::Entity::find_by_id(row.id.clone())
+        .one(&txn)
+        .await?
+        .is_some();
+    let active = oncall_push_devices::ActiveModel::from(row).reset_all();
+    if exists {
+        active.update(&txn).await?;
+    } else {
+        active.insert(&txn).await?;
+    }
+    txn.commit().await?;
+    Ok(())
+}
+
+fn to_device(m: oncall_push_devices::Model) -> PushDevice {
+    PushDevice {
+        id: m.id,
+        org_id: m.org_id,
+        user_email: m.user_email,
+        install_id: m.install_id,
+        session_id: m.session_id,
+        platform: m.platform,
+        device_type: m.device_type,
+        push_token: m.push_token,
+        payload_key: m.payload_key,
+        device_public_key: m.device_public_key,
+        device_name: m.device_name,
+        os_version: m.os_version,
+        app_version: m.app_version,
+        sound: m.sound,
+        ring_through: m.ring_through,
+        critical_alerts: m.critical_alerts,
+        health: m.health,
+        enabled: m.enabled,
+        verified_at: m.verified_at,
+        disabled_reason: m.disabled_reason,
+        last_seen_at: m.last_seen_at,
+        created_at: m.created_at,
+        updated_at: m.updated_at,
+    }
+}
+
+/// The row as stored; the email is lower-cased so one person never splits across rows. [pure]
+fn to_model(d: &PushDevice) -> oncall_push_devices::Model {
+    oncall_push_devices::Model {
+        id: d.id.clone(),
+        org_id: d.org_id.clone(),
+        user_email: d.user_email.to_lowercase(),
+        install_id: d.install_id.clone(),
+        session_id: d.session_id.clone(),
+        platform: d.platform,
+        device_type: d.device_type.clone(),
+        push_token: d.push_token.clone(),
+        payload_key: d.payload_key.clone(),
+        device_public_key: d.device_public_key.clone(),
+        device_name: d.device_name.clone(),
+        os_version: d.os_version.clone(),
+        app_version: d.app_version.clone(),
+        sound: d.sound.clone(),
+        ring_through: d.ring_through,
+        critical_alerts: d.critical_alerts,
+        health: d.health.clone(),
+        enabled: d.enabled,
+        verified_at: d.verified_at,
+        disabled_reason: d.disabled_reason.clone(),
+        last_seen_at: d.last_seen_at,
+        created_at: d.created_at,
+        updated_at: d.updated_at,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{ConnectOptions, Database, DatabaseConnection, Schema};
+
+    use super::*;
+
+    fn device(id: &str, org: &str, email: &str, install: &str) -> PushDevice {
+        PushDevice {
+            id: id.into(),
+            org_id: org.into(),
+            user_email: email.into(),
+            install_id: install.into(),
+            session_id: None,
+            platform: 1,
+            device_type: "phone".into(),
+            push_token: "tok".into(),
+            payload_key: "plain:k".into(),
+            device_public_key: "pk".into(),
+            device_name: "Pixel 8".into(),
+            os_version: None,
+            app_version: None,
+            sound: "default".into(),
+            ring_through: 1,
+            critical_alerts: true,
+            health: None,
+            enabled: true,
+            verified_at: None,
+            disabled_reason: None,
+            last_seen_at: None,
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    /// One connection, not a pool: two connections to `sqlite::memory:` are two databases.
+    async fn db() -> DatabaseConnection {
+        let mut opts = ConnectOptions::new("sqlite::memory:".to_string());
+        opts.max_connections(1);
+        let db = Database::connect(opts).await.unwrap();
+        let backend = db.get_database_backend();
+        let table = Schema::new(backend).create_table_from_entity(oncall_push_devices::Entity);
+        db.execute(backend.build(&table)).await.unwrap();
+        db
+    }
+
+    async fn ids(db: &DatabaseConnection, org: &str, email: &str) -> Vec<String> {
+        list_for_in(db, org, email)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|d| d.id)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn test_list_for_returns_only_that_person_in_that_org() {
+        let db = db().await;
+        for d in [
+            device("d_1", "acme", "Ana@o2.ai", "i_1"),
+            device("d_2", "acme", "bo@o2.ai", "i_2"),
+            device("d_3", "beta", "ana@o2.ai", "i_1"),
+        ] {
+            put_replica_in(&db, &d).await.unwrap();
+        }
+
+        let listed = list_for_in(&db, "acme", "ANA@o2.ai").await.unwrap();
+
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "d_1");
+        assert_eq!(listed[0].user_email, "ana@o2.ai", "stored lower-cased");
+    }
+
+    #[tokio::test]
+    async fn test_delete_removes_only_the_named_persons_install() {
+        let db = db().await;
+        put_replica_in(&db, &device("d_1", "acme", "ana@o2.ai", "i_1"))
+            .await
+            .unwrap();
+        put_replica_in(&db, &device("d_2", "acme", "bo@o2.ai", "i_2"))
+            .await
+            .unwrap();
+
+        assert!(
+            !delete_in(&db, "acme", "ana@o2.ai", "i_2").await.unwrap(),
+            "another person's install id deletes nothing"
+        );
+        assert_eq!(ids(&db, "acme", "bo@o2.ai").await, vec!["d_2"]);
+        assert!(delete_in(&db, "acme", "Ana@o2.ai", "i_1").await.unwrap());
+        assert!(!delete_in(&db, "acme", "ana@o2.ai", "i_1").await.unwrap());
+        assert!(ids(&db, "acme", "ana@o2.ai").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_put_replica_upserts_by_id_and_replaces_the_install_under_another_id() {
+        let db = db().await;
+        put_replica_in(&db, &device("d_1", "acme", "ana@o2.ai", "i_1"))
+            .await
+            .unwrap();
+
+        let renamed = PushDevice {
+            device_name: "Work phone".into(),
+            ..device("d_1", "acme", "ana@o2.ai", "i_1")
+        };
+        put_replica_in(&db, &renamed).await.unwrap();
+        let listed = list_for_in(&db, "acme", "ana@o2.ai").await.unwrap();
+        assert_eq!(listed, vec![renamed]);
+
+        put_replica_in(&db, &device("d_9", "acme", "ana@o2.ai", "i_1"))
+            .await
+            .unwrap();
+        assert_eq!(ids(&db, "acme", "ana@o2.ai").await, vec!["d_9"]);
+    }
+
+    /// The replacement and the upsert are one transaction: a failed write keeps the old row.
+    #[tokio::test]
+    async fn test_a_failed_put_replica_changes_nothing() {
+        let db = db().await;
+        let old = device("d_1", "acme", "ana@o2.ai", "i_1");
+        put_replica_in(&db, &old).await.unwrap();
+        db.execute(sea_orm::Statement::from_string(
+            db.get_database_backend(),
+            "CREATE TRIGGER fail_insert BEFORE INSERT ON oncall_push_devices \
+             BEGIN SELECT RAISE(ABORT, 'forced'); END",
+        ))
+        .await
+        .unwrap();
+
+        let put = put_replica_in(&db, &device("d_2", "acme", "ana@o2.ai", "i_1")).await;
+
+        assert!(put.is_err());
+        assert_eq!(
+            list_for_in(&db, "acme", "ana@o2.ai").await.unwrap(),
+            vec![old]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_delete_by_org_removes_only_that_orgs_rows() {
+        let db = db().await;
+        put_replica_in(&db, &device("d_1", "acme", "ana@o2.ai", "i_1"))
+            .await
+            .unwrap();
+        put_replica_in(&db, &device("d_2", "beta", "ana@o2.ai", "i_1"))
+            .await
+            .unwrap();
+
+        assert_eq!(delete_by_org(&db, "acme").await.unwrap(), 1);
+
+        assert!(ids(&db, "acme", "ana@o2.ai").await.is_empty());
+        assert_eq!(ids(&db, "beta", "ana@o2.ai").await, vec!["d_2"]);
+    }
+}
