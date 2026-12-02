@@ -26,8 +26,11 @@ use config::{
     meta::{
         alerts::alert,
         promql::VALUE_LABEL,
-        self_reporting::usage::{RequestStats, UsageType},
-        stream::{StreamPartition, StreamType},
+        self_reporting::{
+            error::{ErrorData, ErrorSource, PipelineError},
+            usage::{RequestStats, UsageType},
+        },
+        stream::{StreamParams, StreamPartition, StreamType},
     },
     metrics,
     utils::{
@@ -76,6 +79,13 @@ pub(super) enum PipelineFailure {
         stream_name: String,
         records: usize,
         message: String,
+    },
+    /// Outputs bound for `stream_name` that `side_of` refused; `error` is the pipeline's report.
+    DroppedOutputs {
+        stream_name: String,
+        records: usize,
+        message: String,
+        error: Box<ErrorData>,
     },
 }
 
@@ -186,10 +196,12 @@ pub(super) struct StreamTriggers {
 }
 
 /// Runs each stream's pipelines over its buffered records, grouping the output by destination.
+/// `side_of` derives the side data of an output no input index names (a result-array one).
 pub(super) async fn run_pipelines<T: Clone>(
     org_id: &str,
     stream_pipelines: &HashMap<String, Vec<ExecutablePipeline>>,
     mut inputs: PipelineInputs<T>,
+    side_of: fn(&json::Map<String, json::Value>) -> anyhow::Result<T>,
     user_defined_schema_map: &HashMap<String, Option<HashSet<String>>>,
     stream_partitioning_map: &mut HashMap<String, Vec<StreamPartition>>,
 ) -> (RecordsByStream<T>, Vec<PipelineFailure>) {
@@ -240,12 +252,45 @@ pub(super) async fn run_pipelines<T: Clone>(
                     stream_partitioning_map.insert(destination.clone(), keys);
                 }
                 let defined_fields = defined_schema(user_defined_schema_map, &destination);
+                let mut refusals = Vec::new();
                 for (idx, value) in stream_results {
-                    let record = trim_to_defined_schema(into_record(value), defined_fields);
-                    outputs
-                        .entry(destination.clone())
-                        .or_default()
-                        .push((record, sides[idx].clone()));
+                    let record = into_record(value);
+                    let side = match sides.get(idx) {
+                        Some(side) => Ok(side.clone()),
+                        None => side_of(&record),
+                    };
+                    match side {
+                        Ok(side) => outputs
+                            .entry(destination.clone())
+                            .or_default()
+                            .push((trim_to_defined_schema(record, defined_fields), side)),
+                        Err(e) => refusals.push(e),
+                    }
+                }
+                if let Some(reason) = refusals.first() {
+                    let message = format!(
+                        "[Ingestion]: Stream {stream_name} pipeline {} dropped {} records bound for {destination}: {reason}",
+                        exec_pl.get_pipeline_name(),
+                        refusals.len()
+                    );
+                    log::error!("{message}, org_id: {org_id}");
+                    let mut report =
+                        PipelineError::new(exec_pl.get_pipeline_id(), exec_pl.get_pipeline_name());
+                    report.error = Some(message.clone());
+                    failures.push(PipelineFailure::DroppedOutputs {
+                        stream_name: destination.clone(),
+                        records: refusals.len(),
+                        message,
+                        error: Box::new(ErrorData {
+                            _timestamp: now_micros(),
+                            stream_params: StreamParams::new(
+                                org_id,
+                                stream_name,
+                                StreamType::Metrics,
+                            ),
+                            error_source: ErrorSource::Pipeline(report),
+                        }),
+                    });
                 }
             }
         }
@@ -782,12 +827,22 @@ async fn evaluate_record_alerts(
 mod tests {
     use config::{
         TIMESTAMP_COL_NAME,
-        meta::promql::{HASH_LABEL, NAME_LABEL, VALUE_LABEL},
+        meta::{
+            pipeline::{
+                Pipeline, PipelineKind,
+                components::{Edge, FunctionParams, Node, NodeData, PipelineSource},
+            },
+            promql::{HASH_LABEL, NAME_LABEL, VALUE_LABEL},
+            stream::StreamParams,
+        },
     };
     use datafusion::arrow::datatypes::Field;
 
     use super::*;
     use crate::ingestion::get_write_partition_key;
+
+    /// Each destination's rows as (value, side) pairs.
+    type ValueSides<T> = HashMap<String, Vec<(i64, T)>>;
 
     fn record_with(columns: usize) -> json::Map<String, json::Value> {
         let mut record = json::Map::new();
@@ -803,6 +858,140 @@ mod tests {
             fields.push(Field::new(VALUE_LABEL, value_type, true));
         }
         SchemaCache::new(Schema::new(fields))
+    }
+
+    /// Runs `pipelines` over `records`, each carrying `side`; returns each destination's
+    /// (value, side) rows, sorted, and each failure's (stream, records).
+    async fn run_result_array<T: Clone + Ord>(
+        pipelines: &HashMap<String, Vec<ExecutablePipeline>>,
+        records: &[json::Value],
+        side: T,
+        side_of: fn(&json::Map<String, json::Value>) -> anyhow::Result<T>,
+    ) -> (ValueSides<T>, Vec<(String, usize)>) {
+        let inputs = HashMap::from([(
+            "ra_src".to_string(),
+            records
+                .iter()
+                .map(|record| (record.clone(), side.clone()))
+                .collect(),
+        )]);
+        let mut partitions = HashMap::from([
+            ("ra_dst".to_string(), Vec::new()),
+            ("ra_copy".to_string(), Vec::new()),
+        ]);
+        let (outputs, failures) = run_pipelines(
+            "ra_side_org",
+            pipelines,
+            inputs,
+            side_of,
+            &HashMap::new(),
+            &mut partitions,
+        )
+        .await;
+        let rows = outputs
+            .into_iter()
+            .map(|(stream, rows)| {
+                let mut rows: Vec<(i64, T)> = rows
+                    .into_iter()
+                    .map(|(record, side)| (record[VALUE_LABEL].as_i64().unwrap(), side))
+                    .collect();
+                rows.sort();
+                (stream, rows)
+            })
+            .collect();
+        let failures = failures
+            .into_iter()
+            .map(|failure| match failure {
+                PipelineFailure::Batch {
+                    stream_name,
+                    records,
+                    ..
+                }
+                | PipelineFailure::DroppedOutputs {
+                    stream_name,
+                    records,
+                    ..
+                } => (stream_name, records),
+                PipelineFailure::MissingInputs { message } => panic!("{message}"),
+            })
+            .collect();
+        (rows, failures)
+    }
+
+    /// Compiles two pipelines on `ra_src`: the identity `#ResultArray#` VRL `function` into
+    /// `ra_dst`, and a plain copy into `ra_copy`.
+    async fn result_array_pipelines(function: &str) -> HashMap<String, Vec<ExecutablePipeline>> {
+        let org = "ra_side_org";
+        transform::QUERY_FUNCTIONS.insert(
+            format!("{org}/{function}"),
+            config::meta::function::Transform {
+                function: "#ResultArray#\n.".to_string(),
+                name: function.to_string(),
+                params: "row".to_string(),
+                num_args: 1,
+                trans_type: Some(0),
+                streams: None,
+            },
+        );
+        let node = |id: &str, data: NodeData| {
+            Node::new(id.to_string(), data, 0.0, 0.0, "default".to_string())
+        };
+        let stream =
+            |name: &str| NodeData::Stream(StreamParams::new(org, name, StreamType::Metrics));
+        let chain = |id: &str, nodes: Vec<Node>| Pipeline {
+            id: id.to_string(),
+            version: 1,
+            enabled: true,
+            org: org.to_string(),
+            name: id.to_string(),
+            description: String::new(),
+            source: PipelineSource::Realtime(StreamParams::new(org, "ra_src", StreamType::Metrics)),
+            kind: PipelineKind::User,
+            edges: nodes
+                .windows(2)
+                .map(|pair| Edge::new(pair[0].get_node_id(), pair[1].get_node_id()))
+                .collect(),
+            nodes,
+        };
+        let function_node = NodeData::Function(FunctionParams {
+            name: function.to_string(),
+            after_flatten: false,
+            num_args: 0,
+            raw_fn: None,
+        });
+        let result_array = chain(
+            "ra_pl",
+            vec![
+                node("src", stream("ra_src")),
+                node("fn", function_node),
+                node("dst", stream("ra_dst")),
+            ],
+        );
+        let copy = chain(
+            "copy_pl",
+            vec![
+                node("src", stream("ra_src")),
+                node("dst", stream("ra_copy")),
+            ],
+        );
+        let mut compiled = Vec::new();
+        for pipeline in [&result_array, &copy] {
+            compiled.push(ExecutablePipeline::new_unreported(pipeline).await.unwrap());
+        }
+        transform::QUERY_FUNCTIONS.remove(&format!("{org}/{function}"));
+        HashMap::from([("ra_src".to_string(), compiled)])
+    }
+
+    /// One record per R4 outcome: a valid, a missing and an invalid `__type__`, and a missing and
+    /// a non-integer `_timestamp`.
+    fn result_array_records() -> [json::Value; 5] {
+        [
+            json::json!({"value": 1, "__type__": "COUNTER", "_timestamp": 1000}),
+            json::json!({"value": 2, "_timestamp": 2000}),
+            json::json!({"value": 3, "__type__": "bogus", "_timestamp": 3000}),
+            json::json!({"value": 4, "__type__": "gauge"}),
+            json::json!({"value": 5, "__type__": "summary", "_timestamp": 1.5}),
+        ]
     }
 
     #[test]
@@ -1056,5 +1245,108 @@ mod tests {
         assert_eq!(too_new, schema::get_future_discard_error().to_string());
         assert!(schema::is_window_discard_error(&anyhow::anyhow!(too_old)));
         assert!(schema::is_window_discard_error(&anyhow::anyhow!(too_new)));
+    }
+
+    #[tokio::test]
+    async fn test_result_array_outputs_take_their_side_from_the_record() {
+        let pipelines = result_array_pipelines("ra_side_fn").await;
+        let records = result_array_records();
+
+        // json: the copy keeps the input's type; the result-array output reads `__type__`
+        let (rows, failures) = run_result_array(
+            &pipelines,
+            &records,
+            "histogram",
+            crate::metrics::json::metric_type_of,
+        )
+        .await;
+        assert_eq!(
+            rows["ra_dst"],
+            vec![(1, "counter"), (2, "gauge"), (4, "gauge"), (5, "summary")]
+        );
+        assert_eq!(
+            rows["ra_copy"],
+            (1..=5_i64).map(|v| (v, "histogram")).collect::<Vec<_>>()
+        );
+        assert_eq!(failures, vec![("ra_dst".to_string(), 1)]);
+
+        // otlp carries no side data
+        let (rows, failures) = run_result_array(&pipelines, &records, (), |_| Ok(())).await;
+        assert_eq!(
+            rows["ra_dst"],
+            (1..=5_i64).map(|v| (v, ())).collect::<Vec<_>>()
+        );
+        assert_eq!(rows["ra_copy"], rows["ra_dst"]);
+        assert!(failures.is_empty(), "{failures:?}");
+
+        // prom: the result-array output's own integer `_timestamp`, else dropped and reported
+        let (rows, failures) = run_result_array(
+            &pipelines,
+            &records,
+            7,
+            crate::metrics::prom::sample_timestamp,
+        )
+        .await;
+        assert_eq!(rows["ra_dst"], vec![(1, 1000), (2, 2000), (3, 3000)]);
+        assert_eq!(
+            rows["ra_copy"],
+            (1..=5_i64).map(|v| (v, 7)).collect::<Vec<_>>()
+        );
+        assert_eq!(failures, vec![("ra_dst".to_string(), 2)]);
+    }
+
+    #[tokio::test]
+    async fn test_a_prom_result_array_drop_is_reported_on_the_pipelines_error_list() {
+        let pipelines = result_array_pipelines("ra_report_fn").await;
+        let inputs = HashMap::from([(
+            "ra_src".to_string(),
+            result_array_records()
+                .into_iter()
+                .map(|record| (record, 7))
+                .collect(),
+        )]);
+        let mut partitions = HashMap::from([
+            ("ra_dst".to_string(), Vec::new()),
+            ("ra_copy".to_string(), Vec::new()),
+        ]);
+
+        let (_, failures) = run_pipelines(
+            "ra_side_org",
+            &pipelines,
+            inputs,
+            crate::metrics::prom::sample_timestamp,
+            &HashMap::new(),
+            &mut partitions,
+        )
+        .await;
+
+        let reports: Vec<ErrorData> = failures
+            .into_iter()
+            .map(|failure| match failure {
+                PipelineFailure::DroppedOutputs { error, .. } => *error,
+                PipelineFailure::Batch { message, .. }
+                | PipelineFailure::MissingInputs { message } => {
+                    panic!("not reported to the pipeline: {message}")
+                }
+            })
+            .collect();
+        let [mut report] = reports
+            .try_into()
+            .expect("one report, from the result-array pipeline");
+        assert!(report._timestamp > 0);
+        report._timestamp = 0;
+        let mut expected = PipelineError::new("ra_pl", "ra_pl");
+        expected.error = Some(
+            "[Ingestion]: Stream ra_src pipeline ra_pl dropped 2 records bound for ra_dst: _timestamp is missing or not an integer"
+                .to_string(),
+        );
+        assert_eq!(
+            report,
+            ErrorData {
+                _timestamp: 0,
+                stream_params: StreamParams::new("ra_side_org", "ra_src", StreamType::Metrics),
+                error_source: ErrorSource::Pipeline(expected),
+            }
+        );
     }
 }

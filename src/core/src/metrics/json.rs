@@ -191,12 +191,6 @@ async fn buffer_record(
         json::Value::Number(timestamp.into()),
     );
 
-    // default to gauge if __type__ is missing
-    let raw_type = record
-        .get(TYPE_LABEL)
-        .and_then(|v| v.as_str())
-        .unwrap_or("gauge");
-
     if !lookups.pipelines.contains_key(&stream_name) {
         let stream_param = StreamParams::new(org_id, &stream_name, StreamType::Metrics);
         let pipelines = crate::ingestion::get_stream_executable_pipelines(&stream_param).await;
@@ -212,17 +206,7 @@ async fn buffer_record(
         .await;
     }
 
-    // `MetricType` parses case-insensitively, so the canonical spelling stands in for the input's
-    let Some(metric_type) = VALID_METRICS_TYPES
-        .iter()
-        .copied()
-        .find(|valid| valid.eq_ignore_ascii_case(raw_type))
-    else {
-        return Err(anyhow::anyhow!(
-            "invalid metrics type, need to be one of: {}",
-            VALID_METRICS_TYPES.join(", ")
-        ));
-    };
+    let metric_type = metric_type_of(&record)?;
 
     if !lookups.schemas.contains_key(&stream_name) {
         let mut schema = infra::schema::get(org_id, &stream_name, StreamType::Metrics).await?;
@@ -426,6 +410,25 @@ fn family_metadata(stream_name: &str, metric_type: &str) -> HashMap<String, Stri
     )])
 }
 
+/// The record's `__type__` in its canonical spelling, `gauge` when it is missing or not a string.
+pub(super) fn metric_type_of(record: &json::Map<String, json::Value>) -> Result<&'static str> {
+    let raw_type = record
+        .get(TYPE_LABEL)
+        .and_then(|v| v.as_str())
+        .unwrap_or("gauge");
+    // `MetricType` parses case-insensitively, so the canonical spelling stands in for the input's
+    VALID_METRICS_TYPES
+        .iter()
+        .copied()
+        .find(|valid| valid.eq_ignore_ascii_case(raw_type))
+        .ok_or_else(|| {
+            anyhow!(
+                "invalid metrics type, need to be one of: {}",
+                VALID_METRICS_TYPES.join(", ")
+            )
+        })
+}
+
 pub async fn ingest(
     org_id: &str,
     stream_name: Option<&str>,
@@ -509,18 +512,27 @@ pub async fn ingest(
         org_id,
         &lookups.pipelines,
         pipeline_inputs,
+        metric_type_of,
         &lookups.user_defined_schemas,
         &mut lookups.partitions,
     )
     .await;
     for failure in failures {
-        if let PipelineFailure::Batch {
-            stream_name,
-            records,
-            message,
-        } = failure
-        {
-            fail_stream(&mut stream_status_map, &stream_name, records, message);
+        match failure {
+            PipelineFailure::Batch {
+                stream_name,
+                records,
+                message,
+            }
+            | PipelineFailure::DroppedOutputs {
+                stream_name,
+                records,
+                message,
+                ..
+            } => {
+                fail_stream(&mut stream_status_map, &stream_name, records, message);
+            }
+            PipelineFailure::MissingInputs { .. } => {}
         }
     }
     for (stream_name, reason, records) in lookups
