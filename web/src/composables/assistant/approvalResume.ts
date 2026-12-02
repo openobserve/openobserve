@@ -16,8 +16,8 @@
 import type { ConfirmResponse } from "@/services/assistant";
 import type { ChatMessage } from "@/ts/interfaces/chat";
 
-// o2-ai reads only the first line of a resumed turn and rebuilds the prompt from its own record.
-const RESUME_LINE = /^\[o2-approval-result ([A-Za-z0-9_-]{1,100})\][ \t]*(?:\n|$)/;
+// Same id format o2-ai accepts, so a typed look-alike marker stays visible. It reads only the first line.
+const RESUME_LINE = /^\[o2-approval-result (apr_[0-9a-f]{20})\][ \t]*(?:\n|$)/;
 
 const MAX_QUERY_CHARS = 2_000;
 
