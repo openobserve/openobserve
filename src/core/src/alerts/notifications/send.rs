@@ -225,16 +225,6 @@ impl SecretRequest {
             .map_err(|error| self.transport_error(error))
     }
 
-    /// Whether a fresh resolve produced the same URL, headers and routing key as this one.
-    pub(crate) fn same_material(&self, other: &Self, endpoint: &Endpoint) -> bool {
-        let same_key = match (self.routing_key(endpoint), other.routing_key(endpoint)) {
-            (Ok(a), Ok(b)) => a.as_str() == b.as_str(),
-            (Err(_), Err(_)) => true,
-            _ => false,
-        };
-        self.url == other.url && self.headers == other.headers && same_key
-    }
-
     pub(crate) fn accepts_protocol_id(&self, id: &str) -> bool {
         !id.is_empty()
             && id
@@ -424,37 +414,6 @@ pub(crate) fn secret_error(endpoint: &Endpoint, code: SecretErrorCode) -> anyhow
         format!("secret_error:{code}:{names}")
     };
     SendError::Blocked(message).into()
-}
-
-/// After a 401/403, `true` when any bound secret is allowed a refetch (once per cooldown each),
-/// so a fresh resolve may pick up a rotated value.
-pub(crate) async fn refetch_after_auth_failure(destination: &Destination) -> bool {
-    let Some(id) = destination.id else {
-        return false;
-    };
-    let consumer_type = match destination.module {
-        Module::Alert { .. } => ConsumerType::AlertDestination,
-        Module::Pipeline { .. } => ConsumerType::PipelineDestination,
-    };
-    let Ok(refs) = infra::table::secret_refs::list_for_consumer_in(
-        get_orm_client_rw().await,
-        &destination.org_id,
-        consumer_type.as_str(),
-        &id.to_string(),
-    )
-    .await
-    else {
-        return false;
-    };
-    let ids: BTreeSet<String> = refs.into_iter().map(|r| r.secret_id).collect();
-    let mut allowed = false;
-    for secret_id in &ids {
-        allowed |= infra::secret_store::external::fetch::allow_auth_refetch(
-            &destination.org_id,
-            secret_id,
-        );
-    }
-    allowed
 }
 
 pub(crate) fn refuse_endpoint_refs(endpoint: &Endpoint) -> anyhow::Result<()> {
@@ -1565,49 +1524,6 @@ server.serve_forever()
                     }
                 );
                 assert_eq!(automated.unwrap(), "sent status: 200 OK");
-            },
-        );
-    }
-
-    #[test]
-    fn t34_auth_failure_resends_once_only_when_the_refetched_value_changed() {
-        run(
-            concat!(
-                module_path!(),
-                "::t34_auth_failure_resends_once_only_when_the_refetched_value_changed"
-            ),
-            |dir| async move {
-                let mut receiver = Receiver::start(&dir).await;
-                let fixture = Fixture::new(&receiver.base, "TOKEN", CANARY).await;
-                let destination = fixture
-                    .save(with_header(format!("{}/events", receiver.base), None))
-                    .await;
-                let (_, endpoint) = http(&destination);
-                let send =
-                    || send_saved_http_notification(&destination, endpoint, None, "{}".into());
-
-                let (outcome, ()) = tokio::join!(send(), async {
-                    let request = receiver.request().await;
-                    assert_eq!(
-                        request["headers"]["authorization"],
-                        format!("Bearer {CANARY}")
-                    );
-                    fixture.rotate("rotated").await;
-                    receiver.reply(json!({"status": 401})).await;
-                    let request = receiver.request().await;
-                    assert_eq!(request["headers"]["authorization"], "Bearer rotated");
-                    receiver.reply(json!({"status": 200})).await;
-                });
-                assert_eq!(outcome.unwrap(), "sent status: 200 OK");
-
-                // Inside the cooldown no refetch is allowed, so a second 401 is not resent.
-                let (outcome, ()) = tokio::join!(send(), async {
-                    receiver.request().await;
-                    fixture.rotate("again").await;
-                    receiver.reply(json!({"status": 403})).await;
-                });
-                assert!(outcome.is_err());
-                receiver.assert_no_request().await;
             },
         );
     }

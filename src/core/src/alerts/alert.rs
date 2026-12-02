@@ -3989,18 +3989,8 @@ pub(crate) async fn send_saved_http_notification(
 
     let platform = platform_of(destination_type);
     let episode = ctx.and_then(|ctx| ctx.episode_id.as_deref());
-    let (attempt, response) =
+    let response =
         send_secret_webhook_attempt(destination, endpoint, platform, episode, &msg).await?;
-    let response = resend_after_auth_refetch(
-        destination,
-        endpoint,
-        platform,
-        episode,
-        &msg,
-        attempt,
-        response,
-    )
-    .await?;
     let status = response.status();
     if is_slack_hook
         && status == reqwest::StatusCode::BAD_REQUEST
@@ -4009,7 +3999,7 @@ pub(crate) async fn send_saved_http_notification(
             text.contains("invalid_attachments") || text.contains("invalid_blocks")
         })
     {
-        let (_, retry) =
+        let retry =
             send_secret_webhook_attempt(destination, endpoint, platform, episode, &stripped.msg)
                 .await?;
         if retry.status().is_success() {
@@ -4031,7 +4021,7 @@ async fn send_secret_webhook_attempt(
     platform: Option<platform::Platform>,
     episode: Option<&str>,
     body: &str,
-) -> Result<(send::SecretRequest, reqwest::Response), anyhow::Error> {
+) -> Result<reqwest::Response, anyhow::Error> {
     let attempt = secret_attempt(destination, endpoint)
         .await?
         .ok_or_else(|| {
@@ -4040,8 +4030,7 @@ async fn send_secret_webhook_attempt(
                 config::meta::secret_store::SecretErrorCode::DeliveryStale,
             )
         })?;
-    let response = send_with_attempt(&attempt, endpoint, platform, episode, body).await?;
-    Ok((attempt, response))
+    send_with_attempt(&attempt, endpoint, platform, episode, body).await
 }
 
 async fn secret_attempt(
@@ -4072,37 +4061,6 @@ async fn send_with_attempt(
     attempt
         .send(attempt.json_request(method, "").body(body))
         .await
-}
-
-/// A 401/403 refetches provider values once per cooldown, and resends once only if they changed.
-async fn resend_after_auth_refetch(
-    destination: &Destination,
-    endpoint: &Endpoint,
-    platform: Option<platform::Platform>,
-    episode: Option<&str>,
-    body: &str,
-    first: send::SecretRequest,
-    response: reqwest::Response,
-) -> Result<reqwest::Response, anyhow::Error> {
-    let status = response.status();
-    if !matches!(
-        status,
-        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
-    ) || !send::refetch_after_auth_failure(destination).await
-    {
-        return Ok(response);
-    }
-    match secret_attempt(destination, endpoint).await? {
-        Some(fresh) if !fresh.same_material(&first, endpoint) => {
-            log::info!(
-                "[ALERT] destination {}/{} answered {status}; resending once after auth_refetch",
-                destination.org_id,
-                destination.name
-            );
-            send_with_attempt(&fresh, endpoint, platform, episode, body).await
-        }
-        _ => Ok(response),
-    }
 }
 
 fn secret_send_outcome(
