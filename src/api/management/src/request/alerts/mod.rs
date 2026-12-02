@@ -3793,6 +3793,12 @@ async fn enrich_with_composite_metadata(
                 .iter()
                 .map(String::as_str)
                 .chain(parents_for_alerts.values().flatten().map(|p| p.id.as_str()))
+                .chain(
+                    parents_for_composites
+                        .values()
+                        .flatten()
+                        .map(|p| p.id.as_str()),
+                )
                 .collect();
             security::hidden_siem_among(org_id, user_id, &ids).await
         }

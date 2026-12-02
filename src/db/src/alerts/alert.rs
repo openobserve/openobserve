@@ -595,6 +595,27 @@ pub async fn resolve_siem_alert_ids(org_id: &str) -> Vec<String> {
         .collect()
 }
 
+/// The org's cached SIEM detections among `alert_ids`, and the ids the alert cache does not hold.
+#[cfg(feature = "enterprise")]
+pub async fn cached_siem_alerts_among<'a>(
+    org_id: &str,
+    alert_ids: &[&'a str],
+) -> (std::collections::HashSet<String>, Vec<&'a str>) {
+    let alerts_cacher = ALERTS.read().await;
+    let mut siem = std::collections::HashSet::new();
+    let mut uncached = Vec::new();
+    for &id in alert_ids {
+        match alerts_cacher.get(&cache_alert_key(org_id, id)) {
+            Some((_, alert)) if is_siem_detection(alert.context_attributes.as_ref()) => {
+                siem.insert(id.to_string());
+            }
+            Some(_) => {}
+            None => uncached.push(id),
+        }
+    }
+    (siem, uncached)
+}
+
 /// Whether any of `alert_ids` is a cached SIEM detection of the org, by keyed lookup.
 pub async fn any_siem_alert<'a>(
     org_id: &str,

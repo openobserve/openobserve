@@ -461,16 +461,11 @@ pub async fn hidden_siem_alert_ids(_org_id: &str, _user_id: &str) -> HashSet<Str
 /// The SIEM detections and marked composites among `alert_ids` that the user may not read.
 #[cfg(feature = "enterprise")]
 pub async fn hidden_siem_among(org_id: &str, user_id: &str, alert_ids: &[&str]) -> HashSet<String> {
-    let mut siem: HashSet<String> = infra::table::alert_composites::cache::list(org_id)
-        .into_iter()
-        .filter(|composite| composite.is_siem && alert_ids.contains(&composite.id.as_str()))
-        .map(|composite| composite.id)
-        .collect();
-    for id in alert_ids {
-        if is_siem_alert(org_id, id).await {
-            siem.insert(id.to_string());
-        }
+    if alert_ids.is_empty() {
+        return HashSet::new();
     }
+    let (mut siem, uncached) = db::alerts::alert::cached_siem_alerts_among(org_id, alert_ids).await;
+    siem.extend(siem_composites_among(org_id, &uncached).await);
     if siem.is_empty() || security_allowed(org_id, user_id, "GET").await {
         return HashSet::new();
     }
@@ -594,12 +589,26 @@ async fn guard_security(
 /// Whether any of `ids` is a SIEM-marked composite of the org; a failed read counts as one.
 #[cfg(feature = "enterprise")]
 async fn any_siem_composite(org_id: &str, ids: &[&str]) -> bool {
+    !siem_composites_among(org_id, ids).await.is_empty()
+}
+
+/// The SIEM-marked composites among `ids`, read from the store because another node's write
+/// reaches this node's composite cache late; a failed read counts every id as one.
+#[cfg(feature = "enterprise")]
+async fn siem_composites_among(org_id: &str, ids: &[&str]) -> HashSet<String> {
+    if ids.is_empty() {
+        return HashSet::new();
+    }
     let conn = infra::db::get_orm_client_ro().await;
     match infra::table::alert_composites::list_by_ids(conn, org_id, ids).await {
-        Ok(composites) => composites.iter().any(composite_marks_siem),
+        Ok(composites) => composites
+            .into_iter()
+            .filter(composite_marks_siem)
+            .map(|composite| composite.id)
+            .collect(),
         Err(e) => {
             log::error!("[SECURITY] reading the composites of {org_id}: {e}");
-            true
+            ids.iter().map(|id| id.to_string()).collect()
         }
     }
 }
@@ -1192,41 +1201,21 @@ pub(crate) mod tests {
             stored_composite_over(org, siem, &[]).await
         }
 
-        /// [`stored_composite`] over these child alerts, tagged `tag_composite`.
+        /// [`stored_composite`] over these child alerts, tagged `tag_siem_composite` when marked
+        /// and `tag_composite` otherwise.
         async fn stored_composite_over(
             org: &str,
             siem: bool,
             children: &[&str],
         ) -> (String, String) {
             use infra::table::{
-                alert_composites,
-                entity::{alert_composite_children::ActiveModel as Child, alert_composites::Model},
+                alert_composites, entity::alert_composite_children::ActiveModel as Child,
             };
             use sea_orm::ActiveValue::Set;
 
             tests::meta_store().await;
-            let id = Ksuid::new(None, None).to_string();
-            let operands: Vec<String> = children
-                .iter()
-                .map(|child| format!("{{{child}}}"))
-                .collect();
-            let definition = Model {
-                id: id.clone(),
-                org: org.to_string(),
-                folder_id: "default".to_string(),
-                name: format!("pair_{id}"),
-                expression: if operands.is_empty() {
-                    "a".to_string()
-                } else {
-                    operands.join(" && ")
-                },
-                destinations: serde_json::json!([]),
-                workflows: serde_json::json!([]),
-                context_attributes: siem.then(|| serde_json::json!({ (SIEM_ATTRIBUTE): "true" })),
-                tags: Some(serde_json::json!(["tag_composite"])),
-                enabled: true,
-                ..Default::default()
-            };
+            let definition = composite_model(org, siem, children);
+            let id = definition.id.clone();
             let children = children
                 .iter()
                 .enumerate()
@@ -1242,6 +1231,40 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
             (id, root_user(org))
+        }
+
+        /// An unsaved composite of the org over these child alerts.
+        fn composite_model(
+            org: &str,
+            siem: bool,
+            children: &[&str],
+        ) -> infra::table::entity::alert_composites::Model {
+            let id = Ksuid::new(None, None).to_string();
+            let operands: Vec<String> = children
+                .iter()
+                .map(|child| format!("{{{child}}}"))
+                .collect();
+            infra::table::entity::alert_composites::Model {
+                id: id.clone(),
+                org: org.to_string(),
+                folder_id: "default".to_string(),
+                name: format!("pair_{id}"),
+                expression: if operands.is_empty() {
+                    "a".to_string()
+                } else {
+                    operands.join(" && ")
+                },
+                destinations: serde_json::json!([]),
+                workflows: serde_json::json!([]),
+                context_attributes: siem.then(|| serde_json::json!({ (SIEM_ATTRIBUTE): "true" })),
+                tags: Some(serde_json::json!([if siem {
+                    "tag_siem_composite"
+                } else {
+                    "tag_composite"
+                }])),
+                enabled: true,
+                ..Default::default()
+            }
         }
 
         async fn json_body(response: Response) -> serde_json::Value {
@@ -1562,6 +1585,7 @@ pub(crate) mod tests {
             let (_, root) = stored_siem_detection(&org).await;
             stored_alert(&org, "cpu_high", &[]).await;
             stored_composite(&org, true).await;
+            stored_composite(&org, false).await;
             let tags = || async {
                 let query = Query(serde_json::from_value(serde_json::json!({})).unwrap());
                 let body =
@@ -1578,11 +1602,43 @@ pub(crate) mod tests {
             };
 
             tests::grant(&root, &[]);
-            assert_eq!(tags().await, ["tag_cpu_high"]);
+            assert_eq!(tags().await, ["tag_composite", "tag_cpu_high"]);
             tests::grant(&root, &["GET"]);
             assert_eq!(
                 tags().await,
-                ["tag_brute_force", "tag_composite", "tag_cpu_high"]
+                [
+                    "tag_brute_force",
+                    "tag_composite",
+                    "tag_cpu_high",
+                    "tag_siem_composite"
+                ]
+            );
+        }
+
+        // Another node's write reaches this node's composite cache late, so the store decides.
+        #[tokio::test]
+        async fn test_a_marked_composite_missing_from_the_cache_is_still_hidden() {
+            use sea_orm::ActiveModelTrait;
+
+            tests::meta_store().await;
+            let org = format!("gate_{}", config::ider::ksuid());
+            let definition = composite_model(&org, true, &[]);
+            let id = definition.id.clone();
+            let active: infra::table::entity::alert_composites::ActiveModel = definition.into();
+            active
+                .insert(infra::db::get_orm_client_rw().await)
+                .await
+                .unwrap();
+            let user = root_user(&org);
+
+            tests::grant(&user, &[]);
+            let hidden = hidden_siem_among(&org, &user, &[id.as_str(), "no_such_alert"]).await;
+            assert_eq!(hidden, HashSet::from([id.clone()]));
+            tests::grant(&user, &["GET"]);
+            assert!(
+                hidden_siem_among(&org, &user, &[id.as_str()])
+                    .await
+                    .is_empty()
             );
         }
     }
