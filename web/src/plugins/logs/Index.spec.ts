@@ -2333,6 +2333,11 @@ describe("Logs Index", async () => {
 
     it("offers a button that turns SQL mode off so Drill down can show its panels", async () => {
       await enterDrillDown({ sqlMode: true });
+      const bar = wrapper.findComponent({ name: "ComponentSearchSearchBar" });
+      const setSqlMode = vi.spyOn(
+        bar.vm as unknown as { setSqlMode: (on: boolean) => void },
+        "setSqlMode",
+      );
 
       const button = wrapper.find('[data-test="o2-empty-state-action-turn-off-sql-mode"]');
       expect(button.exists()).toBe(true);
@@ -2342,6 +2347,7 @@ describe("Logs Index", async () => {
       await button.trigger("click");
       await flushPromises();
 
+      expect(setSqlMode).toHaveBeenCalledWith(false);
       expect(wrapper.vm.searchObj.meta.sqlMode).toBe(false);
       expect(wrapper.find('[data-test="logs-drill-down-sql-mode-text"]').exists()).toBe(false);
     });

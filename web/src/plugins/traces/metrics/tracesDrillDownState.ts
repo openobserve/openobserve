@@ -20,7 +20,6 @@ import type {
   DrillDownSides,
   DrillDownStreamField,
 } from "@/plugins/logs/drilldown/types";
-import { formatChipWindow } from "@/plugins/logs/drilldown/drilldownFormat";
 import {
   formatDrillDownSelection,
   parseDrillDownPreset,
@@ -95,15 +94,12 @@ export const durationBandSql = ({ lo, hi }: TracesDurationBand): string =>
 /** The heatmap box as the shared Drill down's custom selection; null without a band. */
 export const customSelectionFor = (
   state: Pick<TracesDrillDownState, "selection" | "duration">,
-  timezone: string,
 ): { sql: string; label: string } | null => {
   if (!state.selection || !state.duration) return null;
   const sql = durationBandSql(state.duration);
   if (sql === "") return null;
-  return {
-    sql,
-    label: `${formatChipWindow(state.selection, timezone)} · ${formatBand(state.duration)}`,
-  };
+  // The shared chip appends the selection window itself, so the label carries only the band.
+  return { sql, label: formatBand(state.duration) };
 };
 
 export function encodeTracesDrillDown(state: TracesDrillDownState): Record<string, string> {

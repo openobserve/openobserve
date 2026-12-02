@@ -107,7 +107,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="relative flex min-h-0 min-w-0 flex-1 flex-col p-3"
       data-test="logs-drilldown-card-chart"
     >
-      <LoadingProgress :loading="busy" :loading-progress-percentage="0" />
+      <LoadingProgress :loading="busy" :loading-progress-percentage="0" indeterminate />
       <QueryErrorState
         v-if="error"
         size="block"

@@ -41,6 +41,7 @@ import {
   fieldUnit,
   quoteLiteral,
   recentSplit,
+  sampledFields,
   selectCandidateFields,
   buildCountSql,
   buildSampleSql,
@@ -251,6 +252,24 @@ describe("buildSides", () => {
   });
 });
 
+describe("sampledFields", () => {
+  const fields: DrillDownStreamField[] = [
+    { name: "service", isInterestingField: true },
+    { name: "host" },
+    { name: "zone" },
+  ];
+
+  it("names the fields holding a value in the loaded rows", () => {
+    const samples = [{ _timestamp: 1, service: "api", host: "a", zone: null }, { zone: "" }];
+    expect(sampledFields(samples, fields)).toEqual(new Set(["_timestamp", "service", "host"]));
+  });
+
+  it("cannot tell without rows, or from rows holding only the interesting fields", () => {
+    expect(sampledFields([], fields)).toBeNull();
+    expect(sampledFields([{ _timestamp: 1, service: "api" }], fields)).toBeNull();
+  });
+});
+
 describe("selectCandidateFields", () => {
   const opts = { timestampColumn: "_timestamp", allFieldsName: "_all_fields" };
 
@@ -283,6 +302,16 @@ describe("selectCandidateFields", () => {
     ];
     const out = selectCandidateFields(fields, [{ host: "a" }], [], opts);
     expect(out.map((c) => c.name)).toEqual(["host", "level", "severity"]);
+  });
+
+  it("ranks by interest when quick mode loaded only the interesting fields", () => {
+    const fields: DrillDownStreamField[] = [
+      { name: "service", isInterestingField: true },
+      { name: "pod", isIndexed: true },
+      { name: "host" },
+    ];
+    const out = selectCandidateFields(fields, [{ _timestamp: 1, service: "api" }], [], opts);
+    expect(out.map((c) => c.name)).toEqual(["service", "pod", "host"]);
   });
 
   it("keeps pinned fields first, even when they would be dropped", () => {

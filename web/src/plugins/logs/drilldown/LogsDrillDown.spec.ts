@@ -688,7 +688,38 @@ describe("LogsDrillDown", () => {
     await wrapper!.find('[data-test="logs-drilldown-preset-recent"]').trigger("click");
 
     expect(wrapper!.emitted("update:selection")?.[0]).toEqual([null]);
-    expect(wrapper!.emitted("update:preset")?.[0]).toEqual(["recent"]);
+    // The preset follows once the clear has landed, so a host patching from its last state keeps it cleared.
+    expect(wrapper!.emitted("update:preset")).toBeUndefined();
+    await wrapper!.setProps({ selection: null });
+    expect(wrapper!.emitted("update:preset")).toEqual([["recent"]]);
+  });
+
+  it("returns to all events when a window dragged over a preset is cleared", async () => {
+    mountDrillDown(
+      { start: RANGE_START + STEP, end: RANGE_START + 2 * STEP },
+      { preset: "errors" },
+    );
+    await flushPromises();
+    expect(wrapper!.find('[data-test="logs-drilldown-preset"]').text()).toContain("Window");
+
+    await wrapper!.find('[data-test="logs-drilldown-strip-clear"]').trigger("click");
+    expect(wrapper!.emitted("update:selection")).toEqual([[null]]);
+    await wrapper!.setProps({ selection: null });
+
+    expect(wrapper!.emitted("update:preset")).toEqual([[null]]);
+  });
+
+  it("returns to all events when a box over a preset is cleared, or All events is picked over it", async () => {
+    const customSelection = { sql: "duration > 1000", label: "Heatmap box" };
+    mountDrillDown(null, { customSelection, preset: "slow" });
+    await flushPromises();
+
+    await wrapper!.find('[data-test="logs-drilldown-preset-none"]').trigger("click");
+    expect(wrapper!.emitted("update:customSelection")).toEqual([[null]]);
+    expect(wrapper!.emitted("update:preset")).toBeUndefined();
+    await wrapper!.setProps({ customSelection: null });
+
+    expect(wrapper!.emitted("update:preset")).toEqual([[null]]);
   });
 
   it("names each side's rule and row count in the chips", async () => {
@@ -1516,6 +1547,80 @@ describe("LogsDrillDown", () => {
     await flushPromises();
     expect(rescoring("status")).toBe(false);
     expect(rescoring("service")).toBe(true);
+  });
+
+  it("shows the loader on every panel from the comparison switch itself, before the run starts", async () => {
+    mountDrillDown();
+    await flushPromises();
+    mocks.run.mockClear();
+
+    await wrapper!.setProps({ preset: "recent" });
+    const cards = wrapper!.findAllComponents({ name: "DrilldownFieldCard" });
+
+    expect(mocks.run).not.toHaveBeenCalled();
+    expect(cards.map((card) => card.props("rescoring"))).toEqual([true, true]);
+    const line = cards[0].findComponent({ name: "LoadingProgress" });
+    expect(line.props()).toMatchObject({ loading: true, indeterminate: true });
+  });
+
+  describe("fields with no value", () => {
+    const fields = [
+      { name: "status" },
+      { name: "service", isInterestingField: true },
+      { name: "zone" },
+    ];
+    const shown = () =>
+      wrapper!
+        .findAll('[data-test="logs-drilldown-rows"] > [data-field]')
+        .map((panel) => panel.attributes("data-field"));
+
+    it("leaves a field absent from the loaded rows out of the default grid, listed and shown once ticked", async () => {
+      autoIntersect = false;
+      mocks.state!.value = { ...makeState(), candidateFields: ["status", "service", "zone"] };
+      mountDrillDown(null, { fields, samples: [{ status: "500", service: "api", zone: null }] });
+      await flushPromises();
+
+      expect(shown()).toEqual(["status", "service"]);
+      expect(wrapper!.find('[data-test="logs-drilldown-dimension-zone"]').exists()).toBe(true);
+
+      await wrapper!.setProps({ pinned: ["zone"] });
+      expect(shown()).toEqual(["zone"]);
+    });
+
+    it("keeps every field when quick mode loaded only the interesting ones", async () => {
+      autoIntersect = false;
+      mocks.state!.value = { ...makeState(), candidateFields: ["status", "service", "zone"] };
+      mountDrillDown(null, { fields, samples: [{ _timestamp: 1, service: "api" }] });
+      await flushPromises();
+
+      expect(shown()).toEqual(["status", "service", "zone"]);
+    });
+
+    it("leaves a traces field with no coverage in the sample out of the default grid", async () => {
+      mocks.state!.value = {
+        ...makeState(),
+        rows: [
+          categoricalRow("status", 0.6),
+          { ...categoricalRow("service", 0.2), selectionCoverage: 0, baselineCoverage: 0 },
+        ],
+      };
+      mountDrillDown(null, { streamType: "traces", fields });
+      await flushPromises();
+
+      expect(shown()).toEqual(["status"]);
+      await wrapper!.setProps({ pinned: ["service"] });
+      expect(shown()).toEqual(["service"]);
+    });
+  });
+
+  it("cuts a long field name in its middle so names sharing a prefix stay apart", async () => {
+    mountDrillDown(null, { fields: [{ name: "service_k8s_pod_name" }] });
+    await flushPromises();
+
+    const name = wrapper!
+      .find('[data-test="logs-drilldown-dimension-service_k8s_pod_name"]')
+      .findComponent({ name: "OTruncatedText" });
+    expect(name.props()).toMatchObject({ truncate: "middle", text: "service_k8s_pod_name" });
   });
 
   it("shows no pin controls and puts the sidebar-top slot above the field search", async () => {

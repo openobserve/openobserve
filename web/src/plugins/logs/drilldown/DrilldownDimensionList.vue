@@ -71,9 +71,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :data-test="`logs-drilldown-dimension-checkbox-${item.field}`"
             @update:model-value="emit('toggle', item.field)"
           />
-          <OTruncatedText as="div" class="text-text-secondary min-w-0 flex-1 text-sm">{{
-            item.label
-          }}</OTruncatedText>
+          <!-- Field names share long prefixes (service_k8s_pod_…), so the cut keeps each name's distinct end. -->
+          <OTruncatedText
+            as="div"
+            truncate="middle"
+            :text="item.label"
+            :focusable="false"
+            class="text-text-secondary min-w-0 flex-1 text-sm"
+          />
           <span
             class="shrink-0 text-end text-xs tabular-nums"
             :class="item.metric === '—' ? 'text-text-muted' : 'text-text-secondary'"

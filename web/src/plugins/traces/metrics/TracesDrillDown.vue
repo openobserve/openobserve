@@ -152,9 +152,7 @@ const schemaError = computed<string>(() => {
   return error?.response?.data?.message ?? error?.message ?? "";
 });
 
-const customSelection = computed(() =>
-  customSelectionFor(props.state, store.state.timezone || "UTC"),
-);
+const customSelection = computed(() => customSelectionFor(props.state));
 
 const actionLabels = computed(() => ({ showLogs: t("traces.drillDownShowSpans") }));
 

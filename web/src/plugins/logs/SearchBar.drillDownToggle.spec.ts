@@ -90,6 +90,50 @@ describe("SearchBar — Drill down mode toggle", () => {
     expect(ids.indexOf("logs-patterns-toggle")).toBe(ids.indexOf("logs-drilldown-toggle") + 1);
   });
 
+  it("names every icon-only view toggle for screen readers and on hover, a locked one included", async () => {
+    (config as any).isEnterprise = "false";
+    wrapper = mountSearchBar(400);
+    await flushPromises();
+    expect(wrapper.vm.toolbarToggleIconOnly).toBe(true);
+    expect(wrapper.find('[data-test="logs-patterns-toggle"] .lock-chip').exists()).toBe(true);
+
+    const items = wrapper
+      .findAllComponents({ name: "OToggleGroupItem" })
+      .filter((item) =>
+        /^logs-(logs|build|drilldown|patterns)-toggle$/.test(String(item.vm.$attrs["data-test"])),
+      );
+    expect(items.map((item) => item.vm.$attrs["data-test"])).toEqual([
+      "logs-logs-toggle",
+      "logs-build-toggle",
+      "logs-drilldown-toggle",
+      "logs-patterns-toggle",
+    ]);
+    for (const item of items) {
+      expect(item.vm.$attrs["aria-label"]).toBeTruthy();
+      expect(item.props("tooltip")).toBe(item.vm.$attrs["aria-label"]);
+    }
+  });
+
+  it("turns SQL mode on and off through setSqlMode, which the Drill down message also calls", async () => {
+    wrapper = mountSearchBar(1600);
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+    wrapper.vm.searchObj.meta.sqlMode = false;
+    await flushPromises();
+
+    wrapper.vm.setSqlMode(true);
+    expect(wrapper.vm.searchObj.meta.sqlMode).toBe(true);
+    wrapper.vm.setSqlMode(false);
+    expect(wrapper.vm.searchObj.meta.sqlMode).toBe(false);
+
+    const streams = wrapper.vm.searchObj.data.stream.selectedStream;
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "visualize";
+    wrapper.vm.searchObj.data.stream.selectedStream = ["a", "b"];
+    wrapper.vm.setSqlMode(true);
+    expect(wrapper.vm.searchObj.meta.sqlMode).toBe(false);
+    wrapper.vm.searchObj.data.stream.selectedStream = streams;
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+  });
+
   it("labels the toggle 'Drill down'", async () => {
     wrapper = mountSearchBar(1600);
     await flushPromises();

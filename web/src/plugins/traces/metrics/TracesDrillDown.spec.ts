@@ -162,7 +162,7 @@ describe("TracesDrillDown", () => {
 
     expect(bound("customSelection", "custom-selection")).toEqual({
       sql: "duration >= 100000 AND duration < 500000",
-      label: "10/06 10:00:00 → 10:00:40 · 100ms–500ms",
+      label: "100ms–500ms",
     });
     expect(bound("baselineMode", "baseline-mode")).toBe("before");
     expect(bound("actionLabels", "action-labels")).toEqual({ showLogs: "Show spans" });

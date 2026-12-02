@@ -421,7 +421,7 @@ import DrilldownPanelShell from "./DrilldownPanelShell.vue";
 import DrilldownDimensionList, { type DrilldownDimensionItem } from "./DrilldownDimensionList.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import { PATTERNS_FIELD } from "./drilldownScoring";
-import { quoteIdent, quoteLiteral, recentSplit } from "./drilldownSql";
+import { quoteIdent, quoteLiteral, recentSplit, sampledFields, usesSampling } from "./drilldownSql";
 import { isValueSelection, type DrillDownValueSelection } from "./drilldownFormat";
 import { BREAKDOWN_EMPTY_LABEL } from "@/utils/logs/constants";
 import { formatPercent } from "./drilldownFormat";
@@ -646,7 +646,27 @@ const fieldValueLabels = computed<Record<string, Record<string, string>>>(() => 
 const filterSet = computed(() => new Set(props.pinned));
 const filtering = computed(() => filterSet.value.size > 0);
 
-const defaultCandidates = computed(() => filteredRows.value.filter((row) => !isIdLike(row)));
+// The loaded rows tell which fields hold values; a sampled (traces) run judges by its own sample's coverage.
+const fieldsWithValues = computed(() =>
+  usesSampling(props.streamType) ? null : sampledFields(props.samples, props.fields),
+);
+
+// A field with no value here would only add a "No data" panel up front; ticking it still shows it.
+const hasNoData = (field: string, row: DrillDownRow | null): boolean => {
+  if (field === PATTERNS_FIELD) return false;
+  if (fieldsWithValues.value) return !fieldsWithValues.value.has(field);
+  // Logs panels query once on screen, so only a sampled run knows a field's coverage before it is shown.
+  return (
+    usesSampling(props.streamType) &&
+    row !== null &&
+    row.selectionCoverage === 0 &&
+    (row.baselineCoverage ?? 0) === 0
+  );
+};
+
+const defaultCandidates = computed(() =>
+  filteredRows.value.filter((row) => !isIdLike(row) && !hasNoData(row.field, row)),
+);
 
 interface GridSlot {
   field: string;
@@ -662,33 +682,39 @@ const waitingFields = computed(() => {
   );
 });
 
+const defaultWaiting = computed(() =>
+  waitingFields.value.filter((field) => !hasNoData(field, null)),
+);
+
 const byRank = (a: GridSlot, b: GridSlot) =>
   (rankIndex.value.get(a.field) ?? Number.MAX_SAFE_INTEGER) -
   (rankIndex.value.get(b.field) ?? Number.MAX_SAFE_INTEGER);
 
 const slots = computed<GridSlot[]>(() => {
-  const waiting = waitingFields.value.map((field) => ({ field, row: null }));
   if (filtering.value) {
     const scored = orderedRows.value.filter((row) => filterSet.value.has(row.field));
     return [
       ...scored.map((row) => ({ field: row.field, row })),
-      ...waiting.filter((slot) => filterSet.value.has(slot.field)),
+      ...waitingFields.value
+        .filter((field) => filterSet.value.has(field))
+        .map((field) => ({ field, row: null })),
     ].sort(byRank);
   }
   const scored = defaultCandidates.value.map((row) => ({ field: row.field, row }));
+  const waiting = defaultWaiting.value.map((field) => ({ field, row: null }));
   return [...scored, ...waiting].sort(byRank).slice(0, visibleCount.value);
 });
 
 const hasMore = computed(
   () =>
     !filtering.value &&
-    (defaultCandidates.value.length + waitingFields.value.length > visibleCount.value ||
+    (defaultCandidates.value.length + defaultWaiting.value.length > visibleCount.value ||
       (state.value.remainingFields ?? 0) > 0),
 );
 
 // One page at a time: shows scored fields first, then asks the engine for more once nothing is pending.
 const loadMore = () => {
-  if (defaultCandidates.value.length + waitingFields.value.length > visibleCount.value) {
+  if (defaultCandidates.value.length + defaultWaiting.value.length > visibleCount.value) {
     visibleCount.value += PAGE_SIZE;
     return;
   }
@@ -927,8 +953,11 @@ const showEmpty = computed(
     !sideEmpty.value &&
     state.value.pendingFields === 0 &&
     !state.value.error &&
-    filteredRows.value.length === 0 &&
-    waitingFields.value.length === 0,
+    (filtering.value
+      ? filteredRows.value.length === 0 && waitingFields.value.length === 0
+      : defaultCandidates.value.length === 0 &&
+        defaultWaiting.value.length === 0 &&
+        (state.value.remainingFields ?? 0) === 0),
 );
 
 // Offered only while a brush exists; picking a preset drops the brush.
@@ -1192,11 +1221,23 @@ const busiestWindow = (): DrillDownRange | null => {
 const isPreset = (value: CompareValue): value is DrillDownPreset =>
   value !== WINDOW_OPTION && value !== CUSTOM_OPTION && value !== NONE_OPTION;
 
+// A window, legend value or box replaces the comparison, so its clear leaves this preset (null: All events).
+let presetAfterClear: DrillDownPreset | null = null;
+
+// Emitted once the clear has landed: a host patching from its last state would otherwise restore the selection.
+watch(hasManualSelection, (manual, was) => {
+  if (manual || !was) return;
+  const next = presetAfterClear;
+  presetAfterClear = null;
+  if (next !== props.preset) emit("update:preset", next);
+});
+
 const onPresetChange = (value: CompareValue) => {
   comparePicked.value = true;
   if (value === NONE_OPTION) {
-    clearManualSelection();
-    if (props.preset !== null) emit("update:preset", null);
+    presetAfterClear = null;
+    if (hasManualSelection.value) clearManualSelection();
+    else if (props.preset !== null) emit("update:preset", null);
     return;
   }
   if (value === WINDOW_OPTION) {
@@ -1208,8 +1249,10 @@ const onPresetChange = (value: CompareValue) => {
   }
   if (!isPreset(value)) return;
   // A brush or custom selection wins over a preset, so picking one drops it to let the preset apply.
-  clearManualSelection();
-  if (value !== props.preset) emit("update:preset", value);
+  if (hasManualSelection.value) {
+    presetAfterClear = value;
+    clearManualSelection();
+  } else if (value !== props.preset) emit("update:preset", value);
 };
 
 const onSetKind = (field: string, kind: FieldChartKind) => {
@@ -1338,7 +1381,9 @@ const runNow = () => {
   analysis.run(buildInput());
 };
 
+// Panels show their loader from the change itself, not only once the debounced run starts.
 const scheduleRun = () => {
+  markStale();
   clearTimeout(runTimer);
   runTimer = setTimeout(runNow, RUN_DEBOUNCE_MS);
 };

@@ -141,7 +141,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :tooltip="
                 patternsUnavailableForStreamType
                   ? t('search.patternsLogsOnly')
-                  : patternsAccess.allowed && toolbarToggleIconOnly
+                  : toolbarToggleIconOnly
                     ? t('search.showPatternsLabel')
                     : undefined
               "
@@ -206,14 +206,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="logs-search-bar-sql-mode-pinned-btn"
             size="sm-toolbar"
             variant="outline"
-            @click="!isSqlModeDisabled && (searchObj.meta.sqlMode = !searchObj.meta.sqlMode)"
+            @click="setSqlMode(!searchObj.meta.sqlMode)"
           >
             <OSwitch
               :model-value="searchObj.meta.sqlMode"
               :aria-label="t('search.sqlModeLabel')"
               :disabled="isSqlModeDisabled"
               :size="toolbarToggleIconOnly ? 'sm' : 'md'"
-              @click.stop="!isSqlModeDisabled && (searchObj.meta.sqlMode = !searchObj.meta.sqlMode)"
+              @click.stop="setSqlMode(!searchObj.meta.sqlMode)"
             />
             <OIcon name="code" :size="toolbarToggleIconOnly ? 'xs' : 'sm'" class="shrink-0" />
             <OTooltip :content="t('search.sqlModeLabel')" />
@@ -334,9 +334,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- SQL Mode — toggles the same flag used for SQL auto-detection -->
             <ODropdownItem
               data-test="logs-search-bar-menu-sql-mode-toggle-btn"
-              @select.prevent="
-                !isSqlModeDisabled && (searchObj.meta.sqlMode = !searchObj.meta.sqlMode)
-              "
+              @select.prevent="setSqlMode(!searchObj.meta.sqlMode)"
             >
               <template #icon-left>
                 <span
@@ -353,9 +351,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :disabled="isSqlModeDisabled"
                     size="md"
                     data-test="logs-search-bar-sql-mode-toggle"
-                    @click.stop="
-                      !isSqlModeDisabled && (searchObj.meta.sqlMode = !searchObj.meta.sqlMode)
-                    "
+                    @click.stop="setSqlMode(!searchObj.meta.sqlMode)"
                   />
                   <OButton
                     data-test="logs-search-bar-menu-pin-sql-mode-btn"
@@ -2800,6 +2796,16 @@ export default defineComponent({
     // is not part of the left-section budget.
     const showPinnedHistogram = computed(() => pinnedVisibility.value.histogram);
     const showPinnedSqlMode = computed(() => pinnedVisibility.value.sqlMode);
+    const isSqlModeDisabled = computed(
+      () =>
+        searchObj.meta.logsVisualizeToggle === "visualize" &&
+        searchObj.data.stream.selectedStream.length > 1,
+    );
+    // Every SQL mode switch (toolbar, menu, Drill down's turn-off button) goes through here.
+    const setSqlMode = (on: boolean) => {
+      if (isSqlModeDisabled.value) return;
+      searchObj.meta.sqlMode = on;
+    };
     const showPinnedQuickMode = computed(() => pinnedVisibility.value.quickMode);
     const showPinnedFunctionEditor = computed(() => isPinned("functionEditor"));
     const showPinnedSavedViews = computed(() => pinnedVisibility.value.savedViews);
@@ -5651,6 +5657,8 @@ export default defineComponent({
       pinSyntaxGuideIconOnly,
       showPinnedHistogram,
       showPinnedSqlMode,
+      isSqlModeDisabled,
+      setSqlMode,
       showPinnedQuickMode,
       showPinnedFunctionEditor,
       showPinnedSavedViews,
@@ -5668,12 +5676,6 @@ export default defineComponent({
   computed: {
     isVisualizeDisabled() {
       return !this.searchObj.meta.sqlMode && this.searchObj.data.stream.selectedStream.length > 1;
-    },
-    isSqlModeDisabled() {
-      return (
-        this.searchObj.meta.logsVisualizeToggle === "visualize" &&
-        this.searchObj.data.stream.selectedStream.length > 1
-      );
     },
     addSearchTerm() {
       return this.searchObj.data.stream.addToFilter;

@@ -534,7 +534,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :action-label="t('search.drillDownTurnOffSqlMode')"
                 action-id="turn-off-sql-mode"
                 data-test="logs-drill-down-sql-mode-text"
-                @action="searchObj.meta.sqlMode = false"
+                @action="searchBarRef?.setSqlMode?.(false)"
               />
               <LogsNoDataState
                 v-else-if="

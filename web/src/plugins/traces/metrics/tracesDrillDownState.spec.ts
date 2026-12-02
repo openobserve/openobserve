@@ -25,6 +25,7 @@ import {
   encodeTracesDrillDown,
   selectedSlice,
 } from "./tracesDrillDownState";
+import { describeRules } from "@/plugins/logs/drilldown/drilldownScoring";
 
 const S = 1_000_000;
 const T = Date.UTC(2026, 9, 6, 10, 2, 0) * 1000;
@@ -64,24 +65,51 @@ describe("tracesDrillDownState", () => {
       expect(durationBandSql({ lo: 0, hi: null })).toBe("");
     });
 
-    it("labels a box with its window and band", () => {
+    it("labels a box with its band only, since the chip already shows the window", () => {
       expect(
-        customSelectionFor(
-          { selection: { start: T, end: T + 40 * S }, duration: { lo: 100_000, hi: 500_000 } },
-          "UTC",
-        ),
+        customSelectionFor({
+          selection: { start: T, end: T + 40 * S },
+          duration: { lo: 100_000, hi: 500_000 },
+        }),
       ).toEqual({
         sql: "duration >= 100000 AND duration < 500000",
-        label: "10/06 10:02:00 → 10:02:40 · 100ms–500ms",
+        label: "100ms–500ms",
       });
+    });
+
+    it("names the window once on the shared engine's selection chip", () => {
+      const selection = { start: T, end: T + 360 * S };
+      const custom = customSelectionFor({ selection, duration: { lo: 100, hi: 20_000_000 } });
+      const clock = (us: number) => new Date(us / 1000).toISOString().slice(11, 16);
+      const { rule } = describeRules({
+        mode: "custom",
+        range: { start: T - 60 * S, end: T + 60 * S },
+        selection,
+        recentMid: T,
+        baseFilter: "",
+        errorText: null,
+        slowField: null,
+        slowThreshold: null,
+        customLabel: custom?.label ?? null,
+        time: clock,
+        words: {
+          everythingElse: "everything else",
+          notMatching: "not matching",
+          faster90: "faster 90%",
+          restOfRange: "rest of range",
+          beforeSelection: (span) => span,
+          beforeRange: "before range",
+        },
+      });
+      expect(rule?.selection).toBe("100us–20s · 10:02 → 10:08");
     });
 
     it("has none without a window or a band", () => {
       const window = { start: T, end: T + S };
-      expect(customSelectionFor({ selection: null, duration: { lo: 1, hi: 2 } }, "UTC")).toBeNull();
-      expect(customSelectionFor({ selection: window, duration: null }, "UTC")).toBeNull();
+      expect(customSelectionFor({ selection: null, duration: { lo: 1, hi: 2 } })).toBeNull();
+      expect(customSelectionFor({ selection: window, duration: null })).toBeNull();
       expect(
-        customSelectionFor({ selection: window, duration: { lo: null, hi: null } }, "UTC"),
+        customSelectionFor({ selection: window, duration: { lo: null, hi: null } }),
       ).toBeNull();
     });
   });

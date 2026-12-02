@@ -1674,6 +1674,29 @@ describe("SearchBar", () => {
       expect(resetBtn().exists()).toBe(true);
     });
 
+    it("names every icon-only tab for screen readers and on hover, a locked Service Graph included", async () => {
+      config.isEnterprise = "false";
+      try {
+        await mountAt(500);
+        const graph = wrapper.find('[data-test="traces-service-graph-toggle"]');
+        expect(graph.attributes("icon-right")).toBe("lock");
+        for (const [id, name] of [
+          ["traces-search-mode-spans-btn", "traces.spansTab"],
+          ["traces-search-mode-traces-btn", "traces.tracesTab"],
+          ["traces-service-graph-toggle", "traces.serviceGraphTab"],
+          ["traces-search-mode-services-catalog-btn", "traces.servicesCatalog.tabLabel"],
+          ["traces-search-mode-drilldown-btn", "search.drillDown"],
+        ]) {
+          const tab = wrapper.find(`[data-test="${id}"]`);
+          expect(tab.text()).not.toContain(name);
+          expect(tab.attributes("aria-label")).toBe(name);
+          expect(tab.attributes("tooltip")).toBe(name);
+        }
+      } finally {
+        config.isEnterprise = "true";
+      }
+    });
+
     it("finally moves Reset into More, where it still resets", async () => {
       searchObjInstance.data.editorValue = "service_name = 'a'";
       await mountAt(300);

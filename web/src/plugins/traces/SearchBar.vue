@@ -31,6 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OToggleGroup :model-value="activeView" @update:model-value="onSearchModeChange">
             <OToggleGroupItem
               data-test="traces-search-mode-spans-btn"
+              :aria-label="t('traces.spansTab')"
               value="spans"
               size="sm"
               :tooltip="toolbarToggleIconOnly ? t('traces.spansTab') : undefined"
@@ -40,6 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OToggleGroupItem>
             <OToggleGroupItem
               data-test="traces-search-mode-traces-btn"
+              :aria-label="t('traces.tracesTab')"
               value="traces"
               size="sm"
               :tooltip="toolbarToggleIconOnly ? t('traces.tracesTab') : undefined"
@@ -52,20 +54,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OToggleGroupItem
               v-if="serviceGraphAccess.visible"
               data-test="traces-service-graph-toggle"
+              :aria-label="t('traces.serviceGraphTab')"
               value="service-graph"
               size="sm"
               :icon-right="!serviceGraphAccess.allowed ? 'lock' : undefined"
-              :tooltip="
-                serviceGraphAccess.allowed && toolbarToggleIconOnly
-                  ? t('traces.serviceGraphTab')
-                  : undefined
-              "
+              :tooltip="toolbarToggleIconOnly ? t('traces.serviceGraphTab') : undefined"
             >
               <template #icon-left><OIcon name="share" size="sm" class="shrink-0" /></template>
               <span v-if="!toolbarToggleIconOnly">{{ t("traces.serviceGraphTab") }}</span>
             </OToggleGroupItem>
             <OToggleGroupItem
               data-test="traces-search-mode-services-catalog-btn"
+              :aria-label="t('traces.servicesCatalog.tabLabel')"
               value="services-catalog"
               size="sm"
               :tooltip="toolbarToggleIconOnly ? t('traces.servicesCatalog.tabLabel') : undefined"

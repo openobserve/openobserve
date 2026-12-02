@@ -386,6 +386,23 @@ const profileSamples = (samples: Record<string, unknown>[]): Map<string, SampleP
   return out;
 };
 
+/**
+ * Fields holding a value (not null or "") in the loaded rows, or null when the rows cannot tell:
+ * none loaded, or quick mode loaded only the interesting fields.
+ */
+export const sampledFields = (
+  samples: Record<string, unknown>[],
+  fields: DrillDownStreamField[],
+): Set<string> | null => {
+  if (samples.length === 0) return null;
+  const present = new Set(profileSamples(samples).keys());
+  const interesting = new Set(
+    fields.filter((field) => field.isInterestingField === true).map((field) => field.name),
+  );
+  const fullRows = [...present].some((name) => !name.startsWith("_") && !interesting.has(name));
+  return fullRows ? present : null;
+};
+
 /** A histogram needs numeric SQL aggregates, so only numeric schema types honour a numeric choice. */
 export const candidateKind = (
   name: string,
@@ -421,6 +438,7 @@ export const selectCandidateFields = (
   options: CandidateOptions,
 ): DrillDownCandidate[] => {
   const profiles = profileSamples(samples);
+  const withValues = sampledFields(samples, fields);
   const filterBySamples = samples.length >= SAMPLE_FILTER_MIN;
   const pinnedSet = new Set(pinned);
   const byName = new Map<string, DrillDownStreamField>();
@@ -471,7 +489,7 @@ export const selectCandidateFields = (
   const rank = (f: DrillDownStreamField): number => {
     if (isIdName(f.name)) return 4;
     // A field with no value in the loaded rows would only add a "No data" panel up front.
-    if (samples.length > 0 && !profiles.get(f.name)?.present) return 3;
+    if (withValues && !withValues.has(f.name)) return 3;
     if (f.isInterestingField === true) return 0;
     if (f.isIndexed === true) return 1;
     if (profiles.get(f.name)?.present) return 2;
