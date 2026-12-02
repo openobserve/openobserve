@@ -459,19 +459,25 @@
   --color-surface-card: #f8f9fb;
   /* Dialogs, menus and popovers are the largest bright panels; small fields stay white as the raised cue. */
   --color-surface-overlay: #fcfcfd;
-  /* The editor is content you write, so it shares the card tone with the results; the field list keeps the panel tone. */
-  --color-editor-bg: var(--color-surface-card);
+  /* The editor sits one step above the card so it reads apart from the toolbar and results around it. */
+  --color-editor-bg: var(--color-surface-raised);
   /* Dialog and drawer titles sit on the panel tone, one step below the body, so the header reads as its own band. */
   --color-dialog-header-bg: var(--color-surface-panel);
   --color-surface-raised: #fdfdfe;
   --color-surface-panel: #f4f5f8;
   --color-surface-band: #eff1f5;
-  --color-surface-hover: #eff1fd;
+  --color-surface-hover: #e9ebf0;
   --color-surface-subtle-hover: #f6f6f9;
+  /* Scrollbar thumbs rest one grey step lighter; hover keeps its stronger grey so the grab point still shows. */
+  --color-scrollbar-thumb: var(--color-grey-200);
+  /* The brand indigo, deepened at full strength (same hue and saturation, lower lightness) so it stays solid and calmer, not faded. */
+  --color-primary-500: #6670d4;
+  --color-primary-600: #4d58cb;
+  --color-primary-700: #3d47ad;
   /* Cool slate text tied to the shell hue: strong enough to read without effort, never pure black, which halates on bright screens. */
-  --color-text-heading: #181b27;
-  --color-text-body: #292e3d;
-  --color-text-secondary: #424a5e;
+  --color-text-heading: #1f2328;
+  --color-text-body: #1f2328;
+  --color-text-secondary: #363d4f;
   --color-border-subtle: #dfe1e5;
   --color-border-button: #d3d5db;
   --color-card-edge: #d3d5db;
@@ -480,7 +486,7 @@
     0 1px 2px rgb(15 23 42 / 0.06),
     0 6px 16px -8px color-mix(in srgb, var(--color-accent) 25%, transparent);
   /* eslint-enable local/no-hardcoded-px */
-  --color-table-header-bg: #eef0f4;
+  --color-table-header-bg: #e6e9ef;
   --color-table-cell-text: var(--color-text-heading);
   /* Loading blocks read as quiet placeholders, not as content: a soft slate wash and a half-strength sweep. */
   --color-skeleton-base: color-mix(
@@ -495,11 +501,17 @@
   );
   --color-skeleton-shimmer: color-mix(in srgb, var(--color-surface-card) 55%, transparent);
   --color-table-row-hover-bg: var(--color-surface-hover);
-  /* One selected recipe everywhere: tinted fill, and label plus icon in --color-selected-fg. */
-  --color-toggle-item-active-text: var(--color-selected-fg);
+  /* Selected toggles: raised pill, with label and icon in the near-black heading colour. */
+  --color-toggle-item-active-text: var(--color-text-heading);
+  /* Menu rows and pager pages share one neutral selected fill. */
+  --color-selected-neutral-bg: #818b9826;
+  --color-pagination-item-active-bg: var(--color-selected-neutral-bg);
+  --color-pagination-item-active-text: var(--color-text-heading);
+  /* Tabs keep the shared selected colour. */
   --color-tabs-active-text: var(--color-selected-fg);
-  --color-field-list-row-selected-text: var(--color-selected-fg);
-  --color-table-header-border: #dfe1e5;
+  --color-field-list-row-selected-bg: var(--color-surface-hover);
+  --color-field-list-row-selected-text: var(--color-text-heading);
+  --color-table-header-border: #d9dce2;
   --color-table-row-divider: #dfe1e5;
 }
 /* Light chrome text steps down from data text; table headers get a heavier weight to stay distinct. */
@@ -533,9 +545,15 @@
 :root:not(.dark) [data-test^="log-search-index-list-interesting-"].opacity-100 {
   --color-selected-fg: color-mix(in srgb, var(--color-accent) 88%, var(--selected-base));
 }
-/* Tabs match the nav and field list at regular weight; the pill and colour carry the selection, and a weight change would shift the row. */
+/* Toggle segments rest at regular weight; the selected one is semibold with a defined edge so it reads at a glance. */
 :root:not(.dark) [data-otoggle-value] {
   font-weight: var(--font-normal);
+}
+:root:not(.dark) [data-otoggle-value][data-state="on"] {
+  font-weight: var(--font-semibold);
+  box-shadow:
+    var(--shadow-xs),
+    0 0 0 0.0625rem color-mix(in srgb, var(--color-border-button) 70%, transparent);
 }
 /* The AI entry wears the sparkle's own purple (violet to magenta), not the brand accent, so it reads as the AI family on any theme. */
 @property --ai-ring-angle {
@@ -544,7 +562,7 @@
   initial-value: 0deg;
 }
 :root:not(.dark) :is([data-entry="ai-entry-header-ask"], [data-test="menu-link-ai-locked"]) {
-  border-radius: 9999px;
+  border-radius: var(--radius-default);
   background-color: color-mix(in srgb, var(--color-assistant-spark-via) 8%, transparent);
   transition:
     background-color 0.12s ease,
@@ -628,13 +646,16 @@
     transition: none;
   }
 }
-/* Active sidebar row: the shared selected fill, with label and icon in the shared selected colour. */
+/* Active sidebar row: a neutral grey fill with a semibold, near-black label and icon, not the accent. */
 :root:not(.dark) [data-test="sidebar"] a[aria-current="page"] {
-  --color-text-body: var(--color-selected-fg);
-  background-color: var(--selected-tint);
+  --color-text-body: var(--color-text-heading);
+  background-color: var(--color-selected-neutral-bg);
 }
 :root:not(.dark) [data-test="sidebar"] a[aria-current="page"] :is(span, svg) {
-  color: var(--color-selected-fg);
+  color: var(--color-text-heading);
+}
+:root:not(.dark) [data-test="sidebar"] a[aria-current="page"] span {
+  font-weight: var(--font-semibold);
 }
 
 /* The hover strip hides with visibility, not display: a tooltip on one of its buttons measures a zero-size trigger the moment display is none and jumps to the top-left corner while it fades out. */
@@ -654,12 +675,16 @@
 :root:not(.dark) .o-field-row .o-field-row__actions {
   background: var(--color-surface-hover);
   padding-inline-start: 0.25rem;
-  border-inline-start: 0.0625rem solid
-    color-mix(in srgb, var(--color-text-secondary) 30%, transparent);
 }
-:root:not(.dark) .o-field-row.o-field-row--selected .o-field-row__actions {
-  background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface-hover));
-  border-inline-start-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
+/* The collapsible trigger under a field row paints its own accent hover; the row owns its fill, so the trigger stays clear and a translucent selected fill is not tinted by it. */
+:root:not(.dark) .field-expansion-item {
+  --color-collapsible-trigger-hover-bg: transparent;
+  --color-collapsible-trigger-active-bg: transparent;
+  --color-collapsible-trigger-open-bg: transparent;
+}
+/* Strip buttons hover to a translucent neutral, so the step reads on both the plain and the selected strip without a theme tint. */
+:root:not(.dark) .o-field-row .o-field-row__actions [data-o2-btn]:hover {
+  background-color: color-mix(in srgb, var(--color-text-secondary) 16%, transparent);
 }
 
 /* Comfort light: dimmer surfaces and softer text for evenings; every pair keeps at least 4.5:1. Dark mode never sees it. */
@@ -671,7 +696,7 @@
   --color-surface-overlay: #f4f5f8;
   --color-surface-panel: #eaecf0;
   --color-surface-band: #e6e8ed;
-  --color-surface-hover: #e4e7f3;
+  --color-surface-hover: #dfe2e8;
   --color-surface-subtle-hover: #eaebef;
   --color-text-heading: #1e2029;
   --color-text-body: #30333d;
@@ -679,7 +704,7 @@
   --color-border-subtle: #d6d9df;
   --color-border-button: #c9ccd3;
   --color-card-edge: #c9ccd3;
-  --color-table-header-bg: #e6e8ed;
+  --color-table-header-bg: #dfe2e8;
   --color-table-header-border: #d6d9df;
   --color-table-row-divider: #d6d9df;
   --toolbar-btn-rest-bg: #eceef2;
@@ -1051,6 +1076,13 @@
 :root:not(.dark) [data-otoggle-value][data-state="on"] span.inline-flex.shrink-0.align-middle {
   color: var(--color-toggle-item-active-text);
 }
+/* A semibold selected label gets a heavier glyph stroke, so the icon does not look hairline beside it. */
+:root:not(.dark) [data-otoggle-value][data-state="on"] svg path[fill="currentColor"] {
+  stroke: currentColor;
+  /* eslint-disable-next-line local/no-hardcoded-px -- icon stroke width */
+  stroke-width: 1.25px;
+  stroke-linejoin: round;
+}
 /* Light mode: resting toolbar and header icons sit one step below the secondary text, so the heavier strokes do not read as black. */
 :root:not(.dark)
   :is(
@@ -1080,6 +1112,10 @@
 :root [aria-current="page"]:is(.o-pagination__btn, [class*="bg-pagination-item-active-bg"]) {
   box-shadow: none !important;
 }
+:root:not(.dark)
+  [aria-current="page"]:is(.o-pagination__btn, [class*="bg-pagination-item-active-bg"]) {
+  font-weight: var(--font-semibold);
+}
 /* Nested corners: an inner element's radius is the outer radius minus the gap between them. */
 /* Page cells sit 3px inside the pager (1px border + 2px padding). */
 :root .o-pagination {
@@ -1102,6 +1138,12 @@
 :root .o-field-row--selected {
   font-weight: var(--font-normal);
 }
+:root:not(.dark) .o-field-row--selected {
+  font-weight: var(--font-medium);
+}
 :root .o-field-row--selected .o-field-row__in-table {
   color: var(--color-selected-fg);
+}
+:root:not(.dark) .o-field-row--selected .o-field-row__in-table {
+  color: var(--color-text-heading);
 }
