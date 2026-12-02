@@ -1821,6 +1821,10 @@ mod tests {
         let _ = infra::db::create_table().await;
         let _ = infra::table::create_user_tables().await;
         db::sso_binding::cache().await.unwrap();
+        // The sign-in joins the default org, which a fresh meta store does not hold yet.
+        let _ =
+            openobserve_core::organization::check_and_create_org_without_ofga(config::DEFAULT_ORG)
+                .await;
         let run = now_micros();
         let email = format!("new@signup{run}.io");
         let user_id = format!("new{run}");
