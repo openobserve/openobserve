@@ -39359,6 +39359,7 @@
     "atMost": "≤{value}",
     "baseline": "Referencia",
     "baselineBefore": "Antes de la selección",
+    "baselineCapped": "Línea base limitada a {range}, hasta 3 h a cada lado de la selección",
     "baselineMedian": "Mediana de referencia {value}",
     "baselineRest": "Resto del intervalo",
     "binRange": "{from} – {to}",
@@ -39419,6 +39420,7 @@
       "beforeSelection": "antes de la selección: {range}",
       "beforeRange": "antes del rango"
     },
+    "sampleEstimate": "Estimado a partir de una muestra de {count} fila | Estimado a partir de una muestra de {count} filas",
     "selectedCount": "{count} seleccionados",
     "selectedMedian": "Mediana seleccionada {value}",
     "selection": "Selección",

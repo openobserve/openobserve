@@ -215,7 +215,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <OContent class="@container flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3">
             <OEmptyState
-              v-if="cancelled && visibleRows.length === 0"
+              v-if="cancelled && slots.length === 0"
               preset="search-cancelled"
               size="block"
               data-test="logs-drilldown-cancelled-state"
@@ -223,7 +223,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
 
             <QueryErrorState
-              v-else-if="analysisError && visibleRows.length === 0"
+              v-else-if="analysisError && slots.length === 0"
               size="hero"
               :error-code="state.errorDetail?.code ?? 0"
               :error-msg="analysisError"
@@ -294,40 +294,41 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 class="grid grid-cols-1 gap-3 @min-[36rem]:grid-cols-2 @min-[56rem]:grid-cols-3"
                 @keydown.capture="onGridKeydown"
               >
-                <DrilldownFieldCard
-                  v-for="row in visibleRows"
-                  :key="row.field"
-                  role="listitem"
-                  :row="row"
-                  :comparing="state.comparing"
-                  :show-logs-label="actionLabels?.showLogs"
-                  :value-labels="fieldValueLabels[row.field]"
-                  :rescoring="
-                    staleFields.has(row.field) ||
-                    (state.rescoringFields?.includes(row.field) ?? false)
-                  "
-                  :error="state.fieldErrors?.[row.field] ?? null"
-                  @action="emit('action', $event)"
-                  @retry="analysis.rescoreField?.($event)"
-                  @set-kind="onSetKind"
-                  @load-bins="onLoadBins"
-                  @dismiss="onDismiss"
-                  @visible="onPanelVisible"
-                />
-                <div
+                <template v-for="slot in slots" :key="slot.field">
+                  <DrilldownFieldCard
+                    v-if="slot.row"
+                    role="listitem"
+                    :row="slot.row"
+                    :comparing="state.comparing"
+                    :show-logs-label="actionLabels?.showLogs"
+                    :value-labels="fieldValueLabels[slot.field]"
+                    :rescoring="
+                      staleFields.has(slot.field) ||
+                      (state.rescoringFields?.includes(slot.field) ?? false) ||
+                      (state.lazyFields?.includes(slot.field) ?? false)
+                    "
+                    :error="state.fieldErrors?.[slot.field] ?? null"
+                    :notes="sampleNotes"
+                    @action="emit('action', $event)"
+                    @retry="analysis.rescoreField?.($event)"
+                    @set-kind="onSetKind"
+                    @load-bins="onLoadBins"
+                    @dismiss="onDismiss"
+                    @visible="onPanelVisible"
+                  />
+                  <DrilldownPanelShell
+                    v-else
+                    :field="slot.field"
+                    :title="raw(slot.field)"
+                    @visible="onPanelVisible"
+                  />
+                </template>
+                <DrilldownPanelShell
                   v-for="shell in loadingShells"
                   :key="shell.key"
-                  data-test="logs-drilldown-card-skeleton"
-                  class="border-border-default bg-surface-base rounded-default flex h-90 flex-col overflow-hidden border"
-                >
-                  <PanelBar class="w-full min-w-0">
-                    <OTruncatedText class="min-w-0">{{ shell.title }}</OTruncatedText>
-                  </PanelBar>
-                  <div class="relative min-h-0 flex-1">
-                    <LoadingProgress :loading="true" :loading-progress-percentage="0" />
-                    <PanelChartPlaceholder />
-                  </div>
-                </div>
+                  field=""
+                  :title="shell.title"
+                />
               </div>
 
               <div
@@ -375,8 +376,6 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OContent from "@/lib/core/Content/OContent.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
-import LoadingProgress from "@/components/common/LoadingProgress.vue";
-import PanelChartPlaceholder from "@/components/dashboards/PanelChartPlaceholder.vue";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
 import { errorMessage } from "./drilldownFormat";
@@ -387,6 +386,7 @@ import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import DrilldownFieldCard from "./DrilldownFieldCard.vue";
+import DrilldownPanelShell from "./DrilldownPanelShell.vue";
 import DrilldownDimensionList, { type DrilldownDimensionItem } from "./DrilldownDimensionList.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import { PATTERNS_FIELD } from "./drilldownScoring";
@@ -404,7 +404,6 @@ import {
   useFieldChartOverrides,
   type FieldChartKind,
 } from "@/utils/fieldChartKind";
-import PanelBar from "@/components/common/PanelBar.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type {
   DrillDownAction,
@@ -613,21 +612,43 @@ const filtering = computed(() => filterSet.value.size > 0);
 
 const defaultCandidates = computed(() => filteredRows.value.filter((row) => !isIdLike(row)));
 
-const visibleRows = computed(() =>
-  filtering.value
-    ? orderedRows.value.filter((row) => filterSet.value.has(row.field))
-    : defaultCandidates.value.slice(0, visibleCount.value),
-);
+interface GridSlot {
+  field: string;
+  /** Null until the field's data lands; a placeholder stands in and reports when it is on screen. */
+  row: DrillDownRow | null;
+}
+
+// Laid out but not queried yet: logs panels query only once they are on screen.
+const waitingFields = computed(() => {
+  const scored = new Set(currentRows.value.map((row) => row.field));
+  return (state.value.candidateFields ?? []).filter(
+    (field) => !scored.has(field) && !dismissed.value.has(field),
+  );
+});
+
+const slots = computed<GridSlot[]>(() => {
+  const waiting = waitingFields.value.map((field) => ({ field, row: null }));
+  if (filtering.value) {
+    const scored = orderedRows.value.filter((row) => filterSet.value.has(row.field));
+    return [
+      ...scored.map((row) => ({ field: row.field, row })),
+      ...waiting.filter((slot) => filterSet.value.has(slot.field)),
+    ];
+  }
+  const scored = defaultCandidates.value.map((row) => ({ field: row.field, row }));
+  return [...scored, ...waiting].slice(0, visibleCount.value);
+});
 
 const hasMore = computed(
   () =>
     !filtering.value &&
-    (defaultCandidates.value.length > visibleCount.value || (state.value.remainingFields ?? 0) > 0),
+    (defaultCandidates.value.length + waitingFields.value.length > visibleCount.value ||
+      (state.value.remainingFields ?? 0) > 0),
 );
 
 // One page at a time: shows scored fields first, then asks the engine for more once nothing is pending.
 const loadMore = () => {
-  if (defaultCandidates.value.length > visibleCount.value) {
+  if (defaultCandidates.value.length + waitingFields.value.length > visibleCount.value) {
     visibleCount.value += PAGE_SIZE;
     return;
   }
@@ -655,13 +676,15 @@ const resumeLoading = () => {
   cancelled.value = false;
   for (const field of heldBins) if (visibleFields.has(field)) analysis.loadBins(field);
   heldBins.clear();
-  // Fields the cancel cut off before they scored come first; past them, the next page.
+  // Panels on screen that the cancel stopped query again; the rest wait until they are seen.
+  analysis.setVisibleFields?.([...visibleFields]);
   const scored = new Set(state.value.rows.map((row) => row.field));
-  const unscored = (state.value.preRank ?? [])
-    .slice(0, visibleCount.value)
-    .filter((field) => !scored.has(field));
+  const waiting = new Set(state.value.lazyFields ?? []);
+  const unscored = (state.value.candidateFields ?? []).filter(
+    (field) => !scored.has(field) && !waiting.has(field),
+  );
   if (unscored.length > 0) analysis.scoreFields?.(unscored);
-  else loadMore();
+  else if (waiting.size === 0) loadMore();
 };
 
 let visibleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -672,10 +695,10 @@ const onPanelVisible = (field: string, visible: boolean) => {
   if (visible) visibleFields.add(field);
   else visibleFields.delete(field);
   clearTimeout(visibleTimer);
-  visibleTimer = setTimeout(
-    () => analysis.setVisibleFields?.([...visibleFields]),
-    VISIBLE_DEBOUNCE_MS,
-  );
+  // After Cancel query a panel scrolled into view waits for Load more.
+  visibleTimer = setTimeout(() => {
+    if (!cancelled.value) analysis.setVisibleFields?.([...visibleFields]);
+  }, VISIBLE_DEBOUNCE_MS);
 };
 
 const moreRef = ref<HTMLElement | null>(null);
@@ -704,11 +727,11 @@ onBeforeUnmount(() => moreObserver?.disconnect());
 // Checked fields still being scored show under their own names; otherwise a few untitled shells.
 const loadingShells = computed<{ key: string; title: I18nText }[]>(() => {
   if (state.value.pendingFields <= 0 || (refreshing.value && heldRows.value.length > 0)) return [];
-  const scored = new Set(currentRows.value.map((row) => row.field));
+  const shown = new Set(slots.value.map((slot) => slot.field));
   const named = props.pinned
-    .filter((field) => !scored.has(field))
+    .filter((field) => !shown.has(field))
     .map((field) => ({ key: `pending-${field}`, title: raw(field) }));
-  if (named.length > 0) return named;
+  if (named.length > 0 || slots.value.length > 0) return named;
   return Array.from({ length: SKELETON_CARDS }, (_, n) => ({
     key: `skeleton-${n}`,
     title: raw(""),
@@ -864,7 +887,8 @@ const showEmpty = computed(
     !sideEmpty.value &&
     state.value.pendingFields === 0 &&
     !state.value.error &&
-    filteredRows.value.length === 0,
+    filteredRows.value.length === 0 &&
+    waitingFields.value.length === 0,
 );
 
 // Offered only while a brush exists; picking a preset drops the brush.
@@ -1055,6 +1079,26 @@ const rowCount = (total: number | null): string =>
   total === null ? "" : t("drillDown.rowCount", { count: formatEventCount(total) }, total);
 
 const selectionCount = computed(() => rowCount(state.value.selectionTotal));
+
+// Only a sampled (traces) run sets state.sample; chip counts stay exact, panel shares are the sample's.
+const sampleNotes = computed<I18nText[]>(() => {
+  const sample = state.value.sample;
+  if (!sample) return [];
+  const notes: I18nText[] = [];
+  if (sample.estimated) {
+    notes.push(
+      t("drillDown.sampleEstimate", { count: formatEventCount(sample.size) }, sample.size),
+    );
+  }
+  if (sample.cappedBaseline) {
+    notes.push(
+      t("drillDown.baselineCapped", {
+        range: formatChipWindow(sample.cappedBaseline, timezone.value),
+      }),
+    );
+  }
+  return notes;
+});
 const baselineCount = computed(() => rowCount(state.value.baselineTotal));
 
 // Share of the buckets the starting window spans when Window is picked before any drag.

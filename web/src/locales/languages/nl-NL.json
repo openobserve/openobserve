@@ -39359,6 +39359,7 @@
     "atMost": "≤{value}",
     "baseline": "Basislijn",
     "baselineBefore": "Vóór de selectie",
+    "baselineCapped": "Basislijn beperkt tot {range}, tot 3 u aan weerszijden van de selectie",
     "baselineMedian": "Mediaan basislijn {value}",
     "baselineRest": "Rest van het bereik",
     "binRange": "{from} – {to}",
@@ -39419,6 +39420,7 @@
       "beforeSelection": "vóór selectie: {range}",
       "beforeRange": "vóór het bereik"
     },
+    "sampleEstimate": "Geschat op basis van een steekproef van {count} rij | Geschat op basis van een steekproef van {count} rijen",
     "selectedCount": "{count} geselecteerd",
     "selectedMedian": "Mediaan selectie {value}",
     "selection": "Selectie",

@@ -17,13 +17,14 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_CANDIDATES,
   binEdgeValue,
-  buildBatchSql,
+  buildNumericStatsSql,
+  buildSideCountSql,
+  buildValuesSql,
   buildBinsSql,
   buildHistogramSql,
   buildSides,
   buildSlowThresholdSql,
   buildTogetherSql,
-  chunk,
   computeBinSpec,
   candidateKind,
   detectErrorPredicate,
@@ -38,7 +39,12 @@ import {
   quoteLiteral,
   recentSplit,
   selectCandidateFields,
-  type DrillDownCandidate,
+  buildCountSql,
+  buildSampleSql,
+  sampleColumns,
+  sampleThreshold,
+  sidePopulations,
+  usesSampling,
 } from "./drilldownSql";
 import type { DrillDownAnalysisInput, DrillDownSides, DrillDownStreamField } from "./types";
 
@@ -55,20 +61,6 @@ const input = (patch: Partial<DrillDownAnalysisInput> = {}): DrillDownAnalysisIn
   preset: null,
   timestampColumn: "_timestamp",
   ...patch,
-});
-
-const cat = (name: string, numericType = false): DrillDownCandidate => ({
-  name,
-  kind: "categorical",
-  numericType,
-  pinned: false,
-});
-
-const num = (name: string): DrillDownCandidate => ({
-  name,
-  kind: "numeric",
-  numericType: true,
-  pinned: false,
 });
 
 const brushSides: DrillDownSides = {
@@ -391,21 +383,21 @@ describe("selectCandidateFields", () => {
 });
 
 describe("query builders", () => {
-  it("builds one positional batch query per side", () => {
-    const sql = buildBatchSql("app", [cat("host"), num("latency")], brushSides, "baseline");
-    expect(sql).toBe(
-      'SELECT count(*) AS n, count("host") AS c0, approx_topk("host", 20) AS t0, ' +
-        'count("latency") AS c1, approx_percentile_cont("latency", 0.5) AS m1, ' +
-        'approx_percentile_cont("latency", 0.9) AS q1, approx_percentile_cont("latency", 0.99) AS r1, ' +
-        'min("latency") AS lo1, max("latency") AS hi1 FROM "app" ' +
-        `WHERE (level = 'x') AND ("_timestamp" < 1 OR "_timestamp" > 2)`,
+  it("asks one side's top five values per field, NULLs named as main's Insights panels name them", () => {
+    expect(buildValuesSql("app", "host", "_timestamp", brushSides, "baseline")).toBe(
+      `SELECT COALESCE(CAST("host" AS VARCHAR), '(no value)') AS value, count("_timestamp") AS c FROM "app" ` +
+        `WHERE (level = 'x') AND ("_timestamp" < 1 OR "_timestamp" > 2) GROUP BY "host" ORDER BY c DESC LIMIT 5`,
     );
   });
 
-  it("omits WHERE when there is nothing to filter", () => {
+  it("counts a side's rows and summarises one numeric field per query", () => {
     const sides: DrillDownSides = { mode: "none", common: "", selection: "", baseline: "" };
-    expect(buildBatchSql("app", [cat("a")], sides, "selection")).toBe(
-      'SELECT count(*) AS n, count("a") AS c0, approx_topk("a", 20) AS t0 FROM "app"',
+    expect(buildSideCountSql("app", sides, "selection")).toBe('SELECT count(*) AS n FROM "app"');
+    expect(buildNumericStatsSql("app", "latency", brushSides, "selection")).toBe(
+      'SELECT count(*) AS n, count("latency") AS c0, approx_percentile_cont("latency", 0.5) AS m0, ' +
+        'approx_percentile_cont("latency", 0.9) AS q0, approx_percentile_cont("latency", 0.99) AS r0, ' +
+        'min("latency") AS lo0, max("latency") AS hi0 FROM "app" ' +
+        `WHERE (level = 'x') AND ("_timestamp" >= 1 AND "_timestamp" <= 2)`,
     );
   });
 
@@ -497,12 +489,6 @@ describe("bins", () => {
       "baseline",
     );
     expect(sql).toContain('floor((log10("bytes" + 1) - 0) / 2)');
-  });
-});
-
-describe("chunk", () => {
-  it("splits into fixed-size batches", () => {
-    expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
   });
 });
 
@@ -736,5 +722,120 @@ describe("histogram breakdown", () => {
     expect(buildHistogramSql("app", "_timestamp", sides, "level")).toBe(
       'SELECT histogram("_timestamp") AS t, "level" AS k, count(*) AS c FROM "app" WHERE (a = 1) GROUP BY t, k ORDER BY t',
     );
+  });
+});
+
+describe("traces count + sample", () => {
+  const hour = 3600 * 1_000_000;
+  const base = (patch: Partial<DrillDownAnalysisInput> = {}): DrillDownAnalysisInput => ({
+    org: "o",
+    streamName: "default",
+    streamType: "traces",
+    range: { start: 0, end: 24 * hour },
+    baseFilter: "",
+    fields: [{ name: "span_status", type: "Utf8" }],
+    samples: [],
+    pinned: [],
+    selection: null,
+    preset: null,
+    timestampColumn: "_timestamp",
+    ...patch,
+  });
+
+  it("samples traces only", () => {
+    expect(usesSampling("traces")).toBe(true);
+    expect(usesSampling("logs")).toBe(false);
+  });
+
+  it("counts rows and distinct traces exactly", () => {
+    expect(buildCountSql("default", '("x" = 1)')).toBe(
+      'SELECT count(*) AS n, approx_distinct(trace_id) AS traces FROM "default" WHERE ("x" = 1)',
+    );
+    expect(buildCountSql("default", "")).toBe(
+      'SELECT count(*) AS n, approx_distinct(trace_id) AS traces FROM "default"',
+    );
+  });
+
+  it("sizes the span_id hash threshold for about 2,000 rows and keeps every row at or below it", () => {
+    expect(sampleThreshold(2000)).toBeNull();
+    expect(sampleThreshold(4000)).toBe("80000000");
+    expect(sampleThreshold(1_000_000_000)).toBe("0000218e");
+    expect(buildSampleSql("default", '("x" = 1)', ["a", "b"], 1500)).toBe(
+      'SELECT "a", "b" FROM "default" WHERE ("x" = 1) LIMIT 4000',
+    );
+    expect(buildSampleSql("default", "", ["a"], 8000)).toBe(
+      `SELECT "a" FROM "default" WHERE lower(right(span_id, 8)) < '40000000' LIMIT 4000`,
+    );
+  });
+
+  it("samples every panel-able column but system, timestamp and per-span bookkeeping ones", () => {
+    const fields = [
+      { name: "_timestamp" },
+      { name: "_o2_id" },
+      { name: "service_name" },
+      { name: "start_time" },
+      { name: "events" },
+      { name: "AWS", label: true },
+      { name: "duration" },
+    ];
+    expect(sampleColumns(fields, { timestampColumn: "_timestamp", streamType: "traces" })).toEqual([
+      "service_name",
+      "duration",
+    ]);
+  });
+
+  it("narrows a rest-of-range baseline to 3 h either side of the window", () => {
+    const input = base({ selection: { start: 10 * hour, end: 11 * hour - 1 } });
+    const pops = sidePopulations(input, buildSides(input));
+    expect(pops.selection).toMatchObject({ start: 10 * hour, end: 11 * hour });
+    expect(pops.baseline).toMatchObject({ start: 7 * hour, end: 14 * hour });
+    expect(pops.baseline?.where).toBe('("_timestamp" < 36000000000 OR "_timestamp" > 39599999999)');
+    expect(pops.capped).toBe(true);
+  });
+
+  it("keeps the whole range when the window is within 3 h of both ends", () => {
+    const input = base({
+      range: { start: 0, end: 4 * hour },
+      selection: { start: hour, end: 2 * hour },
+    });
+    const pops = sidePopulations(input, buildSides(input));
+    expect(pops.baseline).toMatchObject({ start: 0, end: 4 * hour });
+    expect(pops.capped).toBe(false);
+  });
+
+  it("uses the same-length window before the selection in before mode", () => {
+    const input = base({
+      selection: { start: 10 * hour, end: 11 * hour },
+      baselineMode: "before",
+    });
+    const pops = sidePopulations(input, buildSides(input));
+    expect(pops.baseline).toMatchObject({ start: 9 * hour, end: 10 * hour });
+    expect(pops.capped).toBe(false);
+  });
+
+  it("scans each half for recent and the whole range for presets and browsing", () => {
+    const recent = base({ preset: "recent" });
+    expect(sidePopulations(recent, buildSides(recent))).toMatchObject({
+      selection: { start: 12 * hour, end: 24 * hour },
+      baseline: { start: 0, end: 12 * hour },
+    });
+    const errors = base({ preset: "errors", baseFilter: "x = 1" });
+    const pops = sidePopulations(errors, buildSides(errors));
+    expect(pops.selection).toEqual({
+      where: "(x = 1) AND ((\"span_status\" = 'ERROR'))",
+      start: 0,
+      end: 24 * hour,
+    });
+    expect(pops.baseline).toMatchObject({ start: 0, end: 24 * hour });
+    const none = base();
+    expect(sidePopulations(none, buildSides(none)).baseline).toBeNull();
+  });
+
+  it("queries no baseline whose window lies outside the range", () => {
+    const input = base({
+      customSelection: { sql: '"duration" > 5', label: "slow" },
+      baselineMode: "before",
+    });
+    expect(sidePopulations(input, buildSides(input)).baseline).toBeNull();
   });
 });

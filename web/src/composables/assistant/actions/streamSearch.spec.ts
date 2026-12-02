@@ -90,6 +90,28 @@ describe("streamSearch (WT-02)", () => {
     });
   });
 
+  it("keeps every hit for a size of 0 or less and passes the histogram interval through", async () => {
+    const { stream, emit, end } = fakeStream();
+    const pending = streamSearch(stream, { ...request(), size: -1 }, "t1");
+    emit("search_response_metadata", { results: { histogram_interval: 60, hits: [] } });
+    emit("search_response_hits", { results: { hits: [{ a: 1 }, { a: 2 }, { a: 3 }, { a: 4 }] } });
+    end();
+    await expect(pending).resolves.toMatchObject({
+      hits: [{ a: 1 }, { a: 2 }, { a: 3 }, { a: 4 }],
+      histogram_interval: 60,
+    });
+  });
+
+  it("keeps only the last chunk of a streaming aggregate, which resends the whole result", async () => {
+    const { stream, emit, end } = fakeStream();
+    const pending = streamSearch(stream, request(), "t1");
+    emit("search_response_metadata", { results: { streaming_aggs: true, hits: [] } });
+    emit("search_response_hits", { results: { hits: [{ n: 3 }] } });
+    emit("search_response_hits", { results: { hits: [{ n: 7 }] } });
+    end();
+    await expect(pending).resolves.toMatchObject({ hits: [{ n: 7 }] });
+  });
+
   it("rejects an HTTP 403 so the Run says no access", async () => {
     const { stream, fail } = fakeStream();
     const { env, sid } = makeEnv();

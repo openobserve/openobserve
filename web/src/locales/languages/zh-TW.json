@@ -39354,6 +39354,7 @@
     "atMost": "≤{value}",
     "baseline": "基準線",
     "baselineBefore": "所選之前",
+    "baselineCapped": "基準限制為 {range}，選取項目前後最多 3 小時",
     "baselineMedian": "基準中位數 {value}",
     "baselineRest": "範圍的其餘部分",
     "binRange": "{from} – {to}",
@@ -39414,6 +39415,7 @@
       "beforeSelection": "選取之前：{range}",
       "beforeRange": "範圍之前"
     },
+    "sampleEstimate": "根據 {count} 列樣本估算",
     "selectedCount": "已選 {count} 個",
     "selectedMedian": "所選中位數 {value}",
     "selection": "選取範圍",

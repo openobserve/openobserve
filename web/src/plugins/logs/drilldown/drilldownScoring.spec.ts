@@ -29,8 +29,7 @@ import {
   parseHistogramInterval,
   parsePatternsResponse,
   parseSideBatch,
-  parseTopk,
-  reconcileEmptyValue,
+  parseValueRows,
   pickTogetherPairs,
   rankRows,
   withFieldShares,
@@ -38,6 +37,9 @@ import {
   epochUnitOf,
   isIdLike,
   type SideFieldStats,
+  countTogether,
+  sampleBinCounts,
+  sampleFieldStats,
 } from "./drilldownScoring";
 import { computeBinSpec, type DrillDownBinSpec, type DrillDownCandidate } from "./drilldownSql";
 import type { DrillDownRow } from "./types";
@@ -83,42 +85,37 @@ const row = (patch: Partial<DrillDownRow>): DrillDownRow => ({
 });
 
 describe("parsing", () => {
-  it("parses topk arrays and JSON strings, coercing values to strings", () => {
+  it("reads a side's top values, taking the NULL group as the field's missing rows", () => {
+    const res = parseValueRows(
+      [
+        { value: "a", c: 60 },
+        { value: "(no value)", c: 30 },
+        { value: 500, c: "10" },
+      ],
+      200,
+    );
+    expect(res).toMatchObject({ n: 200, count: 170, coverage: 0.85, topkFull: false });
+    expect(res.topk).toEqual([
+      { value: "a", count: 60 },
+      { value: "500", count: 10 },
+    ]);
     expect(
-      parseTopk([
-        { value: 500, count: "3" },
-        { value: null, count: 1 },
-      ]),
-    ).toEqual([{ value: "500", count: 3 }]);
-    expect(parseTopk('[{"value":"a","count":2}]')).toEqual([{ value: "a", count: 2 }]);
-    expect(parseTopk("not json")).toEqual([]);
+      parseValueRows(
+        Array.from({ length: 5 }, (_, i) => ({ value: `v${i}`, c: 1 })),
+        9,
+      ).topkFull,
+    ).toBe(true);
   });
 
   it("parses a positional batch row into per-field stats", () => {
     const fields: DrillDownCandidate[] = [
-      cat("host"),
       { name: "latency", kind: "numeric", numericType: true, pinned: false },
     ];
     const res = parseSideBatch(
-      {
-        n: 200,
-        c0: 150,
-        t0: [{ value: "a", count: 100 }],
-        c1: 200,
-        m1: 12.5,
-        q1: "40",
-        r1: 90,
-        lo1: 1,
-        hi1: 300,
-      },
+      { n: 200, c0: 200, m0: 12.5, q0: "40", r0: 90, lo0: 1, hi0: 300 },
       fields,
     );
     expect(res.n).toBe(200);
-    expect(res.stats.host).toMatchObject({
-      count: 150,
-      coverage: 0.75,
-      topk: [{ value: "a", count: 100 }],
-    });
     expect(res.stats.latency).toMatchObject({
       median: 12.5,
       p90: 40,
@@ -218,10 +215,10 @@ describe("buildRow (categorical)", () => {
       stats({
         n: 100,
         count: 80,
-        topk: parseTopk([
+        topk: [
           { value: "", count: 50 },
           { value: "a", count: 30 },
-        ]),
+        ],
       }),
       null,
     );
@@ -520,51 +517,6 @@ describe("patterns", () => {
     expect(r).not.toBeNull();
     if (!r) return;
     expect(pickTogetherPairs([r], () => false)).toEqual([]);
-  });
-});
-
-describe("empty-string top-k values", () => {
-  it('drops a "" entry that only counts NULL rows', () => {
-    expect(
-      reconcileEmptyValue(
-        [
-          { value: "", count: 1000 },
-          { value: "a", count: 500 },
-        ],
-        2000,
-        1000,
-      ),
-    ).toEqual([{ value: "a", count: 500 }]);
-  });
-
-  it("absorbs small approximation error", () => {
-    expect(reconcileEmptyValue([{ value: "", count: 1004 }], 2000, 1000)).toEqual([]);
-  });
-
-  it("keeps real empty strings beyond the NULL rows", () => {
-    expect(reconcileEmptyValue([{ value: "", count: 600 }], 1000, 600)).toEqual([
-      { value: "", count: 200 },
-    ]);
-  });
-
-  it("leaves the list alone without NULL rows", () => {
-    const list = [{ value: "", count: 50 }];
-    expect(reconcileEmptyValue(list, 100, 100)).toBe(list);
-  });
-
-  it("does not show NULL rows twice and keeps a full list unknown after the drop", () => {
-    const t0 = [
-      { value: "", count: 400 },
-      ...Array.from({ length: 19 }, (_, i) => ({ value: `v${i}`, count: 30 })),
-    ];
-    const sel = parseSideBatch({ n: 1000, c0: 600, t0 }, [cat("org_id")]).stats.org_id;
-    const base = parseSideBatch({ n: 1000, c0: 1000, t0: [{ value: "z", count: 1000 }] }, [
-      cat("org_id"),
-    ]).stats.org_id;
-    const r = buildRow(cat("org_id"), sel, base);
-    expect(r.values.some((v) => v.raw === "")).toBe(false);
-    expect(r.values.find((v) => v.raw === null)).toMatchObject({ selectionShare: 0.4 });
-    expect(r.values.find((v) => v.raw === "z")).toMatchObject({ selectionShare: null });
   });
 });
 
@@ -1006,5 +958,56 @@ describe("breakdown series", () => {
     expect(series).toHaveLength(80);
     expect(Object.keys(buckets[0].series ?? {})).toHaveLength(80);
     expect(buckets[0].count).toBe((80 * 81) / 2);
+  });
+});
+
+describe("sample stats", () => {
+  const rows = [
+    { host: "a", ms: 1 },
+    { host: "a", ms: 2 },
+    { host: "b", ms: 3 },
+    { host: "", ms: 4 },
+    { ms: 5 },
+  ];
+
+  it("counts values, coverage and empty strings over the sample", () => {
+    const stats = sampleFieldStats(rows, "host", "categorical");
+    expect(stats).toMatchObject({ n: 5, count: 4, coverage: 0.8, topkFull: false });
+    expect(stats.topk).toEqual([
+      { value: "a", count: 2 },
+      { value: "", count: 1 },
+      { value: "b", count: 1 },
+    ]);
+  });
+
+  it("flags a top-k that could not hold every value", () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ id: `v${i}` }));
+    const stats = sampleFieldStats(many, "id", "categorical");
+    expect(stats.topk).toHaveLength(20);
+    expect(stats.topkFull).toBe(true);
+  });
+
+  it("takes interpolated percentiles and bounds of a numeric field", () => {
+    const stats = sampleFieldStats(rows, "ms", "numeric");
+    expect(stats).toMatchObject({ median: 3, min: 1, max: 5, count: 5 });
+    expect(stats.p90).toBeCloseTo(4.6);
+  });
+
+  it("buckets numeric values on the shared edges, clamping outliers into the end bins", () => {
+    const spec = { lo: 0, hi: 10, count: 5, log: false };
+    expect(
+      sampleBinCounts([{ v: 0 }, { v: 1 }, { v: 9.9 }, { v: 50 }, { v: null }], "v", spec),
+    ).toEqual([
+      { b: 0, c: 2 },
+      { b: 4, c: 2 },
+    ]);
+  });
+
+  it("counts sample rows that carry every Seen together pair", () => {
+    const pairs = [
+      { field: "host", raw: "a", value: "a", numericType: false, selectionShare: 0.5 },
+      { field: "ms", raw: "1", value: "1", numericType: true, selectionShare: 0.2 },
+    ];
+    expect(countTogether(rows, pairs)).toBe(1);
   });
 });

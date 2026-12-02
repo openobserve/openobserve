@@ -26,10 +26,13 @@ import type {
 } from "./types";
 
 export const TOPK_K = 20;
-export const BATCH_SIZE = 8;
+/** Values a logs panel query returns per side, as the Insights panels on main do. */
+export const VALUES_LIMIT = 5;
 export const MAX_CANDIDATES = 48;
 export const BIN_COUNT = 24;
 const SAMPLE_FILTER_MIN = 50;
+/** What the values query names the NULL group, as main's Insights panels do. */
+export const NO_VALUE_TEXT = "(no value)";
 
 export interface DrillDownCandidate {
   name: string;
@@ -482,43 +485,182 @@ export const selectCandidateFields = (
   return [...pinnedOut, ...rest.slice(0, room)];
 };
 
-export const chunk = <T>(items: T[], size: number): T[][] => {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-};
-
 /** Predicate for one side; "none" mode puts every row in the selection side. */
 export const sidePredicate = (sides: DrillDownSides, side: DrillDownSideKey): string =>
   side === "selection" ? sides.selection : sides.baseline;
 
-/** Aliases are positional within the batch: c{i}, t{i}, m{i}, q{i}, r{i}, lo{i}, hi{i}. */
-export const buildBatchSql = (
+/** Exact row total of one side; panel shares divide by it. */
+export const buildSideCountSql = (
   stream: string,
-  fields: DrillDownCandidate[],
+  sides: DrillDownSides,
+  side: DrillDownSideKey,
+): string =>
+  `SELECT count(*) AS n FROM ${quoteIdent(stream)}${whereClause(
+    sides.common,
+    sidePredicate(sides, side),
+  )}`;
+
+// One GROUP BY per field: on a day of a busy stream it returns in seconds where approx_topk took minutes.
+export const buildValuesSql = (
+  stream: string,
+  field: string,
+  timestampColumn: string,
   sides: DrillDownSides,
   side: DrillDownSideKey,
 ): string => {
-  const cols = ["count(*) AS n"];
-  fields.forEach((f, i) => {
-    const q = quoteIdent(f.name);
-    cols.push(`count(${q}) AS c${i}`);
-    if (f.kind === "numeric") {
-      cols.push(
-        `approx_percentile_cont(${q}, 0.5) AS m${i}`,
-        `approx_percentile_cont(${q}, 0.9) AS q${i}`,
-        `approx_percentile_cont(${q}, 0.99) AS r${i}`,
-        `min(${q}) AS lo${i}`,
-        `max(${q}) AS hi${i}`,
-      );
-    } else {
-      cols.push(`approx_topk(${q}, ${TOPK_K}) AS t${i}`);
-    }
-  });
+  const q = quoteIdent(field);
+  return `SELECT COALESCE(CAST(${q} AS VARCHAR), ${quoteLiteral(NO_VALUE_TEXT)}) AS value, count(${quoteIdent(
+    timestampColumn || "_timestamp",
+  )}) AS c FROM ${quoteIdent(stream)}${whereClause(
+    sides.common,
+    sidePredicate(sides, side),
+  )} GROUP BY ${q} ORDER BY c DESC LIMIT ${VALUES_LIMIT}`;
+};
+
+/** One numeric field's summary on one side; aliases match parseSideBatch's index 0. */
+export const buildNumericStatsSql = (
+  stream: string,
+  field: string,
+  sides: DrillDownSides,
+  side: DrillDownSideKey,
+): string => {
+  const q = quoteIdent(field);
+  const cols = [
+    "count(*) AS n",
+    `count(${q}) AS c0`,
+    `approx_percentile_cont(${q}, 0.5) AS m0`,
+    `approx_percentile_cont(${q}, 0.9) AS q0`,
+    `approx_percentile_cont(${q}, 0.99) AS r0`,
+    `min(${q}) AS lo0`,
+    `max(${q}) AS hi0`,
+  ];
   return `SELECT ${cols.join(", ")} FROM ${quoteIdent(stream)}${whereClause(
     sides.common,
     sidePredicate(sides, side),
   )}`;
+};
+
+export const SAMPLE_TARGET = 2000;
+export const SAMPLE_LIMIT = 4000;
+const OUTSIDE_CAP_US = 3 * 3600 * 1_000_000;
+
+/** One side's rows: its WHERE body and the time range its queries scan. */
+export interface DrillDownPopulation {
+  where: string;
+  start: number;
+  end: number;
+}
+
+export interface DrillDownPopulations {
+  selection: DrillDownPopulation;
+  /** Null when nothing is compared or the baseline window lies outside the range. */
+  baseline: DrillDownPopulation | null;
+  /** The rest-of-range baseline was narrowed to within 3 h of the window. */
+  capped: boolean;
+}
+
+// The brush end is inclusive while a query range end is not, so the window scans one µs further.
+export const sidePopulations = (
+  input: DrillDownAnalysisInput,
+  sides: DrillDownSides,
+): DrillDownPopulations => {
+  const r0 = input.range.start;
+  const r1 = input.range.end;
+  const where = (side: DrillDownSideKey) => andAll(sides.common, sidePredicate(sides, side));
+  const full = (side: DrillDownSideKey): DrillDownPopulation => ({
+    where: where(side),
+    start: r0,
+    end: r1,
+  });
+  if (sides.mode === "none") return { selection: full("selection"), baseline: null, capped: false };
+  const brush = sides.mode === "brush" || sides.mode === "custom" ? input.selection : null;
+  if (brush) {
+    const a = brush.start;
+    const b = brush.end + 1;
+    const selection = { where: where("selection"), start: a, end: b };
+    if (sides.baselineOutOfRange) return { selection, baseline: null, capped: false };
+    if (input.baselineMode === "before") {
+      const prior = beforeWindow(brush, input.range);
+      const baseline = prior
+        ? { where: where("baseline"), start: prior.start, end: prior.end }
+        : null;
+      return { selection, baseline, capped: false };
+    }
+    // Mirrors the Traces comparison: R' = R ∩ [Ws − 3 h, We + 3 h], so a long range never scans whole days for the baseline.
+    const start = Math.max(r0, a - OUTSIDE_CAP_US);
+    const end = Math.min(r1, b + OUTSIDE_CAP_US);
+    return {
+      selection,
+      baseline: { where: where("baseline"), start, end },
+      capped: start !== r0 || end !== r1,
+    };
+  }
+  if (sides.baselineOutOfRange)
+    return { selection: full("selection"), baseline: null, capped: false };
+  if (sides.mode === "recent") {
+    const mid = recentSplit(input.range).mid;
+    return {
+      selection: { where: where("selection"), start: mid, end: r1 },
+      baseline: { where: where("baseline"), start: r0, end: mid },
+      capped: false,
+    };
+  }
+  return { selection: full("selection"), baseline: full("baseline"), capped: false };
+};
+
+// A population's WHERE body is already parenthesized per part, so it joins as is.
+const joinWhere = (...parts: string[]): string => {
+  const body = parts.filter((p) => p !== "").join(" AND ");
+  return body === "" ? "" : ` WHERE ${body}`;
+};
+
+/** Traces read panel data from a per-side sample, as the Traces comparison does; logs keep exact aggregates. */
+export const usesSampling = (streamType: string): boolean => streamType === "traces";
+
+/** Exact row total of a side, with the distinct traces the Traces comparison counts too. */
+export const buildCountSql = (stream: string, where: string): string =>
+  `SELECT count(*) AS n, approx_distinct(trace_id) AS traces FROM ${quoteIdent(stream)}${joinWhere(where)}`;
+
+// The last 8 hex digits of span_id are uniform, so a 32-bit threshold keeps about SAMPLE_TARGET rows at any size.
+export const sampleThreshold = (n: number): string | null => {
+  if (n <= SAMPLE_TARGET) return null;
+  const value = Math.max(1, Math.ceil((SAMPLE_TARGET / n) * 2 ** 32));
+  return value.toString(16).padStart(8, "0");
+};
+
+export const buildSampleSql = (
+  stream: string,
+  where: string,
+  columns: string[],
+  n: number,
+): string => {
+  const threshold = sampleThreshold(n);
+  const keep = threshold === null ? "" : `lower(right(span_id, 8)) < '${threshold}'`;
+  const select = columns.length > 0 ? columns.map(quoteIdent).join(", ") : "*";
+  return `SELECT ${select} FROM ${quoteIdent(stream)}${joinWhere(where, keep)} LIMIT ${SAMPLE_LIMIT}`;
+};
+
+export interface SampleColumnOptions {
+  timestampColumn: string;
+  allFieldsName?: string;
+  streamType?: string;
+}
+
+/** Every field a panel can show, so any field the user checks is already in the sample. */
+export const sampleColumns = (
+  fields: DrillDownStreamField[],
+  options: SampleColumnOptions,
+): string[] => {
+  const out = new Set<string>();
+  for (const f of fields) {
+    const name = f.name;
+    if (f.label === true || typeof name !== "string" || name === "") continue;
+    if (name.startsWith("_") || name === options.timestampColumn) continue;
+    if (options.allFieldsName && name === options.allFieldsName) continue;
+    if (options.streamType === "traces" && TRACE_EXCLUDED_FIELDS.includes(name)) continue;
+    out.add(name);
+  }
+  return [...out];
 };
 
 export interface NumericBounds {

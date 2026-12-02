@@ -39359,6 +39359,7 @@
     "atMost": "≤{value}",
     "baseline": "Basislinie",
     "baselineBefore": "Vor der Auswahl",
+    "baselineCapped": "Basislinie auf {range} begrenzt, bis zu 3 h beidseitig der Auswahl",
     "baselineMedian": "Median Basislinie {value}",
     "baselineRest": "Rest des Zeitraums",
     "binRange": "{from} – {to}",
@@ -39419,6 +39420,7 @@
       "beforeSelection": "vor der Auswahl: {range}",
       "beforeRange": "vor dem Zeitraum"
     },
+    "sampleEstimate": "Geschätzt aus einer Stichprobe von {count} Zeile | Geschätzt aus einer Stichprobe von {count} Zeilen",
     "selectedCount": "{count} ausgewählt",
     "selectedMedian": "Median ausgewählt {value}",
     "selection": "Auswahl",

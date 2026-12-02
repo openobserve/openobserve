@@ -39359,6 +39359,7 @@
     "atMost": "≤{value}",
     "baseline": "기준선",
     "baselineBefore": "선택 이전",
+    "baselineCapped": "기준선은 선택 항목 양쪽 최대 3시간인 {range}로 제한됩니다",
     "baselineMedian": "기준 중앙값 {value}",
     "baselineRest": "범위의 나머지",
     "binRange": "{from} – {to}",
@@ -39419,6 +39420,7 @@
       "beforeSelection": "선택 이전: {range}",
       "beforeRange": "범위 이전"
     },
+    "sampleEstimate": "{count}개 행 샘플 기준 추정치",
     "selectedCount": "{count}개 선택됨",
     "selectedMedian": "선택 중앙값 {value}",
     "selection": "선택",

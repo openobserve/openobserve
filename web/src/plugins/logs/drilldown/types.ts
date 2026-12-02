@@ -237,11 +237,26 @@ export interface DrillDownAnalysisState {
   preRank?: string[];
   /** Ranked candidates not scored yet; loadMore scores the next ones. */
   remainingFields?: number;
+  /** Logs: candidates not queried yet because their panels are off screen; they query on view. */
+  lazyFields?: string[];
+  /** Fields the grid lays out, in order: the checked ones, or the first pages of the ranking. */
+  candidateFields?: string[];
   /** Fields scoreFields or rescoreField are querying right now. */
   rescoringFields?: string[];
+  /** The sample a traces run computes every panel from, once loaded; logs leave it unset. */
+  sample?: DrillDownSampleInfo | null;
   /** Bumps each time a run finishes scoring, including cache restores. */
   runId?: number;
   error: string | null;
+}
+
+export interface DrillDownSampleInfo {
+  /** Rows sampled across the compared sides. */
+  size: number;
+  /** A side held more rows than its sample, so shares are estimates. */
+  estimated: boolean;
+  /** The rest-of-range baseline was narrowed to this window. */
+  cappedBaseline: DrillDownRange | null;
 }
 
 export interface DrillDownAnalysis {

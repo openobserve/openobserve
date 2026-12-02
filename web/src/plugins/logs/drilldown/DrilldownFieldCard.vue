@@ -306,6 +306,8 @@ const props = defineProps<{
   showLogsLabel?: I18nText;
   /** This field's own query failed; other panels are unaffected. */
   error?: DrillDownErrorInfo | null;
+  /** Extra info-tooltip lines, e.g. that the shares come from a sample. */
+  notes?: I18nText[];
 }>();
 
 const emit = defineEmits<{
@@ -428,9 +430,11 @@ const infoLines = computed<I18nText[]>(() => {
         baseline: shareLabel(t, props.row.baselineCoverage),
       })
     : t("drillDown.coverageInfo", { value: shareLabel(t, props.row.selectionCoverage) });
-  return props.comparing && props.row.score !== null
-    ? [t("drillDown.differenceValue", { value: formatPercent(props.row.score) }), coverage]
-    : [coverage];
+  const lines =
+    props.comparing && props.row.score !== null
+      ? [t("drillDown.differenceValue", { value: formatPercent(props.row.score) }), coverage]
+      : [coverage];
+  return [...lines, ...(props.notes ?? [])];
 });
 
 const copy = (text: string) => {
@@ -693,7 +697,7 @@ const setInView = (visible: boolean) => {
   if (visible) requestBins();
 };
 
-// Charts and bins cost renders and queries, so a panel draws only once it nears the viewport.
+// Charts and bins cost renders and queries, so a panel draws only once it is on screen, as dashboard panels do.
 onMounted(() => {
   if (typeof IntersectionObserver === "undefined" || !rootRef.value) {
     setInView(true);
@@ -702,7 +706,7 @@ onMounted(() => {
   observer = new IntersectionObserver(
     (items) => setInView(items.some((item) => item.isIntersecting)),
     // eslint-disable-next-line local/no-hardcoded-px -- IntersectionObserver rootMargin parses px/% only
-    { rootMargin: "200px 0px" },
+    { rootMargin: "0px", threshold: 0 },
   );
   observer.observe(rootRef.value);
 });

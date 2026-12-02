@@ -39357,6 +39357,7 @@
     "atMost": "≤{value}",
     "baseline": "ค่าฐาน",
     "baselineBefore": "ก่อนส่วนที่เลือก",
+    "baselineCapped": "ค่าพื้นฐานจำกัดที่ {range} สูงสุด 3 ชม. ทั้งสองด้านของส่วนที่เลือก",
     "baselineMedian": "มัธยฐานฐาน {value}",
     "baselineRest": "ส่วนที่เหลือของช่วง",
     "binRange": "{from} – {to}",
@@ -39417,6 +39418,7 @@
       "beforeSelection": "ก่อนช่วงที่เลือก: {range}",
       "beforeRange": "ก่อนช่วงเวลา"
     },
+    "sampleEstimate": "ประมาณจากตัวอย่าง {count} แถว",
     "selectedCount": "เลือกแล้ว {count}",
     "selectedMedian": "มัธยฐานที่เลือก {value}",
     "selection": "ส่วนที่เลือก",

@@ -30,6 +30,8 @@ import type {
 export type { CreditMode, GateCode } from "./assistantStore.types";
 
 export { ASSISTANT_SURFACES_SELECTOR } from "./uiHelpers";
+// The one `_search_stream` client that folds partitions and cancels server-side on abort; Drill down shares it.
+export { streamSearch, type SearchStream } from "./actions/streamSearch";
 export {
   ASSISTANT_SET_QUERY_KEY,
   decodeAssistantSet,

@@ -39359,6 +39359,7 @@
     "atMost": "≤{value}",
     "baseline": "Punkt odniesienia",
     "baselineBefore": "Przed wyborem",
+    "baselineCapped": "Punkt odniesienia ograniczony do {range}, do 3 godz. po każdej stronie wyboru",
     "baselineMedian": "Mediana bazowa {value}",
     "baselineRest": "Reszta zakresu",
     "binRange": "{from} – {to}",
@@ -39419,6 +39420,7 @@
       "beforeSelection": "przed zaznaczeniem: {range}",
       "beforeRange": "przed zakresem"
     },
+    "sampleEstimate": "Oszacowano na podstawie próbki {count} wiersza | Oszacowano na podstawie próbki {count} wierszy",
     "selectedCount": "Wybrano: {count}",
     "selectedMedian": "Mediana wybranych {value}",
     "selection": "Zaznaczenie",

@@ -39359,6 +39359,7 @@
     "atMost": "≤{value}",
     "baseline": "Referans",
     "baselineBefore": "Seçimden önce",
+    "baselineCapped": "Referans {range} ile sınırlandırıldı, seçimin her iki yanında en fazla 3 sa",
     "baselineMedian": "Temel medyan {value}",
     "baselineRest": "Aralığın geri kalanı",
     "binRange": "{from} – {to}",
@@ -39419,6 +39420,7 @@
       "beforeSelection": "seçimden önce: {range}",
       "beforeRange": "aralıktan önce"
     },
+    "sampleEstimate": "{count} satırlık örneklemden tahmin edildi",
     "selectedCount": "{count} seçili",
     "selectedMedian": "Seçili medyan {value}",
     "selection": "Seçim",

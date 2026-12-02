@@ -39359,6 +39359,7 @@
     "atMost": "≤{value}",
     "baseline": "ベースライン",
     "baselineBefore": "選択より前",
+    "baselineCapped": "ベースラインは {range} に制限され、選択範囲の前後最大 3 時間です",
     "baselineMedian": "ベースラインの中央値 {value}",
     "baselineRest": "範囲の残り",
     "binRange": "{from} – {to}",
@@ -39419,6 +39420,7 @@
       "beforeSelection": "選択範囲の前: {range}",
       "beforeRange": "範囲より前"
     },
+    "sampleEstimate": "{count} 行のサンプルからの推定値",
     "selectedCount": "{count} 件選択",
     "selectedMedian": "選択の中央値 {value}",
     "selection": "選択",

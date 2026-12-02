@@ -34,7 +34,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const numberOr = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
-/** One SQL search over `_search_stream`, folded into the one-shot response shape; rejects like axios (`response.status`, `response.data`). */
+/** One SQL search over `_search_stream`, folded into the one-shot response shape; rejects like axios (`response.status`, `response.data`). A size of 0 or less keeps every hit. */
 export function streamSearch(
   stream: SearchStream,
   request: SearchRequest,
@@ -44,8 +44,11 @@ export function streamSearch(
     const aborted = () => reject(new DOMException("Aborted", "AbortError"));
     if (request.signal.aborted) return aborted();
     const hits: Record<string, unknown>[] = [];
+    const cap = request.size > 0 ? request.size : Infinity;
     // A partitioned stream sends metadata per partition; Logs sums them the same way.
     const totals = { total: 0, took: 0, scan_size: 0, seen: false };
+    let streamingAggs = false;
+    let histogramInterval: number | null = null;
     let settled = false;
     const finish = (settle: () => void) => {
       if (settled) return;
@@ -86,9 +89,14 @@ export function streamSearch(
             totals.total += numberOr(results.total, 0);
             totals.took += numberOr(results.took, 0);
             totals.scan_size += numberOr(results.scan_size, 0);
+            streamingAggs ||= Boolean(results.streaming_aggs ?? frame.content?.streaming_aggs);
+            histogramInterval ??= numberOr(results.histogram_interval, NaN) || null;
           }
-          if (Array.isArray(results.hits) && hits.length < request.size)
-            hits.push(...results.hits.filter(isRecord).slice(0, request.size - hits.length));
+          if (!Array.isArray(results.hits)) return;
+          // A streaming aggregate resends its whole result with every chunk, so the last one replaces the rest.
+          if (streamingAggs && frame.type === "search_response_hits") hits.length = 0;
+          if (hits.length < cap)
+            hits.push(...results.hits.filter(isRecord).slice(0, cap - hits.length));
         },
         error: (_request: unknown, frame: StreamFrame) => {
           const { trace_id: _trace, ...data } = frame?.content ?? {};
@@ -97,7 +105,9 @@ export function streamSearch(
         },
         complete: () => {
           const { seen, ...sums } = totals;
-          finish(() => resolve({ hits, ...(seen ? sums : { total: hits.length }) }));
+          const interval =
+            histogramInterval === null ? {} : { histogram_interval: histogramInterval };
+          finish(() => resolve({ hits, ...(seen ? sums : { total: hits.length }), ...interval }));
         },
       },
     );

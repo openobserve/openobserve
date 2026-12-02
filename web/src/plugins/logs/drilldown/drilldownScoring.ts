@@ -16,7 +16,9 @@
 import { BREAKDOWN_EMPTY_VALUE } from "@/utils/logs/constants";
 import { compareBreakdownCategories } from "@/utils/logs/breakdownOrder";
 import {
+  NO_VALUE_TEXT,
   TOPK_K,
+  VALUES_LIMIT,
   binEdgeValue,
   isIdName,
   type DrillDownBinSpec,
@@ -36,7 +38,7 @@ import type {
   DrillDownValue,
 } from "./types";
 
-export const NO_VALUE_LABEL = "(no value)";
+export const NO_VALUE_LABEL = NO_VALUE_TEXT;
 /** Synthetic row that ranks log patterns like a field; never pinned or filterable by SQL. */
 export const PATTERNS_FIELD = "__patterns";
 export const MAX_VALUES_PER_ROW = 8;
@@ -49,7 +51,7 @@ export interface TopkEntry {
   count: number;
 }
 
-/** One field's aggregates on one side. */
+/** One field's aggregates on one side; for a sampled side, over its sample rows. */
 export interface SideFieldStats {
   n: number;
   count: number;
@@ -81,38 +83,7 @@ export const toNumber = (value: unknown): number | null => {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-export const parseTopk = (value: unknown): TopkEntry[] => {
-  let list: unknown = value;
-  if (typeof list === "string") {
-    try {
-      list = JSON.parse(list);
-    } catch {
-      return [];
-    }
-  }
-  if (!Array.isArray(list)) return [];
-  const out: TopkEntry[] = [];
-  for (const item of list) {
-    if (!isRecord(item)) continue;
-    const count = toNumber(item.count);
-    if (count === null || item.value === null || item.value === undefined) continue;
-    out.push({ value: String(item.value), count });
-  }
-  return out;
-};
-
-/** approx_topk reports NULLs as "", which the "(no value)" bucket already counts. */
-export const reconcileEmptyValue = (topk: TopkEntry[], n: number, count: number): TopkEntry[] => {
-  const missing = n - count;
-  const idx = topk.findIndex((e) => e.value === "");
-  if (missing <= 0 || idx === -1) return topk;
-  const rest = topk[idx].count - missing;
-  const out = topk.slice();
-  if (rest <= Math.max(0, 0.005 * n)) out.splice(idx, 1);
-  else out[idx] = { value: "", count: rest };
-  return out;
-};
-
+/** Numeric summaries of a stats row; aliases are positional: c{i}, m{i}, q{i}, r{i}, lo{i}, hi{i}. */
 export const parseSideBatch = (
   row: Record<string, unknown> | undefined,
   fields: DrillDownCandidate[],
@@ -122,13 +93,12 @@ export const parseSideBatch = (
   const stats: Record<string, SideFieldStats> = {};
   fields.forEach((f, i) => {
     const count = toNumber(src[`c${i}`]) ?? 0;
-    const topk = f.kind === "categorical" ? parseTopk(src[`t${i}`]) : null;
     stats[f.name] = {
       n,
       count,
       coverage: n > 0 ? count / n : 0,
-      topk: topk ? reconcileEmptyValue(topk, n, count) : [],
-      topkFull: topk ? topk.length >= TOPK_K : false,
+      topk: [],
+      topkFull: false,
       median: toNumber(src[`m${i}`]),
       p90: toNumber(src[`q${i}`]),
       p99: toNumber(src[`r${i}`]),
@@ -137,6 +107,118 @@ export const parseSideBatch = (
     };
   });
   return { n, stats };
+};
+
+type SampleRow = Record<string, unknown>;
+
+/** The text a sampled value is counted under; filters and Seen together match on it. */
+export const sampleValueKey = (value: unknown): string => {
+  if (typeof value === "string") return value;
+  if (typeof value === "object" && value !== null) {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  }
+  return String(value);
+};
+
+const isPresent = (value: unknown): boolean => value !== null && value !== undefined;
+
+// Linear between closest ranks, as approx_percentile_cont is.
+const quantile = (sorted: number[], q: number): number | null => {
+  if (sorted.length === 0) return null;
+  const pos = (sorted.length - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+};
+
+/** One field's stats over a side's sample rows, in the shape the exact aggregates had. */
+export const sampleFieldStats = (
+  rows: SampleRow[],
+  field: string,
+  kind: DrillDownCandidate["kind"],
+): SideFieldStats => {
+  const n = rows.length;
+  let count = 0;
+  const tally = new Map<string, number>();
+  const numbers: number[] = [];
+  for (const row of rows) {
+    const value = row[field];
+    if (!isPresent(value)) continue;
+    count++;
+    if (kind === "numeric") {
+      const num = toNumber(value);
+      if (num !== null) numbers.push(num);
+    } else {
+      const key = sampleValueKey(value);
+      tally.set(key, (tally.get(key) ?? 0) + 1);
+    }
+  }
+  const ranked = [...tally]
+    .map(([value, c]) => ({ value, count: c }))
+    .sort((x, y) => y.count - x.count || x.value.localeCompare(y.value));
+  numbers.sort((x, y) => x - y);
+  return {
+    n,
+    count,
+    coverage: n > 0 ? count / n : 0,
+    topk: ranked.slice(0, TOPK_K),
+    topkFull: ranked.length > TOPK_K,
+    median: quantile(numbers, 0.5),
+    p90: quantile(numbers, 0.9),
+    p99: quantile(numbers, 0.99),
+    min: numbers.length > 0 ? numbers[0] : null,
+    max: numbers.length > 0 ? numbers[numbers.length - 1] : null,
+  };
+};
+
+/** Bucket counts of a side's sample under shared edges, as `{ b, c }` rows for parseBins. */
+export const sampleBinCounts = (
+  rows: SampleRow[],
+  field: string,
+  spec: DrillDownBinSpec,
+): { b: number; c: number }[] => {
+  const counts = new Array<number>(Math.max(1, spec.count)).fill(0);
+  const width = spec.count > 1 ? (spec.hi - spec.lo) / spec.count : 1;
+  for (const row of rows) {
+    const v = toNumber(row[field]);
+    if (v === null) continue;
+    const x = spec.log ? Math.log10(v + 1) : v;
+    const b =
+      spec.count > 1 ? Math.min(spec.count - 1, Math.max(0, Math.floor((x - spec.lo) / width))) : 0;
+    counts[Number.isFinite(b) ? b : 0]++;
+  }
+  return counts.map((c, b) => ({ b, c })).filter((r) => r.c > 0);
+};
+
+/** A side's top values from buildValuesSql; the NULL group is the field's missing rows. */
+export const parseValueRows = (rows: Record<string, unknown>[], n: number): SideFieldStats => {
+  let missing = 0;
+  const topk: TopkEntry[] = [];
+  for (const row of rows) {
+    const count = toNumber(row.c);
+    if (count === null) continue;
+    const value = row.value === null || row.value === undefined ? NO_VALUE_TEXT : String(row.value);
+    if (value === NO_VALUE_TEXT) missing += count;
+    else topk.push({ value, count });
+  }
+  // Without the NULL group among the top values its count is unknown, so the field reads as present.
+  const count = Math.max(0, n - missing);
+  return {
+    n,
+    count,
+    coverage: n > 0 ? count / n : 0,
+    topk,
+    topkFull: rows.length >= VALUES_LIMIT,
+    median: null,
+    p90: null,
+    p99: null,
+    min: null,
+    max: null,
+  };
 };
 
 interface ShareLookup {
@@ -449,6 +531,12 @@ export const pickTogetherPairs = (
     .slice(0, TOGETHER_MAX_PAIRS)
     .map((b) => b.pair);
 };
+
+/** Sample rows that carry every pair, the client-side count the together query used to return. */
+export const countTogether = (rows: SampleRow[], pairs: TogetherCandidatePair[]): number =>
+  rows.filter((row) =>
+    pairs.every((p) => isPresent(row[p.field]) && sampleValueKey(row[p.field]) === p.raw),
+  ).length;
 
 export const evaluateTogether = (
   pairs: TogetherCandidatePair[],

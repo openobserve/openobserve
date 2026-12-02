@@ -263,6 +263,32 @@ describe("LogsDrillDown", () => {
     store.state.timezone = "UTC";
   });
 
+  it("tells each panel's info tooltip that a traces run is estimated from a capped sample", async () => {
+    mocks.state.value = {
+      ...makeState(),
+      sample: {
+        size: 3_987,
+        estimated: true,
+        cappedBaseline: { start: RANGE_START, end: RANGE_START + 5 * STEP },
+      },
+    };
+    mountDrillDown();
+    await flushPromises();
+
+    const info = wrapper!.findAll('[data-test="logs-drilldown-card-info"]')[0].text();
+    expect(info).toContain("Estimated from a sample of 3,987 rows");
+    expect(info).toContain("Baseline limited to");
+    expect(info).toContain("up to 3 h either side of the selection");
+  });
+
+  it("adds no sample line when the run read exact aggregates", async () => {
+    mountDrillDown();
+    await flushPromises();
+
+    const info = wrapper!.findAll('[data-test="logs-drilldown-card-info"]')[0].text();
+    expect(info).not.toContain("sample");
+  });
+
   it("runs the analysis on mount with the org and timestamp column", () => {
     mountDrillDown();
 
@@ -1068,6 +1094,20 @@ describe("LogsDrillDown", () => {
     const median = wrapper!.find('[data-test="logs-drilldown-card-median"]').text();
     expect(median).toContain("3 MB");
     expect(median).toContain("512 B");
+  });
+
+  it("holds a not-yet-queried field's place with a placeholder that reports when it is on screen", async () => {
+    autoIntersect = false;
+    mocks.state.value = { ...makeState(), candidateFields: ["status", "service", "zone"] };
+    mountDrillDown();
+    await flushPromises();
+
+    const shell = wrapper!.find('[data-test="logs-drilldown-card-skeleton"][data-field="zone"]');
+    expect(shell.exists()).toBe(true);
+    expect(wrapper!.findAll('[data-test="logs-drilldown-card"]')).toHaveLength(2);
+    observers.find((entry) => entry.target === shell.element)!.callback([{ isIntersecting: true }]);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(mocks.setVisibleFields).toHaveBeenLastCalledWith(["zone"]);
   });
 
   it("mounts a panel's chart only once the panel scrolls into view and reports it as visible", async () => {

@@ -39359,6 +39359,7 @@
     "atMost": "≤{value}",
     "baseline": "基线",
     "baselineBefore": "所选之前",
+    "baselineCapped": "基线限制为 {range}，即所选范围前后各最多 3 小时",
     "baselineMedian": "基线中位数 {value}",
     "baselineRest": "范围的其余部分",
     "binRange": "{from} – {to}",
@@ -39419,6 +39420,7 @@
       "beforeSelection": "选择之前：{range}",
       "beforeRange": "范围之前"
     },
+    "sampleEstimate": "基于 {count} 行样本估算",
     "selectedCount": "已选 {count} 个",
     "selectedMedian": "所选中位数 {value}",
     "selection": "选区",
