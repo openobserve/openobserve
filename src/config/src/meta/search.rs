@@ -16,7 +16,6 @@
 use std::collections::VecDeque;
 
 use bytes::Bytes as BytesImpl;
-use chrono::Duration;
 use hashbrown::HashMap;
 use proto::cluster_rpc;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -1595,13 +1594,20 @@ pub struct CrossLinksResponse {
     pub org_links: Vec<super::stream::CrossLink>,
 }
 
-const AGGREGATION_CACHE_INTERVALS: [(Option<Duration>, Interval); 6] = [
-    (Duration::try_days(31), Interval::OneDay),
-    (Duration::try_days(8), Interval::SixHours),
-    (Duration::try_hours(23), Interval::TwoHours),
-    (Duration::try_hours(6), Interval::OneHour),
-    (Duration::try_hours(1), Interval::ThirtyMinutes),
-    (Duration::try_minutes(15), Interval::FiveMinutes),
+const HOUR_MICROS: i64 = 3_600_000_000;
+const DAY_MICROS: i64 = 24 * HOUR_MICROS;
+/// Matched on `range > bound`: 7, 30 and 90 day queries sit at the top of a tier, so they
+/// reuse the cache files that shorter queries wrote at the same interval.
+const LONG_RANGE_INTERVALS: [(i64, Interval); 4] = [
+    (90 * DAY_MICROS, Interval::TwoDays),
+    (45 * DAY_MICROS, Interval::OneDay),
+    (21 * DAY_MICROS, Interval::TwelveHours),
+    (7 * DAY_MICROS, Interval::SixHours),
+];
+const SHORT_RANGE_INTERVALS: [(i64, Interval); 3] = [
+    (23 * HOUR_MICROS, Interval::TwoHours),
+    (6 * HOUR_MICROS, Interval::OneHour),
+    (HOUR_MICROS, Interval::ThirtyMinutes),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
@@ -1615,6 +1621,7 @@ pub enum Interval {
     SixHours = 360,
     TwelveHours = 720,
     OneDay = 1440,
+    TwoDays = 2880,
 }
 
 impl Interval {
@@ -1645,6 +1652,7 @@ impl From<i64> for Interval {
             360 => Interval::SixHours,
             720 => Interval::TwelveHours,
             1440 => Interval::OneDay,
+            2880 => Interval::TwoDays,
             _ => {
                 log::warn!("Unknown cache interval: {minutes} minutes, defaulting to Zero");
                 Interval::Zero
@@ -1675,27 +1683,30 @@ impl From<f64> for CardinalityLevel {
     }
 }
 
+/// Low cardinality follows the range table; higher levels cap the interval because a
+/// partition's group state grows with its interval.
 pub fn generate_aggregation_search_interval(
     start_time: i64,
     end_time: i64,
     cardinality_level: CardinalityLevel,
 ) -> Interval {
-    let timers = AGGREGATION_CACHE_INTERVALS.iter();
-    let timers = match cardinality_level {
-        #[allow(clippy::iter_skip_zero)]
-        CardinalityLevel::Low => timers.skip(0),
-        CardinalityLevel::Medium => timers.skip(1),
-        CardinalityLevel::High => timers.skip(2),
+    let cap = match cardinality_level {
+        CardinalityLevel::Low => Interval::TwoDays,
+        CardinalityLevel::Medium => Interval::SixHours,
+        CardinalityLevel::High => Interval::TwoHours,
         CardinalityLevel::Huge => return Interval::Zero,
     };
-
-    for (time, value) in timers {
-        let time = time.unwrap().num_microseconds().unwrap();
-        if (end_time - start_time) >= time {
-            return *value;
-        }
-    }
-    Interval::FiveMinutes
+    let range = end_time - start_time;
+    let interval = LONG_RANGE_INTERVALS
+        .iter()
+        .find(|(bound, _)| range > *bound)
+        .or_else(|| {
+            SHORT_RANGE_INTERVALS
+                .iter()
+                .find(|(bound, _)| range >= *bound)
+        })
+        .map_or(Interval::FiveMinutes, |(_, interval)| *interval);
+    if interval > cap { cap } else { interval }
 }
 
 mod search_history_utils {
@@ -3246,6 +3257,8 @@ mod tests {
         );
         assert_eq!(Interval::OneHour.get_interval_microseconds(), 3_600_000_000);
         assert_eq!(Interval::OneDay.get_interval_microseconds(), 86_400_000_000);
+        assert_eq!(Interval::TwoDays.get_duration_minutes(), 2880);
+        assert_eq!(Interval::from(2880), Interval::TwoDays);
     }
 
     #[test]
@@ -3274,256 +3287,92 @@ mod tests {
     }
 
     #[test]
-    fn test_generate_aggregation_search_interval() {
-        // Test CardinalityLevel::Low (skips 0 intervals)
-        let test_cases_low = vec![
-            // (time_range, expected_interval)
-            // 45 days range -> OneDay interval
-            (
-                (
-                    0,
-                    Duration::try_days(45).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::OneDay,
-            ),
-            // 15 days range -> SixHours interval
-            (
-                (
-                    0,
-                    Duration::try_days(15).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::SixHours,
-            ),
-            // 3 days range -> TwoHours interval
-            (
-                (
-                    0,
-                    Duration::try_days(3).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::TwoHours,
-            ),
-            // 1 day range -> TwoHours interval
-            (
-                (
-                    0,
-                    Duration::try_hours(24).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::TwoHours,
-            ),
-            // 8 hours range -> OneHour interval
-            (
-                (
-                    0,
-                    Duration::try_hours(8).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::OneHour,
-            ),
-            // 6 hours range -> OneHour interval
-            (
-                (
-                    0,
-                    Duration::try_hours(6).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::OneHour,
-            ),
-            // 2 hours range -> ThirtyMinutes interval
-            (
-                (
-                    0,
-                    Duration::try_hours(2).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::ThirtyMinutes,
-            ),
-            // 1 hour range -> ThirtyMinutes interval
-            (
-                (
-                    0,
-                    Duration::try_hours(1).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::ThirtyMinutes,
-            ),
-            // 30 minutes range -> FiveMinutes interval
-            (
-                (
-                    0,
-                    Duration::try_minutes(30)
-                        .unwrap()
-                        .num_microseconds()
-                        .unwrap(),
-                ),
-                Interval::FiveMinutes,
-            ),
-            // 15 minutes range -> FiveMinutes interval
-            (
-                (
-                    0,
-                    Duration::try_minutes(15)
-                        .unwrap()
-                        .num_microseconds()
-                        .unwrap(),
-                ),
-                Interval::FiveMinutes,
-            ),
-            // Less than 15 minutes -> FiveMinutes interval (default)
-            (
-                (
-                    0,
-                    Duration::try_minutes(10)
-                        .unwrap()
-                        .num_microseconds()
-                        .unwrap(),
-                ),
-                Interval::FiveMinutes,
-            ),
+    fn test_generate_aggregation_search_interval_low_boundaries() {
+        let day = DAY_MICROS;
+        let hour = HOUR_MICROS;
+        let cases = [
+            (180 * day, Interval::TwoDays),
+            (90 * day + 1, Interval::TwoDays),
+            (90 * day, Interval::OneDay),
+            (60 * day, Interval::OneDay),
+            (45 * day + 1, Interval::OneDay),
+            (45 * day, Interval::TwelveHours),
+            (30 * day, Interval::TwelveHours),
+            (21 * day + 1, Interval::TwelveHours),
+            (21 * day, Interval::SixHours),
+            (14 * day, Interval::SixHours),
+            (7 * day + 1, Interval::SixHours),
+            (7 * day, Interval::TwoHours),
+            (3 * day, Interval::TwoHours),
+            (23 * hour, Interval::TwoHours),
+            (23 * hour - 1, Interval::OneHour),
+            (6 * hour, Interval::OneHour),
+            (6 * hour - 1, Interval::ThirtyMinutes),
+            (hour, Interval::ThirtyMinutes),
+            (hour - 1, Interval::FiveMinutes),
+            (15 * 60 * 1_000_000, Interval::FiveMinutes),
+            (0, Interval::FiveMinutes),
+            (-hour, Interval::FiveMinutes),
         ];
-
-        for (time_range, expected_interval) in test_cases_low {
-            let result = generate_aggregation_search_interval(
-                time_range.0,
-                time_range.1,
-                CardinalityLevel::Low,
-            );
-            assert_eq!(
-                result, expected_interval,
-                "CardinalityLevel::Low - Time range {time_range:?} should return {expected_interval}, but got {result}"
-            );
+        for (range, expected) in cases {
+            let start = 1_700_000_000_000_000;
+            let got =
+                generate_aggregation_search_interval(start, start + range, CardinalityLevel::Low);
+            assert_eq!(got, expected, "range {range}us");
         }
+    }
 
-        // Test CardinalityLevel::Medium (skips 1 interval - OneDay)
-        let test_cases_medium = vec![
-            // 45 days range -> SixHours interval (OneDay skipped)
+    #[test]
+    fn test_generate_aggregation_search_interval_cardinality_caps() {
+        let day = DAY_MICROS;
+        let hour = HOUR_MICROS;
+        let cases = [
+            (CardinalityLevel::Medium, 180 * day, Interval::SixHours),
+            (CardinalityLevel::Medium, 30 * day, Interval::SixHours),
+            (CardinalityLevel::Medium, 14 * day, Interval::SixHours),
+            (CardinalityLevel::Medium, 7 * day, Interval::TwoHours),
+            (CardinalityLevel::Medium, 8 * hour, Interval::OneHour),
             (
-                (
-                    0,
-                    Duration::try_days(45).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::SixHours,
-            ),
-            // 15 days range -> SixHours interval
-            (
-                (
-                    0,
-                    Duration::try_days(15).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::SixHours,
-            ),
-            // 3 days range -> TwoHours interval
-            (
-                (
-                    0,
-                    Duration::try_days(3).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::TwoHours,
-            ),
-        ];
-
-        for (time_range, expected_interval) in test_cases_medium {
-            let result = generate_aggregation_search_interval(
-                time_range.0,
-                time_range.1,
                 CardinalityLevel::Medium,
-            );
-            assert_eq!(
-                result, expected_interval,
-                "CardinalityLevel::Medium -  Time range {time_range:?} should return {expected_interval}, but got {result}"
-            );
-        }
-
-        // Test CardinalityLevel::High (skips 2 intervals - OneDay, SixHours)
-        let test_cases_high = vec![
-            // 45 days range -> TwoHours interval (OneDay, SixHours skipped)
-            (
-                (0, Duration::days(45).num_microseconds().unwrap()),
-                Interval::TwoHours,
+                10 * 60 * 1_000_000,
+                Interval::FiveMinutes,
             ),
-            // 3 days range -> TwoHours interval
-            (
-                (0, Duration::days(3).num_microseconds().unwrap()),
-                Interval::TwoHours,
-            ),
-            // 1 day range -> TwoHours interval
-            (
-                (0, Duration::hours(24).num_microseconds().unwrap()),
-                Interval::TwoHours,
-            ),
+            (CardinalityLevel::High, 180 * day, Interval::TwoHours),
+            (CardinalityLevel::High, 30 * day, Interval::TwoHours),
+            (CardinalityLevel::High, 3 * day, Interval::TwoHours),
+            (CardinalityLevel::High, 2 * hour, Interval::ThirtyMinutes),
+            (CardinalityLevel::Huge, 180 * day, Interval::Zero),
+            (CardinalityLevel::Huge, 30 * day, Interval::Zero),
+            (CardinalityLevel::Huge, 2 * hour, Interval::Zero),
         ];
-
-        for (time_range, expected_interval) in test_cases_high {
-            let result = generate_aggregation_search_interval(
-                time_range.0,
-                time_range.1,
-                CardinalityLevel::High,
-            );
-            assert_eq!(
-                result, expected_interval,
-                "CardinalityLevel::High -  Time range {time_range:?} should return {expected_interval}, but got {result}"
-            );
+        for (level, range, expected) in cases {
+            let got = generate_aggregation_search_interval(0, range, level);
+            assert_eq!(got, expected, "{level:?} range {range}us");
         }
+    }
 
-        // Test CardinalityLevel::Huge (we do not cache for huge cardinality)
-        let test_cases_huge = vec![
-            // 45 days range -> Zero interval
-            (
-                (
-                    0,
-                    Duration::try_days(45).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::Zero,
-            ),
-            // 8 hours range -> Zero interval
-            (
-                (
-                    0,
-                    Duration::try_hours(8).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::Zero,
-            ),
-            // 6 hours range -> Zero interval
-            (
-                (
-                    0,
-                    Duration::try_hours(6).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::Zero,
-            ),
-            // 2 hours range -> Zero interval
-            (
-                (
-                    0,
-                    Duration::try_hours(2).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::Zero,
-            ),
+    #[test]
+    fn test_common_ranges_stay_under_soft_partition_target() {
+        let day = DAY_MICROS;
+        let cases = [
+            (7, 84),
+            (14, 56),
+            (21, 84),
+            (30, 60),
+            (45, 90),
+            (60, 60),
+            (90, 90),
+            (180, 90),
         ];
-
-        for (time_range, expected_interval) in test_cases_huge {
-            let result = generate_aggregation_search_interval(
-                time_range.0,
-                time_range.1,
-                CardinalityLevel::Huge,
-            );
+        for (days, partitions) in cases {
+            let interval =
+                generate_aggregation_search_interval(0, days * day, CardinalityLevel::Low);
             assert_eq!(
-                result, expected_interval,
-                "CardinalityLevel::Huge -  Time range {time_range:?} should return {expected_interval}, but got {result}"
+                days * day / interval.get_interval_microseconds(),
+                partitions,
+                "{days} days"
             );
         }
-
-        // Test edge cases
-        // Zero time range should return FiveMinutes (default)
-        let result = generate_aggregation_search_interval(100, 100, CardinalityLevel::Low);
-        assert_eq!(
-            result,
-            Interval::FiveMinutes,
-            "Zero time range should return FiveMinutes"
-        );
-
-        // Negative time range should return FiveMinutes (default)
-        let result = generate_aggregation_search_interval(200, 100, CardinalityLevel::Low);
-        assert_eq!(
-            result,
-            Interval::FiveMinutes,
-            "Negative time range should return FiveMinutes"
-        );
     }
 
     #[test]
