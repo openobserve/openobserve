@@ -296,30 +296,6 @@ UPDATE pipeline
         super::decode_row(pipeline_id, row)
     }
 
-    async fn get_with_same_source_stream(&self, pipeline: &Pipeline) -> Result<Vec<Pipeline>> {
-        let pool = CLIENT_RO.clone();
-        let similar_pipelines = match &pipeline.source {
-            PipelineSource::Realtime(stream_params) => {
-                let rows = sqlx::query(&select_pipelines(
-                    "WHERE source_type = $1 AND stream_org = $2 AND stream_name = $3 AND stream_type = $4 ORDER BY kind ASC, id ASC",
-                ))
-                .bind("realtime")
-                .bind(stream_params.org_id.as_str())
-                .bind(stream_params.stream_name.as_str())
-                .bind(stream_params.stream_type.as_str())
-                .fetch_all(&pool)
-                .await?;
-                super::decode_rows(rows)
-            }
-            PipelineSource::Scheduled(_) => {
-                // only checks for realtime pipelines
-                return Err(Error::from(DbError::KeyNotExists("".to_string())));
-            }
-        };
-
-        Ok(similar_pipelines)
-    }
-
     async fn list(&self) -> Result<super::DecodedPipelines> {
         let client = CLIENT_RO.clone();
         let query = select_pipelines("ORDER BY id");
