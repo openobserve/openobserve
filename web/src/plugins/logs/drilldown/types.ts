@@ -181,6 +181,8 @@ export interface DrillDownAnalysisInput {
   histogramBreakdown?: { field: string } | null;
   /** Reused instead of a histogram query when it matches the run's stream, range and filter. */
   pageHistogram?: DrillDownPageHistogram | null;
+  /** The page's own histogram is still loading, so the run waits for it instead of querying. */
+  pageHistogramPending?: boolean;
   /** Per-field chart choice; fields without one use defaultFieldChartKind. */
   kindOverrides?: Record<string, FieldChartKind>;
 }
@@ -273,6 +275,8 @@ export interface DrillDownAnalysis {
   loadMore?: (count?: number) => void;
   /** Refetches only the histogram for a breakdown that arrived after the run started. */
   setHistogramBreakdown?: (breakdown: { field: string } | null) => void;
+  /** Hands over the page's own histogram, or says it is still loading. */
+  setPageHistogram?: (page: DrillDownPageHistogram | null, pending?: boolean) => void;
   /** Scores one field again with its current chart kind, keeping its place. */
   rescoreField?: (field: string) => void;
 }

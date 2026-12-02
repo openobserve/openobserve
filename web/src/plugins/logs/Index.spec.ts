@@ -307,6 +307,7 @@ vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
       customSelection: null,
       baselineMode: null,
       histogramBreakdown: null,
+      pageHistogram: null,
       runKey: Number,
     },
     emits: [
@@ -2082,18 +2083,26 @@ describe("Logs Index", async () => {
     it("passes the Search histogram breakdown, holding the last settled one through a re-run", async () => {
       await enterDrillDown();
       const { searchObj } = wrapper.vm;
-      searchObj.data.histogram.breakdownField = "level";
-      searchObj.loadingHistogram = false;
-      await flushPromises();
-      expect(dashboard().props("histogramBreakdown")).toEqual({ field: "level" });
-
+      const land = async (breakdownField: string | null) => {
+        searchObj.loadingHistogram = true;
+        searchObj.data.histogram = { ...searchObj.data.histogram, breakdownField };
+        await flushPromises();
+        expect(dashboard().props("histogramBreakdown")).toEqual({ field: "level" });
+        searchObj.loadingHistogram = false;
+        await flushPromises();
+      };
       searchObj.loadingHistogram = true;
-      searchObj.data.histogram.breakdownField = null;
+      searchObj.data.histogram = { ...searchObj.data.histogram, breakdownField: "level" };
+      searchObj.loadingHistogram = false;
       await flushPromises();
       expect(dashboard().props("histogramBreakdown")).toEqual({ field: "level" });
 
-      searchObj.loadingHistogram = false;
+      // A reset outside any histogram request is not a settled histogram.
+      searchObj.data.histogram = { ...searchObj.data.histogram, breakdownField: null };
       await flushPromises();
+      expect(dashboard().props("histogramBreakdown")).toEqual({ field: "level" });
+
+      await land(null);
       expect(dashboard().props("histogramBreakdown")).toBeNull();
     });
 
@@ -2132,6 +2141,145 @@ describe("Logs Index", async () => {
       await flushPromises();
       expect(dashboard().props("runKey")).toBe(runKey + 1);
       expect(dashboard().props("samples")).toEqual([hits[0]]);
+    });
+
+    describe("page histogram handover", () => {
+      const START = 1_764_496_800_000_000;
+      const END = START + 3_600_000_000;
+      const histogramQuery = (patch: Record<string, unknown> = {}) => ({
+        query: { sql: 'select * from "app_logs"', start_time: START, end_time: END, ...patch },
+      });
+      const histogramData = (patch: Record<string, unknown> = {}) => ({
+        xData: [],
+        yData: [3, 7],
+        breakdownField: "severity",
+        breakdownSeries: new Map([
+          ["error", [1, 2]],
+          ["info", [2, 5]],
+        ]),
+        chartParams: {
+          title: "",
+          titleParts: null,
+          unparsed_x_data: ["2025-11-30T10:30:00", "2025-11-30T10:00:00"],
+          timezone: "UTC",
+        },
+        errorCode: 0,
+        errorMsg: "",
+        errorDetail: "",
+        ...patch,
+      });
+
+      // One search as the page runs it: rows land, then the histogram request it launched settles.
+      const search = async ({
+        query = histogramQuery(),
+        data = histogramData(),
+        pageQuery = "level = 'error'",
+      }: {
+        query?: ReturnType<typeof histogramQuery>;
+        data?: ReturnType<typeof histogramData>;
+        pageQuery?: string;
+      } = {}) => {
+        const { searchObj } = wrapper.vm;
+        searchObj.data.datetime.startTime = START;
+        searchObj.data.datetime.endTime = END;
+        searchObj.data.query = pageQuery;
+        searchObj.loading = true;
+        await flushPromises();
+        searchObj.data.histogramQuery = query;
+        searchObj.data.queryResults = { hits };
+        searchObj.loadingHistogram = true;
+        searchObj.loading = false;
+        await flushPromises();
+        expect(dashboard().props("pageHistogram")).toBeNull();
+        searchObj.data.queryResults.histogram_interval = 1800;
+        searchObj.data.histogram = data;
+        searchObj.loadingHistogram = false;
+        await flushPromises();
+      };
+
+      beforeEach(async () => {
+        await enterDrillDown();
+        wrapper.vm.searchObj.data.query = "level = 'error'";
+      });
+
+      it("hands Drill down the page's histogram in µs buckets with per-value counts", async () => {
+        await search();
+
+        expect(dashboard().props("pageHistogram")).toEqual({
+          streamName: "app_logs",
+          range: { start: START, end: END },
+          filter: "level = 'error'",
+          interval: 1_800_000_000,
+          breakdownField: "severity",
+          series: ["error", "info"],
+          buckets: [
+            { ts: START, count: 7, series: { error: 2, info: 5 } },
+            { ts: START + 1_800_000_000, count: 3, series: { error: 1, info: 2 } },
+          ],
+        });
+        expect(dashboard().props("histogramBreakdown")).toEqual({ field: "severity" });
+      });
+
+      it("hands a flat histogram over without series", async () => {
+        await search({ data: histogramData({ breakdownField: null, breakdownSeries: null }) });
+
+        const page = dashboard().props("pageHistogram");
+        expect(page.breakdownField).toBeNull();
+        expect(page.series).toBeUndefined();
+        expect(page.buckets[0]).toEqual({ ts: START, count: 7 });
+      });
+
+      it.each([
+        ["the page sent another filter", { pageQuery: "level = 'info'" }],
+        ["it covers another range", { query: histogramQuery({ end_time: END + 1 }) }],
+        ["a function reshapes its rows", { query: histogramQuery({ query_fn: "Lg==" }) }],
+        ["it failed", { data: histogramData({ errorMsg: "boom" }) }],
+      ])("hands nothing over when %s", async (_, options) => {
+        await search(options);
+
+        expect(dashboard().props("pageHistogram")).toBeNull();
+      });
+
+      it("hands nothing over while a new search runs or for a histogram reset after it settled", async () => {
+        await search();
+        const { searchObj } = wrapper.vm;
+
+        searchObj.loading = true;
+        await flushPromises();
+        expect(dashboard().props("pageHistogram")).toBeNull();
+        searchObj.loading = false;
+        await flushPromises();
+        expect(dashboard().props("pageHistogram")).not.toBeNull();
+
+        searchObj.data.histogram = histogramData({ breakdownField: null, breakdownSeries: null });
+        await flushPromises();
+        expect(dashboard().props("pageHistogram")).toBeNull();
+        expect(dashboard().props("histogramBreakdown")).toEqual({ field: "severity" });
+      });
+
+      it("runs Drill down once per search, while its rows and histogram land separately", async () => {
+        await search();
+        const runKey = dashboard().props("runKey");
+        const { searchObj } = wrapper.vm;
+
+        searchObj.loading = true;
+        await flushPromises();
+        // The page clears its histogram as a run starts; Drill down keeps the settled breakdown.
+        searchObj.data.histogram = histogramData({ breakdownField: null, breakdownSeries: null });
+        searchObj.data.histogramQuery = histogramQuery();
+        searchObj.data.queryResults = { hits };
+        searchObj.loadingHistogram = true;
+        searchObj.loading = false;
+        await flushPromises();
+        expect(dashboard().props("runKey")).toBe(runKey + 1);
+        expect(dashboard().props("histogramBreakdown")).toEqual({ field: "severity" });
+
+        searchObj.data.histogram = histogramData();
+        searchObj.loadingHistogram = false;
+        await flushPromises();
+        expect(dashboard().props("runKey")).toBe(runKey + 1);
+        expect(dashboard().props("pageHistogram")).not.toBeNull();
+      });
     });
 
     it("shows a spinner while the first search runs", async () => {

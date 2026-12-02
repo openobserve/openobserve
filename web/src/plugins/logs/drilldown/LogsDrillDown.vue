@@ -444,6 +444,8 @@ const props = defineProps<{
   histogramBreakdown?: { field: string } | null;
   /** The page's own histogram, reused when it matches this run so Drill down sends no histogram query. */
   pageHistogram?: DrillDownPageHistogram | null;
+  /** The page's histogram is still loading; the run waits for it rather than querying the same histogram. */
+  pageHistogramPending?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -1196,6 +1198,7 @@ const buildInput = (): DrillDownAnalysisInput => ({
   customSelection: props.customSelection ?? null,
   histogramBreakdown: props.histogramBreakdown ?? null,
   pageHistogram: props.pageHistogram ?? null,
+  pageHistogramPending: props.pageHistogramPending === true,
   baselineMode: baselineModeValue.value,
   preset: props.preset,
   timestampColumn: timestampColumn(),
@@ -1295,6 +1298,12 @@ watch(
     props.runKey,
   ],
   scheduleRun,
+);
+
+// The page's histogram lands after the run starts; handing it over spares the run its own histogram query.
+watch(
+  () => [props.pageHistogram, props.pageHistogramPending] as const,
+  ([page, pending]) => analysis.setPageHistogram?.(page ?? null, pending === true),
 );
 
 // The breakdown only shapes the histogram strip, so a change refetches that alone, never the field stats.

@@ -608,6 +608,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   undefined
                 "
                 :histogram-breakdown="drillDownHistogramBreakdown"
+                :page-histogram="drillDownPageHistogram"
+                :page-histogram-pending="drillDownPageHistogramPending"
                 :run-key="drillDownRunKey"
                 @update:selection="onDrillDownSelectionChange"
                 @update:preset="onDrillDownPresetChange"
@@ -948,11 +950,14 @@ import type {
   DrillDownAction,
   DrillDownBaselineMode,
   DrillDownCustomSelection,
+  DrillDownHistogramBucket,
+  DrillDownPageHistogram,
   DrillDownPreset,
   DrillDownRange,
   DrillDownSides,
   DrillDownStreamField,
 } from "@/plugins/logs/drilldown/types";
+import type { HistogramData } from "@/composables/useLogs/searchState";
 import { detectErrorPredicate } from "@/plugins/logs/drilldown/drilldownSql";
 import { selectionOverlaps } from "@/utils/logs/drillDownUrl";
 import {
@@ -1183,6 +1188,16 @@ export default defineComponent({
       searchObj.data.queryResults?.hits ?? [],
     );
     const drillDownRunKey = ref(0);
+    // Identifies a page histogram request, so Drill down only reuses one built from the search it analyses.
+    const histogramQueryKey = (): string | null => {
+      const query = searchObj.data.histogramQuery?.query;
+      // A VRL function may drop or reshape rows, so its histogram is not Drill down's.
+      if (!query || query.query_fn) return null;
+      return JSON.stringify([query.sql, query.start_time, query.end_time]);
+    };
+    const drillDownHistogramKey = ref<string | null>(null);
+    // The page's WHERE for the analysed stream, resolved from the query the page actually sent.
+    const drillDownPageFilter = ref<string | null>(null);
     // Checked against the range a search actually ran over: the picker emits interim ranges while a URL restores.
     const clearSelectionOutside = (range: DrillDownRange) => {
       const selection = searchObj.meta.drillDownSelection;
@@ -1191,14 +1206,18 @@ export default defineComponent({
       if (searchObj.meta.logsVisualizeToggle === "drilldown") patchUrlViewState();
     };
     let runningSearchFilter = searchObj.data.editorValue;
+    let runningSearchQuery = searchObj.data.query;
     watch(
       () => searchObj.loading,
       (loading) => {
         if (loading) {
           runningSearchFilter = searchObj.data.editorValue;
+          runningSearchQuery = searchObj.data.query;
           return;
         }
         drillDownBaseFilter.value = resolveDrillDownFilter(runningSearchFilter);
+        drillDownPageFilter.value = resolveDrillDownFilter(runningSearchQuery);
+        drillDownHistogramKey.value = histogramQueryKey();
         drillDownRange.value = currentDrillDownRange();
         drillDownSamples.value = searchObj.data.queryResults?.hits ?? [];
         clearSelectionOutside(drillDownRange.value);
@@ -2429,15 +2448,108 @@ export default defineComponent({
       patchUrlViewState();
     };
 
-    // A re-run clears the breakdown until its histogram lands, so Drill down keeps the last settled one.
-    const drillDownHistogramBreakdown = ref<{ field: string } | null>(null);
+    // The request the histogram on screen came from; a reset or restored histogram has none.
+    let histogramRequestKey: string | null = null;
+    const histogramDataKey = ref<string | null>(null);
+    const histogramFromRequest = ref(false);
     watch(
-      () => [searchObj.data.histogram?.breakdownField ?? null, searchObj.loadingHistogram] as const,
-      ([field, loading]) => {
-        if (loading) return;
+      () => searchObj.loadingHistogram,
+      (loading) => {
+        if (loading) histogramRequestKey = histogramQueryKey();
+      },
+      { flush: "sync" },
+    );
+    watch(
+      () => searchObj.data.histogram,
+      () => {
+        histogramFromRequest.value = searchObj.loadingHistogram;
+        histogramDataKey.value = searchObj.loadingHistogram ? histogramRequestKey : null;
+      },
+      { flush: "sync" },
+    );
+
+    // Histogram keys are UTC without a zone suffix.
+    const histogramKeyToMicros = (key: unknown): number | null => {
+      if (typeof key !== "string" || key === "") return null;
+      const ms = Date.parse(/(Z|[+-]\d{2}:?\d{2})$/i.test(key) ? key : `${key}Z`);
+      return Number.isFinite(ms) ? ms * 1000 : null;
+    };
+
+    const toPageHistogram = (
+      histogram: HistogramData,
+      base: Omit<DrillDownPageHistogram, "buckets" | "breakdownField" | "series">,
+    ): DrillDownPageHistogram => {
+      const breakdownField = histogram.breakdownField || null;
+      const series = breakdownField === null ? null : histogram.breakdownSeries;
+      const names = series ? [...series.keys()] : [];
+      const buckets: DrillDownHistogramBucket[] = [];
+      histogram.chartParams.unparsed_x_data.forEach((key, i) => {
+        const ts = histogramKeyToMicros(key);
+        if (ts === null) return;
+        const bucket: DrillDownHistogramBucket = { ts, count: Number(histogram.yData[i]) || 0 };
+        if (series) {
+          bucket.series = Object.fromEntries(
+            names.map((name) => [name, Number(series.get(name)?.[i]) || 0]),
+          );
+        }
+        buckets.push(bucket);
+      });
+      buckets.sort((a, b) => a.ts - b.ts);
+      return series
+        ? { ...base, buckets, breakdownField, series: names }
+        : { ...base, buckets, breakdownField: null };
+    };
+
+    // Handed over only when it is exactly the histogram Drill down would query; null while loading, failed or different.
+    const drillDownPageHistogram = computed<DrillDownPageHistogram | null>(() => {
+      if (searchObj.loading || searchObj.loadingHistogram) return null;
+      const key = histogramDataKey.value;
+      if (key === null || key !== drillDownHistogramKey.value) return null;
+      const filter = drillDownBaseFilter.value;
+      if (filter === null || filter !== drillDownPageFilter.value) return null;
+      if (searchObj.data.stream.selectedStream.length !== 1 || searchObj.meta.sqlMode) return null;
+      const histogram: HistogramData | undefined = searchObj.data.histogram;
+      if (!histogram || histogram.errorMsg) return null;
+      const range = drillDownRange.value;
+      const query = searchObj.data.histogramQuery?.query;
+      if (Number(query?.start_time) !== range.start || Number(query?.end_time) !== range.end) {
+        return null;
+      }
+      const seconds = Number(searchObj.data.queryResults?.histogram_interval);
+      return toPageHistogram(histogram, {
+        streamName: drillDownStream.value,
+        range: { start: range.start, end: range.end },
+        filter,
+        interval: seconds > 0 ? seconds * 1_000_000 : null,
+      });
+    });
+
+    // The page draws its own histogram for this search, so Drill down waits for it rather than querying the same one.
+    const drillDownPageHistogramPending = computed(
+      () =>
+        (searchObj.loading || searchObj.loadingHistogram) &&
+        searchObj.meta.showHistogram === true &&
+        !searchObj.meta.sqlMode &&
+        searchObj.data.stream.selectedStream.length === 1,
+    );
+
+    // Follows the histogram a page request produced, so the reset at a run's start never refetches Drill down's strip.
+    const drillDownHistogramBreakdown = ref<{ field: string } | null>(
+      !searchObj.loading && !searchObj.loadingHistogram && searchObj.data.histogram?.breakdownField
+        ? { field: searchObj.data.histogram.breakdownField }
+        : null,
+    );
+    watch(
+      () =>
+        searchObj.loading || searchObj.loadingHistogram || !histogramFromRequest.value
+          ? undefined
+          : (searchObj.data.histogram?.breakdownField ?? null),
+      (field) => {
+        if (field === undefined || field === (drillDownHistogramBreakdown.value?.field ?? null)) {
+          return;
+        }
         drillDownHistogramBreakdown.value = field ? { field } : null;
       },
-      { immediate: true },
     );
 
     const drillDownRef = ref<{ cancel: () => void } | null>(null);
@@ -4853,6 +4965,8 @@ export default defineComponent({
       onDrillDownBaselineModeChange,
       drillDownCustomSelection,
       drillDownHistogramBreakdown,
+      drillDownPageHistogram,
+      drillDownPageHistogramPending,
       onDrillDownSummary,
       onDrillDownAction,
       handleActivation,

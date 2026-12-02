@@ -84,6 +84,7 @@ import type {
   DrillDownAnalysisInput,
   DrillDownAnalysisState,
   DrillDownErrorInfo,
+  DrillDownPageHistogram,
   DrillDownRow,
   DrillDownSampleInfo,
   DrillDownSides,
@@ -165,6 +166,10 @@ interface RunContext {
   histogramGen: number;
   /** Breakdown the histogram on screen was drawn for. */
   histogramField: string | null;
+  /** The histogram waits for the page's own, which is still loading. */
+  histogramDeferred?: boolean;
+  /** Drops this run's own histogram query, queued or in flight. */
+  stopHistogram: (() => void) | null;
 }
 
 interface SearchStoreState {
@@ -400,8 +405,9 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     c: RunContext,
     sql: string,
     window: { start: number; end: number } = c.input.range,
+    signal: AbortSignal = c.signal,
   ): Promise<unknown> => {
-    if (isStale(c) || c.signal.aborted) throw new StaleRunError();
+    if (isStale(c) || signal.aborted) throw new StaleRunError();
     const data = await streamSearch(
       streaming,
       {
@@ -411,7 +417,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
         endTime: window.end,
         streamType: c.input.streamType,
         size: -1,
-        signal: c.signal,
+        signal,
       },
       generateTraceContext().traceId,
     );
@@ -534,21 +540,71 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     );
   };
 
+  /** The page's histogram when it is this run's exact histogram query: stream, range, common filter and breakdown. */
+  const matchingPageHistogram = (c: RunContext): DrillDownPageHistogram | null => {
+    const page = c.input.pageHistogram;
+    if (!page) return null;
+    const breakdown = c.input.histogramBreakdown?.field || null;
+    return page.streamName === c.input.streamName &&
+      page.range.start === c.input.range.start &&
+      page.range.end === c.input.range.end &&
+      page.filter.trim() === c.sides.common.trim() &&
+      (page.breakdownField || null) === breakdown
+      ? page
+      : null;
+  };
+
+  const adoptPageHistogram = (c: RunContext, page: DrillDownPageHistogram) => {
+    // A newer generation keeps this run's own query, if one is in flight, from landing over it.
+    c.histogramGen++;
+    c.stopHistogram?.();
+    c.stopHistogram = null;
+    c.histogramField = page.breakdownField || null;
+    state.value.histogramInterval = page.interval;
+    state.value.histogramSeries = c.histogramField === null ? undefined : (page.series ?? []);
+    state.value.histogram = fillHistogram(page.buckets, c.input.range, page.interval);
+    state.value.histogramLoading = false;
+  };
+
   const runHistogram = async (c: RunContext) => {
+    const page = matchingPageHistogram(c);
+    if (page) {
+      adoptPageHistogram(c, page);
+      return;
+    }
+    // The page is about to land this same histogram; setPageHistogram adopts it or queries once it settles.
+    if (c.input.pageHistogramPending === true) {
+      c.histogramDeferred = true;
+      state.value.histogramLoading = true;
+      return;
+    }
+    c.histogramDeferred = false;
     const gen = ++c.histogramGen;
     const latest = () => !isStale(c) && gen === c.histogramGen;
+    const key = `${c.gen}:histogram:${gen}`;
+    const own = new AbortController();
+    const abort = () => own.abort();
+    c.signal.addEventListener("abort", abort);
+    c.stopHistogram = () => {
+      queue.cancel(key, "drilldown");
+      own.abort();
+    };
     try {
       const breakdown = c.input.histogramBreakdown?.field ? c.input.histogramBreakdown : null;
-      const data = await c.schedule(() =>
-        search(
-          c,
-          buildHistogramSql(
-            c.input.streamName,
-            c.input.timestampColumn,
-            c.sides,
-            breakdown?.field ?? null,
+      const data = await c.schedule(
+        () =>
+          search(
+            c,
+            buildHistogramSql(
+              c.input.streamName,
+              c.input.timestampColumn,
+              c.sides,
+              breakdown?.field ?? null,
+            ),
+            c.input.range,
+            own.signal,
           ),
-        ),
+        { key },
       );
       if (!latest()) return;
       const interval = parseHistogramInterval(data);
@@ -569,7 +625,11 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     } catch (err) {
       if (latest()) fail(c, err);
     } finally {
-      if (latest()) state.value.histogramLoading = false;
+      c.signal.removeEventListener("abort", abort);
+      if (latest()) {
+        c.stopHistogram = null;
+        state.value.histogramLoading = false;
+      }
     }
   };
 
@@ -597,6 +657,29 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     c.input = { ...c.input, histogramBreakdown: breakdown };
     state.value.histogramLoading = true;
     void runHistogram(c).then(() => syncHistogramCache(c));
+  };
+
+  /** The page's histogram usually lands after the run started; when it is this run's query it replaces the run's own. */
+  const setPageHistogram = (page: DrillDownPageHistogram | null, pending = false) => {
+    const c = ctx;
+    if (!c) return;
+    c.input = { ...c.input, pageHistogram: page, pageHistogramPending: pending };
+    // The page's breakdown comes from this very histogram, so it is taken as the run's breakdown too.
+    if (page !== null && page.streamName === c.input.streamName) {
+      c.input = {
+        ...c.input,
+        histogramBreakdown: page.breakdownField ? { field: page.breakdownField } : null,
+      };
+    }
+    const match = matchingPageHistogram(c);
+    if (match) {
+      c.histogramDeferred = false;
+      adoptPageHistogram(c, match);
+      syncHistogramCache(c);
+      return;
+    }
+    // The page settled without this run's histogram, so the run fetches its own, once.
+    if (c.histogramDeferred && !pending) void runHistogram(c).then(() => syncHistogramCache(c));
   };
 
   const fetchTotals = async (c: RunContext): Promise<number[]> => {
@@ -1175,6 +1258,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       totalsSet: base ? base.totalsSet : false,
       histogramGen: 0,
       histogramField: base ? base.histogramField : null,
+      stopHistogram: null,
     };
   };
 
@@ -1535,5 +1619,6 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     loadMore,
     setVisibleFields,
     setHistogramBreakdown,
+    setPageHistogram,
   };
 }

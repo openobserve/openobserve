@@ -90,7 +90,7 @@ const useDrilldownAnalysis = () => {
   return engine;
 };
 import { PATTERNS_FIELD } from "./drilldownScoring";
-import type { DrillDownAnalysisInput } from "./types";
+import type { DrillDownAnalysisInput, DrillDownPageHistogram } from "./types";
 import { useFieldChartOverrides } from "@/utils/fieldChartKind";
 
 interface SearchArgs {
@@ -1255,6 +1255,168 @@ describe("useDrilldownAnalysis histogram breakdown", () => {
     await flushPromises();
     expect(state.value.histogramSeries).toBeUndefined();
     expect(state.value.histogram[0].series).toBeUndefined();
+  });
+});
+
+describe("useDrilldownAnalysis page histogram", () => {
+  beforeEach(() => {
+    clearDrilldownCache();
+    searchMock.mockReset();
+    patternsMock.mockReset();
+    patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
+  });
+
+  const page = (patch: Partial<DrillDownPageHistogram> = {}): DrillDownPageHistogram => ({
+    streamName: "app",
+    range: { start: 0, end: 120_000_000 },
+    filter: "",
+    buckets: [{ ts: 30_000_000, count: 5, series: { info: 3, warn: 2 } }],
+    interval: 30_000_000,
+    breakdownField: "level",
+    series: ["info", "warn"],
+    ...patch,
+  });
+  const pageInput = (patch: Partial<DrillDownAnalysisInput> = {}) =>
+    input({
+      range: { start: 0, end: 120_000_000 },
+      selection: null,
+      histogramBreakdown: { field: "level" },
+      ...patch,
+    });
+  const histogramSqls = () => sqls().filter((s) => s.includes("histogram("));
+
+  it("draws the page's histogram and sends no histogram query when it matches the run", async () => {
+    mockSearch();
+    const { state, run } = useDrilldownAnalysis();
+    run(pageInput({ pageHistogram: page() }));
+    expect(state.value.histogramLoading).toBe(false);
+    await flushPromises();
+
+    expect(histogramSqls()).toEqual([]);
+    expect(state.value.histogramInterval).toBe(30_000_000);
+    expect(state.value.histogramSeries).toEqual(["info", "warn"]);
+    expect(state.value.histogram.map((b) => b.count)).toEqual([0, 5, 0, 0, 0]);
+    expect(state.value.histogram[1].series).toEqual({ info: 3, warn: 2 });
+  });
+
+  it.each([
+    ["stream", { streamName: "other" }],
+    ["range", { range: { start: 0, end: 60_000_000 } }],
+    ["filter", { filter: "level = 'error'" }],
+    ["breakdown", { breakdownField: null, series: undefined }],
+  ])("queries its own histogram when the page's differs by %s", async (_, patch) => {
+    mockSearch();
+    const { run } = useDrilldownAnalysis();
+    run(pageInput({ pageHistogram: page(patch) }));
+    await flushPromises();
+    expect(histogramSqls()).toHaveLength(1);
+  });
+
+  it("matches on the run's common filter, so the filter preset's whole-range strip is queried", async () => {
+    mockSearch();
+    const { run } = useDrilldownAnalysis();
+    run(
+      pageInput({
+        baseFilter: "level = 'error'",
+        preset: "filter",
+        pageHistogram: page({ filter: "level = 'error'" }),
+      }),
+    );
+    await flushPromises();
+    expect(histogramSqls()).toHaveLength(1);
+    expect(histogramSqls()[0]).not.toContain("WHERE");
+  });
+
+  it("adopts a page histogram that lands after the run started and drops its own pending query", async () => {
+    let histogramSignal: AbortSignal | undefined;
+    let answerHistogram: (value: unknown) => void = () => {};
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      const sql = args.query.query.sql;
+      if (sql.includes("histogram(")) {
+        histogramSignal = args.signal;
+        return new Promise((resolve) => (answerHistogram = resolve));
+      }
+      return Promise.resolve({ data: { hits: respond(sql) } });
+    }) as never);
+    const { state, run, setPageHistogram } = useDrilldownAnalysis();
+    run(pageInput());
+    await flushPromises();
+    expect(histogramSqls()).toHaveLength(1);
+    expect(state.value.histogramLoading).toBe(true);
+
+    setPageHistogram(page());
+    await flushPromises();
+    expect(histogramSignal?.aborted).toBe(true);
+    expect(state.value.histogramLoading).toBe(false);
+    expect(state.value.histogramSeries).toEqual(["info", "warn"]);
+
+    answerHistogram({ data: { hits: [{ t: "1970-01-01T00:00:00", k: "x", c: 99 }] } });
+    await flushPromises();
+    expect(state.value.histogramSeries).toEqual(["info", "warn"]);
+    expect(histogramSqls()).toHaveLength(1);
+    expect(state.value.error).toBeNull();
+  });
+
+  it("adopts the page histogram when the page's breakdown follows it, sending nothing more", async () => {
+    mockSearch();
+    const { state, run, setPageHistogram, setHistogramBreakdown } = useDrilldownAnalysis();
+    run(pageInput({ histogramBreakdown: null }));
+    await flushPromises();
+    expect(histogramSqls()).toHaveLength(1);
+
+    // The page's histogram and its breakdown land together, in either order.
+    setPageHistogram(page());
+    setHistogramBreakdown({ field: "level" });
+    await flushPromises();
+
+    expect(histogramSqls()).toHaveLength(1);
+    expect(state.value.histogramSeries).toEqual(["info", "warn"]);
+    expect(state.value.histogramLoading).toBe(false);
+  });
+
+  it("waits for a page histogram that is still loading instead of querying the same one", async () => {
+    mockSearch();
+    const { state, run, setPageHistogram } = useDrilldownAnalysis();
+    run(pageInput({ histogramBreakdown: null, pageHistogramPending: true }));
+    await flushPromises();
+    expect(histogramSqls()).toEqual([]);
+    expect(state.value.histogramLoading).toBe(true);
+
+    // The page's histogram lands with its breakdown before the breakdown prop catches up.
+    setPageHistogram(page(), false);
+    await flushPromises();
+    expect(histogramSqls()).toEqual([]);
+    expect(state.value.histogramSeries).toEqual(["info", "warn"]);
+    expect(state.value.histogramLoading).toBe(false);
+  });
+
+  it("queries its own histogram once when the page settles without a matching one", async () => {
+    mockSearch();
+    const { state, run, setPageHistogram } = useDrilldownAnalysis();
+    run(pageInput({ pageHistogramPending: true }));
+    await flushPromises();
+    expect(histogramSqls()).toEqual([]);
+
+    setPageHistogram(null, false);
+    await flushPromises();
+    expect(histogramSqls()).toHaveLength(1);
+    expect(state.value.histogramLoading).toBe(false);
+
+    setPageHistogram(null, false);
+    await flushPromises();
+    expect(histogramSqls()).toHaveLength(1);
+  });
+
+  it("ignores a page histogram for another run", async () => {
+    mockSearch();
+    const { state, run, setPageHistogram } = useDrilldownAnalysis();
+    run(pageInput());
+    await flushPromises();
+    const drawn = state.value.histogram;
+
+    setPageHistogram(page({ filter: "level = 'error'" }));
+    await flushPromises();
+    expect(state.value.histogram).toBe(drawn);
   });
 });
 
