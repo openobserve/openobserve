@@ -289,32 +289,33 @@ test.describe("Prebuilt Alert Destinations E2E", () => {
     testLogger.info('✓ Custom destination form displays correctly');
     await pm.alertDestinationsPage.clickCancel();
 
-    // ----- PART 2: Create Custom Destination -----
-    testLogger.info('Part 2: Creating custom destination');
-    await pm.alertDestinationsPage.clickNewDestination();
-    await pm.alertDestinationsPage.selectDestinationType('custom');
-    await pm.alertDestinationsPage.fillDestinationName(destinationName);
-    // prebuilt_default is undeletable; search for it since other specs' templates push it out of the virtualised list.
-    await pm.alertDestinationsPage.selectDestinationTemplate('prebuilt_default');
-    await pm.alertDestinationsPage.fillCustomUrl(originalUrl);
-    await pm.alertDestinationsPage.selectHttpMethod('POST');
-    await pm.alertDestinationsPage.clickSave();
-    await pm.alertDestinationsPage.expectSuccessNotification();
-    testLogger.info('✓ Custom destination created', { destinationName });
+    try {
+      // ----- PART 2: Create Custom Destination -----
+      testLogger.info('Part 2: Creating custom destination');
+      await pm.alertDestinationsPage.clickNewDestination();
+      await pm.alertDestinationsPage.selectDestinationType('custom');
+      await pm.alertDestinationsPage.fillDestinationName(destinationName);
+      // prebuilt_default is undeletable; search for it since other specs' templates push it out of the virtualised list.
+      await pm.alertDestinationsPage.selectDestinationTemplate('prebuilt_default');
+      await pm.alertDestinationsPage.fillCustomUrl(originalUrl);
+      await pm.alertDestinationsPage.selectHttpMethod('POST');
+      await pm.alertDestinationsPage.clickSave();
+      await pm.alertDestinationsPage.expectSuccessNotification();
+      testLogger.info('✓ Custom destination created', { destinationName });
 
-    // ----- PART 3: Edit Custom Destination URL -----
-    testLogger.info('Part 3: Editing custom destination URL');
-    await pm.alertDestinationsPage.clickEditDestination(destinationName);
-    await pm.alertDestinationsPage.expectEditFormLoaded(destinationName);
-    await pm.alertDestinationsPage.updateCustomUrl(updatedUrl);
-    await pm.alertDestinationsPage.clickSave();
-    await pm.alertDestinationsPage.expectSuccessNotification();
-    await pm.alertDestinationsPage.expectDestinationInList(destinationName);
-    testLogger.info('✓ Custom destination URL updated successfully');
-
-    // ----- CLEANUP -----
-    await pm.alertDestinationsPage.deleteDestination(destinationName);
-    testLogger.info('✓ Custom destination deleted');
+      // ----- PART 3: Edit Custom Destination URL -----
+      testLogger.info('Part 3: Editing custom destination URL');
+      await pm.alertDestinationsPage.clickEditDestination(destinationName);
+      await pm.alertDestinationsPage.expectEditFormLoaded(destinationName);
+      await pm.alertDestinationsPage.updateCustomUrl(updatedUrl);
+      await pm.alertDestinationsPage.clickSave();
+      await pm.alertDestinationsPage.expectSuccessNotification();
+      await pm.alertDestinationsPage.expectDestinationInList(destinationName);
+      testLogger.info('✓ Custom destination URL updated successfully');
+    } finally {
+      // deleteAlertDestination never throws, so this cleanup cannot mask the error that ended the test.
+      await pm.apiCleanup.deleteAlertDestination(destinationName);
+    }
 
     testLogger.info('===== P1 CUSTOM DESTINATION TEST COMPLETED =====');
   });
