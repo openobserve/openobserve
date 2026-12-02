@@ -8028,7 +8028,7 @@
       "keepDraft": "Keep draft",
       "addPanelDot": "Add panel · unsaved draft",
       "panelDot": "Unsaved changes in this browser",
-      "panelActionsDot": "Panel actions · unsaved draft",
+      "panelActionsDot": "Actions for {title} · unsaved draft",
       "keepFailed": "The draft could not be kept because this browser's storage is full or unavailable. Save the panel or discard your changes.",
       "panelMissingOnSave": "This panel no longer exists on the dashboard. Reload the dashboard and add it again."
     },
@@ -9908,7 +9908,9 @@
       "exitAnnotationsMode": "Exit Annotations Mode",
       "addAnnotations": "Add Annotations",
       "dependentAdhocVariableWarning": "Some dynamic variables are not applied because the field is not present in the query's stream. Open Query Inspector to see all the details of the variables and queries executed to render this panel",
-      "refreshCacheReload": "Refresh Cache & Reload",
+      "refreshCacheReload": "Refresh cache & reload",
+      "editPanel": "Edit panel",
+      "actionsFor": "Actions for {title}",
       "exploreCreateAlert": "Create alert",
       "exploreAddToDashboard": "Add to dashboard",
       "redirectingToLogs": "Redirecting to logs page",
@@ -10519,14 +10521,14 @@
     "refreshPanel": "Refresh Panel",
     "refreshToApplyVariables": "Refresh to apply latest variable changes",
     "refresh": "Refresh",
-    "editLayout": "Edit Layout",
+    "editLayout": "Edit layout",
     "duplicate": "Duplicate",
-    "deletePanel": "Delete Panel",
-    "queryInspector": "Query Inspector",
+    "deletePanel": "Delete panel",
+    "queryInspector": "Query inspector",
     "downloadAsCSV": "Download as CSV",
     "downloadAsJSON": "Download as JSON",
-    "goToLogs": "Go To Logs",
-    "moveToAnotherTab": "Move To Another Tab",
+    "goToLogs": "Go to logs",
+    "moveToAnotherTab": "Move to another tab",
     "deletePanelTitle": "Delete Panel",
     "deletePanelMessage": "Are you sure you want to delete the {name} panel?",
     "movePanelTitle": "Move Panel to Another Tab",
@@ -11012,22 +11014,22 @@
     "capabilities": {
       "query": {
         "title": "Write a query",
-        "description": "SQL for logs, traces, RUM, or PromQL for metrics.",
+        "description": "SQL or PromQL for logs, traces or metrics.",
         "prompt": "Help me write a query"
       },
       "incident": {
         "title": "Investigate issues",
-        "description": "Root-cause across logs, traces, alerts — e.g. \"Why did gateway-5xx fire?\"",
+        "description": "Root-cause alerts across logs and traces.",
         "prompt": "Help me investigate an incident"
       },
       "dashboard": {
         "title": "Build a dashboard",
-        "description": "From a topic — e.g. \"K8s node health: CPU, memory, restarts\". Also creates panels.",
+        "description": "Dashboards and panels from a topic.",
         "prompt": "Help me build a dashboard or panel"
       },
       "alert": {
         "title": "Create an alert",
-        "description": "Threshold or scheduled alerts, and ingest-time VRL pipelines.",
+        "description": "Alerts and ingest-time VRL pipelines.",
         "prompt": "Help me create an alert or pipeline"
       }
     },
@@ -36026,7 +36028,7 @@
       "closedRunning": "{product} closed. Still answering in the background.",
       "floated": "{title} is now a floating window.",
       "madeRoom": "{title} moved to the tray to make room.",
-      "minimised": "{title} minimised to the tray.",
+      "minimised": "{title} minimized to the tray.",
       "moveCancelled": "Move cancelled.",
       "moveStarted": "Moving {title}. Arrow keys move it. Enter places it, Escape puts it back.",
       "narrower": "Narrower.",
@@ -36343,10 +36345,10 @@
         "label": "Connectors",
         "on": "{count} on",
         "heading": "Connectors",
-        "empty": "No toolsets are on for this organization.",
-        "failed": "Couldn't load toolsets.",
-        "add": "Add a toolset",
-        "noPermission": "Only an admin can change toolsets.",
+        "empty": "No connectors are on for this organization.",
+        "failed": "Couldn't load connectors.",
+        "add": "Add a connector",
+        "noPermission": "Only an admin can change connectors.",
         "toggleFailed": "Couldn't switch {name}. Try again."
       },
       "inert": "Decide above to continue",
@@ -36391,8 +36393,12 @@
         "pasteInline": "Paste into the message",
         "enterQueues": "Answer running · Enter queues · {mod} Enter sends now",
         "steerOff": "Decide above to continue · {mod} Enter is off while a decision waits",
-        "enterQueuesAttached": "Answer running · With an attachment, {mod} Enter queues too"
+        "enterQueuesAttached": "Answer running · With an attachment, {mod} Enter queues too",
+        "sendNow": "Send now",
+        "editing": "Editing message {n}"
       },
+      "editHelper": "Editing message {n}. Send adds it as a new message, and Cancel brings your draft back.",
+      "queueLabel": "Queue message",
       "queuedSentence": "Your next message is sent when this answer finishes.",
       "queuedAlreadySentence": "One message is already queued.",
       "queue": {
@@ -36621,6 +36627,7 @@
       "addLogRow": "Add log row to chat",
       "addPanel": "Add panel to chat",
       "addPreviewRow": "Add preview row to chat",
+      "addQuery": "Add query to chat",
       "addRecord": "Add log row to chat",
       "addSeries": "Add series to chat",
       "addSpan": "Add span to chat",
@@ -36673,6 +36680,7 @@
       "title": {
         "dependency": "Dependency · {name}",
         "emptyResult": "Empty results · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Set up ingestion",
         "setUpTracing": "Set up tracing"
       },
@@ -37200,7 +37208,7 @@
       "deleted": "Chat deleted",
       "details": "Details",
       "download": "Download",
-      "exportMarkdown": "Export Markdown",
+      "downloadAs": "Download {format}",
       "downloadAll": "Download all",
       "downloadFailed": "Couldn't build the download",
       "downloaded": "Downloaded",
@@ -37400,6 +37408,7 @@
       "firstVersion": "This is the first version",
       "imageRemoved": "Image from an external site removed",
       "latestVersion": "This is the latest version",
+      "loadingAnswer": "Loading answer",
       "meta": "{who} · {time}",
       "more": "More actions",
       "nextVersion": "Next version",
@@ -37914,15 +37923,14 @@
       "close": "Close {title}",
       "label": "Minimized chats",
       "toggle": "{count} minimized chat | {count} minimized chats",
-      "updated": "{time} ago",
       "heading": "Minimized chats ({count})"
     },
     "window": {
       "dropSidebar": "Pin as sidebar",
-      "dropTray": "Minimise",
+      "dropTray": "Minimize",
       "gripMove": "Move or resize {title}",
       "gripResize": "Resize {title}",
-      "minimise": "Minimise to tray",
+      "minimise": "Minimize to tray",
       "moveKeyboard": "Move with keyboard",
       "moveModeHint": "Arrows move · Shift+arrows resize · Enter place · Esc cancel",
       "name": "{product}, {title}",
@@ -38014,7 +38022,6 @@
       "reviewLabel": "Review"
     },
     "thread": {
-      "delete": "Delete chat",
       "download": "Download",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38030,7 +38037,6 @@
       "windowsFull": "Close a chat to start a new one",
       "newChatTitle": "New chat",
       "notSaved": "Not saved",
-      "pin": "Pin",
       "rename": "Rename",
       "renameFailed": "Couldn't rename the chat",
       "renameLabel": "Chat title",
@@ -38039,7 +38045,6 @@
       "thisChat": "This chat",
       "renaming": "Renaming…",
       "titleCounter": "{count}/200",
-      "unpin": "Unpin",
       "allChats": "All chats",
       "moreChats": "{count} more",
       "noOtherChats": "No other chats yet",
@@ -38247,6 +38252,7 @@
         "ask": "Ask",
         "inputName": "Ask {product}",
         "recentThreads": "Recent chats",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Type a question or attach an image to ask",
         "askInWindow": "Ask in a floating window"
       },
@@ -38451,6 +38457,7 @@
       "summary": "Summary prompt",
       "full": "Full conversation",
       "generating": "Generating summary…",
+      "preparing": "Preparing the conversation…",
       "partial": "Summarised the last {used} of {total} turns",
       "partialCut": "Summarised part of the newest turn; it is too long to include whole",
       "disclaimer": "Experimental. Check the text before you paste it. Secrets show as [redacted].",
@@ -38479,7 +38486,9 @@
       "incident": "Incident",
       "details": "Details",
       "repeated": "×{count}",
-      "repeatedName": "{count} times in a row"
+      "repeatedName": "{count} times in a row",
+      "stepSpan": "{first}–{last}",
+      "noSteps": "No steps for this answer"
     }
   },
   "llmObservability": {

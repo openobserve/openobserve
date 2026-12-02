@@ -9,9 +9,9 @@
   Shares ODropdown's overlay coordination so descendant overlays (OSelect /
   OCombobox / nested dropdowns) opening INSIDE the popover never dismiss it.
 
-  Props: open (v-model) | anchor | side | align | flipAlign | sideOffset | arrow | hideWhenDetached | closeOnScroll | modal | ariaLabel | contentClass | collisionPadding
+  Props: open (v-model) | anchor | side | align | flipAlign | sideOffset | arrow | hideWhenDetached | closeOnScroll | modal | ariaLabel | contentClass | collisionPadding | collisionBoundary
   Slots: trigger (unused when `anchor` is set) | default | arrow (paths in a 12x6 viewBox)
-  Emits: update:open | open-auto-focus
+  Emits: update:open | open-auto-focus | close-auto-focus
 -->
 <script lang="ts">
 import type { I18nText } from "@/types/i18n";
@@ -84,6 +84,8 @@ const props = withDefaults(
     contentClass?: string;
     /** Overrides the default (0 desktop / 8 tablet-down) collision inset, e.g. to clear a fixed header on a flipped side. */
     collisionPadding?: number | Partial<Record<"top" | "right" | "bottom" | "left", number>>;
+    /** Keeps the content inside this element instead of the viewport, e.g. a side panel it belongs to. */
+    collisionBoundary?: Element | null;
   }>(),
   {
     modal: false,
@@ -100,6 +102,8 @@ const emit = defineEmits<{
   "update:open": [boolean];
   /** Forwards reka's initial-focus event so a consumer can redirect it (call `preventDefault()` to opt out of the default first-tabbable focus). */
   "open-auto-focus": [Event];
+  /** Forwards reka's focus return as the content unmounts; with an `anchor` there is no trigger to return to. */
+  "close-auto-focus": [Event];
   /** Forwards reka's outside pointerdown; `preventDefault()` keeps the popover open, e.g. for a panel it owns outside its content. */
   "pointer-down-outside": [Event];
   /** Forwards reka's outside focus; `preventDefault()` keeps the popover open. */
@@ -270,11 +274,13 @@ onBeforeUnmount(() => {
         :side-offset="sideOffset"
         :hide-when-detached="hideWhenDetached"
         :collision-padding="collisionPadding ?? (lgUp ? 0 : 8)"
+        :collision-boundary="collisionBoundary ?? undefined"
         :aria-label="ariaLabel"
         :style="{ zIndex }"
         @pointer-down-outside="handlePointerDownOutside"
         @focus-outside="handleFocusOutside"
         @open-auto-focus="(e) => emit('open-auto-focus', e)"
+        @close-auto-focus="(e) => emit('close-auto-focus', e)"
         :class="[
           'outline-none max-lg:max-w-[calc(100vw-1rem)]',
           'max-lg:max-h-[var(--reka-popper-available-height,75vh)] max-lg:overflow-y-auto',
