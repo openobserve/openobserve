@@ -191,7 +191,6 @@ async function waitForStreams(request, org, type, names, timeoutMs = 60_000) {
 
 // ---------- known defects ----------
 
-const CATALOG_REFUSED_BUG = 'o2-enterprise#3802';
 const AI_TAB_ABSENT = 'Home has no AI tab: /config reports ai_enabled only with O2_AI_ENABLED, an agent target (O2_AGENT_URL or O2_AI_HA_ENABLED) and an AI licence';
 
 /** Skips locally when `missing`, but fails in CI, where a missing precondition means a broken shard. */
@@ -209,18 +208,6 @@ async function expectCatalogAvailable(test, request) {
   skipOrFail(test, status !== 200, `Starter Packs catalog unavailable (OSS build): ${status}`);
 }
 
-/** Whether role checks refuse `who` the catalog; asked live, since an env without OpenFGA serves it. */
-async function catalogRefused(request, org, who) {
-  return (await call(request, 'GET', `/api/${org}/starter_packs/catalog`, undefined, who)).status === 403;
-}
-
-/** Declared right before the first step that needs the catalog, so earlier steps still fail for real. */
-function expectCatalogRefusalFailure(test, refused) {
-  test.fail(refused, CATALOG_REFUSED_BUG);
-}
-
-/** A refused catalog never brings the UI it drives, so the expected failure is that missing UI, not a long wait. */
-const catalogWait = (refused, timeout) => (refused ? 10_000 : timeout);
 
 /** True once every named stream has stats, which Home's pack offer needs and which the server computes only every ZO_CALCULATE_STATS_INTERVAL. */
 async function waitForStreamStats(request, org, type, names, timeoutMs = 90_000) {
@@ -577,5 +564,5 @@ module.exports = {
   recordKey, kvKeys, kvGet, kvPut, kvDelete, packRecords,
   dashboardIdOf, getAlert, getDashboard, getSavedView, getAlertFolder, deleteDashboard, listAlerts, listDashboards, itemStatuses,
   makeTracker, trackPackObjects, packAlertIds, libraryAlertTitles,
-  CATALOG_REFUSED_BUG, AI_TAB_ABSENT, expectCatalogAvailable, catalogRefused, expectCatalogRefusalFailure, catalogWait, skipOrFail,
+  AI_TAB_ABSENT, expectCatalogAvailable, skipOrFail,
 };
