@@ -472,6 +472,25 @@ export class CrossLinkPage {
         await this.clickSaveAndWait();
     }
 
+    async setupStreamCrossLink(streamName, crossLink) {
+        await this.navigateToStreams();
+        await this.searchStream(streamName);
+        await this.openStreamDetail();
+        await this.expectCrossLinkingTabVisible();
+        await this.clickCrossLinkingTab();
+        await this.deleteAllCrossLinks();
+        await this.addCrossLink(crossLink);
+
+        const settingsResponse = this.page.waitForResponse(
+            (resp) => resp.url().includes('/streams/') && resp.url().includes('/settings') && resp.request().method() === 'PUT',
+            { timeout: 15000 }
+        );
+        await this.clickUpdateSettings();
+        const resp = await settingsResponse;
+        expect(resp.ok(), `saving cross-link "${crossLink.name}" on ${streamName} returned ${resp.status()}`).toBe(true);
+        testLogger.info(`Cross-link "${crossLink.name}" saved on ${streamName}`);
+    }
+
     async getCrossLinkItemText(idx) {
         // Both stream-level and org-level CrossLinkManager render their items
         // with the same `cross-link-item-<idx>` data-test. Scope to the FIRST
