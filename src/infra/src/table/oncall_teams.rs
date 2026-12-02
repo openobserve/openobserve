@@ -662,6 +662,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
         .await?;
     super::oncall_user_contacts::delete_by_org(&txn, org_id).await?;
     super::oncall_push_devices::delete_by_org(&txn, org_id).await?;
+    super::mobile_pairing_codes::delete_by_org(&txn, org_id).await?;
     let teams = oncall_teams::Entity::delete_many().filter(oncall_teams::Column::OrgId.eq(org_id));
     let removed: Vec<String> =
         super::delete_returning(&txn, teams, &[oncall_teams::Column::Id]).await?;

@@ -323,6 +323,8 @@ mod m20261231_000001_fold_ai_assistant_tables;
 mod m20261231_000002_drop_secret_backend_cache_ages;
 mod m20261231_000003_add_alert_warning_destinations;
 mod m20261231_000004_create_oncall_push_devices;
+mod m20261231_000005_create_mobile_pairing_codes;
+mod m20261231_000006_create_mobile_sessions;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1085,6 +1087,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000002_drop_secret_backend_cache_ages::Migration),
             Box::new(m20261231_000003_add_alert_warning_destinations::Migration),
             Box::new(m20261231_000004_create_oncall_push_devices::Migration),
+            Box::new(m20261231_000005_create_mobile_pairing_codes::Migration),
+            Box::new(m20261231_000006_create_mobile_sessions::Migration),
         ]
     }
 }
@@ -1260,6 +1264,8 @@ mod tests {
         (187, "m20261231_000002_drop_secret_backend_cache_ages"),
         (188, "m20261231_000003_add_alert_warning_destinations"),
         (189, "m20261231_000004_create_oncall_push_devices"),
+        (190, "m20261231_000005_create_mobile_pairing_codes"),
+        (191, "m20261231_000006_create_mobile_sessions"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

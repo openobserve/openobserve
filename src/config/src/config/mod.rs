@@ -201,7 +201,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 187: drop secret_backends.ttl_secs and stale_max_secs.
 // 188: add alerts.warning_destinations.
 // 189: create oncall_push_devices.
-pub const DB_SCHEMA_VERSION: u64 = 189;
+// 190: create mobile_pairing_codes.
+// 191: create mobile_sessions.
+pub const DB_SCHEMA_VERSION: u64 = 191;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
