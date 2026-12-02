@@ -530,6 +530,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   v-show="!showTableSkeleton"
                   ref="searchTableRef"
                   focus-toolbar
+                  cell-actions-in-row
                   :columns="tableColumns"
                   :data="tableRows"
                   :wrap="searchObj.meta.toggleSourceWrap"
@@ -611,7 +612,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                   <!-- Per-cell hover actions: AI button on the timestamp cell; copy /
                  add-search-term on closable field cells. -->
-                  <template #cell-hover-actions="{ row, column, value, active, menu }">
+                  <template #cell-hover-actions="{ row, column, value, active, menu, close }">
                     <ODropdown v-if="menu">
                       <template #trigger>
                         <OButton
@@ -638,8 +639,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         <ToolbarAddToChat
                           v-if="assistantDoorsShown"
                           data-test="logs-search-result-ai-btn"
+                          :label="t('assistant.entry.addLogRow')"
                           :door="() => logRowDoor(row)"
                           :user-org-key="userOrgKey"
+                          @add-to-chat="close"
                         />
                       </template>
                       <CellActions
@@ -653,6 +656,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :hide-ai="column.id === 'source'"
                         copy-in-place
                         @add-search-term="addSearchTerm"
+                        @add-to-chat="close"
                       />
                     </template>
                   </template>

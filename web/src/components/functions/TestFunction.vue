@@ -838,7 +838,7 @@ const testDoor = (pane: "query" | "events") => ({
   objectKind: "log_row" as const,
   thread: "current" as const,
   dockHost: "function" as const,
-  label: t(pane === "query" ? "assistant.entry.addToChat" : "assistant.entry.addTestEvent"),
+  label: t(pane === "query" ? "assistant.entry.addQuery" : "assistant.entry.addTestEvent"),
   tooltip: t("assistant.entry.tooltip.add"),
   dataTest: "ai-entry-function-test-add" as const,
   objectKey: `${pane}:${testRevision.value}`,
