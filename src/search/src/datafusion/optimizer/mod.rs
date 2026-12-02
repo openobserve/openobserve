@@ -1024,6 +1024,17 @@ mod tests {
                     ORDER BY _timestamp DESC LIMIT 21",
                 false,
             ),
+            (
+                "SELECT event_name, count(*) AS c FROM t WHERE value > 1 GROUP BY event_name",
+                true,
+            ),
+            (
+                "WITH s AS (SELECT histogram(_timestamp, '1 day') AS day, k8s_cluster, \
+                    count(*) AS c FROM t WHERE event_name = 'x' GROUP BY day, k8s_cluster \
+                    HAVING count(*) > 40) \
+                    SELECT day, count(k8s_cluster) FROM s GROUP BY day ORDER BY day DESC",
+                true,
+            ),
             // A CTE read twice goes through SharedSubplanRule
             (
                 "WITH c AS (SELECT event_name FROM t WHERE value > 1) \

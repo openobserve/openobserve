@@ -94,10 +94,10 @@ impl NodeKind {
         }
     }
 
-    /// Whether a slice's output at this node depends only on that slice's rows.
+    /// Whether a node below the Partial keeps the plan cacheable. An Exchange there would let
+    /// RemoteScanRule put the RemoteScan below the Partial, which admission never plans.
     fn is_slice_local(node: &Arc<dyn ExecutionPlan>) -> bool {
-        node.fetch().is_none()
-            && matches!(Self::of(node), Self::Scan | Self::Exchange | Self::RowWise)
+        node.fetch().is_none() && matches!(Self::of(node), Self::Scan | Self::RowWise)
     }
 }
 
@@ -524,6 +524,36 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn test_cache_point_rejects_an_exchange_below_the_partial() {
+        let ctx = admission_ctx().await;
+        let table = crate::datafusion::datasource::empty_table::NewEmptyTable::new(
+            "one_partition",
+            wide_schema(),
+        )
+        .with_partitions(1);
+        ctx.register_table("one_partition", Arc::new(table))
+            .unwrap();
+        let plan = physical_plan(
+            &ctx,
+            "SELECT region, count(*) FROM one_partition GROUP BY region",
+        )
+        .await;
+        let mut below_partial = vec![];
+        plan.apply(|node| {
+            if node
+                .downcast_ref::<AggregateExec>()
+                .is_some_and(|aggregate| aggregate.mode() == &AggregateMode::Partial)
+            {
+                below_partial.push(node.children()[0].name().to_string());
+            }
+            Ok(TreeNodeRecursion::Continue)
+        })
+        .unwrap();
+        assert_eq!(below_partial, vec!["RepartitionExec"]);
+        assert!(find_cache_point(&plan).is_none());
+    }
+
+    #[tokio::test]
     async fn test_cache_point_accepts_a_top_k_partial() {
         let sql = "SELECT region FROM sales GROUP BY region ORDER BY region LIMIT 10";
         let point = admit(sql).await.unwrap();
@@ -611,11 +641,16 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let batch = segment_batch(rows);
-        let half = batch.num_rows() / 2;
-        let partitions = vec![
-            vec![batch.slice(0, half)],
-            vec![batch.slice(half, batch.num_rows() - half)],
-        ];
+        // As many partitions as the search table, so no round-robin exchange lands below the
+        // Partial.
+        let count = ctx.state().config().target_partitions();
+        let chunk = batch.num_rows().div_ceil(count);
+        let partitions = (0..count)
+            .map(|i| {
+                let offset = (i * chunk).min(batch.num_rows());
+                vec![batch.slice(offset, chunk.min(batch.num_rows() - offset))]
+            })
+            .collect::<Vec<_>>();
         let table = MemTable::try_new(batch.schema(), partitions).unwrap();
         ctx.register_table("segment", Arc::new(table)).unwrap();
         ctx
