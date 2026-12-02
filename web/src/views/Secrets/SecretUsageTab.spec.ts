@@ -55,7 +55,7 @@ const mountTab = async (items: UsageEntry[]) => {
   return w;
 };
 
-describe("SecretUsageTab (L4)", () => {
+describe("SecretUsageTab", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.clearAllMocks();

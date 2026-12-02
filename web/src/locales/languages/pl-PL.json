@@ -8791,6 +8791,12 @@
     "promqlSeriesLimitTooltip": "Maksymalna liczba serii rysowanych na zapytanie. Nadmiarowe serie są odrzucane, a panel informuje, ile ich wyświetla. Limit serwera wynoszący {max} nadal obowiązuje.",
     "stepValueTooltipInfo": "Jeśli nie określono, zostanie użyta wartość kroku z konfiguracji panelu.",
     "stepValueExample": "Np.: {example}",
+    "trellisYAxisScale": "Skala osi Y w Trellis",
+    "trellisYAxisScaleShared": "Wspólna",
+    "trellisYAxisScaleIndependent": "Niezależna",
+    "trellisYAxisScaleAutoTooltip": "Auto: obecnie to samo co Wspólna.",
+    "trellisYAxisScaleSharedTooltip": "Wspólna: wszystkie wykresy używają tego samego zakresu Y, więc można porównywać wielkości między wykresami.",
+    "trellisYAxisScaleIndependentTooltip": "Niezależna: każdy wykres dopasowuje się do własnych danych i pokazuje własne etykiety osi Y.",
     "groupMultiYAxisTrellis": "Grupuj wiele osi Y dla trellis",
     "groupMultiYAxisTrellisTooltipTitle": "Grupuj wiele osi Y dla trellis",
     "groupMultiYAxisTrellisTooltipEnabled": "Włączone: Grupuje wszystkie metryki osi Y dla tej samej wartości podziału w jeden wykres trellis",
@@ -14067,6 +14073,14 @@
       "servicenowAssignmentGroupHelp": "Grupa, do której przypisywane są incydenty (np. Dział IT)",
       "servicenowResolutionCode": "Kod rozwiązania (opcjonalnie)",
       "servicenowResolutionCodeHelp": "Musi pasować do prawidłowego kodu rozwiązania w Twojej instancji ServiceNow. Używany, gdy OpenObserve rozwiązuje incydent. Domyślnie ustawiony na Solved (Permanently).",
+      "servicenowSignIn": "Jak OpenObserve się loguje",
+      "servicenowSignInBasic": "Nazwa użytkownika i hasło",
+      "servicenowSignInApiKey": "Klucz API",
+      "servicenowPickSecret": "Wybierz sekret",
+      "servicenowSecretHelp": "Wybierz sekret z sekcji Sekrety i zmienne. Jego wartość nigdy nie jest tutaj pokazywana.",
+      "servicenowSecretRequired": "Wybierz sekret.",
+      "servicenowUsernameColon": "Nazwa użytkownika nie może zawierać dwukropka (:).",
+      "servicenowPlainPassword": "Hasło jest przechowywane w postaci jawnej. Wybierz sekret, aby je chronić.",
       "usernameRequired": "Nazwa użytkownika jest wymagana",
       "passwordRequired": "Hasło jest wymagane",
       "emailRecipients": "Adresy e-mail odbiorców",
@@ -35474,6 +35488,7 @@
       "worked": "Zadziałało",
       "noChange": "Brak zmian",
       "cantFix": "Nie można naprawić za pomocą tych MCP",
+      "plansRefused": "Plany nie przeszły weryfikacji OpenObserve",
       "notNeeded": "Nie jest już potrzebne",
       "worse": "Gorzej",
       "declined": "Odrzucone",
@@ -35487,8 +35502,7 @@
       "done": "Gotowe",
       "held": "Wstrzymane",
       "notRun": "Nie uruchomiono",
-      "superseded": "Zastąpione",
-      "plansRefused": "Plany nie przeszły weryfikacji OpenObserve"
+      "superseded": "Zastąpione"
     },
     "subtitle": "Wpisz, co ma zostać wykonane. Analizuje, pyta przed jakąkolwiek zmianą, kontynuuje i sprawdza.",
     "tabs": {
@@ -35610,17 +35624,17 @@
         "checkedAt": "Sprawdzono o {time}",
         "endedAt": "Zakończono o {time}",
         "error": "Uruchomienie zgłosiło błąd: {reason}",
-        "causeFound": "Przyczyna znaleziona przez agenta: {cause}",
-        "refusedReason": "Dlaczego ostatni plan został odrzucony: {reason}"
+        "refusedReason": "Dlaczego ostatni plan został odrzucony: {reason}",
+        "causeFound": "Przyczyna znaleziona przez agenta: {cause}"
       },
       "timeline": {
         "title": "Oś czasu",
         "planned": "Agent zaproponował plan",
+        "plannedNoOption": "Agent nie zaproponował żadnej zmiany",
         "optionBand": "{title} ({band})",
         "correctionOn": "Korekta wysłana przez {name} dla {option}: {kind}",
         "notFixedOn": "{option} nie naprawiło tego: {note}",
-        "attemptEnded": "Zakończono: {result}",
-        "plannedNoOption": "Agent nie zaproponował żadnej zmiany"
+        "attemptEnded": "Zakończono: {result}"
       },
       "evidence": {
         "started": "Rozpoczęte przez {name}",
@@ -38010,6 +38024,8 @@
       "historyUnavailable": "Historia niedostępna",
       "keepsAnswering": "„{title}” nadal odpowiada",
       "loadToContinue": "Wczytaj czat, aby kontynuować",
+      "autoresolveRun": "Ten czat to uruchomienie AutoResolve. Śledź je lub odpowiadaj na stronie uruchomienia.",
+      "openAutoresolveRun": "Otwórz uruchomienie",
       "newAnnounce": "Nowy czat",
       "newChat": "Nowy czat",
       "alreadyNew": "Ten czat jest już nowy",
@@ -38039,8 +38055,6 @@
         "newChat": "Nowy czat",
         "openAs": "Otwórz jako"
       },
-      "autoresolveRun": "Ten czat to uruchomienie AutoResolve. Śledź je lub odpowiadaj na stronie uruchomienia.",
-      "openAutoresolveRun": "Otwórz uruchomienie",
       "copyForAgent": "Kopiuj dla agenta kodującego",
       "copyForAgentBusy": "Poczekaj, aż odpowiedź się zakończy"
     },
@@ -39389,6 +39403,7 @@
       "emptyFgaOff": "Gdy szczegółowy dostęp jest wyłączony, tylko administratorzy organizacji mogą używać sekretów"
     },
     "consumer": {
+      "bindCheckFailed": "Nie udało się sprawdzić wybranego sekretu, więc nic nie zostało zapisane. Spróbuj ponownie.",
       "needsPin": "{name} wymaga przypięcia do hosta",
       "required": "Wymagane",
       "pinTo": "Przypnij do",

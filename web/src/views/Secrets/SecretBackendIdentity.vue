@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- What the tenant must trust (X2): read-only; ids here are not secret. -->
+<!-- What the tenant must trust: read-only; ids here are not secret. -->
 <template>
   <div
     class="border-border-default rounded-default flex flex-col gap-2 border p-3"
@@ -85,7 +85,7 @@ const identity = useQuery(() =>
 );
 const data = computed(() => identity.data.value);
 
-// While a rotation is pending the tenant must trust both roles; after the switch, one (R13-17).
+// While a rotation is pending the tenant must trust both roles; after the switch, one.
 const principals = computed(() => {
   const d = data.value;
   if (!d) return [];

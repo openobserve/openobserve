@@ -73,13 +73,11 @@ impl Limits {
         self.capacity.try_acquire().map_err(|_| THROTTLED)
     }
 
-    /// `reached` runs before each provider call, never for an attempt refused locally.
     pub(super) async fn fetch(
         &self,
         provider: &dyn ExternalSecretBackend,
         pointer: &Pointer,
         identity: &ResolvedIdentity,
-        mut reached: impl FnMut(),
     ) -> Result<SecretValue, FetchError> {
         let budget = FetchBudget::default();
         let deadline = Deadline::now() + budget.fetch_timeout;
@@ -89,7 +87,6 @@ impl Limits {
                 .map_err(|_| THROTTLED)?
                 .map_err(|_| THROTTLED)?;
             self.bucket.lock().start(Instant::now())?;
-            reached();
             let result = timeout_at(deadline, provider.fetch(pointer, identity, &budget))
                 .await
                 .unwrap_or(Err(TIMEOUT))
@@ -111,18 +108,6 @@ impl Limits {
             tokio::time::sleep(delay).await;
         }
         unreachable!("the final attempt returns its result")
-    }
-
-    #[cfg(test)]
-    pub(super) fn open_circuit(&self) {
-        self.bucket.lock().open_until = Some(Instant::now() + COOLDOWN);
-    }
-
-    #[cfg(test)]
-    pub(super) fn fill_queue(&self) -> SemaphorePermit<'_> {
-        self.capacity
-            .try_acquire_many((CONCURRENT + WAITING) as u32)
-            .unwrap()
     }
 }
 
@@ -271,7 +256,7 @@ mod tests {
         for _ in 0..(CONCURRENT + WAITING) {
             let mut fill = Box::pin(async {
                 let _permit = limits.enter()?;
-                limits.fetch(&provider, &pointer, &identity, || {}).await
+                limits.fetch(&provider, &pointer, &identity).await
             });
             assert!(futures::poll!(&mut fill).is_pending());
             pending.push(fill);
@@ -333,12 +318,7 @@ mod tests {
         };
         let started = Deadline::now();
         let limits = Limits::new(Instant::now());
-        assert!(
-            limits
-                .fetch(&short, &pointer, &identity, || {})
-                .await
-                .is_ok()
-        );
+        assert!(limits.fetch(&short, &pointer, &identity).await.is_ok());
         assert!(started.elapsed() >= Duration::from_secs(3));
 
         let long = Throttling {
@@ -347,7 +327,7 @@ mod tests {
         };
         let started = Deadline::now();
         let result = Limits::new(Instant::now())
-            .fetch(&long, &pointer, &identity, || {})
+            .fetch(&long, &pointer, &identity)
             .await;
         assert_eq!(
             result.unwrap_err().retry_after(),

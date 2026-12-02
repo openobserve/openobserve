@@ -69,7 +69,7 @@ const mountAuth = (check: BrowserCheck) =>
 const lastCheck = (w: ReturnType<typeof mountAuth>) =>
   w.emitted("update:check")!.at(-1)![0] as BrowserCheck;
 
-describe("browser check write-only rows (U5b)", () => {
+describe("browser check write-only rows", () => {
   it("shows a kept browser secret and cookie as Set by who, with no value", () => {
     const w = mountAuth(browserCheck());
     const secret = w.find(sel("synthetics-check-auth-network-browser-secret-0-kept"));
@@ -114,7 +114,7 @@ describe("browser check write-only rows (U5b)", () => {
   });
 });
 
-describe("browser step values (U5b, D269)", () => {
+describe("browser step values", () => {
   const renderStep = (step: Partial<BrowserStep>) =>
     mount(BrowserJourneyStepEditor, {
       props: {

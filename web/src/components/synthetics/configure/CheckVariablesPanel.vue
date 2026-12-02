@@ -167,7 +167,7 @@ const editingKeptKey = computed(() => {
   return v && isKept(props.check, key) ? key : null;
 });
 
-/** A kept secure value can't be renamed or made readable without typing it again (V39). */
+/** A kept secure value can't be renamed or made readable without typing it again. */
 const draftValueError = computed<I18nText | undefined>(() => {
   if (!editingKeptKey.value || draft.value.value) return undefined;
   const original = variables.value[editingIndex.value!];

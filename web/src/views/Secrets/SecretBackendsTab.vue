@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- Backends tab (X1, X5): external stores this org reads secrets from; values never copied. -->
+<!-- Backends tab: external stores this org reads secrets from; values never copied. -->
 <template>
   <div class="bg-card-glass-bg h-full min-h-0 overflow-hidden" data-test="secret-backends-tab">
     <OTable

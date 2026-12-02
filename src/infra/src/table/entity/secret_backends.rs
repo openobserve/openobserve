@@ -34,8 +34,6 @@ pub struct Model {
     pub credential_rev: String,
     pub state: String,
     pub backend_rev: String,
-    pub ttl_secs: i32,
-    pub stale_max_secs: i32,
     pub created_by: String,
     pub updated_by: String,
     pub created_at: i64,

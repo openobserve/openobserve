@@ -24,7 +24,6 @@ export class SecretsPage {
     this.page = page;
     this.locators = {
       newButton: '[data-test="secrets-page-new-btn"]',
-      table: '[data-test="secrets-page-table"]',
       searchField: '[data-test="secrets-page-search-field"]',
       showDeleted: '[data-test="secrets-page-show-deleted"]',
       tabVariable: '[data-test="secrets-page-tab-variable"]',
@@ -52,16 +51,13 @@ export class SecretsPage {
       purgeDialog: '[data-test="secret-purge-dialog"]',
       purgeName: '[data-test="secret-purge-name-field"]',
       purgeConfirm: '[data-test="secret-purge-confirm"]',
-      policyTab: '[data-test="secret-policy-tab"]',
       policyHosts: '[data-test="secret-policy-hosts"]',
       policySave: '[data-test="secret-policy-save"]',
       policyPinReason: '[data-test="secret-policy-pin-reason-field"]',
       policyAnyHostWarning: '[data-test="secret-policy-any-host-warning"]',
-      accessTab: '[data-test="secret-access-tab"]',
       accessRoleSelect: '[data-test="secret-access-role-select"]',
       accessAddRole: '[data-test="secret-access-add-role"]',
       accessSave: '[data-test="secret-access-save"]',
-      usageTab: '[data-test="secret-usage-tab"]',
       refusal: '[data-test="secret-save-refusal"]',
       refusalCode: '[data-test="secret-save-refusal-code"]',
       refusalUsage: '[data-test="secret-save-refusal-usage"]',
@@ -74,9 +70,6 @@ export class SecretsPage {
   }
   createType(type) {
     return `[data-test="secret-create-type-${type}"]`;
-  }
-  valueRow(env = '_org') {
-    return this.page.locator(`[data-test="secret-value-row-${env}"]`);
   }
   valueStatus(env = '_org') {
     return this.page.locator(`[data-test="secret-value-row-${env}-status"]`);

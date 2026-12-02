@@ -38,10 +38,8 @@ export class SecretConsumersPage {
       checkUrlError: '[data-test="synthetics-check-details-url-input-error"]',
       checkSave: '[data-test="synthetics-create-save-btn"]',
       toolsetSave: '[data-test="ai-toolset-save-btn"]',
-      toolsetCliNoSecrets: '[data-test="ai-toolset-cli-no-secrets"]',
       toolsetAutomation: '[data-test="ai-toolset-automation"]',
       locationSetupButton: '[data-test="synthetics-private-location-detail-setup-btn"]',
-      setupDrawer: '[data-test="synthetics-agent-setup-drawer"]',
       setupInstallCmd: '[data-test="synthetics-agent-setup-install-cmd"]',
       setupTokenSelect: '[data-test="synthetics-agent-setup-token-select"]',
       setupInsertToken: '[data-test="synthetics-agent-setup-insert-token"]',
@@ -65,14 +63,8 @@ export class SecretConsumersPage {
   pickerItem(name) {
     return this.page.locator(`[data-test="secret-picker-item-${name}"]`);
   }
-  checkHeaderValue(i) {
-    return this.page.locator(`[data-test="synthetics-check-http-header-value-${i}"]`);
-  }
   checkHeaderReplace(i) {
     return this.page.locator(`[data-test="synthetics-check-http-header-value-${i}-replace"]`);
-  }
-  checkHeaderPicker(i) {
-    return this.page.locator(`[data-test="synthetics-check-http-header-${i}-secret-picker-trigger"]`);
   }
   toolsetHeaderKey(i) {
     return this.page.locator(`[data-test="ai-toolset-header-${i}-key-field"]`);

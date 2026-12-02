@@ -84,6 +84,15 @@ pub fn platform_of(dest_type: &DestinationType) -> Option<Platform> {
     }
 }
 
+/// The platform name that keys a destination's metadata slots in the secret-ref grammar. [pure]
+pub fn metadata_slot_platform(dest_type: &DestinationType) -> &'static str {
+    match platform_of(dest_type) {
+        Some(Platform::PagerDuty) => "pagerduty",
+        Some(Platform::ServiceNow) => "servicenow",
+        Some(Platform::Opsgenie) | None => "",
+    }
+}
+
 /// Overwrites, routing key included: a template's own key would page and then never resolve.
 pub fn stamp_key(
     platform: Platform,
@@ -347,7 +356,8 @@ async fn request_for(
         return Err(SendError::RedirectRefused(status).into());
     }
     if !status.is_success() {
-        return Err(PlatformRejected { status, body: None }.into());
+        let rejected = PlatformRejected { status, body: None }.into();
+        return Err(attempt.explain(rejected, status, resp.headers()));
     }
     let sys_ids = if lookup {
         let text = resp.text().await.map_err(|e| attempt.transport_error(e))?;

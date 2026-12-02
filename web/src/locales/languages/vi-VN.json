@@ -8791,6 +8791,12 @@
     "promqlSeriesLimitTooltip": "Số chuỗi dữ liệu tối đa được vẽ cho mỗi truy vấn. Các chuỗi dữ liệu thừa sẽ bị loại bỏ và panel cho biết số lượng được hiển thị. Giới hạn {max} của máy chủ vẫn được áp dụng.",
     "stepValueTooltipInfo": "Nếu không được chỉ định, giá trị bước từ Cấu hình panel sẽ được sử dụng.",
     "stepValueExample": "Ví dụ: {example}",
+    "trellisYAxisScale": "Thang trục Y của Trellis",
+    "trellisYAxisScaleShared": "Dùng chung",
+    "trellisYAxisScaleIndependent": "Độc lập",
+    "trellisYAxisScaleAutoTooltip": "Tự động: hiện giống như Dùng chung.",
+    "trellisYAxisScaleSharedTooltip": "Dùng chung: mọi biểu đồ dùng cùng một khoảng Y, để bạn so sánh độ lớn giữa các biểu đồ.",
+    "trellisYAxisScaleIndependentTooltip": "Độc lập: mỗi biểu đồ tự khớp với dữ liệu của nó và hiển thị nhãn trục Y riêng.",
     "groupMultiYAxisTrellis": "Nhóm nhiều trục Y cho trellis",
     "groupMultiYAxisTrellisTooltipTitle": "Nhóm nhiều trục Y cho trellis",
     "groupMultiYAxisTrellisTooltipEnabled": "Đã bật: Nhóm tất cả các chỉ số trục Y cho cùng một giá trị phân tách thành một biểu đồ trellis duy nhất",
@@ -14067,6 +14073,14 @@
       "servicenowAssignmentGroupHelp": "Nhóm để phân công sự cố (ví dụ: IT Operations)",
       "servicenowResolutionCode": "Mã giải quyết (tùy chọn)",
       "servicenowResolutionCodeHelp": "Phải khớp với một mã giải quyết hợp lệ trên ServiceNow instance của bạn. Được dùng khi OpenObserve giải quyết sự cố. Mặc định là Solved (Permanently).",
+      "servicenowSignIn": "OpenObserve đăng nhập như thế nào",
+      "servicenowSignInBasic": "Tên người dùng và mật khẩu",
+      "servicenowSignInApiKey": "Khóa API",
+      "servicenowPickSecret": "Chọn một secret",
+      "servicenowSecretHelp": "Chọn một secret từ Secrets & variables. Giá trị của nó không bao giờ được hiển thị ở đây.",
+      "servicenowSecretRequired": "Chọn một secret.",
+      "servicenowUsernameColon": "Tên người dùng không được chứa dấu hai chấm (:).",
+      "servicenowPlainPassword": "Mật khẩu được lưu ở dạng văn bản thuần. Hãy chọn một secret để bảo vệ nó.",
       "usernameRequired": "Tên người dùng là bắt buộc",
       "passwordRequired": "Mật khẩu là bắt buộc",
       "emailRecipients": "Địa chỉ email người nhận",
@@ -35474,6 +35488,7 @@
       "worked": "Có hiệu quả",
       "noChange": "Không thay đổi",
       "cantFix": "Không thể khắc phục với các MCP này",
+      "plansRefused": "Các kế hoạch không vượt qua kiểm tra của OpenObserve",
       "notNeeded": "Không còn cần thiết",
       "worse": "Tệ hơn",
       "declined": "Đã từ chối",
@@ -35487,8 +35502,7 @@
       "done": "Hoàn tất",
       "held": "Tạm giữ",
       "notRun": "Chưa chạy",
-      "superseded": "Đã bị thay thế",
-      "plansRefused": "Các kế hoạch không vượt qua kiểm tra của OpenObserve"
+      "superseded": "Đã bị thay thế"
     },
     "subtitle": "Nhập việc bạn muốn hoàn thành. Công cụ sẽ điều tra, hỏi trước khi thực hiện bất kỳ thay đổi nào, rồi tiếp tục và kiểm tra.",
     "tabs": {
@@ -35610,17 +35624,17 @@
         "checkedAt": "Đã kiểm tra lúc {time}",
         "endedAt": "Kết thúc lúc {time}",
         "error": "Lượt chạy báo lỗi: {reason}",
-        "causeFound": "Nguyên nhân do tác nhân phát hiện: {cause}",
-        "refusedReason": "Lý do kế hoạch cuối cùng bị từ chối: {reason}"
+        "refusedReason": "Lý do kế hoạch cuối cùng bị từ chối: {reason}",
+        "causeFound": "Nguyên nhân do tác nhân phát hiện: {cause}"
       },
       "timeline": {
         "title": "Dòng thời gian",
         "planned": "Agent đã đề xuất một kế hoạch",
+        "plannedNoOption": "Tác nhân không đề xuất thay đổi nào",
         "optionBand": "{title} ({band})",
         "correctionOn": "Bản sửa do {name} gửi cho {option}: {kind}",
         "notFixedOn": "{option} đã không khắc phục được: {note}",
-        "attemptEnded": "Kết thúc: {result}",
-        "plannedNoOption": "Tác nhân không đề xuất thay đổi nào"
+        "attemptEnded": "Kết thúc: {result}"
       },
       "evidence": {
         "started": "Bắt đầu bởi {name}",
@@ -38010,6 +38024,8 @@
       "historyUnavailable": "Lịch sử không khả dụng",
       "keepsAnswering": "“{title}” vẫn đang trả lời",
       "loadToContinue": "Tải cuộc trò chuyện để tiếp tục",
+      "autoresolveRun": "Cuộc trò chuyện này là một lượt chạy AutoResolve. Hãy theo dõi hoặc trả lời trên trang lượt chạy.",
+      "openAutoresolveRun": "Mở lượt chạy",
       "newAnnounce": "Cuộc trò chuyện mới",
       "newChat": "Cuộc trò chuyện mới",
       "alreadyNew": "Cuộc trò chuyện này vốn đã mới",
@@ -38039,8 +38055,6 @@
         "newChat": "Cuộc trò chuyện mới",
         "openAs": "Mở dưới dạng"
       },
-      "autoresolveRun": "Cuộc trò chuyện này là một lượt chạy AutoResolve. Hãy theo dõi hoặc trả lời trên trang lượt chạy.",
-      "openAutoresolveRun": "Mở lượt chạy",
       "copyForAgent": "Sao chép cho tác tử lập trình",
       "copyForAgentBusy": "Hãy chờ câu trả lời hoàn tất"
     },
@@ -39389,6 +39403,7 @@
       "emptyFgaOff": "Chỉ quản trị viên tổ chức có thể sử dụng bí mật khi phân quyền chi tiết đang tắt"
     },
     "consumer": {
+      "bindCheckFailed": "Không thể kiểm tra secret đã chọn nên không có gì được lưu. Hãy thử lại.",
       "needsPin": "{name} cần được ghim vào máy chủ",
       "required": "Bắt buộc",
       "pinTo": "Ghim vào",

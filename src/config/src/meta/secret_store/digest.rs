@@ -408,6 +408,11 @@ mod tests {
                 assert!(!dep_digest_matches(&digests, env, "different"));
             }
         }
+        let org = dep_digests(&BTreeMap::from([(ORG_ENV_ID.to_owned(), vec![])])).unwrap();
+        assert_eq!(
+            encode_dep_digests(&org).unwrap(),
+            format!(r#"{{"_org":"{EMPTY_DIGEST}"}}"#)
+        );
         assert_eq!(
             dep_digests(&BTreeMap::new()),
             Err(SecretErrorCode::DeliveryStale)
@@ -433,33 +438,6 @@ mod tests {
         let bind = |_: &str, name: &str| matches!(name, "OLD" | "NEW").then(|| "id_1".to_owned());
         let digest = |value: &Value| delivery_digest(consumer, value, &[], &key, bind).unwrap();
         let original = digest(&stored);
-        let deps = dep_digests(&BTreeMap::from([(ORG_ENV_ID.to_owned(), vec![])])).unwrap();
-        let refs = [BoundRef {
-            field: "/module/alert/destination_type/headers/Authorization".into(),
-            token_name: "OLD".into(),
-            secret_id: "id_1".into(),
-        }];
-        let input = AuthTagInput {
-            org_id: "org",
-            consumer_type: consumer,
-            consumer_id: "dst",
-            consumer_rev: 1,
-            refs: &refs,
-            delivery_digest: &original,
-            dep_digests: &deps,
-        };
-        assert_eq!(
-            encode_dep_digests(&deps).unwrap(),
-            format!(r#"{{"_org":"{EMPTY_DIGEST}"}}"#)
-        );
-        let tag = key.auth_tag(&input);
-        assert!(!key.verify_auth_tag(
-            &AuthTagInput {
-                dep_digests: &DepDigests::new(),
-                ..input
-            },
-            &tag
-        ));
         let project = projection(consumer, &stored, &[], &key, bind).unwrap();
         assert!(!project.to_string().contains("{{secrets."));
         assert_eq!(

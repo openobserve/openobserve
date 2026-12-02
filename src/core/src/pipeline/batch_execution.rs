@@ -636,6 +636,7 @@ impl ExecutablePipeline {
                 status_only_http_errors: false,
                 cancel: None,
                 flatten_records: true, // ingest depends on flattened records
+                ingest_other_types: self.is_realtime,
             };
             let channels = ProcessChannels {
                 receiver: node_receiver,
@@ -825,8 +826,7 @@ impl ExecutablePipeline {
             .await;
         }
 
-        // Cross-type leaf nodes ingest directly via ingestion_service inside process_node,
-        // so results here only contain same-type records for the caller to handle.
+        // A realtime run's leaf of another stream type ingests its rows inside process_node.
         Ok(results)
     }
 
@@ -929,6 +929,7 @@ impl ExecutablePipeline {
                 cancel: options.cancel.clone(),
                 flatten_records: false,
                 source_stream_name: "system_workflow_trigger".to_string(),
+                ingest_other_types: true,
             };
             let channels = ProcessChannels {
                 receiver: node_receiver,
@@ -1274,6 +1275,9 @@ struct ProcessMetadata {
     /// Ingest flattens so conditions can index a flat row; a workflow's event shape is a
     /// user-facing contract, so it is preserved and columns are resolved against it.
     flatten_records: bool,
+    /// A realtime caller writes only its own stream type; a scheduled caller writes every
+    /// destination with the node's meta (enrichment `append_data`), so it gets all rows back.
+    ingest_other_types: bool,
 }
 
 #[allow(clippy::type_complexity)]
@@ -2674,7 +2678,7 @@ async fn process_stream_node(
         // leaf node: `result_sender` guaranteed to be Some()
         let result_sender = channels.result_sender.unwrap();
         let is_cross_type = stream_params.stream_type != metadata.source_stream_type;
-        // For cross-type destinations, collect records to ingest directly
+        let ingest_here = is_cross_type && metadata.ingest_other_types;
         let mut cross_type_records: Vec<Value> = Vec::new();
 
         while let Some(pipeline_item) = channels.receiver.recv().await {
@@ -2794,11 +2798,9 @@ async fn process_stream_node(
                 continue;
             }
 
-            if is_cross_type {
-                // Cross-type: collect for direct ingestion
+            if ingest_here {
                 cross_type_records.push(record);
             } else {
-                // Same-type: send via result_sender for caller to handle
                 if let Err(send_err) = result_sender.send((idx, destination_stream, record)).await {
                     log::error!(
                         "[Pipeline] {} [inv={inv_id}]: LeafNode errors sending result for collection caused by: {send_err}",
@@ -2812,7 +2814,7 @@ async fn process_stream_node(
 
         // For cross-type destinations, spawn ingestion as background task
         // so it doesn't block the primary pipeline path
-        if is_cross_type && !cross_type_records.is_empty() {
+        if !cross_type_records.is_empty() {
             let record_count = cross_type_records.len();
             let dest_stream_type = stream_params.stream_type.to_string();
             let dest_stream_name = stream_params.stream_name.to_string();
@@ -3543,6 +3545,7 @@ mod tests {
             status_only_http_errors: false,
             cancel: None,
             flatten_records: true,
+            ingest_other_types: true,
         };
         let (input_tx, input_rx) = tokio::sync::mpsc::channel(1);
         let (child_tx, mut child_rx) = tokio::sync::mpsc::channel(1);
@@ -4113,6 +4116,7 @@ mod tests {
             status_only_http_errors: false,
             cancel: None,
             flatten_records: true,
+            ingest_other_types: true,
         }
     }
 
@@ -4476,6 +4480,64 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn test_a_scheduled_run_returns_another_types_rows_to_its_caller() {
+        let table = StreamParams::new("org-1", "lookup", StreamType::EnrichmentTables);
+        let source = NodeData::Query(config::meta::pipeline::components::DerivedStream {
+            org_id: "org-1".to_string(),
+            stream_type: StreamType::Logs,
+            ..Default::default()
+        });
+        let node_map = HashMap::from([
+            (
+                "query".to_string(),
+                ExecutableNode {
+                    id: "query".to_string(),
+                    node_data: source,
+                    children: vec!["table".to_string()],
+                    is_disabled: false,
+                },
+            ),
+            (
+                "table".to_string(),
+                ExecutableNode {
+                    id: "table".to_string(),
+                    node_data: NodeData::Stream(table.clone()),
+                    children: Vec::new(),
+                    is_disabled: false,
+                },
+            ),
+        ]);
+        let pipeline = ExecutablePipeline {
+            id: "pipe-1".to_string(),
+            version: 0,
+            name: "to-table".to_string(),
+            is_realtime: false,
+            source_node_id: "query".to_string(),
+            sorted_nodes: vec!["query".to_string(), "table".to_string()],
+            function_map: HashMap::new(),
+            node_map,
+            handle_children: HashMap::new(),
+            kind: PipelineKind::User,
+        };
+        let records = vec![
+            json::json!({"_timestamp": 1, "user": "a"}),
+            json::json!({"_timestamp": 2, "user": "b"}),
+        ];
+
+        let results = pipeline
+            .process_batch("org-1", records.clone(), None)
+            .await
+            .unwrap();
+
+        // The scheduler writes these with the node's meta, so `append_data` is honoured.
+        let rows: Vec<Value> = results
+            .get(&table)
+            .map(|rows| rows.iter().map(|(_, row)| row.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(rows, records);
+    }
+
     // --- new_from_workflow trigger-node selection ---
 
     fn test_workflow(nodes: Vec<Node>, edges: Vec<Edge>) -> Workflow {
@@ -4585,6 +4647,7 @@ mod tests {
             status_only_http_errors: false,
             cancel: None,
             flatten_records: false,
+            ingest_other_types: true,
         }
     }
 
