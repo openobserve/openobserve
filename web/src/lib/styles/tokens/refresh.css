@@ -708,6 +708,12 @@
     padding-inline-start: 0.25rem;
   }
 }
+/* The row fill stops 10px short of the panel's left edge, as it does on the right; the chevron then lines up with the group heading text. */
+:root .o-field-row {
+  margin-inline-start: calc(0.625rem - var(--spacing-page-edge));
+  width: calc(100% + var(--spacing-page-edge) + var(--spacing-page-edge) - 0.625rem);
+  padding-inline-start: calc(0.625rem + 0.25rem);
+}
 /* The collapsible trigger under a field row paints its own accent hover; the row owns its fill, so the trigger stays clear and a translucent selected fill is not tinted by it. */
 :root:not(.dark) .field-expansion-item {
   --color-collapsible-trigger-hover-bg: transparent;
