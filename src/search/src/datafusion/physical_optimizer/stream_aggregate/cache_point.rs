@@ -238,7 +238,10 @@ pub(crate) mod tests {
     };
 
     use super::*;
-    use crate::{datafusion::context::SearchContextBuilder, sql::Sql};
+    use crate::{
+        datafusion::{context::SearchContextBuilder, datasource::empty_table::NewEmptyTable},
+        sql::Sql,
+    };
 
     const INT_COLUMNS: [&str; 24] = [
         "_timestamp",
@@ -314,8 +317,8 @@ pub(crate) mod tests {
         Arc::new(Schema::new(ints.chain(strs).collect::<Vec<_>>()))
     }
 
-    fn admission_sql() -> Arc<Sql> {
-        Arc::new(Sql {
+    async fn search_ctx() -> SessionContext {
+        let sql = Arc::new(Sql {
             sql: String::new(),
             is_complex: true,
             org_id: "default".to_string(),
@@ -336,21 +339,18 @@ pub(crate) mod tests {
             histogram_offset: Some(0),
             sorted_by_time: false,
             raw_streams: Default::default(),
-        })
+        });
+        SearchContextBuilder::new()
+            .build(&Request::default(), &sql)
+            .await
+            .unwrap()
     }
 
     pub(crate) async fn admission_ctx() -> SessionContext {
-        let ctx = SearchContextBuilder::new()
-            .build(&Request::default(), &admission_sql())
-            .await
-            .unwrap();
+        let ctx = search_ctx().await;
         let partitions = ctx.state().config().target_partitions();
         for table in TABLES {
-            let table_scan = crate::datafusion::datasource::empty_table::NewEmptyTable::new(
-                table,
-                wide_schema(),
-            )
-            .with_partitions(partitions);
+            let table_scan = NewEmptyTable::new(table, wide_schema()).with_partitions(partitions);
             ctx.register_table(table, Arc::new(table_scan)).unwrap();
         }
         ctx
@@ -376,6 +376,38 @@ pub(crate) mod tests {
     pub(crate) async fn physical_plan(ctx: &SessionContext, sql: &str) -> Arc<dyn ExecutionPlan> {
         let plan = ctx.state().create_logical_plan(sql).await.unwrap();
         ctx.state().create_physical_plan(&plan).await.unwrap()
+    }
+
+    fn rebuild(
+        aggregate: &AggregateExec,
+        mode: AggregateMode,
+        input: Arc<dyn ExecutionPlan>,
+    ) -> AggregateExec {
+        AggregateExec::try_new(
+            mode,
+            aggregate.group_expr().clone(),
+            aggregate.aggr_expr().to_vec(),
+            aggregate.filter_expr().to_vec(),
+            input,
+            aggregate.input_schema(),
+        )
+        .unwrap()
+    }
+
+    fn replace_node(
+        plan: Arc<dyn ExecutionPlan>,
+        target: &Arc<dyn ExecutionPlan>,
+        replacement: Arc<dyn ExecutionPlan>,
+    ) -> Arc<dyn ExecutionPlan> {
+        plan.transform_up(|node| {
+            Ok(if Arc::ptr_eq(&node, target) {
+                Transformed::yes(Arc::clone(&replacement))
+            } else {
+                Transformed::no(node)
+            })
+        })
+        .unwrap()
+        .data
     }
 
     #[tokio::test]
@@ -491,28 +523,9 @@ pub(crate) mod tests {
         let plan = physical_plan(&ctx, "SELECT region, count(*) FROM sales GROUP BY region").await;
         let partial_node = find_cache_point(&plan).unwrap().node;
         let partial = partial_node.downcast_ref::<AggregateExec>().unwrap();
-        let single: Arc<dyn ExecutionPlan> = Arc::new(
-            AggregateExec::try_new(
-                AggregateMode::Single,
-                partial.group_expr().clone(),
-                partial.aggr_expr().to_vec(),
-                partial.filter_expr().to_vec(),
-                Arc::clone(partial.input()),
-                partial.input_schema(),
-            )
-            .unwrap(),
-        );
+        let single = rebuild(partial, AggregateMode::Single, Arc::clone(partial.input()));
         // Keeps the Final above, so only the mode check can reject the plan.
-        let plan = plan
-            .transform_up(|node| {
-                if Arc::ptr_eq(&node, &partial_node) {
-                    Ok(Transformed::yes(Arc::clone(&single)))
-                } else {
-                    Ok(Transformed::no(node))
-                }
-            })
-            .unwrap()
-            .data;
+        let plan = replace_node(plan, &partial_node, Arc::new(single));
         let mut modes = vec![];
         plan.apply(|node| {
             if let Some(aggregate) = node.downcast_ref::<AggregateExec>() {
@@ -531,11 +544,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn test_cache_point_rejects_an_exchange_below_the_partial() {
         let ctx = admission_ctx().await;
-        let table = crate::datafusion::datasource::empty_table::NewEmptyTable::new(
-            "one_partition",
-            wide_schema(),
-        )
-        .with_partitions(1);
+        let table = NewEmptyTable::new("one_partition", wide_schema()).with_partitions(1);
         ctx.register_table("one_partition", Arc::new(table))
             .unwrap();
         let plan = physical_plan(
@@ -569,35 +578,15 @@ pub(crate) mod tests {
         let sorted_input = Arc::new(
             SortExec::new(ordering, Arc::clone(partial.input())).with_preserve_partitioning(true),
         );
-        let partial = Arc::new(
-            AggregateExec::try_new(
-                AggregateMode::Partial,
-                partial.group_expr().clone(),
-                partial.aggr_expr().to_vec(),
-                partial.filter_expr().to_vec(),
-                sorted_input,
-                partial.input_schema(),
-            )
-            .unwrap(),
-        );
+        let partial = Arc::new(rebuild(partial, AggregateMode::Partial, sorted_input));
         let final_aggregate = &point.final_aggregate;
+        let partitioning = final_aggregate.input().output_partitioning().clone();
         let exchange = Arc::new(
-            RepartitionExec::try_new(
-                partial,
-                final_aggregate.input().output_partitioning().clone(),
-            )
-            .unwrap()
-            .with_preserve_order(),
+            RepartitionExec::try_new(partial, partitioning)
+                .unwrap()
+                .with_preserve_order(),
         );
-        let sorted_final = AggregateExec::try_new(
-            *final_aggregate.mode(),
-            final_aggregate.group_expr().clone(),
-            final_aggregate.aggr_expr().to_vec(),
-            final_aggregate.filter_expr().to_vec(),
-            exchange,
-            final_aggregate.input_schema(),
-        )
-        .unwrap();
+        let sorted_final = rebuild(final_aggregate, *final_aggregate.mode(), exchange);
         assert_ne!(
             sorted_final.group_clustering_mode(),
             &GroupClusteringMode::None
@@ -616,35 +605,22 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn test_time_dependent_functions_reject_and_other_stable_functions_accept() {
-        let cases = [
-            (
-                "SELECT region, count(*) FROM sales WHERE _timestamp > to_unixtime(now()) GROUP BY region",
-                false,
-            ),
-            (
-                "SELECT region, count(*) FROM sales WHERE _timestamp > to_unixtime(current_timestamp) GROUP BY region",
-                false,
-            ),
-            (
-                "SELECT region, count(*) * random() FROM sales GROUP BY region",
-                false,
-            ),
-            (
-                "SELECT region, count(*) FROM sales WHERE str_match(region, 'eu') GROUP BY region",
-                true,
-            ),
-            (
-                "SELECT region, count(*) FROM sales WHERE re_match(region, 'eu.*') GROUP BY region",
-                true,
-            ),
-            (
-                "SELECT region, count(*) FROM sales WHERE _timestamp > 0 GROUP BY region",
-                true,
-            ),
-            ("SELECT region, count(*) FROM sales GROUP BY region", true),
-        ];
-        for (sql, admitted) in cases {
-            assert_eq!(admit(sql).await.is_some(), admitted, "{sql}");
+        for filter in [
+            "_timestamp > to_unixtime(now())",
+            "_timestamp > to_unixtime(current_timestamp)",
+            "region > CAST(random() AS VARCHAR)",
+        ] {
+            let sql = format!("SELECT region, count(*) FROM sales WHERE {filter} GROUP BY region");
+            assert!(admit(&sql).await.is_none(), "{sql}");
+        }
+        for filter in [
+            "str_match(region, 'eu')",
+            "re_match(region, 'eu.*')",
+            "_timestamp > 0",
+            "true",
+        ] {
+            let sql = format!("SELECT region, count(*) FROM sales WHERE {filter} GROUP BY region");
+            assert!(admit(&sql).await.is_some(), "{sql}");
         }
     }
 
@@ -670,29 +646,23 @@ pub(crate) mod tests {
         assert!(point.group_by_fields.is_empty());
     }
 
-    fn segment_batch(rows: &[(i64, &str, &str)]) -> RecordBatch {
-        let schema = Arc::new(Schema::new(vec![
-            Field::new("_timestamp", DataType::Int64, false),
-            Field::new("userid", DataType::Utf8, true),
-            Field::new("event", DataType::Utf8, true),
-        ]));
-        RecordBatch::try_new(
-            schema,
-            vec![
-                Arc::new(Int64Array::from_iter_values(rows.iter().map(|r| r.0))),
-                Arc::new(StringArray::from_iter_values(rows.iter().map(|r| r.1))),
-                Arc::new(StringArray::from_iter_values(rows.iter().map(|r| r.2))),
-            ],
-        )
-        .unwrap()
-    }
-
     async fn segment_ctx(rows: &[(i64, &str, &str)]) -> SessionContext {
-        let ctx = SearchContextBuilder::new()
-            .build(&Request::default(), &admission_sql())
-            .await
-            .unwrap();
-        let batch = segment_batch(rows);
+        let ctx = search_ctx().await;
+        let batch = RecordBatch::try_from_iter([
+            (
+                "_timestamp",
+                Arc::new(Int64Array::from_iter_values(rows.iter().map(|r| r.0))) as _,
+            ),
+            (
+                "userid",
+                Arc::new(StringArray::from_iter_values(rows.iter().map(|r| r.1))) as _,
+            ),
+            (
+                "event",
+                Arc::new(StringArray::from_iter_values(rows.iter().map(|r| r.2))) as _,
+            ),
+        ])
+        .unwrap();
         // As many partitions as the search table, so no round-robin exchange lands below the
         // Partial.
         let count = ctx.state().config().target_partitions();
@@ -732,16 +702,8 @@ pub(crate) mod tests {
         rows.extend((0..10).map(|i| (14 * HOUR + i, "u3", "x")));
         rows.extend((0..50).map(|i| (15 * HOUR + i, "u3", "y")));
         rows.extend((0..50).map(|i| (DAY + HOUR + i, "u4", "x")));
-        let slices = [
-            rows.iter()
-                .filter(|r| r.0 < 12 * HOUR)
-                .copied()
-                .collect::<Vec<_>>(),
-            rows.iter()
-                .filter(|r| r.0 >= 12 * HOUR)
-                .copied()
-                .collect::<Vec<_>>(),
-        ];
+        let (morning, afternoon): (Vec<_>, Vec<_>) =
+            rows.iter().copied().partition(|r| r.0 < 12 * HOUR);
 
         let ctx = segment_ctx(&rows).await;
         let plan = physical_plan(&ctx, CTE_HAVING).await;
@@ -749,7 +711,7 @@ pub(crate) mod tests {
         let point = find_cache_point(&plan).unwrap();
 
         let mut states = vec![];
-        for slice in &slices {
+        for slice in [&morning, &afternoon] {
             let slice_ctx = segment_ctx(slice).await;
             let slice_plan = physical_plan(&slice_ctx, CTE_HAVING).await;
             let slice_point = find_cache_point(&slice_plan).unwrap();
@@ -761,22 +723,11 @@ pub(crate) mod tests {
         }
         let cached =
             MemorySourceConfig::try_new_exec(&[states], point.node.schema(), None).unwrap();
-        let merged = Arc::clone(&plan)
-            .transform_up(|node| {
-                if Arc::ptr_eq(&node, &point.node) {
-                    Ok(Transformed::yes(
-                        Arc::clone(&cached) as Arc<dyn ExecutionPlan>
-                    ))
-                } else {
-                    Ok(Transformed::no(node))
-                }
-            })
-            .unwrap()
-            .data;
+        let merged = replace_node(Arc::clone(&plan), &point.node, cached);
         let actual = collect(merged, ctx.task_ctx()).await.unwrap();
 
-        assert_eq!(sorted_rows(&actual), sorted_rows(&expected));
         let expected = sorted_rows(&expected);
+        assert_eq!(sorted_rows(&actual), expected);
         assert!(
             expected.iter().any(|row| row.contains("| 2 ")),
             "{expected:?}"
