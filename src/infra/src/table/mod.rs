@@ -86,6 +86,8 @@ pub mod llm_eval;
 pub mod llm_prompts;
 pub mod llm_secrets;
 mod migration;
+pub mod mobile_pairing_codes;
+pub mod mobile_sessions;
 pub mod model_pricing;
 pub mod oncall_chat_messages;
 pub mod oncall_deliveries;

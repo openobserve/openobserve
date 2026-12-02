@@ -42,6 +42,8 @@ import type {
   ConfigRisks,
   Contact,
   EscalationPreview,
+  PairingCreated,
+  PairingStatus,
   CauseGroup,
   ResolutionCause,
   SubjectType,
@@ -863,6 +865,30 @@ const oncall = {
     org_identifier: string;
     data: { event_ids?: string[]; all?: boolean; read?: boolean };
   }) => http().post<MyDeliveriesRead>(`/api/${org_identifier}/oncall/my/deliveries/read`, data),
+
+  /// 409 `too_many_codes` once three of the caller's codes are open.
+  createPairing: ({ org_identifier }: { org_identifier: string }) =>
+    http().post<PairingCreated>(`/api/${org_identifier}/oncall/my/devices/pairing`),
+
+  getPairing: ({ org_identifier, code_id }: { org_identifier: string; code_id: string }) =>
+    http().get<PairingStatus>(
+      `/api/${org_identifier}/oncall/my/devices/pairing/${encodeURIComponent(code_id)}`,
+    ),
+
+  /// 204; a refusal carries a `PairingRefusalBody`, and `wrong_number` burns the code.
+  approvePairing: ({
+    org_identifier,
+    code_id,
+    match_number,
+  }: {
+    org_identifier: string;
+    code_id: string;
+    match_number: number;
+  }) =>
+    http().post<void>(
+      `/api/${org_identifier}/oncall/my/devices/pairing/${encodeURIComponent(code_id)}/approve`,
+      { match_number },
+    ),
 
   /// The server refuses any email but the caller's own (403), so only the signed-in user's is passed.
   getContact: ({ org_identifier, user_email }: { org_identifier: string; user_email: string }) =>

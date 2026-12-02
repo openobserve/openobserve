@@ -375,6 +375,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :admin="isAdmin"
             @license-denied="licenseDenied = $event"
           />
+          <OnCallMobileRow />
           <OnCallSlackCard v-if="slackOffered" ref="slackRef" :admin="isAdmin" />
         </section>
       </div>
@@ -500,6 +501,7 @@ import OnCallCoverForm from "@/components/oncall/OnCallCoverForm.vue";
 import OnCallHint from "@/components/oncall/OnCallHint.vue";
 import OnCallMyDeliveries from "@/components/oncall/OnCallMyDeliveries.vue";
 import OnCallPersonName from "@/components/oncall/OnCallPersonName.vue";
+import OnCallMobileRow from "@/components/oncall/OnCallMobileRow.vue";
 import OnCallPhoneCard from "@/components/oncall/OnCallPhoneCard.vue";
 import OnCallReachRow from "@/components/oncall/OnCallReachRow.vue";
 import OnCallSetupBanner from "@/components/oncall/OnCallSetupBanner.vue";

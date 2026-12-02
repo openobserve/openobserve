@@ -40,6 +40,8 @@ import type {
   PromoteSeverity,
   ResponseEventKind,
   Contact,
+  PairingRefusalBody,
+  PairingStatus,
   RefusalReason,
   VerificationRefusalBody,
   TestPageResult,
@@ -2605,3 +2607,36 @@ export function formatCountdown(secs: number): string {
 
 /** Pins a start picker's dropdown to its field, so long condition rows fit chips to that width instead of stretching it. */
 export const START_PICKER_DROPDOWN_STYLE = { width: "var(--reka-popover-trigger-width)" };
+
+/** What the add-a-phone dialog shows. */
+export type AddPhoneStep = "qr" | "approve" | "added" | "expired" | "burned" | "wrongNumber";
+
+/** Whether the dialog still waits on the phone, so endpoint 2 is asked again. [pure] */
+export function pairingPolls(status: PairingStatus["status"] | undefined): boolean {
+  return status === undefined || status === "waiting" || status === "pending_approval";
+}
+
+/** The dialog's step: the approve call's refusal first, then the server's status, then the clock. [pure] */
+export function addPhoneStep(
+  status: PairingStatus["status"] | null,
+  refusal: string | null,
+  expired: boolean,
+): AddPhoneStep {
+  if (refusal === "wrong_number") return "wrongNumber";
+  if (refusal === "burned" || status === "burned") return "burned";
+  if (refusal === "already_approved" || status === "approved") return "added";
+  if (refusal === "expired" || status === "expired" || expired) return "expired";
+  if (status === "pending_approval") return "approve";
+  return "qr";
+}
+
+/** The `error` code of a refused pairing call, or `null` for any other failure. [pure] */
+export function pairingRefusalOf(err: unknown): string | null {
+  const data = (err as { response?: { data?: Partial<PairingRefusalBody> } })?.response?.data;
+  return typeof data?.error === "string" ? data.error : null;
+}
+
+/** A typed match number the server could accept: two digits, 10 to 99, no leading zero. [pure] */
+export function matchNumberOf(typed: string): number | null {
+  return /^[1-9][0-9]$/.test(typed.trim()) ? Number(typed.trim()) : null;
+}
