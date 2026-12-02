@@ -896,12 +896,108 @@ describe("usePanelAggregation", () => {
         expect(panelData.data.queries).toHaveLength(1);
         expect(panelData.data.queries[0]).toMatchObject({
           customQuery: true,
-          query: 'SELECT stack, sum(samples) AS value FROM "demo_app" GROUP BY stack',
+          query:
+            'SELECT "stack", count(*) AS value FROM "demo_app" GROUP BY "stack" ORDER BY value DESC',
         });
         expect(panelData.data.queries[0].config.time_shift).toEqual([]);
         expect(panelData.data.queryType).toBe("sql");
         expect((panelData.layout as any).showQueryBar).toBe(true);
         expect(defaultFlameGraphPanelQuery("")).toBe("");
+      });
+
+      it("orders the starter's stacks by value, largest first, with no LIMIT to hide the row cap", () => {
+        const sql = defaultFlameGraphPanelQuery("demo_app");
+        expect(sql).toMatch(/ ORDER BY value DESC$/);
+        expect(sql).not.toMatch(/\bLIMIT\b/i);
+      });
+
+      const starterFor = (stack: string, value: string) =>
+        `SELECT "${stack}", ${value} AS value FROM "s" GROUP BY "${stack}" ORDER BY value DESC`;
+
+      it.each([
+        [
+          "a stack-like text column and a value-like number column",
+          [
+            { name: "_timestamp", type: "Int64" },
+            { name: "count", type: "Int64" },
+            { name: "stacktrace", type: "Utf8" },
+          ],
+          starterFor("stacktrace", 'sum("count")'),
+        ],
+        [
+          "the first text column and a row count when no name matches",
+          [
+            { name: "_timestamp", type: "Int64" },
+            { name: "msg", type: "Utf8" },
+            { name: "n", type: "Int64" },
+          ],
+          starterFor("msg", "count(*)"),
+        ],
+        [
+          "a row count when the value-like column holds text",
+          [
+            { name: "samples", type: "Utf8" },
+            { name: "stack", type: "Utf8" },
+          ],
+          starterFor("stack", "count(*)"),
+        ],
+        [
+          "a text column named value, kept apart from the value alias",
+          [{ name: "value", type: "Utf8" }],
+          'SELECT "value" AS stack, count(*) AS value FROM "s" GROUP BY "value" ORDER BY value DESC',
+        ],
+        [
+          "keyword and digit-first column names, quoted",
+          [
+            { name: "1st_frame", type: "Utf8" },
+            { name: "from", type: "Utf8" },
+          ],
+          starterFor("1st_frame", "count(*)"),
+        ],
+        [
+          "text typed as Utf8View or string",
+          [
+            { name: "frames", type: "Utf8View" },
+            { name: "samples", type: "Int64" },
+          ],
+          starterFor("frames", 'sum("samples")'),
+        ],
+        ["a string column", [{ name: "folded", type: "string" }], starterFor("folded", "count(*)")],
+      ])("builds the starter from %s", (_case, schema, expected) => {
+        expect(defaultFlameGraphPanelQuery("s", schema)).toBe(expected);
+      });
+
+      const seededFlame = () => {
+        const panelData: any = makePanelData("flame-graph");
+        panelData.meta = { streamFields: { groupedFields: [] } };
+        makeAggregation(panelData).resetAggregationFunction();
+        return panelData;
+      };
+      const flameSchema = [
+        { name: "samples", type: "Int64" },
+        { name: "stack", type: "Utf8" },
+      ];
+
+      it("reseeds an untouched starter once its own stream's fields load", async () => {
+        const panelData = seededFlame();
+        expect(panelData.data.queries[0].query).toBe(defaultFlameGraphPanelQuery("test_stream"));
+        panelData.meta.streamFields.groupedFields = [{ name: "other", schema: flameSchema }];
+        await nextTick();
+        expect(panelData.data.queries[0].query).toBe(defaultFlameGraphPanelQuery("test_stream"));
+        panelData.meta.streamFields.groupedFields = [{ name: "test_stream", schema: flameSchema }];
+        await nextTick();
+        expect(panelData.data.queries[0].query).toBe(
+          'SELECT "stack", sum("samples") AS value FROM "test_stream" GROUP BY "stack" ORDER BY value DESC',
+        );
+        expect(isPanelStarterQuery(panelData.data.queries[0])).toBe(true);
+      });
+
+      it("never reseeds SQL the user edited when the fields load", async () => {
+        const panelData = seededFlame();
+        panelData.data.queries[0].query = 'SELECT stack, 1 AS value FROM "test_stream"';
+        panelData.meta.streamFields.groupedFields = [{ name: "test_stream", schema: flameSchema }];
+        await nextTick();
+        expect(panelData.data.queries[0].query).toBe('SELECT stack, 1 AS value FROM "test_stream"');
       });
 
       it("keeps hand-written SQL on a switch to flame graph", () => {
@@ -915,6 +1011,25 @@ describe("usePanelAggregation", () => {
           customQuery: true,
           query: 'SELECT stack, count(*) AS value FROM "test_stream" GROUP BY stack',
         });
+      });
+
+      it("returns an empty SQL tab with no builder fields to the builder on a switch to a line chart", () => {
+        const panelData = makePanelData("flame-graph");
+        makeAggregation(panelData).resetAggregationFunction();
+        panelData.data.queries.push(makeDefaultQuery({ customQuery: true, query: "" }));
+        panelData.data.queries.push(
+          makeDefaultQuery({
+            customQuery: true,
+            query: "",
+            fields: { ...makeDefaultQuery().fields, x: [{ alias: "x_axis_1" }] },
+          }),
+        );
+        panelData.data.type = "line";
+        makeAggregation(panelData).resetAggregationFunction();
+        const [, added, toggled] = panelData.data.queries;
+        expect(added.customQuery).toBe(false);
+        expect(added.fields.y.map((field: any) => field.functionName)).toEqual(["count"]);
+        expect(toggled.customQuery).toBe(true);
       });
 
       it("returns an untouched flame graph starter to the builder on a switch to a line chart", () => {
