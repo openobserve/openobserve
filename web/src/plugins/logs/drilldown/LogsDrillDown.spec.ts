@@ -371,6 +371,36 @@ describe("LogsDrillDown", () => {
     ]);
   });
 
+  it("lists Window before any drag and starts it on the busiest stretch of the histogram", async () => {
+    mocks.state!.value.histogramInterval = STEP;
+    mocks.state!.value.histogram = Array.from({ length: 10 }, (_, i) => ({
+      ts: RANGE_START + i * STEP,
+      count: i === 4 ? 50 : 1,
+    }));
+    mountDrillDown();
+    await flushPromises();
+
+    await wrapper!.find('[data-test="logs-drilldown-preset-window"]').trigger("click");
+
+    expect(wrapper!.emitted("update:selection")?.[0]).toEqual([
+      { start: RANGE_START + 4 * STEP, end: RANGE_START + 5 * STEP - 1 },
+    ]);
+  });
+
+  it("tells the histogram tooltip reader they can drag to compare", async () => {
+    mountDrillDown();
+    await flushPromises();
+    const options = (await stripChart()).props("data").options as {
+      tooltip: { formatter: (params: unknown[]) => string };
+    };
+
+    const html = options.tooltip.formatter([
+      { axisValueLabel: "12:00", marker: "", value: [0, 1200] },
+    ]);
+    expect(html).toContain("12:00");
+    expect(html).toContain("Drag to compare a window");
+  });
+
   it("emits the brushed window snapped to whole buckets", async () => {
     mountDrillDown();
     await flushPromises();
@@ -466,6 +496,7 @@ describe("LogsDrillDown", () => {
     const items = wrapper!.findAll('[data-test^="logs-drilldown-preset-"]');
     expect(items.map((item) => item.attributes("data-test"))).toEqual([
       "logs-drilldown-preset-none",
+      "logs-drilldown-preset-window",
       "logs-drilldown-preset-errors",
       "logs-drilldown-preset-slow",
       "logs-drilldown-preset-recent",

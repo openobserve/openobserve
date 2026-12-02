@@ -52,7 +52,8 @@ import useTheme from "@/composables/useTheme";
 import LoadingProgress from "@/components/common/LoadingProgress.vue";
 import PanelChartPlaceholder from "@/components/dashboards/PanelChartPlaceholder.vue";
 import { chartColor } from "@/utils/chartTheme";
-import { convertLogData, convertStackedLogData } from "@/utils/logs/convertLogData";
+import { convertLogData, convertStackedLogData, formatCount } from "@/utils/logs/convertLogData";
+import { escapeHtml } from "@/utils/html";
 import { BREAKDOWN_EMPTY_LABEL } from "@/utils/logs/constants";
 import type { DrillDownHistogramBucket, DrillDownRange } from "./types";
 
@@ -108,6 +109,31 @@ const breakdownActive = computed(() => {
 
 const seriesName = (key: string): string => (key === "" ? BREAKDOWN_EMPTY_LABEL : key);
 
+interface StripTooltipParam {
+  axisValueLabel?: string;
+  marker?: string;
+  value?: unknown;
+}
+
+type TooltipFormatter = (params: StripTooltipParam[]) => string;
+
+// The Logs converter leaves the plain histogram's tooltip to ECharts; this is that default, bucket time then count.
+const plainTooltip: TooltipFormatter = (params) => {
+  const first = params[0];
+  const value = Array.isArray(first?.value) ? Number(first.value[1]) : Number(first?.value);
+  return `${escapeHtml(first?.axisValueLabel ?? "")}<br/>${first?.marker ?? ""}${escapeHtml(formatCount(value))}`;
+};
+
+// Dragging is how a window is picked, so the tooltip shown while pointing at the chart says so.
+const withDragHint =
+  (formatter: unknown): TooltipFormatter =>
+  (params) => {
+    const list = Array.isArray(params) ? params : [params];
+    const body =
+      typeof formatter === "function" ? (formatter as TooltipFormatter)(list) : plainTooltip(list);
+    return `${body}<div style="margin-top:0.25rem;padding-top:0.25rem;border-top:thin solid ${chartColor("--color-tooltip-border")};font-size:0.6875rem;opacity:0.7">${escapeHtml(t("drillDown.dragToCompare"))}</div>`;
+  };
+
 // The Logs Search histogram, bucket for bucket; the brushed window shows as a band over it.
 const chart = computed(() => {
   // The plain converter reads the theme from the document, so a theme switch must redraw.
@@ -137,6 +163,7 @@ const chart = computed(() => {
           params,
         );
   options.animation = false;
+  options.tooltip = { ...options.tooltip, formatter: withDragHint(options.tooltip?.formatter) };
   const active = props.activeSeries;
   if (keys.length > 0 && active !== null && active !== undefined && keys.includes(active)) {
     options.legend = {

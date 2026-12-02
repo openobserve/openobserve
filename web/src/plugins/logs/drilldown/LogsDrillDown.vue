@@ -86,6 +86,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-for="option in compareOptions"
                 :key="option.value"
                 :data-test="`logs-drilldown-preset-${option.value}`"
+                :disabled="option.disabled"
                 @select="onPresetChange(option.value)"
               >
                 <template #icon-left>
@@ -839,6 +840,7 @@ interface CompareOption {
   value: CompareValue;
   label: I18nText;
   info: I18nText;
+  disabled?: boolean;
 }
 
 const compareOpen = ref(false);
@@ -853,15 +855,15 @@ const compareOptions = computed<CompareOption[]>(() => {
           info: t("drillDown.compareCustomInfo"),
         },
       ]
-    : props.selection
-      ? [
-          {
-            value: WINDOW_OPTION,
-            label: t("drillDown.compareWindow"),
-            info: t("drillDown.compareWindowInfo"),
-          },
-        ]
-      : [];
+    : [
+        {
+          value: WINDOW_OPTION,
+          label: t("drillDown.compareWindow"),
+          info: t("drillDown.compareWindowInfo"),
+          // Listed before any drag so the window comparison is discoverable; it needs buckets to start from.
+          disabled: !props.selection && currentBuckets.value.length === 0,
+        },
+      ];
   if (state.value.errorsPresetAvailable || props.preset === "errors") {
     options.push({
       value: "errors",
@@ -1008,6 +1010,35 @@ const rowCount = (total: number | null): string =>
 const selectionCount = computed(() => rowCount(state.value.selectionTotal));
 const baselineCount = computed(() => rowCount(state.value.baselineTotal));
 
+// Share of the buckets the starting window spans when Window is picked before any drag.
+const STARTING_WINDOW_SHARE = 0.1;
+
+// The busiest stretch is where a spike usually is, so it makes the most useful starting window.
+const busiestWindow = (): DrillDownRange | null => {
+  const buckets = currentBuckets.value;
+  if (buckets.length === 0) return null;
+  const size = Math.max(1, Math.round(buckets.length * STARTING_WINDOW_SHARE));
+  const step =
+    state.value.histogramInterval ??
+    (buckets.length > 1 ? buckets[1].ts - buckets[0].ts : props.range.end - props.range.start);
+  let sum = 0;
+  let best = -1;
+  let bestStart = 0;
+  for (let i = 0; i < buckets.length; i++) {
+    sum += buckets[i].count;
+    if (i >= size) sum -= buckets[i - size].count;
+    if (i >= size - 1 && sum > best) {
+      best = sum;
+      bestStart = i - size + 1;
+    }
+  }
+  const last = buckets[Math.min(buckets.length - 1, bestStart + size - 1)];
+  return {
+    start: Math.max(props.range.start, buckets[bestStart].ts),
+    end: Math.min(props.range.end, last.ts + step - 1),
+  };
+};
+
 const isPreset = (value: CompareValue): value is DrillDownPreset =>
   value !== WINDOW_OPTION && value !== CUSTOM_OPTION && value !== NONE_OPTION;
 
@@ -1016,6 +1047,13 @@ const onPresetChange = (value: CompareValue) => {
   if (value === NONE_OPTION) {
     clearManualSelection();
     if (props.preset !== null) emit("update:preset", null);
+    return;
+  }
+  if (value === WINDOW_OPTION) {
+    if (!props.selection) {
+      const window = busiestWindow();
+      if (window) emit("update:selection", window);
+    }
     return;
   }
   if (!isPreset(value)) return;
