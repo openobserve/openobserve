@@ -1,4 +1,4 @@
-// Copyright 2025 OpenObserve Inc.
+// Copyright 2026 OpenObserve Inc.
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as published by
@@ -22,7 +22,7 @@ use datafusion::{
     physical_expr::utils::collect_columns,
     physical_plan::{
         ExecutionPlan,
-        aggregates::{AggregateExec, AggregateMode},
+        aggregates::{AggregateExec, AggregateMode, GroupClusteringMode},
         coalesce_partitions::CoalescePartitionsExec,
         coop::CooperativeExec,
         filter::FilterExec,
@@ -122,9 +122,15 @@ pub fn find_cache_point(plan: &Arc<dyn ExecutionPlan>) -> Option<CachePoint> {
     for node in upward {
         match NodeKind::of(node) {
             NodeKind::Aggregate(AggregateMode::Final | AggregateMode::FinalPartitioned) => {
+                let final_aggregate = node.downcast_ref::<AggregateExec>()?;
+                // StreamingAggsExec emits cached states unordered, so the Final cannot stream
+                // sorted groups.
+                if final_aggregate.group_clustering_mode() != &GroupClusteringMode::None {
+                    return None;
+                }
                 return Some(CachePoint {
                     node: Arc::clone(remote_scan.unwrap_or(state_top)),
-                    final_aggregate: Arc::new(node.downcast_ref::<AggregateExec>()?.clone()),
+                    final_aggregate: Arc::new(final_aggregate.clone()),
                     group_by_fields: group_by_fields(partial),
                 });
             }
@@ -226,7 +232,8 @@ pub(crate) mod tests {
     use datafusion::{
         common::tree_node::Transformed,
         datasource::{MemTable, memory::MemorySourceConfig},
-        physical_plan::collect,
+        physical_expr::{LexOrdering, PhysicalSortExpr, expressions::col},
+        physical_plan::{ExecutionPlanProperties, collect},
         prelude::SessionContext,
     };
 
@@ -551,6 +558,53 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(below_partial, vec!["RepartitionExec"]);
         assert!(find_cache_point(&plan).is_none());
+    }
+
+    #[tokio::test]
+    async fn test_cache_point_rejects_a_final_that_needs_sorted_input() {
+        let ctx = admission_ctx().await;
+        let plan = physical_plan(&ctx, "SELECT region, count(*) FROM sales GROUP BY region").await;
+        let point = find_cache_point(&plan).unwrap();
+        let partial = point.node.downcast_ref::<AggregateExec>().unwrap();
+        let region = col("region", &partial.input().schema()).unwrap();
+        let ordering = LexOrdering::new(vec![PhysicalSortExpr::new_default(region)]).unwrap();
+        let sorted_input = Arc::new(
+            SortExec::new(ordering, Arc::clone(partial.input())).with_preserve_partitioning(true),
+        );
+        let partial = Arc::new(
+            AggregateExec::try_new(
+                AggregateMode::Partial,
+                partial.group_expr().clone(),
+                partial.aggr_expr().to_vec(),
+                partial.filter_expr().to_vec(),
+                sorted_input,
+                partial.input_schema(),
+            )
+            .unwrap(),
+        );
+        let final_aggregate = &point.final_aggregate;
+        let exchange = Arc::new(
+            RepartitionExec::try_new(
+                partial,
+                final_aggregate.input().output_partitioning().clone(),
+            )
+            .unwrap()
+            .with_preserve_order(),
+        );
+        let sorted_final = AggregateExec::try_new(
+            *final_aggregate.mode(),
+            final_aggregate.group_expr().clone(),
+            final_aggregate.aggr_expr().to_vec(),
+            final_aggregate.filter_expr().to_vec(),
+            exchange,
+            final_aggregate.input_schema(),
+        )
+        .unwrap();
+        assert_ne!(
+            sorted_final.group_clustering_mode(),
+            &GroupClusteringMode::None
+        );
+        assert!(find_cache_point(&(Arc::new(sorted_final) as _)).is_none());
     }
 
     #[tokio::test]

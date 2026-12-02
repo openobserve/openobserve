@@ -60,8 +60,8 @@ pub async fn agg_cache_group_by_fields(
     ts_column: Option<&str>,
     time_splittable: bool,
 ) -> Option<Vec<String>> {
-    // The result cache keeps time-ordered splittable queries; this SQL check stays until the
-    // plan analyzer gains a final-row cut (o2-enterprise#3810).
+    // Keeps main's scope, so a ranked non-histogram aggregate stays on one partition; the SQL
+    // check goes once the plan analyzer gains a final-row cut (o2-enterprise#3810).
     let prefers_agg_cache =
         ts_column.is_none() || is_ranked_histogram(sql, ts_column) || !time_splittable;
     // Non-UTC slices cannot share merged state.
