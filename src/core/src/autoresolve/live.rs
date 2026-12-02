@@ -23,8 +23,8 @@ use std::{
 use config::{
     meta::{
         autoresolve::{
-            PlanInput, PlanRevision, RunState, StepKind, StepRef, mcp_short_description,
-            result_text,
+            PlanInput, PlanReplan, PlanRevision, RunState, StepKind, StepRef,
+            mcp_short_description, result_text,
         },
         oncall::{
             agent::Confidence,
@@ -171,6 +171,9 @@ pub struct AutoResolveOption {
     pub uses_removed_connection: bool,
     /// What the option leaves undone or costs; such an option is never recommended.
     pub partial_fix: Option<String>,
+    /// What was measured and what the option is expected to do to the goal's symptom; such an
+    /// option is never recommended, though it stays approvable.
+    pub makes_worse: Option<String>,
     /// The live MCPs its steps use, once each in step order; approving changes these.
     pub changes: Vec<AutoResolveChangedMcp>,
     /// The agent's claim lowered to what the cause's evidence allows; null when the plan has no
@@ -222,6 +225,8 @@ pub struct AutoResolvePlanRevision {
     /// Who approved which option, the steps that ran and how the agent's check ended; set once
     /// a replan moved the run past this plan.
     pub attempt: Option<AutoResolvePlanAttempt>,
+    /// Who asked for a different plan without a correction, and when; null otherwise.
+    pub replan: Option<PlanReplan>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -383,6 +388,8 @@ pub struct AutoResolveRunDetail {
     pub chosen_option_id: Option<String>,
     pub approved_by: Option<String>,
     pub approved_at_us: Option<i64>,
+    #[serde(flatten)]
+    pub declined: AutoResolveDeclined,
     pub approvers: Vec<Approver>,
     /// The caller may approve every connection of at least one option.
     pub can_approve: bool,
@@ -399,6 +406,24 @@ pub struct AutoResolveRunDetail {
     pub person_verdict: Option<AutoResolvePersonVerdict>,
     /// Set only while a turn runs.
     pub turn: Option<AutoResolveTurnStatus>,
+}
+
+/// Who declined a run's plan and when, flattened into the run detail. Null on runs declined before
+/// it was recorded.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct AutoResolveDeclined {
+    pub declined_by: Option<String>,
+    /// `ended_at_us` while `declined_by` is set: a declined run has no exit state to tell apart.
+    pub declined_at_us: Option<i64>,
+}
+
+impl AutoResolveDeclined {
+    fn of(run: &RunRow) -> Self {
+        Self {
+            declined_by: run.declined_by.clone(),
+            declined_at_us: run.declined_by.as_ref().and(run.ended_at_us),
+        }
+    }
 }
 
 /// What a run's Slack card is drawn from: the row, its plan and, once it ended, its outcome.
@@ -688,6 +713,7 @@ impl Loaded {
             chosen_option_id: run.chosen_option_id.clone(),
             approved_by: run.approved_by.clone(),
             approved_at_us: run.approved_at_us,
+            declined: AutoResolveDeclined::of(run),
             approvers,
             can_approve,
             steps,
@@ -849,6 +875,7 @@ impl Loaded {
                     ),
                     claimed: option.confidence,
                     partial_fix: option.partial_fix,
+                    makes_worse: option.makes_worse,
                 }
             })
             .collect();
@@ -920,6 +947,7 @@ impl Loaded {
                 });
                 AutoResolvePlanRevision {
                     attempt,
+                    replan: r.replan,
                     revision: r.revision,
                     planned_at_us: r.planned_at_us,
                     band: graded.map(|g| g.band),
@@ -1484,9 +1512,10 @@ mod tests {
         let steps = autoresolve_steps::list_for_run_with(&db, ORG, "r1")
             .await
             .unwrap();
-        let option = |title: &str, partial: Option<&str>| {
+        let option = |title: &str, partial: Option<&str>, worse: Option<&str>| {
             json!({"title": title, "recommended": false, "changes_production_directly": false,
-                "tradeoffs": "", "reason": "", "steps": [], "partial_fix": partial})
+                "tradeoffs": "", "reason": "", "steps": [], "partial_fix": partial,
+                "makes_worse": worse})
         };
         let current = [("c1", "GitHub"), ("c9", "Postgres")];
         // (case, missing capability, the missing connection's id and action)
@@ -1503,7 +1532,7 @@ mod tests {
             ("nothing missing", None, None),
         ];
         for (case, missing, want) in cases {
-            let plan = json!({"options": [option("restart", None), option("roll back", Some("restarts the whole database"))],
+            let plan = json!({"options": [option("restart", None, Some("peak 310 MB, limit 128 MB")), option("roll back", Some("restarts the whole database"), None)],
                 "omitted_count": 0, "omitted_reason": null, "missing_capability": missing});
             let loaded = Loaded {
                 steps: steps.clone(),
@@ -1515,7 +1544,7 @@ mod tests {
                 changed: Vec::new(),
             };
             let plan = loaded.plan(&names(&current, &[]), &[]).unwrap();
-            let flags: Vec<(&str, bool, Option<&str>, Vec<_>)> = plan
+            let flags: Vec<_> = plan
                 .options
                 .iter()
                 .map(|o| {
@@ -1527,6 +1556,7 @@ mod tests {
                         o.id.as_str(),
                         o.uses_removed_connection,
                         o.partial_fix.as_deref(),
+                        o.makes_worse.as_deref(),
                         changes.collect(),
                     )
                 })
@@ -1535,8 +1565,20 @@ mod tests {
             assert_eq!(
                 flags,
                 [
-                    ("A", false, None, vec![github]),
-                    ("B", true, Some("restarts the whole database"), vec![github])
+                    (
+                        "A",
+                        false,
+                        None,
+                        Some("peak 310 MB, limit 128 MB"),
+                        vec![github]
+                    ),
+                    (
+                        "B",
+                        true,
+                        Some("restarts the whole database"),
+                        None,
+                        vec![github]
+                    )
                 ],
                 "{case}"
             );
@@ -1702,5 +1744,74 @@ mod tests {
         for (case, context, want) in cases {
             assert_eq!(trigger_alert_id(context).as_deref(), want, "{case}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_decline_reports_when_only_with_who_declined() {
+        let db = memory_db().await;
+        autoresolve_runs::insert_with(&db, new_run("r1"))
+            .await
+            .unwrap();
+        let decline = autoresolve_runs::RunPatch {
+            declined_by: Some("ada@example.com".into()),
+            ended_at_us: Some(Some(9)),
+            updated_at_us: 9,
+            ..Default::default()
+        };
+        let from = [RunState::Investigating];
+        autoresolve_runs::set_state_with(&db, ORG, "r1", &from, RunState::Declined, decline)
+            .await
+            .unwrap();
+        let run = autoresolve_runs::get_with(&db, ORG, "r1")
+            .await
+            .unwrap()
+            .unwrap();
+        let recorded = serde_json::to_value(AutoResolveDeclined::of(&run)).unwrap();
+        assert_eq!(
+            recorded,
+            json!({"declined_by": "ada@example.com", "declined_at_us": 9})
+        );
+        let legacy = RunRow {
+            declined_by: None,
+            ..run
+        };
+        let legacy = serde_json::to_value(AutoResolveDeclined::of(&legacy)).unwrap();
+        assert_eq!(legacy, json!({"declined_by": null, "declined_at_us": null}));
+    }
+
+    #[tokio::test]
+    async fn plan_history_carries_who_asked_for_a_different_plan() {
+        let db = memory_db().await;
+        autoresolve_runs::insert_with(&db, new_run("r1"))
+            .await
+            .unwrap();
+        let run = autoresolve_runs::get_with(&db, ORG, "r1")
+            .await
+            .unwrap()
+            .unwrap();
+        let history = json!([
+            {"revision": 1, "planned_at_us": 10, "options": [{"title": "restart", "recommended": false}],
+             "replan": {"by": "ada@example.com", "at_us": 40}},
+            {"revision": 2, "planned_at_us": 50, "options": [{"title": "roll back", "recommended": false}]},
+        ]);
+        let loaded = Loaded {
+            steps: Vec::new(),
+            run: RunRow {
+                plan_history: Some(history.to_string()),
+                ..run
+            },
+            session: None,
+            changed: Vec::new(),
+        };
+        let got: Vec<Option<PlanReplan>> = loaded
+            .plan_history(&[], &names(&[], &[]))
+            .into_iter()
+            .map(|r| r.replan)
+            .collect();
+        let ada = PlanReplan {
+            by: "ada@example.com".into(),
+            at_us: 40,
+        };
+        assert_eq!(got, [Some(ada), None]);
     }
 }

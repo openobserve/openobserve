@@ -19,9 +19,9 @@ use std::collections::HashMap;
 
 use config::{
     meta::autoresolve::{
-        MAX_OPTIONS, OptionInput, OutcomeInput, PlanAttempt, PlanInput, PlanRevision, RunState,
-        StepKind, StepState, Verdict, args_hash, capitalized, named_mcp, plan_fingerprint,
-        plans_refused_text, without_call_refs,
+        MAX_OPTIONS, OptionInput, OutcomeInput, PlanAttempt, PlanInput, PlanReplan, PlanRevision,
+        RunState, StepKind, StepState, Verdict, args_hash, capitalized, named_mcp,
+        plan_fingerprint, plans_refused_text, without_call_refs,
     },
     utils::time::now_micros,
 };
@@ -43,6 +43,7 @@ use super::{
 pub(crate) const OPTION_IDS: [&str; MAX_OPTIONS] = ["A", "B", "C", "D"];
 const MAX_TITLE_CHARS: usize = 60;
 const MAX_PARTIAL_FIX_CHARS: usize = 120;
+const MAX_MAKES_WORSE_CHARS: usize = 200;
 const MAX_CAUSE_CHARS: usize = 400;
 const MAX_OBSERVATION_CHARS: usize = 300;
 const MAX_PLAN_EVIDENCE: usize = 12;
@@ -411,24 +412,41 @@ fn new_steps(
     Ok(steps)
 }
 
-/// The run's history with its current plan's approval and check kept, for a replan that clears
-/// them; `None` leaves the history alone (nothing was approved or checked, or no entry to keep it).
-pub(crate) fn history_keeping_attempt(run: &RunRow) -> Option<String> {
-    if run.approved_at_us.is_none() && run.outcome_verdict.is_none() {
+/// History with the attempt and `replan` on the revision being replaced, adding its entry from the
+/// stored plan when a hold or an older run never wrote one; `None` when nothing is recorded.
+pub(crate) fn history_keeping_attempt(
+    run: &RunRow,
+    replan: Option<PlanReplan>,
+    planned_at_us: i64,
+) -> Option<String> {
+    let keeps_attempt = run.approved_at_us.is_some() || run.outcome_verdict.is_some();
+    if !keeps_attempt && replan.is_none() {
         return None;
     }
-    let mut revisions: Vec<PlanRevision> =
-        serde_json::from_str(run.plan_history.as_deref()?).ok()?;
+    let mut revisions: Vec<PlanRevision> = run
+        .plan_history
+        .as_deref()
+        .and_then(|h| serde_json::from_str(h).ok())
+        .unwrap_or_default();
+    if !revisions.iter().any(|r| r.revision == run.revision) {
+        let plan: PlanInput = serde_json::from_str(run.plan.as_deref()?).ok()?;
+        revisions.push(PlanRevision::of(&plan, run.revision, planned_at_us));
+    }
     let entry = revisions.iter_mut().find(|r| r.revision == run.revision)?;
-    entry.attempt = Some(PlanAttempt {
-        option_id: run.chosen_option_id.clone(),
-        approved_by: run.approved_by.clone(),
-        approved_at_us: run.approved_at_us,
-        state: run.state.clone(),
-        verdict: run.outcome_verdict.clone(),
-        explanation: run.outcome_explanation.clone(),
-        ended_at_us: run.ended_at_us,
-    });
+    if keeps_attempt {
+        entry.attempt = Some(PlanAttempt {
+            option_id: run.chosen_option_id.clone(),
+            approved_by: run.approved_by.clone(),
+            approved_at_us: run.approved_at_us,
+            state: run.state.clone(),
+            verdict: run.outcome_verdict.clone(),
+            explanation: run.outcome_explanation.clone(),
+            ended_at_us: run.ended_at_us,
+        });
+    }
+    if replan.is_some() {
+        entry.replan = replan;
+    }
     serde_json::to_string(&revisions).ok()
 }
 
@@ -507,10 +525,15 @@ fn normalise(mut plan: PlanInput) -> Result<PlanInput, PlanError> {
             .as_deref()
             .map(|p| cut(p, MAX_PARTIAL_FIX_CHARS))
             .filter(|p| !p.is_empty());
+        option.makes_worse = option
+            .makes_worse
+            .as_deref()
+            .map(|m| cut(&without_call_refs(m), MAX_MAKES_WORSE_CHARS))
+            .filter(|m| !m.is_empty());
     }
     // Moved first before clamping, so the model's pick is never the one left out; a partial
-    // fix is never the pick while a full one exists.
-    let full = |o: &OptionInput| o.partial_fix.is_none();
+    // fix or an option expected to make things worse is never the pick while a plain one exists.
+    let full = |o: &OptionInput| o.partial_fix.is_none() && o.makes_worse.is_none();
     let pick = plan
         .options
         .iter()
@@ -656,6 +679,7 @@ mod tests {
             steps,
             partial_fix: None,
             confidence: None,
+            makes_worse: None,
         }
     }
 
@@ -670,6 +694,13 @@ mod tests {
     fn partial(title: &str, recommended: bool, fix: &str) -> OptionInput {
         OptionInput {
             partial_fix: Some(fix.into()),
+            ..plain(title, recommended)
+        }
+    }
+
+    fn worse(title: &str, recommended: bool, why: &str) -> OptionInput {
+        OptionInput {
+            makes_worse: Some(why.into()),
             ..plain(title, recommended)
         }
     }
@@ -709,7 +740,7 @@ mod tests {
         ];
         let long_no_hash = unhashed(&"t".repeat(500));
         #[rustfmt::skip]
-        let cases: [(&str, PlanInput, Expect); 18] = [
+        let cases: [(&str, PlanInput, Expect); 21] = [
             ("six_options", plan(six, None), Ok((&["o5", "o1", "o2", "o3"], 3, true))),
             ("none_recommended", plan(vec![plain("o1", false), plain("o2", false)], None), Ok((&["o1", "o2"], 1, true))),
             ("two_recommended", plan(vec![plain("o1", false), plain("o2", true), plain("o3", true)], None), Ok((&["o2", "o1", "o3"], 1, true))),
@@ -736,6 +767,9 @@ mod tests {
             ("partial_not_recommended", plan(vec![plain("o1", false), partial("o2", true, "restarts the database")], None), Ok((&["o1", "o2"], 1, true))),
             ("blank_partial_fix", plan(vec![plain("o1", false), partial("o2", true, "  ")], None), Ok((&["o2", "o1"], 1, true))),
             ("long_partial_fix_is_cut", plan(vec![plain("o1", false), partial("o2", true, &"é".repeat(200))], None), Ok((&["o1", "o2"], 1, true))),
+            ("sole_makes_worse_is_kept_not_recommended", plan(vec![worse("o1", true, "peak 310 MB, limit 128 MB")], None), Ok((&["o1"], 1, false))),
+            ("makes_worse_never_leads_a_plain_option", plan(vec![worse("o1", true, "peak 310 MB, limit 128 MB"), plain("o2", false)], None), Ok((&["o2", "o1"], 1, true))),
+            ("blank_makes_worse", plan(vec![plain("o1", false), worse("o2", true, "  ")], None), Ok((&["o2", "o1"], 1, true))),
         ];
         for (name, input, expect) in cases {
             match (normalise(input), expect) {
@@ -768,6 +802,18 @@ mod tests {
                 (got, _) => panic!("{name}: unexpected {got:?}"),
             }
         }
+        let flagged = |why: &str| {
+            let options = vec![plain("o1", false), worse("o2", false, why)];
+            normalise(plan(options, None)).unwrap().options.remove(1)
+        };
+        let long = flagged(&"é".repeat(300)).makes_worse.unwrap();
+        assert_eq!(long.chars().count(), MAX_MAKES_WORSE_CHARS);
+        assert!(long.ends_with('…'));
+        assert_eq!(
+            flagged("peak 310 MB, limit 128 MB [ref l6txzf]").makes_worse,
+            Some("peak 310 MB, limit 128 MB".to_string())
+        );
+        assert_eq!(flagged(" ").makes_worse, None);
     }
 
     #[test]
@@ -976,7 +1022,7 @@ mod tests {
             .unwrap();
 
         let kept: Vec<PlanRevision> =
-            serde_json::from_str(&history_keeping_attempt(&run).unwrap()).unwrap();
+            serde_json::from_str(&history_keeping_attempt(&run, None, 0).unwrap()).unwrap();
         let attempt = kept[0].attempt.clone().unwrap();
         assert_eq!(
             (
@@ -997,13 +1043,28 @@ mod tests {
             )
         );
 
-        // A plan corrected while it still waits has nothing to keep.
+        let replan = || PlanReplan {
+            by: "ada@example.com".into(),
+            at_us: 40,
+        };
+        let revision_of = |run: &RunRow, replan| -> PlanRevision {
+            let history = history_keeping_attempt(run, replan, 0).unwrap();
+            let mut revisions: Vec<PlanRevision> = serde_json::from_str(&history).unwrap();
+            revisions.remove(0)
+        };
+        let ended = revision_of(&run, Some(replan()));
+        assert_eq!(ended.attempt, kept[0].attempt);
+        assert_eq!(ended.replan, Some(replan()));
+
+        // A plan corrected while it still waits has no approval or check to keep.
         let waiting = RunRow {
             approved_at_us: None,
             outcome_verdict: None,
             ..run
         };
-        assert_eq!(history_keeping_attempt(&waiting), None);
+        assert_eq!(history_keeping_attempt(&waiting, None, 0), None);
+        let asked = revision_of(&waiting, Some(replan()));
+        assert_eq!((asked.attempt, asked.replan), (None, Some(replan())));
     }
 
     struct OrgConnections;

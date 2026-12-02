@@ -321,6 +321,25 @@ describe("AutoResolveApprovalRequest", () => {
     );
   });
 
+  it("an option expected to make things worse shows the warning and never the Recommended tag", () => {
+    const worse = autoresolveOption({
+      recommended: true,
+      makes_worse: "peak 310 MB, limit 128 MB",
+    });
+    const w = mountRequest(withOptions(worse));
+
+    expect(w.find(RECOMMENDED).exists()).toBe(false);
+    expect(w.find('[data-test="autoresolve-approval-makes-worse"]').exists()).toBe(true);
+    expect(w.find('[data-test="autoresolve-approval-makes-worse-text"]').text()).toBe(
+      "Expected to make things worse: peak 310 MB, limit 128 MB",
+    );
+
+    wrapper?.unmount();
+    const plain = mountRequest(withOptions(autoresolveOption({ recommended: true })));
+    expect(plain.find(RECOMMENDED).exists()).toBe(true);
+    expect(plain.find('[data-test="autoresolve-approval-makes-worse"]').exists()).toBe(false);
+  });
+
   // The panel takes the footer's place; an untouched draft names the option the person looked at.
   const SAVED = { id: "af-1", name: "Orders are backing up" };
   it.each<[AutoResolvePlanCorrectionKind, AutoResolveRun["autoresolve"], boolean, boolean]>([

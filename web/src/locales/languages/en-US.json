@@ -35888,7 +35888,9 @@
         "connectionAddedRun": "{name} added {mcp} to this run and asked for a new plan",
         "triggerOff": "The alert trigger is off until someone re-approves it.",
         "planningAgain": "Planning again",
-        "markedFixed": "Marked fixed by {name}"
+        "markedFixed": "Marked fixed by {name}",
+        "declined": "Declined by {name}",
+        "replanned": "{name} asked for a different plan"
       },
       "facts": {
         "title": "This run",
@@ -35898,6 +35900,7 @@
         "canApprove": "Can approve",
         "option": "Option",
         "approval": "Approval",
+        "declinedBy": "Declined by",
         "check": "Check",
         "outcome": "Outcome",
         "notChosen": "Not chosen yet",
@@ -35965,7 +35968,9 @@
       "declined": "This request was declined. Nothing was changed.",
       "correctPlan": "Correct this plan",
       "partialFix": "Partial fix",
-      "partialFixLeaves": "Leaves undone: {text}"
+      "partialFixLeaves": "Leaves undone: {text}",
+      "makesWorse": "Makes things worse",
+      "makesWorseExpected": "Expected to make things worse: {text}"
     },
     "step": {
       "runningFor": "Running for {elapsed}",

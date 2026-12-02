@@ -155,6 +155,8 @@ export interface AutoResolveOption {
   uses_removed_connection?: boolean;
   /** What this option leaves undone or costs; such an option is never recommended. */
   partial_fix?: string | null;
+  /** Expected to make the goal's symptom worse, with what was measured; never recommended. */
+  makes_worse?: string | null;
   /** The live MCPs its steps use, once each in step order; approving changes these. */
   changes: AutoResolveChangedMcp[];
   /** The agent's claim capped by the cause's graded band; null for a plan without a cause. */
@@ -215,6 +217,8 @@ export interface AutoResolvePlanRevision {
   options: { id: string; title: string; band: RcaBand | null; partial_fix: string | null }[];
   /** Set once a replan moved the run past this plan: what was approved, ran and how it ended. */
   attempt?: AutoResolvePlanAttempt | null;
+  /** Who asked for a different plan without a correction, and when. */
+  replan?: { by: string; at_us: number } | null;
 }
 
 export interface AutoResolvePlanAttempt {
@@ -463,6 +467,10 @@ export interface AutoResolveRun {
   chosen_option_id: string | null;
   approved_by: string | null;
   approved_at_us: number | null;
+  /** Who declined the plan; null when nobody did, or the decline predates the record. */
+  declined_by?: string | null;
+  /** When it was declined, set with `declined_by`. */
+  declined_at_us?: number | null;
   approvers: AutoResolveApprover[];
   can_approve: boolean;
   /** The connections chosen when the run started; each turn loads only these. */

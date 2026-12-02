@@ -119,7 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="autoresolve-approval-option-band"
               />
               <OTag
-                v-if="option.recommended && !option.partial_fix"
+                v-if="option.recommended && !option.partial_fix && !option.makes_worse"
                 variant="success-soft"
                 :label="t('autoresolve.approval.recommended')"
                 data-test="autoresolve-approval-recommended"
@@ -129,6 +129,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 variant="warning-soft"
                 :label="t('autoresolve.approval.partialFix')"
                 data-test="autoresolve-approval-partial-fix"
+              />
+              <OTag
+                v-if="option.makes_worse"
+                variant="error-soft"
+                :label="t('autoresolve.approval.makesWorse')"
+                data-test="autoresolve-approval-makes-worse"
               />
             </span>
             <span class="text-text-secondary text-xs font-normal">{{ stepSummary(option) }}</span>
@@ -158,6 +164,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 size="xs"
               />
             </span>
+            <span
+              v-if="option.makes_worse"
+              class="text-status-error-text text-xs font-semibold wrap-anywhere"
+              data-test="autoresolve-approval-makes-worse-text"
+              >{{
+                t("autoresolve.approval.makesWorseExpected", { text: raw(option.makes_worse) })
+              }}</span
+            >
             <AutoResolveModelText
               v-if="option.tradeoffs"
               :text="option.tradeoffs"

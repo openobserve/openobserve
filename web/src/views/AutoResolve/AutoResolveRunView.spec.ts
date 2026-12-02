@@ -234,6 +234,56 @@ describe("AutoResolveRunView", () => {
     expect(text(6)).toContain("Scale up didn't fix it: Lag is still up.");
   });
 
+  it("a declined run names who declined it: in the timeline before the end and in the Approval row", () => {
+    const at = RCA_T0 + sec(400);
+    const w = mountView(
+      autoresolveRun({
+        state: "declined",
+        ended_at_us: at,
+        declined_by: "ada@example.com",
+        declined_at_us: at,
+      }),
+    );
+
+    const kinds = w
+      .find('[data-test="autoresolve-run-timeline"]')
+      .findAll("li")
+      .map((li) => li.attributes("data-test"));
+    const declined = kinds.indexOf("autoresolve-run-timeline-declined");
+    expect(declined).toBeGreaterThan(0);
+    expect(declined).toBeLessThan(kinds.indexOf("autoresolve-run-timeline-ended"));
+    const entry = w.find('[data-test="autoresolve-run-timeline-declined"]');
+    expect(entry.text()).toContain("Declined by ada@example.com");
+    const fact = w.find('[data-test="autoresolve-run-declined-fact"]');
+    expect(fact.text()).toContain("Declined by");
+    expect(fact.text()).toContain("ada@example.com");
+  });
+
+  it("a declined run without a recorded decliner keeps the plain Declined and gets no entry", () => {
+    const at = RCA_T0 + sec(400);
+    const w = mountView(autoresolveRun({ state: "declined", ended_at_us: at }));
+
+    expect(w.find('[data-test="autoresolve-run-timeline-declined"]').exists()).toBe(false);
+    expect(w.find('[data-test="autoresolve-run-declined-fact"]').exists()).toBe(false);
+    expect(w.find('[data-test="autoresolve-run-facts"]').text()).toContain("Declined");
+  });
+
+  it("a replan sent without a correction shows who asked for a different plan", () => {
+    const run = corrected();
+    const asked = { by: "lead@example.com", at_us: RCA_T0 + sec(150) };
+    const w = mountView({
+      ...run,
+      corrections: [],
+      plan_history: [
+        { ...planned(1, 100, [["Revert", "high"]]), replan: asked },
+        run.plan_history[1],
+      ],
+    });
+
+    const entry = w.find('[data-test="autoresolve-run-timeline-replan"]');
+    expect(entry.text()).toContain("lead@example.com asked for a different plan");
+  });
+
   it("a replan's live list holds only its own turn; earlier steps stay in Investigated", () => {
     const w = mountView({
       ...corrected(),
