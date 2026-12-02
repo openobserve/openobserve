@@ -327,13 +327,9 @@ mod tests {
     fn only_alert_ids_absent_from_the_cache_and_composites_are_fetched() {
         let cached = Ksuid::new(None, None);
         let fresh = Ksuid::new(None, None);
-        let alerts = vec![(
-            Folder::default(),
-            Alert {
-                id: Some(cached),
-                ..Default::default()
-            },
-        )];
+        let mut alert = Alert::default();
+        alert.id = Some(cached);
+        let alerts = vec![(Folder::default(), alert)];
         let target = |module, ids: Vec<String>| DowntimeTarget {
             module,
             folders: TargetFolders::All,
