@@ -21,9 +21,9 @@
 // node exercises through the very same component. Here we drive the builder via
 // a stub and assert only this drawer's own responsibilities.
 
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { ref } from "vue";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
 import Condition from "./Condition.vue";
@@ -92,7 +92,18 @@ const ODrawerStub = {
   `,
 };
 
-function createWrapper(pipelineObjOverrides = {}, { realBuilder = false } = {}) {
+// Real overlays portal into document.body, outside the wrapper: unmount them even when
+// an assertion fails, or they stay open over the next test.
+let attached = null;
+afterEach(() => {
+  attached?.unmount();
+  attached = null;
+});
+
+function createWrapper(
+  pipelineObjOverrides = {},
+  { realBuilder = false, realOverlays = false } = {},
+) {
   const mockPipelineObj = {
     currentSelectedNodeData: { data: {}, type: "condition" },
     currentSelectedNodeID: "node-123",
@@ -109,20 +120,23 @@ function createWrapper(pipelineObjOverrides = {}, { realBuilder = false } = {}) 
     deletePipelineNode: mockDeletePipelineNode,
   }));
 
-  return mount(Condition, {
+  const wrapper = mount(Condition, {
     props: { open: true },
+    attachTo: realOverlays ? document.body : undefined,
     global: {
       plugins: [i18n, store],
       stubs: {
-        ConfirmDialog: true,
-        ODrawer: ODrawerStub,
+        ...(realOverlays ? {} : { ConfirmDialog: true, ODrawer: ODrawerStub }),
         ...(realBuilder ? {} : { ConditionBuilder: ConditionBuilderStub }),
       },
     },
   });
+  if (realOverlays) attached = wrapper;
+  return wrapper;
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const zIndexOf = (selector) => Number(document.querySelector(selector)?.style.zIndex);
 
 describe("Condition.vue (drawer chrome)", () => {
   beforeEach(() => {
@@ -268,6 +282,20 @@ describe("Condition.vue (drawer chrome)", () => {
     expect(wrapper.findComponent({ name: "ConditionBuilder" }).exists()).toBe(true);
     await wrapper.find('[data-test="cancel-btn"]').trigger("click");
     expect(wrapper.vm.dialog.show).toBe(false);
+  });
+
+  it("stacks the discard prompt above the drawer without dimming the page a second time", async () => {
+    createWrapper({}, { realOverlays: true });
+    await flushPromises();
+    builderGroup.value = { filterType: "group", conditions: [{ column: "changed" }] };
+    document.querySelector('[data-test="o-drawer-secondary-btn"]').click();
+    await flushPromises();
+    expect(zIndexOf('[data-test="o-dialog-overlay"]')).toBeGreaterThan(
+      zIndexOf("[data-o2-drawer]"),
+    );
+    expect(document.querySelector('[data-test="o-dialog-overlay"]').classList).not.toContain(
+      "bg-dialog-overlay",
+    );
   });
 
   it("clears the selected/clicked node when closing", () => {
