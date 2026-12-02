@@ -142,6 +142,20 @@ export interface DrillDownHistogramBucket {
   series?: Record<string, number>;
 }
 
+/** The host page's own histogram for a stream, range and filter, so Drill down need not query it again. */
+export interface DrillDownPageHistogram {
+  streamName: string;
+  range: DrillDownRange;
+  /** WHERE body the page's histogram ran with. */
+  filter: string;
+  buckets: DrillDownHistogramBucket[];
+  /** Bucket width, µs; null when unknown. */
+  interval: number | null;
+  breakdownField: string | null;
+  /** Breakdown values in display order, when broken down. */
+  series?: string[];
+}
+
 export interface DrillDownAnalysisInput {
   org: string;
   streamName: string;
@@ -165,6 +179,8 @@ export interface DrillDownAnalysisInput {
   baselineMode?: DrillDownBaselineMode;
   /** Splits the histogram strip by a field, as the Logs Search histogram does. */
   histogramBreakdown?: { field: string } | null;
+  /** Reused instead of a histogram query when it matches the run's stream, range and filter. */
+  pageHistogram?: DrillDownPageHistogram | null;
   /** Per-field chart choice; fields without one use defaultFieldChartKind. */
   kindOverrides?: Record<string, FieldChartKind>;
 }

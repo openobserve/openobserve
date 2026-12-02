@@ -412,6 +412,7 @@ import type {
   DrillDownBaselineMode,
   DrillDownCustomSelection,
   DrillDownHistogramBucket,
+  DrillDownPageHistogram,
   DrillDownPreset,
   DrillDownRange,
   DrillDownRow,
@@ -442,6 +443,8 @@ const props = defineProps<{
   valueLabels?: Record<string, Record<string, string>>;
   /** The page histogram's breakdown; the strip stacks by it and its legend picks the comparison. */
   histogramBreakdown?: { field: string } | null;
+  /** The page's own histogram, reused when it matches this run so Drill down sends no histogram query. */
+  pageHistogram?: DrillDownPageHistogram | null;
 }>();
 
 const emit = defineEmits<{
@@ -1148,6 +1151,7 @@ const buildInput = (): DrillDownAnalysisInput => ({
   selection: props.selection,
   customSelection: props.customSelection ?? null,
   histogramBreakdown: props.histogramBreakdown ?? null,
+  pageHistogram: props.pageHistogram ?? null,
   baselineMode: baselineModeValue.value,
   preset: props.preset,
   timestampColumn: timestampColumn(),
