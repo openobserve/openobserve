@@ -662,6 +662,7 @@ export const logsUtils = () => {
         query["drilldown_preset"] = searchObj.meta.drillDownPreset;
       if (searchObj.meta.drillDownCustomSelection)
         query["drilldown_custom"] = formatDrillDownCustom(searchObj.meta.drillDownCustomSelection);
+      if (searchObj.meta.drillDownBaselineMode === "before") query["drilldown_baseline"] = "before";
     }
 
     // Preserve visualization data in URL

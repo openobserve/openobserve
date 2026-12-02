@@ -280,6 +280,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @send-to-ai-chat="$emit('send-to-ai-chat', $event)"
           @drill-down-analyzing="$emit('drill-down-analyzing', $event)"
           @drill-down-active="$emit('drill-down-active', $event)"
+          :drill-down-pending="drillDownPending"
           @show-spans="$emit('metrics:show-spans', $event)"
           @group-by="$emit('metrics:group-by', $event)"
           @request:stream-change="$emit('request:stream-change', $event)"
@@ -501,6 +502,11 @@ export default defineComponent({
     queryWindowUs: {
       type: Object as PropType<{ start: number; end: number }>,
       default: undefined,
+    },
+    /** Drill down was picked before this view had a search; the dashboard opens it once mounted. */
+    drillDownPending: {
+      type: Boolean,
+      default: false,
     },
   },
   emits: [

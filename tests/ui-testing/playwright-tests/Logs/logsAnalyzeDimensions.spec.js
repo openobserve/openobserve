@@ -133,11 +133,19 @@ test.describe("Logs Analyze Dimensions testcases", () => {
     await pm.logsPage.clickAnalyzeDimensionsButton();
     await pm.logsPage.waitForAnalysisDashboardLoad();
 
-    const initialCount = await pm.logsPage.getDimensionCheckboxCount();
-    expect(initialCount, 'Dimensions must be available for filtering').toBeGreaterThan(0);
+    const fields = await pm.logsPage.getDrillDownDimensionFields();
+    expect(fields.length, 'Precondition: several fields to filter').toBeGreaterThan(1);
+    const target = fields[fields.length - 1];
 
-    await pm.logsPage.searchDimension('_timestamp');
-    await expect.poll(() => pm.logsPage.getDimensionCheckboxCount()).toBeLessThanOrEqual(initialCount);
+    await pm.logsPage.searchDimension(target);
+    await expect.poll(() => pm.logsPage.getDrillDownDimensionFields()).toContain(target);
+    const shown = await pm.logsPage.getDrillDownDimensionFields();
+    expect(shown.length, 'the search narrows the list').toBeLessThan(fields.length);
+    for (const field of shown) expect(field.toLowerCase()).toContain(target.toLowerCase());
+
+    await pm.logsPage.searchDimension('zz_no_such_field_zz');
+    await expect(page.locator(pm.logsPage.drillDownDimensionsNoMatch)).toBeVisible();
+    expect(await pm.logsPage.getDimensionCheckboxCount()).toBe(0);
 
     await pm.logsPage.closeAnalysisDashboard();
   });
@@ -277,11 +285,15 @@ test.describe("Logs Analyze Dimensions testcases", () => {
 
     await searchAndOpenAnalyzeButton(page);
 
-    // Click analyze — immediately check for loading state
+    // Drill down's own queries are held back so its loading placeholders are on screen long enough to assert.
+    const delayed = (url) => url.pathname.startsWith('/api/') && url.pathname.endsWith('/_search');
+    await page.route(delayed, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await route.continue();
+    });
     await pm.logsPage.clickAnalyzeDimensionsButton();
-
-    const isLoading = await pm.logsPage.isAnalysisDashboardLoading();
-    testLogger.info(`Loading state detected: ${isLoading}`);
+    await expect(page.locator(pm.logsPage.drillDownLoading).first()).toBeVisible({ timeout: 10000 });
+    await page.unroute(delayed);
 
     // Wait for load to complete
     await pm.logsPage.waitForAnalysisDashboardLoad();

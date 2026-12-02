@@ -79,6 +79,9 @@ import type {
 
 const MAX_CONCURRENT = 4;
 
+/** `state.error` for a failure without a message; the UI shows its own text for it. */
+export const UNKNOWN_ERROR = "unknown";
+
 type Hit = Record<string, unknown>;
 interface ScheduleOptions {
   priority?: number;
@@ -119,6 +122,8 @@ interface RunContext {
   backlog: DrillDownCandidate[];
   /** How many backlog fields this view has loaded, so a refresh loads as many. */
   loaded: number;
+  /** Cache entry this run writes and keeps in step with later bins and extras. */
+  cacheKey?: string;
   /** Fields scored on request (scoreFields), outside the ranked candidates. */
   extras: Set<string>;
   /** Side totals come from this run's first batch, even while stale totals are on screen. */
@@ -146,12 +151,15 @@ const text = (value: unknown): string | undefined =>
 
 /** Reads message, detail, code and trace id the way the logs page does for a failed search. */
 const errorInfo = (err: unknown): DrillDownErrorInfo => {
-  if (!isRecord(err)) return { message: text(err) ?? "Request failed" };
+  if (!isRecord(err)) {
+    const message = text(err);
+    return message === undefined ? { message: "", unknown: true } : { message };
+  }
   const response = isRecord(err.response) ? err.response : null;
   const data = response && isRecord(response.data) ? response.data : null;
-  const info: DrillDownErrorInfo = {
-    message: text(data?.message) ?? text(data?.error) ?? text(err.message) ?? "Request failed",
-  };
+  const message = text(data?.message) ?? text(data?.error) ?? text(err.message);
+  const info: DrillDownErrorInfo =
+    message === undefined ? { message: "", unknown: true } : { message };
   const detail = text(data?.error_detail);
   const code = toNumber(data?.code) ?? toNumber(response?.status);
   const traceId = text(data?.trace_id) ?? text(err.trace_id);
@@ -199,7 +207,6 @@ const viewKey = (c: RunContext): string =>
     c.input.customSelection?.sql ?? null,
     c.input.baselineMode ?? "rest",
     c.input.histogramBreakdown?.field ?? null,
-    c.input.histogramBreakdown?.limit ?? null,
     c.input.timestampColumn,
   ]);
 
@@ -215,7 +222,6 @@ const scopeKey = (c: RunContext): string =>
     c.input.customSelection?.sql ?? null,
     c.input.baselineMode ?? "rest",
     c.input.histogramBreakdown?.field ?? null,
-    c.input.histogramBreakdown?.limit ?? null,
     c.input.timestampColumn,
     c.candidateKey,
   ]);
@@ -231,6 +237,23 @@ const readCache = (key: string): CacheEntry | null => {
     return null;
   }
   return entry;
+};
+
+/** Re-copies a run's rows into its cache entry, if it has one, after bins or extras land. */
+const syncCache = (
+  key: string | undefined,
+  rows: Map<string, DrillDownRow>,
+  distinct: Map<string, number>,
+  numeric: CacheEntry["numeric"],
+) => {
+  const entry = key === undefined ? undefined : analysisCache.get(key);
+  if (!entry || key === undefined) return;
+  analysisCache.set(key, {
+    ...entry,
+    rows: new Map(rows),
+    distinct: new Map(distinct),
+    numeric: new Map(numeric),
+  });
 };
 
 const writeCache = (key: string, entry: CacheEntry) => {
@@ -285,7 +308,8 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
   const fail = (c: RunContext, err: unknown) => {
     if (ignorable(c, err) || state.value.error !== null) return;
     const info = errorInfo(err);
-    state.value.error = info.message;
+    // The UI words an unknown failure itself; error stays non-empty so it still shows.
+    state.value.error = info.unknown ? UNKNOWN_ERROR : info.message;
     state.value.errorDetail = info;
   };
 
@@ -402,7 +426,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       const interval = parseHistogramInterval(data);
       state.value.histogramInterval = interval;
       if (breakdown) {
-        const parsed = parseBreakdownHistogram(hitsOf(data), breakdown.limit);
+        const parsed = parseBreakdownHistogram(hitsOf(data));
         state.value.histogramSeries = parsed.series;
         state.value.histogram = fillHistogram(parsed.buckets, c.input.range, interval);
       } else {
@@ -729,6 +753,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
           if (isStale(c)) return;
           const shown = new Set(state.value.rows.map((r) => r.field));
           state.value.rows = [...state.value.rows, ...rows.filter((r) => !shown.has(r.field))];
+          syncCache(c.cacheKey, c.rows, c.distinct, c.numeric);
         } catch (err) {
           failFields(c, names, err);
         } finally {
@@ -754,6 +779,8 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     c.binsRequested.delete(field);
     c.numeric.delete(field);
     c.distinct.delete(field);
+    // The entry was written for the old kind, so replaying it would undo the toggle.
+    if (c.cacheKey !== undefined) analysisCache.delete(c.cacheKey);
     clearFieldError(field);
     markRescoring(c, [field], true);
     try {
@@ -859,6 +886,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       numeric: base ? base.numeric : new Map(),
       binsRequested: base ? base.binsRequested : new Set(),
       candidateKey: base ? base.candidateKey : candidateIdentity(input),
+      cacheKey: base?.cacheKey,
       scoringDone: base !== undefined,
       deferred: new Set(),
       rescore: new Set(),
@@ -878,8 +906,6 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     }
     entry.distinct.forEach((v, k) => c.distinct.set(k, v));
     entry.numeric.forEach((v, k) => c.numeric.set(k, v));
-    // Point the entry at the live maps so bins loaded from here on are cached too.
-    writeCache(key, { ...entry, rows: c.rows, distinct: c.distinct, numeric: c.numeric });
     state.value = {
       ...state.value,
       ...entry.snapshot,
@@ -902,6 +928,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     const c = newContext(input);
     ctx = c;
     const key = cacheKey(c);
+    c.cacheKey = key;
     // A refresh of the same scope keeps the last answer visible while the new one streams in.
     const refresh = prevCtx !== null && viewKey(prevCtx) === viewKey(c);
     if (refresh && prevCtx) takeBacklog(c, prevCtx.loaded);
@@ -949,7 +976,10 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     void Promise.all([runHistogram(c), runScoring(c)]).then(() => {
       if (isStale(c)) return;
       finish(c);
-      if (state.value.error !== null) return;
+      // A partly failed run must not be replayed from cache as if it were whole.
+      if (state.value.error !== null || Object.keys(state.value.fieldErrors ?? {}).length > 0) {
+        return;
+      }
       writeCache(key, {
         at: Date.now(),
         snapshot: {
@@ -964,9 +994,10 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
           slowThreshold: state.value.slowThreshold ?? null,
           slowEmpty: state.value.slowEmpty ?? false,
         },
-        rows: c.rows,
-        distinct: c.distinct,
-        numeric: c.numeric,
+        // Copies, so later bins, rescores and refreshes never edit what a restore replays.
+        rows: new Map(c.rows),
+        distinct: new Map(c.distinct),
+        numeric: new Map(c.numeric),
       });
     });
   };
@@ -1069,6 +1100,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
           bins: withFieldShares(bins, stats.selection.coverage, stats.baseline?.coverage ?? 0),
           binsLoading: false,
         });
+        syncCache(c.cacheKey, c.rows, c.distinct, c.numeric);
       })
       .catch((err: unknown) => {
         if (c.binsJobs.get(field) === job) c.binsJobs.delete(field);

@@ -35,7 +35,8 @@ import {
   rankRows,
   withFieldShares,
   parseBreakdownHistogram,
-  HISTOGRAM_OTHER_SERIES,
+  epochUnitOf,
+  isIdLike,
   type SideFieldStats,
 } from "./drilldownScoring";
 import { computeBinSpec, type DrillDownBinSpec, type DrillDownCandidate } from "./drilldownSql";
@@ -906,13 +907,6 @@ describe("parseBreakdownHistogram", () => {
     ]);
   });
 
-  it("folds values past the limit into one other series", () => {
-    const { buckets, series } = parseBreakdownHistogram(rows, 2);
-    expect(series).toEqual(["debug", "info", HISTOGRAM_OTHER_SERIES]);
-    expect(buckets[0].series).toEqual({ info: 5, [HISTOGRAM_OTHER_SERIES]: 2 });
-    expect(buckets[1].count).toBe(9);
-  });
-
   it("zero-fills missing buckets with empty series", () => {
     const { buckets } = parseBreakdownHistogram(rows);
     const filled = fillHistogram(buckets, { start: 0, end: 180_000_000 }, 60_000_000);
@@ -944,5 +938,73 @@ describe("whole-number log bins", () => {
     expect(closed[0]).toMatchObject({ from: 0, last: 0 });
     expect(bins[bins.length - 1].last).toBeUndefined();
     expect(bins.reduce((t, b) => t + b.selectionShare, 0)).toBeCloseTo(1);
+  });
+});
+
+describe("timestamps and IDs", () => {
+  const num = (median: number | null, p90: number | null) => ({
+    n: 10,
+    count: 10,
+    coverage: 1,
+    topk: [],
+    median,
+    p90,
+    p99: p90,
+    min: median,
+    max: p90,
+  });
+
+  it("reads epoch values at each tick size and leaves plain numbers alone", () => {
+    const s = Date.UTC(2026, 0, 1) / 1000;
+    expect(epochUnitOf(num(s, s + 60))).toBe("epoch_s");
+    expect(epochUnitOf(num(s * 1e3, s * 1e3))).toBe("epoch_ms");
+    expect(epochUnitOf(num(s * 1e6, s * 1e6))).toBe("epoch_us");
+    expect(epochUnitOf(num(s * 1e9, s * 1e9))).toBe("epoch_ns");
+    expect(epochUnitOf(num(742, 1800))).toBeNull();
+    expect(epochUnitOf(num(null, null))).toBeNull();
+  });
+
+  it("marks epoch rows and ID rows as low signal and ranks them last", () => {
+    const s = Date.UTC(2026, 0, 1) * 1000;
+    const end = buildRow(
+      { name: "end_time", kind: "numeric", numericType: true, pinned: false },
+      num(s, s),
+      num(s - 5e9, s),
+    );
+    expect(end).toMatchObject({ unit: "epoch_us", lowSignal: true });
+    const hex = (i: number) => `${i}`.padStart(32, "a");
+    const trace = buildRow(
+      { name: "trace_id", kind: "categorical", numericType: false, pinned: false },
+      { ...num(null, null), topk: [{ value: hex(1), count: 1 }] },
+      null,
+    );
+    const byValues = buildRow(
+      { name: "ref", kind: "categorical", numericType: false, pinned: false },
+      { ...num(null, null), topk: [1, 2, 3, 4].map((i) => ({ value: hex(i), count: 1 })) },
+      null,
+    );
+    expect(trace.lowSignal).toBe(true);
+    expect(byValues.lowSignal).toBe(true);
+    const signal = { ...trace, field: "host", lowSignal: undefined, score: 0.1 };
+    const ranked = rankRows([{ ...end, score: 0.9 }, { ...trace, score: 0.8 }, signal], [], true);
+    expect(ranked.map((r) => r.field)).toEqual(["host", "end_time", "trace_id"]);
+  });
+
+  it("recognises ID names and values", () => {
+    for (const name of ["span_id", "trace_id", "request_id", "k8s_pod_uid", "uuid", "sessionid"]) {
+      expect(isIdLike(name, []), name).toBe(true);
+    }
+    expect(isIdLike("user_id_count", [])).toBe(false);
+    expect(isIdLike("host", [])).toBe(false);
+  });
+});
+
+describe("breakdown series", () => {
+  it("keeps every value as its own series, like the Logs histogram", () => {
+    const rows = Array.from({ length: 80 }, (_, i) => ({ t: 0, k: `v${i}`, c: i + 1 }));
+    const { series, buckets } = parseBreakdownHistogram(rows);
+    expect(series).toHaveLength(80);
+    expect(Object.keys(buckets[0].series ?? {})).toHaveLength(80);
+    expect(buckets[0].count).toBe((80 * 81) / 2);
   });
 });

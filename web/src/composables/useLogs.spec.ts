@@ -454,19 +454,17 @@ describe("Use Logs Composable", () => {
       expect(wrapper.vm.searchObj.meta.drillDownDimensions).toEqual([]);
     });
 
-    it("restores the Drill down selection and preset, dropping malformed values and the retired drilldown_hbo", async () => {
+    it("restores the Drill down selection and preset, dropping malformed values", async () => {
       const { restoreUrlQueryParams } = wrapper.vm;
       wrapper.vm.router.currentRoute.value.query = {
         stream: "stream1",
         period: "15m",
         drilldown_sel: "1000-2000",
         drilldown_preset: "slow",
-        drilldown_hbo: "true",
       };
       await restoreUrlQueryParams();
       expect(wrapper.vm.searchObj.meta.drillDownSelection).toEqual({ start: 1000, end: 2000 });
       expect(wrapper.vm.searchObj.meta.drillDownPreset).toBe("slow");
-      expect(wrapper.vm.searchObj.meta).not.toHaveProperty("drillDownHideBaselineOnly");
 
       wrapper.vm.router.currentRoute.value.query = {
         stream: "stream1",
@@ -487,16 +485,18 @@ describe("Use Logs Composable", () => {
       expect(wrapper.vm.searchObj.meta.drillDownPreset).toBeNull();
     });
 
-    it("restores the Drill down custom selection and drops a malformed one", async () => {
+    it("restores the Drill down custom selection and baseline, dropping a malformed pick", async () => {
       const { restoreUrlQueryParams } = wrapper.vm;
-      const custom = { sql: "a = 1", label: "a", stream: "stream1" };
+      const custom = { field: "a", value: "1", stream: "stream1" };
       wrapper.vm.router.currentRoute.value.query = {
         stream: "stream1",
         period: "15m",
         drilldown_custom: formatDrillDownCustom(custom),
+        drilldown_baseline: "before",
       };
       await restoreUrlQueryParams();
       expect(wrapper.vm.searchObj.meta.drillDownCustomSelection).toEqual(custom);
+      expect(wrapper.vm.searchObj.meta.drillDownBaselineMode).toBe("before");
 
       wrapper.vm.router.currentRoute.value.query = {
         stream: "stream1",
@@ -505,6 +505,7 @@ describe("Use Logs Composable", () => {
       };
       await restoreUrlQueryParams();
       expect(wrapper.vm.searchObj.meta.drillDownCustomSelection).toBeNull();
+      expect(wrapper.vm.searchObj.meta.drillDownBaselineMode).toBe("rest");
     });
 
     it("restores a Drill down dimension whose name holds a comma", async () => {

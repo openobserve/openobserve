@@ -13414,6 +13414,7 @@
         "tipRecovery": "恢复时也会通知",
         "viewLogs": "查看日志",
         "logsRange": "日志时间范围 {from} 至 {to}",
+        "whatChangedRange": "告警时间窗 {from} 至 {to} 与 {baselineFrom} 至 {from} 对比",
         "aggregate": {
           "avg": "{field} 的平均值",
           "min": "{field} 的最低值",
@@ -38077,7 +38078,6 @@
     "noSelectionRows": "选区中没有行",
     "noSlow": "此时间范围内没有慢的行",
     "noValue": "(无值)",
-    "otherValues": "其他值",
     "pair": "{selection} · {baseline}",
     "patterns": "日志模式",
     "presetErrors": "错误",
@@ -38098,9 +38098,7 @@
     "showAsHistogram": "显示为直方图",
     "showAsValues": "显示为值",
     "showLogs": "显示日志",
-    "showMore": "显示更多",
-    "togetherTitle": "出现在 {selection} 的所选行 · {baseline} 的基线行",
-    "under": "<{value}"
+    "togetherTitle": "出现在 {selection} 的所选行 · {baseline} 的基线行"
   },
   "drillDownPage": {
     "explainTooltip": "解释发生了哪些变化",

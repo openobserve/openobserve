@@ -24,10 +24,10 @@ vi.mock("vuex", () => ({ useStore: () => mockStore }));
 
 import searchService from "@/services/search";
 import patternsService from "@/services/patterns";
-import { clearDrilldownCache, useDrilldownAnalysis } from "./useDrilldownAnalysis";
+import { UNKNOWN_ERROR, clearDrilldownCache, useDrilldownAnalysis } from "./useDrilldownAnalysis";
 import { PATTERNS_FIELD } from "./drilldownScoring";
 import type { DrillDownAnalysisInput } from "./types";
-import { resetFieldChartOverrides, useFieldChartOverrides } from "@/utils/fieldChartKind";
+import { useFieldChartOverrides } from "@/utils/fieldChartKind";
 
 interface SearchArgs {
   org_identifier: string;
@@ -528,7 +528,6 @@ describe("useDrilldownAnalysis rules and chart kinds", () => {
     patternsMock.mockReset();
     patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
     localStorage.clear();
-    resetFieldChartOverrides();
   });
 
   it("words the brush split and every preset the stream offers", async () => {
@@ -630,7 +629,6 @@ describe("useDrilldownAnalysis rescoringFields", () => {
     patternsMock.mockReset();
     patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
     localStorage.clear();
-    resetFieldChartOverrides();
   });
 
   // Later searches wait until released, so the in-flight state can be read.
@@ -726,7 +724,6 @@ describe("useDrilldownAnalysis empty sides and errors", () => {
     patternsMock.mockReset();
     patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
     localStorage.clear();
-    resetFieldChartOverrides();
   });
 
   const serverError = (sql: string) => ({
@@ -858,7 +855,6 @@ describe("useDrilldownAnalysis traces and refresh", () => {
     patternsMock.mockReset();
     patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
     localStorage.clear();
-    resetFieldChartOverrides();
   });
 
   it("searches traces as traces and words the µs p90", async () => {
@@ -951,7 +947,6 @@ describe("useDrilldownAnalysis on traces streams", () => {
     patternsMock.mockReset();
     patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
     localStorage.clear();
-    resetFieldChartOverrides();
   });
 
   it("skips patterns and labels duration rows in µs", async () => {
@@ -985,7 +980,6 @@ describe("useDrilldownAnalysis units and paging", () => {
     patternsMock.mockReset();
     patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
     localStorage.clear();
-    resetFieldChartOverrides();
   });
 
   const tracesFields = [
@@ -1047,7 +1041,6 @@ describe("useDrilldownAnalysis lazy loading", () => {
     patternsMock.mockReset();
     patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
     localStorage.clear();
-    resetFieldChartOverrides();
   });
 
   const many = Array.from({ length: 40 }, (_, i) => ({ name: `f${i}`, type: "Utf8" }));
@@ -1202,5 +1195,64 @@ describe("useDrilldownAnalysis byte fields", () => {
     expect(row.bins.length).toBeGreaterThan(0);
     expect(row.bins.every((b) => Number.isInteger(b.from) && Number.isInteger(b.to))).toBe(true);
     expect(row.bins.filter((b) => !b.openEnd).every((b) => b.last === b.to - 1)).toBe(true);
+  });
+});
+
+describe("useDrilldownAnalysis cache and error hygiene", () => {
+  beforeEach(() => {
+    clearDrilldownCache();
+    searchMock.mockReset();
+    patternsMock.mockReset();
+    patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
+    localStorage.clear();
+  });
+
+  it("does not cache a run where a field failed", async () => {
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      const sql = args.query.query.sql;
+      if (sql.includes('approx_topk("host"') && !isSelection(sql)) {
+        return Promise.reject({ response: { status: 500, data: { message: "boom" } } });
+      }
+      return Promise.resolve({ data: { hits: respond(sql) } });
+    }) as never);
+    const { state, run } = useDrilldownAnalysis();
+    run(input());
+    await flushPromises();
+    expect(Object.keys(state.value.fieldErrors ?? {})).toEqual(["host", "latency"]);
+    mockSearch();
+    const before = searchMock.mock.calls.length;
+    run(input());
+    await flushPromises();
+    expect(searchMock.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("never restores a cached run that a later rescore changed", async () => {
+    mockSearch();
+    const kindOverrides = {};
+    const { state, run, rescoreField } = useDrilldownAnalysis();
+    run(input({ kindOverrides }));
+    await flushPromises();
+    useFieldChartOverrides(() => ({ org: "org1", streamType: "logs", stream: "app" })).set(
+      "latency",
+      "categorical",
+    );
+    rescoreField?.("latency");
+    await flushPromises();
+    expect(state.value.rows.find((r) => r.field === "latency")?.kind).toBe("categorical");
+    run(input({ kindOverrides, selection: { start: 4_000, end: 6_000 } }));
+    run(input({ kindOverrides }));
+    // The rescore dropped the entry, so nothing stale is replayed; the run scores again.
+    expect(state.value.pendingFields).toBeGreaterThan(0);
+    await flushPromises();
+    expect(state.value.rows.find((r) => r.field === "latency")?.kind).toBe("numeric");
+  });
+
+  it("flags a failure without a message for the UI to word", async () => {
+    searchMock.mockImplementation((() => Promise.reject({})) as never);
+    const { state, run } = useDrilldownAnalysis();
+    run(input());
+    await flushPromises();
+    expect(state.value.error).toBe(UNKNOWN_ERROR);
+    expect(state.value.errorDetail).toEqual({ message: "", unknown: true });
   });
 });

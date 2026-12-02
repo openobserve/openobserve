@@ -18,6 +18,7 @@ import { compareBreakdownCategories } from "@/utils/logs/breakdownOrder";
 import {
   TOPK_K,
   binEdgeValue,
+  isIdName,
   type DrillDownBinSpec,
   type DrillDownCandidate,
   type DurationUnit,
@@ -25,6 +26,7 @@ import {
 } from "./drilldownSql";
 import type {
   DrillDownBin,
+  DrillDownEpochUnit,
   DrillDownHistogramBucket,
   DrillDownPreset,
   DrillDownRange,
@@ -225,6 +227,35 @@ export const numericScore = (selection: SideFieldStats, baseline: SideFieldStats
   );
 
 /** Merges a field's two sides; pass baseline null when nothing is compared. */
+// Seconds from 2000-01-01 to 2100-01-01; a value in this span at some tick size is a timestamp.
+const EPOCH_FROM_S = 946_684_800;
+const EPOCH_TO_S = 4_102_444_800;
+const EPOCH_TICKS: [DrillDownEpochUnit, number][] = [
+  ["epoch_s", 1],
+  ["epoch_ms", 1e3],
+  ["epoch_us", 1e6],
+  ["epoch_ns", 1e9],
+];
+
+/** The epoch unit a numeric field's values sit in, from its median and p90; null for plain numbers. */
+export const epochUnitOf = (stats: SideFieldStats): DrillDownEpochUnit | null => {
+  const values = [stats.median, stats.p90].filter((v): v is number => v !== null);
+  if (values.length === 0) return null;
+  for (const [unit, tick] of EPOCH_TICKS) {
+    if (values.every((v) => v / tick >= EPOCH_FROM_S && v / tick <= EPOCH_TO_S)) return unit;
+  }
+  return null;
+};
+
+const ID_VALUE = /^([0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/** IDs by name, or values that are mostly hex or UUIDs. */
+export const isIdLike = (field: string, values: DrillDownValue[]): boolean => {
+  if (isIdName(field)) return true;
+  const raws = values.map((v) => v.raw).filter((v): v is string => v !== null && v !== "");
+  return raws.length >= 3 && raws.filter((v) => ID_VALUE.test(v)).length / raws.length >= 0.8;
+};
+
 export const buildRow = (
   candidate: DrillDownCandidate,
   selection: SideFieldStats,
@@ -248,6 +279,11 @@ export const buildRow = (
     row.selectionMedian = selection.median;
     row.baselineMedian = baseline ? baseline.median : null;
     if (baseline) row.score = numericScore(selection, baseline);
+    if (!row.unit) {
+      const epoch = epochUnitOf(selection.n > 0 ? selection : (baseline ?? selection));
+      if (epoch) row.unit = epoch;
+    }
+    if (row.unit?.startsWith("epoch_") || isIdLike(row.field, [])) row.lowSignal = true;
     return row;
   }
   const values = buildValues(selection, baseline);
@@ -258,6 +294,7 @@ export const buildRow = (
       v.raw !== null && labels[v.raw] !== undefined ? { ...v, label: labels[v.raw] } : v,
     );
   }
+  if (isIdLike(row.field, row.values)) row.lowSignal = true;
   return row;
 };
 
@@ -296,7 +333,8 @@ export const rankRows = (
         a.field.localeCompare(b.field),
     );
   }
-  return [...pinnedRows, ...rest];
+  // Stable, so low-signal rows keep their own order behind the rest.
+  return [...pinnedRows, ...rest.filter((r) => !r.lowSignal), ...rest.filter((r) => r.lowSignal)];
 };
 
 // Trims float artefacts such as 6.000000000000001 from computed edges.
@@ -439,9 +477,6 @@ export const parseHistogramTs = (value: unknown): number | null => {
   return Number.isFinite(ms) ? ms * 1000 : null;
 };
 
-/** Folded breakdown values past the limit; never a real field value. */
-export const HISTOGRAM_OTHER_SERIES = "\u0000other";
-
 export const parseHistogram = (rows: Record<string, unknown>[]): DrillDownHistogramBucket[] => {
   const out: DrillDownHistogramBucket[] = [];
   for (const r of rows) {
@@ -456,7 +491,6 @@ export const parseHistogram = (rows: Record<string, unknown>[]): DrillDownHistog
 /** Rows of `t, k, c` into one bucket per time with per-value counts, plus the values in stack order. */
 export const parseBreakdownHistogram = (
   rows: Record<string, unknown>[],
-  limit?: number,
 ): { buckets: DrillDownHistogramBucket[]; series: string[] } => {
   const byTs = new Map<number, DrillDownHistogramBucket>();
   const totals = new Map<string, number>();
@@ -472,24 +506,8 @@ export const parseBreakdownHistogram = (
     byTs.set(ts, bucket);
     totals.set(key, (totals.get(key) ?? 0) + count);
   }
-  let series = [...totals.keys()].sort(compareBreakdownCategories);
-  if (limit !== undefined && limit > 0 && series.length > limit) {
-    const kept = new Set(
-      [...totals.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, limit)
-        .map(([k]) => k),
-    );
-    for (const bucket of byTs.values()) {
-      const next: Record<string, number> = {};
-      for (const [k, v] of Object.entries(bucket.series ?? {})) {
-        const target = kept.has(k) ? k : HISTOGRAM_OTHER_SERIES;
-        next[target] = (next[target] ?? 0) + v;
-      }
-      bucket.series = next;
-    }
-    series = [...series.filter((k) => kept.has(k)), HISTOGRAM_OTHER_SERIES];
-  }
+  // Uncapped, so every value keeps the colour the Logs histogram gives it.
+  const series = [...totals.keys()].sort(compareBreakdownCategories);
   return { buckets: [...byTs.values()].sort((a, b) => a.ts - b.ts), series };
 };
 

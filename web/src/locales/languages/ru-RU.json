@@ -13414,6 +13414,7 @@
         "tipRecovery": "Также уведомляет о восстановлении",
         "viewLogs": "Посмотреть логи",
         "logsRange": "Логи с {from} по {to}",
+        "whatChangedRange": "Окно оповещения с {from} по {to} в сравнении с периодом с {baselineFrom} по {from}",
         "aggregate": {
           "avg": "среднее {field}",
           "min": "наименьшее {field}",
@@ -38077,7 +38078,6 @@
     "noSelectionRows": "В выборке нет строк",
     "noSlow": "Нет медленных строк в этом диапазоне",
     "noValue": "(нет значения)",
-    "otherValues": "Другие значения",
     "pair": "{selection} · {baseline}",
     "patterns": "Шаблоны логов",
     "presetErrors": "Ошибки",
@@ -38098,9 +38098,7 @@
     "showAsHistogram": "Показать как гистограмму",
     "showAsValues": "Показать как значения",
     "showLogs": "Показать логи",
-    "showMore": "Показать ещё",
-    "togetherTitle": "В {selection} выбранных строк · {baseline} базовых",
-    "under": "<{value}"
+    "togetherTitle": "В {selection} выбранных строк · {baseline} базовых"
   },
   "drillDownPage": {
     "explainTooltip": "Объяснить, что изменилось",

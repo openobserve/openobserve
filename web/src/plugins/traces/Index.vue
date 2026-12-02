@@ -353,9 +353,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @update:groupBy="onGroupByChange"
                         @drill-down-analyzing="drillDownAnalyzing = $event"
                         @drill-down-active="drillDownActive = $event"
+                        :drill-down-pending="drillDownPending"
                         @metrics:show-spans="onDrillDownShowSpans"
                         @metrics:group-by="onDrillDownGroupBy"
-                        @request:stream-change="onChildStreamChangeRequest"
+                        @request:stream-change="onDrillDownStreamChange"
                       >
                         <template #ai-door>
                           <AiEntryButton v-bind="tracesErrorDoor" appearance="chip" />
@@ -423,7 +424,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       size="sm"
       :primary-button-label="t('traces.index.switchStream')"
       :secondary-button-label="t('traces.index.cancel')"
-      @click:primary="applyStreamChange(streamChangeDialog.pendingStream)"
+      @click:primary="applyStreamChange(streamChangeDialog.pendingStream, streamChangeDialog.run)"
       @click:secondary="streamChangeDialog.show = false"
     >
       <p>{{ t("traces.index.changeStreamMessage") }}</p>
@@ -452,7 +453,7 @@ import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { tracesDoorBase, tracingQueryBuild } from "@/plugins/traces/tracesDoors";
 import { isStreamPick } from "@/components/commandPalette/resourceRoutes";
-import { useRouter } from "vue-router";
+import { useRouter, type LocationQuery } from "vue-router";
 import {
   ASSISTANT_SET_QUERY_KEY,
   decodeAssistantSet,
@@ -656,6 +657,18 @@ const searchResultRef = ref<any>(null);
 const drillDownAnalyzing = ref(false);
 // The Drill down tab is shown over the Spans or Traces search it analyses.
 const drillDownActive = ref(false);
+// Picked from a view without a search; the Spans dashboard opens it on mount.
+const drillDownPending = ref(false);
+watch(drillDownActive, (active) => {
+  if (active) drillDownPending.value = false;
+});
+
+// The dashboard owns the drilldown* keys; a URL written while it is closed must not carry stale ones.
+const withoutClosedDrillDown = (query: LocationQuery): LocationQuery => {
+  if (drillDownActive.value) return query;
+  for (const key of TRACES_DRILLDOWN_URL_KEYS) delete query[key];
+  return query;
+};
 // An unmounted Drill down never reports its analysis ending.
 watch(searchResultRef, (instance) => {
   if (instance) return;
@@ -2328,11 +2341,6 @@ function carriedQuery(): Record<string, string> {
   if (typeof homeReturn === "string") carried[HOME_RETURN_QUERY_KEY] = homeReturn;
   if (assistantSet.value.size > 0)
     carried[ASSISTANT_SET_QUERY_KEY] = encodeAssistantSet([...assistantSet.value]);
-  // An open Drill down re-analyses each search, so its view state outlives the URL rewrite.
-  for (const key of TRACES_DRILLDOWN_URL_KEYS) {
-    const value = router.currentRoute.value.query[key];
-    if (typeof value === "string") carried[key] = value;
-  }
   return carried;
 }
 
@@ -2506,17 +2514,14 @@ const onScopeChange = (scope: TracesScope) => {
   getQueryData();
 };
 
-// Like the scope, a new Group by runs at once; None returns to the span list.
-// From Service Graph or the catalog the Spans search runs first; its dashboard reopens Drill down from the URL.
-const onDrillDownTab = async () => {
+// From Service Graph or the catalog the Spans search runs first; its dashboard opens Drill down once it mounts.
+const onDrillDownTab = () => {
   const mode = searchObj.meta.searchMode;
   if (mode === "spans" || mode === "traces") {
     searchResultRef.value?.openDrillDown();
     return;
   }
-  if (canWriteTracesUrl()) {
-    await router.replace({ query: { ...router.currentRoute.value.query, drilldown: "true" } });
-  }
+  drillDownPending.value = true;
   onSearchModeChange("spans");
 };
 
@@ -2539,6 +2544,7 @@ const onDrillDownGroupBy = (field: string) => {
   onSearchModeChange("spans");
 };
 
+// Like the scope, a new Group by runs at once; None returns to the span list.
 const onGroupByChange = (field: string) => {
   searchObj.meta.groupBy = field;
   pendingUrlPage = null;
@@ -2584,7 +2590,7 @@ watch(
       return;
     }
     if (tab !== mode) {
-      const query = { ...router.currentRoute.value.query };
+      const query = withoutClosedDrillDown({ ...router.currentRoute.value.query });
       delete query.search_mode;
       query.tab = mode;
       router.replace({
@@ -2824,7 +2830,8 @@ const loadSelectedStreamFields = async () => {
   refreshOpenFieldValues();
 };
 
-const onChangeStream = async () => {
+// `run` searches even with auto-run off, for a picker whose view shows nothing until a search lands.
+const onChangeStream = async (run = false) => {
   // SQL kept for Spans read the old stream; SQL on screen stays the user's to edit.
   if (!searchObj.meta.sqlMode) clearSqlText();
   await loadSelectedStreamFields();
@@ -2834,7 +2841,7 @@ const onChangeStream = async () => {
     searchObj.data.groupsRequest = null;
   }
   if (searchObj.meta.sqlMode) return;
-  if (!isAutoRunOff()) runQueryFn();
+  if (run || !isAutoRunOff()) runQueryFn();
 };
 
 // Typed SQL names its stream in FROM; the sidebar follows it, and the SQL waits for Run.
@@ -3013,9 +3020,9 @@ const onRecentRestore = (entry: QueryHistoryEntry, when: RestoreTime, run: boole
   );
 };
 
-const streamChangeDialog = ref({ show: false, pendingStream: "" });
+const streamChangeDialog = ref({ show: false, pendingStream: "", run: false });
 
-const applyStreamChange = async (newStream: string) => {
+const applyStreamChange = async (newStream: string, run = false) => {
   onAssistantSetCleared("stream");
   searchObj.data.stream.selectedStream = {
     label: newStream,
@@ -3037,7 +3044,7 @@ const applyStreamChange = async (newStream: string) => {
     delete query.columns;
     router.push({ query });
   }
-  await onChangeStream();
+  await onChangeStream(run);
 };
 
 watch(
@@ -3077,13 +3084,16 @@ watch(
 // The sidebar's own picker switches at once, as the old index list did; only links from other tabs ask first.
 const onSidebarStreamChange = (newStream: string) => applyStreamChange(newStream);
 
-const onChildStreamChangeRequest = (newStream: string) => {
+const onChildStreamChangeRequest = (newStream: string, run = false) => {
   if (searchObj.data.editorValue?.trim()) {
-    streamChangeDialog.value = { show: true, pendingStream: newStream };
+    streamChangeDialog.value = { show: true, pendingStream: newStream, run };
   } else {
-    applyStreamChange(newStream);
+    applyStreamChange(newStream, run);
   }
 };
+
+// Drill down analyses the last search, so its stream pick always runs one.
+const onDrillDownStreamChange = (newStream: string) => onChildStreamChangeRequest(newStream, true);
 
 const showFields = computed(() => {
   return searchObj.meta.showFields;
@@ -3241,7 +3251,7 @@ watch(
     ) {
       return;
     }
-    const query = { ...router.currentRoute.value.query };
+    const query = withoutClosedDrillDown({ ...router.currentRoute.value.query });
     delete query.search_mode;
     query.tab = mode;
     router.replace({ query });

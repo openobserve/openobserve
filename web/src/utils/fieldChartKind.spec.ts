@@ -19,7 +19,6 @@ import {
   defaultFieldChartKind,
   fieldChartStorageKey,
   readFieldChartOverrides,
-  resetFieldChartOverrides,
   useFieldChartOverrides,
 } from "./fieldChartKind";
 
@@ -38,6 +37,8 @@ describe("defaultFieldChartKind", () => {
       "StatusCode",
       "http_status",
       "log_level",
+      "level",
+      "loglevel",
       "severity_text",
       "client_port",
       "event_type",
@@ -57,6 +58,23 @@ describe("defaultFieldChartKind", () => {
     expect(defaultFieldChartKind({ name: "encode", type: "Int32" })).toBe("numeric");
   });
 
+  it("anchors name patterns so look-alike names stay histograms", () => {
+    for (const name of [
+      "report",
+      "import_count",
+      "mankind",
+      "levels_total",
+      "statuses",
+      "typed",
+      "battery_level",
+      "water_level",
+      "bytes_transport",
+      "line_number",
+    ]) {
+      expect(defaultFieldChartKind({ name, type: "Int64" }), name).toBe("numeric");
+    }
+  });
+
   it("keeps a float named like a code as a histogram", () => {
     expect(defaultFieldChartKind({ name: "status_code", type: "Float64" })).toBe("numeric");
   });
@@ -67,14 +85,12 @@ describe("useFieldChartOverrides", () => {
 
   beforeEach(() => {
     localStorage.clear();
-    resetFieldChartOverrides();
   });
 
   it("persists a choice per stream and clears it with null", () => {
     const chart = useFieldChartOverrides(() => scope);
-    expect(chart.get("latency")).toBeNull();
+    expect(chart.overrides.value.latency).toBeUndefined();
     chart.set("latency", "categorical");
-    expect(chart.get("latency")).toBe("categorical");
     expect(chart.overrides.value).toEqual({ latency: "categorical" });
     expect(JSON.parse(localStorage.getItem("o2.fieldChartKind.o1.logs.app")!)).toEqual({
       latency: "categorical",

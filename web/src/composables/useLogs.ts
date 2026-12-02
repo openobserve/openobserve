@@ -50,6 +50,7 @@ import { resetTransient } from "@/utils/logs/transientSearchKeys";
 import { refreshFreeTextSchemas } from "@/composables/useLogs/freeTextSearch";
 import { decodeFtScan } from "@/utils/logs/freeTextScan";
 import {
+  parseDrillDownBaseline,
   parseDrillDownCustom,
   parseDrillDownPreset,
   parseDrillDownSelection,
@@ -581,6 +582,7 @@ const useLogs = (t: TranslateFn) => {
     searchObj.meta.drillDownSelection = parseDrillDownSelection(queryParams.drilldown_sel);
     searchObj.meta.drillDownPreset = parseDrillDownPreset(queryParams.drilldown_preset);
     searchObj.meta.drillDownCustomSelection = parseDrillDownCustom(queryParams.drilldown_custom);
+    searchObj.meta.drillDownBaselineMode = parseDrillDownBaseline(queryParams.drilldown_baseline);
 
     //here we restore the fn editor state from the url query params
     if (queryParams.fn_editor) {

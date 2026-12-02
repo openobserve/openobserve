@@ -423,13 +423,14 @@ export class LogsPage {
         this.analysisDashboardClose = '[data-test="logs-logs-toggle"]';
         this.drillDownDimensionCheckbox = (field) => `[data-test="logs-drilldown-dimension-checkbox-${field}"]`;
         this.drillDownDimensionCheckboxAny = '[data-test^="logs-drilldown-dimension-checkbox-"]';
-        this.drillDownDimensionSearch = '[data-test="logs-drilldown-dimension-search"]';
-        this.drillDownDimensionsCollapse = '[data-test="logs-drilldown-dimensions-collapse"]';
+        this.drillDownDimensionSearch = '[data-test="logs-drilldown-dimensions-search"]';
+        this.drillDownDimensionsCollapse = '[data-test="logs-drilldown-dimensions-toggle"]';
+        this.drillDownDimensionsNoMatch = '[data-test="logs-drilldown-dimensions-no-match"]';
         this.drillDownStreamRowSelector = '[data-test="logs-drill-down-stream-row"]';
         this.drillDownStreamSelectTrigger = '[data-test="logs-drilldown-stream-select-trigger"]';
         this.drillDownCard = '[data-test="logs-drilldown-card"]';
         this.drillDownCardChart = '[data-test="logs-drilldown-card"] [data-test="logs-drilldown-card-chart"]';
-        this.drillDownLoading = '[data-test="logs-drilldown-card-skeleton"], [data-test="logs-drilldown-strip-skeleton"]';
+        this.drillDownLoading = '[data-test="logs-drilldown-card-skeleton"], [data-test="logs-drilldown-strip-placeholder"]';
         this.drillDownStripPlot = '[data-test="logs-drilldown-strip-plot"]';
         this.drillDownSelectedChip = '[data-test="logs-drilldown-selected-chip"]';
         this.drillDownBaselineChip = '[data-test="logs-drilldown-baseline-chip"]';

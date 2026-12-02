@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /** Stack rank of histogram breakdown values: least severe at the bottom; unknown values rank 100. */
-export const BREAKDOWN_SEVERITY_ORDER: Record<string, number> = {
+const BREAKDOWN_SEVERITY_ORDER: Record<string, number> = {
   trace: 0,
   debug: 1,
   info: 2,

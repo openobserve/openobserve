@@ -48,13 +48,9 @@
         >
           <template v-if="chip && mode === 'single'" #trigger>
             <div class="flex flex-1 items-center overflow-hidden pe-2">
-              <OTruncatedText
-                v-if="selected[0]"
-                class="rounded-default bg-select-item-selected-bg text-select-item-selected-text inline-block max-w-40 shrink-0 px-2 py-0.5 text-xs leading-none"
-                data-test="stream-picker-chip"
-              >
+              <OSelectChip v-if="selected[0]" data-test="stream-picker-chip">
                 {{ selected[0] }}
-              </OTruncatedText>
+              </OSelectChip>
               <span v-else class="text-select-placeholder flex-1 truncate text-start text-sm">{{
                 t("search.selectStream")
               }}</span>
@@ -84,9 +80,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import OSelectChip from "@/lib/forms/Select/OSelectChip.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import type { StreamOption, StreamTypeMode } from "./fieldPanel.types";
 

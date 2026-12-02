@@ -168,7 +168,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <span class="bg-drilldown-selection size-2 shrink-0 rounded-full" />
                 {{
                   t("drillDown.selectedMedian", {
-                    value: formatValue(row.selectionMedian, row.unit),
+                    value: formatValue(row.selectionMedian, row.unit, timezone),
                   })
                 }}
               </span>
@@ -176,13 +176,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <span class="bg-drilldown-baseline size-2 shrink-0 rounded-full" />
                 {{
                   t("drillDown.baselineMedian", {
-                    value: formatValue(row.baselineMedian, row.unit),
+                    value: formatValue(row.baselineMedian, row.unit, timezone),
                   })
                 }}
               </span>
             </template>
             <span v-else>{{
-              t("drillDown.median", { value: formatValue(row.selectionMedian, row.unit) })
+              t("drillDown.median", { value: formatValue(row.selectionMedian, row.unit, timezone) })
             }}</span>
           </div>
         </template>
@@ -273,6 +273,7 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
 import useTheme from "@/composables/useTheme";
+import { useStore } from "vuex";
 import { chartColor } from "@/utils/chartTheme";
 import { copyToClipboard } from "@/utils/clipboard";
 import type { FieldChartKind } from "@/utils/fieldChartKind";
@@ -319,6 +320,8 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 const { isDark } = useTheme();
+const store = useStore();
+const timezone = computed<string>(() => store.state.timezone ?? "UTC");
 
 interface EntryAction {
   id: string;
@@ -375,7 +378,7 @@ const visibleValues = computed(() => props.row.values);
 const valueText = (value: DrillDownValue): I18nText => {
   if (value.raw === null) return t("drillDown.noValue");
   if (value.raw === "") return t("drillDown.emptyValue");
-  return raw(props.valueLabels?.[value.raw] ?? value.value);
+  return raw(value.label ?? props.valueLabels?.[value.raw] ?? value.value);
 };
 
 const valueShare = (value: DrillDownValue): I18nText => {
@@ -403,12 +406,12 @@ const rangeText = (from: string, to: string): I18nText => {
 
 // One label for axis, tooltip and menu: a closed bin spans its lowest to largest value held.
 const binText = (bin: DrillDownBin): I18nText => {
-  const from = formatValue(bin.from, props.row.unit);
+  const from = formatValue(bin.from, props.row.unit, timezone.value);
   if (opensBelow(bin))
-    return t("drillDown.lessThan", { value: formatValue(bin.to, props.row.unit) });
+    return t("drillDown.lessThan", { value: formatValue(bin.to, props.row.unit, timezone.value) });
   if (bin.openEnd) return t("drillDown.atLeast", { value: from });
   const top = bin.last ?? bin.to;
-  const to = formatValue(top, props.row.unit);
+  const to = formatValue(top, props.row.unit, timezone.value);
   return bin.last === bin.from || from === to ? raw(from) : rangeText(from, to);
 };
 
@@ -485,7 +488,9 @@ const binActions = (bin: DrillDownBin): EntryAction[] => {
     : [
         {
           id: "bin-less-than",
-          label: t("drillDown.lessThan", { value: formatValue(bin.to, props.row.unit) }),
+          label: t("drillDown.lessThan", {
+            value: formatValue(bin.to, props.row.unit, timezone.value),
+          }),
           run: () => act({ type: "lessThan", field, value: bin.to }),
         },
       ];
@@ -494,7 +499,9 @@ const binActions = (bin: DrillDownBin): EntryAction[] => {
     : [
         {
           id: "bin-greater-than",
-          label: t("drillDown.greaterThan", { value: formatValue(bin.from, props.row.unit) }),
+          label: t("drillDown.greaterThan", {
+            value: formatValue(bin.from, props.row.unit, timezone.value),
+          }),
           run: () => act({ type: "greaterThan", field, value: bin.from }),
         },
       ];

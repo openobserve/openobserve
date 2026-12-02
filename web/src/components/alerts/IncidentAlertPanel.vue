@@ -403,7 +403,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           target="_blank"
           rel="noopener"
           data-test="incident-alert-panel-what-changed"
-          >{{ t("drillDownPage.whatChanged") }}<OTooltip :content="logsTooltip"
+          >{{ t("drillDownPage.whatChanged") }}<OTooltip :content="whatChangedTooltip"
         /></OButton>
         <OButton
           variant="outline"
@@ -1034,6 +1034,14 @@ const whatChangedHref = computed(() => {
       quick_mode: "false",
     },
   }).href;
+});
+const whatChangedTooltip = computed(() => {
+  const { from, to } = logsWindow.value;
+  return t("alerts.incidents.panel.whatChangedRange", {
+    from: when(from),
+    to: when(to),
+    baselineFrom: when(to - DRILLDOWN_LOOKBACKS * (to - from)),
+  });
 });
 const logsTooltip = computed(() =>
   t("alerts.incidents.panel.logsRange", {

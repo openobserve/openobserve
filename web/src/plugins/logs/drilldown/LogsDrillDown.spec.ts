@@ -19,7 +19,7 @@ import { ref, type Ref } from "vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { dropdownStubs } from "@/test/unit/helpers/dropdownStubs";
-import { fieldChartStorageKey, resetFieldChartOverrides } from "@/utils/fieldChartKind";
+import { fieldChartStorageKey } from "@/utils/fieldChartKind";
 import LogsDrillDown from "./LogsDrillDown.vue";
 import type { DrillDownAnalysisState, DrillDownRange, DrillDownRow } from "./types";
 
@@ -213,7 +213,6 @@ describe("LogsDrillDown", () => {
     autoIntersect = true;
     vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
     localStorage.clear();
-    resetFieldChartOverrides();
   });
 
   afterEach(() => {
@@ -712,7 +711,8 @@ describe("LogsDrillDown", () => {
 
   it("labels a custom selection, offers the baseline choice and clears it with ×", async () => {
     const customSelection = { sql: "duration > 1000", label: "Heatmap box" };
-    mountDrillDown(null, { customSelection, baselineMode: "rest" });
+    const window = { start: RANGE_START + STEP, end: RANGE_START + 2 * STEP };
+    mountDrillDown(window, { customSelection, baselineMode: "rest" });
     await flushPromises();
 
     expect(mocks.run.mock.calls[0][0]).toMatchObject({ customSelection, baselineMode: "rest" });
@@ -726,6 +726,13 @@ describe("LogsDrillDown", () => {
 
     await wrapper!.find('[data-test="logs-drilldown-strip-clear"]').trigger("click");
     expect(wrapper!.emitted("update:customSelection")?.[0]).toEqual([null]);
+  });
+
+  it("offers no baseline choice for a custom selection without a time window", async () => {
+    mountDrillDown(null, { customSelection: { sql: "a = 1", label: "a = 1" } });
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-baseline-mode-before"]').exists()).toBe(false);
   });
 
   it("hides the baseline choice without a brush or custom selection", async () => {
@@ -1006,12 +1013,21 @@ describe("LogsDrillDown", () => {
 
   describe("histogram breakdown", () => {
     const withBreakdown = (customSelection: { sql: string; label: string } | null = null) => {
-      mocks.state!.value.histogramSeries = ["critical", "", "\u0000other"];
+      mocks.state!.value.histogramSeries = ["critical", ""];
       mocks.state!.value.histogram = [
-        { ts: RANGE_START, count: 5, series: { critical: 2, "": 1, "\u0000other": 2 } },
+        { ts: RANGE_START, count: 5, series: { critical: 3, "": 2 } },
         { ts: RANGE_START + STEP, count: 3, series: { critical: 3 } },
       ];
-      return mountDrillDown(null, { histogramBreakdown: { field: "severity" }, customSelection });
+      return mountDrillDown(null, {
+        histogramBreakdown: { field: "severity" },
+        customSelection,
+        fields: [
+          { name: "status" },
+          { name: "service" },
+          { name: "severity", type: "Utf8" },
+          { name: "level", type: "Int64" },
+        ],
+      });
     };
     const legend = () => wrapper!.findAll('[data-test="logs-drilldown-strip-legend-item"]');
 
@@ -1024,7 +1040,6 @@ describe("LogsDrillDown", () => {
       expect(legend().map((item) => item.attributes("data-series"))).toEqual([
         "critical",
         "(empty)",
-        "Other values",
       ]);
       const chart = wrapper!
         .findAllComponents({ name: "ChartRenderer" })
@@ -1033,27 +1048,73 @@ describe("LogsDrillDown", () => {
       expect(series.map((entry) => [entry.name, entry.stack])).toEqual([
         ["critical", "total"],
         ["(empty)", "total"],
-        ["Other values", "total"],
       ]);
     });
 
-    it("compares the clicked value, covering empty and other values", async () => {
+    it("emits a structured value selection with quoted SQL, empty covering missing values", async () => {
       withBreakdown();
       await flushPromises();
 
       await legend()[0].trigger("click");
       await legend()[1].trigger("click");
-      await legend()[2].trigger("click");
 
       expect(wrapper!.emitted("update:customSelection")).toEqual([
-        [{ sql: `"severity" = 'critical'`, label: "severity = critical" }],
-        [{ sql: `("severity" IS NULL OR "severity" = '')`, label: "severity = (empty)" }],
-        [{ sql: `"severity" NOT IN ('critical')`, label: "severity = Other values" }],
+        [
+          {
+            kind: "value",
+            field: "severity",
+            value: "critical",
+            sql: `"severity" = 'critical'`,
+            label: "severity = critical",
+          },
+        ],
+        [
+          {
+            kind: "value",
+            field: "severity",
+            value: "",
+            sql: `("severity" IS NULL OR "severity" = '')`,
+            label: "severity = (empty)",
+          },
+        ],
       ]);
+      expect(wrapper!.find('[data-test="logs-drilldown-baseline-mode-before"]').exists()).toBe(
+        false,
+      );
+    });
+
+    it("selects only NULL for the empty group of a numeric breakdown field", async () => {
+      mocks.state!.value.histogramSeries = ["4", ""];
+      mocks.state!.value.histogram = [{ ts: RANGE_START, count: 3, series: { "4": 2, "": 1 } }];
+      mountDrillDown(null, {
+        histogramBreakdown: { field: "level" },
+        fields: [{ name: "level", type: "Int64" }],
+      });
+      await flushPromises();
+
+      await legend()[1].trigger("click");
+      expect(wrapper!.emitted("update:customSelection")?.[0]?.[0]).toMatchObject({
+        sql: `"level" IS NULL`,
+      });
+    });
+
+    it("hides the legend when the breakdown has a single series or only the empty group", async () => {
+      mocks.state!.value.histogramSeries = [""];
+      mocks.state!.value.histogram = [{ ts: RANGE_START, count: 3, series: { "": 3 } }];
+      mountDrillDown(null, { histogramBreakdown: { field: "severity" } });
+      await flushPromises();
+
+      expect(legend()).toHaveLength(0);
     });
 
     it("marks the compared value and clears it on a second click", async () => {
-      withBreakdown({ sql: `"severity" = 'critical'`, label: "severity = critical" });
+      withBreakdown({
+        kind: "value",
+        field: "severity",
+        value: "critical",
+        sql: `"severity" = 'critical'`,
+        label: "severity = critical",
+      } as { sql: string; label: string });
       await flushPromises();
 
       expect(legend()[0].attributes("aria-pressed")).toBe("true");
@@ -1086,6 +1147,25 @@ describe("LogsDrillDown", () => {
     mountDrillDown();
     await flushPromises();
     expect(wrapper!.find('[data-test="logs-drilldown-together"]').exists()).toBe(false);
+  });
+
+  it("shows a loader only on panels the new run has not re-scored yet", async () => {
+    mountDrillDown();
+    await flushPromises();
+    await wrapper!.setProps({ runKey: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await flushPromises();
+    const rescoring = (field: string) =>
+      wrapper!
+        .findAllComponents({ name: "DrilldownFieldCard" })
+        .find((card) => card.props("row").field === field)!
+        .props("rescoring");
+    expect(rescoring("status")).toBe(true);
+
+    mocks.state!.value.rows = [{ ...categoricalRow("status", 0.6) }, mocks.state!.value.rows[1]];
+    await flushPromises();
+    expect(rescoring("status")).toBe(false);
+    expect(rescoring("service")).toBe(true);
   });
 
   it("shows no pin controls and puts the sidebar-top slot above the field search", async () => {
@@ -1145,13 +1225,14 @@ describe("LogsDrillDown", () => {
     expect(wrapper!.emitted("update:preset")?.[0]).toEqual([null]);
   });
 
-  it("shows OTel span kind names on traces while filters keep the number", async () => {
+  it("shows the engine's value names while filters keep the raw value", async () => {
     mocks.state!.value.rows = [
       {
         ...categoricalRow("span_kind", 0.5),
         values: [
           {
             value: "2",
+            label: "SERVER",
             raw: "2",
             selectionCount: 1,
             baselineCount: 1,

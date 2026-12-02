@@ -18,7 +18,11 @@ import { raw } from "@/types/i18n";
 import { useLocalWrapContent } from "@/utils/zincutils";
 import { TimePeriodUnit } from "@/ts/interfaces";
 import type { PageLoad, PageRequest, PendingPageSelection } from "@/utils/pageCrossing";
-import type { DrillDownPreset, DrillDownRange } from "@/plugins/logs/drilldown/types";
+import type {
+  DrillDownBaselineMode,
+  DrillDownPreset,
+  DrillDownRange,
+} from "@/plugins/logs/drilldown/types";
 import type { StoredDrillDownCustom } from "@/utils/logs/drillDownUrl";
 
 /**
@@ -115,6 +119,7 @@ export const DEFAULT_LOGS_CONFIG = {
     drillDownSelection: null as DrillDownRange | null,
     drillDownPreset: null as DrillDownPreset | null,
     drillDownCustomSelection: null as StoredDrillDownCustom | null,
+    drillDownBaselineMode: "rest" as DrillDownBaselineMode,
     buildModeQueryEditorDisabled: false, // true when in build mode and customQuery is false
     // One-shot hand-off of a saved view's builder chart to BuildQueryPage; not persisted.
     savedBuildConfig: null as any,

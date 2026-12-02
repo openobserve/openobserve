@@ -173,6 +173,7 @@ import type {
   DrillDownStreamField,
 } from "@/plugins/logs/drilldown/types";
 import type { PickerStream } from "@/composables/useStreamPickerOptions";
+import { selectionOverlaps } from "@/utils/logs/drillDownUrl";
 import {
   buildLatencyHeatmapSql,
   chartInterval,
@@ -239,10 +240,12 @@ export interface TimeRange {
   endTime: number;
 }
 
-defineProps<{
+const props = defineProps<{
   streamName: string;
   show?: boolean;
   aiEnabled?: boolean;
+  /** Drill down was picked before this search ran; it opens once the charts have a context. */
+  drillDownPending?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -804,29 +807,19 @@ const onHeatmapFilter = async (selection: LatencyHeatmapSelection) => {
     start: instantToPickerMs(Math.floor(timeStartUs / 1_000_000) * 1000, store.state.timezone),
     end: instantToPickerMs(Math.ceil(timeEndUs / 1_000_000) * 1000, store.state.timezone),
   };
-  await applySelection(
-    "Duration",
-    LATENCY_HEATMAP_PANEL_ID,
-    pickerRange,
-    timeStartUs,
-    timeEndUs,
-    lo || null,
-    hi,
-  );
+  await applySelection(pickerRange, timeStartUs, timeEndUs, lo || null, hi);
 };
 
 // Applies a heatmap box: the picker zooms to its window and the editor gains its band.
 const applySelection = async (
-  panelTitle: "Duration" | "Errors" | "Rate",
-  key: string,
   pickerRange: { start: number; end: number },
-  timeStartUs: number | null,
-  timeEndUs: number | null,
+  timeStartUs: number,
+  timeEndUs: number,
   lo: number | null,
   hi: number | null,
 ) => {
-  // A same-kind selection refines the current one and keeps its baseline; any other starts from the editor as shown.
-  const existing = [...rangeFilters.value.values()].find((f) => f.panelTitle === panelTitle);
+  // A box over an applied box refines it and keeps its baseline; otherwise it starts from the editor as shown.
+  const existing = [...rangeFilters.value.values()].find((f) => f.panelTitle === "Duration");
   const current =
     existing &&
     isRangeSelectionCurrent(existing, {
@@ -840,7 +833,7 @@ const applySelection = async (
       : undefined;
   const baselineFilter = current?.baselineFilter ?? searchObj.data.editorValue ?? "";
 
-  // Typed SQL takes no inserted conditions, so a brush only moves the time picker.
+  // Typed SQL takes no inserted conditions, so a box only moves the time picker.
   if (searchObj.meta.sqlMode) {
     emit("time-range-selected", pickerRange);
     return;
@@ -857,18 +850,18 @@ const applySelection = async (
   await nextTick();
 
   const entry: MetricsRangeFilter = {
-    panelTitle,
+    panelTitle: "Duration",
     start: lo,
     end: hi,
-    timeStart: timeStartUs ?? searchObj.data.datetime.startTime,
-    timeEnd: timeEndUs ?? searchObj.data.datetime.endTime,
+    timeStart: timeStartUs,
+    timeEnd: timeEndUs,
     appliedStart: searchObj.data.datetime.startTime,
     appliedEnd: searchObj.data.datetime.endTime,
     baselineFilter,
     stream: searchObj.data.stream.selectedStream.value,
     searchMode: searchObj.meta.searchMode,
   };
-  searchObj.meta.metricsRangeFilters.set(key, entry);
+  searchObj.meta.metricsRangeFilters.set(LATENCY_HEATMAP_PANEL_ID, entry);
   rangeFiltersVersion.value++;
   emit("editor-filter-set", composeFilter(baselineFilter, selectionTerm(entry)));
 };
@@ -947,18 +940,16 @@ const drillDownContextFor = (entry: MetricsRangeFilter | null): DrillDownContext
 const actionBase = (context: DrillDownContext): string =>
   context.zoomed ? context.filterText : (searchObj.data.editorValue ?? "");
 
+// Only the heatmap box applies a chart selection to the page.
 const entrySelection = (
   entry: MetricsRangeFilter,
-): Pick<TracesDrillDownState, "selection" | "duration"> =>
-  entry.panelTitle === "Duration"
-    ? {
-        selection: {
-          start: entry.timeStart ?? entry.appliedStart,
-          end: entry.timeEnd ?? entry.appliedEnd,
-        },
-        duration: { lo: entry.start, hi: entry.end },
-      }
-    : { selection: { start: entry.appliedStart, end: entry.appliedEnd }, duration: null };
+): Pick<TracesDrillDownState, "selection" | "duration"> => ({
+  selection: {
+    start: entry.timeStart ?? entry.appliedStart,
+    end: entry.timeEnd ?? entry.appliedEnd,
+  },
+  duration: { lo: entry.start, hi: entry.end },
+});
 
 const showDrillDown = (
   context: DrillDownContext,
@@ -1019,9 +1010,7 @@ const refreshDrillDown = () => {
   const context = drillDownContextFor(currentSelectionEntry());
   const state = drillDownState.value;
   const otherStream = chartsStreamName.value !== drillDownStream;
-  const outside =
-    state.selection !== null &&
-    !(state.selection.end > context.range.start && state.selection.start < context.range.end);
+  const outside = state.selection !== null && !selectionOverlaps(state.selection, context.range);
   if (otherStream || outside) {
     drillDownState.value = {
       ...state,
@@ -1049,6 +1038,8 @@ const restoreDrillDownFromUrl = () => {
 const writeDrillDownUrl = () => {
   const route = router.currentRoute.value;
   if (route.name !== "traces") return;
+  // A view switch is still writing its tab; replacing now would put the old tab back. The route watch retries.
+  if (route.query.tab !== undefined && route.query.tab !== searchObj.meta.searchMode) return;
   const query: Record<string, unknown> = { ...route.query };
   for (const key of TRACES_DRILLDOWN_URL_KEYS) delete query[key];
   if (drillDownActive.value && drillDownContext.value) {
@@ -1060,7 +1051,11 @@ const writeDrillDownUrl = () => {
   void router.replace({ query: query as LocationQueryRaw });
 };
 
-watch([drillDownActive, drillDownContext, drillDownState], writeDrillDownUrl);
+// Searches rewrite the URL without these keys, so each route change re-applies them while the tab is open.
+watch(
+  [drillDownActive, drillDownContext, drillDownState, () => router.currentRoute.value.query],
+  writeDrillDownUrl,
+);
 
 // Moves the picker only when given a range, so an unzoomed relative range stays relative.
 const resetChartSelection = async (range: DrillDownRange | null) => {
@@ -1110,7 +1105,15 @@ onMounted(() => {
   if (searchObj.meta.sqlMode && tracesEditorIsStaged(searchObj)) return;
   loadDashboard();
   restoreDrillDownFromUrl();
+  if (props.drillDownPending && !drillDownActive.value) openDrillDown();
 });
+
+watch(
+  () => props.drillDownPending,
+  (pending) => {
+    if (pending && !drillDownActive.value && !searchObj.meta.sqlMode) openDrillDown();
+  },
+);
 
 // The page's tab bar must not keep showing a Drill down that is gone; the URL keeps it for a remount.
 onBeforeUnmount(() => {

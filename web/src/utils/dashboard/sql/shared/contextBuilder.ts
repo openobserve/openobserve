@@ -66,6 +66,13 @@ export const largestLabel = (data: any) => {
   return largestlabel;
 };
 
+/** Widest rendered label: the longest string is not the widest ("UNSET" vs "ERROR"), so each one is measured. */
+export const widestLabelWidth = (data: unknown[]): number =>
+  (data ?? []).reduce<number>(
+    (widest, label) => Math.max(widest, calculateWidthText(String(label ?? ""))),
+    0,
+  );
+
 /**
  * Builds the complete SQLContext for a given set of raw inputs — axis-key
  * extraction, data processing, base-options construction, and helper-function
@@ -464,7 +471,7 @@ export function buildSQLContext(
       : 0;
 
   const horizontalCategoryLabelWidth = isHorizontalChart
-    ? Math.min(calculateWidthText(largestLabel(getAxisDataFromKey(xAxisKeys?.[0]))), 120)
+    ? Math.min(widestLabelWidth(getAxisDataFromKey(xAxisKeys?.[0])), 120)
     : 0;
   const reserveHorizontalYName = isHorizontalChart && !!hasXAxisName && !axisWidthSet;
 
@@ -690,7 +697,7 @@ export function buildSQLContext(
       const labelRotation =
         hasTimestampField || isHorizontalChart ? 0 : panelSchema.config?.axis_label_rotate || 0;
       const labelWidth = isHorizontalChart
-        ? Math.min(calculateWidthText(largestLabel(data)) + 2, 120)
+        ? Math.min(widestLabelWidth(data) + 2, 120)
         : hasTimestampField
           ? 120
           : panelSchema.config?.axis_label_truncate_width || 120;

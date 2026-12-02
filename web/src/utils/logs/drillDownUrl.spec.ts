@@ -14,7 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect } from "vitest";
-import { formatDrillDownCustom, parseDrillDownCustom, parseDrillDownPreset } from "./drillDownUrl";
+import {
+  formatDrillDownCustom,
+  parseDrillDownBaseline,
+  parseDrillDownCustom,
+  parseDrillDownPreset,
+} from "./drillDownUrl";
 import { b64EncodeUnicode } from "@/utils/formatters";
 
 describe("parseDrillDownPreset", () => {
@@ -28,24 +33,45 @@ describe("parseDrillDownPreset", () => {
 });
 
 describe("drilldown_custom", () => {
-  const custom = {
-    sql: '"service" = \'api\' AND "code" >= 500',
-    label: "service: api · é",
-    stream: "app",
-  };
+  const custom = { field: "service", value: "a'pi · é", stream: "app" };
+  const encode = (value: unknown) => b64EncodeUnicode(JSON.stringify(value));
 
-  it("round-trips the predicate, label and stream", () => {
-    expect(parseDrillDownCustom(formatDrillDownCustom(custom))).toEqual(custom);
+  it("round-trips the picked field, value and stream, and carries no SQL", () => {
+    const written = formatDrillDownCustom(custom);
+    expect(parseDrillDownCustom(written)).toEqual(custom);
+    expect(
+      JSON.parse(atob(written.replace(/-/g, "+").replace(/_/g, "/").replace(/\./g, "="))),
+    ).not.toHaveProperty("sql");
+  });
+
+  it("keeps an empty value, which stands for a missing one", () => {
+    expect(parseDrillDownCustom(formatDrillDownCustom({ ...custom, value: "" }))).toEqual({
+      ...custom,
+      value: "",
+    });
   });
 
   it.each([
     ["not a string", 1],
     ["empty", ""],
     ["not base64 json", "%%%"],
-    ["an array", b64EncodeUnicode("[]")],
-    ["a blank predicate", b64EncodeUnicode(JSON.stringify({ ...custom, sql: " " }))],
-    ["no stream", b64EncodeUnicode(JSON.stringify({ sql: "a = 1", label: "a" }))],
+    ["an array", encode([])],
+    ["a raw SQL pick from an older build", encode({ sql: "a = 1", label: "a", stream: "app" })],
+    ["another kind", encode({ ...custom, kind: "sql" })],
+    ["no field", encode({ kind: "value", value: "x", stream: "app" })],
+    ["no stream", encode({ kind: "value", field: "a", value: "x" })],
   ])("rejects %s", (_name, value) => {
     expect(parseDrillDownCustom(value)).toBeNull();
+  });
+});
+
+describe("drilldown_baseline", () => {
+  it.each([
+    ["before", "before"],
+    ["rest", "rest"],
+    [undefined, "rest"],
+    ["bogus", "rest"],
+  ])("reads %s as %s", (value, mode) => {
+    expect(parseDrillDownBaseline(value)).toBe(mode);
   });
 });

@@ -13414,6 +13414,7 @@
         "tipRecovery": "Ayrıca kurtarma durumunda da bildirim gönderir",
         "viewLogs": "Günlükleri görüntüle",
         "logsRange": "{from} - {to} arası günlükler",
+        "whatChangedRange": "{from} – {to} uyarı aralığı, {baselineFrom} – {from} ile karşılaştırıldı",
         "aggregate": {
           "avg": "ortalama {field}",
           "min": "en düşük {field}",
@@ -38077,7 +38078,6 @@
     "noSelectionRows": "Seçimde satır yok",
     "noSlow": "Bu aralıkta yavaş satır yok",
     "noValue": "(değer yok)",
-    "otherValues": "Diğer değerler",
     "pair": "{selection} · {baseline}",
     "patterns": "Log kalıpları",
     "presetErrors": "Hatalar",
@@ -38098,9 +38098,7 @@
     "showAsHistogram": "Histogram olarak göster",
     "showAsValues": "Değer olarak göster",
     "showLogs": "Logları göster",
-    "showMore": "Daha fazla göster",
-    "togetherTitle": "Seçili satırların {selection} kadarında · temelin {baseline} kadarında",
-    "under": "<{value}"
+    "togetherTitle": "Seçili satırların {selection} kadarında · temelin {baseline} kadarında"
   },
   "drillDownPage": {
     "explainTooltip": "Neyin değiştiğini açıkla",

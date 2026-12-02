@@ -1190,7 +1190,9 @@ describe("SearchBar", () => {
 
       expect(tab().attributes("disabled")).toBeDefined();
       expect(tab().attributes("tooltip")).toBe("search.drillDownRunTitle");
-      expect((wrapper.vm as any).onSearchModeChange("drilldown")).toBeUndefined();
+      (wrapper.vm as unknown as { onSearchModeChange: (value: string) => void }).onSearchModeChange(
+        "drilldown",
+      );
       expect(wrapper.emitted("drill-down")).toBeUndefined();
     });
 
@@ -1212,7 +1214,7 @@ describe("SearchBar", () => {
       await flushPromises();
 
       expect(tab().exists()).toBe(false);
-      expect((wrapper.vm as any).drillDownSlot).toBe(false);
+      expect((wrapper.vm as unknown as { drillDownSlot: boolean }).drillDownSlot).toBe(false);
     });
 
     it("offers Cancel while Drill down analyses, and cancels only the analysis", async () => {

@@ -13414,6 +13414,7 @@
         "tipRecovery": "Benachrichtigt auch bei Wiederherstellung",
         "viewLogs": "Logs anzeigen",
         "logsRange": "Logs von {from} bis {to}",
+        "whatChangedRange": "Alarmfenster {from} bis {to} verglichen mit {baselineFrom} bis {from}",
         "aggregate": {
           "avg": "Durchschnitt von {field}",
           "min": "Minimum von {field}",
@@ -38077,7 +38078,6 @@
     "noSelectionRows": "Keine Zeilen in der Auswahl",
     "noSlow": "Keine langsamen Zeilen in diesem Zeitraum",
     "noValue": "(kein Wert)",
-    "otherValues": "Andere Werte",
     "pair": "{selection} · {baseline}",
     "patterns": "Log-Muster",
     "presetErrors": "Fehler",
@@ -38098,9 +38098,7 @@
     "showAsHistogram": "Als Histogramm anzeigen",
     "showAsValues": "Als Werte anzeigen",
     "showLogs": "Logs anzeigen",
-    "showMore": "Mehr anzeigen",
-    "togetherTitle": "In {selection} der ausgewählten Zeilen · {baseline} der Basislinie",
-    "under": "<{value}"
+    "togetherTitle": "In {selection} der ausgewählten Zeilen · {baseline} der Basislinie"
   },
   "drillDownPage": {
     "explainTooltip": "Erklären, was sich geändert hat",

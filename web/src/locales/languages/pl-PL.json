@@ -13414,6 +13414,7 @@
         "tipRecovery": "Powiadamia również o ustąpieniu",
         "viewLogs": "Zobacz logi",
         "logsRange": "Logi od {from} do {to}",
+        "whatChangedRange": "Okno alertu od {from} do {to} w porównaniu z {baselineFrom} – {from}",
         "aggregate": {
           "avg": "średnia {field}",
           "min": "najniższa {field}",
@@ -38077,7 +38078,6 @@
     "noSelectionRows": "Brak wierszy w zaznaczeniu",
     "noSlow": "Brak wolnych wierszy w tym zakresie",
     "noValue": "(brak wartości)",
-    "otherValues": "Inne wartości",
     "pair": "{selection} · {baseline}",
     "patterns": "Wzorce logów",
     "presetErrors": "Błędy",
@@ -38098,9 +38098,7 @@
     "showAsHistogram": "Pokaż jako histogram",
     "showAsValues": "Pokaż jako wartości",
     "showLogs": "Pokaż logi",
-    "showMore": "Pokaż więcej",
-    "togetherTitle": "W {selection} wybranych wierszy · {baseline} bazowych",
-    "under": "<{value}"
+    "togetherTitle": "W {selection} wybranych wierszy · {baseline} bazowych"
   },
   "drillDownPage": {
     "explainTooltip": "Wyjaśnij, co się zmieniło",

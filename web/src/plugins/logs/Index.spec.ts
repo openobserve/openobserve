@@ -305,6 +305,7 @@ vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
       selection: null,
       preset: null,
       customSelection: null,
+      baselineMode: null,
       histogramBreakdown: null,
       runKey: Number,
     },
@@ -316,6 +317,7 @@ vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
       "summary",
       "update:analyzing",
       "update:customSelection",
+      "update:baselineMode",
     ],
     methods: { cancel: drillDownCancel },
     template:
@@ -1853,6 +1855,22 @@ describe("Logs Index", async () => {
       expect(runButton().text()).toContain("Run query");
     });
 
+    it("holds auto-refresh while Drill down analyses and resumes a missed tick once it ends", async () => {
+      await enterDrillDown();
+      const engine = wrapper.vm.autoRun.engine;
+      const resume = vi.spyOn(engine, "checkRefreshResume");
+      expect(engine.isRefreshPaused()).toBe(false);
+
+      dashboard().vm.$emit("update:analyzing", true);
+      await flushPromises();
+      expect(engine.isRefreshPaused()).toBe(true);
+
+      dashboard().vm.$emit("update:analyzing", false);
+      await flushPromises();
+      expect(engine.isRefreshPaused()).toBe(false);
+      expect(resume).toHaveBeenCalled();
+    });
+
     it("drops the analysing flag when Drill down unmounts", async () => {
       await enterDrillDown();
       dashboard().vm.$emit("update:analyzing", true);
@@ -1991,14 +2009,24 @@ describe("Logs Index", async () => {
       await enterDrillDown();
       const { searchObj } = wrapper.vm;
 
-      dashboard().vm.$emit("update:customSelection", { sql: "a = 1", label: "a" });
+      dashboard().vm.$emit("update:customSelection", {
+        sql: "ignored",
+        label: "ignored",
+        field: "level",
+        value: "it's",
+      });
       await flushPromises();
       expect(searchObj.meta.drillDownCustomSelection).toEqual({
-        sql: "a = 1",
-        label: "a",
+        field: "level",
+        value: "it's",
         stream: "app_logs",
       });
-      expect(dashboard().props("customSelection")).toEqual({ sql: "a = 1", label: "a" });
+      expect(dashboard().props("customSelection")).toEqual({
+        field: "level",
+        value: "it's",
+        sql: `"level" = 'it''s'`,
+        label: "level = it's",
+      });
 
       searchObj.data.stream.selectedStream = ["audit_logs"];
       await flushPromises();
@@ -2008,14 +2036,30 @@ describe("Logs Index", async () => {
     it("keeps a restored custom selection while the stream pick is momentarily empty", async () => {
       await enterDrillDown();
       const { searchObj } = wrapper.vm;
-      searchObj.meta.drillDownCustomSelection = { sql: "a = 1", label: "a", stream: "app_logs" };
+      searchObj.meta.drillDownCustomSelection = { field: "a", value: "1", stream: "app_logs" };
       searchObj.data.stream.selectedStream = [];
       await flushPromises();
       searchObj.data.stream.selectedStream = ["app_logs"];
       await flushPromises();
 
       expect(searchObj.meta.drillDownCustomSelection).not.toBeNull();
-      expect(dashboard().props("customSelection")).toEqual({ sql: "a = 1", label: "a" });
+      expect(dashboard().props("customSelection")).toMatchObject({ field: "a", value: "1" });
+    });
+
+    it("ignores a custom selection without a picked field and value", async () => {
+      await enterDrillDown();
+      dashboard().vm.$emit("update:customSelection", { sql: "x = 1", label: "x" });
+      await flushPromises();
+      expect(wrapper.vm.searchObj.meta.drillDownCustomSelection).toBeNull();
+    });
+
+    it("stores the baseline mode and feeds it back", async () => {
+      await enterDrillDown();
+      expect(dashboard().props("baselineMode")).toBe("rest");
+      dashboard().vm.$emit("update:baselineMode", "before");
+      await flushPromises();
+      expect(wrapper.vm.searchObj.meta.drillDownBaselineMode).toBe("before");
+      expect(dashboard().props("baselineMode")).toBe("before");
     });
 
     it("passes the Search histogram breakdown, holding the last settled one through a re-run", async () => {

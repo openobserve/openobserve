@@ -235,7 +235,6 @@ export function durationBand(lo: number | null, hi: number | null): string {
 // The term a selection writes into the editor on top of its baseline text.
 export function selectionTerm(entry: Pick<MetricsRangeFilter, "panelTitle" | "start" | "end">) {
   if (entry.panelTitle === "Duration") return durationBand(entry.start, entry.end);
-  if (entry.panelTitle === "Errors") return "span_status = 'ERROR'";
   return "";
 }
 

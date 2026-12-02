@@ -383,10 +383,10 @@ describe("logsUtils URL registry (4c C7, C7b)", () => {
     });
 
     it("writes the Drill down custom selection as drilldown_custom only in Drill down", () => {
-      searchObj.meta.drillDownCustomSelection = { sql: "a = 1", label: "a", stream: "app" };
+      searchObj.meta.drillDownCustomSelection = { field: "a", value: "1", stream: "app" };
       searchObj.meta.logsVisualizeToggle = "drilldown";
       const written = utils.generateURLQuery().drilldown_custom;
-      expect(parseDrillDownCustom(written)).toEqual({ sql: "a = 1", label: "a", stream: "app" });
+      expect(parseDrillDownCustom(written)).toEqual({ field: "a", value: "1", stream: "app" });
       searchObj.meta.logsVisualizeToggle = "logs";
       expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_custom");
       searchObj.meta.logsVisualizeToggle = "drilldown";
@@ -395,14 +395,25 @@ describe("logsUtils URL registry (4c C7, C7b)", () => {
       searchObj.meta.logsVisualizeToggle = "logs";
     });
 
-    it("writes the Drill down selection and preset only in Drill down, never drilldown_hbo", () => {
+    it("writes drilldown_baseline only for the before baseline in Drill down", () => {
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      searchObj.meta.drillDownBaselineMode = "before";
+      expect(utils.generateURLQuery().drilldown_baseline).toBe("before");
+      searchObj.meta.drillDownBaselineMode = "rest";
+      expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_baseline");
+      searchObj.meta.drillDownBaselineMode = "before";
+      searchObj.meta.logsVisualizeToggle = "logs";
+      expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_baseline");
+      searchObj.meta.drillDownBaselineMode = "rest";
+    });
+
+    it("writes the Drill down selection and preset only in Drill down", () => {
       searchObj.meta.logsVisualizeToggle = "drilldown";
       searchObj.meta.drillDownSelection = { start: 1000, end: 2000 };
       searchObj.meta.drillDownPreset = "errors";
       const query = utils.generateURLQuery();
       expect(query.drilldown_sel).toBe("1000-2000");
       expect(query.drilldown_preset).toBe("errors");
-      expect(query).not.toHaveProperty("drilldown_hbo");
       searchObj.meta.drillDownPreset = "slow";
       expect(utils.generateURLQuery().drilldown_preset).toBe("slow");
       searchObj.meta.drillDownPreset = "recent";
@@ -413,7 +424,6 @@ describe("logsUtils URL registry (4c C7, C7b)", () => {
       const cleared = utils.generateURLQuery();
       expect(cleared).not.toHaveProperty("drilldown_sel");
       expect(cleared).not.toHaveProperty("drilldown_preset");
-      expect(cleared).not.toHaveProperty("drilldown_hbo");
 
       searchObj.meta.drillDownSelection = { start: 1000, end: 2000 };
       searchObj.meta.logsVisualizeToggle = "logs";

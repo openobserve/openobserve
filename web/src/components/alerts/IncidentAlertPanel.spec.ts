@@ -24,7 +24,8 @@ import incidents from "@/services/incidents";
 import { queryClient } from "@/composables/query/queryClient";
 import { makeAlertSectionRouter } from "@/test/unit/helpers/alertSectionRouter";
 import { b64DecodeUnicode } from "@/utils/zincutils";
-import { incidentUnfold } from "@/utils/incidents/incidentUnfold";
+import { incidentTime, incidentUnfold } from "@/utils/incidents/incidentUnfold";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { IncidentAlertSummary } from "@/utils/incidents/incidentUnfold";
 import type { IncidentAlertListRow } from "@/utils/incidents/incidentAlertPanel";
 import IncidentAlertPanel from "./IncidentAlertPanel.vue";
@@ -561,5 +562,9 @@ describe("IncidentAlertPanel", () => {
     expect(url.searchParams.get("quick_mode")).toBe("false");
     expect(url.searchParams.has("query")).toBe(false);
     expect(url.searchParams.has("sql_mode")).toBe(false);
+    const when = (us: number) => incidentTime("UTC", us);
+    expect(link.findComponent(OTooltip).props("content")).toBe(
+      `Alert window ${when(FIRST - 15 * MIN)} to ${when(FIRST)} compared with ${when(FIRST - 6 * 15 * MIN)} to ${when(FIRST - 15 * MIN)}`,
+    );
   });
 });

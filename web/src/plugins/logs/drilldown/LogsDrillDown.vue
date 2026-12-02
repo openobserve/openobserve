@@ -107,7 +107,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </span>
                 </template>
               </ODropdownItem>
-              <template v-if="hasManualSelection">
+              <!-- "Before selection" needs a time window; a value-only selection has none. -->
+              <template v-if="!!selection">
                 <ODropdownSeparator />
                 <ODropdownGroup :label="t('drillDown.baseline')">
                   <ODropdownItem
@@ -294,7 +295,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :comparing="state.comparing"
                   :show-logs-label="actionLabels?.showLogs"
                   :value-labels="fieldValueLabels[row.field]"
-                  :rescoring="analyzing || (state.rescoringFields?.includes(row.field) ?? false)"
+                  :rescoring="
+                    staleFields.has(row.field) ||
+                    (state.rescoringFields?.includes(row.field) ?? false)
+                  "
                   :error="state.fieldErrors?.[row.field] ?? null"
                   @action="emit('action', $event)"
                   @retry="analysis.rescoreField?.($event)"
@@ -368,7 +372,9 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import DrilldownFieldCard from "./DrilldownFieldCard.vue";
 import DrilldownDimensionList, { type DrilldownDimensionItem } from "./DrilldownDimensionList.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
-import { HISTOGRAM_OTHER_SERIES, PATTERNS_FIELD } from "./drilldownScoring";
+import { PATTERNS_FIELD } from "./drilldownScoring";
+import { quoteIdent, quoteLiteral } from "./drilldownSql";
+import { isValueSelection, type DrillDownValueSelection } from "./drilldownFormat";
 import { BREAKDOWN_EMPTY_LABEL } from "@/utils/logs/constants";
 import { formatPercent } from "./drilldownFormat";
 import { formatEventCount } from "@/utils/formatters";
@@ -564,20 +570,20 @@ const isIdLike = (row: DrillDownRow): boolean => {
 };
 
 // Checkboxes are filters: none checked shows every scored field by rank (paged), some checked shows exactly those.
-// OTel stores span kind as a number; readers know the names.
-const SPAN_KIND_NAMES: Record<string, string> = {
-  "0": "UNSPECIFIED",
-  "1": "INTERNAL",
-  "2": "SERVER",
-  "3": "CLIENT",
-  "4": "PRODUCER",
-  "5": "CONSUMER",
-};
-
-const fieldValueLabels = computed<Record<string, Record<string, string>>>(() => ({
-  ...(props.streamType === "traces" ? { span_kind: SPAN_KIND_NAMES } : {}),
-  ...props.valueLabels,
-}));
+// The engine names coded values (value.label); Seen together pairs reuse those names.
+const fieldValueLabels = computed<Record<string, Record<string, string>>>(() => {
+  const labels: Record<string, Record<string, string>> = {};
+  for (const row of currentRows.value) {
+    for (const value of row.values) {
+      if (value.label === undefined || value.raw === null) continue;
+      labels[row.field] = { ...labels[row.field], [value.raw]: value.label };
+    }
+  }
+  for (const [field, map] of Object.entries(props.valueLabels ?? {})) {
+    labels[field] = { ...labels[field], ...map };
+  }
+  return labels;
+});
 
 const filterSet = computed(() => new Set(props.pinned));
 const filtering = computed(() => filterSet.value.size > 0);
@@ -900,37 +906,25 @@ const onBaselineMode = (mode: DrillDownBaselineMode) => {
   if (mode !== baselineModeValue.value) emit("update:baselineMode", mode);
 };
 
-const sqlString = (value: string) => `'${value.replace(/'/g, "''")}'`;
-const sqlField = (field: string) => `"${field.replace(/"/g, '""')}"`;
+const NUMERIC_TYPE = /^(u?int|float|double|decimal)/i;
 
-const legendLabel = (field: string, key: string): string => {
-  if (key === "") return `${field} = ${BREAKDOWN_EMPTY_LABEL}`;
-  if (key === HISTOGRAM_OTHER_SERIES) return `${field} = ${t("drillDown.otherValues")}`;
-  return `${field} = ${key}`;
-};
-
-// A legend value becomes the Selected side; "(empty)" also covers missing values, "Other" every unlisted one.
-const legendSelection = (field: string, key: string): DrillDownCustomSelection => {
-  const column = sqlField(field);
-  let sql = `${column} = ${sqlString(key)}`;
-  if (key === "") sql = `(${column} IS NULL OR ${column} = '')`;
-  if (key === HISTOGRAM_OTHER_SERIES) {
-    const listed = (state.value.histogramSeries ?? []).filter(
-      (value) => value !== HISTOGRAM_OTHER_SERIES && value !== "",
-    );
-    sql = `${column} NOT IN (${listed.map(sqlString).join(", ")})`;
+// An empty group of a non-string field can only be NULL; comparing it with '' fails the cast.
+const legendSelection = (field: string, value: string): DrillDownValueSelection => {
+  const column = quoteIdent(field);
+  const type = props.fields.find((item) => item.name === field)?.type ?? "";
+  let sql = `${column} = ${quoteLiteral(value)}`;
+  if (value === "") {
+    sql = NUMERIC_TYPE.test(type) ? `${column} IS NULL` : `(${column} IS NULL OR ${column} = '')`;
   }
-  return { sql, label: legendLabel(field, key) };
+  const shown = value === "" ? BREAKDOWN_EMPTY_LABEL : value;
+  return { kind: "value", field, value, sql, label: `${field} = ${shown}` };
 };
 
 const activeSeries = computed<string | null>(() => {
   const field = props.histogramBreakdown?.field;
   const custom = props.customSelection;
-  if (!field || !custom) return null;
-  return (
-    (state.value.histogramSeries ?? []).find((key) => legendLabel(field, key) === custom.label) ??
-    null
-  );
+  if (!field || !isValueSelection(custom) || custom.field !== field) return null;
+  return (state.value.histogramSeries ?? []).includes(custom.value) ? custom.value : null;
 });
 
 const onLegend = (key: string) => {
@@ -1068,10 +1062,33 @@ const cancelled = ref(false);
 
 const cancel = () => {
   cancelled.value = true;
+  staleFields.value = new Set();
   analysis.cancel();
 };
 
 defineExpose({ cancel });
+
+// Per panel: a field is stale from a run's start until that run hands over a new row for it.
+const staleFields = ref<Set<string>>(new Set());
+const rowSeen = new Map<string, DrillDownRow>();
+
+watch(
+  () => state.value.rows,
+  (rows) => {
+    if (staleFields.value.size === 0) return;
+    const next = new Set(staleFields.value);
+    for (const row of rows) {
+      if (rowSeen.get(row.field) !== row) next.delete(row.field);
+    }
+    if (next.size !== staleFields.value.size) staleFields.value = next;
+  },
+);
+
+const markStale = () => {
+  rowSeen.clear();
+  currentRows.value.forEach((row) => rowSeen.set(row.field, row));
+  staleFields.value = new Set(rowSeen.keys());
+};
 
 const runNow = () => {
   clearTimeout(runTimer);
@@ -1081,6 +1098,7 @@ const runNow = () => {
   visibleCount.value = PAGE_SIZE;
   dismissed.value = new Set();
   cancelled.value = false;
+  markStale();
   analysis.run(buildInput());
 };
 
@@ -1135,6 +1153,7 @@ watch(
     if (runId === undefined || !started.value) return;
     rankOrder.value = naturalOrder(state.value.rows, state.value.comparing);
     freezeSidebar();
+    staleFields.value = new Set();
     emit("summary", {
       sides: state.value.sides,
       rows: state.value.rows,

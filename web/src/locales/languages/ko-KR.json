@@ -13414,6 +13414,7 @@
         "tipRecovery": "복구 시에도 알림",
         "viewLogs": "로그 보기",
         "logsRange": "{from}부터 {to}까지의 로그",
+        "whatChangedRange": "알림 구간 {from} ~ {to}을(를) {baselineFrom} ~ {from}과(와) 비교",
         "aggregate": {
           "avg": "{field} 평균",
           "min": "{field} 최솟값",
@@ -38077,7 +38078,6 @@
     "noSelectionRows": "선택에 행이 없습니다",
     "noSlow": "이 범위에 느린 행이 없습니다",
     "noValue": "(값 없음)",
-    "otherValues": "기타 값",
     "pair": "{selection} · {baseline}",
     "patterns": "로그 패턴",
     "presetErrors": "오류",
@@ -38098,9 +38098,7 @@
     "showAsHistogram": "히스토그램으로 표시",
     "showAsValues": "값으로 표시",
     "showLogs": "로그 보기",
-    "showMore": "더 보기",
-    "togetherTitle": "선택된 행의 {selection} · 기준의 {baseline}",
-    "under": "<{value}"
+    "togetherTitle": "선택된 행의 {selection} · 기준의 {baseline}"
   },
   "drillDownPage": {
     "explainTooltip": "변경 사항 설명",

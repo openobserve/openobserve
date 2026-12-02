@@ -13414,6 +13414,7 @@
         "tipRecovery": "復旧時にも通知",
         "viewLogs": "ログを表示",
         "logsRange": "{from} から {to} までのログ",
+        "whatChangedRange": "アラート期間 {from} から {to} を {baselineFrom} から {from} と比較",
         "aggregate": {
           "avg": "{field} の平均",
           "min": "{field} の最小",
@@ -38077,7 +38078,6 @@
     "noSelectionRows": "選択に行がありません",
     "noSlow": "この期間に遅い行はありません",
     "noValue": "(値なし)",
-    "otherValues": "その他の値",
     "pair": "{selection} · {baseline}",
     "patterns": "ログパターン",
     "presetErrors": "エラー",
@@ -38098,9 +38098,7 @@
     "showAsHistogram": "ヒストグラムとして表示",
     "showAsValues": "値として表示",
     "showLogs": "ログを表示",
-    "showMore": "さらに表示",
-    "togetherTitle": "選択行の {selection} · ベースラインの {baseline}",
-    "under": "<{value}"
+    "togetherTitle": "選択行の {selection} · ベースラインの {baseline}"
   },
   "drillDownPage": {
     "explainTooltip": "変更点を説明",

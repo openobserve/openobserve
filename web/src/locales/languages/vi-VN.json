@@ -13414,6 +13414,7 @@
         "tipRecovery": "Cũng thông báo khi phục hồi",
         "viewLogs": "Xem nhật ký",
         "logsRange": "Nhật ký từ {from} đến {to}",
+        "whatChangedRange": "Khoảng cảnh báo {from} đến {to} so với {baselineFrom} đến {from}",
         "aggregate": {
           "avg": "trung bình {field}",
           "min": "thấp nhất {field}",
@@ -38077,7 +38078,6 @@
     "noSelectionRows": "Không có dòng nào trong vùng chọn",
     "noSlow": "Không có dòng chậm trong khoảng này",
     "noValue": "(không có giá trị)",
-    "otherValues": "Giá trị khác",
     "pair": "{selection} · {baseline}",
     "patterns": "Mẫu log",
     "presetErrors": "Lỗi",
@@ -38098,9 +38098,7 @@
     "showAsHistogram": "Hiển thị dạng biểu đồ tần suất",
     "showAsValues": "Hiển thị dạng giá trị",
     "showLogs": "Hiển thị log",
-    "showMore": "Hiển thị thêm",
-    "togetherTitle": "Trong {selection} hàng đã chọn · {baseline} hàng cơ sở",
-    "under": "<{value}"
+    "togetherTitle": "Trong {selection} hàng đã chọn · {baseline} hàng cơ sở"
   },
   "drillDownPage": {
     "explainTooltip": "Giải thích điều gì đã thay đổi",

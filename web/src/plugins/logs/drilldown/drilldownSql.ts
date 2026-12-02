@@ -402,6 +402,15 @@ export interface CandidateOptions {
   limit?: number;
 }
 
+const ID_NAME = [
+  /(^|_)(trace|span|request|correlation|session|transaction|parent_span)_?id$/i,
+  /(^|_)u?uid$/i,
+  /(^|_)guid$/i,
+];
+
+/** Names that hold IDs: unique per row, so they differ between any two windows. */
+export const isIdName = (field: string): boolean => ID_NAME.some((re) => re.test(field));
+
 export const selectCandidateFields = (
   fields: DrillDownStreamField[],
   samples: Record<string, unknown>[],
@@ -457,6 +466,7 @@ export const selectCandidateFields = (
   const pinnedOut = [...new Set(pinned)].filter((n) => n !== "").map(toCandidate);
 
   const rank = (f: DrillDownStreamField): number => {
+    if (isIdName(f.name)) return 4;
     if (f.isInterestingField === true) return 0;
     if (f.isIndexed === true) return 1;
     if (profiles.get(f.name)?.present) return 2;

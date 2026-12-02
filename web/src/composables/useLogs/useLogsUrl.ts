@@ -50,8 +50,7 @@ export const VIEW_STATE_PARAMS = new Set([
   "drilldown_sel",
   "drilldown_preset",
   "drilldown_custom",
-  // Retired, but listed so an old link sheds it on the next view-state write without a history push.
-  "drilldown_hbo",
+  "drilldown_baseline",
   "cmp_pin",
   ...LINE_LINK_PARAMS,
 ]);

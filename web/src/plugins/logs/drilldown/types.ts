@@ -62,8 +62,11 @@ export type DrillDownFieldKind = "categorical" | "numeric";
 /** Time unit a duration-like numeric field is stored in. */
 export type DrillDownDurationUnit = "ns" | "us" | "ms" | "s";
 
-/** Unit a numeric field is stored in: a duration unit or bytes. */
-export type DrillDownUnit = DrillDownDurationUnit | "bytes";
+/** Epoch timestamps by their tick size; the UI shows them as app-time-zone dates. */
+export type DrillDownEpochUnit = "epoch_s" | "epoch_ms" | "epoch_us" | "epoch_ns";
+
+/** Unit a numeric field is stored in: a duration unit, bytes, or an epoch timestamp. */
+export type DrillDownUnit = DrillDownDurationUnit | "bytes" | DrillDownEpochUnit;
 
 /** One value of a categorical field, as shares of each side's rows (0..1). */
 export interface DrillDownValue {
@@ -117,8 +120,10 @@ export interface DrillDownRow {
   pinned: boolean;
   /** Schema type is numeric, so the row can be shown as a histogram. */
   numericCapable?: boolean;
-  /** Stored unit, so medians and bin edges can read as durations or sizes. */
+  /** Stored unit, so medians and bin edges can read as durations, sizes or dates. */
   unit?: DrillDownUnit;
+  /** Timestamps and IDs: they always differ between windows, so they rank after real signals. */
+  lowSignal?: boolean;
 }
 
 /** Field/value pairs that mostly occur together in the selection. */
@@ -159,14 +164,17 @@ export interface DrillDownAnalysisInput {
   /** Applies to brush and custom selections; presets keep their own baseline. */
   baselineMode?: DrillDownBaselineMode;
   /** Splits the histogram strip by a field, as the Logs Search histogram does. */
-  histogramBreakdown?: { field: string; limit?: number } | null;
+  histogramBreakdown?: { field: string } | null;
   /** Per-field chart choice; fields without one use defaultFieldChartKind. */
   kindOverrides?: Record<string, FieldChartKind>;
 }
 
 /** A failed search as the server reported it. */
 export interface DrillDownErrorInfo {
+  /** Server text; empty when `unknown`. */
   message: string;
+  /** The failure carried no message, so the UI shows its own translated text. */
+  unknown?: boolean;
   detail?: string;
   code?: number;
   traceId?: string;

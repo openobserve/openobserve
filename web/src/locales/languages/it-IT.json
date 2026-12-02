@@ -13414,6 +13414,7 @@
         "tipRecovery": "Notifica anche al ripristino",
         "viewLogs": "Visualizza log",
         "logsRange": "Log da {from} a {to}",
+        "whatChangedRange": "Finestra dell'avviso da {from} a {to} confrontata con {baselineFrom} – {from}",
         "aggregate": {
           "avg": "media {field}",
           "min": "minimo {field}",
@@ -38077,7 +38078,6 @@
     "noSelectionRows": "Nessuna riga nella selezione",
     "noSlow": "Nessuna riga lenta in questo intervallo",
     "noValue": "(nessun valore)",
-    "otherValues": "Altri valori",
     "pair": "{selection} · {baseline}",
     "patterns": "Pattern dei log",
     "presetErrors": "Errori",
@@ -38098,9 +38098,7 @@
     "showAsHistogram": "Mostra come istogramma",
     "showAsValues": "Mostra come valori",
     "showLogs": "Mostra log",
-    "showMore": "Mostra altro",
-    "togetherTitle": "Nel {selection} delle righe selezionate · {baseline} del riferimento",
-    "under": "<{value}"
+    "togetherTitle": "Nel {selection} delle righe selezionate · {baseline} del riferimento"
   },
   "drillDownPage": {
     "explainTooltip": "Spiega cosa è cambiato",

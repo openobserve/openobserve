@@ -1541,36 +1541,6 @@ describe("Index.vue (Main Traces Page)", () => {
     });
 
     it.each([
-      ["Errors", "(service_name = 'a') and span_status = 'ERROR'"],
-      ["Rate", "service_name = 'a'"],
-    ])("keeps a current %s entry across the search it triggers", async (panelTitle, editor) => {
-      await mountPage();
-      mockSearchObj.data.editorValue = editor;
-      filters.set("brush", heatmapEntry({ panelTitle, start: null, end: null }));
-
-      wrapper.vm.searchData();
-      await flushPromises();
-
-      expect([...filters.keys()]).toEqual(["brush"]);
-      expect(mockClearOriginalTimeRange).not.toHaveBeenCalled();
-    });
-
-    it.each(["Errors", "Rate"])(
-      "drops a stale %s entry and its original range",
-      async (panelTitle) => {
-        await mountPage();
-        mockSearchObj.data.editorValue = "service_name = 'b'";
-        filters.set("brush", heatmapEntry({ panelTitle, start: null, end: null }));
-
-        wrapper.vm.searchData();
-        await flushPromises();
-
-        expect(filters.size).toBe(0);
-        expect(mockClearOriginalTimeRange).toHaveBeenCalled();
-      },
-    );
-
-    it.each([
       ["applied range", { appliedEnd: APPLIED.endTime - 1_000_000 }],
       ["editor text", { baselineFilter: "service_name = 'b'" }],
       ["stream", { stream: "test-stream" }],
@@ -2731,17 +2701,77 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(openDrillDown).toHaveBeenCalledTimes(1);
     });
 
-    it("runs the Spans search first when Drill down is picked from Service Graph", async () => {
+    // The spied route is one shared object; a test swaps its query and puts it back.
+    const withRouteQuery = (query: Record<string, string>) => {
+      const route = router.currentRoute.value;
+      const saved = route.query;
+      route.query = query;
+      return () => {
+        route.query = saved;
+      };
+    };
+    const drillDownKeysIn = (call: unknown[] | undefined) =>
+      Object.keys((call?.[0] as { query: Record<string, unknown> }).query).filter((key) =>
+        key.startsWith("drilldown"),
+      );
+
+    it("runs the Spans search first when Drill down is picked from Service Graph, writing no URL itself", async () => {
       wrapper = mountWithSearchBarStub();
       await flushPromises();
       mockSearchObj.meta.searchMode = "service-graph";
       routerReplaceSpy.mockClear();
 
-      await wrapper.vm.onDrillDownTab();
+      wrapper.vm.onDrillDownTab();
+      await flushPromises();
 
-      expect(routerReplaceSpy).toHaveBeenCalledWith({
-        query: expect.objectContaining({ drilldown: "true" }),
-      });
+      expect(wrapper.vm.drillDownPending).toBe(true);
+      expect(mockSearchObj.meta.searchMode).toBe("spans");
+      for (const call of routerReplaceSpy.mock.calls) expect(drillDownKeysIn(call)).toEqual([]);
+      wrapper.vm.drillDownActive = true;
+      await flushPromises();
+      expect(wrapper.vm.drillDownPending).toBe(false);
+    });
+
+    it("drops the drilldown keys when Drill down → Traces rewrites the tab", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      await flushPromises();
+      wrapper.vm.searchResultRef = { closeDrillDown: vi.fn() };
+      wrapper.vm.drillDownActive = true;
+      const restore = withRouteQuery({ tab: "spans", drilldown: "true", drilldown_preset: "slow" });
+      routerReplaceSpy.mockClear();
+
+      wrapper.vm.onSearchModeChange("traces");
+      await flushPromises();
+      restore();
+
+      const call = routerReplaceSpy.mock.calls.find(
+        (c) => (c[0] as { query: Record<string, unknown> }).query.tab === "traces",
+      );
+      expect(call).toBeDefined();
+      expect(drillDownKeysIn(call)).toEqual([]);
+    });
+
+    it("drops the drilldown keys on Drill down → Service Graph, and comes back through Spans without them", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      await flushPromises();
+      wrapper.vm.searchResultRef = { closeDrillDown: vi.fn() };
+      wrapper.vm.drillDownActive = true;
+      const restore = withRouteQuery({ tab: "spans", drilldown: "true" });
+      routerReplaceSpy.mockClear();
+
+      wrapper.vm.onSearchModeChange("service-graph");
+      await flushPromises();
+      wrapper.vm.onDrillDownTab();
+      await flushPromises();
+      restore();
+
+      expect(routerReplaceSpy.mock.calls.length).toBeGreaterThan(0);
+      for (const call of routerReplaceSpy.mock.calls) expect(drillDownKeysIn(call)).toEqual([]);
+      expect(wrapper.vm.drillDownPending).toBe(true);
       expect(mockSearchObj.meta.searchMode).toBe("spans");
     });
 
@@ -2810,22 +2840,14 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(mockSearchObj.meta.searchMode).toBe("spans");
     });
 
-    it("carries an open Drill down's URL keys through a search's URL rewrite", async () => {
+    it("never carries the drilldown keys through a search's URL rewrite; the dashboard writes them", async () => {
       wrapper = mountWithSearchBarStub();
       await flushPromises();
-      routerCurrentRouteSpy.mockReturnValue({
-        value: {
-          query: { drilldown: "true", drilldown_preset: "slow", from: "1" },
-          name: "traces",
-          path: "/traces",
-        },
-      } as any);
+      const restore = withRouteQuery({ drilldown: "true", drilldown_preset: "slow", from: "1" });
       const carried = wrapper.vm.carriedQuery();
-      routerCurrentRouteSpy.mockReturnValue({
-        value: { query: {}, name: "traces", path: "/traces" },
-      } as any);
+      restore();
 
-      expect(carried).toEqual({ drilldown: "true", drilldown_preset: "slow" });
+      expect(carried).toEqual({});
     });
 
     it("has no filters-updated handler: brushes write the editor through editor-filter-set", async () => {

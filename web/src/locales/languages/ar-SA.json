@@ -13414,6 +13414,7 @@
         "tipRecovery": "يُنبّه أيضًا عند التعافي",
         "viewLogs": "عرض السجلات",
         "logsRange": "السجلات من {from} إلى {to}",
+        "whatChangedRange": "نافذة التنبيه من {from} إلى {to} مقارنةً بالفترة من {baselineFrom} إلى {from}",
         "aggregate": {
           "avg": "متوسط {field}",
           "min": "أدنى {field}",
@@ -38077,7 +38078,6 @@
     "noSelectionRows": "لا توجد صفوف في التحديد",
     "noSlow": "لا توجد صفوف بطيئة في هذا النطاق",
     "noValue": "(بلا قيمة)",
-    "otherValues": "قيم أخرى",
     "pair": "{selection} · {baseline}",
     "patterns": "أنماط السجلات",
     "presetErrors": "الأخطاء",
@@ -38098,9 +38098,7 @@
     "showAsHistogram": "عرض كمدرج تكراري",
     "showAsValues": "عرض كقيم",
     "showLogs": "عرض السجلات",
-    "showMore": "عرض المزيد",
-    "togetherTitle": "في {selection} من الصفوف المحددة · {baseline} من الأساس",
-    "under": "<{value}"
+    "togetherTitle": "في {selection} من الصفوف المحددة · {baseline} من الأساس"
   },
   "drillDownPage": {
     "explainTooltip": "اشرح ما الذي تغير",

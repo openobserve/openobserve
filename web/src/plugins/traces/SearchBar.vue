@@ -395,7 +395,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div>
             <div ref="runControlRef" class="flex items-center">
               <OButton
-                v-if="(config.isEnterprise == 'true' && isLoading) || drillDownAnalyzing"
+                v-if="(config.isEnterprise === 'true' && isLoading) || drillDownAnalyzing"
                 variant="ghost"
                 aria-busy="true"
                 data-test="traces-search-bar-cancel-btn"

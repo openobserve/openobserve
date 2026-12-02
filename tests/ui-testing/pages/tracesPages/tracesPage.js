@@ -177,7 +177,6 @@ export class TracesPage {
     this.liveModeToggleItem = '[data-test="traces-search-bar-live-mode-toggle-btn"]';
 
     // ===== DRILL DOWN (web/src/plugins/traces/metrics/TracesDrillDown.vue wraps the shared LogsDrillDown) =====
-    this.drillDownRoot = '[data-test="traces-drill-down"]';
     this.comparisonPage = '[data-test="traces-drill-down"] [data-test="logs-drilldown-rows"]';
     this.comparisonError =
       '[data-test="traces-drill-down"] [data-test="logs-drilldown-error"], [data-test="traces-drill-down-schema-error"]';
@@ -189,13 +188,12 @@ export class TracesPage {
     this.drillDownPresetButton = '[data-test="traces-drill-down"] [data-test="logs-drilldown-preset"]';
     this.drillDownPresetOption = (preset) => `[data-test="logs-drilldown-preset-${preset}"]`;
     this.drillDownBaselineOption = (mode) => `[data-test="logs-drilldown-baseline-mode-${mode}"]`;
-    this.drillDownStreamSelectTrigger = '[data-test="traces-drill-down"] [data-test="logs-drilldown-stream-select-trigger"]';
     this.comparisonFieldCards = '[data-test="traces-drill-down"] [data-test="logs-drilldown-card"]';
     this.drillDownCardFor = (field) => `[data-test="traces-drill-down"] [data-test="logs-drilldown-card"][data-field="${field}"]`;
     this.drillDownCardMenu = '[data-test="logs-drilldown-card-menu"]';
     this.drillDownValueEntry = '[data-test="logs-drilldown-entry"]';
-    this.drillDownInclude = '[data-test="logs-drilldown-include"]';
-    this.drillDownShowSpans = '[data-test="logs-drilldown-value-show-logs"]';
+    // A ⋮ entry opens the same compact action menu a bar click opens.
+    this.drillDownInclude = '[data-test="logs-drilldown-point-include"]';
     this.drillDownPage = '[data-test="traces-drill-down"]';
 
     // Index List / Field List
@@ -2200,8 +2198,8 @@ export class TracesPage {
   /** Include the first value listed in a field panel's menu. */
   async includeFirstComparisonValue(field) {
     await this.page.locator(this.drillDownCardFor(field)).locator(this.drillDownCardMenu).click();
-    await this.page.locator(this.drillDownValueEntry).first().hover();
-    await this.page.locator(this.drillDownInclude).first().click();
+    await this.page.locator(this.drillDownValueEntry).first().click();
+    await this.page.locator(this.drillDownInclude).click();
   }
 
   /** Pick a compare option (errors, slow, recent, filter) from the compare menu. */

@@ -13414,6 +13414,7 @@
         "tipRecovery": "Waarschuwt ook bij herstel",
         "viewLogs": "Logs bekijken",
         "logsRange": "Logs van {from} tot {to}",
+        "whatChangedRange": "Alertvenster {from} tot {to} vergeleken met {baselineFrom} tot {from}",
         "aggregate": {
           "avg": "gemiddelde {field}",
           "min": "laagste {field}",
@@ -38077,7 +38078,6 @@
     "noSelectionRows": "Geen rijen in de selectie",
     "noSlow": "Geen trage rijen in dit bereik",
     "noValue": "(geen waarde)",
-    "otherValues": "Andere waarden",
     "pair": "{selection} · {baseline}",
     "patterns": "Logpatronen",
     "presetErrors": "Fouten",
@@ -38098,9 +38098,7 @@
     "showAsHistogram": "Tonen als histogram",
     "showAsValues": "Tonen als waarden",
     "showLogs": "Logs tonen",
-    "showMore": "Meer tonen",
-    "togetherTitle": "In {selection} van de geselecteerde rijen · {baseline} van de basislijn",
-    "under": "<{value}"
+    "togetherTitle": "In {selection} van de geselecteerde rijen · {baseline} van de basislijn"
   },
   "drillDownPage": {
     "explainTooltip": "Uitleggen wat er is veranderd",

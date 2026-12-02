@@ -618,11 +618,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :selection="searchObj.meta.drillDownSelection"
                 :preset="searchObj.meta.drillDownPreset"
                 :custom-selection="drillDownCustomSelection"
+                :baseline-mode="searchObj.meta.drillDownBaselineMode"
                 :histogram-breakdown="drillDownHistogramBreakdown"
                 :run-key="drillDownRunKey"
                 @update:selection="onDrillDownSelectionChange"
                 @update:preset="onDrillDownPresetChange"
                 @update:custom-selection="onDrillDownCustomSelectionChange"
+                @update:baseline-mode="onDrillDownBaselineModeChange"
                 @update:pinned="onDrillDownDimensionsChange"
                 @action="onDrillDownAction"
                 @summary="onDrillDownSummary"
@@ -951,6 +953,7 @@ import {
 } from "@/plugins/logs/logsDoors";
 import type {
   DrillDownAction,
+  DrillDownBaselineMode,
   DrillDownCustomSelection,
   DrillDownPreset,
   DrillDownRange,
@@ -959,6 +962,11 @@ import type {
 } from "@/plugins/logs/drilldown/types";
 import { detectErrorPredicate } from "@/plugins/logs/drilldown/drilldownSql";
 import { selectionOverlaps } from "@/utils/logs/drillDownUrl";
+import {
+  buildValueSelection,
+  type DrillDownValueCustomSelection,
+  type DrillDownValueSelection,
+} from "@/plugins/logs/drilldown/drilldownValueSelection";
 
 export default defineComponent({
   name: "PageSearch",
@@ -2398,16 +2406,26 @@ export default defineComponent({
       patchUrlViewState();
     };
 
-    const drillDownCustomSelection = computed<DrillDownCustomSelection | null>(() => {
+    const drillDownFieldType = (field: string) =>
+      drillDownFields.value.find((f) => f.name === field)?.type;
+    const drillDownCustomSelection = computed<DrillDownValueCustomSelection | null>(() => {
       const custom = searchObj.meta.drillDownCustomSelection;
-      return custom && custom.stream === drillDownStream.value
-        ? { sql: custom.sql, label: custom.label }
-        : null;
+      if (!custom || custom.stream !== drillDownStream.value) return null;
+      return buildValueSelection(custom, drillDownFieldType(custom.field));
     });
-    const onDrillDownCustomSelectionChange = (selection: DrillDownCustomSelection | null) => {
-      searchObj.meta.drillDownCustomSelection = selection
-        ? { ...selection, stream: drillDownStream.value }
-        : null;
+    // Only the picked field and value are kept, so the predicate is always rebuilt with proper quoting.
+    const onDrillDownCustomSelectionChange = (
+      selection: (DrillDownCustomSelection & Partial<DrillDownValueSelection>) | null,
+    ) => {
+      searchObj.meta.drillDownCustomSelection =
+        selection && typeof selection.field === "string" && typeof selection.value === "string"
+          ? { field: selection.field, value: selection.value, stream: drillDownStream.value }
+          : null;
+      patchUrlViewState();
+    };
+
+    const onDrillDownBaselineModeChange = (mode: DrillDownBaselineMode) => {
+      searchObj.meta.drillDownBaselineMode = mode;
       patchUrlViewState();
     };
 
@@ -2428,6 +2446,16 @@ export default defineComponent({
     watch(drillDownRef, (instance) => {
       if (!instance) drillDownAnalyzing.value = false;
     });
+    // A refresh tick mid-analysis would restart it, so a slow analysis could never finish under auto-refresh.
+    const drillDownAnalysisHoldsRefresh = () =>
+      searchObj.meta.logsVisualizeToggle === "drilldown" && drillDownAnalyzing.value;
+    const releaseDrillDownRefreshPause = autoRun.engine.registerRefreshPause(
+      drillDownAnalysisHoldsRefresh,
+    );
+    onBeforeUnmount(releaseDrillDownRefreshPause);
+    watch(drillDownAnalysisHoldsRefresh, (holds) => {
+      if (!holds) autoRun.engine.checkRefreshResume();
+    });
     const cancelDrillDownAnalysis = () => {
       drillDownRef.value?.cancel();
       drillDownAnalyzing.value = false;
@@ -2447,6 +2475,7 @@ export default defineComponent({
         searchObj.meta.drillDownSelection,
         searchObj.meta.drillDownPreset,
         searchObj.meta.drillDownCustomSelection,
+        searchObj.meta.drillDownBaselineMode,
         searchObj.data.stream.selectedStream.join(","),
       ],
       () => {
@@ -4821,6 +4850,7 @@ export default defineComponent({
       onDrillDownSelectionChange,
       onDrillDownPresetChange,
       onDrillDownCustomSelectionChange,
+      onDrillDownBaselineModeChange,
       drillDownCustomSelection,
       drillDownHistogramBreakdown,
       onDrillDownSummary,

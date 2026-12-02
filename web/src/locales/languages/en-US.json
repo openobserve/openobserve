@@ -13412,6 +13412,7 @@
         "tipRecovery": "Also notifies on recovery",
         "viewLogs": "View logs",
         "logsRange": "Logs from {from} to {to}",
+        "whatChangedRange": "Alert window {from} to {to} compared with {baselineFrom} to {from}",
         "aggregate": {
           "avg": "average {field}",
           "min": "lowest {field}",
@@ -38080,7 +38081,6 @@
     "noSelectionRows": "No rows in the selection",
     "noSlow": "No slow rows in this range",
     "noValue": "(no value)",
-    "otherValues": "Other values",
     "pair": "{selection} · {baseline}",
     "patterns": "Log patterns",
     "presetErrors": "Errors",
@@ -38101,9 +38101,7 @@
     "showAsHistogram": "Show as histogram",
     "showAsValues": "Show as values",
     "showLogs": "Show logs",
-    "showMore": "Show more",
-    "togetherTitle": "In {selection} of selected rows · {baseline} of baseline",
-    "under": "<{value}"
+    "togetherTitle": "In {selection} of selected rows · {baseline} of baseline"
   },
   "drillDownPage": {
     "explainTooltip": "Explain what changed",

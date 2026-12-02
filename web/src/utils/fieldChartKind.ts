@@ -28,15 +28,14 @@ const NUMERIC_TYPE = /^(u?int|float|double|decimal)/i;
 // Integers that name a code, level or enum read better as values than as a histogram.
 const CODE_LIKE_NAME = [
   /(^|_)code$/i,
-  /^status/i,
-  /_status$/i,
-  /level/i,
-  /^severity/i,
-  /port$/i,
-  /_type$/i,
-  /^method$/i,
-  /kind$/i,
-  /_number$/i,
+  /^status_?code$/i,
+  /(^|_)status$/i,
+  /^(log_?|severity_?)?level$/i,
+  /(^|_)severity(_number|_text)?$/i,
+  /(^|_)port$/i,
+  /(^|_)type$/i,
+  /(^|_)method$/i,
+  /(^|_)kind$/i,
 ];
 
 /** Schema-only default, so the same field charts the same way whatever the data holds. */
@@ -83,16 +82,17 @@ const writeStorage = (key: string, value: Record<string, FieldChartKind>) => {
     if (Object.keys(value).length === 0) storage()?.removeItem(key);
     else storage()?.setItem(key, JSON.stringify(value));
   } catch {
-    // A full or blocked storage only loses persistence; the in-memory choice still applies.
+    // Without storage the choice cannot be kept; the chart stays on its default.
   }
 };
 
-// Module scope so every panel and the analysis that charts a stream see one choice.
-const loaded = ref<Record<string, Record<string, FieldChartKind>>>({});
+// Storage is the source of truth; the version makes every reader recompute after a write.
+const version = ref(0);
 
-// Read-only so computed getters can call it; only set() fills the cache.
-const overridesFor = (key: string): Record<string, FieldChartKind> =>
-  loaded.value[key] ?? readStorage(key);
+const overridesFor = (key: string): Record<string, FieldChartKind> => {
+  void version.value;
+  return readStorage(key);
+};
 
 /** Current overrides for a stream, outside a component. */
 export const readFieldChartOverrides = (
@@ -101,28 +101,20 @@ export const readFieldChartOverrides = (
   ...overridesFor(fieldChartStorageKey(scope)),
 });
 
-/** Drops the in-memory copies so the next read goes back to storage. */
-export const resetFieldChartOverrides = () => {
-  loaded.value = {};
-};
-
 export function useFieldChartOverrides(scope: () => FieldChartScope): {
-  get(field: string): FieldChartKind | null;
   set(field: string, kind: FieldChartKind | null): void;
   overrides: Readonly<Ref<Record<string, FieldChartKind>>>;
 } {
   const key = computed(() => fieldChartStorageKey(scope()));
   const overrides = computed<Record<string, FieldChartKind>>(() => overridesFor(key.value));
 
-  const get = (field: string): FieldChartKind | null => overridesFor(key.value)[field] ?? null;
-
   const set = (field: string, kind: FieldChartKind | null) => {
     const next = { ...overridesFor(key.value) };
     if (kind === null) delete next[field];
     else next[field] = kind;
-    loaded.value[key.value] = next;
     writeStorage(key.value, next);
+    version.value++;
   };
 
-  return { get, set, overrides };
+  return { set, overrides };
 }

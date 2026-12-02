@@ -98,7 +98,6 @@ import { raw, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { toZonedTime } from "date-fns-tz";
-import { HISTOGRAM_OTHER_SERIES } from "./drilldownScoring";
 
 const ChartRenderer = defineAsyncComponent(
   () => import("@/components/dashboards/panels/ChartRenderer.vue"),
@@ -205,23 +204,25 @@ const selectedTimeObj = computed(() => ({
   end_time: new Date(props.range.end / 1000),
 }));
 
-const breakdownActive = computed(() => !!props.breakdownField && (props.series?.length ?? 0) > 0);
+// A breakdown with one series (or only the empty group) says nothing a plain strip does not.
+const breakdownActive = computed(() => {
+  const series = props.series ?? [];
+  return !!props.breakdownField && series.length >= 2 && series.some((key) => key !== "");
+});
 
-const seriesLabel = (key: string): I18nText => {
-  if (key === "") return raw(BREAKDOWN_EMPTY_LABEL);
-  if (key === HISTOGRAM_OTHER_SERIES) return t("drillDown.otherValues");
-  return raw(key);
-};
+const seriesLabel = (key: string): I18nText => (key === "" ? raw(BREAKDOWN_EMPTY_LABEL) : raw(key));
+
+const compactCount = new Intl.NumberFormat(undefined, {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
 
 // The Logs Search converter, so each value gets the colour it has there; the brush shows as a band.
 const breakdownChart = computed(() => {
   const keys = props.series ?? [];
   const xData = props.buckets.map((bucket) => bucket.ts / 1000);
   const series = new Map(
-    keys.map((key) => [
-      key === HISTOGRAM_OTHER_SERIES ? seriesLabel(key) : key,
-      props.buckets.map((bucket) => bucket.series?.[key] ?? 0),
-    ]),
+    keys.map((key) => [key, props.buckets.map((bucket) => bucket.series?.[key] ?? 0)]),
   );
   const { options } = convertStackedLogData(
     xData,
@@ -230,6 +231,12 @@ const breakdownChart = computed(() => {
     isDark.value,
   );
   options.legend = { ...options.legend, show: false };
+  // The strip is 5rem tall: two ticks with compact "40K" labels never collide.
+  options.yAxis = {
+    ...options.yAxis,
+    splitNumber: 2,
+    axisLabel: { ...options.yAxis?.axisLabel, formatter: (v: number) => compactCount.format(v) },
+  };
   options.grid = { ...options.grid, ...STRIP_GRID, bottom: STRIP_GRID.bottom };
   const sel = props.selection;
   if (sel && options.series?.[0]) {

@@ -17,7 +17,9 @@ import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 import { formatBytes, formatTimeWithSuffix } from "@/utils/formatters";
 import type {
+  DrillDownCustomSelection,
   DrillDownDurationUnit,
+  DrillDownEpochUnit,
   DrillDownErrorInfo,
   DrillDownRange,
   DrillDownUnit,
@@ -107,11 +109,40 @@ const MICROS_PER: Record<DrillDownDurationUnit, number> = {
   s: 1_000_000,
 };
 
-/** Durations read like the Traces spans table ("2.27ms"), sizes as B/KB/MB; anything else stays a compact number. */
-export const formatValue = (value: number | null | undefined, unit?: DrillDownUnit): string => {
+const MILLIS_PER_EPOCH: Record<DrillDownEpochUnit, number> = {
+  epoch_s: 1000,
+  epoch_ms: 1,
+  epoch_us: 0.001,
+  epoch_ns: 0.000001,
+};
+
+const isEpochUnit = (unit: DrillDownUnit): unit is DrillDownEpochUnit => unit.startsWith("epoch_");
+
+/** Durations read like the Traces spans table ("2.27ms"), sizes as B/KB/MB, epochs as date-times; anything else stays a compact number. */
+export const formatValue = (
+  value: number | null | undefined,
+  unit?: DrillDownUnit,
+  timezone = "UTC",
+): string => {
   if (!unit || value === null || value === undefined || !Number.isFinite(value)) {
     return formatNumber(value);
   }
   if (unit === "bytes") return formatBytes(value);
+  if (isEpochUnit(unit)) {
+    return timestampToTimezoneDate(value * MILLIS_PER_EPOCH[unit], timezone, "MMM dd HH:mm:ss");
+  }
   return formatTimeWithSuffix(value * MICROS_PER[unit]);
 };
+
+/** A legend pick, stored as field + value so the page can persist it and the SQL is rebuilt with quoting. */
+export interface DrillDownValueSelection extends DrillDownCustomSelection {
+  kind: "value";
+  field: string;
+  /** Breakdown value; "" is the empty group. */
+  value: string;
+}
+
+export const isValueSelection = (
+  selection: DrillDownCustomSelection | null | undefined,
+): selection is DrillDownValueSelection =>
+  !!selection && (selection as Partial<DrillDownValueSelection>).kind === "value";

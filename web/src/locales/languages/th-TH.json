@@ -13412,6 +13412,7 @@
         "tipRecovery": "แจ้งเตือนเมื่อกลับสู่ปกติด้วย",
         "viewLogs": "ดูล็อก",
         "logsRange": "ล็อกตั้งแต่ {from} ถึง {to}",
+        "whatChangedRange": "ช่วงเวลาการแจ้งเตือน {from} ถึง {to} เทียบกับ {baselineFrom} ถึง {from}",
         "aggregate": {
           "avg": "ค่าเฉลี่ย {field}",
           "min": "ค่าต่ำสุด {field}",
@@ -38075,7 +38076,6 @@
     "noSelectionRows": "ไม่มีแถวในส่วนที่เลือก",
     "noSlow": "ไม่มีแถวที่ช้าในช่วงนี้",
     "noValue": "(ไม่มีค่า)",
-    "otherValues": "ค่าอื่น ๆ",
     "pair": "{selection} · {baseline}",
     "patterns": "รูปแบบล็อก",
     "presetErrors": "ข้อผิดพลาด",
@@ -38096,9 +38096,7 @@
     "showAsHistogram": "แสดงเป็นฮิสโทแกรม",
     "showAsValues": "แสดงเป็นค่า",
     "showLogs": "แสดงล็อก",
-    "showMore": "แสดงเพิ่มเติม",
-    "togetherTitle": "ใน {selection} ของแถวที่เลือก · {baseline} ของฐาน",
-    "under": "<{value}"
+    "togetherTitle": "ใน {selection} ของแถวที่เลือก · {baseline} ของฐาน"
   },
   "drillDownPage": {
     "explainTooltip": "อธิบายสิ่งที่เปลี่ยนแปลง",
