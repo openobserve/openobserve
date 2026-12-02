@@ -364,9 +364,24 @@ describe("ScriptRunDetail", () => {
   });
 
   it("says why artifacts were withheld", () => {
-    const w = mountRun({ info: info({ artifactsWithheld: "secret used" }) });
+    const w = mountRun({ info: info({ artifactsWithheld: ["secret used"] }) });
     expect(w.find('[data-test="synthetics-run-detail-artifacts-withheld"]').text()).toContain(
       "secret used",
+    );
+  });
+
+  it("lists each withheld detail when the probe sends several", () => {
+    const w = mountRun({
+      info: info({ artifactsWithheld: ["Secret in network body", "Secret in page text"] }),
+    });
+    const items = w.findAll('[data-test="synthetics-run-detail-artifacts-withheld-detail"]');
+    expect(items.map((i) => i.text())).toEqual(["Secret in network body", "Secret in page text"]);
+  });
+
+  it("shows the generic withheld text when no reason is given", () => {
+    const w = mountRun({ info: info({ artifactsWithheld: [] }) });
+    expect(w.find('[data-test="synthetics-run-detail-artifacts-withheld"]').text()).toContain(
+      "artifactsWithheldGeneric",
     );
   });
 

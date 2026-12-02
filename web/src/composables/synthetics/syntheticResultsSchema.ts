@@ -223,8 +223,11 @@ export interface ScriptRunInfo {
   stderr: string;
   stdoutTruncated: boolean;
   stderrTruncated: boolean;
-  /** Why the trace and screenshots were not stored, or null when they were. */
-  artifactsWithheld: string | null;
+  /**
+   * Why the trace and screenshots were not stored, one text per withheld reason, or null
+   * when they were stored. An empty list means withheld with no reason given.
+   */
+  artifactsWithheld: string[] | null;
   statusReason: string;
 }
 
@@ -2374,10 +2377,40 @@ function mapScriptRunInfo(rawHit: Record<string, unknown>, rows: any[]): ScriptR
     stderr: str(rawHit.stderr),
     stdoutTruncated: bool(rawHit.stdout_truncated),
     stderrTruncated: bool(rawHit.stderr_truncated),
-    artifactsWithheld:
-      withheld === true ? "" : typeof withheld === "string" && withheld ? withheld : null,
+    artifactsWithheld: parseArtifactsWithheld(withheld),
     statusReason: str(rawHit.status_reason),
   };
+}
+
+/**
+ * The probe sends `artifacts_withheld` as an array of `{kind, reason, detail}` objects. The
+ * stream may hold it as a JSON string. A plain string or `true` is still read, for older probes.
+ */
+export function parseArtifactsWithheld(v: unknown): string[] | null {
+  if (v === true || v === "true") return [];
+  if (v == null || v === false || v === "" || v === "false") return null;
+  let value: unknown = v;
+  if (typeof v === "string") {
+    const trimmed = v.trim();
+    if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) return [trimmed];
+    try {
+      value = JSON.parse(trimmed);
+    } catch {
+      return [trimmed];
+    }
+  }
+  const items = Array.isArray(value) ? value : [value];
+  if (!items.length) return null;
+  return items
+    .map((item) => {
+      if (typeof item === "string") return item;
+      if (item && typeof item === "object") {
+        const o = item as Record<string, unknown>;
+        return str(o.detail) || str(o.reason) || str(o.kind);
+      }
+      return "";
+    })
+    .filter((text) => text);
 }
 
 function bool(v: unknown): boolean {

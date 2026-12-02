@@ -55,6 +55,7 @@ import {
   foldEvidenceBundle,
   foldStepStream,
   mapRunLocationResult,
+  parseArtifactsWithheld,
 } from "./syntheticResultsSchema";
 
 /** Shim: the old mapKpi took one aggregate row; the tiles are now summed from
@@ -2065,9 +2066,27 @@ describe("Playwright script runs (AC 25, 69)", () => {
       stderr: "err",
       stdoutTruncated: true,
       stderrTruncated: false,
-      artifactsWithheld: "secret used",
+      artifactsWithheld: ["secret used"],
     });
     expect((detail?.lastAttemptSteps[0] as any).outcome).toBe("unexpected");
     expect(mapRunDetail({ ts: 1, status: "passed" })?.script).toBeNull();
+  });
+
+  it("reads artifacts_withheld as an array of {kind, reason, detail} and tolerates old shapes", () => {
+    const list = [
+      { kind: "trace", reason: "redaction_incomplete", detail: "Secret seen in network body" },
+      { kind: "screenshot", reason: "secret_in_dom", detail: "" },
+    ];
+    expect(parseArtifactsWithheld(list)).toEqual(["Secret seen in network body", "secret_in_dom"]);
+    expect(parseArtifactsWithheld(JSON.stringify(list))).toEqual([
+      "Secret seen in network body",
+      "secret_in_dom",
+    ]);
+    expect(parseArtifactsWithheld("secret used")).toEqual(["secret used"]);
+    expect(parseArtifactsWithheld(true)).toEqual([]);
+    expect(parseArtifactsWithheld("true")).toEqual([]);
+    expect(parseArtifactsWithheld("[]")).toBeNull();
+    expect(parseArtifactsWithheld("")).toBeNull();
+    expect(parseArtifactsWithheld(null)).toBeNull();
   });
 });

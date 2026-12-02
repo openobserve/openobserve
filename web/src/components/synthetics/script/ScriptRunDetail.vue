@@ -115,13 +115,7 @@ const columns = computed<OTableColumnDef<ScriptTreeRow>[]>(() => [
   { id: "duration", header: t("synthetics.script.run.colDuration"), size: 90 },
 ]);
 
-const withheldText = computed(() => {
-  const reason = props.info.artifactsWithheld;
-  if (reason === null) return null;
-  return reason
-    ? t("synthetics.script.run.artifactsWithheld", { reason })
-    : t("synthetics.script.run.artifactsWithheldGeneric");
-});
+const withheldDetails = computed(() => props.info.artifactsWithheld);
 </script>
 
 <template>
@@ -136,12 +130,27 @@ const withheldText = computed(() => {
       <pre class="m-0 font-sans text-sm whitespace-pre-wrap">{{ executionError }}</pre>
     </OBanner>
     <OBanner
-      v-if="withheldText"
+      v-if="withheldDetails"
       variant="info"
       dense
-      :content="withheldText"
       data-test="synthetics-run-detail-artifacts-withheld"
-    />
+    >
+      <span v-if="withheldDetails.length === 1">
+        {{ t("synthetics.script.run.artifactsWithheld", { reason: withheldDetails[0] }) }}
+      </span>
+      <template v-else>
+        <span>{{ t("synthetics.script.run.artifactsWithheldGeneric") }}</span>
+        <ul v-if="withheldDetails.length" class="m-0 mt-1 ps-4">
+          <li
+            v-for="(detail, i) in withheldDetails"
+            :key="i"
+            data-test="synthetics-run-detail-artifacts-withheld-detail"
+          >
+            {{ detail }}
+          </li>
+        </ul>
+      </template>
+    </OBanner>
 
     <p v-if="!rows.length" class="text-text-secondary m-0 p-2 text-sm">
       {{ t("synthetics.script.run.noRows") }}
