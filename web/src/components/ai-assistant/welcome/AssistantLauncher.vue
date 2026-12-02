@@ -332,7 +332,6 @@ const canSend = computed(
 );
 // The ask field stays with the dock open, and always starts a new chat.
 const shown = computed(() => state.value !== null);
-const sidebarOpen = computed(() => assistant.state.shell.placement.kind === "sidebar");
 // Floating windows exist only on wide screens and up to their cap.
 const windowAskShown = computed(
   () => lgUp.value && assistant.state.shell.windows.length < MAX_FLOATING_CHATS,
@@ -675,8 +674,8 @@ function askFull(draft: NonNullable<ReturnType<typeof takeDraft>>): void {
     objectKind: "none",
     intent: "send",
     thread: "new",
-    // A fixed-agent page keeps its chats on the page, even with the sidebar open.
-    container: sidebarOpen.value && !props.fixedAgent ? "sidebar" : "full",
+    // A chat started here stays here, even while the sidebar shows another one.
+    container: "full",
     ...(picked && { agent: picked }),
     payload: {
       text: line,
