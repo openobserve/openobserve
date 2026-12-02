@@ -744,6 +744,7 @@ async fn relay(deps: &impl SteerDeps, row: &mut SteerRecord) {
     let body = SteerRelay {
         steer_id: row.steer_id.clone(),
         text: render_row(row),
+        turn_id: None,
     };
     // µs of the first `no_active_turn` answer; the retries end TURN_CONNECT_WINDOW_US after it.
     let mut first_no_turn: Option<i64> = None;
@@ -810,7 +811,12 @@ async fn relay(deps: &impl SteerDeps, row: &mut SteerRecord) {
                 reject(row, SteerStatusReason::Finalizing).await;
                 return;
             }
-            SteerRelayResult::OwnerUnavailable | SteerRelayResult::Unreachable => {
+            // o2-ai caps chat steers only, so an RCA relay never meets the limit.
+            SteerRelayResult::OwnerUnavailable
+            | SteerRelayResult::Unreachable
+            | SteerRelayResult::SteerLimit
+            | SteerRelayResult::Forbidden
+            | SteerRelayResult::NotFound => {
                 reject(row, SteerStatusReason::AgentUnreachable).await;
                 return;
             }

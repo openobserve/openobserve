@@ -34,6 +34,8 @@ mod agent_signals;
 mod ai_actions_reaper;
 #[cfg(feature = "enterprise")]
 mod ai_chat_retention;
+#[cfg(feature = "enterprise")]
+mod ai_factory;
 mod alert_eval_ledger_reaper;
 mod alert_group_reaper;
 mod alert_lease_sweep;
@@ -93,6 +95,8 @@ mod session_cleanup;
 pub mod slack_hooks;
 mod slo_maintenance;
 mod stats;
+#[cfg(feature = "enterprise")]
+mod status_page_mail;
 
 use enrichment_data::enrichment_table::geoip::wait_for_initialization;
 use openobserve_core::org_cleanup::{DrainPass, StreamDataCleanup};
@@ -703,6 +707,10 @@ pub async fn init() -> Result<(), anyhow::Error> {
     #[cfg(feature = "enterprise")]
     slack_hooks::register();
 
+    // Every node that checks a holder can start a clock, so each one can send its notice.
+    #[cfg(feature = "enterprise")]
+    status_page_mail::register();
+
     // Routers serve the hook routes, so the hook node tasks start before the router return.
     #[cfg(feature = "enterprise")]
     openobserve_core::workflows::http_trigger::spawn_node_tasks();
@@ -711,9 +719,20 @@ pub async fn init() -> Result<(), anyhow::Error> {
     #[cfg(feature = "cpu-profiling")]
     tokio::task::spawn(openobserve_core::self_profiles::run());
 
+    // A router can run the domain listener, so the certificate store loads before the return below.
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::status_pages::cert_store::spawn_tasks();
+
     // Router doesn't need to initialize job
     if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role() {
         return Ok(());
+    }
+
+    // Every scheduler node runs the loop; `run` returns unless built-in TLS is on, and only the
+    // holder of the database lease works.
+    #[cfg(feature = "enterprise")]
+    if LOCAL_NODE.is_scheduler() {
+        tokio::spawn(o2_enterprise::enterprise::status_pages::domain_manager::run());
     }
 
     // telemetry run
@@ -768,10 +787,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
     if get_o2_config().downtimes.enabled {
         tokio::task::spawn(db::downtimes::watch());
     }
-    // Synthetics config caches (checks, locations, probe tokens, agents) live on
-    // every node, so every node must hear invalidations — including routers,
-    // which serve the probe auth path.
-    tokio::task::spawn(infra::coordinator::synthetics::watch());
+    // Single-role routers returned above; the check cache loads after this subscription opens.
+    infra::coordinator::synthetics::init().await?;
     // Every node watches: API nodes serve the screens an admin reloads after editing a rotation.
     #[cfg(feature = "enterprise")]
     if get_o2_config().oncall.enabled {
@@ -785,6 +802,10 @@ pub async fn init() -> Result<(), anyhow::Error> {
     {
         o2_enterprise::enterprise::oncall::sender::register_oncall_sender(|n| {
             Box::pin(openobserve_core::alerts::notifications::oncall::notify_destination(n))
+        });
+        // Pipeline destinations with store refs resolve per attempt through the alert snapshot.
+        o2_enterprise::enterprise::pipeline::set_snapshot_source(|d| {
+            Box::pin(openobserve_core::alerts::destinations::destination_snapshot(d))
         });
         if LOCAL_NODE.is_scheduler() {
             tokio::spawn(
@@ -856,18 +877,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         });
     }
 
-    // pipeline not used on compactors
-    if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() || LOCAL_NODE.is_scheduler() {
-        tokio::task::spawn(openobserve_core::pipeline::db::watch());
-    } else {
-        // On nodes that do not run the heavy pipeline watch (e.g. routers), still maintain
-        // PIPELINE_ID_TO_ORG so HTTP handlers can perform cross-org IDOR checks in O(1).
-        tokio::task::spawn(openobserve_core::pipeline::db::watch_id_to_org());
-    }
-
-    // Dashboard id->org cache: maintained on every node type so HTTP handlers (e.g.
-    // timed annotations) can perform cross-org IDOR checks in O(1).
-    tokio::task::spawn(db::dashboards::watch_id_to_org());
+    cache_module_summaries().await;
 
     #[cfg(feature = "enterprise")]
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() {
@@ -1038,6 +1048,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // enterprise-only, but this rollup works on ordinary database spans and is
     // identical in both builds (design §5/§7).
     tokio::task::spawn(db_monitoring::run());
+    #[cfg(feature = "enterprise")]
+    tokio::task::spawn(ai_factory::run());
     #[cfg(feature = "enterprise")]
     tokio::task::spawn(incidents::run());
     // Register enterprise callbacks before durable consumers and scheduler startup.
@@ -1447,6 +1459,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
     }
     // Every node that serves writes publishes them, not only the scheduler.
     openobserve_synthetics::service::start_publish_queue();
+    openobserve_synthetics::init_maintenance(openobserve_synthetics::StopToken::never());
     if LOCAL_NODE.is_scheduler() {
         // Ungated: synthetics is OSS, and without this an OSS build accepts a
         // check, stores it, and never runs it — the routes would be registered
@@ -1738,6 +1751,26 @@ pub async fn init() -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// Called after the single-role router return: a router proxies API calls and reads none of these.
+async fn cache_module_summaries() {
+    // Ingesters, queriers and schedulers also compile pipelines from its events.
+    openobserve_core::pipeline::db::cache_refs_and_watch()
+        .await
+        .expect("pipeline refs cache failed");
+    db::dashboards::cache()
+        .await
+        .expect("dashboards cache failed");
+    infra::table::alert_composites::cache::init()
+        .await
+        .expect("composite alerts cache failed");
+    infra::table::anomaly_detection::config::cache::init()
+        .await
+        .expect("anomaly detection config cache failed");
+    infra::table::folders::cache::init()
+        .await
+        .expect("folders cache failed");
+}
+
 /// Follows the `scheduler::run` election, never holds one; a failed read fails CLOSED.
 #[cfg(feature = "enterprise")]
 async fn anomaly_holds_job_cluster_claim() -> bool {
@@ -1849,11 +1882,6 @@ pub async fn init_deferred() -> Result<(), anyhow::Error> {
         .await
         .expect("Pipeline cache failed");
 
-    // Lightweight dashboard id->org cache for cross-org IDOR checks. Runs on every node.
-    db::dashboards::cache_id_to_org()
-        .await
-        .expect("Dashboard id->org cache failed");
-
     Ok(())
 }
 
@@ -1935,6 +1963,26 @@ mod tests {
     }
 
     #[test]
+    fn the_proof_loss_mail_is_registered_before_the_router_return() {
+        let source = include_str!("mod.rs");
+        let init = source
+            .split("pub async fn init()")
+            .nth(1)
+            .and_then(|rest| rest.split("mod tests {").next())
+            .expect("init() body");
+        let register = init
+            .find("status_page_mail::register();")
+            .expect("init() must register the proof-loss mail");
+        let router_return = init
+            .find("if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role()")
+            .expect("router return in init()");
+        assert!(
+            register < router_return,
+            "routers serve Verify now and the epoch re-check, which check holders too"
+        );
+    }
+
+    #[test]
     fn kv_watch_is_spawned_before_the_router_return() {
         let source = include_str!("mod.rs");
         let init = source
@@ -1972,6 +2020,47 @@ mod tests {
             self_profiles < router_return,
             "single-role routers must run the self-profiles loop"
         );
+    }
+
+    #[test]
+    fn the_certificate_store_is_spawned_before_the_router_return() {
+        let source = include_str!("mod.rs");
+        let init = source
+            .split("pub async fn init()")
+            .nth(1)
+            .and_then(|rest| rest.split("mod tests {").next())
+            .expect("init() body");
+        let store = init
+            .find("status_pages::cert_store::spawn_tasks();")
+            .expect("init() must call cert_store::spawn_tasks()");
+        let router_return = init
+            .find("if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role()")
+            .expect("router return in init()");
+        assert!(
+            store < router_return,
+            "single-role routers serve custom domains and need the store"
+        );
+    }
+
+    #[test]
+    fn the_domain_manager_is_spawned_on_scheduler_nodes_after_the_router_return() {
+        let source = include_str!("mod.rs");
+        let init = source
+            .split("pub async fn init()")
+            .nth(1)
+            .and_then(|rest| rest.split("mod tests {").next())
+            .expect("init() body");
+        let manager = init
+            .find("status_pages::domain_manager::run()")
+            .expect("init() must spawn domain_manager::run()");
+        let router_return = init
+            .find("if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role()")
+            .expect("router return in init()");
+        assert!(router_return < manager, "routers do not run the manager");
+        let guard = init[..manager]
+            .rfind("if LOCAL_NODE.is_scheduler()")
+            .expect("a scheduler guard before the spawn");
+        assert!(manager - guard < 200, "the spawn sits under the guard");
     }
 
     #[test]

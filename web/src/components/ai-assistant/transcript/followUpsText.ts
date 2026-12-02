@@ -13,6 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import type { ChatMessage } from "@/ts/interfaces/chat";
+
+import { answerOf, groupTurns, outcomeRecordsOf } from "./transcriptTurns";
+
 // follow_ups [..] / follow_ups: [..] / a fenced json or follow_ups block, only as the very end of the text.
 const TRAILING =
   /(?:^|\n)[ \t]*(?:```[ \t]*follow[_-]?ups?[ \t]*\n|(?:```(?:json)?[ \t]*\n)?[ \t]*follow[_-]?ups?[ \t]*:?)[ \t]*(\[[\s\S]*\])[ \t]*(?:\n[ \t]*```)?\s*$/i;
@@ -32,4 +36,28 @@ export function splitFollowUps(text: string): { text: string; items: string[] } 
   } catch {
     return { text, items: [] };
   }
+}
+
+/** An answer's follow-ups: at most three, and two under findings, which already fill the turn. */
+export function followUpsOfAnswer(answer: ChatMessage | null): string[] {
+  const blocks = answer?.contentBlocks ?? [];
+  const typed = blocks.find((block) => block.type === "follow_ups")?.followUps;
+  const lastText = blocks.findLast((block) => block.type === "text")?.text;
+  const items = typed?.length ? typed : splitFollowUps(lastText ?? "").items;
+  return items.slice(0, blocks.some((block) => block.type === "findings") ? 2 : 3);
+}
+
+/** The latest answer's follow-ups, in the version shown; an answer that failed or stopped offers none. */
+export function latestFollowUps(
+  messages: ChatMessage[],
+  activeVersion: Record<string, number>,
+): string[] {
+  const last = groupTurns(messages).at(-1);
+  const stored = last ? answerOf(last.answers) : null;
+  if (!last || !stored) return [];
+  const count = (stored.versions?.length ?? 0) + 1;
+  const current = Math.min(Math.max(activeVersion[last.turnId] ?? count, 1), count);
+  const answer = current === count ? stored : stored.versions![current - 1];
+  if (outcomeRecordsOf(answer.contentBlocks ?? []).length) return [];
+  return followUpsOfAnswer(answer);
 }

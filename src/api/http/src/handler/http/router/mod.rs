@@ -48,11 +48,11 @@ use openobserve_api_management::request::profiling;
 #[cfg(any(feature = "enterprise", test))]
 use openobserve_api_management::request::{OutboundAudit, url_origin_or_redacted};
 use openobserve_api_management::request::{
-    alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders, gen_ai_health,
-    ingest_rejections, kv, metrics_usage, model_pricing, organization, public_dashboards,
-    query_history, resources, rum_analytics, sample_data, security, service_accounts,
-    service_identity, service_streams, service_versions, short_url, slack, slos, sourcemaps,
-    starter_packs, status, status_pages, stream, synthetics, users,
+    ai_factory, alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders,
+    gen_ai_health, ingest_rejections, kv, metrics_usage, model_pricing, organization,
+    public_dashboards, query_history, resources, rum_analytics, sample_data, secrets, security,
+    service_accounts, service_identity, service_streams, service_versions, short_url, slack, slos,
+    sourcemaps, starter_packs, status, status_pages, stream, synthetics, users,
 };
 #[cfg(feature = "cloud")]
 use openobserve_api_management::request::{cloud, organization::billing_group};
@@ -116,6 +116,14 @@ use crate::{
 const FLEET_RETRY_AFTER_SECS: &str = "60";
 #[cfg(feature = "enterprise")]
 const LICENSE_DENIAL_AUDIT_MSG: &str = "The license does not entitle this feature";
+/// Stream routes a `/{org_id}/secrets/{secret_id}/..` route would otherwise shadow for a stream
+/// named `secrets`.
+const SECRETS_STREAM_SUFFIXES: [&str; 5] =
+    ["_multi", "_json", "_around", "_values", "traces/values/dag"];
+const SECRETS_SEARCH_SUFFIXES: [&str; 2] = ["_around_multi", "traces/values/details"];
+
+#[derive(Clone)]
+struct StreamAliasExtensions(axum::http::Extensions);
 
 /// Create CORS layer for axum
 pub fn cors_layer() -> CorsLayer {
@@ -346,12 +354,16 @@ fn refusal_response(error: AuthError, denial: Option<Response>) -> Response {
     }
 }
 
-/// The route template axum matched, which a caller cannot shape the way it shapes the path.
+/// Ingestion auth classifies route templates, so concrete stream aliases must keep their
+/// parameterized stream identity.
 pub(crate) fn matched_route(request: &Request) -> Option<String> {
-    request
-        .extensions()
-        .get::<MatchedPath>()
-        .map(|route| route.as_str().to_owned())
+    let route = request.extensions().get::<MatchedPath>()?.as_str();
+    if let Some((prefix, suffix)) = route.rsplit_once("/{org_id}/secrets/")
+        && matches!(suffix, "_json" | "_multi")
+    {
+        return Some(format!("{prefix}/{{org_id}}/{{stream_name}}/{suffix}"));
+    }
+    Some(route.to_owned())
 }
 
 /// Authentication middleware for API routes.
@@ -559,6 +571,9 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
     if method == Method::POST && segments.ends_with(&["http_trigger", "test"]) {
         return true;
     }
+    if paths_after_org(&segments).any(is_secret_store_family_write) {
+        return true;
+    }
     if let Some(slack) = slack_path(&segments) {
         return is_slack_secret_write(method, slack);
     }
@@ -570,6 +585,49 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
         || task_path
             .iter()
             .any(|segment| matches!(*segment, "auth" | "headers" | "signing"))
+}
+
+/// Store, agent-token, toolset, check, variable and runner-ack bodies hold credentials in
+/// fields `is_secret_field` misses; AutoResolve's internal posts carry what MCPs answered.
+#[cfg(any(feature = "enterprise", test))]
+fn is_secret_store_family_write(rest: &[&str]) -> bool {
+    match rest {
+        ["secrets", ..]
+        | ["autoresolve", "runs", _, "plan" | "outcome" | "consume"]
+        | ["autoresolve", "runs", _, "steps", _, "result"]
+        | ["ai", "toolsets", ..]
+        | ["synthetics", "agent-tokens", ..]
+        | ["synthetics", "variables", ..]
+        | ["synthetics", "environments", _, "variables", ..]
+        | ["synthetics", _, "variables", ..]
+        | ["synthetics", "jobs", "ack"]
+        | ["synthetics"] => true,
+        ["synthetics", id] | ["synthetics", id, "run"] => !matches!(
+            *id,
+            "locations"
+                | "variables"
+                | "environments"
+                | "jobs"
+                | "agent"
+                | "agent-setup"
+                | "agent-tokens"
+        ),
+        _ => false,
+    }
+}
+
+// An org can itself be named `api`, so either slot may require redaction; a v2 path names its
+// org exactly as `org_from_path` does, so an org named `secrets` is not a store write.
+#[cfg(any(feature = "enterprise", test))]
+fn paths_after_org<'a>(segments: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]> {
+    let (own, prefixed) = match segments {
+        ["v2", _, module, ..] if openobserve_core::auth::V2_ORG_MODULES.contains(module) => {
+            (None, segments.get(2..))
+        }
+        ["api", _, rest @ ..] => (segments.get(1..), Some(rest)),
+        _ => (segments.get(1..), None),
+    };
+    own.into_iter().chain(prefixed)
 }
 
 /// The segments after `{org}/slack/`: the audit layer runs below `/api` and the base URI.
@@ -664,6 +722,9 @@ fn audit_body(method: &Method, path: &str, content_type: Option<&str>, body: Vec
     if path.ends_with("/settings/logo") {
         return base64::engine::general_purpose::STANDARD.encode(&body);
     }
+    if is_ai_content_write(method, path) {
+        return ai_content_audit_body(&body);
+    }
     if body.is_empty() {
         return String::new();
     }
@@ -678,6 +739,80 @@ fn audit_body(method: &Method, path: &str, content_type: Option<&str>, body: Vec
         }
         Err(_) => format!("[REDACTED: non-JSON body, {} bytes]", body.len()),
     }
+}
+
+/// AI writes whose body is chat content: prompts, answers, titles, comments or approval replies.
+#[cfg(any(feature = "enterprise", test))]
+fn is_ai_content_write(method: &Method, path: &str) -> bool {
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let segments = match segments.as_slice() {
+        ["api", rest @ ..] if rest.get(1) == Some(&"ai") => rest,
+        all => all,
+    };
+    if segments.get(1) != Some(&"ai") {
+        return false;
+    }
+    matches!(
+        (method, &segments[2..]),
+        (
+            &Method::POST,
+            ["chats", "import"] | ["chats", "seeded"] | ["feedback"] | ["confirm", _]
+        ) | (&Method::PATCH, ["chats", _])
+    )
+}
+
+/// What the audit trail keeps of an AI content write: its ids, flags, numbers and sizes.
+#[cfg(any(feature = "enterprise", test))]
+fn ai_content_audit_body(body: &[u8]) -> String {
+    const MAX_BYTES: usize = 4096;
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(body) else {
+        return format!("[REDACTED: non-JSON body, {} bytes]", body.len());
+    };
+    let mut kept: serde_json::Map<String, serde_json::Value> = fields
+        .iter()
+        .map(|(name, value)| (name.clone(), content_free(name, value)))
+        .collect();
+    kept.insert("bytes".to_string(), body.len().into());
+    let text = serde_json::Value::Object(kept).to_string();
+    if text.len() <= MAX_BYTES {
+        return text;
+    }
+    serde_json::json!({"bytes": body.len(), "truncated": true}).to_string()
+}
+
+/// A field without its text: an id stays, a string becomes its length, a list its count and ids.
+#[cfg(any(feature = "enterprise", test))]
+fn content_free(name: &str, value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
+        Value::String(text) if is_audit_id(name, text) => value.clone(),
+        Value::String(text) => format!("[REDACTED: {} chars]", text.chars().count()).into(),
+        Value::Array(items) => {
+            let ids: Vec<Value> = items
+                .iter()
+                .filter_map(Value::as_object)
+                .flat_map(|item| {
+                    item.iter()
+                        .filter(|(key, v)| v.as_str().is_some_and(|text| is_audit_id(key, text)))
+                        .map(|(_, v)| v.clone())
+                })
+                .take(50)
+                .collect();
+            serde_json::json!({"count": items.len(), "ids": ids})
+        }
+        Value::Object(_) => "[REDACTED: object]".into(),
+    }
+}
+
+/// An id field holding an id-shaped value, which no sentence or secret-length text can pass for.
+#[cfg(any(feature = "enterprise", test))]
+fn is_audit_id(name: &str, value: &str) -> bool {
+    (name == "id" || name.ends_with("_id"))
+        && (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -994,8 +1129,8 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
     response
 }
 
-/// The chat, confirm and cancel routes drive the assistant itself; `/{org}/mcp` checks each tool,
-/// and `agent_edits` checks the internal secret and the running turn.
+/// The chat, confirm, cancel and steer routes drive the assistant itself; `/{org}/mcp` checks each
+/// tool, and `agent_edits` checks the internal secret and the running turn.
 fn assistant_approval_exempt(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     matches!(
@@ -1003,7 +1138,7 @@ fn assistant_approval_exempt(path: &str) -> bool {
         [_org, "mcp"]
             | [_org, "ai", "chat" | "chat_stream"]
             | [_org, "ai", "confirm", _]
-            | [_org, "ai", "chats", _, "cancel"]
+            | [_org, "ai", "chats", _, "cancel" | "steer"]
             | ["v2", _org, "ai", "memory", "agent_edits"]
     )
 }
@@ -1465,6 +1600,7 @@ fn ai_chat_routes(router: Router) -> Router {
             "/{org_id}/ai/capabilities/test",
             post(ai::capabilities::test_capabilities),
         )
+        .route("/{org_id}/ai/events", get(ai::events::events))
         .route("/{org_id}/ai/chat", post(ai::chat::chat))
         .route("/{org_id}/ai/chat_stream", post(ai::chat::chat_stream))
         .route("/{org_id}/ai/feedback", post(ai::chat::feedback))
@@ -1489,8 +1625,16 @@ fn ai_chat_routes(router: Router) -> Router {
             post(ai::chat::cancel),
         )
         .route(
+            "/{org_id}/ai/chats/{session_id}/steer",
+            post(ai::chat::steer),
+        )
+        .route(
             "/{org_id}/ai/chats/{session_id}/branch",
             post(ai::branch::branch),
+        )
+        .route(
+            "/{org_id}/ai/chats/{session_id}/handoff_summary",
+            post(ai::handoff::handoff_summary),
         )
         .route(
             "/{org_id}/ai/chats/{session_id}/turns/{turn_id}/stream",
@@ -1587,15 +1731,72 @@ fn autoresolve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/corrections/{correction_id}", delete(autoresolve::saved::remove_correction))
 }
 
+fn with_secrets_stream_aliases(mut router: Router, suffixes: &[&str]) -> Router {
+    let target = router
+        .clone()
+        .route_layer(middleware::from_fn(restore_stream_alias_extensions));
+    let service = tower::service_fn(move |mut request: Request| {
+        // Rerouting must replace the outer org capture, or tuple Path extractors see it twice.
+        let extensions = std::mem::take(request.extensions_mut());
+        request
+            .extensions_mut()
+            .insert(StreamAliasExtensions(extensions));
+        tower::ServiceExt::oneshot(target.clone(), request)
+    });
+    for suffix in suffixes {
+        // These specialize existing stream operations; they do not add secret-store operations.
+        router = router.route_service(&format!("/{{org_id}}/secrets/{suffix}"), service.clone());
+    }
+    router
+}
+
+async fn restore_stream_alias_extensions(mut request: Request, next: Next) -> Response {
+    if let Some(StreamAliasExtensions(mut extensions)) =
+        request.extensions_mut().remove::<StreamAliasExtensions>()
+    {
+        if extensions.get::<axum::extract::OriginalUri>().is_some() {
+            request
+                .extensions_mut()
+                .remove::<axum::extract::OriginalUri>();
+        }
+        extensions.extend(std::mem::take(request.extensions_mut()));
+        *request.extensions_mut() = extensions;
+    }
+    next.run(request).await
+}
+
 #[rustfmt::skip]
-fn service_route_table() -> Router {
-    // Downtimes, Slack, search and service streams live in their own tables to keep this function under the line limit.
+fn stream_suffix_routes() -> Router {
+    Router::new()
+        .route("/{org_id}/{stream_name}/_multi", post(logs::ingest::multi))
+        .route("/{org_id}/{stream_name}/_json", post(logs::ingest::json))
+        .route("/{org_id}/{stream_name}/_around", get(search::around_v1).post(search::around_v2))
+        .route("/{org_id}/{stream_name}/_values", get(search::values))
+        .route("/{org_id}/{stream_name}/traces/{trace_id}/dag", get(traces::dag::get_trace_dag))
+}
+
+fn secrets_stream_suffix_routes() -> Router {
+    let router = Router::new().merge(stream_suffix_routes());
+    with_secrets_stream_aliases(router, &SECRETS_STREAM_SUFFIXES)
+}
+
+/// The first route tables of `service_route_table`, in the order it mounted them.
+fn leading_route_tables() -> Router {
     let mut router = Router::new()
         .merge(downtime_routes())
         .merge(slack_routes())
-        .merge(search_routes());
+        .merge(search_routes())
+        .merge(secrets_stream_suffix_routes());
     router = public_dashboard_admin_routes(router);
+    router
+}
+
+#[rustfmt::skip]
+fn service_route_table() -> Router {
+    // Feature tables live in their own functions to keep this function under the line limit.
+    let mut router = Router::new().merge(leading_route_tables());
     router = router.merge(service_streams_routes());
+    router = router.merge(ai_factory_settings_routes());
     // Full UI configuration — authenticated counterpart of the unauthenticated
     // `/config` bootstrap in config_routes()
     router = router.route("/{org_id}/config", get(status::zo_config));
@@ -1610,6 +1811,14 @@ fn service_route_table() -> Router {
             post(users::add_user_to_org)
                 .put(users::update)
                 .delete(users::delete),
+        );
+    }
+    // The assistant is enterprise-only; OSS answers its typed refusal instead of a 404.
+    #[cfg(not(feature = "enterprise"))]
+    {
+        router = router.route(
+            "/{org_id}/ai/chats/{session_id}/handoff_summary",
+            post(openobserve_api_management::request::ai_oss::handoff_summary),
         );
     }
     #[cfg(feature = "enterprise")]
@@ -1692,8 +1901,6 @@ fn service_route_table() -> Router {
 
         // Logs ingestion
         .route("/{org_id}/_bulk", post(logs::ingest::bulk))
-        .route("/{org_id}/{stream_name}/_multi", post(logs::ingest::multi))
-        .route("/{org_id}/{stream_name}/_json", post(logs::ingest::json))
         .route("/{org_id}/_hec", post(logs::ingest::hec))
         .route("/{org_id}/loki/api/v1/push", post(logs::loki::loki_push))
         .route("/{org_id}/v1/logs", post(logs::ingest::otlp_logs_write))
@@ -1713,7 +1920,6 @@ fn service_route_table() -> Router {
         .route("/{org_id}/{stream_name}/traces/session/details", get(traces::session::get_session_details))
         .route("/{org_id}/{stream_name}/traces/user", get(traces::user::get_latest_users))
         .route("/{org_id}/{stream_name}/traces/time_range", get(traces::time_index::get_trace_time_range))
-        .route("/{org_id}/{stream_name}/traces/{trace_id}/dag", get(traces::dag::get_trace_dag))
 
         // Profiles query (ingest remains under /v1/profiles)
         .route("/{org_id}/{stream_name}/profiles/meta", get(profiles_query::get_profiles_meta))
@@ -1753,8 +1959,6 @@ fn service_route_table() -> Router {
         .route("/{org_id}/_search", post(search::search))
         .route("/{org_id}/query_functions", get(search::query_functions::list))
         .route("/{org_id}/_search_partition", post(search::search_partition))
-        .route("/{org_id}/{stream_name}/_around", get(search::around_v1).post(search::around_v2))
-        .route("/{org_id}/{stream_name}/_values", get(search::values))
         .route("/{org_id}/_search_history", post(search::search_history))
         .route("/{org_id}/result_schema", post(search::result_schema))
 
@@ -2282,7 +2486,75 @@ fn service_route_table() -> Router {
         .route(
             "/{org_id}/service_identity/aliases/{alias_key}",
             put(service_identity::update_alias).delete(service_identity::delete_alias),
-        );
+        )
+        .route("/{org_id}/secrets", get(secrets::list).post(secrets::create))
+        .route("/{org_id}/secrets/status", get(secrets::status))
+        .route("/{org_id}/secrets/prescan", get(secrets::prescan))
+        .route(
+            "/{org_id}/secrets/backends",
+            get(secrets::backends::list_backends).post(secrets::backends::create_backend),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}",
+            put(secrets::backends::update_backend).delete(secrets::backends::delete_backend),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}/credential",
+            put(secrets::backends::put_backend_credential),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}/test",
+            post(secrets::backends::test_backend),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}/grants",
+            get(secrets::backends::get_backend_grants).put(secrets::backends::put_backend_grants),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}/identity",
+            get(secrets::backends::get_backend_identity),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}/trust_template",
+            get(secrets::backends::get_backend_trust_template),
+        )
+        .route(
+            "/{org_id}/secrets/backends/{backend_id}/identity/rotate",
+            post(secrets::backends::rotate_backend_identity),
+        )
+        .route(
+            "/{org_id}/secrets/backend_identities/{target_org}/{provider}",
+            put(secrets::backends::put_backend_identity),
+        )
+        .route(
+            "/{org_id}/secrets/identity_jobs",
+            get(secrets::backends::list_identity_jobs),
+        )
+        .route(
+            "/{org_id}/secrets/identities/{target_org}/{provider}/retry",
+            post(secrets::backends::retry_backend_identity),
+        )
+        .route(
+            "/{org_id}/secrets/_all/grants",
+            get(secrets::get_create_grants).put(secrets::put_create_grants),
+        )
+        .route(
+            "/{org_id}/secrets/{secret_id}",
+            get(secrets::get).put(secrets::describe).delete(secrets::delete),
+        )
+        .route(
+            "/{org_id}/secrets/{secret_id}/values/{env}",
+            put(secrets::put_value).delete(secrets::delete_value),
+        )
+        .route("/{org_id}/secrets/{secret_id}/policy", put(secrets::put_policy))
+        .route(
+            "/{org_id}/secrets/{secret_id}/grants",
+            get(secrets::get_grants).put(secrets::put_grants),
+        )
+        .route("/{org_id}/secrets/{secret_id}/usage", get(secrets::usage))
+        .route("/{org_id}/secrets/{secret_id}/restore", post(secrets::restore))
+        .route("/{org_id}/secrets/{secret_id}/purge", post(secrets::purge))
+        .route("/{org_id}/secrets/{secret_id}/rename", put(secrets::rename));
 
     #[cfg(feature = "enterprise")]
     {
@@ -2310,35 +2582,7 @@ fn service_route_table() -> Router {
             .route("/{org_id}/ratelimit/role_list", get(ratelimit::list_role_ratelimit))
             .route("/{org_id}/ratelimit/update", put(ratelimit::update_ratelimit))
 
-            // AI
-            .route("/{org_id}/ai/toolsets", get(ai::toolsets::list).post(ai::toolsets::create))
-            .route("/{org_id}/ai/toolsets/_discover", post(ai::toolsets::discover))
-            .route("/{org_id}/ai/toolsets/_resync", post(ai::toolsets::resync))
-            .route("/{org_id}/ai/toolsets/prebuilt", get(ai::toolsets::prebuilt))
-            .route("/{org_id}/ai/toolsets/_list", get(ai::toolsets::list_for_agent))
-            .route("/{org_id}/ai/toolsets/{id}", get(ai::toolsets::get).put(ai::toolsets::update).patch(ai::toolsets::patch).delete(ai::toolsets::delete))
-            .route("/{org_id}/ai/toolsets/{id}/test", post(ai::toolsets::test))
-            .route("/{org_id}/ai/toolsets/{id}/memory", get(ai::memory::get_toolset_memory).put(ai::memory::update_toolset_memory))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions", get(ai::memory::list_toolset_memory_revisions))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}", get(ai::memory::get_toolset_memory_revision))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept", post(ai::memory::accept_toolset_memory_revision))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard", post(ai::memory::discard_toolset_memory_revision))
-            .route("/{org_id}/ai/toolsets/{id}/memory/revert", post(ai::memory::revert_toolset_memory))
-            .route("/{org_id}/ai/memory/org", get(ai::memory::get_org_memory).put(ai::memory::update_org_memory))
-            .route("/{org_id}/ai/memory/org/revisions", get(ai::memory::list_org_memory_revisions))
-            .route("/{org_id}/ai/memory/org/revisions/{id}", get(ai::memory::get_org_memory_revision))
-            .route("/{org_id}/ai/memory/org/revisions/{id}/accept", post(ai::memory::accept_org_memory_revision))
-            .route("/{org_id}/ai/memory/org/revisions/{id}/discard", post(ai::memory::discard_org_memory_revision))
-            .route("/{org_id}/ai/memory/org/revert", post(ai::memory::revert_org_memory))
-            .route("/{org_id}/ai/memory/_resync", post(ai::memory::resync_memory))
-            .route("/{org_id}/ai/memory/pending", get(ai::memory::list_pending_memory_edits))
-            .route("/{org_id}/ai/memory/pending/accept", post(ai::memory::accept_pending_memory_edits))
-            .route("/{org_id}/ai/memory/pending/discard", post(ai::memory::discard_pending_memory_edits))
-            .route("/{org_id}/ai/memory/me", get(ai::memory::get_my_memory).put(ai::memory::update_my_memory).delete(ai::memory::delete_my_memory))
-            .route("/{org_id}/ai/memory/me/revisions", get(ai::memory::list_my_memory_revisions))
-            .route("/{org_id}/ai/memory/me/revisions/{id}", get(ai::memory::get_my_memory_revision))
-            .route("/{org_id}/ai/memory/me/revert", post(ai::memory::revert_my_memory))
-            .route("/v2/{org_id}/ai/memory/agent_edits", post(ai::memory::agent_edits))
+            .merge(ai_routes())
 
             // RE patterns
             .route("/{org_id}/re_patterns", get(re_pattern::list).post(re_pattern::save))
@@ -2443,6 +2687,7 @@ fn service_route_table() -> Router {
             .route("/{org_id}/synthetics/agent-tokens", get(synthetics::list_agent_tokens).post(synthetics::create_agent_token))
             .route("/{org_id}/synthetics/agent-tokens/rotate", post(synthetics::rotate_agent_token))
             .route("/{org_id}/synthetics/agent-tokens/{name}", patch(synthetics::set_agent_token_enabled))
+            .route("/{org_id}/synthetics/agent-tokens/{name}/view", post(synthetics::view_agent_token))
             .route("/{org_id}/synthetics/locations/{id}", get(synthetics::get_location).put(synthetics::update_location).delete(synthetics::delete_location))
             .route("/{org_id}/synthetics/variables", get(synthetics::list_synthetics_variables).post(synthetics::create_synthetics_variable))
             .route("/{org_id}/synthetics/variables/{id}", put(synthetics::update_synthetics_variable).delete(synthetics::delete_synthetics_variable))
@@ -2534,6 +2779,30 @@ fn service_route_table() -> Router {
             .route(
                 "/{org_id}/status_pages/domains/{did}/verify",
                 post(status_pages::admin::verify_domain),
+            )
+            .route(
+                "/{org_id}/status_pages/domains/{did}/check",
+                post(status_pages::admin::check_domain),
+            )
+            .route(
+                "/{org_id}/status_pages/domains/release_shadowed",
+                post(status_pages::admin::release_shadowed),
+            )
+            .route(
+                "/{org_id}/status_pages/domains/installation",
+                get(status_pages::admin::installation_status),
+            )
+            .route(
+                "/{org_id}/status_pages/domains/installation/check",
+                post(status_pages::admin::installation_check),
+            )
+            .route(
+                "/{org_id}/status_pages/domains/installation/reset_key_check",
+                post(status_pages::admin::installation_reset_key_check),
+            )
+            .route(
+                "/{org_id}/status_pages/domains/installation/recheck_epoch",
+                post(status_pages::admin::installation_recheck_epoch),
             );
 
         // The private-VPC-agent path, and the only part of synthetics that
@@ -2756,6 +3025,41 @@ fn with_service_layers(router: Router) -> Router {
         }))
 }
 
+/// The assistant's toolset and memory routes.
+#[cfg(feature = "enterprise")]
+#[rustfmt::skip]
+fn ai_routes() -> Router {
+    Router::new()
+        .route("/{org_id}/ai/toolsets", get(ai::toolsets::list).post(ai::toolsets::create))
+        .route("/{org_id}/ai/toolsets/_discover", post(ai::toolsets::discover))
+        .route("/{org_id}/ai/toolsets/_resync", post(ai::toolsets::resync))
+        .route("/{org_id}/ai/toolsets/prebuilt", get(ai::toolsets::prebuilt))
+        .route("/{org_id}/ai/toolsets/_list", get(ai::toolsets::list_for_agent))
+        .route("/{org_id}/ai/toolsets/{id}", get(ai::toolsets::get).put(ai::toolsets::update).patch(ai::toolsets::patch).delete(ai::toolsets::delete))
+        .route("/{org_id}/ai/toolsets/{id}/test", post(ai::toolsets::test))
+        .route("/{org_id}/ai/toolsets/{id}/memory", get(ai::memory::get_toolset_memory).put(ai::memory::update_toolset_memory))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions", get(ai::memory::list_toolset_memory_revisions))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}", get(ai::memory::get_toolset_memory_revision))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept", post(ai::memory::accept_toolset_memory_revision))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard", post(ai::memory::discard_toolset_memory_revision))
+        .route("/{org_id}/ai/toolsets/{id}/memory/revert", post(ai::memory::revert_toolset_memory))
+        .route("/{org_id}/ai/memory/org", get(ai::memory::get_org_memory).put(ai::memory::update_org_memory))
+        .route("/{org_id}/ai/memory/org/revisions", get(ai::memory::list_org_memory_revisions))
+        .route("/{org_id}/ai/memory/org/revisions/{id}", get(ai::memory::get_org_memory_revision))
+        .route("/{org_id}/ai/memory/org/revisions/{id}/accept", post(ai::memory::accept_org_memory_revision))
+        .route("/{org_id}/ai/memory/org/revisions/{id}/discard", post(ai::memory::discard_org_memory_revision))
+        .route("/{org_id}/ai/memory/org/revert", post(ai::memory::revert_org_memory))
+        .route("/{org_id}/ai/memory/_resync", post(ai::memory::resync_memory))
+        .route("/{org_id}/ai/memory/pending", get(ai::memory::list_pending_memory_edits))
+        .route("/{org_id}/ai/memory/pending/accept", post(ai::memory::accept_pending_memory_edits))
+        .route("/{org_id}/ai/memory/pending/discard", post(ai::memory::discard_pending_memory_edits))
+        .route("/{org_id}/ai/memory/me", get(ai::memory::get_my_memory).put(ai::memory::update_my_memory).delete(ai::memory::delete_my_memory))
+        .route("/{org_id}/ai/memory/me/revisions", get(ai::memory::list_my_memory_revisions))
+        .route("/{org_id}/ai/memory/me/revisions/{id}", get(ai::memory::get_my_memory_revision))
+        .route("/{org_id}/ai/memory/me/revert", post(ai::memory::revert_my_memory))
+        .route("/v2/{org_id}/ai/memory/agent_edits", post(ai::memory::agent_edits))
+}
+
 /// Registered in both builds so OSS answers the handlers' 403 enterprise-only stub, not a 404.
 #[rustfmt::skip]
 fn service_streams_routes() -> Router {
@@ -2763,6 +3067,17 @@ fn service_streams_routes() -> Router {
         .route("/{org_id}/service_streams/_analytics", get(service_streams::get_dimension_analytics))
         .route("/{org_id}/service_streams/_correlate", post(service_streams::correlate_streams))
         .route("/{org_id}/service_streams/_reset", delete(service_streams::reset_services))
+}
+
+/// The AI Factory settings document and dashboard definitions; both builds mount them so OSS answers 403, not 404.
+#[rustfmt::skip]
+fn ai_factory_settings_routes() -> Router {
+    Router::new()
+        .route(
+            "/{org_id}/ai_factory/settings",
+            get(ai_factory::settings::get_ai_factory_settings).put(ai_factory::settings::put_ai_factory_settings),
+        )
+        .route("/{org_id}/ai_factory/dashboards/{name}", get(ai_factory::dashboards::get_ai_factory_dashboard))
 }
 
 /// Routes that read customer data through search; the licence gate answers 429 while search is blocked.
@@ -2778,12 +3093,14 @@ fn search_routes() -> Router {
 #[rustfmt::skip]
 #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 fn search_routes_with(llm_eval: bool) -> Router {
-    let router = Router::new()
+    let stream_routes = Router::new()
+        .route("/{org_id}/{stream_names}/_around_multi", get(search::multi_streams::around_multi))
+        .route("/{org_id}/{stream_name}/traces/{trace_id}/details", get(traces::details::get_trace_details));
+    let stream_routes = with_secrets_stream_aliases(stream_routes, &SECRETS_SEARCH_SUFFIXES);
+    let router = stream_routes
         .route("/{org_id}/_search_multi", post(search::multi_streams::search_multi))
         .route("/{org_id}/_search_multi_stream", post(search::multi_streams::search_multi_stream))
         .route("/{org_id}/_search_partition_multi", post(search::multi_streams::_search_partition_multi))
-        .route("/{org_id}/{stream_names}/_around_multi", get(search::multi_streams::around_multi))
-        .route("/{org_id}/{stream_name}/traces/{trace_id}/details", get(traces::details::get_trace_details))
         .route("/{org_id}/prometheus/api/v1/label/{label_name}/values", get(promql::label_values))
         .route("/v2/{org_id}/downtimes/resources", post(downtimes::downtime_resources))
         .route("/v2/{org_id}/downtimes/values", post(downtimes::downtime_values))
@@ -2813,6 +3130,17 @@ fn search_routes_with(llm_eval: bool) -> Router {
             get(db_monitoring::handler::get_dbm_instance_metrics),
         )
         .route("/{org_id}/db_monitoring/badges", get(db_monitoring::handler::get_dbm_badges))
+        .route("/{org_id}/ai_factory/overview", get(ai_factory::handler::get_overview))
+        .route("/{org_id}/ai_factory/attribution", get(ai_factory::handler::get_attribution))
+        .route("/{org_id}/ai_factory/racks", get(ai_factory::handler::get_racks))
+        .route("/{org_id}/ai_factory/racks/{rack}", get(ai_factory::handler::get_rack))
+        .route("/{org_id}/ai_factory/hosts/{hostname}", get(ai_factory::handler::get_host))
+        .route("/{org_id}/ai_factory/gpus/{uuid}", get(ai_factory::handler::get_gpu))
+        .route("/{org_id}/ai_factory/workloads", get(ai_factory::handler::get_workloads))
+        .route("/{org_id}/ai_factory/workloads/{workload_id}", get(ai_factory::handler::get_workload))
+        .route("/{org_id}/ai_factory/tenants", get(ai_factory::handler::get_tenants))
+        .route("/{org_id}/ai_factory/tenants/{tenant_id}", get(ai_factory::handler::get_tenant))
+        .route("/{org_id}/ai_factory/incidents/{incident_id}/impact", get(ai_factory::handler::get_incident_impact))
         .route("/{org_id}/service_versions/compare", post(service_versions::compare));
     #[cfg(feature = "enterprise")]
     let router = {
@@ -3503,7 +3831,10 @@ pub fn create_app_router(ui_routes: fn(&str) -> Router) -> Router {
     // wraps routes that exist at call time, so this has to come after the
     // "/" redirect, "/web" mount, and base_uri trailing-slash redirect above
     // or a custom domain's Host falls through to those unchecked.
-    if config::get_config().synthetics.enabled {
+    if status_pages::public::host_layer_wanted(
+        config::get_config().synthetics.enabled,
+        status_pages::public::host_boundary_needed(),
+    ) {
         outer = outer.layer(middleware::from_fn(
             status_pages::public::host_route_middleware,
         ));
@@ -3877,6 +4208,11 @@ mod tests {
             ("POST", "/api/default/status_pages/notices/n1/updates", 403, "require an enterprise license"),
             ("POST", "/api/default/status_pages/notices/n1/mark_false_positive", 403, "require an enterprise license"),
             ("POST", "/api/default/status_pages/s1/domains", 403, "require an enterprise license"),
+            ("POST", "/api/default/status_pages/domains/release_shadowed", 403, "require an enterprise license"),
+            ("GET", "/api/default/status_pages/domains/installation", 403, "require an enterprise license"),
+            ("POST", "/api/default/status_pages/domains/installation/check", 403, "require an enterprise license"),
+            ("POST", "/api/default/status_pages/domains/installation/reset_key_check", 403, "require an enterprise license"),
+            ("POST", "/api/default/status_pages/domains/installation/recheck_epoch", 403, "require an enterprise license"),
             ("POST", "/api/v2/default/alerts/incidents", 403, "Service incidents require the enterprise build"),
             ("PUT", "/api/default/service_identity/overrides", 403, "Service versions require the enterprise build"),
             ("POST", "/api/default/service_identity/aliases", 403, "Service versions require the enterprise build"),
@@ -4023,6 +4359,67 @@ mod tests {
                 .body(body)
                 .unwrap();
             let response = service_streams_routes().oneshot(req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{what}");
+        }
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn ai_factory_routes_answer_403_not_404_in_the_oss_build() {
+        let reads = Router::new()
+            .route(
+                "/{org_id}/ai_factory/overview",
+                get(ai_factory::handler::get_overview),
+            )
+            .route(
+                "/{org_id}/ai_factory/racks/{rack}",
+                get(ai_factory::handler::get_rack),
+            )
+            .route(
+                "/{org_id}/ai_factory/incidents/{incident_id}/impact",
+                get(ai_factory::handler::get_incident_impact),
+            );
+        for (app, method, uri) in [
+            (
+                reads.clone(),
+                Method::GET,
+                "/default/ai_factory/overview?start=1&end=2",
+            ),
+            (
+                reads.clone(),
+                Method::GET,
+                "/default/ai_factory/racks/r1?start=1&end=2",
+            ),
+            (
+                reads,
+                Method::GET,
+                "/default/ai_factory/incidents/i1/impact",
+            ),
+            (
+                ai_factory_settings_routes(),
+                Method::GET,
+                "/default/ai_factory/settings",
+            ),
+            (
+                ai_factory_settings_routes(),
+                Method::PUT,
+                "/default/ai_factory/settings",
+            ),
+            (
+                ai_factory_settings_routes(),
+                Method::GET,
+                "/default/ai_factory/dashboards/facility",
+            ),
+        ] {
+            let what = format!("{method} {uri}");
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("user_id", "root@example.com")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            let response = app.oneshot(req).await.unwrap();
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{what}");
         }
     }
@@ -4232,6 +4629,59 @@ mod tests {
     }
 
     #[test]
+    fn ai_chat_content_never_reaches_the_audit_body_but_its_ids_do() {
+        const MARK: &str = "zq-marker-7731";
+        let cases = [
+            (
+                Method::POST,
+                "default/ai/chats/import",
+                serde_json::json!({"chats": [{
+                    "client_id": "c-1", "title": MARK, "origin": "none", "created": 1,
+                    "turns": [{"turn_id": "t-1", "user": {"text": MARK},
+                        "frames": [{"type": "message_delta", "content": MARK}]}],
+                }]}),
+                vec!["c-1"],
+            ),
+            (
+                Method::POST,
+                "api/default/ai/chats/seeded",
+                serde_json::json!({"session_id": "s-1", "title": MARK, "agent_type": "o2-ai",
+                    "origin": "logs", "turns": [{"user": {"text": MARK}}]}),
+                vec!["s-1"],
+            ),
+            (
+                Method::PATCH,
+                "default/ai/chats/s-1",
+                serde_json::json!({"title": MARK, "pinned": true}),
+                vec!["\"pinned\":true"],
+            ),
+            (
+                Method::POST,
+                "default/ai/feedback",
+                serde_json::json!({"session_id": "s-1", "turn_id": "t-1", "rating": "thumbs_down",
+                    "comment": MARK, "message": {"content": MARK}}),
+                vec!["s-1", "t-1"],
+            ),
+            (
+                Method::POST,
+                "default/ai/confirm/s-1",
+                serde_json::json!({"id": "apr_1", "approved": false, "reply": MARK,
+                    "items": ["x-1"]}),
+                vec!["apr_1", "\"approved\":false"],
+            ),
+        ];
+        for (method, path, body, kept) in cases {
+            let stored = audited(method.clone(), path, &body.to_string());
+            assert!(!stored.contains(MARK), "{method} {path}: {stored}");
+            for id in kept {
+                assert!(stored.contains(id), "{method} {path} lost {id}: {stored}");
+            }
+        }
+        let other = audited(Method::GET, "default/ai/chats/s-1", r#"{"title":"kept"}"#);
+        assert!(other.contains("kept"), "{other}");
+    }
+
+    #[test]
     fn audit_body_drops_header_values_under_any_headers_field() {
         let body = audited(
             Method::POST,
@@ -4417,10 +4867,7 @@ mod tests {
         for secret in ["u-1", "h-1", "h-2", "t-1", "c-1", "s-1", "e-1"] {
             assert!(!body.contains(secret), "{secret} leaked: {body}");
         }
-        assert!(
-            body.contains("kept") && body.contains("search_logs"),
-            "{body}"
-        );
+        assert_eq!(body, "[REDACTED: secret write]");
     }
 
     #[test]
@@ -5985,6 +6432,7 @@ mod tests {
             "/default/ai/chat_stream",
             "/default/ai/confirm/s1",
             "/default/ai/chats/s1/cancel",
+            "/default/ai/chats/s1/steer",
             "/mcp/ai/chat",
             "/default/mcp",
             "/default/mcp/",
@@ -6650,7 +7098,17 @@ mod tests {
 
     /// Paths where `in_scope` admits a request that axum hands to a route it refuses, or back.
     fn dispatch_disagreements(in_scope: fn(&Method, &str) -> bool) -> Vec<String> {
-        let routes = api_routes();
+        let mut routes = api_routes();
+        // The aliases are built with format!, so the source parser never sees them.
+        for suffix in SECRETS_STREAM_SUFFIXES
+            .iter()
+            .chain(&SECRETS_SEARCH_SUFFIXES)
+        {
+            routes.insert(
+                format!("/{{org_id}}/secrets/{suffix}"),
+                ["GET", "POST"].map(String::from).into(),
+            );
+        }
         let templates: Vec<&str> = routes.keys().map(String::as_str).collect();
         let mut wrong = Vec::new();
         for r in &templates {

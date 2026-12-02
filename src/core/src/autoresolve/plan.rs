@@ -21,7 +21,7 @@ use config::{
     meta::autoresolve::{
         MAX_OPTIONS, OptionInput, OutcomeInput, PlanAttempt, PlanInput, PlanRevision, RunState,
         StepKind, StepState, Verdict, args_hash, capitalized, named_mcp, plan_fingerprint,
-        without_call_refs,
+        plans_refused_text, without_call_refs,
     },
     utils::time::now_micros,
 };
@@ -308,6 +308,7 @@ async fn remember_refusal(
     if matches!(e, PlanError::PlanChanged) {
         return;
     }
+    log::warn!("[autoresolve] run {run_id} of org {org}: refused: {e}");
     let stored =
         autoresolve_runs::set_error_if_state_with(db, org, run_id, states, Some(e.to_string()))
             .await;
@@ -433,6 +434,8 @@ fn plan_patch(
         .is_empty()
         .then(|| plan.missing_capability.clone())
         .flatten();
+    // A run that gave up after its plans were refused keeps the last refusal as its reason.
+    let refused = missing.as_deref().is_some_and(plans_refused_text);
     // An unreadable history restarts rather than refusing the plan.
     let mut revisions: Vec<PlanRevision> = history
         .and_then(|h| serde_json::from_str(h).ok())
@@ -443,7 +446,7 @@ fn plan_patch(
         plan: Some(serde_json::to_string(&plan).map_err(anyhow::Error::from)?),
         plan_fingerprint: Some(fingerprint.to_string()),
         plan_history: Some(serde_json::to_string(&revisions).map_err(anyhow::Error::from)?),
-        error: Some(None),
+        error: (!refused).then_some(None),
         updated_at_us: now,
         ..Default::default()
     };
@@ -905,6 +908,29 @@ mod tests {
 
         let (_, patch) = plan_patch(second, 3, "f3", 30, Some("not json")).unwrap();
         assert_eq!(history(&patch).len(), 1);
+    }
+
+    #[test]
+    fn a_plan_given_up_after_refusals_keeps_the_last_refusal() {
+        let refused = "The agent could not make a plan this AutoResolve can carry out. Its plans \
+                       did not pass OpenObserve's checks.";
+        let cases = [
+            ("given up", plan(vec![], Some(refused)), None),
+            (
+                "no MCP can",
+                plan(vec![], Some("needs k8s: restart")),
+                Some(None),
+            ),
+            (
+                "a plan",
+                plan(vec![plain("Scale search", true)], None),
+                Some(None),
+            ),
+        ];
+        for (case, input, error) in cases {
+            let (_, patch) = plan_patch(input, 1, "f1", 10, None).unwrap();
+            assert_eq!(patch.error, error, "{case}");
+        }
     }
 
     #[tokio::test]

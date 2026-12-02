@@ -16,7 +16,7 @@
 use std::{
     sync::{
         Arc, LazyLock as Lazy,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -64,6 +64,8 @@ const LOCKER_STATE_RELEASED: u8 = 2;
 const LOCKER_STATE_LOST: u8 = 3;
 
 static NATS_CLIENT: OnceCell<Client> = OnceCell::const_new();
+/// Slow-consumer events of the shared client; a subscription's id is private, so only a count.
+static SLOW_CONSUMER_EVENTS: AtomicU64 = AtomicU64::new(0);
 static LOCAL_LOCKER: Lazy<Mutex<HashMap<String, Arc<Mutex<bool>>>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
@@ -635,7 +637,7 @@ impl Locker {
     pub(crate) fn new(key: &str) -> Self {
         Self {
             key: format!("/locker{key}"),
-            lock_id: ider::uuid(),
+            lock_id: ider::ksuid(),
             state: Arc::new(AtomicU8::new(0)),
             lost: Arc::new(watch::channel(false).0),
             tx: None,
@@ -729,12 +731,55 @@ impl Locker {
             }
         }
 
-        // start keep alive
+        self.start_keep_alive(bucket, key, revision).await;
+        Ok(())
+    }
+
+    /// One attempt that never waits; `false` when another holder has the key.
+    pub(crate) async fn try_lock(&mut self) -> Result<bool> {
+        let cfg = get_config();
+        let (bucket, new_key) = get_bucket_by_key(&cfg.nats.prefix, &self.key).await?;
+        let now = now_micros();
+        let value = Bytes::from(format!(
+            "{}:{}:{}",
+            self.lock_id,
+            cluster::LOCAL_NODE.uuid,
+            now + second_micros(LOCKER_WATCHER_UPDATE_TTL)
+        ));
+        let key = key_encode(new_key);
+
+        let mut local_mutex = LOCAL_LOCKER.lock().await;
+        let locker = local_mutex
+            .entry(key.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(false)))
+            .clone();
+        drop(local_mutex);
+        let Ok(_lock_guard) = locker.try_lock() else {
+            return Ok(false);
+        };
+
+        _ = check_exist_lock(&bucket, &key, &self.key).await?;
+        let revision = match bucket.create(&key, value).await {
+            Ok(revision) => revision,
+            Err(err) if err.to_string().contains("key already exists") => return Ok(false),
+            Err(err) => {
+                return Err(Error::Message(format!(
+                    "nats lock for key: {}, error: {err}",
+                    self.key
+                )));
+            }
+        };
+        self.state.store(LOCKER_STATE_LOCKING, Ordering::SeqCst);
+        self.start_keep_alive(bucket, key, revision).await;
+        Ok(true)
+    }
+
+    async fn start_keep_alive(&mut self, bucket: jetstream::kv::Store, key: String, revision: u64) {
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         self.tx = Some(tx);
         let lock_id = self.lock_id.clone();
         let lock_key = self.key.clone();
-        let bucket_key = key.clone();
+        let bucket_key = key;
         let state = self.state.clone();
         let lost = self.lost.clone();
         let handle = tokio::task::spawn(async move {
@@ -749,8 +794,6 @@ impl Locker {
             }
         });
         *self.keep_alive.lock().await = Some(handle);
-
-        Ok(())
     }
 
     pub(crate) async fn owned_revision(&self) -> Result<u64> {
@@ -853,6 +896,11 @@ pub async fn try_get_nats_client() -> Result<&'static Client> {
     NATS_CLIENT.get_or_try_init(connect).await
 }
 
+/// How many slow-consumer events the shared client has reported since start.
+pub fn slow_consumer_events() -> u64 {
+    SLOW_CONSUMER_EVENTS.load(Ordering::Acquire)
+}
+
 pub async fn kv_store(key: &str) -> Result<jetstream::kv::Store> {
     let prefix = get_config().nats.prefix.clone();
     Ok(get_bucket_by_key(&prefix, key).await?.0)
@@ -913,7 +961,12 @@ async fn connect() -> Result<async_nats::Client> {
     }
 
     let mut opts = async_nats::ConnectOptions::new()
-        .connection_timeout(Duration::from_secs(cfg.nats.connect_timeout));
+        .connection_timeout(Duration::from_secs(cfg.nats.connect_timeout))
+        .event_callback(|event| async move {
+            if let async_nats::Event::SlowConsumer(_) = event {
+                SLOW_CONSUMER_EVENTS.fetch_add(1, Ordering::AcqRel);
+            }
+        });
     if cfg.nats.subscription_capacity > 0 {
         opts = opts.subscription_capacity(cfg.nats.subscription_capacity);
     }
@@ -940,7 +993,7 @@ async fn keys(kv: &jetstream::kv::Store, prefix: &str) -> Result<Vec<String>> {
     let mut consumer = kv
         .stream
         .create_consumer(jetstream::consumer::push::OrderedConfig {
-            deliver_subject: ider::uuid(),
+            deliver_subject: ider::ksuid(),
             description: Some("kv history consumer".to_string()),
             headers_only: true,
             replay_policy: jetstream::consumer::ReplayPolicy::Instant,

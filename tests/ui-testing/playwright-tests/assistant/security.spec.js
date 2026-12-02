@@ -66,6 +66,7 @@ test.describe("assistant security", () => {
   test("SEC-03 a navigation frame from the agent never navigates; it is offered as one link card", { tag: ["@mock"] }, async ({ page }) => {
     await openOnLogs(page);
     // The logs page writes its own time range into the URL once it loads; only a change after that is the agent's.
+    await expect.poll(() => page.url(), { timeout: 15_000 }).toMatch(/[?&](period=|from=\d)/);
     await expect.poll(() => page.url(), { timeout: 15_000 }).not.toContain("from=NaN");
     const before = page.url();
     await harness.nextScenario(page, "navigation");

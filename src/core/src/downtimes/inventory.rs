@@ -17,6 +17,7 @@
 
 use std::{
     collections::HashMap,
+    str::FromStr,
     sync::{Arc, LazyLock, RwLock},
     time::{Duration, Instant},
 };
@@ -24,6 +25,7 @@ use std::{
 use config::meta::{
     alerts::alert::Alert,
     correlation::FieldAlias,
+    downtimes::{DowntimeTarget, TargetModule},
     folder::Folder,
     slo::{SliConfig, Slo},
     synthetics::ListSyntheticsParams,
@@ -33,6 +35,7 @@ use o2_enterprise::enterprise::{
     downtimes::scope::{anomaly_dimensions, composite_dimensions, slo_dimensions},
     oncall::routing::dimensions_for_alert,
 };
+use svix_ksuid::Ksuid;
 
 use super::matching::{Inventory, Item};
 
@@ -55,7 +58,7 @@ pub async fn cached(org: &str) -> Result<Arc<Inventory>, anyhow::Error> {
     if let Some(inventory) = fresh {
         return Ok(inventory);
     }
-    let inventory = Arc::new(load(org).await?);
+    let inventory = Arc::new(load(org, &[]).await?);
     INVENTORIES
         .write()
         .unwrap_or_else(|e| e.into_inner())
@@ -63,12 +66,18 @@ pub async fn cached(org: &str) -> Result<Arc<Inventory>, anyhow::Error> {
     Ok(inventory)
 }
 
-pub async fn load(org: &str) -> Result<Inventory, anyhow::Error> {
+/// The inventory, plus the alerts `targets` name by id that the cache does not hold yet.
+pub async fn load(org: &str, targets: &[DowntimeTarget]) -> Result<Inventory, anyhow::Error> {
     let groups = db::system_settings::get_semantic_field_groups(org).await;
-    let alerts = cached_alerts(org).await;
+    let mut alerts = cached_alerts(org).await;
     let conn = infra::db::get_orm_client_ro().await;
     let slos = infra::table::slos::list(conn, org, None).await?;
     let composites = infra::table::alert_composites::list_by_org(conn, org).await?;
+    for id in uncached_alert_ids(&alerts, &composites, targets) {
+        if let Some(alert) = db::alerts::alert::get_by_id(conn, org, id).await? {
+            alerts.push(alert);
+        }
+    }
     let mut alert_items = alert_items(&alerts, &slos, &groups);
     alert_items.extend(composites.iter().map(composite_item));
     Ok(Inventory {
@@ -90,6 +99,26 @@ async fn cached_alerts(org: &str) -> Vec<(Folder, Alert)> {
         .iter()
         .filter(|(key, _)| key.starts_with(&prefix))
         .map(|(_, value)| value.clone())
+        .collect()
+}
+
+/// `ALERTS` fills from watch events, so an alert created just before the request may be absent.
+fn uncached_alert_ids(
+    alerts: &[(Folder, Alert)],
+    composites: &[alert_composites::Model],
+    targets: &[DowntimeTarget],
+) -> Vec<Ksuid> {
+    targets
+        .iter()
+        .filter(|target| target.module == TargetModule::Alerts)
+        .flat_map(|target| &target.ids)
+        .filter(|id| {
+            !alerts
+                .iter()
+                .any(|(_, alert)| alert.id.is_some_and(|known| known.to_string() == **id))
+                && !composites.iter().any(|composite| composite.id == **id)
+        })
+        .filter_map(|id| Ksuid::from_str(id).ok())
         .collect()
 }
 
@@ -226,7 +255,8 @@ async fn synthetic_items(org: &str) -> Result<Vec<Item>, anyhow::Error> {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::downtimes::{DowntimeTarget, TargetFolders, TargetModule};
+    use config::meta::downtimes::TargetFolders;
+    use svix_ksuid::KsuidLike as _;
 
     use super::*;
     use crate::downtimes::matching::{Visibility, match_all, to_preview};
@@ -291,5 +321,39 @@ mod tests {
         assert_eq!(preview.alerts_total, 1);
         assert_eq!(preview.alerts[0].id, "c1");
         assert_eq!(preview.alerts[0].folder_id, "ops");
+    }
+
+    #[test]
+    fn only_alert_ids_absent_from_the_cache_and_composites_are_fetched() {
+        let cached = Ksuid::new(None, None);
+        let fresh = Ksuid::new(None, None);
+        let mut alert = Alert::default();
+        alert.id = Some(cached);
+        let alerts = vec![(Folder::default(), alert)];
+        let target = |module, ids: Vec<String>| DowntimeTarget {
+            module,
+            folders: TargetFolders::All,
+            tags: vec![],
+            ids,
+            slo_mode: None,
+            incident_mode: Default::default(),
+        };
+        let targets = [
+            target(
+                TargetModule::Alerts,
+                vec![
+                    cached.to_string(),
+                    fresh.to_string(),
+                    "c1".to_string(),
+                    "not-a-ksuid".to_string(),
+                ],
+            ),
+            target(TargetModule::Slos, vec![Ksuid::new(None, None).to_string()]),
+        ];
+        let composites = [composite("c1", "ops", &[])];
+        assert_eq!(
+            uncached_alert_ids(&alerts, &composites, &targets),
+            vec![fresh]
+        );
     }
 }

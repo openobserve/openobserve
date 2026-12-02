@@ -18,7 +18,7 @@ use std::sync::LazyLock as Lazy;
 use async_trait::async_trait;
 use config::meta::{
     meta_store::MetaStore,
-    pipeline::{Pipeline, components::PipelineSource},
+    pipeline::{Pipeline, PipelineKind, components::PipelineSource},
     stream::{StreamParams, StreamType},
 };
 use sqlx::FromRow;
@@ -27,6 +27,10 @@ use crate::errors::{DbError, Result};
 
 pub mod postgres;
 pub mod sqlite;
+
+/// The [`PipelineRef`] columns only, so no pipeline body is read or decoded.
+pub(crate) const LIST_REFS: &str = "SELECT id, org, name, enabled, kind FROM pipeline;";
+pub(crate) const GET_REF: &str = "SELECT id, org, name, enabled, kind FROM pipeline WHERE id = $1;";
 
 static CLIENT: Lazy<Box<dyn PipelineTable>> = Lazy::new(connect);
 
@@ -53,6 +57,10 @@ pub trait PipelineTable: Sync + Send + 'static {
     async fn delete_by_org(&self, org: &str) -> Result<Vec<String>>;
     async fn list_streams_with_pipeline(&self, org: &str) -> Result<Vec<Pipeline>>;
     async fn delete(&self, pipeline_id: &str) -> Result<Pipeline>;
+    /// Every row's [`PipelineRef`], read from the primary.
+    async fn list_refs(&self) -> Result<Vec<PipelineRef>>;
+    /// One row's [`PipelineRef`], read from the primary.
+    async fn get_ref(&self, pipeline_id: &str) -> Result<Option<PipelineRef>>;
 }
 
 /// One stored pipeline: decoded, or a row this version cannot read.
@@ -93,6 +101,45 @@ impl UnreadablePipeline {
             "pipeline org={} id={} is unreadable: {}",
             self.org, self.id, self.error
         ))
+    }
+}
+
+/// A pipeline's identity without its body, so a row this version cannot decode still has one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PipelineRef {
+    pub id: String,
+    pub org: String,
+    pub name: String,
+    pub enabled: bool,
+    pub kind: PipelineKind,
+}
+
+impl From<&Pipeline> for PipelineRef {
+    fn from(pipeline: &Pipeline) -> Self {
+        Self {
+            id: pipeline.id.clone(),
+            org: pipeline.org.clone(),
+            name: pipeline.name.clone(),
+            enabled: pipeline.enabled,
+            kind: pipeline.kind.clone(),
+        }
+    }
+}
+
+impl<'r, R: sqlx::Row> FromRow<'r, R> for PipelineRef
+where
+    &'r str: sqlx::ColumnIndex<R>,
+    String: sqlx::Type<R::Database> + sqlx::Decode<'r, R::Database>,
+    bool: sqlx::Type<R::Database> + sqlx::Decode<'r, R::Database>,
+{
+    fn from_row(row: &'r R) -> std::result::Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org: row.try_get("org")?,
+            name: row.try_get("name")?,
+            enabled: row.try_get("enabled")?,
+            kind: PipelineKind::from_column(&row.try_get::<String, _>("kind")?),
+        })
     }
 }
 
@@ -181,6 +228,18 @@ pub async fn list_by_org(org: &str) -> Result<Vec<Pipeline>> {
 #[inline]
 pub async fn list_by_org_fully_decoded(org: &str) -> Result<Vec<Pipeline>> {
     CLIENT.list_by_org(org).await?.into_fully_decoded()
+}
+
+/// Every pipeline's [`PipelineRef`], read from the primary.
+#[inline]
+pub async fn list_refs_primary() -> Result<Vec<PipelineRef>> {
+    CLIENT.list_refs().await
+}
+
+/// One pipeline's [`PipelineRef`] from the primary; `None` when the row is gone.
+#[inline]
+pub async fn get_ref_primary(pipeline_id: &str) -> Result<Option<PipelineRef>> {
+    CLIENT.get_ref(pipeline_id).await
 }
 
 /// Deletes every pipeline of the organization and returns the removed ids

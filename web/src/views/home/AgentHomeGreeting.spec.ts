@@ -39,10 +39,9 @@ describe("AgentHomeGreeting", () => {
     expect(name.classes()).not.toContain("text-transparent");
     expect(name.classes()).not.toContain("bg-gradient-brand-ribbon");
     expect(wrapper.find('[data-test="agent-home-greeting-mark"]').exists()).toBe(false);
-    const spark = wrapper.get('[data-test="assistant-spark"]');
-    expect(spark.attributes("aria-hidden")).toBe("true");
-    expect(spark.element.nextElementSibling).toBe(heading.element);
-    expect(wrapper.find("img").exists()).toBe(false);
+    const logo = wrapper.get('[data-test="agent-home-greeting-logo"]');
+    expect(logo.attributes("alt")).toBe("");
+    expect(logo.element.nextElementSibling?.nextElementSibling).toBe(heading.element);
   });
 
   it("greets without a name and draws no chips", () => {

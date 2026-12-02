@@ -15,7 +15,7 @@
 
 import { trackAssistant } from "@/services/assistantAnalytics";
 
-import type { AssistantHint, HintChannel } from "./assistantStore.types";
+import type { AssistantHint, HintChannel, LiveFallbackReason } from "./assistantStore.types";
 
 /** Same-browser channel of one user+org; the per-org hints travel here. */
 export const ORG_CHANNEL_PREFIX = "o2-assistant:";
@@ -35,6 +35,29 @@ const USER_TYPES: ReadonlySet<AssistantHint["type"]> = new Set([
   "signed_out",
   "turn_started",
   "turn_ended",
+]);
+
+// Live-sync coordination between tabs of one user; it never travels on an org channel.
+const LIVE_USER_TYPES: ReadonlySet<AssistantHint["type"]> = new Set([
+  "live_org",
+  "live_state",
+  "live_want",
+]);
+
+const LIVE_SCOPES: ReadonlySet<string> = new Set(["list", "history", "detail"]);
+
+const LIVE_REASONS: ReadonlySet<LiveFallbackReason> = new Set<LiveFallbackReason>([
+  "no_hello",
+  "early_close",
+  "h1",
+  "no_locks",
+  "degraded",
+  "cap",
+  "draining",
+  "disabled",
+  "old_cluster",
+  "org_refused",
+  "errors",
 ]);
 
 const TURN_STATUSES: ReadonlySet<string> = new Set([
@@ -134,7 +157,8 @@ export function createHintChannel(userOrgKey: string): AssistantHintChannel {
   // A heartbeat repeats one episode's hint; telemetry counts each (kind, chat) episode once.
   const episodes = new Set<string>();
   const receive = (hint: AssistantHint) => {
-    if (countsAsNew(episodes, hint)) trackAssistant("ai_cross_tab_hint", { type: hint.type });
+    if (!isLiveHint(hint) && countsAsNew(episodes, hint))
+      trackAssistant("ai_cross_tab_hint", { type: hint.type });
     for (const handler of handlers.get(hint.type) ?? []) handler(hint);
   };
   const endpointFor = (key: string) => {
@@ -158,6 +182,7 @@ export function createHintChannel(userOrgKey: string): AssistantHintChannel {
   };
   const send = (key: string, hint: AssistantHint) => {
     if (closed) return;
+    if (LIVE_USER_TYPES.has(hint.type)) return void user?.endpoint.post(hint);
     if (hint.type !== "signed_out" && key) {
       endpointFor(key).post(hint);
       if (key !== current) drop(key);
@@ -187,7 +212,9 @@ export function createHintChannel(userOrgKey: string): AssistantHintChannel {
       user = null;
       if (!hash || closed) return;
       const endpoint = openEndpoint(`${USER_CHANNEL_PREFIX}${hash}`, `${USER_PING_PREFIX}${hash}`);
-      endpoint.listen((hint) => USER_TYPES.has(hint.type) && receive(hint));
+      endpoint.listen(
+        (hint) => (USER_TYPES.has(hint.type) || LIVE_USER_TYPES.has(hint.type)) && receive(hint),
+      );
       user = { hash, endpoint };
     },
     userHash: () => user?.hash ?? null,
@@ -319,8 +346,53 @@ function otherHint(raw: Record<string, unknown>, at: number): AssistantHint | nu
     case "runs_cleared":
       return ids(raw, "sid") ? { v: 1, type: raw.type, sid: raw.sid, at } : null;
     default:
+      return liveHint(raw, at);
+  }
+}
+
+function liveHint(raw: Record<string, unknown>, at: number): AssistantHint | null {
+  switch (raw.type) {
+    case "live":
+      if (!ids(raw, "org") || !isVersion(raw.version) || !optionalId(raw.sid)) return null;
+      if (!LIVE_SCOPES.has(String(raw.scope))) return null;
+      return {
+        v: 1,
+        type: raw.type,
+        org: raw.org,
+        version: raw.version,
+        ...(isId(raw.sid) && { sid: raw.sid }),
+        scope: raw.scope as Extract<AssistantHint, { type: "live" }>["scope"],
+        at,
+      };
+    case "live_org":
+      if (!ids(raw, "org") || typeof raw.visible !== "boolean") return null;
+      return { v: 1, type: raw.type, org: raw.org, visible: raw.visible, at };
+    case "live_state":
+      if (!ids(raw, "org") || !isVersion(raw.version)) return null;
+      if (raw.mode !== "live" && raw.mode !== "fallback") return null;
+      if (raw.reason !== null && !LIVE_REASONS.has(raw.reason as LiveFallbackReason)) return null;
+      return {
+        v: 1,
+        type: raw.type,
+        org: raw.org,
+        mode: raw.mode,
+        reason: raw.reason as LiveFallbackReason | null,
+        version: raw.version,
+        at,
+      };
+    case "live_want":
+      return { v: 1, type: raw.type, at };
+    default:
       return null;
   }
+}
+
+function isLiveHint(hint: AssistantHint): boolean {
+  return hint.type === "live" || LIVE_USER_TYPES.has(hint.type);
+}
+
+function isVersion(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function ids<K extends string>(

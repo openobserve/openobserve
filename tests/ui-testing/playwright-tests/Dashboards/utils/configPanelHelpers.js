@@ -450,6 +450,19 @@ export async function setupFunnelPanelWithConfig(page, pm, dashboardName, {
   testLogger.info("Funnel panel with config ready", { dashboardName, panelName, stageField });
 }
 
+// The alert list reads the alerts API and has no query, so no stream or field is picked.
+export async function setupAlertListPanelWithConfig(page, pm, dashboardName, {
+  panelName = "Test Panel",
+} = {}) {
+  await setupTestDashboard(page, pm, dashboardName);
+  await pm.dashboardCreate.addPanel();
+  await pm.chartTypeSelector.selectChartType("alert-list");
+  await pm.dashboardPanelActions.addPanelName(panelName);
+  await pm.dashboardPanelActions.applyDashboardBtn();
+  await pm.dashboardPanelConfigs.openConfigPanel();
+  testLogger.info("Alert list panel with config ready", { dashboardName, panelName });
+}
+
 /**
  * GeoMap chart panel — ingests geo data, builds panel with lat/lon fields, opens config sidebar.
  */

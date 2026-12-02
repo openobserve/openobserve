@@ -68,14 +68,15 @@ use crate::{
     types::QueryParams,
 };
 
-/// Filter file list using tantivy index
+/// Filter file list using tantivy index; a file's selection records whether the
+/// index decided its rows exactly.
 #[tracing::instrument(name = "service:search:grpc:storage:tantivy_search", skip_all)]
 pub async fn tantivy_search(
     query: Arc<QueryParams>,
     file_list: &mut Vec<FileKey>,
     index_condition: Option<IndexCondition>,
     idx_optimize_mode: Option<IndexOptimizeMode>,
-) -> Result<(usize, bool, TantivyMultiResult), Error> {
+) -> Result<(usize, TantivyMultiResult), Error> {
     let start = std::time::Instant::now();
     let cfg = get_config();
     let trace_id = &query.trace_id;
@@ -171,8 +172,7 @@ pub async fn tantivy_search(
     );
 
     let search_start = std::time::Instant::now();
-    let mut is_add_filter_back = file_list_map.len() != index_file_names.len();
-    if is_add_filter_back {
+    if file_list_map.len() != index_file_names.len() {
         log::info!(
             "[trace_id {trace_id}] search->tantivy: {} of {} files have no tantivy index, the filter will be added back to datafusion for them",
             file_list_map.len() - index_file_names.len(),
@@ -247,17 +247,16 @@ pub async fn tantivy_search(
             // Each result corresponds to a file in the file list
             match result {
                 Ok((file_name, result, has_skipped_conditions)) => {
-                    // when has_skipped_conditions is true, we should add filter back to datafusion,
-                    // because the index result is not accurate
-                    if has_skipped_conditions {
-                        is_add_filter_back = true;
-                    }
                     match result {
                         TantivyResult::RowIdsSelection(row_ids) => {
                             let matched = row_ids.count_set_bits() as u64;
                             tantivy_result_builder.add_row_nums(matched);
                             let file = file_list_map.get_mut(&file_name).unwrap();
-                            file.with_selection(FileSelection::Rows(row_ids));
+                            // skipped conditions make the rows a superset of the matching ones
+                            file.with_selection(FileSelection::Rows {
+                                rows: row_ids,
+                                exact: !has_skipped_conditions,
+                            });
                         }
                         TantivyResult::SelectCandidates(candidates) => {
                             tantivy_result_builder.add_select_candidates(file_name, candidates);
@@ -294,7 +293,6 @@ pub async fn tantivy_search(
                     log::error!(
                         "[trace_id {trace_id}] search->tantivy: error filtering via index. Keep file to search, error: {e}"
                     );
-                    is_add_filter_back = true;
                     continue;
                 }
             }
@@ -312,7 +310,7 @@ pub async fn tantivy_search(
         "{}",
         search_inspector_fields(
             format!(
-                "[trace_id {trace_id}] search->tantivy: total hits for index_condition: {index_condition:?} found {tantivy_result}, is_add_filter_back: {is_add_filter_back}, file_num: {}, took: {} ms",
+                "[trace_id {trace_id}] search->tantivy: total hits for index_condition: {index_condition:?} found {tantivy_result}, file_num: {}, took: {} ms",
                 file_list_map.len(),
                 search_start.elapsed().as_millis()
             ),
@@ -323,7 +321,7 @@ pub async fn tantivy_search(
                 .search_role("follower".to_string())
                 .duration(search_start.elapsed().as_millis() as usize)
                 .desc(format!(
-                    "found {tantivy_result}, is_add_filter_back: {is_add_filter_back}, file_num: {}",
+                    "found {tantivy_result}, file_num: {}",
                     file_list_map.len(),
                 ))
                 .build()
@@ -331,11 +329,7 @@ pub async fn tantivy_search(
     );
 
     file_list.extend(file_list_map.into_values());
-    Ok((
-        start.elapsed().as_millis() as usize,
-        is_add_filter_back,
-        tantivy_result,
-    ))
+    Ok((start.elapsed().as_millis() as usize, tantivy_result))
 }
 
 pub async fn get_tantivy_directory(
@@ -642,6 +636,29 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn test_tantivy_search_keeps_unindexed_files_not_exact() {
+        let query = Arc::new(QueryParams {
+            trace_id: "test-index-exact".to_string(),
+            org_id: "org".to_string(),
+            stream: "logs".into(),
+            stream_type: StreamType::Logs,
+            stream_name: "logs".to_string(),
+            time_range: (0, 1000),
+            work_group: None,
+        });
+        let mut files = vec![create_file_key(0, 10), create_file_key(10, 20)];
+        let condition = IndexCondition {
+            conditions: vec![Condition::Equal("service".to_string(), "api".to_string())],
+            ..Default::default()
+        };
+        tantivy_search(query, &mut files, Some(condition), None)
+            .await
+            .unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().all(|file| !file.index_exact()));
     }
 
     #[test]

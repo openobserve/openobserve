@@ -92,7 +92,13 @@ async function setup(path = "/logs") {
 
 const windows = () => document.body.querySelectorAll('[data-test="assistant-window"]');
 
-const tray = () => document.body.querySelector('[data-test="threads-bar"]');
+const tray = () => document.body.querySelector('[data-test="assistant-minimised-edge"]');
+
+const unreadThread = () => {
+  const sid = newChat();
+  fake.current.store.state.sessions[sid].unread = true;
+  return sid;
+};
 
 const status = () =>
   document.body.querySelector('[data-test="assistant-window-status"]')?.textContent ?? "";
@@ -126,12 +132,12 @@ describe("AssistantWindowLayer", () => {
     expect([...chips].map((chip) => chip.dataset.sid)).toEqual([a]);
   });
 
-  it("shows nothing below lg or on the full view, and keeps the windows for when they return", async () => {
+  it("keeps an open window up over the full view, and shows none below lg", async () => {
     const { store } = fake.current;
     const sid = newChat();
     store.floatChat(sid, { focus: "none" });
     await setup("/?thread=");
-    expect(windows()).toHaveLength(0);
+    expect(windows()).toHaveLength(1);
     expect(store.windowOf(sid)?.state).toBe("open");
     mounted.splice(0).forEach((wrapper) => wrapper.unmount());
     store.minimiseWindow(sid, "button");
@@ -139,6 +145,19 @@ describe("AssistantWindowLayer", () => {
     await setup();
     expect(windows()).toHaveLength(0);
     expect(tray()).not.toBeNull();
+  });
+
+  it("opens a chat on the full view behind a window, and takes only that chat out of its window", async () => {
+    const { store } = fake.current;
+    const [a, b] = [newChat(), newChat()];
+    store.floatChat(a, { focus: "none" });
+    store.floatChat(b, { focus: "none" });
+    store.open({ kind: "full" }, { sid: b, focus: "none" });
+    await setup(`/?thread=${b}`);
+    const shown = [...windows()].map((el) => (el as HTMLElement).dataset.assistantWindow);
+    expect(shown).toEqual([a]);
+    expect(store.windowOf(b)).toBeNull();
+    expect(store.state.shell.activeSid).toBe(b);
   });
 
   it("keeps minimised chips on the full thread view, all but the chat on screen", async () => {
@@ -167,6 +186,7 @@ describe("AssistantWindowLayer", () => {
     const sid = newChat();
     store.floatChat(sid, { focus: "none" });
     store.minimiseWindow(sid, "button");
+    unreadThread();
     await setup();
     const bar = document.body.querySelector<HTMLElement>('[data-test="threads-bar"]')!;
     bar.getBoundingClientRect = () =>
@@ -195,8 +215,8 @@ describe("AssistantWindowLayer", () => {
     el.addEventListener("keydown", (e) => runEscapeLadder(e as KeyboardEvent), { once: true });
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await flushPromises();
-    expect(document.activeElement?.getAttribute("data-test")).toBe("assistant-tray-chip-restore");
-    expect(document.activeElement?.closest<HTMLElement>("[data-sid]")?.dataset.sid).toBe(sid);
+    expect(document.activeElement?.getAttribute("data-test")).toBe("assistant-minimised-focus");
+    expect(store.windowOf(sid)?.state).toBe("minimised");
   });
 
   it("minimises on Escape from inside a window (rung g) and reports the reason", async () => {
@@ -211,9 +231,9 @@ describe("AssistantWindowLayer", () => {
     });
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(handled).toBe(true);
+    await flushPromises();
     expect(store.windowOf(sid)?.state).toBe("minimised");
     expect(track).toHaveBeenCalledWith("ai_window_minimised", { reason: "escape" });
-    await flushPromises();
     expect(windows()).toHaveLength(0);
     expect(tray()).not.toBeNull();
   });
@@ -323,15 +343,16 @@ describe("AssistantWindowLayer", () => {
     expect(chip?.dataset.sid).toBe(old);
   });
 
-  it("keeps the Threads bar shown while a keyboard user is on its chip", async () => {
+  it("keeps the Threads bar shown while a keyboard user is on the minimised tab", async () => {
     const { store } = fake.current;
     const sid = newChat();
     store.floatChat(sid, { focus: "none" });
     store.minimiseWindow(sid, "button");
+    unreadThread();
     await setup();
     const bar = document.body.querySelector<HTMLElement>('[data-test="threads-bar"]')!;
     const toggle = document.body.querySelector<HTMLElement>(
-      '[data-test="assistant-tray-chip-restore"]',
+      '[data-test="assistant-minimised-focus"]',
     )!;
     const box = { left: 0, right: 500, top: 0, bottom: 500 } as DOMRect;
     bar.getBoundingClientRect = () => box;

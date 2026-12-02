@@ -118,7 +118,7 @@ afterEach(() => {
 });
 
 describe("header move group", () => {
-  it("draws the current place pressed beside the places the chat can move to", async () => {
+  it("leaves out the current place, so no button offers the container the chat is in", async () => {
     const router = fakeRouter();
     await router.push("/logs");
     mount(AssistantModeButtons, {
@@ -130,18 +130,32 @@ describe("header move group", () => {
     const order = [...document.body.querySelectorAll("[data-test^='assistant-shell-place-']")];
     expect(order.map((el) => el.getAttribute("data-test"))).toEqual([
       "assistant-shell-place-full",
-      "assistant-shell-place-sidebar",
       "assistant-shell-place-window",
     ]);
-    expect(item("sidebar")?.getAttribute("aria-pressed")).toBe("true");
-    expect(item("full")?.getAttribute("aria-pressed")).toBe("false");
-    expect(item("window")?.getAttribute("aria-pressed")).toBe("false");
-    // The current placement is marked by its icon colour, not a filled tile.
-    expect(item("sidebar")?.className).toContain("text-accent!");
-    expect(item("sidebar")?.className).not.toContain("subtle-active-bg");
-    item("sidebar")!.click();
+    expect(item("sidebar")).toBeNull();
+    expect(document.body.querySelector("[aria-pressed]")).toBeNull();
+  });
+
+  it.each([
+    ["full", ["sidebar", "window"]],
+    ["window", ["sidebar", "full"]],
+  ] as const)("leaves out %s when the chat is there", async (placement, expected) => {
+    const { store } = fake.current;
+    const sid = store.state.shell.activeSid;
+    if (placement === "window") store.floatChat(sid);
+    const router = fakeRouter();
+    await router.push("/logs");
+    mount(AssistantModeButtons, {
+      props: { placement, sid },
+      global: { plugins: [router, fakeVuex()] },
+      attachTo: document.body,
+    });
     await flushPromises();
-    expect(fake.current.store.state.shell.placement.kind).toBe("sidebar");
+    const ids = [...document.body.querySelectorAll("[data-test^='assistant-shell-place-']")].map(
+      (el) => el.getAttribute("data-test")?.replace("assistant-shell-place-", ""),
+    );
+    expect(ids).not.toContain(placement);
+    for (const id of expected) expect(ids).toContain(id);
   });
 });
 
@@ -473,9 +487,7 @@ describe("Open as", () => {
     });
     await flushPromises();
     expect(wrapper.find('[data-test="assistant-open-as-button"]').exists()).toBe(false);
-    expect(
-      wrapper.get('[data-test="assistant-shell-place-sidebar"]').attributes("aria-pressed"),
-    ).toBe("true");
+    expect(wrapper.find('[data-test="assistant-shell-place-sidebar"]').exists()).toBe(false);
     expect(wrapper.get('[data-test="assistant-shell-place-full"]').attributes("aria-label")).toBe(
       "Full page",
     );

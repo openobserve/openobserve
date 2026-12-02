@@ -2103,6 +2103,7 @@ pub(crate) async fn add_member_for_test<C: ConnectionTrait>(conn: &C, org: &str,
             created_at: Set(0),
             updated_at: Set(0),
             deleted_at: Set(None),
+            org_incarnation: Set(config::ider::ksuid()),
             #[cfg(feature = "cloud")]
             trial_ends_at: Set(0),
         }

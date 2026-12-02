@@ -40,9 +40,14 @@ use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 /// Keys owned by endpoints with stricter authorization than the generic settings API.
 fn is_reserved_key(key: &str) -> bool {
+    let key = key.trim().to_ascii_lowercase();
+    key.starts_with(db::prompt_settings::PROMPT_SETTINGS_PREFIX) || is_ai_factory_key(&key)
+}
+
+/// The AI Factory document holds rate cards and SLA terms, so only its own routes read it.
+fn is_ai_factory_key(key: &str) -> bool {
     key.trim()
-        .to_ascii_lowercase()
-        .starts_with(db::prompt_settings::PROMPT_SETTINGS_PREFIX)
+        .eq_ignore_ascii_case(config::meta::ai_factory::SETTINGS_KEY)
 }
 
 /// Keys of the retired org default templates level; nothing reads them, so they read as absent.
@@ -65,6 +70,19 @@ fn hidden_key_response() -> Response {
 
 fn reserved_key_response() -> Response {
     MetaHttpResponse::forbidden("This setting is managed by /prompts/settings")
+}
+
+fn ai_factory_key_response() -> Response {
+    MetaHttpResponse::forbidden("This setting is managed by /ai_factory/settings")
+}
+
+/// The refusal for a reserved key, naming the route that owns it.
+fn reserved_response_for(key: &str) -> Response {
+    if is_ai_factory_key(key) {
+        ai_factory_key_response()
+    } else {
+        reserved_key_response()
+    }
 }
 
 /// Typed keys are refused here, since their readers silently fall back to defaults on a bad value.
@@ -151,6 +169,9 @@ pub async fn get_setting(
     {
         return foreign_user_response();
     }
+    if is_ai_factory_key(&key) {
+        return ai_factory_key_response();
+    }
     if is_hidden_key(&key) {
         return hidden_key_response();
     }
@@ -210,7 +231,7 @@ pub async fn list_settings(
         Ok(settings) => {
             let settings: std::collections::HashMap<_, _> = settings
                 .into_iter()
-                .filter(|(key, _)| !is_hidden_key(key))
+                .filter(|(key, _)| !is_hidden_key(key) && !is_ai_factory_key(key))
                 .collect();
             (StatusCode::OK, Json(settings)).into_response()
         }
@@ -249,7 +270,7 @@ pub async fn set_org_setting(
     Json(payload): Json<SystemSettingPayload>,
 ) -> Response {
     if is_reserved_key(&payload.setting_key) {
-        return reserved_key_response();
+        return reserved_response_for(&payload.setting_key);
     }
     if let Some(response) = invalid_value_response(&payload.setting_key, &payload.setting_value) {
         return response;
@@ -306,7 +327,7 @@ pub async fn set_user_setting(
     Json(payload): Json<SystemSettingPayload>,
 ) -> Response {
     if is_reserved_key(&payload.setting_key) {
-        return reserved_key_response();
+        return reserved_response_for(&payload.setting_key);
     }
     if is_hidden_key(&payload.setting_key) {
         return MetaHttpResponse::bad_request("This setting is not writable here");
@@ -365,7 +386,7 @@ pub async fn set_user_setting(
 )]
 pub async fn delete_org_setting(Path((org_id, key)): Path<(String, String)>) -> Response {
     if is_reserved_key(&key) {
-        return reserved_key_response();
+        return reserved_response_for(&key);
     }
     if is_hidden_key(&key) {
         return hidden_key_response();
@@ -410,7 +431,7 @@ pub async fn delete_user_setting(
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     if is_reserved_key(&key) {
-        return reserved_key_response();
+        return reserved_response_for(&key);
     }
     if is_hidden_key(&key) {
         return hidden_key_response();
@@ -435,6 +456,22 @@ mod tests {
         assert!(is_reserved_key(" PROMPT_SETTINGS/default"));
         assert!(!is_reserved_key("gen_ai_agent_mapping"));
         assert!(!is_reserved_key("my_prompt_settings/default"));
+    }
+
+    #[test]
+    fn the_ai_factory_key_is_reserved_in_any_spelling() {
+        for key in ["ai_factory", " AI_Factory ", "Ai_factory"] {
+            assert!(is_reserved_key(key), "{key}");
+            assert!(is_ai_factory_key(key), "{key}");
+        }
+        for key in [
+            "ai_factory/x",
+            "my_ai_factory",
+            "ai_factories",
+            "ai-factory",
+        ] {
+            assert!(!is_reserved_key(key), "{key}");
+        }
     }
 
     #[test]

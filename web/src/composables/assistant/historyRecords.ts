@@ -223,6 +223,8 @@ export function createHistoryRecords(ctx: HistoryCtx, list: HistoryList) {
         forkedFromShare: detail.forked_from_share ?? null,
         branchedFrom: branchedFromOf(detail.branched_from),
         pinned: detail.pinned ?? cached?.pinned ?? false,
+        autoresolve:
+          detail.agent_type === "autoresolve" ? { runId: detail.autoresolve_run_id ?? null } : null,
         lapsedAt,
         ...forkSeedField(detail, cached),
       },

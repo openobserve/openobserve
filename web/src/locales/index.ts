@@ -21,7 +21,7 @@ import { setBadgeTranslator } from "@/lib/core/Badge/badgeI18n";
 // Only the fallback locale (en-us) is bundled into the main chunk. Every other
 // language is code-split and loaded on demand via loadLocaleMessages() so we
 // don't ship every locale file to every user on first load.
-import enLocale from "./languages/en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration";
+import enLocale from "./languages/en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,secrets,slackApp";
 
 // Maps an i18n locale code to its source file name (without extension).
 // Exported so tests can assert it stays in sync with the files on disk — an
@@ -145,6 +145,15 @@ export const loadLazyLocaleBlocks = async (): Promise<void> => {
     ),
     import("./languages/en-US.json?block=alertCalibration").then((block) =>
       i18n.global.mergeLocaleMessage("en-us", { alertCalibration: block.default }),
+    ),
+    import("./languages/en-US.json?block=statusPages").then((block) =>
+      i18n.global.mergeLocaleMessage("en-us", { statusPages: block.default }),
+    ),
+    import("./languages/en-US.json?block=secrets").then((block) =>
+      i18n.global.mergeLocaleMessage("en-us", { secrets: block.default }),
+    ),
+    import("./languages/en-US.json?block=slackApp").then((block) =>
+      i18n.global.mergeLocaleMessage("en-us", { slackApp: block.default }),
     ),
   ]);
 };

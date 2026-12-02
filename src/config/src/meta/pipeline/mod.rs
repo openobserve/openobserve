@@ -54,6 +54,13 @@ pub enum PipelineKind {
     Evaluation,
 }
 
+impl PipelineKind {
+    /// Reads the `kind` column; an unknown value is a user pipeline, as a row without one is.
+    pub fn from_column(value: &str) -> Self {
+        serde_json::from_str(&format!("\"{value}\"")).unwrap_or_default()
+    }
+}
+
 impl MemorySize for PipelineKind {
     fn mem_size(&self) -> usize {
         std::mem::size_of::<PipelineKind>()
@@ -636,10 +643,9 @@ where
         let source_type: String = row.try_get("source_type")?;
 
         // Backward-compat: default to User for rows without a `kind` column
-        let kind: PipelineKind = row
+        let kind = row
             .try_get::<String, _>("kind")
-            .ok()
-            .and_then(|s| serde_json::from_str(&format!("\"{}\"", s)).ok())
+            .map(|kind| PipelineKind::from_column(&kind))
             .unwrap_or_default();
 
         let source = match source_type.as_str() {

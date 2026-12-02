@@ -278,13 +278,13 @@ describe("AssistantHeaderButton light", () => {
     );
   });
 
-  it("draws the spark alone, with no gradient tile, and takes the system colour in forced colours", () => {
+  it("draws the spark image on the subtle AI button, with no solid gradient tile", () => {
     const { wrapper } = setup();
     const el = button(wrapper);
-    expect(el.find("img").exists()).toBe(false);
-    expect(el.classes().join(" ")).not.toContain("gradient-ai");
+    expect(el.find('[data-test="assistant-spark-logo"]').exists()).toBe(true);
+    expect(el.classes()).toContain("bg-gradient-ai-subtle");
+    expect(el.classes()).not.toContain("bg-gradient-ai");
     expect(el.get('[data-test="assistant-spark"]').attributes("data-tone")).toBe("brand");
-    expect(el.get("path").classes()).toContain("forced-colors:fill-current");
   });
 
   it("shows open as a pressed state that hover alone never looks like", async () => {

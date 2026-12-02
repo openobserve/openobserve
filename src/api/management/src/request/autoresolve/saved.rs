@@ -307,6 +307,7 @@ pub async fn set_saved_trigger(
     request_body(content = RunSavedBody, description = "Optional: the incident the run works on", content_type = "application/json"),
     responses(
         (status = 201, description = "Started", content_type = "application/json", body = StartedRun),
+        (status = 403, description = "The caller may not list one of its MCPs; the body names it", content_type = "application/json", body = Object),
         (status = 404, description = "Not found, the incident is not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "A run of this AutoResolve, or a run on the incident, is still in progress", content_type = "application/json", body = Object),
         (status = 422, description = "Its connections were all deleted", content_type = "application/json", body = Object),
@@ -457,6 +458,10 @@ fn saved_error(context: &str, e: SavedError) -> Response {
             (StatusCode::FORBIDDEN, Json(body)).into_response()
         }
         SavedError::Connections(e) => connection_refusal(context, e),
+        SavedError::NotListable(connection) => {
+            let body = json!({ "code": 403, "message": message, "connection": connection });
+            (StatusCode::FORBIDDEN, Json(body)).into_response()
+        }
         SavedError::Invalid(_) => refusal(StatusCode::BAD_REQUEST, message),
         SavedError::NotFound => MetaHttpResponse::not_found(message),
         SavedError::NameTaken | SavedError::Changed | SavedError::RunInProgress => {

@@ -50,7 +50,7 @@ async fn on_a_super_cluster_a_put_a_delete_and_a_resync_send_nothing() {
             .enabled
     );
 
-    let key = MemoryKey::org(&format!("memory_off_{}", config::ider::uuid()));
+    let key = MemoryKey::org(&format!("memory_off_{}", config::ider::ksuid()));
     let writes = async {
         let put = ai_memory::submit(Submission {
             key: key.clone(),
