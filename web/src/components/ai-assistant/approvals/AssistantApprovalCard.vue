@@ -51,7 +51,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           aria-live="off"
           :aria-label="timerText"
           :class="[
-            'text-assistant-signal-attention inline-flex shrink-0 items-center gap-0.5 text-xs whitespace-nowrap tabular-nums',
+            'inline-flex shrink-0 items-center gap-0.5 text-xs whitespace-nowrap tabular-nums',
+            question && !expiringSoon ? 'text-text-secondary' : 'text-assistant-signal-attention',
             expiringSoon && 'font-medium',
           ]"
           :data-expiring="expiringSoon ? '' : undefined"
@@ -133,61 +134,55 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="assistant-approval-scope"
       />
       <template v-if="question && !replying">
-        <div
-          class="border-border-subtle flex min-w-0 flex-col border-y"
-          data-test="assistant-question-options"
-        >
-          <div
+        <div class="flex min-w-0 flex-col gap-1.5" data-test="assistant-question-options">
+          <OButton
             v-for="option in card.options ?? []"
             :key="option.id"
-            class="border-border-subtle min-w-0 not-last:border-b"
-          >
-            <OButton
-              variant="row"
-              size="sm"
-              block
-              :disabled="sending"
-              focusable-unavailable
-              :class="TOUCH_TARGET_CLASS"
-              :data-test="`assistant-question-option-${option.id}`"
-              @click="(event: MouseEvent) => act(event, () => choose(option))"
-            >
-              <span class="min-w-0 text-start break-words"
-                ><template v-for="(part, i) in codeParts(option.label)" :key="i"
-                  ><code
-                    v-if="part.code"
-                    class="rounded-default bg-code-bg text-code-text px-1 py-px font-mono text-xs"
-                    >{{ raw(part.text) }}</code
-                  ><template v-else>{{ raw(part.text) }}</template></template
-                ></span
-              >
-            </OButton>
-          </div>
-        </div>
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <OButton
-            v-if="moreTime"
-            variant="ghost"
-            size="xs"
+            variant="outline"
+            size="sm"
+            block
+            :icon-right="assistantGlyph.next"
             :disabled="sending"
             focusable-unavailable
-            :class="['-ms-2.5', TOUCH_TARGET_CLASS]"
-            data-test="assistant-approval-extend"
-            @click="(event: MouseEvent) => act(event, () => emit('extend'))"
+            :class="['h-auto! justify-between! px-3! py-2!', TOUCH_TARGET_CLASS]"
+            :data-test="`assistant-question-option-${option.id}`"
+            @click="(event: MouseEvent) => act(event, () => choose(option))"
           >
-            {{ t("assistant.approval.moreTime") }}
+            <span class="min-w-0 flex-1 text-start break-words"
+              ><template v-for="(part, i) in codeParts(option.label)" :key="i"
+                ><code
+                  v-if="part.code"
+                  class="rounded-default bg-code-bg text-code-text px-1 py-px font-mono text-xs"
+                  >{{ raw(part.text) }}</code
+                ><template v-else>{{ raw(part.text) }}</template></template
+              ></span
+            >
           </OButton>
+        </div>
+        <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <OButton
             v-if="card.allowOther || !card.options?.length"
-            variant="dashed"
+            variant="ghost-muted"
             size="xs"
             :disabled="sending"
             focusable-unavailable
-            :class="TOUCH_TARGET_CLASS"
+            :class="['-ms-2', TOUCH_TARGET_CLASS]"
             data-test="assistant-question-other"
             @click="(event: MouseEvent) => act(event, () => emit('reply'))"
           >
             {{ t("assistant.question.otherAnswer") }}
+          </OButton>
+          <OButton
+            v-if="moreTime"
+            variant="ghost-muted"
+            size="xs"
+            :disabled="sending"
+            focusable-unavailable
+            :class="['ms-auto -me-2', TOUCH_TARGET_CLASS]"
+            data-test="assistant-approval-extend"
+            @click="(event: MouseEvent) => act(event, () => emit('extend'))"
+          >
+            {{ t("assistant.approval.moreTime") }}
           </OButton>
         </div>
       </template>
@@ -580,7 +575,9 @@ const dashboardLine = computed<I18nText | null>(() => {
 const metaLine = computed<I18nText | null>(() => {
   const inOrg =
     props.multiOrg && props.orgName
-      ? t("assistant.approval.inOrg", { org: raw(props.orgName) })
+      ? t(question.value ? "assistant.question.inOrg" : "assistant.approval.inOrg", {
+          org: raw(props.orgName),
+        })
       : null;
   const parts = [endAndScope.value, dashboardLine.value, nameUnknown.value, inOrg].filter(Boolean);
   return parts.length ? raw(parts.join(" · ")) : null;

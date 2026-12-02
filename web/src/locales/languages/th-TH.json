@@ -24881,7 +24881,6 @@
       "securityRecordNext": "บันทึกถัดไป",
       "securityRecordPrev": "บันทึกก่อนหน้า",
       "assistantClose": "ปิด {product}",
-      "assistantComposerDictate": "กดค้างเพื่อพูดป้อนข้อความ",
       "assistantComposerNewline": "ขึ้นบรรทัดใหม่",
       "assistantComposerRecall": "เรียกคืนพรอมป์ก่อนหน้า",
       "assistantComposerSend": "ส่งข้อความ",
@@ -36388,10 +36387,7 @@
         "needsAccess": "ต้องได้รับสิทธิ์เข้าถึง AI",
         "offline": "ออฟไลน์ · เก็บฉบับร่างไว้",
         "busyFor": "ไม่ว่าง · ส่งอีกครั้งใน {s} วินาที",
-        "pasteInline": "วางในข้อความ",
-        "enterQueues": "กำลังตอบ · Enter เพื่อเข้าคิว · {mod} Enter ส่งทันที",
-        "steerOff": "ตัดสินใจด้านบนเพื่อดำเนินการต่อ · {mod} Enter ปิดอยู่ระหว่างรอการตัดสินใจ",
-        "enterQueuesAttached": "กำลังตอบ · เมื่อมีไฟล์แนบ {mod} Enter จะเข้าคิวด้วย"
+        "pasteInline": "วางในข้อความ"
       },
       "queuedSentence": "ข้อความถัดไปของคุณจะถูกส่งเมื่อคำตอบนี้เสร็จสิ้น",
       "queuedAlreadySentence": "มีข้อความหนึ่งรายการอยู่ในคิวแล้ว",
@@ -36842,8 +36838,7 @@
       },
       "run_limit_member": {
         "action": "แสดงแชทที่กำลังทำงาน",
-        "title": "มีแชท {n} รายการกำลังทำงานหรือรอคุณอยู่ ข้อความของคุณไม่ได้ถูกส่ง.",
-        "titleWaiting": "การอนุมัติที่รอคุณ: {n} รายการ อนุมัติหรือปฏิเสธหนึ่งรายการเพื่อดำเนินการต่อ"
+        "title": "มีแชท {n} รายการกำลังทำงานอยู่ ข้อความของคุณไม่ได้ถูกส่ง."
       },
       "run_limit_org": {
         "action": "ลองใหม่",
@@ -37625,7 +37620,6 @@
         "lastError": "ข้อผิดพลาดล่าสุด",
         "lastErrorNone": "ไม่มี",
         "model": "โมเดล",
-        "modelHidden": "ซ่อนจากสมาชิก",
         "notSetUp": "ยังไม่ได้ตั้งค่า",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "ปิดโดย {actor} เมื่อ {date} สมาชิกยังคงเปิดแชทที่ผ่านมาได้",
@@ -38225,7 +38219,6 @@
       "primerBody": "จะไม่มีการส่งข้อมูลจนกว่าคุณจะกดส่ง.",
       "primerEngine": "{engineSentence} OpenObserve ไม่ได้จัดเก็บเสียง.",
       "primerTitle": "เขียนตามคำบอกลงในข้อความ",
-      "holdLine": "ปล่อย {keys} เพื่อหยุด",
       "started": "กำลังฟัง กด Enter เพื่อส่ง กด Escape หรือไมโครโฟนเพื่อหยุด.",
       "stopTooltip": "หยุดการเขียนตามคำบอก",
       "stopped": "หยุดการเขียนตามคำบอกแล้ว เพิ่ม {count} คำ. | หยุดการเขียนตามคำบอกแล้ว เพิ่ม {count} คำ.",
@@ -38429,7 +38422,6 @@
       "noThreads": "ไม่มีแชทที่กำลังทำงาน"
     },
     "chart": {
-      "showChart": "แสดงแผนภูมิ",
       "openInMetrics": "เปิดในเมทริกซ์",
       "addToDashboard": "เพิ่มลงในแดชบอร์ด",
       "createAlert": "สร้างการแจ้งเตือน",

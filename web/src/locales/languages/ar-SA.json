@@ -24883,7 +24883,6 @@
       "securityRecordNext": "السجل التالي",
       "securityRecordPrev": "السجل السابق",
       "assistantClose": "إغلاق {product}",
-      "assistantComposerDictate": "الإملاء أثناء الضغط المستمر",
       "assistantComposerNewline": "سطر جديد",
       "assistantComposerRecall": "استدعاء التوجيه السابق",
       "assistantComposerSend": "إرسال الرسالة",
@@ -36390,10 +36389,7 @@
         "needsAccess": "يتطلب الوصول إلى الذكاء الاصطناعي",
         "offline": "غير متصل · تم الاحتفاظ بالمسودة",
         "busyFor": "مشغول · أرسل مجددًا بعد {s} ث",
-        "pasteInline": "لصق في الرسالة",
-        "enterQueues": "الإجابة قيد التشغيل · Enter يضع في الانتظار · {mod} Enter يرسل الآن",
-        "steerOff": "قرّر في الأعلى للمتابعة · {mod} Enter معطّل أثناء انتظار قرار",
-        "enterQueuesAttached": "الإجابة قيد التشغيل · مع وجود مرفق، يضيف {mod} Enter إلى قائمة الانتظار أيضًا"
+        "pasteInline": "لصق في الرسالة"
       },
       "queuedSentence": "تُرسل رسالتك التالية عند انتهاء هذه الإجابة.",
       "queuedAlreadySentence": "هناك رسالة واحدة في قائمة الانتظار بالفعل.",
@@ -36844,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "عرض المحادثات الجارية",
-        "title": "{n} محادثة قيد التشغيل أو في انتظارك. لم تُرسل رسالتك.",
-        "titleWaiting": "موافقات بانتظارك: {n}. وافق على إحداها أو ارفضها للمتابعة."
+        "title": "{n} محادثة قيد التشغيل. لم تُرسل رسالتك."
       },
       "run_limit_org": {
         "action": "إعادة المحاولة",
@@ -37627,7 +37622,6 @@
         "lastError": "آخر خطأ",
         "lastErrorNone": "لا يوجد",
         "model": "النموذج",
-        "modelHidden": "مخفي عن الأعضاء",
         "notSetUp": "لم يتم الإعداد",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "تم إيقافه بواسطة {actor} في {date}. لا يزال بإمكان الأعضاء فتح محادثاتهم السابقة.",
@@ -38227,7 +38221,6 @@
       "primerBody": "لا يُرسل أي شيء حتى تضغط إرسال.",
       "primerEngine": "{engineSentence} لا يخزّن OpenObserve الصوت.",
       "primerTitle": "أملِ في الرسالة",
-      "holdLine": "أفلت {keys} للتوقف",
       "started": "يستمع. Enter يرسل؛ Escape أو الميكروفون يوقف.",
       "stopTooltip": "إيقاف الإملاء",
       "stopped": "توقّف الإملاء. أُضيفت {count} كلمة. | توقّف الإملاء. أُضيفت {count} كلمة.",
@@ -38431,7 +38424,6 @@
       "noThreads": "لا توجد محادثات جارية"
     },
     "chart": {
-      "showChart": "عرض المخطط",
       "openInMetrics": "فتح في المقاييس",
       "addToDashboard": "إضافة إلى لوحة المعلومات",
       "createAlert": "إنشاء تنبيه",

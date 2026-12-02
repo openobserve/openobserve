@@ -68,6 +68,7 @@ import { useAssistantName } from "./uiHelpers";
 import {
   answerProgress,
   emptyExtras,
+  expiryMsOf,
   interruptSteps,
   reduce,
   type ReducerCtx,
@@ -420,7 +421,10 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
       out.turn.push(...next.effects);
       if (session.turn.state !== "awaiting_approval") clearApproval(rec);
       else if (frame.type === "confirmation_required" || frame.type === "ask_user")
-        watchApproval(rec, session.pendingApproval?.expiresAt ?? frame.expires_at);
+        watchApproval(
+          rec,
+          session.pendingApproval?.expiresAt ?? expiryMsOf(frame.expires_at) ?? undefined,
+        );
       return out;
     };
 

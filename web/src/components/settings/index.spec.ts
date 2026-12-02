@@ -384,6 +384,14 @@ describe("SettingsIndex", () => {
       expect(labels.indexOf("Integrations")).toBe(labels.indexOf("Destinations") + 1);
     });
 
+    it("names the org in page subtitles when it was selected without a label", () => {
+      mockStore.state.selectedOrganization = { identifier: "test-org" };
+      (mockStore.state as any).organizations = [{ identifier: "test-org", name: "Acme" }];
+      const wrapper = createWrapper();
+      expect((wrapper.vm.pageSubtitles as Record<string, string>).general).toContain("Acme");
+      delete (mockStore.state as any).organizations;
+    });
+
     it("gives the Slack section a page subtitle like its siblings", () => {
       mockStore.state.zoConfig = { service_streams_enabled: true, slack_enabled: true };
       const wrapper = createWrapper();

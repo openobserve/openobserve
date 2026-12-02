@@ -24883,7 +24883,6 @@
       "securityRecordNext": "Registro siguiente",
       "securityRecordPrev": "Registro anterior",
       "assistantClose": "Cerrar {product}",
-      "assistantComposerDictate": "Dictar mientras se mantiene pulsado",
       "assistantComposerNewline": "Nueva línea",
       "assistantComposerRecall": "Recuperar el prompt anterior",
       "assistantComposerSend": "Enviar mensaje",
@@ -36390,10 +36389,7 @@
         "needsAccess": "Requiere acceso a IA",
         "offline": "Sin conexión · borrador conservado",
         "busyFor": "Ocupado · vuelve a enviar en {s} s",
-        "pasteInline": "Pegar en el mensaje",
-        "enterQueues": "Respuesta en curso · Intro añade a la cola · {mod} Intro envía ahora",
-        "steerOff": "Decide arriba para continuar · {mod} Intro está desactivado mientras espera una decisión",
-        "enterQueuesAttached": "Respuesta en curso · Con un adjunto, {mod} Intro también pone en cola"
+        "pasteInline": "Pegar en el mensaje"
       },
       "queuedSentence": "Tu próximo mensaje se enviará cuando termine esta respuesta.",
       "queuedAlreadySentence": "Ya hay un mensaje en cola.",
@@ -36844,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "Mostrar chats en curso",
-        "title": "{n} chats están en curso o esperándote. Tu mensaje no se ha enviado.",
-        "titleWaiting": "Aprobaciones pendientes: {n}. Aprueba o rechaza una para continuar."
+        "title": "{n} chats están en curso. Tu mensaje no se ha enviado."
       },
       "run_limit_org": {
         "action": "Reintentar",
@@ -37627,7 +37622,6 @@
         "lastError": "Último error",
         "lastErrorNone": "ninguno",
         "model": "Modelo",
-        "modelHidden": "Oculto para los miembros",
         "notSetUp": "No configurado",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "Desactivado por {actor} el {date}. Los miembros aún pueden abrir sus chats anteriores.",
@@ -38227,7 +38221,6 @@
       "primerBody": "No se envía nada hasta que pulses Enviar.",
       "primerEngine": "{engineSentence} OpenObserve no almacena el audio.",
       "primerTitle": "Dicta en el mensaje",
-      "holdLine": "Suelta {keys} para detener",
       "started": "Escuchando. Intro envía; Escape o el micrófono detienen el dictado.",
       "stopTooltip": "Detener dictado",
       "stopped": "Dictado detenido. Se ha añadido {count} palabra. | Dictado detenido. Se han añadido {count} palabras.",
@@ -38431,7 +38424,6 @@
       "noThreads": "No hay chats en ejecución"
     },
     "chart": {
-      "showChart": "Mostrar gráfico",
       "openInMetrics": "Abrir en Métricas",
       "addToDashboard": "Añadir al dashboard",
       "createAlert": "Crear alerta",

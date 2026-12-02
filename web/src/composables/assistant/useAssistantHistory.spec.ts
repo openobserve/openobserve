@@ -363,6 +363,16 @@ describe("useAssistantHistory in local-only mode", () => {
 });
 
 describe("useAssistantHistory in server mode", () => {
+  it("names a listed chat the server stored with an empty title New chat", async () => {
+    const sid = "0190ffff-0000-7000-8000-00000000b1a2";
+    vi.spyOn(assistant, "listChats").mockResolvedValue({
+      chats: [{ session_id: sid, title: "", created_at: 1, updated_at: 1 }],
+    });
+    const fake = setup({ persistence: true });
+    await flushPromises();
+    expect(String(fake.history.rows.value.find((row) => row.sid === sid)?.title)).toBe("New chat");
+  });
+
   it("stops calling a chat answering once this tab saw the listed turn end", async () => {
     const sid = "0190ffff-0000-7000-8000-0000000a11ed";
     vi.spyOn(assistant, "listChats").mockResolvedValue({
@@ -645,6 +655,22 @@ describe("useAssistantHistory across tabs", () => {
     );
     expect(locks.query.mock.calls.length).toBeGreaterThan(1);
     expect(fake.history.elsewhere(sid)).toBeNull();
+  });
+});
+
+describe("useAssistantHistory cross-tab create in server mode", () => {
+  it("tells other tabs once about a chat its first server-mode save cached", async () => {
+    vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [] });
+    const fake = withBus({ persistence: true });
+    await flushPromises();
+    const sid = chat(fake);
+    expect(await fake.history.save(sid)).toBe("server");
+    await fake.history.save(sid);
+    const creates = fake.hints.post.mock.calls.filter(
+      ([hint]) => hint.type === "history_changed" && hint.op === "create",
+    );
+    expect(creates).toHaveLength(1);
+    expect(creates[0][0]).toMatchObject({ sid });
   });
 });
 

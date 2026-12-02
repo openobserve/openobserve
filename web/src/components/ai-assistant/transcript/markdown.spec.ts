@@ -59,6 +59,8 @@ import {
   parseBlock,
   plainResult,
   riskOf,
+  stripClaimMarkers,
+  stripProseClaimMarkers,
   type ParseRequest,
   type ParseResult,
 } from "./markdownCore";
@@ -132,7 +134,7 @@ function appRouter() {
 
 function mountEntityHtml(
   html: string,
-  props: { org?: string; openable?: boolean } = {},
+  props: { org?: string; openable?: boolean; range?: { from: number; to: number } } = {},
   router = appRouter(),
 ) {
   return mount(AssistantMarkdownPart, {
@@ -327,6 +329,15 @@ describe("markdown.ts strict profile", () => {
     expect(done.claims).toEqual(["call_3", "call_1"]);
     expect(htmlOf(done.parts)).not.toContain("[^");
     expect(htmlOf(render("Cart failed [^cal", "open").parts)).not.toContain("[^cal");
+  });
+
+  it("reads a grouped marker as one chip per id, and strips it from plain text", () => {
+    const done = render("Cart returned 502 [^call_5,^call_7, ^5].");
+    expect(done.claims).toEqual(["call_5", "call_7"]);
+    expect(htmlOf(done.parts)).not.toContain("[^");
+    expect(htmlOf(render("Cart failed [^call_5,^ca", "open").parts)).not.toContain("[^");
+    expect(stripClaimMarkers("x [^1,^9]")).toBe("x");
+    expect(stripProseClaimMarkers("x [^c1, ^c2] and `[^a,^b]`")).toBe("x and `[^a,^b]`");
   });
 
   it("drops a bare position marker that names no step, and keeps the call ids around it", () => {
@@ -1405,7 +1416,11 @@ describe("markdown.ts strict profile", () => {
       props: { part: last!, htmlClass: PROSE_CLASSES.html },
       attachTo: document.body,
     });
-    expect(wrapper.element.className).toBe(`${PROSE_CLASSES.html} ${PROSE_CLASSES.joinsPrevious}`);
+    expect(wrapper.element.className).toBe(
+      [PROSE_CLASSES.html, PROSE_CLASSES.joinsPrevious, last.joinsNext && PROSE_CLASSES.joinsNext]
+        .filter(Boolean)
+        .join(" "),
+    );
   });
 
   it.each([
@@ -1903,7 +1918,7 @@ describe("assistant answer styling (K1, K2)", () => {
     const anchors = [...root.querySelectorAll("a")];
     expect(anchors).toHaveLength(1);
     expect(anchors[0].getAttribute("href")).toBe(
-      "http://localhost/web/logs?stream=checkout&period=15m&type=ai_chat_query",
+      "http://localhost/web/logs?stream=checkout&type=ai_chat_query",
     );
     expect(anchors[0].className).toBe(CLASSES.entityLink);
     expect(anchors[0].previousSibling?.textContent).toMatch(/not mentions\. $/);
@@ -1930,6 +1945,22 @@ describe("assistant answer styling (K1, K2)", () => {
       org_identifier: "chat-org",
     });
     wrapper.unmount();
+  });
+
+  it("opens a stream link that names no window on the turn's window, else the last 15 minutes", () => {
+    const href = `${window.location.origin}/web/logs?stream=checkout`;
+    const html = htmlOf(parse(`Errors rose in [checkout](${href}).`, window.location.origin).parts);
+    const paramsOf = (wrapper: ReturnType<typeof mountEntityHtml>) =>
+      Object.fromEntries(
+        new URL(wrapper.get("a[data-entity]").attributes("href")!, "http://localhost").searchParams,
+      );
+    const turn = mountEntityHtml(html, { range: { from: 1_000, to: 2_000 } });
+    expect(paramsOf(turn)).toMatchObject({ from: "1000000", to: "2000000" });
+    expect(paramsOf(turn).period).toBeUndefined();
+    turn.unmount();
+    const bare = mountEntityHtml(html);
+    expect(paramsOf(bare)).toMatchObject({ period: "15m" });
+    bare.unmount();
   });
 
   it("keeps only a dashboard link's identifying params and pins the chat's org (WT-01)", () => {

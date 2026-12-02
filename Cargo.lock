@@ -8210,6 +8210,7 @@ dependencies = [
  "futures",
  "hashbrown 0.17.1",
  "http 1.5.0",
+ "http-body-util",
  "infra",
  "ingester",
  "itertools 0.14.0",

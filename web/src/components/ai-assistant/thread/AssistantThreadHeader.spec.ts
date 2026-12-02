@@ -19,7 +19,7 @@ import { nextTick, ref } from "vue";
 
 import type { AssistantCapability } from "@/composables/assistant";
 import { projectRecord } from "@/composables/assistant/record";
-import { registerHistoryTarget } from "@/composables/assistant/shortcuts";
+import { registerHistoryTarget, runNewChatTarget } from "@/composables/assistant/shortcuts";
 import { raw } from "@/types/i18n";
 
 import {
@@ -329,6 +329,16 @@ describe("AssistantThreadHeader", () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect(chats.set).not.toHaveBeenCalled();
     off();
+  });
+
+  it("ignores the new-chat chord while the New button is disabled", async () => {
+    const { wrapper, newChat } = await setup({}, { messages: false });
+    expect(runNewChatTarget()).toBe(true);
+    expect(newChat).not.toHaveBeenCalled();
+    wrapper.unmount();
+    const ready = await setup();
+    runNewChatTarget();
+    expect(ready.newChat).toHaveBeenCalledTimes(1);
   });
 
   it("draws + on a window's bar and keeps New chat at the head of its menu", async () => {

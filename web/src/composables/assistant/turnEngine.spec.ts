@@ -1724,7 +1724,7 @@ describe("turnEngine: outcomes", () => {
       type: "confirmation_required",
       tool: "o2_delete",
       call_id: "c9",
-      expires_at: clock + 25_000,
+      expires_at: (clock + 25_000) / 1000,
     });
     expect(h.session().turn).toEqual({ state: "awaiting_approval", callId: "c9" });
     await vi.advanceTimersByTimeAsync(26_000);

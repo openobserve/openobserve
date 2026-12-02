@@ -409,7 +409,8 @@ test.describe("assistant accessibility", () => {
       if (!(await assistant.sidebar.isVisible())) await assistant.open("header");
       await assistant.send("delete stale alerts", scenario);
       await ready();
-      await assistant.composer().press("Escape");
+      // Escape during an answer warns instead of closing, so the close button closes every signal alike.
+      await assistant.close();
       await expect(assistant.sidebar).toBeHidden();
       await closeWhen();
       await expect(light).toBeVisible({ timeout: 20_000 });

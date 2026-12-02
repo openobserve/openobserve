@@ -24883,7 +24883,6 @@
       "securityRecordNext": "Sonraki kayıt",
       "securityRecordPrev": "Önceki kayıt",
       "assistantClose": "{product} kapat",
-      "assistantComposerDictate": "Basılı tutarken dikte et",
       "assistantComposerNewline": "Yeni satır",
       "assistantComposerRecall": "Önceki istemi geri çağır",
       "assistantComposerSend": "Mesaj gönder",
@@ -36390,10 +36389,7 @@
         "needsAccess": "Yapay zeka erişimi gerekiyor",
         "offline": "Çevrimdışı · taslak korundu",
         "busyFor": "Meşgul · {s} sn sonra tekrar gönderin",
-        "pasteInline": "İletiye yapıştır",
-        "enterQueues": "Yanıt sürüyor · Enter kuyruğa alır · {mod} Enter hemen gönderir",
-        "steerOff": "Devam etmek için yukarıda karar verin · Bir karar beklerken {mod} Enter kapalıdır",
-        "enterQueuesAttached": "Yanıt sürüyor · Ek varken {mod} Enter da sıraya ekler"
+        "pasteInline": "İletiye yapıştır"
       },
       "queuedSentence": "Sonraki mesajınız bu yanıt bitince gönderilir.",
       "queuedAlreadySentence": "Bir mesaj zaten kuyrukta.",
@@ -36844,8 +36840,7 @@
       },
       "run_limit_member": {
         "action": "Çalışan sohbetleri göster",
-        "title": "{n} sohbet çalışıyor veya sizi bekliyor. Mesajınız gönderilmedi.",
-        "titleWaiting": "Onayınızı bekleyenler: {n}. Devam etmek için birini onaylayın veya reddedin."
+        "title": "{n} sohbet çalışıyor. Mesajınız gönderilmedi."
       },
       "run_limit_org": {
         "action": "Yeniden dene",
@@ -37627,7 +37622,6 @@
         "lastError": "Son hata",
         "lastErrorNone": "yok",
         "model": "Model",
-        "modelHidden": "Üyelerden gizli",
         "notSetUp": "Ayarlanmadı",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "{actor} tarafından {date} tarihinde kapatıldı. Üyeler yine de geçmiş sohbetlerini açabilir.",
@@ -38227,7 +38221,6 @@
       "primerBody": "Gönder'e basana kadar hiçbir şey gönderilmez.",
       "primerEngine": "{engineSentence} OpenObserve sesi saklamaz.",
       "primerTitle": "Mesaj alanına dikte et",
-      "holdLine": "Durdurmak için {keys} tuşunu bırakın",
       "started": "Dinliyor. Enter gönderir; Escape veya mikrofon durdurur.",
       "stopTooltip": "Dikteyi durdur",
       "stopped": "Dikte durdu. {count} kelime eklendi. | Dikte durdu. {count} kelime eklendi.",
@@ -38431,7 +38424,6 @@
       "noThreads": "Çalışan sohbet yok"
     },
     "chart": {
-      "showChart": "Grafiği göster",
       "openInMetrics": "Metriklerde aç",
       "addToDashboard": "Gösterge panosuna ekle",
       "createAlert": "Uyarı oluştur",

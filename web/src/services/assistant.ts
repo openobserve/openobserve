@@ -37,6 +37,7 @@ export interface AssistantCapabilitiesResponse {
   redaction_applied?: boolean;
   can_chat?: boolean;
   can_write?: boolean;
+  can_use_tools?: boolean;
   can_share?: boolean;
   can_read_shares?: boolean;
   persistence?: boolean;

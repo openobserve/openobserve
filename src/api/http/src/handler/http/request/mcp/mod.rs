@@ -88,6 +88,60 @@ fn refused_origin(id: Option<&Value>, problem: &str) -> Response {
     )
 }
 
+/// Autobot chat tool calls follow the org's Autobot switch; other MCP clients are not governed by
+/// it.
+fn assistant_call_refused(
+    origin: &Origin,
+    caller: Option<&Extension<DelegatedCaller>>,
+    method: &str,
+    autobot_on: bool,
+) -> bool {
+    method == "tools/call" && !autobot_on && !is_background_run(origin, caller)
+}
+
+/// RCA runs act as the org's SRE service account and AutoResolve runs carry a run token; neither
+/// is an Autobot chat, so the switch does not stop their tool calls.
+fn is_background_run(origin: &Origin, caller: Option<&Extension<DelegatedCaller>>) -> bool {
+    caller.is_some_and(|Extension(caller)| caller.is_autoresolve_run())
+        || openobserve_core::organization::is_system_service_account(&origin.user_email)
+}
+
+/// An unreadable setting counts as off.
+#[cfg(feature = "enterprise")]
+async fn autobot_on(org_id: &str) -> bool {
+    openobserve_core::ai_chat::org_settings(org_id)
+        .await
+        .is_ok_and(|settings| settings.enabled)
+}
+
+#[cfg(not(feature = "enterprise"))]
+async fn autobot_on(_org_id: &str) -> bool {
+    true
+}
+
+/// The refusal of an Autobot chat's tool call in an org whose Autobot is off (or unreadable).
+async fn refused_when_off(
+    org_id: &str,
+    origin: Option<&Origin>,
+    caller: Option<&Extension<DelegatedCaller>>,
+    request: &MCPRequest,
+) -> Option<Response> {
+    let origin = origin?;
+    if request.method != "tools/call" {
+        return None;
+    }
+    let on = autobot_on(org_id).await;
+    assistant_call_refused(origin, caller, &request.method, on).then(|| {
+        jsonrpc_error_response(
+            StatusCode::OK,
+            request.id.as_ref(),
+            JSONRPC_INVALID_REQUEST,
+            "Autobot is off for this organization".to_string(),
+            None,
+        )
+    })
+}
+
 /// Validate the Streamable HTTP request metadata headers (dual-era).
 ///
 /// Legacy (initialize-handshake, ≤2025-11-25) clients may omit all of these
@@ -258,6 +312,11 @@ pub async fn handle_mcp_post(
         Ok(origin) => origin,
         Err(problem) => return refused_origin(mcp_request.id.as_ref(), problem),
     };
+    if let Some(refusal) =
+        refused_when_off(&org_id, origin.as_ref(), caller.as_ref(), &mcp_request).await
+    {
+        return refusal;
+    }
 
     // JSON-RPC notifications (no `id`) require HTTP 202, no response body.
     // Process the notification but return 202.
@@ -437,6 +496,11 @@ pub async fn handle_mcp_get(
         Ok(origin) => origin,
         Err(problem) => return refused_origin(mcp_request.id.as_ref(), problem),
     };
+    if let Some(refusal) =
+        refused_when_off(&org_id, origin.as_ref(), caller.as_ref(), &mcp_request).await
+    {
+        return refusal;
+    }
     let access = tool_access(caller.as_ref());
     let stream =
         match handle_mcp_request_stream(&org_id, mcp_request, auth_token, origin.as_ref(), access)
@@ -673,6 +737,69 @@ mod tests {
     use utoipa::OpenApi;
 
     use super::*;
+
+    fn assistant_origin(user_email: &str) -> Origin {
+        Origin {
+            user_email: user_email.to_string(),
+            session_id: "0190a3c4-7d2e-7a10-9b3c-1f2e3d4c5b6a".to_string(),
+            turn_id: None,
+            approval: None,
+        }
+    }
+
+    fn delegated(scope: &str) -> Extension<DelegatedCaller> {
+        Extension(DelegatedCaller {
+            link_id: "run-1".to_string(),
+            installation_id: String::new(),
+            org: "default".to_string(),
+            jti: "jti-1".to_string(),
+            scope: scope.to_string(),
+        })
+    }
+
+    #[test]
+    fn chat_tool_calls_stop_when_autobot_is_off() {
+        let chat = assistant_origin("person@example.com");
+        assert!(assistant_call_refused(&chat, None, "tools/call", false));
+        assert!(!assistant_call_refused(&chat, None, "tools/call", true));
+        assert!(!assistant_call_refused(&chat, None, "tools/list", false));
+        let slack = delegated(config::utils::delegation::SCOPE_SLACK_ACTION);
+        assert!(assistant_call_refused(
+            &chat,
+            Some(&slack),
+            "tools/call",
+            false
+        ));
+    }
+
+    #[test]
+    fn rca_and_autoresolve_tool_calls_pass_when_autobot_is_off() {
+        let sre = format!(
+            "{}default{}",
+            config::meta::user::SRE_AGENT_EMAIL_PREFIX,
+            config::meta::user::SRE_AGENT_EMAIL_SUFFIX
+        );
+        let rca = assistant_origin(&sre);
+        assert!(!assistant_call_refused(&rca, None, "tools/call", false));
+        let run = delegated(config::utils::delegation::SCOPE_AUTORESOLVE);
+        let autoresolve = assistant_origin("person@example.com");
+        assert!(!assistant_call_refused(
+            &autoresolve,
+            Some(&run),
+            "tools/call",
+            false
+        ));
+    }
+
+    #[tokio::test]
+    async fn non_assistant_calls_are_never_refused() {
+        let call = modern_request("tools/call", Some("list_streams"));
+        assert!(
+            refused_when_off("default", None, None, &call)
+                .await
+                .is_none()
+        );
+    }
 
     fn ping_request() -> MCPRequest {
         MCPRequest {

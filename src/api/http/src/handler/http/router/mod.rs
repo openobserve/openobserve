@@ -749,6 +749,11 @@ fn is_ai_content_write(method: &Method, path: &str) -> bool {
         ["api", rest @ ..] if rest.get(1) == Some(&"ai") => rest,
         all => all,
     };
+    if *method == Method::POST
+        && matches!(segments, [.., "incidents", _, "rca", "runs", _, "steer"])
+    {
+        return true;
+    }
     if segments.get(1) != Some(&"ai") {
         return false;
     }
@@ -756,7 +761,11 @@ fn is_ai_content_write(method: &Method, path: &str) -> bool {
         (method, &segments[2..]),
         (
             &Method::POST,
-            ["chats", "import"] | ["chats", "seeded"] | ["feedback"] | ["confirm", _]
+            ["chats", "import"]
+                | ["chats", "seeded"]
+                | ["chats", _, "steer"]
+                | ["feedback"]
+                | ["confirm", _]
         ) | (&Method::PATCH, ["chats", _])
     )
 }
@@ -4668,6 +4677,18 @@ mod tests {
                 serde_json::json!({"id": "apr_1", "approved": false, "reply": MARK,
                     "items": ["x-1"]}),
                 vec!["apr_1", "\"approved\":false"],
+            ),
+            (
+                Method::POST,
+                "api/default/ai/chats/s-1/steer",
+                serde_json::json!({"text": MARK, "turn_id": "t-1", "steer_id": "st-1"}),
+                vec!["t-1", "st-1"],
+            ),
+            (
+                Method::POST,
+                "api/v2/default/alerts/incidents/i-1/rca/runs/r-1/steer",
+                serde_json::json!({"text": MARK, "kind": "message"}),
+                vec![],
             ),
         ];
         for (method, path, body, kept) in cases {

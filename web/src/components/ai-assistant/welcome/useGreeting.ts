@@ -1,15 +1,16 @@
 import { computed } from "vue";
 import { useI18nTyped, type I18nKey } from "@/types/i18n";
 
-/**
- * Builds a time-of-day greeting using the user's local timezone.
- * Only the user's email is captured server-side, so we derive a display
- * name from the local part of the email.
- */
-export function useGreeting(email: () => string | undefined) {
+/** A time-of-day greeting in local time, named by the SSO given name, else the email's local part. */
+export function useGreeting(
+  email: () => string | undefined,
+  givenName: () => string | undefined = () => undefined,
+) {
   const { t } = useI18nTyped();
 
   const displayName = computed(() => {
+    const given = (givenName() ?? "").trim();
+    if (given) return given;
     const raw = (email() ?? "").trim();
     if (!raw) return "";
     const local = raw.split("@")[0] ?? "";

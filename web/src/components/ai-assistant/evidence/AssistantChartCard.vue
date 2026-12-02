@@ -121,11 +121,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     variant="outline"
     size="sm"
     class="self-start max-md:min-h-11"
-    :icon-left="assistantGlyph.chart"
+    :icon-left="assistantGlyph.newTab"
     data-test="assistant-chart-show"
     @click="openInExplorer"
   >
-    {{ t("assistant.chart.showChart") }}
+    {{ openLabel }}
   </OButton>
 </template>
 
@@ -135,7 +135,7 @@ import type { QueryRef, Sid } from "@/composables/assistant/pure";
 import type { ChartSeries } from "./chartSeries";
 
 export interface AssistantChartCardProps {
-  /** The turn's series; null on a reloaded turn, where the server kept none and the card offers Show chart. */
+  /** The turn's series; null on a reloaded turn, where the server kept none and the card offers only Open in. */
   chart: ChartSeries | null;
   /** The query that drew it, for the foot and its actions. */
   query: QueryRef | null;

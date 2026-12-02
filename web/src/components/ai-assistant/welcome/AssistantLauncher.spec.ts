@@ -22,6 +22,7 @@ import OFile from "@/lib/forms/File/OFile.vue";
 import { requestOverviewFocus } from "@/composables/goto/goToRequests";
 
 import type { CapabilityAgent, GateCode, Starter } from "@/composables/assistant";
+import { MAX_PROMPT_CHARS } from "@/composables/assistant";
 import { raw } from "@/types/i18n";
 
 import { fakeAssistant, fakeRouter, fakeVuex, fakeVoiceEngine } from "../__tests__/fakeAssistant";
@@ -194,9 +195,20 @@ describe("AssistantLauncher", () => {
     expect(launcher.attributes("aria-label")).toBe(`Ask ${brandNames.autobot}`);
     expect(launcher.find("h2").exists()).toBe(false);
     expect(input(wrapper).attributes("aria-label")).toBe(`Ask ${brandNames.autobot}`);
-    expect(input(wrapper).attributes("maxlength")).toBe("4000");
+    expect(input(wrapper).attributes("maxlength")).toBe(String(MAX_PROMPT_CHARS));
     expect(wrapper.find('[data-test^="assistant-launcher-starter-"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-launcher-your-chats"]').exists()).toBe(false);
+  });
+
+  it("keeps a long paste whole and says so quietly only at the server's limit", async () => {
+    const { wrapper } = setup();
+    const send = () => wrapper.get('[data-test="assistant-launcher-ask"]');
+    await input(wrapper).setValue("x".repeat(4_200));
+    expect((input(wrapper).element as HTMLTextAreaElement).value).toHaveLength(4_200);
+    expect(wrapper.text()).not.toContain("Message limit reached");
+    expect(send().attributes("aria-disabled")).toBeUndefined();
+    await input(wrapper).setValue("x".repeat(MAX_PROMPT_CHARS));
+    expect(wrapper.text()).toContain("Message limit reached");
   });
 
   it("fills the field with an example prompt and focuses it, sending nothing", async () => {
@@ -287,6 +299,22 @@ describe("AssistantLauncher", () => {
     await input(wrapper).trigger("keydown", { key: "Enter" });
     expect(open).not.toHaveBeenCalled();
     expect((input(wrapper).element as HTMLTextAreaElement).value).toBe("@nothing");
+  });
+
+  it("opens the @ menu from + Add to context for every agent, the fixed one included", async () => {
+    for (const props of [{}, { fixedAgent: "sre" }, { fixedAgent: "generate-query" }]) {
+      const { wrapper } = setupOn(props);
+      fake.current.capability.value = { ...fake.current.capability.value, agents: ROSTER };
+      await flushPromises();
+      await input(wrapper).setValue("why");
+      plus(wrapper, "context");
+      await flushPromises();
+      expect((input(wrapper).element as HTMLTextAreaElement).value).toBe("why @");
+      expect(wrapper.get('[data-test="assistant-mention-panel"]').attributes("data-query")).toBe(
+        "",
+      );
+      wrapper.unmount();
+    }
   });
 
   it("sends the agent picked on the agent chip with the new chat, then goes back to the default", async () => {
@@ -425,6 +453,7 @@ describe("AssistantLauncher", () => {
     expect(ids(right)[0]).toBe("assistant-launcher-agent");
     expect(ids(right).at(-1)).toBe("assistant-launcher-ask");
     expect(wrapper.findComponent(AssistantComposerPlusMenu).props("actions")).toEqual([
+      "context",
       "attach",
       "connectors",
     ]);
