@@ -63,7 +63,13 @@ import type {
   WindowGeometry,
 } from "./assistantStore.types";
 import type { ContextChip } from "./context/types";
-import { createDraftStore, queuedDraftSid, type DraftPayload, type DraftStore } from "./drafts";
+import {
+  createDraftStore,
+  queuedDraftSids,
+  steerLedgerSid,
+  type DraftPayload,
+  type DraftStore,
+} from "./drafts";
 import {
   forgetTabs,
   markedUserOrgKeys,
@@ -535,9 +541,8 @@ export function sessionView(session: AssistantSession, shell: ShellState): Sessi
   };
 }
 
-/** The windows on screen: the full view hides them all, and the tray is not visible. */
+/** The windows on screen, over the full view too (its own chat never keeps a window); the tray is not visible. */
 export function openWindowsOf(shell: ShellState): FloatingWindow[] {
-  if (shell.placement.kind === "full") return [];
   return shell.windows.filter((w) => w.state === "open");
 }
 
@@ -765,7 +770,8 @@ function createSessionSlice(core: StoreCore) {
       const session = core.session(sid);
       if (!session) return;
       core.drafts.remove(session.userOrgKey, sid);
-      core.drafts.remove(session.userOrgKey, queuedDraftSid(sid));
+      for (const key of [...queuedDraftSids(sid), steerLedgerSid(sid)])
+        core.drafts.remove(session.userOrgKey, key);
       deps.engine.forget?.(sid);
       delete state.sessions[sid];
       delete core.notices[sid];
@@ -1167,6 +1173,7 @@ function createComposerSlice(core: StoreCore) {
       edit(sid, (composer) => {
         Object.assign(composer, patch);
         if (patch.text !== undefined && !patch.text.trim()) composer.homeStarter = undefined;
+        if (patch.text !== undefined && !("queuedParts" in patch)) composer.queuedParts = undefined;
       });
     },
     restoreDraft(sid, snapshot) {
@@ -1517,7 +1524,10 @@ function createLifecycleSlice(core: StoreCore, openSession: AssistantStoreApi["o
   };
 
   const updateReady = () => {
-    const ready = !!state.userOrgKey && !INERT_GATES.has(state.capability.gate);
+    const { gate, canReadHistory } = state.capability;
+    // A role that may only read its chats still opens them; it gets no composer.
+    const readsHistory = gate === "no_permission" && canReadHistory === true;
+    const ready = !!state.userOrgKey && (!INERT_GATES.has(gate) || readsHistory);
     state.ready = ready;
     if (!ready || !state.userOrgKey) return;
     restoreTab(state.userOrgKey);

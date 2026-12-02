@@ -365,6 +365,8 @@ const cellActionsPointerX = ref(0);
 const cellActionsArrowX = ref(0);
 
 const cellActionsBeside = ref(false);
+// Beside the cell only for a keyboard-opened toolbar; a pointer gets the tooltip above the cell with its arrow.
+let openedByKeyboard = false;
 
 const cellActionsStyle = computed(() => ({
   // px because these are viewport coordinates read off getBoundingClientRect.
@@ -396,13 +398,8 @@ function onCellActionsEnter(event: MouseEvent) {
   // Pre-placed so the toolbar doesn't flash at the window origin before measurement.
   cellActionsY.value = cellEl.value?.getBoundingClientRect().top ?? event.clientY ?? 0;
   cellActionsBelow.value = false;
-  // Beside the cell from the first frame, never under the pointer it was opened by.
-  const rect = focusToolbarOn.value ? cellEl.value?.getBoundingClientRect() : undefined;
-  if (rect) {
-    cellActionsBeside.value = true;
-    cellActionsX.value = rect.right;
-    cellActionsY.value = rect.top + rect.height / 2;
-  }
+  openedByKeyboard = false;
+  cellActionsBeside.value = false;
   cellActionsCtx?.setActiveCell(props.cell.id);
 }
 function onCellActionsLeave() {
@@ -493,7 +490,7 @@ function placeCellActionsNow() {
   const bar = cellActionsEl.value?.getBoundingClientRect();
   const cellRect = cellEl.value?.getBoundingClientRect();
   if (!bar || !cellRect) return;
-  cellActionsBeside.value = focusToolbarOn.value;
+  cellActionsBeside.value = focusToolbarOn.value && openedByKeyboard;
   if (cellActionsBeside.value) {
     cellActionsY.value = cellRect.top + cellRect.height / 2;
     // A wide cell holds the bar at its own end, so the next cell's value stays readable.
@@ -579,6 +576,7 @@ function anchorToCell() {
   const rect = cellEl.value?.getBoundingClientRect();
   if (!rect) return;
   cellActionsPointerX.value = rect.left + rect.width / 2;
+  openedByKeyboard = true;
   cellActionsBeside.value = true;
   cellActionsX.value = rect.right;
   cellActionsY.value = rect.top + rect.height / 2;

@@ -91,6 +91,7 @@ pub fn is_feature_writer_stream(stream_name: &str) -> bool {
         || stream_name.starts_with(crate::meta::autoobserve::AUTOOBSERVE_STREAM_PREFIX)
         || stream_name.starts_with(crate::meta::service_identity::SERVICE_SIGNALS_STREAM_PREFIX)
         || stream_name == SESSION_REPLAY_RESOURCES_STREAM
+        || crate::meta::ai_factory::is_ai_factory_stream(stream_name)
 }
 
 /// Outcome of a single scheduled evaluation — "did it fire?".

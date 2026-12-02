@@ -23,21 +23,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :data-door-state="viewState"
       :aria-disabled="locked || unavailable || undefined"
       :aria-label="locked || added ? name : undefined"
-      :description="touch ? raw(tooltipLines.join(' ')) : undefined"
+      :description="menuNote ? raw(menuNote) : undefined"
       class="max-md:min-h-11 pointer-coarse:min-h-11"
       @select="onSelect"
     >
       <template #icon-left>
         <AssistantSpark v-if="sparkGlyph" :size="16" />
-        <OIcon v-else :name="glyph" size="sm" :class="glyphClass" />
+        <span v-else class="relative inline-flex">
+          <OIcon :name="glyph" size="sm" :class="locked ? 'text-text-secondary' : undefined" />
+          <span class="absolute -end-1 -bottom-1 flex" data-test="assistant-menu-spark">
+            <AssistantSpark :size="8" :muted="locked" />
+          </span>
+        </span>
         <OIcon v-if="locked" :name="assistantGlyph.locked" size="xs" class="text-text-secondary" />
       </template>
       <span ref="menuLabel">{{ visibleLabel }}</span>
-      <OTooltip v-if="!touch" side="right">
-        <template #content
-          ><span v-for="line in tooltipLines" :key="line" class="block">{{ line }}</span></template
-        >
-      </OTooltip>
     </ODropdownItem>
     <AssistantIconButton
       v-else-if="appearance === 'toolbar-icon'"
@@ -162,8 +162,6 @@ export interface AiEntryButtonProps {
   added?: boolean;
   pressed?: boolean;
   dockHost?: DockHostId;
-  /** Add to chat also opens a hidden chat, for hosts that close themselves after it (the log drawer). */
-  reveal?: boolean;
   size?: "sm" | "md";
   dataTest: `ai-entry-${string}-${string}`;
   /** Keeps the door focusable but inert with this reason as its tooltip (the multi-select cap). */
@@ -590,10 +588,11 @@ const drafted = computed(
   () => sends.value && !queued.value && !!visibleTarget.value?.composer.text.trim(),
 );
 
+// "In chat" only while that chat is on screen; with it closed, Add reopens it and the store drops the duplicate.
 const added = computed(() => {
   if (props.added !== undefined) return props.added;
   if (props.verb !== "add_to_chat" || built.value.length === 0) return false;
-  const chips = target.value?.composer.chips ?? [];
+  const chips = visibleTarget.value?.composer.chips ?? [];
   return built.value.every((chip) => chips.some((staged) => sameChip(staged, chip)));
 });
 
@@ -648,6 +647,10 @@ const tooltipLines = computed(() => {
     lines.push(t("assistant.entry.englishPromptNote"));
   return lines;
 });
+// A menu item's label already names the action (or says "In chat"), so only lock, cap and cost notes sit under it.
+const menuNote = computed(() =>
+  added.value ? "" : tooltipLines.value.filter((line) => line !== props.tooltip).join(" "),
+);
 
 watch(
   () => store.state.userOrgKey,
@@ -738,7 +741,6 @@ async function run(): Promise<void> {
   if (result.ok) rememberEmptyState(result.sid);
   props.onOpened?.(result);
   if (!result.ok || result.sent || result.staged === 0) return;
-  if (!placement.isVisible.value) return toastAdded();
   const total = store.state.sessions[result.sid]?.composer.chips.length ?? result.staged;
   announceComposer(result.sid, t("assistant.entry.addedAnnounce", { count: total }, total));
 }
@@ -760,7 +762,7 @@ function callFor(
     thread: threadFor(),
     invoker,
     ...(props.dockHost && { dockHost: props.dockHost }),
-    ...(props.reveal && { reveal: true }),
+    ...(props.verb === "add_to_chat" && { reveal: true }),
     ...(callerKey() !== undefined && { userOrgKey: callerKey() as string }),
   };
   if (props.verb === "explain" || props.verb === "troubleshoot" || props.verb === "fix")
@@ -915,24 +917,6 @@ function onGateOpen(open: boolean): void {
 function onGateAction(cta: GateCta): void {
   if (cta === "close" || cta === "see_plans" || cta === "learn_more" || cta === "open_settings")
     onGateOpen(false);
-}
-
-function toastAdded(): void {
-  toast({
-    variant: "default",
-    message: t("assistant.entry.addedToast"),
-    action: {
-      label: t("assistant.entry.open"),
-      handler: () =>
-        void openAssistant({
-          entryKind: "toast",
-          entryVerb: "ask",
-          objectKind: "none",
-          intent: "open",
-          thread: "current",
-        }),
-    },
-  });
 }
 
 // Same rule as the store's dedupe: one id, or one object by ref.

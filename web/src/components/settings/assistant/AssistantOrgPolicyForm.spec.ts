@@ -311,6 +311,20 @@ describe("AssistantOrgPolicyForm", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
+  it("shows a member no older-server notice and no settings it cannot read", async () => {
+    fake.current = fakeAssistant("available", { isAdmin: false });
+    vi.mocked(assistantSettings.get).mockResolvedValue(null);
+    wrapper = await mountForm();
+    expect(find(wrapper, "settings-assistant-access-notice").exists()).toBe(false);
+    expect(find(wrapper, "settings-assistant-tier-group").exists()).toBe(false);
+    expect(find(wrapper, "settings-assistant-org-sharing-switch").exists()).toBe(false);
+    expect(
+      switchOf(wrapper, "settings-assistant-enabled-switch").attributes("disabled"),
+    ).toBeDefined();
+    expect(find(wrapper, "settings-assistant-who").exists()).toBe(true);
+    expect(find(wrapper, "settings-assistant-policy-save").exists()).toBe(false);
+  });
+
   it("disables every control for a member and renders no Save", async () => {
     fake.current = fakeAssistant("available", { isAdmin: false });
     wrapper = await mountForm();

@@ -45,17 +45,28 @@ in **both** repos automatically — no more hand-syncing two workflow files.
   - add it to an existing shared shard → `"append": { "<testfolder>": ["my.spec.js"] }`
   - a whole new ENT-only shard → add an object to `"shards": [ … ]`.
 - **A new shard:** add a new object to `ci_matrix.json` with `testfolder`,
-  `actual_folder`, `browser`, `run_files`.
+  `actual_folder`, `group`, `browser`, `run_files`.
 - **Splitting a hot folder:** shards may share one `actual_folder` with disjoint
-  `run_files`. Keep the original `testfolder` on one half — an ENT overlay
-  `append` key that no longer names a base shard fails the build.
+  `run_files`. Shards are named after the feature they cover (`Alerts-Rules`,
+  `Dashboards-Variables-Chains`). An ENT overlay `append` key that no longer names a
+  base shard fails the build, so a rename needs a same-named ENT twin PR that moves it.
+
+## Lane time budget
+
+`ci_spec_times.json` holds each spec's median test seconds (`sec`) and its longest
+unsplittable serial run (`serial_sec`). `build-ci-matrix.test.js` predicts every shard as
+`max(sum(sec) / workers, max(serial_sec)) × 1.1 + 75 s` and fails when one passes
+6.5 min, naming the shard. A spec missing from the file counts as the median spec. When
+it fails, move specs to another lane of the same feature or add a lane; refresh the file
+from a recent green full-matrix run when the numbers drift.
 
 ## Fields
 
 | field                 | meaning                                                                 |
 |-----------------------|-------------------------------------------------------------------------|
 | `testfolder`          | shard label — becomes the job name `e2e / <testfolder>` (must be unique) |
-| `actual_folder`       | real directory under `playwright-tests/` (e.g. `Logs-Core` → `Logs`)    |
+| `actual_folder`       | real directory under `playwright-tests/` (e.g. `Logs-Search` → `Logs`)  |
+| `group`               | feature area the run summary groups the shard under (e.g. `Logs`)       |
 | `browser`             | `chrome`                                                                 |
 | `run_files`           | spec filenames run by this shard                                         |
 | `disabled`            | *(optional)* specs intentionally turned off — see below                 |
@@ -65,10 +76,12 @@ in **both** repos automatically — no more hand-syncing two workflow files.
 | `ingest_allowed_upto` | *(optional)* hours of backdated ingestion this shard's server accepts    |
 | `slo_backfill_chunk_secs` | *(optional)* seconds of history one SLO backfill chunk covers on this shard's server |
 | `workers`             | *(optional)* pin `--workers=N` for this shard                            |
+| `mail_sink`           | *(optional)* `true` starts Mailpit and the distribution-list relay for this shard |
 
 Every *(optional)* key except `disabled` exists because a shard is the smallest
 unit that can change it: each shard starts its own server, and these settings are
-read once at server start (or, for `workers`, once per Playwright run).
+read once at server start (or, for `workers`, once per Playwright run; for `mail_sink`,
+once per job, when the runner starts its local mail services).
 
 - `synthetics_enabled` — synthetics is off by default and its `/api/{org}/synthetics*`
   routes register only when the flag is `true` at start, so only the `Synthetics`
@@ -104,7 +117,7 @@ those specs don't run, but the record survives and is git-diffable:
 
 ```json
 {
-  "testfolder": "Alerts",
+  "testfolder": "Alerts-Rules",
   "run_files": ["alerts-ui-operations.spec.js"],
   "disabled": [
     { "file": "alerts-e2e-flow.spec.js", "reason": "flaky; pending rewrite" }
@@ -116,7 +129,7 @@ A spec cannot be in both `run_files` and `disabled` — the build fails if it is
 `_comment` (or `_`-prefixed) key is also ignored, for free-form notes.
 
 **Enterprise-only disabled specs** go in the overlay's `disabled` map, keyed by shard:
-`"disabled": { "Alerts": [ { "file": "…", "reason": "…" } ] }`.
+`"disabled": { "Alerts-Rules": [ { "file": "…", "reason": "…" } ] }`.
 
 The ENT overlay only ever carries the **delta** from OSS. It must not re-list any spec
 already in `ci_matrix.json`; `build-ci-matrix.js` fails the run if it does.

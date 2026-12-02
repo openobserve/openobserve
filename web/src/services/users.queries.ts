@@ -27,6 +27,15 @@ export const orgUsersQuery = (org: string) =>
     staleTime: NORMAL_STALE_TIME,
   });
 
+/** The same list read only for the caller's role on pages any member opens, so a 403 stays quiet. */
+export const orgUsersQuietQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...userKeys.users(org), "quiet"] as const,
+    queryFn: async (): Promise<any[]> =>
+      (await users.orgUsers(org, { silentForbidden: true })).data?.data ?? [],
+    staleTime: NORMAL_STALE_TIME,
+  });
+
 /** Org configuration — the same option list for every user form and the list page. */
 export const assignableRolesQuery = (org: string) =>
   queryOptions({

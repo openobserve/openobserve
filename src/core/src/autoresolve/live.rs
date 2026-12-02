@@ -61,7 +61,7 @@ use super::{
 };
 use crate::{
     ai_chat::{
-        rca_ledger::decode_run,
+        rca_ledger::{decode_run_with, org_tool_classes},
         rca_thread::{self, RcaThread, Transcript},
         read_committed_prefix,
     },
@@ -123,6 +123,9 @@ pub struct AutoResolveRunRow {
     pub ended_at_us: Option<i64>,
     /// The run ended because no MCP of the run can make the fix its plan needs.
     pub cant_fix: bool,
+    /// The run ended because OpenObserve refused every plan the agent made; `outcome.error`
+    /// holds the last refusal.
+    pub plans_refused: bool,
     /// The run's re-read before its first approved step found the change no longer needed.
     pub no_longer_needed: bool,
 }
@@ -360,6 +363,9 @@ pub struct AutoResolveRunDetail {
     pub ended_at_us: Option<i64>,
     /// The run ended because no MCP of the run can make the fix its plan needs.
     pub cant_fix: bool,
+    /// The run ended because OpenObserve refused every plan the agent made; `outcome.error`
+    /// holds the last refusal.
+    pub plans_refused: bool,
     /// The run's re-read before its first approved step found the change no longer needed.
     pub no_longer_needed: bool,
     /// While it waits for approval: other runs' changes to its MCPs since its plan, newest first.
@@ -664,6 +670,8 @@ impl Loaded {
             created_at_us: run.created_at_us,
             ended_at_us: run.ended_at_us,
             cant_fix: evidence::cannot_act(&run.state, run.plan.as_deref()),
+            plans_refused: evidence::no_fix(&run.state, run.plan.as_deref())
+                == evidence::NoFix::PlansRefused,
             no_longer_needed: evidence::no_longer_needed(
                 &run.state,
                 run.chosen_option_id.as_deref(),
@@ -1023,7 +1031,7 @@ impl Loaded {
             system_summary: evidence::system_summary(
                 &self.steps,
                 run.prior_verdict.as_deref(),
-                evidence::cannot_act(&run.state, run.plan.as_deref()),
+                evidence::no_fix(&run.state, run.plan.as_deref()),
             ),
             explanation: run.outcome_explanation.clone(),
             error: run.error.clone(),
@@ -1051,7 +1059,8 @@ impl Loaded {
                 return empty(version);
             }
         };
-        let tool_log = decode_run(&prefix.events).tool_log;
+        let classes = org_tool_classes(&run.org).await;
+        let tool_log = decode_run_with(&prefix.events, &classes).tool_log;
         let turns = ai_chat_turns::list_for_session(&run.org, &session.session_id)
             .await
             .unwrap_or_else(|e| {
@@ -1317,6 +1326,8 @@ fn run_row(
         trigger: trigger_of(&run),
         connections: run_connections(&run, current),
         cant_fix: evidence::cannot_act(&run.state, run.plan.as_deref()),
+        plans_refused: evidence::no_fix(&run.state, run.plan.as_deref())
+            == evidence::NoFix::PlansRefused,
         no_longer_needed: evidence::no_longer_needed(
             &run.state,
             run.chosen_option_id.as_deref(),

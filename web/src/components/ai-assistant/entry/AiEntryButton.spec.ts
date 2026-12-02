@@ -303,6 +303,9 @@ describe("AiEntryButton appearances", () => {
     });
     const item = document.body.querySelector<HTMLElement>('[data-test="ai-entry-log-row-explain"]');
     expect(item?.getAttribute("role")).toBe("menuitem");
+    expect(item?.querySelector("[class*='text-ai-accent']")).toBeNull();
+    expect(item?.querySelector('[data-test="tooltip"]')).toBeNull();
+    expect(document.body.querySelector('[data-test="ai-entry-log-row-explain-reason"]')).toBeNull();
     item?.click();
     await flushPromises();
     expect(openAssistant).toHaveBeenCalledTimes(1);
@@ -343,6 +346,23 @@ describe("AiEntryButton appearances", () => {
     await button.trigger("click");
     await vi.waitFor(() => expect(openAssistant).toHaveBeenCalled());
     expect(lastCall()?.payload.text).toContain("Explain what changed in stream `app_logs`.");
+  });
+
+  it("menu-item: a state line such as the cost sits under the label, never in a tooltip", () => {
+    fake.current = fakeAssistant("available", { creditMode: "pay_as_you_go" });
+    const wrapper = mount(ODropdown, {
+      props: { open: true },
+      slots: {
+        trigger: () => h("button", "menu"),
+        default: () => h(AiEntryButton, { ...explain, appearance: "menu-item" }),
+      },
+      global: { plugins: [fakeRouter(), fakeVuex()], stubs: { OTooltip: TooltipStub } },
+      attachTo: document.body,
+    });
+    const reason = document.body.querySelector('[data-test="ai-entry-log-row-explain-reason"]');
+    expect(reason?.textContent).toBe("Uses 1 credit");
+    expect(document.body.querySelector('[data-test="tooltip"]')).toBeNull();
+    wrapper.unmount();
   });
 
   it("labels a multi-select door with the count plural", () => {
@@ -453,7 +473,7 @@ describe("AiEntryButton activation", () => {
     expect(onOpened.mock.calls[0][0]).toMatchObject({ ok: true });
   });
 
-  it("stages Add to chat into the current thread, and toasts Open only when no container shows", async () => {
+  it("stages Add to chat into the current thread and opens it, with no toast", async () => {
     openAssistant.mockImplementation(async () => ({
       ok: true,
       sid: "s1",
@@ -469,13 +489,9 @@ describe("AiEntryButton activation", () => {
       intent: "stage",
       entryVerb: "add_to_chat",
       thread: "current",
+      reveal: true,
     });
-    expect(toast).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: "Added to chat",
-        action: expect.objectContaining({ label: "Open" }),
-      }),
-    );
+    expect(toast).not.toHaveBeenCalled();
   });
 
   it("stages only the chips on Add: the Explain prompt and title never reach the open chat (`40` §4)", async () => {
@@ -612,6 +628,24 @@ describe("AiEntryButton In chat tick (DG-07 AC 6, 12, 13)", () => {
     store.removeChip(sid, row().id);
     await flushPromises();
     expect(el().text()).toContain("Add to chat");
+  });
+
+  it("says In chat only while that chat is open; closed, Add opens it again without a second chip", async () => {
+    const { wrapper, store } = setup({ ...add });
+    const sid = openSession(store);
+    stagingOpen(store, sid);
+    const el = () => door(wrapper, "ai-entry-log-row-add");
+    await el().trigger("click");
+    await flushPromises();
+    expect(el().text()).toContain("In chat");
+    store.close("escape");
+    await flushPromises();
+    expect(el().text()).toContain("Add to chat");
+    await el().trigger("click");
+    await flushPromises();
+    expect(openAssistant).toHaveBeenCalledTimes(2);
+    expect(lastCall()).toMatchObject({ reveal: true });
+    expect(store.state.sessions[sid].composer.chips).toHaveLength(1);
   });
 
   it("shows the tick after a remount for the same object, without building again (S7)", async () => {
@@ -825,17 +859,17 @@ describe("door registry (DG-12 AC 1)", () => {
 });
 
 describe("AiEntryButton reveal", () => {
-  it("passes reveal: true to openAssistant only when the prop is set", async () => {
-    const withReveal = setup({ ...add, reveal: true });
-    await door(withReveal.wrapper, "ai-entry-log-row-add").trigger("click");
+  it("passes reveal: true for Add to chat and never for a door that sends", async () => {
+    const adding = setup(add);
+    await door(adding.wrapper, "ai-entry-log-row-add").trigger("click");
     await flushPromises();
     expect(lastCall()).toMatchObject({ reveal: true });
-    withReveal.wrapper.unmount();
-    const without = setup(add);
-    await door(without.wrapper, "ai-entry-log-row-add").trigger("click");
+    adding.wrapper.unmount();
+    const explaining = setup();
+    await door(explaining.wrapper).trigger("click");
     await flushPromises();
     expect(lastCall()).not.toHaveProperty("reveal");
-    without.wrapper.unmount();
+    explaining.wrapper.unmount();
   });
 });
 

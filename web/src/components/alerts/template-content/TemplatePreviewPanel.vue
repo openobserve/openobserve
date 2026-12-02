@@ -71,12 +71,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
           <OSelect
             v-model="previewKind"
-            :label="t('alert_templates.previewKind')"
+            :label="t('alert_templates.previewAs')"
             :options="kindOptions"
             width="sm"
             :searchable="false"
             data-test="template-preview-panel-kind-select"
           />
+        </div>
+        <div class="text-text-secondary text-xs" data-test="template-preview-panel-preview-as-hint">
+          {{
+            limited
+              ? t("alert_templates.previewAsHintLimited")
+              : t("alert_templates.previewAsHintAll")
+          }}
         </div>
       </div>
       <div v-if="!forbidden" class="border-border-default flex flex-col gap-1 border-s ps-4">
@@ -162,18 +169,42 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="flex flex-wrap items-center gap-1"
       data-test="template-preview-panel-empty-variables-warning"
     >
-      <OTag
-        variant="warning-soft"
-        class="max-w-full leading-snug! wrap-anywhere whitespace-normal!"
+      <span
+        class="text-text-secondary text-xs wrap-anywhere"
+        role="status"
         data-test="template-preview-panel-empty-variables-chip"
       >
         {{
-          t("alert_templates.emptyVariables", {
-            kind: t(kindLabelKey(previewKind)),
-            names: emptyVariables.join(", "),
-          })
+          t(
+            "alert_templates.emptyVariablesSummary",
+            {
+              count: emptyVariables.length,
+              kind: t(kindLabelKey(previewKind)),
+              names: emptyVariablesText,
+            },
+            emptyVariables.length,
+          )
         }}
-      </OTag>
+      </span>
+      <OButton
+        v-if="emptyVariables.length > EMPTY_VARIABLES_SHOWN"
+        variant="ghost-primary"
+        size="xs"
+        data-test="template-preview-panel-empty-variables-toggle"
+        @click="showAllEmptyVariables = !showAllEmptyVariables"
+        >{{
+          showAllEmptyVariables ? t("alert_templates.showLess") : t("alert_templates.showAll")
+        }}</OButton
+      >
+    </div>
+
+    <div
+      v-if="previewKindNotUsed"
+      class="text-text-secondary text-xs"
+      role="status"
+      data-test="template-preview-panel-kind-not-used-note"
+    >
+      {{ t("alert_templates.previewKindNotUsedNote", { kind: t(kindLabelKey(previewKind)) }) }}
     </div>
 
     <OTabs
@@ -207,6 +238,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           v-if="previewModel"
           class="rounded-surface bg-surface-panel border-border-default flex flex-col gap-2 border p-3"
+          :class="slackBarStyle ? 'border-s-4' : ''"
+          :style="slackBarStyle"
           data-test="template-preview-panel-visual-card"
         >
           <!-- The card is a NORMALISED shape — the backend returns the same
@@ -386,6 +419,7 @@ import type { ContentSpec } from "./contentSpec";
 import {
   NOTIFICATION_KINDS,
   kindLabelKey,
+  kindsSkippingLimited,
   type NotificationKind,
   type VariableGroup,
 } from "@/utils/alerts/notificationKinds";
@@ -441,19 +475,27 @@ interface PreviewResponseData {
   /** Variables the draft uses that render blank in the previewed kind's sample. */
   empty_variables?: string[];
   variable_groups?: VariableGroup[];
+  /** Each variable's value for the previewed kind; absent from an older server. */
+  variable_samples?: Record<string, string>;
+  /** The same samples for every kind; absent from an older server. */
+  variable_samples_by_kind?: Record<string, Record<string, string>>;
 }
 
 const props = withDefaults(
   defineProps<{
     spec: ContentSpec;
-    /** The kinds the template applies to; [] previews as any of the six. */
-    kinds?: NotificationKind[];
+    /** The stored kinds of a template limited to some kinds; [] when it serves every kind. */
+    limitedKinds?: NotificationKind[];
+    /** The first "Preview as" kind, for example from an override picker link. */
+    initialKind?: NotificationKind;
   }>(),
-  { kinds: () => [] },
+  { limitedKinds: () => [], initialKind: "alert" },
 );
 
 const emit = defineEmits<{
   (e: "variable-groups", groups: VariableGroup[]): void;
+  (e: "variable-samples", samples: Record<string, string> | null): void;
+  (e: "variable-samples-by-kind", samples: Record<string, Record<string, string>> | null): void;
   (e: "kind-change", kind: NotificationKind): void;
 }>();
 
@@ -512,18 +554,36 @@ const fidelityNote = computed(() => {
   }
 });
 
+const limited = computed(() => props.limitedKinds.length > 0);
+// Kinds whose sends skip this template; alerts always use the destination template.
+const skippedKinds = computed(() => kindsSkippingLimited(props.limitedKinds));
+// Every kind, also for a limited template: alerts still send it, and a user previews before widening.
 const kindOptions = computed(() =>
-  (props.kinds.length ? props.kinds : [...NOTIFICATION_KINDS]).map((kind) => ({
-    label: t(kindLabelKey(kind)),
+  NOTIFICATION_KINDS.map((kind) => ({
+    label: skippedKinds.value.includes(kind)
+      ? t("alert_templates.previewKindNotUsed", { kind: t(kindLabelKey(kind)) })
+      : t(kindLabelKey(kind)),
     value: kind,
   })),
 );
-const previewKind = ref<NotificationKind>(kindOptions.value[0].value);
-// The select lists only the selected kinds, so a removed kind falls back to the first.
-watch(kindOptions, (options) => {
-  if (!options.some((o) => o.value === previewKind.value)) previewKind.value = options[0].value;
-});
-watch(previewKind, (kind) => emit("kind-change", kind), { immediate: true });
+const previewKind = ref<NotificationKind>(props.initialKind);
+const previewKindNotUsed = computed(() => skippedKinds.value.includes(previewKind.value));
+// Samples the parent holds from an earlier kind or mount would be labelled with this kind.
+watch(
+  previewKind,
+  (kind) => {
+    emit("kind-change", kind);
+    emit("variable-samples", null);
+    emit("variable-samples-by-kind", null);
+  },
+  { immediate: true },
+);
+watch(
+  () => props.initialKind,
+  (kind) => {
+    previewKind.value = kind;
+  },
+);
 
 // Each kind's own severity words, sent as the level the backend sample renders with.
 const severityOptions = computed(() => {
@@ -575,7 +635,27 @@ const forbidden = ref(false);
 
 const previewModel = computed(() => previewData.value?.preview_model ?? null);
 const unknownVariables = computed(() => previewData.value?.unknown_variables ?? []);
-const emptyVariables = computed(() => previewData.value?.empty_variables ?? []);
+// The kind the shown response was rendered for; its empty variables say nothing about another kind.
+const previewDataKind = ref<NotificationKind | null>(null);
+const emptyVariables = computed(() =>
+  previewDataKind.value === previewKind.value ? (previewData.value?.empty_variables ?? []) : [],
+);
+// Only a Slack message carries the severity as a color bar.
+const slackBarStyle = computed(() =>
+  channel.value === "slack" && previewModel.value?.color
+    ? { borderInlineStartColor: previewModel.value.color }
+    : undefined,
+);
+const EMPTY_VARIABLES_SHOWN = 2;
+const showAllEmptyVariables = ref(false);
+const emptyVariablesText = computed(() => {
+  const names = emptyVariables.value;
+  if (showAllEmptyVariables.value || names.length <= EMPTY_VARIABLES_SHOWN) return names.join(", ");
+  return t("alert_templates.emptyVariablesMore", {
+    names: names.slice(0, EMPTY_VARIABLES_SHOWN).join(", "),
+    count: names.length - EMPTY_VARIABLES_SHOWN,
+  });
+});
 
 const sanitizedBodyHtml = computed(() =>
   previewModel.value ? DOMPurify.sanitize(previewModel.value.body_html) : "",
@@ -641,6 +721,7 @@ let requestSeq = 0;
 
 const fetchPreview = async () => {
   const seq = ++requestSeq;
+  const kind = previewKind.value;
   isLoading.value = true;
   try {
     const response = await templateService.preview({
@@ -649,16 +730,19 @@ const fetchPreview = async () => {
         definition: props.spec,
         channel: channel.value,
         severity: requestSeverity(),
-        kind: previewKind.value,
+        kind,
       },
     });
     if (seq !== requestSeq) return; // superseded by a newer request
     previewData.value = response.data as PreviewResponseData;
+    previewDataKind.value = kind;
     previewError.value = null;
     forbidden.value = false;
     if (previewData.value.variable_groups) {
       emit("variable-groups", previewData.value.variable_groups);
     }
+    emit("variable-samples", previewData.value.variable_samples ?? null);
+    emit("variable-samples-by-kind", previewData.value.variable_samples_by_kind ?? null);
   } catch (err: any) {
     if (seq !== requestSeq) return;
     if (err?.response?.status === 403) {
@@ -682,6 +766,10 @@ const schedulePreview = () => {
 
 watch(() => props.spec, schedulePreview, { deep: true, immediate: true });
 watch([channel, severity, previewKind], schedulePreview);
+// A preview still in flight for the last kind must not land its samples on the new one.
+watch(previewKind, () => {
+  requestSeq++;
+});
 
 onBeforeUnmount(() => {
   if (debounceTimer) clearTimeout(debounceTimer);

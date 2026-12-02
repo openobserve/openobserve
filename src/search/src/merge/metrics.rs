@@ -828,7 +828,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn invalid_series_identity_fails_merge() {
+    async fn invalid_series_identity_keeps_source_without_index() {
         let mut fields = block_schema(None, false).fields().to_vec();
         fields.push(Arc::new(Field::new("zone", DataType::Utf8, false)));
         let schema = Arc::new(Schema::new(fields));
@@ -849,11 +849,18 @@ mod tests {
         for format in [FileFormat::Parquet, FileFormat::Vortex] {
             let mut output = block_output();
             output.file_format = format;
-            let error = produce(&schema, vec![batch.slice(0, 1), batch.slice(1, 5)], output)
+            let file = produce(&schema, vec![batch.slice(0, 1), batch.slice(1, 5)], output)
                 .await
-                .err()
-                .expect("invalid series identity must fail the merge");
-            assert!(error.to_string().contains("identity label changes"));
+                .unwrap()
+                .remove(0);
+            assert!(matches!(file, MergedFile::MetricsIndexedNoIndex { .. }));
+            let (data, meta, path) = file.into_upload_parts().await.unwrap();
+            assert!(path.is_none());
+            assert_eq!(
+                sample_rows_for(format, bytes::Bytes::from(data)).await,
+                rows
+            );
+            assert_eq!(meta.records, 6);
         }
     }
 

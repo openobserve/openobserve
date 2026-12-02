@@ -18,6 +18,7 @@ import type { I18nKey, I18nText, TranslateFn } from "@/types/i18n";
 import { sqlStreamOf } from "@/utils/assistant/explorerRoutes";
 
 import { DEFAULT_AGENT, agentIdOf, agentName } from "./agents";
+import { isVendorLabel } from "./vendorTools";
 import {
   ERROR_LEDGER,
   isAssistantErrorCode,
@@ -333,8 +334,9 @@ export function stepDoneLabel(tool: string): { key: I18nKey; params: Record<stri
     : { key: "assistant.steps.step.ranTool", params: { tool: toolWords(tool) } };
 }
 
-/** A tool name as words, so no row reads a raw identifier: "o2_GetAlertHistory" is "get alert history". */
+/** A tool name as words: "o2_GetAlertHistory" is "get alert history"; a toolset's `toolset · tool` stays as named. */
 export function toolWords(tool: string): string {
+  if (isVendorLabel(tool)) return tool;
   return tool
     .replace(/^o2_/, "")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -474,6 +476,10 @@ export function errorTitle(
   if (copy.t && error.handoffFrom)
     params.fromAgent = agentName(agentIdOf(error.handoffFrom) ?? DEFAULT_AGENT, copy.t);
   if (error.limit !== undefined) params.n = error.limit;
+  if (error.code === "run_limit_member" && error.waitingApprovals) {
+    params.n = error.waitingApprovals;
+    return { key: "assistant.error.run_limit_member.titleWaiting", params };
+  }
   // A `retry_after` countdown is on the button, so the title gives no estimate of its own.
   if (error.code === "rate_limited" && error.retryAfterMs)
     return { key: "assistant.error.rate_limited.titleTimed", params };

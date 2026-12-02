@@ -270,7 +270,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <!-- AI ASSISTANT: leads the utility-icon cluster; a license that lacks it shows the lock. -->
           <OButton
             v-if="aiLicenseLocked"
-            variant="ghost"
+            variant="ai-subtle"
             size="icon-toolbar"
             @click="openLockedAiAssistant"
             data-test="menu-link-ai-locked"
