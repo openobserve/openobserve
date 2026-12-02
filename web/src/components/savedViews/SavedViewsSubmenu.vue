@@ -58,26 +58,10 @@ const onRootKeydown = (event: KeyboardEvent) => {
   }
 };
 
-const favoriteCount = computed(
-  () => props.views.filter((view) => props.favoriteIds.includes(view.view_id)).length,
+// A bare count keeps the row, and so the menu, the same width before and after the views load.
+const summary = computed(() =>
+  props.loading && !props.views.length ? raw("–") : raw(String(props.views.length)),
 );
-
-const summary = computed(() => {
-  if (props.loading && !props.views.length) return raw("");
-  if (!props.views.length) return t("search.savedViewsEmpty");
-  const views = t(
-    "search.savedViewsSummaryViews",
-    { count: props.views.length },
-    props.views.length,
-  );
-  if (!favoriteCount.value) return views;
-  const favorites = t(
-    "search.savedViewsSummaryFavorites",
-    { count: favoriteCount.value },
-    favoriteCount.value,
-  );
-  return t("search.savedViewsSummary", { views, favorites });
-});
 </script>
 
 <template>

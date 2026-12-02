@@ -560,7 +560,7 @@
   width: 0.875rem;
   height: 0.875rem;
 }
-/* A quick-mode field's filled dot is a mid-tone accent (3:1 or better), so a column of them stays quieter than the field names. */
+/* A quick-mode field's filled mark is a mid-tone accent (3:1 or better), so a column of them stays quieter than the field names. */
 :root:not(.dark) [data-test^="log-search-index-list-interesting-"].opacity-100 {
   --color-selected-fg: color-mix(in srgb, var(--color-accent) 88%, var(--selected-base));
 }
@@ -673,32 +673,40 @@
 :root:not(.dark) [data-test="sidebar"] a[aria-current="page"] :is(span, svg) {
   color: var(--color-text-heading);
 }
-/* The selected row of a vertical tab list (folders) matches a selected field row: near-black ink, medium weight. */
+/* Sub-menu glyphs take the nav's ink and the same thin stroke, so a section rail's thin outline icons do not read lighter than the main navigation's. */
+:root:not(.dark) [role="tablist"][aria-orientation="vertical"] [role="tab"] .o-tab__icon {
+  color: var(--color-text-body);
+}
+:root:not(.dark)
+  [role="tablist"][aria-orientation="vertical"]
+  [role="tab"]
+  .o-tab__icon
+  path[fill="currentColor"] {
+  stroke: currentColor;
+  /* eslint-disable-next-line local/no-hardcoded-px -- icon stroke width */
+  stroke-width: 0.75px;
+  stroke-linejoin: round;
+}
+/* The selected row of every vertical tab list (section rails, folders) reads like the selected nav row: near-black ink, semibold. */
 :root:not(.dark) [role="tablist"][aria-orientation="vertical"] [role="tab"][aria-selected="true"] {
   --color-text-body: var(--color-text-heading);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
 }
 :root:not(.dark) [data-test="sidebar"] a[aria-current="page"] span {
   font-weight: var(--font-semibold);
 }
 
-/* The hover strip hides with visibility, not display: a tooltip on one of its buttons measures a zero-size trigger the moment display is none and jumps to the top-left corner while it fades out. */
-:root .o-field-row .o-field-row__actions {
-  display: flex;
-  visibility: hidden;
-}
-:root .o-field-row:is(:hover, :focus-within) .o-field-row__actions {
-  visibility: visible;
-}
-@media (max-width: 47.99rem) {
-  :root .o-field-row .o-field-row__actions {
-    visibility: visible;
-  }
-}
-/* Every field list shares this: the row pins --field-row-bg to a translucent tint, so the strip paints its own opaque twin. */
-:root:not(.dark) .o-field-row .o-field-row__actions {
+/* The strip paints its own opaque fill only while it shows, so the trailing quick-mode "i" stays visible and clear at rest. */
+:root:not(.dark) .o-field-row:is(:hover, :focus-within) .o-field-row__actions,
+:root:not(.dark) .o-field-row .o-field-row__actions.opacity-0 {
   background: var(--color-surface-hover);
   padding-inline-start: 0.25rem;
+}
+@media (max-width: 47.99rem) {
+  :root:not(.dark) .o-field-row .o-field-row__actions {
+    background: var(--color-surface-hover);
+    padding-inline-start: 0.25rem;
+  }
 }
 /* The collapsible trigger under a field row paints its own accent hover; the row owns its fill, so the trigger stays clear and a translucent selected fill is not tinted by it. */
 :root:not(.dark) .field-expansion-item {

@@ -543,6 +543,7 @@ export function useLogsHighlighter(t: TranslateFn) {
           classes.push("log-highlighted");
         } else {
           classes.push(`log-${semanticType}`);
+          if (semanticType === "status-code") classes.push(`log-status-${text.trim().charAt(0)}xx`);
         }
 
         const content = part.isHighlighted

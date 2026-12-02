@@ -159,7 +159,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <div
               :class="
-                pageCardClasses(!!(store.state.kioskMode || store.state.printMode === true), isDark)
+                pageCardClasses(!!store.state.kioskMode || store.state.printMode === true, isDark)
               "
             >
               <HomeReturnBar v-if="!store.state.kioskMode" />
@@ -1852,7 +1852,11 @@ export default defineComponent({
 
     const mainPanelClasses = computed(() => [
       "min-w-0 flex-1 outline-none",
-      store.state.kioskMode || store.state.printMode === true ? "" : "pe-2 pb-2 max-md:pe-0",
+      store.state.kioskMode || store.state.printMode === true
+        ? ""
+        : focusMode.value
+          ? "px-2 pb-2 max-md:px-0"
+          : "pe-2 pb-2 max-md:pe-0",
     ]);
 
     const openPredefinedThemes = () => {

@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="autoresolve-saved-page"
   >
     <template #title-trail>
-      <BetaBadge stage="alpha" />
+      <OBetaBadge stage="alpha" />
     </template>
     <template v-if="saved && !editing" #actions>
       <OButton
@@ -272,7 +272,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
 import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
-import BetaBadge from "@/components/common/BetaBadge.vue";
+import OBetaBadge from "@/lib/core/Badge/OBetaBadge.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import AutoResolveRemovedConnection from "@/components/autoresolve/AutoResolveRemovedConnection.vue";
 import AutoResolveRunsTable from "@/components/autoresolve/AutoResolveRunsTable.vue";

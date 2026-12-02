@@ -29,8 +29,8 @@
 :root:not(.dark) .log-key {
   font-weight: 500;
 }
-:root :is(.log-number, .log-boolean, .log-file-size),
-:root.dark :is(.log-number, .log-boolean, .log-file-size) {
+:root :is(.log-number, .log-boolean),
+:root.dark :is(.log-number, .log-boolean) {
   color: var(--log-syntax-accent);
 }
 :root :is(.log-null, .log-separator, .log-object-brace),
@@ -43,21 +43,26 @@
 :root.dark :is(.log-string, .log-object-value, .log-array-value) {
   color: var(--log-syntax-value);
 }
+/* Semantic values keep full-strength hues so URLs, IPs, status codes and the like stand out of a log line. */
 :root {
-  --log-syntax-method: color-mix(in srgb, #7e3fc4 55%, var(--log-syntax-value));
-  --log-syntax-path: color-mix(in srgb, #4338ca 55%, var(--log-syntax-value));
-  --log-syntax-ip: color-mix(in srgb, #a3620a 55%, var(--log-syntax-value));
-  --log-syntax-email: color-mix(in srgb, #b0337a 55%, var(--log-syntax-value));
-  --log-syntax-uuid: color-mix(in srgb, #0e7490 55%, var(--log-syntax-value));
-  --log-syntax-time: color-mix(in srgb, #5b6478 55%, var(--log-syntax-value));
+  --log-syntax-method: #2e7d32;
+  --log-syntax-path: #4338ca;
+  --log-syntax-url: #1d4ed8;
+  --log-syntax-ip: #b45309;
+  --log-syntax-email: #9333ea;
+  --log-syntax-uuid: #047857;
+  --log-syntax-time: #2563eb;
+  --log-syntax-size: #2563eb;
 }
 :root.dark {
-  --log-syntax-method: color-mix(in srgb, #c9a7f5 55%, var(--log-syntax-value));
-  --log-syntax-path: color-mix(in srgb, #a9b6f7 55%, var(--log-syntax-value));
-  --log-syntax-ip: color-mix(in srgb, #e8c372 55%, var(--log-syntax-value));
-  --log-syntax-email: color-mix(in srgb, #f0a6cf 55%, var(--log-syntax-value));
-  --log-syntax-uuid: color-mix(in srgb, #86cfe0 55%, var(--log-syntax-value));
-  --log-syntax-time: color-mix(in srgb, #a8aec0 55%, var(--log-syntax-value));
+  --log-syntax-method: #66bb6a;
+  --log-syntax-path: #bae6fd;
+  --log-syntax-url: #93c5fd;
+  --log-syntax-ip: #fcd34d;
+  --log-syntax-email: #c4b5fd;
+  --log-syntax-uuid: #6ee7b7;
+  --log-syntax-time: #60a5fa;
+  --log-syntax-size: #60a5fa;
 }
 :root .log-http-method,
 :root.dark .log-http-method {
@@ -67,9 +72,13 @@
 :root.dark .log-status-code {
   color: var(--log-syntax-accent);
 }
-:root :is(.log-path, .log-url),
-:root.dark :is(.log-path, .log-url) {
+:root .log-path,
+:root.dark .log-path {
   color: var(--log-syntax-path);
+}
+:root .log-url,
+:root.dark .log-url {
+  color: var(--log-syntax-url);
 }
 :root .log-ip,
 :root.dark .log-ip {
@@ -86,6 +95,10 @@
 :root .log-timestamp,
 :root.dark .log-timestamp {
   color: var(--log-syntax-time);
+}
+:root .log-file-size,
+:root.dark .log-file-size {
+  color: var(--log-syntax-size);
 }
 
 /* Light log values a softer near-black (10.4:1) so navy keys and values read as two calm tones. */
@@ -148,9 +161,15 @@
   color: inherit;
 }
 
-/* 2xx and 3xx status codes take the calm accent; 4xx and 5xx take warning and error. */
+/* Status codes: 2xx success, 3xx blue, 4xx warning, 5xx error; other codes keep the accent. */
 :root .log-cell-html .log-status-code {
   color: var(--log-syntax-accent);
+}
+:root .log-cell-html .log-status-2xx {
+  color: var(--color-status-success-text);
+}
+:root .log-cell-html .log-status-3xx {
+  color: var(--log-syntax-url);
 }
 :root .log-cell-html .log-status-4xx {
   color: var(--color-log-severity-warning-text);

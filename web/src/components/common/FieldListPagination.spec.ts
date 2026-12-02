@@ -50,7 +50,7 @@ describe("FieldListPagination", () => {
 
   it("prefixes every control id with the page's prefix", () => {
     wrapper = mount(FieldListPagination, {
-      props: { ...BASE, dataTestPrefix: "traces-page", pagesNumber: 2, isLastPage: false },
+      props: { ...BASE, dataTestPrefix: "traces-page", pagesNumber: 4, isLastPage: false },
     });
     expect(
       wrapper.find('[data-test="traces-page-fields-list-pagination-lastpage-button"]').exists(),

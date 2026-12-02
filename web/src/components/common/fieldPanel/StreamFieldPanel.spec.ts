@@ -233,11 +233,12 @@ describe("StreamFieldPanel", () => {
     expect(chevron("alpha").exists()).toBe(false);
   });
 
-  it("shows the type icon on every row", () => {
+  it("shows no type icon before the field name", () => {
     wrapper = mountPanel();
+    expect(wrapper.find('[data-test="logs-field-list-item-alpha"]').exists()).toBe(true);
     expect(
       wrapper.find('[data-test="logs-field-list-item-alpha"] .text-field-list-label-icon').exists(),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("opens a field through the source when its row is clicked", async () => {
@@ -358,7 +359,7 @@ describe("StreamFieldPanel", () => {
       false,
     );
     expect(wrapper.find('[data-test="o-field-list-row-beta"]').html()).toContain(
-      "bg-field-list-row-hover-bg!",
+      "bg-field-list-row-selected-bg!",
     );
   });
 
@@ -976,7 +977,7 @@ describe("StreamFieldPanel", () => {
     const chip = wrapper.find('[data-test="chip-b"]');
     expect(chip.attributes("disabled")).toBeUndefined();
     expect(chip.attributes("aria-disabled")).toBe("true");
-    expect(chip.classes()).toContain("text-text-disabled");
+    expect(chip.classes()).toContain("opacity-50");
     expect(chip.findComponent({ name: "OTooltip" }).props("content")).toBe(
       "Breakdown is full for this chart",
     );

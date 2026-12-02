@@ -28,7 +28,7 @@
         :data-test="`field-panel-row-chevron-${field.name}`"
       />
     </span>
-    <OFieldLabel :field="field" show-type-icon :data-test="rowTestIds.label" />
+    <OFieldLabel :field="field" :data-test="rowTestIds.label" />
     <template v-if="hasActions" #actions>
       <OButton
         v-if="showAddFilter"
@@ -108,11 +108,17 @@
           :data-test="`log-search-index-list-interesting-${field.name}-field-btn`"
           variant="ghost-neutral"
           size="icon"
-          class="gap-0!"
+          :class="[
+            'gap-0!',
+            field.isInterestingField ? 'text-selected-fg! opacity-100' : 'text-text-secondary',
+          ]"
           :aria-label="interestingLabel"
           @click.stop="emit('toggle-interesting', field)"
         >
-          <OIcon :name="field.isInterestingField ? 'info-filled' : 'info-outline'" size="sm" />
+          <OIcon
+            :name="field.isInterestingField ? 'check-circle-filled' : 'info-outline'"
+            size="sm"
+          />
           <OTooltip :content="interestingLabel" />
         </OButton>
       </span>

@@ -768,7 +768,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="ai-subtle"
           size="icon-toolbar"
           :aria-label="t('search.aiModeIconAlt')"
-          class="rounded-default absolute! top-0.75 right-1 z-51 size-7! min-h-7! min-w-7!"
+          class="rounded-default absolute! top-0.75 right-1 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5!"
           @click="openAiFromBuilder"
         >
           <AssistantSpark :size="16" />
@@ -1276,7 +1276,7 @@ export default defineComponent({
       () => filterBuilderOn.value && !searchObj.meta.sqlMode && !nlpMode.value,
     );
     // The AI button holds the corner slot in both modes: QueryEditor's own, or the builder's copy.
-    const filterBuilderToggleRight = computed(() => (isAiEnabled.value ? "2.25rem" : "0.25rem"));
+    const filterBuilderToggleRight = computed(() => (isAiEnabled.value ? "2.375rem" : "0.25rem"));
     const aiAccess = computed(() =>
       checkFeatureAccess("aiAssistant", buildFeatureGateContext(store.state.zoConfig)),
     );

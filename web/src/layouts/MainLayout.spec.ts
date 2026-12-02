@@ -1873,7 +1873,6 @@ describe("MainLayout — actions row", () => {
         stubs: {
           AppHeader: { setup: () => () => h("div", { "data-test": "app-header-stub" }) },
           OSidebar: true,
-          O2AIChat: true,
           WebinarBanner: true,
           AnnouncementBanner: true,
           ShortcutCheatsheet: true,

@@ -125,7 +125,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { useAiIcon } from "@/composables/useAiIcon";
 import { computed } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useRouter } from "vue-router";
@@ -147,7 +146,6 @@ defineSlots<{
   "ai-door"?(): unknown;
 }>();
 
-const { aiIconSrc } = useAiIcon();
 const { t } = useI18nTyped();
 const router = useRouter();
 const store = useStore();

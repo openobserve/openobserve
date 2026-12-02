@@ -222,7 +222,7 @@ describe("SavedViewsMenu", () => {
 });
 
 describe("SavedViewsSubmenu", () => {
-  it("summarises views and favorites on the trigger", async () => {
+  it("shows only the view count on the trigger", async () => {
     wrapper = mount(ODropdown, {
       attachTo: document.body,
       props: { open: true },
@@ -241,10 +241,10 @@ describe("SavedViewsSubmenu", () => {
     await flushPromises();
     const text = el("sv-trigger")?.textContent ?? "";
     expect(text).toContain("Saved Views");
-    expect(text).toContain("3 views, 2 favorites");
+    expect(el("sv-trigger-reason")?.textContent?.trim()).toBe("3");
   });
 
-  it("omits the favorites part when there are none and handles no views", async () => {
+  it("counts one view and no views without any message", async () => {
     wrapper = mount(ODropdown, {
       attachTo: document.body,
       props: { open: true },
@@ -268,12 +268,12 @@ describe("SavedViewsSubmenu", () => {
       },
     });
     await flushPromises();
-    expect(el("one-trigger")?.textContent).toContain("1 view");
-    expect(el("one-trigger")?.textContent).not.toContain("favorite");
-    expect(el("none-trigger")?.textContent).toContain("No saved views yet");
+    expect(el("one-trigger-reason")?.textContent?.trim()).toBe("1");
+    expect(el("none-trigger-reason")?.textContent?.trim()).toBe("0");
+    expect(el("none-trigger")?.textContent).not.toContain("No saved views yet");
   });
 
-  it("shows no empty text on the trigger while loading", async () => {
+  it("shows a dash, not the empty text, on the trigger while loading", async () => {
     wrapper = mount(ODropdown, {
       attachTo: document.body,
       props: { open: true },
@@ -292,6 +292,7 @@ describe("SavedViewsSubmenu", () => {
     });
     await flushPromises();
     expect(el("ld-trigger")?.textContent).not.toContain("No saved views yet");
+    expect(el("ld-trigger-reason")?.textContent?.trim()).toBe("–");
   });
 
   const mountSubmenu = async (
