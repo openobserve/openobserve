@@ -261,6 +261,8 @@ async function handleAi(route, request, state) {
   if (/^\/api\/[^/]+\/re_patterns(\/built_in)?$/.test(p) && request.method() === "GET") return json(route, { patterns: [] }), true;
   // A page that closes mid-request rejects the fetch; that must not fail the test that already ended.
   if (p === "/config" || /^\/api\/[^/]+\/config$/.test(p)) return patchedConfig(route, request, state).catch(() => {}), true;
+  // On SSO builds a mocked AI 401 triggers a real refresh, which wipes the native login's cookie and logs the tab out.
+  if (p === "/config/dex_refresh") return json(route, { code: 401, message: "Unauthorized Access" }, 401), true;
   if (state.role !== "admin" && m === "POST" && /\/auth\/login$/.test(p)) return patchedLogin(route, request, state).catch(() => {}), true;
 
   if ((mt = p.match(/^\/api\/public\/ai_chats\/([^/]+)$/))) {
