@@ -13,8 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::sync::Arc;
+
 use ::search::datafusion::{
-    physical_optimizer::stream_aggregate::cache_point::streaming_cache_point,
+    context::{SearchContextBuilder, register_table},
+    physical_optimizer::stream_aggregate::cache_point::{
+        CachePoint, find_cache_point, has_time_dependent_function,
+    },
     physical_plan::streaming_aggs_exec::{
         files::{create_aggregation_cache_file_path, get_aggregation_cache_key_from_request},
         partition::{
@@ -25,7 +30,9 @@ use ::search::datafusion::{
     },
 };
 use config::{
-    TIMESTAMP_COL_NAME, ider,
+    TIMESTAMP_COL_NAME,
+    datafusion::request::Request,
+    ider,
     meta::{
         search::{
             CardinalityLevel, RawStreams, SearchPartitionRequest,
@@ -62,7 +69,7 @@ pub async fn agg_cache_group_by_fields(
     {
         return None;
     }
-    match streaming_cache_point(sql).await {
+    match plan_cache_point(sql).await {
         Ok(point) => point.map(|point| point.group_by_fields),
         Err(e) => {
             log::warn!("streaming aggregation admission could not plan the query: {e}");
@@ -299,6 +306,24 @@ pub async fn prepare_streaming_aggregate(
 }
 
 /// GROUP BY fields whose distinct counts size the aggregation cache chunks.
+/// Plans `sql` as a search would, to find where the aggregation cache can store slice state.
+async fn plan_cache_point(sql: &Sql) -> Result<Option<CachePoint>, Error> {
+    if sql.schemas.len() != 1 {
+        return Ok(None);
+    }
+    let sql = Arc::new(sql.clone());
+    let ctx = SearchContextBuilder::new()
+        .build(&Request::default(), &sql)
+        .await?;
+    register_table(&ctx, &sql).await?;
+    let plan = ctx.state().create_logical_plan(&sql.sql).await?;
+    if has_time_dependent_function(&plan) {
+        return Ok(None);
+    }
+    let physical_plan = ctx.state().create_physical_plan(&plan).await?;
+    Ok(find_cache_point(&physical_plan))
+}
+
 pub(crate) fn cardinality_fields(ctx: &PartitionSqlContext) -> Vec<String> {
     let mut fields = ctx.agg_cache_fields.clone().unwrap_or_default();
     // A chunk holds a bounded number of histogram buckets, not one per distinct _timestamp.

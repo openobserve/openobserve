@@ -15,26 +15,32 @@
 
 use std::sync::Arc;
 
-use config::datafusion::request::Request;
 use datafusion::{
-    common::{
-        Result,
-        tree_node::{TreeNode, TreeNodeRecursion},
-    },
+    common::tree_node::{TreeNode, TreeNodeRecursion},
+    datasource::source::DataSourceExec,
     logical_expr::{Expr, LogicalPlan, ScalarUDF, Volatility, expr::ScalarFunction},
     physical_expr::utils::collect_columns,
     physical_plan::{
         ExecutionPlan,
         aggregates::{AggregateExec, AggregateMode},
+        coalesce_partitions::CoalescePartitionsExec,
+        coop::CooperativeExec,
+        filter::FilterExec,
+        projection::ProjectionExec,
+        repartition::RepartitionExec,
+        sorts::sort::SortExec,
     },
-    prelude::SessionContext,
 };
 use hashbrown::HashSet;
-use infra::errors::Error;
 
-use crate::{
-    datafusion::context::{SearchContextBuilder, register_table},
-    sql::Sql,
+use crate::datafusion::{
+    distributed::remote_scan::remote_scan_exec::RemoteScanExec,
+    physical_plan::{
+        empty_exec::NewEmptyExec,
+        shared_subplan_exec::{
+            SharedSubplanExec, SharedSubplanMarkerExec, SharedSubplanReaderExec,
+        },
+    },
 };
 
 /// Stable builtins whose value depends on when the query runs, with their DataFusion aliases.
@@ -44,23 +50,6 @@ const TIME_DEPENDENT_FUNCTIONS: [&str; 5] = [
     "current_date",
     "today",
     "current_time",
-];
-const SCAN_LEAVES: [&str; 2] = ["NewEmptyExec", "DataSourceExec"];
-/// Single-input nodes that never combine rows, so a slice's state needs only its own rows.
-const ROW_WISE_NODES: [&str; 7] = [
-    "FilterExec",
-    "ProjectionExec",
-    "RepartitionExec",
-    "CoalescePartitionsExec",
-    "CoalesceBatchesExec",
-    "CooperativeExec",
-    "SortExec",
-];
-const PARTIAL_TO_FINAL_NODES: [&str; 4] = [
-    "RepartitionExec",
-    "CoalescePartitionsExec",
-    "CoalesceBatchesExec",
-    "RemoteScanExec",
 ];
 
 /// Where the aggregation cache stores per-slice state: `node` yields the Partial state that
@@ -72,80 +61,87 @@ pub struct CachePoint {
     pub group_by_fields: Vec<String>,
 }
 
+/// The role a node plays on the path from the scan up to the Final aggregate.
+enum NodeKind {
+    Scan,
+    /// Moves rows between partitions without combining them.
+    Exchange,
+    /// Filters, projects or sorts rows one input partition at a time.
+    RowWise,
+    RemoteScan,
+    Aggregate(AggregateMode),
+    Other,
+}
+
+impl NodeKind {
+    fn of(node: &Arc<dyn ExecutionPlan>) -> Self {
+        if let Some(aggregate) = node.downcast_ref::<AggregateExec>() {
+            Self::Aggregate(*aggregate.mode())
+        } else if is_scan(node) {
+            Self::Scan
+        } else if node.is::<RemoteScanExec>() {
+            Self::RemoteScan
+        } else if node.is::<RepartitionExec>() || node.is::<CoalescePartitionsExec>() {
+            Self::Exchange
+        } else if node.is::<FilterExec>()
+            || node.is::<ProjectionExec>()
+            || node.is::<CooperativeExec>()
+            || node.is::<SortExec>()
+        {
+            Self::RowWise
+        } else {
+            Self::Other
+        }
+    }
+
+    /// Whether a slice's output at this node depends only on that slice's rows.
+    fn is_slice_local(node: &Arc<dyn ExecutionPlan>) -> bool {
+        node.fetch().is_none()
+            && matches!(Self::of(node), Self::Scan | Self::Exchange | Self::RowWise)
+    }
+}
+
 /// The bottom-most Partial aggregate's cache point, when its state per time slice merges into the
 /// same result as one run over all slices.
 pub fn find_cache_point(plan: &Arc<dyn ExecutionPlan>) -> Option<CachePoint> {
-    let mut path = Vec::new();
     // A second scan above the Final would read only the current slice.
-    if !has_one_scan(plan) || !push_scan_path(plan, &mut path) {
+    if !has_one_scan(plan) {
         return None;
     }
-    let partial_idx = path
+    let path = scan_path(plan);
+    let mut upward = path
         .iter()
-        .rposition(|node| node.downcast_ref::<AggregateExec>().is_some())?;
-    if !path[partial_idx + 1..].iter().all(is_row_wise) {
-        return None;
-    }
-    let partial = path[partial_idx].downcast_ref::<AggregateExec>()?;
-    if partial.mode() != &AggregateMode::Partial {
-        return None;
-    }
-    let mut chain_top = &path[partial_idx];
+        .skip_while(|node| NodeKind::is_slice_local(node));
+    let partial_node = upward.next()?;
+    let partial = partial_node
+        .downcast_ref::<AggregateExec>()
+        .filter(|aggregate| aggregate.mode() == &AggregateMode::Partial)?;
+
+    let mut state_top = partial_node;
     let mut remote_scan = None;
-    for node in path[..partial_idx].iter().rev() {
-        match node
-            .downcast_ref::<AggregateExec>()
-            .map(AggregateExec::mode)
-        {
-            Some(AggregateMode::Final | AggregateMode::FinalPartitioned) => {
-                let final_aggregate = node.downcast_ref::<AggregateExec>()?.clone();
+    for node in upward {
+        match NodeKind::of(node) {
+            NodeKind::Aggregate(AggregateMode::Final | AggregateMode::FinalPartitioned) => {
                 return Some(CachePoint {
-                    node: Arc::clone(remote_scan.unwrap_or(chain_top)),
-                    final_aggregate: Arc::new(final_aggregate),
+                    node: Arc::clone(remote_scan.unwrap_or(state_top)),
+                    final_aggregate: Arc::new(node.downcast_ref::<AggregateExec>()?.clone()),
                     group_by_fields: group_by_fields(partial),
                 });
             }
-            Some(AggregateMode::PartialReduce) => chain_top = node,
-            Some(_) => return None,
-            None if node.name() == "RemoteScanExec" => {
+            NodeKind::Aggregate(AggregateMode::PartialReduce) => state_top = node,
+            NodeKind::RemoteScan => {
                 remote_scan.get_or_insert(node);
             }
-            None if PARTIAL_TO_FINAL_NODES.contains(&node.name()) => {}
-            None => return None,
+            NodeKind::Exchange => {}
+            _ => return None,
         }
     }
     None
 }
 
-/// The cache point of `sql` planned as a search plans it, or `None` when the aggregation cache
-/// must not serve it.
-pub async fn streaming_cache_point(sql: &Sql) -> Result<Option<CachePoint>, Error> {
-    if sql.schemas.len() != 1 {
-        return Ok(None);
-    }
-    let sql = Arc::new(sql.clone());
-    let ctx = SearchContextBuilder::new()
-        .build(&Request::default(), &sql)
-        .await?;
-    register_table(&ctx, &sql).await?;
-    Ok(plan_cache_point(&ctx, &sql.sql).await?)
-}
-
-pub(crate) async fn plan_cache_point(
-    ctx: &SessionContext,
-    sql: &str,
-) -> Result<Option<CachePoint>> {
-    // Checked before planning, since the optimizer folds now() into a literal.
-    let plan = ctx.state().create_logical_plan(sql).await?;
-    if has_time_dependent_function(&plan) {
-        return Ok(None);
-    }
-    let physical_plan = ctx.state().create_physical_plan(&plan).await?;
-    Ok(find_cache_point(&physical_plan))
-}
-
-// A volatile or clock-reading call makes a cached slice differ from a fresh run of it.
-fn has_time_dependent_function(plan: &LogicalPlan) -> bool {
+/// Whether `plan` calls a volatile or clock-reading function, which makes a cached slice differ
+/// from a fresh run. Check the unoptimized plan: the optimizer folds `now()` into a literal.
+pub fn has_time_dependent_function(plan: &LogicalPlan) -> bool {
     let mut found = false;
     let visited = plan.apply_with_subqueries(|node| {
         node.apply_expressions(|expr| {
@@ -173,7 +169,7 @@ fn is_time_dependent(func: &ScalarUDF) -> bool {
 }
 
 fn is_scan(node: &Arc<dyn ExecutionPlan>) -> bool {
-    SCAN_LEAVES.contains(&node.name()) && node.children().is_empty()
+    (node.is::<NewEmptyExec>() || node.is::<DataSourceExec>()) && node.children().is_empty()
 }
 
 // The rule runs before SharedSubplanRule, which merges copies the rule saw as separate scans.
@@ -182,28 +178,27 @@ fn has_one_scan(plan: &Arc<dyn ExecutionPlan>) -> bool {
     let mut shared = false;
     let _ = plan.apply(|node| {
         scans += usize::from(is_scan(node));
-        shared |= node.name().starts_with("SharedSubplan");
+        shared |= node.is::<SharedSubplanMarkerExec>()
+            || node.is::<SharedSubplanExec>()
+            || node.is::<SharedSubplanReaderExec>();
         Ok(TreeNodeRecursion::Continue)
     });
     scans == 1 && !shared
 }
 
-fn push_scan_path(node: &Arc<dyn ExecutionPlan>, path: &mut Vec<Arc<dyn ExecutionPlan>>) -> bool {
-    path.push(Arc::clone(node));
-    if is_scan(node)
-        || node
-            .children()
-            .into_iter()
-            .any(|child| push_scan_path(child, path))
-    {
-        return true;
+/// The nodes from the plan's only scan up to its root, scan first.
+fn scan_path(plan: &Arc<dyn ExecutionPlan>) -> Vec<Arc<dyn ExecutionPlan>> {
+    if is_scan(plan) {
+        return vec![Arc::clone(plan)];
     }
-    path.pop();
-    false
-}
-
-fn is_row_wise(node: &Arc<dyn ExecutionPlan>) -> bool {
-    node.fetch().is_none() && (is_scan(node) || ROW_WISE_NODES.contains(&node.name()))
+    for child in plan.children() {
+        let mut path = scan_path(child);
+        if !path.is_empty() {
+            path.push(Arc::clone(plan));
+            return path;
+        }
+    }
+    Vec::new()
 }
 
 fn group_by_fields(aggregate: &AggregateExec) -> Vec<String> {
@@ -221,19 +216,22 @@ fn group_by_fields(aggregate: &AggregateExec) -> Vec<String> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use arrow::{
         array::{Int64Array, RecordBatch, StringArray},
         util::pretty::pretty_format_batches,
     };
     use arrow_schema::{DataType, Field, Schema};
+    use config::datafusion::request::Request;
     use datafusion::{
         common::tree_node::Transformed,
         datasource::{MemTable, memory::MemorySourceConfig},
         physical_plan::collect,
+        prelude::SessionContext,
     };
 
     use super::*;
+    use crate::{datafusion::context::SearchContextBuilder, sql::Sql};
 
     // ── cache point ───────────────────────────────────────────────────────────
 
@@ -353,11 +351,17 @@ pub(super) mod tests {
         ctx
     }
 
+    /// Admits `sql` the way the partition stage does.
+    pub(crate) async fn plan_cache_point(ctx: &SessionContext, sql: &str) -> Option<CachePoint> {
+        let plan = ctx.state().create_logical_plan(sql).await.unwrap();
+        if has_time_dependent_function(&plan) {
+            return None;
+        }
+        find_cache_point(&ctx.state().create_physical_plan(&plan).await.unwrap())
+    }
+
     async fn admit(sql: &str) -> Option<CachePoint> {
-        let ctx = admission_ctx().await;
-        plan_cache_point(&ctx, sql)
-            .await
-            .unwrap_or_else(|e| panic!("{sql}: {e}"))
+        plan_cache_point(&admission_ctx().await, sql).await
     }
 
     const CTE_HAVING: &str = "WITH selected AS (SELECT histogram(_timestamp, '1 day') AS day, userid, \

@@ -379,7 +379,7 @@ mod tests {
         physical_optimizer::{
             context::{RemoteScanContext, StreamingAggregationContext},
             remote_scan::RemoteScanRule,
-            stream_aggregate::cache_point::plan_cache_point,
+            stream_aggregate::cache_point::tests::plan_cache_point,
         },
         physical_plan::streaming_aggs_exec::registry,
         udf::time::histogram,
@@ -869,7 +869,7 @@ mod tests {
         let partitions = ctx.state().config().target_partitions();
         let table = NewEmptyTable::new("t", every_rule_schema()).with_partitions(partitions);
         ctx.register_table("t", Arc::new(table)).unwrap();
-        plan_cache_point(&ctx, sql).await.unwrap().is_some()
+        plan_cache_point(&ctx, sql).await.is_some()
     }
 
     async fn plan_with_every_rule(
