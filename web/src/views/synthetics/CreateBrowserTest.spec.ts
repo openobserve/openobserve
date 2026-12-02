@@ -3881,3 +3881,66 @@ describe("CreateBrowserTest", () => {
     });
   });
 });
+
+// ── Playwright script mode (AC 62, 73, 74) ──────────────────────────────────
+
+describe("CreateBrowserTest script mode", () => {
+  let savedFlag: unknown;
+  beforeEach(async () => {
+    savedFlag = store.state.zoConfig?.synthetics_scripts_enabled;
+    store.state.zoConfig = { ...(store.state.zoConfig ?? {}), synthetics_scripts_enabled: true };
+    mockServiceGetLocations.mockResolvedValue({
+      data: {
+        locations: [],
+        browsers: [],
+        devices: [],
+        scripts: { enabled: true, can_author: true, runner_version: "1.62.1" },
+      },
+    });
+  });
+  afterEach(async () => {
+    store.state.zoConfig = {
+      ...(store.state.zoConfig ?? {}),
+      synthetics_scripts_enabled: savedFlag,
+    };
+    const config = (await import("@/aws-exports")).default as Record<string, unknown>;
+    config.isCloud = "false";
+  });
+
+  it("offers the mode choice, and Write script replaces Record in script mode", async () => {
+    const w = mountPage();
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-create-mode-toggle"]').exists()).toBe(true);
+    expect(w.find('[data-test="synthetics-create-record-btn"]').exists()).toBe(true);
+    await w.find('[data-test="synthetics-create-mode-script"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-create-script-continue-btn"]').exists()).toBe(true);
+    expect(w.find('[data-test="synthetics-create-record-btn"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("shows the scripts-off copy when the server flag is off", async () => {
+    store.state.zoConfig = { ...(store.state.zoConfig ?? {}), synthetics_scripts_enabled: false };
+    const w = mountPage();
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-create-scripts-off"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("shows no script mode on the Cloud build", async () => {
+    const config = (await import("@/aws-exports")).default as Record<string, unknown>;
+    config.isCloud = "true";
+    const w = mountPage();
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-create-mode-toggle"]').exists()).toBe(false);
+    expect(w.find('[data-test="synthetics-create-mode-script"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("shows the mode locked on a saved recorded check too (AC 62)", async () => {
+    const w = await mountValidEdit();
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-create-mode-locked"]').exists()).toBe(true);
+    w.unmount();
+  });
+});

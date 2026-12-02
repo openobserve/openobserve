@@ -274,7 +274,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div class="flex items-center gap-0.5" @click.stop>
         <!-- Enable/Pause toggle with per-row spinner -->
         <div
-          v-if="props.toggleLoadingMap[(row as any).id]"
+          v-if="!canToggle(row)"
+          class="h-8 w-7 max-md:hidden"
+          :data-test="`${dataTest}-toggle-hidden`"
+        />
+        <div
+          v-else-if="props.toggleLoadingMap[(row as any).id]"
           class="flex h-8 w-7 items-center justify-center max-md:hidden"
           :data-test="`${dataTest}-toggle-spinner`"
         >
@@ -363,6 +368,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
 
           <ODropdownItem
+            v-if="canToggle(row)"
             class="md:hidden"
             :disabled="!!props.toggleLoadingMap[(row as any).id]"
             :data-test="`${dataTest}-${(row as any).enabled ? 'pause' : 'enable'}-btn-menu`"
@@ -443,9 +449,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("synthetics.table.delete") }}
           </ODropdownItem>
 
-          <ODropdownSeparator />
+          <ODropdownSeparator v-if="canToggle(row)" />
 
           <ODropdownItem
+            v-if="canToggle(row)"
             :data-test="`${dataTest}-run-item`"
             :disabled="!!props.triggerLoadingMap[(row as any).id]"
             @select="emit('run', row)"
@@ -708,6 +715,8 @@ const props = withDefaults(
     currentPage?: number;
     sortBy?: string;
     sortOrder?: "asc" | "desc";
+    /** The Q1 permission. Without it a script check shows no Enable, Pause or Run now. */
+    canRunScripts?: boolean;
   }>(),
   {
     pageSize: 20,
@@ -723,6 +732,10 @@ const props = withDefaults(
     draftSavedAt: () => ({}),
   },
 );
+
+function canToggle(row: any): boolean {
+  return row?.browserMode !== "script" || props.canRunScripts;
+}
 
 function locationLabel(id: string): string {
   return props.locationNames[id] ?? id;

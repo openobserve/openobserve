@@ -55,6 +55,7 @@ import {
   foldEvidenceBundle,
   foldStepStream,
   mapRunLocationResult,
+  parseArtifactsWithheld,
 } from "./syntheticResultsSchema";
 
 /** Shim: the old mapKpi took one aggregate row; the tiles are now summed from
@@ -2017,5 +2018,75 @@ describe("confirm jobs in uptime", () => {
     expect(buildHistogramSql("m", "1 minute", false, false, undefined, false, true)).toContain(
       "trigger_type = 'confirm'",
     );
+  });
+});
+
+describe("Playwright script runs (AC 25, 69)", () => {
+  it("counts only unexpected outcomes as step failures once the stream has outcome", () => {
+    const sql = buildStepAggregateSql("chk", undefined, { hasOutcome: true });
+    expect(sql).toContain("outcome = 'unexpected'");
+    expect(sql).toContain("kind IN ('step', 'test')");
+    expect(buildStepDimensionSql("chk", undefined, { hasOutcome: true })).toContain(
+      "outcome = 'unexpected'",
+    );
+    expect(buildStepSparklineSql("chk", 10, undefined, { hasOutcome: true })).toContain("outcome");
+  });
+
+  it("never names outcome on a stream without it", () => {
+    for (const sql of [
+      buildStepAggregateSql("chk"),
+      buildStepDimensionSql("chk"),
+      buildStepSparklineSql("chk"),
+    ]) {
+      expect(sql).not.toContain("outcome");
+      expect(sql).toContain("kind = 'step'");
+    }
+  });
+
+  it("reads the script fields of a run and falls back when the stream lacks them", () => {
+    expect(buildRunDetailSql("chk", "r", "e", new Set(["run_id"]))).toContain("'' as stdout");
+    const detail = mapRunDetail({
+      ts: 1,
+      status: "failed",
+      runtime: "playwright-test",
+      runner_version: "1.62.1",
+      script_sha256: "abc",
+      stdout: "out",
+      stderr: "err",
+      stdout_truncated: true,
+      artifacts_withheld: "secret used",
+      last_attempt_steps: JSON.stringify([
+        { step_id: "t1", kind: "test", raw_status: "failed", outcome: "unexpected" },
+      ]),
+    });
+    expect(detail?.script).toMatchObject({
+      runnerVersion: "1.62.1",
+      sha256: "abc",
+      stdout: "out",
+      stderr: "err",
+      stdoutTruncated: true,
+      stderrTruncated: false,
+      artifactsWithheld: ["secret used"],
+    });
+    expect((detail?.lastAttemptSteps[0] as any).outcome).toBe("unexpected");
+    expect(mapRunDetail({ ts: 1, status: "passed" })?.script).toBeNull();
+  });
+
+  it("reads artifacts_withheld as an array of {kind, reason, detail} and tolerates old shapes", () => {
+    const list = [
+      { kind: "trace", reason: "redaction_incomplete", detail: "Secret seen in network body" },
+      { kind: "screenshot", reason: "secret_in_dom", detail: "" },
+    ];
+    expect(parseArtifactsWithheld(list)).toEqual(["Secret seen in network body", "secret_in_dom"]);
+    expect(parseArtifactsWithheld(JSON.stringify(list))).toEqual([
+      "Secret seen in network body",
+      "secret_in_dom",
+    ]);
+    expect(parseArtifactsWithheld("secret used")).toEqual(["secret used"]);
+    expect(parseArtifactsWithheld(true)).toEqual([]);
+    expect(parseArtifactsWithheld("true")).toEqual([]);
+    expect(parseArtifactsWithheld("[]")).toBeNull();
+    expect(parseArtifactsWithheld("")).toBeNull();
+    expect(parseArtifactsWithheld(null)).toBeNull();
   });
 });

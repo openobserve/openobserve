@@ -41,6 +41,7 @@ import {
   writeStepValue,
 } from "./writeOnly";
 import { useLocalTimezone } from "../storage";
+import { RUNTIME_PLAYWRIGHT_TEST } from "./playwrightScript";
 
 // ── Outbound: BrowserCheck → API payload ─────────────────────────────────────
 
@@ -122,10 +123,16 @@ export function buildCreateBrowserTestPayload(check: BrowserCheck): Record<strin
     tz_offset: _tz_offset,
     writeOnly: _writeOnly,
     replacedSlots: _replacedSlots,
+    script,
+    scriptRevision: _scriptRevision,
     ...rest
   } = check;
+  // The server ignores a body `script_revision`; dropping the read-only echo keeps the payload honest.
+  delete (rest as Record<string, unknown>).script_revision;
+  delete (rest as Record<string, unknown>).browser_mode;
 
   const { start, tz_offset: resolvedTzOffset } = computeStart(check);
+  const isScript = extras?.runtime === RUNTIME_PLAYWRIGHT_TEST || !!script;
 
   return {
     ...rest, // name, description, enabled, tags, locations
@@ -161,9 +168,11 @@ export function buildCreateBrowserTestPayload(check: BrowserCheck): Record<strin
       // and `steps_version` is now one of them. Steps are built field by field
       // rather than spread, for the same reason. A journey that cannot be built
       // throws here — the save gate is what stops it getting this far.
-      steps: buildV2Steps(journey).map((wire, i) =>
-        journey[i]?.valueSet ? { ...wire, value: writeStepValue(journey[i]) } : wire,
-      ),
+      steps: isScript
+        ? []
+        : buildV2Steps(journey).map((wire, i) =>
+            journey[i]?.valueSet ? { ...wire, value: writeStepValue(journey[i]) } : wire,
+          ),
       browser_devices: browserDevices ?? [{ browser: "chromium", device: "desktop" }],
       // Defaults apply on create only; on edit the stored values win.
       timeout_ms: extras?.timeout_ms ?? 30000,
@@ -171,47 +180,69 @@ export function buildCreateBrowserTestPayload(check: BrowserCheck): Record<strin
         journey_budget_ms: extras.journey_budget_ms,
       }),
       ...(extras?.test_id_attr !== undefined && { test_id_attr: extras.test_id_attr }),
-      ...(extras?.runtime !== undefined && { runtime: extras.runtime }),
+      ...(isScript
+        ? { runtime: RUNTIME_PLAYWRIGHT_TEST }
+        : extras?.runtime !== undefined && { runtime: extras.runtime }),
+      ...(isScript &&
+        script && {
+          script: {
+            filename: script.filename,
+            source: script.source,
+            grep: script.grep?.trim() ? script.grep : null,
+            env: [...script.env],
+            signature: script.signature ?? null,
+            signed_revision: script.signed_revision ?? null,
+          },
+        }),
       capture: {
         screenshot: capture?.screenshot ?? "on-fail",
-        trace: capture?.trace ?? "on-fail",
+        // A trace can hold session data, so a script check stores none unless asked.
+        trace: capture?.trace ?? (isScript ? "off" : "on-fail"),
         video: extras?.video ?? "off",
       },
-      ...(secrets?.length && {
-        secrets: secrets.map(({ id: _id, ...s }) => ({
-          ...s,
-          value: writeSlot(check, slotKey.browserSecret(s.name), s.value),
-        })),
-      }),
-      ...(headers?.length && {
-        headers: headers.map(({ id: _id, ...h }) => ({
-          ...h,
-          value: writeSlot(check, slotKey.header(h.key ?? (h as { name?: string }).name), h.value),
-        })),
-      }),
+      ...(!isScript &&
+        secrets?.length && {
+          secrets: secrets.map(({ id: _id, ...s }) => ({
+            ...s,
+            value: writeSlot(check, slotKey.browserSecret(s.name), s.value),
+          })),
+        }),
+      ...(!isScript &&
+        headers?.length && {
+          headers: headers.map(({ id: _id, ...h }) => ({
+            ...h,
+            value: writeSlot(
+              check,
+              slotKey.header(h.key ?? (h as { name?: string }).name),
+              h.value,
+            ),
+          })),
+        }),
     },
 
     // Cookies ride at the top level (like auth/variables) so the backend
     // encrypts their values at rest and injects them via _AUTH_COOKIES.
-    ...(cookies?.length && {
-      cookies: cookies.map(({ name, value, domain, path, secure }) => ({
-        name,
-        value: writeSlot(check, slotKey.cookie(name, domain), value),
-        domain,
-        ...(path !== undefined && { path }),
-        ...((secure !== undefined || cookieHasSecret(value)) && {
-          secure: cookieHasSecret(value) || !!secure,
-        }),
-      })),
-    }),
+    ...(!isScript &&
+      cookies?.length && {
+        cookies: cookies.map(({ name, value, domain, path, secure }) => ({
+          name,
+          value: writeSlot(check, slotKey.cookie(name, domain), value),
+          domain,
+          ...(path !== undefined && { path }),
+          ...((secure !== undefined || cookieHasSecret(value)) && {
+            secure: cookieHasSecret(value) || !!secure,
+          }),
+        })),
+      }),
 
-    ...(auth && {
-      auth: {
-        type: auth.type,
-        username: auth.username,
-        password: writeSlot(check, slotKey.authPassword(), auth.password),
-      },
-    }),
+    ...(!isScript &&
+      auth && {
+        auth: {
+          type: auth.type,
+          username: auth.username,
+          password: writeSlot(check, slotKey.authPassword(), auth.password),
+        },
+      }),
   };
 }
 
@@ -431,6 +462,8 @@ export function mapResponseToBrowserCheck(data: Record<string, unknown>): Browse
     start,
     auth: apiAuth,
     cookies: apiCookies,
+    script_revision,
+    browser_mode: _browserMode,
     ...rest
   } = data as any;
   const writeOnly: Record<string, WriteOnlyMeta> = {};
@@ -468,6 +501,14 @@ export function mapResponseToBrowserCheck(data: Record<string, unknown>): Browse
 
     // Allowlisted pick (not a spread of `config`, which can hold secrets).
     browserConfigExtras: pickBrowserConfigExtras(config),
+    ...(config?.script && { script: mapScript(config.script) }),
+    ...(script_revision && {
+      scriptRevision: {
+        updated_by: String(script_revision.updated_by ?? ""),
+        updated_at: Number(script_revision.updated_at ?? 0),
+        sha256: String(script_revision.sha256 ?? ""),
+      },
+    }),
 
     // No `preserveWire`: a stored version-2 step is poorer than what
     // buildWireFromStep rebuilds from the UI fields, so keeping it would shadow
@@ -513,6 +554,17 @@ export function mapResponseToBrowserCheck(data: Record<string, unknown>): Browse
       })),
     }),
   } as BrowserCheck;
+}
+
+function mapScript(raw: any): NonNullable<BrowserCheck["script"]> {
+  return {
+    filename: String(raw?.filename ?? ""),
+    source: String(raw?.source ?? ""),
+    grep: typeof raw?.grep === "string" ? raw.grep : null,
+    env: Array.isArray(raw?.env) ? raw.env.map(String) : [],
+    signature: typeof raw?.signature === "string" ? raw.signature : null,
+    signed_revision: typeof raw?.signed_revision === "number" ? raw.signed_revision : null,
+  };
 }
 
 // A server-held step value keeps its stored id (a keep matches by step id); the set

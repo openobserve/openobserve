@@ -67,7 +67,10 @@ export const agentSetupQuery = (org: string) =>
 
 export const createAgentTokenMutation = (org: string) =>
   mutationOptions({
-    mutationFn: (name: string) => syntheticsService.createAgentToken(org, name),
+    mutationFn: (input: string | { name: string; kind: "probe" | "script_agent" }) =>
+      typeof input === "string"
+        ? syntheticsService.createAgentToken(org, input)
+        : syntheticsService.createAgentToken(org, input.name, input.kind),
     meta: { invalidates: [syntheticsKeys.agentTokensAll(org)], silentError: true },
   });
 

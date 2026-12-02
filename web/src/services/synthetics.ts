@@ -133,6 +133,24 @@ const syntheticsService = {
     return http().put(`/api/${orgIdentifier}/synthetics/${id}/enable${params}`, payload);
   },
 
+  /** The source of a Playwright script check, for readers: needs check read permission only. */
+  getScript: (orgIdentifier: string, id: string, folderId?: string) => {
+    const params = folderId ? `?folder=${folderId}` : "";
+    return http().get(`/api/${orgIdentifier}/synthetics/${id}/script${params}`);
+  },
+
+  /** Org admin only: lets one agent lease Playwright script jobs, or takes that away. */
+  setAgentScriptsApproval: (
+    orgIdentifier: string,
+    locationId: string,
+    agentId: string,
+    approved: boolean,
+  ) =>
+    http().put(
+      `/api/${orgIdentifier}/synthetics/locations/${encodeURIComponent(locationId)}/agents/${encodeURIComponent(agentId)}/scripts_approval`,
+      { approved },
+    ),
+
   run: (orgIdentifier: string, id: string, payload: unknown, folderId?: string) => {
     const params = folderId ? `?folder=${folderId}` : "";
     return http().post(`/api/${orgIdentifier}/synthetics/${id}/run${params}`, payload);
@@ -222,8 +240,16 @@ const syntheticsService = {
   listAgentTokens: (orgIdentifier: string) =>
     http().get(`/api/${orgIdentifier}/synthetics/agent-tokens`),
 
-  createAgentToken: (orgIdentifier: string, name: string) =>
-    http().post(`/api/${orgIdentifier}/synthetics/agent-tokens`, { name }),
+  /** `script_agent` creates the token one approved agent runs Playwright scripts with; its value is returned once. */
+  createAgentToken: (
+    orgIdentifier: string,
+    name: string,
+    kind: "probe" | "script_agent" = "probe",
+  ) =>
+    http().post(
+      `/api/${orgIdentifier}/synthetics/agent-tokens`,
+      kind === "probe" ? { name } : { name, kind },
+    ),
 
   rotateAgentToken: (orgIdentifier: string, name?: string) =>
     http().post(`/api/${orgIdentifier}/synthetics/agent-tokens/rotate`, name ? { name } : {}),

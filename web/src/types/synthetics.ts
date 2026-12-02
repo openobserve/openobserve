@@ -612,6 +612,39 @@ export interface SyntheticsLocation {
   live_agents?: number;
   /** Most recent agent last_seen_at (epoch µs). */
   last_seen_at?: number;
+  /** Live agents that advertise `browser-script`, are approved and hold their own token. */
+  script_agents?: number;
+  /** Live agents that advertise `browser-script` but wait for admin approval. */
+  script_agents_waiting?: number;
+  /** True when a live agent registered with a signing key. */
+  requires_signature?: boolean;
+  playwright_versions?: { version: string; agents: number }[];
+}
+
+/** Server-side script mode facts, top level of GET /api/{org}/synthetics/locations. */
+export interface SyntheticsScriptsInfo {
+  enabled: boolean;
+  /** The permission to manage synthetics agents (design Q1). */
+  can_author: boolean;
+  /** Playwright version of the current probe release. */
+  runner_version: string;
+}
+
+/** `config.script` of a Playwright script check. */
+export interface BrowserScript {
+  filename: string;
+  source: string;
+  grep: string | null;
+  env: string[];
+  signature: string | null;
+  signed_revision: number | null;
+}
+
+/** Server-set record of the last script edit; a request body never sets it. */
+export interface ScriptRevision {
+  updated_by: string;
+  updated_at: number;
+  sha256: string;
 }
 
 /** Shape returned by GET /api/{org}/synthetics/agent-setup — ingredients the
@@ -685,6 +718,10 @@ export interface BrowserCheck {
     timeout_ms?: number;
     video?: string;
   };
+  /** Present only on a Playwright script check (`runtime = "playwright-test"`). */
+  script?: BrowserScript;
+  /** Read-only, from the server. */
+  scriptRevision?: ScriptRevision;
   // Alert / retry settings (top-level in API payload)
   retries?: number;
   waitBeforeRetrySecs?: number;
@@ -759,7 +796,19 @@ export interface SyntheticLocationAgent {
   id: string;
   name: string;
   version?: string;
-  capabilities?: { types?: string[]; icmp?: boolean; max_concurrency?: number };
+  capabilities?: {
+    types?: string[];
+    icmp?: boolean;
+    max_concurrency?: number;
+    requires_signature?: boolean;
+    playwright_version?: string;
+  };
+  scripts_approved?: boolean;
+  scripts_approved_by?: string;
+  scripts_approved_at?: number;
+  /** Another registered agent uses the same token, so no agent of the pair leases scripts. */
+  shared_token?: boolean;
+  token_kind?: "probe" | "script_agent";
   last_seen_at: number;
   created_at: number;
   live: boolean;
@@ -783,6 +832,8 @@ export interface SyntheticLocationCheck {
 /** GET /{org}/synthetics/locations/{id} — flattened location + agents/checks. */
 export interface SyntheticLocationDetail extends SyntheticLocation {
   agents: SyntheticLocationAgent[];
+  /** Org admin: may approve agents for scripts. */
+  can_approve_scripts?: boolean;
   checks: SyntheticLocationCheck[];
   install?: string;
 }

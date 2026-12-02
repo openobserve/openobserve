@@ -24,28 +24,30 @@ import store from "@/test/unit/helpers/store";
 const $t = (key: string) => key;
 
 // ── Mock functions hoisted so vi.mock factories can reference them ────────
-const { mockServiceGetLocation, mockServiceGetAgentSetup, mockRouterPush } = vi.hoisted(() => ({
-  mockServiceGetLocation: vi.fn().mockResolvedValue({
-    data: {
-      id: "loc-1",
-      label: "US West Private",
-      status: "online",
-      live_agents: 2,
-      agents_total: 3,
-      monitors_count: 5,
-      checks_per_min: 12,
-      version: "1.2.3",
-      pool: "default",
-      last_seen_at: 1700000000000000,
-      agents: [],
-      checks: [],
-    },
-  }),
-  mockServiceGetAgentSetup: vi.fn().mockResolvedValue({
-    data: { install: "curl ...", token: "abc123" },
-  }),
-  mockRouterPush: vi.fn(),
-}));
+const { mockServiceGetLocation, mockServiceGetAgentSetup, mockRouterPush, mockSetApproval } =
+  vi.hoisted(() => ({
+    mockSetApproval: vi.fn().mockResolvedValue({}),
+    mockServiceGetLocation: vi.fn().mockResolvedValue({
+      data: {
+        id: "loc-1",
+        label: "US West Private",
+        status: "online",
+        live_agents: 2,
+        agents_total: 3,
+        monitors_count: 5,
+        checks_per_min: 12,
+        version: "1.2.3",
+        pool: "default",
+        last_seen_at: 1700000000000000,
+        agents: [],
+        checks: [],
+      },
+    }),
+    mockServiceGetAgentSetup: vi.fn().mockResolvedValue({
+      data: { install: "curl ...", token: "abc123" },
+    }),
+    mockRouterPush: vi.fn(),
+  }));
 
 // ── Module mocks ─────────────────────────────────────────────────────────
 vi.mock("vue-i18n", () => ({
@@ -69,6 +71,7 @@ vi.mock("@/services/synthetics", async (importOriginal) => {
     default: {
       getLocation: mockServiceGetLocation,
       getAgentSetup: mockServiceGetAgentSetup,
+      setAgentScriptsApproval: mockSetApproval,
     },
   });
 });
@@ -406,5 +409,84 @@ describe("PrivateLocationDetail", () => {
         true,
       );
     });
+  });
+});
+
+// ── Script approval column (AC 25, 35): rendered rows, not only the helpers ──
+describe("PrivateLocationDetail script approval toggle", () => {
+  const AgentsTableStub = {
+    props: [
+      "data",
+      "columns",
+      "rowKey",
+      "pagination",
+      "pageSize",
+      "showGlobalFilter",
+      "emptyMessage",
+    ],
+    template: `<div :data-test="$attrs['data-test']">
+      <div v-for="row in data ?? []" :key="row.id"><slot name="cell-scripts" :row="row" /></div>
+    </div>`,
+  };
+  const SwitchStub = {
+    props: ["modelValue", "disabled"],
+    emits: ["update:modelValue"],
+    template: `<button v-bind="$attrs" :data-checked="String(!!modelValue)"
+      @click="$emit('update:modelValue', !modelValue)" />`,
+  };
+  const agents = [
+    { id: "a1", capabilities: { types: ["browser-script"] }, scripts_approved: false },
+    { id: "a2", capabilities: { types: ["browser"] }, scripts_approved: true },
+    { id: "a3", capabilities: { types: ["browser-script"] }, token_kind: "probe" },
+  ];
+  function mountWith(canApprove: boolean) {
+    mockServiceGetLocation.mockResolvedValue({
+      data: {
+        id: "loc-1",
+        label: "Private",
+        status: "online",
+        agents,
+        checks: [],
+        can_approve_scripts: canApprove,
+      },
+    });
+    return mount(PrivateLocationDetail, {
+      global: {
+        plugins: [store],
+        stubs: { ...baseStubs, OTable: AgentsTableStub, OSwitch: SwitchStub },
+      },
+    });
+  }
+  const toggle = (id: string) => `[data-test="synthetics-location-agent-scripts-approve-${id}"]`;
+  const state = (id: string) => `[data-test="synthetics-location-agent-scripts-state-${id}"]`;
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("gives an admin a toggle per agent, except agents on a probe token", async () => {
+    const w = mountWith(true);
+    await flushPromises();
+    expect(w.find(toggle("a1")).attributes("data-checked")).toBe("false");
+    expect(w.find(toggle("a2")).attributes("data-checked")).toBe("true");
+    expect(w.find(toggle("a3")).exists()).toBe(false);
+    expect(w.find(state("a1")).text()).toBe("synthetics.script.agents.waiting");
+    expect(w.find(state("a2")).text()).toBe("synthetics.script.agents.approved");
+    w.unmount();
+  });
+
+  it("sends the approval for that agent when the admin turns it on", async () => {
+    const w = mountWith(true);
+    await flushPromises();
+    await w.find(toggle("a1")).trigger("click");
+    await flushPromises();
+    expect(mockSetApproval).toHaveBeenCalledWith(expect.any(String), "loc-1", "a1", true);
+    w.unmount();
+  });
+
+  it("shows a non-admin the state only, with no toggle", async () => {
+    const w = mountWith(false);
+    await flushPromises();
+    expect(w.find(toggle("a1")).exists()).toBe(false);
+    expect(w.find(state("a1")).text()).toBe("synthetics.script.agents.waiting");
+    w.unmount();
   });
 });

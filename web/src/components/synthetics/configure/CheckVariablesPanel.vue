@@ -191,7 +191,7 @@ const isDraftValid = computed(() => {
 /** The add form renders at the end of the list, which can be off-screen. */
 const addFormRef = ref<HTMLElement | null>(null);
 
-function openAdd() {
+function openAdd(name = "") {
   // Re-opening while the form is already up (its pinned button stays reachable
   // after the form scrolls away) only scrolls back to it — resetting would
   // discard whatever the author has typed.
@@ -199,12 +199,15 @@ function openAdd() {
     editingIndex.value = null;
     adding.value = true;
     attempted.value = false;
-    draft.value = { name: "", value: "", secure: false };
+    draft.value = { name, value: "", secure: false };
   }
   nextTick(() => {
     addFormRef.value?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   });
 }
+
+/** The script variables panel opens the add form prefilled with a name the script reads. */
+defineExpose({ openAdd });
 
 function openEdit(index: number) {
   const variable = variables.value[index];
@@ -443,7 +446,7 @@ function onPromoted(name: string) {
         :action-label="t('synthetics.authNetwork.addVariable')"
         action-icon="add"
         data-test="synthetics-check-variables-panel-empty"
-        @action="openAdd"
+        @action="openAdd()"
       />
 
       <section v-else class="flex flex-col gap-2">
@@ -460,7 +463,7 @@ function onPromoted(name: string) {
             class="ms-auto"
             :aria-label="t('synthetics.authNetwork.addVariable')"
             data-test="synthetics-check-variables-panel-add-variable-btn"
-            @click="openAdd"
+            @click="openAdd()"
           >
             <OTooltip :content="t('synthetics.authNetwork.addVariable')" side="top" />
           </OButton>

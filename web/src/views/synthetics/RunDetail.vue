@@ -91,7 +91,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </template>
         <template #actions>
+          <!-- On a phone, a script run moves Download trace and Re-run into an overflow menu. -->
           <OButton
+            v-if="isScriptRun && scriptTraceKey"
+            variant="outline"
+            size="sm"
+            icon-left="download"
+            class="max-md:hidden"
+            data-test="synthetics-run-detail-trace-download-btn"
+            @click="openScriptArtifact(scriptTraceKey)"
+          >
+            {{ t("synthetics.runDetail.openTrace") }}
+          </OButton>
+          <OButton
+            v-if="!isScriptRun"
             variant="outline"
             size="sm"
             icon-left="open-in-new"
@@ -103,10 +116,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="outline"
             size="sm"
             icon-left="replay"
+            :class="isScriptRun ? 'max-md:hidden' : undefined"
             data-test="synthetics-run-detail-rerun-btn"
           >
             {{ t("synthetics.journey.reRun") }}
           </OButton>
+          <ODropdown v-if="isScriptRun" align="end">
+            <template #trigger>
+              <OButton
+                :aria-label="t('common.more')"
+                variant="outline"
+                size="icon-sm"
+                icon-left="more-vert"
+                class="md:hidden"
+                data-test="synthetics-run-detail-overflow-btn"
+              />
+            </template>
+            <ODropdownItem
+              v-if="scriptTraceKey"
+              data-test="synthetics-run-detail-trace-download-item"
+              @select="openScriptArtifact(scriptTraceKey)"
+            >
+              <template #icon-left>
+                <OIcon name="download" size="sm" />
+              </template>
+              {{ t("synthetics.runDetail.openTrace") }}
+            </ODropdownItem>
+            <ODropdownItem data-test="synthetics-run-detail-rerun-item">
+              <template #icon-left>
+                <OIcon name="replay" size="sm" />
+              </template>
+              {{ t("synthetics.journey.reRun") }}
+            </ODropdownItem>
+          </ODropdown>
         </template>
       </OPageHeader>
     </template>
@@ -153,6 +195,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   {{ chip.value }}
                 </OTruncatedText>
               </div>
+            </div>
+
+            <div
+              v-if="scriptInfo?.runnerVersion"
+              class="card-container rounded-default bg-surface-base border-border-default flex flex-row items-center gap-1.5 border px-3.5 py-2.5 text-sm"
+              data-test="synthetics-run-detail-runner-version"
+            >
+              <OIcon name="code" size="sm" class="shrink-0" />
+              {{ t("synthetics.script.run.runnerVersion", { version: scriptInfo.runnerVersion }) }}
             </div>
 
             <!-- Attempts: a compact selector, because the info bar is already six
@@ -202,6 +253,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="min-h-0 flex-1">
           <OTabPanels v-model="detailTab" grow scroll="y" class="h-full min-h-0">
             <OTabPanel name="evidence">
+              <ScriptRunOutput v-if="scriptInfo && detailTab === 'evidence'" :info="scriptInfo" />
               <!-- v-if, not v-show: this is what makes the fetch happen on open
                    rather than with the record. -->
               <EvidencePanel
@@ -242,6 +294,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </OCardSection>
                 </OCard>
               </template>
+              <!-- Playwright script run: its own tree, which also shows the rows of an
+                   interrupted run under the error banner. -->
+              <ScriptRunDetail
+                v-else-if="scriptInfo && scriptRows.length"
+                :rows="scriptRows"
+                :info="scriptInfo"
+                :execution-error="
+                  isErrorRun
+                    ? synthetics.runDetail.value?.error || currentRun.errorReason || null
+                    : null
+                "
+                :source="scriptSource"
+                :artifact-url="scriptArtifactUrl"
+              />
               <!-- Lambda execution error (no steps) -->
               <div
                 v-else-if="isErrorRun"
@@ -686,6 +752,8 @@ import OCardSection from "@/lib/core/Card/OCardSection.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import StepEvidence from "@/components/synthetics/StepEvidence.vue";
 import StepPageActivity from "@/components/synthetics/results/StepPageActivity.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
@@ -701,6 +769,10 @@ import useSyntheticResults from "@/composables/useSyntheticResults";
 import { useSyntheticEvidence } from "@/composables/useSyntheticEvidence";
 import ProtocolRunSummary from "@/components/synthetics/results/ProtocolRunSummary.vue";
 import EvidencePanel from "@/components/synthetics/results/EvidencePanel.vue";
+import ScriptRunDetail from "@/components/synthetics/script/ScriptRunDetail.vue";
+import ScriptRunOutput from "@/components/synthetics/script/ScriptRunOutput.vue";
+import type { ScriptSource } from "@/components/synthetics/script/ScriptSourceView.vue";
+import type { ScriptRowRaw } from "@/utils/synthetics/playwrightScript";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
@@ -1094,6 +1166,9 @@ const artifactUrls = ref<Record<string, string>>({});
 async function presignRunArtifacts() {
   const detail = synthetics.runDetail.value;
   if (!detail) return;
+  // Script artifacts are served only through the proxy, which sets nosniff and
+  // attachment; a presigned object-storage link would bypass both.
+  if (detail.script) return;
   // Every attempt's artifacts, not only the deciding one's: switching attempts
   // in the strip must not trigger a second presign round-trip, and a superseded
   // attempt's screenshots live under their own keys.
@@ -1467,6 +1542,55 @@ const isFailed = computed(
 );
 
 const isErrorRun = computed(() => currentRun.value.status === "error");
+
+// ── Playwright script run ────────────────────────────────────────────────────
+const scriptInfo = computed(() => synthetics.runDetail.value?.script ?? null);
+const isScriptRun = computed(() => !!scriptInfo.value);
+const scriptRows = computed<ScriptRowRaw[]>(() => {
+  const detail = synthetics.runDetail.value;
+  if (!detail?.script) return [];
+  const rows = (currentAttempt.value?.steps ??
+    detail.lastAttemptSteps) as unknown as ScriptRowRaw[];
+  return rows.filter((r) => r.kind === "test" || r.kind === "step");
+});
+const scriptTraceKey = computed(() =>
+  isScriptRun.value
+    ? (currentAttempt.value?.traceKey ?? synthetics.runDetail.value?.traceKey)
+    : null,
+);
+const scriptSource = ref<ScriptSource | "forbidden" | "error" | null>(null);
+
+function scriptArtifactUrl(key: string): string {
+  const orgId = store.state.selectedOrganization.identifier;
+  return syntheticsService.artifactUrl(orgId, key, folderId.value);
+}
+function openScriptArtifact(key: string | null | undefined) {
+  if (key) window.open(scriptArtifactUrl(key), "_blank", "noopener");
+}
+
+/** The read view of the script; it needs check read permission, not write. */
+async function loadScriptSource() {
+  scriptSource.value = null;
+  try {
+    const org = store.state.selectedOrganization.identifier;
+    const res = await syntheticsService.getScript(org, monitorId.value, folderId.value);
+    const data = (res.data ?? {}) as Partial<ScriptSource>;
+    scriptSource.value = {
+      filename: String(data.filename ?? ""),
+      source: String(data.source ?? ""),
+      script_sha256: String(data.script_sha256 ?? ""),
+      updated_at: Number(data.updated_at ?? 0),
+    };
+  } catch (err: any) {
+    const status = err?.response?.status;
+    scriptSource.value = status === 403 || status === 401 ? "forbidden" : "error";
+  }
+}
+
+watch(isScriptRun, (script) => {
+  if (script) void loadScriptSource();
+  else scriptSource.value = null;
+});
 
 /** Friendly source label, and a full explanation for a quota skip. */
 const errorSourceInfo = computed<{ label: string; description: string | null } | null>(() => {
