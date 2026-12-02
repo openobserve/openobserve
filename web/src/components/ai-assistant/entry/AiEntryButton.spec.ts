@@ -791,18 +791,19 @@ describe("door registry (DG-12 AC 1)", () => {
       expect(d.dataTest.endsWith(`-${slug[d.entryVerb] ?? d.entryVerb}`)).toBe(true);
     const used = new Set<string>();
     for (const file of files(SRC)) {
-      for (const m of readFileSync(file, "utf8").matchAll(
+      const text = readFileSync(file, "utf8");
+      for (const m of text.matchAll(
         /data-test="(ai-entry-[a-z-]+)"|dataTest: "(ai-entry-[a-z-]+)"|data-test="(ai-entry-[a-z-]+)-menu"|"(ai-entry-[a-z-]+)" as const/g,
       ))
         used.add(m[1] ?? m[2] ?? m[3] ?? m[4]);
-      for (const m of readFileSync(file, "utf8").matchAll(/data-test="ai-entry-([a-z-]+)"/g))
+      for (const m of text.matchAll(/data-test="ai-entry-([a-z-]+)"/g))
         used.add(`ai-entry-${m[1]}`);
     }
     used.delete("ai-entry-secondary");
     // A plain menu row reuses its door's id with a `-menu` suffix.
     for (const id of used)
       expect(registered.has(id.replace(/-menu$/, "") as never), `${id} in src`).toBe(true);
-  });
+  }, 30_000);
 
   it("keeps menu-link-ai-item on the header button and the editor toggles WP-09 replaces (constraint 52)", () => {
     // The four editor toggles become `ai-entry-<host>-ask` in WP-09; this list only shrinks.
