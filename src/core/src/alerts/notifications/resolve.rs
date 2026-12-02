@@ -1146,6 +1146,16 @@ mod tests {
         );
     }
 
+    // Playwright AC 89: a script's error text cannot inject markup into a built-in template.
+    #[test]
+    fn a_check_error_is_inert_markdown() {
+        let mut ctx = fixture_ctx();
+        ctx.context_attributes
+            .push(("check_error".into(), "<!channel> *x* [l](https://e)".into()));
+        let (body, _) = substitute_markdown_body("Error: {check_error}", &ctx);
+        assert_eq!(body, r"Error: \<\!channel\> \*x\* \[l\]\(https\:\/\/e\)");
+    }
+
     #[test]
     fn spread_row_token_as_sole_format_serializes_full_row() {
         use config::meta::alerts::content_spec::{ContentSpec, RowsSpec};

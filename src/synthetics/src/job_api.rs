@@ -2471,6 +2471,19 @@ async fn bound_holder_check(
     }
 }
 
+/// A script run's error text is at most 4 KiB, cut on a character boundary (design section 9).
+fn cap_script_error(error: &mut String) {
+    const MAX: usize = 4096;
+    if error.len() <= MAX {
+        return;
+    }
+    let mut end = MAX;
+    while !error.is_char_boundary(end) {
+        end -= 1;
+    }
+    error.truncate(end);
+}
+
 /// Upload URLs of a script job: its leased holder only, and step ids of the agent's pattern.
 async fn require_script_upload(
     bound: &BoundAttempt,
@@ -4050,7 +4063,7 @@ pub async fn ack(req: AckRequest, caller: &JobCaller) -> anyhow::Result<AckRespo
 }
 
 /// Like [`ack`], and says whether the completion changed a row: settlement publishes only then.
-pub async fn ack_attempt(req: AckRequest, caller: &JobCaller) -> anyhow::Result<AckOutcome> {
+pub async fn ack_attempt(mut req: AckRequest, caller: &JobCaller) -> anyhow::Result<AckOutcome> {
     caller.check_job_id(&req.job_id)?;
     let conn = get_orm_client_rw().await;
 
@@ -4066,6 +4079,9 @@ pub async fn ack_attempt(req: AckRequest, caller: &JobCaller) -> anyhow::Result<
     }
     if check.is_script() {
         require_script_holder(conn, &req.job_id, caller, req.claimed_by.as_deref()).await?;
+        if let Some(error) = req.error.as_mut() {
+            cap_script_error(error);
+        }
     }
 
     // Convert probe status string to SyntheticStatus DB integer.
@@ -6880,6 +6896,96 @@ mod tests {
 #[cfg(test)]
 mod script_tests {
     use super::*;
+
+    fn job_row(runtime: Option<&str>, claimed_by: &str) -> job_entity::Model {
+        job_entity::Model {
+            id: "j1".into(),
+            synthetics_id: "c1".into(),
+            synthetics_name: "c".into(),
+            org_id: "o".into(),
+            location: "loc".into(),
+            env: None,
+            pool: "default".into(),
+            scheduled_ts: 0,
+            valid_until: i64::MAX,
+            status: 1,
+            claimed_by: Some(claimed_by.into()),
+            claimed_at: Some(0),
+            lease_expires_at: Some(i64::MAX),
+            dispatch_attempts: 0,
+            run_id: "r1".into(),
+            browser_devices: None,
+            steps_configured: 1,
+            metadata: "{}".into(),
+            result: None,
+            started_at: None,
+            completed_at: None,
+            lease_token_sha256: None,
+            lease_issuer: None,
+            env_incarnation: None,
+            runtime: runtime.map(str::to_string),
+        }
+    }
+
+    // AC 22 / 81 / 84: one test because the scripts override is a process-wide flag.
+    #[tokio::test]
+    async fn holder_and_enqueue_refusals() {
+        let probe = JobCaller::Probe {
+            org: "o".into(),
+            token_id: Some("t1".into()),
+        };
+        // 81: a recorded job refuses an agent that does not hold the lease.
+        let recorded = job_row(None, "agent-a");
+        let err = bound_holder_check(&recorded, &probe, Some("agent-b"), 0)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<AttemptError>(),
+            Some(AttemptError::NotHolder(_))
+        ));
+        assert!(
+            bound_holder_check(&recorded, &probe, Some("agent-a"), 0)
+                .await
+                .is_ok()
+        );
+        // 22: with the flag off, a queued script job is never handed out.
+        let script = job_row(
+            Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST),
+            "a",
+        );
+        let err = bound_holder_check(&script, &probe, Some("a"), 0)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<AttemptError>(),
+            Some(AttemptError::NotHolder(_))
+        ));
+        assert_eq!(
+            crate::scripts::enqueue_refusal("o", &[], "alice@x")
+                .await
+                .as_deref(),
+            Some(config::meta::synthetics_script::ERR_DISABLED)
+        );
+        // 84: an editor with no recorded author cannot get the job queued.
+        synthetics_jobs::SCRIPTS_TEST_OVERRIDE.store(true, std::sync::atomic::Ordering::Relaxed);
+        let refusal = crate::scripts::enqueue_refusal("o", &[], "").await;
+        synthetics_jobs::SCRIPTS_TEST_OVERRIDE.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            refusal.as_deref(),
+            Some(config::meta::synthetics_script::ERR_EDITOR_LOST_PERMISSION)
+        );
+    }
+
+    // AC 87: a script error is cut to 4 KiB on a character boundary.
+    #[test]
+    fn a_script_error_is_capped() {
+        let mut short = "boom".to_string();
+        cap_script_error(&mut short);
+        assert_eq!(short, "boom");
+        let mut long = format!("{}é", "a".repeat(4095));
+        cap_script_error(&mut long);
+        assert_eq!(long.len(), 4095);
+    }
 
     fn script_check(target: &str, env: &[&str]) -> Synthetic {
         let mut check = Synthetic {

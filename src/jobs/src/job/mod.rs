@@ -1534,6 +1534,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
         // it starts the scheduler/dispatcher/reaper only in the cluster holding
         // the job-cluster claim, the same key `scheduler::run` below elects on.
         openobserve_synthetics::init(synthetics_step_pool()).await;
+        // Retention and the per-check size cap for script artifacts; deletes are idempotent.
+        tokio::task::spawn(openobserve_synthetics::scripts::run_artifact_pruner());
         // The staleness watcher stays enterprise — it reports on private
         // locations, whose agents are the enterprise half.
         #[cfg(feature = "enterprise")]

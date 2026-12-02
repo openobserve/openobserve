@@ -387,4 +387,13 @@ mod tests {
         h.insert("x-o2-assistant-turn-id", "t".parse().unwrap());
         assert!(is_automated(&h));
     }
+
+    // AC 28 / 83: approval and disable-all refuse an MCP or assistant caller before any lookup.
+    #[tokio::test]
+    async fn an_automated_caller_cannot_act_as_a_person() {
+        let mut h = HeaderMap::new();
+        h.insert("x-o2-mcp", "1".parse().unwrap());
+        let resp = guard_person_with_q1("o", "alice@x", &h).await.unwrap_err();
+        assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
+    }
 }

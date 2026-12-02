@@ -160,19 +160,35 @@ pub async fn script_secrets(check: &Synthetic) -> anyhow::Result<Vec<ScriptSecre
     let conn = infra::db::get_orm_client_ro().await;
     let rows = synthetics_variables::list_named(conn, &check.org_id, &names).await?;
     let envs = synthetics_environments::list(conn, &check.org_id).await?;
-    let in_scope: BTreeSet<&str> = check.environments.iter().map(String::as_str).collect();
-    Ok(rows
+    let rows = rows
         .into_iter()
         .filter(|row| row.kind == synthetics_variables::KIND_SECRET)
-        .filter_map(|row| {
-            let env = envs.iter().find(|e| e.id == row.env)?;
-            (env.is_global || in_scope.contains(env.id.as_str())).then(|| ScriptSecret {
-                name: row.name,
-                environment: env.name.clone(),
-                is_global: env.is_global,
+        .map(|row| (row.name, row.env));
+    let envs: Vec<(&str, &str, bool)> = envs
+        .iter()
+        .map(|e| (e.id.as_str(), e.name.as_str(), e.is_global))
+        .collect();
+    Ok(secrets_in_scope(rows, &envs, &check.environments))
+}
+
+/// The secrets a script check can read: global ones and those of its own environments. `rows`
+/// are `(name, environment id)` and `envs` are `(id, name, is_global)`.
+pub fn secrets_in_scope(
+    rows: impl IntoIterator<Item = (String, String)>,
+    envs: &[(&str, &str, bool)],
+    check_envs: &[String],
+) -> Vec<ScriptSecret> {
+    let in_scope: BTreeSet<&str> = check_envs.iter().map(String::as_str).collect();
+    rows.into_iter()
+        .filter_map(|(name, env_id)| {
+            let (id, env_name, is_global) = *envs.iter().find(|e| e.0 == env_id)?;
+            (is_global || in_scope.contains(id)).then(|| ScriptSecret {
+                name,
+                environment: env_name.to_string(),
+                is_global,
             })
         })
-        .collect())
+        .collect()
 }
 
 /// Why `user` may not expose the secrets of this script check, or `None`. Global reads are open,
@@ -260,6 +276,84 @@ pub async fn purge_artifacts(org: &str, check_id: &str) {
     }
 }
 
+/// The artifact keys to delete: older than `retention_days` by the key's `Y/M/D`, then the
+/// oldest until the check is under `cap_bytes` (design section 9). Keys sort by date then run.
+pub fn artifacts_to_prune(
+    mut objects: Vec<(String, u64)>,
+    check_prefix: &str,
+    today: chrono::NaiveDate,
+    retention_days: i64,
+    cap_bytes: u64,
+) -> Vec<String> {
+    let date_of = |key: &str| {
+        let rest = &key[key.find(check_prefix)? + check_prefix.len()..];
+        let mut parts = rest.splitn(4, '/');
+        let (y, m, d) = (parts.next()?, parts.next()?, parts.next()?);
+        chrono::NaiveDate::from_ymd_opt(y.parse().ok()?, m.parse().ok()?, d.parse().ok()?)
+    };
+    objects.sort_by(|a, b| a.0.cmp(&b.0));
+    let cutoff = today - chrono::Duration::days(retention_days.max(1));
+    let mut doomed = Vec::new();
+    let mut kept = Vec::new();
+    for (key, size) in objects {
+        match date_of(&key) {
+            Some(date) if date < cutoff => doomed.push(key),
+            _ => kept.push((key, size)),
+        }
+    }
+    let mut total: u64 = kept.iter().map(|(_, s)| *s).sum();
+    for (key, size) in kept {
+        if total <= cap_bytes {
+            break;
+        }
+        total = total.saturating_sub(size);
+        doomed.push(key);
+    }
+    doomed
+}
+
+/// One pass of artifact retention and the per-check cap over every script check.
+pub async fn prune_artifacts_once() -> anyhow::Result<usize> {
+    let cfg = config::get_config();
+    let retention_days = cfg.synthetics.script_artifact_retention_days;
+    let cap_bytes = cfg.synthetics.script_artifact_max_mb.max(1) as u64 * 1024 * 1024;
+    let today = chrono::Utc::now().date_naive();
+    let checks =
+        infra::table::synthetics_checks::list_script_checks(infra::db::get_orm_client_ro().await)
+            .await?;
+    let mut deleted = 0;
+    for (org, id, _) in checks {
+        let prefix = format!("synthetics/{org}/{id}/");
+        let mut accounts = vec![""];
+        if infra::storage::has_account(&org) {
+            accounts.push(org.as_str());
+        }
+        for account in accounts {
+            let objects = infra::storage::list_with_size(account, &prefix).await?;
+            let doomed = artifacts_to_prune(objects, &prefix, today, retention_days, cap_bytes);
+            if doomed.is_empty() {
+                continue;
+            }
+            deleted += doomed.len();
+            infra::storage::del(doomed.iter().map(|k| (account, k.as_str())).collect()).await?;
+        }
+    }
+    Ok(deleted)
+}
+
+/// Runs retention every six hours on a scheduler node.
+pub async fn run_artifact_pruner() {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(6 * 3600));
+    loop {
+        tick.tick().await;
+        match prune_artifacts_once().await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(deleted = n, "[synthetics] script artifacts pruned"),
+            Err(e) => tracing::error!("[synthetics] script artifact retention: {e}"),
+        }
+    }
+}
+
 /// Logged once at startup: how many enabled script checks will run when the flag is on.
 pub async fn log_enabled_script_checks() {
     let conn = infra::db::get_orm_client_ro().await;
@@ -284,6 +378,53 @@ pub async fn log_enabled_script_checks() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // AC 33 / 41 / 49 / 60: a script sees global secrets and its own environments' only.
+    #[test]
+    fn secrets_follow_the_check_environments() {
+        let envs = [
+            ("g", "global", true),
+            ("e1", "prod", false),
+            ("e2", "stage", false),
+        ];
+        let rows = vec![
+            ("A".to_string(), "g".to_string()),
+            ("B".to_string(), "e1".to_string()),
+            ("C".to_string(), "e2".to_string()),
+            ("D".to_string(), "gone".to_string()),
+        ];
+        let got = secrets_in_scope(rows, &envs, &["e1".to_string()]);
+        let names: Vec<_> = got
+            .iter()
+            .map(|s| (s.name.as_str(), s.environment.as_str(), s.is_global))
+            .collect();
+        assert_eq!(names, vec![("A", "global", true), ("B", "prod", false)]);
+    }
+
+    // AC 88: retention by the key date first, then the oldest runs until under the cap.
+    #[test]
+    fn pruning_drops_expired_then_oldest_over_cap() {
+        let p = "synthetics/o/c1/";
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+        let objects = vec![
+            (format!("{p}2026/12/19/r3/root/a.png"), 40),
+            (format!("{p}2026/11/01/r1/root/a.png"), 10),
+            (format!("{p}2026/12/18/r2/root/a.png"), 50),
+            (format!("{p}2026/12/18/r2/root/trace.zip"), 30),
+            ("synthetics/o/c1/garbage".to_string(), 5),
+        ];
+        let doomed = artifacts_to_prune(objects.clone(), p, today, 14, 1 << 20);
+        assert_eq!(doomed, vec![format!("{p}2026/11/01/r1/root/a.png")]);
+        let doomed = artifacts_to_prune(objects, p, today, 14, 60);
+        assert_eq!(
+            doomed,
+            vec![
+                format!("{p}2026/11/01/r1/root/a.png"),
+                format!("{p}2026/12/18/r2/root/a.png"),
+                format!("{p}2026/12/18/r2/root/trace.zip"),
+            ]
+        );
+    }
 
     // AC 75: a request body cannot set `script_revision`; the server stamps it.
     #[test]

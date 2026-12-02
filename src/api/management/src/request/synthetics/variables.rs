@@ -895,8 +895,20 @@ pub async fn get_synthetic_resolved_variables(
 pub async fn promote_synthetic_variable(
     Path((org_id, id, name)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<PromoteVariableRequest>,
 ) -> Response {
+    if let Err(response) = super::scripts::guard_variable_write(
+        &org_id,
+        &user_email.user_id,
+        &headers,
+        Some(name.as_str()),
+        None,
+    )
+    .await
+    {
+        return response;
+    }
     // OSS has no per-request identity to attribute a write to.
     #[cfg(feature = "enterprise")]
     let created_by = user_email.user_id.clone();
@@ -961,7 +973,19 @@ pub async fn promote_synthetic_variable(
 pub async fn promote_environment_variable(
     Path((org_id, env, id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
+    if let Err(response) = super::scripts::guard_variable_write(
+        &org_id,
+        &user_email.user_id,
+        &headers,
+        None,
+        Some(id.as_str()),
+    )
+    .await
+    {
+        return response;
+    }
     let record = match resolve_environment(&org_id, &env).await {
         Ok(Some(record)) => record,
         Ok(None) => return MetaHttpResponse::not_found("environment not found"),
@@ -1020,8 +1044,20 @@ pub async fn promote_environment_variable(
 pub async fn split_synthetics_variable(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<SplitVariableRequest>,
 ) -> Response {
+    if let Err(response) = super::scripts::guard_variable_write(
+        &org_id,
+        &user_email.user_id,
+        &headers,
+        None,
+        Some(id.as_str()),
+    )
+    .await
+    {
+        return response;
+    }
     #[cfg(feature = "enterprise")]
     let created_by = user_email.user_id.clone();
     #[cfg(not(feature = "enterprise"))]
