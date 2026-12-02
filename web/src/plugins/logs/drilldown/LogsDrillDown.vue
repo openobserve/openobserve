@@ -72,7 +72,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <template #trigger>
                 <OButton
-                  variant="outline"
+                  :variant="compareAccent ? 'primary' : 'outline'"
                   size="chip"
                   class="shrink-0"
                   icon-left="tune"
@@ -905,6 +905,13 @@ const activeCompare = computed<CompareValue>(() => {
   return props.preset ?? NONE_OPTION;
 });
 
+// Compare is the point of the page, so it stands out until the user has made any comparison choice.
+const comparePicked = ref(false);
+watch(activeCompare, (value) => {
+  if (value !== NONE_OPTION) comparePicked.value = true;
+});
+const compareAccent = computed(() => !comparePicked.value && activeCompare.value === NONE_OPTION);
+
 // The baseline choice only applies to a brush or custom selection; presets keep their own.
 const hasManualSelection = computed(() => !!props.selection || !!props.customSelection);
 
@@ -998,6 +1005,7 @@ const isPreset = (value: CompareValue): value is DrillDownPreset =>
   value !== WINDOW_OPTION && value !== CUSTOM_OPTION && value !== NONE_OPTION;
 
 const onPresetChange = (value: CompareValue) => {
+  comparePicked.value = true;
   if (value === NONE_OPTION) {
     clearManualSelection();
     if (props.preset !== null) emit("update:preset", null);

@@ -659,6 +659,24 @@ describe("LogsDrillDown", () => {
     expect(compareMenuOpen()).toBe(true);
   });
 
+  it("fills Compare with the accent until any comparison choice is made", async () => {
+    const compareVariant = () =>
+      wrapper!
+        .findAllComponents({ name: "OButton" })
+        .find((button) => button.attributes("data-test") === "logs-drilldown-preset")!
+        .props("variant");
+    mountDrillDown();
+    await flushPromises();
+    expect(compareVariant()).toBe("primary");
+
+    await wrapper!.find('[data-test="logs-drilldown-preset-none"]').trigger("click");
+    expect(compareVariant()).toBe("outline");
+
+    mountDrillDown(null, { preset: "errors" });
+    await flushPromises();
+    expect(compareVariant()).toBe("outline");
+  });
+
   it("shows no data instead of a loader when a numeric field's bins come back empty", async () => {
     // Without an observer the card asks for bins at once, as it does once scrolled into view.
     vi.stubGlobal("IntersectionObserver", undefined);
