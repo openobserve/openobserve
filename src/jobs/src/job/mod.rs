@@ -787,11 +787,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
     if get_o2_config().downtimes.enabled {
         tokio::task::spawn(db::downtimes::watch());
     }
-    // Every node type except a single-role router, which returned above. One subscription
-    // feeds the synthetics TTL invalidations and the check cache, which loads after it opens.
-    infra::coordinator::synthetics::init()
-        .await
-        .expect("synthetics check cache failed");
+    // Single-role routers returned above; the check cache loads after this subscription opens.
+    infra::coordinator::synthetics::init().await?;
     // Every node watches: API nodes serve the screens an admin reloads after editing a rotation.
     #[cfg(feature = "enterprise")]
     if get_o2_config().oncall.enabled {
