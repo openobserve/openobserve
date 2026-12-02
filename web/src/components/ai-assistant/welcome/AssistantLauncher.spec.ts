@@ -199,6 +199,13 @@ describe("AssistantLauncher", () => {
     expect(wrapper.find('[data-test="assistant-launcher-your-chats"]').exists()).toBe(false);
   });
 
+  it("marks its agent, mic and Send for floating windows to keep clear of (#32)", () => {
+    const { wrapper } = setup();
+    const controls = wrapper.find("[data-assistant-keep-clear] [data-composer-controls]");
+    expect(controls.exists()).toBe(true);
+    expect(controls.find('[data-test="assistant-launcher-ask"]').exists()).toBe(true);
+  });
+
   it("fills the field with an example prompt and focuses it, sending nothing", async () => {
     const { wrapper } = setupOn({});
     await flushPromises();

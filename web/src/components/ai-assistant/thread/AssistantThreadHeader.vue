@@ -52,7 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         v-if="toolbar"
         role="heading"
-        :aria-level="1"
+        :aria-level="titleLevel"
         :aria-labelledby="headingTitleId"
         class="min-w-0 flex-1"
         data-test="assistant-thread-heading"
@@ -81,7 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <slot name="container-actions" :narrow="narrow" />
       </div>
       <div
-        v-if="!toolbar || chatActions || hasExtra"
+        v-if="!toolbar || chatActions || hasExtra || !actionsOnly"
         :class="['relative flex items-center gap-1', toolbar ? 'shrink-0' : 'min-w-0 flex-1']"
       >
         <div
@@ -169,7 +169,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <AssistantTitleMenu
               :sid="sid"
               :new-chat="newInMenu && !readonly && !windowsFull"
-              :actions-only="toolbar || (placement === 'full' && chatActions)"
+              :actions-only="actionsOnly"
               @new="askNew"
               @open="openChat"
               @all="openChats"
@@ -189,38 +189,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="self-start"
                     />
                   </div>
-                  <slot name="menu-share" />
-                  <ODropdownItem
-                    :icon-left="pinned ? assistantGlyph.unpin : assistantGlyph.pin"
-                    data-test="assistant-thread-menu-pin"
-                    @select="togglePin"
-                  >
-                    {{ pinned ? t("assistant.thread.unpin") : t("assistant.thread.pin") }}
-                  </ODropdownItem>
-                  <ODropdownSub :text-value="t('assistant.thread.download')">
-                    <template #icon-left
-                      ><OIcon :name="assistantGlyph.download" size="sm"
-                    /></template>
-                    <template #trigger>{{ t("assistant.thread.download") }}</template>
-                    <ODropdownItem
-                      data-test="assistant-thread-menu-download-markdown"
-                      @select="download('markdown')"
+                  <template v-for="action in menuActions" :key="action.id">
+                    <slot v-if="action.id === 'share'" name="menu-share" />
+                    <ODropdownSub
+                      v-else-if="action.id === 'download'"
+                      :text-value="action.label"
+                      data-test="assistant-thread-menu-download"
                     >
-                      {{ t("assistant.thread.downloadMarkdown") }}
-                    </ODropdownItem>
+                      <template #icon-left><OIcon :name="action.icon" size="sm" /></template>
+                      <template #trigger>{{ action.label }}</template>
+                      <ODropdownItem
+                        v-for="format in DOWNLOAD_FORMATS"
+                        :key="format"
+                        :data-test="`assistant-thread-menu-download-${format}`"
+                        @select="download(format)"
+                      >
+                        {{ downloadFormatLabel(format, t) }}
+                      </ODropdownItem>
+                    </ODropdownSub>
                     <ODropdownItem
-                      data-test="assistant-thread-menu-download-json"
-                      @select="download('json')"
+                      v-else-if="action.id !== 'delete'"
+                      :icon-left="action.icon"
+                      :data-test="`assistant-thread-menu-${action.id}`"
+                      @select="runAction(action.id)"
                     >
-                      {{ t("assistant.thread.downloadJson") }}
+                      {{ action.label }}
                     </ODropdownItem>
-                  </ODropdownSub>
+                  </template>
                   <ODropdownItem
                     :icon-left="assistantGlyph.codingAgent"
                     :disabled="running"
                     :description="running ? t('assistant.thread.copyForAgentBusy') : null"
                     data-test="assistant-thread-menu-copy-for-agent"
-                    @select="handoffOpen = true"
+                    @select="afterMenuClose(() => (handoffOpen = true))"
                   >
                     {{ t("assistant.thread.copyForAgent") }}
                   </ODropdownItem>
@@ -239,15 +240,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </ODropdownSub>
                 <ODropdownSeparator v-if="hasExtra && (chatActions || foldedLayout)" />
                 <slot name="menu-extra" :after-close="afterMenuClose" />
-                <template v-if="chatActions">
+                <template v-if="deleteAction">
                   <ODropdownSeparator />
                   <ODropdownItem
                     variant="destructive"
-                    :icon-left="assistantGlyph.remove"
+                    :icon-left="deleteAction.icon"
                     data-test="assistant-thread-menu-delete"
                     @select="deleteOpen = true"
                   >
-                    {{ t("assistant.thread.delete") }}
+                    {{ deleteAction.label }}
                   </ODropdownItem>
                 </template>
               </template>
@@ -285,7 +286,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :org="org"
       :sid="sid"
       :turn-id="lastTurnId"
-      @update:open="(open) => (handoffOpen = open)"
+      @update:open="setHandoffOpen"
     />
     <AssistantHistoryConfirm
       v-if="sid"
@@ -361,6 +362,13 @@ import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatus
 import type { AssistantSignal } from "@/components/ai-assistant/common/assistantUi";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import AssistantHistoryConfirm from "@/components/ai-assistant/history/AssistantHistoryConfirm.vue";
+import {
+  chatMenuActions,
+  DOWNLOAD_FORMATS,
+  downloadFormatLabel,
+  type ChatActionId,
+  type DownloadFormat,
+} from "@/components/ai-assistant/history/chatActions";
 import { trayState } from "@/components/ai-assistant/shell/threadsBar";
 import {
   historyTargetAbove,
@@ -378,6 +386,7 @@ import {
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
 import OText from "@/lib/core/Typography/OText.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -414,6 +423,8 @@ const runs = useAssistantRuns();
 const capability = useAssistantCapability();
 const exporter = useChatExport();
 const host = inject(assistantThreadHostKey, null);
+const pageHeadingOwned = inject(PAGE_HEADING_OWNED_KEY, null);
+const titleLevel = computed(() => (pageHeadingOwned?.value ? 2 : 1));
 const vuex = useStore();
 const root = ref<HTMLElement | null>(null);
 const heading = ref<ComponentPublicInstance | null>(null);
@@ -481,8 +492,12 @@ const newReady = computed(
 const newBlockedReason = computed<I18nText>(() =>
   windowsFull.value ? t("assistant.thread.windowsFull") : t("assistant.thread.alreadyNew"),
 );
-const { mdUp } = useBreakpoint();
+const { mdUp, lgUp } = useBreakpoint();
 const phoneFull = computed(() => props.placement === "full" && !mdUp.value);
+// The full view's rail lists the chats only from lg up; below it this menu is the way to them.
+const actionsOnly = computed(
+  () => lgUp.value && (props.toolbar || (props.placement === "full" && chatActions.value)),
+);
 // The Full page on a phone keeps the bar's room for the title; a window offers New chat in both places.
 const newInMenu = computed(
   () => !props.toolbar && (props.placement === "window" || phoneFull.value),
@@ -544,6 +559,22 @@ const titleTooltip = computed<I18nText>(() => {
     summary: raw(parts.map(String).join(", ")),
   });
 });
+// The chat list's row menu builds from the same list; the share item is the container's own slot.
+const menuActions = computed(() =>
+  chatActions.value
+    ? chatMenuActions(
+        {
+          editable: true,
+          deletable: true,
+          pinned: pinned.value,
+          localPins: !history.serverPins.value,
+          shareable: !!slots["menu-share"],
+        },
+        t,
+      )
+    : [],
+);
+const deleteAction = computed(() => menuActions.value.find((action) => action.id === "delete"));
 const downloading = computed(() => !!props.sid && exporter.busy.value.has(props.sid));
 // A saved chat reopened from history has no live footer; its replayed prompts carry the stored turn id.
 const lastTurnId = computed(() => {
@@ -605,8 +636,20 @@ function togglePin(): void {
   if (props.sid) void history.pin(props.sid, !pinned.value);
 }
 
-function download(format: "markdown" | "json"): void {
+// Rename waits for the menu to close, or its focus return would pull focus out of the title field.
+function runAction(id: ChatActionId): void {
+  if (id === "rename") afterMenuClose(startRename);
+  else if (id === "pin") togglePin();
+}
+
+function download(format: DownloadFormat): void {
   if (props.sid && !downloading.value) void exporter.exportChat(props.sid, format);
+}
+
+// The dialog opens after the menu has let go of focus, so on closing it focus goes back to the menu's button.
+function setHandoffOpen(open: boolean): void {
+  handoffOpen.value = open;
+  if (!open) void nextTick(focusTitle);
 }
 
 // The full view's rail is the list there; All chats moves focus to it instead of opening a second one.

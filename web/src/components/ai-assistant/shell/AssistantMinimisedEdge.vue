@@ -45,7 +45,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :aria-expanded="open ? 'true' : 'false'"
           :class="[
             'text-assistant-primary-foreground! enabled:hover:text-assistant-primary-foreground! pointer-events-auto relative flex-col gap-x-1! shadow-md transition-[filter,height] duration-200 ease-out enabled:hover:brightness-105 motion-reduce:transition-none',
-            'rounded-t-default! h-4! w-auto! flex-row! rounded-b-none! px-4! group-hover/edge:h-6! group-data-[open]/edge:h-6!',
+            'rounded-t-default! h-4! w-auto! min-w-11! flex-row! rounded-b-none! px-4! group-hover/edge:h-6! group-data-[open]/edge:h-6!',
+            // A resting tab 1rem tall is a sliver to hit, so its hit area reaches 1.5rem up.
+            'before:absolute before:inset-x-0 before:bottom-0 before:h-6',
             urgent === 'approval'
               ? 'bg-assistant-signal-attention! enabled:hover:bg-assistant-signal-attention! shadow-assistant-signal-attention/50'
               : 'bg-ai-accent! bg-gradient-ai enabled:hover:bg-ai-accent! shadow-ai-accent/50',
@@ -151,7 +153,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 const HOVER_OPEN_MS = 180;
 const HOVER_CLOSE_MS = 300;
-const HOVER_CLICK_GRACE_MS = 800;
 </script>
 
 <script setup lang="ts">
@@ -165,7 +166,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { formatRelativeCompact } from "@/utils/formatters";
+import { formatRelative } from "@/utils/formatters";
 
 import { MINIMISED_DOT, minimisedName, urgentOf } from "./minimisedChats";
 import { catchBounce, collapseRow, noteRestoreOrigin, tickCount } from "./minimiseMotion";
@@ -181,6 +182,8 @@ const root = ref<HTMLElement | null>(null);
 const tab = ref<{ $el?: Element } | null>(null);
 const count = ref<HTMLElement | null>(null);
 const open = ref(false);
+// A click keeps the panel open until a second click, Escape or a click outside; only a hover-opened one closes on leave.
+let pinned = false;
 
 const urgent = computed(() => urgentOf(props.pills));
 // The chevron points where the panel will go, and flips once it is out.
@@ -206,6 +209,7 @@ watch(
 function hide(): void {
   clearTimeout(hoverTimer);
   open.value = false;
+  pinned = false;
 }
 
 // A pointer has to rest on the tab before it opens, so a cursor passing over it does nothing.
@@ -213,19 +217,18 @@ let hoverTimer: ReturnType<typeof setTimeout> | undefined;
 function onHoverIn(event: PointerEvent): void {
   if (event.pointerType !== "mouse") return;
   clearTimeout(hoverTimer);
-  if (!open.value)
-    hoverTimer = setTimeout(() => {
-      open.value = true;
-      hoverOpenedAt = Date.now();
-    }, HOVER_OPEN_MS);
+  if (!open.value) hoverTimer = setTimeout(() => (open.value = true), HOVER_OPEN_MS);
 }
 
-// A click right after the hover opened the panel is the same intent, so it must not close it again.
-let hoverOpenedAt = 0;
 function onTabClick(): void {
   clearTimeout(hoverTimer);
-  if (open.value && Date.now() - hoverOpenedAt < HOVER_CLICK_GRACE_MS) return;
-  open.value = !open.value;
+  if (open.value && !pinned) {
+    pinned = true;
+    return;
+  }
+  if (open.value) return hide();
+  open.value = true;
+  pinned = true;
 }
 
 function onHoverOut(event: PointerEvent): void {
@@ -233,7 +236,7 @@ function onHoverOut(event: PointerEvent): void {
   const next = event.relatedTarget;
   if (next instanceof Node && root.value?.contains(next)) return;
   clearTimeout(hoverTimer);
-  if (open.value) hoverTimer = setTimeout(hide, HOVER_CLOSE_MS);
+  if (open.value && !pinned) hoverTimer = setTimeout(hide, HOVER_CLOSE_MS);
 }
 
 function onFocusOut(event: FocusEvent): void {
@@ -248,9 +251,10 @@ function onOutsidePointer(event: PointerEvent): void {
   hide();
 }
 
+// The Recent chats cards' formatter, so one chat reads the same age in both places.
 function timeOf(sid: Sid): I18nText | null {
   const at = history.rows.value.find((row) => row.sid === sid)?.updatedAt;
-  return at ? t("assistant.tray.updated", { time: raw(formatRelativeCompact(at)) }) : null;
+  return at ? raw(formatRelative(at)) : null;
 }
 
 // The window grows back out of the row it was picked from.

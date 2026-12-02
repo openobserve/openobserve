@@ -429,17 +429,32 @@ describe("AssistantHeaderButton light", () => {
     expect(wrapper.find('[data-test="assistant-header-status-light"]').text()).toBe("2");
   });
 
-  it("opens the waiting chat another tab or device started, not a new chat", async () => {
+  it("opens this tab's own chat, never the waiting one another tab or device started (#44)", async () => {
     runRows.value = [{ sid: "elsewhere", group: "needs_you", otherOrg: false }];
-    const { wrapper } = setup("available", {}, { state: "needs_you", sid: "elsewhere" });
+    const { wrapper, store } = setup("available", {}, { state: "needs_you", sid: "elsewhere" });
+    const own = session(store, "Checkout errors");
+    await flushPromises();
+    expect(button(wrapper).attributes("data-state")).toBe("needs_you");
+    await button(wrapper).trigger("click");
+    await flushPromises();
+    expect(openRun).not.toHaveBeenCalled();
+    expect(store.state.shell.activeSid).toBe(own);
+    expect(openAssistant).toHaveBeenCalledWith(
+      expect.objectContaining({ entryKind: "header_button", thread: "current" }),
+    );
+  });
+
+  it("opens this tab's own waiting chat over another device's", async () => {
+    const { wrapper, store } = setup("available", {}, { state: "needs_you", sid: "elsewhere" });
+    const waiting = session(store, "Delete alerts");
+    store.state.sessions[waiting].turn = { state: "awaiting_approval", callId: "c1" };
+    const later = session(store, "Later chat");
+    store.setActive(later);
     await flushPromises();
     await button(wrapper).trigger("click");
     await flushPromises();
-    expect(openRun).toHaveBeenCalledWith(
-      expect.objectContaining({ sid: "elsewhere" }),
-      expect.objectContaining({ focus: "card" }),
-    );
-    expect(openAssistant).not.toHaveBeenCalled();
+    expect(openRun).not.toHaveBeenCalled();
+    expect(store.state.shell.activeSid).toBe(waiting);
   });
 
   it("ranks needs you above working and shows the count", async () => {

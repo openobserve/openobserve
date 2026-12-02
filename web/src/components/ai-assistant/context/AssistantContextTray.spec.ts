@@ -256,6 +256,62 @@ describe("AssistantContextTray", () => {
     expect(document.activeElement).toBe(rowChip().element);
   });
 
+  describe("Open on a mentioned alert's chip (#39)", () => {
+    const alertChip = (org: string): ContextChip => ({
+      id: "mention:alert:a2",
+      kind: "alert",
+      label: raw("default_alert"),
+      secondary: raw("Payments"),
+      ref: {
+        type: "alert",
+        id: "a2",
+        org,
+        route: { name: "alertDetail", params: { alert_id: "a2" }, query: { folder: "f2" } },
+      },
+      sizeBytes: 13,
+      provenance: "mention",
+      sent: "whitelist",
+    });
+    const openPopover = async (wrapper: Awaited<ReturnType<typeof setup>>["wrapper"]) => {
+      await wrapper
+        .get(
+          '[data-test="assistant-context-chip-alert"] [data-test="assistant-context-chip-button"]',
+        )
+        .trigger("click");
+      await flushPromises();
+      return document.body.querySelector<HTMLElement>('[data-test="assistant-chip-open-source"]');
+    };
+
+    it("names the alert's folder in the popover and opens the alert in it", async () => {
+      const { wrapper, store, sid } = await setup();
+      const dispatch = vi.spyOn(store, "dispatch").mockResolvedValue({ ok: true });
+      store.addChip(sid, alertChip("default"));
+      await flushPromises();
+      const action = await openPopover(wrapper);
+      expect(
+        document.body.querySelector('[data-test="assistant-chip-provenance"]')?.textContent,
+      ).toContain("Payments");
+      expect(action?.textContent).toContain("Open alert");
+      action!.click();
+      await flushPromises();
+      expect(dispatch).toHaveBeenCalledWith(sid, {
+        kind: "navigate",
+        target: { name: "alertDetail", params: { alert_id: "a2" }, query: { folder: "f2" } },
+        label: "Open alert",
+      });
+    });
+
+    it("refuses an alert from another org instead of opening it under this one", async () => {
+      const { wrapper, store, sid } = await setup();
+      const dispatch = vi.spyOn(store, "dispatch").mockResolvedValue({ ok: true });
+      store.addChip(sid, alertChip("other-org"));
+      await flushPromises();
+      (await openPopover(wrapper))!.click();
+      await flushPromises();
+      expect(dispatch).not.toHaveBeenCalled();
+    });
+  });
+
   describe("Run analysis on an incident chip", () => {
     const incidentChip = (org: string): ContextChip => ({
       id: "door:incident:1",

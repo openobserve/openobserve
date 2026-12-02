@@ -70,6 +70,7 @@ import {
   useAssistantContext,
   useAssistantStore,
   type ContextChip,
+  type RouteTarget,
 } from "@/composables/assistant";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -243,15 +244,24 @@ function openQueryOf(chip: ContextChip) {
 }
 
 // The incident page reads `?tab` only on load, so on that incident's own page the action would do nothing.
-function incidentRouteOf(chip: ContextChip) {
+function incidentRouteOf(chip: ContextChip): RouteTarget | null {
   const id = chip.ref?.type === "incident" ? chip.ref.id : undefined;
   if (!id || id.startsWith("door:")) return null;
   if (route?.name === "incidentDetail" && route.params.id === id) return null;
   return { name: "incidentDetail", params: { id }, query: { tab: "incidentAnalysis" } };
 }
 
+// A mentioned alert carries its detail route, folder included, since alerts of one name differ only by folder.
+function alertRouteOf(chip: ContextChip): RouteTarget | null {
+  const target = chip.kind === "alert" ? chip.ref?.route : undefined;
+  if (!target) return null;
+  const here = route?.name === target.name && route.params.alert_id === target.params?.alert_id;
+  return here ? null : target;
+}
+
 function openLabelOf(chip: ContextChip): I18nText | null {
   if (incidentRouteOf(chip)) return t("assistant.rca.runAnalysis");
+  if (alertRouteOf(chip)) return t("assistant.link.openUnnamed.alert");
   const query = openQueryOf(chip);
   if (!query) return null;
   return t("assistant.context.openSource", { page: explorerLabel(explorerOf(query), t) });
@@ -260,7 +270,9 @@ function openLabelOf(chip: ContextChip): I18nText | null {
 // Through the explorer applier, so a docked container opens a new tab and nothing runs.
 async function openSource(chip: ContextChip): Promise<void> {
   const incident = incidentRouteOf(chip);
-  if (incident) return runAnalysis(chip, incident);
+  if (incident) return openRoute(chip, incident, t("assistant.rca.runAnalysis"));
+  const alert = alertRouteOf(chip);
+  if (alert) return openRoute(chip, alert, t("assistant.link.openUnnamed.alert"));
   const query = openQueryOf(chip);
   const sid = props.sid;
   if (!sid || !query) return;
@@ -274,10 +286,7 @@ async function openSource(chip: ContextChip): Promise<void> {
     announceComposer(sid, t("assistant.evidence.otherOrg", { org: raw(query.org) }));
 }
 
-async function runAnalysis(
-  chip: ContextChip,
-  target: NonNullable<ReturnType<typeof incidentRouteOf>>,
-): Promise<void> {
+async function openRoute(chip: ContextChip, target: RouteTarget, label: I18nText): Promise<void> {
   const sid = props.sid;
   const org = sid ? store.state.sessions[sid]?.org : null;
   if (!sid || !org) return;
@@ -287,11 +296,7 @@ async function runAnalysis(
     announceComposer(sid, t("assistant.evidence.otherOrg", { org: raw(chip.ref.org) }));
     return;
   }
-  const result = await store.dispatch(sid, {
-    kind: "navigate",
-    target,
-    label: t("assistant.rca.runAnalysis"),
-  });
+  const result = await store.dispatch(sid, { kind: "navigate", target, label });
   if (!result.ok && result.reason === "other_org")
     announceComposer(sid, t("assistant.evidence.otherOrg", { org: raw(chip.ref?.org ?? org) }));
 }

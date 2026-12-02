@@ -209,6 +209,32 @@ describe("AssistantWindow", () => {
     expect(store.state.shell.lastFocusedContainer).toEqual({ window: sid });
   });
 
+  it("opens clear of Home's Ask box controls instead of over them (#32)", async () => {
+    const first = setup();
+    await flushPromises();
+    const [x, y, w, h] = vars(first.wrapper);
+    first.wrapper.unmount();
+    // The Ask box's agent, mic and Send sit under the window's default spot.
+    const controls = { x: x + 4, y: y + 10, w: 8, h: 2.5 };
+    const box = document.createElement("div");
+    box.setAttribute("data-assistant-keep-clear", "");
+    const cluster = document.createElement("span");
+    cluster.setAttribute("data-composer-controls", "");
+    cluster.getBoundingClientRect = () =>
+      new DOMRect(controls.x * 16, controls.y * 16, controls.w * 16, controls.h * 16);
+    box.append(cluster);
+    document.body.append(box);
+    const { wrapper } = setup();
+    await flushPromises();
+    const [nx, ny] = vars(wrapper);
+    const overlaps =
+      nx < controls.x + controls.w &&
+      nx + w > controls.x &&
+      ny < controls.y + controls.h &&
+      ny + h > controls.y;
+    expect(overlaps).toBe(false);
+  });
+
   it("keeps Open as on a default window's bar, which its borders leave 2 px under 24 rem", async () => {
     const rect = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")

@@ -248,6 +248,11 @@ describe("AssistantShareControl quick popover", () => {
     expect(body.closest<HTMLElement>("[data-o-popover-content]")?.style.zIndex).toBe("7000");
   });
 
+  it("keeps a gap between the popover and the window's edge on a desktop too", async () => {
+    const { wrapper } = await quick();
+    expect(wrapper.findComponent({ name: "OPopover" }).props("collisionPadding")).toBe(8);
+  });
+
   it("offers the scope, one help line and the primary, and creates only on the primary", async () => {
     await quick([], { publicLinks: true, publicMaxExpiryDays: 30 });
     expect(q("title")?.textContent?.trim()).toBe("Share chat");

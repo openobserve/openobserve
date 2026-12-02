@@ -24,6 +24,8 @@ import { alertKeys } from "@/services/alerts.querykeys";
 import { pipelineKeys } from "@/services/pipelines.querykeys";
 import { streamKeys } from "@/services/stream.querykeys";
 
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+
 import AssistantMentionMenu, {
   MENTION_GROUP_LIMIT,
   MENTION_SEARCH_LIMIT,
@@ -461,6 +463,69 @@ describe("AssistantMentionMenu", () => {
     );
     expect(options()[0].className).toContain("max-md:min-h-11");
     expect(options()[0].className).toContain("pointer-coarse:min-h-11");
+  });
+
+  it("leads with the closest match: an exact or shorter name first, and its group first (#10)", async () => {
+    seed();
+    queryClient.setQueryData(
+      streamKeys.nameList(ORG, "metrics"),
+      [
+        "my_default_alert_total",
+        ...Array.from({ length: 8 }, (_, i) => `default_alert_evaluations_${i}_total`),
+      ].map((name) => ({ name })),
+    );
+    queryClient.setQueryData(alertKeys.list(ORG, "", undefined, undefined), [
+      { alert_id: "a2", name: "default_alert", folder_id: "f2", folder_name: "Payments" },
+      { alert_id: "a1", name: "default_alert", folder_id: "default", folder_name: "default" },
+    ]);
+    const wrapper = mount(AssistantMentionMenu, {
+      props: { open: true, query: "default_al", org: ORG, listboxId: "lb", sid: null },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const groups = wrapper.findAll('[role="group"]').map((g) => g.attributes("aria-label"));
+    expect(groups).toEqual(["Alerts", "Streams"]);
+    const first = wrapper.vm.current()!;
+    expect(first).toMatchObject({ kind: "alert", label: "default_alert", secondary: "Payments" });
+    const streams = wrapper
+      .findAll('[data-test="assistant-mention-option"][data-kind="stream"]')
+      .map((row) => row.attributes("aria-label"));
+    expect(streams[0]).toBe("Streams, default_alert_evaluations_0_total, metrics");
+    expect(streams).not.toContain("Streams, my_default_alert_total, metrics");
+    await wrapper.setProps({ query: "default_alert" });
+    expect(wrapper.vm.current()).toMatchObject({ kind: "alert", label: "default_alert" });
+  });
+
+  it("names an alert's folder beside it and hands it, with the folder's route, to the chip (#10, #39)", async () => {
+    seed();
+    queryClient.setQueryData(alertKeys.list(ORG, "", undefined, undefined), [
+      { alert_id: "a2", name: "default_alert", folder_id: "f2", folder_name: "Payments" },
+    ]);
+    const wrapper = mount(AssistantMentionMenu, {
+      props: { open: true, query: "default_alert", org: ORG, listboxId: "lb", sid: null },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const row = wrapper.get('[data-test="assistant-mention-option"][data-kind="alert"]');
+    expect(row.text()).toContain("Payments");
+    expect(row.attributes("aria-label")).toBe("Alerts, default_alert, Payments");
+    expect(wrapper.vm.current()?.chip).toMatchObject({
+      secondary: "Payments",
+      ref: {
+        type: "alert",
+        id: "a2",
+        route: { name: "alertDetail", params: { alert_id: "a2" }, query: { folder: "f2" } },
+      },
+    });
+  });
+
+  it("cuts a long name in its middle, so names that share a start still read apart (#10)", async () => {
+    const { wrapper } = await open("checkout");
+    const names = wrapper
+      .findAllComponents(OTruncatedText)
+      .filter((text) => text.props("truncate") === "middle")
+      .map((text) => text.props("text"));
+    expect(names).toEqual(expect.arrayContaining(["checkout", "checkout-latency"]));
   });
 
   it("puts Show all and Retry in the arrow cycle, acted on by Enter (CT-05 AC 2, 11)", async () => {

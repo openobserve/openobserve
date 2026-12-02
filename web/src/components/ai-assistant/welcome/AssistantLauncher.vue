@@ -24,7 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-dd-privacy="mask"
     :data-state="state"
   >
-    <div ref="field" class="relative min-w-0">
+    <div ref="field" class="relative min-w-0" data-assistant-keep-clear>
       <AssistantMentionMenu
         ref="mention"
         :open="mentionAt !== null"
