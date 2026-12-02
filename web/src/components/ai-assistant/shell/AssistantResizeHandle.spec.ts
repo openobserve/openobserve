@@ -17,6 +17,7 @@ import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 
 import AssistantResizeHandle, { clampRem, dragWidth } from "./AssistantResizeHandle.vue";
+import en from "@/locales/languages/en-US.json";
 
 function setup(widthRem = 24, maxRem = 40) {
   const wrapper = mount(AssistantResizeHandle, {
@@ -36,7 +37,7 @@ describe("AssistantResizeHandle", () => {
     expect(handle.attributes()).toMatchObject({
       role: "separator",
       "aria-orientation": "vertical",
-      "aria-label": "Resize assistant",
+      "aria-label": `Resize ${en.brand.autobot}`,
       "aria-valuemin": "20",
       "aria-valuemax": "40",
       "aria-valuenow": "24",

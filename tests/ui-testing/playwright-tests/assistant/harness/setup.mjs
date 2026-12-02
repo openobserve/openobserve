@@ -124,6 +124,8 @@ export function createMockState(overrides = {}) {
     toolsetsDelayMs: 0,
     toolsets: null,
     toolsetWrites: [],
+    // Every POST /ai/toolsets/_discover body (an edit form lists its tools on open); answers no tools.
+    toolsetDiscovers: [],
     // POST /ai/toolsets/{id}/test answers in order (then ok).
     toolsetTestResults: [],
     grantsEnabled: false,
@@ -482,6 +484,10 @@ async function toolsetRoute(route, state, m, [, id, test]) {
   if (test) {
     if (!state.toolsetHealthEnabled) return json(route, { code: 404, message: "Not Found" }, 404);
     return json(route, state.toolsetTestResults.shift() ?? { ok: true, duration_ms: 140 });
+  }
+  if (m === "POST" && id === "_discover") {
+    state.toolsetDiscovers.push(request.postDataJSON() || {});
+    return json(route, { tools: [] });
   }
   if (m === "GET" && state.toolsetsDelayMs) await new Promise((r) => setTimeout(r, state.toolsetsDelayMs));
   if (m === "GET" && state.toolsetsStatus !== 200) return json(route, { code: state.toolsetsStatus, message: "toolsets unavailable" }, state.toolsetsStatus);

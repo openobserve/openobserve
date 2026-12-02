@@ -144,6 +144,11 @@ pub enum SavedError {
     Changed,
     #[error("This AutoResolve already has a run in progress.")]
     RunInProgress,
+    #[error(
+        "You do not have access to {}, so you cannot run this AutoResolve.",
+        named_mcp(&.0.name)
+    )]
+    NotListable(AutoResolveConnectionRef),
     #[error(transparent)]
     Run(AutoResolveError),
     #[error(transparent)]
@@ -316,6 +321,13 @@ pub async fn run_saved(
 ) -> Result<String, SavedError> {
     let row = table::get(org, id).await?.ok_or(SavedError::NotFound)?;
     let connections = saved_connections(&row).map_err(SavedError::Run)?;
+    // A person runs it as themselves, so only over the MCPs they may list, as a new run checks.
+    let permitted = approve::permitted_connections(org, email, "LIST")
+        .await
+        .map_err(SavedError::Db)?;
+    if let Some(c) = first_unlisted(org, &connections, permitted.as_deref()) {
+        return Err(SavedError::NotListable(c.clone()));
+    }
     let context = match &incident_id {
         Some(incident) => Some(
             super::triggers::incident_context(org, incident)
@@ -342,6 +354,17 @@ pub async fn run_saved(
     // The key is new and the incident's refusal is an error, so only the
     // one-live-run-per-AutoResolve index can refuse the insert here.
     started.ok_or(SavedError::RunInProgress)
+}
+
+/// The first connection the caller may not list; `None` permits every one.
+fn first_unlisted<'a>(
+    org: &str,
+    connections: &'a [AutoResolveConnectionRef],
+    permitted: Option<&[String]>,
+) -> Option<&'a AutoResolveConnectionRef> {
+    connections
+        .iter()
+        .find(|c| !approve::is_permitted(org, &c.id, permitted))
 }
 
 /// Whether triggered runs can ask for approval in Slack on this deployment.
@@ -887,6 +910,32 @@ mod tests {
     fn on_by_ada(got: &Result<AutoResolveRow, SavedError>) -> bool {
         got.as_ref()
             .is_ok_and(|f| f.trigger_enabled && f.trigger_approved_by.as_deref() == Some(ADA))
+    }
+
+    #[test]
+    fn run_now_refuses_an_mcp_the_caller_may_not_list() {
+        let refs = |ids: &[&str]| -> Vec<AutoResolveConnectionRef> {
+            ids.iter()
+                .map(|id| AutoResolveConnectionRef {
+                    id: id.to_string(),
+                    name: format!("n-{id}"),
+                    removed: false,
+                })
+                .collect()
+        };
+        let saved = refs(&["c1", "c2"]);
+        let only_c1 = vec!["ai_toolsets:c1".to_string()];
+        let unlisted = first_unlisted(ORG, &saved, Some(&only_c1)).map(|c| c.id.as_str());
+        assert_eq!(unlisted, Some("c2"));
+        assert_eq!(
+            first_unlisted(ORG, &saved, Some(&[])).map(|c| c.id.as_str()),
+            Some("c1")
+        );
+        let all = vec![format!("ai_toolsets:_all_{ORG}")];
+        assert!(first_unlisted(ORG, &saved, Some(&all)).is_none());
+        assert!(first_unlisted(ORG, &saved, None).is_none());
+        let msg = SavedError::NotListable(saved[1].clone()).to_string();
+        assert!(msg.contains("n-c2"), "{msg}");
     }
 
     #[tokio::test]

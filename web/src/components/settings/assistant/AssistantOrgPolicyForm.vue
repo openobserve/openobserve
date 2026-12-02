@@ -40,7 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
     <template v-else>
       <div
-        v-if="!supported"
+        v-if="olderServer"
         class="flex flex-col gap-3"
         data-test="settings-assistant-access-notice"
       >
@@ -88,7 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("assistant.settings.access.enabledLine") }}
           </p>
         </div>
-        <div class="flex flex-col gap-1">
+        <div v-if="!memberView" class="flex flex-col gap-1">
           <OFormToggleGroup
             name="permission_tier"
             :label="t('assistant.settings.access.tier')"
@@ -128,7 +128,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("assistant.settings.access.tierStored", { tier: storedTierLabel }) }}
           </p>
         </div>
-        <fieldset class="flex flex-col gap-3">
+        <fieldset v-if="!memberView" class="flex flex-col gap-3">
           <legend class="text-text-heading mb-1 text-sm font-semibold">
             {{ t("assistant.settings.access.sharing") }}
           </legend>
@@ -292,6 +292,9 @@ const update = useMutation(() => updateAssistantSettingsMutation(page.org.value)
 
 const state = computed(() => readStateOf(settings));
 const supported = computed(() => !!settings.data.value);
+// A member's read carries only `enabled`, so a missing body means an older server only for an admin.
+const olderServer = computed(() => !supported.value && page.isAdmin.value);
+const memberView = computed(() => !supported.value && !page.isAdmin.value);
 const readOnly = computed(() => !supported.value || !page.isAdmin.value);
 // Without a server-enforced policy only the tier the agent already applies may be chosen.
 const tierLimited = computed(
@@ -425,6 +428,4 @@ async function confirmTurnOff(orgName: ReturnType<typeof raw>): Promise<boolean>
 function focusSave() {
   (saveButton.value?.$el as HTMLElement | undefined)?.focus();
 }
-
-defineExpose({ refresh });
 </script>

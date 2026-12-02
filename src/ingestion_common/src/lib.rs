@@ -36,6 +36,7 @@ pub enum SystemJobType {
     AutoObserve,
     ServiceSignals,
     SessionReplay,
+    AiFactory,
 }
 
 impl SystemJobType {
@@ -52,6 +53,7 @@ impl SystemJobType {
             SystemJobType::AutoObserve => "autoobserve",
             SystemJobType::ServiceSignals => "service_signals",
             SystemJobType::SessionReplay => "session_replay",
+            SystemJobType::AiFactory => "ai_factory",
         }
     }
 }
@@ -152,6 +154,10 @@ pub struct IngestionResponse {
     /// able to tell this apart from a clean write.
     #[serde(skip_serializing, skip_deserializing)]
     pub stream_skipped: bool,
+    /// The HTTP status of the failed write's own error: 400 for a batch to fix, 503 for an
+    /// overload, 500 for a storage fault. Not serialized, for the same reason as `write_failed`.
+    #[serde(skip_serializing, skip_deserializing)]
+    pub write_status: Option<u16>,
 }
 
 impl IngestionResponse {
@@ -162,12 +168,19 @@ impl IngestionResponse {
             error: None,
             write_failed: false,
             stream_skipped: false,
+            write_status: None,
         }
     }
 
     /// Mark this response as "accepted, but the storage write failed".
     pub fn with_write_failed(mut self, write_failed: bool) -> Self {
         self.write_failed = write_failed;
+        self
+    }
+
+    /// Record the HTTP status of the failed write's error.
+    pub fn with_write_status(mut self, write_status: Option<u16>) -> Self {
+        self.write_status = write_status;
         self
     }
 
@@ -766,6 +779,7 @@ mod tests {
             error: None,
             write_failed: false,
             stream_skipped: false,
+            write_status: None,
         };
         let serialized = serde_json::to_string(&response).unwrap();
         assert!(!serialized.contains("status"));

@@ -39,6 +39,7 @@ vi.mock("@/composables/assistant", async (importOriginal) => ({
     listState: computed(() => ({ status: fake.status.value })),
     ensureLoaded: fake.ensureLoaded,
     retry: fake.retry,
+    mode: computed(() => "local"),
   }),
   useAssistantStore: () => ({ state: { sessions: fake.sessions } }),
 }));
@@ -61,7 +62,7 @@ describe("AssistantNewChatBelow", () => {
     for (const key of Object.keys(fake.sessions)) delete fake.sessions[key];
   });
 
-  it("offers a returning user three recent chats with their age, and View all", async () => {
+  it("offers a returning user three recent chats with their age, and no View all", async () => {
     fake.rows.value = [row(1), row(2), row(3), row(4)];
     const wrapper = mountBelow();
     await flushPromises();
@@ -81,8 +82,7 @@ describe("AssistantNewChatBelow", () => {
     expect(wrapper.find('[data-test="assistant-first-chat-starter"]').exists()).toBe(false);
     await cards[1].trigger("click");
     expect(wrapper.emitted("open-chat")).toEqual([["sid-2"]]);
-    await wrapper.get('[data-test="assistant-recent-chats-all"]').trigger("click");
-    expect(wrapper.emitted("view-all")).toHaveLength(1);
+    expect(wrapper.find('[data-test="assistant-recent-chats-all"]').exists()).toBe(false);
   });
 
   it("puts a chat that waits or answers first and names its state instead of its age", async () => {

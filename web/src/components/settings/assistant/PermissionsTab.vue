@@ -16,17 +16,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <section class="flex flex-col" data-test="settings-assistant-permissions-tab">
-    <h2 class="text-text-heading px-page-edge pt-3 pb-2 text-sm font-semibold">{{ heading }}</h2>
-    <p
+    <h2 class="sr-only">{{ heading }}</h2>
+    <OEmptyState
       v-if="unsupported && page.isAdmin.value"
-      class="text-text-body px-page-edge pt-3 text-sm"
+      size="hero"
+      illustration="box"
+      :title="t('assistant.grants.unsupported')"
+      hide-action
       data-test="settings-assistant-grants-unsupported"
-    >
-      {{ t("assistant.grants.unsupported") }}
-    </p>
+    />
     <OEmptyState
       v-else-if="unsupported"
-      size="compact"
+      size="hero"
+      illustration="box"
       :title="t('assistant.grants.browserEmpty')"
       hide-action
       data-test="settings-assistant-grants-browser"
@@ -47,6 +49,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :show-global-filter="false"
       data-test="settings-assistant-grants-table"
     >
+      <!-- Nothing to filter, so a spacer keeps refresh at the end of the row as on every list. -->
+      <template #toolbar><span class="flex-1" aria-hidden="true" /></template>
+      <template #toolbar-trailing>
+        <ORefreshButton
+          layout="inline"
+          variant="outline"
+          :last-run-at="grants.dataUpdatedAt.value"
+          :loading="grants.isFetching.value"
+          data-test="settings-assistant-grants-refresh-btn"
+          @click="refresh"
+        />
+      </template>
       <template #error>
         <div class="flex flex-col items-center gap-3 p-6">
           <p class="text-text-body text-sm">{{ t("assistant.grants.loadFailed") }}</p>
@@ -61,7 +75,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </template>
       <template #empty>
-        <OEmptyState size="compact" :title="t('assistant.grants.empty')" hide-action />
+        <OEmptyState
+          size="hero"
+          illustration="box"
+          :title="t('assistant.grants.empty')"
+          :description="t('assistant.grants.emptyDescription')"
+          hide-action
+          data-test="settings-assistant-grants-empty"
+        />
       </template>
       <template #cell-tool="{ row }">
         <OTruncatedText class="block">{{ raw(toolLabel(row)) }}</OTruncatedText>
@@ -102,9 +123,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >{{ t("assistant.grants.revoke") }}</OButton
         >
       </template>
-      <template #footer-note>
-        <span class="text-xs">{{ t("assistant.grants.alwaysAsk") }}</span>
-      </template>
     </OTable>
   </section>
 </template>
@@ -116,6 +134,7 @@ import { computed, reactive } from "vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
@@ -198,6 +217,4 @@ async function revoke(row: AssistantGrant) {
     pending.delete(row.id);
   }
 }
-
-defineExpose({ refresh });
 </script>

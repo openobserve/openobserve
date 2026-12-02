@@ -52,6 +52,13 @@ fn default_limit() -> u64 {
     50
 }
 
+/// The SQL binders take `i64`, and a larger page value panics the request.
+#[cfg(any(feature = "enterprise", test))]
+fn bounded_page(limit: u64, offset: u64) -> (u64, u64) {
+    let max = i64::MAX as u64;
+    (limit.min(max), offset.min(max))
+}
+
 /// Severity values for incident updates
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub enum IncidentSeverity {
@@ -220,12 +227,13 @@ pub async fn list_incidents(
     } else {
         security::visible_cases(&org_id, &user_email.user_id).await
     };
+    let (limit, offset) = bounded_page(query.limit, query.offset);
     match openobserve_core::alerts::incidents::list_incidents_filtered(
         &org_id,
         query.status.as_deref(),
         cases,
-        query.limit,
-        query.offset,
+        limit,
+        offset,
     )
     .await
     {
@@ -2558,6 +2566,13 @@ mod tests {
     }
 
     #[test]
+    fn a_page_larger_than_i64_is_clamped_for_the_sql_binder() {
+        let max = i64::MAX as u64;
+        assert_eq!(bounded_page(50, 0), (50, 0));
+        assert_eq!(bounded_page(max + 1, u64::MAX), (max, max));
+    }
+
+    #[test]
     fn test_list_incidents_query_defaults() {
         let query = ListIncidentsQuery {
             status: None,
@@ -3032,6 +3047,7 @@ mod tests {
             schema.create_table_from_entity(rca_runs::Entity),
             schema.create_table_from_entity(ai_chat_sessions::Entity),
             schema.create_table_from_entity(alert_incidents::Entity),
+            schema.create_table_from_entity(infra::table::entity::ai_chat_user_versions::Entity),
         ] {
             conn.execute(backend.build(table.if_not_exists()))
                 .await
@@ -3145,6 +3161,8 @@ mod tests {
             seed: None,
             search_text: None,
             branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         };
         ai_chat_sessions::Entity::insert(ai_chat_sessions::ActiveModel::from(session).reset_all())
             .exec(conn)
@@ -3380,6 +3398,8 @@ mod tests {
             seed: None,
             search_text: None,
             branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         };
         ai_chat_sessions::Entity::insert(ai_chat_sessions::ActiveModel::from(session).reset_all())
             .exec(conn)
@@ -3575,6 +3595,8 @@ mod tests {
             seed: None,
             search_text: None,
             branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         };
         ai_chat_sessions::Entity::insert(ai_chat_sessions::ActiveModel::from(session).reset_all())
             .exec(conn)
@@ -3782,7 +3804,7 @@ mod tests {
                 2,
                 None,
                 ResponderRole::Owner,
-                None,
+                infra::table::oncall_responses::Provenance::default(),
             )
             .await
             .unwrap();
@@ -4709,6 +4731,8 @@ mod tests {
             seed: None,
             search_text: None,
             branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         }
     }
 

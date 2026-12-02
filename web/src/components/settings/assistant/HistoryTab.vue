@@ -95,10 +95,8 @@ const history = useAssistantHistory();
 const exporter = useChatExport();
 const readonly = computed(() => page.capability.value.canChat === "no");
 
-// Retention comes from the capability probe, so a refresh re-reads it.
-const capabilities = useQuery(
-  computed(() => capabilitiesQuery(page.org.value, page.aiEnabled.value)),
-);
+// Retention comes from the capability probe, so the tab keeps it subscribed.
+useQuery(computed(() => capabilitiesQuery(page.org.value, page.aiEnabled.value)));
 
 const persistence = computed(() => page.persistence.value);
 
@@ -117,10 +115,4 @@ const publicLinks = computed<I18nText>(() => {
   const days = Math.floor(page.publicMaxExpiryDays.value);
   return t("assistant.settings.history.publicLinksOn", { days }, days);
 });
-
-function refresh() {
-  return capabilities.refetch();
-}
-
-defineExpose({ refresh });
 </script>

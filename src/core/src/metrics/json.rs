@@ -299,10 +299,6 @@ fn finish_rows(
             .ok_or_else(|| anyhow::anyhow!("missing timestamp"))?;
 
         record.remove(TYPE_LABEL);
-        // hashed before the labels are stringified, so a numeric label hashes as an empty value
-        let hash = super::signature_without_labels(&record, METRICS_HASH_EXCLUDED_LABELS);
-        record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
-
         for (k, v) in record.iter_mut() {
             if k == NAME_LABEL
                 || k == TYPE_LABEL
@@ -316,6 +312,9 @@ fn finish_rows(
                 *v = json::Value::String(v.to_string());
             }
         }
+        // the series hash reads a non-string label as empty, so labels are stringified first
+        let hash = super::signature_without_labels(&record, METRICS_HASH_EXCLUDED_LABELS);
+        record.insert(HASH_LABEL.to_string(), json::Value::Number(hash.into()));
         rows.push((record, timestamp));
     }
     Ok((rows, first_type))
@@ -443,6 +442,7 @@ pub async fn ingest(
                 error: Some(e.to_string()),
                 write_failed: false,
                 stream_skipped: false,
+                write_status: None,
             });
         } else {
             log::error!("[METRICS:JSON] Metrics ingestion error: org_id: {org_id}, error: {e}");
@@ -452,6 +452,7 @@ pub async fn ingest(
                 error: Some(e.to_string()),
                 write_failed: false,
                 stream_skipped: false,
+                write_status: None,
             });
         }
     }
@@ -760,6 +761,79 @@ mod tests {
             .map(|(row, _)| row[HASH_LABEL].as_u64().unwrap())
             .collect();
         assert_eq!((rows.len(), hashes.len()), (12, 12));
+    }
+
+    #[test]
+    fn test_self_metric_summary_quantiles_each_get_their_own_series_hash() {
+        use prometheus::proto::{Metric, MetricFamily, MetricType, Quantile, Summary};
+
+        let quantiles = [0.5, 0.9, 0.99]
+            .into_iter()
+            .map(|q| {
+                let mut quantile = Quantile::new();
+                quantile.set_quantile(q);
+                quantile.set_value(1.0);
+                quantile
+            })
+            .collect();
+        let mut summary = Summary::new();
+        summary.set_quantile(quantiles);
+        let mut metric = Metric::new();
+        metric.set_summary(summary);
+        let mut family = MetricFamily::new();
+        family.set_name("zo_summary_time".to_string());
+        family.set_field_type(MetricType::SUMMARY);
+        family.mut_metric().push(metric);
+
+        let records = config::utils::prom_json_encoder::JsonEncoder::new()
+            .encode_to_json(&[family])
+            .into_iter()
+            .filter(|record| record.get("quantile").is_some())
+            .map(|record| {
+                let json::Value::Object(row) = flatten::flatten(record).unwrap() else {
+                    unreachable!("the encoder emits objects")
+                };
+                (row, "counter")
+            })
+            .collect();
+
+        let (rows, _) = finish_rows(records).unwrap();
+        let hashes: HashSet<u64> = rows
+            .iter()
+            .map(|(row, _)| row[HASH_LABEL].as_u64().unwrap())
+            .collect();
+        assert_eq!((rows.len(), hashes.len()), (3, 3));
+    }
+
+    #[test]
+    fn test_numeric_and_boolean_labels_each_get_their_own_series_hash() {
+        let records = [json!(200), json!(500), json!(true), json!(false)]
+            .into_iter()
+            .map(|code| {
+                let json::Value::Object(row) = json!({
+                    NAME_LABEL: "http_requests",
+                    TYPE_LABEL: "counter",
+                    VALUE_LABEL: 1.0,
+                    TIMESTAMP_COL_NAME: 1_000_000,
+                    "code": code,
+                }) else {
+                    unreachable!("an object literal")
+                };
+                (row, "counter")
+            })
+            .collect();
+
+        let (rows, _) = finish_rows(records).unwrap();
+        let codes: Vec<_> = rows.iter().map(|(row, _)| row["code"].clone()).collect();
+        assert_eq!(
+            codes,
+            vec![json!("200"), json!("500"), json!("true"), json!("false")]
+        );
+        let hashes: HashSet<u64> = rows
+            .iter()
+            .map(|(row, _)| row[HASH_LABEL].as_u64().unwrap())
+            .collect();
+        assert_eq!(hashes.len(), 4);
     }
 
     fn create_test_metric_record(

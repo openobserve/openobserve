@@ -327,6 +327,9 @@
       "tool": "custom_tool",
       "success": true,
       "message": "custom_tool completed successfully",
+      "response": {
+       "fields": []
+      },
       "call_args": {
        "sql": "SELECT 1"
       },

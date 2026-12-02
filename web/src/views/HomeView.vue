@@ -381,6 +381,7 @@ function loadAssistant() {
 /** The assistant gate, read once the assistant chunk loads. */
 function useAssistantGate(assistant: ReturnType<typeof loadAssistant>) {
   const gate = ref<GateCode>("loading");
+  const readsHistory = ref(false);
   const scope = effectScope();
   onScopeDispose(() => scope.stop());
   void assistant.then(
@@ -389,11 +390,16 @@ function useAssistantGate(assistant: ReturnType<typeof loadAssistant>) {
       scope.run(() => {
         const capability = useAssistantCapability();
         watch(capability.gate, (value) => (gate.value = value), { immediate: true });
+        watch(
+          () => capability.value.canReadHistory === true,
+          (value) => (readsHistory.value = value),
+          { immediate: true },
+        );
       });
     },
     () => (gate.value = "unhealthy"),
   );
-  return gate;
+  return { gate, readsHistory };
 }
 
 /** Home's tab state under the signed-in user+org; `ready` holds the tabs back until it is applied once. */
@@ -467,7 +473,7 @@ export default defineComponent({
 
     const isEnterpriseOrCloud = config.isEnterprise === "true" || config.isCloud === "true";
     const assistantModule = loadAssistant();
-    const aiGate = useAssistantGate(assistantModule);
+    const { gate: aiGate, readsHistory: aiReadsHistory } = useAssistantGate(assistantModule);
     useThreadUrlSync(assistantModule);
     const requestedTab = (): string | null => {
       const value = route.query[HOME_RETURN_TAB_KEY] ?? route.query[HOME_TAB_QUERY_KEY];
@@ -504,6 +510,7 @@ export default defineComponent({
         isCloud: config.isCloud === "true",
         menu: aiState.value,
         configLoaded: configLoaded.value,
+        readsHistory: aiReadsHistory.value,
       }),
     );
     const DEFAULT_TABS = computed(() => {
@@ -740,14 +747,17 @@ export default defineComponent({
       if (becameUsable && untouched && activeHomeTab.value === "overview") setAutoTab(AI_HOME_TAB);
     });
     // The tab can be hidden from setup (Open Source, a loaded AI-off config), so the refusal is also watched on its inputs.
-    watch(() => [aiGate.value, aiState.value, configLoaded.value], dropRefusedAiLink);
+    watch(
+      () => [aiGate.value, aiReadsHistory.value, aiState.value, configLoaded.value],
+      dropRefusedAiLink,
+    );
     dropRefusedAiLink();
 
     // A link to the AI tab is dropped only when it can never open here: Open Source, a refusing gate, or a loaded config that hides AI.
     function dropRefusedAiLink(): void {
       const final =
         !isEnterpriseOrCloud ||
-        gateHidesAiTab(aiGate.value) ||
+        gateHidesAiTab(aiGate.value, aiReadsHistory.value) ||
         (configLoaded.value && aiState.value === "hidden");
       if (!pendingAi || !final) return;
       pendingAi = false;
@@ -903,7 +913,7 @@ export default defineComponent({
 
     const { lgUp } = useBreakpoint();
     // Below lg the hero draws no rail either, so the chat's own New Chat icon stands in for it.
-    const threadRail = computed(() => lgUp.value && railGate(aiGate.value));
+    const threadRail = computed(() => lgUp.value && railGate(aiGate.value, aiReadsHistory.value));
     const threadView = ref<{ focusEntry(): void } | null>(null);
 
     // the first-data takeover replaces Overview and Usage only behind the empty-data flag; flag off is BASE Home

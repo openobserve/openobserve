@@ -31,7 +31,10 @@
 //! region and are never regenerated — the id IS the join between a trigger and
 //! its record.
 
-use infra::{errors::Result, table};
+use infra::{
+    errors::{Error, Result},
+    table,
+};
 use o2_enterprise::enterprise::super_cluster::queue::{Message, OncallMessage};
 
 /// What a replicated telephony account PUT does in this region.
@@ -44,8 +47,9 @@ enum TelephonyPutAction {
 /// Applies a decodable on-call message, drops the rest. [weak: dropped; the next save re-sends it]
 pub(crate) async fn process(msg: Message) -> Result<()> {
     let key = msg.key.clone();
+    let payload = msg.value.clone().unwrap_or_default();
     match OncallMessage::try_from(msg) {
-        Ok(msg) => process_msg(msg).await,
+        Ok(msg) => process_msg(msg, &payload).await,
         // The consumer acks only on Ok, so an error here would block the queue on a newer variant.
         Err(e) => {
             log::warn!("[SUPER_CLUSTER:oncall] dropped undecodable message key={key}: {e}");
@@ -54,7 +58,7 @@ pub(crate) async fn process(msg: Message) -> Result<()> {
     }
 }
 
-pub(crate) async fn process_msg(msg: OncallMessage) -> Result<()> {
+pub(crate) async fn process_msg(msg: OncallMessage, payload: &[u8]) -> Result<()> {
     match msg {
         OncallMessage::TeamPut {
             team,
@@ -104,7 +108,9 @@ pub(crate) async fn process_msg(msg: OncallMessage) -> Result<()> {
                 policy.org_id,
                 policy.team_id
             );
-            table::super_cluster_oncall::put_policy(&policy).await?;
+            // Stored as sent, so a channel read here as Unknown survives this region's upgrade.
+            let rungs = policy_rungs(payload)?;
+            table::super_cluster_oncall::put_policy(&policy, &rungs).await?;
         }
         OncallMessage::PolicyDelete { org_id, team_id } => {
             log::debug!("[SUPER_CLUSTER:oncall] Delete policy org={org_id} team={team_id}");
@@ -253,6 +259,15 @@ async fn put_telephony_account(
     Ok(())
 }
 
+/// The `rungs` JSON of a `PolicyPut` payload, as the source region wrote it. [pure]
+fn policy_rungs(payload: &[u8]) -> Result<String> {
+    let message: serde_json::Value = serde_json::from_slice(payload)?;
+    match message.pointer("/PolicyPut/policy/rungs") {
+        Some(rungs) => Ok(rungs.to_string()),
+        None => Err(Error::Message("PolicyPut carries no rungs".to_string())),
+    }
+}
+
 /// Decides whether a replicated telephony account can be stored here. [pure]
 fn telephony_put_action(encrypting: bool) -> TelephonyPutAction {
     if encrypting {
@@ -303,7 +318,7 @@ mod tests {
     #[tokio::test]
     async fn contact_put_and_delete_messages_apply() {
         meta_store().await;
-        let org = format!("org_{}", config::ider::uuid());
+        let org = format!("org_{}", config::ider::ksuid());
         let key = format!("/oncall/{org}/contacts/ana@o2.ai");
         let put = format!(
             r#"{{"ContactPut":{{"id":"c_1","org_id":"{org}","user_email":"ana@o2.ai","phone":"+15550100","phone_verified_at":700}}}}"#
@@ -330,6 +345,60 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_policy_and_a_delivery_naming_a_newer_channel_apply() {
+        use config::meta::oncall::{Channel, EscalationPolicy, ResponseEvent, ResponseEventKind};
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+        meta_store().await;
+        let org = format!("org_{}", config::ider::uuid());
+        let policy = EscalationPolicy::default_for_team("pol_push", &org, "team_1", "rot_1", None);
+        let mut wire = serde_json::to_value(&policy).unwrap();
+        wire["rungs"][0]["channels"]
+            .as_array_mut()
+            .unwrap()
+            .push("push".into());
+        let put = serde_json::json!({"PolicyPut": {"policy": wire}}).to_string();
+        process(oncall_msg(&format!("/oncall/{org}/policy/team_1"), &put))
+            .await
+            .unwrap();
+        let stored = table::oncall_policies::get_by_team(&org, "team_1")
+            .await
+            .unwrap()
+            .expect("the put stored the policy");
+        assert!(stored.rungs[0].channels.contains(&Channel::Unknown));
+        let row = infra::table::entity::oncall_policies::Entity::find()
+            .filter(infra::table::entity::oncall_policies::Column::OrgId.eq(&org))
+            .one(infra::db::get_orm_client_rw().await)
+            .await
+            .unwrap()
+            .expect("the policy row");
+        assert!(row.rungs.contains("\"push\""), "stored {}", row.rungs);
+
+        let response_id = format!("resp_{}", config::ider::uuid());
+        let event = ResponseEvent::new(ResponseEventKind::Delivery, 5, "o2-engine", "")
+            .at_rung(0)
+            .in_run(1)
+            .delivered_to("ana@o2.ai", Channel::Email, true);
+        let mut wire = serde_json::to_value(&event).unwrap();
+        wire["channel"] = "push".into();
+        let put =
+            serde_json::json!({"ResponseEventPut": {"response_id": response_id, "event": wire}})
+                .to_string();
+        process(oncall_msg(
+            &format!("/oncall/{org}/responses/{response_id}"),
+            &put,
+        ))
+        .await
+        .unwrap();
+        let ledger = table::oncall_responses::list_deliveries(&response_id)
+            .await
+            .unwrap();
+        assert_eq!(ledger.len(), 1, "the delivery was stored, not dropped");
+        assert_eq!(ledger[0].recipient.as_deref(), Some("ana@o2.ai"));
+        assert_eq!(ledger[0].channel, None);
+    }
+
     /// Installs an AES master key once; it is process-global, so no test here runs keyless.
     fn encrypting() {
         static ONCE: std::sync::Once = std::sync::Once::new();
@@ -353,7 +422,7 @@ mod tests {
     async fn test_p13_a_replicated_telephony_account_resolves_and_its_delete_removes_it() {
         meta_store().await;
         encrypting();
-        let org = format!("org_{}", config::ider::uuid());
+        let org = format!("org_{}", config::ider::ksuid());
         let key = format!("/oncall/{org}/telephony");
         let put = format!(
             r#"{{"TelephonyAccountPut":{{"org_id":"{org}","provider":"twilio","account_sid":"AC123","auth_token":"tok-secret","from_number":"+15550100"}}}}"#

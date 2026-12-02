@@ -1,5 +1,6 @@
 # Routes kept out of the OpenAPI spec. Format: METHOD /path | reason
-# Add a line only for internal, browser-only, third-party callback, agent protocol or second-mount routes.
+# Add a line only for internal, browser-only, third-party callback, agent protocol, second-mount or
+# hidden single-customer feature routes.
 
 GET /.well-known/oauth-protected-resource | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource/{*resource_path} | OAuth discovery document for MCP agents, not an API
@@ -32,6 +33,12 @@ POST /api/{org_id}/_ingest/pipeline/{name} | wire-compatibility handshake used b
 GET /api/{org_id}/_license | wire-compatibility handshake used by log shipper agents
 GET /api/{org_id}/_xpack | wire-compatibility handshake used by log shipper agents
 POST /api/{org_id}/billings/new_user_attribution | browser-only marketing beacon
+GET /api/{org_id}/cipher_keys | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
+POST /api/{org_id}/cipher_keys | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
+DELETE /api/{org_id}/cipher_keys/bulk | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
+DELETE /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
+GET /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
+PUT /api/{org_id}/cipher_keys/{key_name} | hidden single-customer feature behind O2_CIPHER_KEYS_ENABLED
 DELETE /api/{org_id}/mcp | MCP agent protocol session teardown
 GET /api/{org_id}/mcp | MCP agent protocol stream, POST is the published entry point
 POST /api/{org_id}/otel/v1/traces | second mount of the published POST /api/{org_id}/v1/traces

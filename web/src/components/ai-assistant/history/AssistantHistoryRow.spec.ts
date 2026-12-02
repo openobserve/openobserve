@@ -149,7 +149,9 @@ describe("AssistantHistoryRow", () => {
     expect(current.get('[data-test="assistant-history-row"]').attributes("aria-current")).toBe(
       "true",
     );
-    expect(current.classes()).toContain("bg-surface-subtle");
+    expect(current.classes()).toEqual(
+      expect.arrayContaining(["bg-assistant-primary/8", "ring-1", "ring-assistant-primary/30"]),
+    );
     document.body.innerHTML = "";
     const other = setup({}, { tabbable: false });
     expect(
@@ -174,9 +176,8 @@ describe("AssistantHistoryRow", () => {
     const state = answering.get('[data-test="assistant-history-row-state"]');
     expect(state.text()).toBe("Answering");
     expect(state.classes()).toContain("sr-only");
-    expect(answering.find('[data-test="assistant-status-dot"]').attributes("data-state")).toBe(
-      "working",
-    );
+    expect(answering.find('[data-test="assistant-history-row-streaming"]').exists()).toBe(true);
+    expect(answering.find('[data-test="assistant-history-row-light"]').exists()).toBe(false);
     document.body.innerHTML = "";
     const needs = setup(
       { activeTurn: true, pendingApproval: true },
@@ -251,6 +252,13 @@ describe("AssistantHistoryRow", () => {
     ]);
     document.body.innerHTML = "";
     expect(menuIds(await armed({}, { readonly: true }))).toEqual(["assistant-history-row-export"]);
+  });
+
+  it("keeps Share in the menu, unavailable with its reason, when the role cannot share", async () => {
+    await armed({}, { shareable: false, shareReason: "Only admins can share chats" });
+    const item = document.querySelector('[data-test="assistant-history-row-share"]');
+    expect(item?.getAttribute("aria-disabled")).toBe("true");
+    expect(item?.textContent).toContain("Only admins can share chats");
   });
 
   it("exports the row's chat as Markdown from its menu", async () => {
@@ -342,14 +350,35 @@ describe("AssistantHistoryRow", () => {
     expect(wrapper.emitted("navigate")).toHaveLength(1);
   });
 
-  it.each([
-    [{ pendingApproval: true }, "attention"],
-    [{ activeTurn: true }, "working"],
-  ] as const)("leads %o with the board's %s light (B-shell2-5)", (row, signal) => {
-    const wrapper = setup(row);
+  it("leads a waiting chat with the board's attention light (B-shell2-5)", () => {
+    const wrapper = setup({ pendingApproval: true });
     const light = wrapper.get('[data-test="assistant-history-row-light"]');
-    expect(light.attributes("data-signal")).toBe(signal);
-    expect(light.find('[data-test="assistant-status-dot"]').attributes("data-state")).toBe(signal);
+    expect(light.attributes("data-signal")).toBe("attention");
+    expect(light.find('[data-test="assistant-status-dot"]').attributes("data-state")).toBe(
+      "attention",
+    );
+  });
+
+  it("marks a streaming chat with a glowing dot at the row's end that stays beside the controls", () => {
+    const wrapper = setup({ activeTurn: true }, { current: true });
+    const dot = wrapper.get('[data-test="assistant-history-row-streaming"]');
+    expect(dot.attributes("aria-hidden")).toBe("true");
+    expect(wrapper.get('[data-test="assistant-history-row"]').element.contains(dot.element)).toBe(
+      true,
+    );
+    expect(dot.classes().join(" ")).not.toContain("invisible");
+    const [ping, core] = dot.findAll("span");
+    expect(ping.classes()).toEqual(
+      expect.arrayContaining(["motion-safe:animate-ping", "motion-reduce:hidden"]),
+    );
+    expect(core.classes()).toContain("bg-assistant-signal-working");
+    expect(setup().find('[data-test="assistant-history-row-streaming"]').exists()).toBe(false);
+  });
+
+  it("marks a pinned chat with a pin that gives way to the row's controls", () => {
+    const pin = setup({ pinned: true }).get('[data-test="assistant-history-row-pinned"]');
+    expect(pin.classes()).toContain("group-hover/row:invisible");
+    expect(setup().find('[data-test="assistant-history-row-pinned"]').exists()).toBe(false);
   });
 
   it("draws no light on a chat at rest", () => {

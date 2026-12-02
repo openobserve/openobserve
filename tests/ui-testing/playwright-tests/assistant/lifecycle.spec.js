@@ -289,7 +289,8 @@ test.describe("assistant lifecycle", () => {
     const explain = async (title) => {
       await panel(title).hover();
       await harness.nextScenario(page, "complete");
-      await panel(title).locator('[data-test="ai-entry-panel-explain"]').click();
+      await panel(title).locator(`[data-test="dashboard-edit-panel-${title}-dropdown"]`).click();
+      await page.locator('[data-test="ai-entry-panel-explain"]').click();
       await assistant.container().first().waitFor({ state: "visible" });
     };
     await explain("Right panel");

@@ -18,19 +18,26 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { STEER_FRAMES } from "./__fixtures__/steerFrames";
 import { contextUsedKeys, isDroppableFrame, isFrame, isUnknownFrame, parseFrame } from "./frames";
 
 const FIXTURES = join(__dirname, "__fixtures__", "frames");
 
-const fixtures = readdirSync(FIXTURES)
-  .filter((file) => file.endsWith(".json"))
-  .map((file) => ({
-    file,
-    fixture: JSON.parse(readFileSync(join(FIXTURES, file), "utf8")) as {
-      _source: string;
-      frame: { type: string };
-    },
-  }));
+const fixtures = [
+  ...readdirSync(FIXTURES)
+    .filter((file) => file.endsWith(".json"))
+    .map((file) => ({
+      file,
+      fixture: JSON.parse(readFileSync(join(FIXTURES, file), "utf8")) as {
+        _source: string;
+        frame: { type: string };
+      },
+    })),
+  ...Object.entries(STEER_FRAMES).map(([kind, fixture]) => ({
+    file: `${kind}.json`,
+    fixture: fixture as { _source: string; frame: { type: string } },
+  })),
+];
 
 describe("parseFrame", () => {
   it("has one fixture per frame type of 00 §5.2", () => {
@@ -53,6 +60,9 @@ describe("parseFrame", () => {
         "resource_changed",
         "retrying",
         "status",
+        "steer",
+        "steer_read",
+        "steer_unread",
         "step",
         "sync",
         "sync_state",

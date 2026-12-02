@@ -36,6 +36,7 @@ export type FeatureKey =
   | "nodes"
   | "license"
   | "correlationSettings"
+  | "secrets"
   | "llmProviders"
   | "genAiAgentMapping"
   | "incidents"
@@ -189,6 +190,11 @@ const FEATURE_GATES: Record<FeatureKey, FeatureGateDefinition> = {
   correlationSettings: {
     predicate: (c) => c.isEnterprise,
     labelKey: "settings.correlationSettings",
+    cloudOffers: false,
+  },
+  secrets: {
+    predicate: (c) => c.isEnterprise,
+    labelKey: "secrets.title",
     cloudOffers: false,
   },
   llmProviders: {
@@ -463,4 +469,14 @@ export function withFeatureGate(
     }
     guard(to, from, next);
   };
+}
+
+/** Cipher keys management is opt-in: the edition allows it and `/config` reports `cipher_keys_enabled`. */
+export function cipherKeysEnabled(
+  zoConfig?: { rbac_enabled?: boolean; cipher_keys_enabled?: boolean } | null,
+): boolean {
+  return (
+    checkFeatureAccess("cipherKeys", buildFeatureGateContext(zoConfig)).allowed &&
+    zoConfig?.cipher_keys_enabled === true
+  );
 }

@@ -51,6 +51,7 @@ import type {
   PrebuiltTypeId,
 } from "@/utils/prebuilt-templates/types";
 import type { Destination, Template } from "@/ts/interfaces/alert";
+import type { SecretBind } from "@/services/secrets";
 
 // Store
 import { useStore } from "vuex";
@@ -367,6 +368,8 @@ export function usePrebuiltDestinations() {
       alert_trigger_time: String(now),
       alert_trigger_time_millis: String(now / 1000),
       alert_trigger_time_seconds: String(Math.floor(now / 1000 / 1000)),
+      // Slack's named red, so a test send shows a firing bar without a UI hex literal.
+      status_color: "danger",
     };
 
     // Override with actual credentials if provided
@@ -630,6 +633,7 @@ export function usePrebuiltDestinations() {
     skipTlsVerify: boolean = false,
     templateOverride?: string,
     setup?: SlackSetupMetadata,
+    secretBinds: SecretBind[] = [],
   ): Promise<void> {
     try {
       isLoading.value = true;
@@ -698,6 +702,8 @@ export function usePrebuiltDestinations() {
         }
       }
 
+      if (secretBinds.length) destinationData.secret_binds = secretBinds;
+
       // Create the destination
       await createDestinationWrite.mutateAsync({ destination_name: name, data: destinationData });
 
@@ -734,6 +740,7 @@ export function usePrebuiltDestinations() {
     skipTlsVerify: boolean = false,
     templateOverride?: string,
     setup?: SlackSetupMetadata,
+    secretBinds: SecretBind[] = [],
   ): Promise<void> {
     try {
       isLoading.value = true;
@@ -801,6 +808,8 @@ export function usePrebuiltDestinations() {
           delete destinationData.headers["Authorization"];
         }
       }
+
+      if (secretBinds.length) destinationData.secret_binds = secretBinds;
 
       // Update the destination
       // Original name for lookup: a rename must still address the old row.

@@ -1040,6 +1040,13 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     themes: ["light"],
   },
   {
+    fg: "--color-checkbox-checked-disabled-fg",
+    bg: "--color-checkbox-checked-disabled-bg",
+    category: "text",
+    why: "the tick of a disabled checked box is drawn inside that box's own fill; in dark it aliases the secondary text colour, judged on the page",
+    themes: ["light"],
+  },
+  {
     fg: "--color-copy-confirm-text",
     bg: "--color-copy-confirm-bg",
     category: "text",

@@ -57,12 +57,12 @@ describe("TemplateList at phone width (B37)", { timeout: 15000 }, () => {
     mdUpRef.value = true;
   });
 
-  it("hides Applies to and Used by below md so the name keeps the row width", async () => {
+  it("hides Used by below md so the name keeps the row width", async () => {
     mdUpRef.value = false;
     await mountList();
 
     const table = wrapper!.findComponent({ name: "OTable" });
-    expect(table.props("columnVisibility")).toEqual({ applies_to: false, used_by: false });
+    expect(table.props("columnVisibility")).toEqual({ used_by: false });
     const shown = headers(wrapper!);
     expect(shown).toContain("Name");
     expect(shown).not.toContain("Applies to");
@@ -80,74 +80,65 @@ describe("TemplateList at phone width (B37)", { timeout: 15000 }, () => {
     await flushPromises();
   };
 
-  it("lets a phone user show a hidden column again from the column chooser", async () => {
+  it("lets a phone user show Used by again from the column chooser, which has no Applies to", async () => {
     mdUpRef.value = false;
     await mountList();
 
     expect(toggle().exists()).toBe(true);
-    expect(
-      toggle()
-        .props("columns")
-        .map((c: { id: string }) => c.id),
-    ).toEqual(expect.arrayContaining(["applies_to", "used_by"]));
-    await choose({ applies_to: true, used_by: false });
+    const ids = toggle()
+      .props("columns")
+      .map((c: { id: string }) => c.id);
+    expect(ids).toContain("used_by");
+    expect(ids).not.toContain("applies_to");
+    await choose({ used_by: true });
 
-    const shown = headers(wrapper!);
-    expect(shown).toContain("Applies to");
-    expect(shown).not.toContain("Used by");
+    expect(headers(wrapper!)).toContain("Used by");
   });
 
-  it("keeps a phone choice from hiding the untouched column on desktop", async () => {
+  it("keeps a phone choice to show Used by on desktop", async () => {
     mdUpRef.value = false;
     await mountList();
-    await choose({ applies_to: true, used_by: false });
+    await choose({ used_by: true });
 
     await resize(true);
-    expect(headers(wrapper!)).toEqual(expect.arrayContaining(["Applies to", "Used by"]));
+    expect(headers(wrapper!)).toContain("Used by");
   });
 
-  it("keeps a desktop hide from showing the untouched column on a phone", async () => {
+  it("keeps a desktop hide on a phone", async () => {
     await mountList();
-    await choose({ applies_to: false, used_by: true });
-    expect(headers(wrapper!)).not.toContain("Applies to");
+    await choose({ used_by: false });
+    expect(headers(wrapper!)).not.toContain("Used by");
 
     await resize(false);
-    const shown = headers(wrapper!);
-    expect(shown).not.toContain("Applies to");
-    expect(shown).not.toContain("Used by");
+    expect(headers(wrapper!)).not.toContain("Used by");
   });
 
   it("returns to the viewport defaults on Reset", async () => {
     mdUpRef.value = false;
     await mountList();
-    await choose({ applies_to: true, used_by: true });
-    expect(toggle().props("defaultColumnVisibility")).toEqual({
-      applies_to: false,
-      used_by: false,
-    });
+    await choose({ used_by: true });
+    expect(toggle().props("defaultColumnVisibility")).toEqual({ used_by: false });
 
-    await choose({ applies_to: false, used_by: false });
-    expect(headers(wrapper!)).not.toContain("Applies to");
+    await choose({ used_by: false });
+    expect(headers(wrapper!)).not.toContain("Used by");
     await resize(true);
-    expect(headers(wrapper!)).toEqual(expect.arrayContaining(["Applies to", "Used by"]));
+    expect(headers(wrapper!)).toContain("Used by");
   });
 
   it("clears a choice made on the other viewport on Reset", async () => {
     mdUpRef.value = false;
     await mountList();
-    await choose({ applies_to: true, used_by: false });
+    await choose({ used_by: true });
     await resize(true);
-    await choose({ applies_to: true, used_by: false });
+    await choose({ used_by: false });
     expect(headers(wrapper!)).not.toContain("Used by");
 
-    await choose({ applies_to: true, used_by: true });
+    await choose({ used_by: true });
     await resize(false);
-    const shown = headers(wrapper!);
-    expect(shown).not.toContain("Applies to");
-    expect(shown).not.toContain("Used by");
+    expect(headers(wrapper!)).not.toContain("Used by");
   });
 
-  it("shows both columns again when the viewport grows to md", async () => {
+  it("shows Used by again when the viewport grows to md", async () => {
     mdUpRef.value = false;
     await mountList();
 
@@ -155,22 +146,20 @@ describe("TemplateList at phone width (B37)", { timeout: 15000 }, () => {
     await nextTick();
     await flushPromises();
 
-    const shown = headers(wrapper!);
-    expect(shown).toContain("Applies to");
-    expect(shown).toContain("Used by");
+    expect(headers(wrapper!)).toContain("Used by");
   });
 
-  it("keeps both columns at desktop width and leaves them hideable", async () => {
+  it("keeps Used by hideable at desktop width and has no Applies to column", async () => {
     await mountList();
 
     const shown = headers(wrapper!);
-    expect(shown).toContain("Applies to");
     expect(shown).toContain("Used by");
+    expect(shown).not.toContain("Applies to");
     const columns = wrapper!.findComponent({ name: "OTable" }).props("columns") as {
       id: string;
       hideable?: boolean;
     }[];
-    expect(columns.find((c) => c.id === "applies_to")?.hideable).toBe(true);
+    expect(columns.some((c) => c.id === "applies_to")).toBe(false);
     expect(columns.find((c) => c.id === "used_by")?.hideable).toBe(true);
   });
 });
