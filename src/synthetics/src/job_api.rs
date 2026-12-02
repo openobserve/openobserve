@@ -180,6 +180,7 @@ pub(crate) mod billing {
                 hour: self.hour,
                 event_time_hour: self.event_time_hour.clone(),
                 org_id: self.org_id.clone(),
+                org_name: None,
                 // Left EMPTY on purpose — see the type doc above.
                 request_body: String::new(),
                 // The one field that survives aggregation as a SUM.
