@@ -55,13 +55,14 @@ use crate::{
 
 /// GROUP BY fields of the query's cache point when the aggregation cache serves this request.
 pub async fn agg_cache_group_by_fields(
+    trace_id: &str,
     req: &SearchPartitionRequest,
     sql: &Sql,
     ts_column: Option<&str>,
     time_splittable: bool,
 ) -> Option<Vec<String>> {
-    // Keeps main's scope, so a ranked non-histogram aggregate stays on one partition; the SQL
-    // check goes once the plan analyzer gains a final-row cut (o2-enterprise#3810).
+    // Time-ordered splittable output stays with the result cache: the plan analyzer cannot yet
+    // cut final rows per slice (o2-enterprise#3810).
     let prefers_agg_cache =
         ts_column.is_none() || is_ranked_histogram(sql, ts_column) || !time_splittable;
     // Non-UTC slices cannot share merged state.
@@ -76,7 +77,9 @@ pub async fn agg_cache_group_by_fields(
     match plan_cache_point(sql).await {
         Ok(point) => point.map(|point| point.group_by_fields),
         Err(e) => {
-            log::warn!("streaming aggregation admission could not plan the query: {e}");
+            log::warn!(
+                "[trace_id {trace_id}] streaming aggregation admission could not plan the query: {e}"
+            );
             None
         }
     }

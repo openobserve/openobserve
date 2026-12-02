@@ -50,6 +50,7 @@ pub struct PartitionSqlContext {
 
 impl PartitionSqlContext {
     pub async fn new(
+        trace_id: &str,
         req: &SearchPartitionRequest,
         org_id: &str,
         stream_type: StreamType,
@@ -70,7 +71,8 @@ impl PartitionSqlContext {
         let is_ranked_by_non_ts = is_ranked_by_non_ts_column(&sql, ts_column.as_deref());
         let time_splittable = is_time_splittable(&req.sql).unwrap_or(false);
         let agg_cache_fields =
-            agg_cache_group_by_fields(req, &sql, ts_column.as_deref(), time_splittable).await;
+            agg_cache_group_by_fields(trace_id, req, &sql, ts_column.as_deref(), time_splittable)
+                .await;
         let apply_over_hits = req.query_fn.as_ref().is_some_and(|v| {
             !v.is_empty()
                 && RESULT_ARRAY.is_match(&base64::decode_url(v).unwrap_or_else(|_| v.to_string()))
@@ -162,9 +164,14 @@ mod tests {
             timezone: timezone.map(str::to_string),
             raw_streams: None,
         };
-        PartitionSqlContext::new(&req, "ranked_hist_test", StreamType::Logs)
-            .await
-            .unwrap()
+        PartitionSqlContext::new(
+            "ranked_hist_test",
+            &req,
+            "ranked_hist_test",
+            StreamType::Logs,
+        )
+        .await
+        .unwrap()
     }
 
     #[tokio::test]

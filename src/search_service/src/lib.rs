@@ -643,7 +643,7 @@ pub async fn search_partition(
 
     let role_group = req.search_type.map(RoleGroup::from);
 
-    let ctx = PartitionSqlContext::new(req, org_id, stream_type).await?;
+    let ctx = PartitionSqlContext::new(trace_id, req, org_id, stream_type).await?;
     let raw_streams = match &req.raw_streams {
         Some(raw_streams) => raw_streams.clone(),
         None => crate::raw_streams::resolve(org_id, stream_type, &req.sql, user_id).await,

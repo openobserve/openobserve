@@ -240,8 +240,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::{datafusion::context::SearchContextBuilder, sql::Sql};
 
-    // ── cache point ───────────────────────────────────────────────────────────
-
     const INT_COLUMNS: [&str; 24] = [
         "_timestamp",
         "val",
