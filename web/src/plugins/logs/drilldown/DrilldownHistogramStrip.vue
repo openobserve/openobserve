@@ -16,97 +16,49 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <!-- No buckets after a cancel or an empty range: the panel's stock "No Data" would read as a result. -->
-  <div v-if="loading || buckets.length > 0" class="flex shrink-0 flex-col gap-1">
+  <div v-if="loading || buckets.length > 0" class="flex shrink-0 flex-col">
     <!-- The loader runs on its own line above the chart, as on the Logs page, so it never covers the top tick. -->
     <div class="relative">
       <LoadingProgress :loading="loading" :loading-progress-percentage="0" />
     </div>
-    <div data-test="logs-drilldown-strip" class="relative h-20 shrink-0 pt-1">
+    <!-- Same box as the Logs Search histogram, so switching tabs does not move the chart. -->
+    <div data-test="logs-drilldown-strip" class="relative h-25 shrink-0 pt-1">
       <PanelChartPlaceholder
         v-if="buckets.length === 0"
         data-test="logs-drilldown-strip-placeholder"
       />
-      <template v-else-if="breakdownActive">
-        <div class="h-full w-full cursor-crosshair" data-test="logs-drilldown-strip-plot">
-          <!-- ChartRenderer escape hatch: the stacked breakdown reuses the Logs Search histogram converter so colours match it value for value -->
-          <ChartRenderer
-            :data="breakdownChart"
-            :label="t('drillDown.histogram')"
-            @updated:data-zoom="onZoom"
-            @click="onBarClick"
-          />
-        </div>
-      </template>
       <div v-else class="h-full w-full cursor-crosshair" data-test="logs-drilldown-strip-plot">
-        <PanelSchemaRenderer
-          :panel-schema="panelSchema"
-          :selected-time-obj="selectedTimeObj"
-          :variables-data="VARIABLES"
-          :injected-promql-data="injectedData"
-          :allow-drilldown="false"
-          :allow-point-explore="false"
-          :allow-annotations-add="false"
-          :allow-annotations-a-p-i="false"
+        <!-- ChartRenderer escape hatch: the Logs Search histogram converters, so both tabs draw one chart -->
+        <ChartRenderer
+          ref="chartRef"
+          :data="chart"
+          :label="t('drillDown.histogram')"
+          class="h-full w-full"
           @updated:data-zoom="onZoom"
-          @chart-click="onBarClick"
+          @click="onBarClick"
+          @finished="listenToLegend"
         />
       </div>
-    </div>
-    <!-- Legend items pick the comparison; the active one is the Selected side. -->
-    <div
-      v-if="breakdownActive && buckets.length > 0"
-      class="flex shrink-0 flex-wrap items-center gap-1"
-      data-test="logs-drilldown-strip-legend"
-    >
-      <OButton
-        v-for="item in legendItems"
-        :key="item.key"
-        variant="ghost"
-        size="chip"
-        class="max-w-48"
-        :class="
-          item.key === activeSeries
-            ? 'bg-drilldown-selection/15 ring-drilldown-selection ring-1'
-            : ''
-        "
-        :aria-pressed="item.key === activeSeries"
-        :data-test="`logs-drilldown-strip-legend-item`"
-        :data-series="item.label"
-        @click="emit('legend', item.key)"
-      >
-        <!-- The swatch colour is computed per series at runtime, so it arrives as a custom property. -->
-        <span
-          class="size-2 shrink-0 rounded-full bg-(--swatch,currentColor)"
-          :style="{ '--swatch': item.color }"
-        />
-        <OTruncatedText class="min-w-0">{{ item.label }}</OTruncatedText>
-      </OButton>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref } from "vue";
 import { useStore } from "vuex";
-import { fromZonedTime } from "date-fns-tz";
+import { fromZonedTime, toZonedTime } from "date-fns-tz";
 import { useI18nTyped } from "@/types/i18n";
 import useTheme from "@/composables/useTheme";
 import LoadingProgress from "@/components/common/LoadingProgress.vue";
 import PanelChartPlaceholder from "@/components/dashboards/PanelChartPlaceholder.vue";
-import PanelSchemaRenderer from "@/components/dashboards/PanelSchemaRenderer.vue";
 import { chartColor } from "@/utils/chartTheme";
-import { convertStackedLogData } from "@/utils/logs/convertLogData";
+import { convertLogData, convertStackedLogData } from "@/utils/logs/convertLogData";
 import { BREAKDOWN_EMPTY_LABEL } from "@/utils/logs/constants";
-import { raw, type I18nText } from "@/types/i18n";
-import OButton from "@/lib/core/Button/OButton.vue";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import { toZonedTime } from "date-fns-tz";
+import type { DrillDownHistogramBucket, DrillDownRange } from "./types";
 
 const ChartRenderer = defineAsyncComponent(
   () => import("@/components/dashboards/panels/ChartRenderer.vue"),
 );
-import type { DrillDownHistogramBucket, DrillDownRange } from "./types";
-import { sideCountInjectedData, sidesPanelSchema } from "./drilldownPanelSchema";
 
 const props = defineProps<{
   buckets: DrillDownHistogramBucket[];
@@ -131,10 +83,6 @@ const { t } = useI18nTyped();
 const store = useStore();
 const { isDark } = useTheme();
 
-const VARIABLES = {};
-// Ends right under the time labels; the strip has no legend or zoom bar to leave room for.
-const STRIP_GRID = { top: 8, bottom: 20 };
-
 const span = computed(() => Math.max(1, props.range.end - props.range.start));
 const timezone = computed<string>(() => store.state.timezone || "UTC");
 
@@ -152,95 +100,50 @@ const interval = computed(() => {
 // The converter draws time in the app zone by shifting wall-clock values, so the brush reports shifted ms.
 const fromChart = (ms: number): number => fromZonedTime(ms, timezone.value).getTime() * 1000;
 
-// Mirrors the Logs search histogram (convertLogData): the applied theme writes its accent on <body> in dark mode.
-const themeAccent = (dark: boolean): string => {
-  const target = dark ? document.body : document.documentElement;
-  return (
-    getComputedStyle(target).getPropertyValue("--color-theme-accent").trim() ||
-    chartColor("--color-theme-accent")
-  );
-};
-
-const panelSchema = computed(() => {
-  return sidesPanelSchema({
-    id: "logs-drilldown-histogram",
-    type: "stacked",
-    comparing: true,
-    timeAxis: true,
-    stackBySide: true,
-    timestampColumn: store.state.zoConfig?.timestamp_column || "_timestamp",
-    // Counts in the Logs histogram's unit, whole numbers, few ticks for a short strip.
-    unit: "numbers",
-    decimals: 0,
-    valueTicks: 2,
-    grid: STRIP_GRID,
-    showLegend: false,
-    sides: {
-      baseline: t("drillDown.events"),
-      selection: t("drillDown.selection"),
-      baselineColor: themeAccent(isDark.value),
-      selectionColor: chartColor("--color-drilldown-selection"),
-    },
-  });
-});
-
-// Overlap, not containment, since the window is clamped to the range inside the edge buckets.
-const inside = (ts: number): boolean => {
-  const sel = props.selection;
-  return sel !== null && ts <= sel.end && ts + interval.value - 1 >= sel.start;
-};
-
-// Selected buckets carry the selection side, so they stack in teal on the same bar slot.
-const injectedData = computed(() =>
-  sideCountInjectedData(
-    props.buckets.map((bucket) => ({
-      label: new Date(bucket.ts / 1000).toISOString().slice(0, 19),
-      side: inside(bucket.ts) ? t("drillDown.selection") : t("drillDown.events"),
-      count: bucket.count,
-    })),
-    props.range,
-  ),
-);
-
-const selectedTimeObj = computed(() => ({
-  start_time: new Date(props.range.start / 1000),
-  end_time: new Date(props.range.end / 1000),
-}));
-
 // A breakdown with one series (or only the empty group) says nothing a plain strip does not.
 const breakdownActive = computed(() => {
   const series = props.series ?? [];
   return !!props.breakdownField && series.length >= 2 && series.some((key) => key !== "");
 });
 
-const seriesLabel = (key: string): I18nText => (key === "" ? raw(BREAKDOWN_EMPTY_LABEL) : raw(key));
+const seriesName = (key: string): string => (key === "" ? BREAKDOWN_EMPTY_LABEL : key);
 
-const compactCount = new Intl.NumberFormat(undefined, {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-
-// The Logs Search converter, so each value gets the colour it has there; the brush shows as a band.
-const breakdownChart = computed(() => {
-  const keys = props.series ?? [];
+// The Logs Search histogram, bucket for bucket; the brushed window shows as a band over it.
+const chart = computed(() => {
+  // The plain converter reads the theme from the document, so a theme switch must redraw.
+  const dark = isDark.value;
   const xData = props.buckets.map((bucket) => bucket.ts / 1000);
-  const series = new Map(
-    keys.map((key) => [key, props.buckets.map((bucket) => bucket.series?.[key] ?? 0)]),
-  );
-  const { options } = convertStackedLogData(
-    xData,
-    series,
-    { title: "", timezone: timezone.value, breakdownField: props.breakdownField },
-    isDark.value,
-  );
-  options.legend = { ...options.legend, show: false };
-  // The strip is 5rem tall: two ticks with compact "40K" labels never collide.
-  options.yAxis = {
-    ...options.yAxis,
-    splitNumber: 2,
-    axisLabel: { ...options.yAxis?.axisLabel, formatter: (v: number) => compactCount.format(v) },
+  const params = {
+    title: "",
+    unparsed_x_data: props.buckets.map((bucket) =>
+      new Date(bucket.ts / 1000).toISOString().slice(0, 19),
+    ),
+    timezone: timezone.value,
   };
-  options.grid = { ...options.grid, ...STRIP_GRID, bottom: STRIP_GRID.bottom };
+  const keys = breakdownActive.value ? (props.series ?? []) : [];
+  const { options } =
+    keys.length > 0
+      ? convertStackedLogData(
+          xData,
+          new Map(
+            keys.map((key) => [key, props.buckets.map((bucket) => bucket.series?.[key] ?? 0)]),
+          ),
+          { ...params, breakdownField: props.breakdownField ?? null },
+          dark,
+        )
+      : convertLogData(
+          xData,
+          props.buckets.map((bucket) => bucket.count),
+          params,
+        );
+  options.animation = false;
+  const active = props.activeSeries;
+  if (keys.length > 0 && active !== null && active !== undefined && keys.includes(active)) {
+    options.legend = {
+      ...options.legend,
+      selected: Object.fromEntries(keys.map((key) => [seriesName(key), key === active])),
+    };
+  }
   const sel = props.selection;
   if (sel && options.series?.[0]) {
     const shift = (us: number) =>
@@ -254,21 +157,28 @@ const breakdownChart = computed(() => {
   return { options };
 });
 
-const legendItems = computed(() => {
-  const colours = new Map<string, string>(
-    (breakdownChart.value.options.series ?? []).map(
-      (entry: { name: string; itemStyle?: { color?: string } }) => [
-        entry.name,
-        entry.itemStyle?.color ?? "",
-      ],
-    ),
-  );
-  return (props.series ?? []).map((key) => {
-    const label = seriesLabel(key);
-    const name = key === "" ? BREAKDOWN_EMPTY_LABEL : label;
-    return { key, label, color: colours.get(name) ?? "" };
-  });
-});
+interface LegendChart {
+  on: (event: string, handler: (params: { name?: string }) => void) => void;
+  off: (event: string, handler: (params: { name?: string }) => void) => void;
+}
+
+const chartRef = ref<{ chart?: LegendChart | null } | null>(null);
+let legendChart: LegendChart | null = null;
+
+// A legend click isolates the value as on Logs Search, and compares it as the Selected side.
+const onLegendSelect = (params: { name?: string }) => {
+  if (params?.name === undefined) return;
+  emit("legend", params.name === BREAKDOWN_EMPTY_LABEL ? "" : params.name);
+};
+
+// ChartRenderer drops every legend listener when it re-initialises, so ours is re-attached after each draw.
+const listenToLegend = () => {
+  legendChart?.off("legendselectchanged", onLegendSelect);
+  legendChart = chartRef.value?.chart ?? null;
+  legendChart?.on("legendselectchanged", onLegendSelect);
+};
+
+onBeforeUnmount(() => legendChart?.off("legendselectchanged", onLegendSelect));
 
 // Snaps to whole buckets so the window always covers at least one.
 const snap = (a: number, b: number): DrillDownRange => {

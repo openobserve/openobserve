@@ -39385,7 +39385,6 @@
     "coverageInfoCompared": "Linhas com este campo: Seleção {selection} · Referência {baseline}",
     "differenceValue": "Diferença {value}",
     "emptyValue": "(vazio)",
-    "events": "Eventos",
     "expandFields": "Expandir campos",
     "fieldActions": "Ações para {field}",
     "greaterThan": "> {value}",

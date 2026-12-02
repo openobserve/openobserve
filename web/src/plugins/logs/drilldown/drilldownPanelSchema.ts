@@ -21,9 +21,8 @@ import type { DrillDownRange } from "./types";
 export const X_ALIAS = "x_axis_1";
 export const BASELINE_ALIAS = "y_axis_1";
 export const SELECTION_ALIAS = "y_axis_2";
-export const SIDE_ALIAS = "breakdown_1";
 
-export type DrilldownPanelType = "h-bar" | "bar" | "stacked";
+export type DrilldownPanelType = "h-bar" | "bar";
 
 /** Results handed to PanelSchemaRenderer in the shape its SQL loader keeps, so the panel fires no query. */
 export interface DrilldownInjectedData {
@@ -54,22 +53,11 @@ interface SchemaOptions {
   sides: SideSeries;
   /** Without a comparison only the selection series is drawn, in the baseline colour. */
   comparing: boolean;
-  /** Category axis is time, so the converter builds a time axis and the drag-to-select brush. */
-  timeAxis?: boolean;
-  /** One count per row split by a side column, which "stacked" needs to stack rather than pair bars. */
-  stackBySide?: boolean;
-  timestampColumn?: string;
-  unit?: string;
-  decimals?: number;
   showLegend?: boolean;
   /** Fixed bar thickness in pixels, the unit ECharts takes. */
   barWidth?: number;
   /** Off while a menu opened from a bar is showing, so the hover tooltip cannot cover it. */
   hideTooltip?: boolean;
-  /** Value-axis tick count, for a chart too short for the default five. */
-  valueTicks?: number;
-  /** Plot insets in pixels, the unit ECharts takes; a short strip has no legend to reserve room for. */
-  grid?: { top?: number; bottom?: number };
   /** Formats share values (in percent) the same on the value axis, tooltip and pointer label. */
   formatShare?: (percent: number) => string;
 }
@@ -138,8 +126,6 @@ const stickyTooltipPosition = (horizontal: boolean) => {
 const customChartOptions = (options: SchemaOptions) => {
   const custom: Record<string, Record<string, unknown>> = {};
   if (options.hideTooltip) custom.tooltip = { show: false };
-  if (options.valueTicks) custom.yAxis = { splitNumber: options.valueTicks, minInterval: 1 };
-  if (options.grid) custom.grid = options.grid;
   const fmt = options.formatShare;
   if (fmt) {
     const label = (value: unknown) => (typeof value === "number" ? fmt(value) : String(value));
@@ -167,19 +153,9 @@ const customChartOptions = (options: SchemaOptions) => {
 
 export const sidesPanelSchema = (options: SchemaOptions) => {
   const { sides, comparing } = options;
-  const y = options.stackBySide
-    ? [field(BASELINE_ALIAS, "")]
-    : comparing
-      ? [field(BASELINE_ALIAS, sides.baseline), field(SELECTION_ALIAS, sides.selection)]
-      : [field(SELECTION_ALIAS, sides.selection)];
-  const x = options.timeAxis
-    ? {
-        ...field(X_ALIAS, ""),
-        aggregationFunction: "histogram",
-        column: options.timestampColumn ?? "_timestamp",
-        args: [{ type: "field", value: { field: options.timestampColumn ?? "_timestamp" } }],
-      }
-    : field(X_ALIAS, "");
+  const y = comparing
+    ? [field(BASELINE_ALIAS, sides.baseline), field(SELECTION_ALIAS, sides.selection)]
+    : [field(SELECTION_ALIAS, sides.selection)];
   return {
     id: options.id,
     title: "",
@@ -192,18 +168,18 @@ export const sidesPanelSchema = (options: SchemaOptions) => {
         fields: {
           stream: "",
           stream_type: "logs",
-          x: [x],
+          x: [field(X_ALIAS, "")],
           y,
           z: [],
-          breakdown: options.stackBySide ? [field(SIDE_ALIAS, "")] : [],
+          breakdown: [],
           filter: { conditions: [] },
         },
         config: {},
       },
     ],
     config: {
-      unit: options.unit ?? "percent",
-      decimals: options.decimals ?? 1,
+      unit: "percent",
+      decimals: 1,
       show_legends: options.showLegend ?? comparing,
       legends_position: "bottom",
       show_gridlines: true,
@@ -229,27 +205,6 @@ export interface SideRow {
   baseline: number;
   selection: number;
 }
-
-export interface SideCountRow {
-  label: string;
-  side: string;
-  count: number;
-}
-
-/** One row per bucket for a side-stacked chart; the side names the series. */
-export const sideCountInjectedData = (
-  rows: SideCountRow[],
-  range: DrillDownRange,
-): DrilldownInjectedData => ({
-  ...sidesInjectedData([], range),
-  data: [
-    rows.map((row) => ({
-      [X_ALIAS]: row.label,
-      [SIDE_ALIAS]: row.side,
-      [BASELINE_ALIAS]: row.count,
-    })),
-  ],
-});
 
 // Keeps float noise (0.03 * 100) out of tooltips and labels.
 const round = (value: number): number => Math.round(value * 1e4) / 1e4;

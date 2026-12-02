@@ -15,7 +15,7 @@
 
 import { BREAKDOWN_EMPTY_LABEL, BREAKDOWN_EMPTY_VALUE } from "@/utils/logs/constants";
 import { isNumericType, quoteIdent, quoteLiteral } from "./drilldownSql";
-import type { DrillDownCustomSelection } from "./types";
+import type { DrillDownValueSelection as DrillDownValuePick } from "./drilldownFormat";
 
 /** One value of one field picked as the selection; the empty string stands for a missing value. */
 export interface DrillDownValueSelection {
@@ -24,7 +24,7 @@ export interface DrillDownValueSelection {
 }
 
 /** A value selection with the predicate and chip label built from it. */
-export type DrillDownValueCustomSelection = DrillDownCustomSelection & DrillDownValueSelection;
+export type DrillDownValueCustomSelection = DrillDownValuePick;
 
 const isBooleanType = (type: string | undefined): boolean =>
   typeof type === "string" && /^bool/i.test(type.trim());
@@ -49,6 +49,7 @@ export function buildValueSelection(
   // Comparing a typed column with '' fails to cast on the backend, so only text columns test for it.
   if (empty) sql = typed ? `${column} IS NULL` : `(${column} IS NULL OR ${column} = '')`;
   return {
+    kind: "value",
     field: selection.field,
     value: selection.value,
     sql,

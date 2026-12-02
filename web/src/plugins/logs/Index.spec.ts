@@ -2022,6 +2022,7 @@ describe("Logs Index", async () => {
         stream: "app_logs",
       });
       expect(dashboard().props("customSelection")).toEqual({
+        kind: "value",
         field: "level",
         value: "it's",
         sql: `"level" = 'it''s'`,

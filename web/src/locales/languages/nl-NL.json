@@ -39385,7 +39385,6 @@
     "coverageInfoCompared": "Rijen met dit veld: Selectie {selection} · Basislijn {baseline}",
     "differenceValue": "Verschil {value}",
     "emptyValue": "(leeg)",
-    "events": "Gebeurtenissen",
     "expandFields": "Velden uitklappen",
     "fieldActions": "Acties voor {field}",
     "greaterThan": "> {value}",

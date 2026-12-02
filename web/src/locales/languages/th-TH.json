@@ -39383,7 +39383,6 @@
     "coverageInfoCompared": "แถวที่มีฟิลด์นี้: ส่วนที่เลือก {selection} · ค่าฐาน {baseline}",
     "differenceValue": "ความต่าง {value}",
     "emptyValue": "(ว่าง)",
-    "events": "เหตุการณ์",
     "expandFields": "ขยายฟิลด์",
     "fieldActions": "การทำงานสำหรับ {field}",
     "greaterThan": "> {value}",

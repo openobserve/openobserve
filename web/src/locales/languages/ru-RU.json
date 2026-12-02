@@ -39385,7 +39385,6 @@
     "coverageInfoCompared": "Строки с этим полем: Выборка {selection} · Базовая линия {baseline}",
     "differenceValue": "Разница {value}",
     "emptyValue": "(пусто)",
-    "events": "События",
     "expandFields": "Развернуть поля",
     "fieldActions": "Действия для {field}",
     "greaterThan": "> {value}",

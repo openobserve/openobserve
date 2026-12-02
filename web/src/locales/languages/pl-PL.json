@@ -39385,7 +39385,6 @@
     "coverageInfoCompared": "Wiersze z tym polem: Zaznaczenie {selection} · Odniesienie {baseline}",
     "differenceValue": "Różnica {value}",
     "emptyValue": "(puste)",
-    "events": "Zdarzenia",
     "expandFields": "Rozwiń pola",
     "fieldActions": "Akcje dla {field}",
     "greaterThan": "> {value}",

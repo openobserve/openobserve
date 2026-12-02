@@ -119,7 +119,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :run-key="drillDownRunKey"
         :samples="drillDownSamples"
         :state="drillDownState"
+        :sidebar-width="
+          searchObj.config.splitterModel || searchObj.config.lastSplitterPosition || undefined
+        "
         @update:state="onDrillDownState"
+        @update:sidebar-width="searchObj.config.splitterModel = $event"
         @update:analyzing="emit('drill-down-analyzing', $event)"
         @summary="drillDownSides = $event"
         @action="onDrillDownAction"

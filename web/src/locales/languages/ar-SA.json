@@ -39385,7 +39385,6 @@
     "coverageInfoCompared": "الصفوف التي تحتوي هذا الحقل: التحديد {selection} · خط الأساس {baseline}",
     "differenceValue": "الفرق {value}",
     "emptyValue": "(فارغ)",
-    "events": "الأحداث",
     "expandFields": "توسيع الحقول",
     "fieldActions": "إجراءات لـ {field}",
     "greaterThan": "> {value}",

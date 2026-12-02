@@ -78,6 +78,7 @@ const searchObj = reactive({
     stream: { selectedStream: { value: "default" }, selectedStreamFields: [] },
   },
   meta: { showHistogram: true, metricsRangeFilters: new Map(), searchMode: "spans" },
+  config: { splitterModel: 20, lastSplitterPosition: 0 },
 });
 
 vi.mock("@/composables/useTraces", () => ({

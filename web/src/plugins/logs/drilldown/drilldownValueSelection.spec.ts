@@ -17,8 +17,9 @@ import { describe, it, expect } from "vitest";
 import { buildValueSelection } from "./drilldownValueSelection";
 
 describe("buildValueSelection", () => {
-  it("quotes the column and the value", () => {
+  it("quotes the column and the value, and marks it as a value pick the legend recognises", () => {
     expect(buildValueSelection({ field: 'we"ird', value: "it's" }, "Utf8")).toEqual({
+      kind: "value",
       field: 'we"ird',
       value: "it's",
       sql: `"we""ird" = 'it''s'`,

@@ -39388,7 +39388,6 @@
     "coverageInfoCompared": "Rows with this field: Selected {selection} · Baseline {baseline}",
     "differenceValue": "Difference {value}",
     "emptyValue": "(empty)",
-    "events": "Events",
     "expandFields": "Expand fields",
     "fieldActions": "Actions for {field}",
     "greaterThan": "> {value}",

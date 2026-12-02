@@ -39380,7 +39380,6 @@
     "coverageInfoCompared": "包含此欄位的列：選取範圍 {selection} · 基準線 {baseline}",
     "differenceValue": "差異 {value}",
     "emptyValue": "(空)",
-    "events": "事件",
     "expandFields": "展開欄位",
     "fieldActions": "{field} 的操作",
     "greaterThan": "> {value}",

@@ -39385,7 +39385,6 @@
     "coverageInfoCompared": "Bu alana sahip satırlar: Seçim {selection} · Referans {baseline}",
     "differenceValue": "Fark {value}",
     "emptyValue": "(boş)",
-    "events": "Olaylar",
     "expandFields": "Alanları genişlet",
     "fieldActions": "{field} için işlemler",
     "greaterThan": "> {value}",

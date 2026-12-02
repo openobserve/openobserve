@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    class="border-border-default bg-surface-panel flex h-full min-h-0 flex-col border-e"
+    class="border-border-default bg-surface-panel flex h-full min-h-0 flex-col border-e [--spacing-page-edge:0.5rem]"
     data-test="logs-drilldown-dimensions"
   >
     <slot name="top" />

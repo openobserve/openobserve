@@ -39385,7 +39385,6 @@
     "coverageInfoCompared": "Số dòng có trường này: Vùng chọn {selection} · Đường cơ sở {baseline}",
     "differenceValue": "Chênh lệch {value}",
     "emptyValue": "(trống)",
-    "events": "Sự kiện",
     "expandFields": "Mở rộng trường",
     "fieldActions": "Thao tác cho {field}",
     "greaterThan": "> {value}",

@@ -619,24 +619,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :preset="searchObj.meta.drillDownPreset"
                 :custom-selection="drillDownCustomSelection"
                 :baseline-mode="searchObj.meta.drillDownBaselineMode"
+                :sidebar-width="
+                  searchObj.config.splitterModel ||
+                  searchObj.config.lastSplitterPosition ||
+                  undefined
+                "
                 :histogram-breakdown="drillDownHistogramBreakdown"
                 :run-key="drillDownRunKey"
                 @update:selection="onDrillDownSelectionChange"
                 @update:preset="onDrillDownPresetChange"
                 @update:custom-selection="onDrillDownCustomSelectionChange"
                 @update:baseline-mode="onDrillDownBaselineModeChange"
+                @update:sidebar-width="searchObj.config.splitterModel = $event"
                 @update:pinned="onDrillDownDimensionsChange"
                 @action="onDrillDownAction"
                 @summary="onDrillDownSummary"
                 @update:analyzing="drillDownAnalyzing = $event"
               >
                 <template #sidebar-top>
-                  <LogsDrillDownStreamSelect
-                    ref="drillDownStreamSelectRef"
-                    :streams="drillDownPickerStreams"
-                    :model-value="searchObj.data.stream.selectedStream[0] ?? null"
-                    @update:model-value="onDrillDownStreamChange"
-                  />
+                  <!-- The Logs field list opens with this top inset; matching it keeps the picker still across tabs. -->
+                  <div class="pt-2.5">
+                    <LogsDrillDownStreamSelect
+                      ref="drillDownStreamSelectRef"
+                      :streams="drillDownPickerStreams"
+                      :model-value="searchObj.data.stream.selectedStream[0] ?? null"
+                      @update:model-value="onDrillDownStreamChange"
+                    />
+                  </div>
                 </template>
                 <template #header-end>
                   <AiEntryButton v-if="drillDownSummary" v-bind="drillDownExplainDoor" />

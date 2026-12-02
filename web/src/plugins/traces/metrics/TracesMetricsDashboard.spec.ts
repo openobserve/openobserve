@@ -92,7 +92,16 @@ vi.mock("./TracesDrillDown.vue", () => ({
   default: {
     name: "TracesDrillDown",
     template: '<div data-test="traces-drill-down-stub"></div>',
-    props: ["streamName", "streams", "range", "baseFilter", "runKey", "samples", "state"],
+    props: [
+      "streamName",
+      "streams",
+      "range",
+      "baseFilter",
+      "runKey",
+      "samples",
+      "state",
+      "sidebarWidth",
+    ],
     emits: ["close", "update:state", "update:analyzing", "summary", "action", "stream-change"],
     methods: { cancel: drillDownCancel },
   },
@@ -137,6 +146,7 @@ const mockSearchObj = reactive({
     searchMode: "traces" as "traces" | "spans",
     sqlMode: false,
   },
+  config: { splitterModel: 20, lastSplitterPosition: 0 },
 });
 
 const { mockTracesParser } = vi.hoisted(() => ({ mockTracesParser: { value: null as any } }));
@@ -237,7 +247,16 @@ function mountComponent(props: Record<string, unknown> = {}): VueWrapper<any> {
         TracesDrillDown: {
           name: "TracesDrillDown",
           template: '<div data-test="traces-drill-down-stub"></div>',
-          props: ["streamName", "streams", "range", "baseFilter", "runKey", "samples", "state"],
+          props: [
+            "streamName",
+            "streams",
+            "range",
+            "baseFilter",
+            "runKey",
+            "samples",
+            "state",
+            "sidebarWidth",
+          ],
           emits: [
             "close",
             "update:state",
@@ -596,6 +615,17 @@ describe("TracesMetricsDashboard", () => {
         expect(wrapper.findComponent({ name: "TracesDrillDown" }).props("baseFilter")).toBe(
           `(service_name = 'a') AND ${ROOT}`,
         );
+      });
+
+      it("shares the Spans field-list width with Drill down so switching tabs keeps the sidebar edge", async () => {
+        await wrapper.vm.loadDashboard();
+        wrapper.vm.openDrillDown();
+        await flushPromises();
+        const drillDown = wrapper.findComponent({ name: "TracesDrillDown" });
+        expect(drillDown.props("sidebarWidth")).toBe(20);
+        drillDown.vm.$emit("update:sidebarWidth", 26);
+        expect(mockSearchObj.config.splitterModel).toBe(26);
+        mockSearchObj.config.splitterModel = 20;
       });
 
       it("adds a chart to a dashboard with the scope the charts ran with", async () => {

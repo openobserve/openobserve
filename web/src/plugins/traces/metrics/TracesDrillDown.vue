@@ -57,12 +57,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :preset="state.preset"
       :custom-selection="customSelection"
       :baseline-mode="state.baselineMode"
+      :sidebar-width="sidebarWidth"
       :action-labels="actionLabels"
       :run-key="runKey"
       @update:selection="onSelection"
       @update:custom-selection="onCustomSelection"
       @update:preset="onPreset"
       @update:baseline-mode="patch({ baselineMode: $event })"
+      @update:sidebar-width="emit('update:sidebarWidth', $event)"
       @update:pinned="patch({ pinned: $event })"
       @update:analyzing="emit('update:analyzing', $event)"
       @summary="emit('summary', $event.sides)"
@@ -117,6 +119,8 @@ const props = defineProps<{
   /** Span rows of the last search, which rank the fields worth scoring first. */
   samples: Record<string, unknown>[];
   state: TracesDrillDownState;
+  /** Field-list width in percent, shared with the Traces page's own field list. */
+  sidebarWidth?: number;
 }>();
 
 const emit = defineEmits<{
@@ -125,6 +129,7 @@ const emit = defineEmits<{
   summary: [sides: DrillDownSides];
   action: [action: DrillDownAction, fields: DrillDownStreamField[]];
   "stream-change": [stream: string];
+  "update:sidebarWidth": [value: number];
 }>();
 
 const { t } = useI18nTyped();

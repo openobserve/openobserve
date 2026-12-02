@@ -65,13 +65,22 @@ class FakeIntersectionObserver {
   unobserve() {}
 }
 
+type LegendHandler = (params: { name?: string }) => void;
+// Stands in for the ECharts instance ChartRenderer exposes, so specs can click the canvas legend.
+const legendHandlers = new Set<LegendHandler>();
+const fakeChart = {
+  on: (_event: string, handler: LegendHandler) => legendHandlers.add(handler),
+  off: (_event: string, handler: LegendHandler) => legendHandlers.delete(handler),
+};
+
 // `__esModule` is load-bearing: the strip reaches this through defineAsyncComponent.
 vi.mock("@/components/dashboards/panels/ChartRenderer.vue", () => ({
   __esModule: true,
   default: {
     name: "ChartRenderer",
     props: ["data", "label"],
-    emits: ["updated:dataZoom", "click"],
+    emits: ["updated:dataZoom", "click", "finished"],
+    setup: () => ({ chart: fakeChart }),
     template: '<div class="chart-renderer-stub" />',
   },
 }));
@@ -97,6 +106,29 @@ const panels = (): PanelStub[] =>
 
 const panelById = (id: string): PanelStub | undefined =>
   panels().find((panel) => (panel.props("panelSchema") as { id: string }).id === id);
+
+interface StripOptions {
+  series: { name: string; stack?: string; data: [unknown, number][]; markArea?: unknown }[];
+  legend?: { show?: boolean; selected?: Record<string, boolean> };
+}
+
+const stripChart = async () => {
+  await import("@/components/dashboards/panels/ChartRenderer.vue");
+  await flushPromises();
+  return wrapper!
+    .findAllComponents({ name: "ChartRenderer" })
+    .find((component) => component.props("label") === "Events over time")!;
+};
+
+const stripOptions = async (): Promise<StripOptions> =>
+  (await stripChart()).props("data").options as StripOptions;
+
+// Clicks a canvas legend entry the way ECharts reports it.
+const clickLegend = async (name: string) => {
+  (await stripChart()).vm.$emit("finished");
+  legendHandlers.forEach((handler) => handler({ name }));
+  await flushPromises();
+};
 
 // The ⋮ menu's entry actions open once the menu reports it has closed.
 const openFirstEntry = async () => {
@@ -314,34 +346,22 @@ describe("LogsDrillDown", () => {
     ]);
   });
 
-  it("draws buckets in UTC rows, paints the brushed ones as the selection and reads the brush in the user's zone", async () => {
+  it("draws the Logs histogram, bands the brushed window and reads the brush in the user's zone", async () => {
     mocks.state!.value.histogramInterval = STEP;
     store.state.timezone = "Asia/Kolkata";
     mountDrillDown({ start: RANGE_START + 2 * STEP, end: RANGE_START + 3 * STEP - 1 });
     await flushPromises();
-    const strip = panelById("logs-drilldown-histogram");
-    const rows = injectedRows(strip);
+    const strip = await stripChart();
+    const options = await stripOptions();
     const shift = 5.5 * 3600 * 1000;
 
-    const stripSchema = strip!.props("panelSchema") as {
-      type: string;
-      config: { unit: string; decimals: number };
-    };
-    expect(stripSchema.type).toBe("stacked");
-    expect(stripSchema.config).toMatchObject({
-      unit: "numbers",
-      decimals: 0,
-      show_gridlines: true,
-      custom_chart_options: { yAxis: { splitNumber: 2 } },
-    });
-    expect(rows[0]).toEqual({
-      x_axis_1: new Date(RANGE_START / 1000).toISOString().slice(0, 19),
-      breakdown_1: "Events",
-      y_axis_1: 1,
-    });
-    expect(rows[2]).toMatchObject({ breakdown_1: "Selected", y_axis_1: 3 });
+    expect(options.series).toHaveLength(1);
+    expect(options.series[0].data.map((point) => point[1])).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+    ]);
+    expect(options.series[0].markArea).toBeDefined();
 
-    strip!.vm.$emit("updated:data-zoom", {
+    strip.vm.$emit("updated:dataZoom", {
       start: (RANGE_START + 2.2 * STEP) / 1000 + shift,
       end: (RANGE_START + 4.5 * STEP) / 1000 + shift,
     });
@@ -355,7 +375,7 @@ describe("LogsDrillDown", () => {
     mountDrillDown();
     await flushPromises();
 
-    panelById("logs-drilldown-histogram")!.vm.$emit("updated:data-zoom", {
+    (await stripChart()).vm.$emit("updated:dataZoom", {
       start: (RANGE_START + 2.2 * STEP) / 1000,
       end: (RANGE_START + 4.5 * STEP) / 1000,
     });
@@ -715,7 +735,7 @@ describe("LogsDrillDown", () => {
         .map((card) => card.attributes("data-field")),
     ).toEqual(["status", "service"]);
     expect(wrapper!.find('[data-test="logs-drilldown-card-skeleton"]').exists()).toBe(false);
-    expect(injectedRows(panelById("logs-drilldown-histogram"))).toHaveLength(10);
+    expect((await stripOptions()).series[0].data).toHaveLength(10);
   });
 
   it("labels a custom selection, offers the baseline choice and clears it with ×", async () => {
@@ -1037,34 +1057,25 @@ describe("LogsDrillDown", () => {
         ],
       });
     };
-    const legend = () => wrapper!.findAll('[data-test="logs-drilldown-strip-legend-item"]');
-
-    it("stacks the strip by the breakdown with the Logs colours and lists every value", async () => {
+    it("stacks the strip by the breakdown with the Logs converter and its legend", async () => {
       withBreakdown();
       await flushPromises();
-      await import("@/components/dashboards/panels/ChartRenderer.vue");
-      await flushPromises();
 
-      expect(legend().map((item) => item.attributes("data-series"))).toEqual([
-        "critical",
-        "(empty)",
-      ]);
-      const chart = wrapper!
-        .findAllComponents({ name: "ChartRenderer" })
-        .find((component) => component.props("label") === "Events over time");
-      const series = chart!.props("data").options.series as { name: string; stack: string }[];
-      expect(series.map((entry) => [entry.name, entry.stack])).toEqual([
+      const options = await stripOptions();
+      expect(options.series.map((entry) => [entry.name, entry.stack])).toEqual([
         ["critical", "total"],
         ["(empty)", "total"],
       ]);
+      expect(options.legend?.show).toBe(true);
+      expect(options.legend?.selected).toBeUndefined();
     });
 
     it("emits a structured value selection with quoted SQL, empty covering missing values", async () => {
       withBreakdown();
       await flushPromises();
 
-      await legend()[0].trigger("click");
-      await legend()[1].trigger("click");
+      await clickLegend("critical");
+      await clickLegend("(empty)");
 
       expect(wrapper!.emitted("update:customSelection")).toEqual([
         [
@@ -1100,7 +1111,7 @@ describe("LogsDrillDown", () => {
       });
       await flushPromises();
 
-      await legend()[1].trigger("click");
+      await clickLegend("(empty)");
       expect(wrapper!.emitted("update:customSelection")?.[0]?.[0]).toMatchObject({
         sql: `"level" IS NULL`,
       });
@@ -1112,10 +1123,12 @@ describe("LogsDrillDown", () => {
       mountDrillDown(null, { histogramBreakdown: { field: "severity" } });
       await flushPromises();
 
-      expect(legend()).toHaveLength(0);
+      const options = await stripOptions();
+      expect(options.series).toHaveLength(1);
+      expect(options.legend?.show).not.toBe(true);
     });
 
-    it("marks the compared value and clears it on a second click", async () => {
+    it("isolates the compared value in the legend and clears it on a second click", async () => {
       withBreakdown({
         kind: "value",
         field: "severity",
@@ -1125,11 +1138,11 @@ describe("LogsDrillDown", () => {
       } as { sql: string; label: string });
       await flushPromises();
 
-      expect(legend()[0].attributes("aria-pressed")).toBe("true");
+      expect((await stripOptions()).legend?.selected).toEqual({ critical: true, "(empty)": false });
       expect(wrapper!.find('[data-test="logs-drilldown-selected-chip"]').text()).toContain(
         "severity = critical",
       );
-      await legend()[0].trigger("click");
+      await clickLegend("critical");
       expect(wrapper!.emitted("update:customSelection")?.[0]).toEqual([null]);
     });
   });

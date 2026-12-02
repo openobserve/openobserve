@@ -21,13 +21,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @keydown.esc="onEscape"
   >
     <OSplitter
-      :model-value="sidebarOpen ? splitterModel : 0"
+      :model-value="sidebarOpen ? sidebarWidthModel : 0"
       :limits="sidebarOpen ? SPLITTER_LIMITS : [0, 0]"
       :disable="!sidebarOpen"
       class="h-full min-w-0 flex-1"
       separator-class="field-list-separator"
       :separator-style="SEPARATOR_STYLE"
-      @update:model-value="splitterModel = $event"
+      @update:model-value="onSidebarWidth"
     >
       <template #before>
         <DrilldownDimensionList
@@ -43,12 +43,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #after>
         <div class="flex h-full min-h-0 min-w-0 flex-col">
           <div
-            class="border-card-glass-border flex min-h-10 shrink-0 items-center gap-2 border-b px-1.5 py-1.5 max-lg:flex-wrap"
+            class="border-card-glass-border bg-card-glass-bg flex min-h-9 shrink-0 items-center gap-1.5 border-b pe-1.5 max-lg:flex-wrap"
           >
             <OButton
               variant="outline"
-              size="icon-xs-sq"
-              class="shrink-0"
+              size="icon-chip"
+              class="ms-1.5 shrink-0"
               data-test="logs-drilldown-dimensions-toggle"
               :aria-label="
                 sidebarOpen ? t('drillDown.collapseFields') : t('drillDown.expandFields')
@@ -73,7 +73,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template #trigger>
                 <OButton
                   variant="outline"
-                  size="xs"
+                  size="chip"
                   class="shrink-0"
                   icon-left="tune"
                   icon-right="expand-more"
@@ -185,9 +185,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <slot name="header-end" />
           </div>
 
-          <div
-            class="px-page-edge border-card-glass-border flex shrink-0 flex-col gap-3 border-b py-3"
-          >
+          <div class="border-card-glass-border flex shrink-0 flex-col border-b">
             <!-- Keyed by the window so a brush or a clear redraws the chart without a stale band or tooltip. -->
             <DrilldownHistogramStrip
               :key="selection ? `${selection.start}-${selection.end}` : 'none'"
@@ -205,6 +203,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
             <DrilldownTogetherCard
               v-if="!sideEmpty && state.comparing && state.together && togetherStrong"
+              class="mx-page-edge mb-3"
               :together="state.together"
               :value-labels="fieldValueLabels"
               @action="emit('action', $event)"
@@ -417,6 +416,8 @@ const props = defineProps<{
   customSelection?: DrillDownCustomSelection | null;
   /** What a brush or custom selection is compared against. */
   baselineMode?: DrillDownBaselineMode;
+  /** Field-list width in percent, shared with the host page's own field list. */
+  sidebarWidth?: number;
   actionLabels?: { showLogs?: I18nText };
   /** Display names for raw values per field; filters keep the raw value. */
   valueLabels?: Record<string, Record<string, string>>;
@@ -428,6 +429,7 @@ const emit = defineEmits<{
   "update:selection": [value: DrillDownRange | null];
   "update:customSelection": [value: DrillDownCustomSelection | null];
   "update:baselineMode": [value: DrillDownBaselineMode];
+  "update:sidebarWidth": [value: number];
   "update:preset": [value: DrillDownPreset | null];
   "update:pinned": [value: string[]];
   /** True while any query of the analysis is in flight, so the page's run button can offer Cancel. */
@@ -676,6 +678,12 @@ const SEPARATOR_STYLE = {
 };
 const sidebarOpen = ref(true);
 const splitterModel = ref(22);
+// The host's field-list width, when given, so switching between its tabs never moves the sidebar edge.
+const sidebarWidthModel = computed(() => props.sidebarWidth ?? splitterModel.value);
+const onSidebarWidth = (width: number) => {
+  splitterModel.value = width;
+  emit("update:sidebarWidth", width);
+};
 
 // Fixed once a run finishes, so checking a field (which scores it on its own) never moves its row.
 const sidebarOrder = ref<string[]>([]);

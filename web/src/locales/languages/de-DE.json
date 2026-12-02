@@ -39385,7 +39385,6 @@
     "coverageInfoCompared": "Zeilen mit diesem Feld: Auswahl {selection} · Basislinie {baseline}",
     "differenceValue": "Unterschied {value}",
     "emptyValue": "(leer)",
-    "events": "Ereignisse",
     "expandFields": "Felder ausklappen",
     "fieldActions": "Aktionen für {field}",
     "greaterThan": "> {value}",

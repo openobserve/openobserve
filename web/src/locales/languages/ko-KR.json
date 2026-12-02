@@ -39385,7 +39385,6 @@
     "coverageInfoCompared": "이 필드가 있는 행: 선택 {selection} · 기준선 {baseline}",
     "differenceValue": "차이 {value}",
     "emptyValue": "(비어 있음)",
-    "events": "이벤트",
     "expandFields": "필드 펼치기",
     "fieldActions": "{field} 작업",
     "greaterThan": "> {value}",
