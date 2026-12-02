@@ -39393,7 +39393,6 @@
     "histogram": "時系列のイベント",
     "includeAll": "すべて含める",
     "lessThan": "< {value}",
-    "loadMore": "さらに読み込む",
     "median": "中央値 {value}",
     "noBaselineRows": "比較対象がありません — すべての行が選択に一致します",
     "noErrors": "この期間にエラーはありません",

@@ -39393,7 +39393,6 @@
     "histogram": "Zaman içindeki olaylar",
     "includeAll": "Tümünü dahil et",
     "lessThan": "< {value}",
-    "loadMore": "Daha fazla yükle",
     "median": "Medyan {value}",
     "noBaselineRows": "Karşılaştırılacak bir şey yok — tüm satırlar seçimle eşleşiyor",
     "noErrors": "Bu aralıkta hata yok",

@@ -40,6 +40,15 @@ type ObserverCallback = (entries: { isIntersecting: boolean }[]) => void;
 const observers: { callback: ObserverCallback; target: Element | null }[] = [];
 let autoIntersect = true;
 
+// Scrolls the load-more spinner into view, as the user reaching the end of the grid does.
+const reachEnd = async () => {
+  const sentinel = [...observers]
+    .reverse()
+    .find((entry) => entry.target?.getAttribute("data-test") === "logs-drilldown-show-more");
+  sentinel?.callback([{ isIntersecting: true }]);
+  await flushPromises();
+};
+
 class FakeIntersectionObserver {
   private entry: { callback: ObserverCallback; target: Element | null };
   constructor(callback: ObserverCallback) {
@@ -48,7 +57,7 @@ class FakeIntersectionObserver {
   }
   observe(target: Element) {
     this.entry.target = target;
-    // Only panels auto-intersect; the load-more sentinel is driven by clicks in these specs.
+    // Only panels auto-intersect; specs reach the load-more spinner with reachEnd().
     const isPanel = target.getAttribute("data-test") === "logs-drilldown-card";
     if (autoIntersect && isPanel) this.entry.callback([{ isIntersecting: true }]);
   }
@@ -805,8 +814,7 @@ describe("LogsDrillDown", () => {
     mountDrillDown();
     await flushPromises();
 
-    await wrapper!.find('[data-test="logs-drilldown-show-more"]').trigger("click");
-    await flushPromises();
+    await reachEnd();
 
     expect(wrapper!.findAll('[data-test="logs-drilldown-card"]')).toHaveLength(14);
     expect(wrapper!.emitted("update:pinned")).toBeUndefined();
@@ -1000,8 +1008,8 @@ describe("LogsDrillDown", () => {
     mountDrillDown();
     await flushPromises();
 
-    // The first page already shows 12 of 14 scored fields; the next click shows the rest, the one after asks the engine.
-    const more = () => wrapper!.find('[data-test="logs-drilldown-show-more"]').trigger("click");
+    // The first page already shows 12 of 14 scored fields; reaching the end shows the rest, the next time asks the engine.
+    const more = reachEnd;
     await more();
     expect(mocks.loadMore).not.toHaveBeenCalled();
     await more();

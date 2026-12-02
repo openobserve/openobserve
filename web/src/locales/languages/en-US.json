@@ -39396,7 +39396,6 @@
     "histogram": "Events over time",
     "includeAll": "Include all",
     "lessThan": "< {value}",
-    "loadMore": "Load more",
     "median": "Median {value}",
     "noBaselineRows": "Nothing to compare — every row matches the selection",
     "noErrors": "No errors in this range",

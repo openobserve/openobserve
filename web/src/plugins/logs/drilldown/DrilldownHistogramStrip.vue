@@ -17,8 +17,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <!-- No buckets after a cancel or an empty range: the panel's stock "No Data" would read as a result. -->
   <div v-if="loading || buckets.length > 0" class="flex shrink-0 flex-col gap-1">
-    <div data-test="logs-drilldown-strip" class="relative h-20 shrink-0">
+    <!-- The loader runs on its own line above the chart, as on the Logs page, so it never covers the top tick. -->
+    <div class="relative">
       <LoadingProgress :loading="loading" :loading-progress-percentage="0" />
+    </div>
+    <div data-test="logs-drilldown-strip" class="relative h-20 shrink-0 pt-1">
       <PanelChartPlaceholder
         v-if="buckets.length === 0"
         data-test="logs-drilldown-strip-placeholder"
@@ -130,7 +133,7 @@ const { isDark } = useTheme();
 
 const VARIABLES = {};
 // Ends right under the time labels; the strip has no legend or zoom bar to leave room for.
-const STRIP_GRID = { top: 6, bottom: 20 };
+const STRIP_GRID = { top: 8, bottom: 20 };
 
 const span = computed(() => Math.max(1, props.range.end - props.range.start));
 const timezone = computed<string>(() => store.state.timezone || "UTC");

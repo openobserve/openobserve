@@ -1,0 +1,65 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { describe, expect, it } from "vitest";
+import { sidesPanelSchema } from "./drilldownPanelSchema";
+
+type Position = (
+  point: [number, number],
+  params: unknown,
+  dom: unknown,
+  rect: unknown,
+  size: { contentSize: [number, number]; viewSize: [number, number] },
+) => [number, number];
+
+const tooltipOf = (type: "h-bar" | "bar") => {
+  const schema = sidesPanelSchema({
+    id: "p",
+    type,
+    comparing: true,
+    formatShare: (percent) => `${percent}%`,
+    sides: { baseline: "B", selection: "S", baselineColor: "#00f", selectionColor: "#0f0" },
+  });
+  const tooltip = schema.config.custom_chart_options.tooltip as {
+    position: Position;
+    axisPointer: { label: { backgroundColor?: string } };
+  };
+  return tooltip;
+};
+
+const size = {
+  contentSize: [200, 60] as [number, number],
+  viewSize: [400, 300] as [number, number],
+};
+const at = (index: number) => [{ dataIndex: index }];
+
+describe("drill down tooltip", () => {
+  it("holds still on one category so the pointer can move into it, and moves on the next", () => {
+    const position = tooltipOf("h-bar").position;
+    expect(position([50, 100], at(0), null, null, size)).toEqual([62, 88]);
+    expect(position([120, 110], at(0), null, null, size)).toEqual([62, 88]);
+    expect(position([50, 150], at(1), null, null, size)).toEqual([62, 138]);
+  });
+
+  it("opens on the free side: left of the pointer for a horizontal chart, above it for a vertical one", () => {
+    expect(tooltipOf("h-bar").position([300, 100], at(0), null, null, size)).toEqual([88, 88]);
+    expect(tooltipOf("bar").position([100, 50], at(0), null, null, size)).toEqual([88, 62]);
+    expect(tooltipOf("bar").position([100, 280], at(0), null, null, size)).toEqual([88, 208]);
+  });
+
+  it("labels the axis pointer with the crosshair colour the dashboards use", () => {
+    expect(tooltipOf("h-bar").axisPointer.label).toHaveProperty("backgroundColor");
+  });
+});

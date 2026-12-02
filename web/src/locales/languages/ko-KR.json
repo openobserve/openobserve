@@ -39393,7 +39393,6 @@
     "histogram": "시간별 이벤트",
     "includeAll": "모두 포함",
     "lessThan": "< {value}",
-    "loadMore": "더 불러오기",
     "median": "중앙값 {value}",
     "noBaselineRows": "비교할 항목이 없습니다 — 모든 행이 선택과 일치합니다",
     "noErrors": "이 범위에 오류가 없습니다",

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { chartTextColor } from "@/utils/chartTheme";
+import { chartColor, chartTextColor } from "@/utils/chartTheme";
 import { escapeHtml } from "@/utils/html";
 import type { DrillDownRange } from "./types";
 
@@ -95,6 +95,45 @@ const shareTooltip = (params: unknown, fmt: (percent: number) => string): string
   return [escapeHtml(list[0]?.name ?? ""), ...lines].join("<br/>");
 };
 
+type Point = [number, number];
+
+// Tooltip offset from the pointer, in the pixels ECharts positions with.
+const TOOLTIP_GAP = 12;
+
+// Held still while the pointer stays on one category, beside it along that category, so a short move enters it to scroll.
+const stickyTooltipPosition = (horizontal: boolean) => {
+  let anchor: { index: number; at: Point } | null = null;
+  return (
+    point: Point,
+    params: unknown,
+    _dom: unknown,
+    _rect: unknown,
+    size: { contentSize: Point; viewSize: Point },
+  ): Point => {
+    const first = (Array.isArray(params) ? params[0] : params) as
+      { dataIndex?: number } | undefined;
+    const index = first?.dataIndex ?? -1;
+    if (anchor?.index === index) return anchor.at;
+    const [width, height] = size.contentSize;
+    const [viewWidth, viewHeight] = size.viewSize;
+    const at: Point = horizontal
+      ? [
+          point[0] + TOOLTIP_GAP + width > viewWidth
+            ? point[0] - TOOLTIP_GAP - width
+            : point[0] + TOOLTIP_GAP,
+          point[1] - TOOLTIP_GAP,
+        ]
+      : [
+          point[0] - TOOLTIP_GAP,
+          point[1] + TOOLTIP_GAP + height > viewHeight
+            ? point[1] - TOOLTIP_GAP - height
+            : point[1] + TOOLTIP_GAP,
+        ];
+    anchor = { index, at };
+    return at;
+  };
+};
+
 // The converter merges these over its own options; only the value axis of a vertical chart is a plain object.
 const customChartOptions = (options: SchemaOptions) => {
   const custom: Record<string, Record<string, unknown>> = {};
@@ -107,9 +146,14 @@ const customChartOptions = (options: SchemaOptions) => {
     custom.tooltip = {
       ...custom.tooltip,
       formatter: (params: unknown) => shareTooltip(params, fmt),
+      position: stickyTooltipPosition(options.type === "h-bar"),
       axisPointer: {
         type: "shadow",
-        label: { show: true, formatter: (p: { value?: unknown }) => label(p?.value) },
+        label: {
+          show: true,
+          backgroundColor: chartColor("--color-chart-crosshair-bg"),
+          formatter: (p: { value?: unknown }) => label(p?.value),
+        },
       },
     };
     // The converter's value axis is a plain object (x after h-bar swaps axes); its label is replaced whole.

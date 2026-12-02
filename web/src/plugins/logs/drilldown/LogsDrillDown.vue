@@ -323,15 +323,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
               </div>
 
-              <div v-if="hasMore" ref="moreRef" class="flex justify-center">
-                <OButton
-                  variant="outline"
-                  size="sm"
-                  data-test="logs-drilldown-show-more"
-                  @click="loadMore"
-                >
-                  {{ t("drillDown.loadMore") }}
-                </OButton>
+              <div
+                v-if="hasMore"
+                ref="moreRef"
+                class="flex justify-center py-2"
+                data-test="logs-drilldown-show-more"
+              >
+                <OSpinner size="sm" instant />
               </div>
             </template>
 
@@ -355,6 +353,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OContent from "@/lib/core/Content/OContent.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
