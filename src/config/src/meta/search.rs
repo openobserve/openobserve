@@ -1596,15 +1596,13 @@ pub struct CrossLinksResponse {
 
 const HOUR_MICROS: i64 = 3_600_000_000;
 const DAY_MICROS: i64 = 24 * HOUR_MICROS;
-/// Matched on `range > bound`: 7, 30 and 90 day queries sit at the top of a tier, so they
-/// reuse the cache files that shorter queries wrote at the same interval.
-const LONG_RANGE_INTERVALS: [(i64, Interval); 4] = [
+/// Matched on `range > bound`: common ranges (1 hour, 7 days, 30 days) sit at the top of a
+/// tier, so they reuse the cache files that shorter queries wrote at the same interval.
+const AGGREGATION_CACHE_INTERVALS: [(i64, Interval); 7] = [
     (90 * DAY_MICROS, Interval::TwoDays),
     (45 * DAY_MICROS, Interval::OneDay),
     (21 * DAY_MICROS, Interval::TwelveHours),
     (7 * DAY_MICROS, Interval::SixHours),
-];
-const SHORT_RANGE_INTERVALS: [(i64, Interval); 3] = [
     (23 * HOUR_MICROS, Interval::TwoHours),
     (6 * HOUR_MICROS, Interval::OneHour),
     (HOUR_MICROS, Interval::ThirtyMinutes),
@@ -1697,14 +1695,9 @@ pub fn generate_aggregation_search_interval(
         CardinalityLevel::Huge => return Interval::Zero,
     };
     let range = end_time - start_time;
-    let interval = LONG_RANGE_INTERVALS
+    let interval = AGGREGATION_CACHE_INTERVALS
         .iter()
         .find(|(bound, _)| range > *bound)
-        .or_else(|| {
-            SHORT_RANGE_INTERVALS
-                .iter()
-                .find(|(bound, _)| range >= *bound)
-        })
         .map_or(Interval::FiveMinutes, |(_, interval)| *interval);
     if interval > cap { cap } else { interval }
 }
@@ -3308,12 +3301,13 @@ mod tests {
             (7 * day + 1, Interval::SixHours),
             (7 * day, Interval::TwoHours),
             (3 * day, Interval::TwoHours),
-            (23 * hour, Interval::TwoHours),
-            (23 * hour - 1, Interval::OneHour),
-            (6 * hour, Interval::OneHour),
-            (6 * hour - 1, Interval::ThirtyMinutes),
-            (hour, Interval::ThirtyMinutes),
-            (hour - 1, Interval::FiveMinutes),
+            (24 * hour, Interval::TwoHours),
+            (23 * hour + 1, Interval::TwoHours),
+            (23 * hour, Interval::OneHour),
+            (6 * hour + 1, Interval::OneHour),
+            (6 * hour, Interval::ThirtyMinutes),
+            (hour + 1, Interval::ThirtyMinutes),
+            (hour, Interval::FiveMinutes),
             (15 * 60 * 1_000_000, Interval::FiveMinutes),
             (0, Interval::FiveMinutes),
             (-hour, Interval::FiveMinutes),
