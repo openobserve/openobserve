@@ -73,12 +73,6 @@ pub(crate) fn create_session_config(
     target_partitions: usize,
 ) -> Result<SessionConfig> {
     let cfg = get_config();
-    let target_partitions = if target_partitions == 0 {
-        cfg.limit.cpu_num
-    } else {
-        target_partitions
-    };
-    let target_partitions = max(cfg.limit.datafusion_min_partition_num, target_partitions);
     let mut config = SessionConfig::from_env()?
         .with_batch_size(get_batch_size())
         .with_target_partitions(target_partitions)
@@ -265,19 +259,8 @@ impl<'a> DataFusionContextBuilder<'a> {
 
     pub async fn build(self, target_partitions: usize) -> Result<SessionContext, DataFusionError> {
         let cfg = get_config();
-        let (target_partitions, memory_size) = (
-            target_partitions,
-            memory_budget().quota(MemoryConsumer::DataFusionPool),
-        );
-        #[cfg(feature = "enterprise")]
-        let (target_partitions, memory_size) = get_cpu_and_mem_limit(
-            self.trace_id,
-            self.work_group.clone(),
-            target_partitions,
-            memory_size,
-        )
-        .await?;
-
+        let (target_partitions, memory_size) =
+            resolve_resources(self.trace_id, self.work_group.clone(), target_partitions).await?;
         let session_config = create_session_config(self.sort_order, target_partitions)?;
         let runtime_env = Arc::new(create_runtime_env(self.trace_id, memory_size).await?);
         let mut builder = SessionStateBuilder::new()
@@ -460,23 +443,12 @@ impl TableBuilder {
         files: Vec<FileKey>,
         schema: Arc<Schema>,
     ) -> Result<Vec<Arc<dyn TableProvider>>> {
-        let cfg = get_config();
-        let target_partitions = if session.target_partitions == 0 {
-            cfg.limit.cpu_num
-        } else {
-            session.target_partitions
-        };
-        let target_partitions = max(cfg.limit.datafusion_min_partition_num, target_partitions);
-
-        #[cfg(feature = "enterprise")]
-        let (target_partitions, _) = get_cpu_and_mem_limit(
+        let (target_partitions, _) = resolve_resources(
             &session.id,
             session.work_group.clone(),
-            target_partitions,
-            memory_budget().quota(MemoryConsumer::DataFusionPool),
+            session.target_partitions,
         )
         .await?;
-
         let parts = self.split_files(files);
         let mut tables: Vec<Arc<dyn TableProvider>> = Vec::with_capacity(parts.len());
         for part in parts {
@@ -641,6 +613,31 @@ impl fmt::Display for ScanKey {
     }
 }
 
+/// The partitions and memory a query session gets: 0 partitions means `cpu_num`, the work group
+/// may shrink both, and partitions never fall below `datafusion_min_partition_num`.
+async fn resolve_resources(
+    trace_id: &str,
+    work_group: Option<String>,
+    target_partitions: usize,
+) -> Result<(usize, usize)> {
+    let cfg = get_config();
+    let target_partitions = if target_partitions == 0 {
+        cfg.limit.cpu_num
+    } else {
+        target_partitions
+    };
+    let memory_size = memory_budget().quota(MemoryConsumer::DataFusionPool);
+    #[cfg(feature = "enterprise")]
+    let (target_partitions, memory_size) =
+        get_cpu_and_mem_limit(trace_id, work_group, target_partitions, memory_size).await?;
+    #[cfg(not(feature = "enterprise"))]
+    let _ = (trace_id, work_group);
+    Ok((
+        max(cfg.limit.datafusion_min_partition_num, target_partitions),
+        memory_size,
+    ))
+}
+
 #[cfg(feature = "enterprise")]
 async fn get_cpu_and_mem_limit(
     trace_id: &str,
@@ -659,10 +656,6 @@ async fn get_cpu_and_mem_limit(
     } else {
         (target_partitions, memory_size)
     };
-    let target_partitions = std::cmp::max(
-        get_config().limit.datafusion_min_partition_num,
-        target_partitions,
-    );
 
     log::info!(
         "[trace_id: {trace_id}] work_group: {work_group:?}, target_partitions: {target_partitions}, memory_size: {memory_size}"
@@ -691,16 +684,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_create_session_config_default() -> Result<()> {
-        let config = create_session_config(FileSortOrder::None, 0)?;
+        let config = create_session_config(FileSortOrder::None, 3)?;
 
-        // Test default configurations
-        assert_eq!(
-            config.options().execution.target_partitions,
-            get_config()
-                .limit
-                .cpu_num
-                .max(get_config().limit.datafusion_min_partition_num)
-        );
+        assert_eq!(config.options().execution.target_partitions, 3);
         assert_eq!(
             config.options().execution.batch_size.get(),
             get_batch_size()
@@ -727,19 +713,23 @@ mod tests {
 
     #[tokio::test]
     async fn test_create_session_config_with_partitions() -> Result<()> {
-        let target_partitions = 8;
-        let config = create_session_config(FileSortOrder::TimestampDesc, target_partitions)?;
-
-        let expected_partitions = std::cmp::max(
-            get_config().limit.datafusion_min_partition_num,
-            target_partitions,
-        );
-
-        assert_eq!(
-            config.options().execution.target_partitions,
-            expected_partitions
-        );
+        let config = create_session_config(FileSortOrder::TimestampDesc, 8)?;
+        assert_eq!(config.options().execution.target_partitions, 8);
         assert!(config.options().execution.split_file_groups_by_statistics);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_resolve_resources_partitions() -> Result<()> {
+        let cfg = get_config();
+        let min = cfg.limit.datafusion_min_partition_num;
+        let (zero, _) = resolve_resources("test", None, 0).await?;
+        assert_eq!(zero, cfg.limit.cpu_num.max(min));
+        let (one, _) = resolve_resources("test", None, 1).await?;
+        assert_eq!(one, min.max(1));
+        let (big, _) = resolve_resources("test", None, min + 7).await?;
+        assert_eq!(big, min + 7);
 
         Ok(())
     }
@@ -1175,11 +1165,9 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn test_session_config_partition_bounds() -> Result<()> {
-            // Test minimum partition enforcement
-            let config = create_session_config(FileSortOrder::None, 1)?; // Very small number
-
-            let actual_partitions = config.options().execution.target_partitions;
+        async fn test_context_partition_bounds() -> Result<()> {
+            let ctx = DataFusionContextBuilder::new().build(1).await?;
+            let actual_partitions = ctx.state().config().target_partitions();
             assert!(actual_partitions >= get_config().limit.datafusion_min_partition_num);
 
             Ok(())
