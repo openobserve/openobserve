@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use config::{
-    get_config, ider,
+    DATAFUSION_MIN_PARTITIONS, ider,
     meta::{
         search::{Session, StorageType},
         stream::FileKey,
@@ -113,7 +113,7 @@ async fn list_file_chains(
     let ctx = DataFusionContextBuilder::new()
         .trace_id(&session.id)
         .sort_order(sort_order)
-        .build(get_config().limit.datafusion_min_partition_num)
+        .build(DATAFUSION_MIN_PARTITIONS)
         .await?;
 
     let state = ctx.state();

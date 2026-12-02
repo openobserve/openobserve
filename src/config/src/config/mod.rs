@@ -232,6 +232,8 @@ pub const SIZE_IN_GB: f64 = 1024.0 * 1024.0 * 1024.0;
 const JOB_RUNTIME_BLOCKING_PER_CPU: usize = 8;
 const JOB_RUNTIME_BLOCKING_FLOOR: usize = 32;
 const JOB_RUNTIME_BLOCKING_CAP: usize = 256;
+/// One partition plans Single aggregates, which our rewrites expecting Partial ones skip.
+pub const DATAFUSION_MIN_PARTITIONS: usize = 2;
 pub const PARQUET_MAX_ROW_GROUP_SIZE: usize = 128 * 1024;
 pub const PARQUET_FILE_CHUNK_SIZE: usize = 100 * 1024; // 100k, num_rows
 pub const DEFAULT_BLOOM_FILTER_FPP: f64 = 0.01;
@@ -3516,8 +3518,6 @@ pub struct Limit {
     pub meta_transaction_retries: usize,
     #[env_config(name = "ZO_CONSISTENT_HASH_VNODES", default = 1000)]
     pub consistent_hash_vnodes: usize,
-    #[env_config(name = "ZO_DATAFUSION_MIN_PARTITION_NUM", default = 2)]
-    pub datafusion_min_partition_num: usize,
     #[env_config(
         name = "ZO_ENRICHMENT_TABLE_LIMIT",
         default = 256,
@@ -4619,8 +4619,6 @@ fn check_limit_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.limit.batch_size = 8192;
     }
     cfg.limit.batch_size = cfg.limit.batch_size.clamp(1024, 8192);
-    // one partition plans Single aggregates, which skip our rewrites that expect Partial ones
-    cfg.limit.datafusion_min_partition_num = cfg.limit.datafusion_min_partition_num.max(2);
 
     // a zero limit fails every send, so it means the default
     if cfg.limit.alert_notification_timeout == 0 {

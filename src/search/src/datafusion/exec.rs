@@ -614,7 +614,7 @@ impl fmt::Display for ScanKey {
 }
 
 /// The partitions and memory a query session gets: 0 partitions means `cpu_num`, the work group
-/// may shrink both, and partitions never fall below `datafusion_min_partition_num`.
+/// may shrink both, and partitions never fall below `DATAFUSION_MIN_PARTITIONS`.
 async fn resolve_resources(
     trace_id: &str,
     work_group: Option<String>,
@@ -633,7 +633,7 @@ async fn resolve_resources(
     #[cfg(not(feature = "enterprise"))]
     let _ = (trace_id, work_group);
     Ok((
-        max(cfg.limit.datafusion_min_partition_num, target_partitions),
+        max(config::DATAFUSION_MIN_PARTITIONS, target_partitions),
         memory_size,
     ))
 }
@@ -723,11 +723,11 @@ mod tests {
     #[tokio::test]
     async fn test_resolve_resources_partitions() -> Result<()> {
         let cfg = get_config();
-        let min = cfg.limit.datafusion_min_partition_num;
+        let min = config::DATAFUSION_MIN_PARTITIONS;
         let (zero, _) = resolve_resources("test", None, 0).await?;
         assert_eq!(zero, cfg.limit.cpu_num.max(min));
         let (one, _) = resolve_resources("test", None, 1).await?;
-        assert_eq!(one, min.max(1));
+        assert_eq!(one, min);
         let (big, _) = resolve_resources("test", None, min + 7).await?;
         assert_eq!(big, min + 7);
 
@@ -1168,7 +1168,7 @@ mod tests {
         async fn test_context_partition_bounds() -> Result<()> {
             let ctx = DataFusionContextBuilder::new().build(1).await?;
             let actual_partitions = ctx.state().config().target_partitions();
-            assert!(actual_partitions >= get_config().limit.datafusion_min_partition_num);
+            assert!(actual_partitions >= config::DATAFUSION_MIN_PARTITIONS);
 
             Ok(())
         }
