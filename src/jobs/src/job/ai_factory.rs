@@ -15,9 +15,14 @@
 
 //! AI Factory rollup job: job records, minute rows and hourly rows for every org with a GPU fleet.
 
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use config::{cluster::LOCAL_NODE, spawn_pausable_job};
 
 const ROLLUP_INTERVAL_SECS: u64 = 300;
+const EMPTY_CLAIM_WARN_SECS: i64 = 3600;
+
+static LAST_EMPTY_CLAIM_WARN: AtomicI64 = AtomicI64::new(0);
 
 // The per-org dist_lock is regional, so in a super cluster only the claimant of the scheduler
 // election rolls; within the region the lock serialises each org's rollup.
@@ -30,11 +35,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
         return Ok(());
     }
     spawn_pausable_job!("ai_factory_rollup", ROLLUP_INTERVAL_SECS, {
-        #[cfg(feature = "enterprise")]
-        if !is_job_cluster().await {
-            continue;
-        }
-        if let Err(e) = openobserve_core::ai_factory::run_rollups().await {
+        if let Err(e) = openobserve_core::ai_factory::run_rollups(is_job_cluster).await {
             log::error!("[AI_FACTORY::JOB] rollup failed: {e}");
         }
     });
@@ -42,9 +43,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
 }
 
 /// Rollups append, so in a super cluster only the cluster holding the scheduler claim rolls; an
-/// empty or stale claim skips the pass until the election runs again. A failed KV read skips it
-/// too.
-#[cfg(feature = "enterprise")]
+/// empty or stale claim skips the org until the election runs again. A failed KV read skips it too.
 async fn is_job_cluster() -> bool {
     use o2_enterprise::enterprise::{
         common::config::get_config as get_o2_config, super_cluster::kv,
@@ -63,20 +62,42 @@ async fn is_job_cluster() -> bool {
         String::new()
     };
     let run = may_roll(enabled, &job_cluster, &config::get_cluster_name());
-    if !run {
-        log::debug!("[AI_FACTORY::JOB] job cluster is {job_cluster:?}, skipping this pass");
+    if !run && job_cluster.is_empty() {
+        let now = config::utils::time::now_micros() / 1_000_000;
+        if warn_due(&LAST_EMPTY_CLAIM_WARN, now) {
+            log::warn!("[AI_FACTORY::JOB] no cluster holds the job claim, so no region rolls up");
+        }
+    } else if !run {
+        log::debug!("[AI_FACTORY::JOB] job cluster is {job_cluster:?}, skipping");
     }
     run
 }
 
-#[cfg(feature = "enterprise")]
+/// Whether a warning is due at `now` seconds; at most one per [`EMPTY_CLAIM_WARN_SECS`].
+fn warn_due(last: &AtomicI64, now: i64) -> bool {
+    let prev = last.load(Ordering::Relaxed);
+    now - prev >= EMPTY_CLAIM_WARN_SECS
+        && last
+            .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+}
+
 fn may_roll(super_cluster: bool, job_cluster: &str, local_cluster: &str) -> bool {
     !super_cluster || job_cluster == local_cluster
 }
 
-#[cfg(all(test, feature = "enterprise"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_claim_warns_at_most_once_an_hour() {
+        let last = AtomicI64::new(0);
+        assert!(warn_due(&last, 10_000));
+        assert!(!warn_due(&last, 10_001));
+        assert!(!warn_due(&last, 10_000 + EMPTY_CLAIM_WARN_SECS - 1));
+        assert!(warn_due(&last, 10_000 + EMPTY_CLAIM_WARN_SECS));
+    }
 
     #[test]
     fn a_single_cluster_always_rolls() {
