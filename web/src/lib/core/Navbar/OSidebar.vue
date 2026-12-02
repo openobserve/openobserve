@@ -71,6 +71,15 @@ const store = useStore();
 const gateContext = useNavGateContext();
 const { isPaywalled } = useTrialPaywall();
 
+// Row label widths per group, mirroring the real menu (Home, Explore, Monitor, AI, Data).
+const SKELETON_GROUPS = [
+  ["w-12"],
+  ["w-10", "w-16", "w-14", "w-16"],
+  ["w-20", "w-18", "w-12", "w-20"],
+  ["w-24"],
+  ["w-10"],
+];
+
 const COLLAPSE_KEY = "o2-sidebar-collapsed";
 function readCollapsed(): boolean {
   try {
@@ -378,16 +387,25 @@ const headingId = (scope: string, group: string, s: ChildSection) =>
     data-test="sidebar"
     :data-collapsed="collapsed ? 'true' : undefined"
     class="bg-surface-chrome-deeper flex h-full min-h-0 shrink-0 flex-col overflow-hidden transition-[width] duration-[220ms] ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:transition-none"
-    :class="collapsible ? (collapsed ? 'w-13' : 'w-42') : 'w-full'"
+    :class="collapsible ? (collapsed ? 'w-13' : 'w-40') : 'w-full'"
   >
-    <div class="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto p-2">
+    <div
+      class="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto"
+      :class="collapsed ? 'p-2' : 'p-1.5'"
+    >
       <div
         v-if="loading"
-        class="flex flex-col gap-1 pt-1"
+        class="flex flex-col pt-1 [--color-skeleton-base:color-mix(in_srgb,var(--color-text-secondary)_16%,transparent)]"
         aria-hidden="true"
         data-test="sidebar-skeleton"
       >
-        <OSkeleton v-for="n in 10" :key="n" class="h-8 w-full" />
+        <template v-for="(group, gi) in SKELETON_GROUPS" :key="gi">
+          <OSkeleton v-if="gi > 0" animation="pulse" class="ms-3 mt-4 mb-1.5 h-2.5 w-12" />
+          <div v-for="(width, ri) in group" :key="ri" class="flex h-9.5 items-center gap-3 px-3">
+            <OSkeleton type="circle" animation="pulse" class="size-5 shrink-0" />
+            <OSkeleton animation="pulse" class="h-3" :class="width" />
+          </div>
+        </template>
       </div>
       <template v-else>
         <div
@@ -503,7 +521,7 @@ const headingId = (scope: string, group: string, s: ChildSection) =>
       </template>
     </div>
 
-    <div class="flex shrink-0 flex-col gap-0.5 px-2 pb-2">
+    <div class="flex shrink-0 flex-col gap-0.5 pb-2" :class="collapsed ? 'px-2' : 'px-1.5'">
       <OSidebarItem
         v-for="row in bottomSection && !loading ? bottomSection.rows : []"
         :key="row.entry.item.name"

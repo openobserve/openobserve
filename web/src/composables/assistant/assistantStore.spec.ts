@@ -448,7 +448,7 @@ describe("placement", () => {
   it("holds a wide stored width to what leaves <main> 32 rem", () => {
     const { store } = makeStore({}, "available", { viewportRem: () => 64 });
     store.setSidebarWidth(32);
-    expect(sidebarWidthFor(store.state.shell.sidebarWidthRem, 64)).toBe(26.5);
+    expect(sidebarWidthFor(store.state.shell.sidebarWidthRem, 64)).toBe(22);
   });
 });
 

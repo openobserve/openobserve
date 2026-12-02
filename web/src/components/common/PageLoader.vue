@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     role="status"
     aria-busy="true"
     class="grid h-full flex-1 place-items-center overflow-hidden"
-    :class="LOADER_REVEAL"
+    :class="booted ? 'page-loader--booted' : LOADER_REVEAL"
   >
     <div class="flex flex-col items-center gap-4">
       <div class="page-loader__mark relative grid size-[8.25rem] place-items-center">
@@ -46,16 +46,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { LOADER_REVEAL } from "@/lib/styles/motion";
 import { getImageURL } from "@/utils/zincutils";
 import { useI18nTyped } from "@/types/i18n";
 import { useTheme } from "@/composables/useTheme";
+import { bootLoaderActive, dismissBootLoader } from "@/utils/bootLoader";
 
 const { t } = useI18nTyped();
 const { isDark } = useTheme();
 
 // The wording changes once, so a long wait does not look stuck.
+// The first-paint loader in index.html already shows this mark, so skip the entry animation and take over in place.
+const booted = bootLoaderActive();
+onMounted(() => {
+  if (booted) dismissBootLoader();
+});
+
 const SLOW_WAIT_MS = 5000;
 const slow = ref(false);
 const slowTimer = setTimeout(() => (slow.value = true), SLOW_WAIT_MS);
@@ -75,6 +82,11 @@ const logo = computed(() =>
 .page-loader__mark,
 .page-loader__status {
   animation: page-loader-rise 0.7s 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.page-loader--booted .page-loader__mark,
+.page-loader--booted .page-loader__status {
+  animation: none;
 }
 
 .page-loader__dots i {

@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :data-state="view.state"
       :aria-label="view.name"
       :class="[
-        'relative max-md:after:absolute max-md:after:-inset-2 pointer-coarse:after:absolute pointer-coarse:after:-inset-2',
+        'relative w-auto! gap-1.5 px-2! max-md:after:absolute max-md:after:-inset-2 pointer-coarse:after:absolute pointer-coarse:after:-inset-2',
         view.state === 'open' ? OPEN_CLASS : '',
       ]"
       @click="onClick"
@@ -58,15 +58,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="assistant-header-status-light"
           />
         </span>
-        <span
-          v-else-if="view.badge"
-          aria-hidden="true"
-          data-test="menu-link-ai-badge"
-          class="rounded-default bg-surface-base text-text-secondary absolute -end-1.5 -top-1.5 inline-flex size-3.5 items-center justify-center"
-        >
-          <OIcon :name="assistantGlyph[view.badge]" size="xs" />
-        </span>
       </span>
+      <!-- On the pill's own corner, so the badge straddles the border instead of covering the sparkle -->
+      <span
+        v-if="!view.signal && view.badge"
+        aria-hidden="true"
+        class="rounded-default bg-surface-base text-text-secondary absolute -end-0.5 -top-1 inline-flex size-3.5 items-center justify-center"
+      >
+        <OIcon :name="assistantGlyph[view.badge]" size="xs" />
+      </span>
+      <span class="ai-entry__label text-compact font-medium max-xl:hidden">{{ product }}</span>
       <!-- A visible container already says the state, and the bubble covered its bar; the name keeps it (D1) -->
       <OTooltip
         side="bottom"

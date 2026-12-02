@@ -16,12 +16,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div aria-hidden="true" data-test="logs-search-result-table-skeleton">
-    <div class="border-card-glass-border flex h-7 items-center gap-6 border-b px-3">
+    <div
+      class="bg-table-header-bg border-table-header-border flex h-9 items-center gap-6 border-b ps-9 pe-3"
+    >
       <OSkeleton type="text" class="h-3 w-40" />
       <OSkeleton type="text" class="h-3 w-24" />
     </div>
-    <div v-for="row in ROWS" :key="row" class="flex h-6 items-center gap-6 px-3">
-      <OSkeleton type="text" class="h-3 w-40" />
+    <div
+      v-for="(width, row) in COL_WIDTHS"
+      :key="row"
+      class="border-table-row-divider flex h-7.5 items-center gap-6 border-b ps-9 pe-3"
+    >
+      <OSkeleton type="text" class="h-3" :class="width" />
       <OSkeleton type="text" class="h-3 flex-1" />
     </div>
   </div>
@@ -30,5 +36,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 
-const ROWS = 8;
+// Eight rows with varied first-column widths, matching the table's own loading rows once columns are known.
+const COL_WIDTHS = ["w-40", "w-44", "w-36", "w-40", "w-32", "w-44", "w-36", "w-40"];
 </script>

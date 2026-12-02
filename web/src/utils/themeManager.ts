@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { resolveThemeMode } from "@/utils/themePreference";
+import { applyLightComfort } from "@/utils/lightComfort";
 import { applyThemeColors, type SemanticColors } from "@/utils/theme";
 import {
   resolveThemeForMode,
@@ -115,4 +116,5 @@ export const bootstrapTheme = (): void => {
 
   // No store yet → no live preview at boot.
   applyThemeForMode(mode, { state: { theme: mode, tempThemeColors: {} } });
+  applyLightComfort();
 };

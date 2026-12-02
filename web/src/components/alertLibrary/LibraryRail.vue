@@ -105,8 +105,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto pb-3">
+      <div
+        v-if="loading && visibleGroups.length === 0"
+        class="flex flex-col gap-3 px-2 pt-2"
+        aria-hidden="true"
+        data-test="alert-library-rail-skeleton"
+      >
+        <div v-for="(rows, g) in SKELETON_GROUPS" :key="g" class="flex flex-col gap-2">
+          <OSkeleton type="text" class="h-2.5 w-20" />
+          <div v-for="(width, r) in rows" :key="r" class="flex items-center gap-2">
+            <OSkeleton type="rect" class="rounded-default size-4 shrink-0" />
+            <OSkeleton type="text" class="h-3" :class="width" />
+            <OSkeleton type="rect" class="rounded-default ms-auto h-4 w-6 shrink-0" />
+          </div>
+        </div>
+      </div>
       <OEmptyState
-        v-if="visibleGroups.length === 0"
+        v-else-if="visibleGroups.length === 0"
         size="inline"
         class="px-2"
         illustration="no-results"
@@ -173,6 +188,7 @@ import type { AcceptableValue } from "reka-ui";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -181,6 +197,13 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useI18nTyped } from "@/types/i18n";
 
 import { packLabel, type LibraryCategoryFacet, type LibraryFacet } from "./libraryFacets";
+
+// Row label widths per group, so the placeholder reads like the real pack and category rows.
+const SKELETON_GROUPS = [
+  ["w-14", "w-24"],
+  ["w-20", "w-16", "w-24", "w-12"],
+  ["w-16", "w-20", "w-14"],
+];
 
 const props = defineProps<{
   categories: LibraryCategoryFacet[];
@@ -195,6 +218,8 @@ const props = defineProps<{
    * filters left the rail still narrowed by a term nobody had cleared.
    */
   search: string;
+  /** While the catalogue loads there are no groups yet; that is not "no categories match". */
+  loading?: boolean;
 }>();
 
 const emit = defineEmits<{

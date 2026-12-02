@@ -23,8 +23,8 @@ export const SIDEBAR_MIN_REM = 20;
 /** `<main>` never drops below this beside a pinned sidebar. */
 export const MAIN_MIN_REM = 32;
 
-/** Must match `ONavbar`'s rail (`w-[5.5rem]`), which `<main>` also gives up at `md` and up. */
-export const NAV_RAIL_REM = 5.5;
+/** Must match `OSidebar` expanded (`w-40`), which `<main>` also gives up at `md` and up. */
+export const NAV_RAIL_REM = 10;
 
 const WIDTH_DEFAULT_SHARE = 0.3;
 

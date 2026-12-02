@@ -164,12 +164,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <!-- A crowded header (wide custom logo, solution switcher) sheds the label, then the keycap, never the button. -->
     <div
-      class="@container/search flex min-w-14 flex-1 justify-center px-3 max-md:px-1 xl:w-66 xl:flex-none"
+      class="@container/search flex min-w-14 flex-1 justify-center px-3 max-md:px-1 xl:w-84 xl:flex-none"
     >
       <OButton
         variant="field"
         size="xs"
-        class="w-full max-w-60 justify-start ps-1.5! pe-0.75! max-md:w-auto max-md:px-3! @max-[10rem]/search:w-auto @max-[6rem]/search:px-3!"
+        class="text-compact h-8! w-full max-w-80 justify-start ps-2! pe-2! max-md:w-auto max-md:px-3! @max-[10rem]/search:w-auto @max-[6rem]/search:px-3!"
         data-test="header-command-palette"
         :aria-label="t('commandPalette.title')"
         icon-left="search"
@@ -181,7 +181,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
         <OShortcut
           id="commandPalette"
-          class="-me-[0.3125rem] max-md:hidden @max-[6rem]/search:hidden [&_kbd]:h-4 [&_kbd]:min-w-4 [&_kbd]:rounded-[0.125rem] [&_kbd]:px-1 [&_kbd]:shadow-none"
+          class="max-md:hidden @max-[6rem]/search:hidden [&_kbd]:h-4 [&_kbd]:min-w-4 [&_kbd]:rounded-[0.125rem] [&_kbd]:px-1 [&_kbd]:shadow-none"
         />
       </OButton>
     </div>
@@ -373,12 +373,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   alt=""
                   class="size-6 rounded-full object-cover"
                 />
-                <OIcon
-                  v-else
-                  name="person"
-                  size="sm"
-                  class="text-badge-primary-soft-text! size-5!"
-                />
+                <OIcon v-else name="person" size="sm" class="size-5!" />
                 <OTooltip
                   side="top"
                   align="center"
@@ -445,6 +440,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
               <!-- Theme management -->
               <ThemeSwitcher menu-item />
+              <ODropdownItem
+                v-if="store.state.theme !== 'dark'"
+                data-test="menu-link-comfort-light-item"
+                @select="cycleComfort"
+              >
+                <template #icon-left>
+                  <OIcon size="xs" name="light-mode" class="padding-none" />
+                </template>
+                <span class="flex-1 whitespace-nowrap">{{ t("menu.comfortLight") }}</span>
+                <span class="text-text-secondary text-xs whitespace-nowrap">{{
+                  t(comfortLabelKey)
+                }}</span>
+              </ODropdownItem>
               <ODropdownItem
                 data-test="menu-link-predefined-themes-item"
                 @select="openPredefinedThemes"
@@ -513,6 +521,12 @@ import OLockBadge from "@/lib/core/Badge/OLockBadge.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { checkFeatureAccess } from "@/utils/enterpriseFeatures";
 import { readSlackOrgConfig } from "@/utils/slackSettings";
+import {
+  applyLightComfort,
+  getComfortMode,
+  setComfortMode,
+  type ComfortMode,
+} from "@/utils/lightComfort";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import SampleDataHeaderChip from "@/components/sampleData/SampleDataHeaderChip.vue";
 import StarterPackCatalogGate from "@/components/starterPacks/StarterPackCatalogGate.vue";
@@ -771,6 +785,24 @@ export default defineComponent({
     );
     const showLinkedAccounts = ref(false);
 
+    const comfortMode = ref<ComfortMode>(getComfortMode());
+    const COMFORT_ORDER: ComfortMode[] = ["off", "auto", "on"];
+    const comfortLabelKey = computed(
+      () =>
+        ({
+          off: "menu.comfortOff",
+          auto: "menu.comfortAuto",
+          on: "menu.comfortOn",
+        })[comfortMode.value] as "menu.comfortOff",
+    );
+    const cycleComfort = () => {
+      const next =
+        COMFORT_ORDER[(COMFORT_ORDER.indexOf(comfortMode.value) + 1) % COMFORT_ORDER.length];
+      comfortMode.value = next;
+      setComfortMode(next);
+      applyLightComfort();
+    };
+
     const enterpriseButtonText = computed(() =>
       props.config.isEnterprise === "true" || props.config.isCloud === "true"
         ? t("about.value_license_enterprise")
@@ -880,6 +912,8 @@ export default defineComponent({
       aiAssistantShown,
       linkedAccountsVisible,
       showLinkedAccounts,
+      comfortLabelKey,
+      cycleComfort,
       openSlack,
       navigateToOpenAPI,
       navigateToDocs,

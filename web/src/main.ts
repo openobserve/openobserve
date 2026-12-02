@@ -40,6 +40,8 @@ import { queryClient, setMutationNotifier } from "./composables/query/queryClien
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { bootstrapTheme } from "@/utils/themeManager";
 import { watchSystemTheme } from "@/utils/themePreference";
+import { watchComfortSchedule } from "@/utils/lightComfort";
+import { dismissBootLoader } from "@/utils/bootLoader";
 import { raw } from "@/types/i18n";
 import { bindAccess } from "@/composables/useAccessStore";
 import { installFetchLicenseReceiver } from "@/services/licenseDenialReceiver";
@@ -52,6 +54,7 @@ captureInviteProof();
 // Apply the resolved theme synchronously before the app mounts so the first
 // paint already uses the correct colors (no flash of the base stylesheet theme).
 bootstrapTheme();
+watchComfortSchedule();
 // With the "system" preference, an OS light/dark switch flips the app live; a kiosk override stays put.
 watchSystemTheme((mode) => {
   if (store.state.themeOverride) return;
@@ -288,6 +291,11 @@ window.addEventListener("vite:preloadError", async (event) => {
 // chunk falls back to the bundled en-us messages (no console noise) and the app still mounts.
 Promise.allSettled([loadLocaleMessages(activeLocale), loadLazyLocaleBlocks()]).finally(() => {
   app.mount("#app");
+  // Layout routes hand the first-paint loader over in MainLayout; any other route (login) clears it once routed, and a long wait clears it regardless.
+  void router.isReady().then(() => {
+    if (router.currentRoute.value.matched[0]?.path !== "/") dismissBootLoader();
+  });
+  setTimeout(dismissBootLoader, 20_000);
   // reo.js is not needed to render, but the login callback identifies the user and then leaves the page.
   const startReo = () => void reoInit();
   if (/\/cb\/?$/.test(window.location.pathname)) startReo();

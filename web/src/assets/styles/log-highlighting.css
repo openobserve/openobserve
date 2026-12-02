@@ -25,6 +25,10 @@
   color: var(--log-syntax-key);
   font-weight: normal;
 }
+/* Medium weight is a shape cue beside the colour; in a monospace font it never changes character width. */
+:root:not(.dark) .log-key {
+  font-weight: 500;
+}
 :root :is(.log-number, .log-boolean, .log-file-size),
 :root.dark :is(.log-number, .log-boolean, .log-file-size) {
   color: var(--log-syntax-accent);

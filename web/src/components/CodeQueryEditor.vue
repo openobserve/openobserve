@@ -225,8 +225,8 @@ const followThemeClass = (monaco: any): void => {
 const defineEditorThemes = (monaco: any): void => {
   const dark = document.documentElement.classList.contains("dark");
   const suggest = suggestThemeColors(dark);
-  // The editor sits on the panel tone in both themes, like the field list and folder lists.
-  const cardBg = tokenHex("--color-surface-panel");
+  // The editor surface is one token: card tone in light, panel tone in dark.
+  const cardBg = tokenHex("--color-editor-bg");
   const cardBgColors = cardBg ? { "editor.background": cardBg } : {};
   monaco.editor.defineTheme("myCustomTheme", {
     base: "vs",

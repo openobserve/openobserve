@@ -7,6 +7,7 @@ import { nextTick } from "vue";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
 import { PUBLIC_LINKS_FOLDER_ID as PUBLIC_ID } from "@/utils/dashboard/pseudoFolders";
+import { getFoldersListByType } from "@/utils/commons";
 
 // the overlay surface itself via v-model:open. This stub mirrors the public
 // prop/emit shape FolderList relies on so the parent dialog open/close logic
@@ -922,6 +923,67 @@ describe("FolderList.vue", () => {
         "Are you sure you want to delete the Test Folder 1 folder?",
       );
       real.unmount();
+    });
+  });
+
+  describe("Cold load", () => {
+    const SKELETON = '[data-test="folder-list-skeleton"]';
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("shows a skeleton only after a short wait, then the list once the fetch settles", async () => {
+      vi.useFakeTimers();
+      let release!: () => void;
+      (getFoldersListByType as any).mockImplementationOnce(
+        () => new Promise<void>((resolve) => (release = resolve)),
+      );
+      const emptyStore = {
+        ...mockStore,
+        state: {
+          ...mockStore.state,
+          organizationData: {
+            ...mockStore.state.organizationData,
+            foldersByType: { alerts: [] },
+          },
+        },
+      };
+      const cold = mount(FolderList, {
+        global: {
+          plugins: [i18n],
+          stubs: { AddFolder: AddFolderStub, ConfirmDialog: ConfirmDialogStub },
+          provide: { store: emptyStore },
+        },
+        props: { type: "alerts" },
+      });
+
+      expect(cold.find(SKELETON).exists()).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(cold.find(SKELETON).exists()).toBe(true);
+      expect(cold.find(".folders-tabs").attributes("aria-busy")).toBe("true");
+
+      release();
+      await flushPromises();
+      expect(cold.find(SKELETON).exists()).toBe(false);
+      expect(cold.find(".folders-tabs").attributes("aria-busy")).toBeUndefined();
+      cold.unmount();
+    });
+
+    it("never shows a skeleton when folders are already cached", async () => {
+      vi.useFakeTimers();
+      (getFoldersListByType as any).mockImplementationOnce(() => new Promise(() => {}));
+      const cached = mount(FolderList, {
+        global: {
+          plugins: [i18n],
+          stubs: { AddFolder: AddFolderStub, ConfirmDialog: ConfirmDialogStub },
+          provide: { store: mockStore },
+        },
+        props: { type: "alerts" },
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(cached.find(SKELETON).exists()).toBe(false);
+      cached.unmount();
     });
   });
 });
