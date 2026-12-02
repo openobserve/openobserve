@@ -45,6 +45,7 @@
     "Dashboards/dashboard-chart-options-foundation.spec.js": { "sec": 96, "serial_sec": 0 },
     "Dashboards/dashboard-chartJson.spec.js": { "sec": 82, "serial_sec": 0 },
     "Dashboards/dashboard-config-advanced.spec.js": { "sec": 199, "serial_sec": 0 },
+    "Dashboards/dashboard-config-alert-list.spec.js": { "sec": 180, "serial_sec": 0 },
     "Dashboards/dashboard-config-axis.spec.js": { "sec": 70, "serial_sec": 0 },
     "Dashboards/dashboard-config-bar-gauge.spec.js": { "sec": 53, "serial_sec": 0 },
     "Dashboards/dashboard-config-boxplot.spec.js": { "sec": 74, "serial_sec": 0 },

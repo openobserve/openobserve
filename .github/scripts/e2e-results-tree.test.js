@@ -51,6 +51,22 @@ test("renderTree groups lanes, opens failing groups and names failing specs", ()
   assert.ok(lines.includes("- ⚪ Org · no job found"), md);
 });
 
+test("renderTree never counts skipped lanes as passed", () => {
+  const jobs = [
+    job("Alerts-Rules", "success", 60),
+    job("Alerts-Composite-Library", "skipped", 0),
+    job("Metrics", "skipped", 0),
+    job("Org", "failure", 30),
+  ];
+  const md = renderTree(INCLUDE, jobs, new Set());
+  const lines = md.split("\n");
+  assert.ok(lines.includes("<details><summary>⏭️ Alerts: 1/2 lanes passed, 1 skipped, slowest 1m 0s</summary>"), md);
+  assert.ok(lines.includes("- ⏭️ Alerts-Composite-Library · 0s"), md);
+  assert.ok(lines.includes("<details><summary>⏭️ Metrics: 0/1 lanes passed, 1 skipped, slowest 0s</summary>"), md);
+  assert.ok(lines.includes("<details open><summary>❌ Org: 0/1 lanes passed, slowest 30s</summary>"), md);
+  assert.ok(!md.includes("✅ Metrics"), md);
+});
+
 test("renderTree caps the failing spec list", () => {
   const files = ["1", "2", "3", "4", "5", "6", "7"].map((n) => `f${n}.spec.js`);
   const md = renderTree(
