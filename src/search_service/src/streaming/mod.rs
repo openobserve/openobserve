@@ -432,6 +432,7 @@ pub async fn process_search_stream_request(
                     }
                 }
 
+                drop(c_resp);
                 if sender.send(Err(e)).await.is_err() {
                     log::warn!(
                         "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending message to client",
@@ -504,6 +505,7 @@ pub async fn process_search_stream_request(
                     }
                 }
 
+                drop(c_resp);
                 if sender.send(Err(e)).await.is_err() {
                     log::warn!(
                         "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending message to client",

@@ -1410,7 +1410,8 @@ pub async fn search_multi_stream(
 
     // Before making any requests, first check the sql expressions can be decoded correctly
     for req in queries.iter_mut() {
-        // Multi-stream search ignores the `use_cache` query param: its result cache is off (#9249).
+        // Multi-stream search never reads the result cache (#9249); `clear_cache` still refreshes
+        // it.
         req.use_cache = false;
         req.clear_cache = clear_cache;
 
