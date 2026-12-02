@@ -9311,7 +9311,6 @@
     "alertListSort": "Ordenar por",
     "alertListSortState": "Estado",
     "alertListSortName": "Nome",
-    "alertListSortTime": "Último disparo",
     "alertListMax": "Máximo de alertas",
     "alertListEmpty": "Nenhum alerta corresponde aos filtros deste painel",
     "flameGraphStackField": "Campo da pilha",

@@ -9306,7 +9306,6 @@
     "alertListSort": "排序方式",
     "alertListSortState": "狀態",
     "alertListSortName": "名稱",
-    "alertListSortTime": "最近觸發",
     "alertListMax": "最大告警數",
     "alertListEmpty": "沒有告警符合此面板的篩選條件",
     "flameGraphStackField": "堆疊欄位",

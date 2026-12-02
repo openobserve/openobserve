@@ -9311,7 +9311,6 @@
     "alertListSort": "Sắp xếp theo",
     "alertListSortState": "Trạng thái",
     "alertListSortName": "Tên",
-    "alertListSortTime": "Kích hoạt gần nhất",
     "alertListMax": "Số cảnh báo tối đa",
     "alertListEmpty": "Không có cảnh báo nào khớp với bộ lọc của bảng này",
     "flameGraphStackField": "Trường ngăn xếp",

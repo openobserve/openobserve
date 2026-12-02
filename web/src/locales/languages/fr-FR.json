@@ -9311,7 +9311,6 @@
     "alertListSort": "Trier par",
     "alertListSortState": "État",
     "alertListSortName": "Nom",
-    "alertListSortTime": "Dernier déclenchement",
     "alertListMax": "Nombre maximal d'alertes",
     "alertListEmpty": "Aucune alerte ne correspond aux filtres de ce panneau",
     "flameGraphStackField": "Champ de pile",

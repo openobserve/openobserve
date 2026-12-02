@@ -9311,7 +9311,6 @@
     "alertListSort": "정렬 기준",
     "alertListSortState": "상태",
     "alertListSortName": "이름",
-    "alertListSortTime": "마지막 트리거",
     "alertListMax": "최대 알림 수",
     "alertListEmpty": "이 패널의 필터와 일치하는 알림이 없습니다",
     "flameGraphStackField": "스택 필드",

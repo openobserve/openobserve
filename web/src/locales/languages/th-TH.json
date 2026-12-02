@@ -9309,7 +9309,6 @@
     "alertListSort": "เรียงตาม",
     "alertListSortState": "สถานะ",
     "alertListSortName": "ชื่อ",
-    "alertListSortTime": "ทริกเกอร์ล่าสุด",
     "alertListMax": "จำนวนการแจ้งเตือนสูงสุด",
     "alertListEmpty": "ไม่มีการแจ้งเตือนที่ตรงกับตัวกรองของพาเนลนี้",
     "flameGraphStackField": "ฟิลด์สแต็ก",
