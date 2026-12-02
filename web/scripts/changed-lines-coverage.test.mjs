@@ -21,3 +21,18 @@ test("a diff at the line minimum is gated", () => {
   assert.equal(r.small, false);
   assert.equal(r.pass, false);
 });
+
+test("the line minimum counts lines, not files", () => {
+  const two = "+++ b/web/src/a.ts\n@@ -0,0 +2,2 @@\n+run();\n+run();\n";
+  const lines = { 0: { start: { line: 2 }, end: { line: 3 } } };
+  const r = gate({
+    ...base,
+    diff: two,
+    coverage: { "web/src/a.ts": { statementMap: lines, s: { 0: 0 } } },
+    readSource: () => "x\nrun();\nrun();\n",
+    minLines: 2,
+  });
+  assert.equal(r.exec, 2);
+  assert.equal(r.small, false);
+  assert.equal(r.pass, false);
+});
