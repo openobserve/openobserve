@@ -72,7 +72,7 @@
       "alerts-529-list-search.spec.js",
       "alerts-15951-destination-auth-header.spec.js",
       "alerts-ent3430-template-bulk-delete-hidden-row.spec.js",
-      "alerts-16697-applies-to-server-reason.spec.js",
+      "alerts-template-kind-removal.spec.js",
       "alerts-834-835-promql-editor.spec.js"
     ],
     "disabled": []
