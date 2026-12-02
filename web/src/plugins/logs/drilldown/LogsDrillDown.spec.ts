@@ -1120,6 +1120,26 @@ describe("LogsDrillDown", () => {
     expect(mocks.loadMore).toHaveBeenCalledTimes(1);
   });
 
+  it("loads nothing on its own after Cancel query and offers Load more instead", async () => {
+    mocks.state!.value.rows = Array.from({ length: 12 }, (_, i) =>
+      categoricalRow(`field_${i}`, 0.9 - i * 0.01),
+    );
+    mocks.state!.value.remainingFields = 30;
+    mountDrillDown();
+    await flushPromises();
+
+    (wrapper!.vm as unknown as { cancel: () => void }).cancel();
+    await flushPromises();
+    await reachEnd();
+    expect(mocks.loadMore).not.toHaveBeenCalled();
+
+    const loadMore = wrapper!.find('[data-test="logs-drilldown-load-more"]');
+    expect(loadMore.exists()).toBe(true);
+    await loadMore.trigger("click");
+    expect(mocks.loadMore).toHaveBeenCalledTimes(1);
+    expect(wrapper!.find('[data-test="logs-drilldown-load-more"]').exists()).toBe(false);
+  });
+
   describe("histogram breakdown", () => {
     const withBreakdown = (customSelection: { sql: string; label: string } | null = null) => {
       mocks.state!.value.histogramSeries = ["critical", ""];

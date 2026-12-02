@@ -310,7 +310,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @action="emit('action', $event)"
                   @retry="analysis.rescoreField?.($event)"
                   @set-kind="onSetKind"
-                  @load-bins="analysis.loadBins($event)"
+                  @load-bins="onLoadBins"
                   @dismiss="onDismiss"
                   @visible="onPanelVisible"
                 />
@@ -336,7 +336,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 class="flex justify-center py-2"
                 data-test="logs-drilldown-show-more"
               >
-                <OSpinner size="sm" instant />
+                <!-- After Cancel query nothing loads on its own; the user asks for more. -->
+                <OButton
+                  v-if="cancelled"
+                  variant="outline"
+                  size="sm"
+                  data-test="logs-drilldown-load-more"
+                  @click="resumeLoading"
+                >
+                  {{ t("drillDown.loadMore") }}
+                </OButton>
+                <OSpinner v-else size="sm" instant />
               </div>
             </template>
 
@@ -626,6 +636,31 @@ const loadMore = () => {
 
 const visibleFields = new Set<string>();
 
+// Panels scrolled into view after Cancel query wait here instead of fetching their bins.
+const heldBins = new Set<string>();
+
+const onLoadBins = (field: string) => {
+  if (cancelled.value) {
+    heldBins.add(field);
+    return;
+  }
+  analysis.loadBins(field);
+};
+
+// Load more after a cancel resumes everything the cancel held back, on-screen panels first.
+const resumeLoading = () => {
+  cancelled.value = false;
+  for (const field of heldBins) if (visibleFields.has(field)) analysis.loadBins(field);
+  heldBins.clear();
+  // Fields the cancel cut off before they scored come first; past them, the next page.
+  const scored = new Set(state.value.rows.map((row) => row.field));
+  const unscored = (state.value.preRank ?? [])
+    .slice(0, visibleCount.value)
+    .filter((field) => !scored.has(field));
+  if (unscored.length > 0) analysis.scoreFields?.(unscored);
+  else loadMore();
+};
+
 let visibleTimer: ReturnType<typeof setTimeout> | undefined;
 const VISIBLE_DEBOUNCE_MS = 100;
 
@@ -651,7 +686,7 @@ const observeMore = () => {
   if (!el || typeof IntersectionObserver === "undefined") return;
   moreObserver = new IntersectionObserver(
     (entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) loadMore();
+      if (!cancelled.value && entries.some((entry) => entry.isIntersecting)) loadMore();
     },
     // eslint-disable-next-line local/no-hardcoded-px -- IntersectionObserver rootMargin parses px/% only
     { rootMargin: "200px 0px" },
@@ -1137,6 +1172,7 @@ const cancelled = ref(false);
 
 const cancel = () => {
   cancelled.value = true;
+  heldBins.clear();
   staleFields.value = new Set();
   analysis.cancel();
 };

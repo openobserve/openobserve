@@ -39397,6 +39397,7 @@
     "histogram": "الأحداث عبر الوقت",
     "includeAll": "تضمين الكل",
     "lessThan": "< {value}",
+    "loadMore": "تحميل المزيد",
     "median": "الوسيط {value}",
     "noBaselineRows": "لا يوجد ما يُقارن — كل الصفوف تطابق التحديد",
     "noErrors": "لا توجد أخطاء في هذا النطاق",

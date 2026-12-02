@@ -39397,6 +39397,7 @@
     "histogram": "Ereignisse im Zeitverlauf",
     "includeAll": "Alle einschließen",
     "lessThan": "< {value}",
+    "loadMore": "Mehr laden",
     "median": "Median {value}",
     "noBaselineRows": "Nichts zu vergleichen – jede Zeile passt zur Auswahl",
     "noErrors": "Keine Fehler in diesem Zeitraum",

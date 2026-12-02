@@ -39397,6 +39397,7 @@
     "histogram": "Eventi nel tempo",
     "includeAll": "Includi tutti",
     "lessThan": "< {value}",
+    "loadMore": "Carica altro",
     "median": "Mediana {value}",
     "noBaselineRows": "Niente da confrontare: ogni riga corrisponde alla selezione",
     "noErrors": "Nessun errore in questo intervallo",

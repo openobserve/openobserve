@@ -39397,6 +39397,7 @@
     "histogram": "事件随时间分布",
     "includeAll": "全部包含",
     "lessThan": "< {value}",
+    "loadMore": "加载更多",
     "median": "中位数 {value}",
     "noBaselineRows": "没有可比较的内容 — 所有行都匹配所选内容",
     "noErrors": "此时间范围内没有错误",
