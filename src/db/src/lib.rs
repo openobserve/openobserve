@@ -60,7 +60,6 @@ pub mod pipeline_errors;
 pub mod prompt_settings;
 #[cfg(feature = "enterprise")]
 pub mod re_pattern;
-pub mod resources;
 pub mod saved_view;
 pub mod scheduler;
 pub mod schema;
