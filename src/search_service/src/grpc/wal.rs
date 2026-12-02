@@ -555,8 +555,7 @@ async fn create_tables_from_batch_groups(
         let mut group_size = 0;
         for batch in record_batches {
             if group_size > 0 && group_size + batch.num_rows() > group_limit {
-                merge_groupes.push(current_group);
-                current_group = Vec::new();
+                merge_groupes.push(std::mem::take(&mut current_group));
                 group_size = 0;
             }
             group_size += batch.num_rows();

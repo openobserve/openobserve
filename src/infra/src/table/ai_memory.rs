@@ -3272,7 +3272,10 @@ mod tests {
                     .map(|r| r.origin_region)
                     .collect();
                 assert_eq!(kept.len(), 2, "{kept:?}");
-                assert!(kept.contains(&"us-1".to_string()) && kept.contains(&"eu-1".to_string()));
+                assert!(
+                    kept.iter().any(|i: &String| i == "us-1")
+                        && kept.iter().any(|i: &String| i == "eu-1")
+                );
             }
             let lost = history(&eu, &dek, &key)
                 .await

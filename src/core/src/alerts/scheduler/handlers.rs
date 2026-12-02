@@ -8665,7 +8665,7 @@ mod tests {
             "the failed destination must be retried, and only it"
         );
         assert!(
-            !delivered2.contains(&"slack".to_string()),
+            !delivered2.iter().any(|i: &String| i == "slack"),
             "slack already landed — re-sending would double-page"
         );
         // Cycle complete: ledger cleared, delivery state now stamped.
@@ -8732,12 +8732,17 @@ mod tests {
             3,
         );
         // No double-send: the destination that landed is skipped next attempt.
-        assert!(data.notified_destinations.contains(&"slack".to_string()));
+        assert!(
+            data.notified_destinations
+                .iter()
+                .any(|i: &String| i == "slack")
+        );
         // No silent loss: the failed destination is NOT skipped, so it retries.
         assert!(
             !data
                 .notified_destinations
-                .contains(&"pagerduty".to_string())
+                .iter()
+                .any(|i: &String| i == "pagerduty")
         );
     }
 

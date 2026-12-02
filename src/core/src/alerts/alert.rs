@@ -5898,7 +5898,7 @@ mod send_path_tests {
         assert_eq!(outcome.succeeded, vec!["slack".to_string()]);
         assert_eq!(outcome.failed, vec!["pagerduty".to_string()]);
         // A retry must re-send only what failed.
-        assert!(!outcome.failed.contains(&"slack".to_string()));
+        assert!(!outcome.failed.iter().any(|i| i == "slack"));
     }
 
     /// `failed` is NOT in destination-declaration order: snapshot resolution
@@ -5918,9 +5918,9 @@ mod send_path_tests {
         assert_ne!(outcome.failed, vec!["a".to_string(), "b".to_string()]);
         // What the ledger actually relies on: membership, order-independent.
         for name in ["a", "b"] {
-            assert!(outcome.failed.contains(&name.to_string()));
+            assert!(outcome.failed.iter().any(|i| i == name));
         }
-        assert!(!outcome.failed.contains(&"c".to_string()));
+        assert!(!outcome.failed.iter().any(|i| i == "c"));
     }
 
     /// A default outcome is the "nothing attempted" state — no destination is
@@ -6182,7 +6182,7 @@ mod folder_grant_tests {
     fn test_org_wide_folder_grant_becomes_the_all_alerts_grant() {
         let all = strings(&["afolder:_all_o"]);
         let granted = readable_folder_grants("o", all.clone(), &all);
-        assert!(granted.contains(&"alert:_all_o".to_string()));
+        assert!(granted.iter().any(|i| i == "alert:_all_o"));
     }
 
     #[test]

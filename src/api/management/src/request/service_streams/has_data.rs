@@ -749,9 +749,8 @@ mod tests {
             "only metrics are checked"
         );
         let queried = probe.queried();
-        assert!(queried.contains(
-            &r#"empty|SELECT _timestamp FROM "empty" WHERE "service" = 'api' LIMIT 1"#.to_string()
-        ));
+        assert!(queried.iter().any(|i: &String| i
+            == r#"empty|SELECT _timestamp FROM "empty" WHERE "service" = 'api' LIMIT 1"#));
         assert!(!queried.iter().any(|q| q.starts_with("missing_field|")));
         assert!(!queried.iter().any(|q| q.starts_with("no_schema|")));
         assert!(!queried.iter().any(|q| q.starts_with("logs1|")));
