@@ -104,6 +104,33 @@ export function whereClauseOf(sql: string): string | null {
   return clean(withoutComments(sql.slice(start)));
 }
 
+/** A SQL text's statements, cut at each top-level `;`; the text as written when it holds one or a quote or comment never closes. */
+export function sqlStatements(sql: string): string[] {
+  const pieces: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < sql.length; i++) {
+    const skipped = skipSpan(sql, i);
+    if (skipped === null) return [sql];
+    if (skipped > i) {
+      i = skipped - 1;
+      continue;
+    }
+    const char = sql[i];
+    if (char === "(") depth += 1;
+    else if (char === ")") depth -= 1;
+    else if (char === ";" && depth === 0) {
+      pieces.push(sql.slice(start, i));
+      start = i + 1;
+    }
+  }
+  pieces.push(sql.slice(start));
+  const statements = pieces
+    .map((piece) => piece.trim())
+    .filter((piece) => withoutComments(piece).trim());
+  return statements.length > 1 ? statements : [sql];
+}
+
 function logs(query: QueryRef, base: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {
     ...base,

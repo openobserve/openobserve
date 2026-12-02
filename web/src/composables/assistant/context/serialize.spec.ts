@@ -809,6 +809,28 @@ describe("the request", () => {
     ]);
   });
 
+  it("sends a door's title with the chat's first question only, so the server names the chat by it", () => {
+    const current = session();
+    current.title = raw("Dashboard · Checkout");
+    current.titleSource = "object";
+    current.messages.push({ role: "user", content: raw("explain") });
+    expect(serialize(current, snapshot(), CLIENT, turn(null)).title).toBe("Dashboard · Checkout");
+    expect(
+      serialize(current, snapshot(), CLIENT, turn(null, { persisted: false })).title,
+    ).toBeUndefined();
+    current.messages.push(
+      { role: "assistant", content: raw("It shows checkout latency.") },
+      { role: "user", content: raw("and now?") },
+    );
+    expect(
+      serialize(current, snapshot(), CLIENT, turn(null, { userIndex: 2 })).title,
+    ).toBeUndefined();
+    const typed = session();
+    typed.title = raw("why?");
+    typed.messages.push({ role: "user", content: raw("why?") });
+    expect(serialize(typed, snapshot(), CLIENT, turn(null)).title).toBeUndefined();
+  });
+
   it("keeps an earlier paste in a browser-only transcript, since the paste was a chip", () => {
     const current = session();
     current.messages.push(

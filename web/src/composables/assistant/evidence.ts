@@ -22,8 +22,10 @@ import {
   streamTypeOf,
 } from "@/utils/assistant/explorerRoutes";
 
+import { raw } from "@/types/i18n";
 import { redactText } from "@/utils/assistant/prompts/redact";
 import { maskSignedParams } from "@/utils/assistant/resultPreview";
+import { parseSearchError } from "@/utils/query/searchError";
 
 import type { QueryRef } from "./actions/types";
 import type { ContextChip } from "./context/types";
@@ -140,6 +142,8 @@ export interface StepFacts {
   tookMs: number | null;
   /** The tool's own failure message, bounded; shown as text, never as HTML. */
   error: string | null;
+  /** The failure's own sentence for the row's title; `error` keeps the whole body for the open row. */
+  errorLine: string | null;
   suggestion: string | null;
   result: StepResult | null;
   command: string | null;
@@ -181,6 +185,9 @@ const QUERY_KINDS: ReadonlySet<StepKind> = new Set(["query", "promql", "traces"]
 const POLICY_CODES: ReadonlySet<string> = new Set(["permission_denied_tool", "data_level_blocked"]);
 
 const CLI_TOOL = /command|cli|shell|kubectl|exec/i;
+
+// o2-ai words a failed call as "Error {status}: {body}", the body often the server's JSON error.
+const HTTP_ERROR = /^Error (\d{3}):\s*([\s\S]*)$/;
 
 const STREAM_CHIPS: ReadonlySet<string> = new Set([
   "stream",
@@ -474,10 +481,18 @@ export function queryCount(steps: StepFacts[]): number {
   return steps.filter((step) => QUERY_KINDS.has(step.kind) && step.state === "done").length;
 }
 
-/** Rows the finished trail shows: every step, with two or more read schemas folded into one; the live status counts the same. */
+/** The finished trail's rows in order: every step, with two or more read schemas folded into the first one's row. */
+export function trailRows(steps: StepFacts[]): StepFacts[][] {
+  const schemas = steps.filter((step) => step.kind === "schema" && step.state === "done");
+  if (schemas.length < 2) return steps.map((step) => [step]);
+  return steps.flatMap((step) =>
+    !schemas.includes(step) ? [[step]] : step === schemas[0] ? [schemas] : [],
+  );
+}
+
+/** How many rows the trail shows; the walkthrough, the live status and every step count read this one number. */
 export function trailRowCount(steps: StepFacts[]): number {
-  const schemas = steps.filter((step) => step.kind === "schema" && step.state === "done").length;
-  return steps.length - Math.max(0, schemas - 1);
+  return trailRows(steps).length;
 }
 
 /** Every query of the answer ran and reported zero rows; a policy-denied call or an unknown count is never empty (PO A26). */
@@ -653,6 +668,7 @@ function stepFacts(block: ContentBlock, n: number, org: string): StepFacts {
     count: QUERY_KINDS.has(kind) ? null : summaryCount,
     tookMs: (summaryRecord ? finite(summaryRecord.took) : null) ?? result?.took ?? null,
     error: failed ? redactedText(block.resultMessage) : null,
+    errorLine: failed ? redactedText(errorLineOf(block.resultMessage)) : null,
     suggestion: failed ? redactedText(block.suggestion) : null,
     result,
     command: kind === "cli" ? (text(args.command) ?? null) : null,
@@ -752,6 +768,23 @@ function flatContext(context: Record<string, any> | undefined): Record<string, u
 function redactedText(value: unknown): string | null {
   const text = bounded(value);
   return text === null ? null : maskSignedParams(redactText(text));
+}
+
+// Read before the cut, which can break the JSON; the search reader unwraps its envelope too.
+function errorLineOf(value: unknown): string | null {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return null;
+  const http = HTTP_ERROR.exec(text);
+  const error = http ? { response: { status: Number(http[1]), data: jsonOr(http[2]) } } : text;
+  return String(parseSearchError(error, raw(text)).message);
+}
+
+function jsonOr(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
 }
 
 function folderOf(args: Record<string, unknown>): string | undefined {

@@ -216,11 +216,7 @@ export function createEffectsRunner(deps: EffectsDeps): EffectsRunner {
     )
       deps
         .store()
-        .setTitle(
-          sid,
-          raw(withoutEllipsis(effect.title).slice(0, GENERATED_TITLE_MAX)),
-          "generated",
-        );
+        .setTitle(sid, raw(effect.title.trim().slice(0, GENERATED_TITLE_MAX)), "generated");
   };
 
   const runner: EffectsRunner = {
@@ -344,11 +340,6 @@ function sentProps(scope: EffectScope): AiEventProps["ai_turn_sent"] {
 
 function stopProps(scope: EffectScope, partial: boolean): AiEventProps["ai_stop"] {
   return { surface: scope.surface, server_cancel_ms: scope.cancelMs, partial_kept: partial };
-}
-
-// A generated title is the whole name; an ellipsis from the model would read as text cut short.
-function withoutEllipsis(title: string): string {
-  return title.trim().replace(/\s*(…|\.\.\.)$/u, "");
 }
 
 function endedProps(
