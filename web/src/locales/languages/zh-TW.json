@@ -14062,6 +14062,14 @@
       "servicenowAssignmentGroupHelp": "要指派事件的群組（例如：IT 營運團隊）",
       "servicenowResolutionCode": "解決代碼 (選填)",
       "servicenowResolutionCodeHelp": "必須符合您 ServiceNow 執行個體上的有效解決代碼。當 OpenObserve 解決事件時使用。預設為 Solved (Permanently)。",
+      "servicenowSignIn": "OpenObserve 如何登入",
+      "servicenowSignInBasic": "使用者名稱與密碼",
+      "servicenowSignInApiKey": "API 金鑰",
+      "servicenowPickSecret": "選擇密鑰",
+      "servicenowSecretHelp": "從「密鑰與變數」中選擇密鑰。其值不會在此顯示。",
+      "servicenowSecretRequired": "請選擇密鑰。",
+      "servicenowUsernameColon": "使用者名稱不能包含冒號 (:)。",
+      "servicenowPlainPassword": "密碼會以純文字儲存。請選擇密鑰來保護它。",
       "usernameRequired": "使用者名稱為必填",
       "passwordRequired": "密碼為必填",
       "emailRecipients": "收件人電子郵件地址",
@@ -35469,6 +35477,7 @@
       "worked": "已奏效",
       "noChange": "無變更",
       "cantFix": "無法透過這些 MCP 修復",
+      "plansRefused": "計畫未通過 OpenObserve 的檢查",
       "notNeeded": "已不再需要",
       "worse": "更糟",
       "declined": "已拒絕",
@@ -35482,8 +35491,7 @@
       "done": "完成",
       "held": "已暫緩",
       "notRun": "未執行",
-      "superseded": "已被取代",
-      "plansRefused": "計畫未通過 OpenObserve 的檢查"
+      "superseded": "已被取代"
     },
     "subtitle": "輸入您希望完成的事項。它會先調查、在任何變更前詢問，然後繼續執行並檢查。",
     "tabs": {
@@ -35605,17 +35613,17 @@
         "checkedAt": "已於 {time} 檢查",
         "endedAt": "已於 {time} 結束",
         "error": "執行回報錯誤：{reason}",
-        "causeFound": "Agent 找到的原因：{cause}",
-        "refusedReason": "上一個計畫遭拒的原因：{reason}"
+        "refusedReason": "上一個計畫遭拒的原因：{reason}",
+        "causeFound": "Agent 找到的原因：{cause}"
       },
       "timeline": {
         "title": "時間軸",
         "planned": "代理程式已提出計畫",
+        "plannedNoOption": "Agent 未提出任何變更",
         "optionBand": "{title}（{band}）",
         "correctionOn": "由 {name} 針對 {option} 送出更正：{kind}",
         "notFixedOn": "{option} 未能修正：{note}",
-        "attemptEnded": "已結束：{result}",
-        "plannedNoOption": "Agent 未提出任何變更"
+        "attemptEnded": "已結束：{result}"
       },
       "evidence": {
         "started": "由 {name} 啟動",
@@ -38005,6 +38013,8 @@
       "historyUnavailable": "歷程無法使用",
       "keepsAnswering": "「{title}」會繼續回應",
       "loadToContinue": "載入對話以繼續",
+      "autoresolveRun": "此對話是 AutoResolve 的一次執行。請在執行頁面追蹤或回覆。",
+      "openAutoresolveRun": "開啟執行",
       "newAnnounce": "新對話",
       "newChat": "新對話",
       "alreadyNew": "此對話已是新的",
@@ -38034,8 +38044,6 @@
         "newChat": "新對話",
         "openAs": "開啟為"
       },
-      "autoresolveRun": "此對話是 AutoResolve 的一次執行。請在執行頁面追蹤或回覆。",
-      "openAutoresolveRun": "開啟執行",
       "copyForAgent": "複製給程式設計代理",
       "copyForAgentBusy": "請等待回答完成"
     },
@@ -39384,6 +39392,7 @@
       "emptyFgaOff": "精細存取關閉時，只有組織管理員可使用密鑰"
     },
     "consumer": {
+      "bindCheckFailed": "無法檢查所選的密鑰，因此未儲存任何內容。請再試一次。",
       "needsPin": "{name} 需要固定主機",
       "required": "必填",
       "pinTo": "固定至",

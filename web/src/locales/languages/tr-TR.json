@@ -14067,6 +14067,14 @@
       "servicenowAssignmentGroupHelp": "Vakaların atanacağı grup (ör. IT Operasyonları)",
       "servicenowResolutionCode": "Çözüm kodu (isteğe bağlı)",
       "servicenowResolutionCodeHelp": "ServiceNow örneğinizde geçerli bir çözüm koduyla eşleşmelidir. OpenObserve vakayı çözdüğünde kullanılır. Varsayılan olarak Solved (Permanently) olur.",
+      "servicenowSignIn": "OpenObserve nasıl oturum açar",
+      "servicenowSignInBasic": "Kullanıcı adı ve parola",
+      "servicenowSignInApiKey": "API anahtarı",
+      "servicenowPickSecret": "Bir gizli değer seçin",
+      "servicenowSecretHelp": "Gizli değerler ve değişkenler bölümünden bir gizli değer seçin. Değeri burada hiçbir zaman gösterilmez.",
+      "servicenowSecretRequired": "Bir gizli değer seçin.",
+      "servicenowUsernameColon": "Kullanıcı adı iki nokta üst üste (:) içeremez.",
+      "servicenowPlainPassword": "Parola düz metin olarak saklanır. Korumak için bir gizli değer seçin.",
       "usernameRequired": "Kullanıcı adı gereklidir",
       "passwordRequired": "Şifre gereklidir",
       "emailRecipients": "Alıcı E-posta Adresleri",
@@ -35474,6 +35482,7 @@
       "worked": "İşe yaradı",
       "noChange": "Değişiklik yok",
       "cantFix": "Bu MCP'lerle düzeltilemez",
+      "plansRefused": "Planlar OpenObserve'nin kontrollerinde başarısız oldu",
       "notNeeded": "Artık gerekmiyor",
       "worse": "Daha kötü",
       "declined": "Reddedildi",
@@ -35487,8 +35496,7 @@
       "done": "Tamamlandı",
       "held": "Beklemede",
       "notRun": "Çalıştırılmadı",
-      "superseded": "Geçersiz kılındı",
-      "plansRefused": "Planlar OpenObserve'nin kontrollerinde başarısız oldu"
+      "superseded": "Geçersiz kılındı"
     },
     "subtitle": "Yapılmasını istediğinizi yazın. İnceler, herhangi bir değişiklikten önce sorar, ilerler ve kontrol eder.",
     "tabs": {
@@ -35610,17 +35618,17 @@
         "checkedAt": "{time} tarihinde kontrol edildi",
         "endedAt": "{time} tarihinde sona erdi",
         "error": "Çalışma bir hata bildirdi: {reason}",
-        "causeFound": "Ajanın bulduğu neden: {cause}",
-        "refusedReason": "Son planın neden reddedildiği: {reason}"
+        "refusedReason": "Son planın neden reddedildiği: {reason}",
+        "causeFound": "Ajanın bulduğu neden: {cause}"
       },
       "timeline": {
         "title": "Zaman çizelgesi",
         "planned": "Ajan bir plan önerdi",
+        "plannedNoOption": "Ajan herhangi bir değişiklik önermedi",
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} tarafından {option} üzerine düzeltme gönderildi: {kind}",
         "notFixedOn": "{option} sorunu çözmedi: {note}",
-        "attemptEnded": "Sona erdi: {result}",
-        "plannedNoOption": "Ajan herhangi bir değişiklik önermedi"
+        "attemptEnded": "Sona erdi: {result}"
       },
       "evidence": {
         "started": "{name} tarafından başlatıldı",
@@ -38010,6 +38018,8 @@
       "historyUnavailable": "Geçmiş kullanılamıyor",
       "keepsAnswering": "“{title}” yanıt vermeye devam ediyor",
       "loadToContinue": "Devam etmek için sohbeti yükleyin",
+      "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
+      "openAutoresolveRun": "Çalıştırmayı aç",
       "newAnnounce": "Yeni sohbet",
       "newChat": "Yeni sohbet",
       "alreadyNew": "Bu sohbet zaten yeni",
@@ -38039,8 +38049,6 @@
         "newChat": "Yeni sohbet",
         "openAs": "Şu şekilde aç"
       },
-      "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
-      "openAutoresolveRun": "Çalıştırmayı aç",
       "copyForAgent": "Kodlama ajanı için kopyala",
       "copyForAgentBusy": "Yanıtın bitmesini bekleyin"
     },
@@ -39389,6 +39397,7 @@
       "emptyFgaOff": "İnce taneli erişim kapalıyken gizli değerleri yalnızca kuruluş yöneticileri kullanabilir"
     },
     "consumer": {
+      "bindCheckFailed": "Seçilen gizli değer kontrol edilemedi, bu nedenle hiçbir şey kaydedilmedi. Tekrar deneyin.",
       "needsPin": "{name} için ana bilgisayar sabitlemesi gerekir",
       "required": "Gerekli",
       "pinTo": "Şuraya sabitle",
