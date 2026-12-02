@@ -2636,7 +2636,7 @@ mod tests {
             if let (Want::Refuse(ForeignDomain), Some(bound_to)) = (&want, bound_to) {
                 let conflict = binding_conflict(&facts, ForeignDomain).unwrap();
                 assert!(
-                    conflict.bound_connectors.contains(&bound_to.to_string()),
+                    conflict.bound_connectors.iter().any(|c| c == bound_to),
                     "{name}"
                 );
             }
