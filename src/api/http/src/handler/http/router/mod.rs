@@ -348,6 +348,29 @@ fn license_denial(_required: &[Feature]) -> Option<Response> {
     None
 }
 
+/// Checks an admitted `o2m.` call's proof, then hands its handler the `MobileCaller` (A2b-R2).
+#[cfg(feature = "enterprise")]
+async fn admit_mobile(
+    parts: &mut Parts,
+    body: axum::body::Body,
+    mobile: openobserve_api_common::auth::mobile::MobileAuth,
+) -> Result<axum::body::Body, Response> {
+    let now_secs = config::utils::time::now_micros() / 1_000_000;
+    let body = mobile::admit_mobile_call(parts, body, &mobile, now_secs).await?;
+    parts.extensions.insert(mobile.caller);
+    Ok(body)
+}
+
+/// The validator admits no `o2m.` token without `enterprise`, so this never runs.
+#[cfg(not(feature = "enterprise"))]
+async fn admit_mobile(
+    _parts: &mut Parts,
+    _body: axum::body::Body,
+    _mobile: openobserve_api_common::auth::mobile::MobileAuth,
+) -> Result<axum::body::Body, Response> {
+    Err(StatusCode::UNAUTHORIZED.into_response())
+}
+
 /// Only a refused role learns what is locked; a failed credential must not read the license state.
 fn refusal_response(error: AuthError, denial: Option<Response>) -> Response {
     match (error, denial) {
@@ -436,6 +459,13 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
     if let Some(caller) = result.delegation {
         parts.extensions.insert(caller);
     }
+    let body = match result.mobile {
+        Some(mobile) => match admit_mobile(&mut parts, body, mobile).await {
+            Ok(body) => body,
+            Err(refused) => return refused,
+        },
+        None => body,
+    };
 
     let mut response = next.run(Request::from_parts(parts, body)).await;
     if let Some(token_name) = result.token_name {
@@ -880,7 +910,7 @@ fn is_url_field(name: &str) -> bool {
 /// Whether a field holds a credential; `url`, `endpoint` and headers carry webhook secrets.
 #[cfg(any(feature = "enterprise", test))]
 fn is_secret_field(name: &str) -> bool {
-    const SECRET_KEYS: [&str; 8] = [
+    const SECRET_KEYS: [&str; 9] = [
         "apikey",
         "accesskey",
         "privatekey",
@@ -889,11 +919,12 @@ fn is_secret_field(name: &str) -> bool {
         "signingkey",
         "accountkey",
         "encryptionkey",
+        "payloadkey",
     ];
     let name = name.to_ascii_lowercase().replace(['-', '_'], "");
     matches!(
         name.as_str(),
-        "url" | "endpoint" | "auth" | "authorization" | "cookie" | "passcode"
+        "url" | "endpoint" | "auth" | "authorization" | "cookie" | "passcode" | "pairingcode"
     ) || name.ends_with("headers")
         || name.ends_with("token")
         || name.ends_with("proof")
@@ -1571,12 +1602,14 @@ pub fn basic_routes() -> Router {
     router
 }
 
-/// The app's routes outside `auth_middleware`; any other `/api/mobile/v1` path is a 404.
+/// The app's routes outside `auth_middleware`; any other `/api/mobile/v1` path is a 404 (A2b-R14).
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
 fn mobile_routes() -> Router {
     let not_found = || async { StatusCode::NOT_FOUND };
     Router::new()
         .route("/api/mobile/v1/pair", post(mobile::pair))
+        .route("/api/mobile/v1/login", post(mobile::login))
+        .route("/api/mobile/v1/token", post(mobile::refresh_token))
         .route("/api/mobile/v1/session", delete(mobile::sign_out))
         .route_layer(middleware::from_fn(|req, next| {
             require_features(&[Feature::Oncall], req, next)
@@ -3510,7 +3543,7 @@ fn oncall_routes(router: Router) -> Router {
         )
         .route(
             "/{org_id}/oncall/my/devices/{install_id}",
-            delete(oncall::devices::delete_my_device),
+            put(oncall::devices::put_my_device).delete(oncall::devices::delete_my_device),
         )
         .route(
             "/{org_id}/oncall/my/devices/pairing",
@@ -4048,9 +4081,9 @@ mod tests {
         assert_eq!(resource_search_audit_query(&no_query), "");
     }
 
-    /// A2a: under `/api/mobile/v1` only pair and session reach a handler, beside either catch-all.
+    /// A2b-R14: under `/api/mobile/v1` only pair, login, token and session reach a handler.
     #[tokio::test]
-    async fn test_only_pair_and_session_are_served_under_api_mobile_v1() {
+    async fn test_only_the_app_routes_are_served_under_api_mobile_v1() {
         let catch_all = || async { "handler" };
         let router_node = Router::new()
             .merge(mobile_routes())
@@ -4064,8 +4097,9 @@ mod tests {
                 ("DELETE", "/api/mobile/v1/session", true),
                 ("GET", "/api/mobile/v1", false),
                 ("GET", "/api/mobile/v1/", false),
-                ("POST", "/api/mobile/v1/login", false),
-                ("POST", "/api/mobile/v1/token", false),
+                ("POST", "/api/mobile/v1/login", true),
+                ("POST", "/api/mobile/v1/token", true),
+                ("POST", "/api/mobile/v1/token/x", false),
                 ("POST", "/api/mobile/v1/receipts", false),
                 ("POST", "/api/mobile/v1/pair/x", false),
                 ("DELETE", "/api/mobile/v1/session/x", false),
@@ -5010,6 +5044,28 @@ mod tests {
             body.contains(r#""max_tokens":5"#) && body.contains("kept"),
             "{body}"
         );
+    }
+
+    /// A5-R1 in A2b: endpoint 8's payload key and endpoint 3's pairing code never reach the audit.
+    #[test]
+    fn the_app_s_payload_key_and_pairing_code_are_redacted() {
+        for (method, path, body, field) in [
+            (
+                Method::PUT,
+                "api/acme/oncall/my/devices/i_1",
+                r#"{"platform":2,"push_token":"t-1","payload_key":"pk-1","device_name":"Pixel 8"}"#,
+                "payload_key",
+            ),
+            (
+                Method::POST,
+                "api/mobile/v1/pair",
+                r#"{"pairing_code":"pc-1","install_id":"i_1"}"#,
+                "pairing_code",
+            ),
+        ] {
+            let stored: Value = serde_json::from_str(&audited(method, path, body)).unwrap();
+            assert_eq!(stored[field], "[REDACTED]", "{path}: {stored}");
+        }
     }
 
     #[test]
@@ -7422,6 +7478,33 @@ mod tests {
         assert_eq!(scope_allows(in_slack_action_scope), sorted(&expected));
     }
 
+    /// A2b-R1, Q1: the `o2m.` allow-list, never a pairing route.
+    #[test]
+    fn mobile_scope_is_exactly_these_router_routes() {
+        use openobserve_api_common::auth::mobile::mobile_scope;
+
+        let expected = vec![
+            "DELETE /{org_id}/oncall/my/devices/{install_id}",
+            "GET /organizations",
+            "GET /{org_id}/config",
+            "GET /{org_id}/oncall/incidents/{incident_id}/responses",
+            "GET /{org_id}/oncall/my/deliveries",
+            "GET /{org_id}/oncall/my/devices",
+            "GET /{org_id}/oncall/my/teams",
+            "GET /{org_id}/oncall/responses",
+            "GET /{org_id}/oncall/responses/{response_id}",
+            "GET /{org_id}/oncall/responses/{response_id}/escalation",
+            "GET /{org_id}/oncall/responses/{response_id}/history",
+            "GET /{org_id}/oncall/teams/{team_id}/overview",
+            "POST /{org_id}/oncall/my/deliveries/read",
+            "POST /{org_id}/oncall/responses/{response_id}/acknowledge",
+            "POST /{org_id}/oncall/responses/{response_id}/escalate",
+            "POST /{org_id}/oncall/responses/{response_id}/handoff",
+            "PUT /{org_id}/oncall/my/devices/{install_id}",
+        ];
+        assert_eq!(scope_allows(mobile_scope), sorted(&expected));
+    }
+
     #[test]
     fn autoresolve_scope_is_exactly_these_router_routes() {
         use openobserve_api_common::auth::delegation::in_autoresolve_scope;
@@ -7467,6 +7550,11 @@ mod tests {
         let assistant: fn(&Method, &str) -> bool = in_assistant_scope;
         let cases = [
             ("assistant", assistant, "RESERVED_STREAM_SLOTS"),
+            (
+                "mobile",
+                openobserve_api_common::auth::mobile::mobile_scope,
+                "an Except list in api/common auth/mobile.rs",
+            ),
             ("slack_action", in_slack_action_scope, "ALERT_ID_LITERALS"),
             (
                 "autoresolve",

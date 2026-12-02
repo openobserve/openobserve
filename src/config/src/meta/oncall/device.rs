@@ -15,12 +15,14 @@
 
 //! A mobile-app install registered for on-call pages, and the secret-free view of it.
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
+use super::pairing::{MAX_DEVICE_NAME_CHARS, MAX_VERSION_CHARS, MobileSession, sized};
 use crate::utils::encryption::{
     EncryptError, SECRET_PREFIX, decode_encryption_key, decrypt_secret_value, encrypt_secret_value,
 };
@@ -33,6 +35,12 @@ const PAYLOAD_KEY_HKDF_INFO: &[u8] = b"o2-oncall-push-payload-key-v1";
 
 /// Marks a payload key stored without a master key, as the licence instance key does.
 const PLAIN_PREFIX: &str = "plain:";
+
+/// A payload key is 32 random bytes (MD-7).
+const PAYLOAD_KEY_BYTES: usize = 32;
+
+/// Fits the `sound` column, a `varchar(255)` on MySQL.
+const MAX_SOUND_CHARS: usize = 64;
 
 /// One row of `oncall_push_devices`; `payload_key` is sealed except on the replication wire.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,9 +93,11 @@ impl std::fmt::Debug for PushDevice {
     }
 }
 
-/// What the device routes answer: a device's metadata, never its id, session, token or keys.
+/// What the device routes answer: a device's metadata, never its session, token or keys.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct DeviceView {
+    /// The row's id, named in the push envelope; a re-register keeps it, a removal ends it.
+    pub registration_id: String,
     pub install_id: String,
     pub platform: i16,
     pub device_type: String,
@@ -111,6 +121,7 @@ impl DeviceView {
     /// The view of `device` at `now` (micros). [pure] [no-fail]
     pub fn from(device: &PushDevice, now: i64) -> Self {
         Self {
+            registration_id: device.id.clone(),
             install_id: device.install_id.clone(),
             platform: device.platform,
             device_type: device.device_type.clone(),
@@ -131,6 +142,184 @@ impl DeviceView {
                 .is_some_and(|seen| now.saturating_sub(seen) > STALE_AFTER_MICROS),
         }
     }
+}
+
+/// Endpoint 8's body; the device key is never in it, so it can only come from the session (MD-8).
+#[derive(Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RegisterRequest {
+    /// 1 iOS, 2 Android.
+    pub platform: i16,
+    /// `phone` or `tablet`.
+    pub device_type: String,
+    pub push_token: String,
+    /// 32 bytes, base64url; required on create, and on update absent or the stored one (Q6).
+    #[serde(default)]
+    pub payload_key: Option<String>,
+    pub device_name: String,
+    pub os_version: String,
+    pub app_version: String,
+    pub sound: String,
+    /// 1 P1–P2, 2 all, 3 never.
+    pub ring_through: i16,
+    pub critical_alerts: bool,
+    /// The app's last phone check, stored as JSON text.
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub health: Option<serde_json::Value>,
+}
+
+impl std::fmt::Debug for RegisterRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegisterRequest")
+            .field("platform", &self.platform)
+            .field("device_type", &self.device_type)
+            .field("device_name", &self.device_name)
+            .field("ring_through", &self.ring_through)
+            .field("critical_alerts", &self.critical_alerts)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An email endpoint 8 sends the owner (MD-22).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegisterNotice {
+    Added,
+    RingThroughNever,
+    CriticalAlertsOff,
+}
+
+/// Why endpoint 8 refuses a well-formed body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegisterRefusal {
+    /// 400: a new registration without a payload key.
+    PayloadKeyRequired,
+    /// 409: an update naming a payload key other than the stored one (Q6).
+    PayloadKeyImmutable,
+}
+
+/// The row endpoint 8 writes and the emails it sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisterPlan {
+    /// `payload_key` is the stored sealed key on update, empty on create until sealed.
+    pub device: PushDevice,
+    /// The clear key to seal into `device.payload_key`, only on create.
+    pub key_to_seal: Option<String>,
+    pub notices: Vec<RegisterNotice>,
+}
+
+/// Endpoint 8's body, or `None` for an unknown field (the device key included) or bad value. [pure]
+pub fn parse_register_request(body: &[u8]) -> Option<RegisterRequest> {
+    let req: RegisterRequest = serde_json::from_slice(body).ok()?;
+    let key_ok = req.payload_key.as_deref().is_none_or(|key| {
+        URL_SAFE_NO_PAD
+            .decode(key)
+            .is_ok_and(|raw| raw.len() == PAYLOAD_KEY_BYTES)
+    });
+    let valid = key_ok
+        && matches!(req.platform, 1 | 2)
+        && matches!(req.device_type.as_str(), "phone" | "tablet")
+        && (1..=3).contains(&req.ring_through)
+        && !req.push_token.is_empty()
+        && sized(&req.device_name, MAX_DEVICE_NAME_CHARS)
+        && sized(&req.os_version, MAX_VERSION_CHARS)
+        && sized(&req.app_version, MAX_VERSION_CHARS)
+        && sized(&req.sound, MAX_SOUND_CHARS);
+    valid.then_some(req)
+}
+
+/// Endpoint 8's row for `session`; `existing` is the stored row with its opened key. [pure]
+pub fn register_plan(
+    existing: Option<(&PushDevice, &str)>,
+    req: &RegisterRequest,
+    session: &MobileSession,
+    org_id: &str,
+    new_id: &str,
+    now: i64,
+) -> Result<RegisterPlan, RegisterRefusal> {
+    let (base, key_to_seal, notices) = match existing {
+        None => {
+            let key = req
+                .payload_key
+                .clone()
+                .ok_or(RegisterRefusal::PayloadKeyRequired)?;
+            (
+                new_row(new_id, org_id, session, now),
+                Some(key),
+                vec![RegisterNotice::Added],
+            )
+        }
+        Some((stored, _)) if req.payload_key.is_none() => {
+            (stored.clone(), None, update_notices(stored, req))
+        }
+        Some((stored, opened)) if req.payload_key.as_deref() == Some(opened) => {
+            (stored.clone(), None, update_notices(stored, req))
+        }
+        Some(_) => return Err(RegisterRefusal::PayloadKeyImmutable),
+    };
+    let device = PushDevice {
+        session_id: Some(session.id.clone()),
+        device_public_key: session.device_public_key.clone(),
+        platform: req.platform,
+        device_type: req.device_type.clone(),
+        push_token: req.push_token.clone(),
+        device_name: req.device_name.clone(),
+        os_version: Some(req.os_version.clone()),
+        app_version: Some(req.app_version.clone()),
+        sound: req.sound.clone(),
+        ring_through: req.ring_through,
+        critical_alerts: req.critical_alerts,
+        health: req.health.as_ref().map(serde_json::Value::to_string),
+        last_seen_at: Some(now),
+        updated_at: now,
+        ..base
+    };
+    Ok(RegisterPlan {
+        device,
+        key_to_seal,
+        notices,
+    })
+}
+
+/// A new registration: enabled, never verified, its key sealed later. [pure] [no-fail]
+fn new_row(id: &str, org_id: &str, session: &MobileSession, now: i64) -> PushDevice {
+    PushDevice {
+        id: id.to_string(),
+        org_id: org_id.to_string(),
+        user_email: session.user_email.clone(),
+        install_id: session.install_id.clone(),
+        session_id: None,
+        platform: 0,
+        device_type: String::new(),
+        push_token: String::new(),
+        payload_key: String::new(),
+        device_public_key: String::new(),
+        device_name: String::new(),
+        os_version: None,
+        app_version: None,
+        sound: String::new(),
+        ring_through: 1,
+        critical_alerts: true,
+        health: None,
+        enabled: true,
+        verified_at: None,
+        disabled_reason: None,
+        last_seen_at: None,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// The emails an update owes: ring-through newly never, Critical Alerts newly off. [pure] [no-fail]
+fn update_notices(stored: &PushDevice, req: &RegisterRequest) -> Vec<RegisterNotice> {
+    let mut notices = Vec::new();
+    if req.ring_through == 3 && stored.ring_through != 3 {
+        notices.push(RegisterNotice::RingThroughNever);
+    }
+    if stored.critical_alerts && !req.critical_alerts {
+        notices.push(RegisterNotice::CriticalAlertsOff);
+    }
+    notices
 }
 
 /// Seals a payload key for storage; with no master key it is stored `plain:` (Q2). [pure]
@@ -174,9 +363,13 @@ fn payload_dek(master_b64: &str) -> Result<Zeroizing<[u8; 64]>, EncryptError> {
 
 #[cfg(test)]
 mod tests {
-    use base64::{Engine, prelude::BASE64_STANDARD};
+    use base64::{
+        Engine,
+        prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD as URL_SAFE_NO_PAD},
+    };
 
     use super::*;
+    use crate::meta::oncall::pairing::{MobileSession, SessionDevice};
 
     const DAY: i64 = 24 * 60 * 60 * 1_000_000;
 
@@ -223,6 +416,7 @@ mod tests {
             .collect();
         keys.sort_unstable();
         let mut expected = vec![
+            "registration_id",
             "install_id",
             "platform",
             "device_type",
@@ -287,6 +481,246 @@ mod tests {
         let raw = decode_encryption_key(&master(1)).unwrap();
         let under_master = encrypt_secret_value(&raw, "k").unwrap();
         assert!(open_payload_key(&master(1), &under_master).is_err());
+    }
+
+    fn register_body(extra: &str) -> String {
+        format!(
+            r#"{{"platform":2,"device_type":"phone","push_token":"tok","device_name":"Pixel 8",
+            "os_version":"Android 15","app_version":"1.0.0","sound":"default","ring_through":1,
+            "critical_alerts":true{extra}}}"#
+        )
+    }
+
+    fn payload_key() -> String {
+        URL_SAFE_NO_PAD.encode([7u8; 32])
+    }
+
+    fn request(extra: &str) -> RegisterRequest {
+        parse_register_request(register_body(extra).as_bytes()).unwrap()
+    }
+
+    fn session(key: &str) -> MobileSession {
+        let device = SessionDevice {
+            install_id: "i_1".into(),
+            device_name: "Pixel 8".into(),
+            platform: 2,
+            device_public_key: key.into(),
+        };
+        MobileSession::issue("s_1", "ana@o2.ai", &device, "o2m.a", "o2mr.r", 1)
+    }
+
+    /// A2b-R8: bad fields and a body carrying `device_public_key` are refused.
+    #[test]
+    fn test_parse_register_request_bounds_every_field() {
+        let long = |n: usize| "x".repeat(n);
+        let with_key = format!(r#","payload_key":"{}""#, payload_key());
+        assert!(parse_register_request(register_body("").as_bytes()).is_some());
+        assert!(parse_register_request(register_body(&with_key).as_bytes()).is_some());
+        assert!(
+            parse_register_request(register_body(r#","health":{"notifications":"on"}"#).as_bytes())
+                .is_some()
+        );
+        let short_key = format!(r#","payload_key":"{}""#, URL_SAFE_NO_PAD.encode([7u8; 31]));
+        for (body, why) in [
+            (
+                register_body(r#","device_public_key":"k""#),
+                "device_public_key",
+            ),
+            (register_body(r#","extra":1"#), "unknown field"),
+            (register_body(&short_key), "payload key length"),
+            (
+                register_body(r#","payload_key":"not base64url!""#),
+                "payload key encoding",
+            ),
+            (
+                register_body("").replace("\"phone\"", "\"watch\""),
+                "device type",
+            ),
+            (
+                register_body("").replace("\"ring_through\":1", "\"ring_through\":0"),
+                "ring through low",
+            ),
+            (
+                register_body("").replace("\"ring_through\":1", "\"ring_through\":4"),
+                "ring through high",
+            ),
+            (
+                register_body("").replace("\"platform\":2", "\"platform\":3"),
+                "platform",
+            ),
+            (
+                register_body("").replace("\"tok\"", "\"\""),
+                "empty push token",
+            ),
+            (
+                register_body("").replace("Pixel 8", &long(65)),
+                "device name",
+            ),
+            (
+                register_body("").replace("Android 15", &long(33)),
+                "os version",
+            ),
+            (register_body("").replace("1.0.0", &long(33)), "app version"),
+            (register_body("").replace("default", &long(65)), "sound"),
+            ("not json".to_string(), "json"),
+        ] {
+            assert!(parse_register_request(body.as_bytes()).is_none(), "{why}");
+        }
+    }
+
+    #[test]
+    fn test_a_register_request_never_prints_its_secrets() {
+        let req = request(&format!(r#","payload_key":"{}""#, payload_key()));
+        let printed = format!("{req:?}");
+        assert!(
+            !printed.contains("tok") && !printed.contains(&payload_key()),
+            "{printed}"
+        );
+    }
+
+    /// A2b-R8: a create needs a payload key and takes both keys and the session from the session.
+    #[test]
+    fn test_a_create_needs_a_payload_key_and_takes_the_session() {
+        assert_eq!(
+            register_plan(None, &request(""), &session("k1"), "acme", "d_new", 50),
+            Err(RegisterRefusal::PayloadKeyRequired)
+        );
+        let plan = register_plan(
+            None,
+            &request(&format!(r#","payload_key":"{}""#, payload_key())),
+            &session("k1"),
+            "acme",
+            "d_new",
+            50,
+        )
+        .unwrap();
+        let d = &plan.device;
+        assert_eq!(plan.key_to_seal.as_deref(), Some(payload_key().as_str()));
+        assert_eq!(
+            (
+                d.id.as_str(),
+                d.org_id.as_str(),
+                d.user_email.as_str(),
+                d.install_id.as_str()
+            ),
+            ("d_new", "acme", "ana@o2.ai", "i_1")
+        );
+        assert_eq!(d.session_id.as_deref(), Some("s_1"));
+        assert_eq!(d.device_public_key, "k1");
+        assert!(d.enabled && d.verified_at.is_none() && d.disabled_reason.is_none());
+        assert_eq!(
+            (d.last_seen_at, d.created_at, d.updated_at),
+            (Some(50), 50, 50)
+        );
+        assert_eq!(plan.notices, vec![RegisterNotice::Added]);
+    }
+
+    /// A2b-R8, Q6: an update keeps id, key and `verified_at`; it takes the session's device key.
+    #[test]
+    fn test_an_update_keeps_the_key_and_verification_and_takes_the_new_session() {
+        let stored = PushDevice {
+            payload_key: "sealed".into(),
+            device_public_key: "k_old".into(),
+            session_id: Some("s_old".into()),
+            push_token: "old-token".into(),
+            ..device()
+        };
+        let existing = Some((&stored, payload_key()));
+        let existing = existing.as_ref().map(|(d, k)| (*d, k.as_str()));
+        for extra in [
+            String::new(),
+            format!(r#","payload_key":"{}""#, payload_key()),
+        ] {
+            let plan = register_plan(
+                existing,
+                &request(&extra),
+                &session("k2"),
+                "acme",
+                "d_new",
+                50,
+            )
+            .unwrap();
+            let d = &plan.device;
+            assert_eq!(plan.key_to_seal, None, "{extra}");
+            assert_eq!((d.id.as_str(), d.payload_key.as_str()), ("d_1", "sealed"));
+            assert_eq!(d.push_token, "tok", "the token may change");
+            assert_eq!(d.verified_at, Some(5), "a token change keeps verified_at");
+            assert_eq!(d.device_public_key, "k2", "the key comes from the session");
+            assert_eq!(d.session_id.as_deref(), Some("s_1"));
+            assert_eq!(
+                (d.last_seen_at, d.created_at, d.updated_at),
+                (Some(50), 1, 50)
+            );
+        }
+        let other = format!(r#","payload_key":"{}""#, URL_SAFE_NO_PAD.encode([8u8; 32]));
+        assert_eq!(
+            register_plan(
+                existing,
+                &request(&other),
+                &session("k2"),
+                "acme",
+                "d_new",
+                50
+            ),
+            Err(RegisterRefusal::PayloadKeyImmutable)
+        );
+    }
+
+    /// A2b-R9: emails on create, on ring-through set to never, on Critical Alerts turned off.
+    #[test]
+    fn test_register_notices_table() {
+        let stored = device();
+        let existing = Some((&stored, "k"));
+        let never = RegisterRequest {
+            ring_through: 3,
+            ..request("")
+        };
+        let off = RegisterRequest {
+            critical_alerts: false,
+            ..request("")
+        };
+        let both = RegisterRequest {
+            critical_alerts: false,
+            ..never.clone()
+        };
+        let already_never = PushDevice {
+            ring_through: 3,
+            critical_alerts: false,
+            ..device()
+        };
+        for (existing, req, want, why) in [
+            (existing, request(""), vec![], "a plain update"),
+            (
+                existing,
+                never.clone(),
+                vec![RegisterNotice::RingThroughNever],
+                "ring never",
+            ),
+            (
+                existing,
+                off,
+                vec![RegisterNotice::CriticalAlertsOff],
+                "critical off",
+            ),
+            (
+                existing,
+                both.clone(),
+                vec![
+                    RegisterNotice::RingThroughNever,
+                    RegisterNotice::CriticalAlertsOff,
+                ],
+                "both",
+            ),
+            (
+                Some((&already_never, "k")),
+                both,
+                vec![],
+                "already never and off",
+            ),
+        ] {
+            let plan = register_plan(existing, &req, &session("k1"), "acme", "d_new", 50).unwrap();
+            assert_eq!(plan.notices, want, "{why}");
+        }
     }
 
     #[test]

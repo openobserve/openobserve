@@ -210,6 +210,7 @@ async fn authorize_dex_identity(
                 is_internal_user: false,
                 token_name: None,
                 delegation: None,
+                mobile: None,
             })
         }
         Some(user) => {
@@ -232,6 +233,7 @@ async fn authorize_dex_identity(
                     is_internal_user: !is_external,
                     token_name: None,
                     delegation: None,
+                    mobile: None,
                 })
             } else {
                 Err(AuthError::RoleRefused {

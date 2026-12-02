@@ -409,6 +409,7 @@ pub async fn validate_delegated(
             jti: claims.jti,
             scope: claims.scope,
         }),
+        mobile: None,
     })
 }
 

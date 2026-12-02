@@ -13,13 +13,19 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The device routes: a person's own phones, and an org admin's view of a member's (MD-6).
+//! The device routes: own phones, the app registering itself (8), and an admin's view (MD-6).
 
-use axum::{extract::Path, response::Response};
-use common::meta::http::HttpResponse as MetaHttpResponse;
-use config::meta::oncall::DeviceView;
+use axum::{Extension, body::Bytes, extract::Path, response::Response};
 #[cfg(any(feature = "enterprise", test))]
-use config::meta::oncall::PushDevice;
+use axum::{Json, http::StatusCode, response::IntoResponse};
+use common::meta::http::HttpResponse as MetaHttpResponse;
+use config::meta::oncall::{DeviceView, RegisterRequest};
+#[cfg(any(feature = "enterprise", test))]
+use config::meta::oncall::{
+    PushDevice, RegisterNotice, RegisterRefusal, open_payload_key, pairing::PairingError,
+    parse_register_request, register_plan, seal_payload_key,
+};
+use openobserve_api_common::auth::mobile::MobileCaller;
 #[cfg(feature = "enterprise")]
 use openobserve_api_common::extractors::Headers;
 use serde::Serialize;
@@ -63,6 +69,8 @@ enum Requirement {
 enum RemovalAction {
     /// Tell the other regions, whether or not a row went here.
     Publish,
+    /// End the install's session in the other regions too (A2b-R11).
+    RevokeElsewhere,
     Email(RemovalNotice),
 }
 
@@ -74,6 +82,61 @@ struct RemovalNotice {
     device_name: String,
     /// `None` when the owner removed it themselves.
     removed_by: Option<String>,
+}
+
+/// One thing endpoint 8 does after its write, in order.
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RegisterAction {
+    /// Send the stored row to the other regions.
+    Publish,
+    Email(RegisterNotice),
+}
+
+/// Why endpoint 8 writes nothing.
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RegisterError {
+    /// No `MobileCaller`: only the app registers its own install (MD-19).
+    WebSession,
+    InstallMismatch,
+    NotMember,
+    InvalidRequest,
+    /// The session the validator admitted was revoked or purged before the write.
+    SessionEnded,
+    Plan(RegisterRefusal),
+}
+
+#[cfg(any(feature = "enterprise", test))]
+impl RegisterError {
+    /// The contract's answer for each refusal. [pure]
+    fn response(self) -> Response {
+        let coded = |status: StatusCode, error: &'static str| {
+            (status, Json(PairingError::new(error))).into_response()
+        };
+        match self {
+            Self::WebSession => MetaHttpResponse::forbidden("Only the mobile app registers itself"),
+            Self::InstallMismatch => install_mismatch(),
+            Self::NotMember => MetaHttpResponse::forbidden("Forbidden"),
+            Self::InvalidRequest => coded(StatusCode::BAD_REQUEST, "invalid_request"),
+            Self::Plan(RegisterRefusal::PayloadKeyRequired) => {
+                coded(StatusCode::BAD_REQUEST, "payload_key_required")
+            }
+            Self::SessionEnded => coded(StatusCode::UNAUTHORIZED, "invalid_token"),
+            Self::Plan(RegisterRefusal::PayloadKeyImmutable) => {
+                coded(StatusCode::CONFLICT, "payload_key_immutable")
+            }
+        }
+    }
+}
+
+/// Endpoint 8's inputs from the route, the validator and the body.
+#[cfg(any(feature = "enterprise", test))]
+struct RegisterCall<'a> {
+    org_id: &'a str,
+    install_id: &'a str,
+    caller: Option<&'a MobileCaller>,
+    body: &'a [u8],
 }
 
 #[utoipa::path(
@@ -124,7 +187,7 @@ pub async fn list_my_devices(
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = DeviceDeleted),
-        (status = 403, description = "Not a member of the org", content_type = "application/json", body = Object),
+        (status = 403, description = "Not a member of the org, or the app naming another install (`install_mismatch`)", content_type = "application/json", body = Object),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "delete"})),
@@ -133,16 +196,70 @@ pub async fn list_my_devices(
 )]
 pub async fn delete_my_device(
     Path((org_id, install_id)): Path<(String, String)>,
+    app: Option<Extension<MobileCaller>>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        let app = app.as_ref().map(|Extension(caller)| caller);
+        if !app_may_remove(app, &install_id) {
+            return install_mismatch();
+        }
         let caller = &user_email.user_id;
-        remove(&org_id, caller, caller, &install_id, DeviceRoute::Own).await
+        let ends = ends_session(DeviceRoute::Own, app.is_some());
+        remove(&org_id, caller, caller, &install_id, DeviceRoute::Own, ends).await
     }
     #[cfg(not(feature = "enterprise"))]
     {
-        let _ = (org_id, install_id);
+        let _ = (org_id, install_id, app);
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+#[utoipa::path(
+    put,
+    path = "/{org_id}/oncall/my/devices/{install_id}",
+    context_path = "/api",
+    tag = "OnCall",
+    operation_id = "PutMyOnCallDevice",
+    summary = "Register or update this app install for on-call pages in this org",
+    description = "Only the app's own session (`Bearer o2m.` with a device-key proof), for its own install. The device key always comes from the session.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("install_id" = String, Path, description = "The calling app install"),
+    ),
+    request_body(content = RegisterRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = DeviceView),
+        (status = 400, description = "`invalid_request`, or `payload_key_required` on a first registration without a payload key", content_type = "application/json", body = Object),
+        (status = 403, description = "Not a member, another install (`install_mismatch`), or a web session", content_type = "application/json", body = Object),
+        (status = 409, description = "`payload_key_immutable`", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "update"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn put_my_device(
+    Path((org_id, install_id)): Path<(String, String)>,
+    app: Option<Extension<MobileCaller>>,
+    body: Bytes,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        let app = app.map(|Extension(caller)| caller);
+        let call = RegisterCall {
+            org_id: &org_id,
+            install_id: &install_id,
+            caller: app.as_ref(),
+            body: &body,
+        };
+        save_own_device(call).await
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, install_id, app, body);
         MetaHttpResponse::forbidden("Not Supported")
     }
 }
@@ -217,6 +334,7 @@ pub async fn delete_member_device(
             &owner,
             &install_id,
             DeviceRoute::Member,
+            ends_session(DeviceRoute::Member, false),
         )
         .await
     }
@@ -248,21 +366,23 @@ async fn remove(
     owner: &str,
     install_id: &str,
     route: DeviceRoute,
+    ends: bool,
 ) -> Response {
+    use o2_enterprise::enterprise::oncall::replicate;
+
     if !caller_may_use(org_id, caller, route).await {
         return MetaHttpResponse::forbidden("Forbidden");
     }
-    match remove_device(org_id, owner, install_id, remover(route, caller)).await {
+    let owner = owner.to_lowercase();
+    match remove_device(org_id, &owner, install_id, remover(route, caller), ends).await {
         Ok((deleted, actions)) => {
             for action in actions {
                 match action {
                     RemovalAction::Publish => {
-                        o2_enterprise::enterprise::oncall::replicate::push_device_deleted(
-                            org_id,
-                            &owner.to_lowercase(),
-                            install_id,
-                        )
-                        .await;
+                        replicate::push_device_deleted(org_id, &owner, install_id).await;
+                    }
+                    RemovalAction::RevokeElsewhere => {
+                        replicate::mobile_session_revoked(&owner, Some(install_id)).await;
                     }
                     RemovalAction::Email(notice) => send_removal_email(org_id, &notice).await,
                 }
@@ -270,6 +390,32 @@ async fn remove(
             MetaHttpResponse::json(DeviceDeleted { deleted })
         }
         Err(e) => super::internal_error("delete_device", &e),
+    }
+}
+
+/// Writes endpoint 8's row, then publishes and emails. [weak: the next save republishes]
+#[cfg(feature = "enterprise")]
+async fn save_own_device(call: RegisterCall<'_>) -> Response {
+    use o2_enterprise::enterprise::{
+        common::config::get_config as get_o2_config,
+        oncall::{replicate, service::is_org_member},
+    };
+
+    let now = config::utils::time::now_micros();
+    let master = get_o2_config().encryption.master_key.clone();
+    let member = async |org: &str, email: &str| is_org_member(org, email).await;
+    match register(call, &master, now, member).await {
+        Ok(Ok((device, actions))) => {
+            for action in actions {
+                match action {
+                    RegisterAction::Publish => replicate::push_device(&device).await,
+                    RegisterAction::Email(notice) => send_register_email(&device, notice).await,
+                }
+            }
+            MetaHttpResponse::json(DeviceView::from(&device, now))
+        }
+        Ok(Err(refusal)) => refusal.response(),
+        Err(e) => super::internal_error("put_device", &e),
     }
 }
 
@@ -287,10 +433,7 @@ async fn caller_may_use(org_id: &str, caller: &str, route: DeviceRoute) -> bool 
 /// Logged, never returned: the delete already happened and answers 200 (A1-P8).
 #[cfg(feature = "enterprise")]
 async fn send_removal_email(org_id: &str, notice: &RemovalNotice) {
-    use o2_enterprise::enterprise::oncall::{
-        notify::{self, Notifier},
-        sender::OnCallStage,
-    };
+    use o2_enterprise::enterprise::oncall::notify;
 
     let web_url = notify::web_root();
     let rendered = notify::render_device_removed(
@@ -299,32 +442,71 @@ async fn send_removal_email(org_id: &str, notice: &RemovalNotice) {
         notice.removed_by.as_deref(),
         &web_url,
     );
+    let about = "a device on your account no longer gets on-call pages";
+    send_device_email(org_id, &notice.owner, &rendered, web_url, about).await;
+}
+
+/// Logged, never returned: the row is already written (A2b-R9).
+#[cfg(feature = "enterprise")]
+async fn send_register_email(device: &PushDevice, notice: RegisterNotice) {
+    use o2_enterprise::enterprise::oncall::notify::{self, DeviceNotice};
+
+    let notice = match notice {
+        RegisterNotice::Added => DeviceNotice::Added,
+        RegisterNotice::RingThroughNever => DeviceNotice::RingThroughNever,
+        RegisterNotice::CriticalAlertsOff => DeviceNotice::CriticalAlertsOff,
+    };
+    let web_url = notify::web_root();
+    let rendered =
+        notify::render_device_notice(&device.org_id, &device.device_name, notice, &web_url);
+    let about = "a device on your account changed how it gets on-call pages";
+    send_device_email(
+        &device.org_id,
+        &device.user_email,
+        &rendered,
+        web_url,
+        about,
+    )
+    .await;
+}
+
+/// Emails `owner` a device notice; a failure is logged, never returned.
+#[cfg(feature = "enterprise")]
+async fn send_device_email(
+    org_id: &str,
+    owner: &str,
+    rendered: &o2_enterprise::enterprise::oncall::notify::Rendered,
+    web_url: String,
+    about: &str,
+) {
+    use o2_enterprise::enterprise::oncall::{
+        notify::{self, Notifier},
+        sender::OnCallStage,
+    };
+
     let addressed = notify::Addressed {
         page: notify::Page {
             org_id: org_id.to_string(),
             response_id: String::new(),
             team_name: String::new(),
-            title: "device removed".to_string(),
+            title: "device notice".to_string(),
             priority: config::meta::alerts::priority::AlertPriority::P3,
-            reason: "a device on your account no longer gets on-call pages".to_string(),
+            reason: about.to_string(),
             detail_url: web_url,
             runbook_url: None,
             investigation: vec![],
             requested_by: None,
             stage: OnCallStage::DeviceNotice,
         },
-        recipient: notice.owner.clone(),
+        recipient: owner.to_string(),
         channel: config::meta::oncall::Channel::Email,
         // A notice, not a page, so there is nothing to acknowledge.
         ack_url: None,
         phone: None,
         voice_ack_url: None,
     };
-    if let Err(e) = notify::EmailNotifier.send(&addressed, &rendered).await {
-        tracing::warn!(
-            "[oncall] could not email {} that a device was removed in {org_id}: {e}",
-            notice.owner
-        );
+    if let Err(e) = notify::EmailNotifier.send(&addressed, rendered).await {
+        tracing::warn!("[oncall] could not email {owner} a device notice in {org_id}: {e}");
     }
 }
 
@@ -342,13 +524,14 @@ async fn device_views(
         .collect())
 }
 
-/// Deletes the row, ends the install's session. [weak: a retry ends the session]
+/// Deletes the row and, when `ends`, the install's session here. [weak: a retry ends the session]
 #[cfg(any(feature = "enterprise", test))]
 async fn remove_device(
     org_id: &str,
     owner: &str,
     install_id: &str,
     removed_by: Option<&str>,
+    ends: bool,
 ) -> Result<(bool, Vec<RemovalAction>), infra::errors::Error> {
     use infra::table::{mobile_sessions, oncall_push_devices};
 
@@ -357,13 +540,72 @@ async fn remove_device(
         .into_iter()
         .find(|d| d.install_id == install_id);
     let deleted = oncall_push_devices::delete(org_id, owner, install_id).await?;
-    // Sessions are region-local, so only this region's is revoked here (Q6).
-    let now = config::utils::time::now_micros();
-    mobile_sessions::revoke_install(owner, install_id, now).await?;
+    if ends {
+        let now = config::utils::time::now_micros();
+        mobile_sessions::revoke_install(owner, install_id, now).await?;
+    }
     Ok((
         deleted,
-        removal_actions(deleted, device.as_ref(), removed_by),
+        removal_actions(deleted, device.as_ref(), removed_by, ends),
     ))
+}
+
+/// Checks endpoint 8's caller and body, then writes the row. [strong: one txn]
+#[cfg(any(feature = "enterprise", test))]
+async fn register(
+    call: RegisterCall<'_>,
+    master_key: &str,
+    now: i64,
+    member: impl AsyncFn(&str, &str) -> bool,
+) -> Result<Result<(PushDevice, Vec<RegisterAction>), RegisterError>, infra::errors::Error> {
+    use infra::table::{mobile_sessions, oncall_push_devices};
+
+    let Some(caller) = call.caller else {
+        return Ok(Err(RegisterError::WebSession));
+    };
+    if caller.install_id != call.install_id {
+        return Ok(Err(RegisterError::InstallMismatch));
+    }
+    // A revoke between the validator and this read must not write under an ended session.
+    let Some(session) = mobile_sessions::get(&caller.session_id)
+        .await?
+        .filter(|s| s.revoked_at.is_none())
+    else {
+        return Ok(Err(RegisterError::SessionEnded));
+    };
+    if !member(call.org_id, &session.user_email).await {
+        return Ok(Err(RegisterError::NotMember));
+    }
+    let Some(req) = parse_register_request(call.body) else {
+        return Ok(Err(RegisterError::InvalidRequest));
+    };
+    let existing = oncall_push_devices::list_for(call.org_id, &session.user_email)
+        .await?
+        .into_iter()
+        .find(|d| d.install_id == session.install_id);
+    let opened = existing
+        .as_ref()
+        .map(|d| open_payload_key(master_key, &d.payload_key))
+        .transpose()
+        .map_err(key_error)?;
+    let stored = existing.as_ref().zip(opened.as_deref());
+    let new_id = config::ider::ksuid();
+    let mut plan = match register_plan(stored, &req, &session, call.org_id, &new_id, now) {
+        Ok(plan) => plan,
+        Err(refusal) => return Ok(Err(RegisterError::Plan(refusal))),
+    };
+    if let Some(key) = &plan.key_to_seal {
+        plan.device.payload_key = seal_payload_key(master_key, key).map_err(key_error)?;
+    }
+    oncall_push_devices::upsert_own(&plan.device).await?;
+    let mut actions = vec![RegisterAction::Publish];
+    actions.extend(plan.notices.into_iter().map(RegisterAction::Email));
+    Ok(Ok((plan.device, actions)))
+}
+
+#[cfg(any(feature = "enterprise", test))]
+fn key_error(e: config::utils::encryption::EncryptError) -> infra::errors::Error {
+    infra::errors::Error::Message(format!("payload key: {e}"))
 }
 
 /// `/my` needs membership and `/members` an org admin; neither falls back to the other. [pure]
@@ -372,6 +614,31 @@ fn requirement(route: DeviceRoute) -> Requirement {
     match route {
         DeviceRoute::Own => Requirement::OrgMember,
         DeviceRoute::Member => Requirement::OrgAdmin,
+    }
+}
+
+/// The app may remove only its own install; the web may remove any of the owner's. [pure]
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+fn app_may_remove(app: Option<&MobileCaller>, install_id: &str) -> bool {
+    app.is_none_or(|caller| caller.install_id == install_id)
+}
+
+/// The 403 an app gets for another install's route, on endpoints 8 and 9.
+#[cfg(any(feature = "enterprise", test))]
+fn install_mismatch() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(PairingError::new("install_mismatch")),
+    )
+        .into_response()
+}
+
+/// Whether a removal ends the install's session: not from the app itself (A2b-R10). [pure]
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+fn ends_session(route: DeviceRoute, from_app: bool) -> bool {
+    match route {
+        DeviceRoute::Own => !from_app,
+        DeviceRoute::Member => true,
     }
 }
 
@@ -384,14 +651,18 @@ fn remover(route: DeviceRoute, caller: &str) -> Option<&str> {
     }
 }
 
-/// Always a publish, then an email to the owner only when a row went (A1-P5, A1-P8). [pure]
+/// A publish, a revoke elsewhere when the session ends, then an email if a row went. [pure]
 #[cfg(any(feature = "enterprise", test))]
 fn removal_actions(
     deleted: bool,
     device: Option<&PushDevice>,
     removed_by: Option<&str>,
+    ends: bool,
 ) -> Vec<RemovalAction> {
     let mut actions = vec![RemovalAction::Publish];
+    if ends {
+        actions.push(RemovalAction::RevokeElsewhere);
+    }
     if let Some(device) = device.filter(|_| deleted) {
         actions.push(RemovalAction::Email(RemovalNotice {
             owner: device.user_email.clone(),
@@ -404,6 +675,8 @@ fn removal_actions(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use config::meta::oncall::{RegisterNotice, RegisterRefusal};
+
     use super::*;
 
     fn device(id: &str, org: &str, email: &str, install: &str) -> PushDevice {
@@ -451,6 +724,22 @@ pub(crate) mod tests {
         );
     }
 
+    /// A2b-R10, A2b-R11: the app keeps its session; the web and an admin end it everywhere.
+    #[test]
+    fn test_only_a_web_or_admin_removal_ends_the_session() {
+        for (route, from_app, want) in [
+            (DeviceRoute::Own, true, false),
+            (DeviceRoute::Own, false, true),
+            (DeviceRoute::Member, false, true),
+        ] {
+            assert_eq!(
+                ends_session(route, from_app),
+                want,
+                "{route:?} app={from_app}"
+            );
+        }
+    }
+
     /// A1-P5/P8: every removal publishes; only one that removed a row then emails the owner.
     #[test]
     fn test_a_removal_always_publishes_and_emails_only_when_a_row_went() {
@@ -462,26 +751,42 @@ pub(crate) mod tests {
                 removed_by: removed_by.map(str::to_string),
             })
         };
-        for (deleted, found, removed_by, want) in [
+        let (publish, revoke) = (RemovalAction::Publish, RemovalAction::RevokeElsewhere);
+        for (deleted, found, removed_by, ends, want) in [
             (
                 true,
                 Some(&d),
                 None,
-                vec![RemovalAction::Publish, email(None)],
+                false,
+                vec![publish.clone(), email(None)],
+            ),
+            (
+                true,
+                Some(&d),
+                None,
+                true,
+                vec![publish.clone(), revoke.clone(), email(None)],
             ),
             (
                 true,
                 Some(&d),
                 Some("admin@o2.ai"),
-                vec![RemovalAction::Publish, email(Some("admin@o2.ai"))],
+                true,
+                vec![publish.clone(), revoke.clone(), email(Some("admin@o2.ai"))],
             ),
-            (false, Some(&d), None, vec![RemovalAction::Publish]),
-            (false, None, None, vec![RemovalAction::Publish]),
+            (false, Some(&d), None, false, vec![publish.clone()]),
+            (
+                false,
+                None,
+                None,
+                true,
+                vec![publish.clone(), revoke.clone()],
+            ),
         ] {
             assert_eq!(
-                removal_actions(deleted, found, removed_by),
+                removal_actions(deleted, found, removed_by, ends),
                 want,
-                "deleted={deleted} removed_by={removed_by:?}"
+                "deleted={deleted} removed_by={removed_by:?} ends={ends}"
             );
         }
     }
@@ -527,9 +832,9 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>(),
             vec!["i_1"]
         );
+        assert_eq!(views[0].registration_id, format!("{org}_1"));
         let json = serde_json::to_string(&DeviceList { devices: views }).unwrap();
-        let id = format!("{org}_1");
-        for secret in ["sess-secret", "tok-secret", "key-secret", "pub-secret", &id] {
+        for secret in ["sess-secret", "tok-secret", "key-secret", "pub-secret"] {
             assert!(!json.contains(secret), "{secret} in {json}");
         }
     }
@@ -550,14 +855,20 @@ pub(crate) mod tests {
                 .unwrap();
         }
 
-        let (deleted, actions) = remove_device(&org, "ana@o2.ai", "i_1", None).await.unwrap();
+        let (deleted, actions) = remove_device(&org, "ana@o2.ai", "i_1", None, false)
+            .await
+            .unwrap();
         assert!(deleted);
         assert_eq!(actions.len(), 2, "a publish and an email: {actions:?}");
 
-        let again = remove_device(&org, "ana@o2.ai", "i_1", None).await.unwrap();
+        let again = remove_device(&org, "ana@o2.ai", "i_1", None, false)
+            .await
+            .unwrap();
         assert_eq!(again, (false, vec![RemovalAction::Publish]));
 
-        let others = remove_device(&org, "ana@o2.ai", "i_2", None).await.unwrap();
+        let others = remove_device(&org, "ana@o2.ai", "i_2", None, false)
+            .await
+            .unwrap();
         assert_eq!(others, (false, vec![RemovalAction::Publish]));
         assert_eq!(device_views(&org, "bo@o2.ai", 10).await.unwrap().len(), 1);
     }
@@ -575,10 +886,432 @@ pub(crate) mod tests {
         let one = paired(&org, &owner, "i_1", "k1").await;
         let two = paired(&org, &owner, "i_2", "k2").await;
 
-        remove_device(&org, &owner, "i_1", None).await.unwrap();
+        remove_device(&org, &owner, "i_1", None, true)
+            .await
+            .unwrap();
 
         assert!(!live(&one).await, "the removed install's session ended");
         assert!(live(&two).await, "the other install's session stays");
+    }
+
+    /// A2b-R10: a removal from the app itself deletes the row and keeps the session.
+    #[tokio::test]
+    async fn test_an_app_removal_keeps_the_session() {
+        use crate::request::mobile::tests::{live, paired};
+
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_devices_app_remove_{}", config::utils::time::now_micros());
+        let owner = format!("ana_{org}@o2.ai");
+        let issued = paired(&org, &owner, "i_1", "k1").await;
+        infra::table::oncall_push_devices::put_replica(&device(
+            &format!("{org}_1"),
+            &org,
+            &owner,
+            "i_1",
+        ))
+        .await
+        .unwrap();
+
+        let (deleted, actions) = remove_device(&org, &owner, "i_1", None, false)
+            .await
+            .unwrap();
+
+        assert!(deleted);
+        assert!(
+            !actions.contains(&RemovalAction::RevokeElsewhere),
+            "{actions:?}"
+        );
+        assert!(live(&issued).await, "the app stays signed in");
+    }
+
+    fn register_body(extra: &str) -> String {
+        format!(
+            r#"{{"platform":2,"device_type":"phone","push_token":"tok-1","device_name":"Pixel 8",
+            "os_version":"Android 15","app_version":"1.0.0","sound":"default","ring_through":1,
+            "critical_alerts":true{extra}}}"#
+        )
+    }
+
+    fn with_key(byte: u8) -> String {
+        use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
+        format!(
+            r#","payload_key":"{}""#,
+            BASE64_URL_SAFE_NO_PAD.encode([byte; 32])
+        )
+    }
+
+    /// The caller a paired install's `o2m.` token makes.
+    async fn app_caller(org: &str, owner: &str, install: &str, key: &str) -> MobileCaller {
+        let issued = crate::request::mobile::tests::paired(org, owner, install, key).await;
+        let session = crate::request::mobile::tests::session_for(&issued).await;
+        MobileCaller {
+            session_id: session.id,
+            install_id: session.install_id,
+        }
+    }
+
+    async fn register_as(
+        org: &str,
+        install: &str,
+        caller: Option<&MobileCaller>,
+        body: &[u8],
+        member: bool,
+    ) -> Result<(PushDevice, Vec<RegisterAction>), RegisterError> {
+        let call = RegisterCall {
+            org_id: org,
+            install_id: install,
+            caller,
+            body,
+        };
+        register(call, "", config::utils::time::now_micros(), async |_, _| {
+            member
+        })
+        .await
+        .unwrap()
+    }
+
+    /// A2b-R8: a web session, another install, a non-member and bad bodies write nothing.
+    #[tokio::test]
+    async fn test_register_refusals_write_nothing() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_register_refused_{}", config::utils::time::now_micros());
+        let owner = format!("ana_{org}@o2.ai");
+        let caller = app_caller(&org, &owner, "i_1", "k1").await;
+        let good = register_body(&with_key(1));
+        for (install, caller, body, member, want) in [
+            ("i_1", None, good.clone(), true, RegisterError::WebSession),
+            (
+                "i_2",
+                Some(&caller),
+                good.clone(),
+                true,
+                RegisterError::InstallMismatch,
+            ),
+            (
+                "i_1",
+                Some(&caller),
+                good.clone(),
+                false,
+                RegisterError::NotMember,
+            ),
+            (
+                "i_1",
+                Some(&caller),
+                register_body(r#","device_public_key":"k9""#),
+                true,
+                RegisterError::InvalidRequest,
+            ),
+            (
+                "i_1",
+                Some(&caller),
+                register_body(""),
+                true,
+                RegisterError::Plan(RegisterRefusal::PayloadKeyRequired),
+            ),
+        ] {
+            let got = register_as(&org, install, caller, body.as_bytes(), member).await;
+            assert_eq!(got.unwrap_err(), want);
+        }
+        assert!(device_views(&org, &owner, 1).await.unwrap().is_empty());
+    }
+
+    /// A session revoked after admission is 401 at the write, which stores nothing.
+    #[tokio::test]
+    async fn test_register_on_a_revoked_session_is_refused_and_writes_nothing() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_register_revoked_{}", config::utils::time::now_micros());
+        let owner = format!("ana_{org}@o2.ai");
+        let caller = app_caller(&org, &owner, "i_1", "k1").await;
+        let now = config::utils::time::now_micros();
+        infra::table::mobile_sessions::revoke(&caller.session_id, now)
+            .await
+            .unwrap();
+
+        let body = register_body(&with_key(1));
+        let got = register_as(&org, "i_1", Some(&caller), body.as_bytes(), true).await;
+
+        assert_eq!(got.unwrap_err(), RegisterError::SessionEnded);
+        let status = RegisterError::SessionEnded.response().status();
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(device_views(&org, &owner, 1).await.unwrap().is_empty());
+    }
+
+    /// [strong] tag: a failed write stores nothing.
+    #[tokio::test]
+    async fn test_a_failed_register_write_stores_nothing() {
+        use infra::db::fail_writes_for_test as fail;
+
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_register_fail_{}", config::utils::time::now_micros());
+        let owner = format!("ana_{org}@o2.ai");
+        let caller = app_caller(&org, &owner, "i_1", "k1").await;
+        let body = register_body(&with_key(1));
+        let call = RegisterCall {
+            org_id: &org,
+            install_id: "i_1",
+            caller: Some(&caller),
+            body: body.as_bytes(),
+        };
+        let now = config::utils::time::now_micros();
+        fail("INSERT", "oncall_push_devices", "user_email", &owner, true).await;
+        let got = register(call, "", now, async |_, _| true).await;
+        fail("INSERT", "oncall_push_devices", "user_email", &owner, false).await;
+
+        assert!(got.is_err());
+        assert!(device_views(&org, &owner, 1).await.unwrap().is_empty());
+    }
+
+    /// [weak] tag: a failed revoke leaves the row deleted and the session live; a retry ends it.
+    #[tokio::test]
+    async fn test_a_failed_removal_revoke_is_finished_by_a_retry() {
+        use infra::db::fail_writes_for_test as fail;
+
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_remove_retry_{}", config::utils::time::now_micros());
+        let owner = format!("ana_{org}@o2.ai");
+        let caller = app_caller(&org, &owner, "i_1", "k1").await;
+        let body = register_body(&with_key(1));
+        register_as(&org, "i_1", Some(&caller), body.as_bytes(), true)
+            .await
+            .unwrap();
+        let live = async || {
+            let session = infra::table::mobile_sessions::get(&caller.session_id).await;
+            session.unwrap().unwrap().revoked_at.is_none()
+        };
+
+        fail("UPDATE", "mobile_sessions", "user_email", &owner, true).await;
+        let failed = remove_device(&org, &owner, "i_1", None, true).await;
+        fail("UPDATE", "mobile_sessions", "user_email", &owner, false).await;
+        assert!(failed.is_err());
+        assert!(device_views(&org, &owner, 1).await.unwrap().is_empty());
+        assert!(live().await, "the session outlives the failed revoke");
+
+        let (deleted, _) = remove_device(&org, &owner, "i_1", None, true)
+            .await
+            .unwrap();
+        assert!(!deleted);
+        assert!(!live().await, "the retry ends the session");
+    }
+
+    /// From the app, only its own install may be removed; another is 403 `install_mismatch`.
+    #[tokio::test]
+    async fn test_the_app_removes_only_its_own_install() {
+        let app = MobileCaller {
+            session_id: "s_1".into(),
+            install_id: "i_1".into(),
+        };
+        for (caller, install, allowed) in [
+            (None, "i_2", true),
+            (Some(&app), "i_1", true),
+            (Some(&app), "i_2", false),
+        ] {
+            assert_eq!(app_may_remove(caller, install), allowed, "{install}");
+        }
+        let resp = install_mismatch();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], br#"{"error":"install_mismatch"}"#);
+    }
+
+    /// CC3: a first registration without a payload key is a 400 `payload_key_required`.
+    #[tokio::test]
+    async fn test_a_missing_payload_key_answers_its_own_code() {
+        let resp = RegisterError::Plan(RegisterRefusal::PayloadKeyRequired).response();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["error"], "payload_key_required");
+    }
+
+    /// A2b-R8, A2b-R9: a create emails; an update keeps key and `verified_at` and emails on a loss.
+    #[tokio::test]
+    async fn test_register_creates_then_updates_with_its_emails() {
+        use infra::table::oncall_push_devices;
+
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_register_update_{}", config::utils::time::now_micros());
+        let owner = format!("ana_{org}@o2.ai");
+        let caller = app_caller(&org, &owner, "i_1", "k1").await;
+        let email = |n| RegisterAction::Email(n);
+
+        let (created, actions) = register_as(
+            &org,
+            "i_1",
+            Some(&caller),
+            register_body(&with_key(1)).as_bytes(),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            actions,
+            vec![RegisterAction::Publish, email(RegisterNotice::Added)]
+        );
+        let stored = oncall_push_devices::list_for(&org, &owner).await.unwrap();
+        assert_eq!(stored, vec![created.clone()]);
+        assert!(
+            created.payload_key.starts_with("plain:"),
+            "sealed for storage"
+        );
+        assert_eq!(created.device_public_key, "k1");
+        assert_eq!(
+            created.session_id.as_deref(),
+            Some(caller.session_id.as_str())
+        );
+
+        let verified = PushDevice {
+            verified_at: Some(5),
+            ..created.clone()
+        };
+        oncall_push_devices::put_replica(&verified).await.unwrap();
+        let new_token = register_body("").replace("tok-1", "tok-2");
+        let (updated, actions) =
+            register_as(&org, "i_1", Some(&caller), new_token.as_bytes(), true)
+                .await
+                .unwrap();
+        assert_eq!(
+            actions,
+            vec![RegisterAction::Publish],
+            "a plain update sends nothing"
+        );
+        assert_eq!(
+            (updated.id.as_str(), updated.push_token.as_str()),
+            (created.id.as_str(), "tok-2")
+        );
+        assert_eq!(
+            updated.verified_at,
+            Some(5),
+            "a token change keeps verified_at"
+        );
+        assert_eq!(updated.payload_key, created.payload_key);
+
+        let same_key = register_as(
+            &org,
+            "i_1",
+            Some(&caller),
+            register_body(&with_key(1)).as_bytes(),
+            true,
+        )
+        .await;
+        assert_eq!(
+            same_key.unwrap().1,
+            vec![RegisterAction::Publish],
+            "a retry after a lost reply"
+        );
+        let never = register_body("").replace("\"ring_through\":1", "\"ring_through\":3");
+        let (_, actions) = register_as(&org, "i_1", Some(&caller), never.as_bytes(), true)
+            .await
+            .unwrap();
+        assert_eq!(
+            actions,
+            vec![
+                RegisterAction::Publish,
+                email(RegisterNotice::RingThroughNever)
+            ]
+        );
+        let off =
+            register_body("").replace("\"critical_alerts\":true", "\"critical_alerts\":false");
+        let (_, actions) = register_as(&org, "i_1", Some(&caller), off.as_bytes(), true)
+            .await
+            .unwrap();
+        assert_eq!(
+            actions,
+            vec![
+                RegisterAction::Publish,
+                email(RegisterNotice::CriticalAlertsOff)
+            ]
+        );
+        let other_key = register_as(
+            &org,
+            "i_1",
+            Some(&caller),
+            register_body(&with_key(2)).as_bytes(),
+            true,
+        )
+        .await;
+        assert_eq!(
+            other_key.unwrap_err(),
+            RegisterError::Plan(RegisterRefusal::PayloadKeyImmutable)
+        );
+    }
+
+    /// A2b-R8, A2a Q9: after a re-pair the next registration takes the new session's key.
+    #[tokio::test]
+    async fn test_after_a_re_pair_register_rewrites_the_device_key() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_register_repair_{}", config::utils::time::now_micros());
+        let owner = format!("ana_{org}@o2.ai");
+        let first = app_caller(&org, &owner, "i_1", "k1").await;
+        register_as(
+            &org,
+            "i_1",
+            Some(&first),
+            register_body(&with_key(1)).as_bytes(),
+            true,
+        )
+        .await
+        .unwrap();
+        let second = app_caller(&org, &owner, "i_1", "k2").await;
+
+        let (device, _) = register_as(
+            &org,
+            "i_1",
+            Some(&second),
+            register_body("").as_bytes(),
+            true,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(device.device_public_key, "k2");
+        assert_eq!(
+            device.session_id.as_deref(),
+            Some(second.session_id.as_str())
+        );
+    }
+
+    /// Contract change: a re-register keeps the row's `registration_id`; a removal ends it.
+    #[tokio::test]
+    async fn test_registration_id_lasts_until_the_row_is_removed() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_register_id_{}", config::utils::time::now_micros());
+        let owner = format!("ana_{org}@o2.ai");
+        let caller = app_caller(&org, &owner, "i_1", "k1").await;
+        let registration_id = async |body: String| {
+            let (device, _) = register_as(&org, "i_1", Some(&caller), body.as_bytes(), true)
+                .await
+                .unwrap();
+            DeviceView::from(&device, 0).registration_id
+        };
+
+        let first = registration_id(register_body(&with_key(1))).await;
+        let again = registration_id(register_body("").replace("tok-1", "tok-2")).await;
+        assert_eq!(first, again, "a re-register keeps it");
+        remove_device(&org, &owner, "i_1", None, false)
+            .await
+            .unwrap();
+        let after = registration_id(register_body(&with_key(1))).await;
+        assert_ne!(first, after, "a new row gets a new one");
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -600,7 +1333,14 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn test_delete_my_device_is_not_supported_without_enterprise() {
         let path = Path(("default".to_string(), "i_1".to_string()));
-        assert_not_supported(delete_my_device(path).await).await;
+        assert_not_supported(delete_my_device(path, None).await).await;
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn test_put_my_device_is_not_supported_without_enterprise() {
+        let path = Path(("default".to_string(), "i_1".to_string()));
+        assert_not_supported(put_my_device(path, None, Bytes::new()).await).await;
     }
 
     #[cfg(not(feature = "enterprise"))]
