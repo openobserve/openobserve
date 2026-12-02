@@ -404,6 +404,44 @@ describe("useStreamFields Composable", () => {
 
       expect(columnIds()).toEqual(["_timestamp", "source"]);
     });
+
+    it("lays out the selected fields before any rows arrive, so the timestamp width does not jump", () => {
+      searchObj.data.stream.selectedStream = ["app"];
+      searchObj.data.stream.selectedFields = ["message", "level"];
+      const columns = () => searchObj.data.resultGrid.columns as any[];
+      searchObj.data.queryResults = { hits: [] } as any;
+      wrapper.vm.updateGridColumns();
+      const beforeRows = columns().map((column) => ({
+        id: column.id,
+        size: column.size,
+        fill: column.meta?.fillRemaining ?? false,
+      }));
+
+      searchObj.data.queryResults = {
+        hits: [{ _timestamp: 1, level: "info", message: "a" }],
+      } as any;
+      wrapper.vm.updateGridColumns();
+      const afterRows = columns().map((column) => ({
+        id: column.id,
+        size: column.size,
+        fill: column.meta?.fillRemaining ?? false,
+      }));
+
+      expect(beforeRows.map((column) => column.id)).toEqual(["_timestamp", "message", "level"]);
+      expect(beforeRows.at(-1)?.fill).toBe(true);
+      expect(beforeRows).toEqual(afterRows);
+    });
+
+    it("keeps SQL mode without rows unchanged", () => {
+      searchObj.meta.sqlMode = true;
+      searchObj.data.stream.selectedStream = ["app"];
+      searchObj.data.stream.selectedFields = ["message"];
+      searchObj.data.queryResults = { hits: [] } as any;
+
+      wrapper.vm.updateGridColumns();
+
+      expect(columnIds()).not.toContain("message");
+    });
   });
 
   describe("updateGridColumns with a shared link's columns (4c C7)", () => {

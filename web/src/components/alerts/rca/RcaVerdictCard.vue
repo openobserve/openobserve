@@ -570,7 +570,7 @@ defineEmits<{
 const { t } = useI18nTyped();
 const router = useRouter();
 
-// A narrow thread panel reads the verdict as body text; the page keeps its bold heading.
+// A narrow thread panel reads the verdict as body text; the page keeps its larger heading.
 const headlineClass = computed(() => {
   if (!props.inThread) {
     return "text-text-heading m-0 max-w-215 text-base leading-normal font-semibold [text-wrap:pretty]";

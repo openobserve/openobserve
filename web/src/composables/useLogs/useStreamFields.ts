@@ -866,6 +866,76 @@ export const useStreamFields = () => {
       // If user adds timestamp manually then only we get it in response.
       // If we don’t add timestamp and add timestamp to table it should show invalid date.
 
+      // The loaded and the not-yet-loaded table share these columns, so the width does not change when rows arrive.
+      const appendSelectedFieldColumns = () => {
+        let sizes: any;
+        // selectedStream array is coerced to its comma-joined string form as key
+        if (
+          searchObj.data.resultGrid.colSizes &&
+          Object.prototype.hasOwnProperty.call(
+            searchObj.data.resultGrid.colSizes,
+            searchObj.data.stream.selectedStream.join(","),
+          )
+        ) {
+          sizes =
+            searchObj.data.resultGrid.colSizes[searchObj.data.stream.selectedStream.join(",")];
+        }
+
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+
+        for (const field of selectedFields) {
+          if (field != store.state.zoConfig.timestamp_column) {
+            let foundValue;
+
+            if (sizes?.length > 0) {
+              Object.keys(sizes[0]).forEach((key) => {
+                const trimmedKey = key.replace(/^--(header|col)-/, "").replace(/-size$/, "");
+                if (trimmedKey === field) {
+                  foundValue = sizes[0][key];
+                }
+              });
+            }
+
+            searchObj.data.resultGrid.columns.push({
+              name: field,
+              id: field,
+              accessorFn: (row: { [x: string]: any; source: any }) => {
+                return byString(row, field);
+              },
+              header: field,
+              sortable: true,
+              enableResizing: true,
+              meta: {
+                closable: true,
+                showWrap: true,
+                wrapContent: false,
+              },
+              size: foundValue ? foundValue : getColumnWidth(context, field),
+              maxSize: window.innerWidth,
+            });
+          }
+        }
+
+        // The last column absorbs the leftover width; without it the auto layout
+        // spreads the surplus across EVERY column and the timestamp stretches.
+        // `fillRemaining`, not a plain `autoWidth`, so it truncates at the
+        // viewport instead of growing to a long `body` value.
+        // `resultGrid.columns` is untyped, so `.at()` widens to `{}` — name the
+        // few fields we touch rather than reaching through `any`.
+        interface GridColumn {
+          id: string;
+          size?: number;
+          minSize?: number;
+          meta?: Record<string, unknown>;
+        }
+        const lastColumn = searchObj.data.resultGrid.columns.at(-1) as GridColumn | undefined;
+        if (lastColumn && lastColumn.id !== store.state.zoConfig.timestamp_column) {
+          lastColumn.minSize = lastColumn.size;
+          lastColumn.meta = { ...lastColumn.meta, autoWidth: true, fillRemaining: true };
+        }
+      };
+
       if (selectedFields.length == 0 || !searchObj.data.queryResults?.hits?.length) {
         searchObj.meta.resultGrid.manualRemoveFields = false;
         if (
@@ -937,6 +1007,8 @@ export const useStreamFields = () => {
               autoWidth: true,
             },
           });
+        } else if (!searchObj.meta.sqlMode) {
+          appendSelectedFieldColumns();
         }
       } else {
         if (
@@ -983,72 +1055,7 @@ export const useStreamFields = () => {
           searchObj.data.resultGrid.columns.push(buildStreamNameColumn());
         }
 
-        let sizes: any;
-        // selectedStream array is coerced to its comma-joined string form as key
-        if (
-          searchObj.data.resultGrid.colSizes &&
-          Object.prototype.hasOwnProperty.call(
-            searchObj.data.resultGrid.colSizes,
-            searchObj.data.stream.selectedStream.join(","),
-          )
-        ) {
-          sizes =
-            searchObj.data.resultGrid.colSizes[searchObj.data.stream.selectedStream.join(",")];
-        }
-
-        const canvas = document.createElement("canvas");
-        const context = canvas.getContext("2d");
-
-        for (const field of selectedFields) {
-          if (field != store.state.zoConfig.timestamp_column) {
-            let foundValue;
-
-            if (sizes?.length > 0) {
-              Object.keys(sizes[0]).forEach((key) => {
-                const trimmedKey = key.replace(/^--(header|col)-/, "").replace(/-size$/, "");
-                if (trimmedKey === field) {
-                  foundValue = sizes[0][key];
-                }
-              });
-            }
-
-            searchObj.data.resultGrid.columns.push({
-              name: field,
-              id: field,
-              accessorFn: (row: { [x: string]: any; source: any }) => {
-                return byString(row, field);
-              },
-              header: field,
-              sortable: true,
-              enableResizing: true,
-              meta: {
-                closable: true,
-                showWrap: true,
-                wrapContent: false,
-              },
-              size: foundValue ? foundValue : getColumnWidth(context, field),
-              maxSize: window.innerWidth,
-            });
-          }
-        }
-
-        // The last column absorbs the leftover width; without it the auto layout
-        // spreads the surplus across EVERY column and the timestamp stretches.
-        // `fillRemaining`, not a plain `autoWidth`, so it truncates at the
-        // viewport instead of growing to a long `body` value.
-        // `resultGrid.columns` is untyped, so `.at()` widens to `{}` — name the
-        // few fields we touch rather than reaching through `any`.
-        interface GridColumn {
-          id: string;
-          size?: number;
-          minSize?: number;
-          meta?: Record<string, unknown>;
-        }
-        const lastColumn = searchObj.data.resultGrid.columns.at(-1) as GridColumn | undefined;
-        if (lastColumn && lastColumn.id !== store.state.zoConfig.timestamp_column) {
-          lastColumn.minSize = lastColumn.size;
-          lastColumn.meta = { ...lastColumn.meta, autoWidth: true, fillRemaining: true };
-        }
+        appendSelectedFieldColumns();
       }
 
       extractFTSFields();

@@ -500,7 +500,7 @@ describe("OStatStrip filter chips (selectable)", () => {
     expect(badge(w, "Failed")).toContain("h-4");
     expect(w.get('[data-test="o-stat-strip-chips"]').classes()).toContain("gap-1");
     expect(chip(mountChips(), "Failed").classes()).toEqual(
-      expect.arrayContaining(["h-8", "text-compact"]),
+      expect.arrayContaining(["h-7", "gap-1.5", "text-compact"]),
     );
   });
 

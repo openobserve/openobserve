@@ -483,9 +483,11 @@ describe("useTextHighlighter", () => {
       expect(html).toContain('<span class="log-highlighted">failed</span>');
     });
 
-    it("tags 4xx and 5xx status codes with their range class", () => {
-      const html = textHighlighter.processTextWithHighlights("GET 200 404 503", "", {});
-      expect(html).toContain('<span class="log-status-code">200</span>');
+    it("tags 2xx to 5xx status codes with their range class and leaves 1xx untagged", () => {
+      const html = textHighlighter.processTextWithHighlights("GET 200 301 404 503 101", "", {});
+      expect(html).toContain('<span class="log-status-code log-status-2xx">200</span>');
+      expect(html).toContain('<span class="log-status-code log-status-3xx">301</span>');
+      expect(html).toContain('<span class="log-status-code">101</span>');
       expect(html).toContain('<span class="log-status-code log-status-4xx">404</span>');
       expect(html).toContain('<span class="log-status-code log-status-5xx">503</span>');
     });

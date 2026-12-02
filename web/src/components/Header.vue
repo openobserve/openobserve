@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="bg-surface-chrome-deeper flex h-10 w-full shrink-0 flex-nowrap items-center">
     <!-- LEFT SIDE: Logo; the sidebar carries it from md up -->
     <div
-      class="flex shrink-0 items-center justify-start gap-1 ps-3 max-xl:min-w-0 max-xl:shrink max-md:ps-1.5 md:hidden xl:flex-1 xl:basis-0"
+      class="flex shrink-0 items-center justify-start gap-1 ps-3 max-xl:min-w-0 max-xl:shrink max-md:ps-1.5 md:ps-0 xl:flex-1 xl:basis-0"
     >
       <OButton
         v-if="!focusMode"
@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- LOGO SECTION: Displays custom or default OpenObserve logo -->
       <!-- Shows custom logo/text if configured in enterprise mode -->
       <div
-        class="relative-position flex"
+        class="relative-position flex md:hidden"
         v-if="
           (config.isEnterprise == 'true' &&
             store.state.zoConfig.hasOwnProperty('custom_logo_text') &&
@@ -130,7 +130,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <!-- Default OpenObserve logo (when no custom logo) -->
-      <div v-else class="relative-position relative inline-flex min-h-10 items-center">
+      <div v-else class="relative-position relative inline-flex min-h-10 items-center md:hidden">
         <a :href="homeUrl" @click.prevent="goToHome" class="inline-flex items-center">
           <img
             data-test="header-openobserve-logo"
@@ -148,19 +148,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
       <div
         v-if="securityAccess.canOpen.value"
-        class="ms-2 flex shrink-0 items-center max-xl:min-w-0 max-xl:shrink max-md:ms-0 max-md:min-w-12"
+        class="flex shrink-0 items-center max-xl:min-w-0 max-xl:shrink max-md:min-w-12 md:-ms-0.75"
       >
         <SolutionSwitcher :security-locked="securityAccess.licenseLocked.value" />
       </div>
     </div>
     <!-- end left side -->
-
-    <div
-      v-if="securityAccess.canOpen.value"
-      class="-ms-0.75 flex shrink-0 items-center max-xl:min-w-0 max-xl:shrink max-md:ms-1 max-md:min-w-12"
-    >
-      <SolutionSwitcher :security-locked="securityAccess.licenseLocked.value" />
-    </div>
 
     <!-- A crowded header (wide custom logo, solution switcher) sheds the label, then the keycap, never the button. -->
     <div
@@ -502,7 +495,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineAsyncComponent, defineComponent, PropType, computed, nextTick, ref } from "vue";
+import { defineAsyncComponent, defineComponent, PropType, computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useTheme } from "@/composables/useTheme";
@@ -669,74 +662,6 @@ export default defineComponent({
     // open the SAME dialog instance this header button does.
     const { isOpen: showEnterpriseDialog, open: openEnterpriseDialog } =
       useEnterpriseUpgradeDialog();
-
-    const showLanguageSubmenu = ref(false);
-    const languageListRef = ref<HTMLElement | null>(null);
-    const { lgUp } = useBreakpoint();
-
-    const languageItems = (): HTMLElement[] =>
-      Array.from(
-        languageListRef.value?.querySelectorAll<HTMLElement>(
-          '[data-test^="language-dropdown-item-"]',
-        ) ?? [],
-      );
-
-    const focusSelectedLanguage = async () => {
-      await nextTick();
-      const items = languageItems();
-      const selected = items.find(
-        (el) => el.dataset.test === `language-dropdown-item-${props.selectedLanguage.code}`,
-      );
-      (selected ?? items[0])?.focus();
-    };
-
-    const focusLanguageRow = () => {
-      const row = languageListRef.value?.parentElement?.querySelector<HTMLElement>(
-        '[data-test="header-language-submenu-trigger"]',
-      );
-      row?.focus();
-    };
-
-    const closeLanguageList = () => {
-      focusLanguageRow();
-      showLanguageSubmenu.value = false;
-    };
-
-    // preventDefault keeps the profile menu open; reka closes it on any unprevented select.
-    const onLanguageRowSelect = (event: Event) => {
-      event.preventDefault();
-      showLanguageSubmenu.value = !showLanguageSubmenu.value;
-      if (showLanguageSubmenu.value) focusSelectedLanguage();
-    };
-
-    // Either horizontal arrow opens: the chevron points inline-end while the list opens inline-start.
-    const onLanguageRowKeydown = (event: KeyboardEvent) => {
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      event.preventDefault();
-      event.stopPropagation();
-      showLanguageSubmenu.value = true;
-      focusSelectedLanguage();
-    };
-
-    const onLanguageListKeydown = (event: KeyboardEvent) => {
-      const items = languageItems();
-      const index = items.indexOf(document.activeElement as HTMLElement);
-      const awayKey = document.documentElement.dir === "rtl" ? "ArrowLeft" : "ArrowRight";
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        items[(index + step + items.length) % items.length]?.focus();
-      } else if (event.key === "Escape") {
-        closeLanguageList();
-      } else if (event.key === awayKey) {
-        // Below lg the list sits inline under its row, so there is nothing to the side to return to.
-        if (!lgUp.value) return;
-        closeLanguageList();
-      } else {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-    };
 
     // NOT `buildFeatureGateContext()` — that reads the `@/aws-exports`
     // singleton directly, but this component takes edition info as its own

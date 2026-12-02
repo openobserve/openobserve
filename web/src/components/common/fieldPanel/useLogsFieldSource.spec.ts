@@ -423,7 +423,7 @@ describe("useLogsFieldSource", () => {
 
       it("lists internal streams last under a header row", () => {
         expect(labels()).toEqual([
-          "Recently active streams",
+          "Recently Active Streams",
           "default",
           "k8s_events",
           "#2",
@@ -435,7 +435,7 @@ describe("useLogsFieldSource", () => {
       it("collapses to the header row on Hide", async () => {
         setting.hideInternalStreams.value = true;
         await flushPromises();
-        expect(labels()).toEqual(["Recently active streams", "default", "k8s_events", "#2 hidden"]);
+        expect(labels()).toEqual(["Recently Active Streams", "default", "k8s_events", "#2 hidden"]);
       });
 
       it("fills the slots with user streams first and counts the rest", async () => {

@@ -787,11 +787,11 @@ export function useTextHighlighter() {
    * @param semanticType - The detected semantic type
    * @returns CSS class name for the semantic type
    */
-  // 4xx and 5xx get their own class so client and server errors can carry the warning and error colors.
+  // Each status range gets its own class so success, redirect, client and server errors read differently.
   function statusRangeClass(semanticType: string, text: string): string {
     if (semanticType !== "status_code") return "";
     const first = text.trim().charAt(0);
-    return first === "4" ? " log-status-4xx" : first === "5" ? " log-status-5xx" : "";
+    return ["2", "3", "4", "5"].includes(first) ? ` log-status-${first}xx` : "";
   }
 
   function getSemanticCSSClass(semanticType: string): string {

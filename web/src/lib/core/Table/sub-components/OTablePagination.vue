@@ -8,7 +8,6 @@ import { LOADER_DELAY_MS } from "@/lib/styles/motion";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
-import { activates } from "@/lib/core/Button/activation";
 import { useFloatingClearance } from "@/lib/core/Table/composables/useFloatingClearance";
 import OPagination from "@/lib/navigation/Pagination/OPagination.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -83,10 +82,12 @@ function goToPage(page: number): void {
   if (!pagingInactive.value) emit("go-to-page", page);
 }
 
-function requestPage(event: "prev-page" | "next-page"): void {
+function requestPage(event: "first-page" | "prev-page" | "next-page" | "last-page"): void {
   if (pagingInactive.value) return;
-  if (event === "prev-page") emit("prev-page");
-  else emit("next-page");
+  if (event === "first-page") emit("first-page");
+  else if (event === "prev-page") emit("prev-page");
+  else if (event === "next-page") emit("next-page");
+  else emit("last-page");
 }
 
 const pageSizeRef = ref<HTMLElement | null>(null);
@@ -211,7 +212,7 @@ const pageSizeSelectOptions = computed(() => {
         @update:model-value="goToPage"
       />
 
-      <!-- Same compact pager as OPagination (prev, current, next), so every pager reads alike. -->
+      <!-- Same compact pager as OPagination (first, prev, current, next, last), so every pager reads alike. -->
       <nav
         v-else
         :data-test="dataTestPrefix"

@@ -30,7 +30,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-if="highlight"
       name="visibility"
       size="xs"
-      class="o-field-row__in-table text-text-body me-1 shrink-0"
+      class="o-field-row__in-table text-text-body shrink-0"
+      :class="$slots.trailing ? 'me-1' : 'me-1.5'"
       aria-hidden="true"
     />
     <!-- The trailing action stays at the row's end and becomes the strip's last action, so the strip never covers it. -->

@@ -270,7 +270,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <h3 class="text-text-heading text-sm font-semibold">
                         {{ t("autoresolve.title") }}
                       </h3>
-                      <BetaBadge stage="alpha" />
+                      <OBetaBadge stage="alpha" />
                     </div>
                     <p class="text-text-secondary text-xs">
                       {{ t("autoresolve.connection.writeCredentialHelp") }}
@@ -407,7 +407,7 @@ import { useRouter, type LocationQuery } from "vue-router";
 import { useStore } from "vuex";
 
 import config from "@/aws-exports";
-import BetaBadge from "@/components/common/BetaBadge.vue";
+import OBetaBadge from "@/lib/core/Badge/OBetaBadge.vue";
 
 import AiToolsetToolPicker from "@/components/ai_toolsets/AiToolsetToolPicker.vue";
 import AiToolsetTypeTiles, {

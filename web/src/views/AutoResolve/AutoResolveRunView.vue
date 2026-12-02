@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
     </template>
     <template #title-trail>
-      <BetaBadge stage="alpha" />
+      <OBetaBadge stage="alpha" />
       <OTag
         v-if="shownState"
         type="autoresolveRunState"
@@ -481,7 +481,7 @@ import type { InlineNoticeVariant } from "@/lib/feedback/InlineNotice/OInlineNot
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
 import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
-import BetaBadge from "@/components/common/BetaBadge.vue";
+import OBetaBadge from "@/lib/core/Badge/OBetaBadge.vue";
 import RcaEvidenceList from "@/components/alerts/rca/RcaEvidenceList.vue";
 import RcaHypotheses from "@/components/alerts/rca/RcaHypotheses.vue";
 import RcaStageStepper from "@/components/alerts/rca/RcaStageStepper.vue";

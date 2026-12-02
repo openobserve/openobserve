@@ -95,31 +95,46 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div v-if="loading" class="text-center text-xl font-medium font-semibold">
         <OSpinner size="md" class="mx-auto mt-3 block text-center" />
       </div>
-      <div
-        v-else
-        id="billing-plans"
-        class="grid grid-cols-2 gap-x-3 max-lg:grid-cols-1 max-lg:gap-y-3"
-      >
-        <ProPlan
-          :planType="planType"
-          :billingProvider="billingProvider"
-          :subscriptionType="subscriptionType"
-          :features="proPlanFeatures"
-          :pricingOptions="proPlanPricingOptions"
-          :additionalInfo="proPlanAdditionalInfo"
-          :pricingError="pricingError"
-          @retry-pricing="fetchPricingData"
-          @contact-sales="contactSalesForAnnual"
-          @update:proSubscription="onLoadSubscription(config.paidPlan)"
-          @update:cancelSubscription="onUnsubscribe"
-        ></ProPlan>
-        <EnterprisePlan
-          :features="enterprisePlanFeatures"
-          :price="enterprisePlanPrice"
-          :pricingError="pricingError"
-          @retry-pricing="fetchPricingData"
-        ></EnterprisePlan>
-      </div>
+      <template v-else>
+        <div
+          v-if="pricingError"
+          class="border-border-default text-status-error-text rounded-default mb-2 flex items-center gap-2 border px-3 py-1"
+          data-test="billing-pricing-unavailable"
+        >
+          <OIcon name="warning" size="sm" />
+          <span class="text-text-body text-compact">{{ t("billing.pricingErrorMessage") }}</span>
+          <OButton
+            variant="outline"
+            size="sm"
+            class="ms-auto"
+            data-test="billing-pricing-retry"
+            @click="fetchPricingData"
+          >
+            {{ t("common.retry") }}
+          </OButton>
+        </div>
+        <div id="billing-plans" class="grid grid-cols-2 gap-x-3 max-lg:grid-cols-1 max-lg:gap-y-3">
+          <ProPlan
+            :planType="planType"
+            :billingProvider="billingProvider"
+            :subscriptionType="subscriptionType"
+            :features="proPlanFeatures"
+            :pricingOptions="proPlanPricingOptions"
+            :additionalInfo="proPlanAdditionalInfo"
+            :pricingError="pricingError"
+            @retry-pricing="fetchPricingData"
+            @contact-sales="contactSalesForAnnual"
+            @update:proSubscription="onLoadSubscription(config.paidPlan)"
+            @update:cancelSubscription="onUnsubscribe"
+          ></ProPlan>
+          <EnterprisePlan
+            :features="enterprisePlanFeatures"
+            :price="enterprisePlanPrice"
+            :pricingError="pricingError"
+            @retry-pricing="fetchPricingData"
+          ></EnterprisePlan>
+        </div>
+      </template>
     </template>
   </div>
 </template>

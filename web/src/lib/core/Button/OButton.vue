@@ -235,10 +235,10 @@ const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
   "ai-subtle": [
     "group bg-gradient-ai-subtle text-ai-accent border-0",
     "transition-[background,box-shadow,color] duration-300 ease-in-out",
-    "enabled:hover:bg-gradient-ai enabled:hover:text-white enabled:hover:shadow-md enabled:hover:shadow-ai-accent/35",
-    "dark:text-white dark:shadow-md dark:shadow-ai-accent/20 dark:enabled:hover:shadow-ai-accent/35",
+    "actionable:hover:bg-gradient-ai actionable:hover:text-white actionable:hover:shadow-md actionable:hover:shadow-ai-accent/35",
+    "dark:text-white dark:shadow-md dark:shadow-ai-accent/20 dark:actionable:hover:shadow-ai-accent/35",
     "focus-visible:ring-3 focus-visible:ring-ai-accent",
-    "[&_[data-test=assistant-spark]]:transition-[filter] enabled:hover:[&_[data-test=assistant-spark]]:brightness-0 enabled:hover:[&_[data-test=assistant-spark]]:invert",
+    "[&_[data-test=assistant-spark]]:transition-[filter] actionable:hover:[&_[data-test=assistant-spark]]:brightness-0 actionable:hover:[&_[data-test=assistant-spark]]:invert",
     "disabled:opacity-50",
   ].join(" "),
   // On-dark primary — white background with primary color text, for use on dark gradient panels
@@ -326,7 +326,7 @@ const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
   // field: a button that opens a search or picker.
   field: [
     "bg-input-bg text-text-secondary border border-border-default",
-    "enabled:hover:border-input-border",
+    "actionable:hover:border-input-border",
     "focus-visible:border-input-border-focus focus-visible:ring-[0.125rem] focus-visible:ring-focus-ring-accent",
     "disabled:opacity-50",
   ].join(" "),

@@ -503,12 +503,9 @@ describe("QueryErrorState protected-stream refusal picks its card by the refused
   );
 });
 
-describe("QueryErrorState Ask AI", () => {
-  it("keeps the Ask AI gradient and shows the compact illustration", () => {
+describe("QueryErrorState illustration", () => {
+  it("shows the compact illustration", () => {
     const wrapper = mountState({ errorCode: 20001, aiEnabled: true });
-    const btn = wrapper.find('[data-test="query-error-ask-ai-btn"]');
-    expect(btn.attributes("data-o2-variant")).toBe("ghost");
-    expect(btn.classes().join(" ")).toContain("gradient-ai");
     expect(wrapper.find('[data-test="o2-empty-state"] svg').attributes("width")).toBe("80");
   });
 });

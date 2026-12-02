@@ -26,7 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="autoresolve-home-page"
   >
     <template #title-trail>
-      <BetaBadge stage="alpha" />
+      <OBetaBadge stage="alpha" />
     </template>
     <template #header-tabs>
       <OTabs
@@ -118,7 +118,7 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
-import BetaBadge from "@/components/common/BetaBadge.vue";
+import OBetaBadge from "@/lib/core/Badge/OBetaBadge.vue";
 import AutoResolveGoalBox from "@/components/autoresolve/AutoResolveGoalBox.vue";
 import AutoResolveRunsTable from "@/components/autoresolve/AutoResolveRunsTable.vue";
 import AutoResolveSavedList from "@/components/autoresolve/AutoResolveSavedList.vue";
