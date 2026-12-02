@@ -36123,6 +36123,7 @@
         "failedCredits": "Tín dụng AI của tổ chức này đã hết.",
         "failedForbidden": "Bạn không có quyền thực hiện thay đổi này.",
         "failedItem": "{name} thất bại: {reason}",
+        "failedRows": "Không có thay đổi nào.",
         "itemsName": "Kết quả của từng mục",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "Mở {name} (mở trong thẻ mới)",

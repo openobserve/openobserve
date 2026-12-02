@@ -36348,6 +36348,7 @@
         "failedCredits": "I crediti AI sono esauriti per questa organizzazione.",
         "failedForbidden": "Non hai l'autorizzazione per apportare questa modifica.",
         "failedItem": "{name} non riuscito: {reason}",
+        "failedRows": "Nessuna modifica effettuata.",
         "itemsName": "Risultato di ciascun elemento",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "Apri {name} (si apre in una nuova scheda)",

@@ -36348,6 +36348,7 @@
         "failedCredits": "Os créditos de IA estão esgotados para esta organização.",
         "failedForbidden": "Não tem permissão para fazer esta alteração.",
         "failedItem": "{name} falhou: {reason}",
+        "failedRows": "Nada foi alterado.",
         "itemsName": "Resultado de cada item",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "Abrir {name} (abre num novo separador)",

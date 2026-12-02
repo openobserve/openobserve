@@ -36348,6 +36348,7 @@
         "failedCredits": "此组织的 AI 额度已用尽。",
         "failedForbidden": "您没有权限进行此更改。",
         "failedItem": "{name} 失败：{reason}",
+        "failedRows": "未做任何更改。",
         "itemsName": "各项结果",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "打开 {name}（将在新标签页中打开）",

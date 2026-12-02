@@ -36348,6 +36348,7 @@
         "failedCredits": "تم استنفاد أرصدة الذكاء الاصطناعي لهذه المؤسسة.",
         "failedForbidden": "ليس لديك إذن لإجراء هذا التغيير.",
         "failedItem": "فشل {name}: {reason}",
+        "failedRows": "لم يتم تغيير أي شيء.",
         "itemsName": "نتيجة كل عنصر",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "فتح {name} (يفتح في علامة تبويب جديدة)",

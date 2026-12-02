@@ -36123,6 +36123,7 @@
         "failedCredits": "Кредиты ИИ для этой организации исчерпаны.",
         "failedForbidden": "У вас нет прав на это изменение.",
         "failedItem": "Не удалось выполнить {name}: {reason}",
+        "failedRows": "Ничего не изменено.",
         "itemsName": "Результат по каждому элементу",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "Открыть {name} (откроется в новой вкладке)",

@@ -36121,6 +36121,7 @@
         "failedCredits": "เครดิต AI ขององค์กรนี้ถูกใช้หมดแล้ว",
         "failedForbidden": "คุณไม่ได้รับอนุญาตให้ทำการเปลี่ยนแปลงนี้",
         "failedItem": "{name} ล้มเหลว: {reason}",
+        "failedRows": "ไม่มีการเปลี่ยนแปลง",
         "itemsName": "ผลลัพธ์ของแต่ละรายการ",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "เปิด {name} (เปิดในแท็บใหม่)",

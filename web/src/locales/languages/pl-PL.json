@@ -36123,6 +36123,7 @@
         "failedCredits": "Kredyty AI dla tej organizacji zostały wyczerpane.",
         "failedForbidden": "Nie masz uprawnień do wprowadzenia tej zmiany.",
         "failedItem": "{name} — błąd: {reason}",
+        "failedRows": "Nie wprowadzono żadnych zmian.",
         "itemsName": "Wynik każdego elementu",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "Otwórz {name} (otwiera się w nowej karcie)",

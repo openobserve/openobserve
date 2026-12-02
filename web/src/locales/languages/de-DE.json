@@ -36348,6 +36348,7 @@
         "failedCredits": "Die KI-Guthaben dieser Organisation sind aufgebraucht.",
         "failedForbidden": "Sie haben keine Berechtigung, diese Änderung vorzunehmen.",
         "failedItem": "{name} fehlgeschlagen: {reason}",
+        "failedRows": "Es wurde nichts geändert.",
         "itemsName": "Ergebnis der einzelnen Elemente",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "{name} öffnen (öffnet in einem neuen Tab)",

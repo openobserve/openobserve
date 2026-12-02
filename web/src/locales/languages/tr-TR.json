@@ -36348,6 +36348,7 @@
         "failedCredits": "Bu kuruluşun yapay zeka kredileri tükendi.",
         "failedForbidden": "Bu değişikliği yapma izniniz yok.",
         "failedItem": "{name} başarısız oldu: {reason}",
+        "failedRows": "Hiçbir şey değiştirilmedi.",
         "itemsName": "Her öğenin sonucu",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "{name} öğesini aç (yeni sekmede açılır)",

@@ -36348,6 +36348,7 @@
         "failedCredits": "이 조직의 AI 크레딧이 모두 소진되었습니다.",
         "failedForbidden": "이 변경을 수행할 권한이 없습니다.",
         "failedItem": "{name} 실패: {reason}",
+        "failedRows": "변경된 내용이 없습니다.",
         "itemsName": "각 항목의 결과",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "{name} 열기 (새 탭에서 열림)",

@@ -36348,6 +36348,7 @@
         "failedCredits": "この組織の AI クレジットは使い果たされています。",
         "failedForbidden": "この変更を行う権限がありません。",
         "failedItem": "{name} が失敗しました: {reason}",
+        "failedRows": "変更はありませんでした。",
         "itemsName": "各項目の結果",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "{name} を開く（新しいタブで開きます）",

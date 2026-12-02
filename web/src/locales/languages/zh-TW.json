@@ -36118,6 +36118,7 @@
         "failedCredits": "此組織的 AI 額度已用完。",
         "failedForbidden": "您沒有權限進行此變更。",
         "failedItem": "{name} 失敗：{reason}",
+        "failedRows": "未做任何變更。",
         "itemsName": "各項目的結果",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "開啟 {name}（會在新分頁開啟）",
