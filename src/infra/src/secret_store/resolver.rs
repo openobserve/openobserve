@@ -1365,8 +1365,6 @@ mod tests {
                 credential_rev: Set(ksuid()),
                 state: Set("active".into()),
                 backend_rev: Set(ksuid()),
-                ttl_secs: Set(300),
-                stale_max_secs: Set(600),
                 created_by: Set("user".into()),
                 updated_by: Set("user".into()),
                 created_at: Set(1),

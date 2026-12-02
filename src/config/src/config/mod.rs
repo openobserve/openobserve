@@ -198,7 +198,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 185: fold paid_overage_attribution, ai_access_requests and ai_chat_imports into
 //      trial_quota_usage, ai_turn_marks and ai_chat_sessions, and drop them.
 // 186: create ai_factory_jobs.
-pub const DB_SCHEMA_VERSION: u64 = 186;
+// 187: drop secret_backends.ttl_secs and stale_max_secs.
+pub const DB_SCHEMA_VERSION: u64 = 187;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

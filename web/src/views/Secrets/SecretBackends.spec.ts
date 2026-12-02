@@ -63,8 +63,6 @@ const backend = (over: Partial<SecretBackend> = {}): SecretBackend => ({
   cred_set: true,
   ready: true,
   secrets_count: 0,
-  ttl_secs: 300,
-  stale_max_secs: 3600,
   backend_rev: "rev-1",
   created_by: "priya@acme.io",
   created_at: Date.now() * 1000,

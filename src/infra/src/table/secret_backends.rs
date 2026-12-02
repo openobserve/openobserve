@@ -214,8 +214,6 @@ mod tests {
             auth_mode: Set("static".to_owned()),
             state: Set("active".to_owned()),
             backend_rev: Set(config::ider::ksuid()),
-            ttl_secs: Set(60),
-            stale_max_secs: Set(60),
             created_by: Set("owner".to_owned()),
             updated_by: Set("owner".to_owned()),
             created_at: Set(1),

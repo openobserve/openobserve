@@ -218,8 +218,6 @@ mod tests {
             credential_rev: String::new(),
             state: "active".into(),
             backend_rev: "revision".into(),
-            ttl_secs: 60,
-            stale_max_secs: 120,
             created_by: "actor".into(),
             updated_by: "actor".into(),
             created_at: 1,
