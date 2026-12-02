@@ -17893,7 +17893,7 @@
         "count": "{count}개 스팬 선택됨 | {count}개 스팬 선택됨",
         "range": "{band} · {window}",
         "filter": "선택 항목으로 필터",
-        "drillDown": "드릴다운",
+        "compare": "선택 항목 비교",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "히트맵 선택 · {count}개 스팬 | 히트맵 선택 · {count}개 스팬",
         "clear": "선택 지우기"

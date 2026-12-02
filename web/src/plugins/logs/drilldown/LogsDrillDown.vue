@@ -133,10 +133,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </ODropdown>
             <span
               v-if="selectedRule"
+              ref="selectedChipRef"
               data-test="logs-drilldown-selected-chip"
               class="border-drilldown-selection/50 bg-drilldown-selection/15 text-text-heading rounded-default flex h-6 min-w-0 items-center gap-1.5 overflow-hidden border px-2 text-xs font-medium whitespace-nowrap"
+              @pointerenter="measureChips"
+              @focusin="measureChips"
             >
-              <OTooltip :content="t('drillDown.dragToSelect')" side="bottom" />
+              <OTooltip side="bottom">
+                <template #content>
+                  <div
+                    v-if="chipCut.selected"
+                    class="font-mono"
+                    data-test="logs-drilldown-selected-chip-full"
+                  >
+                    {{ selectedRule }}
+                  </div>
+                  <div v-if="chipCut.selected && selectionCount">{{ selectionCount }}</div>
+                  <div>{{ t("drillDown.dragToSelect") }}</div>
+                </template>
+              </OTooltip>
               <span class="bg-drilldown-selection size-2 shrink-0 rounded-full" />
               <span class="shrink-0">{{ t("drillDown.selection") }}</span>
               <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
@@ -148,7 +163,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @click="compareOpen = true"
                 @keydown.enter.prevent="compareOpen = true"
               >
-                <OTruncatedText as="div">{{ selectedRule }}</OTruncatedText>
+                <OTruncatedText as="div" :tooltip="false">{{ selectedRule }}</OTruncatedText>
               </span>
               <template v-if="selectionCount">
                 <!-- Below xl both chips and the rule do not fit with the count; the rule matters more. -->
@@ -170,13 +185,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </span>
             <span
               v-if="baselineRule"
+              ref="baselineChipRef"
               data-test="logs-drilldown-baseline-chip"
               class="border-drilldown-baseline/50 bg-drilldown-baseline/15 text-text-heading rounded-default flex h-6 max-w-96 min-w-0 items-center gap-1.5 overflow-hidden border px-2 text-xs font-medium whitespace-nowrap"
+              @pointerenter="measureChips"
+              @focusin="measureChips"
             >
+              <OTooltip side="bottom" :disabled="!chipCut.baseline">
+                <template #content>
+                  <div class="font-mono" data-test="logs-drilldown-baseline-chip-full">
+                    {{ baselineRule }}
+                  </div>
+                  <div v-if="baselineCount">{{ baselineCount }}</div>
+                </template>
+              </OTooltip>
               <span class="bg-drilldown-baseline size-2 shrink-0 rounded-full" />
               <span class="shrink-0">{{ t("drillDown.baseline") }}</span>
               <span class="text-text-secondary shrink-0">{{ raw("·") }}</span>
-              <OTruncatedText as="div" class="max-w-80 min-w-12">{{ baselineRule }}</OTruncatedText>
+              <OTruncatedText as="div" class="max-w-80 min-w-12" :tooltip="false">{{
+                baselineRule
+              }}</OTruncatedText>
               <template v-if="baselineCount">
                 <!-- Below xl both chips and the rule do not fit with the count; the rule matters more. -->
                 <span class="text-text-secondary shrink-0 max-xl:hidden">{{ raw("·") }}</span>
@@ -387,6 +415,7 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import { isElementTruncated } from "@/lib/overlay/Tooltip/useIsTruncated";
 import DrilldownFieldCard from "./DrilldownFieldCard.vue";
 import DrilldownPanelShell from "./DrilldownPanelShell.vue";
 import DrilldownDimensionList, { type DrilldownDimensionItem } from "./DrilldownDimensionList.vue";
@@ -544,17 +573,20 @@ watch(
   { immediate: true },
 );
 
-// Frozen between completed runs so streaming batches only append, never reshuffle.
+// Panels keep the place they were first shown in; only a change of what is analysed re-ranks them.
 const rankOrder = ref<string[]>([]);
 
 watch(
-  () => state.value.rows,
-  (rows) => {
+  () => [state.value.rows, state.value.candidateFields] as const,
+  ([rows, candidates]) => {
     const known = new Set(rankOrder.value);
-    const added = naturalOrder(
+    const scored = naturalOrder(
       rows.filter((row) => !known.has(row.field)),
       state.value.comparing,
     );
+    scored.forEach((field) => known.add(field));
+    const laidOut = (candidates ?? []).filter((field) => !known.has(field));
+    const added = [...scored, ...laidOut];
     if (added.length > 0) rankOrder.value = [...rankOrder.value, ...added];
   },
   { immediate: true },
@@ -630,6 +662,10 @@ const waitingFields = computed(() => {
   );
 });
 
+const byRank = (a: GridSlot, b: GridSlot) =>
+  (rankIndex.value.get(a.field) ?? Number.MAX_SAFE_INTEGER) -
+  (rankIndex.value.get(b.field) ?? Number.MAX_SAFE_INTEGER);
+
 const slots = computed<GridSlot[]>(() => {
   const waiting = waitingFields.value.map((field) => ({ field, row: null }));
   if (filtering.value) {
@@ -637,10 +673,10 @@ const slots = computed<GridSlot[]>(() => {
     return [
       ...scored.map((row) => ({ field: row.field, row })),
       ...waiting.filter((slot) => filterSet.value.has(slot.field)),
-    ];
+    ].sort(byRank);
   }
   const scored = defaultCandidates.value.map((row) => ({ field: row.field, row }));
-  return [...scored, ...waiting].slice(0, visibleCount.value);
+  return [...scored, ...waiting].sort(byRank).slice(0, visibleCount.value);
 });
 
 const hasMore = computed(
@@ -1084,6 +1120,25 @@ const rowCount = (total: number | null): string =>
 
 const selectionCount = computed(() => rowCount(state.value.selectionTotal));
 
+const selectedChipRef = ref<HTMLElement | null>(null);
+const baselineChipRef = ref<HTMLElement | null>(null);
+const chipCut = ref({ selected: false, baseline: false });
+
+// A chip is cut when its rule is clipped or its row count is hidden for width; then its tooltip spells it out.
+const chipIsCut = (chip: HTMLElement | null): boolean => {
+  if (!chip) return false;
+  const rule = chip.querySelector('[data-test="o-truncated-text"]');
+  const count = chip.querySelector(".tabular-nums");
+  return isElementTruncated(rule) || (count !== null && getComputedStyle(count).display === "none");
+};
+
+const measureChips = () => {
+  chipCut.value = {
+    selected: chipIsCut(selectedChipRef.value),
+    baseline: chipIsCut(baselineChipRef.value),
+  };
+};
+
 // Only a sampled (traces) run sets state.sample; chip counts stay exact, panel shares are the sample's.
 const sampleNotes = computed<I18nText[]>(() => {
   const sample = state.value.sample;
@@ -1176,10 +1231,27 @@ const onDismiss = (field: string) => {
   dismissed.value = new Set([...dismissed.value, field]);
 };
 
+// Re-running the same analysis keeps the panel order; a different one ranks afresh.
+watch(
+  () =>
+    [
+      props.streamName,
+      props.streamType,
+      props.baseFilter,
+      props.selection?.start,
+      props.selection?.end,
+      props.customSelection?.sql,
+      baselineModeValue.value,
+      props.preset,
+    ].join("\u0000"),
+  () => {
+    rankOrder.value = [];
+  },
+);
+
 watch(
   () => props.streamName,
   () => {
-    rankOrder.value = [];
     sidebarOrder.value = [];
     heldRows.value = [];
     heldBuckets.value = [];
@@ -1326,7 +1398,6 @@ watch(
   () => state.value.runId,
   (runId) => {
     if (runId === undefined || !started.value) return;
-    rankOrder.value = naturalOrder(state.value.rows, state.value.comparing);
     freezeSidebar();
     staleFields.value = new Set();
     emit("summary", {

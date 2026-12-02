@@ -144,7 +144,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="logs-drilldown-card-no-data"
         />
         <template v-else>
-          <div class="min-h-0 flex-1 cursor-pointer" data-test="logs-drilldown-card-plot">
+          <div
+            class="min-h-0 flex-1 cursor-pointer"
+            data-test="logs-drilldown-card-plot"
+            @click="onPlotClick"
+          >
             <PanelChartPlaceholder v-if="!seen" />
             <PanelSchemaRenderer
               v-else
@@ -188,7 +192,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </template>
       <OEmptyState
-        v-else-if="visibleValues.length === 0"
+        v-else-if="visibleValues.length === 0 || noCoverage"
         size="inline"
         icon="bar-chart"
         :title="t('panel.noData')"
@@ -196,7 +200,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="h-full"
         data-test="logs-drilldown-card-no-data"
       />
-      <div v-else class="min-h-0 flex-1 cursor-pointer" data-test="logs-drilldown-card-plot">
+      <div
+        v-else
+        class="min-h-0 flex-1 cursor-pointer"
+        data-test="logs-drilldown-card-plot"
+        @click="onPlotClick"
+      >
         <PanelChartPlaceholder v-if="!seen" />
         <PanelSchemaRenderer
           v-else
@@ -273,6 +282,7 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
 import useTheme from "@/composables/useTheme";
+import { getInstanceByDom } from "echarts/core";
 import { useStore } from "vuex";
 import { chartColor } from "@/utils/chartTheme";
 import { copyToClipboard } from "@/utils/clipboard";
@@ -293,7 +303,14 @@ import {
   shareLabel,
 } from "./drilldownFormat";
 import { PATTERNS_FIELD } from "./drilldownScoring";
-import { sidesInjectedData, sidesPanelSchema, type SideRow } from "./drilldownPanelSchema";
+import { BIN_COUNT } from "./drilldownSql";
+import {
+  sidesInjectedData,
+  sidesPanelSchema,
+  TOOLTIP_INDEX_ATTR,
+  TOOLTIP_PANEL_ATTR,
+  type SideRow,
+} from "./drilldownPanelSchema";
 
 const props = defineProps<{
   row: DrillDownRow;
@@ -367,6 +384,13 @@ const binsEmpty = computed(() =>
   ),
 );
 
+// No row on either side has the field; a lone "(no value)" bar would only restate that.
+const noCoverage = computed(
+  () =>
+    props.row.selectionCoverage === 0 &&
+    (props.row.baselineCoverage === null || props.row.baselineCoverage === 0),
+);
+
 const busy = computed(() => props.row.binsLoading || props.rescoring === true);
 
 const isPatterns = computed(() => props.row.field === PATTERNS_FIELD);
@@ -409,6 +433,8 @@ const rangeText = (from: string, to: string): I18nText => {
 // One label for axis, tooltip and menu: a closed bin spans its lowest to largest value held.
 const binText = (bin: DrillDownBin): I18nText => {
   const from = formatValue(bin.from, props.row.unit, timezone.value);
+  // Every value is the same, so the one bin is that value, not an open range.
+  if (bin.openStart && bin.openEnd && bin.from === bin.to) return raw(from);
   if (opensBelow(bin))
     return t("drillDown.lessThan", { value: formatValue(bin.to, props.row.unit, timezone.value) });
   if (bin.openEnd) return t("drillDown.atLeast", { value: from });
@@ -601,10 +627,14 @@ const onMenuClosed = (event: Event) => {
   void openPoint(index, Math.max(0, x), 0);
 };
 
+// Set by a click on a bar, so the same click's bubble to the plot does not open the menu twice.
+let barClicked = false;
+
 // Anchors the menu at the pointer, measured against the card body that holds the anchor.
 const onChartClick = (params: ChartClickParams | undefined) => {
   const index = params?.dataIndex;
   if (typeof index !== "number" || !entries.value[index]) return;
+  barClicked = true;
   const box = bodyRef.value?.getBoundingClientRect();
   const native = params?.event?.event;
   if (box && typeof native?.clientX === "number" && typeof native.clientY === "number") {
@@ -612,6 +642,43 @@ const onChartClick = (params: ChartClickParams | undefined) => {
     return;
   }
   void openPoint(index, params?.event?.offsetX ?? 0, params?.event?.offsetY ?? 0);
+};
+
+const openAtPointer = (index: number, event: MouseEvent) => {
+  const box = bodyRef.value?.getBoundingClientRect();
+  void openPoint(index, event.clientX - (box?.left ?? 0), event.clientY - (box?.top ?? 0));
+};
+
+// A short bar leaves most of its row empty, so a click anywhere in the row opens that value's menu.
+const onPlotClick = (event: MouseEvent) => {
+  if (barClicked) {
+    barClicked = false;
+    return;
+  }
+  const el = (event.currentTarget as HTMLElement | null)?.querySelector(
+    '[data-test="chart-renderer"]',
+  );
+  const chart = el instanceof HTMLElement ? getInstanceByDom(el) : undefined;
+  if (!el || !chart) return;
+  const rect = el.getBoundingClientRect();
+  const point = [event.clientX - rect.left, event.clientY - rect.top];
+  if (!chart.containPixel("grid", point)) return;
+  const value = chart.convertFromPixel({ gridIndex: 0 }, point);
+  const at = Array.isArray(value) ? value[props.row.kind === "numeric" ? 0 : 1] : undefined;
+  const index = typeof at === "number" ? Math.round(at) : NaN;
+  if (entries.value[index]) openAtPointer(index, event);
+};
+
+const panelId = computed(() => `logs-drilldown-${props.row.field}`);
+
+// The hover tooltip sits beside the pointer and takes clicks so it can scroll; a click on it means its bar.
+const onDocumentClick = (event: MouseEvent) => {
+  const target = event.target instanceof Element ? event.target : null;
+  const tip = target?.closest(".o2-echarts-tooltip")?.querySelector(`[${TOOLTIP_PANEL_ATTR}]`);
+  if (!tip || tip.getAttribute(TOOLTIP_PANEL_ATTR) !== panelId.value) return;
+  if (window.getSelection()?.isCollapsed === false) return;
+  const index = Number(tip.getAttribute(TOOLTIP_INDEX_ATTR));
+  if (entries.value[index]) openAtPointer(index, event);
 };
 
 // A text field has no numbers to bin, so it only ever shows values.
@@ -622,7 +689,7 @@ const canToggleKind = computed(
 const toggleKind = () =>
   emit("set-kind", props.row.field, props.row.kind === "numeric" ? "categorical" : "numeric");
 
-// Thick enough to click; the card is tall enough that eight value pairs (MAX_VALUES_PER_ROW) still leave a gap.
+// Thick enough to click, thin enough that eight value pairs or a sparse histogram's few bars never fill the panel.
 const HBAR_WIDTH = 10;
 
 const NO_TIME = { start_time: null, end_time: null };
@@ -660,12 +727,13 @@ const sideRows = computed<SideRow[]>(() =>
 const panelSchema = computed(() => {
   void isDark.value; // The resolved token values are cached, so a theme flip must re-read them.
   return sidesPanelSchema({
-    id: `logs-drilldown-${props.row.field}`,
+    id: panelId.value,
     type: props.row.kind === "numeric" ? "bar" : "h-bar",
     comparing: props.comparing,
     showLegend: props.comparing && props.row.kind !== "numeric",
     formatShare,
-    barWidth: props.row.kind === "numeric" ? undefined : HBAR_WIDTH,
+    barWidth:
+      props.row.kind === "numeric" && props.row.bins.length >= BIN_COUNT ? undefined : HBAR_WIDTH,
     hideTooltip: pointMenuOpen.value,
     sides: {
       baseline: t("drillDown.baseline"),
@@ -699,6 +767,7 @@ const setInView = (visible: boolean) => {
 
 // Charts and bins cost renders and queries, so a panel draws only once it is on screen, as dashboard panels do.
 onMounted(() => {
+  document.addEventListener("click", onDocumentClick);
   if (typeof IntersectionObserver === "undefined" || !rootRef.value) {
     setInView(true);
     return;
@@ -712,6 +781,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  document.removeEventListener("click", onDocumentClick);
   observer?.disconnect();
   if (inView.value) emit("visible", props.row.field, false);
 });

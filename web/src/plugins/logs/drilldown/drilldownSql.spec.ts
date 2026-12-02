@@ -266,8 +266,23 @@ describe("selectCandidateFields", () => {
       { name: "indexed", isIndexed: true },
       { name: "interesting", isInterestingField: true },
     ];
-    const out = selectCandidateFields(fields, [{ sampled: "x" }], [], opts);
+    const out = selectCandidateFields(
+      fields,
+      [{ sampled: "x", indexed: "y", interesting: "z" }],
+      [],
+      opts,
+    );
     expect(out.map((c) => c.name)).toEqual(["interesting", "indexed", "sampled", "plain"]);
+  });
+
+  it("puts fields with no value in the loaded rows last, even interesting or indexed ones", () => {
+    const fields: DrillDownStreamField[] = [
+      { name: "level", isInterestingField: true },
+      { name: "severity", isIndexed: true },
+      { name: "host" },
+    ];
+    const out = selectCandidateFields(fields, [{ host: "a" }], [], opts);
+    expect(out.map((c) => c.name)).toEqual(["host", "level", "severity"]);
   });
 
   it("keeps pinned fields first, even when they would be dropped", () => {

@@ -17893,7 +17893,7 @@
         "count": "{count} span được chọn | {count} span được chọn",
         "range": "{band} · {window}",
         "filter": "Lọc theo vùng chọn",
-        "drillDown": "Xem chi tiết",
+        "compare": "So sánh vùng chọn",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "Vùng chọn heatmap · {count} span | Vùng chọn heatmap · {count} span",
         "clear": "Xóa vùng chọn"

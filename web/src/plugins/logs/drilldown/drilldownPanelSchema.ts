@@ -69,10 +69,15 @@ interface TooltipParam {
   seriesName?: string;
   marker?: string;
   value?: unknown;
+  dataIndex?: number;
 }
 
+/** Marks a tooltip with its panel and category, so a click that lands on it can act as a click on that bar. */
+export const TOOLTIP_PANEL_ATTR = "data-drilldown-tip";
+export const TOOLTIP_INDEX_ATTR = "data-drilldown-tip-index";
+
 // Category in full (an axis label may be cut), then each side's share.
-const shareTooltip = (params: unknown, fmt: (percent: number) => string): string => {
+const shareTooltip = (params: unknown, fmt: (percent: number) => string, id: string): string => {
   const list = (Array.isArray(params) ? params : [params]) as TooltipParam[];
   const lines = list
     .filter((item) => typeof item?.value === "number")
@@ -80,7 +85,9 @@ const shareTooltip = (params: unknown, fmt: (percent: number) => string): string
       (item) =>
         `${item.marker ?? ""} ${escapeHtml(item.seriesName ?? "")}: <b>${fmt(item.value as number)}</b>`,
     );
-  return [escapeHtml(list[0]?.name ?? ""), ...lines].join("<br/>");
+  const body = [escapeHtml(list[0]?.name ?? ""), ...lines].join("<br/>");
+  const index = list[0]?.dataIndex ?? -1;
+  return `<div ${TOOLTIP_PANEL_ATTR}="${escapeHtml(id)}" ${TOOLTIP_INDEX_ATTR}="${index}">${body}</div>`;
 };
 
 type Point = [number, number];
@@ -131,7 +138,7 @@ const customChartOptions = (options: SchemaOptions) => {
     const label = (value: unknown) => (typeof value === "number" ? fmt(value) : String(value));
     custom.tooltip = {
       ...custom.tooltip,
-      formatter: (params: unknown) => shareTooltip(params, fmt),
+      formatter: (params: unknown) => shareTooltip(params, fmt, options.id),
       position: stickyTooltipPosition(options.type === "h-bar"),
       axisPointer: {
         type: "shadow",

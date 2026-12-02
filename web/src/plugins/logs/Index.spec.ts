@@ -2574,6 +2574,30 @@ describe("Logs Index", async () => {
         expect(wrapper.vm.searchObj.meta.logsVisualizeToggle).toBe("drilldown");
       });
 
+      it("keeps the compared window through Include by pinning a relative range to the one analysed", async () => {
+        await enterDrillDown();
+        fakeSearchBar();
+        const { searchObj } = wrapper.vm;
+        searchObj.data.query = "";
+        const range = dashboard().props("range");
+        const selection = { start: range.start + 1, end: range.end - 1 };
+        searchObj.meta.drillDownSelection = selection;
+        searchObj.data.datetime.type = "relative";
+        const run = vi.spyOn(wrapper.vm.autoRun.engine, "requestRun");
+
+        await act({ type: "include", field: "level", raw: "error" });
+
+        expect(searchObj.data.query).toContain("level = 'error'");
+        expect(searchObj.data.datetime).toMatchObject({
+          type: "absolute",
+          startTime: range.start,
+          endTime: range.end,
+        });
+        expect(run).toHaveBeenCalledWith("run");
+        expect(searchObj.meta.drillDownSelection).toEqual(selection);
+        searchObj.meta.drillDownSelection = null;
+      });
+
       it.each([
         ["include", "level = ''"],
         ["exclude", "level != ''"],

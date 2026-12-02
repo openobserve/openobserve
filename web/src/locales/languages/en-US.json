@@ -17891,7 +17891,7 @@
         "count": "{count} span selected | {count} spans selected",
         "range": "{band} · {window}",
         "filter": "Filter to selection",
-        "drillDown": "Drill down",
+        "compare": "Compare selection",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "Heatmap selection · {count} span | Heatmap selection · {count} spans",
         "clear": "Clear selection"

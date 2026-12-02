@@ -17893,7 +17893,7 @@
         "count": "{count} امتداد محدد | {count} من الامتدادات المحددة",
         "range": "{band} · {window}",
         "filter": "تصفية حسب التحديد",
-        "drillDown": "التعمق",
+        "compare": "قارن التحديد",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "تحديد الخريطة الحرارية · {count} امتداد | تحديد الخريطة الحرارية · {count} من الامتدادات",
         "clear": "مسح التحديد"

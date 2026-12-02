@@ -2663,6 +2663,11 @@ export default defineComponent({
 
     const runDrillDownTerms = async (terms: string[]) => {
       await addDrillDownTerms(terms);
+      // A compared window must stay inside the re-run, so a relative range is pinned to the one analysed.
+      if (searchObj.meta.drillDownSelection && searchObj.data.datetime.type === "relative") {
+        onJumpToStreamData(drillDownRange.value.start, drillDownRange.value.end);
+        return;
+      }
       autoRun.engine.requestRun("run");
     };
 

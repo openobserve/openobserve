@@ -555,6 +555,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       c.input.pinned,
       c.comparing,
       c.distinct,
+      new Set([...c.candidates.keys(), ...c.extras]),
     );
   };
 

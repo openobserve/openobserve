@@ -17891,7 +17891,7 @@
         "count": "{count} สแปนที่เลือก | {count} สแปนที่เลือก",
         "range": "{band} · {window}",
         "filter": "กรองตามการเลือก",
-        "drillDown": "เจาะลึก",
+        "compare": "เปรียบเทียบการเลือก",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "การเลือกในฮีตแมป · {count} สแปน | การเลือกในฮีตแมป · {count} สแปน",
         "clear": "ล้างการเลือก"

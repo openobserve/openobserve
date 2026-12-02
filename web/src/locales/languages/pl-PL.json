@@ -17893,7 +17893,7 @@
         "count": "Zaznaczono {count} span | Zaznaczono {count} span",
         "range": "{band} · {window}",
         "filter": "Filtruj według zaznaczenia",
-        "drillDown": "Przejdź w głąb",
+        "compare": "Porównaj zaznaczenie",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "Zaznaczenie na mapie cieplnej · {count} span | Zaznaczenie na mapie cieplnej · {count} span",
         "clear": "Wyczyść zaznaczenie"

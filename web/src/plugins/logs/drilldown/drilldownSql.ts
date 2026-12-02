@@ -470,6 +470,8 @@ export const selectCandidateFields = (
 
   const rank = (f: DrillDownStreamField): number => {
     if (isIdName(f.name)) return 4;
+    // A field with no value in the loaded rows would only add a "No data" panel up front.
+    if (samples.length > 0 && !profiles.get(f.name)?.present) return 3;
     if (f.isInterestingField === true) return 0;
     if (f.isIndexed === true) return 1;
     if (profiles.get(f.name)?.present) return 2;

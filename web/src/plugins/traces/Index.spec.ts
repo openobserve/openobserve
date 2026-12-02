@@ -2592,6 +2592,7 @@ describe("Index.vue (Main Traces Page)", () => {
     // Spies for SearchBar ref methods exposed via stub
     const mockApplyFilters = vi.fn();
     const mockSetEditorValue = vi.fn();
+    const mockSetSqlMode = vi.fn();
 
     function mountWithSearchBarStub() {
       return mount(Index, {
@@ -2606,6 +2607,7 @@ describe("Index.vue (Main Traces Page)", () => {
                 return {
                   applyFilters: mockApplyFilters,
                   setEditorValue: mockSetEditorValue,
+                  setSqlMode: mockSetSqlMode,
                 };
               },
             },
@@ -2826,6 +2828,27 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(
         wrapper.findComponent('[data-test="logs-search-bar"]').attributes("drill-down-active"),
       ).toBe("true");
+      const covered = wrapper.find("#tracesThirdLevel > [inert]");
+      expect(covered.exists()).toBe(true);
+      expect(covered.classes()).toContain("invisible");
+    });
+
+    it("turns SQL mode off through the search bar from the Drill down unavailable state", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSetSqlMode.mockReset();
+      mockSearchObj.meta.searchMode = "spans";
+      wrapper.vm.searchResultRef = { closeDrillDown: vi.fn() };
+      wrapper.vm.drillDownActive = true;
+      mockSearchObj.meta.sqlMode = true;
+      wrapper.vm.onSqlModeChange(true);
+      await flushPromises();
+
+      expect(wrapper.find("#tracesThirdLevel > .invisible").exists()).toBe(true);
+      await wrapper.find('[data-test="o2-empty-state-action-turn-off-sql-mode"]').trigger("click");
+
+      expect(mockSetSqlMode).toHaveBeenCalledWith(false);
+      mockSearchObj.meta.sqlMode = false;
     });
 
     it("cancels Drill down's analysis when SearchBar asks", async () => {

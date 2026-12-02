@@ -17893,7 +17893,7 @@
         "count": "{count} スパンが選択されています | {count} スパンが選択されています",
         "range": "{band} · {window}",
         "filter": "選択範囲でフィルター",
-        "drillDown": "ドリルダウン",
+        "compare": "選択範囲を比較",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "ヒートマップ選択 · {count} スパン | ヒートマップ選択 · {count} スパン",
         "clear": "選択をクリア"

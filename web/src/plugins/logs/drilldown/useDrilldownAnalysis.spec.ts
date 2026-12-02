@@ -1830,6 +1830,27 @@ describe("useDrilldownAnalysis traces sampling", () => {
     expect(state.value.lazyFields).toEqual([]);
   });
 
+  it("ends a laid-out panel whose field has no rows in range as a row, not a waiting placeholder", async () => {
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      const sql = args.query.query.sql;
+      const hits = isFieldQuery(sql) && sql.includes('"ghost"') ? [] : respond(sql);
+      return Promise.resolve({ data: { hits } });
+    }) as never);
+    const fields = [
+      { name: "host", type: "Utf8" },
+      { name: "ghost", type: "Utf8" },
+    ];
+    const { state, run, setVisibleFields } = useDrilldownAnalysis();
+    run(input({ fields }));
+    await flushPromises();
+    setVisibleFields?.(["host", "ghost"]);
+    await flushPromises();
+    expect(state.value.candidateFields).toContain("ghost");
+    const ghost = state.value.rows.find((r) => r.field === "ghost");
+    expect(ghost).toMatchObject({ selectionCoverage: 0, baselineCoverage: 0 });
+    expect(state.value.lazyFields).not.toContain("ghost");
+  });
+
   it("renders a logs panel as soon as its own field returns", async () => {
     const held: (() => void)[] = [];
     searchMock.mockImplementation(((args: SearchArgs) => {

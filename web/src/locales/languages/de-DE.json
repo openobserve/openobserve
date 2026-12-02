@@ -17893,7 +17893,7 @@
         "count": "{count} Span ausgewählt | {count} Spans ausgewählt",
         "range": "{band} · {window}",
         "filter": "Auf Auswahl filtern",
-        "drillDown": "Drill-down",
+        "compare": "Auswahl vergleichen",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "Heatmap-Auswahl · {count} Span | Heatmap-Auswahl · {count} Spans",
         "clear": "Auswahl aufheben"

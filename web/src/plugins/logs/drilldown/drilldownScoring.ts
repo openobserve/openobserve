@@ -414,15 +414,19 @@ const browseGroup = (row: DrillDownRow, distinct: Map<string, number> | undefine
 const hasNoCoverage = (row: DrillDownRow): boolean =>
   (row.selectionCoverage ?? 0) === 0 && (row.baselineCoverage ?? 0) === 0;
 
-/** `distinct` carries full top-k lengths because rows keep only the leading values. */
+/** `distinct` carries full top-k lengths because rows keep only the leading values; `laidOut` fields already have a panel. */
 export const rankRows = (
   rows: DrillDownRow[],
   pinned: string[],
   comparing: boolean,
   distinct?: Map<string, number>,
+  laidOut?: ReadonlySet<string>,
 ): DrillDownRow[] => {
   const pinOrder = new Map(pinned.map((name, i) => [name, i]));
-  const kept = rows.filter((r) => r.pinned || pinOrder.has(r.field) || !hasNoCoverage(r));
+  // A panel already on screen must end in data or "No data", never stay a loading placeholder.
+  const kept = rows.filter(
+    (r) => r.pinned || pinOrder.has(r.field) || laidOut?.has(r.field) || !hasNoCoverage(r),
+  );
   const pinnedRows = kept
     .filter((r) => pinOrder.has(r.field))
     .sort((a, b) => (pinOrder.get(a.field) ?? 0) - (pinOrder.get(b.field) ?? 0));

@@ -17893,7 +17893,7 @@
         "count": "{count} span seçildi | {count} span seçildi",
         "range": "{band} · {window}",
         "filter": "Seçime göre filtrele",
-        "drillDown": "Ayrıntıya in",
+        "compare": "Seçimi karşılaştır",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "Isı haritası seçimi · {count} span | Isı haritası seçimi · {count} span",
         "clear": "Seçimi temizle"

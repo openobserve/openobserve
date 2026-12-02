@@ -90,8 +90,18 @@ vi.mock("@/components/dashboards/PanelSchemaRenderer.vue", () => ({
     name: "PanelSchemaRenderer",
     props: ["panelSchema", "injectedPromqlData", "selectedTimeObj", "variablesData"],
     emits: ["chart-click", "updated:data-zoom"],
-    template: '<div class="panel-schema-renderer-stub" />',
+    template: '<div class="panel-schema-renderer-stub"><div data-test="chart-renderer" /></div>',
   },
+}));
+
+// Where a plot click lands on the ECharts grid, as the chart instance reports it.
+const chartHit = vi.hoisted(() => ({ inGrid: true, at: [0, 0] as number[] }));
+vi.mock("echarts/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("echarts/core")>()),
+  getInstanceByDom: () => ({
+    containPixel: () => chartHit.inGrid,
+    convertFromPixel: () => chartHit.at,
+  }),
 }));
 
 interface PanelStub {
@@ -358,6 +368,131 @@ describe("LogsDrillDown", () => {
     expect(wrapper!.emitted("action")?.[0]).toEqual([
       { type: "exclude", field: "status", raw: "500" },
     ]);
+  });
+
+  it("opens a value's actions from a click anywhere in its row, beside a short bar", async () => {
+    mountDrillDown();
+    await flushPromises();
+    const plot = wrapper!.find(
+      '[data-test="logs-drilldown-card"][data-field="status"] [data-test="logs-drilldown-card-plot"]',
+    );
+
+    chartHit.inGrid = false;
+    await plot.trigger("click");
+    expect(wrapper!.find('[data-test="logs-drilldown-point-header"]').exists()).toBe(false);
+
+    chartHit.inGrid = true;
+    chartHit.at = [40, 1];
+    await plot.trigger("click");
+    await flushPromises();
+    expect(wrapper!.find('[data-test="logs-drilldown-point-header"]').text()).toContain(
+      "(no value)",
+    );
+  });
+
+  it("opens a bar's actions from a click on its hover tooltip", async () => {
+    mountDrillDown();
+    await flushPromises();
+    const tip = document.createElement("div");
+    tip.className = "o2-echarts-tooltip";
+    tip.innerHTML =
+      '<div data-drilldown-tip="logs-drilldown-status" data-drilldown-tip-index="0">500</div>';
+    document.body.appendChild(tip);
+
+    (tip.firstElementChild as HTMLElement).click();
+    await flushPromises();
+    tip.remove();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-point-header"]').text()).toContain("500");
+    await wrapper!.find('[data-test="logs-drilldown-point-include"]').trigger("click");
+    expect(wrapper!.emitted("action")?.[0]).toEqual([
+      { type: "include", field: "status", raw: "500" },
+    ]);
+  });
+
+  it("ends a laid-out panel whose field has no rows as No data, with its header controls", async () => {
+    mocks.state!.value.candidateFields = ["status", "service", "ghost"];
+    mocks.state!.value.rows = [
+      ...mocks.state!.value.rows,
+      {
+        ...categoricalRow("ghost", 0),
+        selectionCoverage: 0,
+        baselineCoverage: 0,
+        values: [
+          {
+            value: "(no value)",
+            raw: null,
+            selectionCount: 10,
+            baselineCount: 90,
+            selectionShare: 1,
+            baselineShare: 1,
+          },
+        ],
+      },
+    ];
+    mountDrillDown();
+    await flushPromises();
+
+    const card = wrapper!.find('[data-test="logs-drilldown-card"][data-field="ghost"]');
+    expect(card.find('[data-test="logs-drilldown-card-no-data"]').exists()).toBe(true);
+    expect(card.find('[data-test="logs-drilldown-card-menu"]').exists()).toBe(true);
+    expect(card.find('[data-test="logs-drilldown-card-remove"]').exists()).toBe(true);
+    expect(wrapper!.find('[data-test="logs-drilldown-card-skeleton"]').exists()).toBe(false);
+  });
+
+  it("keeps panels where they were first shown while a run fills them in and re-runs", async () => {
+    const fields = () =>
+      wrapper!
+        .findAll('[data-test="logs-drilldown-rows"] > [data-field]')
+        .map((el) => el.attributes("data-field"));
+    mocks.state!.value.rows = [];
+    mocks.state!.value.candidateFields = ["a", "b", "c"];
+    mountDrillDown(null, { fields: [{ name: "a" }, { name: "b" }, { name: "c" }] });
+    await flushPromises();
+    expect(fields()).toEqual(["a", "b", "c"]);
+
+    mocks.state!.value.rows = [categoricalRow("c", 0.9)];
+    await flushPromises();
+    mocks.state!.value.rows = [
+      categoricalRow("c", 0.9),
+      categoricalRow("b", 0.5),
+      categoricalRow("a", 0.1),
+    ];
+    mocks.state!.value.runId = 1;
+    await flushPromises();
+    expect(fields()).toEqual(["a", "b", "c"]);
+
+    await wrapper!.setProps({ runKey: 1 });
+    mocks.state!.value.rows = [...mocks.state!.value.rows];
+    mocks.state!.value.runId = 2;
+    await flushPromises();
+    expect(fields()).toEqual(["a", "b", "c"]);
+
+    await wrapper!.setProps({ preset: "errors" });
+    mocks.state!.value.rows = [...mocks.state!.value.rows];
+    await flushPromises();
+    expect(fields()).toEqual(["c", "b", "a"]);
+  });
+
+  it("spells out a cut chip in its tooltip and leaves an uncut one without", async () => {
+    mocks.state!.value.rule = { selection: "level = 'error'", baseline: "everything else" };
+    mocks.state!.value.baselineTotal = 4_700_000;
+    mountDrillDown();
+    await flushPromises();
+    const chip = wrapper!.find('[data-test="logs-drilldown-baseline-chip"]');
+    const tooltip = () =>
+      wrapper!
+        .findAllComponents({ name: "OTooltip" })
+        .find((c) => chip.element.contains(c.element) && c.props("side") === "bottom")!;
+
+    await chip.trigger("pointerenter");
+    expect(tooltip().props("disabled")).toBe(true);
+
+    const rule = chip.find('[data-test="o-truncated-text"]').element;
+    Object.defineProperty(rule, "scrollWidth", { configurable: true, value: 300 });
+    Object.defineProperty(rule, "clientWidth", { configurable: true, value: 100 });
+    await chip.trigger("pointerenter");
+    expect(tooltip().props("disabled")).toBe(false);
   });
 
   it("opens a value's actions from the ⋮ menu and emits include", async () => {
@@ -1032,6 +1167,44 @@ describe("LogsDrillDown", () => {
       { x_axis_1: "0 – 10", y_axis_1: 25, y_axis_2: 50 },
       { x_axis_1: "10 – 20", y_axis_1: 75, y_axis_2: 50 },
     ]);
+  });
+
+  it("draws a one-value numeric field as that value at the thin bar width, a full histogram at auto width", async () => {
+    const numeric = (field: string, bins: DrillDownRow["bins"]): DrillDownRow => ({
+      ...categoricalRow(field, 0.4),
+      kind: "numeric",
+      values: [],
+      bins,
+    });
+    mocks.state!.value.rows = [
+      numeric("cost", [
+        {
+          from: 5,
+          to: 5,
+          selectionShare: 0.01,
+          baselineShare: 0.02,
+          openStart: true,
+          openEnd: true,
+        },
+      ]),
+      numeric(
+        "duration",
+        Array.from({ length: 24 }, (_, i) => ({
+          from: i,
+          to: i + 1,
+          selectionShare: 0.01,
+          baselineShare: 0.01,
+        })),
+      ),
+    ];
+    mountDrillDown();
+    await flushPromises();
+
+    const config = (id: string) =>
+      (panelById(id)!.props("panelSchema") as { config: { bar_width?: number } }).config;
+    expect(injectedRows(panelById("logs-drilldown-cost"))[0].x_axis_1).toBe("5");
+    expect(config("logs-drilldown-cost").bar_width).toBe(10);
+    expect(config("logs-drilldown-duration").bar_width).toBeUndefined();
   });
 
   it("labels closed bins from their first to their largest value, one value as itself", async () => {

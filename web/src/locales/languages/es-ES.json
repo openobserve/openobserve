@@ -17893,7 +17893,7 @@
         "count": "{count} span seleccionado | {count} spans seleccionados",
         "range": "{band} · {window}",
         "filter": "Filtrar por la selección",
-        "drillDown": "Profundizar",
+        "compare": "Comparar selección",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "Selección del mapa de calor · {count} span | Selección del mapa de calor · {count} spans",
         "clear": "Borrar selección"

@@ -15,7 +15,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div data-test="traces-metrics-dashboard" class="traces-metrics-dashboard w-full overflow-hidden">
+  <div
+    ref="dashboardRootRef"
+    data-test="traces-metrics-dashboard"
+    class="traces-metrics-dashboard w-full overflow-hidden"
+  >
     <!-- Charts Section -->
     <div v-if="show" class="flex flex-col will-change-[transform,opacity]">
       <div
@@ -311,6 +315,7 @@ const redRunKey = ref(0);
 let redRun: { set: SpanSet; interval: RedInterval; startTime: number; endTime: number } | null =
   null;
 const redStream = useTracesRedStream();
+const dashboardRootRef = ref<HTMLElement | null>(null);
 const heatmapRequest = ref<LatencyHeatmapRequest | null>(null);
 // The box drawn on the heatmap; it is applied only from its popover.
 const heatmapSelection = shallowRef<LatencyHeatmapSelection | null>(null);
@@ -740,18 +745,21 @@ const isAppliedBox = (entry: MetricsRangeFilter | undefined, box: LatencyHeatmap
   entry.start === (box.durationLoUs || null) &&
   entry.end === box.durationHiUs;
 
-const onHeatmapDrillDown = () => {
+// A drawn box not yet applied is handed to Drill down once, so a later visit does not reset its analysis.
+const takeStagedBox = (): Pick<TracesDrillDownState, "selection" | "duration"> | null => {
   const box = heatmapSelection.value;
-  if (!box) return;
   // A box applied before the charts reload is still drawn on them, so it is checked against the editor.
-  if (isAppliedBox(currentEntry("Duration"), box)) {
-    openDrillDown();
-    return;
-  }
-  showDrillDown(drillDownContextFor(null), {
+  if (!box || isAppliedBox(currentEntry("Duration"), box)) return null;
+  heatmapSelection.value = null;
+  return {
     selection: { start: box.timeStartUs, end: box.timeEndUs },
     duration: { lo: box.durationLoUs || null, hi: box.durationHiUs },
-  });
+  };
+};
+
+const onHeatmapDrillDown = () => {
+  if (!heatmapSelection.value) return;
+  openDrillDown();
 };
 
 const onHeatmapClear = () => {
@@ -883,7 +891,20 @@ interface DrillDownContext {
 // Kept while the tab is away, so coming back shows the same analysis without a new run.
 const drillDownContext = shallowRef<DrillDownContext | null>(null);
 const drillDownActive = ref(false);
-watch(drillDownActive, (active) => emit("drill-down-active", active));
+// Covered charts under a resting pointer never get a mouseout to hide their tooltip; sent after the brush's mouseup lets go.
+const releaseChartPointer = () => {
+  dashboardRootRef.value
+    ?.querySelectorAll("[_echarts_instance_] > div")
+    .forEach((root) =>
+      root.dispatchEvent(
+        new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }),
+      ),
+    );
+};
+watch(drillDownActive, (active) => {
+  emit("drill-down-active", active);
+  if (active) setTimeout(releaseChartPointer);
+});
 const drillDownState = shallowRef<TracesDrillDownState>(emptyTracesDrillDownState());
 const drillDownRunKey = ref(0);
 const drillDownSides = shallowRef<DrillDownSides | null>(null);
@@ -978,6 +999,11 @@ const sameWindow = (a: DrillDownRange | null, b: DrillDownRange | null): boolean
 
 // Back on the tab, the kept analysis shows as it was unless a newer chart selection replaces it.
 const openDrillDown = () => {
+  const staged = takeStagedBox();
+  if (staged) {
+    showDrillDown(drillDownContextFor(null), staged);
+    return;
+  }
   const entry = currentSelectionEntry();
   const selection = entry ? entrySelection(entry) : null;
   if (
@@ -1096,7 +1122,11 @@ const onDrillDownAction = async (action: DrillDownAction, fields: DrillDownStrea
     return;
   }
   if (terms.length === 0) return;
-  await resetChartSelection(context.zoomed ? context.range : null);
+  // A compared window must stay inside the re-run, so a relative range is pinned to the one analysed.
+  const keepWindow =
+    context.zoomed ||
+    (drillDownState.value.selection !== null && searchObj.data.datetime.type === "relative");
+  await resetChartSelection(keepWindow ? context.range : null);
   emit("editor-filter-run", composeTerms(actionBase(context), terms));
 };
 

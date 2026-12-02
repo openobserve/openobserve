@@ -166,14 +166,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </ODropdownItem>
             <ODropdownItem
               icon-left="timeline"
-              shortcut="d"
+              shortcut="c"
               :disabled="sqlMode"
               focusable-unavailable
               :description="sqlMode ? t('traces.sqlMode.putConditionInWhere') : undefined"
               data-test="traces-latency-heatmap-selection-drill-down"
               @select="drillDown"
             >
-              {{ t("traces.latencyHeatmap.selection.drillDown") }}
+              {{ t("traces.latencyHeatmap.selection.compare") }}
             </ODropdownItem>
             <ODropdownItem
               v-if="aiEnabled"
@@ -601,7 +601,7 @@ const clearSelection = () => {
 const menuBody = ref<HTMLElement | null>(null);
 const MENU_KEYS: Record<string, () => void> = {
   f: filterSelection,
-  d: drillDown,
+  c: drillDown,
   escape: clearSelection,
 };
 

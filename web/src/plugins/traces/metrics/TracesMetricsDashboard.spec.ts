@@ -1646,6 +1646,58 @@ describe("TracesMetricsDashboard", () => {
       expect(wrapper.emitted("editor-filter-run")).toEqual([[`(${applied}) and a = '1'`]]);
     });
 
+    it("opens the Drill down tab on a drawn box once, so a later visit keeps its analysis", async () => {
+      await flushPromises();
+      await draw();
+      wrapper.vm.openDrillDown();
+      await flushPromises();
+      expect(panel().props("state")).toMatchObject({
+        selection: { start: T, end: T + 40 * S },
+        duration: { lo: 100_000, hi: 500_000 },
+      });
+      expect(heatmap().props("selection")).toBeNull();
+      panel().vm.$emit("update:state", { ...panel().props("state"), baselineMode: "outside" });
+      wrapper.vm.closeDrillDown();
+      await flushPromises();
+      wrapper.vm.openDrillDown();
+      await flushPromises();
+      expect(panel().props("state")).toMatchObject({
+        selection: { start: T, end: T + 40 * S },
+        baselineMode: "outside",
+      });
+    });
+
+    it("keeps the compared window through Include by pinning a relative range to the one analysed", async () => {
+      mockSearchObj.data.datetime = { ...R, type: "relative" };
+      await flushPromises();
+      await draw();
+      heatmap().vm.$emit("drill-down");
+      await flushPromises();
+      await include();
+      expect(wrapper.emitted("time-range-selected")).toHaveLength(1);
+      expect(panel().props("state")).toMatchObject({
+        selection: { start: T, end: T + 40 * S },
+        duration: { lo: 100_000, hi: 500_000 },
+      });
+      expect(wrapper.emitted("editor-filter-run")).toEqual([[`(${raw}) and a = '1'`]]);
+    });
+
+    it("hides the charts' pointer tooltip when Drill down covers them", async () => {
+      await flushPromises();
+      const chart = document.createElement("div");
+      chart.setAttribute("_echarts_instance_", "ec_1");
+      const zr = document.createElement("div");
+      chart.appendChild(zr);
+      wrapper.element.appendChild(chart);
+      const left: EventTarget[] = [];
+      zr.addEventListener("mouseout", (event) => left.push((event as MouseEvent).relatedTarget!));
+      await draw();
+      heatmap().vm.$emit("drill-down");
+      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(left).toEqual([document.body]);
+    });
+
     it("erases the box when a Drill down term is applied", async () => {
       await flushPromises();
       await draw();

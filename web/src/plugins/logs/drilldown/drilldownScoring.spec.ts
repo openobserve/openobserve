@@ -342,6 +342,20 @@ describe("rankRows", () => {
     expect(ranked.map((r) => r.field)).toEqual(["pinnedEmpty", "kept"]);
   });
 
+  it("keeps an empty row whose panel is already laid out", () => {
+    const ranked = rankRows(
+      [
+        row({ field: "shown", selectionCoverage: 0, baselineCoverage: 0 }),
+        row({ field: "stale", selectionCoverage: 0, baselineCoverage: 0 }),
+      ],
+      [],
+      true,
+      undefined,
+      new Set(["shown"]),
+    );
+    expect(ranked.map((r) => r.field)).toEqual(["shown"]);
+  });
+
   it("browses low-cardinality fields first, then numeric, then the rest", () => {
     const value = (raw: string) => ({
       value: raw,

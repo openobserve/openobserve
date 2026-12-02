@@ -157,8 +157,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </template>
               </div>
               <!-- Note: Splitter max-height to be dynamically calculated with JS -->
+              <!-- Hidden as well as inert, so the covered field list is no second visible copy of the Drill down one. -->
               <OSplitter
                 :inert="drillDownActive || undefined"
+                :class="{ invisible: drillDownActive || drillDownHeldBySql }"
                 v-model="searchObj.config.splitterModel"
                 :limits="isMobile ? [0, 0] : searchObj.config.splitterLimit"
                 separatorClass="w-px"

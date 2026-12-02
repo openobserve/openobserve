@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { sidesPanelSchema } from "./drilldownPanelSchema";
+import { sidesPanelSchema, TOOLTIP_INDEX_ATTR, TOOLTIP_PANEL_ATTR } from "./drilldownPanelSchema";
 
 type Position = (
   point: [number, number],
@@ -34,6 +34,7 @@ const tooltipOf = (type: "h-bar" | "bar") => {
   });
   const tooltip = schema.config.custom_chart_options.tooltip as {
     position: Position;
+    formatter: (params: unknown) => string;
     axisPointer: { label: { backgroundColor?: string } };
   };
   return tooltip;
@@ -57,6 +58,18 @@ describe("drill down tooltip", () => {
     expect(tooltipOf("h-bar").position([300, 100], at(0), null, null, size)).toEqual([88, 88]);
     expect(tooltipOf("bar").position([100, 50], at(0), null, null, size)).toEqual([88, 62]);
     expect(tooltipOf("bar").position([100, 280], at(0), null, null, size)).toEqual([88, 208]);
+  });
+
+  it("tags its content with the panel and category, so a click on it can stand for the bar", () => {
+    const html = tooltipOf("h-bar").formatter([
+      { name: "<a>", seriesName: "S", value: 5, dataIndex: 3, marker: "" },
+    ]);
+    const el = document.createElement("div");
+    el.innerHTML = html;
+    const tag = el.querySelector(`[${TOOLTIP_PANEL_ATTR}]`)!;
+    expect(tag.getAttribute(TOOLTIP_PANEL_ATTR)).toBe("p");
+    expect(tag.getAttribute(TOOLTIP_INDEX_ATTR)).toBe("3");
+    expect(tag.textContent).toContain("<a>");
   });
 
   it("labels the axis pointer with the crosshair colour the dashboards use", () => {

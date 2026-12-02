@@ -17888,7 +17888,7 @@
         "count": "{count} 個 Span 已選取 | {count} 個 Span 已選取",
         "range": "{band} · {window}",
         "filter": "篩選至選取範圍",
-        "drillDown": "向下鑽取",
+        "compare": "比較選取範圍",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "熱區圖選取 · {count} 個 Span | 熱區圖選取 · {count} 個 Span",
         "clear": "清除選取"

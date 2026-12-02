@@ -17893,7 +17893,7 @@
         "count": "{count} span selezionato | {count} span selezionati",
         "range": "{band} · {window}",
         "filter": "Filtra sulla selezione",
-        "drillDown": "Approfondisci",
+        "compare": "Confronta selezione",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "Selezione heatmap · {count} span | Selezione heatmap · {count} span",
         "clear": "Cancella selezione"

@@ -17893,7 +17893,7 @@
         "count": "{count} 个 Span 已选择 | {count} 个 Span 已选择",
         "range": "{band} · {window}",
         "filter": "筛选至选区",
-        "drillDown": "下钻",
+        "compare": "对比选区",
         "askAi": "@:{'brand.askAutobot'}",
         "askAiChip": "热力图选择 · {count} 个 Span | 热力图选择 · {count} 个 Span",
         "clear": "清除选择"
