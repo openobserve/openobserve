@@ -241,10 +241,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OEmptyState
               v-else-if="sideEmpty"
               data-test="logs-drilldown-selection-empty"
-              size="inline"
-              icon="bar-chart"
+              class="min-h-0 flex-1"
+              size="hero"
+              :illustration="
+                state.sides.mode === 'errors' && !baselineEmpty ? 'check' : 'no-results'
+              "
               :title="sideEmptyTitle"
-              hide-action
+              :action-label="t('drillDown.changeComparison')"
+              action-id="change-comparison"
+              @action="compareOpen = true"
             />
 
             <template v-else>
@@ -335,8 +340,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OEmptyState
               v-if="showEmpty"
               data-test="logs-drilldown-empty"
-              size="inline"
-              icon="bar-chart"
+              class="min-h-0 flex-1"
+              size="hero"
+              illustration="no-results"
               :title="t('drillDown.noFields')"
               hide-action
             />

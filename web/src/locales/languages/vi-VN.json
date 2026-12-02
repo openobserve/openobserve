@@ -39362,6 +39362,7 @@
     "baselineMedian": "Trung vị cơ sở {value}",
     "baselineRest": "Phần còn lại của khoảng",
     "binRange": "{from} – {to}",
+    "changeComparison": "Đổi cách so sánh",
     "clearSelection": "Xóa vùng chọn",
     "collapseFields": "Thu gọn trường",
     "compare": "So sánh",

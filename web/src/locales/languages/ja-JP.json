@@ -39362,6 +39362,7 @@
     "baselineMedian": "ベースラインの中央値 {value}",
     "baselineRest": "範囲の残り",
     "binRange": "{from} – {to}",
+    "changeComparison": "比較を変更",
     "clearSelection": "選択を解除",
     "collapseFields": "フィールドを折りたたむ",
     "compare": "比較",

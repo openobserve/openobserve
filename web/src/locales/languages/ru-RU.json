@@ -39362,6 +39362,7 @@
     "baselineMedian": "Медиана базовой линии {value}",
     "baselineRest": "Остальная часть диапазона",
     "binRange": "{from} – {to}",
+    "changeComparison": "Изменить сравнение",
     "clearSelection": "Сбросить выборку",
     "collapseFields": "Свернуть поля",
     "compare": "Сравнить",

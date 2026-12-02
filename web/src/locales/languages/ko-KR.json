@@ -39362,6 +39362,7 @@
     "baselineMedian": "기준 중앙값 {value}",
     "baselineRest": "범위의 나머지",
     "binRange": "{from} – {to}",
+    "changeComparison": "비교 변경",
     "clearSelection": "선택 해제",
     "collapseFields": "필드 접기",
     "compare": "비교",

@@ -648,6 +648,15 @@ describe("LogsDrillDown", () => {
     expect(wrapper!.find('[data-test="logs-drilldown-card"]').exists()).toBe(false);
     expect(wrapper!.find('[data-test="logs-drilldown-together"]').exists()).toBe(false);
     expect(wrapper!.find('[data-test="logs-drilldown-strip"]').exists()).toBe(true);
+
+    // The notice's one next step opens the compare menu.
+    const compareMenuOpen = () =>
+      wrapper!
+        .findAllComponents({ name: "ODropdown" })
+        .some((menu) => menu.attributes("open") === "true");
+    expect(compareMenuOpen()).toBe(false);
+    await wrapper!.find('[data-test="o2-empty-state-action-change-comparison"]').trigger("click");
+    expect(compareMenuOpen()).toBe(true);
   });
 
   it("shows no data instead of a loader when a numeric field's bins come back empty", async () => {

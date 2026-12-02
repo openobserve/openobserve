@@ -39360,6 +39360,7 @@
     "baselineMedian": "มัธยฐานฐาน {value}",
     "baselineRest": "ส่วนที่เหลือของช่วง",
     "binRange": "{from} – {to}",
+    "changeComparison": "เปลี่ยนการเปรียบเทียบ",
     "clearSelection": "ล้างส่วนที่เลือก",
     "collapseFields": "ยุบฟิลด์",
     "compare": "เปรียบเทียบ",

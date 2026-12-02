@@ -39362,6 +39362,7 @@
     "baselineMedian": "基线中位数 {value}",
     "baselineRest": "范围的其余部分",
     "binRange": "{from} – {to}",
+    "changeComparison": "更改比较",
     "clearSelection": "清除选区",
     "collapseFields": "收起字段",
     "compare": "比较",

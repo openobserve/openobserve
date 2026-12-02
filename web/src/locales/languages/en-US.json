@@ -39365,6 +39365,7 @@
     "baselineMedian": "Baseline median {value}",
     "baselineRest": "Rest of range",
     "binRange": "{from} – {to}",
+    "changeComparison": "Change comparison",
     "clearSelection": "Clear selection",
     "collapseFields": "Collapse fields",
     "compare": "Compare",

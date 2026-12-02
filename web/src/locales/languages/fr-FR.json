@@ -39362,6 +39362,7 @@
     "baselineMedian": "Médiane référence {value}",
     "baselineRest": "Reste de la plage",
     "binRange": "{from} – {to}",
+    "changeComparison": "Modifier la comparaison",
     "clearSelection": "Effacer la sélection",
     "collapseFields": "Réduire les champs",
     "compare": "Comparer",
