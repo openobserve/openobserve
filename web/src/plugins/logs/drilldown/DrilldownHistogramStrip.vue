@@ -68,6 +68,8 @@ const props = defineProps<{
   loading: boolean;
   range: DrillDownRange;
   selection: DrillDownRange | null;
+  /** Time the Selected side covers when it is not a brushed window (Recent vs earlier); drawn as the same band. */
+  selectedSpan?: DrillDownRange | null;
   /** Breakdown field of the page's histogram; with `series` the strip stacks like Logs Search. */
   breakdownField?: string | null;
   series?: string[];
@@ -171,7 +173,7 @@ const chart = computed(() => {
       selected: Object.fromEntries(keys.map((key) => [seriesName(key), key === active])),
     };
   }
-  const sel = props.selection;
+  const sel = props.selection ?? props.selectedSpan ?? null;
   if (sel && options.series?.[0]) {
     const shift = (us: number) =>
       timezone.value !== "UTC" ? toZonedTime(us / 1000, timezone.value) : us / 1000;

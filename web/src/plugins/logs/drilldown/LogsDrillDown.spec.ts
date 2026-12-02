@@ -387,6 +387,17 @@ describe("LogsDrillDown", () => {
     ]);
   });
 
+  it("bands the recent half of the range on the histogram for Recent vs earlier", async () => {
+    mountDrillDown(null, { preset: "recent" });
+    await flushPromises();
+    const options = await stripOptions();
+    expect(options.series[0].markArea).toBeDefined();
+
+    mountDrillDown();
+    await flushPromises();
+    expect((await stripOptions()).series[0].markArea).toBeUndefined();
+  });
+
   it("tells the histogram tooltip reader they can drag to compare", async () => {
     mountDrillDown();
     await flushPromises();

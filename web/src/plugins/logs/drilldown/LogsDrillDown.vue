@@ -195,6 +195,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :loading="state.histogramLoading"
               :range="range"
               :selection="selection"
+              :selected-span="selectedSpan"
               :breakdown-field="histogramBreakdown?.field ?? null"
               :series="state.histogramSeries"
               :active-series="activeSeries"
@@ -378,7 +379,7 @@ import DrilldownFieldCard from "./DrilldownFieldCard.vue";
 import DrilldownDimensionList, { type DrilldownDimensionItem } from "./DrilldownDimensionList.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import { PATTERNS_FIELD } from "./drilldownScoring";
-import { quoteIdent, quoteLiteral } from "./drilldownSql";
+import { quoteIdent, quoteLiteral, recentSplit } from "./drilldownSql";
 import { isValueSelection, type DrillDownValueSelection } from "./drilldownFormat";
 import { BREAKDOWN_EMPTY_LABEL } from "@/utils/logs/constants";
 import { formatPercent } from "./drilldownFormat";
@@ -907,6 +908,13 @@ const compareOptions = computed<CompareOption[]>(() => {
     ...options,
   ];
 });
+
+// Recent vs earlier selects the range's second half, so the strip bands it like a brushed window.
+const selectedSpan = computed<DrillDownRange | null>(() =>
+  activeCompare.value === "recent" && props.range.end > props.range.start
+    ? { start: recentSplit(props.range).mid, end: props.range.end }
+    : null,
+);
 
 const activeCompare = computed<CompareValue>(() => {
   if (props.customSelection) return CUSTOM_OPTION;
