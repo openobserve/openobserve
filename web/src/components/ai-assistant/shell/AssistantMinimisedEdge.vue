@@ -31,8 +31,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="root"
         :aria-label="t('assistant.tray.label')"
         :data-open="open ? '' : undefined"
-        class="group/edge pointer-events-none fixed end-24 bottom-0 z-5200 flex items-end"
+        class="group/edge pointer-events-none fixed end-24 bottom-2 z-5200 flex items-end"
         data-test="assistant-minimised-edge"
+        @focusin="onFocusIn"
         @focusout="onFocusOut"
         @keydown.esc="hide"
         @pointerover="onHoverIn"
@@ -45,8 +46,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :aria-label="t('assistant.tray.toggle', { count: pills.length }, pills.length)"
           :aria-expanded="open ? 'true' : 'false'"
           :class="[
-            'text-assistant-primary-foreground! enabled:hover:text-assistant-primary-foreground! pointer-events-auto relative flex-col gap-x-1! shadow-md transition-[filter,height] duration-200 ease-out enabled:hover:brightness-105 motion-reduce:transition-none',
-            'rounded-t-default! h-4! w-auto! flex-row! rounded-b-none! px-4! group-hover/edge:h-6! group-data-[open]/edge:h-6!',
+            'text-assistant-primary-foreground! enabled:hover:text-assistant-primary-foreground! pointer-events-auto relative flex-col gap-x-1! shadow-md transition-[filter] duration-200 ease-out enabled:hover:brightness-105 motion-reduce:transition-none',
+            'h-6! w-auto! flex-row! rounded-full! px-3!',
             urgent === 'approval'
               ? 'bg-assistant-signal-attention! enabled:hover:bg-assistant-signal-attention! shadow-assistant-signal-attention/50'
               : 'bg-ai-accent! bg-gradient-ai enabled:hover:bg-ai-accent! shadow-ai-accent/50',
@@ -66,6 +67,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="assistant-minimised-count"
             >{{ pills.length }}</span
           >
+          <!-- The title grows in on the pulse and on hover or focus, then folds back to the count -->
+          <span
+            aria-hidden="true"
+            :class="[
+              'grid transition-[grid-template-columns] duration-300 ease-out motion-reduce:transition-none',
+              expanded ? 'grid-cols-[1fr]' : 'grid-cols-[0fr]',
+            ]"
+            :data-expanded="expanded ? '' : undefined"
+            data-test="assistant-minimised-title"
+          >
+            <span class="text-2xs min-w-0 overflow-hidden leading-none whitespace-nowrap">{{
+              shownTitle
+            }}</span>
+          </span>
           <!-- The chevron grows in with the tab instead of popping in, so the icons do not jump -->
           <span
             aria-hidden="true"
@@ -77,7 +92,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           :class="[
             'absolute opacity-0 transition group-data-[open]/edge:pointer-events-auto group-data-[open]/edge:translate-0 group-data-[open]/edge:opacity-100 motion-reduce:transition-none',
-            'end-0 bottom-8 translate-y-2',
+            'end-0 bottom-full mb-2 translate-y-2',
           ]"
         >
           <div
@@ -153,6 +168,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 const HOVER_OPEN_MS = 180;
 const HOVER_CLOSE_MS = 300;
 const HOVER_CLICK_GRACE_MS = 800;
+const TITLE_HOLD_MS = 4000;
+const TITLE_MAX_CHARS = 24;
 </script>
 
 <script setup lang="ts">
@@ -169,7 +186,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatRelativeCompact } from "@/utils/formatters";
 
 import { MINIMISED_DOT, minimisedName, urgentOf } from "./minimisedChats";
-import { catchBounce, collapseRow, noteRestoreOrigin, tickCount } from "./minimiseMotion";
+import { collapseRow, noteRestoreOrigin, pulseTab, tickCount } from "./minimiseMotion";
 import type { ThreadPill } from "./threadsBar";
 
 const props = defineProps<{ pills: ThreadPill[] }>();
@@ -182,6 +199,18 @@ const root = ref<HTMLElement | null>(null);
 const tab = ref<{ $el?: Element } | null>(null);
 const count = ref<HTMLElement | null>(null);
 const open = ref(false);
+const announced = ref(false);
+const resting = ref(false);
+const lastTitle = ref("");
+let seen = new Set<Sid>(props.pills.map((pill) => pill.sid));
+let holdTimer: ReturnType<typeof setTimeout> | undefined;
+
+// Hover or focus names a lone chat; with several, the panel lists them.
+const expanded = computed(() => announced.value || (resting.value && props.pills.length === 1));
+const shownTitle = computed(() => {
+  const full = props.pills.length === 1 ? props.pills[0].title : lastTitle.value;
+  return full.length > TITLE_MAX_CHARS ? `${full.slice(0, TITLE_MAX_CHARS)}…` : full;
+});
 
 const urgent = computed(() => urgentOf(props.pills));
 // The chevron points where the panel will go, and flips once it is out.
@@ -199,10 +228,19 @@ watch(
     if (!now) return hide();
     await nextTick();
     const tabEl = tab.value?.$el as Element | undefined;
-    if (now > before) catchBounce(tabEl ?? null);
+    const fresh = props.pills.find((pill) => !seen.has(pill.sid));
+    seen = new Set(props.pills.map((pill) => pill.sid));
+    if (now > before && pulseTab(tabEl ?? null) && fresh) announce(fresh.title);
     if (now !== before) tickCount(count.value, now > before);
   },
 );
+
+function announce(title: string): void {
+  lastTitle.value = title;
+  announced.value = true;
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => (announced.value = false), TITLE_HOLD_MS);
+}
 
 function hide(): void {
   clearTimeout(hoverTimer);
@@ -213,6 +251,7 @@ function hide(): void {
 let hoverTimer: ReturnType<typeof setTimeout> | undefined;
 function onHoverIn(event: PointerEvent): void {
   if (event.pointerType !== "mouse") return;
+  resting.value = true;
   clearTimeout(hoverTimer);
   if (!open.value)
     hoverTimer = setTimeout(() => {
@@ -233,13 +272,21 @@ function onHoverOut(event: PointerEvent): void {
   if (event.pointerType !== "mouse") return;
   const next = event.relatedTarget;
   if (next instanceof Node && root.value?.contains(next)) return;
+  resting.value = false;
   clearTimeout(hoverTimer);
   if (open.value) hoverTimer = setTimeout(hide, HOVER_CLOSE_MS);
+}
+
+// Only keyboard focus names the chat; a click's focus would pin the title open.
+function onFocusIn(event: FocusEvent): void {
+  if (event.target instanceof Element && event.target.matches(":focus-visible"))
+    resting.value = true;
 }
 
 function onFocusOut(event: FocusEvent): void {
   const next = event.relatedTarget;
   if (next instanceof Node && root.value?.contains(next)) return;
+  resting.value = false;
   hide();
 }
 
@@ -264,6 +311,7 @@ function restore(sid: Sid, event?: MouseEvent): void {
 
 onBeforeUnmount(() => {
   clearTimeout(hoverTimer);
+  clearTimeout(holdTimer);
   document.removeEventListener("pointerdown", onOutsidePointer, true);
 });
 </script>

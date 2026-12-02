@@ -38053,6 +38053,7 @@
       "copyMarkdown": "نسخ بتنسيق Markdown",
       "goToApp": "الانتقال إلى OpenObserve",
       "goToChats": "الانتقال إلى محادثاتي",
+      "hiddenSummary": "بعض المحتوى مخفي",
       "live": "مباشر · آخر تغيير {time}",
       "loadFailed": "تعذّر تحميل هذه المحادثة المشتركة",
       "markdownYou": "أنت",
@@ -38284,6 +38285,9 @@
       "titleName": "{title}، الدردشات وإجراءات الدردشة",
       "titleNameNeeds": "{title}، الدردشات وإجراءات الدردشة، {count} دردشة أخرى تحتاجك | {title}، الدردشات وإجراءات الدردشة، {count} دردشات أخرى تحتاجك",
       "titleNameAnswering": "{title}، الدردشات وإجراءات الدردشة، {count} دردشة أخرى قيد الإجابة | {title}، الدردشات وإجراءات الدردشة، {count} دردشات أخرى قيد الإجابة",
+      "titleChats": "{title}، الدردشات",
+      "titleChatsNeeds": "{title}، الدردشات، {count} دردشة أخرى تحتاجك | {title}، الدردشات، {count} دردشات أخرى تحتاجك",
+      "titleChatsAnswering": "{title}، الدردشات، {count} دردشة أخرى قيد الإجابة | {title}، الدردشات، {count} دردشات أخرى قيد الإجابة",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "إجراءات إضافية",

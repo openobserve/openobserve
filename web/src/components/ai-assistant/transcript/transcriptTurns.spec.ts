@@ -15,9 +15,11 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { ContentBlock } from "@/ts/interfaces/chat";
+import { messagesFromTurns } from "@/composables/assistant/pure";
+import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
+import { gt, raw } from "@/types/i18n";
 
-import { steersAtParagraphEnd } from "./transcriptTurns";
+import { groupTurns, steersAtParagraphEnd } from "./transcriptTurns";
 
 const text = (value: string): ContentBlock => ({ type: "text", text: value });
 const steer = {
@@ -81,5 +83,46 @@ describe("steersAtParagraphEnd", () => {
       steer,
       step,
     ]);
+  });
+});
+
+describe("groupTurns", () => {
+  const MARKER = "[o2-approval-result apr_8322fe27c073007f4499]";
+
+  it("keeps a resumed turn as its own turn with no prompt, live and replayed alike", () => {
+    const live: ChatMessage[] = [
+      { role: "user", content: raw("Build a checkout dashboard"), turnId: "t1" },
+      { role: "assistant", content: raw("I will create it."), turnId: "t1" },
+      { role: "user", content: raw(MARKER), turnId: "t2" },
+      { role: "assistant", content: raw("Added the panels."), turnId: "t2" },
+    ];
+    const replayed = messagesFromTurns(
+      [
+        {
+          turn_id: "t1",
+          user: { text: "Build a checkout dashboard" },
+          frames: [{ type: "complete" }],
+        },
+        {
+          turn_id: "t2",
+          user: { text: MARKER },
+          frames: [{ type: "message_delta", content: "Added the panels." }, { type: "complete" }],
+        },
+      ],
+      gt,
+      "owner",
+      "replay",
+    );
+    for (const messages of [live, replayed]) {
+      const turns = groupTurns(messages);
+      expect(turns.map((turn) => turn.turnId)).toEqual(["t1", "t2"]);
+      expect(turns[1].user).toBeNull();
+      expect(turns[1].answers.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("still shows a prompt that only mentions the marker text later on", () => {
+    const turns = groupTurns([{ role: "user", content: raw(`why did ${MARKER} show up?`) }]);
+    expect(turns[0].user).not.toBeNull();
   });
 });

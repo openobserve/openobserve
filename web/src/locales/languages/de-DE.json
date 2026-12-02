@@ -38053,6 +38053,7 @@
       "copyMarkdown": "Als Markdown kopieren",
       "goToApp": "Zu OpenObserve wechseln",
       "goToChats": "Zu meinen Chats",
+      "hiddenSummary": "Einige Inhalte sind ausgeblendet",
       "live": "Live · letzte Änderung {time}",
       "loadFailed": "Dieser geteilte Chat konnte nicht geladen werden",
       "markdownYou": "Sie",
@@ -38284,6 +38285,9 @@
       "titleName": "{title}, Chats und Chat-Aktionen",
       "titleNameNeeds": "{title}, Chats und Chat-Aktionen, {count} weiterer Chat wartet auf Sie | {title}, Chats und Chat-Aktionen, {count} weitere Chats warten auf Sie",
       "titleNameAnswering": "{title}, Chats und Chat-Aktionen, {count} weiterer Chat antwortet gerade | {title}, Chats und Chat-Aktionen, {count} weitere Chats antworten gerade",
+      "titleChats": "{title}, Chats",
+      "titleChatsNeeds": "{title}, Chats, {count} weiterer Chat wartet auf Sie | {title}, Chats, {count} weitere Chats warten auf Sie",
+      "titleChatsAnswering": "{title}, Chats, {count} weiterer Chat antwortet gerade | {title}, Chats, {count} weitere Chats antworten gerade",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "Weitere Aktionen",

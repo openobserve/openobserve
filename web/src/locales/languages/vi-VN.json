@@ -37818,6 +37818,7 @@
       "copyMarkdown": "Sao chép dưới dạng Markdown",
       "goToApp": "Đi tới OpenObserve",
       "goToChats": "Đi tới cuộc trò chuyện của tôi",
+      "hiddenSummary": "Một số nội dung bị ẩn",
       "live": "Trực tiếp · thay đổi cuối {time}",
       "loadFailed": "Không thể tải cuộc trò chuyện được chia sẻ này",
       "markdownYou": "Bạn",
@@ -38045,6 +38046,9 @@
       "titleName": "{title}, cuộc trò chuyện và thao tác trò chuyện",
       "titleNameNeeds": "{title}, cuộc trò chuyện và thao tác trò chuyện, {count} cuộc trò chuyện khác cần bạn | {title}, cuộc trò chuyện và thao tác trò chuyện, {count} cuộc trò chuyện khác cần bạn",
       "titleNameAnswering": "{title}, cuộc trò chuyện và thao tác trò chuyện, {count} cuộc trò chuyện khác đang trả lời | {title}, cuộc trò chuyện và thao tác trò chuyện, {count} cuộc trò chuyện khác đang trả lời",
+      "titleChats": "{title}, cuộc trò chuyện",
+      "titleChatsNeeds": "{title}, cuộc trò chuyện, {count} cuộc trò chuyện khác cần bạn | {title}, cuộc trò chuyện, {count} cuộc trò chuyện khác cần bạn",
+      "titleChatsAnswering": "{title}, cuộc trò chuyện, {count} cuộc trò chuyện khác đang trả lời | {title}, cuộc trò chuyện, {count} cuộc trò chuyện khác đang trả lời",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "Thêm thao tác",

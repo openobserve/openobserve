@@ -38053,6 +38053,7 @@
       "copyMarkdown": "Markdown olarak kopyala",
       "goToApp": "OpenObserve'a git",
       "goToChats": "Sohbetlerime git",
+      "hiddenSummary": "Bazı içerikler gizlendi",
       "live": "Canlı · son değişiklik {time}",
       "loadFailed": "Bu paylaşılan sohbet yüklenemedi",
       "markdownYou": "Siz",
@@ -38284,6 +38285,9 @@
       "titleName": "{title}, sohbetler ve sohbet eylemleri",
       "titleNameNeeds": "{title}, sohbetler ve sohbet eylemleri, {count} başka sohbet sizi bekliyor | {title}, sohbetler ve sohbet eylemleri, {count} başka sohbet sizi bekliyor",
       "titleNameAnswering": "{title}, sohbetler ve sohbet eylemleri, {count} başka sohbet yanıtlıyor | {title}, sohbetler ve sohbet eylemleri, {count} başka sohbet yanıtlıyor",
+      "titleChats": "{title}, sohbetler",
+      "titleChatsNeeds": "{title}, sohbetler, {count} başka sohbet sizi bekliyor | {title}, sohbetler, {count} başka sohbet sizi bekliyor",
+      "titleChatsAnswering": "{title}, sohbetler, {count} başka sohbet yanıtlıyor | {title}, sohbetler, {count} başka sohbet yanıtlıyor",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "Diğer eylemler",

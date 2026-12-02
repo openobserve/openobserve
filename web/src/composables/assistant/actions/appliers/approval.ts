@@ -20,6 +20,7 @@ import { CONFIRM_TIMEOUT_MS, type ConfirmBody, type ConfirmResponse } from "@/se
 import type { ChatMessage } from "@/ts/interfaces/chat";
 
 import { approvalName, approvalToolEntity, approvalVerb } from "../../approvalAnatomy";
+import { approvalResumeOf, type ApprovalResume } from "../../approvalResume";
 import { ERROR_LEDGER } from "../../assistantErrors";
 import type {
   ActionLedgerEntry,
@@ -107,6 +108,8 @@ const MAYBE_APPLIED: ReadonlySet<ApprovalOutcome["state"]> = new Set([
 export interface ApprovalDetail {
   outcome: ApprovalOutcome;
   result?: ApprovalResult;
+  /** The turn that lets the agent go on after an approved write, sent only by the tab that decided. */
+  resume?: ApprovalResume;
 }
 
 /** Registers the `approval` applier; only the approvals runtime's dispatch reaches it. */
@@ -269,7 +272,8 @@ async function approvalApplier(
       ...(ledger.length && { ledger }),
     });
     refreshAlerts(session.org, card, decision, detail.outcome.state);
-    return { ok: true, detail };
+    const resume = decision.approved ? approvalResumeOf(response) : null;
+    return { ok: true, detail: resume ? { ...detail, resume } : detail };
   } catch (err) {
     const httpStatus = httpStatusOf(err);
     const deciding = httpStatus === 409 && refusalReasonOf(err) === APPROVAL_DECIDING;

@@ -28,6 +28,7 @@ import {
 } from "./actions/appliers/approval";
 import type { ActionResult, AssistantAction } from "./actions/types";
 import { approvalName, approvalToolEntity, approvalVerb } from "./approvalAnatomy";
+import type { ApprovalResume } from "./approvalResume";
 import type {
   ActionLedgerEntry,
   ApprovalDecision,
@@ -47,10 +48,11 @@ import type {
 } from "./assistantStore.types";
 import type { ConfirmationRequiredFrame, ConfirmationResolvedFrame } from "./frames";
 import type { CardHold, CardRef } from "./historyRecords";
+import type { RouteTarget } from "./actions/types";
 import { buildNavigationRoute } from "./navigationRoutes";
 import { approvalOf, expiryMsOf, type ApprovalBlockData } from "./reducer";
 import { runtimeHandle } from "./runtimeHandle";
-import { isTerminal } from "./turnStates";
+import { isRunning, isTerminal } from "./turnStates";
 
 /** o2-ai auto-denies an opencode permission or a CLI confirmation at 30 s; the card says so 5 s early. */
 export const PERMISSION_TTL_MS = 25_000;
@@ -66,6 +68,9 @@ export const UNCONFIRMED_REREAD_MS = 30_000;
 
 /** When a card another `/confirm` is deciding is re-read; the server holds that decision up to 120 s. */
 export const DECIDING_REREAD_MS = [2_000, 5_000, 15_000, 40_000, 70_000] as const;
+
+/** A resume refused as `turn_busy` goes once more when the running turn ends, or after this if no turn shows here. */
+export const RESUME_RETRY_MS = 15_000;
 
 /** A keydown this recent made the decision a keyboard one (`ai_approval_decided.input`). */
 const KEYBOARD_INPUT_MS = 1_000;
@@ -105,6 +110,14 @@ const ROUTE_ID_KEY: Record<string, string> = {
   dashboard: "dashboard_id",
   incident: "id",
 };
+
+interface ApprovalTargetRef {
+  type: string;
+  id?: string;
+  name?: string;
+  folder?: string;
+  tab?: string;
+}
 
 /** What the approvals runtime reads and calls; `runtime.ts` provides it, specs pass fakes. */
 export interface ApprovalsDeps {
@@ -296,11 +309,17 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
     const until = pending?.id === id ? pending.expiresAt : retryUntil;
     retries.delete(sid);
     deps.engine().approvalSending?.(sid);
+    let resume: ApprovalResume | undefined;
     const promise = deps
       .dispatch(sid, { kind: "approval", decision: wire, approvalId: id })
-      .then((result) => settle(sid, id, { wire, asked: decision, state, until }, result, card))
+      .then((result) => {
+        resume = result.ok ? (result.detail as ApprovalDetail | undefined)?.resume : undefined;
+        return settle(sid, id, { wire, asked: decision, state, until }, result, card);
+      })
       .then((result) => {
         if (result.status !== "failed") followUps.send(sid, id, decision, card, narrowed);
+        // A failed write resumes too, so the agent can say what happened.
+        if (resume) followUps.resume(sid, id, resume);
         return result;
       })
       .finally(() => inFlight.delete(key));
@@ -762,24 +781,38 @@ export function approvalNoun(card: Pick<ApprovalBlockData, "targets" | "tool">):
 export function approvalTargetHref(
   router: Pick<Router, "resolve">,
   org: string,
-  target: { type: string; id?: string; name?: string },
+  target: ApprovalTargetRef,
 ): string | null {
+  const route = approvalTargetRoute(org, target);
+  if (!route) return null;
+  try {
+    return router.resolve(route).href;
+  } catch {
+    return null;
+  }
+}
+
+/** The route a target's Open pushes, in the chat's org; a dashboard without a folder is in `default`, which its view route requires. */
+export function approvalTargetRoute(org: string, target: ApprovalTargetRef): RouteTarget | null {
   const key = ROUTE_ID_KEY[target.type];
   if (target.id && !key) return null;
   const link = buildNavigationRoute(
     {
       resource_type: target.type,
       action: "navigate_direct",
-      target: target.id ? { [key]: target.id, name: target.name ?? "" } : {},
+      target: target.id
+        ? {
+            [key]: target.id,
+            name: target.name ?? "",
+            ...(target.type === "dashboard" && { folder: target.folder || "default" }),
+            ...(target.type === "dashboard" && target.tab && { tab: target.tab }),
+          }
+        : {},
     },
     org,
   );
   if (!link) return null;
-  try {
-    return router.resolve(link.route).href;
-  } catch {
-    return null;
-  }
+  return { ...link.route, query: { ...link.route.query, ...(org && { org_identifier: org }) } };
 }
 
 /** The record of an approval id in a session's annotations, or `null` when it was never decided here. */
@@ -806,9 +839,12 @@ function createFollowUps(
     card: ApprovalBlockData,
     narrowed: boolean,
   ): void;
+  /** The approved write's follow-up turn, once per card, in the card's own chat. */
+  resume(sid: Sid, id: string, resume: ApprovalResume): void;
   dispose(): void;
 } {
   const waiting = new Set<() => void>();
+  const resumed = new Set<string>();
   const afterTurn = (sid: Sid, send: () => void) => {
     const idle = () => {
       const turn = sessionOf(sid)?.turn;
@@ -827,7 +863,42 @@ function createFollowUps(
     );
     waiting.add(stop);
   };
+  // The 409 came from a turn this tab may not run, so the retry waits for one to end here or for a fallback.
+  const afterBusyTurn = (sid: Sid, send: () => void) => {
+    let seen = false;
+    const fire = () => {
+      cancel();
+      if (sessionOf(sid)) send();
+    };
+    const timer = setTimeout(fire, RESUME_RETRY_MS);
+    const stop = watch(
+      () => sessionOf(sid)?.turn.state,
+      () => {
+        const turn = sessionOf(sid)?.turn;
+        if (turn && isRunning(turn)) seen = true;
+        else if (seen) fire();
+      },
+    );
+    const cancel = () => {
+      clearTimeout(timer);
+      stop();
+      waiting.delete(cancel);
+    };
+    waiting.add(cancel);
+  };
+  const sendResume = (sid: Sid, id: string, query: string, retried: boolean) =>
+    void deps
+      .resend(sid, snapshotOf(raw(query)), "continue", { replyToApproval: id })
+      .then((ended) => {
+        if (!retried && turnBusy(ended)) afterBusyTurn(sid, () => sendResume(sid, id, query, true));
+      })
+      .catch(() => undefined);
   return {
+    resume(sid, id, resume) {
+      if (resumed.has(resume.approvalId)) return;
+      resumed.add(resume.approvalId);
+      afterTurn(sid, () => sendResume(sid, id, resume.query, false));
+    },
     send(sid, id, decision, card, narrowed) {
       const text =
         narrowed && decision.approved
@@ -1038,6 +1109,13 @@ function extendRefusal(err: unknown): Exclude<BackgroundExtend, "extended"> {
   if (codes.includes("approval_expired") || response?.status === 404 || response?.status === 410)
     return "expired";
   return "failed";
+}
+
+// o2-ai's `turn_in_progress` 409 left the resume unspent, so one more send may start it.
+function turnBusy(ended: unknown): boolean {
+  const turn = ended as { state?: unknown; error?: { code?: unknown } } | null | undefined;
+  const refused = turn?.state === "refused" || turn?.state === "failed";
+  return refused && turn?.error?.code === "turn_busy";
 }
 
 function snapshotOf(text: string): ComposerSnapshot {

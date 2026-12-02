@@ -36,6 +36,7 @@ import {
   DELETE_TTL_MS,
   MAX_CARD_MS,
   PERMISSION_TTL_MS,
+  RESUME_RETRY_MS,
   UNCONFIRMED_REREAD_MS,
   approvalEntity,
   approvalHeading,
@@ -1251,5 +1252,110 @@ describe("useAssistantApprovals restore after a reload", () => {
     expect(session.pendingApproval).toBeNull();
     expect(outcome()).toBeUndefined();
     expect(env.confirm).not.toHaveBeenCalled();
+  });
+});
+
+describe("resuming the agent after an approved write", () => {
+  const CREATE: ConfirmationRequiredFrame = {
+    type: "confirmation_required",
+    id: "apr_8322fe27c073007f4499",
+    kind: "create",
+    operation: "CreateDashboard",
+    tool: "CreateDashboard",
+    message: "Create the Checkout dashboard?",
+    targets: [{ type: "dashboard", name: "Checkout" }],
+    args: {},
+  } as ConfirmationRequiredFrame;
+  const QUERY = "[o2-approval-result apr_8322fe27c073007f4499]";
+  const RESUME = { approval_id: "apr_8322fe27c073007f4499", query: QUERY };
+  const approve = { approved: true as const, scope: "once" as const };
+  const busy = { state: "refused", error: { code: "turn_busy" } };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    now = 1_760_000_000_000;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  async function settled() {
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it("sends the resume query once as the card's chat's next turn", async () => {
+    const { sid, env, approvals, resend } = setup(CREATE);
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await Promise.all([
+      approvals.decide(sid, approve, held(sid)),
+      approvals.decide(sid, approve, held(sid)),
+    ]);
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+    expect(resend).toHaveBeenCalledWith(
+      sid,
+      expect.objectContaining({ text: QUERY, chips: [] }),
+      "continue",
+      { replyToApproval: CREATE.id },
+    );
+  });
+
+  it("sends nothing when the answer offers no resume", async () => {
+    const { sid, env, approvals, resend } = setup(CREATE);
+    env.confirm.mockResolvedValue({ approved: true, status: "done" });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(resend).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing on a decline", async () => {
+    const { sid, env, approvals, resend } = setup(CREATE);
+    env.confirm.mockResolvedValue({ approved: false, resume: RESUME });
+    await approvals.decide(sid, { approved: false, reason: "deny" }, held(sid));
+    await settled();
+    expect(resend).not.toHaveBeenCalled();
+  });
+
+  it("waits for the running turn of the chat to end, then sends it", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    session.turn = { state: "responding.writing" };
+    env.confirm.mockResolvedValue({ approved: true, status: "failed", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(resend).not.toHaveBeenCalled();
+    session.turn = { state: "done", saved: "server" };
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a turn_busy refusal once, after the running turn ends", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    resend.mockResolvedValue(busy as never);
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+    session.turn = { state: "responding.writing" };
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+    session.turn = { state: "done", saved: "server" };
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(2);
+    session.turn = { state: "responding.writing" };
+    await settled();
+    session.turn = { state: "done", saved: "server" };
+    await vi.runAllTimersAsync();
+    expect(resend).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a turn_busy refusal after the fallback when no running turn shows in this tab", async () => {
+    const { sid, env, approvals, resend } = setup(CREATE);
+    resend.mockResolvedValue(busy as never);
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS);
+    expect(resend).toHaveBeenCalledTimes(2);
+    await vi.runAllTimersAsync();
+    expect(resend).toHaveBeenCalledTimes(2);
   });
 });

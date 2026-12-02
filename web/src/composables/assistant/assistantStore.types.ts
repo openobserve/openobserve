@@ -550,6 +550,8 @@ export interface HistoryRow {
   pendingApproval: boolean;
   /** How the server says the last turn ended; survives a reload, unlike the tab's session. */
   lastTurnEnd?: "done" | "stopped" | "failed" | null;
+  /** Ms the last turn ended, when the list payload says; the row's time falls back to `updatedAt`. */
+  lastTurnEndedAt?: number | null;
   share: ShareSummary | null;
   local: boolean;
   ephemeral: boolean;

@@ -183,7 +183,7 @@ const BACKGROUND_EXTENDS: u32 = 3;
 const CHECKABLE_STREAM_TYPES: [&str; 3] = ["logs", "metrics", "traces"];
 const DEFAULT_STREAM_TYPE: &str = "logs";
 // Steps that read no stream data; every other step is checked against the streams it names.
-const STREAMLESS_TOOLS: [&str; 18] = [
+const STREAMLESS_TOOLS: [&str; 21] = [
     "StreamList",
     "ListAlerts",
     "ListDashboards",
@@ -202,6 +202,9 @@ const STREAMLESS_TOOLS: [&str; 18] = [
     "ListGroups",
     "testFunction",
     "create_navigation",
+    "DeleteDashboard",
+    "MoveDashboard",
+    "MoveDashboards",
 ];
 // Streamless steps that list nothing; every other one lists objects no stream check covers.
 const UNLISTED_STREAMLESS_TOOLS: [&str; 2] = ["testFunction", "create_navigation"];
@@ -6600,6 +6603,20 @@ mod tests {
             Some(("metrics".to_string(), "cpu".to_string()))
         )));
         assert!(!steps.iter().any(|(id, _)| id.starts_with('l')));
+    }
+
+    #[test]
+    fn dashboard_deletes_and_moves_are_streamless_but_other_unplaced_reads_stay_so() {
+        let turns = vec![json!({"frames": [
+            {"type": "tool_call", "tool": "DeleteDashboard", "call_id": "d3", "context": {"dashboard_id": "x"}},
+            {"type": "tool_call", "tool": "MoveDashboard", "call_id": "d4"},
+            {"type": "tool_call", "tool": "MoveDashboards", "call_id": "d5"},
+            {"type": "tool_call", "tool": "PrometheusLabelValues", "call_id": "p1", "context": {"match[]": "x"}},
+            {"type": "tool_call", "tool": "DowntimeValues", "call_id": "p2", "context": {"request_body": {}}},
+            {"type": "tool_call", "tool": "GetDashboard", "call_id": "p3"},
+        ]})];
+        let ids: Vec<String> = step_streams(&turns).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, ["p1", "p2", "p3"]);
     }
 
     /// A stored session's events with `answer` as its last assistant text.

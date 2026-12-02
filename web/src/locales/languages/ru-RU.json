@@ -37818,6 +37818,7 @@
       "copyMarkdown": "Копировать как Markdown",
       "goToApp": "Перейти в OpenObserve",
       "goToChats": "Перейти к моим чатам",
+      "hiddenSummary": "Часть содержимого скрыта",
       "live": "В реальном времени · последнее изменение {time}",
       "loadFailed": "Не удалось загрузить этот общий чат",
       "markdownYou": "Вы",
@@ -38045,6 +38046,9 @@
       "titleName": "{title}, чаты и действия с чатами",
       "titleNameNeeds": "{title}, чаты и действия с чатами, ещё {count} чат требует вашего внимания | {title}, чаты и действия с чатами, ещё {count} чатов требуют вашего внимания",
       "titleNameAnswering": "{title}, чаты и действия с чатами, ещё {count} чат отвечает | {title}, чаты и действия с чатами, ещё {count} чатов отвечают",
+      "titleChats": "{title}, чаты",
+      "titleChatsNeeds": "{title}, чаты, ещё {count} чат требует вашего внимания | {title}, чаты, ещё {count} чатов требуют вашего внимания",
+      "titleChatsAnswering": "{title}, чаты, ещё {count} чат отвечает | {title}, чаты, ещё {count} чатов отвечают",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "Другие действия",

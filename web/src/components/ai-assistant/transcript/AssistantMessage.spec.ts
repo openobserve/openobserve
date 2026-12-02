@@ -21,12 +21,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 
+import { approvalOf } from "@/composables/assistant/reducer";
 import { shownTurns } from "@/composables/assistant/historyRecords";
 import { projectRecord, type StoredTurn } from "@/composables/assistant/record";
 import { parseChatDetail } from "@/services/assistant";
 import type { ChatMessage } from "@/ts/interfaces/chat";
 import { raw } from "@/types/i18n";
 
+import { assistantApprovalsHostKey } from "../approvals/approvals.types";
 import { fakeEvidence } from "../__tests__/fakeEvidence";
 import { fakeRouter } from "../__tests__/fakeAssistant";
 import AssistantMessage, {
@@ -408,7 +410,48 @@ describe("AssistantMessage", () => {
       ]),
     );
     expect(wrapper.find('[data-test="assistant-lead"]').exists()).toBe(false);
-    expect(wrapper.text()).toContain("I'll list your streams.");
+    expect(wrapper.text()).toContain("You have 47 streams.");
+  });
+
+  it("folds narration into the steps trail and shows only the final answer in the body", async () => {
+    const wrapper = mountMessage(
+      answer([
+        { type: "text", text: "I'll list your streams." },
+        { type: "tool_call", tool: "StreamList", call_id: "c1", stepState: "done" },
+        { type: "text", text: "Let me count **errors**." },
+        { type: "tool_call", tool: "SearchSQL", call_id: "c2", stepState: "done" },
+        { type: "text", text: "You have 47 streams." },
+      ]),
+    );
+    const body = wrapper.findAll('[data-test="assistant-block-text"]').map((item) => item.text());
+    expect(body).toEqual(["You have 47 streams."]);
+    expect(wrapper.find('[data-test="assistant-queries-narration"]').exists()).toBe(false);
+    await wrapper.get('[data-test="assistant-queries-line"]').trigger("click");
+    const folded = wrapper.findAll('[data-test="assistant-queries-narration"]');
+    expect(folded.map((item) => item.text())).toEqual([
+      "I'll list your streams.",
+      "Let me count errors.",
+    ]);
+  });
+
+  it("shows only the newest narration as one status line while the turn works", () => {
+    const wrapper = mountMessage(
+      answer([
+        { type: "text", text: "I'll list your streams." },
+        { type: "tool_call", tool: "StreamList", call_id: "c1", stepState: "done" },
+        { type: "text", text: "Let me count errors." },
+        { type: "tool_call", tool: "SearchSQL", call_id: "c2", stepState: "running" },
+      ]),
+      { live: true },
+    );
+    expect(wrapper.findAll('[data-test="assistant-block-text"]')).toHaveLength(0);
+    const lines = wrapper.findAll('[data-test="assistant-message-narration"]');
+    expect(lines.map((line) => line.text())).toEqual(["Let me count errors."]);
+    expect(
+      mountMessage(answer([{ type: "text", text: "Let me count errors." }]), { live: true })
+        .find('[data-test="assistant-message-narration"]')
+        .exists(),
+    ).toBe(false);
   });
 
   it("B-conversation-17: sets only the lead sentence in medium weight, never a callout's paragraph or the rest of the lead paragraph", () => {
@@ -742,8 +785,9 @@ describe("AssistantMessage", () => {
       expect(wrapper.find('[data-test="assistant-steps"]').exists()).toBe(false);
       const group = wrapper.get('[data-test="assistant-queries-group"]').element;
       const texts = wrapper.findAll('[data-test="assistant-block-text"]');
+      expect(texts.map((text) => text.text())).toEqual(["after"]);
       expect(
-        texts[1].element.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING,
+        texts[0].element.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     });
 
@@ -806,6 +850,69 @@ describe("AssistantMessage", () => {
       const cards = wrapper.findAll('[data-test="assistant-link-card"]');
       expect(cards).toHaveLength(1);
       expect(cards[0].attributes("data-source")).toBe("navigation");
+    });
+
+    describe("a dashboard the turn's approval created", () => {
+      const created = (id: string) =>
+        [
+          {
+            type: "approval",
+            approval: approvalOf({
+              type: "confirmation_required",
+              id: "c1",
+              tool: "CreateDashboard",
+              kind: "create",
+              targets: [{ type: "dashboard", name: "CreateDashboard" }],
+              args: { request_body: { title: "Home overview" } },
+            }),
+          },
+          {
+            type: "approval_result",
+            resolved: {
+              id: "c1",
+              approved: true,
+              recorded: true,
+              at: 1,
+              outcome: "approved",
+              items: [{ id, type: "dashboard", name: "Home overview", status: "done" }],
+            },
+          },
+        ] as NonNullable<ChatMessage["contentBlocks"]>;
+      const linkTo = (id: string) =>
+        ({
+          type: "link",
+          link: {
+            resourceType: "dashboard",
+            action: "navigate_direct",
+            target: { dashboard_id: id, folder: "default" },
+          },
+        }) as never;
+      const mountWith = (blocks: NonNullable<ChatMessage["contentBlocks"]>) => {
+        const evidence = fakeEvidence();
+        const host = { pendingId: () => null, currentUser: () => "ada" } as never;
+        return mount(AssistantMessage, {
+          props: { message: answer(blocks), turnId: "t1", turn: evidence.turn() },
+          attachTo: document.body,
+          global: {
+            plugins: [fakeRouter(routes)],
+            provide: { ...evidence.provide, [assistantApprovalsHostKey as symbol]: host },
+          },
+        });
+      };
+
+      it("renders one Open when the link names the object the approval created", async () => {
+        const wrapper = mountWith([...created("d1"), linkTo("d1")]);
+        await flushPromises();
+        expect(wrapper.findAll('[data-test="assistant-approval-result-open"]')).toHaveLength(1);
+        expect(wrapper.find('[data-test="assistant-link-card"]').exists()).toBe(false);
+      });
+
+      it("keeps a link to another dashboard, which no approval result opens", async () => {
+        const wrapper = mountWith([...created("d1"), linkTo("d2")]);
+        await flushPromises();
+        expect(wrapper.findAll('[data-test="assistant-approval-result-open"]')).toHaveLength(1);
+        expect(wrapper.findAll('[data-test="assistant-link-card"]')).toHaveLength(1);
+      });
     });
 
     it("renders a redacted link with the fixed label and no query, stream, window or Open", () => {

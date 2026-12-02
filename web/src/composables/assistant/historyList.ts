@@ -368,6 +368,9 @@ function serverRow(summary: ChatSummaryWire, ctx: HistoryCtx): HistoryRow {
     activeTurnId: summary.active_turn_id ?? null,
     pendingApproval: summary.pending_approval === true,
     lastTurnEnd: lastTurnEndOf(summary.last_turn_status),
+    lastTurnEndedAt: summary.last_turn_ended_at
+      ? Math.floor(summary.last_turn_ended_at / 1000)
+      : null,
     share: null,
     local: false,
     ephemeral: false,

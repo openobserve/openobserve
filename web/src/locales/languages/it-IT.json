@@ -38053,6 +38053,7 @@
       "copyMarkdown": "Copia come Markdown",
       "goToApp": "Vai a OpenObserve",
       "goToChats": "Vai alle mie chat",
+      "hiddenSummary": "Alcuni contenuti sono nascosti",
       "live": "Live · ultima modifica {time}",
       "loadFailed": "Impossibile caricare questa chat condivisa",
       "markdownYou": "Tu",
@@ -38284,6 +38285,9 @@
       "titleName": "{title}, chat e azioni della chat",
       "titleNameNeeds": "{title}, chat e azioni della chat, {count} altra chat richiede il tuo intervento | {title}, chat e azioni della chat, {count} altre chat richiedono il tuo intervento",
       "titleNameAnswering": "{title}, chat e azioni della chat, {count} altra chat sta rispondendo | {title}, chat e azioni della chat, {count} altre chat stanno rispondendo",
+      "titleChats": "{title}, chat",
+      "titleChatsNeeds": "{title}, chat, {count} altra chat richiede il tuo intervento | {title}, chat, {count} altre chat richiedono il tuo intervento",
+      "titleChatsAnswering": "{title}, chat, {count} altra chat sta rispondendo | {title}, chat, {count} altre chat stanno rispondendo",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "Altre azioni",

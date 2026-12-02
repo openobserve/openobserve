@@ -21,8 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :trigger-class="TOUCH_TARGET_CLASS"
     >
       <div class="flex min-w-0 flex-col gap-1.5">
-        <OText variant="label" as="p">{{ t("assistant.actions.heading") }}</OText>
-        <ul class="flex min-w-0 flex-col gap-1">
+        <ul class="flex min-w-0 flex-col gap-1" :aria-label="t('assistant.actions.heading')">
           <li
             v-for="entry in rows"
             :key="entry.id"

@@ -16,14 +16,17 @@
 /** The minimised chats' tab, the target a minimise flies into and a restore grows out of. */
 export const MINIMISED_TAB_SELECTOR = "[data-test='assistant-minimised-focus']";
 
-const MINIMISE_MS = 220;
-const RESTORE_MS = 300;
+const MINIMISE_MS = 280;
+const RESTORE_MS = 200;
 const FADE_MS = 120;
+const PULSE_MS = 600;
+const PULSE_REDUCED_MS = 300;
+const LANDING_TTL_MS = 1000;
 const EASE_IN = "cubic-bezier(0.55, 0, 1, 0.45)";
 const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 /** The tab's resting box in rem, used before the tab exists (the first minimise). */
-const TAB_REST_REM = { long: 3.5, short: 1, bottomInset: 6 };
+const TAB_REST_REM = { long: 3.5, short: 1.5, bottomInset: 6, lift: 0.5 };
 
 interface Box {
   left: number;
@@ -37,6 +40,9 @@ const restoreOrigins = new Map<string, Box>();
 
 // One flight per element: a new one finishes the old instead of stacking on it.
 const flights = new WeakMap<Element, Animation>();
+
+// Set when a flight lands, so only a chat that just flew in pulses the tab, never one loaded in.
+let landedAt = 0;
 
 export function prefersReducedMotion(): boolean {
   try {
@@ -55,12 +61,18 @@ export function tabBox(): Box {
   const tab = document.querySelector(MINIMISED_TAB_SELECTOR);
   if (tab) return boxOf(tab.getBoundingClientRect());
   const rem = 16;
-  const { long, short, bottomInset } = TAB_REST_REM;
+  const { long, short, bottomInset, lift } = TAB_REST_REM;
   const rtl = getComputedStyle(document.documentElement).direction === "rtl";
   const width = long * rem;
   const end = bottomInset * rem;
   const left = rtl ? end : window.innerWidth - end - width;
-  return { left, top: window.innerHeight - short * rem, width, height: short * rem };
+  return { left, top: window.innerHeight - (short + lift) * rem, width, height: short * rem };
+}
+
+function onScreen(box: Box): boolean {
+  const right = box.left + box.width;
+  const bottom = box.top + box.height;
+  return box.width > 0 && box.height > 0 && right > 0 && bottom > 0 && box.left < window.innerWidth;
 }
 
 // Moves and scales the element's own box onto the target's, from its centre.
@@ -98,6 +110,9 @@ async function settle(animation: Animation | null): Promise<void> {
 export async function flyIntoTab(el: HTMLElement): Promise<{ release: () => void }> {
   const from = boxOf(el.getBoundingClientRect());
   const reduced = prefersReducedMotion();
+  const target = tabBox();
+  // No tab on screen (nav hidden, narrow screen): shrink and fade where it stands.
+  const inPlace = !onScreen(target);
   const animation = fly(
     el,
     reduced
@@ -105,12 +120,17 @@ export async function flyIntoTab(el: HTMLElement): Promise<{ release: () => void
       : [
           { transform: "none", opacity: 1, borderRadius: "0.75rem" },
           { opacity: 0.9, offset: 0.6 },
-          { transform: towards(from, tabBox()), opacity: 0, borderRadius: "2rem" },
+          {
+            transform: inPlace ? "scale(0.9)" : towards(from, target),
+            opacity: 0,
+            borderRadius: "2rem",
+          },
         ],
     { duration: reduced ? FADE_MS : MINIMISE_MS, easing: EASE_IN, fill: "forwards" },
   );
   el.inert = true;
   await settle(animation);
+  landedAt = Date.now();
   return {
     release: () => {
       animation?.cancel();
@@ -136,25 +156,39 @@ export function growFromOrigin(sid: string, el: HTMLElement): void {
   if (!origin) return;
   const to = boxOf(el.getBoundingClientRect());
   const reduced = prefersReducedMotion();
+  const from = onScreen(origin) ? towards(to, origin) : "scale(0.9)";
   fly(
     el,
     reduced
       ? [{ opacity: 0 }, { opacity: 1 }]
       : [
-          { transform: towards(to, origin), opacity: 0, borderRadius: "2rem" },
+          { transform: from, opacity: 0, borderRadius: "2rem" },
           { transform: "none", opacity: 1, borderRadius: "0.75rem" },
         ],
     { duration: reduced ? FADE_MS : RESTORE_MS, easing: EASE_OUT },
   );
 }
 
-/** The tab's catch when a chat lands in it. */
-export function catchBounce(el: Element | null): void {
-  if (!(el instanceof HTMLElement) || prefersReducedMotion()) return;
-  fly(el, [{ transform: "scale(1)" }, { transform: "scale(1.15)" }, { transform: "scale(1)" }], {
-    duration: 250,
-    easing: EASE_OUT,
-  });
+/** The tab rings once when a chat just flew into it, and says so; one already minimised on load does not. */
+export function pulseTab(el: Element | null): boolean {
+  const landed = Date.now() - landedAt < LANDING_TTL_MS;
+  landedAt = 0;
+  if (!landed || !(el instanceof HTMLElement)) return false;
+  const reduced = prefersReducedMotion();
+  const ring = (share: number) =>
+    `color-mix(in srgb, var(--color-assistant-primary) ${share}%, transparent)`;
+  fly(
+    el,
+    reduced
+      ? [{ boxShadow: `0 0 0 0.25rem ${ring(70)}` }, { boxShadow: `0 0 0 0.25rem ${ring(0)}` }]
+      : [
+          { boxShadow: `0 0 0 0 ${ring(70)}`, transform: "scale(1)" },
+          { transform: "scale(1.08)", offset: 0.3 },
+          { boxShadow: `0 0 0 0.5rem ${ring(0)}`, transform: "scale(1)" },
+        ],
+    { duration: reduced ? PULSE_REDUCED_MS : PULSE_MS, easing: "ease-out" },
+  );
+  return true;
 }
 
 /** The count rolls in from the direction it moved. */

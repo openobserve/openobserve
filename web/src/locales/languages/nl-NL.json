@@ -38053,6 +38053,7 @@
       "copyMarkdown": "Kopiëren als Markdown",
       "goToApp": "Ga naar OpenObserve",
       "goToChats": "Ga naar mijn chats",
+      "hiddenSummary": "Sommige inhoud is verborgen",
       "live": "Live · laatste wijziging {time}",
       "loadFailed": "Deze gedeelde chat kon niet worden geladen",
       "markdownYou": "Jij",
@@ -38284,6 +38285,9 @@
       "titleName": "{title}, chats en chatacties",
       "titleNameNeeds": "{title}, chats en chatacties, {count} andere chat heeft je nodig | {title}, chats en chatacties, {count} andere chats hebben je nodig",
       "titleNameAnswering": "{title}, chats en chatacties, {count} andere chat is aan het antwoorden | {title}, chats en chatacties, {count} andere chats zijn aan het antwoorden",
+      "titleChats": "{title}, chats",
+      "titleChatsNeeds": "{title}, chats, {count} andere chat heeft je nodig | {title}, chats, {count} andere chats hebben je nodig",
+      "titleChatsAnswering": "{title}, chats, {count} andere chat is aan het antwoorden | {title}, chats, {count} andere chats zijn aan het antwoorden",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "Meer acties",

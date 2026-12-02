@@ -38053,6 +38053,7 @@
       "copyMarkdown": "Markdown としてコピー",
       "goToApp": "OpenObserve へ移動",
       "goToChats": "自分のチャットへ移動",
+      "hiddenSummary": "一部のコンテンツは非表示です",
       "live": "ライブ · 最終変更 {time}",
       "loadFailed": "この共有チャットを読み込めませんでした",
       "markdownYou": "あなた",
@@ -38284,6 +38285,9 @@
       "titleName": "{title}、チャットとチャット操作",
       "titleNameNeeds": "{title}、チャットとチャット操作、他 {count} 件のチャットが対応を待っています | {title}、チャットとチャット操作、他 {count} 件のチャットが対応を待っています",
       "titleNameAnswering": "{title}、チャットとチャット操作、他 {count} 件のチャットが回答中 | {title}、チャットとチャット操作、他 {count} 件のチャットが回答中",
+      "titleChats": "{title}、チャット",
+      "titleChatsNeeds": "{title}、チャット、他 {count} 件のチャットが対応を待っています | {title}、チャット、他 {count} 件のチャットが対応を待っています",
+      "titleChatsAnswering": "{title}、チャット、他 {count} 件のチャットが回答中 | {title}、チャット、他 {count} 件のチャットが回答中",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "その他の操作",

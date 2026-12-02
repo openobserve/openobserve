@@ -38053,6 +38053,7 @@
       "copyMarkdown": "复制为 Markdown",
       "goToApp": "前往 OpenObserve",
       "goToChats": "前往我的对话",
+      "hiddenSummary": "部分内容已隐藏",
       "live": "实时 · 最后更改 {time}",
       "loadFailed": "无法加载此共享对话",
       "markdownYou": "您",
@@ -38284,6 +38285,9 @@
       "titleName": "{title}，聊天和聊天操作",
       "titleNameNeeds": "{title}，聊天和聊天操作，还有 {count} 个聊天需要你 | {title}，聊天和聊天操作，还有 {count} 个聊天需要你",
       "titleNameAnswering": "{title}，聊天和聊天操作，还有 {count} 个聊天正在回答 | {title}，聊天和聊天操作，还有 {count} 个聊天正在回答",
+      "titleChats": "{title}，聊天",
+      "titleChatsNeeds": "{title}，聊天，还有 {count} 个聊天需要你 | {title}，聊天，还有 {count} 个聊天需要你",
+      "titleChatsAnswering": "{title}，聊天，还有 {count} 个聊天正在回答 | {title}，聊天，还有 {count} 个聊天正在回答",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "更多操作",

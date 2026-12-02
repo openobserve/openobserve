@@ -38053,6 +38053,7 @@
       "copyMarkdown": "Copier en Markdown",
       "goToApp": "Aller à OpenObserve",
       "goToChats": "Aller à mes conversations",
+      "hiddenSummary": "Certains contenus sont masqués",
       "live": "En direct · dernière modification {time}",
       "loadFailed": "Impossible de charger cette conversation partagée",
       "markdownYou": "Vous",
@@ -38284,6 +38285,9 @@
       "titleName": "{title}, conversations et actions de conversation",
       "titleNameNeeds": "{title}, conversations et actions de conversation, {count} autre conversation nécessite votre attention | {title}, conversations et actions de conversation, {count} autres conversations nécessitent votre attention",
       "titleNameAnswering": "{title}, conversations et actions de conversation, {count} autre conversation en cours de réponse | {title}, conversations et actions de conversation, {count} autres conversations en cours de réponse",
+      "titleChats": "{title}, conversations",
+      "titleChatsNeeds": "{title}, conversations, {count} autre conversation nécessite votre attention | {title}, conversations, {count} autres conversations nécessitent votre attention",
+      "titleChatsAnswering": "{title}, conversations, {count} autre conversation en cours de réponse | {title}, conversations, {count} autres conversations en cours de réponse",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "Plus d'actions",

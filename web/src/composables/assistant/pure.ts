@@ -75,6 +75,7 @@ export {
   projectRecord,
 } from "./record";
 export type { ProjectRecordOptions, RecordAudience, StoredTurn } from "./record";
+export { approvalResumeOf, isApprovalResumePrompt, type ApprovalResume } from "./approvalResume";
 export {
   DEFAULT_AGENT,
   agentIdOf,
@@ -187,6 +188,7 @@ export type {
   StepStateName,
   TrailGroup,
 } from "./evidence";
+export { narrationLine, narrationOf, rowNarration, type NarrationSplit } from "./narration";
 export type { QueryRun } from "./actions/appliers/query";
 export { approvalCardOf, canAlwaysAllow, recordedLedger } from "./actions/appliers/approval";
 export {
@@ -215,6 +217,7 @@ export {
   approvalNoun,
   approvalOutcomeOf,
   approvalTargetHref,
+  approvalTargetRoute,
   approvalVerbText,
   entityKeyOf,
   undoLimitsApply,
