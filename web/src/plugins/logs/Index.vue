@@ -2357,7 +2357,9 @@ export default defineComponent({
     const withFieldType = (
       fields: (DrillDownStreamField & { dataType?: string })[],
     ): DrillDownStreamField[] =>
-      fields.map((field) => ({ ...field, type: field.type || field.dataType || "" }));
+      fields
+        .filter((field) => typeof field?.name === "string")
+        .map((field) => ({ ...field, type: field.type || field.dataType || "" }));
 
     const drillDownFields = computed<DrillDownStreamField[]>(() => {
       if (drillDownMultiStream.value) {
@@ -2366,11 +2368,15 @@ export default defineComponent({
         )?.schema;
         if (own?.length > 0) return withFieldType(own);
       }
-      return withFieldType(
-        searchObj.data.stream.userDefinedSchema?.length > 0
-          ? searchObj.data.stream.userDefinedSchema
-          : searchObj.data.stream.selectedStreamFields,
+      const fields = searchObj.data.stream.selectedStreamFields ?? [];
+      // A defined schema is a list of names; only those fields are columns, the rest sit in _all.
+      const defined = new Set(
+        (searchObj.data.stream.userDefinedSchema ?? []).filter(
+          (name: unknown): name is string => typeof name === "string",
+        ),
       );
+      const definedFields = fields.filter((field: { name: string }) => defined.has(field.name));
+      return withFieldType(definedFields.length > 0 ? definedFields : fields);
     });
 
     const drillDownStreamSamples = computed<Record<string, unknown>[]>(() =>

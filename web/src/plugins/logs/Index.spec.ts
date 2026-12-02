@@ -1882,6 +1882,22 @@ describe("Logs Index", async () => {
       expect(wrapper.vm.drillDownAnalyzing).toBe(false);
     });
 
+    it("feeds a defined-schema stream's own fields by name, never the bare name list", async () => {
+      await enterDrillDown();
+      const { searchObj } = wrapper.vm;
+      searchObj.data.stream.selectedStreamFields = [
+        { name: "level", dataType: "Utf8" },
+        { name: "extra", dataType: "Utf8" },
+      ];
+      searchObj.data.stream.userDefinedSchema = ["level", "_timestamp"];
+      await flushPromises();
+
+      expect(dashboard().props("fields")).toEqual([
+        { name: "level", dataType: "Utf8", type: "Utf8" },
+      ]);
+      searchObj.data.stream.userDefinedSchema = [];
+    });
+
     it("renders Drill down fed by the current search", async () => {
       await enterDrillDown();
 
