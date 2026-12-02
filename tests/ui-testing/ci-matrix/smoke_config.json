@@ -69,9 +69,11 @@
   ],
   "core_shards": [
     "Alerts-Rules",
+    "Alerts-Destinations-Templates",
     "Alerts-Composite-Library",
     "Dashboards-Manage",
     "Logs-Search",
+    "Logs-Results",
     "Metrics",
     "Traces-Details",
     "Traces-Search",
