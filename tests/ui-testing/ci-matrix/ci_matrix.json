@@ -158,6 +158,7 @@
     "group": "Dashboards",
     "browser": "chrome",
     "run_files": [
+      "dashboard-chart-point-explorer.spec.js",
       "dashboard-create-alert.spec.js",
       "dashboard-general-setting.spec.js",
       "dashboard-layout-edit-mode.spec.js",
