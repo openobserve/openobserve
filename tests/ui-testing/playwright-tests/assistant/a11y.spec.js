@@ -351,6 +351,8 @@ test.describe("assistant accessibility", () => {
         return [...document.querySelectorAll("[data-assistant-root]")].flatMap((root) =>
           root
             .getAnimations({ subtree: true })
+            // Reduced motion clamps durations to 0.01ms and getAnimations can catch one before its next frame reaps it.
+            .filter((a) => !(a.effect?.getComputedTiming().activeDuration < 1))
             .filter((a) => !(a.transitionProperty && fade.test(a.transitionProperty)) && !fadesOnly(a))
             .map((a) => a.animationName ?? `${a.constructor.name}:${a.transitionProperty}`),
         );

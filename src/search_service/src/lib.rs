@@ -559,7 +559,7 @@ pub async fn search_multi(
                         .into_iter()
                         .filter_map(|hit| {
                             let rows = hit.as_array().map_or(1, |a| a.len());
-                            let (ret_val, err) = transform::apply_vrl_fn_checked(
+                            let (ret_val, err) = transform::apply_vrl_row_checked(
                                 &mut runtime,
                                 &config::meta::function::VRLResultResolver {
                                     program: program.program.clone(),
@@ -1064,7 +1064,6 @@ pub async fn search_partition_multi(
                 query_fn: req.query_fn.clone(),
                 streaming_output: req.streaming_output,
                 histogram_interval: req.histogram_interval,
-                sampling_ratio: None,
                 search_type: None,
                 timezone: None,
                 raw_streams: None,

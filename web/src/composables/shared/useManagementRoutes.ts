@@ -210,6 +210,15 @@ const useManagementRoutes = () => {
               : featureLockedLocation("aiToolsets", to),
         },
         {
+          // Memory is an assistant settings tab; old links land on it, gated like toolsets.
+          path: "ai_memory",
+          name: "aiMemory",
+          redirect: (to: any) =>
+            checkFeatureAccess("aiToolsets", buildFeatureGateContext()).allowed
+              ? { name: "assistantSettings", params: { tab: "memory" }, query: to.query }
+              : featureLockedLocation("aiToolsets", to),
+        },
+        {
           path: "pipeline_destinations",
           name: "pipelineDestinations",
           meta: {
@@ -293,6 +302,25 @@ const useManagementRoutes = () => {
           name: "license",
           component: () => import("@/components/settings/License.vue"),
           beforeEnter: withFeatureGate("license", routeGuard),
+        },
+        {
+          path: "secrets",
+          name: "secrets",
+          component: () => import("@/views/Secrets/SecretsPage.vue"),
+          meta: {
+            keepAlive: true,
+            titleKey: "secrets.title",
+          },
+          beforeEnter: withFeatureGate("secrets", routeGuard),
+        },
+        {
+          path: "secret_store_status",
+          name: "secretStoreStatus",
+          component: () => import("@/views/Secrets/SecretStoreStatusPage.vue"),
+          meta: {
+            titleKey: "secrets.rootStatus.title",
+          },
+          beforeEnter: withFeatureGate("secrets", routeGuard),
         },
       ],
     );

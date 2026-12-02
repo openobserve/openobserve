@@ -25,13 +25,17 @@ const DRAFT_PREFIX = "o2.assistant.draft:";
 /** What survives a reload; images stay in memory, only their count is kept for the notice (`00` §10.4). */
 export type DraftPayload = Pick<
   ComposerState,
-  "text" | "chips" | "timeOverride" | "removedPageKeys" | "homeStarter"
+  "text" | "chips" | "timeOverride" | "removedPageKeys" | "homeStarter" | "queuedParts"
 > & {
   imageCount?: number;
   /** The pending picker choice (`00` §10.4). */
   agentId?: AgentId;
   /** The chat never sent anything, so there is no history to read it back from. */
   unsent?: true;
+  /** A queued message that a running answer did not read: the steers it carries. */
+  steerIds?: string[];
+  /** The steer ledger only: messages posted into a running answer whose fate is not known yet. */
+  steering?: { id: string; text: string }[];
 };
 
 export interface DraftStoreOptions {
@@ -56,9 +60,22 @@ export function draftKey(userOrgKey: string, sid: Sid): string {
   return `${DRAFT_PREFIX}${userOrgKey}:${sid}`;
 }
 
-/** The key a chat's queued message is stored under, beside the chat's own draft. */
-export function queuedDraftSid(sid: Sid): Sid {
-  return `${sid}:queued`;
+/** Messages one chat queues at most while an answer runs (D11). */
+export const QUEUE_LIMIT = 5;
+
+/** The key a chat's queued message is stored under, beside the chat's own draft; the first keeps the one-message key. */
+export function queuedDraftSid(sid: Sid, index = 0): Sid {
+  return index === 0 ? `${sid}:queued` : `${sid}:queued:${index}`;
+}
+
+/** The key of a chat's steer ledger: steer ids already queued, removed or let go, and those still in flight. */
+export function steerLedgerSid(sid: Sid): Sid {
+  return `${sid}:steers`;
+}
+
+/** Every key a chat's queue may be stored under, one per place in it. */
+export function queuedDraftSids(sid: Sid): Sid[] {
+  return Array.from({ length: QUEUE_LIMIT }, (_, index) => queuedDraftSid(sid, index));
 }
 
 export function createDraftStore(options: DraftStoreOptions = {}): DraftStore {
@@ -170,6 +187,22 @@ function toPayload(draft: DraftPayload): DraftPayload {
       draft.imageCount > 0 && { imageCount: draft.imageCount }),
     ...(agentIdOf(draft.agentId) && { agentId: agentIdOf(draft.agentId)! }),
     ...(draft.unsent === true && { unsent: true }),
+    ...(Array.isArray(draft.queuedParts) &&
+      draft.queuedParts.length > 0 && {
+        queuedParts: draft.queuedParts.map((part) => ({
+          text: String(part?.text ?? ""),
+          ...(typeof part?.steerId === "string" && { steerId: part.steerId }),
+        })),
+      }),
+    ...(Array.isArray(draft.steerIds) &&
+      draft.steerIds.length > 0 && { steerIds: draft.steerIds.map(String) }),
+    ...(Array.isArray(draft.steering) &&
+      draft.steering.length > 0 && {
+        steering: draft.steering.map((steer) => ({
+          id: String(steer?.id ?? ""),
+          text: String(steer?.text ?? ""),
+        })),
+      }),
   };
 }
 
@@ -179,6 +212,8 @@ function isEmpty(draft: DraftPayload): boolean {
     draft.chips.length === 0 &&
     !draft.timeOverride &&
     draft.removedPageKeys.length === 0 &&
-    !draft.imageCount
+    !draft.imageCount &&
+    !draft.steerIds?.length &&
+    !draft.steering?.length
   );
 }

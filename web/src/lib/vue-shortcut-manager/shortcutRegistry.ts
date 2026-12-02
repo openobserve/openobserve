@@ -74,6 +74,7 @@ export interface ShortcutCapabilities {
   rbacEnabled: boolean;
   aiEnabled: boolean;
   downtimesEnabled: boolean;
+  cipherKeysEnabled: boolean;
   /** `useAssistantCapability().assistantCanChat`. */
   assistantCanChat: boolean;
 }
@@ -100,6 +101,7 @@ const onlineEvals = (c: ShortcutCapabilities) => enterpriseOrCloud(c) && c.onlin
 const modelPricing = (c: ShortcutCapabilities) => c.modelPricingEnabled;
 const rbac = (c: ShortcutCapabilities) => enterpriseOrCloud(c) && c.rbacEnabled;
 const downtimes = (c: ShortcutCapabilities) => enterpriseOrCloud(c) && c.downtimesEnabled;
+const cipherKeys = (c: ShortcutCapabilities) => enterprise(c) && c.cipherKeysEnabled;
 const assistantChat = (c: ShortcutCapabilities) => c.aiEnabled && c.assistantCanChat;
 const dictationReady = shallowRef(false);
 // Cluster-scoped admin surfaces only render inside the _meta org.
@@ -338,6 +340,12 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
         id: "assistantComposerSend",
         display: "enter",
         descriptionKey: "shortcuts.actions.assistantComposerSend",
+        visible: assistantChat,
+      },
+      {
+        id: "assistantComposerSendWindow",
+        display: "alt+enter",
+        descriptionKey: "shortcuts.actions.assistantComposerSendWindow",
         visible: assistantChat,
       },
       {
@@ -1174,7 +1182,7 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
   {
     pageKey: "shortcuts.pages.cipherKeys",
     scope: "cipher-keys",
-    visible: enterprise,
+    visible: cipherKeys,
     shortcuts: [
       { id: "cipherKeysRefresh", key: "r", descriptionKey: "shortcuts.actions.cipherKeysRefresh" },
     ],

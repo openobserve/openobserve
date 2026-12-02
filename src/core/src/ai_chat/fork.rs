@@ -451,6 +451,7 @@ where
             last_seq,
             first_at,
             last_at,
+            None,
         )
         .await
         .context("committing the copied events")?;
@@ -944,6 +945,29 @@ pub(crate) mod tests {
         assert_eq!(plan_resume(&events), Err(ResumeRefusal::ReportSubmitted));
     }
 
+    #[test]
+    fn a_toolset_call_does_not_refuse_the_resume() {
+        let mut s = Session {
+            events: three_steps(),
+        };
+        for (i, tool) in ["submit_search", "vendor_submit_report"]
+            .into_iter()
+            .enumerate()
+        {
+            s.tool(
+                "msg_a3",
+                &format!("prt_p{i}"),
+                tool,
+                "completed",
+                json!({"markdown": "## Root cause"}),
+                json!({}),
+                5_000,
+                5_001,
+            );
+        }
+        assert_eq!(plan_resume(&s.events).unwrap().cut_seq, THREE_STEPS_CUT);
+    }
+
     /// Nothing to resume when no step would be left before the cut.
     #[test]
     fn no_step_before_the_cut_is_nothing_to_resume() {
@@ -1270,6 +1294,7 @@ pub(crate) mod tests {
             new_seq: i64,
             first_event_at: i64,
             last_event_at: i64,
+            confirm_seq: Option<i64>,
         ) -> Result<bool> {
             self.calls.lock().push("advance");
             ai_chat_sessions::advance_watermark(
@@ -1281,6 +1306,7 @@ pub(crate) mod tests {
                 first_event_at,
                 last_event_at,
                 now_micros(),
+                confirm_seq,
             )
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))
@@ -1353,6 +1379,8 @@ pub(crate) mod tests {
             seed: None,
             search_text: None,
             branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         }
     }
 
@@ -1559,8 +1587,8 @@ pub(crate) mod tests {
         let events = crate::ai_chat::record_v2::tests::golden_events("v2_readtool.json");
         let fork = rewrite_ids(events.clone(), "fork-a");
         let (source, copy) = (
-            crate::ai_chat::projection::project(&events, ""),
-            crate::ai_chat::projection::project(&fork, ""),
+            crate::ai_chat::projection::project(&events, "", &Default::default()),
+            crate::ai_chat::projection::project(&fork, "", &Default::default()),
         );
         let id = |turns: &Value| {
             turns["turns"][0]["user_message_id"]

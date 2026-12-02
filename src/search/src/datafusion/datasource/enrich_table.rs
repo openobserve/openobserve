@@ -121,7 +121,6 @@ impl TableProvider for EnrichTable {
             None,
             self.timestamp_filter,
             &enrich_exec.schema(),
-            &[],
             enrich_exec,
             filter_projection,
         )?;

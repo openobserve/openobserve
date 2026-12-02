@@ -34,8 +34,6 @@ ent PUT /api/{org_id}/anomaly_detection/{config_id} | core anomaly_detection::up
 ent POST /api/{org_id}/anomaly_detection/{config_id}/detect | core anomaly_detection::detect_anomalies returns a serde_json::Value
 ent POST /api/{org_id}/anomaly_detection/{config_id}/train | core anomaly_detection::train_model returns a serde_json::Value
 cloud GET /api/{org_id}/aws-marketplace/activation-status | o2-enterprise build_activation_status_response returns a serde_json::Value
-all GET /api/{org_id}/cipher_keys | KeyListResponse lives in the enterprise-only cipher module; OSS publishes this op too
-all GET /api/{org_id}/cipher_keys/{key_name} | KeyGetResponse lives in the enterprise-only cipher module; OSS publishes this op too
 all DELETE /api/{org_id}/dashboards/{dashboard_id}/public_links/{link_id} | the handler answers serde_json::json!({deleted}) built in place
 all GET /api/{org_id}/db_monitoring/activity | the db_monitoring service assembles this body as a serde_json::Value
 all GET /api/{org_id}/db_monitoring/badges | the db_monitoring service assembles this body as a serde_json::Value
@@ -173,3 +171,17 @@ ent DELETE /api/{org_id}/security/allowlists/{list_id} | the handler answers ser
 ent DELETE /api/{org_id}/security/detections/{alert_id}/exceptions/{exception_id} | the handler answers serde_json::json!({deleted}) built in place
 ent DELETE /api/{org_id}/security/suppressions/{suppression_id} | the handler answers serde_json::json!({deleted}) built in place
 ent GET /api/{org_id}/security/sources/{stream_name}/schema | the handler answers the stream schema handler's body, which that route documents
+ent GET /api/{org_id}/ai_factory/overview | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/attribution | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/racks | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/racks/{rack} | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/hosts/{hostname} | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/gpus/{uuid} | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/workloads | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/workloads/{workload_id} | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/tenants | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/tenants/{tenant_id} | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/incidents/{incident_id}/impact | the AI Factory service assembles this body as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/settings | the AI Factory service assembles this body as a serde_json::Value
+ent PUT /api/{org_id}/ai_factory/settings | the AI Factory service validates and returns the settings document as a serde_json::Value
+ent GET /api/{org_id}/ai_factory/dashboards/{name} | the AI Factory dashboard is a stored dashboard definition served as a serde_json::Value

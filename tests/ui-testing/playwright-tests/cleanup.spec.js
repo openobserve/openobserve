@@ -44,7 +44,8 @@ test.describe("Pre-Test Cleanup", () => {
         /^destination\d{1,3}$/,    // destination4, destination44, destination444, etc.
         'wf_auto_dest_',           // Workflows v1 test destinations
         'wf_auto_',                // Workflows v1 generic test destinations
-        'pw_lib_dest_'             // alert-library.spec.js (Alert Library e2e destinations)
+        'pw_lib_dest_',            // alert-library.spec.js (Alert Library e2e destinations)
+        'e2e_alertlist_'           // dashboard-config-alert-list.spec.js (alert list panel destination)
       ],
       // Template prefixes to clean up
       [
@@ -73,7 +74,8 @@ test.describe("Pre-Test Cleanup", () => {
         'pw_lib_tmpl_'             // alert-library.spec.js (Alert Library e2e templates)
       ],
       // Folder prefixes to clean up
-      ['auto_', 'incident_e2e_folder_', 'E2E Incidents ', 'E2E Scheduled ', 'wf_auto_']
+      // e2e_alertlist_: dashboard-config-alert-list.spec.js (one alert folder per test)
+      ['auto_', 'incident_e2e_folder_', 'E2E Incidents ', 'E2E Scheduled ', 'wf_auto_', 'e2e_alertlist_']
       // NOTE: 4th arg (workflowPrefixes) defaults to ['wf_auto_'] inside completeCascadeCleanup;
       // STEP 5 there deletes workflows AFTER their linked alerts are removed (delete-protection).
     );
@@ -121,6 +123,11 @@ test.describe("Pre-Test Cleanup", () => {
 
     // Clean up all reports owned by automation user
     await pm.apiCleanup.cleanupReports();
+
+    // Report folders from the Reports specs; they stay empty once the reports above are gone.
+    await pm.apiCleanup.cleanupReportFolders(
+      ['test_folder_a_', 'test_folder_b_', 'test_special_chars_', 'test_folder_sched_', 'bulk_test_folder_', 'cancel_folder_']
+    ).catch(e => testLogger.warn(`Report folder cleanup incomplete: ${e.message}`));
 
     // Clean up all dashboards owned by automation user
     // This includes: Joins_Test_* (dashboard joins parallel tests), and other test dashboards
@@ -362,6 +369,7 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e_12647_dest_/,            // pipeline-preview-bounds.spec.js (#12647) destination stream
         /^e2e7030[a-z0-9]+-(alpha|beta)_dest$/, // pipeline-export.spec.js (#7030) destination streams
         /^e2e_10602_/,                 // logs-v040-limit-and-stream-list.spec.js (#10602)
+        /^e2e_logs_panel$/,            // dashboard-config-logs.spec.js seed stream (rows scoped by run_id, re-seeded each run)
         /^sanitylogstream_/,           // sanitylogstream_61hj, etc.
         /^test\d+$/,                   // test1, test2, test3, etc.
         /^stress_test/,                // stress_test*, stress_test_<runId>_w0, stress_test1, etc.

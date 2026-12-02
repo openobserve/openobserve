@@ -51,7 +51,9 @@ use super::{
     rca_turn::{self, RcaPrompt, RcaTurnError, TurnStarted},
 };
 use crate::ai_chat::{
-    rca_ledger::{RunTranscript, TranscriptAck, TranscriptSteer, decode_run},
+    rca_ledger::{
+        RunTranscript, TranscriptAck, TranscriptSteer, decode_run_with, run_tool_classes,
+    },
     read_committed_events,
 };
 
@@ -333,7 +335,7 @@ impl SteerDeps for LiveDeps {
             return Ok(None);
         };
         let events = read_committed_events(&session, -1).await?;
-        Ok(Some(decode_run(&events)))
+        Ok(Some(decode_run_with(&events, &run_tool_classes(run).await)))
     }
 
     async fn relay(
@@ -742,6 +744,7 @@ async fn relay(deps: &impl SteerDeps, row: &mut SteerRecord) {
     let body = SteerRelay {
         steer_id: row.steer_id.clone(),
         text: render_row(row),
+        turn_id: None,
     };
     // µs of the first `no_active_turn` answer; the retries end TURN_CONNECT_WINDOW_US after it.
     let mut first_no_turn: Option<i64> = None;
@@ -808,7 +811,12 @@ async fn relay(deps: &impl SteerDeps, row: &mut SteerRecord) {
                 reject(row, SteerStatusReason::Finalizing).await;
                 return;
             }
-            SteerRelayResult::OwnerUnavailable | SteerRelayResult::Unreachable => {
+            // o2-ai caps chat steers only, so an RCA relay never meets the limit.
+            SteerRelayResult::OwnerUnavailable
+            | SteerRelayResult::Unreachable
+            | SteerRelayResult::SteerLimit
+            | SteerRelayResult::Forbidden
+            | SteerRelayResult::NotFound => {
                 reject(row, SteerStatusReason::AgentUnreachable).await;
                 return;
             }
@@ -1497,7 +1505,7 @@ mod tests {
     use crate::{
         ai_chat::{
             rca_ledger::{
-                split_steers,
+                decode_run, split_steers,
                 tests::{H1, H2, ack, ask, hypothesis, user_message},
             },
             rca_thread::tests::{Session, T},

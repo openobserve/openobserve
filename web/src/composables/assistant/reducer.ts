@@ -15,6 +15,7 @@
 
 import type { ChatMessage, ContentBlock, NavigationAction, ToolCall } from "@/ts/interfaces/chat";
 import { UNAUTHORIZED_MESSAGE_KEY, isAuthError } from "@/utils/authErrors";
+import { previewOrRaw } from "@/utils/assistant/resultPreview";
 import { getDashboardEventType, type AiDashboardEvent } from "@/composables/useAiDashboardEvents";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 
@@ -36,6 +37,7 @@ import {
 } from "./evidence";
 import { contextUsedKeys } from "./frames";
 import { approvalToolEntity } from "./approvalAnatomy";
+import { vendorToolLabel } from "./vendorTools";
 import type {
   ApprovalKind,
   ApprovalResultItem,
@@ -116,6 +118,9 @@ const JSON_KINDS: ReadonlySet<string> = new Set(["string", "number", "boolean", 
 
 const DELETE_TOOL = /delete/i;
 
+// The server caps what it relays at 2,000 characters.
+const MAX_STEER_CHARS = 2_000;
+
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 // Until the server enforces a review step, a change made by one of these tools with no card before it is surfaced.
@@ -137,6 +142,7 @@ declare module "@/ts/interfaces/chat" {
     chartSeries?: ChartSeries;
     policy?: PolicyBlockData;
     consentNote?: ConsentNoteData;
+    steer?: SteerBlockData;
   }
 }
 
@@ -241,6 +247,14 @@ export interface ConsentNoteData {
   at: number;
 }
 
+/** A message the user added to the running turn, and whether a step read it. */
+export interface SteerBlockData {
+  id: string;
+  text: string;
+  /** `pending`: it reached the chat but no step read it, so the next answer may. */
+  state: "sent" | "read" | "unread" | "pending";
+}
+
 /** `live` and `replay` are the turn engine's and the record's phases; the legacy chat passes `stream`/`tailFlush`. */
 export type StreamPhase = "stream" | "tailFlush" | "live" | "replay";
 
@@ -266,6 +280,8 @@ export interface ReducerCtx {
   ) => NavigationAction | null;
   /** The card the session still waits on; a live frame equal to it is a redelivery. */
   pendingApprovalId?: string | null;
+  /** The org's toolsets by the name the agent uses, so a live toolset call reads as stored. */
+  toolsets?: ReadonlySet<string>;
 }
 
 export interface StreamState {
@@ -750,7 +766,8 @@ export function answerProgress(state: StreamState): { steps: number; partial: bo
 }
 
 // Today's frames go through the legacy cases as `stream`; tool steps are appended at once so a running step renders.
-function reduceTyped(state: StreamState, data: any, ctx: ReducerCtx): StreamEffect[] {
+function reduceTyped(state: StreamState, frame: any, ctx: ReducerCtx): StreamEffect[] {
+  const data = withVendorLabel(frame, ctx.toolsets);
   const extras = (state.extras ??= emptyExtras());
   const live: ReducerCtx = { ...ctx, isActive: true, phase: "stream" };
   switch (data?.type) {
@@ -764,6 +781,7 @@ function reduceTyped(state: StreamState, data: any, ctx: ReducerCtx): StreamEffe
       return typedComplete(state, data, extras);
     case "cancelled":
       interruptSteps(state);
+      settleSentSteers(state);
       state.halted = true;
       return [];
     case "permission_denied":
@@ -775,6 +793,10 @@ function reduceTyped(state: StreamState, data: any, ctx: ReducerCtx): StreamEffe
     case "follow_ups":
       typedFollowUps(state, data);
       return [];
+    case "steer":
+    case "steer_read":
+    case "steer_unread":
+      return typedSteer(state, data, live);
     case "confirmation_resolved":
       return typedResolved(state, data, ctx.phase);
     case "resource_changed":
@@ -797,6 +819,15 @@ function reduceTyped(state: StreamState, data: any, ctx: ReducerCtx): StreamEffe
     default:
       return reduceExtras(extras, data) ? [] : reduce(state, data, live);
   }
+}
+
+const VENDOR_FRAMES = new Set(["tool_call", "tool_result", "permission_denied"]);
+
+// o2-ai names a toolset's tool `<toolset>_<tool>`; the server stores it as `toolset · tool`.
+function withVendorLabel(data: any, toolsets: ReadonlySet<string> | undefined): any {
+  if (!VENDOR_FRAMES.has(data?.type) || typeof data.tool !== "string") return data;
+  const label = vendorToolLabel(data.tool, toolsets);
+  return label ? { ...data, tool: label } : data;
 }
 
 function reduceExtras(extras: StreamExtras, data: any): boolean {
@@ -870,7 +901,7 @@ function typedToolResult(
   };
   const callArgs = boundedArgs(data.call_args);
   if (callArgs) result.callArgs = callArgs;
-  const bounded = boundedResult(data.response);
+  const bounded = boundedResult(previewOrRaw(String(data.tool ?? ""), data.response));
   if (bounded) result.result = bounded;
   const callId = boundedId(data.call_id);
   const typed = boundedQuery(data.query, callId);
@@ -928,6 +959,7 @@ function typedError(state: StreamState, data: any, ctx: ReducerCtx): StreamEffec
   if (data.code === "persistence_failed") return [];
   state.textSegment = "";
   interruptSteps(state);
+  settleSentSteers(state);
   state.halted = true;
   // A replayed failure has no live turn to carry its outcome, so the block names the code (never the server text).
   if (ctx.phase === "replay") {
@@ -943,6 +975,7 @@ function typedComplete(state: StreamState, data: any, extras: StreamExtras): Str
   extras.compacted = data.compacted === true;
   state.textSegment = "";
   interruptSteps(state);
+  settleSentSteers(state);
   appendFooter(state, data, extras);
   return [];
 }
@@ -1110,6 +1143,54 @@ function typedFollowUps(state: StreamState, data: any): void {
     .slice(0, MAX_FOLLOW_UPS)
     .map((item: string) => item.slice(0, MAX_LINE_CHARS));
   if (followUps.length) appendBlock(state, { type: "follow_ups", followUps });
+}
+
+// A repeated `steer` (a tail replay) keeps the one block; once settled it moves to where the answer then was,
+// the place a reload puts it too, and never goes back to sent.
+function typedSteer(state: StreamState, data: any, ctx: ReducerCtx): StreamEffect[] {
+  const effects: StreamEffect[] = [];
+  const blocks = lastMessageOf(state)?.contentBlocks ?? [];
+  const find = (id: unknown) =>
+    blocks.findIndex((block) => block.type === "steer" && block.steer?.id === boundedId(id));
+  if (data.type === "steer") {
+    const id = boundedId(data.steer_id);
+    if (!id || find(id) >= 0) return effects;
+    const text = String(data.text ?? "").slice(0, MAX_STEER_CHARS);
+    finalizeTextBlock(state, ctx, effects);
+    appendBlock(state, { type: "steer", steer: { id, text, state: "sent" } });
+    return effects;
+  }
+  const marks: [unknown, SteerBlockData["state"]][] =
+    data.type === "steer_read"
+      ? [[data.steer_id, "read"]]
+      : [
+          ...listOf(data.steer_ids).map((id): [unknown, "unread"] => [id, "unread"]),
+          ...listOf(data.pending_ids).map((id): [unknown, "pending"] => [id, "pending"]),
+        ];
+  for (const [id, mark] of marks) {
+    const at = find(id);
+    const block = blocks[at];
+    // A replayed `pending` still turns read once a later snapshot shows a step read it.
+    const open =
+      block?.steer?.state === "sent" || (mark === "read" && block?.steer?.state === "pending");
+    if (!block?.steer || !open) continue;
+    finalizeTextBlock(state, ctx, effects);
+    blocks.splice(at, 1);
+    blocks.push(block);
+    block.steer.state = mark;
+  }
+  return effects;
+}
+
+// A steer still `sent` when the answer ends has no known fate, so it is unread and queued; the server
+// drops the queued copy if it did reach the agent.
+function settleSentSteers(state: StreamState): void {
+  for (const block of lastMessageOf(state)?.contentBlocks ?? [])
+    if (block.type === "steer" && block.steer?.state === "sent") block.steer.state = "unread";
+}
+
+function listOf(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
 }
 
 function typedResolved(state: StreamState, data: any, phase: StreamPhase): StreamEffect[] {

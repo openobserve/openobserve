@@ -22,6 +22,12 @@ use {
 };
 
 pub mod agent_signals;
+pub mod ai_factory;
+pub mod ai_memory;
+#[cfg(feature = "enterprise")]
+pub mod ai_memory_replication;
+#[cfg(feature = "enterprise")]
+pub mod ai_toolsets;
 pub mod alerts;
 pub mod authz;
 pub mod backfill;

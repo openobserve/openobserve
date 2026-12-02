@@ -25,6 +25,7 @@ import AssistantHomeTab from "./AssistantHomeTab.vue";
 const mocks = vi.hoisted(() => ({
   state: { value: "ai" as string },
   offReason: { value: null as string | null },
+  historyOnly: { value: false },
   lgUp: { value: true },
   query: {} as Record<string, string>,
   runtimeRead: vi.fn(),
@@ -40,10 +41,12 @@ vi.mock("./useAgentHomeState", async () => {
   const { computed, reactive: live } = await import("vue");
   const state = live(mocks.state);
   const off = live(mocks.offReason);
+  const historyOnly = live(mocks.historyOnly);
   return {
     useAgentHomeState: () => ({
       state: computed(() => state.value),
       offReason: computed(() => off.value),
+      historyOnly: computed(() => historyOnly.value),
     }),
   };
 });
@@ -99,16 +102,8 @@ vi.mock("@/components/ai-assistant/welcome/AssistantLauncher.vue", () => ({
 vi.mock("@/components/ai-assistant/welcome/AssistantNewChatBelow.vue", () => ({
   default: {
     name: "AssistantNewChatBelow",
-    emits: ["ask", "open-chat", "view-all"],
+    emits: ["ask", "open-chat"],
     template: '<div data-test="new-chat-below-stub" />',
-  },
-}));
-vi.mock("@/components/ai-assistant/history/AssistantChatSearch.vue", () => ({
-  default: {
-    name: "AssistantChatSearch",
-    props: ["open", "mode"],
-    emits: ["update:open"],
-    template: '<div data-test="chat-search-stub" :data-open="String(open)" :data-mode="mode" />',
   },
 }));
 vi.mock("./AgentHomeAskNote.vue", () => ({
@@ -136,6 +131,7 @@ describe("AssistantHomeTab", () => {
   beforeEach(() => {
     set(mocks.state, "ai");
     set(mocks.offReason, null);
+    set(mocks.historyOnly, false);
     set(mocks.lgUp, true);
     mocks.query = {};
     mocks.runtimeRead.mockReset();
@@ -182,14 +178,17 @@ describe("AssistantHomeTab", () => {
     }
   });
 
-  it("puts recent chats or the first-chat starter right under the Ask box, in its column", async () => {
+  it("puts the capability cards, then recent chats or the first-chat starter under the Ask box, with no chat search dialog", async () => {
     const wrapper = mountTab();
     await flushPromises();
     const below = wrapper.getComponent({ name: "AssistantNewChatBelow" });
     expect(below.classes()).toEqual(expect.arrayContaining(["mx-auto", "max-w-174"]));
+    const cards = wrapper.get('[data-test="assistant-capability-cards"]');
     expect(wrapper.get('[data-test="launcher-stub"]').element.nextElementSibling).toBe(
-      below.element,
+      cards.element,
     );
+    expect(cards.element.nextElementSibling).toBe(below.element);
+    expect(wrapper.findComponent({ name: "AssistantChatSearch" }).exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-home-examples"]').exists()).toBe(false);
     below.vm.$emit("ask", "What can you do?");
     expect(mocks.send).toHaveBeenCalledWith("What can you do?");
@@ -197,25 +196,6 @@ describe("AssistantHomeTab", () => {
     expect(mocks.push).toHaveBeenCalledWith(
       expect.objectContaining({ name: "assistant", params: { chatId: "s-1" } }),
     );
-  });
-
-  it("View all opens the chat search dialog on every screen size, keeping the page in place", async () => {
-    for (const wide of [true, false]) {
-      set(mocks.lgUp, wide);
-      const wrapper = mountTab();
-      await flushPromises();
-      const search = () => wrapper.get('[data-test="chat-search-stub"]');
-      expect(search().attributes("data-open")).toBe("false");
-      expect(search().attributes("data-mode")).toBe("rail");
-      wrapper.getComponent({ name: "AssistantNewChatBelow" }).vm.$emit("view-all");
-      await flushPromises();
-      expect(search().attributes("data-open")).toBe("true");
-      expect(wrapper.find('[data-test="assistant-home-tab"]').exists()).toBe(true);
-      wrapper.getComponent({ name: "AssistantChatSearch" }).vm.$emit("update:open", false);
-      await flushPromises();
-      expect(search().attributes("data-open")).toBe("false");
-      wrapper.unmount();
-    }
   });
 
   it("offers nothing under the box while the gate loads or when the agent cannot answer", async () => {
@@ -283,6 +263,16 @@ describe("AssistantHomeTab", () => {
     expect(wrapper.find('[data-test="chats-rail-stub"]').exists()).toBe(true);
   });
 
+  it("lists a read-only role's chats beside the note, with no Ask box", async () => {
+    set(mocks.state, "noai");
+    set(mocks.offReason, "no_permission");
+    set(mocks.historyOnly, true);
+    const wrapper = mountTab();
+    await vi.waitFor(() => expect(mocks.railMounted).toHaveBeenCalledTimes(1));
+    expect(wrapper.find('[data-test="ask-note-stub"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="launcher-stub"]').exists()).toBe(false);
+  });
+
   it("draws no chats rail and reads no chats on a phone, with no agent, on Open Source or while the gate loads", async () => {
     const cases: [state: string, wide: boolean][] = [
       ["ai", false],
@@ -312,7 +302,7 @@ describe("AssistantHomeTab", () => {
       );
       const ask = wrapper.get('[data-test="launcher-stub"]');
       expect(ask.element.previousElementSibling?.getAttribute("data-test")).toBe(
-        "agent-home-greeting",
+        "assistant-home-hero",
       );
       expect(ask.classes()).toEqual(expect.arrayContaining(["mx-auto", "w-full", "max-w-174"]));
       for (const pinned of ["sticky", "bottom-0", "mt-auto", "z-10", "from-surface-base"]) {
@@ -386,26 +376,39 @@ describe("AssistantHomeTab", () => {
     expect(order).toEqual(["agent-home-greeting", "launcher-stub"]);
   });
 
-  it("draws no capability cards under Ask and no dashboards section", async () => {
-    const wide = mountTab();
-    await flushPromises();
-    const ask = (w: ReturnType<typeof mountTab>) => w.get('[data-test="launcher-stub"]');
-    expect(ask(wide).exists()).toBe(true);
-    expect(wide.find(".capability-card").exists()).toBe(false);
-    expect(wide.find('[data-test="assistant-launcher-capabilities"]').exists()).toBe(false);
-    expect(wide.find('[data-test="agent-home-dashboards"]').exists()).toBe(false);
-    set(mocks.lgUp, false);
-    const phone = mountTab();
-    await flushPromises();
-    expect(ask(phone).exists()).toBe(true);
-  });
-
-  it("draws no decorative backdrop: no glow and no dot grid behind the page", async () => {
+  it("offers four capability cards that fill the Ask box with their prompt and agent, and no dashboards section", async () => {
     const wrapper = mountTab();
     await flushPromises();
-    expect(wrapper.find('[data-test="assistant-home-backdrop"]').exists()).toBe(false);
+    const cards = wrapper.findAll('[data-test^="assistant-capability-"][type="button"]');
+    expect(cards.map((card) => card.attributes("data-test"))).toEqual([
+      "assistant-capability-query",
+      "assistant-capability-incident",
+      "assistant-capability-dashboard",
+      "assistant-capability-alert",
+    ]);
+    await cards[1].trigger("click");
+    expect(mocks.fill).toHaveBeenCalledWith("Help me investigate an incident", "sre");
+    expect(wrapper.find('[data-test="agent-home-dashboards"]').exists()).toBe(false);
+    set(mocks.offReason, "budget");
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-capability-cards"]').exists()).toBe(false);
+  });
+
+  it("draws a soft brand glow and halo behind the hero, a tagline with the language chips, and no dot grid", async () => {
+    const wrapper = mountTab();
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-home-main"]').classes()).toContain("isolate");
+    for (const glow of ["assistant-home-hero-glow", "assistant-home-hero-halo"]) {
+      const layer = wrapper.get(`[data-test="${glow}"]`);
+      expect(layer.attributes("aria-hidden")).toBe("true");
+      expect(layer.classes()).toEqual(expect.arrayContaining(["-z-1", "pointer-events-none"]));
+    }
+    const tagline = wrapper.get('[data-test="assistant-home-tagline"]');
+    expect(tagline.findAll("code").map((chip) => chip.text())).toEqual(["SQL", "VRL", "PromQL"]);
+    expect(tagline.get('[data-test="assistant-home-tagline-product"]').classes()).toEqual(
+      expect.arrayContaining(["bg-gradient-brand-ribbon", "bg-clip-text", "text-transparent"]),
+    );
     expect(wrapper.find(".bg-dot-grid").exists()).toBe(false);
-    expect(wrapper.find(".bg-gradient-brand-ribbon.blur-3xl").exists()).toBe(false);
   });
 
   it("plays the staggered entrance on mount only, never under reduced motion, and not again after a kept-alive return", async () => {
@@ -416,7 +419,7 @@ describe("AssistantHomeTab", () => {
     });
     const host = mount(Host, { global: { plugins: [i18n, store] } });
     await flushPromises();
-    const greeting = () => host.get('[data-test="agent-home-greeting"]').classes();
+    const greeting = () => host.get('[data-test="assistant-home-hero"]').classes();
     expect(greeting()).toContain("motion-safe:animate-[assistant-fade-up_0.5s_ease-out_both]");
     expect(greeting().join(" ")).not.toMatch(/(^|\s)animate-/);
     host.vm.shown = false;

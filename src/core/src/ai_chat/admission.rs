@@ -54,11 +54,63 @@ pub enum AdmitError {
     /// Another turn holds the chat's lease.
     Busy,
     /// An active-turn cap is reached.
-    TurnLimit(TurnRefusal),
+    TurnLimit(TurnLimited),
     /// This turn id already ran.
     AlreadySubmitted,
     /// The session index or the lease backend failed.
     Unavailable(&'static str),
+    /// A person's turn on an AutoResolve run's session, which only the run itself continues.
+    RunSession,
+}
+
+/// What a person is told when they try to continue an AutoResolve run's session as a chat.
+pub const RUN_SESSION: &str = "This conversation is an AutoResolve run. Open the run in \
+                               Reliability > AutoResolve to follow it or answer it.";
+
+/// Agent types whose sessions a system runs on a person's behalf: stored under that person, but
+/// never listed, continued, shared, branched or cleared as their chat.
+///
+/// Background RCA runs are not here: they are owned by the org's SRE service account, so no
+/// person's chat list, turn, share or delete ever reaches them.
+pub const SYSTEM_SESSION_AGENT_TYPES: [&str; 1] = [AUTORESOLVE_AGENT_TYPE];
+
+/// Whether a session of `agent_type` is a system's run, not a person's chat.
+pub fn is_system_session(agent_type: &str) -> bool {
+    SYSTEM_SESSION_AGENT_TYPES.contains(&agent_type)
+}
+
+/// The registry key a turn's active-turn budget counts under: a system session's turns have
+/// their own, so runs never take a person's chat slots.
+fn turn_budget_key(owner: &str, agent_type: &str) -> String {
+    if is_system_session(agent_type) {
+        format!("{owner}#{agent_type}")
+    } else {
+        owner.to_string()
+    }
+}
+
+/// A system session is continued only by its own agent; a person's turn on it is refused.
+fn check_run_session(stored_agent_type: &str, agent_type: &str) -> Result<(), AdmitError> {
+    if is_system_session(stored_agent_type) && agent_type != stored_agent_type {
+        return Err(AdmitError::RunSession);
+    }
+    Ok(())
+}
+
+/// A cap's refusal and how many of the member's other chats wait on their own approval card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnLimited {
+    pub refusal: TurnRefusal,
+    pub waiting_approvals: usize,
+}
+
+impl From<TurnRefusal> for TurnLimited {
+    fn from(refusal: TurnRefusal) -> Self {
+        Self {
+            refusal,
+            waiting_approvals: 0,
+        }
+    }
 }
 
 /// Where a turn came from, past its user; the default is a turn with no browser behind it.
@@ -116,14 +168,19 @@ pub fn normalize_uuid(value: &str) -> Option<String> {
     is_uuid(value).then(|| value.to_ascii_lowercase())
 }
 
-/// A new chat's provisional title: the first line of its first prompt, bounded.
+/// A new chat's provisional title: the first line of its first prompt, bounded at a word break.
+/// No ellipsis is stored; the UI truncates only what does not fit.
 pub fn prompt_title(prompt: &str) -> Option<String> {
     let line = prompt.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let mut title: String = line.chars().take(PROMPT_TITLE_CHARS).collect();
-    if line.chars().count() > PROMPT_TITLE_CHARS {
-        title.push('…');
+    if line.chars().count() <= PROMPT_TITLE_CHARS {
+        return Some(line.to_string());
     }
-    Some(title)
+    let cut: String = line.chars().take(PROMPT_TITLE_CHARS).collect();
+    let title = match cut.rfind(char::is_whitespace) {
+        Some(at) if at > 0 => cut[..at].trim_end(),
+        _ => cut.as_str(),
+    };
+    Some(title.to_string())
 }
 
 /// A new session's first title: an RCA run's whole rendered prompt or an AutoResolve run's whole
@@ -183,7 +240,7 @@ pub async fn register_turn(
     user_id: &str,
     owner: TurnOwner<'_>,
     caps: TurnCaps,
-) -> Result<Registration, TurnRefusal> {
+) -> Result<Registration, TurnLimited> {
     let TurnKey {
         org_id,
         session_id,
@@ -198,7 +255,12 @@ pub async fn register_turn(
             Vec::new()
         });
     let waiting = waiting_chats(&cards, user_email);
-    registry::register_in_cluster(org_id, session_id, turn_id, user_id, owner, caps, &waiting).await
+    registry::register_in_cluster(org_id, session_id, turn_id, user_id, owner, caps, &waiting)
+        .await
+        .map_err(|refusal| TurnLimited {
+            refusal,
+            waiting_approvals: waiting_mine(&waiting, refusal.scope, session_id),
+        })
 }
 
 /// Whether the cluster runs only v2 nodes, which a chat's first hand-off and `agents[]` wait for.
@@ -233,7 +295,7 @@ pub async fn admit_signed_in_turn(
     let session_id = session_id.as_str();
     let turn_id = match turn_id {
         Some(id) => normalize_uuid(id).ok_or(AdmitError::InvalidSession("Invalid turn id"))?,
-        None => config::ider::uuid(),
+        None => config::ider::ksuid(),
     };
     let owner = resolve_owner(user_email).await?;
     // Another user's or a deleted chat is refused before anything is created or locked.
@@ -247,6 +309,7 @@ pub async fn admit_signed_in_turn(
         })?;
     if let Some(row) = existing {
         check_turn_owner(&row, &owner, user_email, trace_id)?;
+        check_run_session(&row.agent_type, agent_type)?;
     }
     let lease = acquire_lease(org_id, session_id, trace_id).await?;
     let turn_owner = TurnOwner {
@@ -258,7 +321,8 @@ pub async fn admit_signed_in_turn(
         session_id,
         turn_id: &turn_id,
     };
-    let registration = match register_turn(turn, user_email, &owner, turn_owner, caps).await {
+    let budget = turn_budget_key(&owner, agent_type);
+    let registration = match register_turn(turn, user_email, &budget, turn_owner, caps).await {
         Ok(registration) => registration,
         Err(refusal) => {
             lease.release().await;
@@ -268,7 +332,7 @@ pub async fn admit_signed_in_turn(
             log::warn!(
                 "[AI-CHAT] [trace_id:{trace_id}] {org_id}/{session_id} refused: {} \
                  active-turn limit reached",
-                refusal.scope
+                refusal.refusal.scope
             );
             return Err(AdmitError::TurnLimit(refusal));
         }
@@ -446,6 +510,19 @@ fn waiting_chats<'a>(
         .collect()
 }
 
+/// How many of the member's other chats wait on their own card; only a member-cap refusal says.
+fn waiting_mine(waiting: &[WaitingApproval<'_>], scope: &str, session_id: &str) -> usize {
+    if scope != "user" {
+        return 0;
+    }
+    waiting
+        .iter()
+        .filter(|w| w.mine && w.session_id != session_id)
+        .map(|w| w.session_id)
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+}
+
 /// A node at this build's own version is as new as this one, so unversioned dev builds pass.
 fn at_v2(version: &str, own: &str) -> bool {
     if version == own {
@@ -519,6 +596,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_run_itself_continues_an_autoresolve_session_on_its_own_budget() {
+        let run = AUTORESOLVE_AGENT_TYPE;
+        assert!(is_system_session(run));
+        // Background RCA runs belong to the SRE service account, never to a person.
+        assert!(!is_system_session(RCA_AGENT_TYPE) && !is_system_session("o2-ai"));
+        assert_eq!(check_run_session(run, "o2-ai"), Err(AdmitError::RunSession));
+        assert_eq!(
+            check_run_session(run, RCA_AGENT_TYPE),
+            Err(AdmitError::RunSession)
+        );
+        assert_eq!(check_run_session(run, run), Ok(()));
+        assert_eq!(check_run_session("o2-ai", "o2-ai"), Ok(()));
+        assert_eq!(turn_budget_key("u1", "o2-ai"), "u1");
+        assert_ne!(turn_budget_key("u1", run), "u1");
+    }
+
+    #[test]
+    fn a_member_refusal_counts_their_other_chats_waiting_on_a_card() {
+        let card = |session_id, mine| WaitingApproval { session_id, mine };
+        let waiting = [
+            card("s1", true),
+            card("s1", true),
+            card("s2", true),
+            card("s3", false),
+            card("now", true),
+        ];
+        assert_eq!(waiting_mine(&waiting, "user", "now"), 2);
+        assert_eq!(waiting_mine(&waiting, "org", "now"), 0);
+        assert_eq!(waiting_mine(&[], "user", "now"), 0);
+    }
+
+    #[test]
     fn prompt_titles_take_the_first_line_and_are_bounded() {
         assert_eq!(
             prompt_title("\n  why is p99 up?\nmore"),
@@ -527,8 +636,12 @@ mod tests {
         assert_eq!(prompt_title("   \n"), None);
         let long = "x".repeat(200);
         let title = prompt_title(&long).unwrap();
-        assert_eq!(title.chars().count(), PROMPT_TITLE_CHARS + 1);
-        assert!(title.ends_with('…'));
+        assert_eq!(title.chars().count(), PROMPT_TITLE_CHARS);
+        assert!(!title.ends_with('…'));
+        let words = "word ".repeat(40);
+        let title = prompt_title(&words).unwrap();
+        assert!(title.chars().count() <= PROMPT_TITLE_CHARS);
+        assert!(title.ends_with("word"));
     }
 
     /// A turn id is a hyphenated UUID in either case; anything else is refused.
@@ -549,8 +662,8 @@ mod tests {
             "adm_{}",
             infra::table::rca_runs::new_run_id().to_lowercase()
         );
-        let session_id = config::ider::uuid();
-        let turn_id = config::ider::uuid();
+        let session_id = config::ider::ksuid();
+        let turn_id = config::ider::ksuid();
         let turn = NewTurn {
             org_id: &org_id,
             session_id: &session_id,
@@ -579,7 +692,7 @@ mod tests {
             "adm_{}",
             infra::table::rca_runs::new_run_id().to_lowercase()
         );
-        let session_id = config::ider::uuid();
+        let session_id = config::ider::ksuid();
         let turn = |turn_id: &'static str, agent, handoff_from, agent_chosen| NewTurn {
             org_id: "",
             session_id: "",

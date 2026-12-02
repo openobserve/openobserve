@@ -22,6 +22,15 @@
         "resultMessage": "",
         "summary": {
           "count": 1
+        },
+        "result": {
+          "items": [
+            {
+              "name": "checkout-latency-old"
+            }
+          ],
+          "columns": ["name"],
+          "total": 1
         }
       },
       {

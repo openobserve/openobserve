@@ -23,7 +23,6 @@ use axum::{
 };
 use config::utils::time::now_micros;
 use infra::table::{
-    ai_chat_imports,
     ai_chat_sessions::{self, Model as ChatModel, NewBranch},
     ai_chat_turns::{self, Model as TurnRecord},
 };
@@ -80,7 +79,7 @@ pub struct BranchSource {
 
 /// Why the source cannot be cut at the requested answer.
 #[derive(Debug, PartialEq, Eq)]
-enum CutError {
+pub(super) enum CutError {
     UnknownTurn,
     UnknownVersion,
     NotFinished,
@@ -136,6 +135,9 @@ pub async fn branch(
         Ok(row) => row,
         Err(resp) => return resp,
     };
+    if let Err(resp) = super::chats::refuse_system_session(&row.agent_type) {
+        return resp;
+    }
     if let Some(new_id) = &req.session_id {
         match ai_chat_sessions::get(&org_id, new_id).await {
             Ok(Some(made)) => return retried(&made, &owner),
@@ -257,38 +259,28 @@ fn retried(made: &ChatModel, owner: &str) -> Response {
 }
 
 /// The source's turns as its owner reads them: the turns it carries first, then its own.
-async fn source_turns(row: &ChatModel) -> Result<Vec<Value>, Response> {
-    let own = load_turns(row, None).await?;
-    let own = attach_turn_status_at(row, own, None).await;
-    let mut turns = carried_turns(row).await?;
+pub(super) async fn source_turns(row: &ChatModel) -> Result<Vec<Value>, Response> {
+    let (mut turns, own) = carried_and_own_turns(row).await?;
     turns.extend(own);
     Ok(turns)
 }
 
-/// The turns a chat starts from: a fork's or branch's stored seed, or its import.
-async fn carried_turns(row: &ChatModel) -> Result<Vec<Value>, Response> {
-    if let Some(turns) = stored_seed(row) {
-        return Ok(turns);
-    }
-    // Only a chat that is no fork can have begun as an import.
-    if row.forked_from_share.is_some() {
-        return Ok(Vec::new());
-    }
-    match ai_chat_imports::turns_for_session(&row.org_id, &row.session_id).await {
-        Ok(Some(Value::Array(turns))) => Ok(turns),
-        Ok(_) => Ok(Vec::new()),
-        Err(e) => {
-            log::error!(
-                "[AI-CHAT] cannot read the import of {} to branch: {e}",
-                row.session_id
-            );
-            Err(unavailable())
-        }
-    }
+/// [`source_turns`] split into the turns the chat started from and the ones it produced.
+pub(super) async fn carried_and_own_turns(
+    row: &ChatModel,
+) -> Result<(Vec<Value>, Vec<Value>), Response> {
+    let own = load_turns(row, None).await?;
+    let own = attach_turn_status_at(row, own, None).await;
+    Ok((carried_turns(row), own))
+}
+
+/// The turns a chat starts from: a fork's, branch's or import's stored seed.
+fn carried_turns(row: &ChatModel) -> Vec<Value> {
+    stored_seed(row).unwrap_or_default()
 }
 
 /// `turns` through the answer of `turn_id` at `version`, every earlier answer at its newest.
-fn cut_at(
+pub(super) fn cut_at(
     turns: Vec<Value>,
     records: &[TurnRecord],
     turn_id: &str,
@@ -391,7 +383,7 @@ fn branch_title(source: &str) -> String {
     title
 }
 
-fn cut_error_response(e: CutError) -> Response {
+pub(super) fn cut_error_response(e: CutError) -> Response {
     match e {
         CutError::UnknownTurn => error::not_found("Unknown turn"),
         CutError::UnknownVersion => error::invalid_request("Unknown version of the turn"),
@@ -614,6 +606,8 @@ mod tests {
             seed: None,
             search_text: None,
             branched_from: branched_from.map(str::to_string),
+            import_client_id: None,
+            seen_turn_id: None,
         }
     }
 

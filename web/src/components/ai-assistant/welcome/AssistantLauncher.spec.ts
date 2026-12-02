@@ -660,14 +660,14 @@ describe("AssistantLauncher", () => {
       expect(wrapper.find('[data-test="assistant-launcher-loading"]').exists()).toBe(false);
     });
 
-    it("always starts a new chat, in the dock while it is open", async () => {
+    it("always starts a new chat on the page, even while the sidebar is open", async () => {
       const { wrapper, store } = setupOn({});
       store.state.shell.placement = { kind: "sidebar" };
       await flushPromises();
       await input(wrapper).setValue("why 5xx?");
       await input(wrapper).trigger("keydown", { key: "Enter" });
       expect(open).toHaveBeenCalledWith(
-        expect.objectContaining({ thread: "new", container: "sidebar", intent: "send" }),
+        expect.objectContaining({ thread: "new", container: "full", intent: "send" }),
       );
     });
 

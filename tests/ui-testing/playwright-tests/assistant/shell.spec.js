@@ -177,7 +177,7 @@ test.describe("assistant shell", () => {
   );
 
   test(
-    "Full page opens Home's AI tab in a new tab, whose bar lists Full page, Side and Floating in that order",
+    "Full page opens Home's AI tab in a new tab, whose bar lists Side and Floating, not the page it is in",
     { tag: ["@mock"] },
     async ({ page }) => {
       await gotoLogs(page);
@@ -200,7 +200,6 @@ test.describe("assistant shell", () => {
         .locator('[data-test^="assistant-shell-place-"]')
         .evaluateAll((els) => els.map((el) => el.getAttribute("data-test")));
       expect(places).toEqual([
-        "assistant-shell-place-full",
         "assistant-shell-place-sidebar",
         "assistant-shell-place-window",
       ]);

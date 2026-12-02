@@ -46,7 +46,9 @@
       "logs-field-value-rendering.spec.js",
       "logs-16987-visualize-sql-clauses.spec.js",
       "logs-16987-search-rerun-after-tab-and-histogram.spec.js",
-      "logs-17219-download-and-field-values.spec.js"
+      "logs-17219-download-and-field-values.spec.js",
+      "logs-17052-filter-bar.spec.js",
+      "logs-17052-display-and-streams.spec.js"
     ],
     "disabled": []
   },
@@ -72,7 +74,7 @@
       "alerts-529-list-search.spec.js",
       "alerts-15951-destination-auth-header.spec.js",
       "alerts-ent3430-template-bulk-delete-hidden-row.spec.js",
-      "alerts-16697-applies-to-server-reason.spec.js",
+      "alerts-template-kind-removal.spec.js",
       "alerts-834-835-promql-editor.spec.js"
     ],
     "disabled": []
@@ -230,7 +232,8 @@
       "logs-16223-recent-search-new-stream.spec.js",
       "logs-16952-url-nav.spec.js",
       "logs-16987-saved-view-share.spec.js",
-      "logs-16964-page-back-large-rows.spec.js"
+      "logs-16964-page-back-large-rows.spec.js",
+      "logs-17052-views-navigation.spec.js"
     ],
     "disabled": []
   },
@@ -317,7 +320,12 @@
       "synthetics-15060-full-text-on-hover.spec.js",
       "synthetics-ent2691-destination-delete-guard.spec.js",
       "synthetics-ent3140-run-detail-steps.spec.js",
-      "synthetics-16697-hidden-template-override.spec.js"
+      "synthetics-16697-hidden-template-override.spec.js",
+      "synthetics-16383-schedule-reopen.spec.js",
+      "synthetics-16181-cron-timezone.spec.js",
+      "synthetics-16308-location-provider.spec.js",
+      "synthetics-16327-run-detail-states.spec.js",
+      "synthetics-16493-list-cells.spec.js"
     ],
     "disabled": [],
     "synthetics_enabled": "true",

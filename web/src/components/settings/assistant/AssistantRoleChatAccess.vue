@@ -119,10 +119,4 @@ const access = useQuery(
     enabled: !!page.org.value && page.isAdmin.value && page.rbacEnabled.value,
   })),
 );
-
-function refresh() {
-  return access.refetch();
-}
-
-defineExpose({ refresh });
 </script>

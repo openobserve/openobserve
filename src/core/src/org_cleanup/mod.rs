@@ -1066,7 +1066,7 @@ async fn delete_org_workflow_rows<C: ConnectionTrait>(
 ) -> Result<Vec<String>, anyhow::Error> {
     use infra::{
         secrets::SecretOwnerKind,
-        table::{llm_secrets, workflow_http_trigger_requests, workflow_http_triggers},
+        table::{credential_values, workflow_http_trigger_requests, workflow_http_triggers},
     };
 
     let trigger_ids = workflow_http_triggers::list_by_org(db, org_id)
@@ -1076,8 +1076,12 @@ async fn delete_org_workflow_rows<C: ConnectionTrait>(
         .collect();
     workflow_http_trigger_requests::delete_by_org(db, org_id).await?;
     workflow_http_triggers::delete_by_org(db, org_id).await?;
-    llm_secrets::delete_by_org_owner_kind(db, org_id, SecretOwnerKind::WorkflowTrigger.as_str())
-        .await?;
+    credential_values::delete_by_org_owner_kind(
+        db,
+        org_id,
+        SecretOwnerKind::WorkflowTrigger.as_str(),
+    )
+    .await?;
     Ok(trigger_ids)
 }
 
@@ -1164,6 +1168,7 @@ async fn delete_org_offsets_and_caches(org_id: &str) -> Result<(), anyhow::Error
         format!("/compact/organization/{org_id}/"),
         format!("/service_graph/v4/offsets/{org_id}/"),
         format!("/db_monitoring/offsets/{org_id}/"),
+        format!("/ai_factory/offsets/{org_id}/"),
         format!(
             "{}/{org_id}/",
             crate::db::enrichment_table::ENRICHMENT_TABLE_SIZE_KEY
@@ -1253,12 +1258,12 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     crate::ai_chat::purge_org_replicas(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_replicas: {e}"))?;
-    infra::table::ai_access_requests::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_access_requests: {e}"))?;
     infra::table::ai_actions::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_actions: {e}"))?;
+    infra::table::ai_factory_jobs::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_factory_jobs: {e}"))?;
     infra::table::ai_grants::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_grants: {e}"))?;
@@ -1268,9 +1273,6 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     infra::table::ai_chat_feedback::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_feedback: {e}"))?;
-    infra::table::ai_chat_imports::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_imports: {e}"))?;
     infra::table::ai_approvals::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_approvals: {e}"))?;
@@ -1287,6 +1289,10 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     ai_chat_sessions::delete_by_org_except_repurging(org_id, repurge_since)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_sessions: {e}"))?;
+    // Last: every bump goes through a turn or chat row, so none can recreate a counter now.
+    infra::table::ai_chat_user_versions::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_user_versions: {e}"))?;
     Ok(())
 }
 
@@ -1300,7 +1306,7 @@ async fn delete_org_pipelines(org_id: &str) -> Result<(), anyhow::Error> {
             .map_err(|e| anyhow::anyhow!("step_delete_db_resources/pipeline {id}: {e}"))?;
     }
     // One delete takes any pipeline the listing missed; its triggers and jobs go at later steps.
-    for id in infra::pipeline::delete_by_org(org_id)
+    for id in crate::pipeline::db::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/pipelines: {e}"))?
     {
@@ -1317,18 +1323,63 @@ async fn delete_org_pipelines(org_id: &str) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+async fn delete_org_secret_store_rows(org_id: &str) -> Result<(), anyhow::Error> {
+    use infra::table::{
+        org_secret_consumers, org_secret_values, org_secrets, secret_aliases,
+        secret_backend_identities, secret_backends, secret_consumer_auth, secret_dependencies,
+        secret_identity_jobs, secret_refs, secret_store_job_markers,
+    };
+
+    // Values go first: the allowlist cache is keyed by policy_rev, which this teardown never bumps.
+    org_secret_values::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secret_values: {e}"))?;
+    org_secret_consumers::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secret_consumers: {e}"))?;
+    org_secrets::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secrets: {e}"))?;
+    secret_aliases::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_aliases: {e}"))?;
+    secret_identity_jobs::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_identity_jobs: {e}"))?;
+    secret_backend_identities::delete_manual_by_org_in(get_orm_client_rw().await, org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_backend_identities: {e}"))?;
+    secret_backends::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_backends: {e}"))?;
+    secret_consumer_auth::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_consumer_auth: {e}"))?;
+    secret_dependencies::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_dependencies: {e}"))?;
+    secret_refs::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_refs: {e}"))?;
+    secret_store_job_markers::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_store_job_markers: {e}"))?;
+    Ok(())
+}
+
 async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     #[cfg(feature = "cloud")]
     use infra::table::trial_quota_usage;
     use infra::table::{
-        alert_acks, alert_calibration, alert_incidents, alert_leases, anomaly_detection,
+        ai_memory, alert_acks, alert_calibration, alert_incidents, alert_leases, anomaly_detection,
         autoresolve, autoresolve_corrections, autoresolve_run_connections, autoresolve_runs,
-        autoresolve_steps, compactor_manual_jobs, distinct_values, external_alerts, gen_ai_agents,
-        incident_events, incident_integrations, llm_eval, llm_prompts, llm_secrets, oncall_teams,
-        online_eval_jobs, org_ai_toolsets, org_telephony, providers, query_history, ratelimit,
-        rca_runs, rca_steering, re_pattern, re_pattern_stream_map, rum_pa, score_configs, scorers,
-        search_queue, slack_alert_messages, slo, slo_backfill_jobs, slo_budget, slos, status_pages,
-        synthetics_agents, synthetics_checks, synthetics_environments, synthetics_locations,
+        autoresolve_steps, compactor_manual_jobs, credential_values, distinct_values,
+        external_alerts, gen_ai_agents, incident_events, incident_integrations, llm_eval,
+        llm_prompts, oncall_teams, online_eval_jobs, org_ai_toolsets, org_telephony, providers,
+        query_history, ratelimit, rca_runs, rca_steering, re_pattern, re_pattern_stream_map,
+        rum_pa, score_configs, scorers, search_queue, slack_alert_messages, slo, slo_backfill_jobs,
+        slo_budget, slos, status_pages, synthetics_agents, synthetics_checks,
+        synthetics_env_retired, synthetics_environments, synthetics_locations,
         synthetics_probe_tokens, synthetics_variables, timed_annotations, workflows,
     };
 
@@ -1457,12 +1508,23 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     providers::delete_all_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/providers: {e}"))?;
-    llm_secrets::delete_by_org(org_id)
+    // Before credential_values: a repair pass would otherwise re-seal a token row's owned value.
+    synthetics_probe_tokens::delete_by_org(org_id)
         .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/llm_secrets: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_probe_tokens: {e}"))?;
+    credential_values::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/credential_values: {e}"))?;
+    ai_memory::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_memory: {e}"))?;
     org_ai_toolsets::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_ai_toolsets: {e}"))?;
+    org_ai_toolsets::delete_tombstones_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_toolset_tombstones: {e}"))?;
+    delete_org_secret_store_rows(org_id).await?;
     delete_org_ai_assistant_resources(org_id).await?;
     // A queued write would re-insert the rows; other nodes' flushes refuse an inactive org.
     #[cfg(feature = "enterprise")]
@@ -1494,15 +1556,15 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     synthetics_checks::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics: {e}"))?;
-    synthetics_probe_tokens::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_probe_tokens: {e}"))?;
     synthetics_variables::delete_by_org(get_orm_client_rw().await, org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_variables: {e}"))?;
     synthetics_environments::delete_by_org(get_orm_client_rw().await, org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_environments: {e}"))?;
+    synthetics_env_retired::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_env_retired: {e}"))?;
     synthetics_agents::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_agents: {e}"))?;
@@ -1530,9 +1592,10 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     crate::db::workflows::evict_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/workflows_cache: {e}"))?;
-    status_pages::delete_by_org(org_id)
+    let cert_hostnames = status_pages::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/status_pages: {e}"))?;
+    crate::status_pages::emit_cert_changes(&cert_hostnames).await;
     // folders are safe to delete after dashboards, annotations, reports, and prompts are gone
     crate::db::folders::delete_by_org(org_id)
         .await
@@ -1590,10 +1653,6 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     trial_quota_usage::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/trial_quota_usage: {e}"))?;
-    #[cfg(feature = "cloud")]
-    infra::table::paid_overage_attribution::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/paid_overage_attribution: {e}"))?;
     // Through the db layer, not the table layer: it also evicts the token caches cluster-wide.
     crate::db::org_ingestion_tokens::delete_by_org(org_id)
         .await
@@ -2499,7 +2558,7 @@ mod tests {
     ];
 
     /// Every infra and db-layer source the org-deletion program touches, by path under `src/`.
-    const TEARDOWN_SOURCES: [(&str, &str); 92] = [
+    const TEARDOWN_SOURCES: [(&str, &str); 105] = [
         (
             "db/src/alerts/alert.rs",
             include_str!("../../../db/src/alerts/alert.rs"),
@@ -2661,12 +2720,16 @@ mod tests {
             include_str!("../../../infra/src/table/ai_chat_turns.rs"),
         ),
         (
+            "infra/src/table/ai_memory.rs",
+            include_str!("../../../infra/src/table/ai_memory.rs"),
+        ),
+        (
             "infra/src/table/alerts/mod.rs",
             include_str!("../../../infra/src/table/alerts/mod.rs"),
         ),
         (
-            "infra/src/table/anomaly_detection/config.rs",
-            include_str!("../../../infra/src/table/anomaly_detection/config.rs"),
+            "infra/src/table/anomaly_detection/config/mod.rs",
+            include_str!("../../../infra/src/table/anomaly_detection/config/mod.rs"),
         ),
         (
             "infra/src/table/anomaly_detection/models.rs",
@@ -2683,6 +2746,10 @@ mod tests {
         (
             "infra/src/table/compactor_manual_jobs.rs",
             include_str!("../../../infra/src/table/compactor_manual_jobs.rs"),
+        ),
+        (
+            "infra/src/table/credential_values.rs",
+            include_str!("../../../infra/src/table/credential_values.rs"),
         ),
         (
             "infra/src/table/dashboards.rs",
@@ -2709,8 +2776,8 @@ mod tests {
             include_str!("../../../infra/src/table/external_alerts.rs"),
         ),
         (
-            "infra/src/table/folders.rs",
-            include_str!("../../../infra/src/table/folders.rs"),
+            "infra/src/table/folders/mod.rs",
+            include_str!("../../../infra/src/table/folders/mod.rs"),
         ),
         (
             "infra/src/table/gen_ai_agents.rs",
@@ -2727,10 +2794,6 @@ mod tests {
         (
             "infra/src/table/llm_eval.rs",
             include_str!("../../../infra/src/table/llm_eval.rs"),
-        ),
-        (
-            "infra/src/table/llm_secrets.rs",
-            include_str!("../../../infra/src/table/llm_secrets.rs"),
         ),
         (
             "infra/src/table/mod.rs",
@@ -2769,6 +2832,18 @@ mod tests {
             include_str!("../../../infra/src/table/org_ingestion_tokens.rs"),
         ),
         (
+            "infra/src/table/org_secret_consumers.rs",
+            include_str!("../../../infra/src/table/org_secret_consumers.rs"),
+        ),
+        (
+            "infra/src/table/org_secret_values.rs",
+            include_str!("../../../infra/src/table/org_secret_values.rs"),
+        ),
+        (
+            "infra/src/table/org_secrets.rs",
+            include_str!("../../../infra/src/table/org_secrets.rs"),
+        ),
+        (
             "infra/src/table/org_storage_providers.rs",
             include_str!("../../../infra/src/table/org_storage_providers.rs"),
         ),
@@ -2793,6 +2868,38 @@ mod tests {
             include_str!("../../../infra/src/table/search_job/search_jobs.rs"),
         ),
         (
+            "infra/src/table/secret_aliases.rs",
+            include_str!("../../../infra/src/table/secret_aliases.rs"),
+        ),
+        (
+            "infra/src/table/secret_backend_identities.rs",
+            include_str!("../../../infra/src/table/secret_backend_identities.rs"),
+        ),
+        (
+            "infra/src/table/secret_backends.rs",
+            include_str!("../../../infra/src/table/secret_backends.rs"),
+        ),
+        (
+            "infra/src/table/secret_consumer_auth.rs",
+            include_str!("../../../infra/src/table/secret_consumer_auth.rs"),
+        ),
+        (
+            "infra/src/table/secret_dependencies.rs",
+            include_str!("../../../infra/src/table/secret_dependencies.rs"),
+        ),
+        (
+            "infra/src/table/secret_identity_jobs.rs",
+            include_str!("../../../infra/src/table/secret_identity_jobs.rs"),
+        ),
+        (
+            "infra/src/table/secret_refs.rs",
+            include_str!("../../../infra/src/table/secret_refs.rs"),
+        ),
+        (
+            "infra/src/table/secret_store_job_markers.rs",
+            include_str!("../../../infra/src/table/secret_store_job_markers.rs"),
+        ),
+        (
             "infra/src/table/short_urls.rs",
             include_str!("../../../infra/src/table/short_urls.rs"),
         ),
@@ -2809,8 +2916,12 @@ mod tests {
             include_str!("../../../infra/src/table/synthetics_agents.rs"),
         ),
         (
-            "infra/src/table/synthetics_checks.rs",
-            include_str!("../../../infra/src/table/synthetics_checks.rs"),
+            "infra/src/table/synthetics_checks/mod.rs",
+            include_str!("../../../infra/src/table/synthetics_checks/mod.rs"),
+        ),
+        (
+            "infra/src/table/synthetics_env_retired.rs",
+            include_str!("../../../infra/src/table/synthetics_env_retired.rs"),
         ),
         (
             "infra/src/table/synthetics_environments.rs",
@@ -5220,6 +5331,11 @@ mod tests {
         let shares = at("ai_chat_shares::delete_by_org(org_id)");
         assert!(turns < sessions && shares < sessions);
         assert!(at("crate::ai_chat::purge_org_replicas(org_id)") < turns.min(shares));
+        // A late turn writer bumps through its turn or chat row; with both gone it cannot.
+        assert!(
+            sessions < at("ai_chat_user_versions::delete_by_org(org_id)"),
+            "list counters go last"
+        );
     }
 
     #[test]
@@ -5277,6 +5393,11 @@ mod tests {
             fn_body(SOURCE, "delete_org_pipelines")
                 .contains("crate::pipeline::delete_listed_pipeline(p)"),
             "the pipeline teardown must delete the pipeline it listed"
+        );
+        assert!(
+            fn_body(SOURCE, "delete_org_pipelines")
+                .contains("crate::pipeline::db::delete_by_org(org_id)"),
+            "rows the listing missed must be evicted from every node's pipeline caches"
         );
         let body = fn_body(include_str!("../pipeline/mod.rs"), "delete_listed_pipeline");
         assert!(
@@ -5390,9 +5511,218 @@ mod tests {
         position_of("delete_org_service_rows(org_id)");
     }
 
+    const SECRET_STORE_TABLES: [&str; 10] = [
+        "org_secret_consumers",
+        "org_secret_values",
+        "org_secrets",
+        "secret_aliases",
+        "secret_backends",
+        "secret_consumer_auth",
+        "secret_dependencies",
+        "secret_identity_jobs",
+        "secret_refs",
+        "secret_store_job_markers",
+    ];
+
+    #[test]
+    fn test_db_resources_deletes_every_secret_store_table() {
+        let body = fn_body(SOURCE, "delete_org_secret_store_rows");
+        for table in SECRET_STORE_TABLES {
+            let call = format!("{table}::delete_by_org(org_id)");
+            assert!(
+                body.contains(&call),
+                "the store teardown never calls {call}"
+            );
+        }
+        assert!(body.contains("secret_backend_identities::delete_manual_by_org_in("));
+        position_of("delete_org_secret_store_rows(org_id)");
+    }
+
+    #[test]
+    fn test_store_teardown_drops_values_before_the_allowlist() {
+        let body = fn_body(SOURCE, "delete_org_secret_store_rows");
+        let at = |call: &str| body.find(call).unwrap_or_else(|| panic!("missing {call}"));
+        assert!(
+            at("org_secret_values::delete_by_org(") < at("org_secret_consumers::delete_by_org("),
+            "a resolve between the two deletes would pass a cached allowlist and read the value"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_store_teardown_removes_the_orgs_job_markers_only() {
+        use infra::table::{kv_store, secret_store_job_markers as markers};
+
+        if !meta_store().await {
+            return;
+        }
+        let conn = infra::db::get_orm_client_rw().await;
+        let org = format!("t_store_rows_{}", config::utils::time::now_micros());
+        let other = format!("{org}_other");
+        for o in [&org, &other] {
+            markers::insert_value_if_absent_in(conn, o, "prescan", 1, b"[]")
+                .await
+                .unwrap();
+            kv_store::set(o, "user_key", b"v").await.unwrap();
+        }
+
+        delete_org_secret_store_rows(&org).await.unwrap();
+
+        let marked = |o: String| async move {
+            markers::get_marker_in(infra::db::get_orm_client_rw().await, &o, "prescan")
+                .await
+                .unwrap()
+                .is_some()
+        };
+        assert!(!marked(org.clone()).await);
+        assert!(marked(other.clone()).await);
+        assert!(kv_store::get(&org, "user_key").await.unwrap().is_some());
+        delete_org_secret_store_rows(&other).await.unwrap();
+        for o in [&org, &other] {
+            kv_store::delete(o, "user_key").await.unwrap();
+        }
+    }
+
+    async fn seed_external_secret_backend(org: &str) -> String {
+        use infra::table::entity::{
+            secret_backend_identities, secret_backends, secret_identity_jobs,
+        };
+        use sea_orm::{ActiveModelTrait, Set};
+
+        let conn = get_orm_client_rw().await;
+        let id = config::ider::ksuid();
+        secret_backends::ActiveModel {
+            id: Set(id.clone()),
+            org_id: Set(org.into()),
+            kind: Set("aws_sm".into()),
+            name: Set("primary".into()),
+            config: Set("{}".into()),
+            path_prefixes: Set("[]".into()),
+            auth_mode: Set("mapped".into()),
+            state: Set("active".into()),
+            backend_rev: Set("b1".into()),
+            ttl_secs: Set(30),
+            stale_max_secs: Set(60),
+            created_by: Set("u".into()),
+            updated_by: Set("u".into()),
+            created_at: Set(1),
+            updated_at: Set(1),
+            ready_backend_rev: Set("b1".into()),
+            ready_identity_rev: Set("r1".into()),
+            ready_at: Set(1),
+            ..Default::default()
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+        for (provider, source) in [("aws_sm", "manual"), ("gcp_sm", "provisioned")] {
+            secret_backend_identities::ActiveModel {
+                org_id: Set(org.into()),
+                provider: Set(provider.into()),
+                principal: Set("principal".into()),
+                source: Set(source.into()),
+                state: Set("active".into()),
+                incarnation: Set(config::ider::ksuid()),
+                policy_hash: Set("hash".into()),
+                desired_gen: Set(1),
+                applied_gen: Set(1),
+                rotate_requested: Set(false),
+                created_by: Set("u".into()),
+                created_at: Set(1),
+                updated_at: Set(1),
+                ..Default::default()
+            }
+            .insert(conn)
+            .await
+            .unwrap();
+        }
+        secret_identity_jobs::ActiveModel {
+            id: Set(config::ider::ksuid()),
+            org_id: Set(org.into()),
+            provider: Set("aws_sm".into()),
+            r#gen: Set(1),
+            did: Set("verify".into()),
+            state: Set("done".into()),
+            attempts: Set(1),
+            requested_by: Set("u".into()),
+            created_at: Set(1),
+            updated_at: Set(1),
+            ..Default::default()
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn test_store_teardown_preserves_provisioned_identities_and_other_org() {
+        use infra::table::{secret_backend_identities, secret_backends, secret_identity_jobs};
+
+        if !meta_store().await {
+            return;
+        }
+        let conn = get_orm_client_rw().await;
+        let org = config::ider::ksuid();
+        let other = config::ider::ksuid();
+        let id = seed_external_secret_backend(&org).await;
+        let other_id = seed_external_secret_backend(&other).await;
+        delete_org_secret_store_rows(&org).await.unwrap();
+        for (tenant, backend, retained) in [(&org, &id, false), (&other, &other_id, true)] {
+            assert_eq!(
+                secret_backends::get_in(conn, tenant, backend)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                retained
+            );
+            assert_eq!(
+                secret_backends::get_ready_pass_in(conn, tenant, backend, "r1")
+                    .await
+                    .unwrap()
+                    .is_some(),
+                retained
+            );
+            assert_eq!(
+                secret_identity_jobs::list_in(conn, tenant, "aws_sm")
+                    .await
+                    .unwrap()
+                    .len(),
+                usize::from(retained)
+            );
+            assert_eq!(
+                secret_backend_identities::get_in(conn, tenant, "aws_sm")
+                    .await
+                    .unwrap()
+                    .is_some(),
+                retained
+            );
+            assert!(
+                secret_backend_identities::get_in(conn, tenant, "gcp_sm")
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        delete_org_secret_store_rows(&other).await.unwrap();
+        for tenant in [&org, &other] {
+            secret_backend_identities::delete_by_org(tenant)
+                .await
+                .unwrap();
+        }
+    }
+
     #[test]
     fn test_db_resources_deletes_query_history() {
         position_of("query_history::delete_by_org(org_id)");
+    }
+
+    #[test]
+    fn test_probe_tokens_are_deleted_before_their_owned_credential_rows() {
+        assert!(
+            position_of("synthetics_probe_tokens::delete_by_org(org_id)")
+                < position_of("credential_values::delete_by_org(org_id)"),
+            "a probe-token repair between the two deletes would strand an owned credential row"
+        );
     }
 
     #[test]
@@ -5416,7 +5746,8 @@ mod tests {
     #[test]
     fn test_the_dek_outlives_every_row_encrypted_under_it() {
         for call in [
-            "llm_secrets::delete_by_org(org_id)",
+            "ai_memory::delete_by_org(org_id)",
+            "credential_values::delete_by_org(org_id)",
             "org_ai_toolsets::delete_by_org(org_id)",
             "providers::delete_all_by_org(org_id)",
             "synthetics_checks::delete_by_org(org_id)",
@@ -5626,6 +5957,21 @@ mod tests {
                 "{child} must run before {parent}"
             );
         }
+    }
+
+    #[test]
+    fn test_ai_memory_revisions_go_before_their_memory() {
+        let (_, source) = TEARDOWN_SOURCES
+            .iter()
+            .find(|(path, _)| *path == "infra/src/table/ai_memory.rs")
+            .unwrap();
+        let body = fn_body(source, "delete_by_org");
+        let at = |table: &str| {
+            body.find(&format!("{table}::Entity::delete_many()"))
+                .unwrap_or_else(|| panic!("ai_memory::delete_by_org never deletes {table}"))
+        };
+        assert!(at("ai_memory_revisions") < at("ai_memory"));
+        position_of("ai_memory::delete_by_org(org_id)");
     }
 
     #[test]
@@ -6042,7 +6388,7 @@ mod tests {
             secrets::{self, SecretOwnerKind},
             table::{
                 entity::{
-                    llm_secrets, workflow_http_trigger_credentials as credentials,
+                    credential_values, workflow_http_trigger_credentials as credentials,
                     workflow_http_trigger_requests as requests, workflow_http_triggers as triggers,
                 },
                 workflow_http_trigger_requests::{self as ledger, NewHookRequest},
@@ -6160,9 +6506,9 @@ mod tests {
                     .count(db)
                     .await
                     .unwrap(),
-                llm_secrets::Entity::find()
-                    .filter(llm_secrets::Column::OrgId.eq(org))
-                    .filter(llm_secrets::Column::OwnerKind.eq("workflow_trigger"))
+                credential_values::Entity::find()
+                    .filter(credential_values::Column::OrgId.eq(org))
+                    .filter(credential_values::Column::OwnerKind.eq("workflow_trigger"))
                     .count(db)
                     .await
                     .unwrap(),

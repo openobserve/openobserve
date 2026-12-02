@@ -59,15 +59,15 @@ const TEST_INTERVAL: Duration = Duration::from_secs(10);
 const UNREACHABLE_RECHECK: Duration = Duration::from_secs(5);
 // Stands in for the id segment of a route; resolution never reads it.
 const PROBE_ID: &str = "00000000-0000-0000-0000-000000000000";
-const UNREACHABLE: &str = "O2 Assistant did not answer its health check";
-const NOT_READY: &str = "O2 Assistant answered its health check but is not ready";
-const CHAT_UNREACHABLE: &str = "O2 Assistant did not answer a chat request";
-const ROUND_TRIP_FAILED: &str = "O2 Assistant answered its health check but not a request";
-const ROUND_TRIP_REFUSED: &str = "O2 Assistant refused the credentials of this request";
-const ROUND_TRIP_REJECTED: &str = "O2 Assistant rejected this request";
+const UNREACHABLE: &str = "Autobot did not answer its health check";
+const NOT_READY: &str = "Autobot answered its health check but is not ready";
+const CHAT_UNREACHABLE: &str = "Autobot did not answer a chat request";
+const ROUND_TRIP_FAILED: &str = "Autobot answered its health check but not a request";
+const ROUND_TRIP_REFUSED: &str = "Autobot refused the credentials of this request";
+const ROUND_TRIP_REJECTED: &str = "Autobot rejected this request";
 const TURN_VERSIONS_CAPABILITY: &str = "turn_versions";
-const SERVER_REFUSED: &str = "O2 Assistant refused this server's internal secret";
-const NOT_CONFIGURED: &str = "O2 Assistant is not configured on this server";
+const SERVER_REFUSED: &str = "Autobot refused this server's internal secret";
+const NOT_CONFIGURED: &str = "Autobot is not configured on this server";
 // An older o2-ai lists the judge; it only scores answers and nobody talks to it.
 const JUDGE_AGENT_TYPE: &str = "o2-ai-judge";
 
@@ -92,6 +92,8 @@ pub struct Capabilities {
     pub can_write: bool,
     pub can_share: bool,
     pub can_read_shares: bool,
+    /// `GET /ai/chats`: a role that cannot chat may still read its own chats.
+    pub can_read_history: bool,
     pub persistence: bool,
     pub public_links: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -129,6 +131,8 @@ pub struct Capabilities {
     /// The org's data-sharing level; the client leaves row, cell and span chips out below `raw`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_sharing_level: Option<String>,
+    /// `GET /ai/events` streams chat-list changes; off, the client polls the list.
+    pub live_sync: bool,
 }
 
 impl Capabilities {
@@ -150,6 +154,7 @@ impl Capabilities {
             can_write: permissions.write,
             can_share: permissions.share,
             can_read_shares: permissions.read_shares,
+            can_read_history: permissions.history,
             persistence: settings.persistence,
             public_links: settings.public_links,
             retention_days: settings.retention_days,
@@ -169,6 +174,7 @@ impl Capabilities {
             approval_extend_budgets: facts.approval_extend_budgets,
             gate: None,
             data_sharing_level: None,
+            live_sync: false,
         }
     }
 
@@ -511,6 +517,7 @@ struct Permissions {
     share: bool,
     read_shares: bool,
     toolsets: bool,
+    history: bool,
 }
 
 /// The route each `can_*` stands for; its own `RoutePermission` decides, so they cannot drift.
@@ -521,6 +528,7 @@ enum Probe {
     Share,
     ReadShares,
     Toolsets,
+    History,
 }
 
 impl Probe {
@@ -531,6 +539,7 @@ impl Probe {
             Probe::Share => (&["ai", "chats", PROBE_ID, "shares"], "POST"),
             Probe::ReadShares => (&["ai", "shared", PROBE_ID], "GET"),
             Probe::Toolsets => (&["ai", "toolsets"], "GET"),
+            Probe::History => (&["ai", "chats"], "GET"),
         };
         let path: Vec<&str> = std::iter::once(org_id)
             .chain(segments.iter().copied())
@@ -568,7 +577,7 @@ impl Settings {
     context_path = "/api",
     tag = "AI",
     operation_id = "GetAiCapabilities",
-    summary = "What the caller may do with the assistant",
+    summary = "What the caller may do with Autobot",
     description = "Every org member may read it. `can_*` are the caller's permissions on the \
                    routes they describe (chat, approve an action, share, read a share), \
                    evaluated by the same permission check those routes use. `health` comes \
@@ -611,8 +620,11 @@ pub async fn get_capabilities(
     } else {
         Vec::new()
     };
-    let capabilities = Capabilities::new(health, permissions, Settings::from_config(), toolsets)
+    let settings = Settings::from_config();
+    let live_sync = settings.persistence && super::events::disabled_reason().await.is_none();
+    let mut capabilities = Capabilities::new(health, permissions, settings, toolsets)
         .with_data_level(org_ai.data_sharing_level);
+    capabilities.live_sync = live_sync;
     let capabilities = if openobserve_core::ai_chat::admission::v2_gate_open().await {
         capabilities
     } else {
@@ -632,7 +644,7 @@ pub async fn get_capabilities(
     context_path = "/api",
     tag = "AI",
     operation_id = "TestAiCapabilities",
-    summary = "Check that the assistant answers",
+    summary = "Check that Autobot answers",
     description = "Org admins and root only. Runs o2-ai's health check and one discovery round \
                    trip, bypassing the health cache and refreshing it. Creates no chat and \
                    spends no credit. At most one test per organization and one per user every \
@@ -652,7 +664,7 @@ pub async fn test_capabilities(
     headers: HeaderMap,
 ) -> Response {
     if !is_org_admin(&org_id, &user_email.user_id).await {
-        return error::permission_denied("Only organization administrators can test the assistant");
+        return error::permission_denied("Only organization administrators can test Autobot");
     }
     let admitted = admit_test(
         &mut LAST_TEST.lock().unwrap(),
@@ -663,7 +675,7 @@ pub async fn test_capabilities(
     if let Err(wait) = admitted {
         return AiErrorEnvelope::new(
             AiErrorCode::RateLimited,
-            "The assistant was tested moments ago; please wait",
+            "Autobot was tested moments ago; please wait",
         )
         .retry_after(Some(wait.as_secs().max(1)))
         .into_response();
@@ -775,6 +787,7 @@ where
         share: can(Probe::Share).await,
         read_shares: can(Probe::ReadShares).await,
         toolsets: can(Probe::Toolsets).await,
+        history: can(Probe::History).await,
     }
 }
 
@@ -1251,20 +1264,22 @@ mod tests {
     #[tokio::test]
     async fn each_can_flag_is_the_permission_of_the_route_it_describes() {
         let expected = [
-            (Role::Admin, [true, true, true, true, true]),
-            (Role::Editor, [true, true, false, false, true]),
-            (Role::Viewer, [false, false, false, false, true]),
+            (Role::Admin, [true, true, true, true, true, true]),
+            (Role::Editor, [true, true, false, false, true, true]),
+            // A Viewer cannot chat but still reads its own chats.
+            (Role::Viewer, [false, false, false, false, true, true]),
             // Every member reaches the toolsets list; it holds only the toolsets each may list.
-            (Role::User, [false, false, false, false, true]),
-            (Role::Custom, [true, true, false, true, true]),
+            (Role::User, [false, false, false, false, true, false]),
+            (Role::Custom, [true, true, false, true, true, false]),
         ];
-        for (role, [chat, write, share, read_shares, toolsets]) in expected {
+        for (role, [chat, write, share, read_shares, toolsets, history]) in expected {
             let want = Permissions {
                 chat,
                 write,
                 share,
                 read_shares,
                 toolsets,
+                history,
             };
             assert_eq!(permissions(role).await, want, "{role:?}");
         }
@@ -1292,6 +1307,7 @@ mod tests {
                 resolved(&[ORG, "ai", "chats", "s1", "shares"], "POST"),
                 resolved(&[ORG, "ai", "shared", "tok"], "GET"),
                 resolved(&[ORG, "ai", "toolsets"], "GET"),
+                resolved(&[ORG, "ai", "chats"], "GET"),
             ]
         );
         assert_eq!(resolved(&[ORG, "ai", "chat_stream"], "POST").1, "PUT");

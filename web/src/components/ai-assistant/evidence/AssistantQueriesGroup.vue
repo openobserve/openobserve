@@ -15,27 +15,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <section
-    v-if="steps.length || $slots['line-end']"
+    v-if="section === 'trail' ? trailShown : steps.length || $slots['line-end']"
     ref="root"
-    :role="steps.length ? 'group' : undefined"
-    :aria-label="steps.length ? lineText : undefined"
+    :role="trailShown ? 'group' : undefined"
+    :aria-label="trailShown ? lineText : undefined"
     class="flex min-w-0 flex-col gap-1"
     data-test="assistant-queries-group"
   >
     <div
       class="text-text-secondary flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5"
     >
-      <OText v-if="hidden && steps.length" variant="meta" as="p" data-test="assistant-trail-hidden">
+      <OText v-if="hidden && trailShown" variant="meta" as="p" data-test="assistant-trail-hidden">
         {{ lineText }}
       </OText>
-      <!-- The doubled selector outranks OButton's own important offset, so the ring hugs the chip -->
+      <!-- The same chip the full page's walkthrough toggle uses, so every view opens the steps one way -->
       <OButton
-        v-else-if="steps.length"
-        variant="ghost"
+        v-else-if="trailShown"
+        variant="ghost-primary"
         size="chip"
         :aria-expanded="open ? 'true' : 'false'"
         :class="[
-          'text-text-secondary -ms-2 [&&:focus-visible]:outline-offset-0!',
+          'max-w-full px-2.5! font-medium',
+          open ? 'bg-surface-accent-active! text-text-heading!' : 'bg-surface-accent-hover!',
           TOUCH_TARGET_CLASS,
         ]"
         data-test="assistant-queries-line"
@@ -45,11 +46,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OIcon
           :name="open ? assistantGlyph.collapse : assistantGlyph.expand"
           size="xs"
-          class="text-text-secondary"
+          class="shrink-0"
           aria-hidden="true"
         />
       </OButton>
-      <template v-if="widerOffer">
+      <template v-if="widerOffer && section !== 'trail'">
         <OButton
           variant="ghost-primary"
           size="chip"
@@ -63,10 +64,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <template v-if="blocked" #unavailable-reason>{{ blocked }}</template>
         </OButton>
       </template>
-      <slot name="line-end" />
+      <slot v-if="section !== 'trail'" name="line-end" />
     </div>
     <div
-      v-if="unavailable > 0"
+      v-if="unavailable > 0 && section !== 'trail'"
       class="text-text-secondary flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-5"
       data-test="assistant-queries-no-access"
     >
@@ -87,7 +88,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </AssistantAskAdminPopover>
       </template>
     </div>
-    <div v-if="open && !hidden" class="flex min-w-0 flex-col" data-test="assistant-queries-rows">
+    <div
+      v-if="open && !hidden && !inPane"
+      class="flex min-w-0 flex-col"
+      data-test="assistant-queries-rows"
+    >
       <OText v-if="evaluated" variant="meta" as="p" data-test="assistant-queries-range">
         {{ evaluated }}
       </OText>
@@ -114,10 +119,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="flex min-w-0 flex-col gap-1 ps-5 pt-1 pb-2"
               :data-test="`assistant-queries-body-${row.step.callId}`"
             >
-              <OText v-if="row.step.error" variant="meta" as="p" class="break-words">
+              <OText v-if="row.step.error" variant="meta" wrap as="p" class="break-words">
                 {{ raw(row.step.error) }}
               </OText>
-              <OText v-if="row.step.suggestion" variant="meta" as="p" class="break-words">
+              <OText v-if="row.step.suggestion" variant="meta" wrap as="p" class="break-words">
                 {{ raw(row.step.suggestion) }}
               </OText>
               <AssistantQueryText
@@ -160,7 +165,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="flex min-h-7 min-w-0 items-center max-md:min-h-11"
             :data-test="`assistant-queries-row-${row.step.callId}`"
           >
-            <AssistantStepRowHead :row="row" plain />
+            <AssistantStepRowHead :row="row" plain>
+              <OButton
+                v-if="row.step.memory && memoryPage"
+                variant="ghost-primary"
+                size="chip"
+                as="a"
+                :href="memoryPage.href"
+                icon-left="psychology"
+                :class="['shrink-0', TOUCH_TARGET_CLASS]"
+                :data-test="`assistant-queries-memory-link-${row.step.callId}`"
+                @click="openMemoryPage"
+              >
+                {{ t("aiMemory.openPage") }}
+              </OButton>
+            </AssistantStepRowHead>
           </div>
         </li>
       </ul>
@@ -178,6 +197,7 @@ import {
   widerPeriodText,
   answerQueriesAllEmpty,
   assistantEvidenceHostKey,
+  assistantWalkthroughKey,
   isTerminal,
   queryCount,
   trailRowCount,
@@ -210,7 +230,8 @@ import {
   stepLine,
 } from "./evidenceText";
 
-const ROW_CLASS = "min-h-7 w-full px-0 py-0 hover:bg-surface-subtle max-md:min-h-11";
+// Important: OCollapsible's own px-2 would otherwise indent expandable rows past plain ones.
+const ROW_CLASS = "min-h-7 w-full px-0! py-0! hover:bg-surface-subtle max-md:min-h-11";
 
 // The request flow reads the org's members, so it loads only when the line offers Ask an admin.
 const AssistantAskAdminPopover = defineAsyncComponent(
@@ -224,18 +245,32 @@ const props = withDefaults(
     turn?: AssistantTurnView | null;
     /** Citations the reader may not open; the line says why. */
     unavailable?: number;
+    /** The full page shows the steps in the walkthrough pane, so only the line's actions stay here. */
+    inPane?: boolean;
+    /** The steps open above the answer and its actions sit below it, so a message mounts each half. */
+    section?: "both" | "trail" | "line";
   }>(),
-  { readonly: false, turn: null, unavailable: 0 },
+  { readonly: false, turn: null, unavailable: 0, inPane: false, section: "both" },
 );
 
 const { t } = useI18nTyped();
 const router = useRouter();
 const evidence = props.readonly ? null : inject(assistantEvidenceHostKey, null);
+const walkthrough = props.inPane ? inject(assistantWalkthroughKey, null) : null;
 const root = ref<HTMLElement | null>(null);
 const open = ref(false);
 const expanded = ref<string[]>([]);
 
+// The page is registered only where its feature is offered (`useManagementRoutes`).
+const memoryPage = computed(() => {
+  if (props.readonly || !router?.hasRoute?.("aiMemory")) return null;
+  const org = props.turn?.org || evidence?.currentOrg() || undefined;
+  return router.resolve({ name: "aiMemory", query: { org_identifier: org } });
+});
 const hidden = computed(() => props.turn?.hiddenByOwner === true);
+const trailShown = computed(
+  () => steps.value.length > 0 && !props.inPane && props.section !== "line",
+);
 const steps = computed(() => stepsOf(props.message, props.turn?.org ?? ""));
 const queries = computed(() => queryCount(steps.value));
 
@@ -397,6 +432,14 @@ function onOpen(event: MouseEvent, step: StepFacts): void {
   });
 }
 
+// Ctrl/⌘, Shift and middle clicks keep the browser's own new-tab behaviour.
+function openMemoryPage(event: MouseEvent): void {
+  if (!memoryPage.value || event.ctrlKey || event.metaKey || event.shiftKey || event.button === 1)
+    return;
+  event.preventDefault();
+  void router.push(memoryPage.value);
+}
+
 function rerunWider(): void {
   const sid = props.turn?.sid;
   if (!sid || !evidence || blocked.value || !props.turn) return;
@@ -404,9 +447,12 @@ function rerunWider(): void {
 }
 
 // A citation opens the line so its row exists; the row itself stays closed until the reader opens it.
+// The full page shows the rows in the walkthrough pane, so there the pane opens at the step.
 function onOpenStep(event: Event): void {
   const callId = (event as CustomEvent<{ callId?: string }>).detail?.callId;
-  if (callId && steps.value.some((step) => step.callId === callId)) open.value = true;
+  if (!callId || !steps.value.some((step) => step.callId === callId)) return;
+  if (props.inPane && walkthrough && props.turn) walkthrough.reveal(props.turn.turnId, callId);
+  else open.value = true;
 }
 
 watch(root, (el, _old, onCleanup) => {

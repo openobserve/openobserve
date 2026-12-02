@@ -235,6 +235,12 @@
   --color-field-list-empty-text: var(--color-text-muted);
   --color-field-list-actions-bg: var(--color-primary-100);
   --color-field-list-actions-border: var(--color-border-default);
+  /* The row action strip fades in over the field name, so a long name is not cut mid-letter. */
+  --color-gradient-field-list-actions: linear-gradient(
+    to right,
+    transparent,
+    var(--color-field-list-row-hover-bg) 1.5rem
+  );
   --color-field-list-expansion-bg: var(--color-surface-subtle);
   --color-field-list-expansion-border: var(--color-border-default);
 
@@ -677,6 +683,9 @@
   --color-checkbox-checked-fg: var(--color-white);
   --color-checkbox-disabled-bg: var(--color-surface-subtle);
   --color-checkbox-disabled-border: var(--color-border-default);
+  --color-checkbox-checked-disabled-bg: var(--color-primary-600);
+  --color-checkbox-checked-disabled-border: var(--color-primary-600);
+  --color-checkbox-checked-disabled-fg: var(--color-white);
   --color-checkbox-focus-ring: var(--color-focus-ring-accent);
   --color-checkbox-label: var(--color-text-heading);
   --color-checkbox-label-disabled: var(--color-text-disabled);
@@ -1626,6 +1635,9 @@
   --color-checkbox-checked-fg: var(--color-checkbox-checked-fg);
   --color-checkbox-disabled-bg: var(--color-checkbox-disabled-bg);
   --color-checkbox-disabled-border: var(--color-checkbox-disabled-border);
+  --color-checkbox-checked-disabled-bg: var(--color-checkbox-checked-disabled-bg);
+  --color-checkbox-checked-disabled-border: var(--color-checkbox-checked-disabled-border);
+  --color-checkbox-checked-disabled-fg: var(--color-checkbox-checked-disabled-fg);
   --color-checkbox-focus-ring: var(--color-checkbox-focus-ring);
   --color-checkbox-label: var(--color-checkbox-label);
   --color-checkbox-label-disabled: var(--color-checkbox-label-disabled);
