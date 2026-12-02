@@ -105,3 +105,14 @@ export async function cleanupAlertListFolder(page, fx) {
   await deleteAlertFolder(page, fx.folderId);
   testLogger.info("Cleaned up alert list folder", { folderId: fx.folderId });
 }
+
+// `seedAlertList()` seeds a folder on demand; teardown deletes every seeded folder, pass or fail.
+export function withAlertListFolders(baseTest) {
+  return baseTest.extend({
+    seedAlertList: async ({ page }, use) => {
+      const seeded = [];
+      await use(() => seedAlertListFolder(page, { onCreated: (fx) => seeded.push(fx) }));
+      for (const fx of seeded) await cleanupAlertListFolder(page, fx);
+    },
+  });
+}

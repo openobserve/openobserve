@@ -1,5 +1,5 @@
 const {
-  test,
+  test: baseTest,
   expect,
   navigateToBase,
 } = require("../utils/enhanced-baseFixtures.js");
@@ -12,8 +12,7 @@ import {
   setupAlertListPanelWithConfig,
 } from "./utils/configPanelHelpers.js";
 import {
-  seedAlertListFolder,
-  cleanupAlertListFolder,
+  withAlertListFolders,
   createAlertInFolder,
   pausedAlert,
 } from "./utils/alertListFixtures.js";
@@ -27,14 +26,9 @@ const SORT_LABELS = ["Default (State)", "State", "Name", "Last triggered"];
 const EMPTY_TEXT = "No alerts match this panel's filters";
 const MAX_RANGE_ERROR = "Maximum alerts must be between 1 and 1000";
 
-// Each test lists only its own seeded folder (see alertListFixtures.js): two paused alerts
-// and one never-evaluated alert, so state order (live first) differs from name order.
-const fixtures = new Map();
-
-// Registered as soon as the folder exists, so afterEach cleans up even a half-finished seed.
-async function seedForTest(page, testInfo) {
-  return seedAlertListFolder(page, { onCreated: (fx) => fixtures.set(testInfo.testId, fx) });
-}
+// Each test lists only its own seeded folder: two paused alerts and one never-evaluated
+// alert, so state order (live first) differs from name order.
+const test = withAlertListFolders(baseTest);
 
 test.describe.configure({ mode: "parallel" });
 
@@ -43,20 +37,15 @@ test.describe("ConfigPanel — Alert List Settings", () => {
     await navigateToBase(page);
   });
 
-  test.afterEach(async ({ page }, testInfo) => {
-    await cleanupAlertListFolder(page, fixtures.get(testInfo.testId));
-    fixtures.delete(testInfo.testId);
-  });
-
   test(
     "alert list: lists the folder's alerts by state, options show their defaults, needs no query, persists after save",
     { tag: ["@dashboards", "@alertListConfig", "@P0", "@smoke"] },
-    async ({ page }, testInfo) => {
+    async ({ page, seedAlertList }) => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
       const dashboardName = generateDashboardName();
-      const fx = await seedForTest(page, testInfo);
+      const fx = await seedAlertList();
       const byState = [fx.names.live, fx.names.pausedA, fx.names.pausedM];
 
       // The panel reads the alerts API, never the search API.
@@ -100,12 +89,12 @@ test.describe("ConfigPanel — Alert List Settings", () => {
   test(
     "sort: Name orders alphabetically and persists; Default resets to state order",
     { tag: ["@dashboards", "@alertListConfig", "@P1"] },
-    async ({ page }, testInfo) => {
+    async ({ page, seedAlertList }) => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
       const dashboardName = generateDashboardName();
-      const fx = await seedForTest(page, testInfo);
+      const fx = await seedAlertList();
       const byState = [fx.names.live, fx.names.pausedA, fx.names.pausedM];
       const byName = [fx.names.pausedA, fx.names.pausedM, fx.names.live];
 
@@ -140,12 +129,12 @@ test.describe("ConfigPanel — Alert List Settings", () => {
   test(
     "states: Paused keeps only disabled alerts and persists; a state with no match shows the empty state; clearing lists all",
     { tag: ["@dashboards", "@alertListConfig", "@P1"] },
-    async ({ page }, testInfo) => {
+    async ({ page, seedAlertList }) => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
       const dashboardName = generateDashboardName();
-      const fx = await seedForTest(page, testInfo);
+      const fx = await seedAlertList();
       const all = [fx.names.live, fx.names.pausedA, fx.names.pausedM];
       const pausedOnly = [fx.names.pausedA, fx.names.pausedM];
 
@@ -185,12 +174,12 @@ test.describe("ConfigPanel — Alert List Settings", () => {
   test(
     "maximum alerts: caps the rows and persists; a value outside 1-1000 is flagged and blocks save",
     { tag: ["@dashboards", "@alertListConfig", "@P1"] },
-    async ({ page }, testInfo) => {
+    async ({ page, seedAlertList }) => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
       const dashboardName = generateDashboardName();
-      const fx = await seedForTest(page, testInfo);
+      const fx = await seedAlertList();
       const byName = [fx.names.pausedA, fx.names.pausedM, fx.names.live];
 
       await setupAlertListPanelWithConfig(page, pm, dashboardName);
@@ -230,12 +219,12 @@ test.describe("ConfigPanel — Alert List Settings", () => {
   test(
     "row click: opens the alert in a new tab from the panel editor, and in place from the dashboard",
     { tag: ["@dashboards", "@alertListConfig", "@P1"] },
-    async ({ page }, testInfo) => {
+    async ({ page, seedAlertList }) => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
       const dashboardName = generateDashboardName();
-      const fx = await seedForTest(page, testInfo);
+      const fx = await seedAlertList();
       const all = [fx.names.live, fx.names.pausedA, fx.names.pausedM];
       const alertId = fx.ids[fx.names.pausedA];
       const detailPath = new RegExp(`/alerts/detail/${alertId}`);
@@ -260,7 +249,10 @@ test.describe("ConfigPanel — Alert List Settings", () => {
       await expect(page).toHaveURL(detailPath, { timeout: 15000 });
       await pm.alertDetailPage.expectTitle(fx.names.pausedA);
 
+      // The editor renders the same rows, so only the URL proves Back reached the dashboard.
       await page.goBack();
+      await expect(page).toHaveURL(/\/dashboards\/view/, { timeout: 15000 });
+      await expect(page).not.toHaveURL(/\/add_panel/);
       await actions.expectAlertListRowNames(all);
       await cleanupTestDashboard(page, pm, dashboardName);
     }
@@ -269,12 +261,12 @@ test.describe("ConfigPanel — Alert List Settings", () => {
   test(
     "refresh: the dashboard Refresh button picks up an alert created after the panel loaded",
     { tag: ["@dashboards", "@alertListConfig", "@P1"] },
-    async ({ page }, testInfo) => {
+    async ({ page, seedAlertList }) => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
       const dashboardName = generateDashboardName();
-      const fx = await seedForTest(page, testInfo);
+      const fx = await seedAlertList();
       const lateName = `${fx.prefix}_b_late`;
 
       await setupAlertListPanelWithConfig(page, pm, dashboardName);
@@ -296,12 +288,12 @@ test.describe("ConfigPanel — Alert List Settings", () => {
   test(
     "switching type: alert list to table hides the alert list options; back to alert list restores them and the rows",
     { tag: ["@dashboards", "@alertListConfig", "@P1"] },
-    async ({ page }, testInfo) => {
+    async ({ page, seedAlertList }) => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
       const dashboardName = generateDashboardName();
-      const fx = await seedForTest(page, testInfo);
+      const fx = await seedAlertList();
       const all = [fx.names.live, fx.names.pausedA, fx.names.pausedM];
 
       await setupAlertListPanelWithConfig(page, pm, dashboardName);

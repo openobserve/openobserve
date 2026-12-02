@@ -2415,8 +2415,13 @@ export default class DashboardPanelConfigs {
 
   // ========== Alert list ==========
 
+  // The folder list is virtualised, so search first: on a busy org the folder may not be rendered.
   async selectAlertListFolder(label) {
-    await this.selectConfigOption(this.alertListFolderId, label);
+    await this.scrollSidebarToElement(this.alertListFolderTrigger);
+    const { search } = await this._openSelectDropdown(this.alertListFolderId);
+    await search.fill(label);
+    await this._clickVirtualOption(this.alertListFolderId, label);
+    await expect(this.alertListFolderTrigger).not.toHaveAttribute("data-state", "open", { timeout: 5000 });
   }
 
   async selectAlertListSort(label) {
