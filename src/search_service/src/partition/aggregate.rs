@@ -40,6 +40,7 @@ use config::{
         },
         sql::resolve_stream_names,
     },
+    utils::sql::is_explain_query,
 };
 use datafusion::common::TableReference;
 use infra::errors::Error;
@@ -63,9 +64,12 @@ pub async fn agg_cache_group_by_fields(
     // plan analyzer gains a final-row cut (o2-enterprise#3810).
     let prefers_agg_cache =
         ts_column.is_none() || is_ranked_histogram(sql, ts_column) || !time_splittable;
+    // Non-UTC slices cannot share merged state.
     if !req.streaming_output
         || !config::get_config().search.feature_query_streaming_aggs
         || !prefers_agg_cache
+        || sql.histogram_offset != Some(0)
+        || is_explain_query(&req.sql)
     {
         return None;
     }
@@ -152,10 +156,6 @@ pub async fn prepare_streaming_aggregate(
     #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] raw_streams: &RawStreams,
     use_cache: bool,
 ) -> Result<(bool, Option<String>, Option<StreamingAggsPartitionStrategy>), Error> {
-    if ctx.sql.histogram_offset != Some(0) {
-        return Ok((false, None, None));
-    }
-
     let org_id = &ctx.sql.org_id;
     let stream_type = ctx.sql.stream_type;
     let streaming_id = if ctx.agg_cache_fields.is_some() {
@@ -305,7 +305,6 @@ pub async fn prepare_streaming_aggregate(
     ))
 }
 
-/// GROUP BY fields whose distinct counts size the aggregation cache chunks.
 /// Plans `sql` as a search would, to find where the aggregation cache can store slice state.
 async fn plan_cache_point(sql: &Sql) -> Result<Option<CachePoint>, Error> {
     if sql.schemas.len() != 1 {
@@ -324,6 +323,7 @@ async fn plan_cache_point(sql: &Sql) -> Result<Option<CachePoint>, Error> {
     Ok(find_cache_point(&physical_plan))
 }
 
+/// GROUP BY fields whose distinct counts size the aggregation cache chunks.
 pub(crate) fn cardinality_fields(ctx: &PartitionSqlContext) -> Vec<String> {
     let mut fields = ctx.agg_cache_fields.clone().unwrap_or_default();
     // A chunk holds a bounded number of histogram buckets, not one per distinct _timestamp.

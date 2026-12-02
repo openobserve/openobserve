@@ -691,10 +691,10 @@ pub async fn search_partition(
     resp.streaming_aggs = streaming_aggs;
     resp.streaming_id = streaming_id;
 
-    // The agg cache can still decline a ranked histogram, e.g. on huge cardinality.
-    if ctx.is_ranked_by_non_ts && !streaming_aggs {
+    // Partitioning assumed merged agg state; a declined cache would concatenate the slices.
+    if ctx.agg_cache_fields.is_some() && !streaming_aggs {
         log::info!(
-            "[trace_id {trace_id}] search_partition: return single partition because the leading ORDER BY is not the time column"
+            "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
         );
         resp.partitions = vec![[req.start_time, req.end_time]];
         return Ok(resp);

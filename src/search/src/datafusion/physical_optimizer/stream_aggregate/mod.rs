@@ -1022,6 +1022,9 @@ mod tests {
             Ok(TreeNodeRecursion::Continue)
         })
         .unwrap();
+        crate::datafusion::physical_plan::streaming_aggs_exec::registry::remove_cache(
+            "wraps_remote_scan",
+        );
         assert_eq!(wrapped, vec!["RemoteScanExec"]);
     }
 }

@@ -40,9 +40,9 @@ pub struct PartitionSqlContext {
     pub sql: Sql,
     pub is_complex_query: bool,
     pub ts_column: Option<String>,
-    /// `Some` when the aggregation cache serves this request, holding its cache point's GROUP BY.
+    /// `Some` when the plan admits the aggregation cache, holding its cache point's GROUP BY.
+    /// Partitioning can still decline the cache, e.g. on huge cardinality.
     pub agg_cache_fields: Option<Vec<String>>,
-    pub is_ranked_by_non_ts: bool,
     pub use_single_partition: bool,
     pub is_histogram_eligible: bool,
     pub sql_order_by: OrderBy,
@@ -76,14 +76,14 @@ impl PartitionSqlContext {
                 && RESULT_ARRAY.is_match(&base64::decode_url(v).unwrap_or_else(|_| v.to_string()))
         });
 
-        // Agg cache slices merge state, so only a non-UTC offset blocks splitting them;
-        // result cache slices are concatenated, so they need time-ordered splittable output.
+        // Agg cache slices merge state; result cache slices are concatenated, so they need
+        // time-ordered splittable output.
         let use_single_partition = is_explain
-            || if agg_cache_fields.is_some() {
-                sql.histogram_offset != Some(0)
-            } else {
-                !time_splittable || ts_column.is_none() || apply_over_hits || is_ranked_by_non_ts
-            };
+            || (agg_cache_fields.is_none()
+                && (!time_splittable
+                    || ts_column.is_none()
+                    || apply_over_hits
+                    || is_ranked_by_non_ts));
 
         let is_histogram_eligible = is_eligible_for_histogram(&req.sql, false).unwrap_or(false);
 
@@ -108,7 +108,6 @@ impl PartitionSqlContext {
             is_complex_query: is_complex,
             ts_column,
             agg_cache_fields,
-            is_ranked_by_non_ts,
             use_single_partition,
             is_histogram_eligible,
             sql_order_by,
@@ -208,7 +207,7 @@ mod tests {
         ] {
             for streaming_output in [true, false] {
                 let ctx = ctx_with_output(sql, None, streaming_output).await;
-                assert!(!ctx.agg_cache_fields.is_some(), "{sql}");
+                assert!(ctx.agg_cache_fields.is_none(), "{sql}");
                 assert!(ctx.use_single_partition, "{sql}");
             }
         }
@@ -226,7 +225,7 @@ mod tests {
             assert!(ctx.agg_cache_fields.is_some(), "{sql}");
             assert!(!ctx.use_single_partition, "{sql}");
             let ctx = ctx_with_output(sql, None, false).await;
-            assert!(!ctx.agg_cache_fields.is_some(), "{sql}");
+            assert!(ctx.agg_cache_fields.is_none(), "{sql}");
             assert!(ctx.use_single_partition, "{sql}");
         }
     }
@@ -271,7 +270,7 @@ mod tests {
             r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY 2 DESC LIMIT 3"#,
         ] {
             let ctx = ctx_with_output(sql, None, false).await;
-            assert!(!ctx.agg_cache_fields.is_some(), "{sql}");
+            assert!(ctx.agg_cache_fields.is_none(), "{sql}");
             assert!(ctx.use_single_partition, "{sql}");
         }
     }
@@ -307,7 +306,7 @@ mod tests {
         ] {
             let ctx = ctx_for(sql, None).await;
             assert!(ctx.ts_column.is_some(), "{sql}");
-            assert!(!ctx.agg_cache_fields.is_some(), "{sql}");
+            assert!(ctx.agg_cache_fields.is_none(), "{sql}");
         }
     }
 
@@ -333,6 +332,7 @@ mod tests {
         let sql = r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#;
         let ctx = ctx_for(sql, Some("Asia/Kolkata")).await;
         assert_ne!(ctx.sql.histogram_offset, Some(0));
+        assert!(ctx.agg_cache_fields.is_none());
         assert!(ctx.use_single_partition);
         let req = SearchPartitionRequest {
             sql: sql.to_string(),
