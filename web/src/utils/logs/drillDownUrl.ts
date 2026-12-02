@@ -87,6 +87,14 @@ export function parseDrillDownBaseline(value: unknown): DrillDownBaselineMode {
   return value === "before" ? "before" : "rest";
 }
 
+/** `drilldown_baseline`'s value; only a selected window has a baseline choice, so without one the param is dropped. */
+export function formatDrillDownBaseline(
+  mode: DrillDownBaselineMode,
+  selection: DrillDownRange | null,
+): "before" | null {
+  return mode === "before" && selection !== null ? "before" : null;
+}
+
 /** Whether a brushed window still overlaps the page range. */
 export function selectionOverlaps(selection: DrillDownRange, range: DrillDownRange): boolean {
   return selection.end > range.start && selection.start < range.end;

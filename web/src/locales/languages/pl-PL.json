@@ -39400,6 +39400,8 @@
     "lessThan": "< {value}",
     "loadMore": "Wczytaj więcej",
     "median": "Mediana {value}",
+    "metricCoverageInfo": "Procent obok każdego pola: odsetek wierszy, które je zawierają",
+    "metricDifferenceInfo": "Procent obok każdego pola: jak bardzo jego wartości różnią się między Wybranymi a Bazą",
     "noBaselineRows": "Brak danych do porównania — każdy wiersz pasuje do wyboru",
     "noErrors": "Brak błędów w tym zakresie",
     "noFields": "Brak pól do porównania",

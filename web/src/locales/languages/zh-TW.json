@@ -39395,6 +39395,8 @@
     "lessThan": "< {value}",
     "loadMore": "載入更多",
     "median": "中位數 {value}",
+    "metricCoverageInfo": "欄位旁的百分比：包含該欄位的列占比",
+    "metricDifferenceInfo": "欄位旁的百分比：其值在「已選」與「基準」之間的差異程度",
     "noBaselineRows": "沒有可比較的內容 — 所有列都符合所選內容",
     "noErrors": "此時間範圍內沒有錯誤",
     "noFields": "沒有可比較的欄位",

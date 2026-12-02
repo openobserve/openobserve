@@ -39400,6 +39400,8 @@
     "lessThan": "< {value}",
     "loadMore": "Daha fazla yükle",
     "median": "Medyan {value}",
+    "metricCoverageInfo": "Her alanın yanındaki yüzde: alanı içeren satırların payı",
+    "metricDifferenceInfo": "Her alanın yanındaki yüzde: değerlerinin Seçilen ile Temel arasında ne kadar farklı olduğu",
     "noBaselineRows": "Karşılaştırılacak bir şey yok — tüm satırlar seçimle eşleşiyor",
     "noErrors": "Bu aralıkta hata yok",
     "noFields": "Karşılaştırılacak alan yok",

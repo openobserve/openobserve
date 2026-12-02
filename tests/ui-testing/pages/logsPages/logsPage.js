@@ -421,9 +421,15 @@ export class LogsPage {
         this.logsAnalyzeDimensionsButton = '[data-test="logs-drilldown-toggle"]';
         this.analysisDashboardCard = '[data-test="logs-drilldown"]';
         this.analysisDashboardClose = '[data-test="logs-logs-toggle"]';
-        this.drillDownDimensionCheckbox = (field) => `[data-test="logs-drilldown-dimension-checkbox-${field}"]`;
-        this.drillDownDimensionCheckboxAny = '[data-test^="logs-drilldown-dimension-checkbox-"]';
-        this.drillDownDimensionSearch = '[data-test="logs-drilldown-dimensions-search"]';
+        // Scoped to the Drill down sidebar: the hidden Search-tab field list reuses generic field-list data-tests.
+        this.drillDownDimensions = '[data-test="logs-drilldown-dimensions"]';
+        this.drillDownDimensionRow = (field) => `${this.drillDownDimensions} [data-test="logs-drilldown-dimensions-list"] > li[data-dimension="${field}"]`;
+        this.drillDownDimensionRowAny = `${this.drillDownDimensions} [data-test="logs-drilldown-dimensions-list"] > li[data-dimension]`;
+        this.drillDownDimensionMetric = (field) => `${this.drillDownDimensionRow(field)} [data-test="logs-drilldown-dimension-metric"]`;
+        this.drillDownDimensionMetricInfo = `${this.drillDownDimensions} [data-test="logs-drilldown-dimensions-metric-info"]`;
+        this.drillDownDimensionCheckbox = (field) => `${this.drillDownDimensions} [data-test="logs-drilldown-dimension-checkbox-${field}"]`;
+        this.drillDownDimensionCheckboxAny = `${this.drillDownDimensions} [data-test^="logs-drilldown-dimension-checkbox-"]`;
+        this.drillDownDimensionSearch = `${this.drillDownDimensions} [data-test="logs-drilldown-dimensions-search"]`;
         this.drillDownDimensionsCollapse = '[data-test="logs-drilldown-dimensions-toggle"]';
         this.drillDownDimensionsNoMatch = '[data-test="logs-drilldown-dimensions-no-match"]';
         this.drillDownStreamRowSelector = '[data-test="logs-drill-down-stream-row"]';
@@ -7667,6 +7673,15 @@ export class LogsPage {
         const input = isInput ? root : root.locator('input').first();
         await input.fill(text);
         testLogger.info(`Searched dimension: ${text}`);
+    }
+
+    /**
+     * The figure beside a field in the Drill down sidebar (coverage, or difference while comparing)
+     * @param {string} field
+     * @returns {Promise<string>}
+     */
+    async getDrillDownDimensionMetric(field) {
+        return ((await this.page.locator(this.drillDownDimensionMetric(field)).textContent()) || '').trim();
     }
 
     /**

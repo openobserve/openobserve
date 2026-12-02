@@ -39400,6 +39400,8 @@
     "lessThan": "< {value}",
     "loadMore": "加载更多",
     "median": "中位数 {value}",
+    "metricCoverageInfo": "字段旁的百分比：包含该字段的行占比",
+    "metricDifferenceInfo": "字段旁的百分比：其取值在“已选”与“基线”之间的差异程度",
     "noBaselineRows": "没有可比较的内容 — 所有行都匹配所选内容",
     "noErrors": "此时间范围内没有错误",
     "noFields": "没有可比较的字段",

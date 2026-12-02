@@ -31,11 +31,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <!-- Same always-present count + clear row as the Metrics explorer facet rail, so it never shifts the list. -->
     <div class="px-page-edge flex shrink-0 items-center justify-between gap-2 pb-1.5">
-      <span
-        class="text-text-secondary text-xs tabular-nums"
-        data-test="logs-drilldown-dimensions-count"
-      >
-        {{ t("drillDown.selectedCount", { count: selectedCount }) }}
+      <span class="text-text-secondary flex min-w-0 items-center gap-1 text-xs">
+        <span class="tabular-nums" data-test="logs-drilldown-dimensions-count">
+          {{ t("drillDown.selectedCount", { count: selectedCount }) }}
+        </span>
+        <!-- The figure beside each field changes meaning with the comparison, so the icon says which it is. -->
+        <span
+          class="inline-flex shrink-0 cursor-help"
+          tabindex="0"
+          data-test="logs-drilldown-dimensions-metric-info"
+        >
+          <span class="sr-only">{{ metricInfo }}</span>
+          <OIcon name="info-outline" size="xs" />
+          <OTooltip :content="metricInfo" />
+        </span>
       </span>
       <OButton
         variant="ghost-primary"
@@ -61,6 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :key="item.field"
           class="hover:bg-interactive-hover-bg rounded-default flex cursor-pointer items-center gap-2 px-2 py-1"
           :data-test="`logs-drilldown-dimension-${item.field}`"
+          :data-dimension="item.field"
           @click="emit('toggle', item.field)"
         >
           <OCheckbox
@@ -81,6 +91,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
           <span
             class="shrink-0 text-end text-xs tabular-nums"
+            data-test="logs-drilldown-dimension-metric"
             :class="item.metric === '—' ? 'text-text-muted' : 'text-text-secondary'"
             >{{ item.metric }}</span
           >
@@ -107,6 +118,8 @@ import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 
 export interface DrilldownDimensionItem {
   field: string;
@@ -120,6 +133,8 @@ const props = defineProps<{
   items: DrilldownDimensionItem[];
   /** Checked filters, counted from the page's set so fields outside the list still count. */
   selectedCount: number;
+  /** The figures are difference scores while comparing, coverage otherwise. */
+  comparing: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -135,6 +150,10 @@ defineSlots<{
 const { t } = useI18nTyped();
 
 const search = ref("");
+
+const metricInfo = computed<I18nText>(() =>
+  props.comparing ? t("drillDown.metricDifferenceInfo") : t("drillDown.metricCoverageInfo"),
+);
 
 const shownItems = computed(() => {
   const query = search.value.trim().toLowerCase();

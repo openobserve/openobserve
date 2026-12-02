@@ -39403,6 +39403,8 @@
     "lessThan": "< {value}",
     "loadMore": "Load more",
     "median": "Median {value}",
+    "metricCoverageInfo": "Percent beside each field: share of rows that have it",
+    "metricDifferenceInfo": "Percent beside each field: how much its values differ between Selected and Baseline",
     "noBaselineRows": "Nothing to compare — every row matches the selection",
     "noErrors": "No errors in this range",
     "noFields": "No fields to compare",

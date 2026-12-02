@@ -29,7 +29,11 @@ import {
 
 import { searchState } from "@/composables/useLogs/searchState";
 import { encodeFtScan } from "@/utils/logs/freeTextScan";
-import { formatDrillDownCustom, formatDrillDownSelection } from "@/utils/logs/drillDownUrl";
+import {
+  formatDrillDownBaseline,
+  formatDrillDownCustom,
+  formatDrillDownSelection,
+} from "@/utils/logs/drillDownUrl";
 import { Parser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import { queryClient } from "@/composables/query/queryClient";
 import { queryFunctionsQuery } from "@/services/query_functions.queries";
@@ -662,7 +666,11 @@ export const logsUtils = () => {
         query["drilldown_preset"] = searchObj.meta.drillDownPreset;
       if (searchObj.meta.drillDownCustomSelection)
         query["drilldown_custom"] = formatDrillDownCustom(searchObj.meta.drillDownCustomSelection);
-      if (searchObj.meta.drillDownBaselineMode === "before") query["drilldown_baseline"] = "before";
+      const baseline = formatDrillDownBaseline(
+        searchObj.meta.drillDownBaselineMode,
+        searchObj.meta.drillDownSelection,
+      );
+      if (baseline) query["drilldown_baseline"] = baseline;
     }
 
     // Preserve visualization data in URL

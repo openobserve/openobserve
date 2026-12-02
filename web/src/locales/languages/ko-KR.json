@@ -39400,6 +39400,8 @@
     "lessThan": "< {value}",
     "loadMore": "더 불러오기",
     "median": "중앙값 {value}",
+    "metricCoverageInfo": "각 필드 옆 백분율: 해당 필드가 있는 행의 비율",
+    "metricDifferenceInfo": "각 필드 옆 백분율: 선택 항목과 기준선 간 값의 차이 정도",
     "noBaselineRows": "비교할 항목이 없습니다 — 모든 행이 선택과 일치합니다",
     "noErrors": "이 범위에 오류가 없습니다",
     "noFields": "비교할 필드가 없습니다",

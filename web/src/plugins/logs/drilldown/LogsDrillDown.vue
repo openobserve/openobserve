@@ -34,6 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="sidebarOpen"
           :items="dimensionItems"
           :selected-count="pinned.length"
+          :comparing="state.comparing"
           @toggle="onToggleDimension"
           @clear="clearFilters"
         >

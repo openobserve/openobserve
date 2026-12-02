@@ -39400,6 +39400,8 @@
     "lessThan": "< {value}",
     "loadMore": "Mehr laden",
     "median": "Median {value}",
+    "metricCoverageInfo": "Prozent neben jedem Feld: Anteil der Zeilen, die es enthalten",
+    "metricDifferenceInfo": "Prozent neben jedem Feld: wie stark sich seine Werte zwischen Ausgewählt und Basislinie unterscheiden",
     "noBaselineRows": "Nichts zu vergleichen – jede Zeile passt zur Auswahl",
     "noErrors": "Keine Fehler in diesem Zeitraum",
     "noFields": "Keine Felder zum Vergleichen",

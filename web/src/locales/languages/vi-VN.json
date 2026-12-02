@@ -39400,6 +39400,8 @@
     "lessThan": "< {value}",
     "loadMore": "Tải thêm",
     "median": "Trung vị {value}",
+    "metricCoverageInfo": "Phần trăm cạnh mỗi trường: tỷ lệ dòng có trường đó",
+    "metricDifferenceInfo": "Phần trăm cạnh mỗi trường: mức khác biệt giá trị giữa Đã chọn và Cơ sở",
     "noBaselineRows": "Không có gì để so sánh — mọi hàng đều khớp với lựa chọn",
     "noErrors": "Không có lỗi trong khoảng này",
     "noFields": "Không có trường để so sánh",

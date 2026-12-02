@@ -39400,6 +39400,8 @@
     "lessThan": "< {value}",
     "loadMore": "Charger plus",
     "median": "Médiane {value}",
+    "metricCoverageInfo": "Pourcentage à côté de chaque champ : part des lignes qui le contiennent",
+    "metricDifferenceInfo": "Pourcentage à côté de chaque champ : écart de ses valeurs entre Sélection et Référence",
     "noBaselineRows": "Rien à comparer : chaque ligne correspond à la sélection",
     "noErrors": "Aucune erreur sur cette période",
     "noFields": "Aucun champ à comparer",

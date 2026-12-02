@@ -15,6 +15,7 @@
 
 import { describe, it, expect } from "vitest";
 import {
+  formatDrillDownBaseline,
   formatDrillDownCustom,
   parseDrillDownBaseline,
   parseDrillDownCustom,
@@ -73,5 +74,15 @@ describe("drilldown_baseline", () => {
     ["bogus", "rest"],
   ])("reads %s as %s", (value, mode) => {
     expect(parseDrillDownBaseline(value)).toBe(mode);
+  });
+});
+
+describe("formatDrillDownBaseline", () => {
+  const window = { start: 1000, end: 2000 };
+
+  it("writes before only for a selected window", () => {
+    expect(formatDrillDownBaseline("before", window)).toBe("before");
+    expect(formatDrillDownBaseline("before", null)).toBeNull();
+    expect(formatDrillDownBaseline("rest", window)).toBeNull();
   });
 });

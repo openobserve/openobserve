@@ -39400,6 +39400,8 @@
     "lessThan": "< {value}",
     "loadMore": "さらに読み込む",
     "median": "中央値 {value}",
+    "metricCoverageInfo": "各フィールド横の割合: そのフィールドを持つ行の割合",
+    "metricDifferenceInfo": "各フィールド横の割合: 選択とベースラインで値がどれだけ異なるか",
     "noBaselineRows": "比較対象がありません — すべての行が選択に一致します",
     "noErrors": "この期間にエラーはありません",
     "noFields": "比較するフィールドがありません",

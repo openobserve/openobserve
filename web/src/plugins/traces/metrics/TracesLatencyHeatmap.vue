@@ -153,12 +153,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </span>
             </div>
             <ODropdownSeparator />
+            <!-- The shortcut key is announced through aria-keyshortcuts, not as part of the item's name. -->
             <ODropdownItem
               icon-left="filter-alt"
               shortcut="f"
               :disabled="sqlMode"
               focusable-unavailable
               :description="sqlMode ? t('traces.sqlMode.putConditionInWhere') : undefined"
+              :aria-label="t('traces.latencyHeatmap.selection.filter')"
+              aria-keyshortcuts="F"
               data-test="traces-latency-heatmap-selection-filter"
               @select="filterSelection"
             >
@@ -170,6 +173,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :disabled="sqlMode"
               focusable-unavailable
               :description="sqlMode ? t('traces.sqlMode.putConditionInWhere') : undefined"
+              :aria-label="t('traces.latencyHeatmap.selection.compare')"
+              aria-keyshortcuts="C"
               data-test="traces-latency-heatmap-selection-drill-down"
               @select="drillDown"
             >
@@ -188,6 +193,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <ODropdownItem
               icon-left="close"
               shortcut="esc"
+              :aria-label="t('traces.latencyHeatmap.selection.clear')"
+              aria-keyshortcuts="Escape"
               data-test="traces-latency-heatmap-selection-clear"
               @select="clearSelection"
             >

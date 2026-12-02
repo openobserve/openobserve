@@ -395,9 +395,14 @@ describe("logsUtils URL registry (4c C7, C7b)", () => {
       searchObj.meta.logsVisualizeToggle = "logs";
     });
 
-    it("writes drilldown_baseline only for the before baseline in Drill down", () => {
+    it("writes drilldown_baseline only for the before baseline of a selected window in Drill down", () => {
       searchObj.meta.logsVisualizeToggle = "drilldown";
       searchObj.meta.drillDownBaselineMode = "before";
+      searchObj.meta.drillDownSelection = null;
+      searchObj.meta.drillDownPreset = "recent";
+      expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_baseline");
+      searchObj.meta.drillDownPreset = null;
+      searchObj.meta.drillDownSelection = { start: 1000, end: 2000 };
       expect(utils.generateURLQuery().drilldown_baseline).toBe("before");
       searchObj.meta.drillDownBaselineMode = "rest";
       expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_baseline");
@@ -405,6 +410,7 @@ describe("logsUtils URL registry (4c C7, C7b)", () => {
       searchObj.meta.logsVisualizeToggle = "logs";
       expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_baseline");
       searchObj.meta.drillDownBaselineMode = "rest";
+      searchObj.meta.drillDownSelection = null;
     });
 
     it("writes the Drill down selection and preset only in Drill down", () => {

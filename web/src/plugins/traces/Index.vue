@@ -710,10 +710,33 @@ const drillDownPickerStreams = computed<PickerStream[]>(() =>
   })),
 );
 
+// A loaded link's Drill down keys, kept until the dashboard mounts after the first search and restores them.
+let drillDownFromUrl: Record<string, string> | null = null;
+const holdDrillDownFromUrl = () => {
+  const query = router.currentRoute.value.query;
+  drillDownFromUrl = null;
+  if (query.drilldown !== "true" || query.sql_mode === "true") return;
+  drillDownFromUrl = {};
+  for (const key of TRACES_DRILLDOWN_URL_KEYS) {
+    const value = query[key];
+    if (typeof value === "string") drillDownFromUrl[key] = value;
+  }
+};
+watch(drillDownActive, (active) => {
+  if (active) drillDownFromUrl = null;
+});
+// Leaving for a view without Drill down drops the link's request.
+watch(
+  () => searchObj.meta.searchMode,
+  (mode) => {
+    if (mode !== "spans" && mode !== "traces") drillDownFromUrl = null;
+  },
+);
 // The dashboard owns the drilldown* keys; a URL written while it is closed must not carry stale ones.
 const withoutClosedDrillDown = (query: LocationQuery): LocationQuery => {
   if (drillDownActive.value) return query;
   for (const key of TRACES_DRILLDOWN_URL_KEYS) delete query[key];
+  if (drillDownFromUrl) Object.assign(query, drillDownFromUrl);
   return query;
 };
 // An unmounted Drill down never reports its analysis ending.
@@ -2164,6 +2187,7 @@ async function initializePage() {
   if (leftOrg) {
     resetSearchObj();
   }
+  holdDrillDownFromUrl();
   restoreUrlQueryParams();
   // A handoff URL from Service Graph / Services Catalog (or a bookmark of one)
   // carries a prebuilt filter; apply it before the first query runs.
@@ -2390,6 +2414,7 @@ function carriedQuery(): Record<string, string> {
   if (typeof homeReturn === "string") carried[HOME_RETURN_QUERY_KEY] = homeReturn;
   if (assistantSet.value.size > 0)
     carried[ASSISTANT_SET_QUERY_KEY] = encodeAssistantSet([...assistantSet.value]);
+  if (drillDownFromUrl && !drillDownActive.value) Object.assign(carried, drillDownFromUrl);
   return carried;
 }
 

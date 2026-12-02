@@ -843,6 +843,9 @@ describe("TracesLatencyHeatmap", () => {
       ]);
       expect(items.map(hint)).toEqual(["F", "C", "Esc"]);
       for (const item of items) expect(item.querySelector("svg")).not.toBeNull();
+      // The key hint is announced as a shortcut, so each item's accessible name is its label alone.
+      expect(items.map((i) => i.getAttribute("aria-label"))).toEqual(items.map(label));
+      expect(items.map((i) => i.getAttribute("aria-keyshortcuts"))).toEqual(["F", "C", "Escape"]);
     });
 
     it("offers no filter or drill down for typed SQL, by click or key", async () => {

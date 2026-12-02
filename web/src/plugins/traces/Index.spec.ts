@@ -2898,6 +2898,46 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(carried).toEqual({});
     });
 
+    it("keeps a loaded link's drilldown keys through the first search until the dashboard restores them", async () => {
+      const link = {
+        tab: "spans",
+        drilldown: "true",
+        drilldown_sel: "1000-2000",
+        drilldown_dims: "service_name",
+      };
+      const restore = withRouteQuery(link);
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      const held = wrapper.vm.carriedQuery();
+      const rewritten = wrapper.vm.withoutClosedDrillDown({ tab: "spans" });
+      wrapper.vm.drillDownActive = true;
+      await flushPromises();
+      wrapper.vm.drillDownActive = false;
+      await flushPromises();
+      const afterRestore = wrapper.vm.carriedQuery();
+      restore();
+
+      expect(held).toEqual({
+        drilldown: "true",
+        drilldown_sel: "1000-2000",
+        drilldown_dims: "service_name",
+      });
+      expect(rewritten).toEqual(link);
+      expect(afterRestore).toEqual({});
+    });
+
+    it("drops a loaded link's drilldown keys once the page moves to a view without Drill down", async () => {
+      const restore = withRouteQuery({ tab: "spans", drilldown: "true" });
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "service-graph";
+      await flushPromises();
+      const carried = wrapper.vm.carriedQuery();
+      restore();
+
+      expect(carried).toEqual({});
+    });
+
     it("has no filters-updated handler: brushes write the editor through editor-filter-set", async () => {
       wrapper = mountWithSearchBarStub();
       await flushPromises();

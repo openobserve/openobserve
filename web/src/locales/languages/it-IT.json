@@ -39400,6 +39400,8 @@
     "lessThan": "< {value}",
     "loadMore": "Carica altro",
     "median": "Mediana {value}",
+    "metricCoverageInfo": "Percentuale accanto a ogni campo: quota di righe che lo contengono",
+    "metricDifferenceInfo": "Percentuale accanto a ogni campo: quanto differiscono i suoi valori tra Selezionato e Riferimento",
     "noBaselineRows": "Niente da confrontare: ogni riga corrisponde alla selezione",
     "noErrors": "Nessun errore in questo intervallo",
     "noFields": "Nessun campo da confrontare",

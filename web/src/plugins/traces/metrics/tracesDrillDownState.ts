@@ -21,6 +21,7 @@ import type {
   DrillDownStreamField,
 } from "@/plugins/logs/drilldown/types";
 import {
+  formatDrillDownBaseline,
   formatDrillDownSelection,
   parseDrillDownPreset,
   parseDrillDownSelection,
@@ -111,7 +112,8 @@ export function encodeTracesDrillDown(state: TracesDrillDownState): Record<strin
     }
   }
   if (state.preset) query.drilldown_preset = state.preset;
-  if (state.baselineMode === "before") query.drilldown_baseline = "before";
+  const baseline = formatDrillDownBaseline(state.baselineMode, state.selection);
+  if (baseline) query.drilldown_baseline = baseline;
   if (state.pinned.length > 0) {
     query.drilldown_dims = state.pinned.map(encodeURIComponent).join(",");
   }

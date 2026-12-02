@@ -39400,6 +39400,8 @@
     "lessThan": "< {value}",
     "loadMore": "Cargar más",
     "median": "Mediana {value}",
+    "metricCoverageInfo": "Porcentaje junto a cada campo: proporción de filas que lo tienen",
+    "metricDifferenceInfo": "Porcentaje junto a cada campo: cuánto difieren sus valores entre Seleccionado y Referencia",
     "noBaselineRows": "Nada que comparar: todas las filas coinciden con la selección",
     "noErrors": "No hay errores en este intervalo",
     "noFields": "No hay campos para comparar",

@@ -137,6 +137,15 @@ describe("tracesDrillDownState", () => {
       expect(encodeTracesDrillDown(emptyTracesDrillDownState())).toEqual({ drilldown: "true" });
     });
 
+    it("drops the baseline choice once no window is selected", () => {
+      const query = encodeTracesDrillDown({
+        ...emptyTracesDrillDownState(),
+        preset: "recent",
+        baselineMode: "before",
+      });
+      expect(query).toEqual({ drilldown: "true", drilldown_preset: "recent" });
+    });
+
     it("opens nothing without the flag, and drops a band without a window", () => {
       expect(decodeTracesDrillDown({ drilldown_preset: "slow" })).toBeNull();
       expect(

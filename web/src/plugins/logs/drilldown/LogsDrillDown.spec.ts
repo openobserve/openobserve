@@ -1623,6 +1623,26 @@ describe("LogsDrillDown", () => {
     expect(name.props()).toMatchObject({ truncate: "middle", text: "service_k8s_pod_name" });
   });
 
+  it("names what the sidebar's figure means: difference while comparing, coverage otherwise", async () => {
+    mocks.state!.value = { ...makeState(), rows: [categoricalRow("status", 0.6)] };
+    mountDrillDown(null, {});
+    await flushPromises();
+
+    const info = () =>
+      wrapper!.find('[data-test="logs-drilldown-dimensions-metric-info"]').text().trim();
+    const row = wrapper!.find('[data-test="logs-drilldown-dimension-status"]');
+    expect(row.attributes("data-dimension")).toBe("status");
+    expect(row.find('[data-test="logs-drilldown-dimension-metric"]').text()).toBe("60%");
+    expect(info()).toBe(
+      "Percent beside each field: how much its values differ between Selected and Baseline",
+    );
+
+    mocks.state!.value = { ...mocks.state!.value, comparing: false };
+    await flushPromises();
+    expect(row.find('[data-test="logs-drilldown-dimension-metric"]').text()).toBe("100%");
+    expect(info()).toBe("Percent beside each field: share of rows that have it");
+  });
+
   it("shows no pin controls and puts the sidebar-top slot above the field search", async () => {
     mountDrillDown(null, {}, { "sidebar-top": '<div data-test="stream-slot" />' });
     await flushPromises();

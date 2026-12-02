@@ -39400,6 +39400,8 @@
     "lessThan": "< {value}",
     "loadMore": "Meer laden",
     "median": "Mediaan {value}",
+    "metricCoverageInfo": "Percentage naast elk veld: aandeel rijen dat het bevat",
+    "metricDifferenceInfo": "Percentage naast elk veld: hoeveel de waarden verschillen tussen Geselecteerd en Basislijn",
     "noBaselineRows": "Niets om te vergelijken — elke rij past bij de selectie",
     "noErrors": "Geen fouten in dit bereik",
     "noFields": "Geen velden om te vergelijken",
