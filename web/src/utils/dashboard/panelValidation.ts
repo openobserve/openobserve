@@ -1346,21 +1346,26 @@ const unsupportedPanelChoices = (panel: any): Record<string, unknown> => {
   return found;
 };
 
+const pushUnsupported = (t: TranslateFn, errors: string[], setting: string, value: unknown) =>
+  errors.push(t("dashboard.utils.unsupportedConfigValue", { setting, value: String(value) }));
+
 const validatePanelTypeChoices = (t: TranslateFn, panel: any, errors: string[]) => {
-  const config = panel.config;
-  const unsupported = (setting: string, value: unknown) =>
-    errors.push(t("dashboard.utils.unsupportedConfigValue", { setting, value: String(value) }));
   const loaded = loadedPanelChoices.get(toRaw(panel)) ?? {};
   for (const [key, value] of Object.entries(unsupportedPanelChoices(panel))) {
-    if (!(key in loaded) || loaded[key] !== value) unsupported(key, value);
+    if (!(key in loaded) || loaded[key] !== value) pushUnsupported(t, errors, key, value);
   }
+  validatePanelTypeLists(t, panel, errors);
+};
+
+const validatePanelTypeLists = (t: TranslateFn, panel: any, errors: string[]) => {
+  const config = panel.config;
   for (const [key, types, allowed] of PANEL_TYPE_LIST_KEYS) {
     if (!types.includes(panel.type) || !isSetValue(config[key])) continue;
     const values = Array.isArray(config[key]) ? config[key] : [config[key]];
     values
       .filter((value: unknown) => !allowed.includes(value))
       .forEach((value: unknown) => {
-        unsupported(key, value);
+        pushUnsupported(t, errors, key, value);
       });
   }
 };
@@ -1743,5 +1748,23 @@ export const validateDashboardJson = (t: TranslateFn, dashboardJson: any): strin
     }
   }
 
+  return errors;
+};
+
+/** Import's gate: the dashboard checks plus the panel-type list and range checks the panel editor applies. */
+export const validateImportedDashboardJson = (t: TranslateFn, dashboardJson: any): string[] => {
+  const errors = validateDashboardJson(t, dashboardJson);
+  const tabs = Array.isArray(dashboardJson?.tabs) ? dashboardJson.tabs : [];
+  const panels = tabs.flatMap((tab: any) => (Array.isArray(tab?.panels) ? tab.panels : []));
+  for (const panel of panels) {
+    if (!panel?.config) continue;
+    const panelErrors: string[] = [];
+    // Single choices are left out: the editor keeps a loaded unknown choice, so import does too.
+    validatePanelTypeLists(t, panel, panelErrors);
+    validatePanelTypeRanges(t, panel, panelErrors);
+    for (const error of panelErrors) {
+      errors.push(t("dashboard.utils.panelErrorPrefix", { id: panel?.id || "unknown", error }));
+    }
+  }
   return errors;
 };
