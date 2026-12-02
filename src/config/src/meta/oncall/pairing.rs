@@ -41,9 +41,20 @@ pub const MATCH_NUMBER_MAX: i16 = 99;
 pub const MAX_PAIR_BODY_BYTES: usize = 4 * 1024;
 pub const PAIR_CALLS_PER_IP_PER_MINUTE: u32 = 30;
 pub const PAIR_CALLS_PER_CODE_PER_MINUTE: u32 = 10;
-const MAX_DEVICE_NAME_CHARS: usize = 64;
-const MAX_VERSION_CHARS: usize = 32;
+/// Endpoints 4 and 5, per node (A2b-R7, Q9).
+pub const LOGIN_CALLS_PER_IP_PER_MINUTE: u32 = 30;
+pub const TOKEN_CALLS_PER_IP_PER_MINUTE: u32 = 30;
+/// The body an allow-listed `o2m.` call may carry; the proof covers all of it (Q2).
+pub const MAX_MOBILE_CALL_BODY_BYTES: usize = 64 * 1024;
+/// An ended session is kept this long, then purged by the person's next issue or refresh.
+pub const ENDED_SESSION_KEPT_MICROS: i64 = 30 * 24 * 60 * 60 * 1_000_000;
+pub const MAX_EMAIL_CHARS: usize = 254;
+pub const MAX_PASSWORD_BYTES: usize = 1024;
+pub(crate) const MAX_DEVICE_NAME_CHARS: usize = 64;
+pub(crate) const MAX_VERSION_CHARS: usize = 32;
 const MAX_INSTALL_ID_CHARS: usize = 64;
+/// A refresh token is the prefix and 43 base64url characters; anything far longer is not one.
+const MAX_REFRESH_TOKEN_CHARS: usize = 128;
 /// The QR's verified link; the part after `#` never leaves the phone (MX-23).
 const PAIR_LINK: &str = "https://pair.openobserve.ai/p";
 
@@ -57,6 +68,37 @@ pub struct Claim {
     pub platform: i16,
     pub app_version: String,
     pub device_public_key: String,
+}
+
+/// The phone a session is issued to, from a pairing claim or a password login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionDevice {
+    pub install_id: String,
+    pub device_name: String,
+    pub platform: i16,
+    pub device_public_key: String,
+}
+
+impl From<&Claim> for SessionDevice {
+    fn from(claim: &Claim) -> Self {
+        Self {
+            install_id: claim.install_id.clone(),
+            device_name: claim.device_name.clone(),
+            platform: claim.platform,
+            device_public_key: claim.device_public_key.clone(),
+        }
+    }
+}
+
+impl From<&LoginRequest> for SessionDevice {
+    fn from(login: &LoginRequest) -> Self {
+        Self {
+            install_id: login.install_id.clone(),
+            device_name: login.device_name.clone(),
+            platform: login.platform,
+            device_public_key: login.device_public_key.clone(),
+        }
+    }
 }
 
 /// One row of `mobile_pairing_codes`; every time is micros.
@@ -117,6 +159,17 @@ pub enum ApproveDecision {
     Expired,
 }
 
+/// What endpoint 5 does with a presented refresh token (MD-17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshDecision {
+    /// The current token: a new pair, and the presented one becomes the previous.
+    Rotate,
+    /// The previous token before the new pair's first use: a new pair, the previous kept.
+    RetryPrevious,
+    /// Unknown, older than the previous, expired or revoked: 401 `invalid_grant`.
+    Refused,
+}
+
 /// What endpoint 2 tells the web.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -162,6 +215,43 @@ impl PairRequest {
             app_version: self.app_version.clone(),
             device_public_key: self.device_public_key.clone(),
         }
+    }
+}
+
+/// Endpoint 4's request; `Debug` never prints the password (A2b-R6).
+#[derive(Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LoginRequest {
+    pub email: String,
+    pub password: String,
+    pub device_public_key: String,
+    pub install_id: String,
+    pub platform: i16,
+    pub device_name: String,
+    pub app_version: String,
+}
+
+impl std::fmt::Debug for LoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginRequest")
+            .field("email", &self.email)
+            .field("install_id", &self.install_id)
+            .field("platform", &self.platform)
+            .field("device_name", &self.device_name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Endpoint 5's request; `Debug` never prints the token.
+#[derive(Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TokenRequest {
+    pub refresh_token: String,
+}
+
+impl std::fmt::Debug for TokenRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenRequest").finish_non_exhaustive()
     }
 }
 
@@ -224,11 +314,11 @@ pub struct MobileSession {
 }
 
 impl MobileSession {
-    /// A fresh session for `owner` on the claimed phone, holding only the tokens' hashes. [pure]
+    /// A fresh session for `owner` on `device`, holding only the tokens' hashes. [pure]
     pub fn issue(
         id: &str,
         owner: &str,
-        claim: &Claim,
+        device: &SessionDevice,
         access_token: &str,
         refresh_token: &str,
         now: i64,
@@ -236,10 +326,10 @@ impl MobileSession {
         Self {
             id: id.to_string(),
             user_email: owner.to_lowercase(),
-            install_id: claim.install_id.clone(),
-            device_name: claim.device_name.clone(),
-            platform: claim.platform,
-            device_public_key: claim.device_public_key.clone(),
+            install_id: device.install_id.clone(),
+            device_name: device.device_name.clone(),
+            platform: device.platform,
+            device_public_key: device.device_public_key.clone(),
             access_hash: hash_secret(access_token),
             access_expires_at: now + ACCESS_TTL_SECS * 1_000_000,
             refresh_hash: hash_secret(refresh_token),
@@ -254,6 +344,48 @@ impl MobileSession {
     /// Whether its access token still works at `now` (micros). [pure] [no-fail]
     pub fn access_live(&self, now: i64) -> bool {
         self.revoked_at.is_none() && self.access_expires_at > now
+    }
+
+    /// The session after a refresh `decision` with the new tokens; `None` when refused. [pure]
+    pub fn rotated(
+        &self,
+        decision: RefreshDecision,
+        access_token: &str,
+        refresh_token: &str,
+        now: i64,
+    ) -> Option<Self> {
+        let prev_refresh_hash = match decision {
+            RefreshDecision::Rotate => Some(self.refresh_hash.clone()),
+            RefreshDecision::RetryPrevious => self.prev_refresh_hash.clone(),
+            RefreshDecision::Refused => return None,
+        };
+        Some(Self {
+            access_hash: hash_secret(access_token),
+            access_expires_at: now + ACCESS_TTL_SECS * 1_000_000,
+            refresh_hash: hash_secret(refresh_token),
+            prev_refresh_hash,
+            refresh_expires_at: now + REFRESH_TTL_MICROS,
+            last_used_at: Some(now),
+            ..self.clone()
+        })
+    }
+}
+
+/// Endpoint 5's decision for the hash of a presented refresh token (A2b-R3). [pure]
+pub fn refresh_decision(
+    session: &MobileSession,
+    presented_hash: &str,
+    now: i64,
+) -> RefreshDecision {
+    if session.revoked_at.is_some() || now >= session.refresh_expires_at {
+        return RefreshDecision::Refused;
+    }
+    if presented_hash == session.refresh_hash {
+        RefreshDecision::Rotate
+    } else if session.prev_refresh_hash.as_deref() == Some(presented_hash) {
+        RefreshDecision::RetryPrevious
+    } else {
+        RefreshDecision::Refused
     }
 }
 
@@ -371,14 +503,7 @@ pub fn new_secret(prefix: &str, bytes: usize) -> String {
 /// Endpoint 3's body, or `None` for any unknown field, bad size or bad character (A2a-R9). [pure]
 pub fn parse_pair_request(body: &[u8]) -> Option<PairRequest> {
     let req: PairRequest = serde_json::from_slice(body).ok()?;
-    let install_ok = !req.install_id.is_empty()
-        && req.install_id.len() <= MAX_INSTALL_ID_CHARS
-        && req
-            .install_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    let sized = |s: &str, max: usize| !s.trim().is_empty() && s.chars().count() <= max;
-    let valid = install_ok
+    let valid = install_id_ok(&req.install_id)
         && matches!(req.platform, 1 | 2)
         && sized(&req.device_name, MAX_DEVICE_NAME_CHARS)
         && sized(&req.os_version, MAX_VERSION_CHARS)
@@ -386,6 +511,42 @@ pub fn parse_pair_request(body: &[u8]) -> Option<PairRequest> {
         && !req.pairing_code.is_empty()
         && !req.device_public_key.is_empty();
     valid.then_some(req)
+}
+
+/// Endpoint 4's body under A2a's device bounds plus the email and password caps (A2b-R7). [pure]
+pub fn parse_login_request(body: &[u8]) -> Option<LoginRequest> {
+    let req: LoginRequest = serde_json::from_slice(body).ok()?;
+    let valid = sized(&req.email, MAX_EMAIL_CHARS)
+        && !req.password.is_empty()
+        && req.password.len() <= MAX_PASSWORD_BYTES
+        && install_id_ok(&req.install_id)
+        && matches!(req.platform, 1 | 2)
+        && sized(&req.device_name, MAX_DEVICE_NAME_CHARS)
+        && sized(&req.app_version, MAX_VERSION_CHARS)
+        && !req.device_public_key.is_empty();
+    valid.then_some(req)
+}
+
+/// Endpoint 5's body: one `o2mr.` token and nothing else (A2b-R7). [pure]
+pub fn parse_token_request(body: &[u8]) -> Option<TokenRequest> {
+    let req: TokenRequest = serde_json::from_slice(body).ok()?;
+    let valid = req.refresh_token.starts_with(REFRESH_PREFIX)
+        && req.refresh_token.len() <= MAX_REFRESH_TOKEN_CHARS;
+    valid.then_some(req)
+}
+
+/// Not blank and at most `max` characters. [pure] [no-fail]
+pub(crate) fn sized(s: &str, max: usize) -> bool {
+    !s.trim().is_empty() && s.chars().count() <= max
+}
+
+/// 1-64 of `[A-Za-z0-9_-]`, so an install id is safe in a path and a queue key. [pure] [no-fail]
+fn install_id_ok(install_id: &str) -> bool {
+    !install_id.is_empty()
+        && install_id.len() <= MAX_INSTALL_ID_CHARS
+        && install_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 #[cfg(test)]
@@ -653,7 +814,8 @@ mod tests {
     /// A2a-R6, A2a-R8: the session holds only hashes, an hour of access and 90 days of refresh.
     #[test]
     fn test_an_issued_session_holds_hashes_and_its_lifetimes() {
-        let s = MobileSession::issue("s_1", "Ana@o2.ai", &claim("k1"), "o2m.a", "o2mr.r", NOW);
+        let device = SessionDevice::from(&claim("k1"));
+        let s = MobileSession::issue("s_1", "Ana@o2.ai", &device, "o2m.a", "o2mr.r", NOW);
         assert_eq!(s.user_email, "ana@o2.ai");
         assert_eq!(s.access_hash, hash_secret("o2m.a"));
         assert_eq!(s.refresh_hash, hash_secret("o2mr.r"));
@@ -702,6 +864,203 @@ mod tests {
             assert!(parse_pair_request(body.as_bytes()).is_none(), "{why}");
         }
         assert!(parse_pair_request(pair_body(&long(64), "").as_bytes()).is_some());
+    }
+
+    fn login_body(extra: &str) -> String {
+        format!(
+            r#"{{"email":"ana@o2.ai","password":"pw","device_public_key":"k","install_id":"i_1",
+            "platform":2,"device_name":"Pixel 8","app_version":"1.0.0"{extra}}}"#
+        )
+    }
+
+    fn live_session() -> MobileSession {
+        MobileSession {
+            prev_refresh_hash: Some("p".into()),
+            ..MobileSession::issue(
+                "s_1",
+                "ana@o2.ai",
+                &SessionDevice::from(&claim("k1")),
+                "o2m.a",
+                "o2mr.r",
+                NOW,
+            )
+        }
+    }
+
+    /// A2b-R3: the current token rotates, the held previous retries, anything else is refused.
+    #[test]
+    fn test_refresh_decision_table() {
+        use RefreshDecision::*;
+        let live = live_session();
+        let current = hash_secret("o2mr.r");
+        let ended = live.refresh_expires_at;
+        let revoked = MobileSession {
+            revoked_at: Some(NOW),
+            ..live.clone()
+        };
+        let no_prev = MobileSession {
+            prev_refresh_hash: None,
+            ..live.clone()
+        };
+        for (session, presented, now, want, why) in [
+            (&live, current.as_str(), NOW, Rotate, "current"),
+            (&live, "p", NOW, RetryPrevious, "previous while held"),
+            (&live, "other", NOW, Refused, "unknown"),
+            (&no_prev, "p", NOW, Refused, "previous after first use"),
+            (
+                &no_prev,
+                "",
+                NOW,
+                Refused,
+                "empty never matches a cleared previous",
+            ),
+            (
+                &live,
+                current.as_str(),
+                ended,
+                Refused,
+                "current past expiry",
+            ),
+            (&live, "p", ended, Refused, "previous past expiry"),
+            (
+                &revoked,
+                current.as_str(),
+                NOW,
+                Refused,
+                "current on a revoked session",
+            ),
+            (&revoked, "p", NOW, Refused, "previous on a revoked session"),
+        ] {
+            assert_eq!(refresh_decision(session, presented, now), want, "{why}");
+        }
+    }
+
+    /// A2b-R3, A2b-R4: a rotation keeps the replaced token as previous and slides the expiry.
+    #[test]
+    fn test_a_rotation_stores_prev_and_slides_the_refresh_expiry() {
+        let s = live_session();
+        let later = NOW + 1_000;
+        let r = s
+            .rotated(RefreshDecision::Rotate, "o2m.b", "o2mr.b", later)
+            .unwrap();
+        assert_eq!(
+            r.prev_refresh_hash.as_deref(),
+            Some(s.refresh_hash.as_str())
+        );
+        assert_eq!(r.refresh_hash, hash_secret("o2mr.b"));
+        assert_eq!(r.access_hash, hash_secret("o2m.b"));
+        assert_eq!(r.access_expires_at, later + ACCESS_TTL_SECS * 1_000_000);
+        assert_eq!(r.refresh_expires_at, later + REFRESH_TTL_MICROS);
+        assert_eq!(r.last_used_at, Some(later));
+        assert_eq!(
+            (r.id.as_str(), r.device_public_key.as_str(), r.created_at),
+            (s.id.as_str(), s.device_public_key.as_str(), s.created_at)
+        );
+
+        let again = r
+            .rotated(RefreshDecision::RetryPrevious, "o2m.c", "o2mr.c", later + 1)
+            .unwrap();
+        assert_eq!(again.prev_refresh_hash, r.prev_refresh_hash);
+        assert_eq!(again.refresh_hash, hash_secret("o2mr.c"));
+        assert!(
+            s.rotated(RefreshDecision::Refused, "o2m.d", "o2mr.d", later)
+                .is_none()
+        );
+    }
+
+    /// A2b-R7: endpoint 4 bounds every field; `os_version` is not asked (A2b-R6).
+    #[test]
+    fn test_parse_login_request_bounds_every_field() {
+        let long = |n: usize| "x".repeat(n);
+        assert!(parse_login_request(login_body("").as_bytes()).is_some());
+        let max_email = format!("{}@o2.ai", long(254 - "@o2.ai".len()));
+        let max_password = format!("\"{}\"", long(MAX_PASSWORD_BYTES));
+        assert!(
+            parse_login_request(login_body("").replace("ana@o2.ai", &max_email).as_bytes())
+                .is_some()
+        );
+        assert!(
+            parse_login_request(login_body("").replace("\"pw\"", &max_password).as_bytes())
+                .is_some()
+        );
+        for (body, why) in [
+            (
+                login_body(r#","os_version":"15""#),
+                "os_version is not asked",
+            ),
+            (login_body(r#","extra":1"#), "unknown field"),
+            (
+                login_body("").replace("ana@o2.ai", &format!("x{max_email}")),
+                "email length",
+            ),
+            (
+                login_body("").replace("\"pw\"", &format!("\"{}\"", long(MAX_PASSWORD_BYTES + 1))),
+                "password length",
+            ),
+            (login_body("").replace("\"pw\"", "\"\""), "empty password"),
+            (login_body("").replace("ana@o2.ai", " "), "blank email"),
+            (login_body("").replace("i_1", "i/1"), "install id"),
+            (
+                login_body("").replace("\"platform\":2", "\"platform\":3"),
+                "platform",
+            ),
+            (login_body("").replace("Pixel 8", &long(65)), "device name"),
+            (login_body("").replace("1.0.0", &long(33)), "app version"),
+            (
+                login_body("").replace("\"device_public_key\":\"k\"", "\"device_public_key\":\"\""),
+                "empty key",
+            ),
+            ("not json".to_string(), "json"),
+        ] {
+            assert!(parse_login_request(body.as_bytes()).is_none(), "{why}");
+        }
+    }
+
+    /// A2b-R6: the password never reaches a log line through `Debug`.
+    #[test]
+    fn test_login_and_token_requests_never_print_their_secrets() {
+        let login = parse_login_request(
+            login_body("")
+                .replace("\"pw\"", "\"hunter2-secret\"")
+                .as_bytes(),
+        )
+        .unwrap();
+        assert!(!format!("{login:?}").contains("hunter2-secret"));
+        let token = parse_token_request(br#"{"refresh_token":"o2mr.secret"}"#).unwrap();
+        assert!(!format!("{token:?}").contains("o2mr.secret"));
+    }
+
+    /// A2b-R7: endpoint 5 takes one refresh token and nothing else.
+    #[test]
+    fn test_parse_token_request_takes_only_a_refresh_token() {
+        let ok = parse_token_request(br#"{"refresh_token":"o2mr.abc"}"#).unwrap();
+        assert_eq!(ok.refresh_token, "o2mr.abc");
+        let long = format!(r#"{{"refresh_token":"o2mr.{}"}}"#, "a".repeat(200));
+        for (body, why) in [
+            (r#"{"refresh_token":"o2mr.abc","extra":1}"#, "unknown field"),
+            (r#"{"refresh_token":""}"#, "empty"),
+            (r#"{"refresh_token":"o2m.abc"}"#, "an access token"),
+            (r#"{}"#, "missing"),
+            (long.as_str(), "length"),
+        ] {
+            assert!(parse_token_request(body.as_bytes()).is_none(), "{why}");
+        }
+    }
+
+    /// A2b-R6: a login names its device the way a pairing claim does.
+    #[test]
+    fn test_a_session_device_comes_from_a_claim_or_a_login() {
+        let from_claim = SessionDevice::from(&claim("k1"));
+        let login = parse_login_request(
+            login_body("")
+                .replace(
+                    "\"device_public_key\":\"k\"",
+                    "\"device_public_key\":\"k1\"",
+                )
+                .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(SessionDevice::from(&login), from_claim);
     }
 
     #[test]

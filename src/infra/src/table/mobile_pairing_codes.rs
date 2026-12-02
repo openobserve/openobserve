@@ -212,6 +212,7 @@ async fn spend_into_session_in<C: TransactionTrait>(
     now: i64,
 ) -> Result<Option<String>, errors::Error> {
     let txn = db.begin().await?;
+    super::mobile_sessions::purge_ended_in(&txn, &session.user_email, now).await?;
     let session_id = super::mobile_sessions::upsert_in(&txn, session).await?;
     let spent = Entity::update_many()
         .col_expr(Column::SpentAt, Expr::value(Some(now)))
@@ -271,13 +272,16 @@ fn to_model(r: &PairingRow) -> Result<mobile_pairing_codes::Model, errors::Error
 
 #[cfg(test)]
 mod tests {
-    use config::meta::oncall::pairing::{CODE_TTL_MICROS, hash_secret};
+    use config::meta::oncall::pairing::{
+        CODE_TTL_MICROS, ENDED_SESSION_KEPT_MICROS, SessionDevice, hash_secret,
+    };
     use sea_orm::DatabaseConnection;
 
     use super::*;
     use crate::table::mobile_sessions::{
         get_by_access_hash_in,
         tests::{claim as claim_of, db},
+        upsert_in,
     };
 
     const NOW: i64 = 10_000_000_000;
@@ -500,7 +504,7 @@ mod tests {
         let session = MobileSession::issue(
             "s_1",
             "ana@o2.ai",
-            &claim_of("i_1", "k1"),
+            &SessionDevice::from(&claim_of("i_1", "k1")),
             "o2m.a",
             "o2mr.r",
             NOW,
@@ -539,10 +543,22 @@ mod tests {
         assert_eq!(stored.device_public_key, "k1");
     }
 
-    /// A failed session write leaves the code unspent.
+    /// A failed session write leaves the code unspent and rolls the purge back.
     #[tokio::test]
     async fn test_a_failed_spend_changes_nothing() {
         let db = db().await;
+        let ended = MobileSession {
+            revoked_at: Some(NOW - ENDED_SESSION_KEPT_MICROS - DAY),
+            ..MobileSession::issue(
+                "s_old",
+                "ana@o2.ai",
+                &SessionDevice::from(&claim_of("i_9", "k9")),
+                "o2m.old",
+                "o2mr.old",
+                NOW,
+            )
+        };
+        upsert_in(&db, &ended).await.unwrap();
         put(
             &db,
             PairingRow {
@@ -563,7 +579,7 @@ mod tests {
         let session = MobileSession::issue(
             "s_1",
             "ana@o2.ai",
-            &claim_of("i_1", "k1"),
+            &SessionDevice::from(&claim_of("i_1", "k1")),
             "o2m.a",
             "o2mr.r",
             NOW,
@@ -582,6 +598,8 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        let kept = get_by_access_hash_in(&db, &hash_secret("o2m.old")).await;
+        assert!(kept.unwrap().is_some(), "the purge rolled back");
     }
 
     /// A2a-R1: an org delete removes that org's codes only.
