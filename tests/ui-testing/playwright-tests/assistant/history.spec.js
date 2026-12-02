@@ -282,14 +282,9 @@ test.describe("assistant history", () => {
     expect(state.chats.map((chat) => chat.title)).not.toContain("Seeded chat 2");
   });
 
-  const searchDialog = () => assistant.page.locator('[data-test="assistant-chat-search"]');
-  const results = () => searchDialog().locator('[data-test="assistant-chat-search-result"]');
-  // Search lives in a dialog the list's magnifier opens; its field takes focus on open.
-  async function searchFor(q) {
-    if (!(await searchDialog().isVisible().catch(() => false)))
-      await assistant.history().locator('[data-test="assistant-history-search-open"]').click();
-    await searchDialog().locator('[data-test="assistant-chat-search-input"] input').fill(q);
-  }
+  const searchBox = () => assistant.history().locator('[data-test="assistant-history-search"] input');
+  const results = () => assistant.history().locator('[data-test="assistant-chat-search-result"]');
+  const searchFor = (q) => searchBox().fill(q);
 
   test("DOD-03 with server search the list asks the server with q and shows only its answer", { tag: ["@mock"] }, async ({
     context,
@@ -305,7 +300,7 @@ test.describe("assistant history", () => {
     }).toBe(true);
     await expect(results()).toHaveCount(1);
     await expect(results()).toContainText("VRL to parse nginx logs");
-    await expect(searchDialog().locator('[data-test="assistant-chat-search-line"]')).toHaveText("1 chat matches");
+    await expect(assistant.history().locator('[data-test="assistant-chat-search-line"]')).toHaveText("1 chat matches");
   });
 
   test("DOD-03 without server search the list filters what it loaded and never sends q", { tag: ["@mock"] }, async ({ context, page }) => {
@@ -318,26 +313,25 @@ test.describe("assistant history", () => {
     expect(state.log.some((line) => /^GET \/api\/[^/]+\/ai\/chats\?.*\bq=/.test(line))).toBe(false);
   });
 
-  test("LIST-01 the search dialog moves with the arrows, opens the chosen chat with Enter and gives focus back on Escape", { tag: ["@mock"] }, async ({
+  test("LIST-01 the search box moves with the arrows, Escape clears it and Enter opens the chosen chat", { tag: ["@mock"] }, async ({
     context,
     page,
   }) => {
     await start(context, page);
     await openOnLogs(page);
     await assistant.openHistory();
-    const open = assistant.history().locator('[data-test="assistant-history-search-open"]');
-    await open.click();
-    const input = searchDialog().locator('[data-test="assistant-chat-search-input"] input');
+    const input = searchBox();
+    await input.click();
     await expect(input).toBeFocused();
-    await expect(results().first()).toBeVisible();
+    await searchFor("nginx");
+    await expect(results()).toHaveCount(1);
     await page.keyboard.press("Escape");
-    await expect(searchDialog()).toHaveCount(0);
-    await expect(open).toBeFocused();
+    await expect(input).toHaveValue("");
+    await expect(results()).toHaveCount(0);
     await searchFor("p95");
     await expect(results()).toHaveCount(1);
     await expect(results().first()).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Enter");
-    await expect(searchDialog()).toHaveCount(0);
     await expect(assistant.transcript()).toBeVisible({ timeout: 15_000 });
   });
 

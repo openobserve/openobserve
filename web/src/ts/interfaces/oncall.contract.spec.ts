@@ -172,6 +172,7 @@ const CHANNELS = [
   "sms",
   "voice",
   "webhook",
+  "unknown",
 ] as const satisfies readonly Channel[];
 const _c2: Complete<Channel, typeof CHANNELS> = true;
 

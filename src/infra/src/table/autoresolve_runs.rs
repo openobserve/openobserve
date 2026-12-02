@@ -303,6 +303,16 @@ pub async fn live_for_incident_with<C: ConnectionTrait>(
         .await?)
 }
 
+/// The id of the run whose agent session is `session_id`.
+pub async fn id_for_session(org: &str, session_id: &str) -> Result<Option<String>, Error> {
+    let run = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::SessionId.eq(session_id))
+        .one(get_orm_client_rw().await)
+        .await?;
+    Ok(run.map(|r| r.id))
+}
+
 /// The incident's live run, else its newest run.
 pub async fn current_for_incident(org: &str, incident_id: &str) -> Result<Option<Model>, Error> {
     let conn = get_orm_client_rw().await;
@@ -490,6 +500,9 @@ pub async fn create_tables_for_tests(
         .up(&SchemaManager::new(db))
         .await?;
     crate::table::migration::autoresolve_run_incident_migration_for_test()
+        .up(&SchemaManager::new(db))
+        .await?;
+    crate::table::migration::autoresolve_step_sent_values_migration_for_test()
         .up(&SchemaManager::new(db))
         .await
 }

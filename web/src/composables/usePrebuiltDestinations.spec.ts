@@ -132,6 +132,7 @@ vi.mock("@/utils/prebuilt-templates", async (importOriginal) => {
 
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { usePrebuiltDestinations, type SlackSetupMetadata } from "./usePrebuiltDestinations";
+import type { SecretBind } from "@/services/secrets";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -486,6 +487,35 @@ describe("usePrebuiltDestinations", () => {
   // createDestination
   // -------------------------------------------------------------------------
   describe("createDestination", () => {
+    it.each(["slack", "email"])(
+      "includes secret binds in a prebuilt %s create payload",
+      async (type) => {
+        mockDestCreate.mockResolvedValue({ data: {} });
+        const binds: SecretBind[] = [
+          {
+            secret_id: "s1",
+            allow_this_consumer: true,
+            pin: ["notify.example.com"],
+            expected_policy_rev: "rev-9",
+          },
+        ];
+        const { createDestination } = usePrebuiltDestinations();
+
+        await createDestination(
+          type,
+          "ops-notice",
+          type === "email" ? { recipients: "ops@example.com" } : makeSlackCredentials(),
+          {},
+          false,
+          undefined,
+          undefined,
+          binds,
+        );
+
+        expect(mockDestCreate.mock.calls[0][0].data.secret_binds).toEqual(binds);
+      },
+    );
+
     it("calls alertDestinationService.create with correct org_identifier", async () => {
       mockDestCreate.mockResolvedValue({ data: {} });
 
@@ -783,6 +813,36 @@ describe("usePrebuiltDestinations", () => {
   // updateDestination
   // -------------------------------------------------------------------------
   describe("updateDestination", () => {
+    it.each(["slack", "email"])(
+      "includes secret binds in a prebuilt %s update payload",
+      async (type) => {
+        mockDestUpdate.mockResolvedValue({ data: {} });
+        const binds: SecretBind[] = [
+          {
+            secret_id: "s1",
+            allow_this_consumer: true,
+            pin: ["notify.example.com"],
+            expected_policy_rev: "rev-9",
+          },
+        ];
+        const { updateDestination } = usePrebuiltDestinations();
+
+        await updateDestination(
+          type,
+          "old-notice",
+          "ops-notice",
+          type === "email" ? { recipients: "ops@example.com" } : makeSlackCredentials(),
+          {},
+          false,
+          undefined,
+          undefined,
+          binds,
+        );
+
+        expect(mockDestUpdate.mock.calls[0][0].data.secret_binds).toEqual(binds);
+      },
+    );
+
     it("calls alertDestinationService.update with original name", async () => {
       mockDestUpdate.mockResolvedValue({ data: {} });
 
@@ -1259,6 +1319,15 @@ describe("usePrebuiltDestinations", () => {
       expect(parsed.alert_start_time).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
       expect(parsed.alert_end_time).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
       expect(mockTemplatePreview).not.toHaveBeenCalled();
+    });
+
+    it("fills the bar color of the prebuilt Slack body", async () => {
+      const { renderTemplateBody } = usePrebuiltDestinations();
+      fetchedTemplate('{"attachments": [{"color": "{status_color}"}]}');
+
+      const parsed = JSON.parse(await renderTemplateBody("tmpl"));
+
+      expect(parsed.attachments[0].color).toBe("danger");
     });
 
     it("fills numeric variables so an unquoted token still yields valid JSON", async () => {

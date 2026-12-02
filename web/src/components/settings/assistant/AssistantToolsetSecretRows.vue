@@ -28,7 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div class="w-48 shrink-0 max-md:w-full">
         <OFormInput
           :name="`mcp.${field}[${i}].key`"
-          :label="t('aiToolset.headerKey')"
+          :label="t(labels.key)"
           :readonly="isLocked(row)"
           :help-text="isLocked(row) ? t('assistant.toolsets.secret.keyLocked') : undefined"
           :data-test="`${testId}-${i}-key`"
@@ -38,7 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OFormSecretInput
           :name="`mcp.${field}[${i}].value`"
           :state="row.state"
-          :label="t('aiToolset.headerValue')"
+          :label="t(labels.value)"
           :unchanged-label="t('assistant.toolsets.secret.unchanged')"
           :replace-label="t('assistant.toolsets.secret.replace')"
           :keep-label="t('assistant.toolsets.secret.keep')"
@@ -46,8 +46,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :show-label="t('assistant.toolsets.secret.show')"
           :hide-label="t('assistant.toolsets.secret.hide')"
           :required="row.state !== 'unchanged' && !!row.key"
+          :keepable="keepable"
           :data-test="`${testId}-${i}`"
           @update:state="(state) => setState(i, state)"
+        />
+      </div>
+      <div v-if="pickerShown" class="mt-5 shrink-0 max-md:mt-0">
+        <SecretPicker
+          consumer-type="ai_toolset"
+          :consumer-id="consumerId"
+          require-manage
+          :data-test="`${testId}-${i}-secret-picker`"
+          @pick="(item: SecretPickerItem) => pickIntoHeader(i, item)"
         />
       </div>
       <OButton
@@ -55,51 +65,95 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         size="icon-circle-sm"
         icon-left="delete"
         class="mt-5 max-md:mt-0"
-        :aria-label="t('assistant.toolsets.secret.removeHeader', { key: row.key || String(i + 1) })"
+        :aria-label="t(labels.remove, { key: row.key || String(i + 1) })"
         :data-test="`${testId}-${i}-remove`"
         @click="form.removeFieldValue(`mcp.${field}`, i)"
       >
-        <OTooltip
-          :content="t('assistant.toolsets.secret.removeHeader', { key: row.key || String(i + 1) })"
-        />
+        <OTooltip :content="t(labels.remove, { key: row.key || String(i + 1) })" />
       </OButton>
     </div>
-    <OButton
-      variant="outline"
-      size="sm"
-      class="self-start max-md:min-h-11"
-      :data-test="`${testId}-add`"
-      @click="form.pushFieldValue(`mcp.${field}`, { key: '', value: '', state: 'new' })"
-      >{{ addLabel ?? t("aiToolset.addHeader") }}</OButton
-    >
+    <div class="flex items-center gap-1 self-start">
+      <OButton
+        variant="outline"
+        size="sm"
+        class="max-md:min-h-11"
+        :data-test="`${testId}-add`"
+        @click="form.pushFieldValue(`mcp.${field}`, { key: '', value: '', state: 'new' })"
+        >{{ addLabel ?? t("aiToolset.addHeader") }}</OButton
+      >
+      <OButton
+        v-if="help"
+        variant="ghost"
+        size="icon-circle-sm"
+        icon-left="help-outline"
+        :aria-label="help"
+        :data-test="`${testId}-help`"
+      >
+        <OTooltip :content="help" max-width="20rem" />
+      </OButton>
+    </div>
   </fieldset>
 </template>
 
 <script setup lang="ts">
+import { computed } from "vue";
+
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { FormContextValue } from "@/lib/forms/Form/OForm.types";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSecretInput from "@/lib/forms/SecretInput/OFormSecretInput.vue";
 import type { SecretInputState } from "@/lib/forms/SecretInput/OSecretInput.types";
-import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
+import type { SecretPickerItem } from "@/services/secrets";
+import SecretPicker from "@/views/Secrets/SecretPicker.vue";
+import { refText } from "@/views/Secrets/secretRefs";
 
 import type { SecretRow } from "./AssistantToolsetForm.schema";
+
+const LABELS = {
+  header: {
+    key: "aiToolset.headerKey",
+    value: "aiToolset.headerValue",
+    remove: "assistant.toolsets.secret.removeHeader",
+  },
+  param: {
+    key: "aiToolset.extraParamKey",
+    value: "aiToolset.extraParamValue",
+    remove: "assistant.toolsets.secret.removeExtraParam",
+  },
+} as const satisfies Record<string, Record<string, I18nKey>>;
 
 const props = withDefaults(
   defineProps<{
     form: FormContextValue;
     rows: SecretRow[];
-    /** Which secret list of `mcp` the rows edit: the headers, or AutoResolve's write headers. */
-    field?: "headers" | "writeHeaders";
+    /** Which secret list of `mcp` the rows edit: headers, AutoResolve's write headers or OAuth extra params. */
+    field?: "headers" | "writeHeaders" | "auth.params";
     legend?: I18nText;
     addLabel?: I18nText;
+    /** Shown in a tooltip on a help button next to the add button. */
+    help?: I18nText;
     testId?: string;
+    /** `false` while the server would refuse a stored value, so Keep current would only restore a refusal. */
+    keepable?: boolean;
+    pickerShown?: boolean;
+    consumerId?: string;
   }>(),
-  { field: "headers", legend: undefined, addLabel: undefined, testId: "ai-toolset-header" },
+  {
+    field: "headers",
+    legend: undefined,
+    addLabel: undefined,
+    help: undefined,
+    testId: "ai-toolset-header",
+    keepable: true,
+    pickerShown: false,
+    consumerId: "",
+  },
 );
 
 const { t } = useI18nTyped();
+const labels = computed(() => LABELS[props.field === "auth.params" ? "param" : "header"]);
 
 // A kept secret is restored by key, so renaming one would silently drop it.
 function isLocked(row: SecretRow): boolean {
@@ -111,5 +165,16 @@ function setState(i: number, state: SecretInputState) {
   const stored = props.rows[i]?.stored;
   if (state === "unchanged" && stored)
     props.form.setFieldValue(`mcp.${props.field}[${i}].key`, stored);
+}
+function pickIntoHeader(i: number, item: SecretPickerItem) {
+  const row = props.rows[i];
+  if (!row) return;
+  const current = row.state === "unchanged" ? "" : (row.value ?? "");
+  if (row.state === "unchanged")
+    props.form.setFieldValue(`mcp.${props.field}[${i}].state`, "replacing");
+  props.form.setFieldValue(
+    `mcp.${props.field}[${i}].value`,
+    `${current}${refText(item.kind, item.name)}`,
+  );
 }
 </script>

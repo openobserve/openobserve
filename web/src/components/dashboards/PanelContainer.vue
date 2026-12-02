@@ -357,9 +357,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <OTooltip :content="refreshTooltip" />
         </OButton>
-        <span class="inline-flex max-md:hidden" :class="doorRevealClass">
-          <AiEntryButton v-bind="panelDoor('explain')" appearance="toolbar-icon" />
-        </span>
         <ODropdown
           v-if="(viewOnly || simplifiedPanelView) && aiMenuShown"
           side="bottom"
@@ -1213,13 +1210,6 @@ export default defineComponent({
     const aiMenuShown = computed(
       () => !["loading", "not_entitled", "not_configured"].includes(assistantGate.value),
     );
-    // The door stays focusable at rest, so a keyboard user reveals it by tabbing in rather than hovering.
-    const doorRevealClass = computed(() => {
-      if (isLayoutEditing.value) return "hidden";
-      const narrowHide = hasNoticeChips.value ? "@max-[28rem]/panelbar:hidden" : "";
-      if (isCurrentlyHoveredPanel.value || isMobile.value) return narrowHide;
-      return `opacity-0 focus-within:opacity-100 ${narrowHide}`.trim();
-    });
 
     //for edit panel
     const onEditPanel = (data: any, focus?: PanelEditorFocusTarget) => {
@@ -1732,7 +1722,6 @@ export default defineComponent({
       isCurrentlyHoveredPanel,
       isLayoutEditing,
       hoverRevealClass,
-      doorRevealClass,
       previewView,
       showDataViewToggle,
       isDataView,

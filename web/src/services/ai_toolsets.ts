@@ -25,6 +25,7 @@ export interface ToolsetCreateRequest {
   name: string;
   kind: ToolsetKind;
   description?: string;
+  automation_allowed?: boolean;
   data?: Record<string, any>;
   /** Kept out of super-cluster replication. */
   region_only?: boolean;
@@ -32,6 +33,7 @@ export interface ToolsetCreateRequest {
 
 export interface ToolsetUpdateRequest {
   description?: string;
+  automation_allowed?: boolean;
   data?: Record<string, any>;
   region_only?: boolean;
 }

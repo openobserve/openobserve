@@ -86,7 +86,8 @@ export function finish(parts: readonly (string | null | undefined | false)[]): s
 
 /** A label-safe version of a value: secrets redacted, no backtick, one line, capped; never for prompt text. */
 export function inline(value: unknown, max: number = INLINE_CHARS): string {
-  const text = redactText(String(value ?? ""))
+  // Redaction reads well past the cut, so a secret straddling it is still seen whole.
+  const text = redactText(String(value ?? "").slice(0, 4 * max))
     .replace(/`/g, "'")
     // eslint-disable-next-line no-control-regex -- control characters are what this strips
     .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ")

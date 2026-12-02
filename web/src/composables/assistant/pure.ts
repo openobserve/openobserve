@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { ComputedRef, InjectionKey } from "vue";
+import type { ComputedRef, InjectionKey, ShallowRef } from "vue";
 
 import type { ChatMessage, TurnOutcomeRecord } from "@/ts/interfaces/chat";
 import type { I18nText } from "@/types/i18n";
@@ -104,6 +104,7 @@ export {
   type TurnProgress,
 } from "./turnStateMachine";
 export { isRunning, isTerminal } from "./turnStates";
+export { isVendorLabel } from "./vendorTools";
 export { widerPeriodText } from "./chatHelpers";
 export { diffCounts, diffLines, type DiffLine } from "./lineDiff";
 export {
@@ -182,6 +183,7 @@ export type {
   StepFacts,
   StepKind,
   StepResult,
+  StepStateName,
 } from "./evidence";
 export type { QueryRun } from "./actions/appliers/query";
 export { approvalCardOf, canAlwaysAllow, recordedLedger } from "./actions/appliers/approval";
@@ -242,6 +244,30 @@ export const assistantSessionSourceKey: InjectionKey<(sid: Sid) => ComputedRef<C
 export const assistantTranscriptHostKey: InjectionKey<AssistantTranscriptHost> =
   /* @__PURE__ */ Symbol("assistantTranscriptHost");
 
+/** The full page's walkthrough pane; side and floating containers provide none (D5). */
+export const assistantWalkthroughKey: InjectionKey<AssistantWalkthroughHost> =
+  /* @__PURE__ */ Symbol("assistantWalkthrough");
+
+/** Which answer's steps the pane shows; the transcript fills `entry` from the turn it names. */
+export interface AssistantWalkthroughHost {
+  turnId: ComputedRef<string | null>;
+  entry: ShallowRef<AssistantWalkthroughEntry | null>;
+  toggle(turnId: string): void;
+  /** Moves an open pane to the running answer; a closed pane stays closed. */
+  follow(turnId: string): void;
+  close(): void;
+  /** Opens the pane on a cited answer and names the step it should ring. */
+  reveal(turnId: string, callId: string): void;
+  /** The step a citation named; a new object per citation, cleared by any other open or close. */
+  revealed: ShallowRef<{ callId: string } | null>;
+}
+
+export interface AssistantWalkthroughEntry {
+  message: ChatMessage;
+  turn: AssistantTurnView | null;
+  live: boolean;
+}
+
 /** What a live transcript reads of its session and asks of the store; a shared page provides none (constraint 29). */
 export interface AssistantTranscriptHost {
   session(sid: Sid): AssistantSession | null;
@@ -262,8 +288,6 @@ export interface AssistantTranscriptHost {
   canRetry(sid: Sid): boolean;
   /** After a turn action whose control unmounts (`95` §3, HT-04 AC 10). */
   focusComposer(): void;
-  /** Puts a suggested follow-up in the composer for the reader to edit before Send (A28). */
-  stageFollowUp(sid: Sid, text: string): void;
 }
 
 /** What evidence blocks ask of the live store; every action still goes through `dispatch`. */

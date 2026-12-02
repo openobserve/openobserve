@@ -183,7 +183,22 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 175: create ai_memory and ai_memory_revisions.
 // 176: add ai_memory_revisions.flags, why a pending edit needs a closer look.
 // 177: add ai_memory.settings_at/settings_region and ai_memory_tombstones for replication.
-pub const DB_SCHEMA_VERSION: u64 = 177;
+// 178: add llm_annotation_queue_items.source_stream.
+// 179: add held_domain, release_seal, release_reason, proof_failed_since and expires_at to
+//      status_page_custom_domains, with a unique index on held_domain.
+// 180: create status_page_domain_certs, status_page_domain_challenges,
+//      status_page_domain_manager and status_page_domain_listeners, and add cname_label to
+//      status_page_custom_domains with a unique index.
+// 181: create status_page_domain_orders, status_page_domain_revocations and
+//      status_page_domain_acme_accounts, and add proof_notified_at and the serving columns to
+//      status_page_custom_domains.
+// 182: create the secret store and secret store job tables, add oncall_responses.requested_by.
+// 183: add autoresolve_steps.sent_values, and drop pre-upgrade kv_store rows under secret-store/.
+// 184: create ai_chat_user_versions, the per-user AI chat list version.
+// 185: fold paid_overage_attribution, ai_access_requests and ai_chat_imports into
+//      trial_quota_usage, ai_turn_marks and ai_chat_sessions, and drop them.
+// 186: create ai_factory_jobs.
+pub const DB_SCHEMA_VERSION: u64 = 186;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -528,6 +543,11 @@ pub fn get_config() -> Arc<Config> {
     CONFIG.load().clone()
 }
 
+pub fn secret_store_auth_modes() -> Vec<crate::meta::secret_store::external::AuthMode> {
+    parse_secret_store_auth_modes(&get_config().common.secret_store_auth_modes)
+        .expect("secret store auth modes validated at config load")
+}
+
 pub fn refresh_config() -> Result<(), anyhow::Error> {
     let old = CONFIG.load_full();
     let new = Arc::new(init());
@@ -571,6 +591,10 @@ pub const SYNTHETICS_RELOAD_CLASSES: &[(&str, SyntheticsReloadClass)] = &[
     ),
     ("ZO_SYNTHETICS_LAMBDA_BROWSER", SyntheticsReloadClass::Hot),
     ("ZO_SYNTHETICS_LAMBDA_NET", SyntheticsReloadClass::Hot),
+    (
+        "O2_SYNTHETICS_LEASE_MIN_RUNNER_VERSION",
+        SyntheticsReloadClass::Hot,
+    ),
     ("ZO_SYNTHETICS_API_ENDPOINT", SyntheticsReloadClass::Hot),
     (
         "ZO_SYNTHETICS_INSTALL_SCRIPT_URL",
@@ -638,12 +662,15 @@ pub(crate) fn synthetics_restart_required_changes(
         status_page_public_rpm,
         lambda_browser: _,
         lambda_net: _,
+        lambda_runner_contract: _,
+        lease_min_runner_version: _,
         api_endpoint: _,
         install_script_url: _,
         recorder_extension_url: _,
         agent_stale_secs: _,
         max_check_budget_secs: _,
         job_lease_secs: _,
+        job_lease_max_secs: _,
         max_net_timeout_ms: _,
         browser_max_steps: _,
         browsers: _,
@@ -1177,6 +1204,154 @@ pub struct Config {
     pub service_versions: ServiceVersions,
     pub self_profiles: SelfProfiles,
     pub public_ai_chat: PublicAiChat,
+    pub status_page_domain: StatusPageDomain,
+}
+
+/// The values of `ZO_STATUS_PAGE_DOMAIN_PROBE`; the first is the fallback.
+const STATUS_PAGE_DOMAIN_PROBES: [&str; 2] = ["listener", "load_balancer"];
+/// The values of `ZO_STATUS_PAGE_DOMAIN_TLS`; the first is the fallback.
+const STATUS_PAGE_DOMAIN_TLS_MODES: [&str; 2] = ["built_in", "proxy"];
+
+/// Custom domains of status pages. `tls` picks built-in TLS (needs `target`; a claim is proven by
+/// its CNAME) or proxy mode (proven by a TXT record; the two host lists keep normal routing).
+#[derive(Serialize, EnvConfig, Default)]
+pub struct StatusPageDomain {
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_RESERVED_SUFFIXES",
+        default = "",
+        help = "Comma-separated hostname suffixes no custom domain may use, for example `.internal.example.com`."
+    )]
+    pub reserved_suffixes: String,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_TARGET",
+        default = "",
+        help = "The hostname customers point their CNAME at. Needed for built-in TLS: with the default mode an empty value turns custom domains off. Ignored in proxy mode. Changing the name lapses every custom domain whose CNAME does not follow. A change takes effect at the next restart."
+    )]
+    pub target: String,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_TLS",
+        default = "built_in",
+        help = "How custom domains get HTTPS. `built_in`: OpenObserve orders the certificates and terminates TLS on the domain listener; it needs ZO_STATUS_PAGE_DOMAIN_TARGET, and a custom domain is proven by a CNAME under that target. `proxy`: your own proxy terminates TLS with its own certificates and forwards to the main HTTP port with the Host header; OpenObserve orders no certificate and opens no domain port, needs no target, and a custom domain is proven by a TXT record. Not available on OpenObserve Cloud. A change takes effect at the next restart and asks every existing custom domain for the other record."
+    )]
+    pub tls: String,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_APP_HOSTS",
+        default = "",
+        help = "Comma-separated hostnames, besides the host of ZO_WEB_URL, that serve the OpenObserve app itself (UI, API, webhooks). Read in proxy mode only."
+    )]
+    pub app_hosts: String,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_OPERATIONAL_HOSTS",
+        default = "",
+        help = "Comma-separated hostnames, besides IP-literal hosts and localhost, that keep answering OpenObserve's own operational routes (for example a Service name used by the kubelet or a scraper). Read in proxy mode only."
+    )]
+    pub operational_hosts: String,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_ENCRYPTION_KEY",
+        default = "",
+        help = "64 random bytes, base64. Encrypts certificate keys and the CA account key. Empty derives the key from O2_MASTER_ENCRYPTION_KEY; with neither set no certificate is ordered."
+    )]
+    pub encryption_key: String,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_HTTPS_PORT",
+        default = 5443,
+        help = "Port of the domain listener. 0 turns the listener off on this node."
+    )]
+    pub https_port: u16,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_HTTP_PORT",
+        default = 5088,
+        help = "Port that only redirects custom domains to HTTPS. 0 turns it off."
+    )]
+    pub http_port: u16,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_HEALTH_PORT",
+        default = 5089,
+        help = "Port that answers the load balancer health check of the domain listener (200 when ready, 503 otherwise); no pod probe uses it. 0 turns it off."
+    )]
+    pub health_port: u16,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_PROXY_PROTOCOL",
+        default = false,
+        help = "Require a PROXY protocol header, version 1 or 2, on the domain listener and its redirect port. For a TCP proxy in front of the domain listener; unrelated to proxy mode."
+    )]
+    pub proxy_protocol: bool,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_PROXY_TRUSTED_CIDRS",
+        default = "",
+        help = "Comma-separated CIDRs. With PROXY protocol on, connections from other sources are closed; an empty list trusts no source, so every connection is closed."
+    )]
+    pub proxy_trusted_cidrs: String,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_PROBE",
+        default = "listener",
+        help = "Where the serving probe connects: `listener` (a listener node directly; needs PROXY protocol off) or `load_balancer` (through the domain target)."
+    )]
+    pub probe: String,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_ACME_DIRECTORY",
+        default = "https://acme-v02.api.letsencrypt.org/directory",
+        help = "ACME directory of the CA that issues custom domain certificates. Certificates from another directory are ignored and reissued."
+    )]
+    pub acme_directory: String,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_ALLOW_ORGS",
+        default = "",
+        help = "Comma-separated org ids. When set, only these orgs get certificates and serving."
+    )]
+    pub allow_orgs: String,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_DENY_ORGS",
+        default = "",
+        help = "Comma-separated org ids that get no certificate and no serving."
+    )]
+    pub deny_orgs: String,
+    #[env_config(
+        name = "ZO_STATUS_PAGE_DOMAIN_EPOCH",
+        default = 1,
+        help = "Raised by the operator after a database restore. A node whose epoch differs from the stored one loads no certificate."
+    )]
+    pub epoch: i64,
+}
+
+impl std::fmt::Debug for StatusPageDomain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            reserved_suffixes,
+            target,
+            tls,
+            app_hosts,
+            operational_hosts,
+            https_port,
+            http_port,
+            health_port,
+            proxy_protocol,
+            proxy_trusted_cidrs,
+            probe,
+            acme_directory,
+            allow_orgs,
+            deny_orgs,
+            epoch,
+            encryption_key: _,
+        } = self;
+        f.debug_struct("StatusPageDomain")
+            .field("reserved_suffixes", reserved_suffixes)
+            .field("target", target)
+            .field("tls", tls)
+            .field("app_hosts", app_hosts)
+            .field("operational_hosts", operational_hosts)
+            .field("https_port", https_port)
+            .field("http_port", http_port)
+            .field("health_port", health_port)
+            .field("proxy_protocol", proxy_protocol)
+            .field("proxy_trusted_cidrs", proxy_trusted_cidrs)
+            .field("probe", probe)
+            .field("acme_directory", acme_directory)
+            .field("allow_orgs", allow_orgs)
+            .field("deny_orgs", deny_orgs)
+            .field("epoch", epoch)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Unauthenticated read-only links to shared AI chats.
@@ -1466,6 +1641,19 @@ pub struct Synthetics {
         help = "Lambda function name for the network probe. Empty leaves public net-* pools to lease-based agents, which requires enterprise."
     )]
     pub lambda_net: String,
+    /// At 1 or above the dispatcher mints a lease token for each job it claims for Lambda.
+    #[env_config(
+        name = "O2_SYNTHETICS_LAMBDA_RUNNER_CONTRACT",
+        default = 0,
+        help = "Contract level of the managed Lambda runner. 1 makes the dispatcher mint a lease token per claimed job; 0 keeps probe-token resolve and ack."
+    )]
+    pub lambda_runner_contract: u32,
+    #[env_config(
+        name = "O2_SYNTHETICS_LEASE_MIN_RUNNER_VERSION",
+        default = "",
+        help = "Runner version that holds attempt leases. Empty keeps old runners working; set it to refuse credential-bearing checks on older runners 7 days after the store latches."
+    )]
+    pub lease_min_runner_version: String,
     /// Public-facing URL of the OpenObserve API — sent to the probe as
     /// JOBAPI_ENDPOINT and used as the result-stream ingest base URL.
     /// Empty (default) falls back to ZO_WEB_URL.
@@ -1537,6 +1725,13 @@ pub struct Synthetics {
         help = "How long a job is leased to a probe before the reaper requeues it. Must be strictly greater than the check budget."
     )]
     pub job_lease_secs: i64,
+    /// Upper bound on a client-requested lease; `job_lease_secs` stays the floor.
+    #[env_config(
+        name = "ZO_SYNTHETICS_JOB_LEASE_MAX_SECS",
+        default = 900,
+        help = "Longest lease a probe may request, in seconds. Must be at least ZO_SYNTHETICS_JOB_LEASE_SECS."
+    )]
+    pub job_lease_max_secs: i64,
     /// Ceiling for ONE attempt of a non-browser check, in milliseconds.
     #[env_config(
         name = "ZO_SYNTHETICS_MAX_NET_TIMEOUT_MS",
@@ -2143,6 +2338,60 @@ pub struct Common {
         help = "Queue backend: nats or memory. Unset resolves to memory in local mode and nats in cluster mode."
     )]
     pub queue_store: String,
+    #[env_config(
+        name = "O2_SECRET_STORE_REFS_ENABLED",
+        default = false,
+        help = "Enable secret store references."
+    )]
+    pub secret_store_refs_enabled: bool,
+    #[env_config(
+        name = "O2_SECRET_STORE_IGNORE_RELEASE_FLOOR",
+        default = false,
+        help = "Testing only: treats every node as meeting the store release floor so non-release builds can latch. Never set in production. Must be set on every node."
+    )]
+    pub secret_store_ignore_release_floor: bool,
+    #[env_config(
+        name = "O2_SECRET_STORE_RECOVERY_DAYS",
+        default = 30,
+        help = "Number of days a deleted secret remains recoverable (1 to 90)."
+    )]
+    pub secret_store_recovery_days: i64,
+    #[env_config(
+        name = "O2_SECRET_STORE_REGION",
+        default = "",
+        help = "Region for secret store identities (1 to 24 lowercase letters, digits, or hyphens)."
+    )]
+    pub secret_store_region: String,
+    #[env_config(
+        name = "O2_SECRET_STORE_AUTH_MODES",
+        default = "static",
+        help = "Authentication modes allowed for external secret backends: static only. mapped and region_issuer are not available in this release."
+    )]
+    pub secret_store_auth_modes: String,
+    #[env_config(
+        name = "O2_SECRET_BACKEND_PRIVATE_CIDRS",
+        default = "",
+        help = "Comma-separated IPv4 or IPv6 CIDRs allowed for private secret backend connections."
+    )]
+    pub secret_backend_private_cidrs: String,
+    #[env_config(
+        name = "O2_SECRET_BACKEND_CLUSTER_CIDRS",
+        default = "",
+        help = "Comma-separated IPv4 or IPv6 CIDRs of this cluster's pod and service networks; secret backend connections to them are always refused."
+    )]
+    pub secret_backend_cluster_cidrs: String,
+    #[env_config(
+        name = "O2_CIPHER_MIGRATE_WRAPS",
+        default = false,
+        help = "Migrate legacy cipher key wraps to o2w2 at startup when a master key is configured."
+    )]
+    pub cipher_migrate_wraps: bool,
+    #[env_config(
+        name = "O2_CIPHER_WRAP_FLOOR",
+        default = "",
+        help = "Set to o2w2 to write row-bound wraps and require them for system keys when a master key is configured."
+    )]
+    pub cipher_wrap_floor: String,
     #[env_config(name = "ZO_META_STORE", default = "")]
     pub meta_store: String,
     #[env_config(name = "ZO_META_POSTGRES_DSN", default = "")]
@@ -3037,7 +3286,7 @@ pub struct Limit {
     #[env_config(
         name = "ZO_AI_ACTIONS_RETENTION_DAYS",
         default = 90,
-        help = "How long rows of the assistant's action ledger (Activity) are kept, in days. Their before/after snapshots are always cleared once the 24 h undo window passes. 0 or less keeps every row."
+        help = "How long rows of Autobot's action ledger (Activity) are kept, in days. Their before/after snapshots are always cleared once the 24 h undo window passes. 0 or less keeps every row."
     )]
     pub ai_actions_retention_days: i64,
     #[env_config(name = "ZO_ALERT_SCHEDULE_TIMEOUT", default = 90)] // seconds
@@ -4206,6 +4455,8 @@ pub fn init() -> Config {
 
     check_public_dashboards_config(&mut cfg);
 
+    check_status_page_domain_config(&mut cfg);
+
     cfg
 }
 
@@ -4444,7 +4695,72 @@ fn check_route_config(cfg: &Config) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+fn parse_secret_store_auth_modes(
+    value: &str,
+) -> anyhow::Result<Vec<crate::meta::secret_store::external::AuthMode>> {
+    value
+        .split(',')
+        .map(|mode| {
+            mode.trim().parse().map_err(|_| {
+                anyhow::anyhow!("O2_SECRET_STORE_AUTH_MODES requires static, mapped, or region_issuer; got {mode:?}")
+            })
+        })
+        .collect()
+}
+
+fn valid_secret_backend_cidr(cidr: &str) -> bool {
+    let Some((address, prefix)) = cidr.split_once('/') else {
+        return false;
+    };
+    let Ok(address) = address.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    prefix.bytes().all(|b| b.is_ascii_digit())
+        && prefix
+            .parse::<u8>()
+            .is_ok_and(|n| n <= if address.is_ipv4() { 32 } else { 128 })
+}
+
 fn check_common_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
+    if !(1..=90).contains(&cfg.common.secret_store_recovery_days) {
+        return Err(anyhow::anyhow!(
+            "O2_SECRET_STORE_RECOVERY_DAYS must be within 1..=90, got {}",
+            cfg.common.secret_store_recovery_days
+        ));
+    }
+    if !cfg.common.secret_store_region.is_empty()
+        && !crate::meta::secret_store::external::validate_region(&cfg.common.secret_store_region)
+    {
+        anyhow::bail!("O2_SECRET_STORE_REGION must be empty or match [a-z0-9-]{{1,24}}");
+    }
+    if parse_secret_store_auth_modes(&cfg.common.secret_store_auth_modes)?
+        .into_iter()
+        .any(|mode| mode != crate::meta::secret_store::external::AuthMode::Static)
+    {
+        anyhow::bail!(
+            "O2_SECRET_STORE_AUTH_MODES: mapped and region_issuer are not available in this release; use static"
+        );
+    }
+    if !cfg.common.secret_backend_private_cidrs.is_empty() {
+        for cidr in cfg.common.secret_backend_private_cidrs.split(',') {
+            if !valid_secret_backend_cidr(cidr.trim()) {
+                anyhow::bail!("O2_SECRET_BACKEND_PRIVATE_CIDRS contains an invalid CIDR: {cidr}");
+            }
+        }
+    }
+    if !cfg.common.secret_backend_cluster_cidrs.is_empty() {
+        for cidr in cfg.common.secret_backend_cluster_cidrs.split(',') {
+            if !valid_secret_backend_cidr(cidr.trim()) {
+                anyhow::bail!("O2_SECRET_BACKEND_CLUSTER_CIDRS contains an invalid CIDR: {cidr}");
+            }
+        }
+    }
+    if !matches!(cfg.common.cipher_wrap_floor.as_str(), "" | "o2w2") {
+        return Err(anyhow::anyhow!(
+            "O2_CIPHER_WRAP_FLOOR must be empty or o2w2"
+        ));
+    }
+
     if cfg.limit.file_push_interval == 0 {
         cfg.limit.file_push_interval = 60;
     }
@@ -5290,6 +5606,12 @@ fn validate_synthetics_ceilings(cfg: &Synthetics) -> Result<(), String> {
     if cfg.max_check_budget_secs <= 0 || cfg.job_lease_secs <= 0 {
         return Err("synthetics limits must be positive".to_string());
     }
+    if cfg.job_lease_max_secs < cfg.job_lease_secs {
+        return Err(format!(
+            "ZO_SYNTHETICS_JOB_LEASE_MAX_SECS ({}) must be at least ZO_SYNTHETICS_JOB_LEASE_SECS ({})",
+            cfg.job_lease_max_secs, cfg.job_lease_secs
+        ));
+    }
     if cfg.max_net_timeout_ms as i64 > cfg.max_check_budget_secs * 1_000 {
         return Err(format!(
             "ZO_SYNTHETICS_MAX_NET_TIMEOUT_MS ({}) exceeds the check budget ({}s) — a single \
@@ -5349,6 +5671,14 @@ fn check_public_dashboards_config(cfg: &mut Config) {
 }
 
 fn check_synthetics_config(cfg: &mut Config) {
+    if cfg.synthetics.job_lease_max_secs < cfg.synthetics.job_lease_secs {
+        log::info!(
+            "raising ZO_SYNTHETICS_JOB_LEASE_MAX_SECS ({}) to ZO_SYNTHETICS_JOB_LEASE_SECS ({})",
+            cfg.synthetics.job_lease_max_secs,
+            cfg.synthetics.job_lease_secs,
+        );
+        cfg.synthetics.job_lease_max_secs = cfg.synthetics.job_lease_secs;
+    }
     if let Err(e) = validate_synthetics_ceilings(&cfg.synthetics) {
         log::error!(
             "synthetics ceilings rejected, falling back to the built-in ones \
@@ -5360,6 +5690,7 @@ fn check_synthetics_config(cfg: &mut Config) {
         cfg.synthetics.max_check_budget_secs =
             crate::meta::synthetics::DEFAULT_MAX_CHECK_BUDGET_SECS;
         cfg.synthetics.job_lease_secs = crate::meta::synthetics::DEFAULT_JOB_LEASE_SECS;
+        cfg.synthetics.job_lease_max_secs = crate::meta::synthetics::DEFAULT_JOB_LEASE_SECS;
         cfg.synthetics.max_net_timeout_ms = crate::meta::synthetics::DEFAULT_MAX_NET_TIMEOUT_MS;
     }
 
@@ -5390,6 +5721,31 @@ fn check_synthetics_config(cfg: &mut Config) {
                  enterprise build. It has no effect here."
             );
         }
+    }
+}
+
+/// A target is compared with hostnames, which are lowercase and have no trailing dot.
+fn check_status_page_domain_config(cfg: &mut Config) {
+    let domain = &mut cfg.status_page_domain;
+    domain.target = domain
+        .target
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if !STATUS_PAGE_DOMAIN_PROBES.contains(&domain.probe.as_str()) {
+        log::error!(
+            "ZO_STATUS_PAGE_DOMAIN_PROBE ({}) must be `listener` or `load_balancer`, using \
+             `listener`",
+            domain.probe
+        );
+        domain.probe = STATUS_PAGE_DOMAIN_PROBES[0].to_string();
+    }
+    if !STATUS_PAGE_DOMAIN_TLS_MODES.contains(&domain.tls.as_str()) {
+        log::error!(
+            "ZO_STATUS_PAGE_DOMAIN_TLS ({}) must be `built_in` or `proxy`, using `built_in`",
+            domain.tls
+        );
+        domain.tls = STATUS_PAGE_DOMAIN_TLS_MODES[0].to_string();
     }
 }
 
@@ -5429,6 +5785,87 @@ mod tests {
 
     use super::*;
 
+    fn domain_config(target: &str, probe: &str) -> Config {
+        let mut cfg = Config::init().expect("config init");
+        cfg.status_page_domain.target = target.to_string();
+        cfg.status_page_domain.probe = probe.to_string();
+        check_status_page_domain_config(&mut cfg);
+        cfg
+    }
+
+    #[test]
+    fn status_page_domain_defaults_are_the_documented_ones() {
+        let cfg = StatusPageDomain::init().expect("a status page domain default failed to parse");
+        assert_eq!(cfg.target, "");
+        assert_eq!(cfg.encryption_key, "");
+        assert_eq!(
+            (cfg.https_port, cfg.http_port, cfg.health_port),
+            (5443, 5088, 5089)
+        );
+        assert!(!cfg.proxy_protocol);
+        assert_eq!(cfg.proxy_trusted_cidrs, "");
+        assert_eq!(cfg.probe, "listener");
+        assert_eq!(
+            cfg.acme_directory,
+            "https://acme-v02.api.letsencrypt.org/directory"
+        );
+        assert_eq!((cfg.allow_orgs.as_str(), cfg.deny_orgs.as_str()), ("", ""));
+        assert_eq!(cfg.epoch, 1);
+        assert_eq!(cfg.tls, "built_in");
+        assert_eq!(
+            (cfg.app_hosts.as_str(), cfg.operational_hosts.as_str()),
+            ("", "")
+        );
+    }
+
+    #[test]
+    fn status_page_domain_probe_load_balancer_is_kept() {
+        let cfg = domain_config("", "load_balancer");
+        assert_eq!(cfg.status_page_domain.probe, "load_balancer");
+    }
+
+    #[test]
+    fn status_page_domain_unknown_probe_falls_back_to_listener() {
+        for probe in ["", "Listener", "proxy", "load-balancer"] {
+            let cfg = domain_config("", probe);
+            assert_eq!(cfg.status_page_domain.probe, "listener", "{probe:?}");
+        }
+    }
+
+    #[test]
+    fn status_page_domain_tls_proxy_is_kept_and_an_unknown_mode_is_built_in() {
+        let with_tls = |tls: &str| {
+            let mut cfg = domain_config("", "listener");
+            cfg.status_page_domain.tls = tls.to_string();
+            check_status_page_domain_config(&mut cfg);
+            cfg.status_page_domain.tls
+        };
+        assert_eq!(with_tls("proxy"), "proxy");
+        assert_eq!(with_tls("built_in"), "built_in");
+        for unknown in ["", "Proxy", "builtin", "off", "listener"] {
+            assert_eq!(with_tls(unknown), "built_in", "{unknown:?}");
+        }
+    }
+
+    #[test]
+    fn status_page_domain_target_is_a_lowercase_name_without_a_trailing_dot() {
+        let cfg = domain_config(" Domains.US1.Example.com. ", "listener");
+        assert_eq!(cfg.status_page_domain.target, "domains.us1.example.com");
+        assert_eq!(domain_config("", "listener").status_page_domain.target, "");
+    }
+
+    #[test]
+    fn status_page_domain_debug_hides_the_encryption_key() {
+        let domain = StatusPageDomain {
+            target: "domains.example.com".to_string(),
+            encryption_key: "DOMAIN-KEY-VALUE".to_string(),
+            ..Default::default()
+        };
+        let printed = format!("{domain:?}");
+        assert!(!printed.contains("DOMAIN-KEY-VALUE"), "{printed}");
+        assert!(printed.contains("domains.example.com"));
+    }
+
     #[test]
     fn memory_circuit_breaker_release_ratio_defaults_below_trip_and_stays_a_point_below_it() {
         for (trip, configured, expected) in [
@@ -5464,6 +5901,7 @@ mod tests {
     ) -> Synthetics {
         Synthetics {
             job_lease_secs,
+            job_lease_max_secs: job_lease_secs,
             max_check_budget_secs,
             max_net_timeout_ms,
             ..Default::default()
@@ -5484,6 +5922,24 @@ mod tests {
         // The gap is what dispatch and the ack need. Equal means a run that
         // uses its full budget cannot report before the reaper requeues it.
         assert!(validate_synthetics_ceilings(&ceilings(900, 900, 300_000)).is_err());
+    }
+
+    #[test]
+    fn lease_ceiling_below_the_floor_is_raised_before_validation() {
+        let mut cfg = Config::init().expect("config init");
+        for (lease, max) in [(900, 899), (1200, 900)] {
+            cfg.synthetics = ceilings(lease, 840, 120_000);
+            cfg.synthetics.job_lease_max_secs = max;
+            assert!(validate_synthetics_ceilings(&cfg.synthetics).is_err());
+
+            check_synthetics_config(&mut cfg);
+
+            assert_eq!(cfg.synthetics.job_lease_secs, lease);
+            assert_eq!(cfg.synthetics.job_lease_max_secs, lease);
+            assert_eq!(cfg.synthetics.max_check_budget_secs, 840);
+            assert_eq!(cfg.synthetics.max_net_timeout_ms, 120_000);
+            assert!(validate_synthetics_ceilings(&cfg.synthetics).is_ok());
+        }
     }
 
     #[test]
@@ -5556,6 +6012,7 @@ mod tests {
         "ZO_SYNTHETICS_SUBTESTS_REPLICATION_GRACE_SECS",
         "ZO_SYNTHETICS_LAMBDA_BROWSER",
         "ZO_SYNTHETICS_LAMBDA_NET",
+        "O2_SYNTHETICS_LEASE_MIN_RUNNER_VERSION",
         "ZO_SYNTHETICS_API_ENDPOINT",
         "ZO_SYNTHETICS_INSTALL_SCRIPT_URL",
         "ZO_SYNTHETICS_RECORDER_EXTENSION_URL",
@@ -5589,8 +6046,8 @@ mod tests {
     fn synthetics_reload_classification_is_pinned() {
         assert_eq!(
             SYNTHETICS_RELOAD_CLASSES.len(),
-            18,
-            "Synthetics has 18 keys; every one needs a reload class"
+            19,
+            "Synthetics has 19 keys; every one needs a reload class"
         );
 
         let mut classified: Vec<&str> = SYNTHETICS_RELOAD_CLASSES
@@ -5613,6 +6070,7 @@ mod tests {
         assert_eq!(
             synthetics_names_in_class(SyntheticsReloadClass::Hot),
             vec![
+                "O2_SYNTHETICS_LEASE_MIN_RUNNER_VERSION",
                 "ZO_SYNTHETICS_AGENT_STALE_SECS",
                 "ZO_SYNTHETICS_API_ENDPOINT",
                 "ZO_SYNTHETICS_BROWSERS",
@@ -5681,6 +6139,9 @@ mod tests {
         cfg.agent_stale_secs += 60;
         cfg.max_check_budget_secs += 1;
         cfg.job_lease_secs += 1;
+        cfg.job_lease_max_secs += 1;
+        cfg.lambda_runner_contract += 1;
+        cfg.lease_min_runner_version.push_str("-changed");
         cfg.max_net_timeout_ms += 1;
         cfg.browser_max_steps += 1;
         cfg.browsers = "chromium,firefox".to_string();
@@ -6841,6 +7302,107 @@ mod tests {
         cfg.common.feature_bloom_filter_extra_fields = "trace_id".to_string();
         check_common_config(&mut cfg).unwrap();
         assert_eq!(cfg.common.feature_bloom_filter_extra_fields, "trace_id");
+    }
+
+    #[test]
+    fn secret_store_defaults_pass_validation() {
+        let mut cfg = Config::init().unwrap();
+        check_common_config(&mut cfg).unwrap();
+        assert!(!cfg.common.secret_store_refs_enabled);
+        assert!(!cfg.common.secret_store_ignore_release_floor);
+        assert_eq!(cfg.common.secret_store_recovery_days, 30);
+        assert_eq!(cfg.common.secret_store_region, "");
+        assert_eq!(cfg.common.secret_store_auth_modes, "static");
+        assert_eq!(cfg.common.secret_backend_private_cidrs, "");
+        assert_eq!(cfg.common.secret_backend_cluster_cidrs, "");
+    }
+
+    #[test]
+    fn external_secret_store_settings_validate_at_load() {
+        let unavailable_modes = "O2_SECRET_STORE_AUTH_MODES: mapped and region_issuer are not available in this release; use static";
+        for (region, modes, cidrs, invalid_setting) in [
+            ("west-2", "static", "10.0.0.0/8, fd00::/8", None),
+            ("West", "static", "", Some("O2_SECRET_STORE_REGION")),
+            ("", "other", "", Some("O2_SECRET_STORE_AUTH_MODES")),
+            ("", "", "", Some("O2_SECRET_STORE_AUTH_MODES")),
+            ("", "mapped,", "", Some("O2_SECRET_STORE_AUTH_MODES")),
+            ("", "mapped", "", Some(unavailable_modes)),
+            ("", "region_issuer", "", Some(unavailable_modes)),
+            ("", "static,mapped", "", Some(unavailable_modes)),
+            (
+                "",
+                "static",
+                "10.0.0.0/33",
+                Some("O2_SECRET_BACKEND_PRIVATE_CIDRS"),
+            ),
+            (
+                "",
+                "static",
+                "::1/129",
+                Some("O2_SECRET_BACKEND_PRIVATE_CIDRS"),
+            ),
+            (
+                "",
+                "static",
+                "localhost",
+                Some("O2_SECRET_BACKEND_PRIVATE_CIDRS"),
+            ),
+        ] {
+            let mut cfg = Config::init().unwrap();
+            cfg.common.secret_store_region = region.to_owned();
+            cfg.common.secret_store_auth_modes = modes.to_owned();
+            cfg.common.secret_backend_private_cidrs = cidrs.to_owned();
+            let result = check_common_config(&mut cfg);
+            match invalid_setting {
+                Some(setting) => assert!(result.unwrap_err().to_string().contains(setting)),
+                None => result.unwrap(),
+            }
+        }
+    }
+
+    #[test]
+    fn cluster_cidr_exclusions_validate_at_load() {
+        for (cidrs, valid) in [
+            ("", true),
+            ("10.96.0.0/12, fd10::/108", true),
+            ("10.96.0.0/33", false),
+            ("pods", false),
+        ] {
+            let mut cfg = Config::init().unwrap();
+            cfg.common.secret_backend_cluster_cidrs = cidrs.to_owned();
+            let result = check_common_config(&mut cfg);
+            if valid {
+                result.unwrap();
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("O2_SECRET_BACKEND_CLUSTER_CIDRS")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn d225_cipher_wrap_defaults_and_floor_validation() {
+        let mut cfg = Config::init().unwrap();
+        assert!(!cfg.common.cipher_migrate_wraps);
+        assert_eq!(cfg.common.cipher_wrap_floor, "");
+        cfg.common.cipher_wrap_floor = "AESenc".to_string();
+        let err = check_common_config(&mut cfg).unwrap_err();
+        assert!(err.to_string().contains("O2_CIPHER_WRAP_FLOOR"));
+        cfg.common.cipher_wrap_floor = "o2w2".to_string();
+        check_common_config(&mut cfg).unwrap();
+    }
+
+    #[test]
+    fn secret_store_recovery_days_bounds() {
+        for (days, valid) in [(0, false), (1, true), (90, true), (91, false)] {
+            let mut cfg = Config::init().unwrap();
+            cfg.common.secret_store_recovery_days = days;
+            assert_eq!(check_common_config(&mut cfg).is_ok(), valid, "days={days}");
+        }
     }
 
     #[test]

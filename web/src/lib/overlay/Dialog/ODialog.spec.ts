@@ -382,6 +382,14 @@ describe("ODialog", () => {
       );
       wrapper.unmount();
     });
+
+    it("focuses the panel when there is no field and no footer button, so Escape is the dialog's", async () => {
+      const wrapper = await openConfirm({ primaryButtonLabel: "", secondaryButtonLabel: "" });
+      await vi.waitFor(() =>
+        expect(document.activeElement?.hasAttribute("data-o2-dialog")).toBe(true),
+      );
+      wrapper.unmount();
+    });
   });
   describe("focus repair on body swaps", () => {
     const editing = ref(false);

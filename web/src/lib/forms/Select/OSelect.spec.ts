@@ -28,6 +28,36 @@ describe("OSelect", () => {
     expect(wrapper.find("button").classes()).toContain(expected);
   });
 
+  it("keeps the xs value text xs and the default value text sm", () => {
+    wrapper = mount(OSelect, {
+      props: { size: "xs", modelValue: "a", options: [{ label: "A", value: "a" }] },
+    });
+    const xs = wrapper.find("button span.truncate");
+    expect(xs.classes()).toContain("text-xs");
+    expect(xs.classes()).not.toContain("text-sm");
+    wrapper.unmount();
+    wrapper = mount(OSelect, { props: { modelValue: "a", options: [{ label: "A", value: "a" }] } });
+    expect(wrapper.find("button span.truncate").classes()).toContain("text-sm");
+  });
+
+  it.each([
+    ["xs", "text-xs", "text-sm"],
+    ["md", "text-sm", "text-xs"],
+  ] as const)("sizes the multi-select all-selected label for %s", (size, has, lacks) => {
+    wrapper = mount(OSelect, {
+      props: {
+        size,
+        multiple: true,
+        allSelectedLabel: "Everything",
+        modelValue: ["a"],
+        options: [{ label: "A", value: "a" }],
+      },
+    });
+    const label = wrapper.findAll("button span.truncate").find((e) => e.text() === "Everything");
+    expect(label?.classes()).toContain(has);
+    expect(label?.classes()).not.toContain(lacks);
+  });
+
   it("renders a label when prop is provided", () => {
     wrapper = mount(OSelect, { props: { label: "Country" } });
     expect(wrapper.find("label").text()).toBe("Country");
@@ -633,6 +663,27 @@ describe("OSelect", () => {
       ]);
       expect(chips[0].classes()).toContain("inline-block");
       expect(wrapper.findAllComponents(OTooltip).every((t) => t.props("overflowOnly"))).toBe(true);
+    });
+
+    it("orders chips by the options when chipsInOptionOrder is set", () => {
+      const chipTexts = (chipsInOptionOrder: boolean) => {
+        wrapper = mount(OSelect, {
+          props: { modelValue: ["b", "a"], multiple: true, options: OPTIONS, chipsInOptionOrder },
+        });
+        return wrapper
+          .findAllComponents(OTruncatedText)
+          .filter((c) => c.classes().includes("max-w-40"))
+          .map((c) => c.text());
+      };
+      expect(chipTexts(false)).toEqual([
+        "inventory-service",
+        "payment-service-production-eu-west-1",
+      ]);
+      wrapper.unmount();
+      expect(chipTexts(true)).toEqual([
+        "payment-service-production-eu-west-1",
+        "inventory-service",
+      ]);
     });
 
     it("gives the listbox trigger label a cut-only tooltip", () => {

@@ -5,6 +5,20 @@
 oss unpublished GET /api/{org_id}/db_monitoring/blocking
 oss unpublished GET /api/{org_id}/db_monitoring/deadlocks
 oss unpublished GET /api/{org_id}/db_monitoring/table_health
+oss unpublished GET /api/{org_id}/ai_factory/overview
+oss unpublished GET /api/{org_id}/ai_factory/attribution
+oss unpublished GET /api/{org_id}/ai_factory/racks
+oss unpublished GET /api/{org_id}/ai_factory/racks/{rack}
+oss unpublished GET /api/{org_id}/ai_factory/hosts/{hostname}
+oss unpublished GET /api/{org_id}/ai_factory/gpus/{uuid}
+oss unpublished GET /api/{org_id}/ai_factory/workloads
+oss unpublished GET /api/{org_id}/ai_factory/workloads/{workload_id}
+oss unpublished GET /api/{org_id}/ai_factory/tenants
+oss unpublished GET /api/{org_id}/ai_factory/tenants/{tenant_id}
+oss unpublished GET /api/{org_id}/ai_factory/incidents/{incident_id}/impact
+oss unpublished GET /api/{org_id}/ai_factory/settings
+oss unpublished PUT /api/{org_id}/ai_factory/settings
+oss unpublished GET /api/{org_id}/ai_factory/dashboards/{name}
 
 # Existing published operations that break a rule.
 all response PATCH /api/v2/{org_id}/downtimes/move
@@ -52,13 +66,6 @@ oss response GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_i
 oss response GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/thread
 oss response GET /api/{org_id}/alerts/deduplication/semantic-groups
 oss response POST /api/{org_id}/alerts/deduplication/semantic-groups/preview-diff
-oss route GET /api/{org_id}/cipher_keys
-oss response POST /api/{org_id}/cipher_keys
-oss route POST /api/{org_id}/cipher_keys
-oss route DELETE /api/{org_id}/cipher_keys/{key_name}
-oss route GET /api/{org_id}/cipher_keys/{key_name}
-oss response PUT /api/{org_id}/cipher_keys/{key_name}
-oss route PUT /api/{org_id}/cipher_keys/{key_name}
 oss route GET /api/{org_id}/fleet/audit
 oss route GET /api/{org_id}/fleet/collectors
 oss route DELETE /api/{org_id}/fleet/collectors/{id}

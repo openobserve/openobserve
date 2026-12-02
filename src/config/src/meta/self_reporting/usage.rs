@@ -91,6 +91,7 @@ pub fn is_feature_writer_stream(stream_name: &str) -> bool {
         || stream_name.starts_with(crate::meta::autoobserve::AUTOOBSERVE_STREAM_PREFIX)
         || stream_name.starts_with(crate::meta::service_identity::SERVICE_SIGNALS_STREAM_PREFIX)
         || stream_name == SESSION_REPLAY_RESOURCES_STREAM
+        || crate::meta::ai_factory::is_ai_factory_stream(stream_name)
 }
 
 /// Outcome of a single scheduled evaluation — "did it fire?".
@@ -596,6 +597,8 @@ pub struct UsageData {
     pub hour: u32,
     pub event_time_hour: String,
     pub org_id: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub org_name: Option<String>,
     pub request_body: String,
     pub size: f64,
     pub unit: String,
@@ -665,6 +668,7 @@ impl UsageData {
             hour: 0,
             event_time_hour: String::new(),
             org_id: String::new(),
+            org_name: Some(String::new()),
             request_body: String::new(),
             size: 0.0,
             unit: String::new(),
@@ -741,6 +745,8 @@ pub struct AggregatedData {
 pub struct DataRetentionUsageData {
     pub _timestamp: i64,
     pub org_id: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub org_name: Option<String>,
     pub year: i32,
     pub month: u32,
     pub day: u32,
@@ -2209,6 +2215,7 @@ mod tests {
             hour: 12,
             event_time_hour: "2024-01-01T12:00:00Z".to_string(),
             org_id: "test_org".to_string(),
+            org_name: None,
             request_body: "test_request".to_string(),
             size: 1.5,
             unit: "MB".to_string(),
@@ -2260,6 +2267,7 @@ mod tests {
             hour: 12,
             event_time_hour: "2024-01-01T12:00:00Z".to_string(),
             org_id: "test_org".to_string(),
+            org_name: None,
             request_body: "test_request".to_string(),
             size: 1.5,
             unit: "MB".to_string(),
@@ -2546,6 +2554,7 @@ mod tests {
             hour: 12,
             event_time_hour: "2024-01-01T12:00:00Z".to_string(),
             org_id: "test_org".to_string(),
+            org_name: None,
             request_body: "test_request".to_string(),
             size: 1.5,
             unit: "MB".to_string(),
@@ -2711,6 +2720,7 @@ mod tests {
             hour: 0,
             event_time_hour: "2025010100".to_string(),
             org_id: "org".to_string(),
+            org_name: None,
             request_body: "".to_string(),
             size: 0.0,
             unit: "MB".to_string(),

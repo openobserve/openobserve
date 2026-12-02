@@ -23,6 +23,7 @@ import {
   prefillFromDiscovery,
   removeEntry,
   expandGlobs,
+  markedDoNotCall,
   setGroupLevel,
   setToolLevel,
   setToolOn,
@@ -323,5 +324,37 @@ describe("tool levels", () => {
       write: ["write_b", "drop_c"],
     };
     expect(setGroupLevel(on, [write, drop], "off", tools)).toEqual(none);
+  });
+});
+
+describe("tools the agent can't or shouldn't call", () => {
+  const none: ToolLists = { allowed: [], blocked: null, write: [] };
+  // "acme" + "_" + 65 characters is a 70-character full name.
+  const long = { name: "x".repeat(65), read_only_hint: true };
+  const short = { name: "read_a", read_only_hint: true };
+  const hidden = { name: "_gff", read_only_hint: true, description: "Internal. do-not-call" };
+
+  it("a 70-character full name can't be selected by a group set", () => {
+    const tools = [short, long];
+    expect(setGroupLevel(none, tools, "everywhere", tools, "acme")).toEqual({
+      allowed: ["read_a"],
+      blocked: null,
+      write: [],
+    });
+    expect(setGroupLevel(none, tools, "chat", tools, "acme").allowed).toEqual(["read_a"]);
+  });
+
+  it("a group set skips tools marked do-not-call, and its Off still turns them off", () => {
+    expect(markedDoNotCall(hidden)).toBe(true);
+    expect(markedDoNotCall({ name: "x", description: "Do not call this directly" })).toBe(true);
+    expect(markedDoNotCall(short)).toBe(false);
+    const tools = [short, hidden];
+    expect(setGroupLevel(none, tools, "everywhere", tools)).toEqual({
+      allowed: ["read_a"],
+      blocked: null,
+      write: [],
+    });
+    const on: ToolLists = { allowed: ["read_a", "_gff"], blocked: null, write: [] };
+    expect(setGroupLevel(on, tools, "off", tools)).toEqual(none);
   });
 });

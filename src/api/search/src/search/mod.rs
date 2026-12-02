@@ -210,16 +210,6 @@ pub async fn search(
         return MetaHttpResponse::bad_request(e);
     }
 
-    // Sampling is not available for /_search endpoint
-    if req.query.sampling_config.is_some() || req.query.sampling_ratio.is_some() {
-        log::warn!(
-            "[trace_id {}] Sampling is not available for /_search endpoint. Ignoring sampling parameters.",
-            trace_id
-        );
-        req.query.sampling_config = None;
-        req.query.sampling_ratio = None;
-    }
-
     if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql) {
         req.query.sql = sql;
     };
@@ -2467,7 +2457,7 @@ mod tests {
                 data: std::sync::Arc::new(vec![]),
             },
         );
-        let caller = format!("{}@example.com", config::ider::uuid());
+        let caller = format!("{}@example.com", config::ider::ksuid());
         let vrl = r#"row = get_enrichment_table_record!("qf_table", {"k": .k})"#;
         let encoded = base64::encode_url(vrl);
         for query_fn in [encoded.as_str(), vrl] {
@@ -2538,7 +2528,7 @@ mod tests {
                     .await
                     .insert(format!("{ORG}/logs/qf2_logs"), SchemaCache::new(schema));
             }
-            let email = format!("{}@example.com", config::ider::uuid());
+            let email = format!("{}@example.com", config::ider::ksuid());
             common::infra::config::ORG_USERS.insert(
                 format!("{}/{email}", config::DEFAULT_ORG),
                 infra::table::org_users::OrgUserRecord {
@@ -2914,7 +2904,6 @@ mod tests {
                 query_fn: None,
                 streaming_output: false,
                 histogram_interval: 0,
-                sampling_ratio: None,
                 search_type: None,
                 timezone: None,
                 raw_streams: None,

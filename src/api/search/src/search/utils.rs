@@ -80,7 +80,7 @@ pub async fn validate_query_fields(
         sql: sql.to_string(),
         ..Default::default()
     };
-    let sql = Sql::new_with_options(&search_query, org_id, stream_type, None, false).await?;
+    let sql = Sql::new(&search_query, org_id, stream_type, None).await?;
 
     // A bare stream name can refer to multiple types within the same query.
     let mut targets: Vec<_> = sql

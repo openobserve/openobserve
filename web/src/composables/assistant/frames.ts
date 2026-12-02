@@ -275,6 +275,25 @@ const followUpsFrameSchema = z.looseObject({
   items: z.array(z.string()),
 });
 
+const steerFrameSchema = z.looseObject({
+  type: z.literal("steer"),
+  steer_id: z.string(),
+  text: z.string(),
+  sent_at: z.number().optional(),
+});
+
+const steerReadFrameSchema = z.looseObject({
+  type: z.literal("steer_read"),
+  steer_id: z.string(),
+  read_at: z.number().nullable().optional(),
+});
+
+const steerUnreadFrameSchema = z.looseObject({
+  type: z.literal("steer_unread"),
+  steer_ids: z.array(z.string()),
+  pending_ids: z.array(z.string()).optional(),
+});
+
 const syncFrameSchema = z.looseObject({ type: z.literal("sync") });
 
 const syncStateFrameSchema = z.looseObject({ type: z.literal("sync_state") });
@@ -307,6 +326,9 @@ export const assistantFrameSchema = z.discriminatedUnion("type", [
   findingsFrameSchema,
   askUserFrameSchema,
   followUpsFrameSchema,
+  steerFrameSchema,
+  steerReadFrameSchema,
+  steerUnreadFrameSchema,
   syncFrameSchema,
   syncStateFrameSchema,
 ]);
@@ -341,6 +363,9 @@ export type ResourceChangedFrame = FrameOf<"resource_changed">;
 export type FindingsFrame = FrameOf<"findings">;
 export type AskUserFrame = FrameOf<"ask_user">;
 export type FollowUpsFrame = FrameOf<"follow_ups">;
+export type SteerFrame = FrameOf<"steer">;
+export type SteerReadFrame = FrameOf<"steer_read">;
+export type SteerUnreadFrame = FrameOf<"steer_unread">;
 
 /** A line that is not JSON, not an object, or not a known frame; the parser counts it and moves on. */
 export interface UnknownFrame {

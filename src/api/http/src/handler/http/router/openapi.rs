@@ -13,12 +13,18 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::{get_config, meta::stream::StreamType};
+use config::{
+    get_config,
+    meta::{
+        secret_store::{self, api as secret_api},
+        stream::StreamType,
+    },
+};
 #[cfg(feature = "enterprise")]
 use o2_ratelimit::dataresource::default_rules::OpenapiInfo;
 use openobserve_api_ingest::request::{clusters, logs, metrics, rum};
 use openobserve_api_management::request::{
-    gen_ai, keys, kv, rum_analytics, service_accounts, service_identity, service_streams,
+    gen_ai, kv, rum_analytics, secrets, service_accounts, service_identity, service_streams,
     service_versions, short_url, status, stream, synthetics,
 };
 use openobserve_api_pipelines::request::{enrichment_table, functions, pipeline, pipelines};
@@ -309,11 +315,6 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         openobserve_api_management::request::authz::fga::get_group_details,
         openobserve_api_management::request::authz::fga::delete_group,
         openobserve_api_management::request::authz::fga::delete_group_bulk,
-        keys::save,
-        keys::get,
-        keys::list,
-        keys::delete,
-        keys::update,
         openobserve_api_search::search::search_job::submit_job,
         openobserve_api_search::search::search_job::list_status,
         openobserve_api_search::search::search_job::get_status,
@@ -345,6 +346,38 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         service_versions::services,
         service_versions::compare,
         service_versions::delete,
+        secrets::list,
+        secrets::create,
+        secrets::status,
+        secrets::prescan,
+        secrets::backends::list_backends,
+        secrets::backends::create_backend,
+        secrets::backends::update_backend,
+        secrets::backends::delete_backend,
+        secrets::backends::put_backend_credential,
+        secrets::backends::test_backend,
+        secrets::backends::get_backend_grants,
+        secrets::backends::put_backend_grants,
+        secrets::backends::get_backend_identity,
+        secrets::backends::get_backend_trust_template,
+        secrets::backends::rotate_backend_identity,
+        secrets::backends::put_backend_identity,
+        secrets::backends::list_identity_jobs,
+        secrets::backends::retry_backend_identity,
+        secrets::get_create_grants,
+        secrets::put_create_grants,
+        secrets::get,
+        secrets::describe,
+        secrets::delete,
+        secrets::put_value,
+        secrets::delete_value,
+        secrets::put_policy,
+        secrets::get_grants,
+        secrets::put_grants,
+        secrets::usage,
+        secrets::restore,
+        secrets::purge,
+        secrets::rename,
         service_identity::envs,
         service_identity::unresolved,
         service_identity::overrides,
@@ -604,6 +637,12 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         openobserve_api_management::request::status_pages::admin::mark_false_positive,
         openobserve_api_management::request::status_pages::admin::undo_false_positive,
         openobserve_api_management::request::status_pages::admin::preview,
+        openobserve_api_management::request::status_pages::admin::check_domain,
+        openobserve_api_management::request::status_pages::admin::release_shadowed,
+        openobserve_api_management::request::status_pages::admin::installation_status,
+        openobserve_api_management::request::status_pages::admin::installation_check,
+        openobserve_api_management::request::status_pages::admin::installation_reset_key_check,
+        openobserve_api_management::request::status_pages::admin::installation_recheck_epoch,
         openobserve_api_management::request::status_pages::admin::rotate_slug,
         openobserve_api_management::request::status_pages::admin::set_components,
         openobserve_api_management::request::status_pages::admin::update_notice,
@@ -626,6 +665,7 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         openobserve_api_management::request::synthetics::presign_artifacts,
         openobserve_api_management::request::synthetics::rotate_agent_token,
         openobserve_api_management::request::synthetics::set_agent_token_enabled,
+        openobserve_api_management::request::synthetics::view_agent_token,
         openobserve_api_management::request::synthetics::update_location,
         openobserve_api_management::request::users::authentication,
         openobserve_api_management::request::users::decline_invitation,
@@ -652,6 +692,54 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
     components(
         schemas(
             meta::http::HttpResponse,
+            secret_store::SecretKind,
+            secret_store::SecretState,
+            secret_store::ValueState,
+            secret_store::ConsumerType,
+            secret_store::SecretErrorCode,
+            secret_store::GateState,
+            secret_api::PinMode,
+            secret_api::PrivateLocations,
+            secret_api::SecretSource,
+            secret_api::StoreModeName,
+            secret_api::FgaSetting,
+            secret_api::ListSecretsQuery,
+            secret_api::AllowedConsumer,
+            secret_api::SecretEnvSummary,
+            secret_api::SecretListItem,
+            secret_api::TypeCount,
+            secret_api::SecretPickerItem,
+            secret_api::SecretListPage,
+            secret_api::EnvValueInput,
+            secret_api::CreateGrants,
+            secret_api::CreateSecretRequest,
+            secret_api::CreateSecretResponse,
+            secret_api::SecretEnvDetail,
+            secret_api::SecretDetail,
+            secret_api::DescribeSecretRequest,
+            secret_api::PutValueRequest,
+            secret_api::ValueWriteResponse,
+            secret_api::PolicyQuery,
+            secret_api::PolicyRequest,
+            secret_api::NowFailing,
+            secret_api::PolicyResponse,
+            secret_api::SecretGrants,
+            secret_api::SecretGrantsResponse,
+            secret_api::CreateGrantsAll,
+            secret_api::UsageHop,
+            secret_api::UsageEntry,
+            secret_api::UsageQuery,
+            secret_api::UsagePage,
+            secret_api::DeleteSecretQuery,
+            secret_api::RenameSecretRequest,
+            secret_api::PrescanHit,
+            secret_api::PrescanPage,
+            secret_api::OrgStoreStatus,
+            secret_api::NodeStoreStatus,
+            secret_api::MetaStoreStatus,
+            secret_api::StoreStatus,
+            secret_api::SecretErrorBody,
+            secret_api::TrustTemplateFormat,
             StreamType,
             meta::stream::Stream,
             meta::stream::StreamDeleteFields,
@@ -939,6 +1027,7 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
             meta::user::UserResponse,
             meta::user::SignInResponse,
             meta::user::SignInUser,
+            secret_api::RetryIdentityRequest,
             meta::organization::OrgSummary,
             meta::organization::StreamSummary,
             meta::organization::PipelineSummary,
@@ -1114,6 +1203,7 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         (name = "Organizations", description = "Organizations retrieval & management operations"),
         (name = "Streams", description = "Stream retrieval & management operations"),
         (name = "Users", description = "Users retrieval & management operations"),
+        (name = "Secrets", description = "Org secrets and variables store; values are write-only"),
         (name = "KV", description = "Key Value retrieval & management operations"),
         (name = "Product Analytics", description = "RUM Product Analytics named events and saved funnels"),
         (name = "Metrics", description = "Metrics data ingestion operations"),
@@ -1146,7 +1236,6 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         (name = "Experiments", description = "LLM evaluation experiments (enterprise)"),
         (name = "GenAI Settings", description = "GenAI agent mapping, the agent list and AI data health"),
         (name = "Groups", description = "User group management"),
-        (name = "Keys", description = "Cipher key management (enterprise)"),
         (name = "LLM", description = "LLM model pricing definitions"),
         (name = "License", description = "License management (enterprise)"),
         (name = "MCP", description = "Model Context Protocol server"),
@@ -1304,6 +1393,20 @@ pub struct ApiDoc;
     openobserve_api_management::request::db_monitoring::handler::get_dbm_deadlocks,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_blocking,
     openobserve_api_management::request::db_monitoring::handler::get_dbm_table_health,
+    openobserve_api_management::request::ai_factory::handler::get_overview,
+    openobserve_api_management::request::ai_factory::handler::get_attribution,
+    openobserve_api_management::request::ai_factory::handler::get_racks,
+    openobserve_api_management::request::ai_factory::handler::get_rack,
+    openobserve_api_management::request::ai_factory::handler::get_host,
+    openobserve_api_management::request::ai_factory::handler::get_gpu,
+    openobserve_api_management::request::ai_factory::handler::get_workloads,
+    openobserve_api_management::request::ai_factory::handler::get_workload,
+    openobserve_api_management::request::ai_factory::handler::get_tenants,
+    openobserve_api_management::request::ai_factory::handler::get_tenant,
+    openobserve_api_management::request::ai_factory::handler::get_incident_impact,
+    openobserve_api_management::request::ai_factory::settings::get_ai_factory_settings,
+    openobserve_api_management::request::ai_factory::settings::put_ai_factory_settings,
+    openobserve_api_management::request::ai_factory::dashboards::get_ai_factory_dashboard,
     openobserve_api_management::request::anomaly_detection::list_configs,
     openobserve_api_management::request::anomaly_detection::get_config,
     openobserve_api_management::request::anomaly_detection::create_config,
@@ -1333,10 +1436,13 @@ pub struct ApiDoc;
     openobserve_api_management::request::ai::activity::list_activity,
     openobserve_api_management::request::ai::activity::undo_action,
     openobserve_api_management::request::ai::branch::branch,
+    openobserve_api_management::request::ai::handoff::handoff_summary,
     openobserve_api_management::request::ai::seeded::create_seeded,
     openobserve_api_management::request::ai::capabilities::get_capabilities,
     openobserve_api_management::request::ai::capabilities::test_capabilities,
+    openobserve_api_management::request::ai::events::events,
     openobserve_api_management::request::ai::chat::cancel,
+    openobserve_api_management::request::ai::chat::steer,
     openobserve_api_management::request::ai::chat::chat,
     openobserve_api_management::request::ai::chat::chat_stream,
     openobserve_api_management::request::ai::chat::confirm_action,
@@ -1438,7 +1544,6 @@ pub struct ApiDoc;
     openobserve_api_management::request::experiments::finalize_experiment,
     openobserve_api_management::request::experiments::list_experiment_slots,
     openobserve_api_management::request::experiments::submit_experiment_records,
-    openobserve_api_management::request::keys::delete_bulk,
     openobserve_api_management::request::license::get_license_info,
     openobserve_api_management::request::license::refresh_license_limits,
     openobserve_api_management::request::license::rotate_license_key,
@@ -1608,6 +1713,7 @@ pub struct ApiDoc;
 #[openapi(tags(
     (name = "AutoObserve", description = "Monitoring coverage, suggestions and entity marks from the AutoObserve engine (enterprise)"),
     (name = "AutoResolve", description = "Runs that plan changes through registered MCP connections and make them after a person approves (enterprise)"),
+    (name = "AI Factory", description = "Power, GPU, workload and tenant views of an AI factory, and their settings (enterprise)"),
 ))]
 #[openapi(components(schemas(
     openobserve_api_management::models::experiments::ExperimentResultRowSortBody,
@@ -1706,6 +1812,12 @@ struct WorkflowHttpTriggerApiDoc;
 ))]
 struct CloudQuotaApiDoc;
 
+/// The OSS build's stubs of enterprise assistant routes.
+#[cfg(not(feature = "enterprise"))]
+#[derive(OpenApi)]
+#[openapi(paths(openobserve_api_management::request::ai_oss::handoff_summary))]
+struct OssAiStubApiDoc;
+
 pub struct SecurityAddon;
 
 impl Modify for SecurityAddon {
@@ -1723,6 +1835,8 @@ impl Modify for SecurityAddon {
         overlay_doc(openapi, WorkflowHttpTriggerApiDoc::openapi());
         #[cfg(feature = "cloud")]
         overlay_doc(openapi, CloudQuotaApiDoc::openapi());
+        #[cfg(not(feature = "enterprise"))]
+        overlay_doc(openapi, OssAiStubApiDoc::openapi());
         // The hand-written history params cannot be cfg-gated, and `siem` is enterprise-only.
         #[cfg(not(feature = "enterprise"))]
         if let Some(params) = openapi
@@ -1734,6 +1848,8 @@ impl Modify for SecurityAddon {
         {
             params.retain(|param| param.name != "siem");
         }
+        #[cfg(not(feature = "enterprise"))]
+        document_secret_stubs(openapi);
         opt_out_of_mcp(openapi);
         let cfg = get_config();
         if !cfg.common.base_uri.is_empty() {
@@ -1840,7 +1956,6 @@ pub async fn openapi_info() -> OpenapiInfo {
     tag_operations
 }
 
-#[cfg(any(feature = "enterprise", feature = "cloud"))]
 fn overlay_doc(openapi: &mut utoipa::openapi::OpenApi, extra: utoipa::openapi::OpenApi) {
     overlay_paths(&mut openapi.paths, extra.paths);
     if let (Some(components), Some(extra_components)) =
@@ -1852,13 +1967,33 @@ fn overlay_doc(openapi: &mut utoipa::openapi::OpenApi, extra: utoipa::openapi::O
 }
 
 /// Lays `extra` over `paths` per method: its operations win, the base keeps methods `extra` lacks.
-#[cfg(any(feature = "enterprise", feature = "cloud"))]
 fn overlay_paths(paths: &mut utoipa::openapi::Paths, extra: utoipa::openapi::Paths) {
     for (path, mut item) in extra.paths {
         if let Some(base) = paths.paths.remove(&path) {
             item.merge_operations(base);
         }
         paths.paths.insert(path, item);
+    }
+}
+
+/// The OSS secrets handlers are stubs, so they publish only the refusal they send.
+#[cfg(not(feature = "enterprise"))]
+fn document_secret_stubs(openapi: &mut utoipa::openapi::OpenApi) {
+    for item in openapi.paths.paths.values_mut() {
+        let operations = [
+            item.get.as_mut(),
+            item.post.as_mut(),
+            item.put.as_mut(),
+            item.delete.as_mut(),
+        ];
+        for operation in operations.into_iter().flatten() {
+            if operation.tags.iter().flatten().any(|tag| tag == "Secrets") {
+                let refusal = utoipa::openapi::Response::new("Not available in this edition");
+                operation.responses = utoipa::openapi::ResponsesBuilder::new()
+                    .response("403", refusal)
+                    .build();
+            }
+        }
     }
 }
 
