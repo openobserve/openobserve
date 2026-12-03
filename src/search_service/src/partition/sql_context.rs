@@ -43,6 +43,8 @@ pub struct PartitionSqlContext {
     /// `Some` when the plan admits the aggregation cache, holding its cache point's GROUP BY.
     /// Partitioning can still decline the cache, e.g. on huge cardinality.
     pub agg_cache_fields: Option<Vec<String>>,
+    /// Whether time slices' final rows can be concatenated, so the query splits uncached.
+    pub concatenates_slices: bool,
     pub use_single_partition: bool,
     pub is_histogram_eligible: bool,
     pub sql_order_by: OrderBy,
@@ -78,14 +80,12 @@ impl PartitionSqlContext {
                 && RESULT_ARRAY.is_match(&base64::decode_url(v).unwrap_or_else(|_| v.to_string()))
         });
 
-        // Agg cache slices merge state; result cache slices are concatenated, so they need
+        // Agg cache slices merge state; any other split concatenates final rows, so it needs
         // time-ordered splittable output.
-        let use_single_partition = is_explain
-            || (agg_cache_fields.is_none()
-                && (!time_splittable
-                    || ts_column.is_none()
-                    || apply_over_hits
-                    || is_ranked_by_non_ts));
+        let concatenates_slices =
+            time_splittable && ts_column.is_some() && !apply_over_hits && !is_ranked_by_non_ts;
+        let use_single_partition =
+            is_explain || (agg_cache_fields.is_none() && !concatenates_slices);
 
         let is_histogram_eligible = is_eligible_for_histogram(&req.sql, false).unwrap_or(false);
 
@@ -110,6 +110,7 @@ impl PartitionSqlContext {
             is_complex_query: is_complex,
             ts_column,
             agg_cache_fields,
+            concatenates_slices,
             use_single_partition,
             is_histogram_eligible,
             sql_order_by,
@@ -304,6 +305,28 @@ mod tests {
                 assert!(ctx.ts_column.is_some(), "{sql}");
                 assert!(!ctx.use_single_partition, "{sql}");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_complex_query_leaves_result_cache_and_keeps_concatenation_flag() {
+        for (sql, concatenates) in [
+            (
+                r#"SELECT _timestamp AS ts, service, count(*) AS c FROM "default" GROUP BY _timestamp, service ORDER BY ts"#,
+                true,
+            ),
+            (
+                r#"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts"#,
+                true,
+            ),
+            (
+                r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#,
+                false,
+            ),
+        ] {
+            let ctx = ctx_for(sql, None).await;
+            assert!(ctx.agg_cache_fields.is_some(), "{sql}");
+            assert_eq!(ctx.concatenates_slices, concatenates, "{sql}");
         }
     }
 

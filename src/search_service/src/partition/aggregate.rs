@@ -61,9 +61,11 @@ pub async fn agg_cache_group_by_fields(
     ts_column: Option<&str>,
     time_splittable: bool,
 ) -> Option<Vec<String>> {
-    // Every histogram merges slice state here; the result cache keeps only time-ordered rows.
-    let prefers_agg_cache =
-        ts_column.is_none() || sql.histogram_interval.is_some() || !time_splittable;
+    // The complement of the result cache, which keeps only simple time-ordered rows.
+    let prefers_agg_cache = sql.is_complex
+        || sql.histogram_interval.is_some()
+        || ts_column.is_none()
+        || !time_splittable;
     // Non-UTC slices cannot share merged state.
     if !req.streaming_output
         || !config::get_config().search.feature_query_streaming_aggs

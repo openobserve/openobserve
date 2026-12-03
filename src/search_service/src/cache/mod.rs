@@ -739,7 +739,8 @@ fn is_result_cacheable(
         && !req.query.track_total_hits
         && is_result_cache_allowed(stream_type)
         && !ts_column.is_empty()
-        // histograms are cached only as aggregation state (o2-enterprise#3810)
+        // aggregates, histograms included, are cached only as their state (o2-enterprise#3810)
+        && !sql.is_complex
         && sql.histogram_interval.is_none()
         // #16650: a top-N ranked by another field cannot be split or reused across time ranges
         && !result_utils::is_ranked_by_non_timestamp(&sql.order_by, ts_column)
@@ -1697,6 +1698,11 @@ mod tests {
             ),
             (
                 "SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM t GROUP BY ts",
+                "ts",
+                false,
+            ),
+            (
+                "SELECT _timestamp AS ts, k, count(*) AS c FROM t GROUP BY _timestamp, k ORDER BY ts",
                 "ts",
                 false,
             ),
