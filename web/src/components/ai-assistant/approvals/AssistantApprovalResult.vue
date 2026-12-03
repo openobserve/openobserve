@@ -278,6 +278,7 @@ import {
   approvalFolderId,
   approvalTargetRoute,
   approvalToolEntity,
+  approvalTotal,
   approvalVerb,
   assistantEvidenceHostKey,
   assistantTranscriptHostKey,
@@ -475,7 +476,7 @@ const view = computed<ApprovalResultView | null>(() => {
   return { state: "unconfirmed", outcome: null, result: null };
 });
 
-const total = computed(() => card.value?.total ?? card.value?.targets?.length ?? 0);
+const total = computed(() => (card.value ? approvalTotal(card.value) : 0));
 
 const line = computed<I18nText>(() => {
   const current = view.value;

@@ -197,6 +197,9 @@ interface Retry {
   until?: number;
 }
 
+// The turn already stopped when a decision was sent, so only a later Stop drops its resume.
+type StopMark = { turnId: string | null } | null;
+
 /** The pending card of one session and its decision, for the container that shows it. */
 export function useAssistantApprovals(sid: Sid): {
   pending: ComputedRef<PendingApproval | null>;
@@ -315,6 +318,7 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
     const until = pending?.id === id ? pending.expiresAt : retryUntil;
     retries.delete(sid);
     deps.engine().approvalSending?.(sid);
+    const mark = stopMarkOf(sessionOf(sid));
     let resume: ApprovalResume | undefined;
     const promise = deps
       .dispatch(sid, { kind: "approval", decision: wire, approvalId: id })
@@ -325,7 +329,7 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
       .then((result) => {
         if (result.status !== "failed") followUps.send(sid, id, decision, card, narrowed);
         // A failed write resumes too, so the agent can say what happened.
-        if (resume) followUps.resume(sid, id, resume);
+        if (resume) followUps.resume(sid, id, resume, mark);
         return result;
       })
       .finally(() => inFlight.delete(key));
@@ -440,9 +444,10 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
   const recoverResume = async (sid: Sid, id: string, decision: ApprovalDecision) => {
     if (followUps.resuming(id)) return;
     const action = { kind: "approval", decision, approvalId: id, recover: true } as const;
+    const mark = stopMarkOf(sessionOf(sid));
     const result = await deps.dispatch(sid, action).catch(() => null);
     const resume = (result?.detail as Partial<ApprovalDetail> | undefined)?.resume;
-    if (resume) followUps.resume(sid, id, resume);
+    if (resume) followUps.resume(sid, id, resume, mark);
   };
 
   const rereadLater = (key: string, types: string[]) => {
@@ -851,6 +856,11 @@ export function approvalTargetRoute(org: string, target: ApprovalTargetRef): Rou
   return { ...link.route, query: { ...link.route.query, ...(org && { org_identifier: org }) } };
 }
 
+/** How many objects a card writes; its result opens one of them only when this is at most one. */
+export function approvalTotal(card: Pick<ApprovalBlockData, "total" | "targets">): number {
+  return card.total ?? card.targets?.length ?? 0;
+}
+
 /** The record of an approval id in a session's annotations, or `null` when it was never decided here. */
 export function approvalOutcomeOf(
   session: Pick<AssistantSession, "annotations"> | null | undefined,
@@ -876,15 +886,20 @@ function createFollowUps(
     narrowed: boolean,
   ): void;
   /** The approved write's follow-up turn, once per card, in the card's own chat. */
-  resume(sid: Sid, id: string, resume: ApprovalResume): void;
+  resume(sid: Sid, id: string, resume: ApprovalResume, mark: StopMark): void;
   /** Whether this tab already took the card's follow-up turn. */
   resuming(approvalId: string): boolean;
   dispose(): void;
 } {
   const waiting = new Set<() => void>();
   const resumed = new Set<string>();
-  // Only the automatic resume drops on Stop; a follow-up the user typed is always sent.
-  const afterTurn = (sid: Sid, send: () => void, dropOnStop = false) => {
+  const stoppedSince = (sid: Sid, mark: StopMark) => {
+    const session = sessionOf(sid);
+    if (session?.turn.state !== "stopped") return false;
+    return !mark || session.turnMeta.turnId !== mark.turnId;
+  };
+  // Only the automatic resume (a mark) drops on Stop; a follow-up the user typed is always sent.
+  const afterTurn = (sid: Sid, send: () => void, mark?: StopMark) => {
     const idle = () => {
       const turn = sessionOf(sid)?.turn;
       return !turn || turn.state === "idle" || isTerminal(turn);
@@ -893,8 +908,9 @@ function createFollowUps(
     const later = () =>
       setTimeout(() => {
         if (!sessionOf(sid)) return;
+        if (mark !== undefined && stoppedSince(sid, mark)) return;
         if (idle()) send();
-        else afterTurn(sid, send, dropOnStop);
+        else afterTurn(sid, send, mark);
       }, 0);
     if (idle()) return void later();
     const stop = watch(
@@ -903,21 +919,21 @@ function createFollowUps(
         if (!idle()) return;
         stop();
         waiting.delete(stop);
-        if (!dropOnStop || sessionOf(sid)?.turn.state !== "stopped") later();
+        if (mark === undefined || !stoppedSince(sid, mark)) later();
       },
     );
     waiting.add(stop);
   };
   // The 409 came from a turn this tab may not run, so the retry waits for one to end here or for a fallback.
-  const afterBusyTurn = (sid: Sid, send: () => void) => {
+  const afterBusyTurn = (sid: Sid, send: () => void, mark: StopMark) => {
     let seen = false;
     // A send while a turn runs only joins that turn, so the retry always waits for an idle chat.
     const fire = () => {
       cancel();
       const turn = sessionOf(sid)?.turn;
       if (!turn) return;
-      if (isRunning(turn)) afterTurn(sid, send, true);
-      else send();
+      if (isRunning(turn)) afterTurn(sid, send, mark);
+      else if (!stoppedSince(sid, mark)) send();
     };
     const timer = setTimeout(fire, RESUME_RETRY_MS);
     const stop = watch(
@@ -937,19 +953,20 @@ function createFollowUps(
     };
     waiting.add(cancel);
   };
-  const sendResume = (sid: Sid, id: string, query: string, retried: boolean) =>
+  const sendResume = (sid: Sid, id: string, query: string, mark: StopMark, retried: boolean) =>
     void deps
       .resend(sid, snapshotOf(raw(query)), "continue", { replyToApproval: id })
       .then((ended) => {
-        if (!retried && turnBusy(ended)) afterBusyTurn(sid, () => sendResume(sid, id, query, true));
+        if (!retried && turnBusy(ended))
+          afterBusyTurn(sid, () => sendResume(sid, id, query, mark, true), mark);
       })
       .catch(() => undefined);
   return {
     resuming: (approvalId) => resumed.has(approvalId),
-    resume(sid, id, resume) {
+    resume(sid, id, resume, mark) {
       if (resumed.has(resume.approvalId)) return;
       resumed.add(resume.approvalId);
-      afterTurn(sid, () => sendResume(sid, id, resume.query, false), true);
+      afterTurn(sid, () => sendResume(sid, id, resume.query, mark, false), mark);
     },
     send(sid, id, decision, card, narrowed) {
       const text =
@@ -1161,6 +1178,10 @@ function extendRefusal(err: unknown): Exclude<BackgroundExtend, "extended"> {
   if (codes.includes("approval_expired") || response?.status === 404 || response?.status === 410)
     return "expired";
   return "failed";
+}
+
+function stopMarkOf(session: AssistantSession | undefined): StopMark {
+  return session?.turn.state === "stopped" ? { turnId: session.turnMeta.turnId } : null;
 }
 
 // o2-ai's `turn_in_progress` 409 left the resume unspent, so one more send may start it.

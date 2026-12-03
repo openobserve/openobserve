@@ -907,6 +907,42 @@ describe("AssistantMessage", () => {
         expect(wrapper.find('[data-test="assistant-link-card"]').exists()).toBe(false);
       });
 
+      it("keeps the links of a batch write, whose result opens only the list", async () => {
+        const batch = [
+          {
+            type: "approval",
+            approval: approvalOf({
+              type: "confirmation_required",
+              id: "c2",
+              tool: "UpdateDashboard",
+              kind: "update",
+              targets: [
+                { type: "dashboard", name: "One", id: "d1" },
+                { type: "dashboard", name: "Two", id: "d2" },
+              ],
+              args: {},
+            }),
+          },
+          {
+            type: "approval_result",
+            resolved: {
+              id: "c2",
+              approved: true,
+              recorded: true,
+              at: 1,
+              outcome: "approved",
+              items: [
+                { id: "d1", type: "dashboard", name: "One", status: "done" },
+                { id: "d2", type: "dashboard", name: "Two", status: "done" },
+              ],
+            },
+          },
+        ] as NonNullable<ChatMessage["contentBlocks"]>;
+        const wrapper = mountWith([...batch, linkTo("d1"), linkTo("d2")]);
+        await flushPromises();
+        expect(wrapper.findAll('[data-test="assistant-link-card"]')).toHaveLength(2);
+      });
+
       it("keeps a link to another dashboard, which no approval result opens", async () => {
         const wrapper = mountWith([...created("d1"), linkTo("d2")]);
         await flushPromises();

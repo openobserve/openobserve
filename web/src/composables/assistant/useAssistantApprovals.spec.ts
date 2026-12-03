@@ -1451,6 +1451,46 @@ describe("resuming the agent after an approved write", () => {
     expect(resend).not.toHaveBeenCalled();
   });
 
+  it("drops the resume when the confirm lands after the user already stopped the turn", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    session.turn = { state: "awaiting_approval", callId: CREATE.id! };
+    let answer!: (value: unknown) => void;
+    env.confirm.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const decided = approvals.decide(sid, approve, held(sid));
+    session.turn = { state: "stopped", steps: 1, partial: true };
+    await settled();
+    answer({ approved: true, status: "done", resume: RESUME });
+    await decided;
+    await settled();
+    await vi.runAllTimersAsync();
+    expect(resend).not.toHaveBeenCalled();
+  });
+
+  it("still resumes when the chat was already stopped before the decision was sent", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    session.turnMeta.turnId = "t-old";
+    session.turn = { state: "stopped", steps: 1, partial: true };
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a turn_busy retry when the turn it waited on ends stopped", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    resend.mockResolvedValue(busy as never);
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+    session.turn = { state: "responding.writing" };
+    await settled();
+    session.turn = { state: "stopped", steps: 1, partial: true };
+    await settled();
+    await vi.runAllTimersAsync();
+    expect(resend).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps waiting when a turn starts between the idle check and the resume send", async () => {
     const { sid, env, approvals, resend, session } = setup(CREATE);
     env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });

@@ -218,6 +218,7 @@ export {
   approvalOutcomeOf,
   approvalTargetHref,
   approvalTargetRoute,
+  approvalTotal,
   approvalVerbText,
   entityKeyOf,
   undoLimitsApply,

@@ -457,6 +457,7 @@ import {
   rebuildMarkdownTarget,
   buildNavigationRoute,
   approvalOutcomeOf,
+  approvalTotal,
   parseAttachmentBlocks,
   promptRange,
   windowsOf,
@@ -744,9 +745,10 @@ const approvedOpens = computed(() => {
     const own = result
       ? result.status === "done"
       : !!resolved?.recorded && resolved.approved && resolved.outcome !== "partial";
-    if (!own) continue;
-    for (const item of result?.items ?? resolved?.items ?? [])
-      if (item.status === "done" && item.id) keys.add(`${item.type.toLowerCase()}:${item.id}`);
+    // A batch's result opens only the list, so its objects keep their own links.
+    if (!own || approvalTotal(card) > 1) continue;
+    const done = (result?.items ?? resolved?.items ?? []).filter((item) => item.status === "done");
+    if (done.length === 1 && done[0].id) keys.add(`${done[0].type.toLowerCase()}:${done[0].id}`);
   }
   return keys;
 });
