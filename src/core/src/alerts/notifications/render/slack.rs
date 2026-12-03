@@ -176,8 +176,8 @@ pub fn render_slack(c: &RenderedContent, ctx: &NotificationContext) -> Value {
     })
 }
 
-/// Slack builds the push and desktop notification from top-level `text`; without it a message
-/// with top-level blocks shows "[no preview available]".
+/// Slack mobile push previews read only top-level `text`; without it a message with top-level
+/// blocks shows "[no preview available]".
 fn push_text(title: &str, ctx: &NotificationContext) -> String {
     let title = [title, ctx.alert_name.as_str()]
         .into_iter()
