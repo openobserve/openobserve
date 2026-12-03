@@ -753,6 +753,7 @@ pub(crate) fn conversion_refusal<'a>(
                 .destinations
                 .iter()
                 .chain(&alert.recovery_destinations)
+                .chain(&alert.warning_destinations)
                 .any(|name| name == destination)
         })
         .filter_map(|alert| {

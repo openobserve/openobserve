@@ -13775,6 +13775,8 @@
       "notifyOnRecoveryTemplateHint": "Les destinations qui réutilisent votre modèle doivent inclure {'{'}alert_status{'}'}, sinon le message de rétablissement ressemblera à une nouvelle alerte.",
       "recoveryDestinations": "Destination de rétablissement",
       "recoveryDestinationsTooltip": "Laissez vide pour annoncer le rétablissement là où l'alerte s'est déclenchée. Sélectionnez des destinations ici pour l'envoyer ailleurs à la place. PagerDuty, Opsgenie et ServiceNow ferment toujours le ticket ouvert par leur propre déclenchement.",
+      "warningDestinations": "Destinations d'avertissement",
+      "warningDestinationsTooltip": "Où vont les notifications de niveau avertissement. Laissez vide pour utiliser les destinations principales de l'alerte pour tous les niveaux. Les notifications de niveau critique utilisent toujours les destinations principales.",
       "recoveryResolvesIncident": "résout l'incident",
       "recoveryClosesAlert": "clôt l'alerte",
       "recoveryChatMessage": "nouveau message « Résolu »",

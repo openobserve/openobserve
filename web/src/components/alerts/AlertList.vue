@@ -4300,7 +4300,7 @@ export default defineComponent({
       alertsToExport.value.map((alert) =>
         alert.alert_type === "anomaly_detection"
           ? { ...alert, alert_destinations: [] }
-          : { ...alert, destinations: [], recovery_destinations: [] },
+          : { ...alert, destinations: [], recovery_destinations: [], warning_destinations: [] },
       ),
     );
     const exportLoading = ref(false);

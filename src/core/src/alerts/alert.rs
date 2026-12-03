@@ -575,8 +575,9 @@ async fn validate_recovery_templates(org_id: &str, alert: &Alert) -> Result<(), 
 
     // A resolve carries the key of the trigger that opened the ticket, so it can only be sent where
     // the firing went; a platform here would be selected and then never used.
+    let fired = alert.firing_destinations(None);
     for dest_name in alert.recovery_destinations.iter() {
-        if alert.destinations.contains(dest_name) {
+        if fired.contains(dest_name) {
             continue;
         }
         if let Ok((destination, _)) = destinations::get_with_template(org_id, dest_name).await
@@ -597,7 +598,7 @@ async fn validate_recovery_templates(org_id: &str, alert: &Alert) -> Result<(), 
         None => None,
     };
 
-    for dest_name in alert.destinations.iter() {
+    for dest_name in fired.iter() {
         let Ok((destination, dest_template)) =
             destinations::get_with_template(org_id, dest_name).await
         else {
@@ -685,6 +686,7 @@ pub(crate) async fn validate_jira_destinations(
         .destinations
         .iter()
         .chain(&alert.recovery_destinations)
+        .chain(&alert.warning_destinations)
     {
         if let Ok(destination) = db::alerts::destinations::get(org_id, dest_name).await
             && let Module::Alert {
@@ -1023,6 +1025,9 @@ async fn prepare_alert(
 
     validate_template_and_destinations(org_id, alert.template.as_deref(), &alert.destinations)
         .await?;
+
+    // A warning destination that does not exist would fail every warning send; catch it at save.
+    validate_template_and_destinations(org_id, None, &alert.warning_destinations).await?;
 
     #[cfg(feature = "enterprise")]
     for workflow in alert.workflows.iter() {
@@ -2720,6 +2725,7 @@ pub(crate) fn send_attempted(result: &Result<NotificationOutcome, AlertError>) -
 /// Whether the alert names a destination, or (enterprise) a workflow or on-call team, to notify.
 pub(crate) fn has_delivery_target(alert: &Alert) -> bool {
     !alert.destinations.is_empty()
+        || !alert.warning_destinations.is_empty()
         || (cfg!(feature = "enterprise")
             && (!alert.workflows.is_empty()
                 || alert
@@ -3090,8 +3096,10 @@ impl AlertExt for Alert {
         skip_destinations: &[String],
         episode_id: Option<String>,
     ) -> Result<NotificationOutcome, AlertError> {
+        let active_destinations = self.destinations_for_level(level);
+
         // A deleted alert-level template must not fail a send that has nothing to dispatch.
-        if self.destinations.is_empty()
+        if active_destinations.is_empty()
             && (!cfg!(feature = "enterprise") || self.workflows.is_empty())
         {
             return Ok(NotificationOutcome::default());
@@ -3150,8 +3158,8 @@ impl AlertExt for Alert {
         //      aborts the remaining destinations — which, once an earlier destination had already
         //      sent, made the resulting all-fail return trigger a retry that re-sent it (§6.1).
         let mut snapshot: Vec<(String, Option<(Destination, Option<Template>)>)> =
-            Vec::with_capacity(self.destinations.len());
-        for dest_name in self.destinations.iter() {
+            Vec::with_capacity(active_destinations.len());
+        for dest_name in active_destinations.iter() {
             // Ledgered destinations already landed on a prior attempt.
             if skip_destinations.contains(dest_name) {
                 no_of_skipped += 1;
@@ -3443,7 +3451,7 @@ impl AlertExt for Alert {
         // workflow branch below, which errors only when the workflows
         // themselves all failed. T11's retry logic keys off this return
         // value, so the change is called out rather than left implicit.
-        let attempted = self.destinations.len() - no_of_skipped;
+        let attempted = active_destinations.len() - no_of_skipped;
         outcome.attempted =
             attempted > 0 || (cfg!(feature = "enterprise") && !self.workflows.is_empty());
         if attempted > 0 && no_of_error == attempted {
@@ -3581,15 +3589,16 @@ pub async fn send_recovery_notification(
         None => None,
     };
 
+    let fired = alert.firing_destinations(event.last_notified_level);
     let message_destinations = if alert.recovery_destinations.is_empty() {
-        &alert.destinations
+        &fired
     } else {
         &alert.recovery_destinations
     };
 
     let mut failures = String::new();
     let mut visited = hashbrown::HashSet::new();
-    for dest_name in alert.destinations.iter().chain(message_destinations) {
+    for dest_name in fired.iter().chain(message_destinations) {
         if !visited.insert(dest_name) {
             continue;
         }
@@ -3617,7 +3626,7 @@ pub async fn send_recovery_notification(
         {
             // Only the firing's own: a resolve quotes the key of the trigger that opened the
             // ticket, so sending one somewhere that never got a trigger closes nothing.
-            if !alert.destinations.contains(dest_name) {
+            if !fired.contains(dest_name) {
                 log::warn!(
                     "[RECOVERY] {}/{} recovery destination {dest_name} is {platform:?}, which has \
                      no ticket from this alert to close",
@@ -5793,6 +5802,7 @@ mod send_path_tests {
         assert!(!with(|_| {}));
         assert!(!with(|a| a.oncall_team = Some("  ".to_string())));
         assert!(with(|a| a.destinations = vec!["slack".to_string()]));
+        assert!(with(|a| a.warning_destinations = vec!["slack".to_string()]));
         assert_eq!(with(|a| a.workflows = vec!["wf".to_string()]), enterprise);
         assert_eq!(
             with(|a| a.oncall_team = Some("sre".to_string())),

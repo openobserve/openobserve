@@ -13775,6 +13775,8 @@
       "notifyOnRecoveryTemplateHint": "Los destinos que reutilicen tu plantilla deben incluir {'{'}alert_status{'}'}, o el mensaje de recuperación parecerá una alerta nueva.",
       "recoveryDestinations": "Destino de recuperación",
       "recoveryDestinationsTooltip": "Déjalo vacío para anunciar la recuperación allí donde se disparó la alerta. Selecciona destinos aquí para enviarla a otro lugar distinto. PagerDuty, Opsgenie y ServiceNow siguen cerrando el ticket que abrió su propio disparo.",
+      "warningDestinations": "Destinos de advertencia",
+      "warningDestinationsTooltip": "Adónde van las notificaciones de nivel de advertencia. Déjalo vacío para usar los destinos principales de la alerta para todos los niveles. Las notificaciones de nivel crítico siempre usan los destinos principales.",
       "recoveryResolvesIncident": "resuelve el incidente",
       "recoveryClosesAlert": "cierra la alerta",
       "recoveryChatMessage": "nuevo mensaje de \"Resuelta\"",

@@ -13775,6 +13775,8 @@
       "notifyOnRecoveryTemplateHint": "テンプレートを再利用する宛先には {'{'}alert_status{'}'} を含める必要があります。含めない場合、復旧メッセージは新規アラートのように見えます。",
       "recoveryDestinations": "復旧時の宛先",
       "recoveryDestinationsTooltip": "空のままにすると、アラートが発火した場所と同じ宛先に復旧を通知します。ここで宛先を選択すると、代わりに別の場所へ送信します。PagerDuty、Opsgenie、ServiceNow は、自身の発火で作成したチケットを引き続きクローズします。",
+      "warningDestinations": "警告の宛先",
+      "warningDestinationsTooltip": "警告レベルの通知の送信先です。空欄にすると、すべてのレベルでアラートのメイン宛先が使用されます。クリティカルレベルの通知は常にメイン宛先を使用します。",
       "recoveryResolvesIncident": "インシデントを解決します",
       "recoveryClosesAlert": "アラートをクローズします",
       "recoveryChatMessage": "新しい「解決済み」メッセージ",
