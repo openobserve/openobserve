@@ -13591,7 +13591,10 @@
           "percentile": "{percentile} de {field}"
         }
       },
-      "liveQuietSome": "{quiet} sur {total} alerte inactive actuellement | {quiet} sur {total} alertes inactives actuellement"
+      "liveQuietSome": "{quiet} sur {total} alerte inactive actuellement | {quiet} sur {total} alertes inactives actuellement",
+      "linkedCase": "Cas lié | {n} cas liés",
+      "linkedCaseUnavailable": "Cas indisponible",
+      "linkedCaseTip": "Escaladé depuis {n} cas de sécurité"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -36644,6 +36647,8 @@
       "queue": {
         "waiting": "En file d’attente · envoyé à la fin de cette réponse",
         "held": "En attente · vous avez arrêté la réponse",
+        "heldRefused": "En attente · ce message n'a pas été envoyé",
+        "heldFailed": "En attente · la réponse ne s'est pas terminée",
         "send": "Envoyer {count}",
         "count": "En file d'attente · {count}",
         "heldCount": "En attente · {count}",
@@ -37103,6 +37108,9 @@
       "restore_required": {
         "action": "Recharger la conversation",
         "title": "Cette conversation a été réinitialisée sur le serveur. Rechargez pour continuer."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Se connecter",
