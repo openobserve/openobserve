@@ -18,7 +18,6 @@
     "preview": "vite preview",
     "copy": "cd dist && mkdir src && cd src && mkdir assets && cd .. && cd .. && cp -r src/assets/* dist/src/assets/",
     "test:unit": "vitest --environment jsdom --root src/",
-    "test:assistant": "cd ../tests/ui-testing && npx playwright test playwright-tests/assistant",
     "test:unit:coverage": "vitest --coverage --run",
     "test:coverage:check": "./coverage.sh check",
     "test:e2e": "start-server-and-test preview :4173 'cypress run --e2e'",
