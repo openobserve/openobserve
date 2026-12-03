@@ -13591,7 +13591,10 @@
           "percentile": "{percentile} van {field}"
         }
       },
-      "liveQuietSome": "{quiet} van {total} alarm nu stil | {quiet} van {total} alarmen nu stil"
+      "liveQuietSome": "{quiet} van {total} alarm nu stil | {quiet} van {total} alarmen nu stil",
+      "linkedCase": "Gekoppelde case | {n} gekoppelde cases",
+      "linkedCaseUnavailable": "Case niet beschikbaar",
+      "linkedCaseTip": "Geëscaleerd vanuit {n} beveiligingscases"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -36644,6 +36647,8 @@
       "queue": {
         "waiting": "In de wachtrij · verstuurd als dit antwoord klaar is",
         "held": "Vastgehouden · je hebt het antwoord gestopt",
+        "heldRefused": "Vastgehouden · dit bericht is niet verzonden",
+        "heldFailed": "Vastgehouden · het antwoord is niet voltooid",
         "send": "{count} versturen",
         "count": "In wachtrij · {count}",
         "heldCount": "Vastgehouden · {count}",
@@ -37103,6 +37108,9 @@
       "restore_required": {
         "action": "Chat herladen",
         "title": "Deze chat is op de server gereset. Herlaad om door te gaan."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Inloggen",

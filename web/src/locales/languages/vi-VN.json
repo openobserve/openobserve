@@ -13591,7 +13591,10 @@
           "percentile": "phân vị {percentile} của {field}"
         }
       },
-      "liveQuietSome": "{quiet} trên {total} cảnh báo hiện đang im lặng | {quiet} trên {total} cảnh báo hiện đang im lặng"
+      "liveQuietSome": "{quiet} trên {total} cảnh báo hiện đang im lặng | {quiet} trên {total} cảnh báo hiện đang im lặng",
+      "linkedCase": "Vụ việc liên kết | {n} vụ việc liên kết",
+      "linkedCaseUnavailable": "Vụ việc không khả dụng",
+      "linkedCaseTip": "Được chuyển cấp từ {n} vụ việc bảo mật"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -36644,6 +36647,8 @@
       "queue": {
         "waiting": "Đang xếp hàng · gửi khi câu trả lời này xong",
         "held": "Đang giữ · bạn đã dừng câu trả lời",
+        "heldRefused": "Tạm giữ · tin nhắn này chưa được gửi",
+        "heldFailed": "Tạm giữ · câu trả lời chưa hoàn tất",
         "send": "Gửi {count}",
         "count": "Đã xếp hàng · {count}",
         "heldCount": "Tạm giữ · {count}",
@@ -37103,6 +37108,9 @@
       "restore_required": {
         "action": "Tải lại cuộc trò chuyện",
         "title": "Cuộc trò chuyện này đã được đặt lại trên máy chủ. Tải lại để tiếp tục."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Đăng nhập",

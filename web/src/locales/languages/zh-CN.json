@@ -13591,7 +13591,10 @@
           "percentile": "{field} 的 {percentile}"
         }
       },
-      "liveQuietSome": "{total} 个告警中有 {quiet} 个当前处于静默 | {total} 个告警中有 {quiet} 个当前处于静默"
+      "liveQuietSome": "{total} 个告警中有 {quiet} 个当前处于静默 | {total} 个告警中有 {quiet} 个当前处于静默",
+      "linkedCase": "关联案件 | {n} 个关联案件",
+      "linkedCaseUnavailable": "案件不可用",
+      "linkedCaseTip": "由 {n} 个安全案件升级而来"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -36644,6 +36647,8 @@
       "queue": {
         "waiting": "已排队 · 此回答结束后发送",
         "held": "已暂留 · 你停止了回答",
+        "heldRefused": "已暂存 · 此消息未发送",
+        "heldFailed": "已暂存 · 回答未完成",
         "send": "发送 {count} 条",
         "count": "已排队 · {count}",
         "heldCount": "已暂存 · {count}",
@@ -37103,6 +37108,9 @@
       "restore_required": {
         "action": "重新加载对话",
         "title": "此对话已在服务器上重置。请重新加载以继续。"
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "登录",

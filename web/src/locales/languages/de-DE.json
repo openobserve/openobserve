@@ -13591,7 +13591,10 @@
           "percentile": "{percentile} von {field}"
         }
       },
-      "liveQuietSome": "{quiet} von {total} Alarmen ist jetzt ruhig | {quiet} von {total} Alarmen sind jetzt ruhig"
+      "liveQuietSome": "{quiet} von {total} Alarmen ist jetzt ruhig | {quiet} von {total} Alarmen sind jetzt ruhig",
+      "linkedCase": "Verknüpfter Fall | {n} verknüpfte Fälle",
+      "linkedCaseUnavailable": "Fall nicht verfügbar",
+      "linkedCaseTip": "Aus {n} Sicherheitsfällen eskaliert"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -36644,6 +36647,8 @@
       "queue": {
         "waiting": "In Warteschlange · wird gesendet, wenn diese Antwort fertig ist",
         "held": "Angehalten · Sie haben die Antwort gestoppt",
+        "heldRefused": "Zurückgehalten · diese Nachricht wurde nicht gesendet",
+        "heldFailed": "Zurückgehalten · die Antwort wurde nicht abgeschlossen",
         "send": "{count} senden",
         "count": "In Warteschlange · {count}",
         "heldCount": "Zurückgehalten · {count}",
@@ -37103,6 +37108,9 @@
       "restore_required": {
         "action": "Chat neu laden",
         "title": "Dieser Chat wurde auf dem Server zurückgesetzt. Zum Fortfahren neu laden."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Anmelden",

@@ -13591,7 +13591,10 @@
           "percentile": "{percentile} z {field}"
         }
       },
-      "liveQuietSome": "Cichych alertów: {quiet} z {total} | Cichych alertów: {quiet} z {total}"
+      "liveQuietSome": "Cichych alertów: {quiet} z {total} | Cichych alertów: {quiet} z {total}",
+      "linkedCase": "Powiązana sprawa | {n} powiązanych spraw",
+      "linkedCaseUnavailable": "Sprawa niedostępna",
+      "linkedCaseTip": "Eskalowane z {n} spraw bezpieczeństwa"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -36644,6 +36647,8 @@
       "queue": {
         "waiting": "W kolejce · wysyłane po zakończeniu tej odpowiedzi",
         "held": "Wstrzymane · zatrzymano odpowiedź",
+        "heldRefused": "Wstrzymano · ta wiadomość nie została wysłana",
+        "heldFailed": "Wstrzymano · odpowiedź nie została dokończona",
         "send": "Wyślij {count}",
         "count": "W kolejce · {count}",
         "heldCount": "Wstrzymane · {count}",
@@ -37103,6 +37108,9 @@
       "restore_required": {
         "action": "Przeładuj czat",
         "title": "Ten czat został zresetowany na serwerze. Przeładuj, aby kontynuować."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Zaloguj się",

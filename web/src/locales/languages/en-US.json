@@ -13589,7 +13589,10 @@
           "percentile": "{percentile} of {field}"
         }
       },
-      "liveQuietSome": "{quiet} of {total} alert quiet now | {quiet} of {total} alerts quiet now"
+      "liveQuietSome": "{quiet} of {total} alert quiet now | {quiet} of {total} alerts quiet now",
+      "linkedCase": "Linked case | {n} linked cases",
+      "linkedCaseUnavailable": "Case unavailable",
+      "linkedCaseTip": "Escalated from {n} security cases"
     },
     "alertDetails": {
       "sql": "SQL",

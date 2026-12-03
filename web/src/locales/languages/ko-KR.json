@@ -13591,7 +13591,10 @@
           "percentile": "{field}의 {percentile}"
         }
       },
-      "liveQuietSome": "{total}개 알림 중 {quiet}개가 현재 조용함 | {total}개 알림 중 {quiet}개가 현재 조용함"
+      "liveQuietSome": "{total}개 알림 중 {quiet}개가 현재 조용함 | {total}개 알림 중 {quiet}개가 현재 조용함",
+      "linkedCase": "연결된 케이스 | 연결된 케이스 {n}개",
+      "linkedCaseUnavailable": "케이스 사용 불가",
+      "linkedCaseTip": "보안 케이스 {n}개에서 에스컬레이션됨"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -36644,6 +36647,8 @@
       "queue": {
         "waiting": "대기 중 · 이 답변이 끝나면 전송",
         "held": "보류됨 · 답변을 중지했습니다",
+        "heldRefused": "보류됨 · 이 메시지는 전송되지 않았습니다",
+        "heldFailed": "보류됨 · 응답이 완료되지 않았습니다",
         "send": "{count}개 보내기",
         "count": "대기열에 추가됨 · {count}",
         "heldCount": "보류됨 · {count}",
@@ -37103,6 +37108,9 @@
       "restore_required": {
         "action": "채팅 새로고침",
         "title": "서버에서 이 채팅이 초기화되었습니다. 계속하려면 새로고침하세요."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "로그인",

@@ -13586,7 +13586,10 @@
           "percentile": "{field} 的 {percentile}"
         }
       },
-      "liveQuietSome": "{quiet} / {total} 個警示目前靜默中 | {quiet} / {total} 個警示目前靜默中"
+      "liveQuietSome": "{quiet} / {total} 個警示目前靜默中 | {quiet} / {total} 個警示目前靜默中",
+      "linkedCase": "已連結案件 | {n} 個已連結案件",
+      "linkedCaseUnavailable": "案件無法使用",
+      "linkedCaseTip": "由 {n} 個安全案件升級而來"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -36639,6 +36642,8 @@
       "queue": {
         "waiting": "已排入佇列 · 此回答結束後傳送",
         "held": "已保留 · 你停止了回答",
+        "heldRefused": "保留中 · 此訊息未送出",
+        "heldFailed": "保留中 · 回答未完成",
         "send": "傳送 {count} 則",
         "count": "已排入佇列 · {count}",
         "heldCount": "已保留 · {count}",
@@ -37098,6 +37103,9 @@
       "restore_required": {
         "action": "重新載入對話",
         "title": "此對話已在伺服器上重設。請重新載入以繼續。"
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "登入",
