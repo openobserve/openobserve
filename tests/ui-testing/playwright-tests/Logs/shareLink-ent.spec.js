@@ -1,6 +1,6 @@
 const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const PageManager = require('../../pages/page-manager.js');
-const { ingestRows, waitForSearchable, waitForStats } = require('../utils/auto-run-helpers.js');
+const { ingestRows, waitForSearchable } = require('../utils/auto-run-helpers.js');
 const { getOrgIdentifier } = require('../utils/cloud-auth.js');
 
 const LINK_ORG = getOrgIdentifier() || 'default';
@@ -13,7 +13,6 @@ test.describe('Line links (4c Part C)', () => {
     rows.push({ _timestamp: base + 8000, level: 'warn', message: 'dup-a' }, { _timestamp: base + 8000, level: 'warn', message: 'dup-b' });
     await ingestRows(request, LINK_ORG, LINE_STREAM, rows);
     await waitForSearchable(request, LINK_ORG, LINE_STREAM, rows.length);
-    await waitForStats(request, LINK_ORG, LINE_STREAM);
   });
 
   test('J-C29: after a grid run A, a Patterns run B is what Share names', async ({ page, request }) => {

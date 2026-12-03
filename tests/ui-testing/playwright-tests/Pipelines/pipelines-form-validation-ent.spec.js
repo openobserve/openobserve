@@ -95,7 +95,8 @@ test.describe(
                 await pm.pipelinesFormValidation.fillAddDestinationName('test_fv_dest_001');
 
                 await pm.pipelinesFormValidation.fillAddDestinationUrl('http://example.com/');
-                await page.keyboard.press('Tab');
+                // The form validates on submit, not on blur, so Save has to be attempted.
+                await pm.pipelinesFormValidation.getAddDestinationSubmitBtnLocator().click();
 
                 await expect(
                     pm.pipelinesFormValidation.getAddDestinationUrlErrorLocator()
