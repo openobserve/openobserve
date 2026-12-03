@@ -89,7 +89,6 @@ mod tests {
         CacheQueryRequest {
             q_start_time,
             q_end_time,
-            is_aggregate: false,
             ts_column: "_timestamp".to_string(),
             is_descending: false,
         }

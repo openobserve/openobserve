@@ -152,7 +152,6 @@ pub async fn search(
 
     // get the modified original sql from req
     let origin_sql = in_req.query.sql.clone();
-    let is_complex_query = is_complex_query(&origin_sql).unwrap_or(true);
     let (stream_name, all_streams) = match resolve_stream_names(&origin_sql) {
         // result cache doesn't support multiple stream names
         Ok(v) => (v[0].clone(), v.join(",")),
@@ -507,7 +506,6 @@ pub async fn search(
             req.query.end_time,
             &res,
             file_path,
-            is_complex_query,
             c_resp.is_descending,
             req.clear_cache,
         )
@@ -645,7 +643,6 @@ pub async fn prepare_cache_response(
 
     let metadata = MultiCachedQueryResponse {
         ts_column,
-        is_aggregate: is_complex_query,
         is_descending,
         order_by: sql.order_by.clone(),
         limit: sql.limit,
@@ -666,7 +663,6 @@ pub async fn prepare_cache_response(
             org_id,
             req,
             &file_path,
-            is_complex_query,
             &sql,
             &metadata.ts_column,
             is_descending,
@@ -1104,7 +1100,6 @@ pub async fn write_results(
     req_query_end_time: i64,
     res: &config::meta::search::Response,
     file_path: String,
-    is_aggregate: bool,
     is_descending: bool,
     clear_cache: bool,
 ) {
@@ -1127,7 +1122,7 @@ pub async fn write_results(
     let meta = ResultCacheMeta {
         start_time: accept_start_time,
         end_time: accept_end_time,
-        is_aggregate,
+        is_aggregate: false,
         is_descending,
     };
 

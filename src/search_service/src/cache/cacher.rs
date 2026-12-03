@@ -82,7 +82,6 @@ pub async fn check_cache(
     org_id: &str,
     req: &mut config::meta::search::Request,
     file_path: &str,
-    is_aggregate: bool,
     sql: &Sql,
     result_ts_col: &str,
     is_descending: bool,
@@ -94,7 +93,6 @@ pub async fn check_cache(
 
     let mut multi_resp = MultiCachedQueryResponse {
         trace_id: trace_id.to_string(),
-        is_aggregate,
         is_descending,
         ..Default::default()
     };
@@ -112,7 +110,6 @@ pub async fn check_cache(
             CacheQueryRequest {
                 q_start_time: req.query.start_time,
                 q_end_time: req.query.end_time,
-                is_aggregate,
                 ts_column: result_ts_col.to_string(),
                 is_descending,
             },
@@ -141,7 +138,6 @@ pub async fn check_cache(
             &cached_responses,
             req.query.start_time,
             req.query.end_time,
-            is_aggregate,
             is_descending,
         );
         multi_resp.total_cache_duration = cache_duration as usize;
@@ -179,7 +175,6 @@ pub async fn check_cache(
         multi_resp.took = start.elapsed().as_millis() as usize;
         multi_resp.file_path = file_path.to_string();
         multi_resp.order_by = order_by.clone();
-        multi_resp.is_aggregate = is_aggregate;
         multi_resp
     } else {
         let c_resp = match get_cached_results(
@@ -188,7 +183,6 @@ pub async fn check_cache(
             CacheQueryRequest {
                 q_start_time: req.query.start_time,
                 q_end_time: req.query.end_time,
-                is_aggregate,
                 ts_column: result_ts_col.to_string(),
                 is_descending,
             },
@@ -224,7 +218,7 @@ pub async fn check_cache(
                     &(ResultCacheMeta {
                         start_time: cached_resp.response_start_time,
                         end_time: cached_resp.response_end_time,
-                        is_aggregate,
+                        is_aggregate: false,
                         is_descending,
                     }),
                     req.query.start_time,
@@ -274,7 +268,6 @@ pub async fn check_cache(
         multi_resp.ts_column = result_ts_col.to_string();
         multi_resp.file_path = file_path.to_string();
         multi_resp.order_by = order_by.clone();
-        multi_resp.is_aggregate = is_aggregate;
         multi_resp
     }
 }
@@ -321,10 +314,9 @@ pub async fn get_cached_results(
 
     // get the cache data from disk
     let file_name = format!(
-        "{}_{}_{}_{}.json",
+        "{}_{}_0_{}.json",
         matching_meta.start_time,
         matching_meta.end_time,
-        if cache_req.is_aggregate { 1 } else { 0 },
         if cache_req.is_descending { 1 } else { 0 }
     );
     let data = match get_results(file_path, &file_name).await {
@@ -334,8 +326,7 @@ pub async fn get_cached_results(
                 "[trace_id {trace_id}] Get results from disk failed: file: {file_path}/{file_name}, error: {e}"
             );
             // file gone: drop the stale meta; matching flags prove the missed name is its own file
-            if matching_meta.is_aggregate == cache_req.is_aggregate
-                && matching_meta.is_descending == cache_req.is_descending
+            if !matching_meta.is_aggregate && matching_meta.is_descending == cache_req.is_descending
             {
                 remove_stale_cache_meta(file_path, &file_name, &query_key, &matching_meta).await;
             }
@@ -716,7 +707,6 @@ fn calculate_deltas_multi(
     results: &[CachedQueryResponse],
     start_time: i64,
     end_time: i64,
-    is_aggregate: bool,
     is_descending: bool,
 ) -> (Vec<QueryDelta>, Option<i64>, i64) {
     let mut deltas = Vec::new();
@@ -735,7 +725,7 @@ fn calculate_deltas_multi(
             &ResultCacheMeta {
                 start_time: meta.response_start_time,
                 end_time: meta.response_end_time,
-                is_aggregate,
+                is_aggregate: false,
                 is_descending,
             },
             current_start_time,
@@ -751,7 +741,7 @@ fn calculate_deltas_multi(
             &ResultCacheMeta {
                 start_time: current_start_time,
                 end_time: current_end_time,
-                is_aggregate,
+                is_aggregate: false,
                 is_descending,
             },
             start_time,
@@ -904,13 +894,8 @@ mod tests {
         let query_start_time = 1747657200000000;
         let query_end_time = 1747659600000000;
 
-        let (deltas, ..) = calculate_deltas_multi(
-            &[cached_response],
-            query_start_time,
-            query_end_time,
-            true,
-            false,
-        );
+        let (deltas, ..) =
+            calculate_deltas_multi(&[cached_response], query_start_time, query_end_time, false);
         println!("Deltas: {deltas:?}");
 
         // All deltas should have start <= end
@@ -1167,7 +1152,6 @@ mod tests {
         let cache_req = CacheQueryRequest {
             q_start_time: 1000,
             q_end_time: 2000,
-            is_aggregate: false,
             ts_column: "_timestamp".to_string(),
             is_descending: false,
         };
@@ -1235,7 +1219,6 @@ mod tests {
             org_id,
             &mut req,
             &file_path,
-            is_aggregate,
             &sql,
             &result_ts_col,
             is_descending,
@@ -1290,7 +1273,6 @@ mod tests {
         let cache_req = CacheQueryRequest {
             q_start_time: CLIP_START,
             q_end_time: end,
-            is_aggregate: false,
             ts_column: "_timestamp".to_string(),
             is_descending: false,
         };

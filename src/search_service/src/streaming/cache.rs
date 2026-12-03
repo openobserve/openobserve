@@ -96,7 +96,6 @@ pub async fn write_results_to_cache(
             end_time,
             &merged_response,
             c_resp.file_path.clone(),
-            c_resp.is_aggregate,
             c_resp.is_descending,
             clear_cache,
         )

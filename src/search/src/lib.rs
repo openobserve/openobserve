@@ -56,7 +56,6 @@ pub struct QueryDelta {
 pub struct CacheQueryRequest {
     pub q_start_time: i64,
     pub q_end_time: i64,
-    pub is_aggregate: bool,
     pub ts_column: String,
     pub is_descending: bool,
 }
@@ -72,7 +71,6 @@ pub struct MultiCachedQueryResponse {
     pub limit: i64,
     pub took: usize,
     pub total_cache_duration: usize,
-    pub is_aggregate: bool,
     pub file_path: String,
     pub trace_id: String,
     pub order_by: Vec<(String, OrderBy)>,
@@ -206,14 +204,12 @@ mod tests {
         let request = CacheQueryRequest {
             q_start_time: 1000,
             q_end_time: 2000,
-            is_aggregate: true,
             ts_column: "timestamp".to_string(),
             is_descending: false,
         };
 
         assert_eq!(request.q_start_time, 1000);
         assert_eq!(request.q_end_time, 2000);
-        assert!(request.is_aggregate);
         assert_eq!(request.ts_column, "timestamp");
         assert!(!request.is_descending);
     }
@@ -231,7 +227,6 @@ mod tests {
             limit: 100,
             took: 50,
             total_cache_duration: 2000,
-            is_aggregate: true,
             file_path: "test.json".to_string(),
             trace_id: "trace123".to_string(),
         };
@@ -243,7 +238,6 @@ mod tests {
         assert_eq!(response.limit, 100);
         assert_eq!(response.took, 50);
         assert_eq!(response.total_cache_duration, 2000);
-        assert!(response.is_aggregate);
         assert_eq!(response.file_path, "test.json");
         assert_eq!(response.trace_id, "trace123");
         assert_eq!(response.cached_response.len(), 1);
