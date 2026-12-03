@@ -36420,7 +36420,7 @@
       "changedSince": "تغيّر منذ الطلب",
       "recheckFailed": "تعذّر التحقق من التغييرات، لذا لم يُكتب أي شيء",
       "more": "المزيد من الإجراءات",
-      "revokeFailed": "تعذّر الإبطال. حاول مرة أخرى من الإعدادات.",
+      "revokeFailed": "تعذّر الإبطال. حاول مرة أخرى.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "إنشاء {entity}",

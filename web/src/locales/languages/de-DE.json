@@ -36420,7 +36420,7 @@
       "changedSince": "Seit der Anfrage geändert",
       "recheckFailed": "Änderungen konnten nicht geprüft werden, daher wurde nichts geschrieben",
       "more": "Weitere Aktionen",
-      "revokeFailed": "Widerrufen nicht möglich. Versuchen Sie es erneut in den Einstellungen.",
+      "revokeFailed": "Widerrufen nicht möglich. Versuchen Sie es erneut.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "das Erstellen von {entity}",

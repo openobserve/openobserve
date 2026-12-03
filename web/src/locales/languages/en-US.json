@@ -36418,7 +36418,7 @@
       "changedSince": "Changed since asked",
       "recheckFailed": "Couldn't check for changes, so nothing was written",
       "more": "More actions",
-      "revokeFailed": "Couldn't revoke. Try again from Settings.",
+      "revokeFailed": "Couldn't revoke. Try again.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "creating {entity}",

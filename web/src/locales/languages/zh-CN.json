@@ -36420,7 +36420,7 @@
       "changedSince": "自询问后已更改",
       "recheckFailed": "无法检查变更，因此未写入任何内容",
       "more": "更多操作",
-      "revokeFailed": "无法撤销。请从设置中重试。",
+      "revokeFailed": "无法撤销。请重试。",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "创建 {entity}",

@@ -36420,7 +36420,7 @@
       "changedSince": "Изменено с момента запроса",
       "recheckFailed": "Не удалось проверить изменения, поэтому ничего не записано",
       "more": "Другие действия",
-      "revokeFailed": "Не удалось отозвать. Повторите попытку в Настройках.",
+      "revokeFailed": "Не удалось отозвать. Повторите попытку.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "создание {entity}",

@@ -36420,7 +36420,7 @@
       "changedSince": "Đã thay đổi kể từ lúc hỏi",
       "recheckFailed": "Không thể kiểm tra thay đổi nên không có gì được ghi",
       "more": "Hành động khác",
-      "revokeFailed": "Không thể thu hồi. Hãy thử lại từ Cài đặt.",
+      "revokeFailed": "Không thể thu hồi. Hãy thử lại.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "tạo {entity}",

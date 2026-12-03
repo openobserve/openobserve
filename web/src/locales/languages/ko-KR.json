@@ -36420,7 +36420,7 @@
       "changedSince": "요청 후 변경됨",
       "recheckFailed": "변경 사항을 확인할 수 없어 아무것도 기록되지 않았습니다",
       "more": "추가 작업",
-      "revokeFailed": "철회할 수 없습니다. 설정에서 다시 시도하세요.",
+      "revokeFailed": "철회할 수 없습니다. 다시 시도하세요.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "{entity} 생성 중",
