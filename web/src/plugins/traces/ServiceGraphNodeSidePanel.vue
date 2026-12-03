@@ -663,14 +663,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="service-graph-side-panel-dependencies-empty"
             />
             <template v-else>
-              <p
-                class="px-page-edge text-text-secondary py-1.5 text-xs"
-                data-test="service-graph-side-panel-dependencies-caption"
-              >
-                {{
-                  t("traces.serviceGraphNodeSidePanel.dependenciesCaption", { window: windowText })
-                }}
-              </p>
               <div
                 class="svc-panel-table overflow-hidden"
                 data-test="service-graph-side-panel-dependencies-table"
@@ -734,7 +726,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       formatOperationLatency(row.p95 / 1000)
                     }}</span>
                   </template>
-                  <template #cell-actions="{ row }">
+                  <template #cell-explain="{ row }">
                     <span
                       class="flex justify-end opacity-60 group-hover/row:opacity-100 focus-within:opacity-100"
                     >
@@ -1079,7 +1071,6 @@ import { queryClient } from "@/composables/query/queryClient";
 import OAgentBadges from "@/components/shared/OAgentBadges.vue";
 import { normalizeSeverity } from "@/utils/sourceEventSeverity";
 import { serviceHealthFromErrorRate, serviceNodeErrorRate } from "@/utils/traces/serviceHealth";
-import { formatSpan } from "@/composables/useTimeRangeInput";
 import { getIntlLocale } from "@/locales";
 import DeployedCode from "@/components/icons/DeployedCode.vue";
 import { gt, useI18nTyped, raw, type I18nText, type I18nKey } from "@/types/i18n";
@@ -1540,9 +1531,6 @@ export default defineComponent({
     );
     // Tabs render only for a single stream, so in "all" mode the chips can't open the list.
     const dependencyChipsStatic = computed(() => props.streamFilter === "all");
-    const windowText = computed(() =>
-      formatSpan(props.timeRange.endTime - props.timeRange.startTime, getIntlLocale()),
-    );
     const selectedNodeName = computed(() =>
       String(props.selectedNode?.name || props.selectedNode?.label || props.selectedNode?.id || ""),
     );
@@ -3012,8 +3000,9 @@ export default defineComponent({
         accessorKey: "peer",
         header: t("traces.serviceGraphNodeSidePanel.service"),
         size: 220,
+        minSize: 120,
         enableSorting: true,
-        meta: { slot: true, sortable: true },
+        meta: { slot: true, sortable: true, autoWidth: true, fillRemaining: true },
       },
       {
         id: "requests",
@@ -3040,12 +3029,13 @@ export default defineComponent({
         meta: { slot: true, sortable: true, align: "right" },
       },
       {
-        id: "actions",
+        id: "explain",
         header: raw(""),
-        size: 56,
-        isAction: true,
+        size: 52,
+        minSize: 52,
+        maxSize: 52,
         enableSorting: false,
-        meta: { slot: true, align: "right", actionCount: 1 },
+        meta: { slot: true, align: "right" },
       },
     ]);
 
@@ -3672,7 +3662,6 @@ export default defineComponent({
       identityShown,
       dependencyChips,
       dependencyChipsStatic,
-      windowText,
       selectedNodeName,
       formatErrorRate,
       FAILURE_MIN_RATE,

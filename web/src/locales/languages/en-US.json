@@ -18696,7 +18696,6 @@
       "noDependencies": "No dependencies in this time range",
       "noDependenciesTitle": "No dependencies",
       "noDependenciesDescription": "No calls to or from {service} were seen in this time range. Try a wider time range.",
-      "dependenciesCaption": "Time range: {window}",
       "calledBy": "Called by · {count}",
       "calls": "Calls · {count}",
       "service": "Service",

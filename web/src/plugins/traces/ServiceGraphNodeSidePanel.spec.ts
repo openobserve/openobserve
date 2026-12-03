@@ -3005,8 +3005,8 @@ describe("ServiceGraphNodeSidePanel dependencies", () => {
     await flushPromises();
     expect((wrapper.vm as any).resourceTabsSettled).toBe(true);
     expect((wrapper.vm as any).activeTab).toBe("dependencies");
-    expect(wrapper.find('[data-test="service-graph-side-panel-dependencies-caption"]').text()).toBe(
-      "Time range: 1 hr",
+    expect(wrapper.find('[data-test="service-graph-side-panel-dependencies-table"]').exists()).toBe(
+      true,
     );
     expect(wrapper.find('[data-test="service-graph-node-panel-dependencies-count"]').text()).toBe(
       "5",
