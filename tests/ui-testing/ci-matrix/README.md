@@ -51,9 +51,8 @@ in **both** repos automatically — no more hand-syncing two workflow files.
   PR, before it defers to a sister ENT PR. It fails a PR that adds a spec with a skip that fires on OSS but
   not ENT: an edition check (`buildType !== 'enterprise'`, `!isEnterprise`,
   `rbacEnabled`), or a reason that says enterprise-only, Enterprise/Cloud, "absent in
-  the OSS build" or "not supported on open source". A spec mixing OSS and ENT tests
-  stays here only while `ent_only_allowlist.json` lists it with a kind and a reason; an
-  entry that stops matching fails the PR that made it stale.
+  the OSS build" or "not supported on open source". Split a spec that mixes OSS and
+  ENT tests: its ENT tests go to a sibling `<name>-ent.spec.js` listed only in the overlay.
 
   The guard reads source, not runtime results, so it misses these skips:
   - a condition stored in a variable first:

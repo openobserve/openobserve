@@ -6,7 +6,7 @@ const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { ALLOWLIST, MATRIX, MOVE_HINT, check, entMarkers, fsTree, gitTree, tokenize } = require("./ent-only-spec-guard.js");
+const { MATRIX, MOVE_HINT, check, entMarkers, fsTree, gitTree, tokenize } = require("./ent-only-spec-guard.js");
 
 const SCRIPT = path.join(__dirname, "ent-only-spec-guard.js");
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "ent-guard-test-"));
@@ -16,17 +16,15 @@ const ENT_SPEC = "test('a', async () => { test.skip(true, 'X is an enterprise-on
 const OSS_SPEC = "test('a', async () => { expect(1).toBe(1); });\n";
 let fixtures = 0;
 
-function tree(specs, allow = []) {
+function tree(specs) {
   const root = path.join(TMP, `t${fixtures++}`);
   fs.mkdirSync(path.join(root, "tests/ui-testing/playwright-tests/F"), { recursive: true });
   fs.mkdirSync(path.dirname(path.join(root, MATRIX)), { recursive: true });
   for (const [name, body] of Object.entries(specs)) fs.writeFileSync(path.join(root, "tests/ui-testing/playwright-tests/F", name), body);
   fs.writeFileSync(path.join(root, MATRIX), JSON.stringify([{ testfolder: "F", actual_folder: "F", run_files: Object.keys(specs) }]));
-  if (allow !== null) fs.writeFileSync(path.join(root, ALLOWLIST), JSON.stringify({ specs: allow }));
   return root;
 }
 
-const entry = (name, kind = "mixed") => ({ spec: `F/${name}`, kind, reason: "test fixture" });
 const lines = (src) => entMarkers(src).map((h) => h.line);
 const run = (args) => spawnSync("node", [SCRIPT, ...args], { encoding: "utf8" });
 
@@ -113,45 +111,10 @@ test("policy: a spec the target branch already lists only warns", () => {
   assert.match(r.warnings[0].msg, /already has it/);
 });
 
-test("policy: an allowlisted spec passes", () => {
-  const r = check(fsTree(tree({ "ent.spec.js": ENT_SPEC }, [entry("ent.spec.js")])), null);
-  assert.deepStrictEqual([r.errors.length, r.warnings.length, r.allowed], [0, 0, 1]);
-});
-
-test("policy: the PR that removes an allowlisted spec's ENT skip gets a stale-allowlist error", () => {
-  const allow = [entry("ent.spec.js")];
-  const r = check(fsTree(tree({ "ent.spec.js": OSS_SPEC }, allow)), fsTree(tree({ "ent.spec.js": ENT_SPEC }, allow)));
-  assert.strictEqual(r.errors.length, 1);
-  assert.match(r.errors[0].msg, /allowlisted F\/ent\.spec\.js no longer has an ENT-only skip/);
-});
-
-test("policy: an allowlisted spec dropped from the matrix is a stale-allowlist error", () => {
-  const allow = [entry("ent.spec.js")];
-  const r = check(fsTree(tree({ "oss.spec.js": OSS_SPEC }, allow)), fsTree(tree({ "ent.spec.js": ENT_SPEC }, allow)));
-  assert.match(r.errors[0].msg, /is no longer in .*ci_matrix\.json/);
-});
-
-test("policy: a new allowlist entry that matches nothing is an error", () => {
-  const r = check(fsTree(tree({ "oss.spec.js": OSS_SPEC }, [entry("oss.spec.js")])), fsTree(tree({ "oss.spec.js": OSS_SPEC })));
-  assert.strictEqual(r.errors.length, 1);
-});
-
-test("policy: an entry already stale on the target branch only warns", () => {
-  const allow = [entry("oss.spec.js")];
-  const r = check(fsTree(tree({ "oss.spec.js": OSS_SPEC }, allow)), fsTree(tree({ "oss.spec.js": OSS_SPEC }, allow)));
-  assert.deepStrictEqual([r.errors.length, r.warnings.length], [0, 1]);
-});
-
 test("policy: a listed spec missing from the tree is an error", () => {
   const root = tree({ "ent.spec.js": ENT_SPEC });
   fs.rmSync(path.join(root, "tests/ui-testing/playwright-tests/F/ent.spec.js"));
   assert.match(check(fsTree(root), null).errors[0].msg, /missing from the tree/);
-});
-
-test("allowlist entries need a known kind and a reason", () => {
-  assert.throws(() => check(fsTree(tree({ "ent.spec.js": ENT_SPEC }, [{ spec: "F/ent.spec.js", reason: "r" }])), null), /kind/);
-  assert.throws(() => check(fsTree(tree({ "ent.spec.js": ENT_SPEC }, [{ spec: "F/ent.spec.js", kind: "mixed" }])), null), /reason/);
-  assert.throws(() => check(fsTree(tree({ "ent.spec.js": ENT_SPEC }, null)), null), /is missing/);
 });
 
 test("CLI: an error exits 1 with the fix in the annotation title", () => {

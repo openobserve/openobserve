@@ -6,10 +6,8 @@ const path = require("path");
 const { execFileSync } = require("child_process");
 
 const MATRIX = "tests/ui-testing/ci-matrix/ci_matrix.json";
-const ALLOWLIST = "tests/ui-testing/ci-matrix/ent_only_allowlist.json";
 const TESTROOT = "tests/ui-testing/playwright-tests";
 const MOVE_HINT = "ENT-only spec in the OSS matrix — move it to ci_matrix.ent.json (or split it)";
-const ALLOW_KINDS = new Set(["mixed", "ent-ci-skips-too"]);
 const USAGE = `usage: ent-only-spec-guard.js [--root <dir>] [--target-ref <git-ref> | --target-root <dir>]
   Scans every spec in ${MATRIX} under --root (default: cwd) for skips that fire on OSS but not ENT.
   The target tree (the PR's base) turns findings it already has into warnings.`;
@@ -475,27 +473,6 @@ function baseSpecs(tree) {
   return specs;
 }
 
-function loadAllowlist(tree, required) {
-  const raw = tree.read(ALLOWLIST);
-  if (raw === null) {
-    if (required) throw new Error(`${ALLOWLIST} is missing`);
-    return new Map();
-  }
-  const allow = new Map();
-  for (const e of JSON.parse(raw).specs || []) {
-    if (!required) {
-      allow.set(e.spec, e);
-      continue;
-    }
-    if (typeof e.spec !== "string" || !e.spec) throw new Error(`${ALLOWLIST}: an entry has no "spec"`);
-    if (typeof e.reason !== "string" || !e.reason.trim()) throw new Error(`${ALLOWLIST}: ${e.spec} has no "reason"`);
-    if (!ALLOW_KINDS.has(e.kind)) throw new Error(`${ALLOWLIST}: ${e.spec} has kind "${e.kind}", want one of ${[...ALLOW_KINDS].join(", ")}`);
-    if (allow.has(e.spec)) throw new Error(`${ALLOWLIST}: ${e.spec} is listed twice`);
-    allow.set(e.spec, e);
-  }
-  return allow;
-}
-
 function flaggedIn(tree, specs, only) {
   const out = new Map();
   const errors = [];
@@ -519,29 +496,17 @@ function flaggedIn(tree, specs, only) {
 function check(prTree, targetTree) {
   const prSpecs = baseSpecs(prTree);
   if (prSpecs === null) throw new Error(`${MATRIX} is missing from ${prTree.label}`);
-  const allow = loadAllowlist(prTree, true);
   const { flagged: pr, errors } = flaggedIn(prTree, prSpecs);
   const targetSpecs = (targetTree && baseSpecs(targetTree)) || new Map();
-  const targetAllow = targetTree ? loadAllowlist(targetTree, false) : new Map();
-  const wanted = new Set([...pr.keys(), ...allow.keys()]);
-  const target = targetTree ? flaggedIn(targetTree, targetSpecs, wanted).flagged : new Map();
+  const target = targetTree ? flaggedIn(targetTree, targetSpecs, new Set(pr.keys())).flagged : new Map();
   const warnings = [];
   for (const [spec, hits] of pr) {
-    if (allow.has(spec)) continue;
     const where = hits.slice(0, 3).map((h) => `line ${h.line}: ${h.text}`).join("; ");
     const entry = { file: prSpecs.get(spec), line: hits[0].line, title: MOVE_HINT };
     if (target.has(spec)) warnings.push({ ...entry, msg: `${spec}: ${MOVE_HINT}. The target branch already has it, so this PR is not blocked. Markers: ${where}` });
-    else errors.push({ ...entry, msg: `${spec}: ${MOVE_HINT}, or add it to ${ALLOWLIST} with a reason if it mixes OSS and ENT tests. Markers: ${where}` });
+    else errors.push({ ...entry, msg: `${spec}: ${MOVE_HINT}. Markers: ${where}` });
   }
-  for (const [spec, e] of allow) {
-    if (pr.has(spec)) continue;
-    const gone = prSpecs.has(spec) ? "no longer has an ENT-only skip" : `is no longer in ${MATRIX}`;
-    const msg = `allowlisted ${spec} ${gone} — drop it from ${ALLOWLIST} (reason was: ${e.reason}).`;
-    // Only the PR that made the entry stale must fix it; later PRs would otherwise inherit the red.
-    const madeStaleHere = target.has(spec) || !targetAllow.has(spec);
-    (madeStaleHere ? errors : warnings).push({ file: ALLOWLIST, title: "Stale ENT-only allowlist entry", msg });
-  }
-  return { errors, warnings, allowed: allow.size };
+  return { errors, warnings };
 }
 
 function annotate(level, f) {
@@ -572,10 +537,10 @@ function main(argv) {
   }
   for (const w of result.warnings) process.stderr.write(annotate("warning", w) + "\n");
   for (const e of result.errors) process.stderr.write(annotate("error", e) + "\n");
-  process.stderr.write(`ENT-only spec guard: ${result.errors.length} error(s), ${result.warnings.length} warning(s), ${result.allowed} allowlisted.\n`);
+  process.stderr.write(`ENT-only spec guard: ${result.errors.length} error(s), ${result.warnings.length} warning(s).\n`);
   return result.errors.length ? 1 : 0;
 }
 
-module.exports = { ALLOWLIST, MATRIX, MOVE_HINT, check, entMarkers, fsTree, gitTree, main, tokenize };
+module.exports = { MATRIX, MOVE_HINT, check, entMarkers, fsTree, gitTree, main, tokenize };
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));
