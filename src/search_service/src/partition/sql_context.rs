@@ -45,8 +45,8 @@ pub struct PartitionSqlContext {
     /// `Some` when the plan admits the aggregation cache, holding its cache point's GROUP BY.
     /// Partitioning can still decline the cache, e.g. on huge cardinality.
     pub agg_cache_fields: Option<Vec<String>>,
-    /// Whether time slices' final rows can be concatenated, so the query splits uncached.
-    pub concatenates_slices: bool,
+    /// Whether the final output can be cut by time and the partitions' results concatenated.
+    pub time_splittable_output: bool,
     pub use_single_partition: bool,
     pub is_histogram_eligible: bool,
     pub sql_order_by: OrderBy,
@@ -84,13 +84,13 @@ impl PartitionSqlContext {
         // time-ordered rows and histograms cut on their bucket grid survive.
         let rows_or_aligned_buckets =
             !sql.is_complex || (sql.histogram_interval.is_some() && sql.histogram_offset.is_some());
-        let concatenates_slices = rows_or_aligned_buckets
+        let time_splittable_output = rows_or_aligned_buckets
             && time_splittable
             && ts_column.is_some()
             && !apply_over_hits
             && !is_ranked_by_non_ts;
         let use_single_partition =
-            is_explain || (agg_cache_fields.is_none() && !concatenates_slices);
+            is_explain || (agg_cache_fields.is_none() && !time_splittable_output);
 
         let is_histogram_eligible = is_eligible_for_histogram(&req.sql, false).unwrap_or(false);
 
@@ -114,7 +114,7 @@ impl PartitionSqlContext {
             sql,
             ts_column,
             agg_cache_fields,
-            concatenates_slices,
+            time_splittable_output,
             use_single_partition,
             is_histogram_eligible,
             sql_order_by,
@@ -310,7 +310,7 @@ mod tests {
         ] {
             let ctx = ctx_with_output(sql, None, false).await;
             assert!(ctx.agg_cache_fields.is_none(), "{sql}");
-            assert_eq!(ctx.concatenates_slices, splits, "{sql}");
+            assert_eq!(ctx.time_splittable_output, splits, "{sql}");
             assert_eq!(ctx.use_single_partition, !splits, "{sql}");
         }
     }
@@ -329,15 +329,15 @@ mod tests {
                 let ctx = ctx_with_output(sql, None, streaming_output).await;
                 assert!(ctx.ts_column.is_some(), "{sql}");
                 assert!(!ctx.use_single_partition, "{sql}");
-                assert!(ctx.concatenates_slices, "{sql}");
+                assert!(ctx.time_splittable_output, "{sql}");
                 assert!(ctx.agg_cache_fields.is_none(), "{sql}");
             }
         }
     }
 
     #[tokio::test]
-    async fn test_only_time_ordered_histograms_concatenate_aggregates() {
-        for (sql, concatenates) in [
+    async fn test_only_time_ordered_histograms_split_aggregates() {
+        for (sql, splittable) in [
             (
                 r#"SELECT _timestamp AS ts, service, count(*) AS c FROM "default" GROUP BY _timestamp, service ORDER BY ts"#,
                 false,
@@ -353,7 +353,7 @@ mod tests {
         ] {
             let ctx = ctx_for(sql, None).await;
             assert!(ctx.agg_cache_fields.is_some(), "{sql}");
-            assert_eq!(ctx.concatenates_slices, concatenates, "{sql}");
+            assert_eq!(ctx.time_splittable_output, splittable, "{sql}");
         }
     }
 
