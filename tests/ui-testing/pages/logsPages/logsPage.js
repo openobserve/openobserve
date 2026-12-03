@@ -8074,6 +8074,16 @@ export class LogsPage {
         await expect(this.page.locator(`${this.resultsProgressBar} [role="progressbar"]`)).toHaveCount(0, { timeout: 60000 });
     }
 
+    /** Replaces the query with `query`, runs it and waits for a 200 from `/patterns/extract`. */
+    async runPatternsQuery(query) {
+        const extracted = this.page.waitForResponse((r) => /patterns\/extract/.test(r.url()) && r.status() === 200, { timeout: 60000 });
+        await this.page.locator(`${this.queryEditor} .monaco-editor`).first().click();
+        await this.page.keyboard.press('ControlOrMeta+a');
+        await this.typeInQueryEditor(query);
+        await this.page.locator(this.searchBarRefreshButton).click();
+        await extracted;
+    }
+
     /** Resolves a /short/<id> share link through the API and returns the long URL's query params. */
     async sharedLinkParams(request, org, url) {
         const match = /\/short\/([^/?#]+)/.exec(url);

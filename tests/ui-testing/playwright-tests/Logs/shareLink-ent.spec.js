@@ -23,14 +23,8 @@ test.describe('Line links (4c Part C)', () => {
   test('J-C29: after a grid run A, a Patterns run B is what Share names', async ({ page, request }) => {
     const pm = new PageManager(page);
     await pm.logsPage.runStreamInGrid(LINK_ORG, LINE_STREAM);
-    const patterns = page.locator('[data-test="logs-patterns-toggle"]');
-    await patterns.click();
-    const extracted = page.waitForResponse((r) => /patterns\/extract/.test(r.url()) && r.status() === 200, { timeout: 60000 });
-    await page.locator('[data-test="logs-search-bar-query-editor"] .monaco-editor').first().click();
-    await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.type("level = 'warn'");
-    await page.locator('[data-test="logs-search-bar-refresh-btn"]').click();
-    await extracted;
+    await pm.logsPage.clickPatternsToggle();
+    await pm.logsPage.runPatternsQuery("level = 'warn'");
     await expect.poll(() => pm.logsPage.parseUrlParams(page.url()).logs_visualize_toggle, { timeout: 30000 }).toBe('patterns');
     const shared = await pm.logsPage.sharedLinkParams(request, LINK_ORG, await pm.logsPage.clickShareLinkAndGetUrl());
     const query = Buffer.from(shared.query.replace(/-/g, '+').replace(/_/g, '/').replace(/\./g, '='), 'base64').toString();
