@@ -195,12 +195,6 @@ export class TracesPage {
     // A ⋮ entry opens the same compact action menu a bar click opens.
     this.drillDownInclude = '[data-test="logs-drilldown-point-include"]';
     this.drillDownPage = '[data-test="traces-drill-down"]';
-    // The Drill down field sidebar; the hidden Spans field list reuses generic field-list data-tests.
-    this.drillDownDimensions = '[data-test="traces-drill-down"] [data-test="logs-drilldown-dimensions"]';
-    this.drillDownDimensionSearch = `${this.drillDownDimensions} [data-test="logs-drilldown-dimensions-search"]`;
-    this.drillDownDimensionRow = (field) => `${this.drillDownDimensions} [data-test="logs-drilldown-dimensions-list"] > li[data-dimension="${field}"]`;
-    this.drillDownDimensionCheckbox = (field) => `${this.drillDownDimensions} [data-test="logs-drilldown-dimension-checkbox-${field}"]`;
-    this.drillDownDimensionMetric = (field) => `${this.drillDownDimensionRow(field)} [data-test="logs-drilldown-dimension-metric"]`;
 
     // Index List / Field List
     this.streamSelect = '[data-test="log-search-index-list-select-stream"]';
@@ -2206,27 +2200,6 @@ export class TracesPage {
     await this.page.locator(this.drillDownCardFor(field)).locator(this.drillDownCardMenu).click();
     await this.page.locator(this.drillDownValueEntry).first().click();
     await this.page.locator(this.drillDownInclude).click();
-  }
-
-  /** Filter the Drill down field sidebar by name. */
-  async searchDrillDownField(text) {
-    await this.page.locator(this.drillDownDimensionSearch).locator('input').first().fill(text);
-  }
-
-  /** Tick or untick a field in the Drill down sidebar. */
-  async toggleDrillDownField(field) {
-    await this.page.locator(this.drillDownDimensionCheckbox(field)).click();
-  }
-
-  /** @returns {Promise<string>} the figure beside a field in the Drill down sidebar */
-  async getDrillDownFieldMetric(field) {
-    return ((await this.page.locator(this.drillDownDimensionMetric(field)).textContent()) || '').trim();
-  }
-
-  /** Pick a compare option (errors, slow, recent, filter) from the compare menu. */
-  async pickDrillDownPreset(preset) {
-    await this.page.locator(this.drillDownPresetButton).click();
-    await this.page.locator(this.drillDownPresetOption(preset)).click();
   }
 
   /** Pick the baseline: "rest" of the range or the window "before" the selection. */

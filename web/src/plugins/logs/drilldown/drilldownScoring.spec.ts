@@ -108,6 +108,22 @@ describe("parsing", () => {
     ).toBe(true);
   });
 
+  it("tells the NULL group from a stored '(no value)' by the nv marker", () => {
+    const res = parseValueRows(
+      [
+        { value: "(no value)", nv: false, c: 40 },
+        { value: "(no value)", nv: true, c: 30 },
+        { value: "a", nv: false, c: 20 },
+      ],
+      100,
+    );
+    expect(res).toMatchObject({ count: 70, coverage: 0.7 });
+    expect(res.topk).toEqual([
+      { value: "(no value)", count: 40 },
+      { value: "a", count: 20 },
+    ]);
+  });
+
   it("splits a two-sided values query by series, with each side's total from the rows", () => {
     const totals = { ns: 10, nb: 200 };
     const res = parseValueCompareRows([

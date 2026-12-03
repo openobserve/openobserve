@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { getCurrentScope, onScopeDispose, ref, type Ref } from "vue";
-import { useStore } from "vuex";
+import { useStore, type Store } from "vuex";
 import patternsService from "@/services/patterns";
 import useHttpStreaming from "@/composables/useStreamingSearch";
 import { streamSearch } from "@/composables/assistant/pure";
@@ -188,6 +188,7 @@ interface RunContext {
 interface SearchStoreState {
   zoConfig?: { sql_base64_enabled?: boolean; all_fields_name?: string };
   timezone?: string;
+  selectedOrganization?: { identifier?: string } | null;
 }
 
 class StaleRunError extends Error {}
@@ -240,7 +241,12 @@ interface CacheEntry {
     | "sides"
     | "comparing"
     | "sample"
-  > & { slowThreshold: number | null; slowEmpty: boolean; histogramField: string | null };
+  > & {
+    slowThreshold: number | null;
+    slowEmpty: boolean;
+    histogramField: string | null;
+    togetherDone: boolean;
+  };
   rows: Map<string, DrillDownRow>;
   samples: SampleSet | null;
   distinct: Map<string, number>;
@@ -251,6 +257,31 @@ interface CacheEntry {
 const analysisCache = new Map<string, CacheEntry>();
 
 export const clearDrilldownCache = () => analysisCache.clear();
+
+const pruneExpired = (now: number) => {
+  for (const [key, entry] of analysisCache) {
+    if (now - entry.at > CACHE_TTL_MS) analysisCache.delete(key);
+  }
+};
+
+const watchedStores = new WeakSet<object>();
+
+const orgOf = (state: SearchStoreState | undefined): string | null =>
+  state?.selectedOrganization?.identifier ?? null;
+
+// Rows of another org or user must not outlive their session, even though keys already carry the org.
+const clearOnSessionChange = (store: Store<SearchStoreState> | undefined) => {
+  if (!store || typeof store.subscribe !== "function" || watchedStores.has(store)) return;
+  watchedStores.add(store);
+  let org = orgOf(store.state);
+  store.subscribe((mutation, state) => {
+    if (mutation.type === "logout") analysisCache.clear();
+    if (mutation.type !== "setSelectedOrganization") return;
+    const next = orgOf(state);
+    if (next !== org) analysisCache.clear();
+    org = next;
+  });
+};
 
 /** What the user is looking at; a change of only time, run or sampled candidates is a refresh. */
 const viewKey = (c: RunContext): string =>
@@ -285,13 +316,8 @@ const cacheKey = (c: RunContext): string =>
   JSON.stringify([scopeKey(c), c.input.range.start, c.input.range.end, c.input.runKey ?? null]);
 
 const readCache = (key: string): CacheEntry | null => {
-  const entry = analysisCache.get(key);
-  if (!entry) return null;
-  if (Date.now() - entry.at > CACHE_TTL_MS) {
-    analysisCache.delete(key);
-    return null;
-  }
-  return entry;
+  pruneExpired(Date.now());
+  return analysisCache.get(key) ?? null;
 };
 
 /** Re-copies a run's rows into its cache entry, if it has one, after bins or extras land. */
@@ -312,6 +338,7 @@ const syncCache = (
 };
 
 const writeCache = (key: string, entry: CacheEntry) => {
+  pruneExpired(Date.now());
   analysisCache.delete(key);
   analysisCache.set(key, entry);
   while (analysisCache.size > CACHE_MAX_ENTRIES) {
@@ -339,6 +366,7 @@ const emptyState = (): DrillDownAnalysisState => ({
 
 export function useDrilldownAnalysis(): DrillDownAnalysis {
   const store = useStore<SearchStoreState>();
+  clearOnSessionChange(store);
   const streaming = useHttpStreaming();
   const state: Ref<DrillDownAnalysisState> = ref(emptyState());
   // One capped, priority-ordered queue for every request this view sends.
@@ -432,7 +460,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
         streamType: c.input.streamType,
         size: -1,
         signal,
-        // Logs panels are Insights panels on main, so the server checks the Insights permission for them.
+        // Logs panels are Insights panels, so the server checks the Insights permission for them.
         searchType: panel && !usesSampling(c.input.streamType) ? "insights" : "ui",
       },
       generateTraceContext().traceId,
@@ -606,6 +634,8 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       return;
     }
     c.histogramDeferred = false;
+    // A newer breakdown supersedes the query in flight, so the server stops working on it too.
+    c.stopHistogram?.();
     const gen = ++c.histogramGen;
     const latest = () => !isStale(c) && gen === c.histogramGen;
     const key = `${c.gen}:histogram:${gen}`;
@@ -774,7 +804,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     return loading;
   };
 
-  /** Comparing: one query per field carrying both sides and their totals, as main's Insights panels. */
+  /** Comparing: one query per field carrying both sides and their totals, so a field costs one request. */
   const compareStats = async (
     c: RunContext,
     f: DrillDownCandidate,
@@ -1411,13 +1441,21 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     if (patternsWanted(c) && !entry.rows.has(PATTERNS_FIELD)) {
       c.patternsSlot = true;
       c.lazy.add(PATTERNS_FIELD);
-      publishLazy(c);
     }
+    // Panels that were off screen when the run was cached query once they scroll into view; pins score below.
+    if (!usesSampling(c.input.streamType)) {
+      for (const field of c.candidates.keys()) {
+        if (!c.rows.has(field) && !pinned.has(field)) c.lazy.add(field);
+      }
+    }
+    c.togetherDone = entry.snapshot.togetherDone;
+    publishLazy(c);
     publishRows(c);
     c.scoringDone = true;
     c.sidesReady = true;
     finish(c);
     void scoreExtra(c, c.input.pinned);
+    if (visible) wakeLazy(c, [...visible]);
   };
 
   const run = (input: DrillDownAnalysisInput) => {
@@ -1492,12 +1530,8 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     void Promise.all([runHistogram(c), runScoring(c)]).then(() => {
       if (isStale(c)) return;
       finish(c);
-      // A partly failed or partly refreshed run must not be replayed from cache as if it were whole.
-      if (
-        state.value.error !== null ||
-        Object.keys(state.value.fieldErrors ?? {}).length > 0 ||
-        [...c.lazy].some((f) => f !== PATTERNS_FIELD)
-      ) {
+      // A partly failed run must not be replayed; fields still off screen are re-marked lazy on restore.
+      if (state.value.error !== null || Object.keys(state.value.fieldErrors ?? {}).length > 0) {
         return;
       }
       writeCache(key, {
@@ -1514,6 +1548,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
           slowThreshold: state.value.slowThreshold ?? null,
           slowEmpty: state.value.slowEmpty ?? false,
           histogramField: c.histogramField,
+          togetherDone: c.togetherDone,
           sample: state.value.sample ?? null,
         },
         // Copies, so later bins, rescores and refreshes never edit what a restore replays.
@@ -1694,7 +1729,6 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     });
   }
 
-  /** Panels on screen: their queued bins go first, queued bins of panels that left are dropped. */
   /** Queries panels that scrolled into view, as a dashboard panel loads on view. */
   const wakeLazy = (c: RunContext, fields: string[]) => {
     if (!c.sidesReady) return;
@@ -1715,7 +1749,12 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     state.value.pendingFields += scored.length;
     const work = scored.map((f) => {
       const cand = c.candidates.get(f);
-      return cand ? scoreBatch(c, [cand]).then(() => !isStale(c) && rebin(f)) : Promise.resolve();
+      if (!cand) return Promise.resolve();
+      return scoreBatch(c, [cand]).then(() => {
+        if (isStale(c)) return;
+        rebin(f);
+        syncCache(c.cacheKey, c.rows, c.distinct, c.numeric);
+      });
     });
     if (extras.length > 0) {
       work.push(
@@ -1734,6 +1773,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     });
   };
 
+  /** Panels on screen: their queued bins go first, queued bins of panels that left are dropped. */
   const setVisibleFields = (fields: string[]) => {
     visible = new Set(fields);
     const c = ctx;

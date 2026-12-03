@@ -39365,7 +39365,7 @@
   },
   "drillDown": {
     "atLeast": "≥ {value}",
-    "atMost": "≤{value}",
+    "atMost": "≤ {value}",
     "baseline": "Базовая линия",
     "baselineBefore": "До выбора",
     "baselineCapped": "Базовая линия ограничена {range}, до 3 ч с обеих сторон от выборки",
@@ -39402,6 +39402,7 @@
     "emptyValue": "(пусто)",
     "expandFields": "Развернуть поля",
     "fieldActions": "Действия для {field}",
+    "fieldEquals": "{field} = {value}",
     "greaterThan": "> {value}",
     "groupBy": "Группировать по",
     "histogram": "События во времени",
@@ -39438,6 +39439,7 @@
     "showAsHistogram": "Показать как гистограмму",
     "showAsValues": "Показать как значения",
     "showLogs": "Показать логи",
+    "togetherAnd": "и",
     "togetherTitle": "В {selection} выбранных строк · {baseline} базовых"
   },
   "drillDownPage": {

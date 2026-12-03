@@ -133,7 +133,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- The Drill down tab teleports into this; it covers the results so their scroll and brush state survive. -->
               <div
                 id="traces-drill-down-page"
-                class="bg-surface-panel absolute inset-0 z-20 hidden flex-col has-[>*]:flex"
+                class="bg-surface-base absolute inset-0 z-20 hidden flex-col has-[>*]:flex"
               >
                 <!-- Same unavailable state as the Logs Drill down tab, so SQL mode reads alike on both pages. -->
                 <template v-if="drillDownHeldBySql">
@@ -565,6 +565,7 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import LogsDrillDownStreamSelect from "@/plugins/logs/LogsDrillDownStreamSelect.vue";
 import DrilldownStreamRow from "@/plugins/logs/drilldown/DrilldownStreamRow.vue";
 import type { PickerStream } from "@/composables/useStreamPickerOptions";
+import { tracesPickerStreams } from "@/plugins/traces/tracesPickerStreams";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
 import TracesNoDataState from "@/plugins/traces/TracesNoDataState.vue";
 import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
@@ -704,10 +705,7 @@ const onSqlModeChange = (sql: boolean) => {
 };
 watch(() => !!searchObj.meta.sqlMode, onSqlModeChange);
 const drillDownPickerStreams = computed<PickerStream[]>(() =>
-  (searchObj.data.stream.streamLists ?? []).map((option: { value: string }) => ({
-    name: option.value,
-    is_internal: false,
-  })),
+  tracesPickerStreams(searchObj.data.stream.streamLists),
 );
 
 // A loaded link's Drill down keys, kept until the dashboard mounts after the first search and restores them.
@@ -1374,6 +1372,8 @@ async function getQueryData(
     if (!isPagination && runBlocked()) {
       // A blocked run answers with its reason, so the Run button no longer waits on it.
       cancelMainSearch();
+      // No results mount for a blocked run, so a pending Drill down would open on a later, unrelated one.
+      drillDownPending.value = false;
       searchObj.data.appliedEditorValue = String(searchObj.data.editorValue ?? "");
       searchObj.meta.lastRunSignature = tracesSearchRunSignature(searchObj);
       sqlRanView.value = sqlHasSecondStatement() ? searchObj.meta.searchMode : null;
@@ -1854,6 +1854,7 @@ const showSearchCancelled = () => {
 };
 
 const cancelSearch = () => {
+  drillDownPending.value = false;
   // Cancel dashboard panel queries (RenderDashboardCharts via usePanelDataLoader)
   window.dispatchEvent(new Event("cancelQuery"));
   if (!currentSearchTraceId) return;
@@ -2517,8 +2518,14 @@ const onErrorOnlyToggled = (value: boolean) => {
 };
 
 // Handler for Search Mode toggle (Service Graph / Traces / Spans / Services Catalog); `entrySql` is a history entry's own SQL.
-const onSearchModeChange = (mode: TraceSearchMode, entrySql?: string) => {
+const onSearchModeChange = (
+  mode: TraceSearchMode,
+  entrySql?: string,
+  options: { openDrillDown?: boolean } = {},
+) => {
   drillDownHeldBySql.value = false;
+  // Only the Drill down tab's own move to Spans keeps a request to open it.
+  if (!options.openDrillDown) drillDownPending.value = false;
   // Leaving the Drill down tab for the view it sits on shows that view as it was, without a new search.
   if (drillDownActive.value) {
     searchResultRef.value?.closeDrillDown?.();
@@ -2597,7 +2604,7 @@ const onDrillDownTab = () => {
     return;
   }
   drillDownPending.value = true;
-  onSearchModeChange("spans");
+  onSearchModeChange("spans", undefined, { openDrillDown: true });
 };
 
 // Show spans lists the compared slice in the Spans view, so it runs even with auto-run off.

@@ -2734,6 +2734,41 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(wrapper.vm.drillDownPending).toBe(false);
     });
 
+    it("lays Drill down on the same base surface as the Logs Drill down tab", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+
+      const overlay = wrapper.find("#traces-drill-down-page");
+      expect(overlay.classes()).toContain("bg-surface-base");
+      expect(overlay.classes()).not.toContain("bg-surface-panel");
+    });
+
+    it("forgets a pending Drill down when the user then picks another view", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "service-graph";
+      wrapper.vm.onDrillDownTab();
+      await flushPromises();
+      expect(wrapper.vm.drillDownPending).toBe(true);
+
+      wrapper.vm.onSearchModeChange("traces");
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownPending).toBe(false);
+    });
+
+    it("forgets a pending Drill down when its search is cancelled", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "service-graph";
+      wrapper.vm.onDrillDownTab();
+      await flushPromises();
+
+      wrapper.vm.cancelSearch();
+
+      expect(wrapper.vm.drillDownPending).toBe(false);
+    });
+
     it("drops the drilldown keys when Drill down → Traces rewrites the tab", async () => {
       wrapper = mountWithSearchBarStub();
       await flushPromises();

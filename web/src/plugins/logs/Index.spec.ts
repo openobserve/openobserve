@@ -1856,20 +1856,51 @@ describe("Logs Index", async () => {
       expect(runButton().text()).toContain("Run query");
     });
 
-    it("holds auto-refresh while Drill down analyses and resumes a missed tick once it ends", async () => {
+    it("holds auto-refresh while Drill down analyses and drops the tick it held once it ends", async () => {
       await enterDrillDown();
       const engine = wrapper.vm.autoRun.engine;
       const resume = vi.spyOn(engine, "checkRefreshResume");
+      const requestRun = vi.spyOn(engine, "requestRun");
       expect(engine.isRefreshPaused()).toBe(false);
 
       dashboard().vm.$emit("update:analyzing", true);
       await flushPromises();
       expect(engine.isRefreshPaused()).toBe(true);
+      expect(engine.tick()).toBe("paused");
 
       dashboard().vm.$emit("update:analyzing", false);
       await flushPromises();
       expect(engine.isRefreshPaused()).toBe(false);
       expect(resume).toHaveBeenCalled();
+      expect(engine.hasMissedTick()).toBe(false);
+      expect(requestRun).not.toHaveBeenCalled();
+    });
+
+    it("reads a search that finished on another tab only once Drill down opens", async () => {
+      await enterDrillDown();
+      const { searchObj } = wrapper.vm;
+      const runKey = wrapper.vm.drillDownRunKey;
+      searchObj.meta.logsVisualizeToggle = "logs";
+      await flushPromises();
+
+      const later = [{ _timestamp: 3, level: "warn" }];
+      searchObj.loading = true;
+      await flushPromises();
+      searchObj.data.queryResults = { hits: later };
+      searchObj.loading = false;
+      await flushPromises();
+      expect(wrapper.vm.drillDownRunKey).toBe(runKey);
+
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+      expect(wrapper.vm.drillDownRunKey).toBe(runKey + 1);
+      expect(dashboard().props("samples")).toEqual(later);
+
+      searchObj.meta.logsVisualizeToggle = "logs";
+      await flushPromises();
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+      expect(wrapper.vm.drillDownRunKey).toBe(runKey + 1);
     });
 
     it("drops the analysing flag when Drill down unmounts", async () => {

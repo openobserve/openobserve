@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { chartColor, chartTextColor } from "@/utils/chartTheme";
+import { calculateWidthText } from "@/utils/dashboard/chartDimensionUtils";
 import { escapeHtml } from "@/utils/html";
 import type { DrillDownRange } from "./types";
 
@@ -60,7 +61,19 @@ interface SchemaOptions {
   hideTooltip?: boolean;
   /** Formats share values (in percent) the same on the value axis, tooltip and pointer label. */
   formatShare?: (percent: number) => string;
+  /** Category labels a horizontal chart writes beside its bars. */
+  labels?: string[];
 }
+
+/** Widest rendered label: the longest string is not the widest ("UNSET" vs "ERROR"), so each one is measured. */
+export const widestLabelWidth = (labels: string[]): number =>
+  labels.reduce((widest, label) => Math.max(widest, calculateWidthText(label)), 0);
+
+// The converter's own width follows the longest string, which cuts a wider one of equal length.
+const categoryLabelWidth = (options: SchemaOptions) =>
+  options.type === "h-bar" && options.labels && options.labels.length > 0
+    ? { category_label_width: widestLabelWidth(options.labels) + 2 }
+    : {};
 
 const field = (alias: string, label: string) => ({ label, alias, column: alias, args: [] });
 
@@ -192,6 +205,7 @@ export const sidesPanelSchema = (options: SchemaOptions) => {
       show_gridlines: true,
       axis_label_mode: "hide",
       ...(options.barWidth ? { bar_width: options.barWidth } : {}),
+      ...categoryLabelWidth(options),
       ...customChartOptions(options),
       color: {
         mode: "palette-classic-by-series",

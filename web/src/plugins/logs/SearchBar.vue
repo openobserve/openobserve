@@ -4846,6 +4846,8 @@ export default defineComponent({
     const cancelRun = () => {
       // Drill down's own queries run outside the search engine, so they are cancelled by the page.
       if (isDrillDownAnalyzing.value) {
+        // A user cancel stops auto-refresh from replaying a tick it missed, as the engine's own cancel does.
+        autoRun.engine.dropMissedTick();
         emit("cancelDrillDown");
         if (isPageSearchInFlight()) autoRun.engine.cancelGeneration(null, { cause: "user" });
       } else {

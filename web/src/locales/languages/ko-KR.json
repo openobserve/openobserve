@@ -39606,7 +39606,7 @@
   },
   "drillDown": {
     "atLeast": "≥ {value}",
-    "atMost": "≤{value}",
+    "atMost": "≤ {value}",
     "baseline": "기준선",
     "baselineBefore": "선택 이전",
     "baselineCapped": "기준선은 선택 항목 양쪽 최대 3시간인 {range}로 제한됩니다",
@@ -39643,6 +39643,7 @@
     "emptyValue": "(비어 있음)",
     "expandFields": "필드 펼치기",
     "fieldActions": "{field} 작업",
+    "fieldEquals": "{field} = {value}",
     "greaterThan": "> {value}",
     "groupBy": "그룹화",
     "histogram": "시간별 이벤트",
@@ -39679,6 +39680,7 @@
     "showAsHistogram": "히스토그램으로 표시",
     "showAsValues": "값으로 표시",
     "showLogs": "로그 보기",
+    "togetherAnd": "및",
     "togetherTitle": "선택된 행의 {selection} · 기준의 {baseline}"
   },
   "drillDownPage": {

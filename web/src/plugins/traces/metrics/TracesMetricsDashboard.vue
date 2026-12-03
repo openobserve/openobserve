@@ -182,6 +182,7 @@ import type {
 } from "@/plugins/logs/drilldown/types";
 import type { PickerStream } from "@/composables/useStreamPickerOptions";
 import { selectionOverlaps } from "@/utils/logs/drillDownUrl";
+import { tracesPickerStreams } from "@/plugins/traces/tracesPickerStreams";
 import {
   buildLatencyHeatmapSql,
   chartInterval,
@@ -345,12 +346,10 @@ const rangeFilters = computed<Map<string, MetricsRangeFilter>>(
 const getBaseFilters = () => {
   let baseFilters = [];
   rangeFilters.value.forEach((rangeFilter) => {
-    if (rangeFilter.panelTitle === "Duration") {
-      const bounds: string[] = [];
-      if (rangeFilter.start !== null) bounds.push(`duration >= ${rangeFilter.start}`);
-      if (rangeFilter.end !== null) bounds.push(`duration < ${rangeFilter.end}`);
-      if (bounds.length) baseFilters.push(bounds.join(" and "));
-    }
+    const bounds: string[] = [];
+    if (rangeFilter.start !== null) bounds.push(`duration >= ${rangeFilter.start}`);
+    if (rangeFilter.end !== null) bounds.push(`duration < ${rangeFilter.end}`);
+    if (bounds.length) baseFilters.push(bounds.join(" and "));
   });
 
   const parsedFilter = withScope(parseEffectiveFilter(), activeScopePredicate(searchObj));
@@ -914,22 +913,29 @@ const drillDownRef = ref<{ cancel: () => void } | null>(null);
 let drillDownStream = "";
 
 const drillDownStreams = computed<PickerStream[]>(() =>
-  (searchObj.data.stream.streamLists ?? []).map((option: { value: string }) => ({
-    name: option.value,
-    is_internal: false,
-  })),
+  tracesPickerStreams(searchObj.data.stream.streamLists),
 );
 
 // Trace rows are summaries, so only the Spans view has rows that rank span fields.
 const spanSamples = (): Record<string, unknown>[] =>
   searchObj.meta.searchMode === "spans" ? (searchObj.data.queryResults?.hits ?? []) : [];
 
-// A finished search brings the rows its re-analysis ranks fields by.
+// A Spans search started while Drill down is kept; it re-analyses once, when that search's rows land.
+let drillDownRefreshPending = false;
+
+// Sync, because a search that answers in the same tick flips loading back before a deferred watcher looks.
 watch(
   () => searchObj.loading,
   (loading) => {
-    if (!loading && drillDownContext.value) drillDownSamples.value = spanSamples();
+    if (loading) return;
+    if (drillDownRefreshPending) {
+      drillDownRefreshPending = false;
+      applyDrillDownRefresh();
+      return;
+    }
+    if (drillDownContext.value) drillDownSamples.value = spanSamples();
   },
+  { flush: "sync" },
 );
 
 // An applied box still waiting for Run counts as current, and so does one the charts ran before a staged edit.
@@ -969,10 +975,7 @@ const actionBase = (context: DrillDownContext): string =>
 const entrySelection = (
   entry: MetricsRangeFilter,
 ): Pick<TracesDrillDownState, "selection" | "duration"> => ({
-  selection: {
-    start: entry.timeStart ?? entry.appliedStart,
-    end: entry.timeEnd ?? entry.appliedEnd,
-  },
+  selection: { start: entry.timeStart, end: entry.timeEnd },
   duration: { lo: entry.start, hi: entry.end },
 });
 
@@ -1032,11 +1035,22 @@ const onDrillDownState = (state: TracesDrillDownState) => {
 
 // Each search re-analyses the open Drill down over what that search ran.
 const refreshDrillDown = () => {
+  drillDownRefreshPending = false;
   if (!drillDownContext.value) return;
   if (searchObj.meta.sqlMode) {
     closeDrillDown();
     return;
   }
+  // Spans rows rank the fields, so analysing before they land would run once on the old rows and again on the new.
+  if (searchObj.meta.searchMode === "spans" && searchObj.loading) {
+    drillDownRefreshPending = true;
+    return;
+  }
+  applyDrillDownRefresh();
+};
+
+const applyDrillDownRefresh = () => {
+  if (!drillDownContext.value) return;
   const context = drillDownContextFor(currentSelectionEntry());
   const state = drillDownState.value;
   const otherStream = chartsStreamName.value !== drillDownStream;
@@ -1051,6 +1065,7 @@ const refreshDrillDown = () => {
   }
   drillDownStream = chartsStreamName.value;
   drillDownSides.value = null;
+  drillDownSamples.value = spanSamples();
   drillDownContext.value = context;
   drillDownRunKey.value++;
 };

@@ -51,9 +51,12 @@
               <OSelectChip v-if="selected[0]" data-test="stream-picker-chip">
                 {{ selected[0] }}
               </OSelectChip>
-              <span v-else class="text-select-placeholder flex-1 truncate text-start text-sm">{{
-                t("search.selectStream")
-              }}</span>
+              <span
+                v-else
+                class="flex-1 truncate text-start text-xs"
+                :class="locked ? 'text-select-disabled-text' : 'text-select-placeholder'"
+                >{{ t("search.selectStream") }}</span
+              >
             </div>
           </template>
           <template v-if="$slots['before-options']" #before-options>

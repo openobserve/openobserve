@@ -39606,7 +39606,7 @@
   },
   "drillDown": {
     "atLeast": "≥ {value}",
-    "atMost": "≤{value}",
+    "atMost": "≤ {value}",
     "baseline": "基线",
     "baselineBefore": "所选之前",
     "baselineCapped": "基线限制为 {range}，即所选范围前后各最多 3 小时",
@@ -39643,6 +39643,7 @@
     "emptyValue": "(空)",
     "expandFields": "展开字段",
     "fieldActions": "{field} 的操作",
+    "fieldEquals": "{field} = {value}",
     "greaterThan": "> {value}",
     "groupBy": "分组依据",
     "histogram": "事件随时间分布",
@@ -39679,6 +39680,7 @@
     "showAsHistogram": "显示为直方图",
     "showAsValues": "显示为值",
     "showLogs": "显示日志",
+    "togetherAnd": "且",
     "togetherTitle": "出现在 {selection} 的所选行 · {baseline} 的基线行"
   },
   "drillDownPage": {

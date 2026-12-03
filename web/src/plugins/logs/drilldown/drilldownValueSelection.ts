@@ -17,11 +17,8 @@ import { BREAKDOWN_EMPTY_LABEL, BREAKDOWN_EMPTY_VALUE } from "@/utils/logs/const
 import { isNumericType, quoteIdent, quoteLiteral } from "./drilldownSql";
 import type { DrillDownValueSelection as DrillDownValuePick } from "./drilldownFormat";
 
-/** One value of one field picked as the selection; the empty string stands for a missing value. */
-export interface DrillDownValueSelection {
-  field: string;
-  value: string;
-}
+/** The stored part of a value pick, so the predicate is always rebuilt from field and value. */
+export type DrillDownValueSelection = Pick<DrillDownValuePick, "field" | "value">;
 
 /** A value selection with the predicate and chip label built from it. */
 export type DrillDownValueCustomSelection = DrillDownValuePick;
@@ -29,7 +26,14 @@ export type DrillDownValueCustomSelection = DrillDownValuePick;
 const isBooleanType = (type: string | undefined): boolean =>
   typeof type === "string" && /^bool/i.test(type.trim());
 
+const INTEGER_TEXT = /^[-+]?\d+$/;
+
 const valueLiteral = (value: string, type: string | undefined): string => {
+  const text = value.trim();
+  // Past 2^53 a Number round-trip rounds the integer, so it goes in exactly as typed.
+  if (isNumericType(type) && INTEGER_TEXT.test(text) && !Number.isSafeInteger(Number(text))) {
+    return text;
+  }
   if (isNumericType(type) && value.trim() !== "" && Number.isFinite(Number(value))) {
     return String(Number(value));
   }
@@ -41,6 +45,7 @@ const valueLiteral = (value: string, type: string | undefined): string => {
 export function buildValueSelection(
   selection: DrillDownValueSelection,
   fieldType?: string,
+  formatLabel: (field: string, value: string) => string = (field, value) => `${field} = ${value}`,
 ): DrillDownValueCustomSelection {
   const column = quoteIdent(selection.field);
   const empty = selection.value === BREAKDOWN_EMPTY_VALUE;
@@ -53,6 +58,6 @@ export function buildValueSelection(
     field: selection.field,
     value: selection.value,
     sql,
-    label: `${selection.field} = ${empty ? BREAKDOWN_EMPTY_LABEL : selection.value}`,
+    label: formatLabel(selection.field, empty ? BREAKDOWN_EMPTY_LABEL : selection.value),
   };
 }

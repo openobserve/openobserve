@@ -15,8 +15,27 @@ const USER_FILTER = "duration >= '1ms'";
 // The default brush spans 35-75% of a 15m range (~10-4 min ago); spans stamped now sit right of it.
 const BRUSH_WINDOW_AGE_MS = 6 * 60 * 1000;
 
-// Drill down's own searches read the stream directly, never the table's row query.
-const isDrillDownQuery = (q) => !isTableSearch(q) && /\bFROM "?default"?/i.test(q.sql);
+// Shapes only Drill down sends: per-field value counts, its histogram strip, and a selection/baseline split.
+const DRILL_DOWN_SHAPES = [
+  /COALESCE\(CAST\(.+ AS VARCHAR\), '.*'\) AS value\b/i,
+  /\bhistogram\("[^"]+"\) AS t, /i,
+  /'(selection|baseline)' AS series\b/i,
+];
+const isDrillDownQuery = (q) =>
+  !isTableSearch(q) && /\bFROM "default"/.test(q.sql) && DRILL_DOWN_SHAPES.some((shape) => shape.test(q.sql));
+
+// Charts re-render after a search, and a drag landing mid-render is dropped; wait until no search has gone out for a while.
+async function waitForQuietSearches(page, list) {
+  await page.waitForLoadState('networkidle');
+  let seen = -1;
+  await expect
+    .poll(() => {
+      const quiet = list.length === seen;
+      seen = list.length;
+      return quiet;
+    }, { intervals: [1000], timeout: 30000 })
+    .toBe(true);
+}
 
 test.describe('Traces triage loop', () => {
   let pm;
@@ -40,7 +59,7 @@ test.describe('Traces triage loop', () => {
     await pm.tracesPage.navigateToTraces();
     await pm.tracesPage.isStreamSelectVisible();
     await pm.tracesPage.selectTraceStream('default');
-    await page.waitForTimeout(2000);
+    await waitForQuietSearches(page, queries);
     await pm.tracesPage.switchToSpansMode();
   });
 
@@ -55,8 +74,7 @@ test.describe('Traces triage loop', () => {
     await pm.tracesPage.waitForTraceSearchResults();
     expect(await pm.tracesPage.ensureMetricsDashboardVisible(), 'RED charts must be visible').toBeTruthy();
     expect((await pm.tracesPage.waitForMetricsPanels()).includes('Duration'), 'Heatmap must render').toBeTruthy();
-    // A drag while the charts still re-render after the search is dropped.
-    await pm.tracesPage.page.waitForTimeout(2000);
+    await waitForQuietSearches(pm.tracesPage.page, queries);
   }
 
   for (const live of [true, false]) {
@@ -117,7 +135,7 @@ test.describe('Traces triage loop', () => {
       const beforeApply = queries.length;
       const top = (await pm.tracesPage.getComparisonCards())[0];
       await pm.tracesPage.includeFirstComparisonValue(top.name);
-      await page.waitForTimeout(2000);
+      await expect.poll(() => pm.tracesPage.getQueryEditorContent(), { timeout: 15000 }).toContain(top.name);
       const applied = (await pm.tracesPage.getQueryEditorContent()).trim();
       expect(applied.startsWith(`(${USER_FILTER}) and `), `Editor after apply: ${applied}`).toBeTruthy();
       expect(applied).toContain(top.name);
@@ -138,7 +156,7 @@ test.describe('Traces triage loop', () => {
 
       // Step 7: the heatmap is back and accepts another box, which Filter to selection applies.
       expect((await pm.tracesPage.waitForMetricsPanels()).includes('Duration')).toBeTruthy();
-      await page.waitForTimeout(2000);
+      await waitForQuietSearches(page, queries);
       expect(await pm.tracesPage.zoomDurationBand()).toBeTruthy();
       expect((await pm.tracesPage.getQueryEditorContent()).trim()).toMatch(/duration (>=|<) '\d+(us|ms|s)'$/);
       if (live) await pm.tracesPage.setLiveMode(false);
@@ -169,15 +187,18 @@ test.describe('Traces triage loop', () => {
       await TracesPage.seedTraces(browser, BRUSH_WINDOW_AGE_MS);
       await searchWith('');
       const preBox = queries.filter(isTableSearch).at(-1);
-      expect(await pm.tracesPage.zoomOnMetricsPanel(panel)).toBeTruthy();
-      await page.waitForTimeout(2000);
+      // The brush itself opens Drill down, so its queries start before the drag ends.
       const beforeOpen = queries.length;
+      expect(await pm.tracesPage.zoomOnMetricsPanel(panel)).toBeTruthy();
+      await expect(page.locator(pm.tracesPage.drillDownPage)).toBeVisible();
       const state = await pm.tracesPage.openComparison();
       expect([pm.tracesPage.comparisonPage, pm.tracesPage.comparisonSideEmpty]).toContain(state);
       await expect(page.locator(pm.tracesPage.drillDownSelectedChip)).toBeVisible();
       await expect(page.locator(pm.tracesPage.drillDownBaselineChip)).toBeVisible();
+      const analysed = queries.slice(beforeOpen).filter(isDrillDownQuery);
+      expect(analysed.length, 'The brush must start a Drill down analysis').toBeGreaterThan(0);
       // A brush value is already the picker's wall clock: a second zone shift would move it hours outside the range.
-      for (const q of queries.slice(beforeOpen).filter(isDrillDownQuery)) {
+      for (const q of analysed) {
         expect(q.start).toBeGreaterThanOrEqual(preBox.start - 10000000);
         expect(q.end).toBeLessThanOrEqual(preBox.end + 10000000);
       }
@@ -222,15 +243,16 @@ test.describe('Traces triage loop across time zones', () => {
     await pm.tracesPage.runTraceSearch();
     await pm.tracesPage.waitForTraceSearchResults();
     await pm.tracesPage.waitForMetricsPanels();
-    // A drag while the charts still re-render after the search is dropped.
-    await page.waitForTimeout(2000);
+    await waitForQuietSearches(page, queries);
     const preBox = queries.filter(isTableSearch).at(-1);
-    expect(await pm.tracesPage.zoomOnMetricsPanel('Errors')).toBeTruthy();
-    await page.waitForTimeout(2000);
     const beforeOpen = queries.length;
+    expect(await pm.tracesPage.zoomOnMetricsPanel('Errors')).toBeTruthy();
+    await expect(page.locator(pm.tracesPage.drillDownPage)).toBeVisible();
     const state = await pm.tracesPage.openComparison();
     expect([pm.tracesPage.comparisonPage, pm.tracesPage.comparisonSideEmpty]).toContain(state);
-    for (const q of queries.slice(beforeOpen).filter(isDrillDownQuery)) {
+    const analysed = queries.slice(beforeOpen).filter(isDrillDownQuery);
+    expect(analysed.length, 'The brush must start a Drill down analysis').toBeGreaterThan(0);
+    for (const q of analysed) {
       expect(q.start).toBeGreaterThanOrEqual(preBox.start - 10000000);
       expect(q.end).toBeLessThanOrEqual(preBox.end + 10000000);
     }

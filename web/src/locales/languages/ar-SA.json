@@ -39606,7 +39606,7 @@
   },
   "drillDown": {
     "atLeast": "≥ {value}",
-    "atMost": "≤{value}",
+    "atMost": "≤ {value}",
     "baseline": "خط الأساس",
     "baselineBefore": "قبل التحديد",
     "baselineCapped": "خط الأساس محدود بـ {range}، حتى 3 ساعات على جانبي التحديد",
@@ -39643,6 +39643,7 @@
     "emptyValue": "(فارغ)",
     "expandFields": "توسيع الحقول",
     "fieldActions": "إجراءات لـ {field}",
+    "fieldEquals": "{field} = {value}",
     "greaterThan": "> {value}",
     "groupBy": "تجميع حسب",
     "histogram": "الأحداث عبر الوقت",
@@ -39679,6 +39680,7 @@
     "showAsHistogram": "عرض كمدرج تكراري",
     "showAsValues": "عرض كقيم",
     "showLogs": "عرض السجلات",
+    "togetherAnd": "و",
     "togetherTitle": "في {selection} من الصفوف المحددة · {baseline} من الأساس"
   },
   "drillDownPage": {

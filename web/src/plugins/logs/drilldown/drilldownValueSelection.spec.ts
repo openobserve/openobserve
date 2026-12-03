@@ -50,9 +50,27 @@ describe("buildValueSelection", () => {
     expect(buildValueSelection({ field: "ok", value: "true" }, "Boolean").sql).toBe(`"ok" = true`);
   });
 
+  it("keeps an integer past 2^53 exactly as picked", () => {
+    expect(buildValueSelection({ field: "id", value: "9007199254740993" }, "Int64").sql).toBe(
+      `"id" = 9007199254740993`,
+    );
+    expect(buildValueSelection({ field: "id", value: "-18446744073709551615" }, "Int64").sql).toBe(
+      `"id" = -18446744073709551615`,
+    );
+  });
+
   it("quotes a value that does not parse as its column type", () => {
     expect(buildValueSelection({ field: "code", value: "1; DROP" }, "Int64").sql).toBe(
       `"code" = '1; DROP'`,
     );
+  });
+
+  it("builds the chip label with the caller's localised format", () => {
+    const pick = buildValueSelection(
+      { field: "level", value: "" },
+      "Utf8",
+      (f, v) => `${f} is ${v}`,
+    );
+    expect(pick.label).toBe("level is (empty)");
   });
 });

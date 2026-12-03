@@ -1746,7 +1746,7 @@ describe("useDrilldownAnalysis traces sampling", () => {
     run(input());
     await flushPromises();
     expect(sqls()).toContain(
-      `SELECT value, series, c, ns, nb FROM (SELECT value, series, c, ns, nb, DENSE_RANK() OVER (ORDER BY mx DESC, value) AS rk FROM (SELECT value, series, c, ns, nb, MAX(CAST(c AS DOUBLE) / NULLIF(CASE WHEN series = 'selection' THEN ns ELSE nb END, 0)) OVER (PARTITION BY value) AS mx FROM (SELECT value, series, c, SUM(CASE WHEN series = 'selection' THEN c ELSE 0 END) OVER () AS ns, SUM(CASE WHEN series = 'baseline' THEN c ELSE 0 END) OVER () AS nb FROM (SELECT COALESCE(CAST("host" AS VARCHAR), '(no value)') AS value, 'selection' AS series, count("_timestamp") AS c FROM "app" WHERE ("_timestamp" >= 4000 AND "_timestamp" <= 5000) GROUP BY "host" UNION ALL SELECT COALESCE(CAST("host" AS VARCHAR), '(no value)') AS value, 'baseline' AS series, count("_timestamp") AS c FROM "app" WHERE ("_timestamp" < 4000 OR "_timestamp" > 5000) GROUP BY "host") AS u0) AS u1) AS u2) AS u3 WHERE rk <= 5 ORDER BY c DESC`,
+      `SELECT value, nv, series, c, ns, nb FROM (SELECT value, nv, series, c, ns, nb, DENSE_RANK() OVER (ORDER BY mx DESC, value, nv) AS rk FROM (SELECT value, nv, series, c, ns, nb, MAX(CAST(c AS DOUBLE) / NULLIF(CASE WHEN series = 'selection' THEN ns ELSE nb END, 0)) OVER (PARTITION BY value, nv) AS mx FROM (SELECT value, nv, series, c, SUM(CASE WHEN series = 'selection' THEN c ELSE 0 END) OVER () AS ns, SUM(CASE WHEN series = 'baseline' THEN c ELSE 0 END) OVER () AS nb FROM (SELECT COALESCE(CAST("host" AS VARCHAR), '(no value)') AS value, "host" IS NULL AS nv, 'selection' AS series, count("_timestamp") AS c FROM "app" WHERE ("_timestamp" >= 4000 AND "_timestamp" <= 5000) GROUP BY "host" UNION ALL SELECT COALESCE(CAST("host" AS VARCHAR), '(no value)') AS value, "host" IS NULL AS nv, 'baseline' AS series, count("_timestamp") AS c FROM "app" WHERE ("_timestamp" < 4000 OR "_timestamp" > 5000) GROUP BY "host") AS u0) AS u1) AS u2) AS u3 WHERE rk <= 5 ORDER BY c DESC`,
     );
     expect(sqls().some(isSideCount)).toBe(false);
     expect(sqls().some((s) => /approx_topk|LIMIT 4000|approx_distinct|random\(\)/.test(s))).toBe(
@@ -1940,7 +1940,7 @@ describe("useDrilldownAnalysis queries aligned with main", () => {
     expect(fieldSqls).toHaveLength(1);
     expect(fieldSqls[0]).toContain("'selection' AS series");
     expect(fieldSqls[0]).toContain("'baseline' AS series");
-    expect(fieldSqls[0]).toContain("DENSE_RANK() OVER (ORDER BY mx DESC, value)");
+    expect(fieldSqls[0]).toContain("DENSE_RANK() OVER (ORDER BY mx DESC, value, nv)");
     expect(state.value.selectionTotal).toBe(10);
     expect(state.value.baselineTotal).toBe(100);
     const host = state.value.rows.find((r) => r.field === "host");
@@ -1983,5 +1983,121 @@ describe("useDrilldownAnalysis queries aligned with main", () => {
     await flushPromises();
     expect(b.state.value.candidateFields).not.toContain(PATTERNS_FIELD);
     expect(patternsMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("useDrilldownAnalysis cache lifetime and superseded histograms", () => {
+  beforeEach(() => {
+    clearDrilldownCache();
+    searchMock.mockReset();
+    patternsMock.mockReset();
+    patternsMock.mockResolvedValue({ data: { patterns: [] } } as never);
+    localStorage.clear();
+  });
+
+  type Listener = (mutation: { type: string }, state: { selectedOrganization?: unknown }) => void;
+
+  const watchSession = (): Listener[] => {
+    const listeners: Listener[] = [];
+    Object.assign(mockStore, {
+      subscribe: (fn: Listener) => {
+        listeners.push(fn);
+        return () => {};
+      },
+    });
+    return listeners;
+  };
+
+  it("cancels the histogram in flight when a newer breakdown supersedes it", async () => {
+    const signals: AbortSignal[] = [];
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      const sql = args.query.query.sql;
+      if (sql.includes("histogram(") && args.signal) {
+        signals.push(args.signal);
+        return new Promise(() => {});
+      }
+      return Promise.resolve({ data: { hits: respond(sql) } });
+    }) as never);
+    const { run, setHistogramBreakdown } = useDrilldownAnalysis();
+    run(input({ selection: null }));
+    await flushPromises();
+    expect(signals).toHaveLength(1);
+    setHistogramBreakdown({ field: "level" });
+    await flushPromises();
+    expect(signals).toHaveLength(2);
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+  });
+
+  it("queries again once a cached run has expired", async () => {
+    mockSearch();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    useDrilldownAnalysis().run(input());
+    await flushPromises();
+    const before = sqls().length;
+    clock.mockReturnValue(now + 6 * 60 * 1000);
+    useDrilldownAnalysis().run(input());
+    await flushPromises();
+    clock.mockRestore();
+    expect(sqls().length).toBeGreaterThan(before);
+  });
+
+  it("drops cached runs on an org switch and on logout, not on a re-select of the same org", async () => {
+    const listeners = watchSession();
+    mockSearch();
+    useDrilldownAnalysis().run(input());
+    await flushPromises();
+    expect(listeners).toHaveLength(1);
+    const rerunSends = async () => {
+      const before = sqls().length;
+      useDrilldownAnalysis().run(input());
+      await flushPromises();
+      return sqls().length > before;
+    };
+    const emit = (type: string, org: string) =>
+      listeners[0]({ type }, { selectedOrganization: { identifier: org } });
+
+    emit("setSelectedOrganization", "org2");
+    expect(await rerunSends()).toBe(true);
+    emit("setSelectedOrganization", "org2");
+    expect(await rerunSends()).toBe(false);
+    emit("logout", "org2");
+    expect(await rerunSends()).toBe(true);
+    expect(listeners).toHaveLength(1);
+    Reflect.deleteProperty(mockStore, "subscribe");
+  });
+
+  it("caches a run with off-screen panels and queries them once they scroll into view", async () => {
+    mockSearch();
+    const first = useEngine();
+    first.setVisibleFields?.(["host"]);
+    first.run(input());
+    await flushPromises();
+    expect(sqls().filter(isFieldQuery)).toHaveLength(1);
+
+    const before = sqls().length;
+    const second = useEngine();
+    second.setVisibleFields?.(["host"]);
+    second.run(input());
+    await flushPromises();
+    expect(sqls()).toHaveLength(before);
+    expect(second.state.value.rows.map((r) => r.field)).toEqual(["host"]);
+    expect(second.state.value.lazyFields).toContain("latency");
+
+    second.setVisibleFields?.(["host", "latency"]);
+    await flushPromises();
+    const woken = sqls().slice(before);
+    expect(woken.filter(isFieldQuery)).toHaveLength(1);
+    expect(woken[0]).toContain('"latency"');
+    expect(second.state.value.rows.map((r) => r.field)).toContain("latency");
+
+    // The woken panel's row is kept in the entry, so a third view sends nothing.
+    const third = useEngine();
+    third.setVisibleFields?.(["host", "latency"]);
+    third.run(input());
+    await flushPromises();
+    expect(sqls().length).toBe(before + woken.length);
+    expect(third.state.value.rows.map((r) => r.field).sort()).toEqual(["host", "latency"]);
   });
 });

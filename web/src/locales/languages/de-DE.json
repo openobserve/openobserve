@@ -39606,7 +39606,7 @@
   },
   "drillDown": {
     "atLeast": "≥ {value}",
-    "atMost": "≤{value}",
+    "atMost": "≤ {value}",
     "baseline": "Basislinie",
     "baselineBefore": "Vor der Auswahl",
     "baselineCapped": "Basislinie auf {range} begrenzt, bis zu 3 h beidseitig der Auswahl",
@@ -39643,6 +39643,7 @@
     "emptyValue": "(leer)",
     "expandFields": "Felder ausklappen",
     "fieldActions": "Aktionen für {field}",
+    "fieldEquals": "{field} = {value}",
     "greaterThan": "> {value}",
     "groupBy": "Gruppieren nach",
     "histogram": "Ereignisse im Zeitverlauf",
@@ -39679,6 +39680,7 @@
     "showAsHistogram": "Als Histogramm anzeigen",
     "showAsValues": "Als Werte anzeigen",
     "showLogs": "Logs anzeigen",
+    "togetherAnd": "und",
     "togetherTitle": "In {selection} der ausgewählten Zeilen · {baseline} der Basislinie"
   },
   "drillDownPage": {

@@ -39365,7 +39365,7 @@
   },
   "drillDown": {
     "atLeast": "≥ {value}",
-    "atMost": "≤{value}",
+    "atMost": "≤ {value}",
     "baseline": "Đường cơ sở",
     "baselineBefore": "Trước lựa chọn",
     "baselineCapped": "Đường cơ sở giới hạn trong {range}, tối đa 3 giờ mỗi bên của vùng chọn",
@@ -39402,6 +39402,7 @@
     "emptyValue": "(trống)",
     "expandFields": "Mở rộng trường",
     "fieldActions": "Thao tác cho {field}",
+    "fieldEquals": "{field} = {value}",
     "greaterThan": "> {value}",
     "groupBy": "Nhóm theo",
     "histogram": "Sự kiện theo thời gian",
@@ -39438,6 +39439,7 @@
     "showAsHistogram": "Hiển thị dạng biểu đồ tần suất",
     "showAsValues": "Hiển thị dạng giá trị",
     "showLogs": "Hiển thị log",
+    "togetherAnd": "và",
     "togetherTitle": "Trong {selection} hàng đã chọn · {baseline} hàng cơ sở"
   },
   "drillDownPage": {

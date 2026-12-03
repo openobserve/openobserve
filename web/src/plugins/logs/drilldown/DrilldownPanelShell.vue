@@ -66,10 +66,8 @@ onMounted(() => {
     setInView(true);
     return;
   }
-  observer = new IntersectionObserver(
-    (items) => setInView(items.some((item) => item.isIntersecting)),
-    // eslint-disable-next-line local/no-hardcoded-px -- IntersectionObserver rootMargin parses px/% only
-    { rootMargin: "0px", threshold: 0 },
+  observer = new IntersectionObserver((items) =>
+    setInView(items.some((item) => item.isIntersecting)),
   );
   observer.observe(rootRef.value);
 });

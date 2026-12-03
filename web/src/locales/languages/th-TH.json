@@ -39363,7 +39363,7 @@
   },
   "drillDown": {
     "atLeast": "≥ {value}",
-    "atMost": "≤{value}",
+    "atMost": "≤ {value}",
     "baseline": "ค่าฐาน",
     "baselineBefore": "ก่อนส่วนที่เลือก",
     "baselineCapped": "ค่าพื้นฐานจำกัดที่ {range} สูงสุด 3 ชม. ทั้งสองด้านของส่วนที่เลือก",
@@ -39400,6 +39400,7 @@
     "emptyValue": "(ว่าง)",
     "expandFields": "ขยายฟิลด์",
     "fieldActions": "การทำงานสำหรับ {field}",
+    "fieldEquals": "{field} = {value}",
     "greaterThan": "> {value}",
     "groupBy": "จัดกลุ่มตาม",
     "histogram": "เหตุการณ์ตามเวลา",
@@ -39436,6 +39437,7 @@
     "showAsHistogram": "แสดงเป็นฮิสโทแกรม",
     "showAsValues": "แสดงเป็นค่า",
     "showLogs": "แสดงล็อก",
+    "togetherAnd": "และ",
     "togetherTitle": "ใน {selection} ของแถวที่เลือก · {baseline} ของฐาน"
   },
   "drillDownPage": {

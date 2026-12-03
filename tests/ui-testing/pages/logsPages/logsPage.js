@@ -447,7 +447,6 @@ export class LogsPage {
         this.drillDownCardFor = (field) => `[data-test="logs-drilldown-card"][data-field="${field}"]`;
         this.drillDownCardMenu = '[data-test="logs-drilldown-card-menu"]';
         this.drillDownCardChartKindToggle = '[data-test="logs-drilldown-card-chart-kind"]';
-        this.drillDownPinIcons = '[data-test="logs-drilldown-card-pinned"], [data-test="logs-drilldown-card-pin"]';
         this.drillDownSidebarStreamSelect = '[data-test="logs-drilldown"] [data-test="logs-drilldown-stream-select-trigger"]';
         // SQL Mode toggle (OSwitch) — sourced from SearchBar.vue
         this.sqlModeToggleBtn = '[data-test="logs-search-bar-sql-mode-toggle-btn"]';
@@ -7735,14 +7734,6 @@ export class LogsPage {
     async toggleDrillDownField(field) {
         await this.page.locator(this.drillDownDimensionCheckbox(field)).click();
         testLogger.info(`Toggled Drill down field: ${field}`);
-    }
-
-    /**
-     * Number of pin icons and pin menu items Drill down renders
-     * @returns {Promise<number>}
-     */
-    async getDrillDownPinIconCount() {
-        return await this.page.locator(this.drillDownPinIcons).count();
     }
 
     /**

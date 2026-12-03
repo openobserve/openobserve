@@ -178,7 +178,7 @@ test.describe("Logs Analyze Dimensions testcases", () => {
     await pm.logsPage.closeAnalysisDashboard();
   });
 
-  test("P1: Stream select sits atop the sidebar and no pin icons render", {
+  test("P1: Stream select sits atop the sidebar", {
     tag: ['@logsAnalyze', '@logs', '@functional', '@P1', '@all']
   }, async ({ page }) => {
     await searchAndOpenAnalyzeButton(page);
@@ -188,7 +188,6 @@ test.describe("Logs Analyze Dimensions testcases", () => {
 
     await expect(pm.logsPage.drillDownSidebarStreamSelect()).toBeVisible();
     await expect(pm.logsPage.drillDownSidebarStreamSelect()).toHaveAttribute('data-test-selected-value', logData.Stream);
-    expect(await pm.logsPage.getDrillDownPinIconCount()).toBe(0);
 
     await pm.logsPage.closeAnalysisDashboard();
   });

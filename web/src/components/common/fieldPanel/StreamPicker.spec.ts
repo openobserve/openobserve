@@ -50,6 +50,25 @@ describe("StreamPicker chip", () => {
     expect(trigger().text()).toContain(i18n.global.t("search.selectStream"));
   });
 
+  it("sizes the chip placeholder to the xs select and greys it while locked", () => {
+    mountPicker({ chip: true, selected: [] });
+    const placeholder = () =>
+      trigger()
+        .findAll("span")
+        .find((span) => span.text() === i18n.global.t("search.selectStream"))!;
+
+    expect(placeholder().classes()).toEqual(
+      expect.arrayContaining(["text-xs", "text-select-placeholder"]),
+    );
+    expect(placeholder().classes()).not.toContain("text-sm");
+
+    wrapper!.unmount();
+    mountPicker({ chip: true, selected: [], locked: true });
+
+    expect(placeholder().classes()).toContain("text-select-disabled-text");
+    expect(placeholder().classes()).not.toContain("text-select-placeholder");
+  });
+
   it("leaves multi mode to its own chips", () => {
     mountPicker({ chip: true, mode: "multi" });
 

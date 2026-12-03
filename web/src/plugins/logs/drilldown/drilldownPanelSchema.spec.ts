@@ -13,8 +13,21 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
-import { sidesPanelSchema, TOOLTIP_INDEX_ATTR, TOOLTIP_PANEL_ATTR } from "./drilldownPanelSchema";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/utils/dashboard/chartDimensionUtils", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  // Wide capitals measure wider than narrow ones of the same count.
+  calculateWidthText: (text: string) =>
+    [...text].reduce((sum, ch) => sum + (/[EMWR]/.test(ch) ? 9 : 6), 0),
+}));
+
+import {
+  sidesPanelSchema,
+  TOOLTIP_INDEX_ATTR,
+  TOOLTIP_PANEL_ATTR,
+  widestLabelWidth,
+} from "./drilldownPanelSchema";
 
 type Position = (
   point: [number, number],
@@ -74,5 +87,24 @@ describe("drill down tooltip", () => {
 
   it("labels the axis pointer with the crosshair colour the dashboards use", () => {
     expect(tooltipOf("h-bar").axisPointer.label).toHaveProperty("backgroundColor");
+  });
+});
+
+describe("drill down category labels", () => {
+  const sides = { baseline: "B", selection: "S", baselineColor: "#00f", selectionColor: "#0f0" };
+  const schema = (type: "h-bar" | "bar", labels?: string[]) =>
+    sidesPanelSchema({ id: "p", type, comparing: true, sides, labels }).config as {
+      category_label_width?: number;
+    };
+
+  it("measures every label, so an equal-length but wider one sets the width", () => {
+    expect(widestLabelWidth(["UNSET", "OK", "ERROR"])).toBe(9 * 4 + 6);
+    expect(widestLabelWidth([])).toBe(0);
+  });
+
+  it("hands a horizontal chart the widest label's width, and leaves a vertical one to the converter", () => {
+    expect(schema("h-bar", ["UNSET", "OK", "ERROR"]).category_label_width).toBe(9 * 4 + 6 + 2);
+    expect(schema("h-bar", []).category_label_width).toBeUndefined();
+    expect(schema("bar", ["UNSET", "ERROR"]).category_label_width).toBeUndefined();
   });
 });

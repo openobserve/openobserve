@@ -602,6 +602,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :preset="searchObj.meta.drillDownPreset"
                 :custom-selection="drillDownCustomSelection"
                 :baseline-mode="searchObj.meta.drillDownBaselineMode"
+                :hide-group-by="drillDownMultiStream"
                 :sidebar-width="
                   searchObj.config.splitterModel ||
                   searchObj.config.lastSplitterPosition ||
@@ -1207,6 +1208,18 @@ export default defineComponent({
     };
     let runningSearchFilter = searchObj.data.editorValue;
     let runningSearchQuery = searchObj.data.query;
+    // Searches finished while Drill down was closed are read once it opens, not on every search.
+    let drillDownOutOfDate = false;
+    const syncDrillDownToSearch = () => {
+      drillDownOutOfDate = false;
+      drillDownBaseFilter.value = resolveDrillDownFilter(runningSearchFilter);
+      drillDownPageFilter.value = resolveDrillDownFilter(runningSearchQuery);
+      drillDownHistogramKey.value = histogramQueryKey();
+      drillDownRange.value = currentDrillDownRange();
+      drillDownSamples.value = searchObj.data.queryResults?.hits ?? [];
+      clearSelectionOutside(drillDownRange.value);
+      drillDownRunKey.value++;
+    };
     watch(
       () => searchObj.loading,
       (loading) => {
@@ -1215,13 +1228,19 @@ export default defineComponent({
           runningSearchQuery = searchObj.data.query;
           return;
         }
-        drillDownBaseFilter.value = resolveDrillDownFilter(runningSearchFilter);
-        drillDownPageFilter.value = resolveDrillDownFilter(runningSearchQuery);
-        drillDownHistogramKey.value = histogramQueryKey();
-        drillDownRange.value = currentDrillDownRange();
-        drillDownSamples.value = searchObj.data.queryResults?.hits ?? [];
-        clearSelectionOutside(drillDownRange.value);
-        drillDownRunKey.value++;
+        if (searchObj.meta.logsVisualizeToggle !== "drilldown") {
+          drillDownOutOfDate = true;
+          return;
+        }
+        syncDrillDownToSearch();
+      },
+    );
+    watch(
+      () => searchObj.meta.logsVisualizeToggle,
+      (toggle) => {
+        if (toggle === "drilldown" && drillDownOutOfDate && !searchObj.loading) {
+          syncDrillDownToSearch();
+        }
       },
     );
     watch(
@@ -2430,7 +2449,9 @@ export default defineComponent({
     const drillDownCustomSelection = computed<DrillDownValueCustomSelection | null>(() => {
       const custom = searchObj.meta.drillDownCustomSelection;
       if (!custom || custom.stream !== drillDownStream.value) return null;
-      return buildValueSelection(custom, drillDownFieldType(custom.field));
+      return buildValueSelection(custom, drillDownFieldType(custom.field), (field, value) =>
+        t("drillDown.fieldEquals", { field, value }),
+      );
     });
     // Only the picked field and value are kept, so the predicate is always rebuilt with proper quoting.
     const onDrillDownCustomSelectionChange = (
@@ -2561,8 +2582,10 @@ export default defineComponent({
     // A refresh tick mid-analysis would restart it, so a slow analysis could never finish under auto-refresh.
     const drillDownAnalysisHoldsRefresh = () =>
       searchObj.meta.logsVisualizeToggle === "drilldown" && drillDownAnalyzing.value;
+    // Replaying a held tick would start a new search the moment the analysis of the last one ends.
     const releaseDrillDownRefreshPause = autoRun.engine.registerRefreshPause(
       drillDownAnalysisHoldsRefresh,
+      { replay: false },
     );
     onBeforeUnmount(releaseDrillDownRefreshPause);
     watch(drillDownAnalysisHoldsRefresh, (holds) => {
@@ -2671,13 +2694,11 @@ export default defineComponent({
       autoRun.engine.requestRun("run");
     };
 
-    const quoteIdentifier = (name: string) => `"${name.replace(/"/g, '""')}"`;
-
     const drillDownGroupBySql = (field: string): string => {
-      const stream = quoteIdentifier(searchObj.data.stream.selectedStream[0]);
+      const stream = quoteIdent(drillDownStream.value);
       const filter = drillDownBaseFilter.value?.trim();
       const where = filter ? ` WHERE ${filter}` : "";
-      return `SELECT ${quoteIdentifier(field)} AS x_axis_1, count(*) AS y_axis_1 FROM ${stream}${where} GROUP BY x_axis_1 ORDER BY y_axis_1 DESC LIMIT 20`;
+      return `SELECT ${quoteIdent(field)} AS x_axis_1, count(*) AS y_axis_1 FROM ${stream}${where} GROUP BY x_axis_1 ORDER BY y_axis_1 DESC LIMIT 20`;
     };
 
     // The Visualize toggle watcher reads this once to keep the group-by chart a bar chart.
@@ -4957,7 +4978,6 @@ export default defineComponent({
       searchResultRef,
       drillDownBaseFilter,
       drillDownRange,
-      drillDownSamples,
       drillDownStream,
       drillDownStreamSamples,
       drillDownRunKey,
@@ -4972,6 +4992,7 @@ export default defineComponent({
       drillDownHistogramBreakdown,
       drillDownPageHistogram,
       drillDownPageHistogramPending,
+      drillDownMultiStream,
       onDrillDownSummary,
       onDrillDownAction,
       handleActivation,

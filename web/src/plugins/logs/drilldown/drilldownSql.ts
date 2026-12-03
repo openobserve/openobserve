@@ -26,12 +26,12 @@ import type {
 } from "./types";
 
 export const TOPK_K = 20;
-/** Values a logs panel query returns per side, as the Insights panels on main do. */
+/** Values a logs panel query returns per side; a panel shows only the top few, so more would only slow it. */
 export const VALUES_LIMIT = 5;
 export const MAX_CANDIDATES = 48;
 export const BIN_COUNT = 24;
 const SAMPLE_FILTER_MIN = 50;
-/** What the values query names the NULL group, as main's Insights panels do. */
+/** Label of the NULL group; the `nv` marker column, not this text, tells it from a real value. */
 export const NO_VALUE_TEXT = "(no value)";
 
 export interface DrillDownCandidate {
@@ -102,7 +102,7 @@ export const quoteIdent = (name: string): string => `"${name.replace(/"/g, '""')
 
 export const quoteLiteral = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 
-export const sqlNumber = (value: number): string => (Number.isFinite(value) ? String(value) : "0");
+const sqlNumber = (value: number): string => (Number.isFinite(value) ? String(value) : "0");
 
 export const isNumericType = (type: string | undefined): boolean =>
   typeof type === "string" && /^(u?int|float|double|decimal)/i.test(type.trim());
@@ -119,7 +119,7 @@ const FULL_TEXT_FN = /\b(match_all\w*|fuzzy_match_all)\s*\(/i;
 export const hasFullTextFunction = (filter: string): boolean => FULL_TEXT_FN.test(filter);
 
 /** ANDs the non-empty predicates, each parenthesized. */
-export const andAll = (...parts: string[]): string =>
+const andAll = (...parts: string[]): string =>
   parts
     .map((p) => p.trim())
     .filter((p) => p !== "")
@@ -210,11 +210,19 @@ export const durationUnit = (field: string, streamType: string): DurationUnit | 
 
 export type DurationUnit = DrillDownDurationUnit;
 
-const BYTES_NAME = [/^bytes/i, /_bytes$/i, /bytes_/i, /size/i, /^content_length$/i, /_length$/i];
+// Only names that clearly hold bytes; batch_size or queue_length count items, not bytes.
+const BYTES_NAME = [
+  /bytes/i,
+  /(content|request|response|body)_?length$/i,
+  /(body|transfer|file|object|payload|content|message|request|response|segment|blob|disk|memory)_?size$/i,
+];
+// A name already scaled (size_mb, heap_gib) would read a thousand times too small as bytes.
+const SCALED_BYTES = /(^|_)[kmgt]i?b$/i;
 
-/** Unit of a numeric field for display: its duration unit, else bytes for size-like names. */
+/** Unit of a numeric field for display: its duration unit, else bytes for byte-count names. */
 export const fieldUnit = (field: string, streamType: string): DrillDownUnit | null =>
-  durationUnit(field, streamType) ?? (BYTES_NAME.some((re) => re.test(field)) ? "bytes" : null);
+  durationUnit(field, streamType) ??
+  (!SCALED_BYTES.test(field) && BYTES_NAME.some((re) => re.test(field)) ? "bytes" : null);
 
 /** Window just before the selection, as long as it, clipped to the page range. */
 export const beforeWindow = (
@@ -386,10 +394,7 @@ const profileSamples = (samples: Record<string, unknown>[]): Map<string, SampleP
   return out;
 };
 
-/**
- * Fields holding a value (not null or "") in the loaded rows, or null when the rows cannot tell:
- * none loaded, or quick mode loaded only the interesting fields.
- */
+/** Fields holding a value (not null or "") in the loaded rows; null when none loaded or quick mode loaded only interesting fields. */
 export const sampledFields = (
   samples: Record<string, unknown>[],
   fields: DrillDownStreamField[],
@@ -413,7 +418,7 @@ export const candidateKind = (
   return overrides?.[name] ?? defaultFieldChartKind({ name, type });
 };
 
-export interface CandidateOptions {
+interface CandidateOptions {
   timestampColumn: string;
   allFieldsName?: string;
   kindOverrides?: Record<string, FieldChartKind>;
@@ -506,7 +511,7 @@ export const selectCandidateFields = (
 };
 
 /** Predicate for one side; "none" mode puts every row in the selection side. */
-export const sidePredicate = (sides: DrillDownSides, side: DrillDownSideKey): string =>
+const sidePredicate = (sides: DrillDownSides, side: DrillDownSideKey): string =>
   side === "selection" ? sides.selection : sides.baseline;
 
 /** Exact row total of one side; only asked when the histogram that normally gives it failed. */
@@ -529,7 +534,7 @@ const valuesGroupSql = (
   series = "",
 ): string => {
   const q = quoteIdent(field);
-  return `SELECT COALESCE(CAST(${q} AS VARCHAR), ${quoteLiteral(NO_VALUE_TEXT)}) AS value, ${series}count(${quoteIdent(
+  return `SELECT COALESCE(CAST(${q} AS VARCHAR), ${quoteLiteral(NO_VALUE_TEXT)}) AS value, ${q} IS NULL AS nv, ${series}count(${quoteIdent(
     timestampColumn || "_timestamp",
   )}) AS c FROM ${quoteIdent(stream)}${whereClause(
     sides.common,
@@ -549,7 +554,7 @@ export const buildValuesSql = (
 
 const seriesColumn = (side: DrillDownSideKey): string => `${quoteLiteral(side)} AS series, `;
 
-/** One query for both sides, as main's Insights panels: the top values by their larger side share, with each side's total on every row. */
+/** One query for both sides: the top values by their larger side share, with each side's total on every row. */
 export const buildValuesCompareSql = (
   stream: string,
   field: string,
@@ -561,8 +566,8 @@ export const buildValuesCompareSql = (
   const union = `${branch("selection")} UNION ALL ${branch("baseline")}`;
   const totals = `SUM(CASE WHEN series = 'selection' THEN c ELSE 0 END) OVER () AS ns, SUM(CASE WHEN series = 'baseline' THEN c ELSE 0 END) OVER () AS nb`;
   // Ranked by share, not count, so a small selection's distinctive values are not crowded out by the baseline's.
-  const share = `MAX(CAST(c AS DOUBLE) / NULLIF(CASE WHEN series = 'selection' THEN ns ELSE nb END, 0)) OVER (PARTITION BY value) AS mx`;
-  return `SELECT value, series, c, ns, nb FROM (SELECT value, series, c, ns, nb, DENSE_RANK() OVER (ORDER BY mx DESC, value) AS rk FROM (SELECT value, series, c, ns, nb, ${share} FROM (SELECT value, series, c, ${totals} FROM (${union}) AS u0) AS u1) AS u2) AS u3 WHERE rk <= ${VALUES_LIMIT} ORDER BY c DESC`;
+  const share = `MAX(CAST(c AS DOUBLE) / NULLIF(CASE WHEN series = 'selection' THEN ns ELSE nb END, 0)) OVER (PARTITION BY value, nv) AS mx`;
+  return `SELECT value, nv, series, c, ns, nb FROM (SELECT value, nv, series, c, ns, nb, DENSE_RANK() OVER (ORDER BY mx DESC, value, nv) AS rk FROM (SELECT value, nv, series, c, ns, nb, ${share} FROM (SELECT value, nv, series, c, ${totals} FROM (${union}) AS u0) AS u1) AS u2) AS u3 WHERE rk <= ${VALUES_LIMIT} ORDER BY c DESC`;
 };
 
 const numericStatsSelect = (field: string): string => {
@@ -606,7 +611,7 @@ export const buildNumericStatsCompareSql = (
     )
     .join(" UNION ALL ");
 
-export const SAMPLE_TARGET = 2000;
+const SAMPLE_TARGET = 2000;
 export const SAMPLE_LIMIT = 4000;
 const OUTSIDE_CAP_US = 3 * 3600 * 1_000_000;
 
@@ -617,7 +622,7 @@ export interface DrillDownPopulation {
   end: number;
 }
 
-export interface DrillDownPopulations {
+interface DrillDownPopulations {
   selection: DrillDownPopulation;
   /** Null when nothing is compared or the baseline window lies outside the range. */
   baseline: DrillDownPopulation | null;
@@ -706,7 +711,7 @@ export const buildSampleSql = (
   return `SELECT ${select} FROM ${quoteIdent(stream)}${joinWhere(where, keep)} LIMIT ${SAMPLE_LIMIT}`;
 };
 
-export interface SampleColumnOptions {
+interface SampleColumnOptions {
   timestampColumn: string;
   allFieldsName?: string;
   streamType?: string;
@@ -729,7 +734,7 @@ export const sampleColumns = (
   return [...out];
 };
 
-export interface NumericBounds {
+interface NumericBounds {
   min: number | null;
   max: number | null;
   p99: number | null;

@@ -122,6 +122,16 @@ describe("streamSearch (WT-02)", () => {
     await expect(pending).resolves.toMatchObject({ hits: [{ n: 7 }] });
   });
 
+  it("keeps a streaming aggregate's result when a later chunk carries no hits", async () => {
+    const { stream, emit, end } = fakeStream();
+    const pending = streamSearch(stream, request(), "t1");
+    emit("search_response_metadata", { results: { streaming_aggs: true, hits: [] } });
+    emit("search_response_hits", { results: { hits: [{ n: 7 }] } });
+    emit("search_response_hits", { results: { hits: [] } });
+    end();
+    await expect(pending).resolves.toMatchObject({ hits: [{ n: 7 }] });
+  });
+
   it("rejects an HTTP 403 so the Run says no access", async () => {
     const { stream, fail } = fakeStream();
     const { env, sid } = makeEnv();

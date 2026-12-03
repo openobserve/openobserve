@@ -133,7 +133,7 @@ const withDragHint =
     const list = Array.isArray(params) ? params : [params];
     const body =
       typeof formatter === "function" ? (formatter as TooltipFormatter)(list) : plainTooltip(list);
-    return `${body}<div style="margin-top:0.25rem;padding-top:0.25rem;border-top:thin solid ${chartColor("--color-tooltip-border")};font-size:0.6875rem;opacity:0.7">${escapeHtml(t("drillDown.dragToCompare"))}</div>`;
+    return `${body}<div class="border-tooltip-border text-text-secondary text-2xs mt-1 border-t pt-1">${escapeHtml(t("drillDown.dragToCompare"))}</div>`;
   };
 
 // The Logs Search histogram, bucket for bucket; the brushed window shows as a band over it.

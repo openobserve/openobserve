@@ -241,7 +241,9 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
         pm.logsDrillDownPage.dimensionCheckbox("latency_ms"),
       ).toBeVisible();
       expect(await pm.logsDrillDownPage.panelKind("service")).toBe("categorical");
-      expect(await pm.logsDrillDownPage.panelKind("latency_ms")).not.toBe("categorical");
+      await expect
+        .poll(() => pm.logsDrillDownPage.panelKind("latency_ms"), { timeout: 30000 })
+        .toBe("numeric");
     },
   );
 

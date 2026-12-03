@@ -39606,7 +39606,7 @@
   },
   "drillDown": {
     "atLeast": "≥ {value}",
-    "atMost": "≤{value}",
+    "atMost": "≤ {value}",
     "baseline": "Referans",
     "baselineBefore": "Seçimden önce",
     "baselineCapped": "Referans {range} ile sınırlandırıldı, seçimin her iki yanında en fazla 3 sa",
@@ -39643,6 +39643,7 @@
     "emptyValue": "(boş)",
     "expandFields": "Alanları genişlet",
     "fieldActions": "{field} için işlemler",
+    "fieldEquals": "{field} = {value}",
     "greaterThan": "> {value}",
     "groupBy": "Grupla",
     "histogram": "Zaman içindeki olaylar",
@@ -39679,6 +39680,7 @@
     "showAsHistogram": "Histogram olarak göster",
     "showAsValues": "Değer olarak göster",
     "showLogs": "Logları göster",
+    "togetherAnd": "ve",
     "togetherTitle": "Seçili satırların {selection} kadarında · temelin {baseline} kadarında"
   },
   "drillDownPage": {

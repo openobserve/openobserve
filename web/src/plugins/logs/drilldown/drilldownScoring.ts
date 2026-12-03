@@ -41,12 +41,12 @@ import type {
 export const NO_VALUE_LABEL = NO_VALUE_TEXT;
 /** Synthetic row that ranks log patterns like a field; never pinned or filterable by SQL. */
 export const PATTERNS_FIELD = "__patterns";
-export const MAX_VALUES_PER_ROW = 8;
+const MAX_VALUES_PER_ROW = 8;
 const TOGETHER_MIN_LIFT = 0.1;
 const TOGETHER_MAX_PAIRS = 3;
 const TOGETHER_MIN_JOINT_RATIO = 0.8;
 
-export interface TopkEntry {
+interface TopkEntry {
   value: string;
   count: number;
 }
@@ -66,7 +66,7 @@ export interface SideFieldStats {
   max: number | null;
 }
 
-export interface SideBatchResult {
+interface SideBatchResult {
   n: number;
   stats: Record<string, SideFieldStats>;
 }
@@ -112,7 +112,7 @@ export const parseSideBatch = (
 type SampleRow = Record<string, unknown>;
 
 /** The text a sampled value is counted under; filters and Seen together match on it. */
-export const sampleValueKey = (value: unknown): string => {
+const sampleValueKey = (value: unknown): string => {
   if (typeof value === "string") return value;
   if (typeof value === "object" && value !== null) {
     try {
@@ -194,6 +194,8 @@ export const sampleBinCounts = (
   return counts.map((c, b) => ({ b, c })).filter((r) => r.c > 0);
 };
 
+const isTrue = (value: unknown): boolean => value === true || value === 1 || value === "true";
+
 /** A side's top values from buildValuesSql; the NULL group is the field's missing rows. */
 export const parseValueRows = (rows: Record<string, unknown>[], n: number): SideFieldStats => {
   let missing = 0;
@@ -201,9 +203,11 @@ export const parseValueRows = (rows: Record<string, unknown>[], n: number): Side
   for (const row of rows) {
     const count = toNumber(row.c);
     if (count === null) continue;
-    const value = row.value === null || row.value === undefined ? NO_VALUE_TEXT : String(row.value);
-    if (value === NO_VALUE_TEXT) missing += count;
-    else topk.push({ value, count });
+    const absent = row.value === null || row.value === undefined;
+    // Only the nv marker tells the NULL group from a stored "(no value)"; rows without it fall back to the text.
+    const isNull = row.nv === undefined ? absent || row.value === NO_VALUE_TEXT : isTrue(row.nv);
+    if (isNull) missing += count;
+    else topk.push({ value: absent ? "" : String(row.value), count });
   }
   // Without the NULL group among the top values its count is unknown, so the field reads as present.
   const count = Math.max(0, n - missing);
@@ -274,7 +278,7 @@ const sortKey = (v: DrillDownValue): number =>
   Math.max(v.selectionShare ?? v.selectionBelow ?? 0, v.baselineShare ?? v.baselineBelow ?? 0);
 
 /** Every value of the union with its shares, unsorted. */
-export const buildValues = (
+const buildValues = (
   selection: SideFieldStats,
   baseline: SideFieldStats | null,
 ): DrillDownValue[] => {
@@ -311,7 +315,7 @@ export const buildValues = (
   });
 };
 
-export const categoricalScore = (
+const categoricalScore = (
   values: DrillDownValue[],
   selection: SideFieldStats,
   baseline: SideFieldStats,
@@ -321,7 +325,7 @@ export const categoricalScore = (
   return clamp01(Math.max(0.5 * sum, Math.abs(selection.coverage - baseline.coverage)));
 };
 
-export const numericScore = (selection: SideFieldStats, baseline: SideFieldStats): number =>
+const numericScore = (selection: SideFieldStats, baseline: SideFieldStats): number =>
   clamp01(
     Math.max(
       Math.abs(selection.coverage - baseline.coverage),
@@ -330,7 +334,6 @@ export const numericScore = (selection: SideFieldStats, baseline: SideFieldStats
     ),
   );
 
-/** Merges a field's two sides; pass baseline null when nothing is compared. */
 // Seconds from 2000-01-01 to 2100-01-01; a value in this span at some tick size is a timestamp.
 const EPOCH_FROM_S = 946_684_800;
 const EPOCH_TO_S = 4_102_444_800;
@@ -360,6 +363,7 @@ export const isIdLike = (field: string, values: DrillDownValue[]): boolean => {
   return raws.length >= 3 && raws.filter((v) => ID_VALUE.test(v)).length / raws.length >= 0.8;
 };
 
+/** Merges a field's two sides; pass baseline null when nothing is compared. */
 export const buildRow = (
   candidate: DrillDownCandidate,
   selection: SideFieldStats,
@@ -519,7 +523,7 @@ export const withFieldShares = (
     baselineFieldShare: baselineCoverage > 0 ? b.baselineShare / baselineCoverage : 0,
   }));
 
-export interface TogetherCandidatePair extends TogetherPair {
+interface TogetherCandidatePair extends TogetherPair {
   value: string;
   selectionShare: number;
 }
@@ -583,7 +587,7 @@ export const evaluateTogether = (
 };
 
 /** histogram() returns UTC strings without a zone suffix. */
-export const parseHistogramTs = (value: unknown): number | null => {
+const parseHistogramTs = (value: unknown): number | null => {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
   if (typeof value !== "string" || value === "") return null;
   const hasZone = /(Z|[+-]\d{2}:?\d{2})$/i.test(value);
@@ -656,7 +660,7 @@ export const fillHistogram = (
 };
 
 /** One side's pattern list; shares are of the logs the extractor analyzed. */
-export interface PatternsSide {
+interface PatternsSide {
   total: number;
   patterns: TopkEntry[];
 }
@@ -728,7 +732,7 @@ export const buildPatternsRow = (
   };
 };
 
-export interface RuleWords {
+interface RuleWords {
   everythingElse: string;
   notMatching: string;
   faster90: string;

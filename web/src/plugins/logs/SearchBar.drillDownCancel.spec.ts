@@ -23,7 +23,7 @@ import SearchBar from "@/plugins/logs/SearchBar.vue";
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
 describe("SearchBar Cancel query while Drill down analyses", () => {
-  let wrapper: VueWrapper<any> | undefined;
+  let wrapper: VueWrapper<InstanceType<typeof SearchBar>> | undefined;
 
   const mountBar = async (toggle: string, drillDownAnalyzing: boolean, loading = false) => {
     wrapper = mount(SearchBar, {
@@ -70,6 +70,24 @@ describe("SearchBar Cancel query while Drill down analyses", () => {
 
     expect(wrapper!.emitted("cancelDrillDown")).toHaveLength(1);
     expect(cancelGeneration).toHaveBeenCalledWith(null, { cause: "user" });
+  });
+
+  it("drops a refresh tick held by the analysis when the user cancels", async () => {
+    await mountBar("drilldown", true);
+    const { engine } = wrapper!.vm.autoRun;
+    let held = true;
+    const release = engine.registerRefreshPause(() => held);
+    const requestRun = vi.spyOn(engine, "requestRun");
+
+    expect(engine.tick()).toBe("paused");
+    expect(engine.hasMissedTick()).toBe(true);
+    await runButton().trigger("click");
+    held = false;
+
+    expect(engine.hasMissedTick()).toBe(false);
+    expect(engine.checkRefreshResume()).toBe(false);
+    expect(requestRun).not.toHaveBeenCalled();
+    release();
   });
 
   it("returns to Run query once the analysis ends", async () => {

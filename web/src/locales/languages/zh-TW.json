@@ -39360,7 +39360,7 @@
   },
   "drillDown": {
     "atLeast": "≥ {value}",
-    "atMost": "≤{value}",
+    "atMost": "≤ {value}",
     "baseline": "基準線",
     "baselineBefore": "所選之前",
     "baselineCapped": "基準限制為 {range}，選取項目前後最多 3 小時",
@@ -39397,6 +39397,7 @@
     "emptyValue": "(空)",
     "expandFields": "展開欄位",
     "fieldActions": "{field} 的操作",
+    "fieldEquals": "{field} = {value}",
     "greaterThan": "> {value}",
     "groupBy": "分組依據",
     "histogram": "事件隨時間分佈",
@@ -39433,6 +39434,7 @@
     "showAsHistogram": "顯示為直方圖",
     "showAsValues": "顯示為值",
     "showLogs": "顯示日誌",
+    "togetherAnd": "且",
     "togetherTitle": "出現在 {selection} 的所選列 · {baseline} 的基準列"
   },
   "drillDownPage": {

@@ -30,7 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- One colour for every pair: they describe the same selected rows, not distinct dimensions. -->
       <template v-for="(pair, index) in together.pairs" :key="pair.field">
         <span v-if="index > 0" class="text-text-muted text-2xs shrink-0 font-medium">{{
-          raw("AND")
+          t("drillDown.togetherAnd")
         }}</span>
         <ODimensionChip
           data-test="logs-drilldown-together-pair"
@@ -55,7 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed } from "vue";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";

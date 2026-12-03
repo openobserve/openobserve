@@ -216,182 +216,190 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <slot name="header-end" />
           </div>
 
-          <div class="border-card-glass-border flex shrink-0 flex-col border-b">
-            <!-- Keyed by the window so a brush or a clear redraws the chart without a stale band or tooltip. -->
-            <DrilldownHistogramStrip
-              :key="selection ? `${selection.start}-${selection.end}` : 'none'"
-              :buckets="currentBuckets"
-              :interval="state.histogramInterval"
-              :loading="state.histogramLoading"
-              :range="range"
-              :selection="selection"
-              :selected-span="selectedSpan"
-              :breakdown-field="histogramBreakdown?.field ?? null"
-              :series="state.histogramSeries"
-              :active-series="activeSeries"
-              @update:selection="emit('update:selection', $event)"
-              @legend="onLegend"
-            />
+          <!-- The strip scrolls away with the panels, as the Logs histogram does with its results. -->
+          <div
+            class="flex min-h-0 flex-1 flex-col overflow-y-auto"
+            data-test="logs-drilldown-scroll"
+          >
+            <div class="border-card-glass-border flex shrink-0 flex-col border-b">
+              <!-- Keyed by the window so a brush or a clear redraws the chart without a stale band or tooltip. -->
+              <DrilldownHistogramStrip
+                :key="selection ? `${selection.start}-${selection.end}` : 'none'"
+                :buckets="currentBuckets"
+                :interval="state.histogramInterval"
+                :loading="state.histogramLoading"
+                :range="range"
+                :selection="selection"
+                :selected-span="selectedSpan"
+                :breakdown-field="histogramBreakdown?.field ?? null"
+                :series="state.histogramSeries"
+                :active-series="activeSeries"
+                @update:selection="emit('update:selection', $event)"
+                @legend="onLegend"
+              />
 
-            <DrilldownTogetherCard
-              v-if="!sideEmpty && state.comparing && state.together && togetherStrong"
-              class="mx-page-edge mb-3"
-              :together="state.together"
-              :value-labels="fieldValueLabels"
-              @action="emit('action', $event)"
-            />
-          </div>
+              <DrilldownTogetherCard
+                v-if="!sideEmpty && state.comparing && state.together && togetherStrong"
+                class="mx-page-edge mb-3"
+                :together="state.together"
+                :value-labels="fieldValueLabels"
+                @action="emit('action', $event)"
+              />
+            </div>
 
-          <OContent class="@container flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3">
-            <OEmptyState
-              v-if="cancelled && slots.length === 0"
-              preset="search-cancelled"
-              size="block"
-              data-test="logs-drilldown-cancelled-state"
-              @action="runNow"
-            />
-
-            <QueryErrorState
-              v-else-if="analysisError && slots.length === 0"
-              size="hero"
-              :error-code="state.errorDetail?.code ?? 0"
-              :error-msg="analysisError"
-              :error-detail="state.errorDetail?.detail"
-              data-test="logs-drilldown-error"
-            >
-              <template #actions>
-                <EmptyStateActionCard
-                  icon="refresh"
-                  :label="t('common.retry')"
-                  :sublabel="t('drillDown.retryAnalysis')"
-                  data-test="logs-drilldown-retry"
-                  @click="retryRun"
-                />
-              </template>
-            </QueryErrorState>
-
-            <OEmptyState
-              v-else-if="sideEmpty"
-              data-test="logs-drilldown-selection-empty"
-              class="min-h-0 flex-1"
-              size="hero"
-              :illustration="
-                state.sides.mode === 'errors' && !baselineEmpty ? 'check' : 'no-results'
-              "
-              :title="sideEmptyTitle"
-              :action-label="t('drillDown.changeComparison')"
-              action-id="change-comparison"
-              @action="compareOpen = true"
-            />
-
-            <template v-else>
-              <QueryErrorState
-                v-if="analysisError"
+            <OContent class="@container flex flex-1 flex-col gap-3 py-3">
+              <OEmptyState
+                v-if="cancelled && slots.length === 0"
+                preset="search-cancelled"
                 size="block"
-                class="border-border-default rounded-default border"
+                data-test="logs-drilldown-cancelled-state"
+                @action="runNow"
+              />
+
+              <QueryErrorState
+                v-else-if="analysisError && slots.length === 0"
+                size="hero"
                 :error-code="state.errorDetail?.code ?? 0"
                 :error-msg="analysisError"
                 :error-detail="state.errorDetail?.detail"
                 data-test="logs-drilldown-error"
               >
                 <template #actions>
-                  <OButton
-                    variant="outline"
-                    size="sm"
-                    icon-left="refresh"
+                  <EmptyStateActionCard
+                    icon="refresh"
+                    :label="t('common.retry')"
+                    :sublabel="t('drillDown.retryAnalysis')"
                     data-test="logs-drilldown-retry"
                     @click="retryRun"
-                  >
-                    {{ t("common.retry") }}
-                  </OButton>
+                  />
                 </template>
               </QueryErrorState>
-              <div v-if="cancelled" class="flex items-center">
-                <OBadge
-                  variant="default-soft"
-                  size="sm"
-                  icon="cancel"
-                  data-test="logs-drilldown-cancelled-notice"
+
+              <OEmptyState
+                v-else-if="sideEmpty"
+                data-test="logs-drilldown-selection-empty"
+                class="min-h-0 flex-1"
+                size="hero"
+                :illustration="
+                  state.sides.mode === 'errors' && !baselineEmpty ? 'check' : 'no-results'
+                "
+                :title="sideEmptyTitle"
+                :action-label="t('drillDown.changeComparison')"
+                action-id="change-comparison"
+                @action="compareOpen = true"
+              />
+
+              <template v-else>
+                <QueryErrorState
+                  v-if="analysisError"
+                  size="block"
+                  class="border-border-default rounded-default border"
+                  :error-code="state.errorDetail?.code ?? 0"
+                  :error-msg="analysisError"
+                  :error-detail="state.errorDetail?.detail"
+                  data-test="logs-drilldown-error"
                 >
-                  {{ t("search.searchCancelledNotice") }}
-                </OBadge>
-              </div>
-              <div
-                ref="rowsRef"
-                role="list"
-                data-test="logs-drilldown-rows"
-                class="grid grid-cols-1 gap-3 @min-[36rem]:grid-cols-2 @min-[56rem]:grid-cols-3"
-                @keydown.capture="onGridKeydown"
-              >
-                <template v-for="slot in slots" :key="slot.field">
-                  <DrilldownFieldCard
-                    v-if="slot.row"
-                    role="listitem"
-                    :row="slot.row"
-                    :comparing="state.comparing"
-                    :show-logs-label="actionLabels?.showLogs"
-                    :value-labels="fieldValueLabels[slot.field]"
-                    :rescoring="
-                      staleFields.has(slot.field) ||
-                      (state.rescoringFields?.includes(slot.field) ?? false) ||
-                      (state.lazyFields?.includes(slot.field) ?? false)
-                    "
-                    :error="state.fieldErrors?.[slot.field] ?? null"
-                    :notes="sampleNotes"
-                    @action="emit('action', $event)"
-                    @retry="analysis.rescoreField?.($event)"
-                    @set-kind="onSetKind"
-                    @load-bins="onLoadBins"
-                    @dismiss="onDismiss"
-                    @visible="onPanelVisible"
-                  />
+                  <template #actions>
+                    <OButton
+                      variant="outline"
+                      size="sm"
+                      icon-left="refresh"
+                      data-test="logs-drilldown-retry"
+                      @click="retryRun"
+                    >
+                      {{ t("common.retry") }}
+                    </OButton>
+                  </template>
+                </QueryErrorState>
+                <div v-if="cancelled" class="flex items-center">
+                  <OBadge
+                    variant="default-soft"
+                    size="sm"
+                    icon="cancel"
+                    data-test="logs-drilldown-cancelled-notice"
+                  >
+                    {{ t("search.searchCancelledNotice") }}
+                  </OBadge>
+                </div>
+                <div
+                  ref="rowsRef"
+                  role="list"
+                  data-test="logs-drilldown-rows"
+                  class="grid grid-cols-1 gap-3 @min-[36rem]:grid-cols-2 @min-[56rem]:grid-cols-3"
+                  @keydown.capture="onGridKeydown"
+                >
+                  <template v-for="slot in slots" :key="slot.field">
+                    <DrilldownFieldCard
+                      v-if="slot.row"
+                      role="listitem"
+                      :row="slot.row"
+                      :comparing="state.comparing"
+                      :show-logs-label="actionLabels?.showLogs"
+                      :hide-group-by="hideGroupBy"
+                      :value-labels="fieldValueLabels[slot.field]"
+                      :rescoring="
+                        staleFields.has(slot.field) ||
+                        (state.rescoringFields?.includes(slot.field) ?? false) ||
+                        (state.lazyFields?.includes(slot.field) ?? false)
+                      "
+                      :error="state.fieldErrors?.[slot.field] ?? null"
+                      :notes="sampleNotes"
+                      :paused="cancelled"
+                      @action="emit('action', $event)"
+                      @retry="analysis.rescoreField?.($event)"
+                      @set-kind="onSetKind"
+                      @load-bins="onLoadBins"
+                      @dismiss="onDismiss"
+                      @visible="onPanelVisible"
+                    />
+                    <DrilldownPanelShell
+                      v-else
+                      :field="slot.field"
+                      :title="
+                        slot.field === PATTERNS_FIELD ? t('drillDown.patterns') : raw(slot.field)
+                      "
+                      @visible="onPanelVisible"
+                    />
+                  </template>
                   <DrilldownPanelShell
-                    v-else
-                    :field="slot.field"
-                    :title="
-                      slot.field === PATTERNS_FIELD ? t('drillDown.patterns') : raw(slot.field)
-                    "
-                    @visible="onPanelVisible"
+                    v-for="shell in loadingShells"
+                    :key="shell.key"
+                    field=""
+                    :title="shell.title"
                   />
-                </template>
-                <DrilldownPanelShell
-                  v-for="shell in loadingShells"
-                  :key="shell.key"
-                  field=""
-                  :title="shell.title"
-                />
-              </div>
+                </div>
 
-              <div
-                v-if="hasMore"
-                ref="moreRef"
-                class="flex justify-center py-2"
-                data-test="logs-drilldown-show-more"
-              >
-                <!-- After Cancel query nothing loads on its own; the user asks for more. -->
-                <OButton
-                  v-if="cancelled"
-                  variant="outline"
-                  size="sm"
-                  data-test="logs-drilldown-load-more"
-                  @click="resumeLoading"
+                <div
+                  v-if="hasMore"
+                  ref="moreRef"
+                  class="flex justify-center py-2"
+                  data-test="logs-drilldown-show-more"
                 >
-                  {{ t("drillDown.loadMore") }}
-                </OButton>
-                <OSpinner v-else size="sm" instant />
-              </div>
-            </template>
+                  <!-- After Cancel query nothing loads on its own; the user asks for more. -->
+                  <OButton
+                    v-if="cancelled"
+                    variant="outline"
+                    size="sm"
+                    data-test="logs-drilldown-load-more"
+                    @click="resumeLoading"
+                  >
+                    {{ t("drillDown.loadMore") }}
+                  </OButton>
+                  <OSpinner v-else size="sm" instant />
+                </div>
+              </template>
 
-            <OEmptyState
-              v-if="showEmpty"
-              data-test="logs-drilldown-empty"
-              class="min-h-0 flex-1"
-              size="hero"
-              illustration="no-results"
-              :title="t('drillDown.noFields')"
-              hide-action
-            />
-          </OContent>
+              <OEmptyState
+                v-if="showEmpty"
+                data-test="logs-drilldown-empty"
+                class="min-h-0 flex-1"
+                size="hero"
+                illustration="no-results"
+                :title="t('drillDown.noFields')"
+                hide-action
+              />
+            </OContent>
+          </div>
         </div>
       </template>
     </OSplitter>
@@ -470,6 +478,8 @@ const props = defineProps<{
   /** Field-list width in percent, shared with the host page's own field list. */
   sidebarWidth?: number;
   actionLabels?: { showLogs?: I18nText };
+  /** The host can't group the search by a field, e.g. a Logs search over several streams. */
+  hideGroupBy?: boolean;
   /** Display names for raw values per field; filters keep the raw value. */
   valueLabels?: Record<string, Record<string, string>>;
   /** The page histogram's breakdown; the strip stacks by it and its legend picks the comparison. */
@@ -517,7 +527,7 @@ const SKELETON_CARDS = 3;
 const RETRY_KEY_STEP = 1_000_000;
 const RUN_DEBOUNCE_MS = 150;
 
-// Fields the user closed; they stay hidden until the stream changes.
+// Fields the user closed; they stay hidden until the next run.
 const dismissed = ref<Set<string>>(new Set());
 const visibleCount = ref(PAGE_SIZE);
 const rowsRef = ref<HTMLElement | null>(null);
@@ -628,7 +638,6 @@ const isIdLike = (row: DrillDownRow): boolean => {
   return top < NEAR_UNIQUE_SHARE;
 };
 
-// Checkboxes are filters: none checked shows every scored field by rank (paged), some checked shows exactly those.
 // The engine names coded values (value.label); Seen together pairs reuse those names.
 const fieldValueLabels = computed<Record<string, Record<string, string>>>(() => {
   const labels: Record<string, Record<string, string>> = {};
@@ -644,6 +653,7 @@ const fieldValueLabels = computed<Record<string, Record<string, string>>>(() => 
   return labels;
 });
 
+// Checkboxes are filters: none checked shows every scored field by rank (paged), some checked shows exactly those.
 const filterSet = computed(() => new Set(props.pinned));
 const filtering = computed(() => filterSet.value.size > 0);
 
@@ -1087,7 +1097,13 @@ const legendSelection = (field: string, value: string): DrillDownValueSelection 
     sql = NUMERIC_TYPE.test(type) ? `${column} IS NULL` : `(${column} IS NULL OR ${column} = '')`;
   }
   const shown = value === "" ? BREAKDOWN_EMPTY_LABEL : value;
-  return { kind: "value", field, value, sql, label: `${field} = ${shown}` };
+  return {
+    kind: "value",
+    field,
+    value,
+    sql,
+    label: t("drillDown.fieldEquals", { field, value: shown }),
+  };
 };
 
 const activeSeries = computed<string | null>(() => {
@@ -1299,7 +1315,6 @@ watch(
     sidebarOrder.value = [];
     heldRows.value = [];
     heldBuckets.value = [];
-    dismissed.value = new Set();
   },
 );
 

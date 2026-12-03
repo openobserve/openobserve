@@ -42,7 +42,7 @@ const router = createRouter({
 });
 
 describe("SearchBar — Drill down mode toggle", () => {
-  let wrapper: VueWrapper<any> | undefined;
+  let wrapper: VueWrapper<InstanceType<typeof SearchBar>> | undefined;
   const originalIsEnterprise = config.isEnterprise;
 
   // jsdom reports zero widths, which collapses the toggle group into the narrow-width dropdown.
@@ -75,12 +75,12 @@ describe("SearchBar — Drill down mode toggle", () => {
   afterEach(() => {
     wrapper?.unmount();
     wrapper = undefined;
-    (config as any).isEnterprise = originalIsEnterprise;
+    (config as { isEnterprise: string }).isEnterprise = originalIsEnterprise;
     vi.restoreAllMocks();
   });
 
   it("renders Drill down right after Visualize (build) and before Patterns", async () => {
-    (config as any).isEnterprise = "true";
+    (config as { isEnterprise: string }).isEnterprise = "true";
     wrapper = mountSearchBar(1600);
     await flushPromises();
 
@@ -91,7 +91,7 @@ describe("SearchBar — Drill down mode toggle", () => {
   });
 
   it("names every icon-only view toggle for screen readers and on hover, a locked one included", async () => {
-    (config as any).isEnterprise = "false";
+    (config as { isEnterprise: string }).isEnterprise = "false";
     wrapper = mountSearchBar(400);
     await flushPromises();
     expect(wrapper.vm.toolbarToggleIconOnly).toBe(true);
@@ -174,7 +174,7 @@ describe("SearchBar — Drill down mode toggle", () => {
   it.each(["traces", "metrics"])(
     "disables Patterns on a %s stream, which it cannot mine",
     async (streamType) => {
-      (config as any).isEnterprise = "true";
+      (config as { isEnterprise: string }).isEnterprise = "true";
       wrapper = mountSearchBar();
       wrapper.vm.searchObj.data.stream.streamType = streamType;
       await flushPromises();
@@ -187,7 +187,7 @@ describe("SearchBar — Drill down mode toggle", () => {
   );
 
   it("leaves the Patterns view when the stream switches to a traces stream", async () => {
-    (config as any).isEnterprise = "true";
+    (config as { isEnterprise: string }).isEnterprise = "true";
     wrapper = mountSearchBar();
     wrapper.vm.searchObj.data.stream.streamType = "logs";
     wrapper.vm.searchObj.meta.logsVisualizeToggle = "patterns";
@@ -200,7 +200,7 @@ describe("SearchBar — Drill down mode toggle", () => {
   });
 
   it("keeps Patterns enabled on a logs stream", async () => {
-    (config as any).isEnterprise = "true";
+    (config as { isEnterprise: string }).isEnterprise = "true";
     wrapper = mountSearchBar();
     wrapper.vm.searchObj.data.stream.streamType = "logs";
     await flushPromises();
@@ -212,7 +212,7 @@ describe("SearchBar — Drill down mode toggle", () => {
   });
 
   it("extracts patterns when switching from drill down to patterns", async () => {
-    (config as any).isEnterprise = "true";
+    (config as { isEnterprise: string }).isEnterprise = "true";
     wrapper = mountSearchBar();
     wrapper.vm.searchObj.meta.logsVisualizeToggle = "drilldown";
     await flushPromises();

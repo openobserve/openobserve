@@ -315,6 +315,8 @@ import {
 const props = defineProps<{
   row: DrillDownRow;
   comparing: boolean;
+  /** Group by opens Visualize, which can't chart a search over several streams. */
+  hideGroupBy?: boolean;
   /** Being scored again, e.g. after a chart-kind toggle. */
   rescoring?: boolean;
   /** Display names for raw values (e.g. OTel span kind numbers); filters keep the raw value. */
@@ -325,6 +327,8 @@ const props = defineProps<{
   error?: DrillDownErrorInfo | null;
   /** Extra info-tooltip lines, e.g. that the shares come from a sample. */
   notes?: I18nText[];
+  /** Stopped by Cancel query: a bins request is held, so the panel keeps its placeholder rather than reading as empty. */
+  paused?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -494,12 +498,16 @@ const valueActions = (value: DrillDownValue): EntryAction[] => {
       label: t("common.exclude"),
       run: () => act({ type: "exclude", field, raw: value.raw }),
     },
-    {
-      id: "value-group-by",
-      label: t("drillDown.groupBy"),
-      icon: "bar-chart",
-      run: () => act({ type: "groupBy", field }),
-    },
+    ...(props.hideGroupBy
+      ? []
+      : [
+          {
+            id: "value-group-by",
+            label: t("drillDown.groupBy"),
+            icon: "bar-chart" as const,
+            run: () => act({ type: "groupBy", field }),
+          },
+        ]),
     {
       id: "value-show-logs",
       label: props.showLogsLabel ?? t("drillDown.showLogs"),
@@ -585,11 +593,14 @@ const pointEntry = computed<Entry | null>(() =>
   pointIndex.value === null ? null : (entries.value[pointIndex.value] ?? null),
 );
 
-// rem keeps the anchor offset in the unit the layout uses; the chart reports pixels.
-const pointStyle = computed(() => ({
-  "--point-x": `${pointX.value / 16}rem`,
-  "--point-y": `${pointY.value / 16}rem`,
-}));
+// The chart reports pixels and the anchor sits in rem, so the live root font size converts them.
+const rootFontSize = (): number =>
+  parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+
+const pointStyle = computed(() => {
+  const root = rootFontSize();
+  return { "--point-x": `${pointX.value / root}rem`, "--point-y": `${pointY.value / root}rem` };
+});
 
 const openPoint = async (index: number, x: number, y: number) => {
   pointIndex.value = index;
@@ -703,7 +714,9 @@ const numericRows = (bins: DrillDownBin[]): SideRow[] => {
   return bins.map((bin) => {
     const text = binText(bin);
     // The converter keys bars by their label, so a repeat gets the exact edges.
-    const label = seen.has(text) ? raw(`${bin.from} – ${bin.to}`) : text;
+    const label = seen.has(text)
+      ? t("drillDown.binRange", { from: String(bin.from), to: String(bin.to) })
+      : text;
     seen.add(label);
     // Shares of rows that have the field, so a sparse field still draws a readable distribution.
     return {
@@ -735,6 +748,7 @@ const panelSchema = computed(() => {
     barWidth:
       props.row.kind === "numeric" && props.row.bins.length >= BIN_COUNT ? undefined : HBAR_WIDTH,
     hideTooltip: pointMenuOpen.value,
+    labels: sideRows.value.map((row) => row.label),
     sides: {
       baseline: t("drillDown.baseline"),
       selection: t("drillDown.selection"),
@@ -754,7 +768,7 @@ let observer: IntersectionObserver | null = null;
 
 const requestBins = () => {
   if (props.row.kind !== "numeric" || props.row.bins.length > 0 || props.row.binsLoading) return;
-  binsRequested.value = true;
+  if (!props.paused) binsRequested.value = true;
   emit("load-bins", props.row.field);
 };
 
@@ -772,10 +786,8 @@ onMounted(() => {
     setInView(true);
     return;
   }
-  observer = new IntersectionObserver(
-    (items) => setInView(items.some((item) => item.isIntersecting)),
-    // eslint-disable-next-line local/no-hardcoded-px -- IntersectionObserver rootMargin parses px/% only
-    { rootMargin: "0px", threshold: 0 },
+  observer = new IntersectionObserver((items) =>
+    setInView(items.some((item) => item.isIntersecting)),
   );
   observer.observe(rootRef.value);
 });
@@ -785,6 +797,14 @@ onBeforeUnmount(() => {
   observer?.disconnect();
   if (inView.value) emit("visible", props.row.field, false);
 });
+
+// Load more releases held requests; the engine drops a repeat of one already sent.
+watch(
+  () => props.paused,
+  (paused) => {
+    if (!paused && inView.value) requestBins();
+  },
+);
 
 // A re-run hands over a fresh row whose bins must load again.
 watch(

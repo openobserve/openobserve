@@ -96,8 +96,10 @@ export function streamSearch(
             histogramInterval ??= numberOr(results.histogram_interval, NaN) || null;
           }
           if (!Array.isArray(results.hits)) return;
-          // A streaming aggregate resends its whole result with every chunk, so the last one replaces the rest.
-          if (streamingAggs && frame.type === "search_response_hits") hits.length = 0;
+          // A streaming aggregate resends its whole result with every chunk, so the last non-empty one replaces the rest.
+          if (streamingAggs && frame.type === "search_response_hits" && results.hits.length > 0) {
+            hits.length = 0;
+          }
           if (hits.length < cap)
             hits.push(...results.hits.filter(isRecord).slice(0, cap - hits.length));
         },

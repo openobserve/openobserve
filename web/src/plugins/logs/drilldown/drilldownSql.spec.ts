@@ -430,17 +430,17 @@ describe("selectCandidateFields", () => {
 });
 
 describe("query builders", () => {
-  it("asks one side's top five values per field, NULLs named as main's Insights panels name them", () => {
+  it("asks one side's top five values per field, the NULL group marked apart from a stored '(no value)'", () => {
     expect(buildValuesSql("app", "host", "_timestamp", brushSides, "baseline")).toBe(
-      `SELECT COALESCE(CAST("host" AS VARCHAR), '(no value)') AS value, count("_timestamp") AS c FROM "app" ` +
+      `SELECT COALESCE(CAST("host" AS VARCHAR), '(no value)') AS value, "host" IS NULL AS nv, count("_timestamp") AS c FROM "app" ` +
         `WHERE (level = 'x') AND ("_timestamp" < 1 OR "_timestamp" > 2) GROUP BY "host" ORDER BY c DESC LIMIT 5`,
     );
   });
 
-  it("asks both sides' top values in one query, ranked like main's panels with each side total on every row", () => {
+  it("asks both sides' top values in one query, ranked by side share with each side total on every row", () => {
     const sql = buildValuesCompareSql("app", "host", "_timestamp", brushSides);
     const branch = (side: string, pred: string) =>
-      `SELECT COALESCE(CAST("host" AS VARCHAR), '(no value)') AS value, '${side}' AS series, count("_timestamp") AS c ` +
+      `SELECT COALESCE(CAST("host" AS VARCHAR), '(no value)') AS value, "host" IS NULL AS nv, '${side}' AS series, count("_timestamp") AS c ` +
       `FROM "app" WHERE (level = 'x') AND (${pred}) GROUP BY "host"`;
     expect(sql).toContain(
       `FROM (${branch("selection", '"_timestamp" >= 1 AND "_timestamp" <= 2')} UNION ALL ${branch(
@@ -448,11 +448,12 @@ describe("query builders", () => {
         '"_timestamp" < 1 OR "_timestamp" > 2',
       )}) AS u0`,
     );
-    expect(sql).toMatch(/^SELECT value, series, c, ns, nb FROM /);
+    expect(sql).toMatch(/^SELECT value, nv, series, c, ns, nb FROM /);
+    expect(sql).toContain("DENSE_RANK() OVER (ORDER BY mx DESC, value, nv)");
     expect(sql).toContain("SUM(CASE WHEN series = 'selection' THEN c ELSE 0 END) OVER () AS ns");
     expect(sql).toContain("SUM(CASE WHEN series = 'baseline' THEN c ELSE 0 END) OVER () AS nb");
     expect(sql).toContain(
-      "MAX(CAST(c AS DOUBLE) / NULLIF(CASE WHEN series = 'selection' THEN ns ELSE nb END, 0)) OVER (PARTITION BY value) AS mx",
+      "MAX(CAST(c AS DOUBLE) / NULLIF(CASE WHEN series = 'selection' THEN ns ELSE nb END, 0)) OVER (PARTITION BY value, nv) AS mx",
     );
     expect(sql).toMatch(/WHERE rk <= 5 ORDER BY c DESC$/);
     expect(sql.match(/ FROM "app" /g)).toHaveLength(2);
@@ -769,6 +770,10 @@ describe("fieldUnit", () => {
       "content_length",
       "body_length",
       "PayloadSize",
+      "size_bytes",
+      "body_bytes_sent",
+      "upstream_response_length",
+      "resource_transfer_size",
     ]) {
       expect(fieldUnit(name, "logs"), name).toBe("bytes");
     }
@@ -776,6 +781,19 @@ describe("fieldUnit", () => {
     expect(fieldUnit("latency_ms", "logs")).toBe("ms");
     expect(fieldUnit("retries", "logs")).toBeNull();
     expect(fieldUnit("lengthy", "logs")).toBeNull();
+  });
+
+  it("leaves counts and already-scaled sizes unitless", () => {
+    for (const name of [
+      "batch_size",
+      "queue_length",
+      "page_size",
+      "group_size",
+      "size_gb",
+      "memory_size_mb",
+    ]) {
+      expect(fieldUnit(name, "logs"), name).toBeNull();
+    }
   });
 });
 

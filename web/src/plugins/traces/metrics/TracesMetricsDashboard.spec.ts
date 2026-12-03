@@ -1366,6 +1366,51 @@ describe("TracesMetricsDashboard", () => {
       expect(stub().props("runKey")).toBe(runKey + 1);
     });
 
+    it("re-analyses a Spans search once, when its rows land, not on the previous rows", async () => {
+      const data = mockSearchObj.data as typeof mockSearchObj.data & {
+        queryResults?: { hits: Record<string, unknown>[] };
+      };
+      mockSearchObj.meta.searchMode = "spans";
+      data.queryResults = { hits: [{ span_id: "old" }] };
+      try {
+        await open();
+        const runKey = stub().props("runKey");
+
+        mockSearchObj.loading = true;
+        data.queryResults = { hits: [] };
+        await wrapper.vm.loadDashboard();
+        await flushPromises();
+        expect(stub().props("runKey")).toBe(runKey);
+        expect(stub().props("samples")).toEqual([{ span_id: "old" }]);
+
+        data.queryResults = { hits: [{ span_id: "new" }] };
+        mockSearchObj.loading = false;
+        await flushPromises();
+        expect(stub().props("runKey")).toBe(runKey + 1);
+        expect(stub().props("samples")).toEqual([{ span_id: "new" }]);
+      } finally {
+        mockSearchObj.loading = false;
+        mockSearchObj.meta.searchMode = "traces";
+        delete data.queryResults;
+      }
+    });
+
+    it("re-analyses a Spans search that answers within the same tick", async () => {
+      mockSearchObj.meta.searchMode = "spans";
+      try {
+        await open();
+        const runKey = stub().props("runKey");
+        mockSearchObj.loading = true;
+        const load = wrapper.vm.loadDashboard();
+        mockSearchObj.loading = false;
+        await load;
+        await flushPromises();
+        expect(stub().props("runKey")).toBe(runKey + 1);
+      } finally {
+        mockSearchObj.meta.searchMode = "traces";
+      }
+    });
+
     it.each(["Rate", "Errors"] as const)(
       "opens the tab on a %s brush's window, compared with the rest of the page range",
       async (title) => {
