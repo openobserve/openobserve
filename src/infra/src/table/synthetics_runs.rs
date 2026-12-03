@@ -456,6 +456,16 @@ pub async fn finalize_run<C: ConnectionTrait + TransactionTrait>(
     finalize(conn, run_id, Some(job_result), now_us).await
 }
 
+/// Finalizes a run whose jobs were inserted settled, as the stuck-run sweep does: no ack counts
+/// them, so the run result comes from the jobs.
+pub async fn finalize_settled_run<C: ConnectionTrait + TransactionTrait>(
+    conn: &C,
+    run_id: &str,
+    now_us: i64,
+) -> Result<Option<RunFinalized>, errors::Error> {
+    finalize(conn, run_id, None, now_us).await
+}
+
 /// Finalizes runs whose jobs all ended more than `grace_us` ago but whose finalization never
 /// committed.
 pub async fn finalize_stuck_runs<C: ConnectionTrait + TransactionTrait>(
@@ -2364,6 +2374,77 @@ mod tests {
         assert!(!extra_done.gap_retry);
         assert!(
             add_gap_retry_run(&db, &new_run, 2_000, MIN)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    // A script check refused at enqueue settles its jobs at insert, so no agent can lease them.
+    #[tokio::test]
+    async fn a_run_refused_at_enqueue_finalizes_as_a_config_error() {
+        let db = db().await;
+        insert_run(
+            &db,
+            InsertRunParams {
+                id: "refused",
+                synthetics_id: "mon-1",
+                org_id: "org1",
+                scheduled_ts: 1_000,
+                trigger_type: TRIGGER_SCHEDULE,
+                job_count: 2,
+                created_at: 1_000,
+            },
+        )
+        .await
+        .unwrap();
+        let settle = |location: &'static str| {
+            let db = &db;
+            async move {
+                let p = synthetics_jobs::EnqueueParams {
+                    synthetics_id: "mon-1",
+                    synthetics_name: "n",
+                    org_id: "org1",
+                    location,
+                    env: None,
+                    pool: "p",
+                    scheduled_ts: 1_000,
+                    valid_until: 1_000 + MIN,
+                    run_id: "refused",
+                    browser_devices: None,
+                    steps_configured: 1,
+                    metadata: "{}",
+                    runtime: Some("playwright-test"),
+                };
+                let result = r#"{"error_source":"config","status_reason":"config_script_refused"}"#;
+                synthetics_jobs::enqueue_settled(db, p, result, 1_100)
+                    .await
+                    .unwrap()
+            }
+        };
+        assert!(settle("a").await.is_some());
+        assert!(settle("b").await.is_some());
+        assert!(
+            settle("a").await.is_none(),
+            "a held slot is not settled twice"
+        );
+        let pending = jobs::Entity::find()
+            .filter(jobs::Column::Status.lt(2))
+            .all(&db)
+            .await
+            .unwrap();
+        assert!(pending.is_empty(), "nothing is left for a lease");
+
+        let done = finalize_settled_run(&db, "refused", 1_200)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.run_class, RunClass::Misconfigured);
+        assert_eq!(done.job_count, 2);
+        let (streaks, _) = check_row(&db).await;
+        assert_eq!(streaks.run_class, RunClass::Misconfigured.to_db());
+        assert!(
+            finalize_settled_run(&db, "refused", 1_300)
                 .await
                 .unwrap()
                 .is_none()

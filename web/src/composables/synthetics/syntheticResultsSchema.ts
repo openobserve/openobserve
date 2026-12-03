@@ -209,7 +209,7 @@ export interface SyntheticRunDetail extends SyntheticRun {
   network: NetworkStats | null;
   webVitals: WebVitals | null;
   traceKey: string | null;
-  /** Present only on a Playwright script run (`runtime = "playwright-test"`). */
+  /** Present only on a Playwright script run (`check_runtime = "playwright-test"`). */
   script: ScriptRunInfo | null;
 }
 
@@ -1784,7 +1784,7 @@ const RUN_DETAIL_COLUMNS: { field: string; alias: string; fallback: string }[] =
   { field: "start_load", alias: "start_load", fallback: "''" },
   // Playwright script runs only (contract section 8). Absent on a stream that has
   // never held a script result, so each falls back to a literal.
-  { field: "runtime", alias: "runtime", fallback: "''" },
+  { field: "check_runtime", alias: "check_runtime", fallback: "''" },
   { field: "runner_version", alias: "runner_version", fallback: "''" },
   { field: "script_sha256", alias: "script_sha256", fallback: "''" },
   { field: "script_updated_at", alias: "script_updated_at", fallback: "0" },
@@ -2364,8 +2364,9 @@ const SCRIPT_RUNTIME = "playwright-test";
 
 /** A run is a script run when it says so, or when its rows are test and step rows. */
 function mapScriptRunInfo(rawHit: Record<string, unknown>, rows: any[]): ScriptRunInfo | null {
+  // `runtime` stays "agent" on a script row; the probe marks the script in `check_runtime`.
   const isScript =
-    str(rawHit.runtime) === SCRIPT_RUNTIME ||
+    str(rawHit.check_runtime) === SCRIPT_RUNTIME ||
     rows.some((r) => r?.kind === "test" || r?.kind === "step");
   if (!isScript) return null;
   const withheld = rawHit.artifacts_withheld;

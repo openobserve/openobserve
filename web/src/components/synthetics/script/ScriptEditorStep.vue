@@ -56,8 +56,8 @@ const props = defineProps<{
   chosenLocations: SyntheticsLocation[];
   /** The current probe release, shown before a location is chosen. */
   releaseVersion: string;
-  /** The source as last saved, so an edit of a signed script reads as needing a new signature. */
-  savedSource?: string | null;
+  /** A signed input changed since the signature was set, so the agent would refuse it. */
+  signatureStale?: boolean;
   /** Shown under the file name after a failed save. */
   filenameError?: string;
   sourceError?: string;
@@ -99,7 +99,7 @@ const signatureRequired = computed(() => props.chosenLocations.some(locationRequ
 type SignatureState = "signed" | "unsigned" | "stale";
 const signatureState = computed<SignatureState>(() => {
   if (!props.script.signature) return "unsigned";
-  if (props.savedSource != null && props.savedSource !== props.script.source) return "stale";
+  if (props.signatureStale) return "stale";
   return "signed";
 });
 const signatureLabel = computed(() => {

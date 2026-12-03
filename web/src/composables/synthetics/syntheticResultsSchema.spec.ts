@@ -2048,7 +2048,8 @@ describe("Playwright script runs (AC 25, 69)", () => {
     const detail = mapRunDetail({
       ts: 1,
       status: "failed",
-      runtime: "playwright-test",
+      check_runtime: "playwright-test",
+      runtime: "agent",
       runner_version: "1.62.1",
       script_sha256: "abc",
       stdout: "out",
@@ -2070,6 +2071,22 @@ describe("Playwright script runs (AC 25, 69)", () => {
     });
     expect((detail?.lastAttemptSteps[0] as any).outcome).toBe("unexpected");
     expect(mapRunDetail({ ts: 1, status: "passed" })?.script).toBeNull();
+  });
+
+  it("keeps the script output of a probe row with no test rows, such as a syntax error", () => {
+    expect(buildRunDetailSql("chk", "r", "e", new Set(["run_id"]))).toContain(
+      "'' as check_runtime",
+    );
+    const detail = mapRunDetail({
+      ts: 1,
+      status: "error",
+      check_runtime: "playwright-test",
+      runtime: "agent",
+      stderr: "SyntaxError: Unexpected token",
+      last_attempt_steps: "[]",
+    });
+    expect(detail?.script?.stderr).toBe("SyntaxError: Unexpected token");
+    expect(mapRunDetail({ ts: 1, status: "error", runtime: "agent" })?.script).toBeNull();
   });
 
   it("reads artifacts_withheld as an array of {kind, reason, detail} and tolerates old shapes", () => {

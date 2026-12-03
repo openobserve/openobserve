@@ -43,9 +43,13 @@ import config from "@/aws-exports";
 import {
   emptyScript,
   isScriptCheck,
+  nextSignatureBaseline,
+  recordedBrowserLocations,
   RUNTIME_PLAYWRIGHT_TEST,
   scriptEligibleLocations,
+  signatureIsStale,
   validateScriptForSave,
+  type SignatureBaseline,
 } from "@/utils/synthetics/playwrightScript";
 import ScriptModeChoice, {
   type CheckMode,
@@ -380,7 +384,9 @@ watch(incognitoAllowed, (val, old) => {
 });
 
 // Server-driven lists fetched once here and threaded down to CheckConfigure.
-const locations = ref<SyntheticsLocation[]>([]);
+/** Every enabled location; each mode filters it for what it can run. */
+const allLocations = ref<SyntheticsLocation[]>([]);
+const locations = computed(() => recordedBrowserLocations(allLocations.value));
 const locationsLoading = ref(false);
 /** The `scripts` block of GET /locations: server flag, Q1 permission, probe release. */
 const scriptsInfo = ref<SyntheticsScriptsInfo | null>(null);
@@ -438,7 +444,7 @@ const agentSetupLocationName = ref<string | null>(null);
 async function openAgentSetup(locationId?: string) {
   agentSetupLocationId.value = locationId ?? null;
   agentSetupLocationName.value = locationId
-    ? (locations.value.find((l) => l.id === locationId)?.label ?? null)
+    ? (allLocations.value.find((l) => l.id === locationId)?.label ?? null)
     : null;
   showAgentSetup.value = true;
   if (agentSetup.value) return;
@@ -455,15 +461,8 @@ async function fetchLocations() {
   try {
     const res = await syntheticsService.getLocations(orgIdForWrites.value);
     const data = res.data ?? {};
-    // Public browser locations (Lambda) plus private locations whose agents
-    // advertise `browser` (self-hosted browser agent). A protocol-only private
-    // location is excluded — it can't run browser checks.
-    locations.value = ((data.locations ?? []) as SyntheticsLocation[]).filter(
-      (l) =>
-        l.enabled !== false &&
-        (l.kind !== "private" ||
-          (l.types ?? []).includes("browser") ||
-          (l.types ?? []).includes("browser-script")),
+    allLocations.value = ((data.locations ?? []) as SyntheticsLocation[]).filter(
+      (l) => l.enabled !== false,
     );
     scriptsInfo.value = (data.scripts ?? null) as SyntheticsScriptsInfo | null;
     browsers.value = (data.browsers ?? []) as string[];
@@ -471,7 +470,7 @@ async function fetchLocations() {
   } catch (err: any) {
     // A 403 means the endpoint isn't available on this build; fall back to
     // empty silently for those, and only surface real failures.
-    locations.value = [];
+    allLocations.value = [];
     browsers.value = [];
     devices.value = [];
     scriptsInfo.value = null;
@@ -698,11 +697,20 @@ const scriptReadOnly = computed(
   () => isScriptMode.value && (!canAuthorScripts.value || !scriptsEnabled.value),
 );
 const scriptRelease = computed(() => scriptsInfo.value?.runner_version ?? "");
-const scriptLocations = computed(() => scriptEligibleLocations(locations.value));
+const scriptLocations = computed(() => scriptEligibleLocations(allLocations.value));
 const chosenScriptLocations = computed(() =>
   scriptLocations.value.filter((l) => check.value.locations.includes(l.id)),
 );
 const scriptErrors = ref<{ filename?: string; source?: string; grep?: string }>({});
+const signatureBaseline = ref<SignatureBaseline | null>(null);
+watch(
+  () => check.value.script?.signature ?? null,
+  () => {
+    signatureBaseline.value = nextSignatureBaseline(signatureBaseline.value, check.value);
+  },
+  { immediate: true },
+);
+const signatureStale = computed(() => signatureIsStale(signatureBaseline.value, check.value));
 
 function setCheckMode(mode: CheckMode) {
   if (props.editId) return;
@@ -1297,6 +1305,10 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
   const submittedTemplate = check.value.template ?? null;
   // The payload drops the template without a destination; read now, the user can edit during the save.
   const sentNullTemplate = !check.value.notifications?.destinations?.length;
+  // The agent refuses every run of a broken signature, so the check does not keep it.
+  if (signatureStale.value && check.value.script) {
+    check.value = { ...check.value, script: { ...check.value.script, signature: null } };
+  }
   try {
     const payload = {
       ...apiPayload.value,
@@ -2464,7 +2476,7 @@ function onClearResults() {
                     :read-only="scriptReadOnly"
                     :chosen-locations="chosenScriptLocations"
                     :release-version="scriptRelease"
-                    :saved-source="savedCheck?.script?.source ?? null"
+                    :signature-stale="signatureStale"
                     :filename-error="scriptErrors.filename"
                     :source-error="scriptErrors.source"
                     class="min-h-0 flex-1"

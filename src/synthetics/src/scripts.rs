@@ -21,6 +21,7 @@ use std::{collections::BTreeSet, sync::OnceLock};
 use config::meta::{
     synthetics::Synthetic,
     synthetics_script::{self as script, ScriptRevision},
+    synthetics_variables::normalize_variable_name,
 };
 use infra::table::{
     entity::synthetics_jobs::Model as JobModel, synthetics_agents, synthetics_environments,
@@ -191,6 +192,58 @@ pub fn secrets_in_scope(
         .collect()
 }
 
+/// The name of a secret over 4 KiB that would reach the script of `check` (design section 9):
+/// save refuses it, and resolve checks again for a value changed since.
+pub async fn oversized_script_secret(check: &Synthetic) -> anyhow::Result<Option<String>> {
+    let Some(source) = script::script_of(&check.config) else {
+        return Ok(None);
+    };
+    let names: BTreeSet<String> = script::script_input_names(&check.target, &source)
+        .into_iter()
+        .collect();
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let mut sizes: Vec<(String, usize)> = check
+        .variables
+        .iter()
+        .filter(|v| v.secure && names.contains(&v.name))
+        .map(|v| (v.name.clone(), v.value.len()))
+        .collect();
+    let conn = infra::db::get_orm_client_ro().await;
+    let names: Vec<String> = names.into_iter().collect();
+    let rows: Vec<_> = synthetics_variables::list_named(conn, &check.org_id, &names)
+        .await?
+        .into_iter()
+        .filter(|row| row.kind == synthetics_variables::KIND_SECRET && !row.value.is_empty())
+        .collect();
+    if !rows.is_empty() {
+        let envs = synthetics_environments::list(conn, &check.org_id).await?;
+        let envs: Vec<(&str, &str, bool)> = envs
+            .iter()
+            .map(|e| (e.id.as_str(), e.name.as_str(), e.is_global))
+            .collect();
+        let dek = crate::service::crypto::synthetics_dek(&check.org_id).await?;
+        for row in &rows {
+            let pair = [(row.name.clone(), row.env.clone())];
+            if secrets_in_scope(pair, &envs, &check.environments).is_empty() {
+                continue;
+            }
+            let value = crate::service::crypto::decrypt_secret(&dek, &row.value)?;
+            sizes.push((row.name.clone(), value.len()));
+        }
+    }
+    Ok(first_oversized(sizes))
+}
+
+/// The first name whose value is over the 4 KiB a script may receive.
+pub fn first_oversized(sizes: impl IntoIterator<Item = (String, usize)>) -> Option<String> {
+    sizes
+        .into_iter()
+        .find(|(_, len)| *len > script::MAX_SCRIPT_SECRET_BYTES)
+        .map(|(name, _)| name)
+}
+
 /// Why `user` may not expose the secrets of this script check, or `None`. Global reads are open,
 /// as in the environment list; every other environment that holds one needs its GET.
 pub async fn secret_access_refusal(
@@ -260,6 +313,31 @@ pub async fn holder_refusal(
 pub async fn script_input_names_of_org(org: &str) -> anyhow::Result<BTreeSet<String>> {
     let conn = infra::db::get_orm_client_ro().await;
     Ok(infra::table::synthetics_checks::script_input_names(conn, org).await?)
+}
+
+/// Names compare as the store keeps them, so " SHOP_URL " is the input `SHOP_URL`.
+pub fn touches_script_input(inputs: &BTreeSet<String>, names: &[&str]) -> bool {
+    names
+        .iter()
+        .any(|name| inputs.contains(&normalize_variable_name(name)))
+}
+
+/// Why `user` may not write variables by these names, or `None`: a script input needs Q1
+/// (design section 6, rule 6) on every path into the variable service.
+pub async fn script_input_write_refusal<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    names: &[&str],
+    user: Option<&str>,
+) -> anyhow::Result<Option<&'static str>> {
+    let inputs = infra::table::synthetics_checks::script_input_names(conn, org).await?;
+    if !touches_script_input(&inputs, names) {
+        return Ok(None);
+    }
+    match user {
+        Some(user) if script_author_allowed(org, user).await => Ok(None),
+        _ => Ok(Some(script::ERR_NO_PERMISSION)),
+    }
 }
 
 /// Deletes every artifact of a script check, after the check is gone.
@@ -478,5 +556,53 @@ mod tests {
     #[tokio::test]
     async fn an_unstamped_editor_is_refused() {
         assert!(!script_author_allowed("o", "").await);
+    }
+
+    // AC 85: save refuses a secret over 4 KiB that reaches the script; 4 KiB itself passes.
+    #[test]
+    fn save_finds_a_secret_over_4_kib() {
+        let max = script::MAX_SCRIPT_SECRET_BYTES;
+        let ok = vec![("A".to_string(), max), ("B".to_string(), 1)];
+        assert_eq!(first_oversized(ok), None);
+        let over = vec![("A".to_string(), max), ("BIG".to_string(), max + 1)];
+        assert_eq!(first_oversized(over).as_deref(), Some("BIG"));
+    }
+
+    // Design section 6, rule 6: a padded name is the input it is stored as, on every write path.
+    #[tokio::test]
+    async fn a_padded_name_is_still_a_script_input() {
+        use sea_orm::ConnectionTrait;
+
+        let inputs = BTreeSet::from(["SHOP_URL".to_string()]);
+        assert!(touches_script_input(&inputs, &[" SHOP_URL "]));
+        assert!(!touches_script_input(&inputs, &["OTHER"]));
+
+        let db = crate::service::composition::tests::db_with_synthetics_defaults().await;
+        db.execute_unprepared(
+            r#"INSERT INTO synthetics (id, org_id, folder_id, name, synthetics_type, target, tags,
+                config, frequency, locations, destinations, settings, created_at, updated_at)
+               VALUES ('c1', 'o', 'f', 'c', 'browser', 'https://shop.test', '[]',
+                '{"runtime":"playwright-test","script":{"filename":"a.spec.ts","source":"x","env":["SHOP_URL"]}}',
+                '{}', '[]', '[]', '{}', 0, 0)"#,
+        )
+        .await
+        .unwrap();
+        let refusal = |names: &'static [&'static str], user: Option<&'static str>| {
+            let db = &db;
+            async move {
+                script_input_write_refusal(db, "o", names, user)
+                    .await
+                    .unwrap()
+            }
+        };
+        assert_eq!(
+            refusal(&[" SHOP_URL "], None).await,
+            Some(script::ERR_NO_PERMISSION)
+        );
+        assert_eq!(
+            refusal(&[" SHOP_URL "], Some("")).await,
+            Some(script::ERR_NO_PERMISSION)
+        );
+        assert_eq!(refusal(&["OTHER"], None).await, None);
     }
 }

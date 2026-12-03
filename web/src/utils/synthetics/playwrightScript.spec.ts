@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import type { SyntheticsLocation } from "@/types/synthetics";
+import type { BrowserCheck, SyntheticsLocation } from "@/types/synthetics";
 import {
   agentCanBeApproved,
   agentScriptsState,
@@ -28,13 +28,16 @@ import {
   isScriptRowFailure,
   locationRequiresSignature,
   locationScriptState,
+  nextSignatureBaseline,
   parseErrorLocation,
+  recordedBrowserLocations,
   rowScreenshotKey,
   runnerVersions,
   scriptByteSize,
   scriptChangedSinceRun,
   scriptEligibleLocations,
   scriptRowLabel,
+  signatureIsStale,
   SCRIPT_MAX_BYTES,
   validateScriptUpload,
   type ScriptRowRaw,
@@ -99,6 +102,17 @@ describe("script locations (AC 64, 67, 72)", () => {
 
   it("lists only enabled private locations", () => {
     expect(scriptEligibleLocations(list).map((l) => l.id)).toEqual(["on", "waiting", "unknown"]);
+  });
+
+  it("keeps a private location with no live browser agent for scripts, not for recording", () => {
+    const fresh = [
+      loc({ id: "pub", kind: "public" } as any),
+      loc({ id: "new" }),
+      loc({ id: "browser", types: ["browser"] } as any),
+      loc({ id: "proto", types: ["http"] } as any),
+    ];
+    expect(scriptEligibleLocations(fresh).map((l) => l.id)).toEqual(["new", "browser", "proto"]);
+    expect(recordedBrowserLocations(fresh).map((l) => l.id)).toEqual(["pub", "browser"]);
   });
 
   it("shows Scripts on only with an approved live script agent", () => {
@@ -279,5 +293,45 @@ describe("script save checks (AC 70)", () => {
         signed_revision: null,
       }),
     ).toEqual({});
+  });
+});
+
+describe("script signature state (AC 82)", () => {
+  const signed = {
+    url: "https://shop.test",
+    retries: 1,
+    script: {
+      filename: "a.spec.ts",
+      source: "test()",
+      grep: null,
+      env: ["B", "A"],
+      signature: "sig-1",
+      signed_revision: 3,
+    },
+  } as unknown as BrowserCheck;
+
+  it("stays signed until a signed input changes, also across a save", () => {
+    const base = nextSignatureBaseline(null, signed);
+    expect(signatureIsStale(base, signed)).toBe(false);
+    const reordered = { ...signed, script: { ...signed.script!, env: ["A", "B"] } };
+    expect(signatureIsStale(base, reordered)).toBe(false);
+    const edited = { ...signed, script: { ...signed.script!, source: "test(1)" } };
+    expect(signatureIsStale(nextSignatureBaseline(base, edited), edited)).toBe(true);
+    for (const change of [{ url: "https://evil.test" }, { retries: 2 }]) {
+      expect(signatureIsStale(base, { ...signed, ...change })).toBe(true);
+    }
+  });
+
+  it("takes a new signature as covering the inputs of that moment", () => {
+    const base = nextSignatureBaseline(null, signed);
+    const resigned = {
+      ...signed,
+      url: "https://new.test",
+      script: { ...signed.script!, signature: "sig-2" },
+    };
+    const next = nextSignatureBaseline(base, resigned);
+    expect(signatureIsStale(next, resigned)).toBe(false);
+    const unsigned = { ...signed, script: { ...signed.script!, signature: null } };
+    expect(nextSignatureBaseline(next, unsigned)).toBeNull();
   });
 });

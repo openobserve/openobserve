@@ -2876,7 +2876,7 @@ async fn deliver_store_refs(
     // Ref text that reached no slot above must never travel to the runner as a literal.
     let leftover = env_inject.values().any(|v| has_secret_ref(v))
         || has_secret_ref(&synthetic.target)
-        || has_secret_ref(&synthetic.config.to_string());
+        || has_secret_ref(&ref_scanned_config(&synthetic.config));
     if leftover {
         return Err(refused(SecretErrorCode::SecretUnbound));
     }
@@ -2885,6 +2885,18 @@ async fn deliver_store_refs(
         secret_ids,
         values,
     })
+}
+
+/// The config text the leftover-ref check reads: a script's own text is literal, as at save.
+fn ref_scanned_config(config: &serde_json::Value) -> String {
+    if !config::meta::synthetics_script::is_script_config(config) {
+        return config.to_string();
+    }
+    let mut config = config.clone();
+    if let Some(script) = config.get_mut("script").and_then(|s| s.as_object_mut()) {
+        script.retain(|key, _| key == "env");
+    }
+    config.to_string()
 }
 
 /// Runs the resolver over the signed save form; the outer error is infrastructure, the inner one
@@ -7047,5 +7059,18 @@ mod script_tests {
             .collect();
         let names = secret_names_of(&check, &["SHOP_PASS".into(), "GONE".into()], &env);
         assert_eq!(names, vec!["LOCAL_SECRET", "SHOP_PASS"]);
+    }
+
+    // Resolve reads script text as literal, as save does: only `env` stays in the ref check.
+    #[test]
+    fn the_leftover_ref_check_skips_script_text() {
+        let script = serde_json::json!({"filename": "a.spec.ts", "env": ["SHOP_URL"],
+            "source": "fill('{{secrets.PASS}}')", "grep": "{{secrets.PASS}}"});
+        let cfg = serde_json::json!({"runtime": "playwright-test", "script": script});
+        let text = ref_scanned_config(&cfg);
+        assert!(!has_secret_ref(&text));
+        assert!(text.contains("SHOP_URL"));
+        let recorded = serde_json::json!({"script": script});
+        assert!(has_secret_ref(&ref_scanned_config(&recorded)));
     }
 }

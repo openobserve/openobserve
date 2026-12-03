@@ -1327,7 +1327,13 @@ fn scan_snapshot(
 ) -> Result<(), SecretErrorCode> {
     match value {
         Value::Object(object) => {
+            // Script text is the customer's code, so `{{secrets.X}}` in it is literal (design §6).
+            let opaque_script = pointer == "/config/script"
+                && config::meta::synthetics_script::is_script_config(&snapshot.config);
             for (key, value) in object {
+                if opaque_script && key != "env" {
+                    continue;
+                }
                 if grammar::has_secret_ref(key) {
                     return Err(SecretErrorCode::RefNotAllowedInField);
                 }
@@ -2958,6 +2964,33 @@ mod tests {
             TemplatedAuthorityRefused
         );
         check.cookies[0].domain = "{{secrets.HOST}}".into();
+        assert_eq!(
+            super::inspect_check_refs(&check).unwrap_err().code,
+            RefNotAllowedInField
+        );
+    }
+
+    // The source of a script check is opaque to the reference scan, at save and at resolve.
+    #[test]
+    fn script_source_is_not_scanned_for_secret_refs() {
+        use config::meta::secret_store::SecretErrorCode::RefNotAllowedInField;
+        use serde_json::json;
+
+        let script = json!({
+            "filename": "a.spec.ts",
+            "source": "await page.fill('#p', '{{secrets.PASS}}');",
+            "grep": "{{secrets.PASS}}",
+            "env": ["SHOP_URL"],
+        });
+        let mut check = Synthetic {
+            check_type: SyntheticType::Browser,
+            target: "https://example.test".into(),
+            config: json!({"runtime": "playwright-test", "script": script}),
+            ..Default::default()
+        };
+        let slots = super::inspect_check_refs(&check).unwrap();
+        assert!(slots.refs.is_empty());
+        check.config = json!({"script": script});
         assert_eq!(
             super::inspect_check_refs(&check).unwrap_err().code,
             RefNotAllowedInField

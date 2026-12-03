@@ -762,7 +762,19 @@ async fn stream_artifact(org_id: &str, synthetics_id: &str, key: &str) -> Respon
     match infra::storage::get_bytes("default", key).await {
         Ok(bytes) => {
             use axum::http::header;
-            let content_type = artifact_content_type(key, &bytes);
+            let Some(content_type) = artifact_content_type(key, &bytes) else {
+                tracing::warn!(
+                    org_id,
+                    synthetics_id,
+                    key,
+                    "[synthetics] artifact refused: its bytes do not match its type"
+                );
+                return MetaHttpResponse::error(
+                    StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
+                    "the artifact is not the type its name says",
+                )
+                .into_response();
+            };
             let name = key
                 .rsplit('/')
                 .next()
@@ -789,17 +801,17 @@ async fn stream_artifact(org_id: &str, synthetics_id: &str, key: &str) -> Respon
     }
 }
 
-/// The served type follows the bytes, not the key: an agent-written file that is not the PNG or
-/// ZIP its name claims goes out as opaque bytes (design section 9).
-fn artifact_content_type(key: &str, bytes: &[u8]) -> &'static str {
+/// The served type follows the bytes: a PNG or ZIP key whose bytes are not that type is `None`,
+/// and the proxy refuses it (design section 9).
+fn artifact_content_type(key: &str, bytes: &[u8]) -> Option<&'static str> {
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
     const ZIP: &[u8] = b"PK\x03\x04";
-    if key.ends_with(".png") && bytes.starts_with(PNG) {
-        "image/png"
-    } else if key.ends_with(".zip") && bytes.starts_with(ZIP) {
-        "application/zip"
+    if key.ends_with(".png") {
+        bytes.starts_with(PNG).then_some("image/png")
+    } else if key.ends_with(".zip") {
+        bytes.starts_with(ZIP).then_some("application/zip")
     } else {
-        "application/octet-stream"
+        Some("application/octet-stream")
     }
 }
 
@@ -819,6 +831,7 @@ fn artifact_content_type(key: &str, bytes: &[u8]) -> &'static str {
     ),
     responses(
         (status = 200, description = "PNG screenshot for a `.png` key, a ZIP trace for any other key", content((inline(ArtifactBytes) = "image/png"), (inline(ArtifactBytes) = "application/zip"))),
+        (status = 422, description = "A `.png` or `.zip` key whose bytes are not that type"),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "get"})),
@@ -4364,18 +4377,19 @@ mod script_artifact_tests {
     #[test]
     fn artifact_type_follows_magic_bytes() {
         let png = b"\x89PNG\r\n\x1a\nrest";
-        assert_eq!(super::artifact_content_type("a/s.png", png), "image/png");
         assert_eq!(
-            super::artifact_content_type("a/s.png", b"<html>"),
-            "application/octet-stream"
+            super::artifact_content_type("a/s.png", png),
+            Some("image/png")
         );
+        assert_eq!(super::artifact_content_type("a/s.png", b"<html>"), None);
         assert_eq!(
             super::artifact_content_type("a/t.zip", b"PK\x03\x04x"),
-            "application/zip"
+            Some("application/zip")
         );
+        assert_eq!(super::artifact_content_type("a/t.zip", png), None);
         assert_eq!(
-            super::artifact_content_type("a/t.zip", png),
-            "application/octet-stream"
+            super::artifact_content_type("a/evidence.json", b"{}"),
+            Some("application/octet-stream")
         );
     }
 }

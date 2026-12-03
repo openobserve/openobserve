@@ -1405,6 +1405,16 @@ where
     C: ConnectionTrait + TransactionTrait,
     W: for<'t> Fn(&'t DatabaseTransaction, &'t &'a ()) -> WriteFuture<'t, T> + Sync,
 {
+    if let Some(refusal) = crate::scripts::script_input_write_refusal(
+        conn,
+        consumers.org,
+        consumers.names,
+        actor.map(|a| a.user_id),
+    )
+    .await?
+    {
+        anyhow::bail!(refusal);
+    }
     for _ in 0..2 {
         let ids = variable_consumer_ids(conn, consumers).await?;
         let required = required_variable_uses(conn, consumers.org, &ids).await?;

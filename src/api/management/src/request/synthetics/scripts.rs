@@ -70,15 +70,23 @@ pub(super) async fn guard_script_save(
     guard_person_with_q1(org_id, user_id, headers).await?;
     let mut check = check.clone();
     check.org_id = org_id.to_string();
-    match openobserve_synthetics::scripts::secret_access_refusal(&check, user_id).await {
+    let failed = |e: anyhow::Error| {
+        tracing::error!("[synthetics] script secret check: {e}");
+        MetaHttpResponse::internal_error("script secret check failed")
+    };
+    if let Some(msg) = openobserve_synthetics::scripts::secret_access_refusal(&check, user_id)
+        .await
+        .map_err(failed)?
+    {
+        return Err(MetaHttpResponse::forbidden(msg));
+    }
+    match openobserve_synthetics::scripts::oversized_script_secret(&check).await {
         Ok(None) => Ok(()),
-        Ok(Some(msg)) => Err(MetaHttpResponse::forbidden(msg)),
-        Err(e) => {
-            tracing::error!("[synthetics] script secret check: {e}");
-            Err(MetaHttpResponse::internal_error(
-                "script secret check failed",
-            ))
-        }
+        Ok(Some(name)) => Err(MetaHttpResponse::bad_request(format!(
+            "{} ({name})",
+            script::ERR_SECRET_TOO_LONG
+        ))),
+        Err(e) => Err(failed(e)),
     }
 }
 
@@ -115,7 +123,7 @@ pub(super) async fn guard_script_input(
             ));
         }
     };
-    if names.iter().any(|n| inputs.contains(*n)) {
+    if openobserve_synthetics::scripts::touches_script_input(&inputs, names) {
         guard_person_with_q1(org_id, user_id, headers).await?;
     }
     Ok(())

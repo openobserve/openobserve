@@ -84,6 +84,49 @@ export function emptyScript(filename = "checkout.spec.ts"): BrowserScript {
   };
 }
 
+/** The signature and the signed inputs it was set with, to tell when an edit breaks it. */
+export interface SignatureBaseline {
+  signature: string;
+  inputs: string;
+}
+
+/** The inputs a script signature covers that the form can change (design section 7). */
+export function signedInputsKey(check: BrowserCheck): string {
+  const s = check.script;
+  return JSON.stringify([
+    s?.filename ?? null,
+    s?.signed_revision ?? null,
+    s?.source ?? null,
+    [...(s?.env ?? [])].sort(),
+    check.url,
+    s?.grep ?? null,
+    check.browserDevices ?? null,
+    check.browserConfigExtras?.timeout_ms ?? null,
+    check.browserConfigExtras?.journey_budget_ms ?? null,
+    check.retries ?? null,
+    check.waitBeforeRetrySecs ?? null,
+  ]);
+}
+
+/** A new signature takes the inputs of that moment; the same one keeps them, also over a save. */
+export function nextSignatureBaseline(
+  prev: SignatureBaseline | null,
+  check: BrowserCheck,
+): SignatureBaseline | null {
+  const signature = check.script?.signature;
+  if (!signature) return null;
+  if (prev?.signature === signature) return prev;
+  return { signature, inputs: signedInputsKey(check) };
+}
+
+export function signatureIsStale(baseline: SignatureBaseline | null, check: BrowserCheck): boolean {
+  return (
+    !!baseline &&
+    baseline.signature === check.script?.signature &&
+    baseline.inputs !== signedInputsKey(check)
+  );
+}
+
 /** UTF-8 size, because the server limit counts bytes, not characters. */
 export function scriptByteSize(source: string): number {
   return new TextEncoder().encode(source).length;
@@ -137,6 +180,18 @@ export type LocationScriptState = "scripts-on" | "no-script-agent" | "unknown";
 /** Only private, enabled locations can run a script check. */
 export function scriptEligibleLocations(locations: SyntheticsLocation[]): SyntheticsLocation[] {
   return locations.filter((l) => l.kind === "private" && l.enabled !== false);
+}
+
+/** Public locations, and private ones whose live agents run a browser. Script mode keeps every
+ * enabled private location instead, also one with no live agent yet. */
+export function recordedBrowserLocations(locations: SyntheticsLocation[]): SyntheticsLocation[] {
+  return locations.filter(
+    (l) =>
+      l.enabled !== false &&
+      (l.kind !== "private" ||
+        (l.types ?? []).includes("browser") ||
+        (l.types ?? []).includes("browser-script")),
+  );
 }
 
 /** Counts only approved live agents, so a waiting agent never reads as "Scripts on". */

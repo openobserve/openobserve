@@ -179,6 +179,14 @@ describe("ScriptEditorStep", () => {
     expect(text).toContain('"locations":"Tokyo"');
   });
 
+  it("reads a signature as stale when the parent says a signed input changed", () => {
+    const script = { ...emptyScript(), source: "test()", signature: "sig" };
+    const badge = (w: ReturnType<typeof mountStep>) =>
+      w.find('[data-test="synthetics-script-signature-badge"]').text();
+    expect(badge(mountStep({ script }))).toContain("signatureSigned");
+    expect(badge(mountStep({ script, signatureStale: true }))).toContain("signatureStale");
+  });
+
   it("warns that a signed-only location needs a new signature and explains signing", () => {
     const w = mountStep({ chosenLocations: [loc({ id: "s", requires_signature: true })] });
     expect(w.find('[data-test="synthetics-script-signature-required-warning"]').text()).toContain(

@@ -370,6 +370,29 @@ pub async fn enqueue<C: ConnectionTrait>(
     Ok(id)
 }
 
+/// Inserts a job already settled as Error with `result_json`, for a run refused before any lease.
+/// `None` when another job holds the slot. One transaction, so no lease can claim it pending.
+pub async fn enqueue_settled<C: ConnectionTrait + sea_orm::TransactionTrait>(
+    conn: &C,
+    p: EnqueueParams<'_>,
+    result_json: &str,
+    now_us: i64,
+) -> Result<Option<String>, errors::Error> {
+    let txn = conn.begin().await?;
+    let id = enqueue(&txn, p).await?;
+    let settled = Entity::update_many()
+        .col_expr(Column::Status, Expr::value(6))
+        .col_expr(Column::Result, Expr::value(Some(result_json.to_owned())))
+        .col_expr(Column::CompletedAt, Expr::value(now_us))
+        .filter(Column::Id.eq(id.as_str()))
+        .filter(Column::Status.eq(0))
+        .exec(&txn)
+        .await?
+        .rows_affected;
+    txn.commit().await?;
+    Ok((settled > 0).then_some(id))
+}
+
 /// Gets a single job by its ID. Used by the job API `resolve` and `artifact_urls` endpoints.
 pub async fn get_by_id<C: ConnectionTrait>(
     conn: &C,

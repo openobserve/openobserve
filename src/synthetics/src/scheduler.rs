@@ -503,7 +503,7 @@ pub async fn run(stop: crate::StopToken) {
                     org_id = %synthetic.org_id,
                     "[synthetics scheduler] script check not queued: {reason}"
                 );
-                report_script_refusal(&synthetic, scheduled_ts, now_us, &reason).await;
+                settle_script_refusal(db, &synthetic, scheduled_ts, now_us, &reason).await;
                 continue;
             }
 
@@ -1067,13 +1067,127 @@ async fn report_gate_skips(
     }
 }
 
-/// Records one error row per location of a script check that may not run now.
-async fn report_script_refusal(
+/// Settles a script check that may not run now as a config-error run: its jobs are inserted
+/// settled, so nothing leases them, and the run reaches the check row and the alert.
+async fn settle_script_refusal(
+    db: &sea_orm::DatabaseConnection,
     synthetic: &synthetics_checks::DueCheck,
     scheduled_ts: i64,
     now_us: i64,
     reason: &str,
 ) {
+    let run_id = svix_ksuid::Ksuid::new(None, None).to_string();
+    if let Err(e) = synthetics_runs::insert_run(
+        db,
+        synthetics_runs::InsertRunParams {
+            id: &run_id,
+            synthetics_id: &synthetic.id,
+            org_id: &synthetic.org_id,
+            scheduled_ts,
+            trigger_type: synthetics_runs::TRIGGER_SCHEDULE,
+            job_count: i32::try_from(synthetic.locations.len()).unwrap_or(i32::MAX),
+            created_at: now_us,
+        },
+    )
+    .await
+    {
+        tracing::error!(
+            synthetics_id = %synthetic.id,
+            "[synthetics scheduler] script refusal insert_run: {e}"
+        );
+        return;
+    }
+    let settled = settle_refused_jobs(db, synthetic, &run_id, scheduled_ts, now_us, reason).await;
+    match synthetics_runs::finalize_settled_run(db, &run_id, now_us).await {
+        Ok(Some(done)) => {
+            crate::job_api::after_run_finalized(&done).await;
+            crate::job_api::alert_for_swept_run(&done).await;
+        }
+        Ok(None) => {}
+        Err(e) => tracing::error!(
+            synthetics_id = %synthetic.id,
+            run_id = %run_id,
+            "[synthetics scheduler] script refusal finalize: {e}"
+        ),
+    }
+    report_script_refusal(synthetic, &run_id, &settled, scheduled_ts, now_us, reason).await;
+}
+
+/// One settled Error job per location; returns `(location, job_id)` of each inserted job.
+async fn settle_refused_jobs(
+    db: &sea_orm::DatabaseConnection,
+    synthetic: &synthetics_checks::DueCheck,
+    run_id: &str,
+    scheduled_ts: i64,
+    now_us: i64,
+    reason: &str,
+) -> Vec<(String, String)> {
+    let result = script_refusal_ack_result(reason);
+    let metadata = serde_json::to_string(&synthetics_jobs::JobMetadata {
+        tags: synthetic.tags.clone(),
+        synthetic_type: serde_json::to_value(&synthetic.check_type)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default(),
+        confirm_of: None,
+        script_lease_secs: synthetic.script.as_ref().map(|d| d.lease_secs),
+    })
+    .unwrap_or_else(|_| "{}".to_string());
+    let mut settled = Vec::with_capacity(synthetic.locations.len());
+    for location in &synthetic.locations {
+        let venue = synthetics_locations::get(location).await;
+        let (pool, devices) =
+            slot_routing(synthetic, venue, location).unwrap_or_else(|| (String::new(), None));
+        let p = synthetics_jobs::EnqueueParams {
+            synthetics_id: &synthetic.id,
+            synthetics_name: &synthetic.name,
+            org_id: &synthetic.org_id,
+            location,
+            env: None,
+            pool: &pool,
+            scheduled_ts,
+            valid_until: now_us,
+            run_id,
+            browser_devices: devices.as_deref(),
+            steps_configured: synthetic.steps_configured,
+            metadata: &metadata,
+            runtime: Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST),
+        };
+        match synthetics_jobs::enqueue_settled(db, p, &result, now_us).await {
+            Ok(Some(job_id)) => settled.push((location.clone(), job_id)),
+            Ok(None) => {}
+            Err(e) => tracing::error!(
+                synthetics_id = %synthetic.id,
+                location = %location,
+                "[synthetics scheduler] script refusal job: {e}"
+            ),
+        }
+    }
+    settled
+}
+
+/// The job `result` an ack of the same refusal at resolve would write.
+fn script_refusal_ack_result(reason: &str) -> String {
+    serde_json::json!({
+        "error_source": crate::alerting::ERROR_SOURCE_CONFIG,
+        "status_reason": crate::job_api::REASON_CONFIG_SCRIPT_REFUSED,
+        "error": reason,
+    })
+    .to_string()
+}
+
+/// Records the result row of each settled job of a refused script check.
+async fn report_script_refusal(
+    synthetic: &synthetics_checks::DueCheck,
+    run_id: &str,
+    settled: &[(String, String)],
+    scheduled_ts: i64,
+    now_us: i64,
+    reason: &str,
+) {
+    if settled.is_empty() {
+        return;
+    }
     let ingest_token = match org_ingestion_tokens::find_default_enabled(&synthetic.org_id).await {
         Ok(Some(t)) => t.token,
         _ => {
@@ -1086,8 +1200,15 @@ async fn report_script_refusal(
     };
     let api_endpoint = config::meta::synthetics::api_endpoint();
     let client = reqwest::Client::new();
-    for location in &synthetic.locations {
-        let result = script_refusal_record(synthetic, location, scheduled_ts, now_us, reason);
+    for (location, job_id) in settled {
+        let result = script_refusal_record(
+            synthetic,
+            location,
+            (run_id, job_id),
+            scheduled_ts,
+            now_us,
+            reason,
+        );
         post_json(
             &client,
             &format!(
@@ -1105,6 +1226,7 @@ async fn report_script_refusal(
 fn script_refusal_record(
     synthetic: &synthetics_checks::DueCheck,
     location: &str,
+    (run_id, job_id): (&str, &str),
     scheduled_ts: i64,
     now_us: i64,
     reason: &str,
@@ -1117,10 +1239,12 @@ fn script_refusal_record(
         crate::alerting::ERROR_SOURCE_CONFIG,
     );
     if let Some(row) = rec.get_mut(0) {
-        row["error"] = serde_json::Value::String(reason.to_string());
-        row["runtime"] = serde_json::Value::String(
-            config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST.into(),
-        );
+        row["run_id"] = run_id.into();
+        row["job_id"] = job_id.into();
+        row["execution_id"] = job_id.into();
+        row["error"] = reason.into();
+        row["status_reason"] = crate::job_api::REASON_CONFIG_SCRIPT_REFUSED.into();
+        row["check_runtime"] = config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST.into();
     }
     rec
 }
@@ -2394,7 +2518,8 @@ mod pool_gate_tests {
 
     use super::{
         ERROR_SOURCE_QUOTA, GateContext, PoolExhaustionPolicy, PoolGate, apply_expanded_counts,
-        gate_decision, quota_result_record, quota_trigger_record, retain_active_orgs, slot_verdict,
+        gate_decision, quota_result_record, quota_trigger_record, retain_active_orgs,
+        script_refusal_ack_result, script_refusal_record, slot_verdict,
     };
     use crate::pool::StepRemaining;
 
@@ -2844,6 +2969,34 @@ mod pool_gate_tests {
         assert_eq!(row["job_id"], "");
         assert_eq!(row["run_id"], "");
         assert_eq!(row["execution_id"], "");
+    }
+
+    // A script refused at enqueue is a settled run: the row names it, and the job result is what
+    // finalization reads as a config error.
+    #[test]
+    fn a_script_refusal_names_its_settled_run() {
+        let record = script_refusal_record(
+            &due_check(),
+            A_LOCATION,
+            ("run_1", "job_1"),
+            DEDUPED_SLOT,
+            42,
+            "no permission",
+        );
+        let row = &record[0];
+        assert_eq!(row["run_id"], "run_1");
+        assert_eq!(row["job_id"], "job_1");
+        assert_eq!(row["execution_id"], "job_1");
+        assert_eq!(row["error_source"], crate::alerting::ERROR_SOURCE_CONFIG);
+        assert_eq!(row["check_runtime"], "playwright-test");
+        assert_eq!(row["error"], "no permission");
+        let result: serde_json::Value =
+            serde_json::from_str(&script_refusal_ack_result("no permission")).unwrap();
+        assert_eq!(result["error_source"], crate::alerting::ERROR_SOURCE_CONFIG);
+        assert_eq!(
+            result["status_reason"],
+            crate::job_api::REASON_CONFIG_SCRIPT_REFUSED
+        );
     }
 
     /// The alert-rule half, in the reaper's and the orphan report's own stream.
