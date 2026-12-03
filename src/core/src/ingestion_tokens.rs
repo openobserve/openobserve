@@ -17,7 +17,9 @@ use config::ider;
 use db;
 use infra::table::org_ingestion_tokens;
 
-use crate::common::meta::organization::OrgIngestionToken;
+use crate::{
+    common::meta::organization::OrgIngestionToken, ingestion::feature_writer::RESERVED_NAME,
+};
 
 /// Create the default ingestion token for a newly created org.
 pub async fn create_default_token(org_id: &str, created_by: &str) -> Result<(), anyhow::Error> {
@@ -144,6 +146,7 @@ pub async fn create_token(
 
 /// Rotate a token's value; returns the new full, unmasked value.
 pub async fn rotate_token(org_id: &str, name: &str) -> Result<OrgIngestionToken, anyhow::Error> {
+    refuse_protected_token(name)?;
     let existing = db::org_ingestion_tokens::get_by_name(org_id, name)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Token '{}' not found", name))?;
@@ -160,6 +163,12 @@ pub async fn rotate_token(org_id: &str, name: &str) -> Result<OrgIngestionToken,
         created_at: existing.created_at,
         splunk_token: existing.splunk_token.flatten(),
     })
+}
+
+/// Delete a named token; its value and Splunk HEC token stop authenticating on every node.
+pub async fn delete_token(org_id: &str, name: &str) -> Result<(), anyhow::Error> {
+    refuse_protected_token(name)?;
+    db::org_ingestion_tokens::delete_by_name(org_id, name).await
 }
 
 /// Enable or disable a named token.
@@ -190,6 +199,20 @@ pub async fn validate_token(
         return Ok(None);
     }
     db::org_ingestion_tokens::find_enabled_token(org_id, token).await
+}
+
+/// Refuses `default` and the `_o2_` writer tokens: code finds them by name, and `PUT /passcode`
+/// rotates them.
+fn refuse_protected_token(name: &str) -> Result<(), anyhow::Error> {
+    if name == "default" {
+        anyhow::bail!(
+            "The default token cannot be deleted or rotated here. Rotate it with the organization passcode (PUT /api/{{org_id}}/passcode)."
+        );
+    }
+    if org_ingestion_tokens::is_writer_token_name(name) {
+        anyhow::bail!(RESERVED_NAME);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

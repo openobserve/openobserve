@@ -267,6 +267,37 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// Delete one named token and evict it from the caches cluster-wide.
+pub async fn delete_by_name(org_id: &str, name: &str) -> Result<(), anyhow::Error> {
+    let existing = org_ingestion_tokens::get_by_name_rw(org_id, name)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Token '{}' not found", name))?;
+
+    // Evict cluster-wide while the row still exists, so a failed event leaves it for the retry.
+    let key = event_key(org_id, &existing.token);
+    delete_from_db_coordinator(&key, false, true, None).await?;
+    #[cfg(feature = "enterprise")]
+    super_cluster::org_ingestion_token_delete(&key).await?;
+
+    let mut tokens = vec![(existing.token.clone(), existing.splunk_token.flatten())];
+    // A rotation after the read leaves the row on a value no event has named yet.
+    if let Some((token, splunk_token)) = org_ingestion_tokens::delete_by_name(org_id, name).await?
+        && token != existing.token
+    {
+        #[cfg(feature = "enterprise")]
+        super_cluster::org_ingestion_token_delete(&event_key(org_id, &token)).await?;
+        tokens.push((token, splunk_token));
+    }
+
+    evict_token_caches(org_id, &tokens);
+
+    // A delete event that still finds the row keeps its Splunk GUID, so announce again once gone.
+    for (token, _) in &tokens {
+        delete_from_db_coordinator(&event_key(org_id, token), false, true, None).await?;
+    }
+    Ok(())
+}
+
 /// Find an enabled token by org_id and token value.
 pub async fn find_enabled_token(
     org_id: &str,
