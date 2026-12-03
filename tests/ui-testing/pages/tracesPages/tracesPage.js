@@ -4273,4 +4273,72 @@ export class TracesPage {
     // item: include-term | exclude-term | open-traces
     return this.page.locator(`[data-test="traces-groups-context-${item}"]`);
   }
+
+  // ===== QUERY FAILURE NOTICES =====
+
+  // Starts a run without waiting, so a test can hold or watch the routed answer.
+  async clickRunQuery() {
+    await this.page.locator(this.refreshButton).click();
+  }
+
+  getDateTimeButton() {
+    return this.page.locator(this.dateTimeDropdown);
+  }
+
+  getNoEventsQueryError() {
+    return this.page.locator('[data-test="traces-no-events-query-error"]');
+  }
+
+  getNoEventsState() {
+    return this.page.locator('[data-test="traces-no-events-state"]');
+  }
+
+  getFunctionErrorStrip() {
+    return this.page.locator('[data-test="traces-search-result-function-error"]');
+  }
+
+  getFunctionErrorToggle() {
+    return this.page.locator('[data-test="traces-function-error-toggle"]');
+  }
+
+  getSqlPartialIcon() {
+    return this.page.locator('[data-test="traces-sql-partial-icon"]');
+  }
+
+  getSearchErrorMessage() {
+    return this.page.locator(this.errorMessage);
+  }
+
+  getSearchErrorAlert() {
+    return this.page.locator('[data-test="traces-search-error-alert"]');
+  }
+
+  getQueryErrorTitle() {
+    return this.page.locator('[data-test="query-error-title"]');
+  }
+
+  getLastHourFixCard() {
+    return this.page.locator('[data-test="traces-sql-fix-last-hour-card"]');
+  }
+
+  getSectionHeader() {
+    return this.page.locator('[data-test="traces-section-header"]');
+  }
+
+  getCountUnavailableNote() {
+    return this.page.locator('[data-test="traces-count-unavailable-note"]');
+  }
+
+  getPaginationPage(pageNumber) {
+    return this.page.locator(`[data-test="traces-search-result-pagination-page-${pageNumber}"]`);
+  }
+
+  // The app-wide polite live region that speaks "N rows found" after a run.
+  getRegionAnnouncer() {
+    return this.page.locator('[data-test="region-announcer"]');
+  }
+
+  getQueryErrorTroubleshootDoor() {
+    return this.page.locator('[data-test="ai-entry-query-error-troubleshoot"]');
+  }
 }
