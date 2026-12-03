@@ -37367,7 +37367,6 @@
       "needsYouCountNameOpen": "{product}، بحاجة إليك، {count} في الانتظار، مفتوح",
       "needsYouName": "{product}، بحاجة إليك",
       "needsYouNameOpen": "{product}، بحاجة إليك، مفتوح",
-      "offName": "{product}، لم يتم إعداده",
       "open": "فتح",
       "readyName": "{product}، الإجابة جاهزة",
       "stateDone": "الإجابة جاهزة: {title}",

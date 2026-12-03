@@ -37132,7 +37132,6 @@
       "needsYouCountNameOpen": "{product}, требует вашего внимания, {count} в ожидании, открыто",
       "needsYouName": "{product}, требует вашего внимания",
       "needsYouNameOpen": "{product}, требует вашего внимания, открыто",
-      "offName": "{product}, не настроено",
       "open": "Открыть",
       "readyName": "{product}, ответ готов",
       "stateDone": "Ответ готов: {title}",

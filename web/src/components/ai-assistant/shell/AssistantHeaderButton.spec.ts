@@ -129,6 +129,7 @@ describe("AssistantHeaderButton gates", () => {
     const { wrapper } = setup("not_entitled");
     const el = button(wrapper);
     expect(el.attributes("data-state")).toBe("locked");
+    expect(el.find('[data-test="assistant-header-badge"]').exists()).toBe(true);
     expect(el.attributes("aria-label")).toBe(`${brandNames.autobot}, Enterprise and Cloud feature`);
     expect(tooltip(wrapper)).toBe(
       `${brandNames.autobot} is part of OpenObserve Enterprise and Cloud`,
@@ -143,14 +144,16 @@ describe("AssistantHeaderButton gates", () => {
     expect(openAssistant).not.toHaveBeenCalled();
   });
 
-  it("is hidden for a member and muted, never aria-disabled, for an admin when not configured", async () => {
+  it("is hidden for a member and at rest, never aria-disabled, for an admin when not configured", async () => {
     expect(button(setup("not_configured", { isAdmin: false }).wrapper).exists()).toBe(false);
     document.body.innerHTML = "";
     const { wrapper } = setup("not_configured", { isAdmin: true });
     const el = button(wrapper);
-    expect(el.attributes("data-state")).toBe("off");
-    expect(el.get('[data-test="assistant-spark"]').attributes("data-tone")).toBe("muted");
-    expect(el.attributes("aria-label")).toBe(`${brandNames.autobot}, not set up`);
+    expect(el.attributes("data-state")).toBe("idle");
+    expect(el.get('[data-test="assistant-spark"]').attributes("data-tone")).toBe("brand");
+    expect(el.find('[data-test="assistant-header-status-anchor"]').exists()).toBe(false);
+    expect(el.find('[data-test="assistant-header-badge"]').exists()).toBe(false);
+    expect(el.attributes("aria-label")).toBe(`Ask ${brandNames.autobot}`);
     expect(el.attributes("aria-disabled")).toBeUndefined();
     expect(el.attributes("disabled")).toBeUndefined();
     await el.trigger("click");

@@ -37127,7 +37127,6 @@
       "needsYouCountNameOpen": "{product}，需要您，{count} 項等待中，已開啟",
       "needsYouName": "{product}，需要您",
       "needsYouNameOpen": "{product}，需要您，已開啟",
-      "offName": "{product}，尚未設定",
       "open": "開啟",
       "readyName": "{product}，回答已就緒",
       "stateDone": "回答已就緒：{title}",

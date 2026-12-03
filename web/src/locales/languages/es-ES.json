@@ -37367,7 +37367,6 @@
       "needsYouCountNameOpen": "{product}, te necesita, {count} en espera, abierto",
       "needsYouName": "{product}, te necesita",
       "needsYouNameOpen": "{product}, te necesita, abierto",
-      "offName": "{product}, no configurado",
       "open": "Abrir",
       "readyName": "{product}, respuesta lista",
       "stateDone": "Respuesta lista: {title}",

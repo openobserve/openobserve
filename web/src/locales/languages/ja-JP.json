@@ -37367,7 +37367,6 @@
       "needsYouCountNameOpen": "{product}、対応が必要、{count} 件待機中、開いています",
       "needsYouName": "{product}、対応が必要",
       "needsYouNameOpen": "{product}、対応が必要、開いています",
-      "offName": "{product}、未設定",
       "open": "開く",
       "readyName": "{product}、回答の準備ができました",
       "stateDone": "回答の準備ができました: {title}",
