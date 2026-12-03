@@ -100,6 +100,7 @@ pub async fn search(
         let _permit = permit;
         let rows = enabled
             .into_iter()
+            .take_while(|_| !cancelled.is_cancelled())
             .map(|kind| (kind, sources::load(&org, kind)))
             .collect();
         SearchWork::new(query, prepared, access, rows, cancelled).execute()

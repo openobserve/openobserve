@@ -55,6 +55,7 @@ impl SearchWork {
     ) -> Self {
         let rows = rows
             .into_iter()
+            .take_while(|_| !cancelled.is_cancelled())
             .map(|(kind, rows)| (kind, rows.into_iter().map(IndexedRecord::new).collect()))
             .collect();
         Self {
@@ -105,7 +106,8 @@ impl SearchWork {
     ) {
         let keep = self.query.offset + self.query.limit;
         let mut selected = BTreeSet::new();
-        let mut complete = true;
+        // A cancelled search skips loading the remaining kinds, so their empty rows prove nothing.
+        let mut complete = !self.cancelled.is_cancelled();
         for (index, row) in rows.iter().enumerate() {
             if index % 64 == 0 && (self.cancelled.is_cancelled() || Instant::now() >= self.deadline)
             {
@@ -323,6 +325,9 @@ mod tests {
         let source = &cancelled.execute().sources[0];
         assert_eq!(source.status, SourceStatus::Partial);
         assert_eq!(source.has_more, None);
+        let skipped = work(Vec::new(), "none", 20, 0);
+        skipped.cancelled.cancel();
+        assert_eq!(skipped.execute().sources[0].status, SourceStatus::Partial);
     }
 
     #[test]

@@ -14,21 +14,24 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use common::infra::config::{ALERTS, ORG_USERS, USERS};
-use config::meta::{
-    alerts::alert::{Alert, is_siem_detection},
-    folder::{Folder, FolderType},
-    pipeline::PipelineKind,
-    resources::{ResourceAlertType, ResourceKind, ResourceRoute, ResourceSummary},
-    self_reporting::ai_chat::is_protected_ai_chat_stream,
-    user::UserRole,
+use config::{
+    RwHashMap,
+    meta::{
+        alerts::alert::{Alert, is_siem_detection},
+        folder::{Folder, FolderType},
+        pipeline::PipelineKind,
+        resources::{ResourceAlertType, ResourceKind, ResourceRoute, ResourceSummary},
+        self_reporting::ai_chat::is_protected_ai_chat_stream,
+        user::UserRole,
+    },
 };
 use hashbrown::HashMap;
 use infra::{
     pipeline::PipelineRef,
     table::{
         alert_composites::CompositeSummary, anomaly_detection::config::ConfigSummary,
-        dashboards::DashboardRef, folders::FolderRef, synthetics_checks::CheckSummary,
-        users::UserRecord,
+        dashboards::DashboardRef, folders::FolderRef, org_users::OrgUserRecord,
+        synthetics_checks::CheckSummary, users::UserRecord,
     },
 };
 
@@ -89,7 +92,9 @@ pub(super) fn load(org: &str, kind: ResourceKind) -> Vec<ResourceSummary> {
             infra::table::synthetics_checks::cache::list(org),
             &Folders::new(&folders(FolderType::Synthetics)),
         ),
-        ResourceKind::User | ResourceKind::ServiceAccount => accounts(org, kind),
+        ResourceKind::User | ResourceKind::ServiceAccount => {
+            accounts(org, kind, &ORG_USERS, &USERS)
+        }
     }
 }
 
@@ -270,16 +275,21 @@ fn synthetics(checks: Vec<CheckSummary>, folders: &Folders) -> Vec<ResourceSumma
         .collect()
 }
 
-/// Members are collected before `USERS` is read, so no guard of one map is held into the other.
-fn accounts(org: &str, kind: ResourceKind) -> Vec<ResourceSummary> {
-    let emails = ORG_USERS
+/// Members are collected before `users` is read, so no guard of one map is held into the other.
+fn accounts(
+    org: &str,
+    kind: ResourceKind,
+    members: &RwHashMap<String, OrgUserRecord>,
+    users: &RwHashMap<String, UserRecord>,
+) -> Vec<ResourceSummary> {
+    let emails = members
         .iter()
         .filter(|member| member.org_id == org && account_kind(&member.role) == kind)
         .map(|member| member.email.to_lowercase())
         .collect::<Vec<_>>();
     emails
         .iter()
-        .filter_map(|email| USERS.get(email).map(|user| account(kind, user.value())))
+        .filter_map(|email| users.get(email).map(|user| account(kind, user.value())))
         .collect()
 }
 
@@ -291,7 +301,7 @@ fn account_kind(role: &UserRole) -> ResourceKind {
     }
 }
 
-/// Only spaces are trimmed from the joined name, as SQL `trim` did.
+/// Only the joining space of an empty first or last name is trimmed; other whitespace is kept.
 fn account(kind: ResourceKind, user: &UserRecord) -> ResourceSummary {
     let name = format!("{} {}", user.first_name, user.last_name);
     let route_ref = ResourceRoute::User {
@@ -357,7 +367,6 @@ fn summary(
 #[cfg(test)]
 mod tests {
     use config::meta::user::UserType;
-    use infra::table::org_users::OrgUserRecord;
     use svix_ksuid::KsuidLike;
 
     use super::*;
@@ -621,34 +630,24 @@ mod tests {
 
     #[test]
     fn accounts_join_one_orgs_members_to_their_user_records() {
-        let org = "resources_sources_accounts";
-        for (email, role) in [
-            ("member@x", UserRole::Editor),
-            ("robot@x", UserRole::ServiceAccount),
-            ("no-record@x", UserRole::Admin),
+        let members = RwHashMap::default();
+        for (org, email, role) in [
+            ("org", "member@x", UserRole::Editor),
+            ("org", "robot@x", UserRole::ServiceAccount),
+            ("org", "no-record@x", UserRole::Admin),
+            ("other", "member@x", UserRole::Admin),
         ] {
-            ORG_USERS.insert(
+            members.insert(
                 format!("{org}/{email}"),
                 OrgUserRecord::new(org, email, role, "token", None),
             );
         }
-        ORG_USERS.insert(
-            "resources_sources_other/member@x".into(),
-            OrgUserRecord::new(
-                "resources_sources_other",
-                "member@x",
-                UserRole::Admin,
-                "t",
-                None,
-            ),
-        );
+        let users = RwHashMap::default();
         for email in ["member@x", "robot@x"] {
-            USERS.insert(email.into(), user(email, "Name", ""));
+            users.insert(email.into(), user(email, "Name", ""));
         }
-        assert_eq!(ids(&accounts(org, ResourceKind::User)), ["member@x"]);
-        assert_eq!(
-            ids(&accounts(org, ResourceKind::ServiceAccount)),
-            ["robot@x"]
-        );
+        let rows = |kind| accounts("org", kind, &members, &users);
+        assert_eq!(ids(&rows(ResourceKind::User)), ["member@x"]);
+        assert_eq!(ids(&rows(ResourceKind::ServiceAccount)), ["robot@x"]);
     }
 }
