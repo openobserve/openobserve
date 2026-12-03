@@ -36241,44 +36241,8 @@
       "you": "bạn"
     },
     "activity": {
-      "actor": "Lọc theo người",
-      "approved": "Đã phê duyệt",
-      "approvedBy": "Được phê duyệt bởi {user}",
-      "columns": {
-        "action": "Hành động",
-        "actions": "Hành động",
-        "actor": "Thay mặt cho",
-        "approval": "Đã phê duyệt",
-        "result": "Kết quả",
-        "target": "Mục tiêu",
-        "when": "Thời gian"
-      },
-      "done": "Hoàn tất",
-      "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "Mở rộng khoảng thời gian hoặc xóa các bộ lọc để xem các hành động cũ hơn.",
-      "failed": "Thất bại: {cause}",
-      "failedPlain": "Thất bại",
-      "loadFailed": "Không thể tải hoạt động.",
       "next": "Tiếp theo",
-      "noApproval": "Không cần phê duyệt",
-      "openAudit": "Mở stream kiểm toán trong Nhật ký",
-      "openChat": "Mở cuộc trò chuyện",
-      "previous": "Trước đó",
-      "rangeLabel": "Khoảng thời gian",
-      "ranges": {
-        "day": "24 giờ qua",
-        "month": "30 ngày qua",
-        "week": "7 ngày qua"
-      },
-      "search": "Tìm kiếm hoạt động",
-      "standing": "Phê duyệt thường trực",
-      "undo": "Hoàn tác",
-      "undoDone": "Đã hoàn tác: {action}",
-      "undoMessage": "Hoàn tác \"{action}\" trên {target} từ bản đã lưu. Không thể hoàn tác các thông báo đã gửi.",
-      "undoNamed": "Hoàn tác {action}",
-      "undoTitle": "Hoàn tác hành động này?",
-      "undoneState": "Đã hoàn tác",
-      "unsupported": "Lịch sử hoạt động cần phiên bản máy chủ mới hơn."
+      "previous": "Trước đó"
     },
     "announce": {
       "approval": "Đang chờ bạn phê duyệt: {title}.",
@@ -36478,11 +36442,11 @@
         "access": "Xin chào, bạn có thể cấp cho tôi quyền truy cập {product} trong OpenObserve ({whereToGrant}, Trò chuyện) cho tổ chức {org} không?",
         "consent": "Bạn có thể bật sử dụng AI trả phí cho {org} không? Thanh toán › Sử dụng trả phí: {link}",
         "credits": "Bạn có thể bật sử dụng AI trả phí cho {org} không? Thanh toán › Sử dụng trả phí: {link}",
-        "enable": "Could you turn {product} on for {org}? Settings › @:{'brand.autobot'} › Access: {link}",
-        "settings": "Could you change the {product} settings for {org} in Settings › @:{'brand.autobot'}?",
+        "enable": "Could you turn {product} on for {org}?",
         "share_read": "Bạn có thể cấp cho tôi quyền chia sẻ cuộc trò chuyện ({whereToGrant}, Chia sẻ cuộc trò chuyện) trong {org} không?",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'} in Settings › @:{'brand.autobot'} › Permissions?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}? Settings › @:{'brand.autobot'} › Agents: {link}"
+        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "agent_access": "Could you let me use {agent} in {product} for {org}?",
+        "settings": "Could you change the {product} settings for {org}?"
       },
       "messageLabel": "Tin nhắn",
       "subject": {
@@ -36490,10 +36454,10 @@
         "consent": "Sử dụng AI trả phí cho {org}",
         "credits": "Sử dụng AI trả phí cho {org}",
         "enable": "Bật {product} cho {org}",
-        "settings": "Cài đặt {product} cho {org}",
         "share_read": "Quyền chia sẻ cuộc trò chuyện cho {org}",
         "tool_policy": "Quyền của {product} cho {org}",
-        "agent_access": "Quyền truy cập {agent} cho {org}"
+        "agent_access": "Quyền truy cập {agent} cho {org}",
+        "settings": "{product} settings for {org}"
       },
       "title": "Hỏi quản trị viên",
       "withPrompt": "{message} Câu hỏi của tôi bắt đầu bằng: \"{prompt}\""
@@ -36610,9 +36574,7 @@
       "attachImage": "Ảnh",
       "plus": "Thêm vào tin nhắn",
       "connectors": {
-        "label": "Trình kết nối",
         "on": "{count} đang bật",
-        "heading": "Trình kết nối",
         "empty": "Không có bộ công cụ nào được bật cho tổ chức này.",
         "failed": "Không thể tải bộ công cụ.",
         "add": "Thêm bộ công cụ",
@@ -37201,7 +37163,7 @@
       },
       "agent_not_permitted": {
         "title": "Vai trò của bạn không thể sử dụng {agent}. Tin nhắn của bạn chưa được gửi.",
-        "body": "An admin can grant it in Settings › @:{'brand.autobot'} › Agents.",
+        "body": "An admin can grant it.",
         "action": "Hỏi quản trị viên"
       },
       "agent_unreachable": {
@@ -37362,10 +37324,9 @@
         "tooltip": "{product} là một phần của OpenObserve Enterprise và Cloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable. An admin can turn it on in Settings › @:{'brand.autobot'}.",
+        "body": "Past chats stay readable.",
         "title": "{product} đã bị tắt cho tổ chức này"
       },
-      "openAccessSettings": "Mở cài đặt truy cập",
       "tryAgain": "Thử lại",
       "unhealthy": {
         "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
@@ -37376,27 +37337,8 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "always": "Luôn",
-      "browserEmpty": "Trình duyệt này không giữ phê duyệt thường trực nào.",
-      "columns": {
-        "actions": "Hành động",
-        "grantedAt": "Thời điểm cấp",
-        "grantedBy": "Người cấp",
-        "scope": "Phạm vi",
-        "tool": "Công cụ hoặc thao tác"
-      },
-      "empty": "Không có phê duyệt đã lưu",
-      "emptyDescription": "Các công cụ bạn phê duyệt bằng \"Always for …\" trong trò chuyện sẽ hiển thị ở đây. Thao tác xóa, thanh toán, IAM và lưu trữ luôn hỏi lại.",
-      "loadFailed": "Không thể tải phê duyệt thường trực.",
-      "openChat": "Mở trò chuyện",
       "revoke": "Thu hồi",
-      "revokeNamed": "Thu hồi quyền luôn cho phép đối với {tool}",
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time.",
-      "thisChat": "Trò chuyện này",
-      "title": "Phê duyệt thường trực",
-      "unsupported": "Phê duyệt toàn tổ chức cần phiên bản máy chủ mới hơn.",
-      "yours": "Phê duyệt của bạn",
-      "yoursInBrowser": "Phê duyệt của bạn trong trình duyệt này"
+      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
     },
     "header": {
       "announceFailed": "Câu trả lời thất bại: {title}.",
@@ -37660,7 +37602,7 @@
       "parityLine": "Agent của bạn nhận được các công cụ và quyền giống như {product}. Các công cụ mà bản thân {product} có thể dùng được thiết lập trong {link}.",
       "replaceToken": "Thay {token} bằng token bạn tạo ở trên, hoặc bằng Base64 của email:token của một tài khoản dịch vụ.",
       "skillsHint": "Dạy agent của bạn cách truy vấn, cảnh báo và tạo bảng điều khiển trong {brand}.",
-      "toolsetsPath": "Settings › @:{'brand.autobot'} › Toolsets"
+      "toolsetsPath": "Settings › @:{'aiToolset.header'}"
     },
     "message": {
       "actionsName": "Hành động tin nhắn",
@@ -37755,7 +37697,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "Bị chặn bởi chính sách: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it in Settings › @:{'brand.autobot'} › Permissions.",
+      "deniedAdmin": "An admin can allow it.",
       "deniedPlain": "Bị chặn bởi chính sách: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "Xem những gì đã thay đổi",
@@ -37787,185 +37729,13 @@
       "jumpToLatestName": "Chuyển đến mới nhất, {count} mới"
     },
     "settings": {
-      "access": {
-        "builtInAdmin": "Trò chuyện, chia sẻ, bộ công cụ",
-        "builtInEditor": "Trò chuyện, bộ công cụ",
-        "builtInViewer": "Không có quyền truy cập",
-        "cancel": "Hủy",
-        "enabled": "@:{'brand.autobot'} enabled for this organization",
-        "enabledLine": "Thành viên vẫn giữ các cuộc trò chuyện trước đây.",
-        "grantedPerRole": "Quyền truy cập được cấp theo từng vai trò trong {whereToGrant}",
-        "noRole": "Người dùng đã đăng nhập không có vai trò (mặc định SSO) không có quyền truy cập.",
-        "notice": "Các tùy chọn kiểm soát theo tổ chức cần phiên bản máy chủ mới hơn.",
-        "orgSharing": "Thành viên có quyền chia sẻ có thể chia sẻ cuộc trò chuyện trong tổ chức này",
-        "publicOff": {
-          "confirm": "Tắt liên kết công khai",
-          "message": "{count} liên kết hiện có sẽ ngừng hoạt động. | {count} liên kết hiện có sẽ ngừng hoạt động.",
-          "title": "Tắt liên kết công khai?"
-        },
-        "publicSharing": "Cho phép liên kết công khai",
-        "publicSharingDeploymentOff": "Liên kết công khai đã tắt cho triển khai này (ZO_PUBLIC_AI_CHAT_ENABLED).",
-        "publicSharingLine": "Tùy chọn liên kết công khai sẽ biến mất khỏi hộp thoại chia sẻ.",
-        "rbacOff": "Role-based access is off, so every user can use @:{'brand.autobot'}.",
-        "roles": {
-          "allRoles": "IAM › Vai trò",
-          "capped": "Đang hiển thị {shown} trên {total} vai trò. Xem tất cả vai trò trong {link}.",
-          "chat": "Có thể trò chuyện",
-          "grant": "Cấp quyền trò chuyện",
-          "grantNamed": "Cấp quyền trò chuyện cho {role}",
-          "loadFailed": "Không thể tải vai trò.",
-          "noChat": "Không thể trò chuyện",
-          "title": "Vai trò trong tổ chức này",
-          "unknown": "Không xác định"
-        },
-        "save": "Lưu",
-        "saved": "@:{'brand.autobot'} settings saved",
-        "sharing": "Chia sẻ",
-        "tier": "Bậc quyền hạn mặc định",
-        "tierAct": "Hành động khi được phê duyệt",
-        "tierActLine": "Thành viên phê duyệt công cụ theo từng cuộc trò chuyện hoặc luôn luôn. Thao tác xóa luôn yêu cầu phê duyệt.",
-        "tierNeedsAgent": "Cần phiên bản agent mới hơn để thực thi",
-        "tierPropose": "Đề xuất thay đổi",
-        "tierProposeLine": "Mọi thay đổi đều cần thành viên phê duyệt.",
-        "tierRead": "Đọc và truy vấn",
-        "tierReadLine": "Chỉ chạy truy vấn. Không bao giờ thay đổi bất cứ điều gì.",
-        "tierStored": "Bậc đã lưu: {tier}. Bậc này áp dụng khi agent có thể thực thi.",
-        "offInOrg": "Tắt trong tổ chức này",
-        "onInOrg": "Bật trong tổ chức này",
-        "turnOff": {
-          "confirm": "Tắt",
-          "done": "Đã tắt {product} cho {org}",
-          "message": "Tắt {product} cho {org}? Các câu trả lời đang chạy sẽ bị dừng. Thành viên vẫn giữ lịch sử trò chuyện.",
-          "pending": "Sẽ tắt sau khi bạn xác nhận",
-          "title": "Tắt {product}?"
-        },
-        "valueOff": "Tắt",
-        "valueOn": "Bật",
-        "whoCanUse": "Ai có thể sử dụng",
-        "you": "Bạn: {access}",
-        "youChat": "trò chuyện",
-        "youChatShare": "trò chuyện, chia sẻ",
-        "youNone": "không có quyền truy cập",
-        "youUnknown": "chưa xác định"
-      },
-      "adminOnly": "Chỉ quản trị viên tổ chức mới có thể thay đổi các cài đặt này.",
       "data": {
-        "about": "Giới thiệu về chia sẻ dữ liệu",
-        "aboutProvider": "Câu trả lời được tạo bởi {provider}.",
-        "aboutRedaction": "Quy tắc che giấu dữ liệu nhạy cảm được áp dụng trước.",
         "level": "Dữ liệu chia sẻ với mô hình",
         "levelAggregates": "Lược đồ và dữ liệu tổng hợp",
-        "levelAggregatesLine": "Số đếm, phân vị và biểu đồ tần suất; không có từng dòng riêng lẻ.",
         "levelRaw": "Lược đồ, dữ liệu tổng hợp và các dòng thô",
-        "levelRawLine": "Có thể gửi các dòng nhật ký, thuộc tính span và giá trị mẫu.",
-        "levelSchema": "Chỉ lược đồ",
-        "levelSchemaLine": "Chỉ tên stream và trường; không có giá trị.",
-        "notice": "Các mức chia sẻ dữ liệu cần phiên bản máy chủ và agent mới hơn."
+        "levelSchema": "Chỉ lược đồ"
       },
-      "env": {
-        "help": "Được đặt bởi triển khai",
-        "notReported": "Phiên bản máy chủ này không báo cáo",
-        "setBy": "Được đặt bởi {env}"
-      },
-      "forbidden": "Bạn không có quyền truy cập cài đặt này.",
-      "history": {
-        "browserBody": "Không chia sẻ giữa các thiết bị. Tối đa 100 cuộc trò chuyện mỗi thành viên, bị xóa cùng dữ liệu trình duyệt.",
-        "browserTitle": "Chỉ lưu trong trình duyệt của từng thành viên",
-        "deleteLine": "Xóa cuộc trò chuyện sẽ xóa nó ở mọi nơi và thu hồi các liên kết.",
-        "off": "Tắt",
-        "on": "Bật",
-        "persistence": "Lịch sử trên máy chủ",
-        "persistenceHelp": "Bật trong triển khai để lưu cuộc trò chuyện trên máy chủ.",
-        "publicLinks": "Liên kết công khai",
-        "publicLinksOff": "tắt",
-        "publicLinksOn": "bật, tối đa {days} ngày | bật, tối đa {days} ngày",
-        "retention": "Thời gian lưu giữ",
-        "retentionDays": "{days} ngày | {days} ngày",
-        "retentionForever": "cho đến khi bị xóa",
-        "serverTitle": "Lưu trên máy chủ"
-      },
-      "leaveName": "the @:{'brand.autobot'} settings of {org}",
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "pageTitle": "@:{'brand.autobot'}",
-      "railDesc": "Trạng thái, quyền truy cập, dữ liệu, lịch sử, mức sử dụng, bộ công cụ, quyền và hoạt động",
-      "subtitle": "Quyền truy cập, dữ liệu, công cụ và bộ nhớ",
-      "status": {
-        "agentEnabled": "@:{'brand.autobot'} enabled",
-        "agentHa": "Tính sẵn sàng cao",
-        "agentUrl": "Địa chỉ agent",
-        "agentVersion": "Phiên bản agent",
-        "approvals": "Changes by @:{'brand.autobot'}",
-        "approvalsNotEnforced": "Bị từ chối: O2_AI_INTERNAL_SECRET chưa được đặt, nên không thể áp dụng thay đổi nào đã được phê duyệt.",
-        "checked": "Đã kiểm tra",
-        "clientError": "Agent không phản hồi · lần cuối thấy trong trình duyệt này",
-        "configured": "Đã cấu hình",
-        "dataShared": "Dữ liệu đã chia sẻ",
-        "healthUnsupported": "Kiểm tra tình trạng cần phiên bản máy chủ mới hơn.",
-        "lastError": "Lỗi gần nhất",
-        "lastErrorNone": "không có",
-        "model": "Mô hình",
-        "notSetUp": "Chưa thiết lập",
-        "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
-        "offBody": "Đã tắt bởi {actor} vào {date}. Thành viên vẫn có thể mở các cuộc trò chuyện trước đây.",
-        "offBodyUnknown": "Đã tắt cho tổ chức này. Thành viên vẫn có thể mở các cuộc trò chuyện trước đây.",
-        "offForOrg": "Đã tắt cho tổ chức này",
-        "openAccess": "Mở cài đặt truy cập",
-        "reachable": "Có thể kết nối",
-        "unreachable": "Không thể kết nối",
-        "unreachableBody": "Members see @:{'brand.autobot'} as unavailable.",
-        "notEntitled": "Không có trong giấy phép của bạn",
-        "notEntitledBody": "Your license doesn't include @:{'brand.autobot'}. Contact your account team."
-      },
-      "tabs": {
-        "access": "Truy cập",
-        "activity": "Hoạt động",
-        "data": "Dữ liệu",
-        "history": "Lịch sử",
-        "memory": "Bộ nhớ AI",
-        "permissions": "Quyền",
-        "status": "Trạng thái",
-        "toolsets": "Bộ công cụ",
-        "usage": "Mức sử dụng"
-      },
-      "test": {
-        "button": "Kiểm tra",
-        "failed": "Kiểm tra thất bại: {cause}",
-        "failedRow": "thất bại · {cause} · {when}",
-        "lastTest": "Lần kiểm tra gần nhất",
-        "passed": "Kiểm tra đạt trong {duration}",
-        "passedRow": "đạt {duration} · {when}",
-        "running": "Đang kiểm tra…",
-        "unknownCause": "không có lý do được đưa ra"
-      },
-      "title": "@:{'brand.autobot'}",
-      "usage": {
-        "allowance": "Hạn mức tín dụng",
-        "answered": "Đã trả lời",
-        "caps": "Giới hạn",
-        "capsLine": "Các câu trả lời thêm bị chặn và không bị tính phí.",
-        "consentLine": "Mức sử dụng trả phí chưa được bật. Thành viên sẽ được hỏi sự đồng ý ở câu trả lời tiếp theo.",
-        "exhaustedLine": "Thành viên thấy 'Tín dụng AI đã hết cho {org}.'",
-        "failed": "Thất bại",
-        "longest": "Câu trả lời dài nhất",
-        "managePaid": "Quản lý mức sử dụng trả phí",
-        "notMetered": "Triển khai này không được đo lường.",
-        "perMember": "Câu trả lời hoạt động trên mỗi thành viên",
-        "perNode": "Câu trả lời hoạt động trên mỗi node",
-        "perOrg": "Câu trả lời hoạt động trên mỗi tổ chức",
-        "period": "Kỳ thanh toán này",
-        "stopped": "Đã dừng",
-        "turns": "Lượt"
-      },
-      "voice": {
-        "browser": "Trong trình duyệt",
-        "browserHelp": "Hầu hết trình duyệt gửi âm thanh đến dịch vụ giọng nói của nhà cung cấp.",
-        "help": "Thành viên có thể đọc chính tả và chỉnh sửa văn bản trước khi gửi.",
-        "localOnly": "Được lưu trong trình duyệt này, chỉ dành cho bạn.",
-        "off": "Tắt",
-        "offHelp": "Không ai có thể đọc chính tả trong trình duyệt này.",
-        "readOnly": "Chuyển giọng nói thành văn bản trên máy chủ cần phiên bản máy chủ mới hơn.",
-        "title": "Đọc chính tả bằng giọng nói"
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {
@@ -38392,7 +38162,6 @@
         "skill": "Kỹ năng"
       },
       "loadFailed": "Không thể tải bộ công cụ.",
-      "notSetUp": "Toolsets take effect once @:{'brand.autobot'} is set up.",
       "search": "Tìm kiếm bộ công cụ",
       "secret": {
         "hide": "Ẩn giá trị",

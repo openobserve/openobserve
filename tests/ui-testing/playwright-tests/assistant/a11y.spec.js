@@ -15,7 +15,6 @@ const loadA11y = () => import("./harness/a11y.mjs");
 
 const VIEWPORTS = { 1280: { width: 1280, height: 800 }, 768: { width: 768, height: 1024 }, 375: { width: 375, height: 812 } };
 const THEMES = ["light", "dark"];
-const SETTINGS_TABS = ["status", "access", "data", "history", "usage", "toolsets", "permissions", "activity"];
 // The golden file holds {product}; the app's brand name fills it in.
 const GOLDEN = JSON.parse(
   readFileSync(join(__dirname, "a11y", "status-announcements.json"), "utf8").replaceAll("{product}", BRAND.autobot),
@@ -81,9 +80,9 @@ test.describe("assistant accessibility", () => {
     expect(blocking, `${flow}: serious or critical axe results`).toEqual([]);
   }
 
-  async function openSettingsTab(page, tab) {
-    await page.goto(url(`/settings/assistant/${tab}`), { waitUntil: "domcontentloaded" });
-    await expect(assistant.settings(tab)).toBeVisible({ timeout: 30_000 });
+  async function openToolsets(page) {
+    await page.goto(url("/settings/ai_toolsets"), { waitUntil: "domcontentloaded" });
+    await expect(page.locator('[data-test="ai-toolsets-page"]')).toBeVisible({ timeout: 30_000 });
   }
 
   // At 812 px the sheet opens full (its half leaves the transcript under 240 px), so peek is two steps down.
@@ -200,15 +199,13 @@ test.describe("assistant accessibility", () => {
 
   for (const width of Object.keys(VIEWPORTS)) {
     for (const theme of THEMES) {
-      test(`A11Y-01 axe finds nothing serious on any Settings tab at ${width} in ${theme}`, { tag: ["@mock"] }, async ({ context, page }) => {
+      test(`A11Y-01 axe finds nothing serious on AI Toolsets at ${width} in ${theme}`, { tag: ["@mock"] }, async ({ context, page }) => {
         test.setTimeout(180_000);
         await page.setViewportSize(VIEWPORTS[width]);
         await start(context, page, { theme });
-        for (const tab of SETTINGS_TABS) {
-          await openSettingsTab(page, tab);
-          await page.waitForLoadState("networkidle").catch(() => {});
-          await expectClean(page, `settings-${tab}-${width}-${theme}`);
-        }
+        await openToolsets(page);
+        await page.waitForLoadState("networkidle").catch(() => {});
+        await expectClean(page, `settings-ai-toolsets-${width}-${theme}`);
       });
     }
   }
@@ -476,8 +473,8 @@ test.describe("assistant accessibility", () => {
         expect(changed, `${names[i]} and ${names[j]} look the same in forced colours`).toBeGreaterThan(4);
       }
     }
-    await openSettingsTab(page, "status");
-    await expectClean(page, "forced-colors-settings-status");
+    await openToolsets(page);
+    await expectClean(page, "forced-colors-settings-ai-toolsets");
   });
 
   for (const width of [375, 768]) {
@@ -562,7 +559,7 @@ test.describe("assistant accessibility", () => {
     await start(context, page);
     const scan = () =>
       page.evaluate(() => {
-        const roots = [...document.querySelectorAll('[data-assistant-root], [data-test="menu-link-ai-item"], [data-test^="settings-assistant-panel-"], [role="menu"], [role="dialog"]')];
+        const roots = [...document.querySelectorAll('[data-assistant-root], [data-test="menu-link-ai-item"], [data-test="ai-toolsets-page"], [role="menu"], [role="dialog"]')];
         const all = roots.flatMap((r) => [r, ...r.querySelectorAll("*")]);
         const text = (el) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
         const name = (el) =>
@@ -597,10 +594,8 @@ test.describe("assistant accessibility", () => {
     await card().locator('[data-test="assistant-approval-deny"]').click();
     await assistant.openHistory();
     await collect();
-    for (const tab of SETTINGS_TABS) {
-      await openSettingsTab(page, tab);
-      await collect();
-    }
+    await openToolsets(page);
+    await collect();
     expect([...found.positive]).toEqual([]);
     expect([...found.nameless]).toEqual([]);
   });

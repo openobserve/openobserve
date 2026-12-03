@@ -45,6 +45,10 @@ vi.mock("@/composables/useFeatureLock", async (importOriginal) => ({
 vi.mock("@/utils/enterpriseFeatures", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/utils/enterpriseFeatures")>()),
   checkFeatureAccess: () => ({ allowed: gate.allowed }),
+  aiToolsetsState: () => {
+    if (!gate.allowed) return "hidden";
+    return locked.value ? "locked" : "enabled";
+  },
 }));
 
 // ODropdown renders its items only when open; the stub renders them in place.
@@ -90,8 +94,8 @@ function setup(actions: ComposerPlusAction[], disabled = false) {
           routes: [
             { path: "/", component: { render: () => null } },
             {
-              path: "/settings/assistant/:tab?",
-              name: "assistantSettings",
+              path: "/settings/ai_toolsets",
+              name: "aiToolsets",
               component: { render: () => null },
             },
           ],
@@ -111,13 +115,13 @@ beforeEach(() => {
 });
 
 describe("AssistantComposerPlusMenu", () => {
-  it("offers Photo and Connectors, in that order (D3)", async () => {
+  it("offers Photo and AI Toolsets, in that order (D3)", async () => {
     const wrapper = setup(["connectors", "attach"]);
     await flushPromises();
     const plus = wrapper.get('[data-test="assistant-composer-plus"]');
     expect(plus.attributes("aria-label")).toBe("Add to message");
     expect(wrapper.get('[data-test="assistant-attach-image"]').text().trim()).toBe("Photo");
-    expect(wrapper.get('[data-test="sub-trigger"]').text()).toContain("Connectors");
+    expect(wrapper.get('[data-test="sub-trigger"]').text()).toContain("AI Toolsets");
     expect(wrapper.html().indexOf("assistant-attach-image")).toBeLessThan(
       wrapper.html().indexOf("assistant-composer-connectors"),
     );
@@ -191,16 +195,27 @@ describe("AssistantComposerPlusMenu", () => {
     expect(tag.classes()).not.toContain("rounded-full");
   });
 
-  it("opens Settings toolsets in a new tab from Add a toolset", async () => {
+  it("opens the add-toolset form in a new tab from Add a toolset", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     const wrapper = setup(["attach", "connectors"]);
     await flushPromises();
     await wrapper.get('[data-test="assistant-connectors-add"]').trigger("click");
-    expect(open).toHaveBeenCalledWith(expect.stringContaining("/assistant/toolsets"), "_blank");
+    expect(open).toHaveBeenCalledWith(
+      expect.stringMatching(/\/settings\/ai_toolsets\?.*action=add/),
+      "_blank",
+    );
     open.mockRestore();
   });
 
-  it("leaves Connectors out where the Toolsets license or edition gate is closed", async () => {
+  it("hides Add a toolset from a caller who cannot create toolsets", async () => {
+    listToolsets.mockResolvedValue({ data: { toolsets: TOOLSETS, can_create: false } });
+    const wrapper = setup(["attach", "connectors"]);
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-connector-github"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="assistant-connectors-add"]').exists()).toBe(false);
+  });
+
+  it("leaves AI Toolsets out where the Toolsets license or edition gate is closed", async () => {
     locked.value = true;
     expect(setup(["attach", "connectors"]).find('[data-test="sub"]').exists()).toBe(false);
     locked.value = false;

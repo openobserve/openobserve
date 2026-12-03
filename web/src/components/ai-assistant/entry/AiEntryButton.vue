@@ -911,8 +911,7 @@ function onGateOpen(open: boolean): void {
 }
 
 function onGateAction(cta: GateCta): void {
-  if (cta === "close" || cta === "see_plans" || cta === "learn_more" || cta === "open_settings")
-    onGateOpen(false);
+  if (cta === "close" || cta === "see_plans" || cta === "learn_more") onGateOpen(false);
 }
 
 // Same rule as the store's dedupe: one id, or one object by ref.

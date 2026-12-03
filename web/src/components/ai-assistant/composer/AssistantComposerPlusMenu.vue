@@ -77,7 +77,7 @@ import { useLicenseLock } from "@/composables/useFeatureLock";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import { useI18nTyped } from "@/types/i18n";
-import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
+import { aiToolsetsState } from "@/utils/enterpriseFeatures";
 
 import { BAR_CONTROL_SIZE } from "./AssistantComposerBottomRow.vue";
 import AssistantConnectorsMenu from "./AssistantConnectorsMenu.vue";
@@ -88,16 +88,14 @@ const emit = defineEmits<AssistantComposerPlusMenuEmits>();
 
 const { t } = useI18nTyped();
 const vuex = useStore();
-const { locked: toolsetsLocked } = useLicenseLock("ai_toolsets");
 const { locked: assistantLocked } = useLicenseLock("ai_assistant");
 
-// The same gates as Settings › Toolsets: the edition offers it and neither license locks the list.
+// The same gates as the AI Toolsets page: the edition offers it and neither license locks or hides it.
 const connectorsShown = computed(
   () =>
     props.actions.includes("connectors") &&
-    !toolsetsLocked.value &&
     !assistantLocked.value &&
-    checkFeatureAccess("aiToolsets", buildFeatureGateContext(vuex?.state.zoConfig)).allowed,
+    aiToolsetsState(vuex?.state.zoConfig) === "enabled",
 );
 
 const items = computed(() => {

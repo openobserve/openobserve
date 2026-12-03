@@ -36241,44 +36241,8 @@
       "you": "tú"
     },
     "activity": {
-      "actor": "Filtrar por persona",
-      "approved": "Aprobado",
-      "approvedBy": "Aprobado por {user}",
-      "columns": {
-        "action": "Acción",
-        "actions": "Acciones",
-        "actor": "En nombre de",
-        "approval": "Aprobado",
-        "result": "Resultado",
-        "target": "Objetivo",
-        "when": "Cuándo"
-      },
-      "done": "Completado",
-      "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "Amplía el intervalo de tiempo o borra los filtros para ver acciones más antiguas.",
-      "failed": "Falló: {cause}",
-      "failedPlain": "Fallido",
-      "loadFailed": "No se pudo cargar la actividad.",
       "next": "Siguiente",
-      "noApproval": "No requiere aprobación",
-      "openAudit": "Abrir el stream de auditoría en Logs",
-      "openChat": "Abrir chat",
-      "previous": "Anterior",
-      "rangeLabel": "Intervalo de tiempo",
-      "ranges": {
-        "day": "Últimas 24 horas",
-        "month": "Últimos 30 días",
-        "week": "Últimos 7 días"
-      },
-      "search": "Buscar actividad",
-      "standing": "Aprobación permanente",
-      "undo": "Deshacer",
-      "undoDone": "Se deshizo: {action}",
-      "undoMessage": "Deshacer \"{action}\" en {target} desde la copia guardada. Las notificaciones ya enviadas no se pueden deshacer.",
-      "undoNamed": "Deshacer {action}",
-      "undoTitle": "¿Deshacer esta acción?",
-      "undoneState": "Deshecho",
-      "unsupported": "El historial de actividad requiere una versión más reciente del servidor."
+      "previous": "Anterior"
     },
     "announce": {
       "approval": "Esperando tu aprobación: {title}.",
@@ -36478,11 +36442,11 @@
         "access": "Hola, ¿podrías darme acceso a {product} en OpenObserve ({whereToGrant}, Chat) para la organización {org}?",
         "consent": "¿Podrías habilitar el uso de IA de pago para {org}? Facturación › Uso de pago: {link}",
         "credits": "¿Podrías habilitar el uso de IA de pago para {org}? Facturación › Uso de pago: {link}",
-        "enable": "Could you turn {product} on for {org}? Settings › @:{'brand.autobot'} › Access: {link}",
-        "settings": "Could you change the {product} settings for {org} in Settings › @:{'brand.autobot'}?",
+        "enable": "Could you turn {product} on for {org}?",
         "share_read": "¿Podrías darme acceso al uso compartido de chats ({whereToGrant}, Uso compartido de chats) en {org}?",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'} in Settings › @:{'brand.autobot'} › Permissions?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}? Settings › @:{'brand.autobot'} › Agents: {link}"
+        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "agent_access": "Could you let me use {agent} in {product} for {org}?",
+        "settings": "Could you change the {product} settings for {org}?"
       },
       "messageLabel": "Mensaje",
       "subject": {
@@ -36490,10 +36454,10 @@
         "consent": "Uso de IA de pago para {org}",
         "credits": "Uso de IA de pago para {org}",
         "enable": "Activar {product} para {org}",
-        "settings": "Configuración de {product} para {org}",
         "share_read": "Acceso al uso compartido de chats para {org}",
         "tool_policy": "Permisos de {product} para {org}",
-        "agent_access": "Acceso a {agent} para {org}"
+        "agent_access": "Acceso a {agent} para {org}",
+        "settings": "{product} settings for {org}"
       },
       "title": "Preguntar a un administrador",
       "withPrompt": "{message} Mi pregunta empieza por: \"{prompt}\""
@@ -36610,9 +36574,7 @@
       "attachImage": "Foto",
       "plus": "Añadir al mensaje",
       "connectors": {
-        "label": "Conectores",
         "on": "{count} activos",
-        "heading": "Conectores",
         "empty": "No hay ningún conjunto de herramientas activo en esta organización.",
         "failed": "No se pudieron cargar los conjuntos de herramientas.",
         "add": "Añadir un conjunto de herramientas",
@@ -37201,7 +37163,7 @@
       },
       "agent_not_permitted": {
         "title": "Tu rol no puede usar {agent}. Tu mensaje no se envió.",
-        "body": "An admin can grant it in Settings › @:{'brand.autobot'} › Agents.",
+        "body": "An admin can grant it.",
         "action": "Pide a un administrador"
       },
       "agent_unreachable": {
@@ -37362,10 +37324,9 @@
         "tooltip": "{product} forma parte de OpenObserve Enterprise y Cloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable. An admin can turn it on in Settings › @:{'brand.autobot'}.",
+        "body": "Past chats stay readable.",
         "title": "{product} está desactivado para esta organización"
       },
-      "openAccessSettings": "Abrir ajustes de acceso",
       "tryAgain": "Reintentar",
       "unhealthy": {
         "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
@@ -37376,27 +37337,8 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "always": "Siempre",
-      "browserEmpty": "Este navegador no guarda aprobaciones permanentes.",
-      "columns": {
-        "actions": "Acciones",
-        "grantedAt": "Concedido",
-        "grantedBy": "Concedido por",
-        "scope": "Ámbito",
-        "tool": "Herramienta u operación"
-      },
-      "empty": "No hay aprobaciones guardadas",
-      "emptyDescription": "Las herramientas que apruebes con \"Siempre para …\" en el chat aparecen aquí. Las eliminaciones, la facturación, IAM y la retención siempre piden confirmación.",
-      "loadFailed": "No se pudieron cargar las aprobaciones permanentes.",
-      "openChat": "Abrir chat",
       "revoke": "Revocar",
-      "revokeNamed": "Revocar el permiso permanente para {tool}",
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time.",
-      "thisChat": "Este chat",
-      "title": "Aprobaciones permanentes",
-      "unsupported": "Las aprobaciones para toda la organización necesitan una versión más reciente del servidor.",
-      "yours": "Tus aprobaciones",
-      "yoursInBrowser": "Tus aprobaciones en este navegador"
+      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
     },
     "header": {
       "announceFailed": "La respuesta falló: {title}.",
@@ -37660,7 +37602,7 @@
       "parityLine": "Tu agente obtiene las mismas herramientas y permisos que {product}. Las herramientas que {product} puede usar se configuran en {link}.",
       "replaceToken": "Sustituye {token} por el token que generaste arriba, o por el Base64 de la dirección email:token de una cuenta de servicio.",
       "skillsHint": "Enseña a tu agente a consultar, alertar y crear dashboards en {brand}.",
-      "toolsetsPath": "Settings › @:{'brand.autobot'} › Toolsets"
+      "toolsetsPath": "Settings › @:{'aiToolset.header'}"
     },
     "message": {
       "actionsName": "Acciones del mensaje",
@@ -37755,7 +37697,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "Bloqueado por la política: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it in Settings › @:{'brand.autobot'} › Permissions.",
+      "deniedAdmin": "An admin can allow it.",
       "deniedPlain": "Bloqueado por la política: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "Ver qué cambió",
@@ -37787,185 +37729,13 @@
       "jumpToLatestName": "Ir a lo más reciente, {count} nuevos"
     },
     "settings": {
-      "access": {
-        "builtInAdmin": "Chat, compartir, conjuntos de herramientas",
-        "builtInEditor": "Chat, conjuntos de herramientas",
-        "builtInViewer": "Sin acceso",
-        "cancel": "Cancelar",
-        "enabled": "@:{'brand.autobot'} enabled for this organization",
-        "enabledLine": "Los miembros conservan sus chats anteriores.",
-        "grantedPerRole": "El acceso se concede por rol en {whereToGrant}",
-        "noRole": "Los usuarios que han iniciado sesión sin rol (valor predeterminado de SSO) no tienen acceso.",
-        "notice": "Los controles por organización requieren una versión más reciente del servidor.",
-        "orgSharing": "Los miembros con acceso para compartir pueden compartir chats en esta organización",
-        "publicOff": {
-          "confirm": "Desactivar los enlaces públicos",
-          "message": "{count} enlace existente dejará de funcionar. | {count} enlaces existentes dejarán de funcionar.",
-          "title": "¿Desactivar los enlaces públicos?"
-        },
-        "publicSharing": "Permitir enlaces públicos",
-        "publicSharingDeploymentOff": "Los enlaces públicos están desactivados para este despliegue (ZO_PUBLIC_AI_CHAT_ENABLED).",
-        "publicSharingLine": "Las opciones de enlaces públicos desaparecen del cuadro de diálogo para compartir.",
-        "rbacOff": "Role-based access is off, so every user can use @:{'brand.autobot'}.",
-        "roles": {
-          "allRoles": "IAM › Roles",
-          "capped": "Mostrando {shown} de {total} roles. Ver todos los roles en {link}.",
-          "chat": "Puede chatear",
-          "grant": "Conceder chat",
-          "grantNamed": "Conceder chat a {role}",
-          "loadFailed": "No se pudieron cargar los roles.",
-          "noChat": "Sin chat",
-          "title": "Roles en esta organización",
-          "unknown": "Desconocido"
-        },
-        "save": "Guardar",
-        "saved": "@:{'brand.autobot'} settings saved",
-        "sharing": "Uso compartido",
-        "tier": "Nivel de permiso predeterminado",
-        "tierAct": "Actuar con aprobación",
-        "tierActLine": "Los miembros aprueban las herramientas por chat o siempre. Las eliminaciones siempre requieren aprobación.",
-        "tierNeedsAgent": "Requiere una versión más reciente del agente para aplicarse",
-        "tierPropose": "Proponer cambios",
-        "tierProposeLine": "Cada cambio necesita la aprobación de un miembro.",
-        "tierRead": "Leer y consultar",
-        "tierReadLine": "Solo ejecuta consultas. Nunca cambia nada.",
-        "tierStored": "Nivel guardado: {tier}. Se aplicará cuando el agente pueda aplicarlo.",
-        "offInOrg": "Desactivado en esta organización",
-        "onInOrg": "Activado en esta organización",
-        "turnOff": {
-          "confirm": "Desactivar",
-          "done": "{product} desactivado para {org}",
-          "message": "¿Desactivar {product} para {org}? Las respuestas en curso se detendrán. Los miembros conservan su historial de chats.",
-          "pending": "Se desactivará cuando confirmes",
-          "title": "¿Desactivar {product}?"
-        },
-        "valueOff": "Desactivado",
-        "valueOn": "Activado",
-        "whoCanUse": "Quién puede usarlo",
-        "you": "Tú: {access}",
-        "youChat": "chat",
-        "youChatShare": "chat, compartir",
-        "youNone": "sin acceso",
-        "youUnknown": "aún no se conoce"
-      },
-      "adminOnly": "Solo los administradores de la organización pueden cambiar estos ajustes.",
       "data": {
-        "about": "Acerca del uso compartido de datos",
-        "aboutProvider": "Las respuestas las genera {provider}.",
-        "aboutRedaction": "Las reglas de redacción de datos confidenciales se aplican primero.",
         "level": "Datos compartidos con el modelo",
         "levelAggregates": "Esquema y agregados",
-        "levelAggregatesLine": "Recuentos, percentiles e histogramas; no se incluyen filas individuales.",
         "levelRaw": "Esquema, agregados y filas sin procesar",
-        "levelRawLine": "Se pueden enviar filas de logs, atributos de span y valores de muestra.",
-        "levelSchema": "Solo esquema",
-        "levelSchemaLine": "Solo nombres de stream y de campos; sin valores.",
-        "notice": "Los niveles de uso compartido de datos requieren una versión más reciente del servidor y del agente."
+        "levelSchema": "Solo esquema"
       },
-      "env": {
-        "help": "Definido por el despliegue",
-        "notReported": "No informado por esta versión del servidor",
-        "setBy": "Definido por {env}"
-      },
-      "forbidden": "No tienes acceso a este ajuste.",
-      "history": {
-        "browserBody": "No se comparte entre dispositivos. Hasta 100 chats por miembro, se eliminan con los datos del navegador.",
-        "browserTitle": "Se guarda solo en el navegador de cada miembro",
-        "deleteLine": "Eliminar un chat lo borra en todas partes y revoca sus enlaces.",
-        "off": "Desactivado",
-        "on": "Activado",
-        "persistence": "Historial del servidor",
-        "persistenceHelp": "Actívalo en el despliegue para conservar los chats en el servidor.",
-        "publicLinks": "Enlaces públicos",
-        "publicLinksOff": "desactivados",
-        "publicLinksOn": "activados, hasta {days} día | activados, hasta {days} días",
-        "retention": "Retención",
-        "retentionDays": "{days} día | {days} días",
-        "retentionForever": "hasta que se elimine",
-        "serverTitle": "Se guarda en el servidor"
-      },
-      "leaveName": "the @:{'brand.autobot'} settings of {org}",
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "pageTitle": "@:{'brand.autobot'}",
-      "railDesc": "Estado, acceso, datos, historial, uso, conjuntos de herramientas, permisos y actividad",
-      "subtitle": "Acceso, datos, herramientas y memoria",
-      "status": {
-        "agentEnabled": "@:{'brand.autobot'} enabled",
-        "agentHa": "Alta disponibilidad",
-        "agentUrl": "Dirección del agente",
-        "agentVersion": "Versión del agente",
-        "approvals": "Changes by @:{'brand.autobot'}",
-        "approvalsNotEnforced": "Rechazado: O2_AI_INTERNAL_SECRET no está definido, por lo que no se puede aplicar ningún cambio aprobado.",
-        "checked": "Comprobado",
-        "clientError": "El agente no respondió · última vez visto en este navegador",
-        "configured": "Configurado",
-        "dataShared": "Datos compartidos",
-        "healthUnsupported": "La comprobación de estado requiere una versión más reciente del servidor.",
-        "lastError": "Último error",
-        "lastErrorNone": "ninguno",
-        "model": "Modelo",
-        "notSetUp": "No configurado",
-        "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
-        "offBody": "Desactivado por {actor} el {date}. Los miembros aún pueden abrir sus chats anteriores.",
-        "offBodyUnknown": "Desactivado para esta organización. Los miembros aún pueden abrir sus chats anteriores.",
-        "offForOrg": "Desactivado para esta organización",
-        "openAccess": "Abrir ajustes de acceso",
-        "reachable": "Accesible",
-        "unreachable": "Inaccesible",
-        "unreachableBody": "Members see @:{'brand.autobot'} as unavailable.",
-        "notEntitled": "No incluido en tu licencia",
-        "notEntitledBody": "Your license doesn't include @:{'brand.autobot'}. Contact your account team."
-      },
-      "tabs": {
-        "access": "Acceso",
-        "activity": "Actividad",
-        "data": "Datos",
-        "history": "Historial",
-        "memory": "Memoria de IA",
-        "permissions": "Permisos",
-        "status": "Estado",
-        "toolsets": "Conjuntos de herramientas",
-        "usage": "Uso"
-      },
-      "test": {
-        "button": "Probar",
-        "failed": "La prueba ha fallado: {cause}",
-        "failedRow": "fallida · {cause} · {when}",
-        "lastTest": "Última prueba",
-        "passed": "Prueba superada en {duration}",
-        "passedRow": "superada {duration} · {when}",
-        "running": "Probando…",
-        "unknownCause": "no se indicó ningún motivo"
-      },
-      "title": "@:{'brand.autobot'}",
-      "usage": {
-        "allowance": "Asignación de créditos",
-        "answered": "Respondidas",
-        "caps": "Límites",
-        "capsLine": "Las respuestas adicionales se bloquean y no se cobran.",
-        "consentLine": "No se ha habilitado el uso de pago. Se solicita consentimiento a los miembros en su siguiente respuesta.",
-        "exhaustedLine": "Los miembros ven «Los créditos de IA se han agotado para {org}».",
-        "failed": "Fallidas",
-        "longest": "Respuesta más larga",
-        "managePaid": "Gestionar el uso de pago",
-        "notMetered": "Esta implementación no tiene medición de consumo.",
-        "perMember": "Respuestas activas por miembro",
-        "perNode": "Respuestas activas por nodo",
-        "perOrg": "Respuestas activas por organización",
-        "period": "Este período de facturación",
-        "stopped": "Detenidas",
-        "turns": "Turnos"
-      },
-      "voice": {
-        "browser": "En el navegador",
-        "browserHelp": "La mayoría de los navegadores envían el audio al servicio de voz de su proveedor.",
-        "help": "Los miembros pueden dictar y editar el texto antes de enviarlo.",
-        "localOnly": "Guardado en este navegador, solo para ti.",
-        "off": "Desactivado",
-        "offHelp": "Nadie puede dictar en este navegador.",
-        "readOnly": "El reconocimiento de voz del servidor requiere una versión más reciente del servidor.",
-        "title": "Dictado por voz"
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {
@@ -38392,7 +38162,6 @@
         "skill": "Habilidad"
       },
       "loadFailed": "No se han podido cargar los conjuntos de herramientas.",
-      "notSetUp": "Toolsets take effect once @:{'brand.autobot'} is set up.",
       "search": "Buscar conjuntos de herramientas",
       "secret": {
         "hide": "Ocultar valor",

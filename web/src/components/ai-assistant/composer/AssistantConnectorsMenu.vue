@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <ODropdownSub
     v-model:open="open"
-    :text-value="t('assistant.composer.connectors.label')"
+    :text-value="t('aiToolset.header')"
     align="end"
     data-test="assistant-composer-connectors"
   >
@@ -26,7 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
     <template #trigger>
       <span class="flex min-w-0 flex-1 items-center gap-2">
-        <span class="flex-1 truncate">{{ t("assistant.composer.connectors.label") }}</span>
+        <span class="flex-1 truncate">{{ t("aiToolset.header") }}</span>
         <span
           v-if="enabledCount > 0"
           class="text-text-secondary text-xs"
@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
       </span>
     </template>
-    <ODropdownGroup :label="t('assistant.composer.connectors.heading')">
+    <ODropdownGroup :label="t('aiToolset.header')">
       <OText
         v-if="list.isError.value"
         variant="meta"
@@ -75,14 +75,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >{{ t("assistant.composer.connectors.toggleFailed", { name: raw(failedName) }) }}</OText
       >
     </ODropdownGroup>
-    <ODropdownSeparator />
-    <ODropdownItem
-      icon-left="open-in-new"
-      data-test="assistant-connectors-add"
-      @select="addToolset"
-    >
-      {{ t("assistant.composer.connectors.add") }}
-    </ODropdownItem>
+    <template v-if="canCreate">
+      <ODropdownSeparator />
+      <ODropdownItem
+        icon-left="open-in-new"
+        data-test="assistant-connectors-add"
+        @select="addToolset"
+      >
+        {{ t("assistant.composer.connectors.add") }}
+      </ODropdownItem>
+    </template>
     <OText
       v-if="forbidden"
       variant="meta"
@@ -97,7 +99,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import type { IconName } from "@/lib/core/Icon/OIcon.types";
 
-const CONNECTORS_ICON: IconName = "extension";
+// The AI Toolsets page's icon, so the menu and the page read as one feature.
+const CONNECTORS_ICON: IconName = "build";
 </script>
 
 <script setup lang="ts">
@@ -143,6 +146,8 @@ const forbidden = ref(false);
 const failedName = ref<string | null>(null);
 const enabledOf = (row: ToolsetRow) => flipped.get(row.id) ?? row.enabled !== false;
 const enabledCount = computed(() => rows.value.filter(enabledOf).length);
+// The list reports whether this caller may create toolsets; a refused switch settles it too.
+const canCreate = computed(() => list.data.value?.canCreate === true && !forbidden.value);
 
 // Disabled toolsets stay hidden, but one switched off here keeps its row until the menu closes.
 const kept = ref<ReadonlySet<string>>(new Set());
@@ -181,9 +186,8 @@ async function toggle(row: ToolsetRow, value: boolean): Promise<void> {
 // A new tab keeps the draft and the chat where they are.
 function addToolset(): void {
   const target = router.resolve({
-    name: "assistantSettings",
-    params: { tab: "toolsets" },
-    query: { org_identifier: org.value },
+    name: "aiToolsets",
+    query: { org_identifier: org.value, action: "add" },
   });
   openTabWithoutOpener(target.href);
 }
