@@ -748,6 +748,7 @@
       "traceQueryEditor.spec.js",
       "tracesCharts.spec.js",
       "tracesGroups.spec.js",
+      "tracesQueryFailure.spec.js",
       "tracesScope.spec.js",
       "tracesSearch.spec.js",
       "tracesSqlMode.spec.js"
