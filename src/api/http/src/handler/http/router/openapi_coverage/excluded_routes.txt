@@ -4,6 +4,9 @@
 
 GET /.well-known/oauth-protected-resource | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource/{*resource_path} | OAuth discovery document for MCP agents, not an API
+ANY /api/mobile/v1 | 404 fallback for unknown mobile app paths
+ANY /api/mobile/v1/ | 404 fallback for unknown mobile app paths
+ANY /api/mobile/v1/{*rest} | 404 fallback for unknown mobile app paths
 GET /api/public/ai_chats/{token} | backend of the anonymous shared-chat browser page
 GET /api/public_dashboards/{slug} | backend of the anonymous browser dashboard page
 GET /api/public_dashboards/{slug}/data | backend of the anonymous browser dashboard page

@@ -79,6 +79,8 @@ pub mod llm_prompt_versions;
 pub mod llm_prompt_webhook_deliveries;
 pub mod llm_prompts;
 pub mod llm_remote_tasks;
+pub mod mobile_pairing_codes;
+pub mod mobile_sessions;
 pub mod model_pricing;
 pub mod oncall_chat_messages;
 pub mod oncall_delivery_reads;

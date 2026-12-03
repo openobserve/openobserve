@@ -1,6 +1,8 @@
 # Published routes with no x-o2-ratelimit, on purpose. Format: METHOD /path | reason
 
 GET /.well-known/oauth-authorization-server | unauthenticated, outside the /api tree
+DELETE /api/mobile/v1/session | no org before the handler; the o2m. token and device-key proof guard it
+POST /api/mobile/v1/pair | unauthenticated; handler applies its own per-IP and per-code limits
 GET /api/status_pages_public/{slug} | unauthenticated; handler applies its own per-IP limit
 GET /api/status_pages_public/{slug}/badge.svg | unauthenticated; handler applies its own per-IP limit
 GET /api/status_pages_public/{slug}/feed.xml | unauthenticated; handler applies its own per-IP limit

@@ -49,7 +49,7 @@ use openobserve_api_management::request::profiling;
 use openobserve_api_management::request::{OutboundAudit, url_origin_or_redacted};
 use openobserve_api_management::request::{
     ai_factory, alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders,
-    gen_ai_health, ingest_rejections, kv, metrics_usage, model_pricing, organization,
+    gen_ai_health, ingest_rejections, kv, metrics_usage, mobile, model_pricing, organization,
     public_dashboards, query_history, resources, rum_analytics, sample_data, secrets, security,
     service_accounts, service_identity, service_streams, service_versions, short_url,
     sign_in_methods, slack, slos, sourcemaps, sso_bindings, starter_packs, status, status_pages,
@@ -1457,6 +1457,7 @@ pub fn basic_routes() -> Router {
             "/api/v2/{org_id}/oncall/ack/voice/{token}",
             post(oncall::voice_ack),
         );
+        router = router.merge(mobile_routes());
     }
 
     // External alert source webhooks — token-authenticated inside the handler itself
@@ -1568,6 +1569,21 @@ pub fn basic_routes() -> Router {
     }
 
     router
+}
+
+/// The app's routes outside `auth_middleware`; any other `/api/mobile/v1` path is a 404.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+fn mobile_routes() -> Router {
+    let not_found = || async { StatusCode::NOT_FOUND };
+    Router::new()
+        .route("/api/mobile/v1/pair", post(mobile::pair))
+        .route("/api/mobile/v1/session", delete(mobile::sign_out))
+        .route_layer(middleware::from_fn(|req, next| {
+            require_features(&[Feature::Oncall], req, next)
+        }))
+        .route("/api/mobile/v1", any(not_found))
+        .route("/api/mobile/v1/", any(not_found))
+        .route("/api/mobile/v1/{*rest}", any(not_found))
 }
 
 /// Public workflow hooks; the handler reads the body itself, this limit is only defence in depth.
@@ -3497,6 +3513,18 @@ fn oncall_routes(router: Router) -> Router {
             delete(oncall::devices::delete_my_device),
         )
         .route(
+            "/{org_id}/oncall/my/devices/pairing",
+            post(oncall::pairing::create_pairing),
+        )
+        .route(
+            "/{org_id}/oncall/my/devices/pairing/{code_id}",
+            get(oncall::pairing::get_pairing),
+        )
+        .route(
+            "/{org_id}/oncall/my/devices/pairing/{code_id}/approve",
+            post(oncall::pairing::approve_pairing),
+        )
+        .route(
             "/{org_id}/oncall/members/{user_email}/devices",
             get(oncall::devices::list_member_devices),
         )
@@ -4018,6 +4046,48 @@ mod tests {
         assert_eq!(resource_search_audit_query(&unrelated), "title=overview");
         let no_query: Uri = "/acme/resources/_search".parse().unwrap();
         assert_eq!(resource_search_audit_query(&no_query), "");
+    }
+
+    /// A2a: under `/api/mobile/v1` only pair and session reach a handler, beside either catch-all.
+    #[tokio::test]
+    async fn test_only_pair_and_session_are_served_under_api_mobile_v1() {
+        let catch_all = || async { "handler" };
+        let router_node = Router::new()
+            .merge(mobile_routes())
+            .route("/api/{*path}", any(catch_all));
+        let local_node = Router::new()
+            .merge(mobile_routes())
+            .nest("/api", Router::new().route("/{*path}", any(catch_all)));
+        for (shape, app) in [("router", router_node), ("local", local_node)] {
+            for (method, path, served) in [
+                ("POST", "/api/mobile/v1/pair", true),
+                ("DELETE", "/api/mobile/v1/session", true),
+                ("GET", "/api/mobile/v1", false),
+                ("GET", "/api/mobile/v1/", false),
+                ("POST", "/api/mobile/v1/login", false),
+                ("POST", "/api/mobile/v1/token", false),
+                ("POST", "/api/mobile/v1/receipts", false),
+                ("POST", "/api/mobile/v1/pair/x", false),
+                ("DELETE", "/api/mobile/v1/session/x", false),
+            ] {
+                let req = Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap();
+                let resp = app.clone().oneshot(req).await.unwrap();
+                let status = resp.status();
+                let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                assert_ne!(&body[..], b"handler", "{shape} {method} {path}");
+                assert_eq!(
+                    status == StatusCode::NOT_FOUND,
+                    !served,
+                    "{shape} {method} {path}: {status}"
+                );
+            }
+        }
     }
 
     /// A router node merges `basic_routes()` beside its catch-all proxy

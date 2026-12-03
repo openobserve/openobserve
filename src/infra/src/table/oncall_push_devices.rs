@@ -43,6 +43,14 @@ pub async fn put_replica(device: &PushDevice) -> Result<(), errors::Error> {
     put_replica_in(get_orm_client_rw().await, device).await
 }
 
+/// Deletes one person's install in every org; returns those orgs, oldest row first. [strong]
+pub async fn delete_install(
+    user_email: &str,
+    install_id: &str,
+) -> Result<Vec<String>, errors::Error> {
+    delete_install_in(get_orm_client_rw().await, user_email, install_id).await
+}
+
 pub async fn delete_by_org<C: ConnectionTrait>(db: &C, org_id: &str) -> Result<u64, errors::Error> {
     Ok(oncall_push_devices::Entity::delete_many()
         .filter(oncall_push_devices::Column::OrgId.eq(org_id))
@@ -81,6 +89,32 @@ async fn delete_in<C: ConnectionTrait>(
         .exec(conn)
         .await?;
     Ok(deleted.rows_affected > 0)
+}
+
+async fn delete_install_in<C: TransactionTrait>(
+    db: &C,
+    user_email: &str,
+    install_id: &str,
+) -> Result<Vec<String>, errors::Error> {
+    let email = user_email.to_lowercase();
+    let txn = db.begin().await?;
+    let orgs = oncall_push_devices::Entity::find()
+        .filter(oncall_push_devices::Column::UserEmail.eq(&email))
+        .filter(oncall_push_devices::Column::InstallId.eq(install_id))
+        .order_by_asc(oncall_push_devices::Column::CreatedAt)
+        .order_by_asc(oncall_push_devices::Column::Id)
+        .all(&txn)
+        .await?
+        .into_iter()
+        .map(|d| d.org_id)
+        .collect();
+    oncall_push_devices::Entity::delete_many()
+        .filter(oncall_push_devices::Column::UserEmail.eq(&email))
+        .filter(oncall_push_devices::Column::InstallId.eq(install_id))
+        .exec(&txn)
+        .await?;
+    txn.commit().await?;
+    Ok(orgs)
 }
 
 async fn put_replica_in<C: TransactionTrait>(
@@ -300,6 +334,33 @@ mod tests {
         assert_eq!(
             list_for_in(&db, "acme", "ana@o2.ai").await.unwrap(),
             vec![old]
+        );
+    }
+
+    /// A2a-R10: sign-out deletes the person's install in every org and names each org once.
+    #[tokio::test]
+    async fn test_delete_install_removes_that_install_in_every_org() {
+        let db = db().await;
+        for d in [
+            device("d_1", "acme", "ana@o2.ai", "i_1"),
+            device("d_2", "beta", "ana@o2.ai", "i_1"),
+            device("d_3", "acme", "ana@o2.ai", "i_2"),
+            device("d_4", "acme", "bo@o2.ai", "i_1"),
+        ] {
+            put_replica_in(&db, &d).await.unwrap();
+        }
+
+        let orgs = delete_install_in(&db, "Ana@o2.ai", "i_1").await.unwrap();
+
+        assert_eq!(orgs, vec!["acme", "beta"]);
+        assert_eq!(ids(&db, "acme", "ana@o2.ai").await, vec!["d_3"]);
+        assert!(ids(&db, "beta", "ana@o2.ai").await.is_empty());
+        assert_eq!(ids(&db, "acme", "bo@o2.ai").await, vec!["d_4"]);
+        assert!(
+            delete_install_in(&db, "ana@o2.ai", "i_1")
+                .await
+                .unwrap()
+                .is_empty()
         );
     }
 

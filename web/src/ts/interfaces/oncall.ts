@@ -1244,6 +1244,29 @@ export interface OnCallTeamContext {
   schedule?: OnCallSchedule | null;
 }
 
+/** `POST /oncall/my/devices/pairing` — the code is shown once; only its hash is stored. */
+export interface PairingCreated {
+  code_id: string;
+  pairing_code: string;
+  /** The verified pairing link the QR encodes. */
+  qr_payload: string;
+  /** Micros. */
+  expires_at: number;
+}
+
+/** `GET /oncall/my/devices/pairing/{code_id}` — never the match number. */
+export interface PairingStatus {
+  status: "waiting" | "pending_approval" | "approved" | "expired" | "burned";
+  /** Present once a phone has claimed the code. */
+  device_name?: string;
+  os_version?: string;
+}
+
+/** The body of a refused pairing call, such as `wrong_number` or `too_many_codes`. */
+export interface PairingRefusalBody {
+  error: string;
+}
+
 /** `GET /oncall/contacts/{email}` — the caller's own phone and whether a code can be sent to it. */
 export interface Contact {
   /** E.164; absent when none is saved. */
