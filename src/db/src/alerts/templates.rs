@@ -436,7 +436,7 @@ pub async fn cached_references(
     let destinations = DESTINATIONS
         .iter()
         .filter(|dest| {
-            references_from(org_id, name, dest.key())
+            references_from(org_id, dest.key())
                 && matches!(&dest.module, Module::Alert { template: Some(t), .. } if t == name)
         })
         .map(|dest| (cache_key_org(dest.key()).to_string(), dest.name.clone()))
@@ -446,7 +446,7 @@ pub async fn cached_references(
         .await
         .iter()
         .filter(|(key, (_, alert))| {
-            references_from(org_id, name, key) && alert.template.as_deref() == Some(name)
+            references_from(org_id, key) && alert.template.as_deref() == Some(name)
         })
         .map(|(key, (_, alert))| (cache_key_org(key).to_string(), alert.name.clone()))
         .collect();
@@ -462,7 +462,7 @@ pub async fn cached_reference_counts(
         if let Module::Alert {
             template: Some(t), ..
         } = &dest.module
-            && references_from(org_id, t, dest.key())
+            && references_from(org_id, dest.key())
         {
             *destinations.entry(t.clone()).or_default() += 1;
         }
@@ -470,7 +470,7 @@ pub async fn cached_reference_counts(
     let mut alerts: HashMap<String, usize> = HashMap::new();
     for (key, (_, alert)) in ALERTS.read().await.iter() {
         if let Some(t) = alert.template.as_deref()
-            && references_from(org_id, t, key)
+            && references_from(org_id, key)
         {
             *alerts.entry(t.to_string()).or_default() += 1;
         }
@@ -567,12 +567,10 @@ async fn disown_old_name(r: &table::templates::ReservedRename) -> Result<(), Tem
     Ok(())
 }
 
-// A system template of the default org is shared by every org, so its references sit in any org.
-fn references_from(org_id: &str, name: &str, cache_key: &str) -> bool {
-    (org_id == DEFAULT_ORG && table::templates::is_system_template_name(name))
-        || cache_key
-            .strip_prefix(org_id)
-            .is_some_and(|rest| rest.starts_with('/'))
+fn references_from(org_id: &str, cache_key: &str) -> bool {
+    cache_key
+        .strip_prefix(org_id)
+        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// For each name, the owners of its `template:{name}` tuples: the org, and the name if unshared.
@@ -673,11 +671,10 @@ mod tests {
 
     #[test]
     fn test_references_from_matches_the_org_prefix_exactly() {
-        assert!(references_from("acme", "t", "acme/dest"));
-        assert!(!references_from("acme", "t", "acme2/dest"));
-        assert!(!references_from("acme2", "t", "acme/dest"));
-        assert!(!references_from(DEFAULT_ORG, "t", "acme/dest"));
-        assert!(references_from(DEFAULT_ORG, "prebuilt_slack", "acme/dest"));
+        assert!(references_from("acme", "acme/dest"));
+        assert!(!references_from("acme", "acme2/dest"));
+        assert!(!references_from("acme2", "acme/dest"));
+        assert!(!references_from(DEFAULT_ORG, "acme/dest"));
     }
 
     #[tokio::test]
@@ -695,39 +692,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_check_not_in_use_sees_every_org_only_for_a_system_template() {
-        let (user, system) = ("tpl_scope_shared_dest", "o2_default_tpl_scope_shared_dest");
-        seed_destination("tpl_scope_other", "d", user);
-        seed_destination("tpl_scope_other", "d", system);
-        assert!(check_not_in_use(DEFAULT_ORG, user).await.is_ok());
+    async fn test_check_not_in_use_ignores_another_orgs_references() {
+        let name = "tpl_scope_other_org";
+        seed_destination("tpl_scope_other", "d", name);
+        let mut alert = Alert::default();
+        alert.name = "a".to_string();
+        alert.template = Some(name.to_string());
+        ALERTS.write().await.insert(
+            format!("tpl_scope_other/{name}"),
+            (Folder::default(), alert),
+        );
+        assert!(check_not_in_use(DEFAULT_ORG, name).await.is_ok());
         assert!(matches!(
-            check_not_in_use(DEFAULT_ORG, system).await,
+            check_not_in_use("tpl_scope_other", name).await,
             Err(TemplateError::DeleteWithDestination(d)) if d == "d"
         ));
-
-        let (user, system) = (
-            "tpl_scope_shared_alert",
-            "o2_default_tpl_scope_shared_alert",
-        );
-        for name in [user, system] {
-            let mut alert = Alert::default();
-            alert.name = "a".to_string();
-            alert.template = Some(name.to_string());
-            ALERTS.write().await.insert(
-                format!("tpl_scope_other/{name}"),
-                (Folder::default(), alert),
-            );
-        }
-        assert!(check_not_in_use(DEFAULT_ORG, user).await.is_ok());
-        assert!(matches!(
-            check_not_in_use(DEFAULT_ORG, system).await,
-            Err(TemplateError::DeleteWithAlert(a)) if a == "a"
-        ));
-        assert!(
-            check_not_in_use("tpl_scope_unrelated", system)
-                .await
-                .is_ok()
-        );
     }
 
     #[test]
