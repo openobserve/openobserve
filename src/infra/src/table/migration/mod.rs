@@ -324,6 +324,7 @@ mod m20261231_000002_drop_secret_backend_cache_ages;
 mod m20261231_000003_add_alert_warning_destinations;
 mod m20261231_000004_add_autoresolve_run_declined_by;
 mod m20261231_000005_create_security_entity_evaluations;
+mod m20261231_000006_move_system_templates_to_meta;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1093,6 +1094,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000003_add_alert_warning_destinations::Migration),
             Box::new(m20261231_000004_add_autoresolve_run_declined_by::Migration),
             Box::new(m20261231_000005_create_security_entity_evaluations::Migration),
+            Box::new(m20261231_000006_move_system_templates_to_meta::Migration),
         ]
     }
 }
@@ -1269,6 +1271,7 @@ mod tests {
         (188, "m20261231_000003_add_alert_warning_destinations"),
         (189, "m20261231_000004_add_autoresolve_run_declined_by"),
         (190, "m20261231_000005_create_security_entity_evaluations"),
+        (191, "m20261231_000006_move_system_templates_to_meta"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1347,6 +1350,10 @@ mod tests {
         position("m20260923_000001_create_ai_chat_sessions");
 
         for (earlier, later) in [
+            (
+                "m20261213_000001_retire_compiled_default_templates",
+                "m20261231_000006_move_system_templates_to_meta",
+            ),
             (
                 "m20261224_000001_delete_cli_ai_toolsets",
                 "m20261230_000001_create_org_secret_store",

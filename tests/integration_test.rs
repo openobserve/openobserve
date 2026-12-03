@@ -2493,15 +2493,15 @@ mod tests {
 
         let conn = infra::db::get_orm_client_rw().await;
         let twin = format!("{org}Twin");
-        // Another org binds only a system row of the default org, so the fallback needs a system
+        // Another org binds only a system row of the `_meta` org, so the fallback needs a system
         // name.
         let fallback = format!("{}{org}_fallback", infra::table::templates::RESERVED_PREFIX);
         let mut ids = Vec::new();
         for (owner, name) in [
-            (config::DEFAULT_ORG, twin.as_str()),
+            (config::META_ORG_ID, twin.as_str()),
             (org, twin.as_str()),
             (kept, twin.as_str()),
-            (config::DEFAULT_ORG, fallback.as_str()),
+            (config::META_ORG_ID, fallback.as_str()),
         ] {
             let id = config::ider::ksuid();
             templates::ActiveModel {
@@ -2561,16 +2561,13 @@ mod tests {
         let ids_of = |rows: Vec<(String, String)>| -> Vec<String> {
             rows.into_iter().map(|(id, _)| id).collect()
         };
-        let defaults = ids_of(
-            infra::table::templates::list_ids_by_org(config::DEFAULT_ORG)
+        let shared = ids_of(
+            infra::table::templates::list_ids_by_org(config::META_ORG_ID)
                 .await
                 .unwrap(),
         );
-        assert!(defaults.contains(&ids[0]), "the default twin was deleted");
-        assert!(
-            defaults.contains(&ids[3]),
-            "the default fallback was deleted"
-        );
+        assert!(shared.contains(&ids[0]), "the _meta twin was deleted");
+        assert!(shared.contains(&ids[3]), "the _meta fallback was deleted");
         assert!(
             infra::table::templates::list_ids_by_org(org)
                 .await
@@ -2602,9 +2599,9 @@ mod tests {
                 .unwrap()
         );
         for (owner, id) in [
-            (config::DEFAULT_ORG, &ids[0]),
+            (config::META_ORG_ID, &ids[0]),
             (kept, &ids[2]),
-            (config::DEFAULT_ORG, &ids[3]),
+            (config::META_ORG_ID, &ids[3]),
         ] {
             assert!(
                 infra::table::templates::delete_by_id(owner, id)

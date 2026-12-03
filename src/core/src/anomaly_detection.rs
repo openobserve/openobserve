@@ -6432,7 +6432,7 @@ mod tests {
                         .await
                         .unwrap();
                     infra::table::templates::put(content(
-                        config::DEFAULT_ORG,
+                        config::META_ORG_ID,
                         "prebuilt_default",
                         vec![],
                     ))

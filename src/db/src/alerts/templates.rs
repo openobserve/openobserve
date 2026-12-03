@@ -23,7 +23,7 @@ use common::{
     meta::authz::Authz,
 };
 use config::{
-    DEFAULT_ORG,
+    META_ORG_ID,
     meta::{
         alerts::content_spec::ContentSpec,
         destinations::{Module, Template, TemplateKind},
@@ -99,8 +99,8 @@ pub async fn get(org_id: &str, name: &str) -> Result<Template, TemplateError> {
         return lookup(org_id, name).await;
     }
     // A node whose destination or alert cache predates a rename still asks for the old name: the
-    // org's own rename wins over the shared default row of that name.
-    if org_id != DEFAULT_ORG {
+    // org's own rename wins over the shared `_meta` row of that name.
+    if org_id != META_ORG_ID {
         if let Some(template) = own_row(org_id, name).await? {
             return Ok(template);
         }
@@ -111,7 +111,7 @@ pub async fn get(org_id: &str, name: &str) -> Result<Template, TemplateError> {
         }
     }
     match lookup(org_id, name).await {
-        Err(TemplateError::NotFound) => match alias(DEFAULT_ORG, name).await? {
+        Err(TemplateError::NotFound) => match alias(META_ORG_ID, name).await? {
             Some(to) => lookup(org_id, &to).await,
             None => Err(TemplateError::NotFound),
         },
@@ -127,14 +127,14 @@ fn follows_alias(name: &str) -> bool {
         && name != table::templates::DEFAULT_TEMPLATE_NAME
 }
 
-/// The org's own row; only a system template name also reads the default org's row. Both caches
+/// The org's own row; only a system template name also reads the `_meta` org's row. Both caches
 /// go first, so a send through a shared system template never reaches the database.
 async fn lookup(org_id: &str, name: &str) -> Result<Template, TemplateError> {
-    let shared = table::templates::reads_default_row(org_id, name);
+    let shared = table::templates::reads_meta_row(org_id, name);
     if let Some(template) = cached(org_id, name) {
         return Ok(template);
     }
-    if shared && let Some(template) = cached(DEFAULT_ORG, name) {
+    if shared && let Some(template) = cached(META_ORG_ID, name) {
         return Ok(template);
     }
     if let Some(template) = table::templates::get(org_id, name).await? {
@@ -143,12 +143,12 @@ async fn lookup(org_id: &str, name: &str) -> Result<Template, TemplateError> {
     if !shared {
         return Err(TemplateError::NotFound);
     }
-    table::templates::get(DEFAULT_ORG, name)
+    table::templates::get(META_ORG_ID, name)
         .await?
         .ok_or(TemplateError::NotFound)
 }
 
-/// The org's own row only, as writes and deletes need: they never reach the shared default row.
+/// The org's own row only, as writes and deletes need: they never reach the shared `_meta` row.
 pub async fn own_row(org_id: &str, name: &str) -> Result<Option<Template>, TemplateError> {
     if let Some(template) = cached(org_id, name) {
         return Ok(Some(template));
@@ -285,7 +285,7 @@ pub async fn list(org_id: &str) -> Result<Vec<Template>, TemplateError> {
             .into_iter()
             .filter_map(|(k, template)| {
                 let is_org_template = k.starts_with(&format!("{org_id}/"));
-                let is_system_template = k.starts_with(&format!("{DEFAULT_ORG}/"))
+                let is_system_template = k.starts_with(&format!("{META_ORG_ID}/"))
                     && table::templates::is_system_template_name(&template.name);
                 (is_org_template || is_system_template).then_some(template)
             })
@@ -482,10 +482,14 @@ pub async fn cached_reference_counts(
 pub async fn rename_reserved_collisions()
 -> Result<Vec<table::templates::ReservedRename>, TemplateError> {
     let db = infra::db::get_orm_client_rw().await;
-    let renames =
-        table::templates::rename_reserved_collisions(db, &table::templates::BOOT_SEEDS, true)
-            .await
-            .map_err(infra::errors::Error::from)?;
+    let renames = table::templates::rename_reserved_collisions(
+        db,
+        META_ORG_ID,
+        &table::templates::BOOT_SEEDS,
+        true,
+    )
+    .await
+    .map_err(infra::errors::Error::from)?;
     // Tuples are keyed by name; one that did not move stays queued, so a later boot retries it.
     // Queued before the emits, because the rows are already renamed and a failed emit returns.
     table::templates::record_pending_renames(db, &renames)
@@ -521,7 +525,8 @@ pub async fn rename_reserved_collisions()
 /// Folds the retired default rows into `prebuilt_default` and tells every node's cache.
 pub async fn retire_default_templates()
 -> Result<Vec<table::templates::ReservedRename>, TemplateError> {
-    let moved = table::templates::retire_default_templates(infra::db::get_orm_client_rw().await)
+    let db = infra::db::get_orm_client_rw().await;
+    let moved = table::templates::retire_default_templates(db, META_ORG_ID)
         .await
         .map_err(infra::errors::Error::from)?;
     // System rows: the seeder writes no tuple for prebuilt_default, so none is set here. The old
@@ -548,7 +553,7 @@ async fn move_tuples(r: &table::templates::ReservedRename) -> Result<(), Templat
     if unowned {
         orgs.push(r.org.clone());
     }
-    db::authz::rename_object(&orgs, "templates", &r.from, &r.to, r.org == DEFAULT_ORG)
+    db::authz::rename_object(&orgs, "templates", &r.from, &r.to, r.org == META_ORG_ID)
         .await
         .map_err(|e| TemplateError::InfraError(infra::errors::Error::Message(e.to_string())))?;
     // A row with no tuple on its old name still needs an owner on the new one.
@@ -674,7 +679,7 @@ mod tests {
         assert!(references_from("acme", "acme/dest"));
         assert!(!references_from("acme", "acme2/dest"));
         assert!(!references_from("acme2", "acme/dest"));
-        assert!(!references_from(DEFAULT_ORG, "acme/dest"));
+        assert!(!references_from(META_ORG_ID, "acme/dest"));
     }
 
     #[tokio::test]
@@ -702,7 +707,7 @@ mod tests {
             format!("tpl_scope_other/{name}"),
             (Folder::default(), alert),
         );
-        assert!(check_not_in_use(DEFAULT_ORG, name).await.is_ok());
+        assert!(check_not_in_use(META_ORG_ID, name).await.is_ok());
         assert!(matches!(
             check_not_in_use("tpl_scope_other", name).await,
             Err(TemplateError::DeleteWithDestination(d)) if d == "d"
@@ -963,7 +968,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn another_org_lists_only_the_system_templates_of_the_default_org() {
+    async fn another_org_lists_only_the_system_templates_of_the_meta_org() {
         let suffix = config::utils::time::now_micros();
         let (user, system) = (
             format!("t_tpl_list_{suffix}"),
@@ -971,11 +976,11 @@ mod tests {
         );
         for name in [&user, &system] {
             let template = Template {
-                org_id: DEFAULT_ORG.to_string(),
+                org_id: META_ORG_ID.to_string(),
                 name: name.clone(),
                 ..Default::default()
             };
-            ALERTS_TEMPLATES.insert(format!("{DEFAULT_ORG}/{name}"), template);
+            ALERTS_TEMPLATES.insert(format!("{META_ORG_ID}/{name}"), template);
         }
         let names: Vec<String> = list(&format!("t_tpl_list_other_{suffix}"))
             .await
@@ -986,12 +991,12 @@ mod tests {
         assert!(names.contains(&system), "{names:?}");
         assert!(!names.contains(&user), "{names:?}");
         for name in [&user, &system] {
-            ALERTS_TEMPLATES.remove(&format!("{DEFAULT_ORG}/{name}"));
+            ALERTS_TEMPLATES.remove(&format!("{META_ORG_ID}/{name}"));
         }
     }
 
     #[tokio::test]
-    async fn another_org_reads_only_the_system_templates_of_the_default_org() {
+    async fn another_org_reads_only_the_system_templates_of_the_meta_org() {
         if !meta_store().await {
             return;
         }
@@ -1001,17 +1006,36 @@ mod tests {
             format!("t_tpl_get_{suffix}"),
             format!("o2_default_t_tpl_get_{suffix}"),
         );
-        put_template(DEFAULT_ORG, &user).await;
-        put_template(DEFAULT_ORG, &system).await;
+        put_template(META_ORG_ID, &user).await;
+        put_template(META_ORG_ID, &system).await;
 
         assert!(matches!(
             get(&other, &user).await,
             Err(TemplateError::NotFound)
         ));
-        assert_eq!(get(DEFAULT_ORG, &user).await.unwrap().org_id, DEFAULT_ORG);
-        assert_eq!(get(&other, &system).await.unwrap().org_id, DEFAULT_ORG);
+        assert_eq!(get(META_ORG_ID, &user).await.unwrap().org_id, META_ORG_ID);
+        assert_eq!(get(&other, &system).await.unwrap().org_id, META_ORG_ID);
         put_template(&other, &user).await;
         assert_eq!(get(&other, &user).await.unwrap().org_id, other);
+    }
+
+    #[tokio::test]
+    async fn another_org_resolves_the_seeded_names_from_meta() {
+        if !meta_store().await {
+            return;
+        }
+        let other = format!("t_tpl_seeded_{}", config::utils::time::now_micros());
+        for name in ["prebuilt_slack", "prebuilt_default"] {
+            if table::templates::get(META_ORG_ID, name)
+                .await
+                .unwrap()
+                .is_none()
+            {
+                put_template(META_ORG_ID, name).await;
+            }
+            assert!(own_row(&other, name).await.unwrap().is_none(), "{name}");
+            assert_eq!(get(&other, name).await.unwrap().org_id, META_ORG_ID);
+        }
     }
 
     #[tokio::test]
@@ -1023,16 +1047,16 @@ mod tests {
         let owner = format!("t_tpl_put_owner_{suffix}");
         let other = format!("t_tpl_put_other_{suffix}");
         let name = format!("t_tpl_put_{suffix}");
-        put_template(DEFAULT_ORG, &name).await;
+        put_template(META_ORG_ID, &name).await;
 
-        // `other` holds no row of that name, so the default fallback would cache the shared
-        // `default` row under `other/name` and shadow the shared entry.
+        // `other` holds no row of that name, so a fallback to the shared `_meta` row would cache
+        // it under `other/name` and shadow the shared entry.
         let entry = put_event_entry(&format!("{TEMPLATE_WATCHER_PREFIX}{other}/{name}")).await;
         assert!(entry.is_none(), "cached {entry:?}");
 
         let entry =
-            put_event_entry(&format!("{TEMPLATE_WATCHER_PREFIX}{DEFAULT_ORG}/{name}")).await;
-        assert_eq!(entry.map(|e| e.0), Some(format!("{DEFAULT_ORG}/{name}")));
+            put_event_entry(&format!("{TEMPLATE_WATCHER_PREFIX}{META_ORG_ID}/{name}")).await;
+        assert_eq!(entry.map(|e| e.0), Some(format!("{META_ORG_ID}/{name}")));
 
         put_template(&owner, &name).await;
         let entry = put_event_entry(&format!("{TEMPLATE_WATCHER_PREFIX}{owner}/{name}")).await;
