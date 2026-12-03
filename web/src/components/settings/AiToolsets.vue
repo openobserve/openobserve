@@ -46,6 +46,7 @@ import { computed, provide, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import { provideAssistantSurface } from "@/components/ai-assistant/common/assistantUi";
+import { useFeatureLock } from "@/composables/useFeatureLock";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { useI18nTyped } from "@/types/i18n";
 
@@ -60,10 +61,13 @@ provide(SETTINGS_SLOTS_KEY, { actions: ref(true) });
 const { t } = useI18nTyped();
 const router = useRouter();
 const page = useAssistantSettingsPage();
+const { locked } = useFeatureLock();
 
 const panel = ref<{ closeForm?: () => void } | null>(null);
 
 const toolsetForm = computed(() => {
+  // A locked page never mounts the form, so its header and back action must not appear either.
+  if (locked.value) return null;
   const action = router.currentRoute.value.query.action;
   return action === "add" || action === "edit" ? action : null;
 });

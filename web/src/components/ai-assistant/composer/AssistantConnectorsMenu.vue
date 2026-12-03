@@ -22,7 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="assistant-composer-connectors"
   >
     <template #icon-left>
-      <OIcon :name="CONNECTORS_ICON" size="sm" />
+      <OIcon name="build" size="sm" />
     </template>
     <template #trigger>
       <span class="flex min-w-0 flex-1 items-center gap-2">
@@ -95,13 +95,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
   </ODropdownSub>
 </template>
-
-<script lang="ts">
-import type { IconName } from "@/lib/core/Icon/OIcon.types";
-
-// The AI Toolsets page's icon, so the menu and the page read as one feature.
-const CONNECTORS_ICON: IconName = "build";
-</script>
 
 <script setup lang="ts">
 import { useMutation, useQuery } from "@tanstack/vue-query";

@@ -204,14 +204,22 @@ const useManagementRoutes = () => {
           path: "ai_toolsets",
           name: "aiToolsets",
           component: () => import("@/components/settings/AiToolsets.vue"),
-          meta: { keepAlive: true, titleKey: "aiToolset.header" },
+          meta: {
+            keepAlive: true,
+            titleKey: "aiToolset.header",
+            alsoLicenseFeature: "ai_assistant",
+          },
           beforeEnter: withFeatureGate("aiToolsets", routeGuard),
         }),
         withLicenseFeature("ai_toolsets", {
           path: "ai_memory",
           name: "aiMemory",
           component: () => import("@/components/settings/AiMemory.vue"),
-          meta: { keepAlive: true, titleKey: "aiMemory.header" },
+          meta: {
+            keepAlive: true,
+            titleKey: "aiMemory.header",
+            alsoLicenseFeature: "ai_assistant",
+          },
           beforeEnter: withFeatureGate("aiToolsets", routeGuard),
         }),
         {

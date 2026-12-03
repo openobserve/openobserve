@@ -219,7 +219,7 @@ describe("AssistantLinkCard", () => {
         component: { render: () => null },
       },
     ];
-    const mountWith = (state: string) => {
+    const mountWith = (state: string, routes = lockedRoutes) => {
       const evidence = fakeEvidence();
       evidence.host.currentOrg.mockReturnValue("default");
       const store = {
@@ -234,7 +234,7 @@ describe("AssistantLinkCard", () => {
         props: { source: "navigation", blockId: "b1", sid: evidence.sid, link: dashboard },
         attachTo: document.body,
         global: {
-          plugins: [fakeRouter(lockedRoutes)],
+          plugins: [fakeRouter(routes)],
           provide: { ...evidence.provide, store },
         },
       });
@@ -249,6 +249,14 @@ describe("AssistantLinkCard", () => {
       await button.trigger("click");
       await flushPromises();
       expect(host.dispatch).not.toHaveBeenCalled();
+    });
+
+    it("disables Open when the page's second license key is locked", () => {
+      const meta = { licenseFeature: "ai_toolsets", alsoLicenseFeature: "dashboards" };
+      const { wrapper } = mountWith("locked", [{ ...lockedRoutes[0], meta }]);
+      expect(wrapper.get('[data-test="assistant-link-card-locked"]').text()).toContain(
+        "Locked: needs Dashboards",
+      );
     });
 
     it("opens a page the license includes", () => {
