@@ -219,6 +219,32 @@ describe("AssistantWindowLayer", () => {
     expect(store.windowOf(sid)?.state).toBe("minimised");
   });
 
+  it("flies the window into the tab first, hides it once the flight lands, and focuses the tab", async () => {
+    const { store } = fake.current;
+    const sid = newChat();
+    store.floatChat(sid, { focus: "none" });
+    let land!: () => void;
+    const animate = vi.fn(() => ({
+      finished: new Promise<void>((resolve) => (land = resolve)),
+      cancel: vi.fn(),
+      finish: vi.fn(),
+    }));
+    HTMLElement.prototype.animate = animate as never;
+    try {
+      await setup();
+      document.body.querySelector<HTMLElement>('[data-test="assistant-window-minimise"]')!.click();
+      await flushPromises();
+      expect(animate).toHaveBeenCalled();
+      expect(store.windowOf(sid)?.state).not.toBe("minimised");
+      land();
+      await flushPromises();
+      expect(store.windowOf(sid)?.state).toBe("minimised");
+      expect(document.activeElement?.getAttribute("data-test")).toBe("assistant-minimised-focus");
+    } finally {
+      delete (HTMLElement.prototype as { animate?: unknown }).animate;
+    }
+  });
+
   it("minimises on Escape from inside a window (rung g) and reports the reason", async () => {
     const { store } = fake.current;
     const sid = newChat();

@@ -30,6 +30,7 @@ export const USER_PING_PREFIX = "o2-assistant-ping-user:";
 
 // Ids are UUIDs and orgs short identifiers; anything longer is not a hint.
 const MAX_ID_CHARS = 200;
+const MAX_DETAIL_CHARS = 200;
 
 const USER_TYPES: ReadonlySet<AssistantHint["type"]> = new Set([
   "signed_out",
@@ -320,7 +321,15 @@ function otherHint(raw: Record<string, unknown>, at: number): AssistantHint | nu
     case "approval_resolved":
       if (!ids(raw, "sid") || !optionalId(raw.callId) || typeof raw.approved !== "boolean")
         return null;
-      return { v: 1, type: raw.type, sid: raw.sid, ...callId(raw), approved: raw.approved, at };
+      return {
+        v: 1,
+        type: raw.type,
+        sid: raw.sid,
+        ...callId(raw),
+        approved: raw.approved,
+        ...resolvedOutcome(raw),
+        at,
+      };
     case "approval_stop":
       return ids(raw, "sid") ? { v: 1, type: raw.type, sid: raw.sid, at } : null;
     case "signed_out":
@@ -433,6 +442,16 @@ function optionalId(value: unknown): boolean {
 
 function callId(raw: Record<string, unknown>): { callId?: string } {
   return isId(raw.callId) ? { callId: raw.callId } : {};
+}
+
+// Another tab's text reaches this card's record, so only a known ending and a short reason pass.
+function resolvedOutcome(
+  raw: Record<string, unknown>,
+): Pick<Extract<AssistantHint, { type: "approval_resolved" }>, "outcome" | "detail"> {
+  const outcome = raw.outcome;
+  if (outcome !== "partial" && outcome !== "failed" && outcome !== "skipped") return {};
+  const detail = typeof raw.detail === "string" ? raw.detail.trim().slice(0, MAX_DETAIL_CHARS) : "";
+  return { outcome, ...(detail && { detail }) };
 }
 
 function isTime(value: unknown): value is number {

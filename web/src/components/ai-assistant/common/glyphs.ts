@@ -28,7 +28,6 @@ export const assistantGlyph = {
   addToChat: "add-comment",
   helper: "auto-fix-high",
   locked: "lock",
-  notSetUp: "settings",
   working: "progress-activity",
   waiting: "pause",
   stopped: "stop-circle",

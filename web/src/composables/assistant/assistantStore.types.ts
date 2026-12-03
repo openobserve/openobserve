@@ -550,6 +550,8 @@ export interface HistoryRow {
   pendingApproval: boolean;
   /** How the server says the last turn ended; survives a reload, unlike the tab's session. */
   lastTurnEnd?: "done" | "stopped" | "failed" | null;
+  /** Ms the last turn ended, when the list payload says; the row's time falls back to `updatedAt`. */
+  lastTurnEndedAt?: number | null;
   share: ShareSummary | null;
   local: boolean;
   ephemeral: boolean;
@@ -679,7 +681,8 @@ export type AssistantErrorCode =
   | "agent_not_permitted"
   | "agent_unreachable"
   | "handoff_failed"
-  | "prompt_too_large";
+  | "prompt_too_large"
+  | "resume_refused";
 
 /** The one action a terminal block offers (`80` §1.3); `none` renders Details only. */
 export type AssistantErrorAction =
@@ -831,7 +834,17 @@ export type AssistantHint =
       expiresAt?: number;
       at: number;
     }
-  | { v: 1; type: "approval_resolved"; sid: string; callId?: string; approved: boolean; at: number }
+  | {
+      v: 1;
+      type: "approval_resolved";
+      sid: string;
+      callId?: string;
+      approved: boolean;
+      /** How an approve ended when it did not fully succeed; absent from older tabs. */
+      outcome?: "partial" | "failed" | "skipped";
+      detail?: string;
+      at: number;
+    }
   /** Stop from a tab waiting on another tab's card: the holder declines it and stops the turn. */
   | { v: 1; type: "approval_stop"; sid: string; at: number }
   | { v: 1; type: "signed_out"; at: number }

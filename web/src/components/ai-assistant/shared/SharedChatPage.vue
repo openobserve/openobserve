@@ -15,15 +15,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div
-    class="bg-surface-base flex min-h-0 flex-col overflow-y-auto"
-    :class="isPublic ? 'h-screen' : 'h-full'"
+  <component
+    :is="isPublic ? 'main' : 'section'"
+    class="bg-surface-base flex min-h-0 w-full flex-col"
+    :class="[
+      isPublic ? 'h-screen' : 'h-full',
+      pageState === 'ready' ? 'overflow-hidden' : 'overflow-y-auto',
+    ]"
     data-test="assistant-shared-page"
     :data-variant="variant"
   >
-    <component
-      :is="isPublic ? 'main' : 'section'"
-      class="mx-auto flex min-h-0 w-full max-w-3xl min-w-0 flex-1 flex-col gap-4 px-4 py-6 max-md:px-3 max-md:py-4"
+    <div
+      class="mx-auto flex w-full max-w-3xl min-w-0 shrink-0 flex-col gap-4 px-4 pt-6 max-md:px-3 max-md:pt-4"
+      :class="pageState === 'ready' ? 'max-h-[50vh] overflow-y-auto pb-2' : 'pb-6 max-md:pb-4'"
+      data-test="assistant-shared-head"
     >
       <SharedChatState
         v-if="pageState !== 'ready'"
@@ -51,12 +56,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <template #continue>
             <SharedChatContinue
+              ref="continuer"
               :token="token"
               :org="continueOrg"
               :chat="chat"
               :user-org-key="userOrgKey"
               :reread="reread"
             />
+          </template>
+          <template #menu>
+            <ODropdownItem
+              v-if="continuer?.hasCopy"
+              :icon-left="assistantGlyph.fork"
+              data-test="shared-chat-continue"
+              @select="continuer?.continueChat()"
+              >{{ t("assistant.shared.continueAgain") }}</ODropdownItem
+            >
           </template>
         </SharedChatHeader>
         <SharedChatNotices
@@ -75,18 +90,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OText variant="meta">{{ t("assistant.shared.truncatedDivider") }}</OText>
           <span class="border-border-default flex-1 border-t" />
         </div>
-        <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-dd-privacy="mask">
-          <AssistantTranscript
-            readonly
-            :messages="messages"
-            :openable="variant === 'org'"
-            density="roomy"
-          />
-        </div>
       </template>
-    </component>
+    </div>
+    <!-- The transcript is the page's only scroller, so the header above it stays in view -->
+    <div
+      v-if="pageState === 'ready' && chat"
+      class="flex min-h-0 w-full min-w-0 flex-1 flex-col"
+      data-dd-privacy="mask"
+    >
+      <AssistantTranscript
+        readonly
+        :messages="messages"
+        :openable="variant === 'org'"
+        density="roomy"
+      />
+    </div>
     <AssistantStatusRegion ref="region" data-test="assistant-shared-status" />
-  </div>
+  </component>
 </template>
 
 <script lang="ts">
@@ -106,10 +126,12 @@ import { useStore } from "vuex";
 import config from "@/aws-exports";
 import { statusOfError } from "@/components/ai-assistant/share/chatShare";
 import { getDecodedUserInfo } from "@/utils/auth";
+import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import AssistantStatusRegion from "@/components/ai-assistant/shell/AssistantStatusRegion.vue";
 import AssistantTranscript from "@/components/ai-assistant/transcript/AssistantTranscript.vue";
 import { runtimeHandle, type AssistantError } from "@/composables/assistant/pure";
 import OText from "@/lib/core/Typography/OText.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import {
   mySharesQuery,
   publicSharedChatQuery,
@@ -137,6 +159,7 @@ const vuex = useStore();
 const router = useRouter();
 
 const region = ref<InstanceType<typeof AssistantStatusRegion> | null>(null);
+const continuer = ref<InstanceType<typeof SharedChatContinue> | null>(null);
 const userOrgKey = ref("");
 // The org page reads the app's runtime if it is built; the public page never builds one.
 const runtime = runtimeHandle();

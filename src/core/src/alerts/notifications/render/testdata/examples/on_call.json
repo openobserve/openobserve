@@ -1,5 +1,6 @@
 {
   "slack_firing": {
+    "text": "🟠 [P2] High error rate on web-logs — checkout paged",
     "blocks": [
       {
         "type": "section",
@@ -69,6 +70,7 @@
     ]
   },
   "slack_resolved": {
+    "text": "🟢 [P2] High error rate on web-logs — checkout acknowledged",
     "blocks": [
       {
         "type": "section",

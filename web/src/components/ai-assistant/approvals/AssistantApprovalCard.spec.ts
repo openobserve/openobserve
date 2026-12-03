@@ -109,7 +109,7 @@ async function keyClick(target: { element: Element }): Promise<void> {
 }
 
 async function openDetails(wrapper: ReturnType<typeof mountCard>): Promise<void> {
-  await wrapper.get('[data-test="assistant-approval-details"] button').trigger("click");
+  await wrapper.get('[data-test="assistant-approval-details"]').trigger("click");
   await flushPromises();
 }
 
@@ -123,7 +123,7 @@ describe("AssistantApprovalCard", () => {
   });
   afterEach(() => (document.body.innerHTML = ""));
 
-  it("is a named group: the strip and timer, the effect, ⋯ · Deny · the verb primary, then Details", async () => {
+  it("is a named group: the strip and timer, the effect, ⋯ · Deny · the verb primary, with Details left", async () => {
     const wrapper = mountCard(cardOf(DELETE_ONE, { expiresAt: Date.now() + 222_000 }));
     await flushPromises();
     const group = wrapper.get('[data-test="assistant-approval-card"]');
@@ -134,10 +134,10 @@ describe("AssistantApprovalCard", () => {
     expect(timer.text()).toBe("Expires in 3:42");
     expect(timer.attributes("aria-label")).toBe("Expires in 3:42");
     expect(buttons(wrapper)).toEqual([
+      "assistant-approval-details",
       "assistant-approval-more",
       "assistant-approval-deny",
       "assistant-approval-approve",
-      undefined,
     ]);
     expect(menuItems(wrapper)).toEqual(["assistant-approval-reply"]);
     expect(wrapper.text()).not.toContain("Reply declines");
@@ -434,6 +434,43 @@ describe("AssistantApprovalCard", () => {
     expect(wrapper.text()).not.toContain("2Yx9alertcart");
   });
 
+  it("names an untyped change by its tool's resource and its title argument", async () => {
+    const update = {
+      type: "confirmation_required",
+      kind: "update",
+      tool: "o2_UpdateDashboard",
+      args: {
+        folder: "dashboards",
+        dashboard_id: "7Kq2dashcheckout",
+        request_body: { title: "Checkout health" },
+      },
+    };
+    const named = mountCard(cardOf(update));
+    await flushPromises();
+    expect(named.get('[data-test="assistant-approval-heading"]').text()).toBe(
+      "Update dashboard Checkout health",
+    );
+    expect(named.text()).not.toContain("Couldn't load the name");
+    const untitled = mountCard(
+      cardOf({ ...update, args: { folder: "dashboards", dashboard_id: "7Kq2dashcheckout" } }),
+    );
+    await flushPromises();
+    expect(untitled.get('[data-test="assistant-approval-heading"]').text()).toBe(
+      "Update dashboard",
+    );
+    expect(untitled.get('[data-test="assistant-approval-meta"]').text()).toBe(
+      "Couldn't load the name of dashboard 7Kq2dash…",
+    );
+  });
+
+  it("says object only for a tool whose resource is truly unknown", async () => {
+    const wrapper = mountCard(
+      cardOf({ type: "confirmation_required", kind: "update", tool: "o2_Frobnicate", args: {} }),
+    );
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-approval-heading"]').text()).toBe("Update object");
+  });
+
   it("names the org, not its id, only when the user can be in another org", async () => {
     const many = mountCard(cardOf(PAUSE, { targets: [{ type: "alert", name: "a", id: "1" }] }), {
       orgName: "Production",
@@ -618,13 +655,13 @@ describe("AssistantApprovalCard", () => {
     expect(approve().attributes("aria-busy")).toBeUndefined();
   });
 
-  it("puts Details after the buttons in the DOM", async () => {
+  it("puts Details before Deny and the primary in the action row", async () => {
     const wrapper = mountCard(cardOf(DELETE_ONE));
     await flushPromises();
     const details = wrapper.get('[data-test="assistant-approval-details"]').element;
     const approve = wrapper.get('[data-test="assistant-approval-approve"]').element;
     expect(
-      approve.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING,
+      details.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 
@@ -715,7 +752,7 @@ describe("AssistantApprovalCard", () => {
     expect(menu.attributes("data-side")).toBe("top");
     expect(menu.attributes("data-align")).toBe("end");
     const footer = card.get('[data-test="assistant-approval-footer"]').element;
-    expect(footer.firstElementChild?.classList.contains("flex-1")).toBe(true);
+    expect(footer.children[1]?.classList.contains("flex-1")).toBe(true);
   });
 
   it("the footer holds only Deny and the verb primary as buttons", () => {
@@ -743,6 +780,21 @@ describe("AssistantApprovalCard", () => {
     await flushPromises();
     const details = wrapper.get('[data-test="assistant-approval-details"]');
     expect(details.text()).toContain("Details");
+  });
+
+  it("renders the Details toggle in the action row and shows the content when expanded", async () => {
+    const wrapper = mountCard(cardOf(DELETE_ONE));
+    await flushPromises();
+    const footer = wrapper.get('[data-test="assistant-approval-footer"]');
+    const toggle = footer.get('[data-test="assistant-approval-details"]');
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(wrapper.find('[data-test="assistant-approval-details-content"]').exists()).toBe(false);
+    await openDetails(wrapper);
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+    const content = wrapper.get('[data-test="assistant-approval-details-content"]');
+    expect(toggle.attributes("aria-controls")).toBe(content.attributes("id"));
+    expect(footer.element.contains(content.element)).toBe(false);
+    expect(content.text()).not.toBe("");
   });
 
   describe("timing (`30` §7.3)", () => {
