@@ -37131,7 +37131,6 @@
       "needsYouCountNameOpen": "{product} ต้องการคุณ, มี {count} รายการรออยู่, เปิดอยู่",
       "needsYouName": "{product} ต้องการคุณ",
       "needsYouNameOpen": "{product} ต้องการคุณ, เปิดอยู่",
-      "offName": "{product} ยังไม่ได้ตั้งค่า",
       "open": "เปิด",
       "readyName": "{product} คำตอบพร้อมแล้ว",
       "stateDone": "คำตอบพร้อมแล้ว: {title}",

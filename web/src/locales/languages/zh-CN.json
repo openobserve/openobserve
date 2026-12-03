@@ -37368,7 +37368,6 @@
       "needsYouCountNameOpen": "{product}，需要您处理，{count} 个等待中，已打开",
       "needsYouName": "{product}，需要您处理",
       "needsYouNameOpen": "{product}，需要您处理，已打开",
-      "offName": "{product}，未设置",
       "open": "打开",
       "readyName": "{product}，回答已就绪",
       "stateDone": "回答已就绪：{title}",

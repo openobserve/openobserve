@@ -61,6 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span
           v-else-if="view.badge"
           aria-hidden="true"
+          data-test="menu-link-ai-badge"
           class="rounded-default bg-surface-base text-text-secondary absolute -end-1.5 -top-1.5 inline-flex size-3.5 items-center justify-center"
         >
           <OIcon :name="assistantGlyph[view.badge]" size="xs" />
@@ -192,7 +193,7 @@ interface HeaderView {
   tooltip: I18nText;
   signal: AssistantSignal | null;
   count?: number;
-  badge: "locked" | "notSetUp" | null;
+  badge: "locked" | null;
   /** The pitch or setup card a click opens instead of the container. */
   dialog: GateReason | null;
 }
@@ -340,11 +341,9 @@ function gateView(): HeaderView | null {
     };
   if (gate === "not_configured") {
     if (!capability.value.isAdmin) return plain("hidden", raw(""), raw(""));
-    return {
-      ...plain("off", t("assistant.header.offName", p), t("assistant.gate.notConfigured.title", p)),
-      badge: "notSetUp",
-      dialog: "not_configured",
-    };
+    // The setup dialog a click opens already says it isn't set up, so the button stays at rest.
+    const name = t("assistant.header.tooltip", p);
+    return { ...plain("idle", name, name), dialog: "not_configured" };
   }
   if (gate === "no_permission" || gate === "off_for_org")
     return {

@@ -37368,7 +37368,6 @@
       "needsYouCountNameOpen": "{product}, 확인 필요, {count}개 대기 중, 열림",
       "needsYouName": "{product}, 확인 필요",
       "needsYouNameOpen": "{product}, 확인 필요, 열림",
-      "offName": "{product}, 설정되지 않음",
       "open": "열림",
       "readyName": "{product}, 답변 준비됨",
       "stateDone": "답변 준비됨: {title}",
