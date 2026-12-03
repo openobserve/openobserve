@@ -16,6 +16,7 @@
 //! RCA report parsing, evidence grading and final run-record policy.
 
 pub mod coverage;
+pub mod eligibility;
 mod evidence;
 pub(crate) mod grading;
 mod ledger;
@@ -24,7 +25,8 @@ mod summary;
 
 use std::collections::BTreeMap;
 
-pub use coverage::{CallCoverage, ComparisonCitation, call_coverage};
+pub use coverage::{CallCoverage, ComparisonCitation, Downsample, call_coverage};
+pub use eligibility::{CauseEligibility, CheckContext, DisproofFinding, DisproofNote};
 pub use evidence::{
     Citation, EvidenceEntry, EvidenceTarget, build_evidence, change_rows, evidence_kind,
     evidence_target, exit_code, observed_window, summarize_result,
@@ -34,7 +36,7 @@ pub use ledger::{
     DisproofCheckResult, EvidenceItem, EvidenceLedger, Hypothesis, HypothesisStatus, LeadingEntry,
     LedgerCall, LedgerCounts, LedgerTool, MAX_BLIND_SPOTS, MAX_EVIDENCE_ITEMS, MAX_HYPOTHESES,
     MAX_QUERY_BYTES, MAX_TEXT_CHARS, MAX_TITLE_CHARS, Polarity, StatusChange, Strength,
-    build_ledger, leading, leading_history, status_rank, subject,
+    build_ledger, leading, leading_among, leading_history, status_rank, subject,
 };
 pub use outcome::{EndedBy, OutcomeReason, derive_outcome};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -53,7 +55,7 @@ use super::{
     },
     confidence::{
         ConfidenceGrade, GradeTrust, ToolCallRecord, UnverifiedCitation, apply_outcome,
-        grade_confidence_with,
+        grade_confidence_checked, min_band,
     },
 };
 
@@ -84,6 +86,11 @@ pub fn stage_index(stage: &str) -> Option<i16> {
         .position(|(name, _)| *name == stage)
         .map(|index| (index + 1) as i16)
 }
+
+/// The cause of a verdict that names none.
+pub const UNKNOWN_CAUSE: &str = "cause unknown";
+const UNTIED_PAGE_REASON: &str = "The paging advice does not rest on the cause the analysis \
+                                  graded, so it is not followed.";
 
 /// Most characters of a citation's observation in an [EvidenceRef] label.
 const EVIDENCE_REF_OBSERVATION_CHARS: usize = 120;
@@ -124,6 +131,9 @@ pub struct SubmittedVerdict {
     pub report_ref: String,
     #[serde(default)]
     pub next_step: Option<SubmittedNextStep>,
+    /// The hypotheses the page advice rests on; without them only `page` is relayed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub advice_cause_ids: Vec<String>,
 }
 
 /// The suspect change with the agent's own reading of it.
@@ -447,7 +457,23 @@ fn parse_verdict(input: &Value, defects: &mut Vec<String>) -> Option<SubmittedVe
         proposed_actions: r.list("proposed_actions"),
         report_ref: r.required("report_ref", String::new(), "empty"),
         next_step: r.optional("next_step"),
+        advice_cause_ids: advice_cause_ids(&mut r),
     })
+}
+
+/// All the ids or none: a list with one malformed entry binds no advice, so it pages.
+fn advice_cause_ids(r: &mut VerdictReader<'_>) -> Vec<String> {
+    let ids: Vec<String> = r.list("advice_cause_ids");
+    let raw = VerdictReader::present(Some(r.verdict), "advice_cause_ids")
+        .or_else(|| VerdictReader::present(r.top.as_object(), "advice_cause_ids"));
+    let total = raw.and_then(Value::as_array).map_or(0, Vec::len);
+    let valid = ids.len() == total && ids.iter().all(|id| !id.trim().is_empty());
+    if !valid {
+        r.defects
+            .push("verdict.advice_cause_ids: malformed, advice not bound".to_string());
+        return Vec::new();
+    }
+    ids
 }
 
 pub fn to_analysis_verdict(
@@ -471,7 +497,7 @@ pub fn to_analysis_verdict(
             .take(MAX_VERDICT_EVIDENCE)
             .map(|e| EvidenceRef {
                 number: e.number,
-                label: evidence_label(e),
+                label: evidence_label(e, e.citations.first()),
             })
             .collect(),
         page_recommendation: v.page_recommendation.clone(),
@@ -481,15 +507,67 @@ pub fn to_analysis_verdict(
     }
 }
 
-fn evidence_label(e: &EvidenceEntry) -> String {
+/// The verdict on-call gets, and the agent's own when it differs. The cause and citations always
+/// come from the graded causes, and advice not bound to them pages.
+fn delivered_verdict(
+    v: &SubmittedVerdict,
+    grade: &ConfidenceGrade,
+    evidence: &[EvidenceEntry],
+    ledger: Option<&EvidenceLedger>,
+    eligibility: &CauseEligibility,
+) -> (AnalysisVerdict, Option<AnalysisVerdict>) {
+    let agent = to_analysis_verdict(v, grade, evidence);
+    let hypotheses = ledger.map(|l| l.hypotheses.as_slice()).unwrap_or_default();
+    let graded = graded_causes(grade, hypotheses, eligibility);
+    let cause_unknown = graded.is_empty() || outcome::is_cause_unknown(&v.probable_cause);
+    let mut delivered = agent.clone();
+    if cause_unknown {
+        delivered.probable_cause = UNKNOWN_CAUSE.to_string();
+    } else {
+        delivered.probable_cause = graded
+            .iter()
+            .map(|h| h.statement.as_str())
+            .collect::<Vec<_>>()
+            .join("; ")
+            .chars()
+            .take(MAX_CAUSE_CHARS)
+            .collect();
+    }
+    // A shared call is labelled by a graded cause's own observation, never another's.
+    delivered.evidence = evidence
+        .iter()
+        .filter(|e| e.decisive)
+        .filter_map(|e| {
+            let citation = e.citations.iter().find(|c| {
+                c.strength == Strength::Decisive && graded.iter().any(|h| h.id == c.hypothesis_id)
+            })?;
+            Some(EvidenceRef {
+                number: e.number,
+                label: evidence_label(e, Some(citation)),
+            })
+        })
+        .take(MAX_VERDICT_EVIDENCE)
+        .collect();
+    if delivered.page_recommendation.action != PageAction::Page
+        && (cause_unknown || !advice_bound(v, grade, &graded, hypotheses, eligibility))
+    {
+        delivered.page_recommendation = PageRecommendation {
+            action: PageAction::Page,
+            severity_suggestion: None,
+            reason: UNTIED_PAGE_REASON.to_string(),
+        };
+    }
+    let agent = (agent != delivered).then_some(agent);
+    (delivered, agent)
+}
+
+fn evidence_label(e: &EvidenceEntry, citation: Option<&Citation>) -> String {
     let place = e
         .link
         .streams
         .first()
         .map_or(e.target.as_str(), String::as_str);
-    let observation: String = e
-        .citations
-        .first()
+    let observation: String = citation
         .map(|c| {
             c.observation
                 .chars()
@@ -498,6 +576,55 @@ fn evidence_label(e: &EvidenceEntry) -> String {
         })
         .unwrap_or_default();
     format!("{} · {place} · {observation}", e.kind)
+}
+
+/// The causes the grade scored, never one the agent ruled out or a check failed.
+fn graded_causes<'a>(
+    grade: &ConfidenceGrade,
+    hypotheses: &'a [Hypothesis],
+    eligibility: &CauseEligibility,
+) -> Vec<&'a Hypothesis> {
+    let ids: Vec<&str> = if grade.causes.is_empty() {
+        grade.subject_id.iter().map(String::as_str).collect()
+    } else {
+        grade
+            .causes
+            .iter()
+            .map(|c| c.hypothesis_id.as_str())
+            .collect()
+    };
+    ids.into_iter()
+        .filter_map(|id| hypotheses.iter().find(|h| h.id == id))
+        .filter(|h| h.status != HypothesisStatus::RuledOut && !eligibility.is_ineligible(&h.id))
+        .collect()
+}
+
+/// Advice holds only when the agent names the causes it rests on: each a graded cause or an
+/// eligible contributor, and the leading graded cause among them.
+fn advice_bound(
+    v: &SubmittedVerdict,
+    grade: &ConfidenceGrade,
+    graded: &[&Hypothesis],
+    hypotheses: &[Hypothesis],
+    eligibility: &CauseEligibility,
+) -> bool {
+    let leading = grade
+        .subject_id
+        .as_deref()
+        .filter(|id| graded.iter().any(|h| h.id == *id))
+        .or_else(|| graded.first().map(|h| h.id.as_str()));
+    let Some(leading) = leading else {
+        return false;
+    };
+    let allowed = |id: &str| {
+        graded.iter().any(|h| h.id == id)
+            || (eligibility.eligible_contributing.iter().any(|c| c == id)
+                && hypotheses
+                    .iter()
+                    .any(|h| h.id == id && h.status == HypothesisStatus::Contributing))
+    };
+    let ids = &v.advice_cause_ids;
+    !ids.is_empty() && ids.iter().any(|id| id == leading) && ids.iter().all(|id| allowed(id))
 }
 
 /// The agent's claims, kept for metrics and display only; they never change the graded outcome.
@@ -548,6 +675,42 @@ pub struct RcaRunRecord {
     pub cited_calls: Vec<ToolCallRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub steer_authors: BTreeMap<String, String>,
+    /// Set when the server built the report because the agent submitted none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_by: Option<SavedBy>,
+    /// `ledger` when the server filled the verdict of a markdown-only submit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict_source: Option<VerdictSource>,
+    /// The agent's own verdict, kept for audit when the delivered one differs from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_verdict: Option<AnalysisVerdict>,
+}
+
+/// Why the server saved a report from the ledger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SavedBy {
+    /// The turn hit its time limit before it submitted.
+    TurnTimeout,
+    /// The turn ended cleanly without a submit.
+    NoSubmit,
+}
+
+impl SavedBy {
+    /// Stable wire value; the `saved_by` label of `rca_runs_saved_total`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::TurnTimeout => "turn_timeout",
+            Self::NoSubmit => "no_submit",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VerdictSource {
+    Agent,
+    Ledger,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -576,6 +739,15 @@ pub struct RunEndResult {
     pub timeline_unverified: u32,
     /// Set only for a blocked outcome.
     pub summary_detail: Option<String>,
+}
+
+/// How the finalizer grades a run beyond [RunEndInput].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RunEndOptions {
+    /// The run's check context; `None` grades without enforcing disproof checks.
+    pub checks: Option<CheckContext>,
+    /// Lowers the band before the outcome is derived, so band, outcome and verdict agree.
+    pub max_band: Option<Confidence>,
 }
 
 /// One blind spot naming the stages with no step; `None` when all ran.
@@ -615,6 +787,15 @@ pub fn record_run_end(input: &RunEndInput) -> RunEndResult {
 }
 
 pub fn record_run_end_with(input: &RunEndInput, trust: &GradeTrust) -> RunEndResult {
+    record_run_end_checked(input, trust, &RunEndOptions::default())
+}
+
+/// [record_run_end_with] that enforces disproof checks and a band cap as `options` say.
+pub fn record_run_end_checked(
+    input: &RunEndInput,
+    trust: &GradeTrust,
+    options: &RunEndOptions,
+) -> RunEndResult {
     let (ledger, mut blind_spots, counts) = build_ledger(input.calls, Some(input.ended_at_us));
     if !input.completed
         && let Some(spot) = run_end_blind_spot(input.stages_run)
@@ -625,31 +806,50 @@ pub fn record_run_end_with(input: &RunEndInput, trust: &GradeTrust) -> RunEndRes
     let submitted = submit.and_then(|s| s.verdict.as_ref());
     let (evidence, unverified) = build_evidence(ledger.as_ref(), input.tool_log);
 
-    let (grade, outcome) = match submitted {
+    let (grade, outcome, eligibility) = match submitted {
         Some(v) => {
-            let mut grade = grade_confidence_with(
+            let eligibility = match (options.checks, ledger.as_ref()) {
+                (Some(mut context), Some(l)) => {
+                    context.symptom_onset_us = context
+                        .symptom_onset_us
+                        .or_else(|| v.impact.as_ref()?.window.map(|w| w.start));
+                    eligibility::evaluate(l, input.tool_log, &context, trust)
+                }
+                _ => CauseEligibility::unchecked(ledger.as_ref()),
+            };
+            let mut grade = grade_confidence_checked(
                 v,
                 ledger.as_ref(),
                 &blind_spots,
                 input.tool_log,
                 input.steer_authors,
                 trust,
+                &eligibility,
             );
-            let (outcome, reason) = derive_outcome(ledger.as_ref(), &grade, v, input.ended_by);
+            if let Some(max) = options.max_band {
+                grade.band = min_band(grade.band, max);
+            }
+            let (outcome, reason) =
+                derive_outcome(ledger.as_ref(), &grade, v, input.ended_by, &eligibility);
             apply_outcome(&mut grade, outcome, reason);
-            (Some(grade), Some((outcome, reason)))
+            (Some(grade), Some((outcome, reason)), Some(eligibility))
         }
         // A deadline turn with no report is blocked, with no verdict or band.
         None if input.completed && input.ended_by == EndedBy::AnswerDeadline => (
             None,
             Some((RcaOutcome::Blocked, OutcomeReason::AnswerDeadline)),
+            None,
         ),
-        None => (None, None),
+        None => (None, None, None),
     };
 
-    let verdict = submitted
-        .zip(grade.as_ref())
-        .map(|(v, g)| to_analysis_verdict(v, g, &evidence));
+    let (verdict, agent_verdict) = match (submitted, grade.as_ref(), eligibility.as_ref()) {
+        (Some(v), Some(g), Some(e)) => {
+            let (delivered, agent) = delivered_verdict(v, g, &evidence, ledger.as_ref(), e);
+            (Some(delivered), agent)
+        }
+        _ => (None, None),
+    };
     let timeline = submit.map(|s| s.timeline.clone()).unwrap_or_default();
     let cited_calls: Vec<ToolCallRecord> = evidence
         .iter()
@@ -701,6 +901,9 @@ pub fn record_run_end_with(input: &RunEndInput, trust: &GradeTrust) -> RunEndRes
         leading_history: leading_history(input.calls),
         cited_calls,
         steer_authors,
+        saved_by: None,
+        verdict_source: None,
+        agent_verdict,
     };
     RunEndResult {
         record,
@@ -871,6 +1074,7 @@ pub(crate) mod fixtures {
             proposed_actions: vec![],
             report_ref: "inc_1/rca/1".into(),
             next_step: None,
+            advice_cause_ids: Vec::new(),
         }
     }
 
@@ -964,7 +1168,9 @@ mod tests {
     /// Every field of the payload reaches `RcaSubmit`.
     #[test]
     fn a_full_submit_payload_parses_every_field() {
-        let submit = parse_submit(&full_payload()).expect("a full payload parses");
+        let mut payload = full_payload();
+        payload["verdict"]["advice_cause_ids"] = json!(["h1", "h2"]);
+        let submit = parse_submit(&payload).expect("a full payload parses");
         assert_eq!(
             submit.markdown,
             "# RCA\n\nThe querier leaks file descriptors.\n"
@@ -1004,6 +1210,7 @@ mod tests {
                 }],
                 report_ref: "inc_9/rca/1".into(),
                 next_step: None,
+                advice_cause_ids: vec!["h1".into(), "h2".into()],
             }
         );
         assert_eq!(
@@ -1348,6 +1555,72 @@ mod tests {
     }
 
     /// A submit without a non-blank `markdown` is no report.
+    /// R9b: o2-ai's persisted submit parts; the stored input, never `repairs`, is what parses.
+    #[test]
+    fn persisted_submit_parts_parse_with_their_defects() {
+        let parts: Map<String, Value> =
+            serde_json::from_str(include_str!("testdata/submit_repairs.json")).unwrap();
+        let input = |name: &str| parts[name]["state"]["input"].clone();
+        for (name, defects) in [
+            ("strict_valid", vec![]),
+            ("string_verdict", vec!["verdict: was a JSON string"]),
+            (
+                "invalid_nested_cause_top_level_fallback",
+                vec!["verdict.probable_cause: taken from top level"],
+            ),
+            (
+                "whitespace_cause_top_level_fallback",
+                vec!["verdict.probable_cause: taken from top level"],
+            ),
+            (
+                "timeline_25_entries",
+                vec!["timeline: 5 entries over 20 dropped"],
+            ),
+            (
+                "missing_claimed_confidence",
+                vec!["verdict.claimed_confidence: missing, used low"],
+            ),
+            ("markdown_only", vec!["verdict: missing"]),
+        ] {
+            let parsed = parse_submit(&input(name)).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(parsed.defects, defects, "{name}");
+            assert_eq!(parsed.verdict.is_none(), name == "markdown_only", "{name}");
+        }
+        let mut no_page = input("strict_valid");
+        no_page["verdict"]
+            .as_object_mut()
+            .unwrap()
+            .remove("page_recommendation");
+        let parsed = parse_submit(&no_page).unwrap();
+        assert_eq!(
+            parsed.defects,
+            ["verdict.page_recommendation: missing, used page"]
+        );
+        assert_eq!(
+            parsed.verdict.unwrap().page_recommendation.action,
+            PageAction::Page,
+            "a missing page recommendation is the safe page"
+        );
+    }
+
+    /// A repaired id list keeps none of its ids, so the advice it carries pages.
+    #[test]
+    fn malformed_advice_cause_ids_bind_nothing() {
+        for ids in [json!(["h1", 7]), json!(["h1", " "]), json!("h1")] {
+            let mut payload = full_payload();
+            payload["verdict"]["advice_cause_ids"] = ids.clone();
+            let submit = parse_submit(&payload).unwrap();
+            assert!(submit.verdict.unwrap().advice_cause_ids.is_empty(), "{ids}");
+            assert!(
+                submit
+                    .defects
+                    .iter()
+                    .any(|d| d.starts_with("verdict.advice_cause_ids")),
+                "{ids}"
+            );
+        }
+    }
+
     #[test]
     fn a_blank_or_missing_markdown_is_no_submit() {
         for markdown in [json!(""), json!("  \n\t "), json!(null), json!(42)] {
@@ -1929,6 +2202,7 @@ mod tests {
         fn the_graded_band_reaches_the_gate() {
             let mut v = submitted("orders pool exhausted", Confidence::High);
             v.page_recommendation.action = PageAction::Suppress;
+            v.advice_cause_ids = vec!["h1".into()];
             let calls = [with_metric(1, "h1", "root_cause", "decisive")];
             let r = run(&calls, Some(&submit(v, vec![])), EndedBy::Agent, true);
             let verdict = r.verdict.clone().unwrap();
@@ -2134,6 +2408,648 @@ mod tests {
             );
             assert_eq!(b.record.outcome, Some(RcaOutcome::RootCauseIdentified));
             assert_eq!(b.summary_detail, None);
+        }
+
+        /// `call` with each check recorded as `result`, citing its own e1.
+        fn checked_as(mut call: LedgerCall, results: [&str; 4]) -> LedgerCall {
+            let names = ["temporal_precedence", "path", "amplifier", "silence"];
+            call.input["checks"] = names
+                .iter()
+                .zip(results)
+                .map(|(check, result)| json!({"check": check, "result": result, "evidence_ids": ["e1"]}))
+                .collect();
+            call
+        }
+
+        const PASS: [&str; 4] = ["pass", "pass", "pass", "n_a"];
+        const PATH_FAILS: [&str; 4] = ["pass", "fail", "pass", "n_a"];
+
+        /// [tool_log] with every read marked complete by the server over the whole run.
+        fn checked_log() -> Vec<ToolCallRecord> {
+            let mut log = tool_log();
+            for record in &mut log {
+                record.coverage = Some(CallCoverage {
+                    is_partial: Some(false),
+                    effective_window: Some(TimeWindow {
+                        start: 0,
+                        end: RUN_END_US,
+                    }),
+                    ..Default::default()
+                });
+            }
+            log
+        }
+
+        fn checked_run(
+            calls: &[LedgerCall],
+            submit: &RcaSubmit,
+            max_band: Option<Confidence>,
+        ) -> RunEndResult {
+            let log = checked_log();
+            record_run_end_checked(
+                &RunEndInput {
+                    submit: Some(submit),
+                    calls,
+                    tool_log: &log,
+                    stages_run: &stages(7),
+                    ended_by: EndedBy::Agent,
+                    completed: true,
+                    steer_authors: &BTreeMap::new(),
+                    ended_at_us: RUN_END_US,
+                },
+                &GradeTrust::default(),
+                &RunEndOptions {
+                    checks: Some(CheckContext::default()),
+                    max_band,
+                },
+            )
+        }
+
+        #[test]
+        fn only_causes_that_survive_their_checks_set_the_outcome() {
+            use OutcomeReason::*;
+            use RcaOutcome::*;
+            let root = |seq, id, results| checked_as(root_with_two_classes(seq, id, &[]), results);
+            let metric = |seq, id, status, results| {
+                checked_as(with_metric(seq, id, status, "decisive"), results)
+            };
+            let cases = [
+                (
+                    "every check passed",
+                    vec![root(1, "h1", PASS), ruled_out_verified(2, "h2")],
+                    (RootCauseIdentified, RootCauseGraded),
+                    Confidence::High,
+                ),
+                (
+                    "the only root failed",
+                    vec![root(1, "h1", PATH_FAILS), ruled_out_verified(2, "h2")],
+                    (Inconclusive, NoConfirmedCause),
+                    Confidence::Low,
+                ),
+                (
+                    "a failed root leaves the separate eligible one",
+                    vec![
+                        root(1, "h1", PATH_FAILS),
+                        metric(2, "h3", "root_cause", PASS),
+                    ],
+                    (RootCauseIdentified, RootCauseGraded),
+                    Confidence::Medium,
+                ),
+                (
+                    "two eligible roots",
+                    vec![root(1, "h1", PASS), metric(2, "h3", "root_cause", PASS)],
+                    (MultipleRootCauses, RootCausesGraded),
+                    Confidence::Medium,
+                ),
+                (
+                    "contributing only",
+                    vec![metric(1, "h1", "contributing", PASS)],
+                    (ContributingFactor, ContributingGraded),
+                    Confidence::Medium,
+                ),
+                (
+                    "a failed contributing cause",
+                    vec![metric(1, "h1", "contributing", PATH_FAILS)],
+                    (Inconclusive, NoConfirmedCause),
+                    Confidence::Low,
+                ),
+            ];
+            for (name, calls, outcome, band) in cases {
+                let report = submit(submitted("orders pool", Confidence::High), vec![]);
+                let r = checked_run(&calls, &report, None);
+                assert_eq!(
+                    (r.record.outcome, r.record.outcome_reason),
+                    (Some(outcome.0), Some(outcome.1)),
+                    "{name}"
+                );
+                assert_eq!(r.record.grade.unwrap().band, band, "{name}");
+            }
+        }
+
+        #[test]
+        fn a_band_cap_applies_before_the_outcome_and_the_verdict() {
+            let calls = [
+                checked_as(root_with_two_classes(1, "h1", &[]), PASS),
+                ruled_out_verified(2, "h2"),
+            ];
+            let report = submit(submitted("orders pool", Confidence::High), vec![]);
+            let r = checked_run(&calls, &report, Some(Confidence::Medium));
+            let grade = r.record.grade.as_ref().unwrap();
+            assert_eq!(
+                (grade.claimed, grade.graded, grade.band),
+                (Confidence::High, Confidence::High, Confidence::Medium)
+            );
+            assert_eq!(r.record.outcome, Some(RcaOutcome::RootCauseIdentified));
+            assert_eq!(r.verdict.as_ref().unwrap().confidence, Confidence::Medium);
+            assert_eq!(r.record.verdict, r.verdict);
+            // A cap never raises: a low grade stays low and the outcome follows it.
+            let low = [with_metric(1, "h1", "root_cause", "supporting")];
+            let r = checked_run(&low, &report, Some(Confidence::Medium));
+            assert_eq!(r.record.grade.unwrap().band, Confidence::Low);
+            assert_eq!(r.record.outcome, Some(RcaOutcome::Inconclusive));
+        }
+
+        #[test]
+        fn the_delivered_verdict_names_only_the_graded_cause() {
+            let failed = checked_as(
+                hyp(
+                    1,
+                    "h1",
+                    "root_cause",
+                    vec![decisive("e1", SQL, "SELECT * FROM app")],
+                ),
+                PATH_FAILS,
+            );
+            let calls = [
+                failed,
+                checked_as(root_with_two_classes(2, "h3", &[]), PASS),
+                ruled_out_verified(3, "h2"),
+            ];
+            let mut agent = submitted("the app's own SQL is slow", Confidence::High);
+            agent.page_recommendation.action = PageAction::Suppress;
+            let r = checked_run(&calls, &submit(agent, vec![]), None);
+            let grade = r.record.grade.as_ref().unwrap();
+            assert_eq!(grade.subject_id.as_deref(), Some("h3"));
+            assert_eq!(grade.band, Confidence::High);
+
+            let delivered = r.verdict.as_ref().unwrap();
+            assert_eq!(delivered.probable_cause, "h3 statement");
+            assert_eq!(
+                delivered.page_recommendation.action,
+                PageAction::Page,
+                "a suppress that may rest on the failed cause is not relayed"
+            );
+            let cited: Vec<&str> = delivered
+                .evidence
+                .iter()
+                .map(|e| {
+                    r.record
+                        .evidence
+                        .iter()
+                        .find(|x| x.number == e.number)
+                        .unwrap()
+                })
+                .map(|e| e.call_id.as_str())
+                .collect();
+            assert_eq!(cited, ["m1", "t1"], "never the failed cause's l1");
+            assert_eq!(r.record.verdict, r.verdict);
+
+            let original = r.record.agent_verdict.as_ref().unwrap();
+            assert_eq!(original.probable_cause, "the app's own SQL is slow");
+            assert_eq!(original.page_recommendation.action, PageAction::Suppress);
+
+            // With no check failed, the cause still comes from the grade; bound advice stands.
+            let calls = [
+                checked_as(root_with_two_classes(1, "h1", &[]), PASS),
+                ruled_out_verified(2, "h2"),
+            ];
+            let mut agent = submitted("orders pool", Confidence::High);
+            agent.page_recommendation.action = PageAction::Suppress;
+            agent.advice_cause_ids = vec!["h1".into()];
+            let r = checked_run(&calls, &submit(agent, vec![]), None);
+            let delivered = r.verdict.unwrap();
+            assert_eq!(delivered.probable_cause, "h1 statement");
+            assert_eq!(delivered.page_recommendation.action, PageAction::Suppress);
+            assert_eq!(
+                r.record.agent_verdict.unwrap().probable_cause,
+                "orders pool"
+            );
+        }
+
+        fn suppress_policy() -> L0Policy {
+            L0Policy {
+                mode: L0Modes {
+                    p1: L0Mode::Parallel,
+                    p2: L0Mode::Gate,
+                    p3: L0Mode::Gate,
+                    p4: L0Mode::Only,
+                },
+                triage_budget_seconds: 90,
+                allow_promotion: true,
+                max_promotion_steps: 2,
+                allow_downgrade: true,
+                allow_suppress: true,
+            }
+        }
+
+        /// A high root, an eligible contributor and a verified ruled-out cause.
+        fn root_and_contributor(ids: &[&str]) -> RunEndResult {
+            let calls = [
+                checked_as(root_with_two_classes(1, "h1", &[]), PASS),
+                checked_as(with_metric(2, "h2", "contributing", "supporting"), PASS),
+                ruled_out_verified(3, "h3"),
+            ];
+            let mut agent = submitted("orders pool exhausted", Confidence::High);
+            agent.page_recommendation.action = PageAction::Suppress;
+            agent.advice_cause_ids = ids.iter().map(|id| id.to_string()).collect();
+            checked_run(&calls, &submit(agent, vec![]), None)
+        }
+
+        #[test]
+        fn advice_naming_the_graded_root_suppresses_beside_a_contributor() {
+            for ids in [&["h1"][..], &["h1", "h2"], &["h2", "h1"]] {
+                let r = root_and_contributor(ids);
+                let grade = r.record.grade.clone().unwrap();
+                assert_eq!(grade.subject_id.as_deref(), Some("h1"), "{ids:?}");
+                assert_eq!(grade.band, Confidence::High, "{ids:?}");
+                let verdict = r.verdict.clone().unwrap();
+                assert_eq!(
+                    verdict.page_recommendation.action,
+                    PageAction::Suppress,
+                    "{ids:?}"
+                );
+                let state = AnalysisState {
+                    status: AnalysisStatus::Complete,
+                    verdict: Some(verdict),
+                    grade: Some(grade),
+                    requested_at: Some(0),
+                    completed_at: Some(1),
+                };
+                assert_eq!(
+                    apply_verdict(&suppress_policy(), &state, AlertPriority::P3, 1),
+                    VerdictOutcome::Suppress,
+                    "{ids:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn advice_not_bound_to_the_graded_root_pages() {
+            let cases: [(&str, &[&str]); 5] = [
+                ("no ids, an older agent", &[]),
+                ("the ruled-out cause", &["h3"]),
+                ("the root and the ruled-out cause", &["h1", "h3"]),
+                ("the contributor without the root", &["h2"]),
+                ("an unknown id", &["h1", "h9"]),
+            ];
+            for (name, ids) in cases {
+                let r = root_and_contributor(ids);
+                assert_eq!(r.record.grade.as_ref().unwrap().band, Confidence::High);
+                let delivered = r.verdict.unwrap();
+                assert_eq!(delivered.probable_cause, "h1 statement", "{name}");
+                assert_eq!(
+                    delivered.page_recommendation,
+                    PageRecommendation {
+                        action: PageAction::Page,
+                        severity_suggestion: None,
+                        reason: UNTIED_PAGE_REASON.to_string(),
+                    },
+                    "{name}"
+                );
+                let agent = r.record.agent_verdict.unwrap();
+                assert_eq!(
+                    agent.page_recommendation.action,
+                    PageAction::Suppress,
+                    "{name}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_verdict_naming_a_cause_the_agent_ruled_out_delivers_the_graded_one_and_pages() {
+            let named = |ids: &[&str]| {
+                let mut ruled_out = hyp(
+                    1,
+                    "h1",
+                    "ruled_out",
+                    vec![
+                        item("e4", PROM, "pool_active", "supports", "decisive"),
+                        item("e3", SQL, "SELECT * FROM app", "rules_out", "supporting"),
+                    ],
+                );
+                ruled_out.input["statement"] = json!("orders database connection pool exhausted");
+                let mut graded = checked_as(root_with_two_classes(2, "h2", &[]), PASS);
+                graded.input["statement"] = json!("payments cache eviction storm");
+                let mut agent = submitted("Postgres exceeded its client limit", Confidence::High);
+                agent.page_recommendation.action = PageAction::Suppress;
+                agent.advice_cause_ids = ids.iter().map(|id| id.to_string()).collect();
+                checked_run(&[ruled_out, graded], &submit(agent, vec![]), None)
+            };
+            let r = named(&["h1"]);
+            let grade = r.record.grade.as_ref().unwrap();
+            assert!(grade.disproof.iter().all(|n| !n.fails()), "no check failed");
+            let delivered = r.verdict.as_ref().unwrap();
+            assert_eq!(delivered.probable_cause, "payments cache eviction storm");
+            assert_eq!(delivered.page_recommendation.action, PageAction::Page);
+            assert!(
+                delivered.evidence.iter().all(|e| r
+                    .record
+                    .evidence
+                    .iter()
+                    .any(|x| x.number == e.number
+                        && x.citations.iter().any(|c| c.hypothesis_id == "h2"))),
+                "only the graded cause's citations"
+            );
+            // m1 is cited by the ruled-out cause first; its label is the graded cause's.
+            let m1 = r
+                .record
+                .evidence
+                .iter()
+                .find(|x| x.call_id == "m1")
+                .unwrap();
+            assert_eq!(m1.citations[0].hypothesis_id, "h1");
+            let label = &delivered
+                .evidence
+                .iter()
+                .find(|e| e.number == m1.number)
+                .unwrap()
+                .label;
+            assert!(
+                label.ends_with("e1 obs") && !label.contains("e4"),
+                "{label}"
+            );
+            let original = r.record.agent_verdict.as_ref().unwrap();
+            assert_eq!(
+                original.probable_cause,
+                "Postgres exceeded its client limit"
+            );
+            assert_eq!(original.page_recommendation.action, PageAction::Suppress);
+
+            let delivered = named(&["h2"]).verdict.unwrap();
+            assert_eq!(
+                delivered.page_recommendation.action,
+                PageAction::Suppress,
+                "advice bound to the graded cause stands whatever its wording"
+            );
+        }
+
+        #[test]
+        fn every_cause_ruled_out_delivers_cause_unknown_and_a_page() {
+            let calls = [checked_as(root_with_two_classes(1, "h1", &[]), PATH_FAILS)];
+            let mut agent = submitted("orders pool", Confidence::High);
+            agent.page_recommendation.action = PageAction::Suppress;
+            let r = checked_run(&calls, &submit(agent, vec![]), None);
+            let delivered = r.verdict.unwrap();
+            assert_eq!(delivered.probable_cause, "cause unknown");
+            assert_eq!(delivered.page_recommendation.action, PageAction::Page);
+            assert!(delivered.evidence.is_empty());
+        }
+
+        #[test]
+        fn a_failed_root_does_not_outrank_a_blocked_hypothesis() {
+            use OutcomeReason::*;
+            use RcaOutcome::*;
+            let report = submit(submitted("orders pool", Confidence::High), vec![]);
+            let blocked = || h(2, "h2", "blocked");
+            let failed = || checked_as(root_with_two_classes(1, "h1", &[]), PATH_FAILS);
+            let without = checked_run(&[blocked()], &report, None);
+            let with = checked_run(&[failed(), blocked()], &report, None);
+            assert_eq!(
+                (without.record.outcome, without.record.outcome_reason),
+                (Some(Blocked), Some(LeadingBlocked))
+            );
+            assert_eq!(
+                (with.record.outcome, with.record.outcome_reason),
+                (Some(Blocked), Some(LeadingBlocked)),
+                "adding a failed root changes nothing"
+            );
+        }
+
+        /// [RcaRunRecord] and its nested types as the last release wrote them: an older node
+        /// must still read a record this one saves.
+        #[derive(Debug, Deserialize)]
+        #[allow(dead_code)]
+        struct FrozenRecord {
+            schema_version: u32,
+            #[serde(default)]
+            verdict: Option<AnalysisVerdict>,
+            #[serde(default)]
+            claims: Option<VerdictClaims>,
+            #[serde(default)]
+            impact: Option<Impact>,
+            #[serde(default)]
+            grade: Option<FrozenGrade>,
+            #[serde(default)]
+            outcome: Option<RcaOutcome>,
+            #[serde(default)]
+            outcome_reason: Option<OutcomeReason>,
+            #[serde(default)]
+            claimed_outcome: Option<RcaOutcome>,
+            #[serde(default)]
+            answer_deadline_need: Option<String>,
+            #[serde(default)]
+            ledger: FrozenLedger,
+            #[serde(default)]
+            blind_spots: Vec<BlindSpot>,
+            #[serde(default)]
+            timeline: Vec<TimelineEntry>,
+            #[serde(default)]
+            evidence: Vec<FrozenEvidenceEntry>,
+            #[serde(default)]
+            unverified: Vec<UnverifiedCitation>,
+            #[serde(default)]
+            leading_history: Vec<LeadingEntry>,
+            #[serde(default)]
+            cited_calls: Vec<FrozenCallRecord>,
+            #[serde(default)]
+            steer_authors: BTreeMap<String, String>,
+        }
+
+        #[derive(Debug, Deserialize)]
+        #[allow(dead_code)]
+        struct FrozenGrade {
+            band: Confidence,
+            claimed: Confidence,
+            graded: Confidence,
+            #[serde(default)]
+            reasons: Vec<GradeReason>,
+            #[serde(default)]
+            decisive_classes: Vec<SignalClass>,
+            #[serde(default)]
+            ruled_out: Vec<String>,
+            #[serde(default)]
+            unverified: Vec<UnverifiedCitation>,
+            #[serde(default)]
+            subject_id: Option<String>,
+            #[serde(default)]
+            lead_author: Option<String>,
+            #[serde(default)]
+            causes: Vec<crate::meta::oncall::confidence::CauseGrade>,
+        }
+
+        #[derive(Debug, Default, Deserialize)]
+        #[allow(dead_code)]
+        struct FrozenLedger {
+            #[serde(default)]
+            hypotheses: Vec<FrozenHypothesis>,
+            #[serde(default)]
+            truncations: u32,
+        }
+
+        #[derive(Debug, Deserialize)]
+        #[allow(dead_code)]
+        struct FrozenHypothesis {
+            id: String,
+            statement: String,
+            status: HypothesisStatus,
+            reason: String,
+            #[serde(default)]
+            evidence: Vec<EvidenceItem>,
+            first_seen_seq: i64,
+            #[serde(default)]
+            history: Vec<StatusChange>,
+            #[serde(default)]
+            checks: Option<Vec<FrozenCheck>>,
+        }
+
+        #[derive(Debug, Deserialize)]
+        #[allow(dead_code)]
+        struct FrozenCheck {
+            check: DisproofCheckKind,
+            result: DisproofCheckResult,
+            #[serde(default)]
+            evidence_ids: Vec<String>,
+        }
+
+        #[derive(Debug, Deserialize)]
+        #[allow(dead_code)]
+        struct FrozenEvidenceEntry {
+            number: u32,
+            ids: Vec<String>,
+            call_id: String,
+            kind: String,
+            target: SignalClass,
+            link: EvidenceTarget,
+            result_summary: String,
+            duration_ms: u64,
+            #[serde(default)]
+            coverage: Option<FrozenCoverage>,
+            decisive: bool,
+            citations: Vec<Citation>,
+        }
+
+        #[derive(Debug, Deserialize)]
+        #[allow(dead_code)]
+        struct FrozenCallRecord {
+            call_id: String,
+            tool: String,
+            signal: SignalClass,
+            #[serde(default)]
+            coverage: Option<FrozenCoverage>,
+        }
+
+        #[derive(Debug, Deserialize)]
+        #[allow(dead_code)]
+        struct FrozenCoverage {
+            #[serde(default)]
+            requested_window: Option<coverage::RequestedWindow>,
+            #[serde(default)]
+            effective_window: Option<TimeWindow>,
+            #[serde(default)]
+            is_partial: Option<bool>,
+            #[serde(default)]
+            has_more: Option<bool>,
+            #[serde(default)]
+            next_after: Option<Value>,
+            #[serde(default)]
+            insufficient: Option<bool>,
+            #[serde(default)]
+            page_offset: Option<i64>,
+            #[serde(default)]
+            comparison: Option<ComparisonCitation>,
+            #[serde(default)]
+            proxy_metadata: bool,
+        }
+
+        /// A record with every field this release adds, nested ones included.
+        fn record_with_new_fields() -> RcaRunRecord {
+            let failed = checked_as(
+                hyp(
+                    1,
+                    "h1",
+                    "root_cause",
+                    vec![decisive("e1", SQL, "SELECT * FROM app")],
+                ),
+                PATH_FAILS,
+            );
+            let mut calls = [
+                failed,
+                checked_as(root_with_two_classes(2, "h3", &[]), PASS),
+            ];
+            calls[1].input["checks"][1]["callees"] = json!(false);
+            let mut agent = submitted("cause unknown", Confidence::Medium);
+            agent.page_recommendation.action = PageAction::Suppress;
+            let mut log = checked_log();
+            log[0].coverage.as_mut().unwrap().downsample = Some(Downsample {
+                function: "max".into(),
+                bucket_us: Some(60_000_000),
+                lossy: false,
+            });
+            log[0].coverage.as_mut().unwrap().series_omitted = 2;
+            log[0].coverage.as_mut().unwrap().rows_cut = true;
+            let mut r = record_run_end_checked(
+                &RunEndInput {
+                    submit: Some(&submit(agent, vec![])),
+                    calls: &calls,
+                    tool_log: &log,
+                    stages_run: &stages(7),
+                    ended_by: EndedBy::Agent,
+                    completed: true,
+                    steer_authors: &BTreeMap::new(),
+                    ended_at_us: RUN_END_US,
+                },
+                &GradeTrust::default(),
+                &RunEndOptions {
+                    checks: Some(CheckContext::default()),
+                    max_band: Some(Confidence::Medium),
+                },
+            );
+            r.record.saved_by = Some(SavedBy::TurnTimeout);
+            r.record.verdict_source = Some(VerdictSource::Ledger);
+            r.record
+        }
+
+        #[test]
+        fn a_saved_record_reads_on_an_older_node_and_an_old_one_reads_here() {
+            let record = record_with_new_fields();
+            let json = serde_json::to_value(&record).unwrap();
+            for (path, value) in [
+                ("/saved_by", json!("turn_timeout")),
+                ("/verdict_source", json!("ledger")),
+                (
+                    "/agent_verdict/page_recommendation/action",
+                    json!("suppress"),
+                ),
+                ("/grade/disproof/0/finding", json!("failed")),
+                ("/ledger/hypotheses/1/checks/1/callees", json!(false)),
+            ] {
+                assert_eq!(json.pointer(path), Some(&value), "{path}");
+            }
+            let m1 = json["cited_calls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["call_id"] == "m1")
+                .unwrap();
+            assert_eq!(m1["coverage"]["series_omitted"], 2);
+            let old: FrozenRecord = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(old.outcome, record.outcome);
+            assert_eq!(old.grade.unwrap().band, record.grade.as_ref().unwrap().band);
+            let back: RcaRunRecord = serde_json::from_value(json).unwrap();
+            assert_eq!(back, record);
+
+            let mut legacy = serde_json::to_value(&record).unwrap();
+            let fields = legacy.as_object_mut().unwrap();
+            for key in ["saved_by", "verdict_source", "agent_verdict"] {
+                fields.remove(key);
+            }
+            let legacy: RcaRunRecord = serde_json::from_value(legacy).unwrap();
+            assert_eq!(
+                (legacy.saved_by, legacy.verdict_source, legacy.agent_verdict),
+                (None, None, None)
+            );
+            assert_eq!(SavedBy::NoSubmit.as_str(), "no_submit");
+        }
+
+        /// A record the last release stored reads here and writes back byte for byte.
+        #[test]
+        fn a_stored_record_from_the_last_release_round_trips() {
+            let stored: Value =
+                serde_json::from_str(include_str!("testdata/record_last_release.json")).unwrap();
+            let record: RcaRunRecord = serde_json::from_value(stored.clone()).unwrap();
+            assert!(record.grade.as_ref().unwrap().disproof.is_empty());
+            assert_eq!(serde_json::to_value(&record).unwrap(), stored);
+            let _: FrozenRecord = serde_json::from_value(stored).unwrap();
         }
 
         /// The record round-trips and lists only cited calls.

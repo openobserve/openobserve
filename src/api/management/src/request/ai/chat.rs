@@ -7117,6 +7117,7 @@ mod tests {
             result: o2_enterprise::enterprise::ai::chat::TurnResult::Persisted,
             committed_seq: 0,
             error_message: None,
+            settled: true,
         });
         assert!(released.load(Ordering::SeqCst));
     }

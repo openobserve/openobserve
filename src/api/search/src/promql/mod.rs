@@ -33,7 +33,7 @@ use ingestion_common::IngestUser;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, metrics};
 use promql_parser::parser;
-use promql_service as core_promql;
+use promql_service::{self as core_promql, search::Grid};
 #[cfg(feature = "enterprise")]
 use {config::meta::stream::StreamType, o2_openfga::meta::mapping::OFGA_MODELS};
 
@@ -348,7 +348,7 @@ async fn query(
         search_event_context: Some(req.search_event_context),
     };
 
-    search(&trace_id, org_id, req, user_email, timeout).await
+    search(&trace_id, org_id, req, user_email, timeout, false).await
 }
 
 /// prometheus range queries
@@ -373,6 +373,7 @@ async fn query(
         ("step" = Option<String>, Query, description = "Query resolution step width in duration format or float number of seconds"),
         ("timeout" = Option<String>, Query, description = "Evaluation timeout"),
         ("use_streaming" = Option<bool>, Query, description = "Answer with a server-sent event stream instead of JSON"),
+        ("exact_grid" = Option<bool>, Query, description = "Evaluate on start + k * step exactly, with no step-boundary rounding and no result cache; start and end must be whole milliseconds, and an @ pin must not read past end"),
     ),
     responses(
         (status = 200, description = "JSON result, or a server-sent event stream when use_streaming is true", content((config::meta::promql::response_schema::QueryResponseSchema = "application/json", example = json!({
@@ -713,6 +714,17 @@ async fn query_range(
     if step < promql::micros(promql::MINIMAL_INTERVAL) {
         step = promql::micros(promql::MINIMAL_INTERVAL);
     }
+    let exact_grid = req.exact_grid.unwrap_or(false);
+    if let Err(e) = validate_exact_grid(exact_grid, start, end) {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(config::meta::promql::ApiFuncResponse::<()>::err_bad_data(
+                e,
+                Some(trace_id),
+            )),
+        )
+            .into_response();
+    }
 
     let timeout = search_timeout(req.timeout);
 
@@ -732,9 +744,15 @@ async fn query_range(
         && use_streaming
         && !query_exemplars
     {
-        search_streaming(&trace_id, org_id, search_req, user_email, timeout).await
+        search_streaming(
+            &trace_id, org_id, search_req, user_email, timeout, exact_grid,
+        )
+        .await
     } else {
-        search(&trace_id, org_id, search_req, user_email, timeout).await
+        search(
+            &trace_id, org_id, search_req, user_email, timeout, exact_grid,
+        )
+        .await
     }
 }
 
@@ -1379,6 +1397,14 @@ fn validate_range_window(start: i64, end: i64) -> Result<(), String> {
     Ok(())
 }
 
+/// An exact grid keeps `start` and `end` as sent, so `@ start()` / `@ end()` must not round.
+fn validate_exact_grid(exact_grid: bool, start: i64, end: i64) -> Result<(), String> {
+    if exact_grid && (start % 1_000 != 0 || end % 1_000 != 0) {
+        return Err("exact_grid needs start and end in whole milliseconds".to_string());
+    }
+    Ok(())
+}
+
 /// prometheus formatting query expressions
 
 // refer: https://prometheus.io/docs/prometheus/latest/querying/api/#formatting-query-expressions
@@ -1633,6 +1659,7 @@ async fn search(
     req: core_promql::MetricsQueryRequest,
     user_email: &str,
     timeout: i64,
+    exact_grid: bool,
 ) -> Response {
     // check super cluster
     #[cfg(not(feature = "enterprise"))]
@@ -1642,13 +1669,19 @@ async fn search(
         .super_cluster
         .enabled;
 
-    match core_promql::search::search(
+    let grid = if exact_grid {
+        Grid::Exact { pin_end: req.end }
+    } else {
+        Grid::Rounded
+    };
+    match core_promql::search::search_on_grid(
         trace_id,
         org_id,
         &req,
         user_email,
         timeout,
         is_super_cluster,
+        grid,
     )
     .await
     {
@@ -1696,6 +1729,7 @@ async fn search_streaming(
     mut req: core_promql::MetricsQueryRequest,
     user_email: &str,
     timeout: i64,
+    exact_grid: bool,
 ) -> Response {
     // check super cluster
     #[cfg(not(feature = "enterprise"))]
@@ -1705,19 +1739,24 @@ async fn search_streaming(
         .super_cluster
         .enabled;
 
-    // adjust start and end time
-    // each partition is searched as its own query, which would read `end()` as the partition's end
-    if let Ok(Some(query)) =
-        promql::ast::at_modifier::resolve_query(&req.query, req.start, req.end, req.step)
-    {
-        req.query = query;
-    }
-    let (start, end) = promql::adjust_start_end(req.start, req.end, req.step);
-    // generate partitions
-    let partitions = generate_search_partition(&req.query, start, end, req.step);
+    let (partitions, grid) = match plan_streaming(&mut req, exact_grid) {
+        Ok(plan) => plan,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                axum::Json(config::meta::promql::ApiFuncResponse::<()>::err_bad_data(
+                    e,
+                    Some(trace_id.to_string()),
+                )),
+            )
+                .into_response();
+        }
+    };
     log::info!(
-        "[HTTP2_STREAM PromQL trace_id {trace_id}] Generated {} partitions with time range [{start},{end}], partitions: {partitions:?}",
+        "[HTTP2_STREAM PromQL trace_id {trace_id}] Generated {} partitions for [{},{}], partitions: {partitions:?}",
         partitions.len(),
+        req.start,
+        req.end,
     );
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(
         partitions.len(),
@@ -1745,13 +1784,14 @@ async fn search_streaming(
             let mut req = req.clone();
             req.start = start;
             req.end = end;
-            match core_promql::search::search(
+            match core_promql::search::search_on_grid(
                 &req_trace_id,
                 &org_id,
                 &req,
                 &user_email,
                 timeout,
                 is_super_cluster,
+                grid,
             )
             .await
             {
@@ -1862,6 +1902,30 @@ async fn search_streaming(
         .header("content-type", "text/event-stream")
         .body(Body::from_stream(stream))
         .unwrap()
+}
+
+/// The partitions a streamed range query runs as, and the grid each runs on. `@ start()` /
+/// `@ end()` and pinned reads follow the whole request, which no partition sees.
+fn plan_streaming(
+    req: &mut core_promql::MetricsQueryRequest,
+    exact_grid: bool,
+) -> Result<(Vec<(i64, i64)>, Grid), String> {
+    if let Ok(Some(query)) = promql::ast::at_modifier::resolve_query_on(
+        &req.query, req.start, req.end, req.step, exact_grid,
+    ) {
+        req.query = query;
+    }
+    let (start, end, grid) = if exact_grid {
+        core_promql::search::check_pinned_reads(&req.query, req.end)?;
+        (req.start, req.end, Grid::Exact { pin_end: req.end })
+    } else {
+        let (start, end) = promql::adjust_start_end(req.start, req.end, req.step);
+        (start, end, Grid::Rounded)
+    };
+    Ok((
+        generate_search_partition(&req.query, start, end, req.step),
+        grid,
+    ))
 }
 
 /// Generate search partitions based on the query's lookback window and step
@@ -2003,6 +2067,101 @@ impl promql_parser::util::ExprVisitor for MaxLookbackWindowVisitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_grid_parses_from_the_query_string_and_needs_whole_millis() {
+        use axum::extract::Query;
+
+        let parse = |q: &str| {
+            let uri: axum::http::Uri = format!("/q?query=up&{q}").parse().unwrap();
+            Query::<config::meta::promql::RequestRangeQuery>::try_from_uri(&uri)
+                .map(|Query(req)| req.exact_grid)
+        };
+        assert_eq!(parse("exact_grid=true").unwrap(), Some(true));
+        assert_eq!(parse("exact_grid=false").unwrap(), Some(false));
+        assert_eq!(parse("start=1").unwrap(), None);
+        assert!(parse("exact_grid=maybe").is_err());
+        assert!(validate_exact_grid(true, 1_000, 2_000).is_ok());
+        assert!(validate_exact_grid(true, 1_500, 2_000).is_err());
+        assert!(validate_exact_grid(false, 1_500, 2_001).is_ok());
+    }
+
+    /// A 2 h `up @ end()` stream on an exact grid: every partition keeps the request-end pin.
+    #[test]
+    fn an_exact_grid_stream_checks_pins_against_the_whole_request() {
+        use core_promql::search::resolve_on_grid;
+
+        const SECOND: i64 = 1_000_000;
+        let (start, step) = (1_792_000_000 * SECOND + 7_000, 60 * SECOND);
+        let end = start + 2 * 3_600 * SECOND;
+        let request = |query: &str| core_promql::MetricsQueryRequest {
+            query: query.to_string(),
+            start,
+            end,
+            step,
+            query_exemplars: false,
+            use_cache: None,
+            search_type: None,
+            search_event_context: None,
+            regions: vec![],
+            clusters: vec![],
+        };
+        let mut req = request("up @ end()");
+        let (partitions, grid) = plan_streaming(&mut req, true).unwrap();
+        assert_eq!(grid, Grid::Exact { pin_end: end });
+        assert!(partitions.len() > 1, "{partitions:?}");
+        assert_eq!(
+            (partitions[0].0, partitions[partitions.len() - 1].1),
+            (start, end)
+        );
+        assert_eq!(req.query, "up @ 1792007200.007");
+        for &(from, to) in &partitions {
+            let query = resolve_on_grid(&req.query, from, to, step, grid);
+            assert_eq!(query, Ok(None), "[{from}, {to}] keeps the request's pin");
+        }
+        let (from, to) = partitions[0];
+        let own_end = Grid::Exact { pin_end: to };
+        assert!(resolve_on_grid(&req.query, from, to, step, own_end).is_err());
+
+        let mut late = request("up @ 1792007201");
+        assert!(plan_streaming(&mut late, true).is_err());
+        assert!(plan_streaming(&mut request("up @ 1792007201"), false).is_ok());
+    }
+
+    /// o2-ai gates its new arguments on these schema properties, so a rename breaks it silently.
+    #[test]
+    fn the_mcp_tool_schemas_advertise_exact_grid_and_cutoff_time() {
+        use openobserve_mcp::tools::{get_mcp_tools, init_mcp_tools};
+        use utoipa::OpenApi;
+
+        #[derive(OpenApi)]
+        #[openapi(paths(
+            query_range_get,
+            crate::traces::details::get_trace_details,
+            crate::search::search,
+            crate::search::search_stream::search_http2_stream
+        ))]
+        struct Doc;
+
+        init_mcp_tools(&Doc::openapi()).unwrap();
+        let tools = get_mcp_tools();
+        let property = |tool: &str, field: &str| {
+            let tool = tools.iter().find(|t| t.name == tool).unwrap();
+            tool.input_schema
+                .pointer(&format!("/properties/{field}/type"))
+                .cloned()
+        };
+        assert_eq!(
+            property("PrometheusRangeQuery", "exact_grid"),
+            Some(serde_json::json!("boolean"))
+        );
+        assert_eq!(
+            property("GetTraceDetails", "cutoff_time"),
+            Some(serde_json::json!("integer"))
+        );
+        let pinned = openobserve_mcp::tools::get_pinned_tools();
+        assert!(pinned.iter().any(|t| t.name == "PrometheusRangeQuery"));
+    }
 
     #[test]
     fn validate_range_window_rejects_negative_and_inverted_windows() {

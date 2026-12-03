@@ -119,6 +119,9 @@ pub struct RcaCapabilities {
     pub super_cluster: bool,
     #[serde(default, skip_serializing_if = "optional_text_is_empty")]
     pub serving_region: Option<String>,
+    /// Whether the org has a traces stream, read when the run starts; `None` is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traces: Option<bool>,
 }
 
 impl RcaCapabilities {
@@ -131,6 +134,7 @@ impl RcaCapabilities {
             service_graph_edge_trend: false,
             super_cluster: false,
             serving_region: Some(LOCAL_SERVING_REGION.to_string()),
+            traces: None,
         }
     }
 }
@@ -269,6 +273,15 @@ mod tests {
         assert_eq!(json["service_graph_edge_trend"], false);
         assert_eq!(json["super_cluster"], false);
         assert_eq!(json["serving_region"], "local");
+        assert!(
+            json.get("traces").is_none(),
+            "unknown traces stay off the wire"
+        );
+        let known = RcaCapabilities {
+            traces: Some(false),
+            ..RcaCapabilities::oss()
+        };
+        assert_eq!(serde_json::to_value(known).unwrap()["traces"], false);
     }
 
     fn base(subject_type: SubjectType, incident_id: Option<String>) -> RcaContext {

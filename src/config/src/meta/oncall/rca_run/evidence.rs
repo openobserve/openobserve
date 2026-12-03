@@ -16,7 +16,7 @@
 use std::{borrow::Cow, collections::HashMap};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use utoipa::ToSchema;
 
 use super::{CallCoverage, ClaimScope, EvidenceLedger, Polarity, Strength, TimeWindow};
@@ -38,20 +38,17 @@ const SQL_TOOLS: [&str; 4] = [
 const GET_LATEST_TRACES: &str = "GetLatestTraces";
 const PROMQL_INSTANT_QUERY: &str = "PrometheusQuery";
 
+/// Where the MCP server puts a SQL result's grading summary, and where o2-ai's `_o2_meta` keeps it.
+const EVIDENCE_KEY: &str = "_o2_evidence";
+const META_KEY: &str = "_o2_meta";
+const META_EVIDENCE_KEY: &str = "evidence";
+
 /// Row fields whose text is a change's diff.
 const CHANGE_DIFF_FIELDS: [&str; 2] = ["config_diff", "diff"];
 /// Prefixes of a row field that holds a value before a change.
 const OLD_VALUE_PREFIXES: [&str; 3] = ["previous_", "prev_", "old_"];
 /// Prefixes of a row field that holds the value after a change, besides the bare field name.
 const NEW_VALUE_PREFIXES: [&str; 2] = ["new_", "current_"];
-
-fn is_sql_tool(tool: &str) -> bool {
-    SQL_TOOLS.contains(&tool)
-}
-
-fn is_shell_tool(tool: &str) -> bool {
-    matches!(tool, "bash" | "shell") || tool.starts_with("cli_")
-}
 
 /// What the web app needs to open the same query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -76,36 +73,101 @@ pub struct EvidenceTarget {
     pub command: Option<String>,
 }
 
-fn non_empty_str(v: Option<&Value>) -> Option<String> {
-    v.and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string)
+/// One hypothesis' use of an evidence entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Citation {
+    pub hypothesis_id: String,
+    pub evidence_id: String,
+    pub polarity: Polarity,
+    pub strength: Strength,
+    /// The agent's reading of the result; never shown as the result.
+    pub observation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_scope: Option<ClaimScope>,
 }
 
-/// An integer, or a string that holds one.
-fn as_i64(v: Option<&Value>) -> Option<i64> {
-    match v? {
-        Value::Number(n) => n.as_i64(),
-        Value::String(s) => s.trim().parse().ok(),
-        _ => None,
+/// One verified tool call that the ledger cites.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct EvidenceEntry {
+    /// 1-based, in the order of first citation.
+    pub number: u32,
+    /// The agent's evidence ids that map to this entry.
+    pub ids: Vec<String>,
+    pub call_id: String,
+    pub kind: String,
+    pub target: SignalClass,
+    /// The web app builds the link from it.
+    pub link: EvidenceTarget,
+    pub result_summary: String,
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<CallCoverage>,
+    /// At least one citation is decisive and the call's signal counts toward the band. A context
+    /// call (incident details, topology, a code read) explains a mechanism but never decides one.
+    pub decisive: bool,
+    pub citations: Vec<Citation>,
+}
+
+/// What grading reads from a SQL result, kept beside a spill pointer that drops the rows.
+#[derive(Debug, Default, Deserialize)]
+struct EvidenceSummary {
+    #[serde(default)]
+    observed: Option<TimeWindow>,
+    #[serde(default)]
+    change_rows: Option<String>,
+    /// The server cut or left out change rows to fit its budget; the kept ones still count.
+    #[serde(default)]
+    truncated: bool,
+}
+
+/// A result's rows; `lossy` when a text table dropped whether a number cell was text.
+struct Rows {
+    rows: Vec<Map<String, Value>>,
+    lossy: bool,
+}
+
+impl Rows {
+    fn typed(rows: Vec<Map<String, Value>>) -> Self {
+        Self { rows, lossy: false }
     }
 }
 
-/// A Prometheus time (RFC 3339 or epoch; a number's unit is read by magnitude, as PromQL does) in
-/// µs.
-fn prometheus_time_us(v: Option<&Value>) -> Option<i64> {
-    match v? {
-        Value::Number(n) => n.as_f64().and_then(epoch_micros),
-        Value::String(s) => {
-            let s = s.trim();
-            match s.parse::<f64>() {
-                Ok(n) => epoch_micros(n),
-                Err(_) => chrono::DateTime::parse_from_rfc3339(s)
-                    .ok()
-                    .map(|t| t.timestamp_micros()),
-            }
+/// The data timestamps found so far inside the queried range `start..=end`.
+struct ObservedTimes {
+    start: i64,
+    end: i64,
+    window: Option<TimeWindow>,
+}
+
+impl ObservedTimes {
+    fn add(&mut self, micros: Option<i64>) {
+        let Some(t) = micros.filter(|t| (self.start..=self.end).contains(t)) else {
+            return;
+        };
+        self.window = Some(match self.window {
+            Some(w) => TimeWindow {
+                start: w.start.min(t),
+                end: w.end.max(t),
+            },
+            None => TimeWindow { start: t, end: t },
+        });
+    }
+
+    fn walk(&mut self, value: &Value) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|v| self.walk(v)),
+            Value::Object(map) => map.values().for_each(|v| self.walk(v)),
+            Value::Number(n) => self.add(n.as_f64().and_then(epoch_micros)),
+            Value::String(s) => self.add(text_micros(s)),
+            _ => {}
         }
-        _ => None,
+    }
+
+    /// A `data` block of an unknown format, read cell by cell as a table's would be.
+    fn cells(&mut self, data: &str) {
+        for cell in data.split(['\n', '|', ',', '"']) {
+            self.add(text_micros(cell));
+        }
     }
 }
 
@@ -158,165 +220,6 @@ pub fn evidence_target(tool: &str, input: &Value) -> EvidenceTarget {
     target
 }
 
-fn decode_output(output: &Value) -> Cow<'_, Value> {
-    match output {
-        Value::String(s) => match serde_json::from_str::<Value>(s) {
-            Ok(v @ (Value::Object(_) | Value::Array(_))) => Cow::Owned(v),
-            _ => Cow::Borrowed(output),
-        },
-        Value::Object(map) => match map.get("output").and_then(Value::as_str) {
-            Some(text) => match serde_json::from_str::<Value>(text) {
-                Ok(v @ (Value::Object(_) | Value::Array(_))) => Cow::Owned(v),
-                _ => Cow::Borrowed(output),
-            },
-            None => Cow::Borrowed(output),
-        },
-        _ => Cow::Borrowed(output),
-    }
-}
-
-fn plural(n: u64, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
-
-fn byte_size(bytes: usize) -> String {
-    const KB: f64 = 1024.0;
-    let b = bytes as f64;
-    if b < KB {
-        format!("{bytes} B")
-    } else if b < KB * KB {
-        format!("{:.1} KB", b / KB)
-    } else {
-        format!("{:.1} MB", b / (KB * KB))
-    }
-}
-
-/// Rows of a markdown table: table lines minus the header row and the `|---|` separator.
-fn md_table_rows(data: &str) -> u64 {
-    let is_separator = |line: &str| {
-        line.contains('-')
-            && line
-                .chars()
-                .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
-    };
-    let rows = data
-        .lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with('|') && !is_separator(l))
-        .count() as u64;
-    rows.saturating_sub(1)
-}
-
-/// Rows of a CSV text: non-empty lines minus the header.
-fn csv_rows(data: &str) -> u64 {
-    let lines = data.lines().filter(|l| !l.trim().is_empty()).count() as u64;
-    lines.saturating_sub(1)
-}
-
-fn data_rows(body: &Value) -> Option<u64> {
-    let data = body
-        .get("data")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())?;
-    match body.get("format").and_then(Value::as_str) {
-        Some("md_table" | "markdown" | "md") => Some(md_table_rows(data)),
-        Some("csv") => Some(csv_rows(data)),
-        Some(_) => None,
-        None if data.trim_start().starts_with('|') => Some(md_table_rows(data)),
-        None => Some(csv_rows(data)),
-    }
-}
-
-fn sql_summary(body: &Value) -> Option<(String, Option<u64>)> {
-    let hits = body.get("hits").and_then(Value::as_array);
-    let has_text_data = body
-        .get("data")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty());
-    let rows = match hits {
-        Some(h) if !h.is_empty() => h.len() as u64,
-        _ if has_text_data => data_rows(body)?,
-        _ => hits?.len() as u64,
-    };
-    let mut summary = plural(rows, "row", "rows");
-    if let Some(total) = body.get("total").and_then(Value::as_u64)
-        && total > rows
-    {
-        summary.push_str(&format!(" · {total} total"));
-    }
-    if let Some(took) = body.get("took").and_then(Value::as_u64) {
-        summary.push_str(&format!(" · took {took} ms"));
-    }
-    Some((summary, Some(rows)))
-}
-
-/// An output with a `patterns` array (ExtractPatterns).
-fn patterns_summary(body: &Value) -> Option<(String, Option<u64>)> {
-    let patterns = body.get("patterns")?.as_array()?.len() as u64;
-    Some((plural(patterns, "pattern", "patterns"), Some(patterns)))
-}
-
-fn prometheus_summary(body: &Value) -> Option<(String, Option<u64>)> {
-    let result = body
-        .pointer("/data/result")
-        .or_else(|| body.get("result"))?;
-    let result_type = body
-        .pointer("/data/resultType")
-        .or_else(|| body.get("resultType"))
-        .and_then(Value::as_str);
-    // A scalar or string result is one `[time, "value"]` pair, not a list of series.
-    if matches!(result_type, Some("scalar" | "string"))
-        || result
-            .as_array()
-            .is_some_and(|r| r.len() == 2 && !r[0].is_object() && !r[1].is_object())
-    {
-        let value = match result.get(1) {
-            Some(Value::String(s)) => s.clone(),
-            Some(v) => v.to_string(),
-            None => String::new(),
-        };
-        return Some((format!("scalar · {value}"), Some(1)));
-    }
-    let series = result.as_array()?;
-    let points: u64 = series
-        .iter()
-        .map(|s| {
-            let range = s
-                .get("values")
-                .and_then(Value::as_array)
-                .map_or(0, |v| v.len() as u64);
-            range + u64::from(s.get("value").is_some_and(Value::is_array))
-        })
-        .sum();
-    let count = series.len() as u64;
-    Some((
-        format!("{count} series · {}", plural(points, "point", "points")),
-        Some(count),
-    ))
-}
-
-fn traces_summary(body: &Value) -> Option<(String, Option<u64>)> {
-    let traces = body.get("hits")?.as_array()?.len() as u64;
-    Some((plural(traces, "trace", "traces"), Some(traces)))
-}
-
-fn shell_summary(tool: &str, body: &Value) -> (String, Option<u64>) {
-    let text = match body {
-        Value::String(s) => s.as_str(),
-        _ => body
-            .get("output")
-            .or_else(|| body.get("stdout"))
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    };
-    let exit = exit_code(tool, body.get("metadata"), body).unwrap_or(0);
-    let lines = text.lines().count() as u64;
-    (
-        format!("exit {exit} · {}", plural(lines, "line", "lines")),
-        None,
-    )
-}
-
 /// A shell or `cli_*` call's exit code: bash's `metadata.exit`, else a CLI result's `return_code`.
 pub fn exit_code(tool: &str, metadata: Option<&Value>, body: &Value) -> Option<i64> {
     if !is_shell_tool(tool) {
@@ -354,19 +257,25 @@ pub fn summarize_result(tool: &str, output: &Value) -> (String, Option<u64>) {
 }
 
 /// The SQL result rows that record a change, as JSON lines cut to 4 KB; `None` when no row does.
+/// The server's typed summary decides when present, since a text table loses cell types.
 pub fn change_rows(tool: &str, output: &Value) -> Option<String> {
     if !is_sql_tool(tool) {
         return None;
     }
     let body = decode_output(output);
-    let rows: Vec<String> = body
-        .get("hits")?
-        .as_array()?
-        .iter()
-        .filter(|row| row.as_object().is_some_and(is_change_record))
-        .map(Value::to_string)
-        .collect();
-    (!rows.is_empty()).then(|| cut_bytes(&rows.join("\n"), KEY_ARG_MAX_BYTES).to_string())
+    // A dropped summary held change rows the text cannot be trusted to show: unknown, not none.
+    if summary_dropped(&body) {
+        return None;
+    }
+    match summary_of(&body) {
+        Some(summary) => match summary.change_rows.filter(|rows| !rows.is_empty()) {
+            Some(rows) => Some(rows),
+            // A cut summary that kept no row is no answer, so the rows decide as without one.
+            None if summary.truncated => change_lines(&body),
+            None => None,
+        },
+        None => change_lines(&body),
+    }
 }
 
 /// Span (µs) of the in-range data timestamps a successful result shows; `None` without a range or
@@ -386,134 +295,27 @@ pub fn observed_window(tool: &str, output: &Value, target: &EvidenceTarget) -> O
             seen.walk(result);
         }
     } else if tool == GET_LATEST_TRACES || is_sql_tool(tool) {
-        for rows in ["hits", "patterns"].iter().filter_map(|k| body.get(*k)) {
-            seen.walk(rows);
+        if let Some(patterns) = body.get("patterns") {
+            seen.walk(patterns);
         }
-        if let Some(data) = body.get("data").and_then(Value::as_str) {
-            seen.text(data, body.get("format").and_then(Value::as_str));
-        }
-    }
-    seen.window
-}
-
-/// The data timestamps found so far inside the queried range `start..=end`.
-struct ObservedTimes {
-    start: i64,
-    end: i64,
-    window: Option<TimeWindow>,
-}
-
-impl ObservedTimes {
-    fn add(&mut self, micros: Option<i64>) {
-        let Some(t) = micros.filter(|t| (self.start..=self.end).contains(t)) else {
-            return;
-        };
-        self.window = Some(match self.window {
-            Some(w) => TimeWindow {
-                start: w.start.min(t),
-                end: w.end.max(t),
-            },
-            None => TimeWindow { start: t, end: t },
-        });
-    }
-
-    fn walk(&mut self, value: &Value) {
-        match value {
-            Value::Array(items) => items.iter().for_each(|v| self.walk(v)),
-            Value::Object(map) => map.values().for_each(|v| self.walk(v)),
-            Value::Number(n) => self.add(n.as_f64().and_then(epoch_micros)),
-            Value::String(s) => self.add(text_micros(s)),
-            _ => {}
-        }
-    }
-
-    /// A `data` block: NDJSON lines, or the cells of a CSV or markdown table.
-    fn text(&mut self, data: &str, format: Option<&str>) {
-        if format == Some("ndjson") {
-            for line in data.lines() {
-                if let Ok(row) = serde_json::from_str::<Value>(line) {
-                    self.walk(&row);
+        match result_rows(&body) {
+            Some(rows) => rows
+                .rows
+                .iter()
+                .flat_map(Map::values)
+                .for_each(|v| seen.walk(v)),
+            None => {
+                if let Some(data) = body.get("data").and_then(Value::as_str) {
+                    seen.cells(data);
                 }
             }
-            return;
-        }
-        for cell in data.split(['\n', '|', ',', '"']) {
-            self.add(text_micros(cell));
         }
     }
-}
-
-/// A positive epoch time in s, ms, µs or ns, told apart by magnitude, as microseconds.
-fn epoch_micros(n: f64) -> Option<i64> {
-    if !n.is_finite() || n <= 0.0 {
-        return None;
-    }
-    let micros = if n >= 1e17 {
-        n / 1e3
-    } else if n >= 1e14 {
-        n
-    } else if n >= 1e11 {
-        n * 1e3
-    } else {
-        n * 1e6
-    };
-    Some(micros as i64)
-}
-
-/// A text cell as an epoch time: a number, or a date such as `2026-04-24T17:35:07Z`.
-fn text_micros(cell: &str) -> Option<i64> {
-    let cell = cell.trim();
-    if cell.is_empty() || cell.len() > 40 {
-        return None;
-    }
-    if let Ok(n) = cell.parse::<f64>() {
-        return epoch_micros(n);
-    }
-    if !cell.starts_with(|c: char| c.is_ascii_digit()) || !cell.contains('-') {
-        return None;
-    }
-    crate::utils::time::parse_str_to_time(cell)
-        .ok()
-        .map(|t| t.timestamp_micros())
-}
-
-/// Text only, so a computed numeric delta such as `LAG(count) AS previous_count` is no change.
-fn change_text<'a>(row: &'a serde_json::Map<String, Value>, field: &str) -> Option<&'a str> {
-    row.get(field)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
-/// A row with a diff, or a field's old value next to a different new value.
-fn is_change_record(row: &serde_json::Map<String, Value>) -> bool {
-    if CHANGE_DIFF_FIELDS
-        .iter()
-        .any(|f| change_text(row, f).is_some())
-    {
-        return true;
-    }
-    row.keys().any(|key| {
-        let Some(old) = change_text(row, key) else {
-            return false;
-        };
-        OLD_VALUE_PREFIXES
-            .iter()
-            .filter_map(|p| key.strip_prefix(p))
-            .filter(|field| !field.is_empty())
-            .any(|field| {
-                std::iter::once(field.to_string())
-                    .chain(NEW_VALUE_PREFIXES.iter().map(|p| format!("{p}{field}")))
-                    .any(|new| change_text(row, &new).is_some_and(|new| new != old))
-            })
+    seen.window.or_else(|| {
+        let window = summary_of(&body).filter(|_| is_sql_tool(tool))?.observed?;
+        ((start..=end).contains(&window.start) && (start..=end).contains(&window.end))
+            .then_some(window)
     })
-}
-
-/// The first word of each command in a shell line.
-fn command_words(command: &str) -> impl Iterator<Item = &str> {
-    command
-        .split(['\n', ';', '|', '&'])
-        .filter_map(|segment| segment.split_whitespace().next())
 }
 
 /// The kind label of an entry, from the tool that ran.
@@ -540,41 +342,6 @@ pub fn evidence_kind(record: &ToolCallRecord) -> String {
         }
     }
     record.tool.clone()
-}
-
-/// One hypothesis' use of an evidence entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct Citation {
-    pub hypothesis_id: String,
-    pub evidence_id: String,
-    pub polarity: Polarity,
-    pub strength: Strength,
-    /// The agent's reading of the result; never shown as the result.
-    pub observation: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claim_scope: Option<ClaimScope>,
-}
-
-/// One verified tool call that the ledger cites.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct EvidenceEntry {
-    /// 1-based, in the order of first citation.
-    pub number: u32,
-    /// The agent's evidence ids that map to this entry.
-    pub ids: Vec<String>,
-    pub call_id: String,
-    pub kind: String,
-    pub target: SignalClass,
-    /// The web app builds the link from it.
-    pub link: EvidenceTarget,
-    pub result_summary: String,
-    pub duration_ms: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub coverage: Option<CallCoverage>,
-    /// At least one citation is decisive and the call's signal counts toward the band. A context
-    /// call (incident details, topology, a code read) explains a mechanism but never decides one.
-    pub decisive: bool,
-    pub citations: Vec<Citation>,
 }
 
 pub fn build_evidence(
@@ -658,6 +425,457 @@ pub fn build_evidence(
         })
         .collect();
     (entries, unverified)
+}
+
+fn is_sql_tool(tool: &str) -> bool {
+    SQL_TOOLS.contains(&tool)
+}
+
+fn is_shell_tool(tool: &str) -> bool {
+    matches!(tool, "bash" | "shell") || tool.starts_with("cli_")
+}
+
+fn non_empty_str(v: Option<&Value>) -> Option<String> {
+    v.and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+}
+
+/// An integer, or a string that holds one.
+fn as_i64(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// A Prometheus time (RFC 3339 or epoch; a number's unit is read by magnitude, as PromQL does) in
+/// µs.
+fn prometheus_time_us(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Number(n) => n.as_f64().and_then(epoch_micros),
+        Value::String(s) => {
+            let s = s.trim();
+            match s.parse::<f64>() {
+                Ok(n) => epoch_micros(n),
+                Err(_) => chrono::DateTime::parse_from_rfc3339(s)
+                    .ok()
+                    .map(|t| t.timestamp_micros()),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn decode_output(output: &Value) -> Cow<'_, Value> {
+    match output {
+        Value::String(s) => match serde_json::from_str::<Value>(s) {
+            Ok(v @ (Value::Object(_) | Value::Array(_))) => Cow::Owned(v),
+            _ => Cow::Borrowed(output),
+        },
+        Value::Object(map) => match map.get("output").and_then(Value::as_str) {
+            Some(text) => match serde_json::from_str::<Value>(text) {
+                Ok(v @ (Value::Object(_) | Value::Array(_))) => Cow::Owned(v),
+                _ => Cow::Borrowed(output),
+            },
+            None => Cow::Borrowed(output),
+        },
+        _ => Cow::Borrowed(output),
+    }
+}
+
+fn plural(n: u64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn byte_size(bytes: usize) -> String {
+    const KB: f64 = 1024.0;
+    let b = bytes as f64;
+    if b < KB {
+        format!("{bytes} B")
+    } else if b < KB * KB {
+        format!("{:.1} KB", b / KB)
+    } else {
+        format!("{:.1} MB", b / (KB * KB))
+    }
+}
+
+/// How a SQL result's text `data` is laid out, from its `format`, else guessed from the text.
+fn text_format<'a>(body: &'a Value, data: &str) -> Option<&'a str> {
+    match body.get("format").and_then(Value::as_str) {
+        Some("md_table" | "markdown" | "md") => Some("md_table"),
+        Some(format @ ("csv" | "ndjson")) => Some(format),
+        Some(_) => None,
+        None if data.trim_start().starts_with('|') => Some("md_table"),
+        None => Some("csv"),
+    }
+}
+
+/// A SQL result's rows: its `hits`, else its text `data` decoded; `None` for an unreadable format.
+fn result_rows(body: &Value) -> Option<Rows> {
+    let hits = body.get("hits").and_then(Value::as_array);
+    if let Some(hits) = hits.filter(|h| !h.is_empty()) {
+        return Some(Rows::typed(
+            hits.iter().filter_map(|h| h.as_object().cloned()).collect(),
+        ));
+    }
+    let Some(data) = body.get("data").and_then(Value::as_str) else {
+        return hits.map(|_| Rows::typed(Vec::new()));
+    };
+    if data.is_empty() {
+        return Some(Rows::typed(Vec::new()));
+    }
+    let columns: Vec<String> = body
+        .get("columns")
+        .and_then(Value::as_array)
+        .map(|c| {
+            c.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    // The renderer escapes newlines inside cells, so a literal LF always ends a record.
+    let rows = match text_format(body, data)? {
+        "md_table" => Rows {
+            rows: md_table_rows(data, &columns),
+            lossy: true,
+        },
+        "ndjson" => Rows::typed(
+            data.split('\n')
+                .filter_map(|line| serde_json::from_str::<Map<String, Value>>(line).ok())
+                .collect(),
+        ),
+        _ => Rows::typed(csv_table_rows(data, &columns)),
+    };
+    Some(rows)
+}
+
+/// A headerless table is keyed by `columns`; a table with a header row reads it from that row.
+fn csv_table_rows(data: &str, columns: &[String]) -> Vec<Map<String, Value>> {
+    let mut lines = data.split('\n').peekable();
+    let names = |cells: Vec<(String, bool)>| cells.into_iter().map(|(c, _)| c).collect::<Vec<_>>();
+    let first = lines.peek().map(|line| names(csv_cells(line)));
+    let header = match first {
+        Some(first) if columns.is_empty() || first == columns => {
+            lines.next();
+            first
+        }
+        _ => columns.to_vec(),
+    };
+    lines
+        .map(|line| {
+            let cells = csv_cells(line)
+                .into_iter()
+                .map(|(cell, quoted)| (cell, !quoted));
+            row_of(&header, cells)
+        })
+        .collect()
+}
+
+/// One CSV record's cells with standard quoting; a quoted cell is text whatever it looks like.
+fn csv_cells(line: &str) -> Vec<(String, bool)> {
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let (mut quoted, mut was_quoted) = (false, false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                cell.push('"');
+                chars.next();
+            }
+            '"' if quoted => quoted = false,
+            '"' if cell.is_empty() => (quoted, was_quoted) = (true, true),
+            ',' if !quoted => {
+                cells.push((std::mem::take(&mut cell), std::mem::take(&mut was_quoted)))
+            }
+            c => cell.push(c),
+        }
+    }
+    cells.push((cell, was_quoted));
+    cells
+}
+
+/// Table lines minus the one `|---|` separator under the header; a later dash row is data.
+fn md_table_rows(data: &str, columns: &[String]) -> Vec<Map<String, Value>> {
+    let is_separator = |line: &str| {
+        line.contains('-')
+            && line
+                .chars()
+                .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+    };
+    let mut lines = data
+        .split('\n')
+        .filter(|l| l.trim_start().starts_with('|'))
+        .peekable();
+    let first = lines.peek().map(|line| md_cells(line));
+    let header = match first {
+        Some(first) if columns.is_empty() || first == columns => {
+            lines.next();
+            lines.next_if(|line| is_separator(line.trim()));
+            first
+        }
+        _ => columns.to_vec(),
+    };
+    lines
+        .map(|line| row_of(&header, md_cells(line).into_iter().map(|c| (c, true))))
+        .collect()
+}
+
+/// One markdown table line's cells: split on unescaped `|`, less the one space padding each side.
+fn md_cells(line: &str) -> Vec<String> {
+    let line = line.trim();
+    let line = line.strip_prefix('|').unwrap_or(line);
+    let line = line.strip_suffix('|').unwrap_or(line);
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'|') => {
+                cell.push('|');
+                chars.next();
+            }
+            '|' => cells.push(std::mem::take(&mut cell)),
+            c => cell.push(c),
+        }
+    }
+    cells.push(cell);
+    cells
+        .into_iter()
+        .map(|c| {
+            let c = c.strip_prefix(' ').unwrap_or(&c);
+            c.strip_suffix(' ').unwrap_or(c).to_string()
+        })
+        .collect()
+}
+
+/// A row keyed by `header`; an empty cell is an absent field, as a null one is in `hits`.
+fn row_of(header: &[String], cells: impl Iterator<Item = (String, bool)>) -> Map<String, Value> {
+    header
+        .iter()
+        .zip(cells)
+        .filter(|(_, (cell, _))| !cell.is_empty())
+        .map(|(column, (cell, typed))| (column.clone(), typed_cell(cell, typed)))
+        .collect()
+}
+
+/// A number or boolean cell as that JSON value, so it reads as the same cell in `hits` would.
+fn typed_cell(cell: String, typed: bool) -> Value {
+    match serde_json::from_str::<Value>(&cell) {
+        Ok(v @ (Value::Number(_) | Value::Bool(_))) if typed => v,
+        _ => Value::String(cell),
+    }
+}
+
+fn sql_summary(body: &Value) -> Option<(String, Option<u64>)> {
+    let rows = match body.get("hits").and_then(Value::as_array) {
+        Some(h) if !h.is_empty() => h.len() as u64,
+        _ => result_rows(body)?.rows.len() as u64,
+    };
+    let mut summary = plural(rows, "row", "rows");
+    if let Some(total) = body.get("total").and_then(Value::as_u64)
+        && total > rows
+    {
+        summary.push_str(&format!(" · {total} total"));
+    }
+    if let Some(took) = body.get("took").and_then(Value::as_u64) {
+        summary.push_str(&format!(" · took {took} ms"));
+    }
+    Some((summary, Some(rows)))
+}
+
+/// An output with a `patterns` array (ExtractPatterns).
+fn patterns_summary(body: &Value) -> Option<(String, Option<u64>)> {
+    let patterns = body.get("patterns")?.as_array()?.len() as u64;
+    Some((plural(patterns, "pattern", "patterns"), Some(patterns)))
+}
+
+fn prometheus_summary(body: &Value) -> Option<(String, Option<u64>)> {
+    let result = body
+        .pointer("/data/result")
+        .or_else(|| body.get("result"))?;
+    let result_type = body
+        .pointer("/data/resultType")
+        .or_else(|| body.get("resultType"))
+        .and_then(Value::as_str);
+    // A scalar or string result is one `[time, "value"]` pair, not a list of series.
+    if matches!(result_type, Some("scalar" | "string"))
+        || result
+            .as_array()
+            .is_some_and(|r| r.len() == 2 && !r[0].is_object() && !r[1].is_object())
+    {
+        let value = match result.get(1) {
+            Some(Value::String(s)) => s.clone(),
+            Some(v) => v.to_string(),
+            None => String::new(),
+        };
+        return Some((format!("scalar · {value}"), Some(1)));
+    }
+    let series = result.as_array()?;
+    let points: u64 = series
+        .iter()
+        .map(|s| {
+            let range = s
+                .get("values")
+                .and_then(Value::as_array)
+                .map_or(0, |v| v.len() as u64);
+            range + u64::from(s.get("value").is_some_and(Value::is_array))
+        })
+        .sum();
+    let count = series.len() as u64;
+    Some((
+        format!("{count} series · {}", plural(points, "point", "points")),
+        Some(count),
+    ))
+}
+
+fn traces_summary(body: &Value) -> Option<(String, Option<u64>)> {
+    let traces = body.get("hits")?.as_array()?.len() as u64;
+    Some((plural(traces, "trace", "traces"), Some(traces)))
+}
+
+fn shell_summary(tool: &str, body: &Value) -> (String, Option<u64>) {
+    let text = match body {
+        Value::String(s) => s.as_str(),
+        _ => body
+            .get("output")
+            .or_else(|| body.get("stdout"))
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    };
+    let exit = exit_code(tool, body.get("metadata"), body).unwrap_or(0);
+    let lines = text.lines().count() as u64;
+    (
+        format!("exit {exit} · {}", plural(lines, "line", "lines")),
+        None,
+    )
+}
+
+/// A positive epoch time in s, ms, µs or ns, told apart by magnitude, as microseconds.
+fn epoch_micros(n: f64) -> Option<i64> {
+    if !n.is_finite() || n <= 0.0 {
+        return None;
+    }
+    let micros = if n >= 1e17 {
+        n / 1e3
+    } else if n >= 1e14 {
+        n
+    } else if n >= 1e11 {
+        n * 1e3
+    } else {
+        n * 1e6
+    };
+    Some(micros as i64)
+}
+
+/// A text cell as an epoch time: a number, or a date such as `2026-04-24T17:35:07Z`.
+fn text_micros(cell: &str) -> Option<i64> {
+    let cell = cell.trim();
+    if cell.is_empty() || cell.len() > 40 {
+        return None;
+    }
+    if let Ok(n) = cell.parse::<f64>() {
+        return epoch_micros(n);
+    }
+    if !cell.starts_with(|c: char| c.is_ascii_digit()) || !cell.contains('-') {
+        return None;
+    }
+    crate::utils::time::parse_str_to_time(cell)
+        .ok()
+        .map(|t| t.timestamp_micros())
+}
+
+/// Text only, so a computed numeric delta such as `LAG(count) AS previous_count` is no change.
+/// A `lossy` row lost its types in rendering, so a number there may have been text.
+fn change_text<'a>(row: &'a Map<String, Value>, field: &str, lossy: bool) -> Option<Cow<'a, str>> {
+    let text = match row.get(field)? {
+        Value::String(s) => Cow::Borrowed(s.trim()),
+        v @ (Value::Number(_) | Value::Bool(_)) if lossy => Cow::Owned(v.to_string()),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+/// A row with a diff, or a field's old value next to a different new value.
+fn is_change_record(row: &Map<String, Value>, lossy: bool) -> bool {
+    if CHANGE_DIFF_FIELDS
+        .iter()
+        .any(|f| change_text(row, f, lossy).is_some())
+    {
+        return true;
+    }
+    row.keys().any(|key| {
+        let Some(old) = change_text(row, key, lossy) else {
+            return false;
+        };
+        OLD_VALUE_PREFIXES
+            .iter()
+            .filter_map(|p| key.strip_prefix(p))
+            .filter(|field| !field.is_empty())
+            .any(|field| {
+                std::iter::once(field.to_string())
+                    .chain(NEW_VALUE_PREFIXES.iter().map(|p| format!("{p}{field}")))
+                    .any(|new| change_text(row, &new, lossy).is_some_and(|new| new != old))
+            })
+    })
+}
+
+/// The change rows of a result body as JSON lines cut to 4 KB.
+fn change_lines(body: &Value) -> Option<String> {
+    let rows = result_rows(body)?;
+    let lines: Vec<String> = rows
+        .rows
+        .into_iter()
+        .filter(|row| is_change_record(row, rows.lossy))
+        .map(|row| Value::Object(row).to_string())
+        .collect();
+    (!lines.is_empty()).then(|| cut_bytes(&lines.join("\n"), KEY_ARG_MAX_BYTES).to_string())
+}
+
+/// The grading summary a SQL result carries for when its rows are spilled out of the transcript.
+fn summary_dropped(body: &Value) -> bool {
+    let flagged = |v: &Value| {
+        v.get(META_KEY)
+            .and_then(|m| m.get("evidence_truncated"))
+            .and_then(Value::as_bool)
+            == Some(true)
+    };
+    if flagged(body) {
+        return true;
+    }
+    body.as_str()
+        .or_else(|| body.get("output").and_then(Value::as_str))
+        .is_some_and(|text| {
+            text.lines()
+                .any(|line| serde_json::from_str::<Value>(line.trim()).is_ok_and(|v| flagged(&v)))
+        })
+}
+
+fn summary_of(body: &Value) -> Option<EvidenceSummary> {
+    let from = |v: &Value| {
+        let summary = v
+            .get(EVIDENCE_KEY)
+            .or_else(|| v.get(META_KEY)?.get(META_EVIDENCE_KEY))?;
+        serde_json::from_value::<EvidenceSummary>(summary.clone()).ok()
+    };
+    if let Some(summary) = from(body) {
+        return Some(summary);
+    }
+    let text = body
+        .as_str()
+        .or_else(|| body.get("output").and_then(Value::as_str))?;
+    text.lines()
+        .find_map(|line| from(&serde_json::from_str::<Value>(line.trim()).ok()?))
+}
+
+/// The first word of each command in a shell line.
+fn command_words(command: &str) -> impl Iterator<Item = &str> {
+    command
+        .split(['\n', ';', '|', '&'])
+        .filter_map(|segment| segment.split_whitespace().next())
 }
 
 #[cfg(test)]
@@ -1503,5 +1721,268 @@ mod tests {
             change_rows("GetLatestTraces", &output(json!([deploy]))),
             None
         );
+    }
+
+    /// The renderer's own output for `hits` in `format`, as o2-ai's tool part stores it.
+    fn rendered(hits: &[Value], format: crate::meta::search::OutputFormat) -> Value {
+        let mut res = crate::meta::search::Response {
+            hits: hits.to_vec(),
+            total: hits.len(),
+            took: 4,
+            ..Default::default()
+        };
+        crate::meta::agent_format::apply_output_format(&mut res, format);
+        Value::String(serde_json::to_string(&res).unwrap())
+    }
+
+    /// A change row reads the same from JSON hits as from the CSV, markdown and ndjson renderings.
+    #[test]
+    fn text_table_results_keep_change_rows_and_windows() {
+        use crate::meta::search::OutputFormat;
+
+        let (start, end) = (1_792_177_500_333_373_i64, 1_792_180_200_333_373_i64);
+        let target = evidence_target(
+            SQL,
+            &json!({"request_body": {"query": {"sql": "SELECT * FROM deploys",
+                "start_time": start, "end_time": end}}}),
+        );
+        let deploy = json!({"_timestamp": 1_792_178_590_943_220_i64, "service": "inventory-svc",
+            "version": "v3.8.1", "previous_version": "v3.8.0", "replicas": 3,
+            "change_summary": "Tune pool | \"fast\"\u{2028}path",
+            "config_diff": "DB_POOL_MAX_SIZE: 50 -> 5, idle: 10"});
+        let other = json!({"_timestamp": 1_792_179_308_166_386_i64, "service": "checkout",
+            "version": "v1", "previous_version": "v1", "replicas": 2, "change_summary": "noop"});
+        let hits = [deploy, other];
+        let json_out = rendered(&hits, OutputFormat::Json);
+        let expected_rows = change_rows(SQL, &json_out).unwrap();
+        assert!(expected_rows.contains("inventory-svc"), "{expected_rows}");
+        assert!(!expected_rows.contains("checkout"), "{expected_rows}");
+        let expected_window = observed_window(SQL, &json_out, &target);
+        assert_eq!(
+            expected_window,
+            Some(TimeWindow {
+                start: 1_792_178_590_943_220,
+                end: 1_792_179_308_166_386
+            })
+        );
+        for (format, name) in [
+            (OutputFormat::Csv, "csv"),
+            (OutputFormat::MdTable, "md_table"),
+        ] {
+            let out = rendered(&hits, format);
+            assert!(
+                out.as_str()
+                    .unwrap()
+                    .contains(&format!(r#""format":"{name}""#))
+            );
+            assert_eq!(
+                change_rows(SQL, &out).as_ref(),
+                Some(&expected_rows),
+                "{name}"
+            );
+            assert_eq!(
+                observed_window(SQL, &out, &target),
+                expected_window,
+                "{name}"
+            );
+            assert_eq!(summarize_result(SQL, &out).1, Some(2), "{name}");
+        }
+
+        // A wide, mostly empty result falls back to ndjson whatever format was asked for.
+        let mut sparse = hits.to_vec();
+        sparse.extend((0..24).map(|i| json!({format!("f{i}"): i})));
+        let out = rendered(&sparse, OutputFormat::Csv);
+        assert!(
+            out.as_str().unwrap().contains(r#""format":"ndjson""#),
+            "{out}"
+        );
+        assert_eq!(change_rows(SQL, &out).as_ref(), Some(&expected_rows));
+        assert_eq!(observed_window(SQL, &out, &target), expected_window);
+        assert_eq!(summarize_result(SQL, &out).1, Some(26));
+    }
+
+    /// A multi-line cell arrives as a literal `\n`; the row is still one row and still a change.
+    #[test]
+    fn an_escaped_newline_stays_inside_its_row() {
+        use crate::meta::search::OutputFormat;
+
+        let flag = json!({"flag": "checkout_v2", "old_value": "off\non", "new_value": "on"});
+        for format in [OutputFormat::Csv, OutputFormat::MdTable] {
+            let out = rendered(std::slice::from_ref(&flag), format);
+            let rows = change_rows(SQL, &out).unwrap();
+            assert!(rows.contains(r#""old_value":"off\\non""#), "{rows}");
+            assert_eq!(summarize_result(SQL, &out).1, Some(1), "{rows}");
+        }
+    }
+
+    /// A trailing empty record is a row, not a stray newline.
+    #[test]
+    fn a_trailing_empty_csv_record_is_a_row() {
+        use crate::meta::search::OutputFormat;
+
+        let hits = [json!({"v": "x"}), json!({"v": ""})];
+        let out = rendered(&hits, OutputFormat::Csv);
+        assert!(
+            out.as_str().unwrap().contains(r#""data":"v\nx\n""#),
+            "{out}"
+        );
+        assert_eq!(summarize_result(SQL, &out).1, Some(2));
+        let empty = rendered(&[], OutputFormat::Csv);
+        assert_eq!(summarize_result(SQL, &empty).1, Some(0));
+        assert_eq!(change_rows(SQL, &empty), None);
+    }
+
+    /// JSON text "10" -> "20" is a config change; CSV keeps it text by quoting, markdown by doubt.
+    #[test]
+    fn numeric_looking_text_stays_a_change_in_every_format() {
+        use crate::meta::search::OutputFormat;
+
+        let limit = json!({"service": "api", "old_limit": "10", "new_limit": "20"});
+        let delta = json!({"count": 463, "previous_count": 12});
+        for format in [OutputFormat::Json, OutputFormat::Csv, OutputFormat::MdTable] {
+            let out = rendered(std::slice::from_ref(&limit), format);
+            let rows = change_rows(SQL, &out).unwrap_or_else(|| panic!("{format:?}: {out}"));
+            assert!(rows.contains("api"), "{format:?}: {rows}");
+        }
+        let csv = rendered(std::slice::from_ref(&limit), OutputFormat::Csv);
+        assert!(csv.as_str().unwrap().contains(r#"\"10\""#), "{csv}");
+        for format in [OutputFormat::Json, OutputFormat::Csv] {
+            let out = rendered(std::slice::from_ref(&delta), format);
+            assert_eq!(change_rows(SQL, &out), None, "{format:?}: a numeric delta");
+        }
+    }
+
+    /// A headerless CSV is keyed by `columns`; a markdown row of dashes is data, not a separator.
+    #[test]
+    fn table_parsers_keep_every_record() {
+        use crate::meta::search::OutputFormat;
+
+        let headerless = json!({"format": "csv", "columns": ["old_mode", "mode"],
+            "data": "a,b\nc,d"});
+        assert_eq!(summarize_result(SQL, &headerless).1, Some(2));
+        assert!(
+            change_rows(SQL, &headerless)
+                .unwrap()
+                .contains(r#""old_mode":"a""#)
+        );
+        let with_header = json!({"format": "csv", "columns": ["old_mode", "mode"],
+            "data": "old_mode,mode\na,b"});
+        assert_eq!(summarize_result(SQL, &with_header).1, Some(1));
+
+        let hits = [json!({"v": "---"}), json!({"v": "-|-"}), json!({"v": "x"})];
+        let out = rendered(&hits, OutputFormat::MdTable);
+        assert_eq!(summarize_result(SQL, &out).1, Some(3), "{out}");
+        let csv = rendered(&hits, OutputFormat::Csv);
+        assert_eq!(summarize_result(SQL, &csv).1, Some(3), "{csv}");
+    }
+
+    /// A spilled result keeps no rows; its `_o2_meta.evidence` still yields the change and window.
+    #[test]
+    fn a_spill_pointer_grades_from_its_evidence_summary() {
+        let (start, end) = (1_792_177_500_000_000_i64, 1_792_180_200_000_000_i64);
+        let target = evidence_target(
+            SQL,
+            &json!({"request_body": {"query": {"sql": "SELECT * FROM deploys",
+                "start_time": start, "end_time": end}}}),
+        );
+        let pointer = "This result was 90000 bytes, so it was written to /w/x.json (3 lines).";
+        let spilled = |observed: Value| {
+            let meta = json!({"_o2_meta": {"rows_cut": false, "evidence": {
+                "observed": observed,
+                "change_rows": r#"{"version":"v2","previous_version":"v1"}"#}}});
+            json!({"output": format!("{pointer}\n{meta}")})
+        };
+        let inside = json!({"start": start + 10, "end": end - 10});
+        let out = spilled(inside);
+        assert!(change_rows(SQL, &out).unwrap().contains("v2"));
+        assert_eq!(
+            observed_window(SQL, &out, &target),
+            Some(TimeWindow {
+                start: start + 10,
+                end: end - 10
+            })
+        );
+        let outside = spilled(json!({"start": start - 10, "end": end}));
+        assert_eq!(observed_window(SQL, &outside, &target), None);
+        assert_eq!(change_rows("GetLatestTraces", &out), None);
+        let direct = json!({"hits": [], "_o2_evidence": {"change_rows": "{\"diff\":\"x\"}"}});
+        assert!(change_rows(SQL, &direct).is_some());
+    }
+
+    /// Markdown reads a numeric delta as possible text; the typed sidecar overrules it either way.
+    #[test]
+    fn the_typed_summary_decides_whether_a_text_table_holds_a_change() {
+        use crate::meta::search::OutputFormat;
+
+        let delta = json!({"service": "api", "old_count": 12, "new_count": 463});
+        let md = rendered(std::slice::from_ref(&delta), OutputFormat::MdTable);
+        assert!(
+            change_rows(SQL, &md).is_some(),
+            "no sidecar: markdown doubt"
+        );
+        let with = |summary: Value| {
+            let mut body: Value = serde_json::from_str(md.as_str().unwrap()).unwrap();
+            body["_o2_evidence"] = summary;
+            body
+        };
+        assert_eq!(
+            change_rows(SQL, &with(json!({}))),
+            None,
+            "an explicit no-change"
+        );
+        assert_eq!(
+            change_rows(SQL, &with(json!({"change_rows": ""}))),
+            None,
+            "an empty change list"
+        );
+        let typed = with(json!({"change_rows": "{\"old_mode\":\"a\",\"mode\":\"b\"}"}));
+        assert_eq!(
+            change_rows(SQL, &typed).as_deref(),
+            Some(r#"{"old_mode":"a","mode":"b"}"#)
+        );
+    }
+
+    /// A summary the server cut keeps its rows; one that kept none never reads as no change.
+    #[test]
+    fn a_cut_typed_summary_is_never_an_explicit_no_change() {
+        use crate::meta::search::OutputFormat;
+
+        let delta = json!({"service": "api", "old_count": 12, "new_count": 463});
+        let md = rendered(std::slice::from_ref(&delta), OutputFormat::MdTable);
+        let with = |summary: Value| {
+            let mut body: Value = serde_json::from_str(md.as_str().unwrap()).unwrap();
+            body["_o2_evidence"] = summary;
+            body
+        };
+        let kept = r#"{"service":"api","diff":"- image: v1…"}"#;
+        assert_eq!(
+            change_rows(SQL, &with(json!({"change_rows": kept, "truncated": true}))).as_deref(),
+            Some(kept)
+        );
+        assert!(change_rows(SQL, &with(json!({"truncated": true}))).is_some());
+        assert_eq!(change_rows(SQL, &with(json!({"truncated": false}))), None);
+    }
+
+    #[test]
+    fn a_dropped_typed_summary_leaves_a_text_table_change_unknown() {
+        use crate::meta::search::OutputFormat;
+
+        let delta = json!({"service": "api", "old_count": 12, "new_count": 463});
+        let md = rendered(std::slice::from_ref(&delta), OutputFormat::MdTable);
+        let mut body: Value = serde_json::from_str(md.as_str().unwrap()).unwrap();
+        body["_o2_meta"] = json!({"evidence_truncated": true});
+        assert_eq!(change_rows(SQL, &body), None, "top-level meta");
+        let text = format!(
+            "{}\n{}",
+            md.as_str().unwrap(),
+            json!({"_o2_meta": {"evidence_truncated": true}})
+        );
+        assert_eq!(
+            change_rows(SQL, &json!({ "output": text })),
+            None,
+            "meta line in text"
+        );
+        body["_o2_meta"] = json!({"evidence_truncated": false});
+        assert!(change_rows(SQL, &body).is_some(), "the flag alone decides");
     }
 }

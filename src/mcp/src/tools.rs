@@ -37,7 +37,7 @@ use utoipa::openapi::OpenApi;
 
 use super::{
     schema::simplify_schema,
-    streaming::route_through_streams,
+    streaming::{StreamClient, route_through_streams},
     types::{MCPTool, SummaryFieldsConfig},
 };
 
@@ -249,6 +249,7 @@ static TOOL_METADATA_CACHE: OnceCell<HashMap<String, rmcp_openapi::ToolMetadata>
     OnceCell::const_new();
 /// Single shared HTTP client for all tool executions
 static SHARED_HTTP_CLIENT: OnceCell<rmcp_openapi::HttpClient> = OnceCell::const_new();
+static STREAM_CLIENT: OnceCell<StreamClient> = OnceCell::const_new();
 /// Full-text search index for tool discovery
 static TOOL_SEARCH_INDEX: OnceCell<ToolSearchIndex> = OnceCell::const_new();
 /// Summary field configurations extracted from x-o2-mcp extensions, keyed by tool name
@@ -476,6 +477,40 @@ fn loopback_base_url(
         .map_err(|e| anyhow::anyhow!("Invalid base URL: {e}"))
 }
 
+/// A loopback client builder; `None` leaves the total request time unbounded.
+fn loopback_builder(
+    total_timeout: Option<std::time::Duration>,
+) -> Result<(reqwest::ClientBuilder, url::Url)> {
+    let zo_config = config::get_config();
+    // Include ZO_BASE_URI so tool calls hit the routes actually mounted under it
+    let base_url = loopback_base_url(
+        &config::cluster::get_http_schema(),
+        &zo_config.http.addr,
+        zo_config.http.ipv6_enabled,
+        zo_config.http.port,
+        &zo_config.common.base_uri,
+    )?;
+
+    let mut mcp_marker =
+        reqwest::header::HeaderValue::from_str(&config::cluster::MCP_LOOPBACK_SECRET)?;
+    mcp_marker.set_sensitive(true);
+    let mut default_headers = reqwest::header::HeaderMap::new();
+    default_headers.insert("x-o2-mcp", mcp_marker);
+
+    let mut client_builder = reqwest::Client::builder()
+        .user_agent(format!("openobserve/{}", config::VERSION))
+        .redirect(reqwest::redirect::Policy::none())
+        .default_headers(default_headers);
+    if let Some(timeout) = total_timeout {
+        client_builder = client_builder.timeout(timeout);
+    }
+    if zo_config.http.tls_enabled {
+        // Loopback to our own listener, whose cert is issued for the service name, not localhost
+        client_builder = client_builder.danger_accept_invalid_certs(true);
+    }
+    Ok((client_builder, base_url))
+}
+
 /// Top `limit` tools matching `query` by BM25 score, with their full input schemas.
 pub fn tool_search(query: &str, limit: usize) -> Vec<MCPTool> {
     match TOOL_SEARCH_INDEX.get() {
@@ -520,8 +555,10 @@ pub fn init_mcp_tools(api: &OpenApi) -> Result<()> {
     let (client_builder, base_url) = loopback_client_builder()?;
 
     // Create a single shared HTTP client instead of 200+ clients
-    let shared_client =
-        rmcp_openapi::HttpClient::with_client(client_builder.build()?).with_base_url(base_url)?;
+    let shared_client = rmcp_openapi::HttpClient::with_client(client_builder.build()?)
+        .with_base_url(base_url.clone())?;
+    let (stream_builder, _) = loopback_builder(None)?;
+    let stream_client = StreamClient::new(stream_builder.build()?, base_url);
 
     // Only extract metadata - this is fast (~186ms for 209 tools)
     // We skip generate_openapi_tools which creates 200+ HTTP clients (~19.5s)
@@ -665,6 +702,9 @@ pub fn init_mcp_tools(api: &OpenApi) -> Result<()> {
     SHARED_HTTP_CLIENT
         .set(shared_client)
         .map_err(|_| anyhow::anyhow!("Shared HTTP client should've been empty at this point"))?;
+    STREAM_CLIENT
+        .set(stream_client)
+        .map_err(|_| anyhow::anyhow!("Stream client should've been empty at this point"))?;
 
     log::info!(
         "Loaded {} summary_fields configs for response filtering",
@@ -769,32 +809,7 @@ pub fn register_summary_configs(configs: HashMap<String, SummaryFieldsConfig>) {
 
 /// A client for this node's own API: base URL with `ZO_BASE_URI`, the MCP marker, no redirects.
 pub(crate) fn loopback_client_builder() -> Result<(reqwest::ClientBuilder, url::Url)> {
-    let zo_config = config::get_config();
-    // Include ZO_BASE_URI so tool calls hit the routes actually mounted under it
-    let base_url = loopback_base_url(
-        &config::cluster::get_http_schema(),
-        &zo_config.http.addr,
-        zo_config.http.ipv6_enabled,
-        zo_config.http.port,
-        &zo_config.common.base_uri,
-    )?;
-
-    let mut mcp_marker =
-        reqwest::header::HeaderValue::from_str(&config::cluster::MCP_LOOPBACK_SECRET)?;
-    mcp_marker.set_sensitive(true);
-    let mut default_headers = reqwest::header::HeaderMap::new();
-    default_headers.insert("x-o2-mcp", mcp_marker);
-
-    let mut client_builder = reqwest::Client::builder()
-        .user_agent(format!("openobserve/{}", config::VERSION))
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .default_headers(default_headers);
-    if zo_config.http.tls_enabled {
-        // Loopback to our own listener, whose cert is issued for the service name, not localhost
-        client_builder = client_builder.danger_accept_invalid_certs(true);
-    }
-    Ok((client_builder, base_url))
+    loopback_builder(Some(std::time::Duration::from_secs(30)))
 }
 
 /// Get the shared HTTP client for tool execution
@@ -802,6 +817,13 @@ pub fn get_shared_http_client() -> &'static rmcp_openapi::HttpClient {
     SHARED_HTTP_CLIENT
         .get()
         .expect("Shared HTTP client should've been set at this point")
+}
+
+/// The loopback client streamed tools run on.
+pub(crate) fn get_stream_client() -> &'static StreamClient {
+    STREAM_CLIENT
+        .get()
+        .expect("Stream client should've been set at this point")
 }
 
 /// Initialize MCP tools for testing with a minimal OpenAPI spec
@@ -858,6 +880,15 @@ pub async fn init_test_tools() {
             rmcp_openapi::HttpClient::new()
                 .with_base_url(url::Url::parse("http://localhost:5080").unwrap())
                 .unwrap()
+        })
+        .await;
+
+    STREAM_CLIENT
+        .get_or_init(|| async {
+            StreamClient::new(
+                reqwest::Client::new(),
+                url::Url::parse("http://localhost:5080").unwrap(),
+            )
         })
         .await;
 

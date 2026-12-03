@@ -68,6 +68,30 @@ where
     deserializer.deserialize_any(StringOrVec)
 }
 
+/// A boolean sent as JSON or as form text, which a flattened struct always delivers as a string.
+fn deserialize_opt_bool<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum BoolOrText {
+        Bool(bool),
+        Text(String),
+    }
+    match Option::<BoolOrText>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(BoolOrText::Bool(b)) => Ok(Some(b)),
+        Some(BoolOrText::Text(t)) => match t.as_str() {
+            "true" | "1" => Ok(Some(true)),
+            "false" | "0" | "" => Ok(Some(false)),
+            other => Err(serde::de::Error::custom(format!(
+                "expected a boolean, got {other:?}"
+            ))),
+        },
+    }
+}
+
 pub mod grpc;
 pub mod index;
 pub mod response_schema;
@@ -281,6 +305,14 @@ pub struct RequestRangeQuery {
     pub use_cache: Option<bool>,
     /// Use streaming output.
     pub use_streaming: Option<bool>,
+    /// Evaluate on `start + k * step` exactly, with no step-boundary rounding and no result cache;
+    /// `start`, `end` and `step` must then be whole milliseconds and `@` pins must not pass `end`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_bool"
+    )]
+    pub exact_grid: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[schema(value_type = Option<String>)]
     pub search_type: Option<SearchEventType>,
@@ -820,6 +852,7 @@ mod tests {
             timeout: None,
             use_cache: None,
             use_streaming: None,
+            exact_grid: None,
             search_type: None,
             regions: vec![],
             clusters: vec![],
@@ -842,6 +875,7 @@ mod tests {
             timeout: None,
             use_cache: None,
             use_streaming: None,
+            exact_grid: None,
             search_type: Some(SearchEventType::UI),
             regions: vec!["us-east".to_string()],
             clusters: vec!["c1".to_string()],

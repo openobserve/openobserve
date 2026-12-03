@@ -2853,6 +2853,12 @@ pub struct Common {
     )]
     pub mcp_enabled: bool,
     #[env_config(
+        name = "ZO_MCP_STREAM_IDLE_SECS",
+        default = 60,
+        help = "Seconds a streamed MCP search (SearchSQL) may send no data before it is cut and returned as partial. A search that keeps sending data has no deadline."
+    )]
+    pub mcp_stream_idle_secs: u64,
+    #[env_config(
         name = "ZO_REGEX_PATTERNS_SOURCE_URL",
         default = "https://raw.githubusercontent.com/openobserve/sdr_patterns/main/regex.json",
         help = "URL for built-in regex patterns JSON source. Can be customized to use different pattern libraries."
@@ -4734,6 +4740,9 @@ fn valid_secret_backend_cidr(cidr: &str) -> bool {
 }
 
 fn check_common_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
+    if cfg.common.mcp_stream_idle_secs == 0 {
+        cfg.common.mcp_stream_idle_secs = 60;
+    }
     if !(1..=90).contains(&cfg.common.secret_store_recovery_days) {
         return Err(anyhow::anyhow!(
             "O2_SECRET_STORE_RECOVERY_DAYS must be within 1..=90, got {}",

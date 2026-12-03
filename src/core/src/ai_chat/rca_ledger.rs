@@ -1108,6 +1108,112 @@ pub(crate) mod tests {
         assert_eq!(run.tool_log[1].change_rows, None);
     }
 
+    /// A spilled SearchSQL keeps no rows; its `_o2_meta.evidence` still makes it a change read
+    /// with its observed window, and text "10" -> "20" survives a CSV rendering.
+    #[test]
+    fn spilled_and_text_table_change_reads_survive_replay() {
+        use config::meta::{
+            agent_format::apply_output_format,
+            oncall::rca_run::TimeWindow,
+            search::{OutputFormat, Response},
+        };
+
+        let input = json!({"type": "logs", "request_body": {"query": {"sql": "SELECT * FROM deploys",
+            "start_time": 1_792_177_500_000_000_i64, "end_time": 1_792_180_200_000_000_i64}}});
+        let pointer = "This result was 90000 bytes, so it was written to /w/x.json (3 lines).";
+        let meta = json!({"_o2_meta": {"rows_cut": false, "evidence": {
+            "observed": {"start": 1_792_178_590_943_220_i64, "end": 1_792_179_308_166_386_i64},
+            "change_rows": r#"{"service":"api","old_limit":"10","new_limit":"20"}"#}}});
+        let mut csv = Response {
+            hits: vec![json!({"service": "api", "old_limit": "10", "new_limit": "20"})],
+            ..Default::default()
+        };
+        apply_output_format(&mut csv, OutputFormat::Csv);
+        let mut s = Session::new();
+        s.message("msg_u1", "user", json!({"created": T}));
+        s.message("msg_a1", "assistant", json!({"created": T + 100}));
+        for (i, output) in [
+            format!("{pointer}\n{meta}"),
+            serde_json::to_string(&csv).unwrap(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.tool(
+                "msg_a1",
+                &format!("prt_t{i}"),
+                "o2_SearchSQL",
+                "completed",
+                input.clone(),
+                json!({"output": output}),
+                1_100 + i as i64 * 100,
+                1_142 + i as i64 * 100,
+            );
+        }
+        let run = decode_run(&s.events);
+
+        let spilled = &run.tool_log[0];
+        assert_eq!(spilled.signal, SignalClass::Change);
+        assert!(
+            spilled
+                .change_rows
+                .as_deref()
+                .unwrap()
+                .contains("new_limit"),
+            "{:?}",
+            spilled.change_rows
+        );
+        assert_eq!(
+            spilled.observed,
+            Some(TimeWindow {
+                start: 1_792_178_590_943_220,
+                end: 1_792_179_308_166_386
+            })
+        );
+        let text = &run.tool_log[1];
+        assert_eq!(text.signal, SignalClass::Change, "{:?}", text.change_rows);
+    }
+
+    /// A result whose typed summary o2-ai dropped is an incomplete read with no known change.
+    #[test]
+    fn a_dropped_evidence_summary_is_promoted_to_no_change() {
+        use config::meta::{
+            agent_format::apply_output_format,
+            search::{OutputFormat, Response},
+        };
+
+        let input = json!({"type": "logs", "request_body": {"query": {"sql": "SELECT * FROM deploys",
+            "start_time": 1_792_177_500_000_000_i64, "end_time": 1_792_180_200_000_000_i64}}});
+        let mut csv = Response {
+            hits: vec![json!({"service": "api", "old_limit": "10", "new_limit": "20"})],
+            ..Default::default()
+        };
+        apply_output_format(&mut csv, OutputFormat::Csv);
+        let mut body = serde_json::to_value(&csv).unwrap();
+        body["_o2_meta"] = json!({"evidence_truncated": true});
+        let mut s = Session::new();
+        s.message("msg_u1", "user", json!({"created": T}));
+        s.message("msg_a1", "assistant", json!({"created": T + 100}));
+        s.tool(
+            "msg_a1",
+            "prt_t0",
+            "o2_SearchSQL",
+            "completed",
+            input,
+            json!({"output": body.to_string()}),
+            1_100,
+            1_142,
+        );
+        let run = decode_run(&s.events);
+
+        let read = &run.tool_log[0];
+        assert_eq!(read.change_rows, None);
+        assert_ne!(read.signal, SignalClass::Change);
+        assert!(!read.reads_change("20"));
+        let coverage = read.coverage.as_ref().unwrap();
+        assert!(coverage.evidence_truncated && coverage.known_incomplete());
+    }
+
     /// An org AI Toolset call keeps opencode's `<server>_<tool>` name in the tool log.
     #[test]
     fn toolset_calls_are_recorded_with_their_server_and_cited_by_their_tool() {

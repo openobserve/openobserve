@@ -34,7 +34,7 @@ use super::{
     query::{TraceSearchContext, build_partition_query},
     response::TraceBatch,
 };
-use crate::search::error_utils::map_error_to_http_response;
+use crate::search::{error_utils::map_error_to_http_response, utils::SearchStreamGuard};
 
 #[cfg_attr(test, derive(Clone))]
 struct CandidateMerge {
@@ -112,12 +112,32 @@ impl CandidateMerge {
 
 pub fn stream_response(ctx: TraceSearchContext, plan: TraceListPlan, span: Span) -> Response {
     let trace_id = ctx.trace_id.clone();
+    let org_id = ctx.org_id.clone();
     let (tx, rx) = mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
-    tokio::spawn(run(ctx, plan, tx).instrument(span));
+    let task = tokio::spawn(run(ctx, plan, tx).instrument(span));
+    let guard = SearchStreamGuard::new(org_id, trace_id.clone()).aborting(task.abort_handle());
+    axum::response::Response::builder()
+        .header("content-type", "text/event-stream")
+        .body(sse_body(rx, guard, trace_id))
+        .unwrap()
+}
+
+/// The SSE body; dropping it before a terminal event, as a disconnect does, aborts the search.
+fn sse_body(
+    rx: mpsc::Receiver<Result<StreamResponses, infra::errors::Error>>,
+    mut guard: SearchStreamGuard,
+    trace_id: String,
+) -> axum::body::Body {
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |result| {
         let chunks_iter = match result {
-            Ok(v) => v.to_chunks(),
+            Ok(v) => {
+                if matches!(v, StreamResponses::Done | StreamResponses::Cancelled) {
+                    guard.mark_finished();
+                }
+                v.to_chunks()
+            }
             Err(err) => {
+                guard.mark_finished();
                 log::error!("[TRACES_STREAM trace_id {trace_id}] Error: {err}");
                 let err_res = match err {
                     infra::errors::Error::ErrorCode(ref code) => {
@@ -137,11 +157,7 @@ pub fn stream_response(ctx: TraceSearchContext, plan: TraceListPlan, span: Span)
         };
         futures::stream::iter(chunks_iter)
     });
-
-    axum::response::Response::builder()
-        .header("content-type", "text/event-stream")
-        .body(axum::body::Body::from_stream(stream))
-        .unwrap()
+    axum::body::Body::from_stream(stream)
 }
 
 async fn run(
@@ -694,5 +710,35 @@ mod tests {
         );
         assert_eq!(later.len(), 1);
         assert!(seen.contains("later"));
+    }
+
+    /// A client that leaves mid partition search aborts the search; one that saw `Done` does not.
+    #[tokio::test]
+    async fn a_disconnect_aborts_the_trace_search_task() {
+        for finished in [false, true] {
+            let (tx, rx) = mpsc::channel(4);
+            let task = tokio::spawn(async move {
+                if finished {
+                    let _ = tx.send(Ok(StreamResponses::Done)).await;
+                }
+                // a partition search still running, holding the sender
+                let _held = tx;
+                std::future::pending::<()>().await;
+            });
+            let guard = SearchStreamGuard::new("org".to_string(), "trace".to_string())
+                .aborting(task.abort_handle());
+            let body = sse_body(rx, guard, "trace".to_string());
+            let mut frames = body.into_data_stream();
+            if finished {
+                let first = frames.next().await.unwrap().unwrap();
+                assert!(String::from_utf8_lossy(&first).contains("[[DONE]]"));
+            } else {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            drop(frames);
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            assert_eq!(task.is_finished(), !finished, "finished {finished}");
+            task.abort();
+        }
     }
 }

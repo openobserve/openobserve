@@ -19,6 +19,7 @@
 //! to AI assistants and other MCP clients.
 
 pub mod approval;
+mod cancel;
 pub mod handler;
 pub mod ledger;
 pub mod protocol;

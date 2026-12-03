@@ -41,6 +41,7 @@ const SEARCH_SQL_KEEP_FIELDS: &[&str] = &[
     "is_partial",
     "new_start_time",
     "new_end_time",
+    crate::streaming::EVIDENCE_KEY,
 ];
 
 /// Filter a tool's response body based on the requested detail level.

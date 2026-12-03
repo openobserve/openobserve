@@ -556,7 +556,7 @@ pub async fn search_http2_stream(
     let audit_ctx = None;
     let search_type = req.search_type;
     // Spawn the search task in a separate task
-    tokio::spawn(process_search_stream_request(
+    let search_task = tokio::spawn(process_search_stream_request(
         trace_id.clone(),
         org_id.clone(),
         user_id,
@@ -575,7 +575,8 @@ pub async fn search_http2_stream(
 
     // Cancel the running query if the client disconnects before the search
     // produces a terminal event (e.g. the browser tab is closed).
-    let mut guard = SearchStreamGuard::new(org_id.clone(), trace_id.clone());
+    let mut guard = SearchStreamGuard::new(org_id.clone(), trace_id.clone())
+        .aborting(search_task.abort_handle());
 
     // Return streaming response
     let events = tokio_stream::wrappers::ReceiverStream::new(rx).then(move |result| {
@@ -987,7 +988,7 @@ pub async fn values_http2_stream(
     // Pattern extraction is not supported for values endpoint
     let extract_patterns = false;
     // Spawn the search task to process the request
-    tokio::spawn(process_search_stream_request(
+    let search_task = tokio::spawn(process_search_stream_request(
         trace_id.clone(),
         org_id.clone(),
         user_id,
@@ -1006,7 +1007,8 @@ pub async fn values_http2_stream(
 
     // Cancel the running query if the client disconnects before the search
     // produces a terminal event (e.g. the browser tab is closed).
-    let mut guard = SearchStreamGuard::new(org_id.clone(), trace_id.clone());
+    let mut guard = SearchStreamGuard::new(org_id.clone(), trace_id.clone())
+        .aborting(search_task.abort_handle());
 
     // Return streaming response
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |result| {

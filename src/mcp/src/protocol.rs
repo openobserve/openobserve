@@ -20,13 +20,13 @@ use rmcp_openapi::error::{NetworkErrorCategory, ToolCallError, ToolCallExecution
 use serde_json::{Value, json};
 
 use super::{
-    approval,
+    approval, cancel,
     ledger::{self, Origin},
     response_filter::filter_response,
-    streaming::StreamedCall,
+    streaming::{StreamClient, StreamRead, StreamedCall, TypedOneShot},
     tools::{
-        get_pinned_tools, get_shared_http_client, get_tool_metadata, is_read_only,
-        requires_confirmation, tool_search,
+        get_pinned_tools, get_shared_http_client, get_stream_client, get_tool_metadata,
+        is_read_only, requires_confirmation, tool_search,
     },
     types::*,
 };
@@ -35,8 +35,13 @@ use super::{
 const MCP_DISABLED_MESSAGE: &str = "MCP is disabled on this node (ZO_MCP_ENABLED=false)";
 const READ_ONLY_REFUSAL: &str = "OpenObserve changes are not available to AutoResolve.";
 
+/// The JSON-RPC error a cancelled request ends with; MCP sets none, so this is LSP's.
+const REQUEST_CANCELLED_RPC_CODE: i32 = -32800;
 /// Largest upstream text a tool result carries; more would swamp most models' context windows.
 const MAX_TOOL_RESULT_BYTES: usize = 1024 * 1024;
+/// Rows a stream may hold while it is read; a text format can render them under the result limit.
+const MAX_STREAM_HELD_BYTES: usize = 2 * MAX_TOOL_RESULT_BYTES;
+const SQL_SIZE_HINT: &str = "For SQL, aggregate (GROUP BY, histogram) or select fewer fields.";
 
 /// A failed request, carrying the JSON-RPC code the client should see.
 struct RpcError {
@@ -70,6 +75,114 @@ impl<E: Into<anyhow::Error>> From<E> for RpcError {
                 message: error.to_string(),
                 data: None,
             },
+        }
+    }
+}
+
+/// A failed tool call: the text the model reads and the `o2_error` o2-ai attributes it by.
+#[derive(Debug)]
+pub(crate) struct ToolFailure {
+    text: String,
+    status: u16,
+    origin: &'static str,
+    code: Option<u16>,
+}
+
+impl ToolFailure {
+    /// The MCP layer refused or could not run the call.
+    pub(crate) fn mcp(status: u16, text: String) -> Self {
+        Self {
+            text,
+            status,
+            origin: "mcp",
+            code: None,
+        }
+    }
+
+    /// The API answered with a non-success HTTP status.
+    pub(crate) fn backend(status: u16, text: String) -> Self {
+        Self {
+            text,
+            status,
+            origin: "backend",
+            code: None,
+        }
+    }
+
+    /// The search stream sent an `error` event inside a successful response.
+    pub(crate) fn stream(status: u16, code: Option<u16>, text: String) -> Self {
+        Self {
+            text,
+            status,
+            origin: "stream",
+            code,
+        }
+    }
+
+    /// The result would pass the size limit; a SQL caller is told how to shrink it.
+    pub(crate) fn too_large(bytes: usize, sql: bool) -> Self {
+        let sql_hint = if sql {
+            format!(" {SQL_SIZE_HINT}")
+        } else {
+            String::new()
+        };
+        Self::mcp(
+            413,
+            format!(
+                "Result too large: {bytes} bytes exceeds the {MAX_TOOL_RESULT_BYTES}-byte limit. \
+                 Retry with a narrower request (smaller `size` or `limit`, a shorter time range, \
+                 fewer fields).{sql_hint}"
+            ),
+        )
+    }
+
+    fn into_result(self) -> ToolsCallResult {
+        let mut error = json!({"status": self.status, "origin": self.origin});
+        if let Some(code) = self.code {
+            error["code"] = json!(code);
+        }
+        ToolsCallResult {
+            content: vec![ToolContent::Text {
+                text: clipped(self.text),
+            }],
+            is_error: Some(true),
+            structured_content: Some(json!({ "o2_error": error })),
+        }
+    }
+}
+
+/// The one-shot client with the caller's credentials, and the client streamed tools run on.
+#[derive(Clone, Copy)]
+struct Clients<'a> {
+    api: &'a rmcp_openapi::HttpClient,
+    stream: &'a StreamClient,
+}
+
+/// What the API sent back, one-shot or as a stream read by its own client.
+enum Upstream {
+    OneShot(Box<rmcp_openapi::HttpResponse>),
+    Stream(StreamedCall, Box<StreamRead>),
+}
+
+impl Upstream {
+    fn status(&self) -> u16 {
+        match self {
+            Self::OneShot(response) => response.status_code,
+            Self::Stream(_, read) => read.status,
+        }
+    }
+
+    fn body(&self) -> &str {
+        match self {
+            Self::OneShot(response) => &response.body,
+            Self::Stream(_, read) => &read.body,
+        }
+    }
+
+    fn is_success(&self) -> bool {
+        match self {
+            Self::OneShot(response) => response.is_success,
+            Self::Stream(_, read) => read.is_success(),
         }
     }
 }
@@ -136,11 +249,28 @@ pub async fn route_request(
         MCPMethod::ToolsCall if !mcp_enabled => Err(anyhow!(MCP_DISABLED_MESSAGE).into()),
         MCPMethod::ToolsList => handle_tools_list().map_err(RpcError::from),
         MCPMethod::ToolsCall => {
-            handle_tools_call(org_id, request.params, auth_token, origin, access).await
+            let call =
+                handle_tools_call(org_id, request.params, auth_token.clone(), origin, access);
+            let session = origin.map(|o| o.session_id.as_str());
+            cancellable(
+                org_id,
+                auth_token.as_deref(),
+                session,
+                request.id.as_ref(),
+                call,
+            )
+            .await
         }
         MCPMethod::ServerDiscover => handle_server_discover().map_err(RpcError::from),
         // Notifications are one-way; no response body required (HTTP layer returns 202)
         MCPMethod::NotificationsInitialized => Ok(Value::Null),
+        MCPMethod::NotificationsCancelled => {
+            if let Some(id) = request.params.get("requestId") {
+                let session = origin.map(|o| o.session_id.as_str());
+                cancel::cancel(org_id, auth_token.as_deref(), session, id);
+            }
+            Ok(Value::Null)
+        }
     };
 
     match result {
@@ -382,8 +512,12 @@ async fn handle_direct_call(
     .await?;
 
     let client = authorized_client(auth_token.clone());
+    let clients = Clients {
+        api: &client,
+        stream: get_stream_client(),
+    };
     let result = execute_tool(
-        &client,
+        clients,
         org_id,
         &tool_metadata,
         args,
@@ -449,6 +583,29 @@ async fn handle_tools_call(
             )
             .await
         }
+    }
+}
+
+/// Run `call` until it ends or the caller cancels its request id; a notification has no id.
+async fn cancellable(
+    org_id: &str,
+    auth_token: Option<&str>,
+    session: Option<&str>,
+    request_id: Option<&Value>,
+    call: impl std::future::Future<Output = Result<Value, RpcError>>,
+) -> Result<Value, RpcError> {
+    let Some(id) = request_id else {
+        return call.await;
+    };
+    let flight = cancel::InFlight::register(org_id, auth_token, session, id);
+    // Dropping the call drops its upstream read, which cancels the search.
+    tokio::select! {
+        result = call => result,
+        () = flight.cancelled() => Err(RpcError {
+            code: MCPErrorCode::Custom(REQUEST_CANCELLED_RPC_CODE),
+            message: "Request cancelled".to_string(),
+            data: None,
+        }),
     }
 }
 
@@ -617,6 +774,22 @@ fn execution_failure_text(
     }
 }
 
+/// The HTTP status an execution failure stands for: a gateway timeout, or a bad gateway.
+fn execution_status(error: &ToolCallExecutionError) -> u16 {
+    match error {
+        ToolCallExecutionError::NetworkError {
+            category: NetworkErrorCategory::Timeout,
+            ..
+        } => 504,
+        _ => 502,
+    }
+}
+
+/// A tool whose request is a SQL query: the search route, one-shot or streamed.
+fn is_sql_tool(metadata: &rmcp_openapi::ToolMetadata) -> bool {
+    metadata.path.ends_with("/_search") || metadata.path.ends_with("/_search_stream")
+}
+
 /// `text` cut to `MAX_TOOL_RESULT_BYTES` at a character boundary, marked when it was longer.
 fn clipped(text: String) -> String {
     if text.len() <= MAX_TOOL_RESULT_BYTES {
@@ -630,17 +803,9 @@ fn clipped(text: String) -> String {
     format!("{}… [truncated]", &text[..end])
 }
 
-fn error_result(text: String) -> ToolsCallResult {
-    ToolsCallResult {
-        content: vec![ToolContent::Text { text }],
-        is_error: Some(true),
-        structured_content: None,
-    }
-}
-
-/// Execute a tool through `client`; every failure comes back as an `isError` result.
+/// Execute a tool through its client; every failure comes back as an `isError` result.
 async fn execute_tool(
-    client: &rmcp_openapi::HttpClient,
+    clients: Clients<'_>,
     org_id: &str,
     metadata: &rmcp_openapi::ToolMetadata,
     mut arguments: Value,
@@ -658,9 +823,13 @@ async fn execute_tool(
     bind_organization(&metadata.path, &mut arguments, org_id);
     let ledger_plan = ledger::plan(org_id, metadata, &arguments, origin);
     if let Err(e) = encode_path_parameters(metadata, &mut arguments) {
-        return error_result(format!("Tool execution failed: {e}"));
+        return ToolFailure::mcp(400, format!("Tool execution failed: {e}")).into_result();
     }
-    let streamed = StreamedCall::prepare(&metadata.name, &mut arguments);
+    let streamed = StreamedCall::prepare(&metadata.name, &mut arguments, origin);
+    let typed = streamed
+        .is_none()
+        .then(|| TypedOneShot::prepare(&metadata.name, &mut arguments, origin))
+        .flatten();
     let started = std::time::Instant::now();
 
     let before = match &ledger_plan {
@@ -668,52 +837,68 @@ async fn execute_tool(
         None => None,
     };
 
-    let http_response = match client.execute_tool_call(metadata, &arguments).await {
-        Ok(response) => response,
+    let sent = match streamed {
+        Some(call) => clients
+            .stream
+            .call(
+                metadata,
+                &arguments,
+                auth_token,
+                &call,
+                MAX_STREAM_HELD_BYTES,
+            )
+            .await
+            .map(|read| Upstream::Stream(call, Box::new(read))),
+        None => {
+            let one_shot = crate::streaming::one_shot_route(metadata);
+            clients
+                .api
+                .execute_tool_call(one_shot.as_ref().unwrap_or(metadata), &arguments)
+                .await
+                .map(|response| Upstream::OneShot(Box::new(response)))
+        }
+    };
+    let upstream = match sent {
+        Ok(upstream) => upstream,
         Err(ToolCallError::Validation(e)) => {
-            return error_result(format!("Tool execution failed: {e}"));
+            return ToolFailure::mcp(400, format!("Tool execution failed: {e}")).into_result();
         }
         Err(ToolCallError::Execution(e)) => {
             log::warn!("MCP tool {} failed: {e}", metadata.name);
             let reason = execution_failure_text(&e, metadata);
-            return error_result(format!("Tool execution failed: {reason}"));
+            return ToolFailure::mcp(
+                execution_status(&e),
+                format!("Tool execution failed: {reason}"),
+            )
+            .into_result();
         }
     };
 
     if let Some(plan) = ledger_plan {
-        ledger::finish(
-            plan,
-            before,
-            http_response.status_code,
-            &http_response.body,
-            auth_token,
-        )
-        .await;
+        ledger::finish(plan, before, upstream.status(), upstream.body(), auth_token).await;
     }
 
-    if !http_response.is_success {
-        return error_result(format!(
-            "Error {}: {}",
-            http_response.status_code,
-            clipped(http_response.body)
-        ));
+    if !upstream.is_success() {
+        let status = upstream.status();
+        return ToolFailure::backend(status, format!("Error {status}: {}", upstream.body()))
+            .into_result();
     }
 
-    let body = match streamed
-        .map(|call| call.finish(&http_response.body, started.elapsed().as_millis() as usize))
-    {
-        Some(Ok(body)) => body,
-        Some(Err(text)) => return error_result(clipped(text)),
-        None => http_response.body,
+    let body = match upstream {
+        Upstream::Stream(call, read) => {
+            match call.finish(*read, started.elapsed().as_millis() as usize) {
+                Ok(body) => body,
+                Err(failure) => return failure.into_result(),
+            }
+        }
+        Upstream::OneShot(response) => match &typed {
+            Some(typed) => typed.finish(response.body),
+            None => response.body,
+        },
     };
     let content_text = filter_response(&metadata.name, &body, detail);
     if content_text.len() > MAX_TOOL_RESULT_BYTES {
-        return error_result(format!(
-            "Result too large: {} bytes exceeds the {MAX_TOOL_RESULT_BYTES}-byte limit. Retry \
-             with a narrower request (smaller `size` or `limit`, a shorter time range, fewer \
-             fields).",
-            content_text.len()
-        ));
+        return ToolFailure::too_large(content_text.len(), is_sql_tool(metadata)).into_result();
     }
 
     ToolsCallResult {
@@ -737,6 +922,8 @@ fn refusal_data(refused: &approval::ApprovalRequired) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::tools;
 
@@ -1431,9 +1618,22 @@ mod tests {
         rmcp_openapi::HttpClient::new().with_base_url(base).unwrap()
     }
 
+    /// A stream client no one-shot test reaches.
+    fn unused_stream_client() -> StreamClient {
+        StreamClient::new(
+            reqwest::Client::new(),
+            url::Url::parse("http://127.0.0.1:9/").unwrap(),
+        )
+    }
+
     async fn run(client: &rmcp_openapi::HttpClient, arguments: Value) -> ToolsCallResult {
+        let stream = unused_stream_client();
+        let clients = Clients {
+            api: client,
+            stream: &stream,
+        };
         execute_tool(
-            client,
+            clients,
             "acme",
             &lookup_tool(),
             arguments,
@@ -1470,6 +1670,11 @@ mod tests {
             assert_eq!(result.is_error, Some(true), "{arguments}");
             let text = text_of(&result);
             assert!(text.contains(expected), "{arguments}: {text}");
+            assert_eq!(
+                result.structured_content,
+                Some(json!({"o2_error": {"status": 400, "origin": "mcp"}})),
+                "{arguments}"
+            );
         }
     }
 
@@ -1498,6 +1703,10 @@ mod tests {
             text.contains("timed out") && text.contains("`timeout_seconds`"),
             "{text}"
         );
+        assert_eq!(
+            result.structured_content,
+            Some(json!({"o2_error": {"status": 504, "origin": "mcp"}}))
+        );
         assert!(!text.contains("127.0.0.1"), "{text}");
     }
 
@@ -1508,6 +1717,24 @@ mod tests {
 
         assert_eq!(result.is_error, Some(true));
         assert_eq!(text_of(&result), r#"Error 404: {"message":"nope"}"#);
+        assert_eq!(
+            result.structured_content,
+            Some(json!({"o2_error": {"status": 404, "origin": "backend"}}))
+        );
+    }
+
+    /// A backend 403 inside a successful MCP exchange keeps its status and says it came from the
+    /// API.
+    #[tokio::test]
+    async fn a_backend_forbidden_is_attributed_to_the_backend() {
+        let client = client_answering("403 Forbidden", br#"{"message":"no"}"#.to_vec()).await;
+        let result = run(&client, json!({ "dashboard_id": "d1" })).await;
+
+        assert_eq!(text_of(&result), r#"Error 403: {"message":"no"}"#);
+        assert_eq!(
+            result.structured_content,
+            Some(json!({"o2_error": {"status": 403, "origin": "backend"}}))
+        );
     }
 
     #[tokio::test]
@@ -1529,9 +1756,13 @@ mod tests {
         .await;
 
         assert_eq!(result.is_error, Some(true));
-        assert_eq!(result.structured_content, None);
+        assert_eq!(
+            result.structured_content,
+            Some(json!({"o2_error": {"status": 413, "origin": "mcp"}}))
+        );
         let text = text_of(&result);
         assert!(text.starts_with("Result too large"), "{text}");
+        assert!(!text.contains(SQL_SIZE_HINT), "not a SQL tool: {text}");
         assert!(
             text.contains(&(MAX_TOOL_RESULT_BYTES + 1).to_string()),
             "{text}"
@@ -1707,84 +1938,157 @@ mod tests {
         }
     }
 
-    /// Answers an SSE `body` on a streaming route and 404 on any other; yields the request seen.
-    async fn client_streaming(
-        body: String,
-    ) -> (rmcp_openapi::HttpClient, tokio::task::JoinHandle<String>) {
+    /// One step of a fake search stream: send SSE text, or stay silent for a while.
+    enum Step {
+        Send(String),
+        Wait(u64),
+    }
+
+    /// What the fake stream saw: the request, and whether the client hung up on it.
+    struct Seen {
+        request: String,
+        hung_up: bool,
+    }
+
+    fn sse(events: &[config::meta::search::StreamResponses]) -> String {
+        events
+            .iter()
+            .flat_map(|e| e.to_chunks())
+            .map(|c| String::from_utf8(c.unwrap().to_vec()).unwrap())
+            .collect()
+    }
+
+    async fn read_request(socket: &mut tokio::net::TcpStream) -> String {
+        use tokio::io::AsyncReadExt;
+
+        let (mut request, mut chunk) = (Vec::new(), [0u8; 4096]);
+        loop {
+            let text = String::from_utf8_lossy(&request).to_string();
+            if let Some((head, sent)) = text.split_once("\r\n\r\n") {
+                let length = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                if sent.len() >= length {
+                    break;
+                }
+            }
+            let n = socket.read(&mut chunk).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            request.extend_from_slice(&chunk[..n]);
+        }
+        String::from_utf8_lossy(&request).to_string()
+    }
+
+    /// A search stream that plays `steps` on its streaming route (404 elsewhere), then closes, or
+    /// with `hold` waits for the client to hang up.
+    async fn sse_upstream(
+        steps: Vec<Step>,
+        hold: bool,
+        idle_ms: u64,
+    ) -> (StreamClient, tokio::task::JoinHandle<Seen>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let (listener, base) = loopback_listener().await;
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let (mut request, mut chunk) = (Vec::new(), [0u8; 4096]);
-            loop {
-                let text = String::from_utf8_lossy(&request).to_string();
-                if let Some((head, sent)) = text.split_once("\r\n\r\n") {
-                    let length = head
-                        .lines()
-                        .find_map(|l| {
-                            l.to_lowercase()
-                                .strip_prefix("content-length:")
-                                .map(|v| v.trim().parse::<usize>().unwrap())
-                        })
-                        .unwrap_or(0);
-                    if sent.len() >= length {
-                        break;
-                    }
+            let request = read_request(&mut socket).await;
+            if !request.lines().next().unwrap().contains("_stream") {
+                let _ = socket
+                    .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 2\r\n\r\n{}")
+                    .await;
+                return Seen {
+                    request,
+                    hung_up: false,
+                };
+            }
+            let head =
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+            let mut hung_up = socket.write_all(head.as_bytes()).await.is_err();
+            for step in steps {
+                match step {
+                    Step::Send(text) => hung_up |= socket.write_all(text.as_bytes()).await.is_err(),
+                    Step::Wait(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,
                 }
-                let n = socket.read(&mut chunk).await.unwrap();
-                if n == 0 {
+                if hung_up {
                     break;
                 }
-                request.extend_from_slice(&chunk[..n]);
             }
-            let request = String::from_utf8_lossy(&request).to_string();
-            let (status, body) = if request.lines().next().unwrap().contains("_stream") {
-                ("200 OK", body)
-            } else {
-                ("404 Not Found", "{}".to_string())
-            };
-            let head = format!(
-                "HTTP/1.1 {status}\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n",
-                body.len()
-            );
-            let _ = socket.write_all(head.as_bytes()).await;
-            let _ = socket.write_all(body.as_bytes()).await;
-            request
+            if hold && !hung_up {
+                let mut buf = [0u8; 64];
+                let read = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut buf));
+                hung_up = matches!(read.await, Ok(Ok(0) | Err(_)));
+            }
+            Seen { request, hung_up }
         });
-        (
-            rmcp_openapi::HttpClient::new().with_base_url(base).unwrap(),
-            server,
-        )
+        let client = StreamClient::new(reqwest::Client::new(), base)
+            .with_idle(Duration::from_millis(idle_ms));
+        (client, server)
     }
 
-    #[tokio::test]
-    async fn streamed_tools_fold_the_stream_into_their_one_shot_shape() {
-        use config::meta::search::{Response, StreamResponses, TimeOffset};
-
-        let tools = crate::streaming::route_through_streams(vec![
+    fn search_tool() -> rmcp_openapi::ToolMetadata {
+        crate::streaming::route_through_streams(vec![
             operation("SearchSQL", "POST", "/api/{org_id}/_search"),
             operation("SearchStreamHttp2", "POST", "/api/{org_id}/_search_stream"),
         ])
-        .unwrap();
-        let tool = tools.iter().find(|t| t.name == "SearchSQL").unwrap();
-        let rows = |n: usize| (0..n).map(|i| json!({"i": i})).collect::<Vec<_>>();
-        let page = |hits: Vec<Value>| StreamResponses::SearchResponse {
+        .unwrap()
+        .remove(0)
+    }
+
+    async fn run_streamed(stream: &StreamClient, arguments: Value) -> ToolsCallResult {
+        let api = client_refused().await;
+        let clients = Clients { api: &api, stream };
+        execute_tool(
+            clients,
+            "acme",
+            &search_tool(),
+            arguments,
+            &DetailLevel::Summary,
+            None,
+            None,
+        )
+        .await
+    }
+
+    fn page(hits: Vec<Value>, streaming_aggs: bool) -> config::meta::search::StreamResponses {
+        use config::meta::search::{Response, StreamResponses, TimeOffset};
+        StreamResponses::SearchResponse {
             results: Response {
                 hits,
                 trace_id: "t1".to_string(),
                 ..Default::default()
             },
-            streaming_aggs: false,
+            streaming_aggs,
             streaming_id: None,
             time_offset: TimeOffset {
                 start_time: 0,
                 end_time: 1,
             },
-        };
+        }
+    }
+
+    fn rows(n: usize) -> Vec<Value> {
+        (0..n).map(|i| json!({"i": i})).collect()
+    }
+
+    fn sql_search() -> Value {
+        json!({"request_body": {"query": {"sql": "SELECT * FROM t", "start_time": 1, "end_time": 2, "size": 10}}})
+    }
+
+    #[tokio::test]
+    async fn streamed_tools_fold_the_stream_into_their_one_shot_shape() {
+        use config::meta::search::StreamResponses;
+
         let search = |query: Value| json!({"request_body": {"query": query}});
         let query = json!({"sql": "SELECT * FROM t", "start_time": 1, "end_time": 2, "size": 10});
         let default_limit = config::get_config().limit.query_default_limit as usize;
+        let size_zero = json!({"sql": "SELECT k, count(*) FROM t GROUP BY k", "start_time": 1, "end_time": 2, "size": 0});
         let error = StreamResponses::Error {
             code: 400,
             message: "unknown field 'x'".to_string(),
@@ -1806,11 +2110,11 @@ mod tests {
                 "pages and hits chunks fold in order",
                 search(query.clone()),
                 vec![
-                    page(rows(2)),
+                    page(rows(2), false),
                     StreamResponses::SearchResponseHits {
                         hits: vec![json!({"i": 2})],
                     },
-                    page(vec![json!({"i": 3})]),
+                    page(vec![json!({"i": 3})], false),
                     StreamResponses::Done,
                 ],
                 Ok(json!({"hits": rows(4), "total": 4, "is_partial": false})),
@@ -1820,50 +2124,56 @@ mod tests {
                 search(
                     json!({"sql": "SELECT * FROM t", "start_time": 1, "end_time": 2, "size": 0}),
                 ),
-                vec![page(rows(default_limit + 1)), StreamResponses::Done],
+                vec![page(rows(default_limit + 1), false), StreamResponses::Done],
                 Ok(
                     json!({"total": default_limit, "is_partial": true, "function_error": [config::meta::search::CAPPED_RESULTS_MSG]}),
                 ),
             ),
             (
+                "aggregate partitions replace each other and fold to the final values",
+                search(query.clone()),
+                vec![
+                    page(vec![json!({"k": "a", "n": 1})], true),
+                    page(vec![json!({"k": "a", "n": 3})], true),
+                    StreamResponses::Done,
+                ],
+                Ok(json!({"hits": [{"k": "a", "n": 3}], "total": 1, "is_partial": false})),
+            ),
+            (
+                "a grouped result over the row cap still caps at it",
+                search(size_zero),
+                vec![
+                    page(rows(3), true),
+                    page(rows(default_limit + 5), true),
+                    StreamResponses::Done,
+                ],
+                Ok(json!({"total": default_limit, "is_partial": true})),
+            ),
+            (
                 "a stream cut before it ends is partial",
                 search(query.clone()),
-                vec![page(rows(1))],
+                vec![page(rows(1), false)],
                 Ok(json!({"total": 1, "is_partial": true})),
             ),
             (
                 "the output format applies to the folded rows",
                 json!({"request_body": {"query": query.clone(), "agent_options": {"output_format": "csv"}}}),
-                vec![page(rows(2)), StreamResponses::Done],
+                vec![page(rows(2), false), StreamResponses::Done],
                 Ok(json!({"format": "csv", "data": "i\n0\n1"})),
             ),
             (
                 "an error mid-stream is a tool error with its suggestions",
                 search(query.clone()),
-                vec![page(rows(1)), error, StreamResponses::Done],
+                vec![page(rows(1), false), error, StreamResponses::Done],
                 Err(
                     r#"Error 400: {"code":20004,"message":"unknown field 'x'","suggestions":["xy"],"trace_id":"t1"}"#,
                 ),
             ),
         ];
         for (case, arguments, events, expected) in cases {
-            let sse: String = events
-                .iter()
-                .flat_map(|e| e.to_chunks())
-                .map(|c| String::from_utf8(c.unwrap().to_vec()).unwrap())
-                .collect();
-            let (client, server) = client_streaming(sse).await;
-            let result = execute_tool(
-                &client,
-                "acme",
-                tool,
-                arguments,
-                &DetailLevel::Summary,
-                None,
-                None,
-            )
-            .await;
-            let request = server.await.unwrap();
+            let (stream, server) = sse_upstream(vec![Step::Send(sse(&events))], false, 5_000).await;
+            let result = run_streamed(&stream, arguments).await;
+            let request = server.await.unwrap().request;
             match expected {
                 Ok(fields) => {
                     assert_eq!(result.is_error, None, "{case}: {}", text_of(&result));
@@ -1872,7 +2182,16 @@ mod tests {
                         assert_eq!(&body[key], value, "{case}: {key}");
                     }
                 }
-                Err(text) => assert_eq!(text_of(&result), text, "{case}"),
+                Err(text) => {
+                    assert_eq!(text_of(&result), text, "{case}");
+                    assert_eq!(
+                        result.structured_content,
+                        Some(
+                            json!({"o2_error": {"status": 400, "origin": "stream", "code": 20004}})
+                        ),
+                        "{case}"
+                    );
+                }
             }
             if case.contains("default-limit") {
                 assert!(
@@ -1881,5 +2200,582 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The streamed request carries the route, query, body and the caller's credentials.
+    #[tokio::test]
+    async fn a_streamed_call_sends_the_one_shot_request_on_the_stream_route() {
+        use config::meta::search::StreamResponses;
+
+        let (stream, server) = sse_upstream(
+            vec![Step::Send(sse(&[StreamResponses::Done]))],
+            false,
+            5_000,
+        )
+        .await;
+        let api = client_refused().await;
+        let mut arguments = sql_search();
+        arguments["size"] = json!(7);
+        let result = execute_tool(
+            Clients {
+                api: &api,
+                stream: &stream,
+            },
+            "acme",
+            &search_tool(),
+            arguments,
+            &DetailLevel::Summary,
+            Some("Basic dXNlcjpwYXNz"),
+            None,
+        )
+        .await;
+        assert_eq!(result.is_error, None, "{}", text_of(&result));
+        let request = server.await.unwrap().request;
+        let first = request.lines().next().unwrap();
+        assert!(
+            first.starts_with("POST /api/acme/_search_stream?size=7 "),
+            "{first}"
+        );
+        assert!(
+            request.contains("authorization: Basic dXNlcjpwYXNz"),
+            "{request}"
+        );
+        assert!(request.contains(r#""sql":"SELECT * FROM t""#), "{request}");
+    }
+
+    /// Progress keeps a slow search alive; silence ends it with what was folded, as partial.
+    #[tokio::test]
+    async fn a_streamed_search_ends_only_after_an_idle_gap() {
+        use config::meta::search::StreamResponses;
+
+        let progress = |percent| sse(&[StreamResponses::Progress { percent }]);
+        let mut slow = vec![Step::Send(sse(&[page(rows(1), false)]))];
+        for percent in 1..=8 {
+            slow.extend([Step::Wait(100), Step::Send(progress(percent))]);
+        }
+        slow.push(Step::Send(sse(&[
+            page(rows(1), false),
+            StreamResponses::Done,
+        ])));
+        let (stream, server) = sse_upstream(slow, false, 300).await;
+        let result = run_streamed(&stream, sql_search()).await;
+        assert_eq!(result.is_error, None, "{}", text_of(&result));
+        let body = result.structured_content.unwrap();
+        assert_eq!(
+            (&body["total"], &body["is_partial"]),
+            (&json!(2), &json!(false)),
+            "800 ms of progress outlives a 300 ms idle timeout"
+        );
+        assert!(!server.await.unwrap().hung_up);
+
+        let heartbeats: Vec<Step> = (0..30)
+            .flat_map(|_| {
+                [
+                    Step::Wait(100),
+                    Step::Send(": heartbeat\n\nevent: progress\ndata:\n\n".to_string()),
+                ]
+            })
+            .collect();
+        for (case, gap) in [
+            ("a silent gap", vec![Step::Wait(3_000)]),
+            ("a heartbeat-only gap", heartbeats),
+        ] {
+            let mut steps = vec![Step::Send(sse(&[page(rows(2), false)]))];
+            steps.extend(gap);
+            let (stream, server) = sse_upstream(steps, true, 300).await;
+            let started = std::time::Instant::now();
+            let result = run_streamed(&stream, sql_search()).await;
+            assert!(
+                started.elapsed() < Duration::from_millis(1_500),
+                "{case}: ended {:?} in, not after the 300 ms idle timeout",
+                started.elapsed()
+            );
+            assert_eq!(result.is_error, None, "{case}: {}", text_of(&result));
+            let body = result.structured_content.unwrap();
+            assert_eq!(body["total"], json!(2), "{case}");
+            assert_eq!(body["is_partial"], json!(true), "{case}");
+            assert_eq!(
+                body["advisory"],
+                json!("no data for 0.3 s; result incomplete. Narrow the window or aggregate."),
+                "{case}"
+            );
+            assert!(
+                server.await.unwrap().hung_up,
+                "{case}: the search is cancelled"
+            );
+        }
+    }
+
+    /// A stream that goes idle before any result is a tool error, not an empty result.
+    #[tokio::test]
+    async fn a_stream_idle_before_any_result_is_a_tool_error() {
+        let steps = vec![Step::Send(": heartbeat\n\n".to_string()), Step::Wait(1_000)];
+        let (stream, server) = sse_upstream(steps, true, 300).await;
+        let result = run_streamed(&stream, sql_search()).await;
+        assert_eq!(text_of(&result), "SQL stream idle for 0.3 s");
+        assert_eq!(
+            result.structured_content,
+            Some(json!({"o2_error": {"status": 504, "origin": "mcp"}}))
+        );
+        assert!(server.await.unwrap().hung_up);
+    }
+
+    /// A run cancelled mid-search drops the call, which hangs up on the search and so cancels it.
+    #[tokio::test]
+    async fn cancelling_a_streamed_call_hangs_up_on_the_search() {
+        let steps = vec![Step::Send(sse(&[page(rows(1), false)]))];
+        let (stream, server) = sse_upstream(steps, true, 5_000).await;
+        let cancelled = tokio::time::timeout(
+            Duration::from_millis(300),
+            run_streamed(&stream, sql_search()),
+        )
+        .await;
+        assert!(cancelled.is_err(), "the call was still reading");
+        assert!(server.await.unwrap().hung_up);
+    }
+
+    /// The size gate tells a SQL caller how to shrink the result.
+    #[tokio::test]
+    async fn an_oversized_sql_result_gets_the_aggregate_hint() {
+        use config::meta::search::StreamResponses;
+
+        let wide: Vec<Value> = (0..40)
+            .map(|i| json!({"i": i, "pad": "x".repeat(32 * 1024)}))
+            .collect();
+        let steps = vec![Step::Send(sse(&[page(wide, false), StreamResponses::Done]))];
+        let (stream, _server) = sse_upstream(steps, false, 5_000).await;
+        let result = run_streamed(&stream, sql_search()).await;
+        let text = text_of(&result);
+        assert!(text.starts_with("Result too large"), "{text}");
+        assert!(
+            text.ends_with("For SQL, aggregate (GROUP BY, histogram) or select fewer fields."),
+            "{text}"
+        );
+        assert_eq!(
+            result.structured_content,
+            Some(json!({"o2_error": {"status": 413, "origin": "mcp"}}))
+        );
+    }
+
+    /// A terminal frame ends the read at once, even while the upstream keeps the body open.
+    #[tokio::test]
+    async fn a_done_frame_ends_the_read_without_waiting_for_idle() {
+        use config::meta::search::StreamResponses;
+
+        let steps = vec![Step::Send(sse(&[
+            page(rows(2), false),
+            StreamResponses::Done,
+        ]))];
+        let (stream, server) = sse_upstream(steps, true, 5_000).await;
+        let started = std::time::Instant::now();
+        let result = run_streamed(&stream, sql_search()).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        let body = result.structured_content.unwrap();
+        assert_eq!(
+            (&body["total"], &body["is_partial"]),
+            (&json!(2), &json!(false))
+        );
+        assert!(server.await.unwrap().hung_up);
+    }
+
+    /// The size gate applies while the stream is read: an oversized search is stopped, not
+    /// buffered.
+    #[tokio::test]
+    async fn an_oversized_stream_is_refused_while_it_is_read() {
+        let wide = |from: usize| -> Vec<Value> {
+            (from..from + 40)
+                .map(|i| json!({"i": i, "pad": "x".repeat(32 * 1024)}))
+                .collect()
+        };
+        let steps = vec![
+            Step::Send(sse(&[page(wide(0), false)])),
+            Step::Send(sse(&[page(wide(40), false)])),
+        ];
+        let (stream, server) = sse_upstream(steps, true, 5_000).await;
+        let started = std::time::Instant::now();
+        let result = run_streamed(&stream, sql_search()).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        let text = text_of(&result);
+        assert!(text.starts_with("Result too large"), "{text}");
+        assert!(text.ends_with(SQL_SIZE_HINT), "{text}");
+        assert!(server.await.unwrap().hung_up, "the search is cancelled");
+    }
+
+    /// The proxy forwards `notifications/cancelled` for a running SearchSQL; the search is cut.
+    #[tokio::test]
+    async fn a_cancel_notification_stops_the_running_search() {
+        let steps = vec![Step::Send(sse(&[page(rows(1), false)]))];
+        let (stream, server) = sse_upstream(steps, true, 5_000).await;
+        let auth = "Bearer run-token";
+        let call = tokio::spawn(async move {
+            let run = async {
+                serde_json::to_value(run_streamed(&stream, sql_search()).await)
+                    .map_err(RpcError::from)
+            };
+            cancellable("acme", Some(auth), None, Some(&json!(41)), run).await
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let cancel = MCPRequest {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id: None,
+            method: "notifications/cancelled".to_string(),
+            params: json!({"requestId": 41, "reason": "run cancelled"}),
+        };
+        let answer = route_request(
+            "acme",
+            cancel,
+            Some(auth.to_string()),
+            None,
+            ToolAccess::Any,
+        )
+        .await
+        .unwrap();
+        assert!(answer.error.is_none());
+        let ended = tokio::time::timeout(Duration::from_secs(2), call)
+            .await
+            .expect("the call ends on cancel")
+            .unwrap();
+        let error = ended.expect_err("a cancelled call is an error");
+        assert_eq!(error.code, MCPErrorCode::Custom(REQUEST_CANCELLED_RPC_CODE));
+        assert!(server.await.unwrap().hung_up, "the search is cancelled");
+    }
+
+    /// Two clients on one token both run request 41; a cancel from one stops only its own call.
+    #[tokio::test]
+    async fn a_cancel_reaches_only_the_client_session_that_sent_it() {
+        let auth = "Bearer shared-run-token";
+        let origin = |session: &str| Origin {
+            session_id: session.to_string(),
+            ..rca_origin()
+        };
+        let a = origin("6f1d0c3e-2b4a-4c8e-9a7d-1e2f3a4b5c6d");
+        let b = origin("7a2e1d4f-3c5b-4d9f-8b6e-2f3a4b5c6d7e");
+        let run = |session: String| {
+            tokio::spawn(async move {
+                let call = std::future::pending::<Result<Value, RpcError>>();
+                cancellable("acme", Some(auth), Some(&session), Some(&json!(41)), call).await
+            })
+        };
+        let call_a = run(a.session_id.clone());
+        let call_b = run(b.session_id.clone());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let cancel = MCPRequest {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id: None,
+            method: "notifications/cancelled".to_string(),
+            params: json!({"requestId": 41}),
+        };
+        route_request(
+            "acme",
+            cancel,
+            Some(auth.to_string()),
+            Some(&b),
+            ToolAccess::Any,
+        )
+        .await
+        .unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(2), call_b)
+            .await
+            .expect("b ends on its cancel")
+            .unwrap();
+        assert_eq!(
+            ended.unwrap_err().code,
+            MCPErrorCode::Custom(REQUEST_CANCELLED_RPC_CODE)
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!call_a.is_finished(), "a still runs");
+        call_a.abort();
+    }
+
+    fn rca_origin() -> Origin {
+        Origin {
+            user_email: format!(
+                "{}acme{}",
+                config::meta::user::SRE_AGENT_EMAIL_PREFIX,
+                config::meta::user::SRE_AGENT_EMAIL_SUFFIX
+            ),
+            session_id: "0b9c5a52-4a7a-4a8e-9d7f-0d7c2b1e4f10".to_string(),
+            turn_id: None,
+            approval: None,
+        }
+    }
+
+    /// An RCA read carries what grading needs even after o2-ai spills its rows out of the
+    /// transcript.
+    #[tokio::test]
+    async fn an_rca_result_carries_a_grading_summary_that_survives_a_spill() {
+        use config::meta::{
+            oncall::rca_run::{TimeWindow, change_rows, evidence_target, observed_window},
+            search::StreamResponses,
+        };
+
+        let input = json!({"request_body": {"query": {"sql": "SELECT * FROM deploys",
+            "start_time": 1_792_177_500_000_000_i64, "end_time": 1_792_181_100_000_000_i64, "size": 10},
+            "agent_options": {"output_format": "csv"}}});
+        let deploy = json!({"_timestamp": 1_792_178_000_000_000_i64, "service": "api", "old_limit": "10", "new_limit": "20"});
+        let events = sse(&[page(vec![deploy], false), StreamResponses::Done]);
+        for (case, origin) in [("rca", Some(rca_origin())), ("chat", None)] {
+            let (stream, server) =
+                sse_upstream(vec![Step::Send(events.clone())], false, 5_000).await;
+            let api = client_refused().await;
+            let result = execute_tool(
+                Clients {
+                    api: &api,
+                    stream: &stream,
+                },
+                "acme",
+                &search_tool(),
+                input.clone(),
+                &DetailLevel::Summary,
+                None,
+                origin.as_ref(),
+            )
+            .await;
+            let body = result.structured_content.unwrap();
+            let request = server.await.unwrap().request;
+            assert!(
+                !request.contains(r#""timeout""#),
+                "{case}: the engine default is long enough"
+            );
+            if origin.is_none() {
+                assert!(body.get(crate::streaming::EVIDENCE_KEY).is_none(), "{case}");
+                continue;
+            }
+            assert_eq!(body["format"], json!("csv"), "{case}");
+            let evidence = body[crate::streaming::EVIDENCE_KEY].clone();
+            let pointer = "This result was 90000 bytes, so it was written to /w/x.json (3 lines).";
+            let meta = json!({"_o2_meta": {"evidence": evidence}});
+            let spilled = json!({"output": format!("{pointer}\n{meta}")});
+            let target = evidence_target("SearchSQL", &input);
+            assert!(
+                change_rows("SearchSQL", &spilled)
+                    .unwrap()
+                    .contains(r#""new_limit":"20""#)
+            );
+            assert_eq!(
+                observed_window("SearchSQL", &spilled, &target),
+                Some(TimeWindow {
+                    start: 1_792_178_000_000_000,
+                    end: 1_792_178_000_000_000
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn an_rca_search_without_a_deadline_gets_the_turn_s() {
+        use crate::streaming::fill_engine_timeout;
+
+        let filled = |body: Value, engine: u64| {
+            let mut body = body;
+            fill_engine_timeout(&mut body, engine);
+            body.get("timeout").cloned()
+        };
+        assert_eq!(filled(json!({}), 30), Some(json!(600)));
+        assert_eq!(filled(json!({"timeout": 0}), 30), Some(json!(600)));
+        assert_eq!(
+            filled(json!({"timeout": 45}), 30),
+            Some(json!(45)),
+            "explicit wins"
+        );
+        assert_eq!(
+            filled(json!({}), 600),
+            None,
+            "the engine default already covers it"
+        );
+    }
+
+    /// A tracked total needs the one-shot search: the stream counts rows, not the backend total.
+    #[tokio::test]
+    async fn a_tracked_total_search_keeps_the_backend_count() {
+        use tokio::io::AsyncWriteExt;
+
+        let (listener, base) = loopback_listener().await;
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = read_request(&mut socket).await;
+            let body = json!({"took": 3, "hits": [{"a": 1}, {"a": 2}], "total": 5000,
+                "from": 0, "size": 2, "scan_size": 0})
+            .to_string();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(body.as_bytes()).await.unwrap();
+            request
+        });
+        let api = rmcp_openapi::HttpClient::new().with_base_url(base).unwrap();
+        let stream = unused_stream_client();
+        let mut arguments = sql_search();
+        arguments["request_body"]["query"]["track_total_hits"] = json!(true);
+        let result = execute_tool(
+            Clients {
+                api: &api,
+                stream: &stream,
+            },
+            "acme",
+            &search_tool(),
+            arguments,
+            &DetailLevel::Summary,
+            None,
+            None,
+        )
+        .await;
+        let request = tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the one-shot route was called")
+            .unwrap();
+        let line = request.lines().next().unwrap();
+        assert!(line.contains("/api/acme/_search "), "{line}");
+        assert_eq!(result.structured_content.unwrap()["total"], json!(5000));
+    }
+
+    /// A markdown RCA read of a numeric delta carries a summary that says it holds no change.
+    #[tokio::test]
+    async fn an_rca_text_table_without_a_change_says_so_in_its_summary() {
+        use config::meta::{oncall::rca_run::change_rows, search::StreamResponses};
+
+        let input = json!({"request_body": {"query": {"sql": "SELECT * FROM t",
+            "start_time": 1_792_177_500_000_000_i64, "end_time": 1_792_181_100_000_000_i64, "size": 10},
+            "agent_options": {"output_format": "md_table"}}});
+        let delta = json!({"service": "api", "old_count": 12, "new_count": 463});
+        let events = sse(&[page(vec![delta], false), StreamResponses::Done]);
+        let (stream, server) = sse_upstream(vec![Step::Send(events)], false, 5_000).await;
+        let api = client_refused().await;
+        let result = execute_tool(
+            Clients {
+                api: &api,
+                stream: &stream,
+            },
+            "acme",
+            &search_tool(),
+            input,
+            &DetailLevel::Summary,
+            None,
+            Some(&rca_origin()),
+        )
+        .await;
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the stream route was called")
+            .unwrap();
+        let body = result.structured_content.unwrap();
+        assert_eq!(body["format"], json!("md_table"));
+        assert_eq!(body[crate::streaming::EVIDENCE_KEY], json!({}));
+        assert_eq!(change_rows("SearchSQL", &body), None);
+    }
+    /// A 3 KiB deployment diff fits the ledger's 4 KiB budget, so its typed row reaches grading.
+    #[tokio::test]
+    async fn a_long_deployment_diff_keeps_its_typed_change_row() {
+        use config::meta::{oncall::rca_run::change_rows, search::StreamResponses};
+
+        let input = json!({"request_body": {"query": {"sql": "SELECT * FROM deploys",
+            "start_time": 1_792_177_500_000_000_i64, "end_time": 1_792_181_100_000_000_i64, "size": 10},
+            "agent_options": {"output_format": "md_table"}}});
+        let diff = format!("- image: api:v1\n+ image: api:v2\n{}", "#".repeat(3 * 1024));
+        let deploy = json!({"service": "api", "version": "v2", "diff": diff});
+        let events = sse(&[page(vec![deploy], false), StreamResponses::Done]);
+        let (stream, server) = sse_upstream(vec![Step::Send(events)], false, 5_000).await;
+        let api = client_refused().await;
+        let (tool, origin) = (search_tool(), rca_origin());
+        let call = execute_tool(
+            Clients {
+                api: &api,
+                stream: &stream,
+            },
+            "acme",
+            &tool,
+            input,
+            &DetailLevel::Summary,
+            None,
+            Some(&origin),
+        );
+        let result = tokio::time::timeout(Duration::from_secs(10), call)
+            .await
+            .expect("the call ends");
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the stream route was called")
+            .unwrap();
+        let body = result.structured_content.unwrap();
+        let evidence = &body[crate::streaming::EVIDENCE_KEY];
+        assert_eq!(evidence.get("truncated"), None, "{evidence}");
+        let rows = change_rows("SearchSQL", &body).expect("the change survives the summary");
+        let row: Value = serde_json::from_str(&rows).unwrap();
+        assert_eq!(row["diff"], json!(diff));
+    }
+
+    /// A tracked-total RCA read runs one-shot, yet its typed summary still overrules markdown.
+    #[tokio::test]
+    async fn a_tracked_total_rca_read_keeps_its_typed_summary() {
+        use config::meta::oncall::rca_run::change_rows;
+        use tokio::io::AsyncWriteExt;
+
+        let (listener, base) = loopback_listener().await;
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = read_request(&mut socket).await;
+            let body = serde_json::to_string(&config::meta::search::Response {
+                hits: vec![json!({"service": "api", "old_count": 10, "new_count": 20})],
+                total: 5000,
+                ..Default::default()
+            })
+            .unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(body.as_bytes()).await.unwrap();
+            request
+        });
+        let api = rmcp_openapi::HttpClient::new().with_base_url(base).unwrap();
+        let stream = unused_stream_client();
+        let arguments = json!({"request_body": {"query": {"sql": "SELECT * FROM t",
+            "start_time": 1_792_177_500_000_000_i64, "end_time": 1_792_181_100_000_000_i64,
+            "size": 10, "track_total_hits": true},
+            "agent_options": {"output_format": "md_table"}}});
+        let (tool, origin) = (search_tool(), rca_origin());
+        let call = execute_tool(
+            Clients {
+                api: &api,
+                stream: &stream,
+            },
+            "acme",
+            &tool,
+            arguments,
+            &DetailLevel::Summary,
+            None,
+            Some(&origin),
+        );
+        let result = tokio::time::timeout(Duration::from_secs(10), call)
+            .await
+            .expect("the call ends");
+        let request = tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the one-shot route was called")
+            .unwrap();
+        assert!(
+            request
+                .lines()
+                .next()
+                .unwrap()
+                .contains("/api/acme/_search ")
+        );
+        assert!(!request.contains("md_table"), "the rows come back typed");
+        let body = result.structured_content.unwrap();
+        assert_eq!(body["format"], json!("md_table"));
+        assert_eq!(body["total"], json!(5000));
+        assert_eq!(body[crate::streaming::EVIDENCE_KEY], json!({}));
+        assert_eq!(change_rows("SearchSQL", &body), None);
     }
 }
