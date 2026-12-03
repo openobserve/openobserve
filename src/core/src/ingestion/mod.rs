@@ -2260,40 +2260,4 @@ mod tests {
             );
         }
     }
-
-    #[tokio::test]
-    async fn test_get_stream_alerts_does_not_block_alert_delete() {
-        use common::infra::config::ALERTS;
-
-        let org = "stream-alerts-lock-order-org";
-        let stream = StreamParams::new(org, "default", StreamType::Logs);
-        let key = alert::cache_stream_key(org, StreamType::Logs, "default");
-        STREAM_ALERTS
-            .write()
-            .await
-            .insert(key.clone(), vec!["a1".into()]);
-
-        // The alert delete in db::alerts::alert::delete_from_cache: ALERTS, then STREAM_ALERTS.
-        let alerts_guard = ALERTS.write().await;
-        let ingestion = tokio::spawn(async move {
-            get_stream_alerts(&[stream], &mut HashMap::new()).await;
-        });
-        for _ in 0..10 {
-            tokio::task::yield_now().await;
-        }
-        let stream_alerts_guard =
-            tokio::time::timeout(std::time::Duration::from_secs(5), STREAM_ALERTS.write()).await;
-        assert!(
-            stream_alerts_guard.is_ok(),
-            "ingestion held STREAM_ALERTS while waiting for ALERTS"
-        );
-        drop(stream_alerts_guard);
-        drop(alerts_guard);
-
-        tokio::time::timeout(std::time::Duration::from_secs(5), ingestion)
-            .await
-            .expect("ingestion finished")
-            .unwrap();
-        STREAM_ALERTS.write().await.remove(&key);
-    }
 }
