@@ -45,10 +45,18 @@ in **both** repos automatically — no more hand-syncing two workflow files.
   - add it to an existing shared shard → `"append": { "<testfolder>": ["my.spec.js"] }`
   - a whole new ENT-only shard → add an object to `"shards": [ … ]`.
 
-  OSS only skips such a spec, and the ENT crosscheck runs only overlay specs, so the
-  crosscheck fails a PR that lists one here (an enterprise-only `test.skip`, see
-  `o2-enterprise/.github/scripts/ent_gate_spec_guard.py`). A spec mixing OSS and ENT
-  tests stays here only while listed in `ent_gate_mixed_allowlist.json` next to it.
+  OSS only skips such a spec, and the ENT crosscheck runs only overlay specs, so one
+  listed here runs nowhere. `generate_matrix` in `playwright.yml` (behind the required
+  `playwright_summary` check) runs `.github/scripts/ent-only-spec-guard.js` on every PR
+  that runs Playwright (any change under `tests/ui-testing/` does) and fails one that adds a spec with a skip that fires on OSS but not ENT: an edition
+  check (`buildType !== 'enterprise'`, `!isEnterprise`, `rbacEnabled`), or a reason that
+  says enterprise-only, Enterprise/Cloud or "absent in the OSS build". A spec mixing OSS
+  and ENT tests stays here only while `ent_only_allowlist.json` lists it with a kind and
+  a reason; an entry that stops matching fails the PR that made it stale. The guard
+  reads source, not runtime results: `Management/onboarding-form-validation.spec.js`
+  calls its ENT-run feature "cloud-only" and is caught only because its reason adds
+  "absent in the OSS build". A probe skip whose reason says just "cloud-only" passes, as
+  a real cloud-only skip must, so give probe skips a reason that names the OSS build.
 - **A new shard:** add a new object to `ci_matrix.json` with `testfolder`,
   `actual_folder`, `group`, `browser`, `run_files`.
 - **Splitting a hot folder:** shards may share one `actual_folder` with disjoint

@@ -544,7 +544,12 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           filter: blob:none
       - name: Selection contract tests
-        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js
+        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js .github/scripts/ent-only-spec-guard.test.js
+      # OSS only skips an ENT-only spec and the ENT crosscheck skips base specs, so one listed here runs nowhere.
+      # HEAD is the PR merge commit; its first parent is the exact base it was tested against.
+      - name: Guard — no ENT-only specs in ci_matrix.json
+        if: github.event_name == 'pull_request'
+        run: node .github/scripts/ent-only-spec-guard.js --target-ref HEAD^1
       - id: gen
         env:
           # Smoke selection runs on PR pushes; the merge queue no longer runs Playwright, so the
@@ -1460,6 +1465,11 @@ jobs:
             fi
             echo "✅ Every selected shard already passed on this commit in $PRIOR_RUN_URL"
             exit 0
+          fi
+
+          if [ "${{ needs.generate_matrix.result }}" != "success" ]; then
+            echo "generate_matrix did not succeed: ${{ needs.generate_matrix.result }} (matrix build or ENT-only spec guard; see its annotations)"
+            exit 1
           fi
 
           # 3. Suite was expected to run. The resolver must succeed, and either
