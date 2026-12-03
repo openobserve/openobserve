@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use ::search::{
-    CacheQueryRequest, CachedQueryResponse, QueryDelta, ResultCacheSelectionStrategy,
+    CacheQueryRequest, CachedQueryResponse, QueryDelta,
     datafusion::physical_plan::streaming_aggs_exec::files::STREAMING_AGGS_CACHE_DIR,
 };
 use bytes::Bytes;
@@ -80,7 +80,7 @@ pub async fn invalidate_cached_response_by_stream_min_ts(
 pub async fn check_cache(
     trace_id: &str,
     org_id: &str,
-    req: &mut config::meta::search::Request,
+    req: &config::meta::search::Request,
     file_path: &str,
     sql: &Sql,
     result_ts_col: &str,
@@ -103,193 +103,106 @@ pub async fn check_cache(
         req.query.end_time
     );
 
-    if config::get_config().common.use_multi_result_cache {
-        let mut cached_responses = super::multi::get_cached_results(
-            trace_id,
-            file_path,
-            CacheQueryRequest {
-                q_start_time: req.query.start_time,
-                q_end_time: req.query.end_time,
-                ts_column: result_ts_col.to_string(),
-                is_descending,
-            },
-        )
-        .await;
-        if is_descending {
-            cached_responses.sort_by_key(|meta| meta.response_end_time);
-        } else {
-            cached_responses.sort_by_key(|meta| meta.response_start_time);
-        }
-
-        // remove the cached response older than stream min ts
-        match invalidate_cached_response_by_stream_min_ts(file_path, &cached_responses).await {
-            Ok(responses) => {
-                cached_responses = responses;
-            }
-            Err(e) => log::error!("Error invalidating cached response by stream min ts: {e}"),
-        }
-
-        let total_hits = cached_responses
-            .iter()
-            .map(|v| v.cached_response.total)
-            .sum::<usize>();
-
-        let (deltas, updated_start_time, cache_duration) = calculate_deltas_multi(
-            &cached_responses,
-            req.query.start_time,
-            req.query.end_time,
+    let c_resp = match get_cached_results(
+        trace_id,
+        file_path,
+        CacheQueryRequest {
+            q_start_time: req.query.start_time,
+            q_end_time: req.query.end_time,
+            ts_column: result_ts_col.to_string(),
             is_descending,
-        );
-        multi_resp.total_cache_duration = cache_duration as usize;
-        if let Some(start_time) = updated_start_time {
-            req.query.start_time = start_time;
-        }
-
-        // Only consider it a full cache hit if we have enough records AND no time gaps
-        let deltas = if total_hits >= (sql.limit as usize) && deltas.is_empty() {
-            *should_exec_query = false;
-            vec![]
-        } else {
-            deltas
-        };
-
-        for res in cached_responses {
-            if res.has_cached_data {
-                multi_resp.has_cached_data = true;
-                multi_resp.cached_response.push(res);
+        },
+    )
+    .await
+    {
+        Some(mut cached_resp) => {
+            // remove the cached response older than stream min ts
+            match invalidate_cached_response_by_stream_min_ts(file_path, &[cached_resp.clone()])
+                .await
+            {
+                Ok(responses) => {
+                    // single cached query response is expected
+                    cached_resp = match responses.first() {
+                        Some(v) => v.clone(),
+                        None => {
+                            log::error!("No cached response found after validation");
+                            CachedQueryResponse {
+                                is_descending,
+                                ..Default::default()
+                            }
+                        }
+                    };
+                }
+                Err(e) => {
+                    log::error!("Error invalidating cached response by stream min ts: {e:?}")
+                }
             }
-        }
 
-        if !deltas.is_empty() {
+            let mut deltas = vec![];
+            calculate_deltas(
+                &(ResultCacheMeta {
+                    start_time: cached_resp.response_start_time,
+                    end_time: cached_resp.response_end_time,
+                    is_aggregate: false,
+                    is_descending,
+                }),
+                req.query.start_time,
+                req.query.end_time,
+                &mut deltas,
+            );
+
             let search_delta: Vec<QueryDelta> = deltas.to_vec();
             if search_delta.is_empty() {
                 log::debug!("cached response found");
                 *should_exec_query = false;
+            }
+
+            // older rows can only rank after a full page when the newest rows come first
+            if is_descending
+                && cached_resp.cached_response.total == (sql.limit as usize)
+                && cached_resp.response_end_time == req.query.end_time
+            {
+                *should_exec_query = false;
+                cached_resp.deltas = vec![];
             } else {
-                multi_resp.deltas = search_delta;
+                cached_resp.deltas = search_delta;
             }
+
+            cached_resp.cached_response.took = start.elapsed().as_millis() as usize;
+            cached_resp
         }
-        multi_resp.cache_query_response = true;
-        multi_resp.limit = sql.limit;
-        multi_resp.ts_column = result_ts_col.to_string();
-        multi_resp.took = start.elapsed().as_millis() as usize;
-        multi_resp.file_path = file_path.to_string();
-        multi_resp.order_by = order_by.clone();
-        multi_resp
-    } else {
-        let c_resp = match get_cached_results(
-            trace_id,
-            file_path,
-            CacheQueryRequest {
-                q_start_time: req.query.start_time,
-                q_end_time: req.query.end_time,
-                ts_column: result_ts_col.to_string(),
+        None => {
+            // since there is no cache & will be cached in the end we should return the response
+            log::debug!("cached response not found");
+            CachedQueryResponse {
                 is_descending,
-            },
-            None,
-        )
-        .await
-        {
-            Some(mut cached_resp) => {
-                // remove the cached response older than stream min ts
-                match invalidate_cached_response_by_stream_min_ts(file_path, &[cached_resp.clone()])
-                    .await
-                {
-                    Ok(responses) => {
-                        // single cached query response is expected
-                        cached_resp = match responses.first() {
-                            Some(v) => v.clone(),
-                            None => {
-                                log::error!("No cached response found after validation");
-                                CachedQueryResponse {
-                                    is_descending,
-                                    ..Default::default()
-                                }
-                            }
-                        };
-                    }
-                    Err(e) => {
-                        log::error!("Error invalidating cached response by stream min ts: {e:?}")
-                    }
-                }
-
-                let mut deltas = vec![];
-                calculate_deltas(
-                    &(ResultCacheMeta {
-                        start_time: cached_resp.response_start_time,
-                        end_time: cached_resp.response_end_time,
-                        is_aggregate: false,
-                        is_descending,
-                    }),
-                    req.query.start_time,
-                    req.query.end_time,
-                    &mut deltas,
-                );
-
-                let search_delta: Vec<QueryDelta> = deltas.to_vec();
-                if search_delta.is_empty() {
-                    log::debug!("cached response found");
-                    *should_exec_query = false;
-                }
-
-                // older rows can only rank after a full page when the newest rows come first
-                if is_descending
-                    && cached_resp.cached_response.total == (sql.limit as usize)
-                    && cached_resp.response_end_time == req.query.end_time
-                {
-                    *should_exec_query = false;
-                    cached_resp.deltas = vec![];
-                } else {
-                    cached_resp.deltas = search_delta;
-                }
-
-                cached_resp.cached_response.took = start.elapsed().as_millis() as usize;
-                cached_resp
+                ..Default::default()
             }
-            None => {
-                // since there is no cache & will be cached in the end we should return the response
-                log::debug!("cached response not found");
-                CachedQueryResponse {
-                    is_descending,
-                    ..Default::default()
-                }
-            }
-        };
-        multi_resp.has_cached_data = c_resp.has_cached_data;
-        if !c_resp.deltas.is_empty() {
-            multi_resp.deltas = c_resp.deltas.clone();
-        };
-        if c_resp.has_cached_data {
-            multi_resp.cached_response.push(c_resp);
         }
-        multi_resp.took = start.elapsed().as_millis() as usize;
-        multi_resp.cache_query_response = true;
-        multi_resp.limit = sql.limit;
-        multi_resp.ts_column = result_ts_col.to_string();
-        multi_resp.file_path = file_path.to_string();
-        multi_resp.order_by = order_by.clone();
-        multi_resp
+    };
+    multi_resp.has_cached_data = c_resp.has_cached_data;
+    if !c_resp.deltas.is_empty() {
+        multi_resp.deltas = c_resp.deltas.clone();
+    };
+    if c_resp.has_cached_data {
+        multi_resp.cached_response.push(c_resp);
     }
+    multi_resp.took = start.elapsed().as_millis() as usize;
+    multi_resp.cache_query_response = true;
+    multi_resp.limit = sql.limit;
+    multi_resp.ts_column = result_ts_col.to_string();
+    multi_resp.file_path = file_path.to_string();
+    multi_resp.order_by = order_by.clone();
+    multi_resp
 }
 
 pub async fn get_cached_results(
     trace_id: &str,
     file_path: &str,
     cache_req: CacheQueryRequest,
-    cache_metas: Option<Vec<ResultCacheMeta>>,
 ) -> Option<CachedQueryResponse> {
     let query_key = file_path.replace('/', "_");
-    let cache_metas = match cache_metas {
-        Some(v) => v,
-        None => QUERY_RESULT_CACHE.read().await.get(&query_key).cloned()?,
-    };
-
-    let selection_strategy = ResultCacheSelectionStrategy::from(
-        config::get_config()
-            .common
-            .result_cache_selection_strategy
-            .as_str(),
-    );
+    let cache_metas = QUERY_RESULT_CACHE.read().await.get(&query_key).cloned()?;
 
     // get the best matching cache meta
     let mut matching_meta = match cache_metas
@@ -303,7 +216,7 @@ pub async fn get_cached_results(
             );
             m.start_time <= cache_req.q_end_time && m.end_time >= cache_req.q_start_time
         })
-        .max_by_key(|result| select_cache_meta(result, &cache_req, &selection_strategy))
+        .max_by_key(|meta| overlap_with_query(meta, &cache_req))
     {
         Some(v) => v.clone(),
         None => {
@@ -543,47 +456,6 @@ enum DeletionCriteria {
     DeleteAll,
 }
 
-/// Cache selection strategies determine how to choose the best cached result when multiple caches
-/// exist:
-///
-/// 1. Overlap: Selects cache with maximum overlap with query time range Example: Query:
-///    10:00-10:30, Cache1: 10:00-10:15, Cache2: 10:10-10:25 Chooses Cache2 (15min overlap) over
-///    Cache1 (10min overlap)
-///
-/// 2. Duration: Selects cache with longest duration regardless of overlap Example: Query:
-///    10:00-10:30, Cache1: 09:00-10:00, Cache2: 09:30-10:30   Chooses Cache1 (1hr) over Cache2
-///    (30min)
-///
-/// 3. Both: Calculates what percentage of the cache duration overlaps with query Example: Query:
-///    10:00-11:00 Cache1: 10:00-10:30 (duration: 30min, overlap: 30min) = (30/30)*100 = 100%
-///    Cache2: 10:15-11:15 (duration: 60min, overlap: 45min) = (45/60)*100 = 75% Chooses Cache1
-///    because 100% of its duration is useful for the query
-pub fn select_cache_meta(
-    meta: &ResultCacheMeta,
-    req: &CacheQueryRequest,
-    strategy: &ResultCacheSelectionStrategy,
-) -> i64 {
-    match strategy {
-        ResultCacheSelectionStrategy::Overlap => {
-            let overlap_start = meta.start_time.max(req.q_start_time);
-            let overlap_end = meta.end_time.min(req.q_end_time);
-            overlap_end - overlap_start
-        }
-        ResultCacheSelectionStrategy::Duration => meta.end_time - meta.start_time,
-        ResultCacheSelectionStrategy::Both => {
-            let overlap_start = req.q_start_time.max(meta.start_time);
-            let overlap_end = req.q_end_time.min(meta.end_time);
-            let overlap_duration = overlap_end - overlap_start;
-            let cache_duration = meta.end_time - meta.start_time;
-            if cache_duration > 0 {
-                (overlap_duration * 100) / cache_duration
-            } else {
-                0
-            }
-        }
-    }
-}
-
 /// Drops the stale meta unless a concurrent writer already recreated its file on disk.
 pub(crate) async fn remove_stale_cache_meta(
     file_path: &str,
@@ -619,6 +491,11 @@ fn parse_cache_file_timestamps(file_path: &str) -> Option<(i64, i64)> {
         return Some((start_ts, end_ts));
     }
     None
+}
+
+/// The time the cached range shares with the query; the entry with the most is reused.
+fn overlap_with_query(meta: &ResultCacheMeta, req: &CacheQueryRequest) -> i64 {
+    meta.end_time.min(req.q_end_time) - meta.start_time.max(req.q_start_time)
 }
 
 fn time_ranges_overlap(start1: i64, end1: i64, start2: i64, end2: i64) -> bool {
@@ -703,59 +580,6 @@ fn is_histogram_call(expr: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("histogram("))
 }
 
-fn calculate_deltas_multi(
-    results: &[CachedQueryResponse],
-    start_time: i64,
-    end_time: i64,
-    is_descending: bool,
-) -> (Vec<QueryDelta>, Option<i64>, i64) {
-    let mut deltas = Vec::new();
-    let mut cache_duration = 0_i64;
-
-    let mut current_start_time = end_time;
-    let mut current_end_time = end_time;
-
-    // sort the results by response end time descending
-    let mut results = results.to_vec();
-    results.sort_by_key(|k| std::cmp::Reverse(k.response_end_time));
-    for meta in results {
-        cache_duration += meta.response_end_time - meta.response_start_time;
-        current_start_time = meta.response_start_time;
-        calculate_deltas(
-            &ResultCacheMeta {
-                start_time: meta.response_start_time,
-                end_time: meta.response_end_time,
-                is_aggregate: false,
-                is_descending,
-            },
-            current_start_time,
-            current_end_time,
-            &mut deltas,
-        );
-        current_end_time = current_start_time;
-    }
-
-    // Check if there is a gap at the start
-    if current_start_time > start_time {
-        calculate_deltas(
-            &ResultCacheMeta {
-                start_time: current_start_time,
-                end_time: current_end_time,
-                is_aggregate: false,
-                is_descending,
-            },
-            start_time,
-            current_end_time,
-            &mut deltas,
-        );
-    }
-
-    deltas.sort(); // Sort the deltas to bring duplicates together
-    deltas.dedup(); // Remove consecutive duplicates
-
-    (deltas, None, cache_duration)
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -835,82 +659,6 @@ mod tests {
         assert!(should_delete_cache_file("path/1000_2000.json", &criteria));
         // start_ts=2000 > 1500 → keep
         assert!(!should_delete_cache_file("path/2000_3000.json", &criteria));
-    }
-
-    #[test]
-    fn test_calculate_deltas_multi_expected_intervals() {
-        let hit = serde_json::json!({
-            "hits":[{"breakdown_1":"EUR","x_axis_1":"2025-05-23T12:00:00","y_axis_1":106,"y_axis_2":106}]
-        });
-        let cached_response = CachedQueryResponse {
-            cached_response: Response {
-                took: 450,
-                took_detail: ResponseTook {
-                    total: 0,
-                    cache_took: 0,
-                    file_list_took: 4,
-                    wait_in_queue: 3,
-                    idx_took: 0,
-                    search_took: 37,
-                },
-                columns: vec![],
-                hits: vec![hit],
-                total: 101,
-                from: 0,
-                size: 280,
-                scan_files: 0,
-                cached_ratio: 100,
-                scan_size: 0,
-                idx_scan_size: 0,
-                scan_records: 34560,
-                trace_id: "".to_string(),
-                function_error: vec![],
-                is_partial: false,
-                histogram_interval: Some(3600),
-                new_start_time: None,
-                new_end_time: None,
-                result_cache_ratio: 33,
-                work_group: None,
-                order_by: Some(OrderBy::Asc),
-                order_by_metadata: vec![(String::from("x_axis_1"), OrderBy::Asc)],
-                converted_histogram_query: None,
-                is_histogram_eligible: None,
-                query_index: None,
-                peak_memory_usage: Some(1024000.0),
-                histogram_breakdown_field: None,
-                format: None,
-                data: None,
-                advisory: None,
-            },
-            deltas: vec![],
-            has_cached_data: true,
-            cache_query_response: true,
-            response_start_time: 1747657200000000,
-            response_end_time: 1747659555000000,
-            ts_column: "x_axis_1".to_string(),
-            is_descending: false,
-            limit: -1,
-        };
-        let query_start_time = 1747657200000000;
-        let query_end_time = 1747659600000000;
-
-        let (deltas, ..) =
-            calculate_deltas_multi(&[cached_response], query_start_time, query_end_time, false);
-        println!("Deltas: {deltas:?}");
-
-        // All deltas should have start <= end
-        for delta in &deltas {
-            assert!(
-                delta.delta_start_time <= delta.delta_end_time,
-                "delta_start_time > delta_end_time: {delta:?}"
-            );
-        }
-
-        let expected_deltas = vec![QueryDelta {
-            delta_start_time: 1747659555000001,
-            delta_end_time: 1747659600000000,
-        }];
-        assert_eq!(deltas, expected_deltas);
     }
 
     #[test]
@@ -1155,7 +903,7 @@ mod tests {
             ts_column: "_timestamp".to_string(),
             is_descending: false,
         };
-        let res = get_cached_results("heal_trace", file_path, cache_req, None).await;
+        let res = get_cached_results("heal_trace", file_path, cache_req).await;
         assert!(res.is_none());
         // the meta pointing at the missing file was removed on the miss
         assert!(!QUERY_RESULT_CACHE.read().await.contains_key(&query_key));
@@ -1181,7 +929,7 @@ mod tests {
             );
         } // Lock is dropped here before calling check_cache
 
-        let mut req = Request {
+        let req = Request {
             query: Query {
                 sql: "SELECT _timestamp, message FROM logs WHERE _timestamp >= 1640995200000000 AND _timestamp <= 1641081600000000 ORDER BY _timestamp DESC LIMIT 100".to_string(),
                 start_time: 1640995200000000,
@@ -1217,7 +965,7 @@ mod tests {
         let result = check_cache(
             trace_id,
             org_id,
-            &mut req,
+            &req,
             &file_path,
             &sql,
             &result_ts_col,
@@ -1276,7 +1024,7 @@ mod tests {
             ts_column: "_timestamp".to_string(),
             is_descending: false,
         };
-        let cached = get_cached_results("clip_trace", file_path, cache_req, None)
+        let cached = get_cached_results("clip_trace", file_path, cache_req)
             .await
             .unwrap();
         assert_eq!(cached.cached_response.hits, response.hits[..2]);

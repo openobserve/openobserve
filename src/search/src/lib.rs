@@ -70,32 +70,9 @@ pub struct MultiCachedQueryResponse {
     pub is_descending: bool,
     pub limit: i64,
     pub took: usize,
-    pub total_cache_duration: usize,
     pub file_path: String,
     pub trace_id: String,
     pub order_by: Vec<(String, OrderBy)>,
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub enum ResultCacheSelectionStrategy {
-    #[serde(rename = "overlap")]
-    Overlap,
-    #[serde(rename = "duration")]
-    Duration,
-    #[serde(rename = "both")]
-    #[default]
-    Both,
-}
-
-impl From<&str> for ResultCacheSelectionStrategy {
-    fn from(input: &str) -> Self {
-        match input {
-            "overlap" => ResultCacheSelectionStrategy::Overlap,
-            "duration" => ResultCacheSelectionStrategy::Duration,
-            "both" => ResultCacheSelectionStrategy::Both,
-            _ => ResultCacheSelectionStrategy::Both,
-        }
-    }
 }
 
 /// Represents the type of search result (cached or search)
@@ -226,7 +203,6 @@ mod tests {
             order_by: vec![],
             limit: 100,
             took: 50,
-            total_cache_duration: 2000,
             file_path: "test.json".to_string(),
             trace_id: "trace123".to_string(),
         };
@@ -237,54 +213,9 @@ mod tests {
         assert!(!response.is_descending);
         assert_eq!(response.limit, 100);
         assert_eq!(response.took, 50);
-        assert_eq!(response.total_cache_duration, 2000);
         assert_eq!(response.file_path, "test.json");
         assert_eq!(response.trace_id, "trace123");
         assert_eq!(response.cached_response.len(), 1);
         assert_eq!(response.deltas.len(), 1);
-    }
-
-    #[test]
-    fn test_result_cache_selection_strategy_from_str() {
-        assert_eq!(
-            ResultCacheSelectionStrategy::from("overlap"),
-            ResultCacheSelectionStrategy::Overlap
-        );
-        assert_eq!(
-            ResultCacheSelectionStrategy::from("duration"),
-            ResultCacheSelectionStrategy::Duration
-        );
-        assert_eq!(
-            ResultCacheSelectionStrategy::from("both"),
-            ResultCacheSelectionStrategy::Both
-        );
-        assert_eq!(
-            ResultCacheSelectionStrategy::from("invalid"),
-            ResultCacheSelectionStrategy::Both
-        );
-    }
-
-    #[test]
-    fn test_result_cache_selection_strategy_default() {
-        assert_eq!(
-            ResultCacheSelectionStrategy::default(),
-            ResultCacheSelectionStrategy::Both
-        );
-    }
-
-    #[test]
-    fn test_result_cache_selection_strategy_serialization() {
-        let strategies = vec![
-            ResultCacheSelectionStrategy::Overlap,
-            ResultCacheSelectionStrategy::Duration,
-            ResultCacheSelectionStrategy::Both,
-        ];
-
-        for strategy in strategies {
-            let serialized = serde_json::to_string(&strategy).unwrap();
-            let deserialized: ResultCacheSelectionStrategy =
-                serde_json::from_str(&serialized).unwrap();
-            assert_eq!(strategy, deserialized);
-        }
     }
 }

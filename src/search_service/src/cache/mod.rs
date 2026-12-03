@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use ::search::{CachedQueryResponse, MultiCachedQueryResponse, QueryDelta};
+use ::search::{MultiCachedQueryResponse, QueryDelta};
 use chrono::{TimeZone, Utc};
 use common::utils::http::get_work_group;
 use config::{
@@ -61,7 +61,6 @@ use crate::{
 };
 
 pub mod cacher;
-pub mod multi;
 pub mod result_utils;
 
 // Define cache version
