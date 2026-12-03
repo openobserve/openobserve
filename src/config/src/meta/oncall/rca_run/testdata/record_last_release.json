@@ -1,0 +1,297 @@
+{
+  "schema_version": 1,
+  "verdict": {
+    "probable_cause": "orders pool exhausted after PR #812",
+    "confidence": "medium",
+    "suspect_change": {
+      "kind": "deploy",
+      "reference": "PR #812",
+      "author": "dana",
+      "occurred_at": 1000
+    },
+    "impacted_services": [],
+    "evidence": [
+      {
+        "number": 1,
+        "label": "PromQL · metrics · e1 obs"
+      },
+      {
+        "number": 2,
+        "label": "Traces · default · e2 obs"
+      }
+    ],
+    "page_recommendation": {
+      "action": "page",
+      "reason": "page"
+    },
+    "proposed_actions": [],
+    "report_ref": "inc_1/rca/1"
+  },
+  "claims": {
+    "confidence": "high",
+    "outcome": "root_cause_identified",
+    "suspect_change_state": "confirmed"
+  },
+  "grade": {
+    "band": "medium",
+    "claimed": "high",
+    "graded": "medium",
+    "reasons": [
+      "two_decisive_classes_and_ruled_out",
+      "suspect_change_not_read"
+    ],
+    "decisive_classes": [
+      "metrics",
+      "traces"
+    ],
+    "ruled_out": [
+      "h2 statement"
+    ],
+    "unverified": [],
+    "subject_id": "h1"
+  },
+  "outcome": "root_cause_identified",
+  "outcome_reason": "root_cause_graded",
+  "claimed_outcome": "root_cause_identified",
+  "ledger": {
+    "hypotheses": [
+      {
+        "id": "h1",
+        "statement": "h1 statement",
+        "status": "root_cause",
+        "reason": "r",
+        "evidence": [
+          {
+            "id": "e1",
+            "tool": "PrometheusRangeQuery",
+            "query": "pool_active",
+            "polarity": "supports",
+            "strength": "decisive",
+            "observation": "e1 obs",
+            "first_cited_seq": 1
+          },
+          {
+            "id": "e2",
+            "tool": "GetLatestTraces",
+            "query": "slow",
+            "polarity": "supports",
+            "strength": "decisive",
+            "observation": "e2 obs",
+            "first_cited_seq": 1
+          }
+        ],
+        "lead_ids": [],
+        "first_seen_seq": 1,
+        "history": [
+          {
+            "at_us": 1000000,
+            "status": "root_cause",
+            "run_ended": false
+          }
+        ]
+      },
+      {
+        "id": "h2",
+        "statement": "h2 statement",
+        "status": "ruled_out",
+        "reason": "h2 reason",
+        "evidence": [
+          {
+            "id": "e3",
+            "tool": "SearchSQL",
+            "query": "SELECT * FROM app",
+            "polarity": "rules_out",
+            "strength": "supporting",
+            "observation": "e3 obs",
+            "first_cited_seq": 2
+          }
+        ],
+        "lead_ids": [],
+        "first_seen_seq": 2,
+        "history": [
+          {
+            "at_us": 2000000,
+            "status": "ruled_out",
+            "run_ended": false
+          }
+        ]
+      },
+      {
+        "id": "h4",
+        "statement": "h4 statement",
+        "status": "untested",
+        "reason": "h4 reason",
+        "evidence": [],
+        "lead_ids": [],
+        "first_seen_seq": 3,
+        "history": [
+          {
+            "at_us": 3000000,
+            "status": "testing",
+            "run_ended": false
+          },
+          {
+            "at_us": 3600000000,
+            "status": "untested",
+            "run_ended": true
+          }
+        ]
+      }
+    ],
+    "truncations": 0
+  },
+  "blind_spots": [],
+  "timeline": [
+    {
+      "at": 1500000,
+      "text": "Errors began",
+      "status": "confirmed",
+      "evidence_ids": [
+        "e1"
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "number": 1,
+      "ids": [
+        "e1"
+      ],
+      "call_id": "m1",
+      "kind": "PromQL",
+      "target": "metrics",
+      "link": {
+        "signal": "metrics",
+        "streams": [],
+        "promql": "pool_active"
+      },
+      "result_summary": "m1 summary",
+      "duration_ms": 12,
+      "decisive": true,
+      "citations": [
+        {
+          "hypothesis_id": "h1",
+          "evidence_id": "e1",
+          "polarity": "supports",
+          "strength": "decisive",
+          "observation": "e1 obs"
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "ids": [
+        "e2"
+      ],
+      "call_id": "t1",
+      "kind": "Traces",
+      "target": "traces",
+      "link": {
+        "signal": "traces",
+        "streams": [
+          "default"
+        ],
+        "filter": "slow"
+      },
+      "result_summary": "t1 summary",
+      "duration_ms": 12,
+      "decisive": true,
+      "citations": [
+        {
+          "hypothesis_id": "h1",
+          "evidence_id": "e2",
+          "polarity": "supports",
+          "strength": "decisive",
+          "observation": "e2 obs"
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "ids": [
+        "e3"
+      ],
+      "call_id": "l1",
+      "kind": "SQL",
+      "target": "logs",
+      "link": {
+        "signal": "logs",
+        "streams": [
+          "app"
+        ],
+        "sql": "SELECT * FROM app"
+      },
+      "result_summary": "l1 summary",
+      "duration_ms": 12,
+      "decisive": false,
+      "citations": [
+        {
+          "hypothesis_id": "h2",
+          "evidence_id": "e3",
+          "polarity": "rules_out",
+          "strength": "supporting",
+          "observation": "e3 obs"
+        }
+      ]
+    }
+  ],
+  "unverified": [],
+  "leading_history": [
+    {
+      "id": "h1",
+      "statement": "h1 statement"
+    }
+  ],
+  "cited_calls": [
+    {
+      "call_id": "m1",
+      "tool": "PrometheusRangeQuery",
+      "key_arg": "pool_active",
+      "success": true,
+      "started_at_us": 1,
+      "duration_ms": 12,
+      "signal": "metrics",
+      "target": {
+        "signal": "metrics",
+        "streams": [],
+        "promql": "pool_active"
+      },
+      "result_summary": "m1 summary"
+    },
+    {
+      "call_id": "t1",
+      "tool": "GetLatestTraces",
+      "key_arg": "slow",
+      "success": true,
+      "started_at_us": 2,
+      "duration_ms": 12,
+      "signal": "traces",
+      "target": {
+        "signal": "traces",
+        "streams": [
+          "default"
+        ],
+        "filter": "slow"
+      },
+      "result_summary": "t1 summary"
+    },
+    {
+      "call_id": "l1",
+      "tool": "SearchSQL",
+      "key_arg": "SELECT * FROM app",
+      "stream_type": "logs",
+      "success": true,
+      "started_at_us": 3,
+      "duration_ms": 12,
+      "signal": "logs",
+      "target": {
+        "signal": "logs",
+        "streams": [
+          "app"
+        ],
+        "sql": "SELECT * FROM app"
+      },
+      "result_summary": "l1 summary"
+    }
+  ]
+}

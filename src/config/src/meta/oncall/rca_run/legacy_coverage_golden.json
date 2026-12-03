@@ -107,5 +107,6 @@
       "result_summary": "call_3 summary"
     }
   ],
-  "grade_json": "{\"band\":\"high\",\"claimed\":\"high\",\"graded\":\"high\",\"reasons\":[\"two_decisive_classes_and_ruled_out\"],\"decisive_classes\":[\"metrics\",\"traces\"],\"ruled_out\":[\"h2 statement\"],\"unverified\":[],\"subject_id\":\"h1\"}"
+  "grade_json": "{\"band\":\"high\",\"claimed\":\"high\",\"graded\":\"high\",\"reasons\":[\"two_decisive_classes_and_ruled_out\"],\"decisive_classes\":[\"metrics\",\"traces\"],\"ruled_out\":[\"h2 statement\"],\"unverified\":[],\"subject_id\":\"h1\"}",
+  "checked_grade_json": "{\"band\":\"medium\",\"claimed\":\"high\",\"graded\":\"medium\",\"reasons\":[\"two_decisive_classes_and_ruled_out\"],\"decisive_classes\":[\"metrics\",\"traces\"],\"ruled_out\":[\"h2 statement\"],\"unverified\":[],\"subject_id\":\"h1\",\"disproof\":[{\"hypothesis_id\":\"h1\",\"statement\":\"h1 statement\",\"check\":\"temporal_precedence\",\"finding\":\"missing\"},{\"hypothesis_id\":\"h1\",\"statement\":\"h1 statement\",\"check\":\"path\",\"finding\":\"missing\"},{\"hypothesis_id\":\"h1\",\"statement\":\"h1 statement\",\"check\":\"amplifier\",\"finding\":\"missing\"},{\"hypothesis_id\":\"h1\",\"statement\":\"h1 statement\",\"check\":\"silence\",\"finding\":\"missing\"}]}"
 }

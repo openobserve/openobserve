@@ -190,6 +190,7 @@ pub struct SearchStreamGuard {
     finished: bool,
     /// Set when the stream drops before a terminal event, so the request is reported as a 499.
     client_left: Arc<AtomicBool>,
+    task: Option<tokio::task::AbortHandle>,
 }
 
 impl SearchStreamGuard {
@@ -199,7 +200,14 @@ impl SearchStreamGuard {
             trace_id,
             finished: false,
             client_left: Arc::default(),
+            task: None,
         }
+    }
+
+    /// Abort `task`, the search producing this stream, if the client leaves first.
+    pub fn aborting(mut self, task: tokio::task::AbortHandle) -> Self {
+        self.task = Some(task);
+        self
     }
 
     pub fn trace_id(&self) -> &str {
@@ -223,6 +231,9 @@ impl Drop for SearchStreamGuard {
             return;
         }
         self.client_left.store(true, Ordering::Release);
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
         // The response stream was dropped before a terminal event was produced:
         // the client is gone. Cancel the still-running query so we stop burning
         // resources on results nobody will read.
@@ -271,6 +282,23 @@ mod tests {
 
         let left = SearchStreamGuard::new("org".to_string(), "trace".to_string()).client_left();
         assert!(left.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    /// A client that leaves before the search ends aborts the search task; a finished one does not.
+    #[tokio::test]
+    async fn a_dropped_stream_aborts_its_search_task() {
+        for finished in [false, true] {
+            let task = tokio::spawn(std::future::pending::<()>());
+            let mut guard = SearchStreamGuard::new("org".to_string(), "trace".to_string())
+                .aborting(task.abort_handle());
+            if finished {
+                guard.mark_finished();
+            }
+            drop(guard);
+            tokio::task::yield_now().await;
+            assert_eq!(task.is_finished(), !finished, "finished={finished}");
+            task.abort();
+        }
     }
 
     #[test]

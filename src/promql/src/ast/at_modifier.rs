@@ -81,6 +81,17 @@ pub fn resolve_query(
     end: i64,
     step: i64,
 ) -> Result<Option<String>, String> {
+    resolve_query_on(query, start, end, step, false)
+}
+
+/// [`resolve_query`] on the grid the search evaluates: the requested one when `exact_grid`.
+pub fn resolve_query_on(
+    query: &str,
+    start: i64,
+    end: i64,
+    step: i64,
+    exact_grid: bool,
+) -> Result<Option<String>, String> {
     if !query.contains('@') && !calls_window_func(query) {
         return Ok(None);
     }
@@ -88,11 +99,28 @@ pub fn resolve_query(
     // the evaluated grid is the adjusted one, so `end()` is its last step
     let (start, end) = match step {
         0 => (start, end),
+        _ if exact_grid => (start, end),
         step => adjust_start_end(start, end, step),
     };
     let pinned = resolve_at_modifiers(&mut expr, start, end);
     let replaced = resolve_window_funcs(&mut expr, start, end, step);
     Ok((pinned || replaced).then(|| expr.to_string()))
+}
+
+/// The latest instant (µs) a pinned selector reads, its `@` less its offset, as the engine
+/// resolves it; `None` without a pin. `@ start()` / `@ end()` must be resolved first.
+pub fn latest_pinned_read(query: &str) -> Result<Option<i64>, String> {
+    if !query.contains('@') {
+        return Ok(None);
+    }
+    let mut expr = crate::parse(query)?;
+    let mut latest = None;
+    for_each_at(&mut expr, true, &mut |at, offset| {
+        if let Some(pinned) = at.as_ref().and_then(at_micros) {
+            latest = latest.max(Some(pinned - offset_micros(offset)));
+        }
+    });
+    Ok(latest)
 }
 
 /// The pinned instant in microseconds, `None` while it is still `start()` / `end()`.
@@ -580,6 +608,39 @@ mod tests {
         assert_eq!(
             resolve_query("a + step ()", T, T, 0).unwrap(),
             Some("a + 0".to_string())
+        );
+    }
+
+    #[test]
+    fn test_an_exact_grid_pins_end_to_the_requested_end() {
+        let second = 1_000_000;
+        let (start, end) = (1_600_000_025 * second, T + 630 * second);
+        let query = "a @ end() + b @ start()";
+        assert_eq!(
+            resolve_query_on(query, start, end, 60 * second, true).unwrap(),
+            Some("a @ 1600000630.000 + b @ 1600000025.000".to_string())
+        );
+        assert_eq!(
+            resolve_query_on(query, start, end, 60 * second, false).unwrap(),
+            resolve_query(query, start, end, 60 * second).unwrap(),
+        );
+    }
+
+    #[test]
+    fn test_latest_pinned_read_rounds_to_millis_and_follows_the_offset() {
+        assert_eq!(latest_pinned_read("rate(a[5m])").unwrap(), None);
+        assert_eq!(
+            latest_pinned_read("a @ 1600000000.0006").unwrap(),
+            Some(T + 1_000)
+        );
+        assert_eq!(latest_pinned_read("a @ 1600000000.0004").unwrap(), Some(T));
+        assert_eq!(
+            latest_pinned_read("a @ 1600000000 offset -5m + b @ 1600000010").unwrap(),
+            Some(T + 300_000_000)
+        );
+        assert_eq!(
+            latest_pinned_read("max_over_time((a @ 1600000020)[10m:1m]) + a").unwrap(),
+            Some(T + 20_000_000)
         );
     }
 }
