@@ -15,6 +15,7 @@
 
 pub mod aggregate;
 pub mod cpu_cores;
+pub mod histogram;
 pub mod regular_partition;
 pub mod settings;
 pub mod sql_context;
@@ -23,6 +24,7 @@ pub mod stream_files;
 use config::get_config;
 
 use crate::partition::{
+    histogram::generate_partitions_aligned_with_histogram_interval,
     regular_partition::generate_partitions_with_mini_partition, settings::PartitionSettings,
     sql_context::PartitionSqlContext,
 };
@@ -36,12 +38,28 @@ pub fn generate_partitions(
     partition_settings: &PartitionSettings,
 ) -> Vec<[i64; 2]> {
     let (start_time, end_time) = ctx.sql.time_range;
-    let mini_partition_duration_secs = get_config().limit.search_mini_partition_duration_secs;
-    generate_partitions_with_mini_partition(
-        start_time,
-        end_time,
-        partition_settings.step,
-        ctx.sql_order_by,
-        mini_partition_duration_secs,
-    )
+    let order_by = ctx.sql_order_by;
+    let step = partition_settings.step;
+    let min_step = partition_settings.min_step;
+
+    if ctx.sql.histogram_interval.is_some() {
+        // Histograms with different offsets have no common bucket grid to split on.
+        let Some(offset) = ctx.sql.histogram_offset else {
+            return vec![[start_time, end_time]];
+        };
+        generate_partitions_aligned_with_histogram_interval(
+            start_time, end_time, step, order_by, min_step, offset,
+        )
+    } else if ctx.sql.is_complex {
+        vec![[start_time, end_time]]
+    } else {
+        let mini_partition_duration_secs = get_config().limit.search_mini_partition_duration_secs;
+        generate_partitions_with_mini_partition(
+            start_time,
+            end_time,
+            step,
+            order_by,
+            mini_partition_duration_secs,
+        )
+    }
 }

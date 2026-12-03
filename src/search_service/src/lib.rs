@@ -691,7 +691,7 @@ pub async fn search_partition(
     resp.streaming_aggs = streaming_aggs;
     resp.streaming_id = streaming_id;
 
-    // A declined cache leaves concatenated slices, which only time-ordered rows survive.
+    // A declined cache leaves concatenated slices: time-ordered rows or bucket-aligned histograms.
     if !streaming_aggs && !ctx.concatenates_slices {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
