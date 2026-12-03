@@ -43,7 +43,7 @@ enum ServiceSelector {
 }
 
 pub(crate) fn cited_change(reference: &str, record: &ToolCallRecord) -> bool {
-    if record.signal != SignalClass::Change {
+    if record.signal != SignalClass::Change || evidence_truncated(record) {
         return false;
     }
     let native = record.tool == COMPARE_SERVICE_VERSIONS;
@@ -70,6 +70,7 @@ pub(crate) fn effective_strength(item: &EvidenceItem, record: &ToolCallRecord) -
         };
     };
     let lead = coverage.insufficient == Some(true)
+        || coverage.evidence_truncated
         || (record.tool == COMPARE_SERVICE_VERSIONS
             && !coverage
                 .comparison
@@ -166,6 +167,42 @@ pub(crate) fn rules_out(
     })
 }
 
+/// A read pinned to the claim's service, and to its stream when the claim names one.
+pub(crate) fn reads_claim_scope(
+    scope: &ClaimScope,
+    record: &ToolCallRecord,
+    trust: &GradeTrust,
+) -> bool {
+    let Some(service) = scope.service.as_deref().filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    match record.target.promql.as_deref() {
+        Some(promql) => {
+            region_served(scope, trust)
+                && scope
+                    .stream
+                    .as_deref()
+                    .is_none_or(|metric| promql_names(promql, metric))
+                && promql_pins(promql, service)
+        }
+        None => scope_selects(scope, record, trust),
+    }
+}
+
+pub(crate) fn evidence_truncated(record: &ToolCallRecord) -> bool {
+    record
+        .coverage
+        .as_ref()
+        .is_some_and(|c| c.evidence_truncated)
+}
+
+pub(crate) fn is_runtime_read(record: &ToolCallRecord) -> bool {
+    matches!(
+        record.signal,
+        SignalClass::Logs | SignalClass::Metrics | SignalClass::Traces
+    )
+}
+
 fn native_reference(reference: &str) -> Option<Result<(&str, &str), ()>> {
     if !reference.contains('@') || reference.contains(char::is_whitespace) {
         return None;
@@ -180,13 +217,6 @@ fn native_reference(reference: &str) -> Option<Result<(&str, &str), ()>> {
     })
 }
 
-fn is_runtime_read(record: &ToolCallRecord) -> bool {
-    matches!(
-        record.signal,
-        SignalClass::Logs | SignalClass::Metrics | SignalClass::Traces
-    )
-}
-
 fn scope_selects(scope: &ClaimScope, record: &ToolCallRecord, trust: &GradeTrust) -> bool {
     let stream = scope
         .stream
@@ -196,10 +226,40 @@ fn scope_selects(scope: &ClaimScope, record: &ToolCallRecord, trust: &GradeTrust
         .service
         .as_deref()
         .is_none_or(|service| service_selected(record, service));
-    let region = scope.region.as_deref().is_none_or(|r| {
+    stream && service && region_served(scope, trust)
+}
+
+fn region_served(scope: &ClaimScope, trust: &GradeTrust) -> bool {
+    scope.region.as_deref().is_none_or(|r| {
         !trust.super_cluster && trust.serving_region.as_deref().is_none_or(|own| own == r)
-    });
-    stream && service && region
+    })
+}
+
+fn is_promql_ident(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == ':'
+}
+
+fn promql_names(promql: &str, metric: &str) -> bool {
+    promql
+        .split(|c: char| !is_promql_ident(c))
+        .any(|t| t == metric)
+}
+
+/// Some label matcher is `label="service"`; `!=`, `=~` and other values do not pin it.
+fn promql_pins(promql: &str, service: &str) -> bool {
+    ['"', '\''].iter().any(|q| {
+        let quoted = format!("{q}{service}{q}");
+        promql.match_indices(&quoted).any(|(at, _)| {
+            let before = promql[..at].trim_end();
+            before.strip_suffix('=').is_some_and(|label| {
+                label
+                    .trim_end()
+                    .chars()
+                    .next_back()
+                    .is_some_and(is_promql_ident)
+            })
+        })
+    })
 }
 
 fn service_selected(record: &ToolCallRecord, service: &str) -> bool {
@@ -422,4 +482,92 @@ fn covers(mut windows: Vec<TimeWindow>, start: i64, end: i64) -> bool {
         reached = w.end.saturating_add(1);
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::meta::oncall::{
+        confidence::call_ref,
+        rca_run::{
+            call_coverage,
+            fixtures::{hyp, hypothesis, ledger_of, prom, shell},
+        },
+    };
+
+    const PROM_TOOL: &str = "PrometheusRangeQuery";
+
+    /// A PromQL read whose stored result carries `meta`, covering 0..=100 s.
+    fn read(meta: Value) -> ToolCallRecord {
+        let input = json!({"query": "up"});
+        let body = json!({"data": {"result": []}, "_o2_meta": meta,
+            "_o2_request_bounds": {"effective_window": {"start_us": 0, "end_us": 100_000_000}}});
+        let mut record = prom("c1", "up", 1);
+        record.coverage = Some(call_coverage(PROM_TOOL, &input, &body, &record.target));
+        record
+    }
+
+    fn rules_out_on(record: &ToolCallRecord) -> bool {
+        let calls = [hyp(
+            1,
+            "h2",
+            "ruled_out",
+            vec![json!({"id": "e1", "tool": PROM_TOOL, "ref": call_ref("c1"),
+                "polarity": "rules_out", "strength": "decisive", "observation": "flat",
+                "claim_scope": {"start_us": 10_000_000, "end_us": 90_000_000}})],
+        )];
+        let ledger = ledger_of(&calls).unwrap();
+        rules_out(
+            hypothesis(&ledger, "h2"),
+            &[Some(record)],
+            &GradeTrust::default(),
+        )
+    }
+
+    #[test]
+    fn a_dropped_evidence_summary_establishes_no_change() {
+        let mut diff = shell("d1", "gh pr diff 812", 1, true);
+        assert!(cited_change("PR #812", &diff));
+        let item = hypothesis(
+            &ledger_of(&[hyp(
+                1,
+                "h1",
+                "root_cause",
+                vec![json!({"id": "e1", "tool": "bash", "ref": call_ref("d1"),
+                    "polarity": "supports", "strength": "decisive", "observation": "o"})],
+            )])
+            .unwrap(),
+            "h1",
+        )
+        .evidence[0]
+            .clone();
+        assert_eq!(effective_strength(&item, &diff), Strength::Decisive);
+        diff.coverage = Some(call_coverage(
+            "bash",
+            &json!({}),
+            &json!({"output": "diff", "_o2_meta": {"evidence_truncated": true}}),
+            &diff.target,
+        ));
+        assert!(diff.coverage.as_ref().unwrap().evidence_truncated);
+        assert!(!cited_change("PR #812", &diff), "unknown, never a change");
+        assert_eq!(effective_strength(&item, &diff), Strength::Supporting);
+    }
+
+    #[test]
+    fn only_a_result_that_shows_absence_can_rule_out() {
+        assert!(rules_out_on(&read(json!({"is_partial": false}))));
+        assert!(rules_out_on(&read(
+            json!({"is_partial": false, "downsample": {"function": "max", "effective_step": "60s"}})
+        )));
+        for meta in [
+            json!({"is_partial": false, "downsample": {"function": "sample", "lossy": true}}),
+            json!({"is_partial": false, "series_omitted": ["pod=a"]}),
+            json!({"is_partial": false, "rows_cut": true}),
+            json!({"is_partial": true}),
+        ] {
+            assert!(!rules_out_on(&read(meta.clone())), "{meta}");
+        }
+    }
 }

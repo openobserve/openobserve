@@ -27,7 +27,7 @@ use rmcp_openapi::error::{NetworkErrorCategory, ToolCallError, ToolCallExecution
 use serde_json::{Value, json};
 
 use super::{
-    approval,
+    approval, cancel,
     ledger::{self, Origin},
     response_filter::filter_response,
     tools::{
@@ -44,8 +44,11 @@ const RUN_SCOPE_REFUSAL: &str = "This tool is not available to AutoResolve.";
 const ROLE_READ_REFUSAL: &str = "This tool changes data, and your role can only read through MCP.";
 const GRANT_READ_REFUSAL: &str = "This connection is read-only. To make changes, reconnect the app and choose What your role allows, or ask an admin of your organization if you can't choose it.";
 
+/// The JSON-RPC error a cancelled request ends with; MCP sets none, so this is LSP's.
+const REQUEST_CANCELLED_RPC_CODE: i32 = -32800;
 /// Largest upstream text a tool result carries; more would swamp most models' context windows.
 pub(crate) const MAX_TOOL_RESULT_BYTES: usize = 1024 * 1024;
+const SQL_SIZE_HINT: &str = "For SQL, aggregate (GROUP BY, histogram) or select fewer fields.";
 
 /// A failed request, carrying the JSON-RPC code the client should see.
 struct RpcError {
@@ -79,6 +82,61 @@ impl<E: Into<anyhow::Error>> From<E> for RpcError {
                 message: error.to_string(),
                 data: None,
             },
+        }
+    }
+}
+
+/// A failed tool call: the text the model reads and the `o2_error` o2-ai attributes it by.
+#[derive(Debug)]
+pub(crate) struct ToolFailure {
+    text: String,
+    status: u16,
+    origin: &'static str,
+}
+
+impl ToolFailure {
+    /// The MCP layer refused or could not run the call.
+    pub(crate) fn mcp(status: u16, text: String) -> Self {
+        Self {
+            text,
+            status,
+            origin: "mcp",
+        }
+    }
+
+    /// The API answered with a non-success HTTP status.
+    pub(crate) fn backend(status: u16, text: String) -> Self {
+        Self {
+            text,
+            status,
+            origin: "backend",
+        }
+    }
+
+    /// The result would pass the size limit; a SQL caller is told how to shrink it.
+    pub(crate) fn too_large(bytes: usize, sql: bool) -> Self {
+        let sql_hint = if sql {
+            format!(" {SQL_SIZE_HINT}")
+        } else {
+            String::new()
+        };
+        Self::mcp(
+            413,
+            format!(
+                "Result too large: {bytes} bytes exceeds the {MAX_TOOL_RESULT_BYTES}-byte limit. \
+                 Retry with a narrower request (smaller `size` or `limit`, a shorter time range, \
+                 fewer fields).{sql_hint}"
+            ),
+        )
+    }
+
+    fn into_result(self) -> ToolsCallResult {
+        ToolsCallResult {
+            content: vec![ToolContent::Text { text: self.text }],
+            is_error: Some(true),
+            structured_content: Some(
+                json!({ "o2_error": {"status": self.status, "origin": self.origin} }),
+            ),
         }
     }
 }
@@ -145,11 +203,28 @@ pub async fn route_request(
         MCPMethod::ToolsCall if !mcp_enabled => Err(anyhow!(MCP_DISABLED_MESSAGE).into()),
         MCPMethod::ToolsList => handle_tools_list(access).map_err(RpcError::from),
         MCPMethod::ToolsCall => {
-            handle_tools_call(org_id, request.params, auth_token, origin, access).await
+            let call =
+                handle_tools_call(org_id, request.params, auth_token.clone(), origin, access);
+            let session = origin.map(|o| o.session_id.as_str());
+            cancellable(
+                org_id,
+                auth_token.as_deref(),
+                session,
+                request.id.as_ref(),
+                call,
+            )
+            .await
         }
         MCPMethod::ServerDiscover => handle_server_discover().map_err(RpcError::from),
         // Notifications are one-way; no response body required (HTTP layer returns 202)
         MCPMethod::NotificationsInitialized => Ok(Value::Null),
+        MCPMethod::NotificationsCancelled => {
+            if let Some(id) = request.params.get("requestId") {
+                let session = origin.map(|o| o.session_id.as_str());
+                cancel::cancel(org_id, auth_token.as_deref(), session, id);
+            }
+            Ok(Value::Null)
+        }
     };
 
     match result {
@@ -487,6 +562,29 @@ async fn handle_tools_call(
     }
 }
 
+/// Run `call` until it ends or the caller cancels its request id; a notification has no id.
+async fn cancellable(
+    org_id: &str,
+    auth_token: Option<&str>,
+    session: Option<&str>,
+    request_id: Option<&Value>,
+    call: impl std::future::Future<Output = Result<Value, RpcError>>,
+) -> Result<Value, RpcError> {
+    let Some(id) = request_id else {
+        return call.await;
+    };
+    let flight = cancel::InFlight::register(org_id, auth_token, session, id);
+    // Dropping the call drops its upstream read, which cancels the search.
+    tokio::select! {
+        result = call => result,
+        () = flight.cancelled() => Err(RpcError {
+            code: MCPErrorCode::Custom(REQUEST_CANCELLED_RPC_CODE),
+            message: "Request cancelled".to_string(),
+            data: None,
+        }),
+    }
+}
+
 /// Move top-level arguments that actually belong in `request_body` into it.
 ///
 /// rmcp-openapi nests an operation's body under a `request_body` property while
@@ -742,6 +840,22 @@ fn execution_failure_text(
     }
 }
 
+/// The HTTP status an execution failure stands for: a gateway timeout, or a bad gateway.
+fn execution_status(error: &ToolCallExecutionError) -> u16 {
+    match error {
+        ToolCallExecutionError::NetworkError {
+            category: NetworkErrorCategory::Timeout,
+            ..
+        } => 504,
+        _ => 502,
+    }
+}
+
+/// A tool whose request is a SQL query.
+fn is_sql_tool(metadata: &rmcp_openapi::ToolMetadata) -> bool {
+    metadata.path.ends_with("/_search")
+}
+
 /// `text` cut to `MAX_TOOL_RESULT_BYTES` at a character boundary, marked when it was longer.
 fn clipped(text: String) -> String {
     if text.len() <= MAX_TOOL_RESULT_BYTES {
@@ -789,14 +903,6 @@ fn redacted_content(tool: &str, body: &str, detail: &DetailLevel) -> Result<Stri
     Ok(text)
 }
 
-fn error_result(text: String) -> ToolsCallResult {
-    ToolsCallResult {
-        content: vec![ToolContent::Text { text }],
-        is_error: Some(true),
-        structured_content: None,
-    }
-}
-
 /// Execute a tool through `client`; every failure comes back as an `isError` result.
 async fn execute_tool(
     client: &rmcp_openapi::HttpClient,
@@ -817,7 +923,7 @@ async fn execute_tool(
     bind_organization(&metadata.path, &mut arguments, org_id);
     let ledger_plan = ledger::plan(org_id, metadata, &arguments, origin);
     if let Err(e) = encode_path_parameters(metadata, &mut arguments) {
-        return error_result(format!("Tool execution failed: {e}"));
+        return ToolFailure::mcp(400, format!("Tool execution failed: {e}")).into_result();
     }
     let table = apply_search_defaults(&metadata.name, &mut arguments);
 
@@ -831,12 +937,16 @@ async fn execute_tool(
     let http_response = match client.execute_tool_call(metadata, &arguments).await {
         Ok(response) => response,
         Err(ToolCallError::Validation(e)) => {
-            return error_result(format!("Tool execution failed: {e}"));
+            return ToolFailure::mcp(400, format!("Tool execution failed: {e}")).into_result();
         }
         Err(ToolCallError::Execution(e)) => {
             log::warn!("MCP tool {} failed: {e}", metadata.name);
             let reason = execution_failure_text(&e, metadata);
-            return error_result(format!("Tool execution failed: {reason}"));
+            return ToolFailure::mcp(
+                execution_status(&e),
+                format!("Tool execution failed: {reason}"),
+            )
+            .into_result();
         }
     };
 
@@ -852,11 +962,9 @@ async fn execute_tool(
     }
 
     if !http_response.is_success {
-        return error_result(format!(
-            "Error {}: {}",
-            http_response.status_code,
-            shown_error_body(&http_response.body)
-        ));
+        let status = http_response.status_code;
+        let text = format!("Error {status}: {}", shown_error_body(&http_response.body));
+        return ToolFailure::backend(status, text).into_result();
     }
 
     let body = match table {
@@ -865,13 +973,7 @@ async fn execute_tool(
     };
     let content_text = match redacted_content(&metadata.name, &body, detail) {
         Ok(text) => text,
-        Err(len) => {
-            return error_result(format!(
-                "Result too large: {len} bytes exceeds the {MAX_TOOL_RESULT_BYTES}-byte limit. \
-                 Retry with a narrower request (smaller `size` or `limit`, a shorter time range, \
-                 fewer fields)."
-            ));
-        }
+        Err(len) => return ToolFailure::too_large(len, is_sql_tool(metadata)).into_result(),
     };
 
     ToolsCallResult {
@@ -1759,6 +1861,24 @@ mod tests {
 
         assert_eq!(result.is_error, Some(true));
         assert_eq!(text_of(&result), r#"Error 404: {"message":"nope"}"#);
+        assert_eq!(
+            result.structured_content,
+            Some(json!({"o2_error": {"status": 404, "origin": "backend"}}))
+        );
+    }
+
+    /// A backend 403 inside a successful MCP exchange keeps its status and says it came from the
+    /// API.
+    #[tokio::test]
+    async fn a_backend_forbidden_is_attributed_to_the_backend() {
+        let client = client_answering("403 Forbidden", br#"{"message":"no"}"#.to_vec()).await;
+        let result = run(&client, json!({ "dashboard_id": "d1" })).await;
+
+        assert_eq!(text_of(&result), r#"Error 403: {"message":"no"}"#);
+        assert_eq!(
+            result.structured_content,
+            Some(json!({"o2_error": {"status": 403, "origin": "backend"}}))
+        );
     }
 
     #[tokio::test]
@@ -1780,9 +1900,13 @@ mod tests {
         .await;
 
         assert_eq!(result.is_error, Some(true));
-        assert_eq!(result.structured_content, None);
+        assert_eq!(
+            result.structured_content,
+            Some(json!({"o2_error": {"status": 413, "origin": "mcp"}}))
+        );
         let text = text_of(&result);
         assert!(text.starts_with("Result too large"), "{text}");
+        assert!(!text.contains(SQL_SIZE_HINT), "not a SQL tool: {text}");
         assert!(
             text.contains(&(MAX_TOOL_RESULT_BYTES + 1).to_string()),
             "{text}"
@@ -2255,5 +2379,87 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A `notifications/cancelled` for a running call ends it with the cancelled error.
+    #[tokio::test]
+    async fn a_cancel_notification_stops_the_running_call() {
+        let auth = "Bearer run-token";
+        let call = tokio::spawn(async move {
+            let run = std::future::pending::<Result<Value, RpcError>>();
+            cancellable("acme", Some(auth), None, Some(&json!(41)), run).await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let cancel = MCPRequest {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id: None,
+            method: "notifications/cancelled".to_string(),
+            params: json!({"requestId": 41, "reason": "run cancelled"}),
+        };
+        let answer = route_request(
+            "acme",
+            cancel,
+            Some(auth.to_string()),
+            None,
+            ToolAccess::Any,
+        )
+        .await
+        .unwrap();
+        assert!(answer.error.is_none());
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(2), call)
+            .await
+            .expect("the call ends on cancel")
+            .unwrap();
+        let error = ended.expect_err("a cancelled call is an error");
+        assert_eq!(error.code, MCPErrorCode::Custom(REQUEST_CANCELLED_RPC_CODE));
+    }
+
+    /// Two clients on one token both run request 41; a cancel from one stops only its own call.
+    #[tokio::test]
+    async fn a_cancel_reaches_only_the_client_session_that_sent_it() {
+        let auth = "Bearer shared-run-token";
+        let origin = |session: &str| Origin {
+            session_id: session.to_string(),
+            user_email: "sre@example.com".to_string(),
+            turn_id: None,
+            approval: None,
+        };
+        let a = origin("6f1d0c3e-2b4a-4c8e-9a7d-1e2f3a4b5c6d");
+        let b = origin("7a2e1d4f-3c5b-4d9f-8b6e-2f3a4b5c6d7e");
+        let run = |session: String| {
+            tokio::spawn(async move {
+                let call = std::future::pending::<Result<Value, RpcError>>();
+                cancellable("acme", Some(auth), Some(&session), Some(&json!(41)), call).await
+            })
+        };
+        let call_a = run(a.session_id.clone());
+        let call_b = run(b.session_id.clone());
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let cancel = MCPRequest {
+            jsonrpc: JSONRPC_VERSION.to_string(),
+            id: None,
+            method: "notifications/cancelled".to_string(),
+            params: json!({"requestId": 41}),
+        };
+        route_request(
+            "acme",
+            cancel,
+            Some(auth.to_string()),
+            Some(&b),
+            ToolAccess::Any,
+        )
+        .await
+        .unwrap();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(2), call_b)
+            .await
+            .expect("b ends on its cancel")
+            .unwrap();
+        assert_eq!(
+            ended.unwrap_err().code,
+            MCPErrorCode::Custom(REQUEST_CANCELLED_RPC_CODE)
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!call_a.is_finished(), "a still runs");
+        call_a.abort();
     }
 }

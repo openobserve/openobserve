@@ -192,6 +192,7 @@ fn verdict(cause: &str, claimed: Confidence) -> SubmittedVerdict {
         proposed_actions: Vec::new(),
         report_ref: String::new(),
         next_step: None,
+        advice_cause_ids: Vec::new(),
     }
 }
 
