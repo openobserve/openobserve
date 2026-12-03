@@ -18726,6 +18726,8 @@
       "durationRange": "Duração: {start} – {end}",
       "statusError": "Estado: Erro",
       "noCorrelatedStreams": "Nenhum stream correlacionado encontrado.",
+      "serviceIdentityMissing": "Nenhum span no intervalo de tempo selecionado e nenhuma localização descoberta para este serviço, pelo que não é possível encontrar os dados relacionados.",
+      "latestSpanFailed": "Não foi possível ler o span mais recente deste serviço.",
       "enterpriseFeature": "Descoberta de Serviço é uma funcionalidade enterprise.",
       "failedToLoadStreams": "Falha ao carregar streams do serviço.",
       "errors": "Erros",

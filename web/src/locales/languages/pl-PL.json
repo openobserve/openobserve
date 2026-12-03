@@ -18726,6 +18726,8 @@
       "durationRange": "Czas trwania: {start} – {end}",
       "statusError": "Status: Błąd",
       "noCorrelatedStreams": "Nie znaleziono skorelowanych strumieni.",
+      "serviceIdentityMissing": "Brak spanów w wybranym zakresie czasu i nie odkryto lokalizacji tej usługi, więc nie można znaleźć powiązanych z nią danych.",
+      "latestSpanFailed": "Nie udało się odczytać najnowszego spanu tej usługi.",
       "enterpriseFeature": "Odnajdowanie usług to funkcja korporacyjna.",
       "failedToLoadStreams": "Nie udało się załadować strumieni usług.",
       "errors": "Błędy",

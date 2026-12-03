@@ -18726,6 +18726,8 @@
       "durationRange": "Dauer: {start} – {end}",
       "statusError": "Status: Fehler",
       "noCorrelatedStreams": "Keine korrelierten Streams gefunden.",
+      "serviceIdentityMissing": "Kein Span im ausgewählten Zeitraum und kein ermittelter Standort für diesen Dienst, daher können die zugehörigen Daten nicht gefunden werden.",
+      "latestSpanFailed": "Der neueste Span dieses Dienstes konnte nicht gelesen werden.",
       "enterpriseFeature": "Service Discovery ist eine Enterprise-Funktion.",
       "failedToLoadStreams": "Dienst-Streams konnten nicht geladen werden.",
       "errors": "Fehler",

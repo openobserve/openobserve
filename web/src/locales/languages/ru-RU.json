@@ -18726,6 +18726,8 @@
       "durationRange": "Длительность: {start} – {end}",
       "statusError": "Статус: Ошибка",
       "noCorrelatedStreams": "Связанные потоки не найдены.",
+      "serviceIdentityMissing": "В выбранном диапазоне времени нет спанов, и местоположение этого сервиса не обнаружено, поэтому связанные данные не удаётся найти.",
+      "latestSpanFailed": "Не удалось прочитать последний спан этого сервиса.",
       "enterpriseFeature": "Service Discovery — функция Enterprise.",
       "failedToLoadStreams": "Не удалось загрузить потоки сервисов.",
       "errors": "Ошибки",

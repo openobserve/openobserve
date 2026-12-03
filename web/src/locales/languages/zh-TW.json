@@ -18721,6 +18721,8 @@
       "durationRange": "持續時間：{start} – {end}",
       "statusError": "狀態：錯誤",
       "noCorrelatedStreams": "找不到相關串流。",
+      "serviceIdentityMissing": "此服務在所選時間範圍內沒有 Span，也沒有探索到位置，因此找不到其相關資料。",
+      "latestSpanFailed": "無法讀取此服務最新的 Span。",
       "enterpriseFeature": "服務發現是企業版功能。",
       "failedToLoadStreams": "載入服務串流失敗。",
       "errors": "錯誤",

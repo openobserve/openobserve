@@ -18726,6 +18726,8 @@
       "durationRange": "期間: {start} – {end}",
       "statusError": "ステータス: エラー",
       "noCorrelatedStreams": "関連するストリームは見つかりませんでした。",
+      "serviceIdentityMissing": "選択した時間範囲にスパンがなく、このサービスの検出されたロケーションもないため、関連データが見つかりません。",
+      "latestSpanFailed": "このサービスの最新スパンを読み取れませんでした。",
       "enterpriseFeature": "サービスディスカバリーはエンタープライズ機能です。",
       "failedToLoadStreams": "サービスストリームの読み込みに失敗しました。",
       "errors": "エラー",

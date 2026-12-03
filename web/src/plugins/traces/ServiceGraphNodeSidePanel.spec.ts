@@ -67,7 +67,26 @@ vi.mock("@/plugins/correlation/correlationStream", () => ({
   streamTraceRows: vi.fn().mockResolvedValue([]),
 }));
 
+// Specs run as a service_optional org with a stored frontend row; other cases opt out per test.
+const { getServicesListMock, getIdentityConfigMock, optionalServiceConfig, defaultServices } =
+  vi.hoisted(() => {
+    const optionalServiceConfig = {
+      data: { sets: [], tracked_alias_ids: [], service_optional: true },
+    };
+    const defaultServices = {
+      data: [{ service_name: "frontend", disambiguation: { "k8s-namespace": "default" } }],
+    };
+    return {
+      getServicesListMock: vi.fn().mockResolvedValue(defaultServices),
+      defaultServices,
+      getIdentityConfigMock: vi.fn().mockResolvedValue(optionalServiceConfig),
+      optionalServiceConfig,
+    };
+  });
+
 vi.mock("@/services/service_streams", () => ({
+  default: { getServicesList: getServicesListMock, getIdentityConfig: getIdentityConfigMock },
+  getServicesList: getServicesListMock,
   correlate: vi.fn().mockResolvedValue({
     data: {
       service_name: "frontend",
@@ -153,6 +172,7 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
 }));
 
 import ServiceGraphNodeSidePanel from "./ServiceGraphNodeSidePanel.vue";
+import { queryClient } from "@/composables/query/queryClient";
 import { streamTraceRows } from "@/plugins/correlation/correlationStream";
 import {
   correlate as correlateStreams,
@@ -987,6 +1007,168 @@ describe("ServiceGraphNodeSidePanel", () => {
       await flushPromises();
 
       expect(routerPushMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("no latest span", () => {
+    const frontendRow = {
+      service_name: "frontend",
+      disambiguation: { "k8s-namespace": "shop" },
+      last_seen: 1,
+    };
+    const requiredServiceConfig = {
+      data: { sets: [], tracked_alias_ids: [], service_optional: false },
+    };
+    const traceRowsDefault = vi.mocked(streamTraceRows).getMockImplementation();
+    const latestSpanReturns = (result: () => Promise<any[]>) =>
+      vi
+        .mocked(streamTraceRows)
+        .mockImplementation(async (request) =>
+          request.sql.startsWith("SELECT * FROM") ? result() : [],
+        );
+    const spanFails = () => Promise.reject(new Error("search failed"));
+
+    beforeEach(() => queryClient.clear());
+    afterEach(() => {
+      queryClient.clear();
+      vi.mocked(streamTraceRows).mockImplementation(traceRowsDefault!);
+      getServicesListMock.mockResolvedValue(defaultServices);
+      getIdentityConfigMock.mockResolvedValue(optionalServiceConfig);
+    });
+
+    const viewRelatedLogs = async () => {
+      await flushPromises();
+      await wrapper
+        .find('[data-test="service-graph-node-panel-view-related-logs-btn"]')
+        .trigger("click");
+      await flushPromises();
+    };
+    const openMetricsTab = async () => {
+      await flushPromises();
+      await wrapper.find('[data-test="service-graph-node-panel-tab-metrics"]').trigger("click");
+      await flushPromises();
+    };
+
+    it("falls back to the service's stored location", async () => {
+      latestSpanReturns(async () => []);
+      getServicesListMock.mockResolvedValue({ data: [frontendRow] });
+      wrapper = mountPanel();
+      await viewRelatedLogs();
+
+      expect(vi.mocked(correlateStreams).mock.calls.at(-1)?.[1]).toMatchObject({
+        available_dimensions: { service: "frontend", "k8s-namespace": "shop" },
+        source_dimensions: { service: "frontend", "k8s-namespace": "shop" },
+        resolve_from_source: true,
+      });
+    });
+
+    it("says the identity is missing when there is no span and no stored row", async () => {
+      latestSpanReturns(async () => []);
+      getServicesListMock.mockResolvedValue({ data: [] });
+      wrapper = mountPanel();
+      await viewRelatedLogs();
+
+      expect(correlateStreams).not.toHaveBeenCalled();
+      expect(toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message:
+            "No span in the selected time range and no discovered location for this service, so its related data can't be found.",
+        }),
+      );
+    });
+
+    it("shows the missing identity on the metrics tab", async () => {
+      latestSpanReturns(async () => []);
+      getServicesListMock.mockResolvedValue({ data: [] });
+      wrapper = mountPanel();
+      await openMetricsTab();
+
+      expect(wrapper.find('[data-test="service-graph-side-panel-metrics-empty"]').text()).toContain(
+        "No span in the selected time range and no discovered location",
+      );
+    });
+
+    it("shows a failed span read as an error on the metrics tab", async () => {
+      latestSpanReturns(spanFails);
+      getServicesListMock.mockResolvedValue({ data: [frontendRow] });
+      wrapper = mountPanel();
+      await openMetricsTab();
+
+      expect(correlateStreams).not.toHaveBeenCalled();
+      expect(
+        wrapper.find('[data-test="service-graph-side-panel-metrics-error"]').attributes("role"),
+      ).toBe("alert");
+    });
+
+    it("shows a failed span read as an error on View Related Logs", async () => {
+      latestSpanReturns(spanFails);
+      wrapper = mountPanel();
+      await viewRelatedLogs();
+
+      expect(toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          variant: "error",
+          message: "Couldn't read this service's latest span.",
+        }),
+      );
+    });
+
+    it("keeps the bare name for an inferred dependency and is not blocked by a span failure", async () => {
+      latestSpanReturns(spanFails);
+      wrapper = mountPanel({
+        selectedNode: {
+          ...baseNode,
+          id: "valkey-cart",
+          name: "valkey-cart",
+          service_type: "cache",
+        },
+      });
+      await viewRelatedLogs();
+
+      expect(vi.mocked(correlateStreams).mock.calls.at(-1)?.[1]).toEqual({
+        source_stream: "default",
+        source_type: "traces",
+        available_dimensions: { service: "valkey-cart" },
+      });
+    });
+
+    it("still reads the span for an inferred dependency when the org requires a service", async () => {
+      getIdentityConfigMock.mockResolvedValue(requiredServiceConfig);
+      latestSpanReturns(async () => []);
+      wrapper = mountPanel({
+        selectedNode: {
+          ...baseNode,
+          id: "valkey-cart",
+          name: "valkey-cart",
+          service_type: "cache",
+        },
+      });
+      vi.mocked(streamTraceRows).mockClear();
+      await viewRelatedLogs();
+
+      const sqls = vi.mocked(streamTraceRows).mock.calls.map(([request]) => request.sql);
+      expect(sqls.some((sql) => sql.startsWith("SELECT * FROM"))).toBe(true);
+    });
+
+    it.each([
+      ["no span", async () => []],
+      ["a failed span read", spanFails],
+    ])("keeps the bare service name with %s when the org requires a service", async (_, span) => {
+      getIdentityConfigMock.mockResolvedValue(requiredServiceConfig);
+      latestSpanReturns(span as () => Promise<any[]>);
+      getServicesListMock.mockResolvedValue({ data: [frontendRow] });
+      wrapper = mountPanel();
+      await viewRelatedLogs();
+
+      expect(vi.mocked(correlateStreams).mock.calls.at(-1)?.[1]).toEqual({
+        source_stream: "default",
+        source_type: "traces",
+        available_dimensions: { service: "frontend" },
+        source_dimensions: { service: "frontend" },
+        resolve_from_source: true,
+        start_time: baseTimeRange.startTime,
+        end_time: baseTimeRange.endTime,
+      });
     });
   });
 

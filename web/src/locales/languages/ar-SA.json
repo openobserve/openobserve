@@ -18726,6 +18726,8 @@
       "durationRange": "المدة: {start} – {end}",
       "statusError": "الحالة: خطأ",
       "noCorrelatedStreams": "لم يتم العثور على تدفقات مرتبطة.",
+      "serviceIdentityMissing": "لا يوجد امتداد في النطاق الزمني المحدد ولا يوجد موقع مكتشف لهذه الخدمة، لذلك لا يمكن العثور على بياناتها المرتبطة.",
+      "latestSpanFailed": "تعذّر قراءة أحدث امتداد لهذه الخدمة.",
       "enterpriseFeature": "اكتشاف الخدمة هو ميزة مؤسسية.",
       "failedToLoadStreams": "فشل في تحميل تدفقات الخدمة.",
       "errors": "الأخطاء",
