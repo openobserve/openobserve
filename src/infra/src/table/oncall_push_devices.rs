@@ -18,7 +18,7 @@
 use config::meta::oncall::PushDevice;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    TransactionTrait,
+    TransactionTrait, sea_query::Expr,
 };
 
 use super::entity::oncall_push_devices;
@@ -54,6 +54,27 @@ pub async fn delete_install(
 /// Writes the caller's own registration, replacing its install's row under another id. [strong]
 pub async fn upsert_own(device: &PushDevice) -> Result<(), errors::Error> {
     put_replica_in(get_orm_client_rw().await, device).await
+}
+
+/// Disables the install row still holding `push_token`; `false` when there is none. [strong]
+pub async fn disable(
+    org_id: &str,
+    user_email: &str,
+    install_id: &str,
+    push_token: &str,
+    reason: &str,
+    now: i64,
+) -> Result<bool, errors::Error> {
+    disable_in(
+        get_orm_client_rw().await,
+        org_id,
+        user_email,
+        install_id,
+        push_token,
+        reason,
+        now,
+    )
+    .await
 }
 
 /// Deletes `user_email`'s rows in `org_id`; returns their install ids, oldest first. [strong]
@@ -102,6 +123,31 @@ async fn delete_in<C: ConnectionTrait>(
         .exec(conn)
         .await?;
     Ok(deleted.rows_affected > 0)
+}
+
+async fn disable_in<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    user_email: &str,
+    install_id: &str,
+    push_token: &str,
+    reason: &str,
+    now: i64,
+) -> Result<bool, errors::Error> {
+    let updated = oncall_push_devices::Entity::update_many()
+        .col_expr(oncall_push_devices::Column::Enabled, Expr::value(false))
+        .col_expr(
+            oncall_push_devices::Column::DisabledReason,
+            Expr::value(reason),
+        )
+        .col_expr(oncall_push_devices::Column::UpdatedAt, Expr::value(now))
+        .filter(oncall_push_devices::Column::OrgId.eq(org_id))
+        .filter(oncall_push_devices::Column::UserEmail.eq(user_email.to_lowercase()))
+        .filter(oncall_push_devices::Column::InstallId.eq(install_id))
+        .filter(oncall_push_devices::Column::PushToken.eq(push_token))
+        .exec(conn)
+        .await?;
+    Ok(updated.rows_affected > 0)
 }
 
 async fn delete_install_in<C: TransactionTrait>(
@@ -424,6 +470,92 @@ mod tests {
         assert_eq!(
             list_for_in(&db, "acme", "ana@o2.ai").await.unwrap(),
             vec![old]
+        );
+    }
+
+    /// A3-R8: a dead token disables only that person's install in that org, with its reason.
+    #[tokio::test]
+    async fn test_disable_marks_only_the_named_install_and_keeps_the_row() {
+        let db = db().await;
+        for d in [
+            device("d_1", "acme", "ana@o2.ai", "i_1"),
+            device("d_2", "acme", "ana@o2.ai", "i_2"),
+            device("d_3", "beta", "ana@o2.ai", "i_1"),
+        ] {
+            put_replica_in(&db, &d).await.unwrap();
+        }
+
+        assert!(
+            disable_in(&db, "acme", "Ana@o2.ai", "i_1", "tok", "app_removed", 9)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !disable_in(&db, "acme", "bo@o2.ai", "i_1", "tok", "app_removed", 9)
+                .await
+                .unwrap(),
+            "another person's install disables nothing"
+        );
+
+        let acme = list_for_in(&db, "acme", "ana@o2.ai").await.unwrap();
+        let disabled = PushDevice {
+            enabled: false,
+            disabled_reason: Some("app_removed".into()),
+            updated_at: 9,
+            ..device("d_1", "acme", "ana@o2.ai", "i_1")
+        };
+        assert_eq!(
+            acme,
+            vec![disabled, device("d_2", "acme", "ana@o2.ai", "i_2")]
+        );
+        assert_eq!(
+            list_for_in(&db, "beta", "ana@o2.ai").await.unwrap(),
+            vec![device("d_3", "beta", "ana@o2.ai", "i_1")]
+        );
+    }
+
+    /// R1-1: a token rotated since the send leaves the re-registered row alone.
+    #[tokio::test]
+    async fn test_disable_leaves_a_row_whose_token_was_rotated() {
+        let db = db().await;
+        let rotated = PushDevice {
+            push_token: "tok-new".into(),
+            ..device("d_1", "acme", "ana@o2.ai", "i_1")
+        };
+        put_replica_in(&db, &rotated).await.unwrap();
+
+        assert!(
+            !disable_in(&db, "acme", "ana@o2.ai", "i_1", "tok", "app_removed", 9)
+                .await
+                .unwrap()
+        );
+
+        assert_eq!(
+            list_for_in(&db, "acme", "ana@o2.ai").await.unwrap(),
+            vec![rotated]
+        );
+    }
+
+    /// [strong] tag: a failed disable leaves the row as it was.
+    #[tokio::test]
+    async fn test_a_failed_disable_changes_nothing() {
+        let db = db().await;
+        let row = device("d_1", "acme", "ana@o2.ai", "i_1");
+        put_replica_in(&db, &row).await.unwrap();
+        db.execute(sea_orm::Statement::from_string(
+            db.get_database_backend(),
+            "CREATE TRIGGER fail_update BEFORE UPDATE ON oncall_push_devices \
+             BEGIN SELECT RAISE(ABORT, 'forced'); END",
+        ))
+        .await
+        .unwrap();
+
+        let disabled = disable_in(&db, "acme", "ana@o2.ai", "i_1", "tok", "app_removed", 9).await;
+
+        assert!(disabled.is_err());
+        assert_eq!(
+            list_for_in(&db, "acme", "ana@o2.ai").await.unwrap(),
+            vec![row]
         );
     }
 

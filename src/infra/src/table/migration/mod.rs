@@ -333,6 +333,7 @@ mod m20261231_000011_create_mobile_pairing_codes;
 mod m20261231_000012_create_mobile_sessions;
 mod m20261231_000013_add_mobile_sessions_prev_refresh_index;
 mod m20261231_000014_create_push_relay_registration;
+mod m20261231_000015_add_devices_to_oncall_response_events;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1121,6 +1122,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000012_create_mobile_sessions::Migration),
             Box::new(m20261231_000013_add_mobile_sessions_prev_refresh_index::Migration),
             Box::new(m20261231_000014_create_push_relay_registration::Migration),
+            Box::new(m20261231_000015_add_devices_to_oncall_response_events::Migration),
         ]
     }
 }
@@ -1309,6 +1311,10 @@ mod tests {
             "m20261231_000013_add_mobile_sessions_prev_refresh_index",
         ),
         (199, "m20261231_000014_create_push_relay_registration"),
+        (
+            200,
+            "m20261231_000015_add_devices_to_oncall_response_events",
+        ),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1718,6 +1724,10 @@ mod tests {
             (
                 "m20260730_000002_create_incident_integrations",
                 "m20261226_000001_add_oncall_team_to_incident_integrations",
+            ),
+            (
+                "m20261214_000001_templates_columns_to_text",
+                "m20261231_000015_add_devices_to_oncall_response_events",
             ),
         ] {
             assert!(
