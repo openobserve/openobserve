@@ -18726,6 +18726,8 @@
       "durationRange": "Durée : {start} – {end}",
       "statusError": "Statut : Erreur",
       "noCorrelatedStreams": "Aucun flux corrélé trouvé.",
+      "serviceIdentityMissing": "Aucun span dans la plage temporelle sélectionnée et aucun emplacement découvert pour ce service : impossible de trouver ses données associées.",
+      "latestSpanFailed": "Impossible de lire le dernier span de ce service.",
       "enterpriseFeature": "La découverte de services est réservée à l'édition Enterprise.",
       "failedToLoadStreams": "Échec du chargement des flux de service.",
       "errors": "Erreurs",

@@ -18726,6 +18726,8 @@
       "durationRange": "기간: {start} – {end}",
       "statusError": "상태: 오류",
       "noCorrelatedStreams": "연관된 스트림을 찾을 수 없습니다.",
+      "serviceIdentityMissing": "선택한 시간 범위에 스팬이 없고 이 서비스의 검색된 위치도 없어서 관련 데이터를 찾을 수 없습니다.",
+      "latestSpanFailed": "이 서비스의 최신 스팬을 읽을 수 없습니다.",
       "enterpriseFeature": "서비스 검색은 엔터프라이즈 기능입니다.",
       "failedToLoadStreams": "서비스 스트림을 불러오지 못했습니다.",
       "errors": "오류",

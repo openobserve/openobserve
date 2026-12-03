@@ -18726,6 +18726,8 @@
       "durationRange": "持续时间：{start} – {end}",
       "statusError": "状态：错误",
       "noCorrelatedStreams": "未找到相关流。",
+      "serviceIdentityMissing": "所选时间范围内没有 Span，且未发现此服务的位置，因此无法找到其相关数据。",
+      "latestSpanFailed": "无法读取此服务的最新 Span。",
       "enterpriseFeature": "服务发现是企业版功能。",
       "failedToLoadStreams": "加载服务流失败。",
       "errors": "错误",

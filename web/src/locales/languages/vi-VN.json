@@ -18726,6 +18726,8 @@
       "durationRange": "Thời lượng: {start} – {end}",
       "statusError": "Trạng thái: Lỗi",
       "noCorrelatedStreams": "Không tìm thấy stream tương quan nào.",
+      "serviceIdentityMissing": "Không có span nào trong khoảng thời gian đã chọn và không tìm thấy vị trí nào cho dịch vụ này, nên không thể tìm thấy dữ liệu liên quan của dịch vụ.",
+      "latestSpanFailed": "Không thể đọc span mới nhất của dịch vụ này.",
       "enterpriseFeature": "Khám phá dịch vụ là tính năng doanh nghiệp.",
       "failedToLoadStreams": "Không thể tải stream dịch vụ.",
       "errors": "Lỗi",

@@ -18724,6 +18724,8 @@
       "durationRange": "Duration: {start} – {end}",
       "statusError": "Status: Error",
       "noCorrelatedStreams": "No correlated streams found.",
+      "serviceIdentityMissing": "ไม่พบสแปนในช่วงเวลาที่เลือกและไม่พบตำแหน่งที่ค้นพบสำหรับบริการนี้ จึงไม่สามารถค้นหาข้อมูลที่เกี่ยวข้องได้",
+      "latestSpanFailed": "ไม่สามารถอ่านสแปนล่าสุดของบริการนี้ได้",
       "enterpriseFeature": "Service Discovery is an enterprise feature.",
       "failedToLoadStreams": "Failed to load service streams.",
       "errors": "Errors",
