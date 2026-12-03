@@ -1519,11 +1519,12 @@ mod tests {
     #[tokio::test]
     async fn no_resolved_session_forwards_its_inner_credential() {
         let live = config::utils::time::now_micros() + 3_600_000_000;
+        let assumed = super::build_basic_auth_header("sa@example.com", "test-only");
         // Every kind of row a session can hold: native, assumed service account, stored bearer,
         // raw.
         let sessions = [
             ("fwd-kind-native", "Native kind@example.com"),
-            ("fwd-kind-assumed", "Basic c2FAYWNtZS5pbzpzZWNyZXQ="),
+            ("fwd-kind-assumed", assumed.as_str()),
             ("fwd-kind-bearer", "Bearer inner.idp.token"),
             ("fwd-kind-raw", "eyJraw.jwt.sig"),
         ];

@@ -7374,13 +7374,14 @@ mod tests {
     async fn a_sign_in_whose_credential_stays_here_is_refused_before_any_relay() {
         let live = config::utils::time::now_micros() + 3_600_000_000;
         let now = config::utils::time::now_micros();
-        db::session::cache_session("relay-assumed", "Basic c2FAYWNtZS5pbzpwdw==", live, now);
+        let inner = openobserve_core::auth::build_basic_auth_header("sa@example.com", "test-only");
+        db::session::cache_session("relay-assumed", &inner, live, now);
         for authorization in [
-            "session relay-assumed",
-            "Bearer o2sess_relay-assumed",
-            "Session::relay-assumed::Basic c2FAYWNtZS5pbzpwdw==",
+            "session relay-assumed".to_string(),
+            "Bearer o2sess_relay-assumed".to_string(),
+            format!("Session::relay-assumed::{inner}"),
         ] {
-            let Err(refused) = forwardable_auth(&signed_in(authorization)).await else {
+            let Err(refused) = forwardable_auth(&signed_in(&authorization)).await else {
                 panic!("{authorization} must not be forwarded");
             };
             assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{authorization}");
