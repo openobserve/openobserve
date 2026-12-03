@@ -34,6 +34,8 @@ interface Options {
   /** When true, all example queries containing match_all() are omitted (e.g. traces page). */
   excludeMatchAll?: boolean;
   freeText?: boolean;
+  /** Whether the placeholder is on screen; each time it turns true the examples are typed again. */
+  enabled?: Ref<boolean>;
 }
 
 const SYSTEM_FIELDS = new Set(["_timestamp", "_all", "_stream"]);
@@ -184,6 +186,7 @@ export function useQueryPlaceholder(
     eraseSpeedMs: options.eraseSpeedMs ?? 22,
     holdMs: options.holdMs ?? 2000,
     initialDelayMs: options.initialDelayMs ?? 400,
+    enabled: options.enabled,
   });
 
   return { placeholder, examples };
