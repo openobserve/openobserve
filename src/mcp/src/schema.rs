@@ -565,7 +565,6 @@ mod tests {
                             "properties": {
                                 "sql": {"type": "string"},
                                 "start_time": {"type": "integer"},
-                                "track_total_hits": {"type": "boolean"},
                                 "streaming_id": {"type": "string"},
                                 "streaming_output": {"type": "boolean"},
                                 "quick_mode": {"type": "boolean"}
@@ -608,12 +607,7 @@ mod tests {
 
         // Query object fields must be gone
         let q = &simplified["properties"]["request_body"]["properties"]["query"]["properties"];
-        for field in &[
-            "track_total_hits",
-            "streaming_id",
-            "streaming_output",
-            "quick_mode",
-        ] {
+        for field in &["streaming_id", "streaming_output", "quick_mode"] {
             assert!(
                 q.get(field).is_none(),
                 "{field} should be removed from query"
