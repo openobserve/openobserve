@@ -29,7 +29,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     icon="table-chart"
     bleed
     :scroll="false"
+    overflow-first
   >
+    <template #actions-overflow>
+      <OButton variant="outline" size="sm" data-test="ai-datasets-import-btn" @click="openImport">
+        {{ t("aiObservability.datasets.importButton") }}
+      </OButton>
+    </template>
     <template #actions>
       <OButton variant="primary" size="sm" data-test="ai-datasets-new-btn" @click="openCreate">
         {{ t("aiObservability.datasets.newButton") }}
@@ -207,10 +213,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :title="
         editingId
           ? t('aiObservability.datasets.editTitle')
-          : t('aiObservability.datasets.create.title')
+          : importMode
+            ? t('aiObservability.datasets.import.title')
+            : t('aiObservability.datasets.create.title')
       "
       form-id="new-dataset-form"
-      :primary-button-label="t('common.save')"
+      :primary-button-label="
+        importMode ? t('aiObservability.datasets.import.submit') : t('common.save')
+      "
       :secondary-button-label="t('common.cancel')"
       :primary-button-loading="isSubmitting"
       data-test="ai-datasets-create-drawer"
@@ -218,6 +228,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <OForm id="new-dataset-form" :form="form">
         <div class="flex flex-col gap-4">
+          <OFormFile
+            v-if="importMode"
+            name="file"
+            :label="t('aiObservability.datasets.detail.csvImport.fileLabel')"
+            :help-text="t('aiObservability.datasets.detail.csvImport.help')"
+            :max-size="DATASET_IMPORT_MAX_FILE_SIZE"
+            accept=".csv,text/csv"
+            required
+            data-test="ai-datasets-import-file"
+          />
           <OFormInput
             name="name"
             :label="t('aiObservability.datasets.create.nameLabel')"
@@ -267,9 +287,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { useQuery } from "@tanstack/vue-query";
-import { llmDatasetsQuery } from "@/services/llm-datasets.service.queries";
-import { computed, onMounted, ref } from "vue";
+import { useMutation, useQuery } from "@tanstack/vue-query";
+import {
+  importDatasetItemsMutation,
+  llmDatasetsQuery,
+} from "@/services/llm-datasets.service.queries";
+import { computed, onMounted, ref, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
@@ -297,7 +320,11 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { forbiddenState } from "@/utils/featureGate";
 import { useNumberedRows } from "@/enterprise/components/onlineEvals/composables/useNumberedRows";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
-import llmDatasetsService, { type LlmDataset } from "@/services/llm-datasets.service";
+import OFormFile from "@/lib/forms/File/OFormFile.vue";
+import llmDatasetsService, {
+  DATASET_IMPORT_MAX_FILE_SIZE,
+  type LlmDataset,
+} from "@/services/llm-datasets.service";
 
 defineOptions({ name: "AIDatasetsPage" });
 
@@ -457,14 +484,15 @@ async function refresh(force = true) {
 }
 
 // ── Create / Edit drawer (useOForm + Zod — same shell as the Queues create drawer) ──
-// One drawer serves both: `editingId` (null = create) decides the mode. Every
-// field is a name-bound OForm* input, so no setFieldValue bridge is needed.
+// One drawer serves both: `editingId` (null = create) decides the mode.
 const createOpen = ref(false);
 const editingId = ref<string | null>(null);
+// Import is create plus a CSV, so a dataset and its items arrive in one step.
+const importMode = ref(false);
 
 const form = useOForm<DatasetForm>({
   defaultValues: datasetFormDefaults(),
-  schema: makeDatasetFormSchema(t),
+  schema: makeDatasetFormSchema(t, () => importMode.value),
   onSubmit: save,
 });
 const isSubmitting = form.useStore((s: any) => s.isSubmitting as boolean);
@@ -474,17 +502,60 @@ const isSubmitting = form.useStore((s: any) => s.isSubmitting as boolean);
 // after an edit would reopen the drawer pre-filled with that row.
 function openCreate() {
   editingId.value = null;
+  importMode.value = false;
+  suggestedName = "";
   form.reset(datasetFormDefaults());
   createOpen.value = true;
 }
 
 function openEdit(row: LlmDataset) {
   editingId.value = row.id;
-  form.reset({ name: row.name, description: row.description ?? "", tags: [...row.tags] });
+  importMode.value = false;
+  form.reset({
+    name: row.name,
+    description: row.description ?? "",
+    tags: [...row.tags],
+    file: null,
+  });
   createOpen.value = true;
 }
 
-// Runs only after the Zod schema passes (name required).
+function openImport() {
+  openCreate();
+  importMode.value = true;
+}
+
+// The file name is the likeliest dataset name, but a name the user typed wins.
+const pickedFile = form.useStore((s: any) => s.values.file as File | null);
+let suggestedName = "";
+watch(pickedFile, (file) => {
+  const name = form.getFieldValue("name").trim();
+  if (!file || (name && name !== suggestedName)) return;
+  suggestedName = file.name.replace(/\.csv$/i, "");
+  form.setFieldValue("name", suggestedName);
+});
+
+const importItems = useMutation(() => importDatasetItemsMutation(orgId.value));
+
+// The dataset exists by the time the upload runs, so a rejected CSV is reported as
+// its own failure, not as "failed to create"; the detail page's Import Items retries it.
+async function importCsvInto(datasetId: string, file: File) {
+  try {
+    const result = await importItems.mutateAsync({ datasetId, file });
+    toast({
+      variant: "success",
+      message: t("aiObservability.datasets.detail.csvImport.success", {
+        filename: result.filename,
+        imported: result.importedCount,
+        skipped: result.skippedCount,
+      }),
+    });
+  } catch {
+    toast({ variant: "error", message: t("aiObservability.datasets.import.itemsError") });
+  }
+}
+
+// Runs only after the Zod schema passes (name required; a file too when importing).
 async function save(values: DatasetForm) {
   if (!orgId.value) return;
   const payload = {
@@ -497,7 +568,14 @@ async function save(values: DatasetForm) {
       await llmDatasetsService.update(orgId.value, editingId.value, payload);
       toast({ variant: "success", message: t("aiObservability.datasets.editSuccess") });
     } else {
-      await llmDatasetsService.create(orgId.value, payload);
+      const created = await llmDatasetsService.create(orgId.value, payload);
+      if (values.file) {
+        await importCsvInto(created.id, values.file);
+        createOpen.value = false;
+        await refresh();
+        openDetail(created);
+        return;
+      }
       toast({ variant: "success", message: t("aiObservability.datasets.create.success") });
     }
     createOpen.value = false;

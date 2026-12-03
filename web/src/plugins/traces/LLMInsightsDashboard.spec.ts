@@ -569,6 +569,147 @@ describe("LLMInsightsDashboard — onUnmounted", () => {
   });
 });
 
+describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
+  const originalIsEnterprise = config.isEnterprise;
+  // Vue Test Utils omits the script-setup members from its public-instance type.
+  type ExposedVm = {
+    refresh: () => Promise<void>;
+    cancel: () => void;
+    lastRunAt: number | null;
+    compareMode: boolean;
+  };
+
+  beforeEach(() => {
+    // Like the real cancelAll: it ends the KPI load and the P95 one.
+    mockCancelAll.mockImplementation(() => {
+      mockLoading.value = false;
+      mockP95Loading.value = false;
+    });
+  });
+
+  afterEach(() => {
+    mockCancelAll.mockReset();
+    config.isEnterprise = originalIsEnterprise;
+  });
+
+  /** Mounts with a load in flight: the summary still out, or landed with only P95 out. */
+  async function mountMidLoad(summaryOut: boolean) {
+    // A cancelled load resolves to null, which the default mock's return type leaves out.
+    const kpiFetch = Promise.withResolvers<null>();
+    mockFetchAll.mockImplementationOnce(() => {
+      mockLoading.value = summaryOut;
+      mockP95Loading.value = true;
+      return kpiFetch.promise as never;
+    });
+    const wrapper = mountDashboard();
+    const vm = wrapper.vm as unknown as ExposedVm;
+    const pending = vm.refresh();
+    await flushPromises();
+    async function cancel() {
+      vm.cancel();
+      // The real cancelAll settles the cancelled queries, so the load returns.
+      kpiFetch.resolve(null);
+      await pending;
+      await flushPromises();
+    }
+    return { wrapper, vm, cancel };
+  }
+
+  it("shows a cancelled state, not a skeleton, stamps no run, and loads again on the next refresh", async () => {
+    const { wrapper, vm, cancel } = await mountMidLoad(true);
+    expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(true);
+
+    await cancel();
+
+    expect(vm.lastRunAt).toBeNull();
+    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="llm-insights-skeleton"]').exists()).toBe(false);
+    // Unmounted, which stops the panels' own queries.
+    expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(false);
+
+    mockFetchAll.mockClear();
+    await vm.refresh();
+    await flushPromises();
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(true);
+  });
+
+  it("keeps the dashboard and reads P95 as unavailable when only the P95 query was still out", async () => {
+    // A window with requests, so the tiles render rather than the empty state.
+    mockKpi.value = {
+      ...mockKpi.value,
+      requestCount: 10,
+      traceCount: 5,
+      p95DurationMicros: 2_000_000,
+    };
+    mockHasLoadedOnce.value = true;
+    const { wrapper, cancel } = await mountMidLoad(false);
+    const p95Value = "[data-test='llm-insights-kpi-p95'] [data-test='llm-insights-kpi-value']";
+    // Still out: the tile is a skeleton, with no value.
+    expect(wrapper.find(p95Value).exists()).toBe(false);
+
+    await cancel();
+
+    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(false);
+    expect(wrapper.find(p95Value).text()).toBe("—");
+    // Mounted once: a remount would have cancelled the panels' own queries.
+    expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(true);
+    expect(panelMounts).toEqual(["default"]);
+  });
+
+  it("shows the dashboard, not a cancelled state, on leaving a compare that was cancelled", async () => {
+    const wrapper = mountDashboard();
+    const vm = wrapper.vm as unknown as ExposedVm;
+    await vm.refresh();
+    await flushPromises();
+    vm.compareMode = true;
+    await flushPromises();
+    expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(false);
+
+    vm.cancel();
+    await wrapper.find('[data-test="llm-insights-compare-exit"]').trigger("click");
+
+    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(true);
+  });
+
+  it("loads again from the cancelled state's own Refresh", async () => {
+    const { wrapper, cancel } = await mountMidLoad(true);
+    await cancel();
+    mockFetchAll.mockClear();
+
+    await wrapper.find('[data-test="o2-empty-state-action-refresh"]').trigger("click");
+    await flushPromises();
+
+    expect(mockFetchAll).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(true);
+  });
+
+  it("starts no query when cancelled while the agents list is still loading", async () => {
+    config.isEnterprise = "true";
+    // No explicit mode: the load waits for the agents list to pick one.
+    delete mockRouteQuery.type;
+    const agentsResult = Promise.withResolvers<{ agents: GenAiAgentListItem[] }>();
+    mockListAgents.mockReturnValue(agentsResult.promise);
+    const wrapper = mountDashboard();
+    const vm = wrapper.vm as unknown as ExposedVm;
+    const pending = vm.refresh();
+    await flushPromises();
+    expect(wrapper.find('[data-test="llm-insights-skeleton"]').exists()).toBe(true);
+
+    vm.cancel();
+    agentsResult.resolve({ agents: [agentAt("omp", "s1", "production", "1")] });
+    await pending;
+    await flushPromises();
+
+    expect(mockFetchAll).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="llm-insights-skeleton"]').exists()).toBe(false);
+  });
+});
+
 describe("LLMInsightsDashboard — onViewTrace", () => {
   it("opens the trace drawer with the current window, without leaving the page", async () => {
     const wrapper = mountDashboard();
