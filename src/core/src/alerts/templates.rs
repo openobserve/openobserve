@@ -59,19 +59,6 @@ pub(crate) fn resolve_kind(
     }
 }
 
-// Only root may reach a shared `default` template through another org's path.
-pub(crate) fn write_org(
-    path_org: &str,
-    existing_org: &str,
-    is_root: bool,
-) -> Result<String, TemplateError> {
-    if existing_org == path_org || is_root {
-        Ok(existing_org.to_string())
-    } else {
-        Err(TemplateError::NotFound)
-    }
-}
-
 /// The org a saved template's ownership tuple names, which org deletion looks up.
 pub(crate) fn ownership_of(saved: &Template) -> (&str, Authz) {
     (&saved.org_id, Authz::new(&saved.name))
@@ -165,21 +152,13 @@ pub async fn save(
         }
     }
 
-    let existing = match db::alerts::templates::get(&template.org_id, &template.name).await {
-        Ok(existing) => {
-            if create {
-                return Err(TemplateError::AlreadyExists);
-            }
-            template.org_id = write_org(&template.org_id, &existing.org_id, is_root)?;
-            Some(existing)
-        }
-        Err(_) => {
-            if !create {
-                return Err(TemplateError::NotFound);
-            }
-            None
-        }
-    };
+    // A write reaches only the path org's own row; a shared system row is edited from `default`.
+    let existing = db::alerts::templates::own_row(&template.org_id, &template.name).await?;
+    match (&existing, create) {
+        (Some(_), true) => return Err(TemplateError::AlreadyExists),
+        (None, false) => return Err(TemplateError::NotFound),
+        _ => {}
+    }
 
     let existing_kind = existing.as_ref().map(|e| e.kind);
     template.kind = resolve_kind(requested_kind, existing_kind, create);
@@ -196,7 +175,7 @@ pub async fn save(
         None => requested_applies_to.unwrap_or_default(),
     };
     if let Some(existing) = &existing {
-        check_narrowing(existing, &template.applies_to, is_root).await?;
+        check_narrowing(existing, &template.applies_to).await?;
     }
 
     if template.kind == TemplateKind::Content {
@@ -282,14 +261,18 @@ pub async fn delete(org_id: &str, name: &str, is_root: bool) -> Result<(), Templ
     if (!is_root && is_reserved_template_name(name)) || is_compiled_default_name(name) {
         return Err(TemplateError::PrebuiltReadOnly(name.to_string()));
     }
-    let existing = db::alerts::templates::get(org_id, name).await?;
-    let owner = write_org(org_id, &existing.org_id, is_root)?;
-    let used = used_by(&owner, name).await?;
-    if let Some(by) = used.bindings_outside_caches(&owner, is_root) {
+    if db::alerts::templates::own_row(org_id, name)
+        .await?
+        .is_none()
+    {
+        return Err(TemplateError::NotFound);
+    }
+    let used = used_by(org_id, name).await?;
+    if let Some(by) = used.bindings_outside_caches() {
         return Err(TemplateError::DeleteWithBinding(by));
     }
-    let owners = owners_to_disown(&owner, name).await?;
-    db::alerts::templates::delete_as(&owner, name, is_root).await?;
+    let owners = owners_to_disown(org_id, name).await?;
+    db::alerts::templates::delete(org_id, name).await?;
     for owner in owners {
         remove_ownership(&owner, "templates", Authz::new(name)).await;
     }
@@ -327,112 +310,78 @@ pub(crate) fn dropped_kinds(
 async fn check_narrowing(
     existing: &Template,
     applies_to: &[NotificationKind],
-    is_root: bool,
 ) -> Result<(), TemplateError> {
     for kind in dropped_kinds(&existing.applies_to, applies_to) {
         let by = bindings_for(&existing.org_id, &existing.name, kind).await?;
         if !by.is_empty() {
             return Err(TemplateError::InUseForKind {
                 kind: kind.as_str().to_string(),
-                by: describe_bindings(&by, &existing.org_id, is_root),
+                by: by.join(", "),
             });
         }
     }
     Ok(())
 }
 
-/// One reference to a template: the org that holds it and how an error names it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Binding {
-    pub(crate) org: String,
-    pub(crate) label: String,
+/// Bindings of a system template of `default` sit in every org; any other template's in its own.
+fn binding_scope<'a>(org_id: &'a str, name: &str) -> Option<&'a str> {
+    (org_id != DEFAULT_ORG || !is_reserved_template_name(name)).then_some(org_id)
 }
 
-impl Binding {
-    fn new(org: String, label: String) -> Self {
-        Self { org, label }
-    }
-}
-
-/// Error text for `bindings`. A `default` template is shared, so its bindings can sit in other
-/// orgs. Only root, or a caller in the binding's own org, sees the name; the rest is a count.
-/// A non-root caller only reaches a template of its own org (`write_org`), so `caller_org` is
-/// the template's org.
-pub(crate) fn describe_bindings(bindings: &[Binding], caller_org: &str, is_root: bool) -> String {
-    let (shown, hidden): (Vec<&Binding>, Vec<&Binding>) = bindings
-        .iter()
-        .partition(|b| is_root || b.org == caller_org);
-    let mut parts: Vec<String> = shown.into_iter().map(|b| b.label.clone()).collect();
-    if !hidden.is_empty() {
-        parts.push(format!("{} in another organization", hidden.len()));
-    }
-    parts.join(", ")
-}
-
-/// A `default` template is shared, so its bindings are looked up in every org.
-fn binding_scope(org_id: &str) -> Option<&str> {
-    (org_id != DEFAULT_ORG).then_some(org_id)
-}
-
-/// Level 1 overrides of `kind` that name the template.
+/// Level 1 overrides of `kind` that name the template, as the error names them.
 pub(crate) async fn bindings_for(
     org_id: &str,
     name: &str,
     kind: NotificationKind,
-) -> Result<Vec<Binding>, TemplateError> {
+) -> Result<Vec<String>, TemplateError> {
     let mut by = Vec::new();
     match kind {
         NotificationKind::Anomaly => {
             let db_conn = infra::db::get_orm_client_ro().await;
-            for (org, config) in infra::table::anomaly_detection::config::names_using_template(
+            for (_, config) in infra::table::anomaly_detection::config::names_using_template(
                 db_conn,
-                binding_scope(org_id),
+                binding_scope(org_id, name),
                 name,
             )
             .await?
             {
-                by.push(Binding::new(org, format!("anomaly config '{config}'")));
+                by.push(format!("anomaly config '{config}'"));
             }
         }
         NotificationKind::Synthetics => {
             let db_conn = infra::db::get_orm_client_ro().await;
-            for (org, check) in infra::table::synthetics_checks::names_using_template(
+            for (_, check) in infra::table::synthetics_checks::names_using_template(
                 db_conn,
-                binding_scope(org_id),
+                binding_scope(org_id, name),
                 name,
             )
             .await?
             {
-                by.push(Binding::new(org, format!("synthetics check '{check}'")));
+                by.push(format!("synthetics check '{check}'"));
             }
         }
         NotificationKind::OnCall => {
-            for (org, team) in
-                infra::table::oncall_policies::teams_using_template(binding_scope(org_id), name)
-                    .await?
+            for (_, team) in infra::table::oncall_policies::teams_using_template(
+                binding_scope(org_id, name),
+                name,
+            )
+            .await?
             {
-                by.push(Binding::new(
-                    org,
-                    format!("on-call policy of team '{team}'"),
-                ));
+                by.push(format!("on-call policy of team '{team}'"));
             }
         }
         NotificationKind::Alert => {
             let (_, alerts) = db::alerts::templates::cached_references(org_id, name).await;
-            by.extend(
-                alerts
-                    .into_iter()
-                    .map(|(org, a)| Binding::new(org, format!("alert '{a}'"))),
-            );
+            by.extend(alerts.into_iter().map(|(_, a)| format!("alert '{a}'")));
             let db_conn = infra::db::get_orm_client_ro().await;
-            for (org, composite) in infra::table::alert_composites::names_using_template(
+            for (_, composite) in infra::table::alert_composites::names_using_template(
                 db_conn,
-                binding_scope(org_id),
+                binding_scope(org_id, name),
                 name,
             )
             .await?
             {
-                by.push(Binding::new(org, format!("composite alert '{composite}'")));
+                by.push(format!("composite alert '{composite}'"));
             }
         }
         _ => {}
@@ -450,52 +399,50 @@ pub struct UsedBy {
     pub on_call: usize,
     pub composites: usize,
     #[serde(skip)]
-    binding_names: Vec<Binding>,
+    binding_names: Vec<String>,
 }
 
 impl UsedBy {
     /// The references the cached delete guard does not see, as one message for the caller.
-    fn bindings_outside_caches(&self, caller_org: &str, is_root: bool) -> Option<String> {
-        (!self.binding_names.is_empty())
-            .then(|| describe_bindings(&self.binding_names, caller_org, is_root))
+    fn bindings_outside_caches(&self) -> Option<String> {
+        (!self.binding_names.is_empty()).then(|| self.binding_names.join(", "))
     }
 }
 
 pub async fn used_by(org_id: &str, name: &str) -> Result<UsedBy, TemplateError> {
     let (destinations, alerts) = db::alerts::templates::cached_references(org_id, name).await;
-    let anomaly_names: Vec<Binding> =
-        infra::table::anomaly_detection::config::names_using_template(
-            infra::db::get_orm_client_ro().await,
-            binding_scope(org_id),
-            name,
-        )
-        .await?
-        .into_iter()
-        .map(|(org, config)| Binding::new(org, format!("anomaly config '{config}'")))
-        .collect();
-    let synthetics_names: Vec<Binding> = infra::table::synthetics_checks::names_using_template(
+    let anomaly_names: Vec<String> = infra::table::anomaly_detection::config::names_using_template(
         infra::db::get_orm_client_ro().await,
-        binding_scope(org_id),
+        binding_scope(org_id, name),
         name,
     )
     .await?
     .into_iter()
-    .map(|(org, check)| Binding::new(org, format!("synthetics check '{check}'")))
+    .map(|(_, config)| format!("anomaly config '{config}'"))
     .collect();
-    let on_call_names: Vec<Binding> =
-        infra::table::oncall_policies::teams_using_template(binding_scope(org_id), name)
+    let synthetics_names: Vec<String> = infra::table::synthetics_checks::names_using_template(
+        infra::db::get_orm_client_ro().await,
+        binding_scope(org_id, name),
+        name,
+    )
+    .await?
+    .into_iter()
+    .map(|(_, check)| format!("synthetics check '{check}'"))
+    .collect();
+    let on_call_names: Vec<String> =
+        infra::table::oncall_policies::teams_using_template(binding_scope(org_id, name), name)
             .await?
             .into_iter()
-            .map(|(org, team)| Binding::new(org, format!("on-call policy of team '{team}'")))
+            .map(|(_, team)| format!("on-call policy of team '{team}'"))
             .collect();
-    let composite_names: Vec<Binding> = infra::table::alert_composites::names_using_template(
+    let composite_names: Vec<String> = infra::table::alert_composites::names_using_template(
         infra::db::get_orm_client_ro().await,
-        binding_scope(org_id),
+        binding_scope(org_id, name),
         name,
     )
     .await?
     .into_iter()
-    .map(|(org, composite)| Binding::new(org, format!("composite alert '{composite}'")))
+    .map(|(_, composite)| format!("composite alert '{composite}'"))
     .collect();
     Ok(UsedBy {
         destinations: destinations.len(),
@@ -516,18 +463,19 @@ pub async fn used_by(org_id: &str, name: &str) -> Result<UsedBy, TemplateError> 
 /// `used_by` for every template name of the org, aggregated once for the list (no query per row).
 /// Names without references are absent. `binding_names` stays empty: the list carries counts only.
 pub async fn all_used_by(org_id: &str) -> Result<HashMap<String, UsedBy>, TemplateError> {
-    let scope = binding_scope(org_id);
     let (destinations, alerts) = db::alerts::templates::cached_reference_counts(org_id).await;
-    let db_conn = infra::db::get_orm_client_ro().await;
-    let anomaly = infra::table::anomaly_detection::config::templates_in_use(db_conn, scope).await?;
-    let synthetics = infra::table::synthetics_checks::templates_in_use(db_conn, scope).await?;
-    let on_call = infra::table::oncall_policies::templates_in_use(scope).await?;
-    let composites = infra::table::alert_composites::templates_in_use(db_conn, scope).await?;
-    Ok(fold_used_by(
-        destinations,
-        alerts,
-        [anomaly, synthetics, on_call, composites],
-    ))
+    let mut rows = templates_in_use(Some(org_id)).await?;
+    if org_id == DEFAULT_ORG {
+        let everywhere = templates_in_use(None).await?;
+        for (own, all) in rows.iter_mut().zip(everywhere) {
+            own.retain(|name| !is_reserved_template_name(name));
+            own.extend(
+                all.into_iter()
+                    .filter(|name| is_reserved_template_name(name)),
+            );
+        }
+    }
+    Ok(fold_used_by(destinations, alerts, rows))
 }
 
 /// `used_by` for each listed template, in order. One aggregate per owner org, usually one or two.
@@ -829,6 +777,17 @@ pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
 }
 
 /// Owners whose template tuple a delete removes; a legacy tuple a live org shares stays.
+/// One template name per anomaly, synthetics, on-call and composite row in `scope`, in that order.
+async fn templates_in_use(scope: Option<&str>) -> Result<[Vec<String>; 4], TemplateError> {
+    let db_conn = infra::db::get_orm_client_ro().await;
+    Ok([
+        infra::table::anomaly_detection::config::templates_in_use(db_conn, scope).await?,
+        infra::table::synthetics_checks::templates_in_use(db_conn, scope).await?,
+        infra::table::oncall_policies::templates_in_use(scope).await?,
+        infra::table::alert_composites::templates_in_use(db_conn, scope).await?,
+    ])
+}
+
 async fn owners_to_disown(org_id: &str, name: &str) -> Result<Vec<String>, TemplateError> {
     let name = name.to_string();
     let mut owners =
@@ -1057,26 +1016,26 @@ mod tests {
             (
                 "org1".to_string(),
                 HashMap::from([
-                    ("shared".to_string(), used(1)),
+                    ("prebuilt_slack".to_string(), used(1)),
                     ("own".to_string(), used(2)),
                 ]),
             ),
             (
                 DEFAULT_ORG.to_string(),
-                HashMap::from([("shared".to_string(), used(7))]),
+                HashMap::from([("prebuilt_slack".to_string(), used(7))]),
             ),
         ]);
         let picked = pick_used_by(
             "org1",
             &[
-                tpl(DEFAULT_ORG, "shared"),
+                tpl(DEFAULT_ORG, "prebuilt_slack"),
                 tpl("org1", "own"),
                 tpl("org1", "unused"),
                 tpl("", "own"),
             ],
             &by_owner,
         );
-        // The default-org template takes the every-org count, not org1's.
+        // The default-org system template takes the every-org count, not org1's.
         assert_eq!(
             picked.iter().map(|u| u.anomaly).collect::<Vec<_>>(),
             vec![7, 2, 0, 2]
@@ -1086,13 +1045,14 @@ mod tests {
 
     #[test]
     fn usage_owner_is_the_template_org_as_get_template_uses() {
-        // A default-org template listed in org1 counts references in every org, as GET does.
+        // A default-org system template listed in org1 counts every org's references, as GET does.
         assert_eq!(usage_owner("org1", DEFAULT_ORG), DEFAULT_ORG);
         assert_eq!(usage_owner("org1", "org1"), "org1");
         // A row with no stored org falls back to the org of the request.
         assert_eq!(usage_owner("org1", ""), "org1");
-        assert_eq!(binding_scope(DEFAULT_ORG), None);
-        assert_eq!(binding_scope("org1"), Some("org1"));
+        assert_eq!(binding_scope(DEFAULT_ORG, "prebuilt_slack"), None);
+        assert_eq!(binding_scope(DEFAULT_ORG, "mine"), Some(DEFAULT_ORG));
+        assert_eq!(binding_scope("org1", "prebuilt_slack"), Some("org1"));
     }
 
     fn user(name: &str, kind: TemplateKind, applies_to: Vec<NotificationKind>) -> Template {
@@ -1295,54 +1255,12 @@ mod tests {
         let bound = bindings_for(&org, &name, NotificationKind::Alert)
             .await
             .unwrap();
-        assert_eq!(
-            bound,
-            vec![Binding::new(
-                org.clone(),
-                "composite alert 'the composite'".to_string()
-            )]
-        );
+        assert_eq!(bound, vec!["composite alert 'the composite'".to_string()]);
     }
 
-    #[test]
-    fn describe_bindings_names_only_what_the_caller_may_see() {
-        let labels = [
-            "anomaly config 'a'",
-            "synthetics check 'c'",
-            "on-call policy of team 't'",
-            "composite alert 'x'",
-            "alert 'y'",
-        ];
-        for label in labels {
-            let own = vec![Binding::new(DEFAULT_ORG.to_string(), label.to_string())];
-            let other = vec![Binding::new("acme".to_string(), label.to_string())];
-            // Same org and root see the name.
-            assert_eq!(describe_bindings(&own, DEFAULT_ORG, false), label);
-            assert_eq!(describe_bindings(&other, DEFAULT_ORG, true), label);
-            // A non-root caller of another org gets a count only.
-            assert_eq!(
-                describe_bindings(&other, DEFAULT_ORG, false),
-                "1 in another organization"
-            );
-        }
-        let mixed = vec![
-            Binding::new(DEFAULT_ORG.to_string(), "alert 'mine'".to_string()),
-            Binding::new("acme".to_string(), "alert 'theirs'".to_string()),
-            Binding::new("beta".to_string(), "alert 'more'".to_string()),
-        ];
-        assert_eq!(
-            describe_bindings(&mixed, DEFAULT_ORG, false),
-            "alert 'mine', 2 in another organization"
-        );
-        assert_eq!(
-            describe_bindings(&mixed, DEFAULT_ORG, true),
-            "alert 'mine', alert 'theirs', alert 'more'"
-        );
-    }
-
-    /// A non-root `default` admin must not read another org's binding names (B41).
+    /// Only a system template of `default` is bound from other orgs; a user template is not.
     #[tokio::test]
-    async fn test_a_shared_template_hides_another_orgs_binding_names() {
+    async fn test_a_default_user_template_is_not_bound_from_another_org() {
         use infra::table::entity::alert_composites;
         use sea_orm::ActiveValue::Set;
 
@@ -1350,7 +1268,11 @@ mod tests {
             return;
         }
         let suffix = config::utils::time::now_micros();
-        let (other, name) = (format!("t_b41_org_{suffix}"), format!("t_b41_{suffix}"));
+        let other = format!("t_b41_org_{suffix}");
+        let (name, system) = (
+            format!("t_b41_{suffix}"),
+            format!("o2_default_t_b41_{suffix}"),
+        );
         let template = Template {
             org_id: DEFAULT_ORG.to_string(),
             name: name.clone(),
@@ -1361,64 +1283,52 @@ mod tests {
         infra::table::templates::put(template.clone())
             .await
             .unwrap();
-        let composite = alert_composites::ActiveModel {
-            id: Set(format!("t_b41_id_{suffix}")),
-            org: Set(other.clone()),
-            folder_id: Set("default".to_string()),
-            name: Set("secret composite".to_string()),
-            description: Set(None),
-            expression: Set("true".to_string()),
-            warning_counts_as_firing: Set(false),
-            stale_child_policy: Set(0),
-            destinations: Set(serde_json::json!([])),
-            template: Set(Some(name.clone())),
-            context_attributes: Set(None),
-            enabled: Set(true),
-            silence_seconds: Set(0),
-            creates_incident: Set(false),
-            workflows: Set(serde_json::json!([])),
-            priority: Set(None),
-            tags: Set(None),
-            owner: Set(None),
-            last_edited_by: Set(None),
-            updated_at: Set(None),
-            evaluation_generation: Set(0),
-            pending_period_sec: Set(0),
-            incident_title_template: Set(None),
-        };
-        infra::table::alert_composites::create_with_children(
-            infra::db::get_orm_client_rw().await,
-            composite,
-            vec![],
-        )
-        .await
-        .unwrap();
+        for (id, bound) in [("user", &name), ("system", &system)] {
+            let composite = alert_composites::ActiveModel {
+                id: Set(format!("t_b41_{id}_{suffix}")),
+                org: Set(other.clone()),
+                folder_id: Set("default".to_string()),
+                name: Set(format!("{id} composite")),
+                description: Set(None),
+                expression: Set("true".to_string()),
+                warning_counts_as_firing: Set(false),
+                stale_child_policy: Set(0),
+                destinations: Set(serde_json::json!([])),
+                template: Set(Some(bound.clone())),
+                context_attributes: Set(None),
+                enabled: Set(true),
+                silence_seconds: Set(0),
+                creates_incident: Set(false),
+                workflows: Set(serde_json::json!([])),
+                priority: Set(None),
+                tags: Set(None),
+                owner: Set(None),
+                last_edited_by: Set(None),
+                updated_at: Set(None),
+                evaluation_generation: Set(0),
+                pending_period_sec: Set(0),
+                incident_title_template: Set(None),
+            };
+            infra::table::alert_composites::create_with_children(
+                infra::db::get_orm_client_rw().await,
+                composite,
+                vec![],
+            )
+            .await
+            .unwrap();
+        }
 
-        // Single and bulk delete both run `delete`.
-        let refused = delete(DEFAULT_ORG, &name, false).await;
-        assert!(
-            matches!(&refused, Err(TemplateError::DeleteWithBinding(by)) if by == "1 in another organization"),
-            "{refused:?}"
+        assert_eq!(
+            bindings_for(DEFAULT_ORG, &system, NotificationKind::Alert)
+                .await
+                .unwrap(),
+            vec!["composite alert 'system composite'".to_string()]
         );
-        let refused = delete(DEFAULT_ORG, &name, true).await;
         assert!(
-            matches!(&refused, Err(TemplateError::DeleteWithBinding(by)) if by.contains("secret composite")),
-            "{refused:?}"
-        );
-
-        // Narrowing `applies_to` off `alert`.
-        let narrowed = save(
-            &name,
-            template.clone(),
-            None,
-            Some(vec![NotificationKind::Incident]),
-            false,
-            false,
-        )
-        .await;
-        assert!(
-            matches!(&narrowed, Err(TemplateError::InUseForKind { by, .. }) if by == "1 in another organization"),
-            "{narrowed:?}"
+            bindings_for(DEFAULT_ORG, &name, NotificationKind::Alert)
+                .await
+                .unwrap()
+                .is_empty()
         );
         let narrowed = save(
             &name,
@@ -1426,13 +1336,12 @@ mod tests {
             None,
             Some(vec![NotificationKind::Incident]),
             false,
-            true,
+            false,
         )
         .await;
-        assert!(
-            matches!(&narrowed, Err(TemplateError::InUseForKind { by, .. }) if by.contains("secret composite")),
-            "{narrowed:?}"
-        );
+        assert!(narrowed.is_ok(), "{narrowed:?}");
+        let deleted = delete(DEFAULT_ORG, &name, false).await;
+        assert!(deleted.is_ok(), "{deleted:?}");
     }
 
     #[tokio::test]
@@ -1514,14 +1423,29 @@ mod tests {
         assert!(!should_apply_prebuilt(1, 2, true));
     }
 
-    #[test]
-    fn test_write_org_keeps_the_path_org_for_non_root() {
-        assert_eq!(write_org("acme", "acme", false).unwrap(), "acme");
-        assert!(matches!(
-            write_org("acme", DEFAULT_ORG, false),
-            Err(TemplateError::NotFound)
-        ));
-        assert_eq!(write_org("acme", DEFAULT_ORG, true).unwrap(), DEFAULT_ORG);
+    /// Root edits a shared system row only from `default`; another org's path never reaches it.
+    #[tokio::test]
+    async fn test_root_cannot_write_a_shared_system_template_through_another_org() {
+        let name = "prebuilt_slack";
+        let mut shared = config::prebuilt_loader::get_prebuilt_template("slack").unwrap();
+        shared.org_id = DEFAULT_ORG.to_string();
+        common::infra::config::ALERTS_TEMPLATES
+            .entry(format!("{DEFAULT_ORG}/{name}"))
+            .or_insert(shared.clone());
+        let mut via_other = shared;
+        via_other.org_id = "tpl_root_acme".to_string();
+        let err = save(name, via_other, None, None, false, true)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, TemplateError::NotFound), "{err}");
+        let err = delete("tpl_root_acme", name, true).await.unwrap_err();
+        assert!(matches!(err, TemplateError::NotFound), "{err}");
+        assert!(
+            db::alerts::templates::get("tpl_root_acme", name)
+                .await
+                .is_ok(),
+            "reads still resolve the shared row"
+        );
     }
 
     #[tokio::test]

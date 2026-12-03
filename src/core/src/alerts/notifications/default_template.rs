@@ -166,9 +166,7 @@ pub fn compiled_default_content() -> ContentSpec {
 
 /// The `prebuilt_*` family, `prebuilt_default`, `o2_default` and its prefix, and the retired names.
 pub fn is_reserved_template_name(name: &str) -> bool {
-    config::prebuilt_loader::is_prebuilt_template_name(name)
-        || infra::table::templates::is_reserved_default_name(name)
-        || infra::table::templates::RETIRED_DEFAULT_NAMES.contains(&name)
+    infra::table::templates::is_system_template_name(name)
 }
 
 /// Seed the read only DEFAULT_ORG copy of the compiled default under `should_apply_prebuilt`.

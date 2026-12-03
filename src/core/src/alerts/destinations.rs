@@ -1338,8 +1338,8 @@ async fn prepare_template(destination: &mut Destination) -> Result<(), Destinati
         }
     }
 
-    // The write stores null for a name it finds no row for, so refuse it here. The lookup falls
-    // back to the default org and follows renames; the canonical name is what the write resolves.
+    // The write fails on a name it finds no row for, so refuse it here with a clear error. The
+    // lookup reads the default org only for a system template and follows renames.
     if let Module::Alert {
         template: Some(template_name),
         ..
@@ -2359,7 +2359,7 @@ mod tests {
                         SecretErrorCode::StoreGateClosed,
                     );
                     assert!(
-                        table::templates::get_own(&f.org, "prebuilt_pagerduty")
+                        table::templates::get(&f.org, "prebuilt_pagerduty")
                             .await
                             .unwrap()
                             .is_none()
@@ -2761,7 +2761,7 @@ mod tests {
                         SecretErrorCode::StoreGateClosed,
                     );
                     assert!(
-                        infra::table::templates::get_own(&f.org, "prebuilt_pagerduty")
+                        infra::table::templates::get(&f.org, "prebuilt_pagerduty")
                             .await
                             .unwrap()
                             .is_none()
@@ -3891,12 +3891,13 @@ mod tests {
         }
     }
 
-    /// An unknown name is refused; a name only the default org holds still saves.
+    /// An unknown name and a user template of the default org are refused; a system template
+    /// of the default org still saves.
     #[tokio::test]
-    async fn test_save_refuses_an_unknown_template_and_keeps_the_default_org_fallback() {
+    async fn test_save_refuses_an_unknown_template_and_shares_only_system_templates() {
         meta_store().await;
         let org_id = "test_org_unknown_template";
-        let shared = "b22_shared_template";
+        let (user, system) = ("b22_shared_template", "o2_default_b22_shared_template");
         let _ = db::alerts::destinations::delete(org_id, "b22_typo").await;
         let _ = db::alerts::destinations::delete(org_id, "b22_shared").await;
 
@@ -3913,24 +3914,33 @@ mod tests {
         );
         assert_eq!(err.to_string(), "template 'no_such_t' does not exist");
 
-        infra::table::templates::put(Template {
-            org_id: config::DEFAULT_ORG.to_string(),
-            name: shared.to_string(),
-            body: "{}".to_string(),
-            template_type: config::meta::destinations::TemplateType::Http,
-            ..Default::default()
-        })
-        .await
-        .expect("default org template");
+        for name in [user, system] {
+            infra::table::templates::put(Template {
+                org_id: config::DEFAULT_ORG.to_string(),
+                name: name.to_string(),
+                body: "{}".to_string(),
+                template_type: config::meta::destinations::TemplateType::Http,
+                ..Default::default()
+            })
+            .await
+            .expect("default org template");
+        }
+        let err = save("b22_shared", sns_destination(org_id, "", Some(user)), true)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, DestinationError::UnknownTemplate(ref n) if n == user),
+            "{err:?}"
+        );
         let saved = save(
             "b22_shared",
-            sns_destination(org_id, "", Some(shared)),
+            sns_destination(org_id, "", Some(system)),
             true,
         )
         .await
-        .expect("default org fallback saves");
+        .expect("a system template of the default org saves");
         assert!(
-            matches!(&saved.module, Module::Alert { template: Some(t), .. } if t == shared),
+            matches!(&saved.module, Module::Alert { template: Some(t), .. } if t == system),
             "{saved:?}"
         );
         // Read the row back: the write stored the default org template's id, not null.
@@ -3939,12 +3949,14 @@ mod tests {
             .expect("read back")
             .expect("row");
         assert!(
-            matches!(&stored.module, Module::Alert { template: Some(t), .. } if t == shared),
+            matches!(&stored.module, Module::Alert { template: Some(t), .. } if t == system),
             "{stored:?}"
         );
 
         let _ = db::alerts::destinations::delete(org_id, "b22_shared").await;
-        let _ = infra::table::templates::delete(config::DEFAULT_ORG, shared).await;
+        for name in [user, system] {
+            let _ = infra::table::templates::delete(config::DEFAULT_ORG, name).await;
+        }
     }
 
     #[tokio::test]
