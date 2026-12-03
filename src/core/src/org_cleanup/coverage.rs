@@ -153,6 +153,7 @@ pub const COVERAGE: &[Coverage] = &[
     table("llm_prompt_webhook_deliveries", DB),
     table("llm_prompts", DB),
     table("llm_remote_tasks", DB),
+    table("mobile_pairing_codes", DB),
     table("model_pricing", DB),
     table("oncall_chat_messages", DB),
     table("oncall_delivery_reads", DB),
@@ -563,7 +564,8 @@ mod tests {
         "users",
     ];
     /// Entity tables that hold no org data at all.
-    const GLOBAL_TABLES: [&str; 9] = [
+    const GLOBAL_TABLES: [&str; 10] = [
+        "mobile_sessions",
         "oncall_phone_verifications",
         "sessions",
         "slack_installations",
