@@ -135,6 +135,42 @@ describe("llmDiscoveryService.search", () => {
     });
   });
 
+  it("maps the failing score and its live healthy rule without exposing extra fields", async () => {
+    const issue = {
+      scoreConfigId: "cfg-entity-1",
+      scoreConfigName: "Relevance",
+      scoreConfigVersion: "3",
+      value: 0.2,
+      healthy: { kind: "numeric", direction: "gte", value: 0.7 },
+      sourceType: "llm_judge",
+      evaluatorTraceId: "judge-1",
+      timestamp: 1_760_000_000_000_000,
+    };
+    mockGet.mockResolvedValue(
+      response({ issues: [{ ...issue, reasoning: "not part of the row" }] }),
+    );
+
+    const [item] = (
+      await llmDiscoveryService.search("acme", { scope: "trace", startTime: 1, endTime: 2 })
+    ).items;
+
+    expect(item.issues).toEqual([issue]);
+  });
+
+  it.each([
+    { label: "missing", issues: undefined },
+    { label: "not an array", issues: { kind: "numeric" } },
+    { label: "invalid entries", issues: [null, { value: 0.2 }] },
+  ])("falls back to no issue details if the list is $label", async ({ issues }) => {
+    mockGet.mockResolvedValue(response(issues === undefined ? {} : { issues }));
+
+    const [item] = (
+      await llmDiscoveryService.search("acme", { scope: "trace", startTime: 1, endTime: 2 })
+    ).items;
+
+    expect(item.issues).toEqual([]);
+  });
+
   it("folds a span row's context (kind + duration, no service)", async () => {
     mockGet.mockResolvedValue(
       response({

@@ -231,7 +231,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
 
         <template #cell-quality="{ row }">
-          <DiscoveryQualityCell :quality="row.quality" :issue-count="row.issueCount" />
+          <DiscoveryQualityCell
+            :quality="row.quality"
+            :issue-count="row.issueCount"
+            :issues="row.issues"
+          />
         </template>
 
         <template #cell-inQueue="{ row }">
@@ -280,26 +284,81 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </OTable>
     </div>
-    <!-- Rows open in a drawer here, keeping the agent, version and time range. -->
-    <AiTraceDrawer v-model:open="traceDrawerOpen" :trace="drawerTrace" />
+    <!-- ODrawer caches whether a footer slot is present for the mounted drawer. -->
+    <AiTraceDrawer
+      :key="drawerIssues.length ? 'scored' : 'unscored'"
+      v-model:open="traceDrawerOpen"
+      v-model:view="traceDrawerView"
+      :trace="drawerTrace"
+      :evaluator="tracesLock.locked.value ? null : drawerEvaluator"
+    >
+      <template v-if="drawerIssues.length" #footer>
+        <section
+          class="max-h-[30vh] overflow-auto"
+          tabindex="0"
+          :aria-labelledby="drawerIssuesTitleId"
+          data-test="ai-discovery-drawer-issues"
+        >
+          <h3 :id="drawerIssuesTitleId" class="text-text-heading text-sm font-semibold">
+            {{ t("aiObservability.discovery.quality.failingScores") }}
+          </h3>
+          <ul class="text-text-body text-sm">
+            <li
+              v-for="issue in drawerIssues"
+              :key="issue.scoreConfigId"
+              class="flex flex-wrap items-center gap-x-3 gap-y-1 py-1"
+            >
+              <span class="min-w-0 wrap-anywhere">{{ formatDiscoveryIssue(issue, t) }}</span>
+              <OButton
+                v-if="issue.evaluatorTraceId"
+                variant="outline"
+                size="xs"
+                :disabled="tracesLock.locked.value"
+                focusable-unavailable
+                :aria-label="
+                  t('aiObservability.discovery.quality.openNamedEvaluator', {
+                    name: raw(issue.scoreConfigName),
+                  })
+                "
+                :data-test="`ai-discovery-drawer-evaluator-${issue.scoreConfigId}`"
+                @click="openEvaluator(issue)"
+              >
+                <template v-if="tracesLock.locked.value" #icon-left>
+                  <OIcon name="lock" class="text-icon-locked" size="sm" />
+                </template>
+                <template v-if="tracesLock.locked.value" #unavailable-reason>
+                  {{ tracesLock.lockedReason.value }}
+                </template>
+                {{ t("aiObservability.discovery.quality.openEvaluator") }}
+                <OTooltip v-if="tracesLock.locked.value" :content="tracesLock.lockedReason.value" />
+              </OButton>
+            </li>
+          </ul>
+        </section>
+      </template>
+    </AiTraceDrawer>
   </AiPageShell>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, shallowRef, useId } from "vue";
 import analytics from "@/services/product_analytics";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import AiPageShell from "@/enterprise/components/AIObservability/AiPageShell.vue";
 import AddToQueueMenu from "@/enterprise/components/AIObservability/AddToQueueMenu.vue";
-import DiscoveryQualityCell from "@/enterprise/components/AIObservability/DiscoveryQualityCell.vue";
+import DiscoveryQualityCell, {
+  formatDiscoveryIssue,
+} from "@/enterprise/components/AIObservability/DiscoveryQualityCell.vue";
+import { evaluatorDrawerTrace } from "@/enterprise/components/onlineEvals/utils/qualityFormat";
 import EnqueueStatusChip from "@/enterprise/components/AIObservability/EnqueueStatusChip.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
@@ -312,6 +371,7 @@ import llmDiscoveryService, {
   type DiscoveryQueueStatus,
   type DiscoveryScope,
   type LlmDiscoveryItem,
+  type LlmDiscoveryIssue,
 } from "@/services/llm-discovery.service";
 import llmQueuesService, { type LlmQueue } from "@/services/llm-queues.service";
 import { formatTimeWithSuffix } from "@/utils/formatters";
@@ -406,23 +466,25 @@ const selectedRows = computed(() =>
 const visibleItems = computed(() => {
   const term = search.value.trim().toLowerCase();
   if (!term) return items.value;
-  return items.value.filter((item) =>
-    [
-      item.input,
-      item.serviceName,
-      item.operationName,
-      item.genAiOperationName,
-      item.traceId,
-      item.targetId,
-      item.sessionId,
-      item.userEmail,
-      item.quality,
-      t(`aiObservability.discovery.quality.${item.quality}`),
-    ].some((field) =>
-      String(field ?? "")
-        .toLowerCase()
-        .includes(term),
-    ),
+  return items.value.filter(
+    (item) =>
+      item.issues.some((issue) => issue.scoreConfigName.toLowerCase().includes(term)) ||
+      [
+        item.input,
+        item.serviceName,
+        item.operationName,
+        item.genAiOperationName,
+        item.traceId,
+        item.targetId,
+        item.sessionId,
+        item.userEmail,
+        item.quality,
+        t(`aiObservability.discovery.quality.${item.quality}`),
+      ].some((field) =>
+        String(field ?? "")
+          .toLowerCase()
+          .includes(term),
+      ),
   );
 });
 
@@ -433,7 +495,7 @@ const qualityColumns = computed(() => [
     header: t("aiObservability.discovery.columns.quality"),
     accessorKey: "quality",
     sortable: false,
-    size: 130,
+    size: 280,
     meta: { align: "left" },
   },
   {
@@ -730,6 +792,10 @@ function openTarget(row: LlmDiscoveryItem) {
       // A span row opens its parent trace with that span selected.
       spanId: row.scope === "span" ? row.targetId : undefined,
     };
+    drawerIssues.value = row.issues;
+    const firstJudge = row.issues.find((issue) => issue.evaluatorTraceId);
+    drawerEvaluator.value = firstJudge ? evaluatorDrawerTrace(firstJudge) : null;
+    traceDrawerView.value = "trace";
     traceDrawerOpen.value = true;
   } else if (traceId) {
     router.push({
@@ -746,6 +812,18 @@ function openTarget(row: LlmDiscoveryItem) {
 
 const traceDrawerOpen = ref(false);
 const drawerTrace = ref<AiDrawerTrace | null>(null);
+const drawerIssues = shallowRef<LlmDiscoveryIssue[]>([]);
+const drawerEvaluator = shallowRef<AiDrawerTrace | null>(null);
+const drawerIssuesTitleId = useId();
+const traceDrawerView = ref<"trace" | "evaluator">("trace");
+
+function openEvaluator(issue: LlmDiscoveryIssue) {
+  if (tracesLock.locked.value) return;
+  const evaluator = evaluatorDrawerTrace(issue);
+  if (!evaluator) return;
+  drawerEvaluator.value = evaluator;
+  traceDrawerView.value = "evaluator";
+}
 
 // ── Add to queue (row action and bulk share this path) ──
 const BULK = "__bulk__";
