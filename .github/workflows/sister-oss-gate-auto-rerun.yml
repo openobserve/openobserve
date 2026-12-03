@@ -3,7 +3,8 @@ name: Sister OSS Gate Auto Re-run
 # When a required check or a review lands on an openobserve PR, re-run the failed `Sister OSS PR` gate
 # on its same-named o2-enterprise PR, so a "Merge when ready" enterprise PR proceeds unattended.
 # When the openobserve PR opens or gets a new push, re-run a passed gate so the enterprise PR is
-# blocked again; o2-enterprise has no merge queue to re-check it at merge time.
+# blocked again. The o2-enterprise merge queue checks an entry once, when it is built, so a PR already
+# queued gets the gate on its queue commit re-run too: a failed check there takes it out of the queue.
 # The gate re-reads the PR, so a re-run that finds it still unready just fails again.
 #
 # REQUIRED — secrets.ORG_ADMIN_TOKEN: o2-enterprise Actions: write, Pull requests: read.
@@ -83,9 +84,26 @@ jobs:
           else
             WANT=failure FLAG="--failed"
           fi
-          if [ "$CONCLUSION" != "$WANT" ]; then
+          if [ "$CONCLUSION" = "$WANT" ]; then
+            gh run rerun "$RUN" --repo "$ENT" ${FLAG:+"$FLAG"}
+            echo "Re-ran https://github.com/$ENT/actions/runs/$RUN for o2-enterprise#$PR."
+          else
             echo "o2-enterprise#$PR gate on $ENT_SHA is '$CONCLUSION'; nothing to re-run."
-            exit 0
           fi
-          gh run rerun "$RUN" --repo "$ENT" ${FLAG:+"$FLAG"}
-          echo "Re-ran https://github.com/$ENT/actions/runs/$RUN for o2-enterprise#$PR."
+
+          # A queued PR is judged by the gate run on its queue commit; the one on its head no longer counts.
+          if [[ "$ACTION" == pull_request_target/* ]]; then
+            QUEUE_SHA=$(gh api graphql -F pr="$PR" -f query='
+              query($pr: Int!) { repository(owner: "openobserve", name: "o2-enterprise") {
+                pullRequest(number: $pr) { mergeQueueEntry { headCommit { oid } } } } }' \
+              --jq '.data.repository.pullRequest.mergeQueueEntry.headCommit.oid // empty')
+            QUEUE_RUN=""
+            if [ -n "$QUEUE_SHA" ]; then
+              QUEUE_RUN=$(gh api "repos/$ENT/actions/workflows/$GATE/runs?head_sha=$QUEUE_SHA&event=merge_group&per_page=20" \
+                --jq '[.workflow_runs[] | select(.conclusion == "success")] | sort_by(.created_at) | last | .id // empty')
+            fi
+            if [ -n "$QUEUE_RUN" ]; then
+              gh run rerun "$QUEUE_RUN" --repo "$ENT"
+              echo "Re-ran https://github.com/$ENT/actions/runs/$QUEUE_RUN for the queue entry of o2-enterprise#$PR."
+            fi
+          fi
