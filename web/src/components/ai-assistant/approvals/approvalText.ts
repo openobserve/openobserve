@@ -56,6 +56,11 @@ interface LeafChange {
   summary?: true;
 }
 
+/** Whether a name is only a generated numeric id, which never reads as a name. */
+export function isBareId(text: string): boolean {
+  return /^\d{15,}$/.test(text.trim());
+}
+
 /** A heading as the tail of a sentence: "Pause alert x" reads "Denied: pause alert x". */
 export function lowerFirst(text: string): string {
   return text.charAt(0).toLocaleLowerCase() + text.slice(1);
@@ -75,6 +80,13 @@ export function readableCard<T extends NamedCard>(card: T): T {
 export function panelDashboardId(card: NamedCard): string | null {
   if (card.targets?.[0]?.type !== "panel") return null;
   const id = card.args?.dashboard_id;
+  return typeof id === "string" && id ? id : null;
+}
+
+/** The dashboard tab a new panel goes into, when its request names one. */
+export function panelTabId(card: NamedCard): string | null {
+  if (card.targets?.[0]?.type !== "panel") return null;
+  const id = recordOf(card.args?.request_body)?.tabId ?? card.args?.tab_id;
   return typeof id === "string" && id ? id : null;
 }
 
@@ -124,6 +136,7 @@ function wordsOf(value: unknown): string {
 // A name equal to the target's own id is still its name (a stream's id is its name); only the tool or another object's id is a stand-in.
 function placeholderName(card: NamedCard, target: { type: string; name: string }): boolean {
   const name = compact(target.name);
+  if (isBareId(target.name)) return true;
   if ([card.tool, card.tool.replace(/^[^_]+_/, "")].some((id) => compact(id) === name)) return true;
   return Object.entries(card.args ?? {}).some(
     ([key, value]) => key.endsWith("_id") && key !== `${target.type}_id` && value === target.name,

@@ -342,8 +342,24 @@ describe("useComposerQueue: Enter while answering queues messages", () => {
     await flushPromises();
     await flushPromises();
     expect(store.resend).toHaveBeenCalledTimes(1);
-    expect(queuedOf("s1")).toMatchObject([{ text: "queued", held: true }]);
+    expect(queuedOf("s1")).toMatchObject([{ text: "queued", held: true, heldBy: "refused" }]);
     expect(composer(store).text).toBe("typed later");
+  });
+
+  it("Q3: an answer the server refused holds the queue as refused, a stopped one as stopped", async () => {
+    const refused = harness();
+    type(refused.store, "next");
+    refused.queue().enqueue();
+    refused.store.state.sessions.s1!.turn = REFUSED as TurnState;
+    await flushPromises();
+    expect(queuedOf("s1")).toMatchObject([{ text: "next", held: true, heldBy: "refused" }]);
+    resetComposerQueueForTests();
+    const stopped = harness();
+    type(stopped.store, "next");
+    stopped.queue().enqueue();
+    stopped.store.state.sessions.s1!.turn = STOPPED;
+    await flushPromises();
+    expect(queuedOf("s1")[0]?.heldBy).toBeUndefined();
   });
 
   it("Q3: a composer that would refuse Send holds the queued message instead of sending it", async () => {

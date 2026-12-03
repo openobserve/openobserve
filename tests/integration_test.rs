@@ -2493,7 +2493,9 @@ mod tests {
 
         let conn = infra::db::get_orm_client_rw().await;
         let twin = format!("{org}Twin");
-        let fallback = format!("{org}Fallback");
+        // Another org binds only a system row of the default org, so the fallback needs a system
+        // name.
+        let fallback = format!("{}{org}_fallback", infra::table::templates::RESERVED_PREFIX);
         let mut ids = Vec::new();
         for (owner, name) in [
             (config::DEFAULT_ORG, twin.as_str()),

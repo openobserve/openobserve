@@ -60,6 +60,20 @@ describe("AssistantComposerQueue", () => {
     expect(wrapper.find('[data-test="assistant-composer-queue-send-now"]').exists()).toBe(false);
   });
 
+  it("says a refused send was not sent, and only a stop as stopped", () => {
+    const refused = render({
+      held: true,
+      items: [{ ...item("one"), held: true, heldBy: "refused" }],
+    });
+    expect(refused.get('[data-test="assistant-composer-queue"]').attributes("aria-label")).toBe(
+      "Held · this message was not sent",
+    );
+    const stopped = render({ held: true, items: [{ ...item("one"), held: true }] });
+    expect(stopped.get('[data-test="assistant-composer-queue"]').attributes("aria-label")).toBe(
+      "Held · you stopped the answer",
+    );
+  });
+
   it("shows Held with Send n once nothing runs", () => {
     const wrapper = render({ held: true, sendable: true });
     expect(wrapper.get('[data-test="assistant-composer-queue-header"]').text()).toBe("Held · 2");

@@ -28,6 +28,7 @@ import {
 } from "./actions/appliers/approval";
 import type { ActionResult, AssistantAction } from "./actions/types";
 import { approvalName, approvalToolEntity, approvalVerb } from "./approvalAnatomy";
+import type { ApprovalResume } from "./approvalResume";
 import type {
   ActionLedgerEntry,
   ApprovalDecision,
@@ -47,10 +48,11 @@ import type {
 } from "./assistantStore.types";
 import type { ConfirmationRequiredFrame, ConfirmationResolvedFrame } from "./frames";
 import type { CardHold, CardRef } from "./historyRecords";
+import type { RouteTarget } from "./actions/types";
 import { buildNavigationRoute } from "./navigationRoutes";
 import { approvalOf, expiryMsOf, type ApprovalBlockData } from "./reducer";
 import { runtimeHandle } from "./runtimeHandle";
-import { isTerminal } from "./turnStates";
+import { isRunning, isTerminal } from "./turnStates";
 
 /** o2-ai auto-denies an opencode permission or a CLI confirmation at 30 s; the card says so 5 s early. */
 export const PERMISSION_TTL_MS = 25_000;
@@ -66,6 +68,12 @@ export const UNCONFIRMED_REREAD_MS = 30_000;
 
 /** When a card another `/confirm` is deciding is re-read; the server holds that decision up to 120 s. */
 export const DECIDING_REREAD_MS = [2_000, 5_000, 15_000, 40_000, 70_000] as const;
+
+/** A resume refused as `turn_busy` goes once more when the running turn ends, or after this if no turn shows here. */
+export const RESUME_RETRY_MS = 15_000;
+
+// Only an approved MCP write gets a follow-up turn from o2-ai.
+const RESUMABLE: ReadonlySet<ApprovalBlockData["kind"]> = new Set(["create", "update", "delete"]);
 
 /** A keydown this recent made the decision a keyboard one (`ai_approval_decided.input`). */
 const KEYBOARD_INPUT_MS = 1_000;
@@ -96,6 +104,9 @@ const ENTITY_KEYS: ReadonlySet<string> = new Set([
 
 const MAX_HEADING_NAMES = 2;
 
+// A write tool names its resource after the verb: UpdateDashboard, o2_create_alert, AddDashboardPanel.
+const WRITE_TOOL = /(?:create|update|delete|add|edit|set|patch|put|save|remove)([a-z]+)$/;
+
 // The server keeps queued writes side by side; a newer permission or question replaces the older one there.
 const QUEUED_WRITE_KINDS: ReadonlySet<string> = new Set(["create", "update", "delete"]);
 
@@ -105,6 +116,14 @@ const ROUTE_ID_KEY: Record<string, string> = {
   dashboard: "dashboard_id",
   incident: "id",
 };
+
+interface ApprovalTargetRef {
+  type: string;
+  id?: string;
+  name?: string;
+  folder?: string;
+  tab?: string;
+}
 
 /** What the approvals runtime reads and calls; `runtime.ts` provides it, specs pass fakes. */
 export interface ApprovalsDeps {
@@ -177,6 +196,9 @@ interface Retry {
   /** The card's expiry when it was first sent, so a resend that fails again re-arms it. */
   until?: number;
 }
+
+// The turn already stopped when a decision was sent, so only a later Stop drops its resume.
+type StopMark = { turnId: string | null } | null;
 
 /** The pending card of one session and its decision, for the container that shows it. */
 export function useAssistantApprovals(sid: Sid): {
@@ -296,11 +318,18 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
     const until = pending?.id === id ? pending.expiresAt : retryUntil;
     retries.delete(sid);
     deps.engine().approvalSending?.(sid);
+    const mark = stopMarkOf(sessionOf(sid));
+    let resume: ApprovalResume | undefined;
     const promise = deps
       .dispatch(sid, { kind: "approval", decision: wire, approvalId: id })
-      .then((result) => settle(sid, id, { wire, asked: decision, state, until }, result, card))
+      .then((result) => {
+        resume = (result.detail as Partial<ApprovalDetail> | undefined)?.resume;
+        return settle(sid, id, { wire, asked: decision, state, until }, result, card);
+      })
       .then((result) => {
         if (result.status !== "failed") followUps.send(sid, id, decision, card, narrowed);
+        // A failed write resumes too, so the agent can say what happened.
+        if (resume) followUps.resume(sid, id, resume, mark);
         return result;
       })
       .finally(() => inFlight.delete(key));
@@ -343,6 +372,7 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
         sid,
         callId: id,
         approved: sent.wire.approved,
+        ...hintOutcomeOf(result.detail as ApprovalDetail | undefined),
         at: deps.now(),
       });
     // A card that outlived its turn settles the chat here, so a summary read before this answer reads as stale.
@@ -400,11 +430,24 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
       const ending = card?.ending;
       if (!ending || ending === "unknown")
         return rereadDeciding(sid, id, turnId, kind, attempt + 1);
+      if (ending === "approved_elsewhere" && outcome.decision?.approved && RESUMABLE.has(kind))
+        await recoverResume(sid, id, outcome.decision);
+      if (approvalOutcomeOf(sessionOf(sid), id).outcome?.state !== "deciding") return;
       deps.annotate(sid, approvalAnnotationKey(id), {
         approvalOutcome: { state: ending, at: deps.now() },
       });
     }, delay);
     timers.set(key, timer);
+  };
+
+  // This tab's approve may be the one that ran, so the server is asked once for its unspent resume.
+  const recoverResume = async (sid: Sid, id: string, decision: ApprovalDecision) => {
+    if (followUps.resuming(id)) return;
+    const action = { kind: "approval", decision, approvalId: id, recover: true } as const;
+    const mark = stopMarkOf(sessionOf(sid));
+    const result = await deps.dispatch(sid, action).catch(() => null);
+    const resume = (result?.detail as Partial<ApprovalDetail> | undefined)?.resume;
+    if (resume) followUps.resume(sid, id, resume, mark);
   };
 
   const rereadLater = (key: string, types: string[]) => {
@@ -458,6 +501,8 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
         type: "confirmation_resolved",
         id: hint.callId,
         approved: hint.approved,
+        ...(hint.outcome && { outcome: hint.outcome }),
+        ...(hint.detail && { detail: hint.detail }),
         at: hint.at,
       });
     }),
@@ -592,11 +637,13 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
         clearTimer(sid, frame.id);
         session.pendingApproval = null;
       }
+      const ended = frame.approved ? endedElsewhere(frame.outcome) : null;
       deps.annotate(sid, approvalAnnotationKey(frame.id), {
         approvalOutcome: {
-          state: frame.approved ? "approved_elsewhere" : "declined_elsewhere",
+          state: ended ?? (frame.approved ? "approved_elsewhere" : "declined_elsewhere"),
           at: typeof frame.at === "number" ? frame.at : deps.now(),
           ...(typeof frame.by === "string" && { by: frame.by.slice(0, 200) }),
+          ...(ended && typeof frame.detail === "string" && { reason: frame.detail.slice(0, 200) }),
         },
       });
       if (queued) return;
@@ -733,7 +780,7 @@ export function approvalHeading(
   }
   if (verb) {
     const text = approvalVerbText(t, card);
-    const name = card.targets.length > 1 ? targetNames(t, card.targets) : approvalName(card);
+    const name = card.targets.length > 1 ? targetNames(t, card.targets) : approvalTargetName(card);
     return name ? t("assistant.approval.named", { verb: text, name: raw(name) }) : text;
   }
   if (card.kind === "run_command")
@@ -755,31 +802,63 @@ export function approvalVerbText(
 export function approvalNoun(card: Pick<ApprovalBlockData, "targets" | "tool">): string {
   const entity = approvalEntity(card);
   if (entity !== "object" || card.targets.length) return entity;
-  return entityKeyOf(approvalToolEntity(card) ?? undefined);
+  return entityKeyOf(approvalToolEntity(card) ?? toolResourceOf(card.tool));
+}
+
+/** The changed object's name, also from a `title` argument (dashboards and panels have no `name`). */
+export function approvalTargetName(
+  card: Pick<ApprovalBlockData, "kind" | "targets" | "tool" | "args">,
+): string | null {
+  const named = approvalName(card);
+  if (named) return named;
+  const body = card.args?.request_body;
+  const fromBody =
+    body && typeof body === "object" ? (body as Record<string, unknown>).title : undefined;
+  const title = fromBody ?? card.args?.title;
+  return typeof title === "string" && title.trim() ? title.slice(0, 200) : null;
 }
 
 /** The in-app href of a target with an id, or of its type's list without one; `null` when this build has no such route. */
 export function approvalTargetHref(
   router: Pick<Router, "resolve">,
   org: string,
-  target: { type: string; id?: string; name?: string },
+  target: ApprovalTargetRef,
 ): string | null {
+  const route = approvalTargetRoute(org, target);
+  if (!route) return null;
+  try {
+    return router.resolve(route).href;
+  } catch {
+    return null;
+  }
+}
+
+/** The route a target's Open pushes, in the chat's org; a dashboard without a folder is in `default`, which its view route requires. */
+export function approvalTargetRoute(org: string, target: ApprovalTargetRef): RouteTarget | null {
   const key = ROUTE_ID_KEY[target.type];
   if (target.id && !key) return null;
   const link = buildNavigationRoute(
     {
       resource_type: target.type,
       action: "navigate_direct",
-      target: target.id ? { [key]: target.id, name: target.name ?? "" } : {},
+      target: target.id
+        ? {
+            [key]: target.id,
+            name: target.name ?? "",
+            ...(target.type === "dashboard" && { folder: target.folder || "default" }),
+            ...(target.type === "dashboard" && target.tab && { tab: target.tab }),
+          }
+        : {},
     },
     org,
   );
   if (!link) return null;
-  try {
-    return router.resolve(link.route).href;
-  } catch {
-    return null;
-  }
+  return { ...link.route, query: { ...link.route.query, ...(org && { org_identifier: org }) } };
+}
+
+/** How many objects a card writes; its result opens one of them only when this is at most one. */
+export function approvalTotal(card: Pick<ApprovalBlockData, "total" | "targets">): number {
+  return card.total ?? card.targets?.length ?? 0;
 }
 
 /** The record of an approval id in a session's annotations, or `null` when it was never decided here. */
@@ -806,15 +885,33 @@ function createFollowUps(
     card: ApprovalBlockData,
     narrowed: boolean,
   ): void;
+  /** The approved write's follow-up turn, once per card, in the card's own chat. */
+  resume(sid: Sid, id: string, resume: ApprovalResume, mark: StopMark): void;
+  /** Whether this tab already took the card's follow-up turn. */
+  resuming(approvalId: string): boolean;
   dispose(): void;
 } {
   const waiting = new Set<() => void>();
-  const afterTurn = (sid: Sid, send: () => void) => {
+  const resumed = new Set<string>();
+  const stoppedSince = (sid: Sid, mark: StopMark) => {
+    const session = sessionOf(sid);
+    if (session?.turn.state !== "stopped") return false;
+    return !mark || session.turnMeta.turnId !== mark.turnId;
+  };
+  // Only the automatic resume (a mark) drops on Stop; a follow-up the user typed is always sent.
+  const afterTurn = (sid: Sid, send: () => void, mark?: StopMark) => {
     const idle = () => {
       const turn = sessionOf(sid)?.turn;
       return !turn || turn.state === "idle" || isTerminal(turn);
     };
-    const later = () => setTimeout(() => sessionOf(sid) && send(), 0);
+    // A turn may start before the deferred send runs; a send then would only join that turn.
+    const later = () =>
+      setTimeout(() => {
+        if (!sessionOf(sid)) return;
+        if (mark !== undefined && stoppedSince(sid, mark)) return;
+        if (idle()) send();
+        else afterTurn(sid, send, mark);
+      }, 0);
     if (idle()) return void later();
     const stop = watch(
       () => sessionOf(sid)?.turn.state,
@@ -822,12 +919,55 @@ function createFollowUps(
         if (!idle()) return;
         stop();
         waiting.delete(stop);
-        later();
+        if (mark === undefined || !stoppedSince(sid, mark)) later();
       },
     );
     waiting.add(stop);
   };
+  // The 409 came from a turn this tab may not run, so the retry waits for one to end here or for a fallback.
+  const afterBusyTurn = (sid: Sid, send: () => void, mark: StopMark) => {
+    let seen = false;
+    // A send while a turn runs only joins that turn, so the retry always waits for an idle chat.
+    const fire = () => {
+      cancel();
+      const turn = sessionOf(sid)?.turn;
+      if (!turn) return;
+      if (isRunning(turn)) afterTurn(sid, send, mark);
+      else if (!stoppedSince(sid, mark)) send();
+    };
+    const timer = setTimeout(fire, RESUME_RETRY_MS);
+    const stop = watch(
+      () => sessionOf(sid)?.turn.state,
+      () => {
+        const turn = sessionOf(sid)?.turn;
+        if (turn && isRunning(turn)) {
+          seen = true;
+          clearTimeout(timer);
+        } else if (seen) fire();
+      },
+    );
+    const cancel = () => {
+      clearTimeout(timer);
+      stop();
+      waiting.delete(cancel);
+    };
+    waiting.add(cancel);
+  };
+  const sendResume = (sid: Sid, id: string, query: string, mark: StopMark, retried: boolean) =>
+    void deps
+      .resend(sid, snapshotOf(raw(query)), "continue", { replyToApproval: id })
+      .then((ended) => {
+        if (!retried && turnBusy(ended))
+          afterBusyTurn(sid, () => sendResume(sid, id, query, mark, true), mark);
+      })
+      .catch(() => undefined);
   return {
+    resuming: (approvalId) => resumed.has(approvalId),
+    resume(sid, id, resume, mark) {
+      if (resumed.has(resume.approvalId)) return;
+      resumed.add(resume.approvalId);
+      afterTurn(sid, () => sendResume(sid, id, resume.query, mark, false), mark);
+    },
     send(sid, id, decision, card, narrowed) {
       const text =
         narrowed && decision.approved
@@ -1040,10 +1180,47 @@ function extendRefusal(err: unknown): Exclude<BackgroundExtend, "extended"> {
   return "failed";
 }
 
+function stopMarkOf(session: AssistantSession | undefined): StopMark {
+  return session?.turn.state === "stopped" ? { turnId: session.turnMeta.turnId } : null;
+}
+
+// o2-ai's `turn_in_progress` 409 left the resume unspent, so one more send may start it.
+function turnBusy(ended: unknown): boolean {
+  const turn = ended as { state?: unknown; error?: { code?: unknown } } | null | undefined;
+  const refused = turn?.state === "refused" || turn?.state === "failed";
+  return refused && turn?.error?.code === "turn_busy";
+}
+
 function snapshotOf(text: string): ComposerSnapshot {
   return { text, chips: [], images: [], mentions: [], timeOverride: null };
 }
 
 function emptyResult(status: ApprovalResult["status"], by: string, at: number): ApprovalResult {
   return { status, items: [], resolvedBy: by, resolvedAt: at };
+}
+
+// Other tabs show only the hint, so an approve that did not fully land carries how it ended.
+function hintOutcomeOf(
+  detail: ApprovalDetail | undefined,
+): Pick<Extract<AssistantHint, { type: "approval_resolved" }>, "outcome" | "detail"> {
+  const status = detail?.result?.status;
+  if (!status || status === "done") return {};
+  const missed = detail.result?.items.find((item) => item.status !== "done");
+  const reason = (detail.outcome?.reason ?? missed?.message ?? "").trim().slice(0, 200);
+  return { outcome: status, ...(reason && { detail: reason }) };
+}
+
+function toolResourceOf(tool: string): string | undefined {
+  const rest = tool
+    .toLowerCase()
+    .replace(/[^a-z]/g, "")
+    .match(WRITE_TOOL)?.[1];
+  if (!rest) return undefined;
+  const single = rest.endsWith("s") ? rest.slice(0, -1) : rest;
+  return [...ENTITY_KEYS].find((key) => single.endsWith(key));
+}
+
+function endedElsewhere(outcome: string | undefined): "failed" | "partial" | "skipped" | null {
+  if (outcome === "failed" || outcome === "denied") return "failed";
+  return outcome === "partial" || outcome === "skipped" ? outcome : null;
 }

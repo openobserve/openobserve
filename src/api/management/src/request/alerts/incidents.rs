@@ -225,7 +225,8 @@ pub async fn list_incidents(
         }
         infra::table::alert_incidents::CaseFilter::OnlyCases
     } else {
-        security::visible_cases(&org_id, &user_email.user_id).await
+        // Cases live on the Security pages only, whoever may also read them there.
+        infra::table::alert_incidents::CaseFilter::NoCases
     };
     let (limit, offset) = bounded_page(query.limit, query.offset);
     match openobserve_core::alerts::incidents::list_incidents_filtered(
@@ -536,23 +537,16 @@ pub async fn get_external_alert_payload(
         ("x-o2-mcp" = json!({"description": "Get incident statistics", "category": "alerts"}))
     )
 )]
-pub async fn get_incident_stats(
-    Path(org_id): Path<String>,
-    Headers(user_email): Headers<UserEmail>,
-) -> Response {
-    use infra::table::alert_incidents::{CaseFilter, count_filtered, count_open};
+pub async fn get_incident_stats(Path(org_id): Path<String>) -> Response {
+    use infra::table::alert_incidents::{CaseFilter, count_filtered};
 
-    // Security cases count only for users who may see them, as in the list.
-    let cases = security::visible_cases(&org_id, &user_email.user_id).await;
-    let open_count = if cases == CaseFilter::All {
-        count_open(&org_id).await
-    } else {
-        match count_filtered(&org_id, None, cases).await {
-            Ok(all) => count_filtered(&org_id, Some("resolved"), cases)
-                .await
-                .map(|resolved| all.saturating_sub(resolved)),
-            Err(e) => Err(e),
-        }
+    // Counts what the list without `siem` shows: incidents, never security cases.
+    let cases = CaseFilter::NoCases;
+    let open_count = match count_filtered(&org_id, None, cases).await {
+        Ok(all) => count_filtered(&org_id, Some("resolved"), cases)
+            .await
+            .map(|resolved| all.saturating_sub(resolved)),
+        Err(e) => Err(e),
     };
     let open_count = match open_count {
         Ok(c) => c as i64,
@@ -2639,6 +2633,10 @@ mod tests {
             historical: false,
             group_values_display: None,
             last_detection_at: None,
+            linked_ids: vec![],
+            linked_case_ids: None,
+            origin: None,
+            detection_gone: None,
         };
 
         let response = ListIncidentsResponse {
@@ -2945,6 +2943,10 @@ mod tests {
             historical: false,
             group_values_display: None,
             last_detection_at: None,
+            linked_ids: vec![],
+            linked_case_ids: None,
+            origin: None,
+            detection_gone: None,
         };
         let json = serde_json::to_value(&incident).unwrap();
         assert!(json.as_object().unwrap().contains_key("rca"));
@@ -5529,6 +5531,34 @@ mod tests {
 
         let ops = get_incident_events(Path((org.clone(), sid(&org, "ops"))), stranger()).await;
         assert_eq!(ops.status(), StatusCode::OK);
+
+        let admin = format!("admin-{org}");
+        crate::request::security::tests::grant(&admin, &["GET", "PUT", "DELETE"]);
+        for (siem, listed) in [(false, "ops"), (true, "case")] {
+            let query = ListIncidentsQuery {
+                status: None,
+                limit: 10,
+                offset: 0,
+                siem,
+            };
+            let user = Headers(UserEmail {
+                user_id: admin.clone(),
+            });
+            let resp = list_incidents(Path(org.clone()), Query(query), user).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let page: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let ids: Vec<&str> = page["incidents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|i| i["id"].as_str())
+                .collect();
+            assert_eq!(ids, [sid(&org, listed)], "siem={siem}");
+            assert_eq!(page["total"], 1, "siem={siem}");
+        }
     }
     #[cfg(feature = "enterprise")]
     #[tokio::test]

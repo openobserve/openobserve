@@ -28,28 +28,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="flex flex-wrap items-center gap-2 max-md:w-full"
     data-test="assistant-shared-continue"
   >
-    <template v-if="latest">
-      <OButton
-        variant="primary"
-        size="sm"
-        class="max-md:min-h-11 max-md:w-full"
-        :disabled="pending"
-        data-test="assistant-shared-open-copy"
-        @click="openCopy"
-      >
-        {{ t("assistant.shared.openCopy") }}
-        <OTooltip :content="t('assistant.shared.openCopyTooltip')" />
-      </OButton>
-      <OButton
-        variant="outline"
-        size="sm"
-        class="max-md:min-h-11 max-md:w-full"
-        :loading="pending"
-        data-test="shared-chat-continue"
-        @click="continueChat"
-        >{{ t("assistant.shared.continueAgain") }}</OButton
-      >
-    </template>
+    <OButton
+      v-if="latest"
+      variant="primary"
+      size="sm"
+      class="max-md:min-h-11 max-md:w-full"
+      :loading="pending"
+      data-test="assistant-shared-open-copy"
+      @click="openCopy"
+    >
+      {{ t("assistant.shared.openCopy") }}
+      <OTooltip :content="t('assistant.shared.openCopyTooltip')" />
+    </OButton>
     <OButton
       v-else
       variant="primary"
@@ -125,6 +115,9 @@ watch(
   },
   { immediate: true },
 );
+
+// With a copy already made, another fork is the rarer intent, so the page offers it from its menu.
+defineExpose({ hasCopy: computed(() => !!latest.value && !unavailable.value), continueChat });
 
 async function continueChat(): Promise<void> {
   if (pending.value) return;

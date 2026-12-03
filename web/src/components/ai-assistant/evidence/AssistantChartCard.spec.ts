@@ -85,7 +85,7 @@ describe("AssistantChartCard", () => {
     expect(wrapper.get('[data-test="chart-stub"]').attributes("data-series")).toBe("2");
   });
 
-  it("shows the PromQL in the foot and opens it in Metrics loaded, never run", async () => {
+  it("shows the PromQL in the foot and opens it in Metrics", async () => {
     const { wrapper, host } = mountCard();
     expect(wrapper.get('[data-test="assistant-chart-foot"]').text()).toContain("PromQL");
     await wrapper.get('[data-test="assistant-chart-open"]').trigger("click");

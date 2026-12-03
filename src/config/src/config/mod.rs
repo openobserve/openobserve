@@ -200,7 +200,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 186: create ai_factory_jobs.
 // 187: drop secret_backends.ttl_secs and stale_max_secs.
 // 188: add alerts.warning_destinations.
-pub const DB_SCHEMA_VERSION: u64 = 188;
+// 189: add autoresolve_runs.declined_by.
+// 190: create security_entity_evaluations, the week of SIEM detection evaluations per entity.
+pub const DB_SCHEMA_VERSION: u64 = 190;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -3010,13 +3012,6 @@ impl Common {
 
 #[derive(Serialize, EnvConfig, Default)]
 pub struct Limit {
-    // MB, converted to bytes in check_common_config
-    #[env_config(
-        name = "ZO_RESOURCE_CATALOG_MAX_SIZE",
-        default = 100,
-        help = "Maximum size in MB of the Command K resource catalogs one process keeps in memory; 0 means 100"
-    )]
-    pub resource_catalog_max_size: usize,
     // no need set by environment
     pub cpu_num: usize,
     pub real_cpu_num: usize,
@@ -4767,11 +4762,6 @@ fn check_common_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.limit.req_cols_per_record_limit = 1000;
     }
 
-    cfg.limit.resource_catalog_max_size = match cfg.limit.resource_catalog_max_size {
-        0 => 100,
-        v => v,
-    }
-    .saturating_mul(SIZE_IN_MB as usize);
     cfg.limit.sourcemap_file_max_size = match cfg.limit.sourcemap_file_max_size {
         0 => 50,
         v => v,
@@ -6552,19 +6542,6 @@ mod tests {
             FileFormat::from_extension("/some/path/file.parquet"),
             Some(FileFormat::Parquet)
         );
-    }
-
-    #[test]
-    fn test_resource_catalog_max_size_is_mb_with_zero_as_default() {
-        let mut cfg = Config::init().unwrap();
-        check_common_config(&mut cfg).unwrap();
-        assert_eq!(cfg.limit.resource_catalog_max_size, 100 * 1024 * 1024);
-        for (mb, bytes) in [(0, 100 * 1024 * 1024), (7, 7 * 1024 * 1024)] {
-            let mut cfg = Config::init().unwrap();
-            cfg.limit.resource_catalog_max_size = mb;
-            check_common_config(&mut cfg).unwrap();
-            assert_eq!(cfg.limit.resource_catalog_max_size, bytes);
-        }
     }
 
     #[test]

@@ -1262,6 +1262,15 @@ fn fork_seed(owner_name: Option<String>, title: &str, as_of: i64, turns: Vec<Val
     })
 }
 
+/// The chat's owner and the root user get nothing hidden: the owner saw every step.
+fn sees_every_stream(viewer: Option<&str>, owner_email: &str, is_root: bool) -> bool {
+    is_root || viewer == Some(owner_email)
+}
+
+fn is_root_user(viewer: Option<&str>) -> bool {
+    viewer.is_some_and(db::user::is_root_user)
+}
+
 /// `{call_id: {reason, stream}}` of steps on streams `viewer` cannot read, one check per stream.
 async fn hidden_steps(
     org_id: &str,
@@ -1551,7 +1560,12 @@ async fn shared_turns(
     for turn in turns.iter_mut() {
         projection::attach_card_outcomes(turn, cards, at);
     }
-    let hidden = hidden_steps(&chat.org_id, &turns, reader.viewer, share.redact_tools).await;
+    let hidden = if sees_every_stream(reader.viewer, &chat.user_email, is_root_user(reader.viewer))
+    {
+        serde_json::Map::new()
+    } else {
+        hidden_steps(&chat.org_id, &turns, reader.viewer, share.redact_tools).await
+    };
     let view = projection::ReaderView {
         hidden: Some(&hidden),
         hide_attachments: share.hide_attachments,
@@ -3069,6 +3083,35 @@ mod tests {
         .await;
         assert_eq!(calls.get(), MAX_STREAM_CHECKS);
         assert_eq!(hidden.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn only_steps_on_a_stream_the_reader_cannot_read_are_hidden() {
+        let turns = vec![json!({"frames": [
+            {"type": "tool_call", "tool": "GetDashboard", "call_id": "d1"},
+            {"type": "tool_call", "tool": "SearchSQL", "call_id": "ok", "context": {"stream_name": "default"}},
+            {"type": "tool_call", "tool": "SearchSQL", "call_id": "no", "context": {"stream_name": "payments"}},
+        ]})];
+        let can_read = |place: Option<(String, String)>| async move {
+            place.is_some_and(|(_, stream)| stream == "default")
+        };
+        let hidden = hidden_steps_with(&turns, true, can_read).await;
+        assert_eq!(
+            Value::Object(hidden),
+            json!({
+                "d1": {"reason": "stream_forbidden", "stream": ""},
+                "no": {"reason": "stream_forbidden", "stream": "payments"},
+            })
+        );
+    }
+
+    #[test]
+    fn only_the_owner_and_root_skip_the_stream_check() {
+        assert!(sees_every_stream(Some("o@x.io"), "o@x.io", false));
+        assert!(sees_every_stream(Some("root@x.io"), "o@x.io", true));
+        assert!(!sees_every_stream(Some("u@x.io"), "o@x.io", false));
+        assert!(!sees_every_stream(None, "o@x.io", false));
+        assert!(!is_root_user(None));
     }
 
     #[test]

@@ -96,7 +96,7 @@ import type { QueuedMessage } from "./useComposerQueue";
 const props = withDefaults(
   defineProps<{
     items: QueuedMessage[];
-    /** The answer stopped or the page reloaded: nothing sends until the user says so. */
+    /** Nothing sends until the user says so; each item's `heldBy` says why. */
     held: boolean;
     /** No answer runs, so Send can go now. */
     sendable: boolean;
@@ -115,9 +115,13 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 
-const header = computed(() =>
-  props.held ? t("assistant.composer.queue.held") : t("assistant.composer.queue.waiting"),
-);
+const header = computed(() => {
+  if (!props.held) return t("assistant.composer.queue.waiting");
+  const reason = props.items.find((item) => item.heldBy)?.heldBy;
+  if (reason === "refused") return t("assistant.composer.queue.heldRefused");
+  if (reason === "failed") return t("assistant.composer.queue.heldFailed");
+  return t("assistant.composer.queue.held");
+});
 
 const label = computed(() =>
   props.held

@@ -16,8 +16,8 @@
 /** The minimised chats' tab, the target a minimise flies into and a restore grows out of. */
 export const MINIMISED_TAB_SELECTOR = "[data-test='assistant-minimised-focus']";
 
-const MINIMISE_MS = 220;
-const RESTORE_MS = 300;
+const MINIMISE_MS = 280;
+const RESTORE_MS = 200;
 const FADE_MS = 120;
 const EASE_IN = "cubic-bezier(0.55, 0, 1, 0.45)";
 const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
@@ -63,6 +63,12 @@ export function tabBox(): Box {
   return { left, top: window.innerHeight - short * rem, width, height: short * rem };
 }
 
+function onScreen(box: Box): boolean {
+  const right = box.left + box.width;
+  const bottom = box.top + box.height;
+  return box.width > 0 && box.height > 0 && right > 0 && bottom > 0 && box.left < window.innerWidth;
+}
+
 // Moves and scales the element's own box onto the target's, from its centre.
 function towards(from: Box, to: Box): string {
   const dx = to.left + to.width / 2 - (from.left + from.width / 2);
@@ -98,6 +104,9 @@ async function settle(animation: Animation | null): Promise<void> {
 export async function flyIntoTab(el: HTMLElement): Promise<{ release: () => void }> {
   const from = boxOf(el.getBoundingClientRect());
   const reduced = prefersReducedMotion();
+  const target = tabBox();
+  // No tab on screen (nav hidden, narrow screen): shrink and fade where it stands.
+  const inPlace = !onScreen(target);
   const animation = fly(
     el,
     reduced
@@ -105,7 +114,11 @@ export async function flyIntoTab(el: HTMLElement): Promise<{ release: () => void
       : [
           { transform: "none", opacity: 1, borderRadius: "0.75rem" },
           { opacity: 0.9, offset: 0.6 },
-          { transform: towards(from, tabBox()), opacity: 0, borderRadius: "2rem" },
+          {
+            transform: inPlace ? "scale(0.9)" : towards(from, target),
+            opacity: 0,
+            borderRadius: "2rem",
+          },
         ],
     { duration: reduced ? FADE_MS : MINIMISE_MS, easing: EASE_IN, fill: "forwards" },
   );
@@ -136,12 +149,13 @@ export function growFromOrigin(sid: string, el: HTMLElement): void {
   if (!origin) return;
   const to = boxOf(el.getBoundingClientRect());
   const reduced = prefersReducedMotion();
+  const from = onScreen(origin) ? towards(to, origin) : "scale(0.9)";
   fly(
     el,
     reduced
       ? [{ opacity: 0 }, { opacity: 1 }]
       : [
-          { transform: towards(to, origin), opacity: 0, borderRadius: "2rem" },
+          { transform: from, opacity: 0, borderRadius: "2rem" },
           { transform: "none", opacity: 1, borderRadius: "0.75rem" },
         ],
     { duration: reduced ? FADE_MS : RESTORE_MS, easing: EASE_OUT },
