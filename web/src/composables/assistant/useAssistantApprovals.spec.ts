@@ -389,6 +389,50 @@ describe("useAssistantApprovals", () => {
     });
   });
 
+  it("tells the other tabs an approve failed, with the server's reason", async () => {
+    const { sid, env, approvals, session, posted, block } = setup();
+    env.confirm.mockResolvedValueOnce({
+      status: "failed",
+      items: [
+        {
+          id: "2Yx9alert",
+          type: "alert",
+          name: "checkout-latency-old",
+          status: "failed",
+          code: "404",
+          message: "Alert not found",
+        },
+      ],
+    });
+    await approvals.decide(sid, { approved: true, scope: "once" }, held(sid));
+    expect(posted).toHaveBeenCalledWith(session.userOrgKey, {
+      v: 1,
+      type: "approval_resolved",
+      sid,
+      callId: block.id,
+      approved: true,
+      outcome: "failed",
+      detail: "Alert not found",
+      at: now,
+    });
+  });
+
+  it("shows another tab's failed approve as failed, never as approved elsewhere", () => {
+    const { sid, session, handlers, outcome, block } = setup();
+    handlers.get("approval_resolved")?.({
+      v: 1,
+      type: "approval_resolved",
+      sid,
+      callId: block.id,
+      approved: true,
+      outcome: "failed",
+      detail: "Alert not found",
+      at: now,
+    });
+    expect(session.pendingApproval).toBeNull();
+    expect(outcome()).toMatchObject({ state: "failed", reason: "Alert not found", at: now });
+  });
+
   it("lets its copy of a card go when another tab answered that card, never posting it again", () => {
     const { sid, env, session, handlers, outcome, engine, block } = setup();
     handlers.get("approval_resolved")?.({

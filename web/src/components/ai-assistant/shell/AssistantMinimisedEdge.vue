@@ -25,13 +25,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <!-- Under the dialog layer (5999 and up), so an open dialog's buttons are never covered -->
       <!-- At rest only the tab takes the pointer, so the page under the closed panel stays usable -->
-      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
+      <!-- It rises over a bottom action bar under it, so a page's Cancel or pager stays reachable -->
+      <!-- eslint-disable vuejs-accessibility/no-static-element-interactions, local/no-hardcoded-px -- unit conversion of the unitless lift the edge writes -->
       <nav
         v-if="pills.length"
         ref="root"
         :aria-label="t('assistant.tray.label')"
         :data-open="open ? '' : undefined"
-        class="group/edge pointer-events-none fixed end-24 bottom-2 z-5200 flex items-end"
+        class="group/edge pointer-events-none fixed end-24 bottom-[calc(var(--assistant-edge-lift,0)*1px_+_0.5rem)] z-5200 flex items-end motion-safe:transition-[bottom] motion-safe:duration-200"
         data-test="assistant-minimised-edge"
         @focusin="onFocusIn"
         @focusout="onFocusOut"
@@ -39,6 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @pointerover="onHoverIn"
         @pointerout="onHoverOut"
       >
+        <!-- eslint-enable vuejs-accessibility/no-static-element-interactions, local/no-hardcoded-px -->
         <OButton
           ref="tab"
           variant="ghost"
@@ -170,6 +172,10 @@ const HOVER_CLOSE_MS = 300;
 const HOVER_CLICK_GRACE_MS = 800;
 const TITLE_HOLD_MS = 4000;
 const TITLE_MAX_CHARS = 24;
+// Re-measured once the page stops changing, so a streaming page does not hit-test every frame.
+const LIFT_SETTLE_MS = 150;
+// Wide enough for the tab with its title grown in.
+const TAB_REACH_REM = 16;
 </script>
 
 <script setup lang="ts">
@@ -186,6 +192,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatRelativeCompact } from "@/utils/formatters";
 
 import { MINIMISED_DOT, minimisedName, urgentOf } from "./minimisedChats";
+import { liftOverBottomBar } from "./minimisedEdgeLift";
 import { collapseRow, noteRestoreOrigin, pulseTab, tickCount } from "./minimiseMotion";
 import type { ThreadPill } from "./threadsBar";
 
@@ -312,7 +319,48 @@ function restore(sid: Sid, event?: MouseEvent): void {
   emit("restore", sid);
 }
 
+let liftTimer: ReturnType<typeof setTimeout> | undefined;
+let pageWatch: MutationObserver | null = null;
+
+function measureLift(): void {
+  const el = root.value;
+  if (!el || typeof document.elementsFromPoint !== "function") return;
+  const right = el.getBoundingClientRect().right;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const lift = liftOverBottomBar(
+    { left: right - TAB_REACH_REM * rem, right },
+    window.innerHeight,
+    (x, y) => document.elementsFromPoint(x, y),
+    el,
+  );
+  el.style.setProperty("--assistant-edge-lift", String(lift));
+}
+
+function scheduleLift(): void {
+  clearTimeout(liftTimer);
+  liftTimer = setTimeout(measureLift, LIFT_SETTLE_MS);
+}
+
+function stopLiftWatch(): void {
+  clearTimeout(liftTimer);
+  pageWatch?.disconnect();
+  pageWatch = null;
+  window.removeEventListener("resize", scheduleLift);
+}
+
+// Any page, route or footer change can move an action bar under the tab.
+watch(root, (el) => {
+  stopLiftWatch();
+  if (!el) return;
+  measureLift();
+  window.addEventListener("resize", scheduleLift);
+  if (typeof MutationObserver === "undefined") return;
+  pageWatch = new MutationObserver(scheduleLift);
+  pageWatch.observe(document.body, { childList: true, subtree: true });
+});
+
 onBeforeUnmount(() => {
+  stopLiftWatch();
   clearTimeout(hoverTimer);
   clearTimeout(holdTimer);
   document.removeEventListener("pointerdown", onOutsidePointer, true);

@@ -77,7 +77,7 @@ describe("AssistantMinimisedEdge tray tab", () => {
   it("sits fully inside the viewport with an inset, never flush with the bottom", () => {
     setup([pill("a", "one")]);
     const nav = q("assistant-minimised-edge")!;
-    expect(nav.className).toContain("bottom-2");
+    expect(nav.className).toContain("bottom-[calc(var(--assistant-edge-lift,0)*1px_+_0.5rem)]");
     expect(nav.className).not.toMatch(/(^|\s)bottom-0(\s|$)/);
     expect(q("assistant-minimised-focus")!.className).not.toMatch(/translate-y/);
   });
@@ -158,5 +158,53 @@ describe("AssistantMinimisedEdge tray tab", () => {
     expect(tab.tagName).toBe("BUTTON");
     expect(tab.getAttribute("aria-label")).toBeTruthy();
     expect(title().getAttribute("aria-hidden")).toBe("true");
+  });
+});
+
+describe("AssistantMinimisedEdge over a page's bottom action bar", () => {
+  const box = (top: number, height: number, left = 0, width = 2000) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
+  let hits: Element[] = [];
+
+  beforeEach(() => {
+    hits = [];
+    Object.assign(document, { elementsFromPoint: vi.fn(() => hits) });
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(document, "elementsFromPoint");
+  });
+
+  function footerWithCancel(): Element[] {
+    const footer = document.createElement("div");
+    footer.getBoundingClientRect = () => box(window.innerHeight - 50, 50);
+    const cancel = document.createElement("button");
+    cancel.getBoundingClientRect = () => box(window.innerHeight - 41, 32);
+    footer.append(cancel);
+    document.body.append(footer);
+    return [cancel, footer];
+  }
+
+  const lift = () => q("assistant-minimised-edge")!.style.getPropertyValue("--assistant-edge-lift");
+
+  it("rises above a footer whose Cancel sits under the tab", async () => {
+    hits = footerWithCancel();
+    setup([pill("a", "one")]);
+    await nextTick();
+    expect(lift()).toBe("50");
+  });
+
+  it("rests on the bottom inset where nothing actionable is under it", async () => {
+    setup([pill("a", "one")]);
+    await nextTick();
+    expect(lift()).toBe("0");
+  });
+
+  it("rises once a footer appears under it after the page changes", async () => {
+    setup([pill("a", "one")]);
+    await nextTick();
+    hits = footerWithCancel();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(lift()).toBe("50");
   });
 });

@@ -36626,6 +36626,8 @@
       "queue": {
         "waiting": "Queued · sent when this answer finishes",
         "held": "Held · you stopped the answer",
+        "heldRefused": "Held · this message was not sent",
+        "heldFailed": "Held · the answer did not finish",
         "send": "Send {count}",
         "count": "Queued · {count}",
         "heldCount": "Held · {count}",

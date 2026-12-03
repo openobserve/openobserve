@@ -465,6 +465,24 @@ describe("explorer applier", () => {
     expect(store.windowOf(sid)?.state).toBe("open");
   });
 
+  it("opens a new tab from a dashboard, so the dashboard stays open", async () => {
+    const { env, sid, router } = freshEnv();
+    Object.assign(router, { currentRoute: { value: { name: "viewDashboard" } } });
+    await expect(
+      explorerApplier(sid, { kind: "open_in_explorer", query, explorer: "metrics" }, env),
+    ).resolves.toEqual({ ok: true, detail: { newTab: true } });
+    expect(router.push).not.toHaveBeenCalled();
+    expect(env.openTab).toHaveBeenCalledWith("/web/metrics");
+  });
+
+  it("pushes in place from a page other than a dashboard", async () => {
+    const { env, sid, router } = freshEnv();
+    Object.assign(router, { currentRoute: { value: { name: "logs" } } });
+    await explorerApplier(sid, { kind: "open_in_explorer", query, explorer: "metrics" }, env);
+    expect(router.push).toHaveBeenCalled();
+    expect(env.openTab).not.toHaveBeenCalled();
+  });
+
   it("opens a new tab with noopener from a docked container", async () => {
     const { env, sid, store, router } = freshEnv();
     store.state.shell.placement = { kind: "docked", hostId: "alert_query" };

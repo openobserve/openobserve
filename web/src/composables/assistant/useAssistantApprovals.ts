@@ -104,6 +104,9 @@ const ENTITY_KEYS: ReadonlySet<string> = new Set([
 
 const MAX_HEADING_NAMES = 2;
 
+// A write tool names its resource after the verb: UpdateDashboard, o2_create_alert, AddDashboardPanel.
+const WRITE_TOOL = /(?:create|update|delete|add|edit|set|patch|put|save|remove)([a-z]+)$/;
+
 // The server keeps queued writes side by side; a newer permission or question replaces the older one there.
 const QUEUED_WRITE_KINDS: ReadonlySet<string> = new Set(["create", "update", "delete"]);
 
@@ -365,6 +368,7 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
         sid,
         callId: id,
         approved: sent.wire.approved,
+        ...hintOutcomeOf(result.detail as ApprovalDetail | undefined),
         at: deps.now(),
       });
     // A card that outlived its turn settles the chat here, so a summary read before this answer reads as stale.
@@ -492,6 +496,8 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
         type: "confirmation_resolved",
         id: hint.callId,
         approved: hint.approved,
+        ...(hint.outcome && { outcome: hint.outcome }),
+        ...(hint.detail && { detail: hint.detail }),
         at: hint.at,
       });
     }),
@@ -626,11 +632,13 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
         clearTimer(sid, frame.id);
         session.pendingApproval = null;
       }
+      const ended = frame.approved ? endedElsewhere(frame.outcome) : null;
       deps.annotate(sid, approvalAnnotationKey(frame.id), {
         approvalOutcome: {
-          state: frame.approved ? "approved_elsewhere" : "declined_elsewhere",
+          state: ended ?? (frame.approved ? "approved_elsewhere" : "declined_elsewhere"),
           at: typeof frame.at === "number" ? frame.at : deps.now(),
           ...(typeof frame.by === "string" && { by: frame.by.slice(0, 200) }),
+          ...(ended && typeof frame.detail === "string" && { reason: frame.detail.slice(0, 200) }),
         },
       });
       if (queued) return;
@@ -767,7 +775,7 @@ export function approvalHeading(
   }
   if (verb) {
     const text = approvalVerbText(t, card);
-    const name = card.targets.length > 1 ? targetNames(t, card.targets) : approvalName(card);
+    const name = card.targets.length > 1 ? targetNames(t, card.targets) : approvalTargetName(card);
     return name ? t("assistant.approval.named", { verb: text, name: raw(name) }) : text;
   }
   if (card.kind === "run_command")
@@ -789,7 +797,20 @@ export function approvalVerbText(
 export function approvalNoun(card: Pick<ApprovalBlockData, "targets" | "tool">): string {
   const entity = approvalEntity(card);
   if (entity !== "object" || card.targets.length) return entity;
-  return entityKeyOf(approvalToolEntity(card) ?? undefined);
+  return entityKeyOf(approvalToolEntity(card) ?? toolResourceOf(card.tool));
+}
+
+/** The changed object's name, also from a `title` argument (dashboards and panels have no `name`). */
+export function approvalTargetName(
+  card: Pick<ApprovalBlockData, "kind" | "targets" | "tool" | "args">,
+): string | null {
+  const named = approvalName(card);
+  if (named) return named;
+  const body = card.args?.request_body;
+  const fromBody =
+    body && typeof body === "object" ? (body as Record<string, unknown>).title : undefined;
+  const title = fromBody ?? card.args?.title;
+  return typeof title === "string" && title.trim() ? title.slice(0, 200) : null;
 }
 
 /** The in-app href of a target with an id, or of its type's list without one; `null` when this build has no such route. */
@@ -1155,4 +1176,30 @@ function snapshotOf(text: string): ComposerSnapshot {
 
 function emptyResult(status: ApprovalResult["status"], by: string, at: number): ApprovalResult {
   return { status, items: [], resolvedBy: by, resolvedAt: at };
+}
+
+// Other tabs show only the hint, so an approve that did not fully land carries how it ended.
+function hintOutcomeOf(
+  detail: ApprovalDetail | undefined,
+): Pick<Extract<AssistantHint, { type: "approval_resolved" }>, "outcome" | "detail"> {
+  const status = detail?.result?.status;
+  if (!status || status === "done") return {};
+  const missed = detail.result?.items.find((item) => item.status !== "done");
+  const reason = (detail.outcome?.reason ?? missed?.message ?? "").trim().slice(0, 200);
+  return { outcome: status, ...(reason && { detail: reason }) };
+}
+
+function toolResourceOf(tool: string): string | undefined {
+  const rest = tool
+    .toLowerCase()
+    .replace(/[^a-z]/g, "")
+    .match(WRITE_TOOL)?.[1];
+  if (!rest) return undefined;
+  const single = rest.endsWith("s") ? rest.slice(0, -1) : rest;
+  return [...ENTITY_KEYS].find((key) => single.endsWith(key));
+}
+
+function endedElsewhere(outcome: string | undefined): "failed" | "partial" | "skipped" | null {
+  if (outcome === "failed" || outcome === "denied") return "failed";
+  return outcome === "partial" || outcome === "skipped" ? outcome : null;
 }

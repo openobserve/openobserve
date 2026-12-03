@@ -313,10 +313,44 @@ describe("MetricsVisualize", () => {
       wrapper.unmount();
     });
 
-    it("holds a held seed: the query and window apply, nothing runs", async () => {
+    it("runs a link's seed once on arrival, not again for the same window", async () => {
+      validatePanel.mockImplementation(() => {});
       const wrapper = mountVisualize({
         seed: SEED,
-        holdSeed: true,
+        linkSeed: true,
+        selectedDateTime: { startTime: 1000, endTime: 2000 },
+      });
+      await flushPromises();
+      await flushPromises();
+      await wrapper.setProps({ selectedDateTime: { startTime: 1000, endTime: 2000 } });
+      await flushPromises();
+
+      expect(editorRunQuery).toHaveBeenCalledTimes(1);
+      wrapper.unmount();
+    });
+
+    it("re-runs a link's seed when its range lands after arrival", async () => {
+      validatePanel.mockImplementation(() => {});
+      const wrapper = mountVisualize({
+        seed: SEED,
+        linkSeed: true,
+        selectedDateTime: { startTime: 1000, endTime: 2000 },
+      });
+      await flushPromises();
+      await flushPromises();
+      await wrapper.setProps({ selectedDateTime: { startTime: 3000, endTime: 4000 } });
+      await flushPromises();
+
+      expect(editorRunQuery).toHaveBeenCalledTimes(2);
+      expect(panelData.current.meta.dateTime.start_time).toEqual(new Date(3000));
+      wrapper.unmount();
+    });
+
+    it("does not run a link's seed whose query is incomplete", async () => {
+      validatePanel.mockImplementation((errors: string[]) => errors.push("bad"));
+      const wrapper = mountVisualize({
+        seed: SEED,
+        linkSeed: true,
         selectedDateTime: { startTime: 1000, endTime: 2000 },
       });
       await flushPromises();

@@ -2558,7 +2558,24 @@ fn tool_description(tool: &str) -> String {
     TOOL_DESCRIPTIONS
         .iter()
         .find(|(name, _)| *name == tool)
-        .map_or_else(|| format!("Executing {tool}"), |(_, d)| d.to_string())
+        .map_or_else(
+            || {
+                // A malformed call can carry markup or free text as its name; never show it.
+                if is_plain_tool_name(tool) {
+                    format!("Executing {tool}")
+                } else {
+                    "Running a tool".to_string()
+                }
+            },
+            |(_, d)| d.to_string(),
+        )
+}
+
+fn is_plain_tool_name(tool: &str) -> bool {
+    !tool.is_empty()
+        && tool
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 fn generated_title(title: &Value) -> Option<String> {
@@ -7119,5 +7136,16 @@ mod tests {
             (&result["success"], &result["message"]),
             (&json!(false), &json!(refused))
         );
+    }
+
+    #[test]
+    fn tool_description_never_echoes_a_malformed_tool_name() {
+        for bad in ["style>", "<style>x", "a b", "", "tool\nname", "x;y"] {
+            let label = tool_description(bad);
+            assert_eq!(label, "Running a tool", "{bad:?}");
+        }
+        for ok in ["GetDestination", "mcp.server-tool_1"] {
+            assert_eq!(tool_description(ok), format!("Executing {ok}"));
+        }
     }
 }

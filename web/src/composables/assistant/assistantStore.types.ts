@@ -834,7 +834,17 @@ export type AssistantHint =
       expiresAt?: number;
       at: number;
     }
-  | { v: 1; type: "approval_resolved"; sid: string; callId?: string; approved: boolean; at: number }
+  | {
+      v: 1;
+      type: "approval_resolved";
+      sid: string;
+      callId?: string;
+      approved: boolean;
+      /** How an approve ended when it did not fully succeed; absent from older tabs. */
+      outcome?: "partial" | "failed" | "skipped";
+      detail?: string;
+      at: number;
+    }
   /** Stop from a tab waiting on another tab's card: the holder declines it and stops the turn. */
   | { v: 1; type: "approval_stop"; sid: string; at: number }
   | { v: 1; type: "signed_out"; at: number }

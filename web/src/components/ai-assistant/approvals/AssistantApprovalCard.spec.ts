@@ -434,6 +434,43 @@ describe("AssistantApprovalCard", () => {
     expect(wrapper.text()).not.toContain("2Yx9alertcart");
   });
 
+  it("names an untyped change by its tool's resource and its title argument", async () => {
+    const update = {
+      type: "confirmation_required",
+      kind: "update",
+      tool: "o2_UpdateDashboard",
+      args: {
+        folder: "dashboards",
+        dashboard_id: "7Kq2dashcheckout",
+        request_body: { title: "Checkout health" },
+      },
+    };
+    const named = mountCard(cardOf(update));
+    await flushPromises();
+    expect(named.get('[data-test="assistant-approval-heading"]').text()).toBe(
+      "Update dashboard Checkout health",
+    );
+    expect(named.text()).not.toContain("Couldn't load the name");
+    const untitled = mountCard(
+      cardOf({ ...update, args: { folder: "dashboards", dashboard_id: "7Kq2dashcheckout" } }),
+    );
+    await flushPromises();
+    expect(untitled.get('[data-test="assistant-approval-heading"]').text()).toBe(
+      "Update dashboard",
+    );
+    expect(untitled.get('[data-test="assistant-approval-meta"]').text()).toBe(
+      "Couldn't load the name of dashboard 7Kq2dash…",
+    );
+  });
+
+  it("says object only for a tool whose resource is truly unknown", async () => {
+    const wrapper = mountCard(
+      cardOf({ type: "confirmation_required", kind: "update", tool: "o2_Frobnicate", args: {} }),
+    );
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-approval-heading"]').text()).toBe("Update object");
+  });
+
   it("names the org, not its id, only when the user can be in another org", async () => {
     const many = mountCard(cardOf(PAUSE, { targets: [{ type: "alert", name: "a", id: "1" }] }), {
       orgName: "Production",

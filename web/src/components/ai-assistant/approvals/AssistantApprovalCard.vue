@@ -544,9 +544,15 @@ const impact = computed(() => {
 
 const diff = computed(() => approvalDiffRows(t, props.card));
 
+// A change heading that says more than its verb names the object, also from a `title` argument.
+const headingNamed = computed(
+  () =>
+    approvalVerb(shown.value) !== "delete" && heading.value !== approvalVerbText(t, shown.value),
+);
+
 // The name could not be resolved, so the id is said once here and never in the heading (D3-n).
 const nameUnknown = computed<I18nText | null>(() => {
-  if (!isApprovalChange(props.card) || approvalName(shown.value)) return null;
+  if (!isApprovalChange(props.card) || approvalName(shown.value) || headingNamed.value) return null;
   const id = approvalObjectId(shown.value);
   if (!id) return null;
   const shortId = id.length > SHORT_ID_CHARS ? `${id.slice(0, SHORT_ID_CHARS)}…` : id;

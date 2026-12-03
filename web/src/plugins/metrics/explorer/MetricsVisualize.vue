@@ -102,8 +102,8 @@ export default defineComponent({
       type: Object as PropType<Record<string, any> | null>,
       default: null,
     },
-    /** Opens the seed without running it, for a link that applies a query and waits for Run. */
-    holdSeed: { type: Boolean, default: false },
+    /** The seed came from an assistant link: it runs once only when valid, and again if the link's range lands later. */
+    linkSeed: { type: Boolean, default: false },
   },
   emits: ["seed-consumed", "update:time-range", "run"],
   setup(props, { emit }) {
@@ -166,8 +166,10 @@ export default defineComponent({
      */
     let seededOnMount = false;
 
-    // Until the first input, a held seed's range only moves the window: the link's range can land after mount.
+    // Until the first input, a link's range can land after mount, so a new window re-runs it.
     let seedHeld = false;
+    // Set once the link's seed has run on arrival; until then a window change only moves the window.
+    let linkSeedRan = false;
 
     // BEFORE the PanelEditor child mounts: if
     // it mounts first, it initialises an empty query area and a later assign does
@@ -175,8 +177,8 @@ export default defineComponent({
     onBeforeMount(() => {
       if (props.seed) {
         applySeed(props.seed);
-        seededOnMount = !props.holdSeed;
-        seedHeld = props.holdSeed;
+        seededOnMount = true;
+        seedHeld = props.linkSeed;
         emit("seed-consumed");
       } else {
         applyMetricsDefaults();
@@ -322,6 +324,8 @@ export default defineComponent({
       // and the auto-run silently does nothing.
       await nextTick();
       await nextTick();
+      if (seedHeld && !isBuilderValid()) return;
+      linkSeedRan = seedHeld;
       runQuery();
     });
 
@@ -330,7 +334,8 @@ export default defineComponent({
       () => props.selectedDateTime,
       () => {
         if (applyingEntry) return;
-        if (seedHeld || !dashboardPanelData.data?.queries?.[0]?.query) applyDateTime();
+        if (seedHeld && linkSeedRan && timeKey() !== appliedTimeKey.value) runQuery();
+        else if (seedHeld || !dashboardPanelData.data?.queries?.[0]?.query) applyDateTime();
         else if (isAutoRunOn.value) runQuery();
       },
       { deep: true },
