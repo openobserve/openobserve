@@ -562,8 +562,9 @@ mod tests {
         "users",
     ];
     /// Entity tables that hold no org data at all.
-    const GLOBAL_TABLES: [&str; 9] = [
+    const GLOBAL_TABLES: [&str; 10] = [
         "oncall_phone_verifications",
+        "push_relay_registration",
         "sessions",
         "slack_installations",
         "slack_link_requests",
