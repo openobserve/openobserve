@@ -242,7 +242,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </section>
     <div
       v-if="jumpShown"
-      class="pointer-events-none absolute inset-x-0 bottom-[calc(var(--o-composer-h,0rem)+0.75rem)] flex justify-end pe-3"
+      class="pointer-events-none absolute inset-x-0 bottom-[calc(var(--o-composer-h,0rem)+0.75rem)] flex justify-center max-md:justify-end max-md:pe-3"
       data-test="assistant-transcript-jump-row"
     >
       <OButton
