@@ -111,6 +111,9 @@ import config from "@/aws-exports";
 import i18n from "@/locales";
 import router from "@/test/unit/helpers/router";
 import { queryClient } from "@/composables/query/queryClient";
+import { takeHandoff } from "@/enterprise/views/AIObservability/playgroundHandoff";
+// The sidebar lazy-loads this on click; loaded ahead, one flush settles that import.
+import "@/enterprise/views/AIObservability/playgroundRoutes";
 import { createStore } from "vuex";
 
 // CSS.supports is not available in jsdom but used by TenstackTable
@@ -3325,6 +3328,63 @@ describe("TraceDetailsSidebar — logs license lock", () => {
     await flushPromises();
     expect(w.vm.logsLocked).toBe(false);
     expect(w.vm.viewLogsTooltipContent).toBe("View Logs");
+    w.unmount();
+  });
+});
+
+describe("TraceDetailsSidebar — Open in Playground", () => {
+  const PLAYGROUND = '[data-test="trace-details-sidebar-playground-span-btn"]';
+
+  const llmSpan = {
+    ...mockSpan,
+    gen_ai_operation_name: "chat",
+    gen_ai_response_model: "gpt-4",
+    gen_ai_input_messages: JSON.stringify([{ role: "user", content: "Hello" }]),
+  };
+
+  it("shows a labelled button for an LLM span that carries a conversation", () => {
+    const w = mountSidebar({ span: llmSpan, showAnnotateButtons: true });
+    expect(w.find(PLAYGROUND).text()).toBe("Open in Playground");
+    w.unmount();
+  });
+
+  it.each([
+    ["the parent has not turned the trace actions on", { span: llmSpan }],
+    [
+      "the span is not an LLM span",
+      { span: { ...mockSpan, attributes_prompt: "Hello" }, showAnnotateButtons: true },
+    ],
+    [
+      "the LLM span carries no conversation",
+      {
+        span: { ...mockSpan, gen_ai_operation_name: "chat", gen_ai_response_model: "gpt-4" },
+        showAnnotateButtons: true,
+      },
+    ],
+  ])("is absent when %s", (_reason, props) => {
+    const w = mountSidebar(props);
+    expect(w.find(PLAYGROUND).exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("hands the span's conversation over and opens the Playground on click", async () => {
+    const pushSpy = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    const w = mountSidebar({ span: llmSpan, showAnnotateButtons: true });
+
+    await w.find(PLAYGROUND).trigger("click");
+    await flushPromises();
+
+    expect(pushSpy).toHaveBeenCalledWith({
+      name: "aiPlayground",
+      query: { org_identifier: "test-org", from: "span" },
+    });
+    const handoff = takeHandoff();
+    expect(handoff?.sourceId).toBe(llmSpan.span_id);
+    expect(handoff?.messages).toContainEqual(
+      expect.objectContaining({ role: "user", content: "Hello" }),
+    );
+
+    pushSpy.mockRestore();
     w.unmount();
   });
 });

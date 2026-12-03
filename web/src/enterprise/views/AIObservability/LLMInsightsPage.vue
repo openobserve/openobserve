@@ -23,10 +23,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :date-state="dateState"
     :last-run-at="dashboardLastRunAt"
     :is-loading="isLoading"
+    cancellable
     :date-disabled="compareDateDisabled"
     :date-disabled-tooltip="t('aiObservability.versionCompare.datePickerDisabled')"
     @date-change="onDateChange"
     @refresh="refresh"
+    @cancel="cancel"
   >
     <LLMInsightsDashboard
       ref="dashboardRef"
@@ -73,13 +75,14 @@ const compareDateDisabled = computed(() => !!dashboardRef.value?.compareDateDisa
 
 // Whole-page "last refresh" indicator (logs-style). The dashboard stamps
 // `lastRunAt` when its KPI fetch settles and exposes its own `loading`; the
-// composable ORs in a page-level `isRefreshing` so the button spins from the
-// moment of click (covering the relative-window re-anchor before the dashboard
-// load starts).
+// composable ORs in a page-level `isRefreshing` so the button reads as loading
+// from the moment of click (covering the relative-window re-anchor before the
+// dashboard load starts), and as Cancel since the dashboard exposes `cancel`.
 const {
   lastRunAt: dashboardLastRunAt,
   isLoading,
   refresh,
+  cancel,
 } = useChildRefresh(dashboardRef, {
   // Manual refresh: re-anchor a relative window to "now" so the data is
   // genuinely fresh (the absolute case keeps its explicit start/end), and mirror

@@ -236,6 +236,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          empty states / dashboard content stays intact without adding a DOM
          wrapper node. -->
     <template v-if="!compareMode">
+      <!-- After the header's Cancel, in place of a skeleton or the previous
+         window's numbers. Unmounting the panels also stops their queries. -->
+      <OEmptyState
+        v-if="cancelled"
+        size="hero"
+        illustration="query"
+        data-test="llm-insights-cancelled"
+        :title="t('emptyState.searchCancelled.title')"
+        :description="t('traces.lLMInsightsDashboard.cancelledDescription')"
+        :action-label="t('common.refresh')"
+        action-id="refresh"
+        action-icon="refresh"
+        @action="loadInsights(undefined, undefined, { force: true })"
+      />
+
       <!-- Full-page skeleton until the stream list is known and the first load
          has settled the mode and the selection (agents list included). The
          panels then mount once, with the final scope, and fire their queries
@@ -243,7 +258,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          Mounting them earlier meant a mode or agent flip remounted them and
          cancelled their in-flight queries. -->
       <LLMInsightsSkeleton
-        v-if="!streamsLoaded || !scopeReady || switching"
+        v-else-if="!streamsLoaded || !scopeReady || switching"
         :hide-toolbar="streamsLoaded && scopeReady"
         class="px-page-edge flex-1"
       />
@@ -775,6 +790,8 @@ const agentsLoaded = ref(false);
 // `loading`, so without this the page would show stale stream data during that
 // gap. We show the full skeleton instead so the switch feels immediate.
 const switching = ref(false);
+// True from the header's Cancel until the next load starts; the body shows a cancelled state meanwhile.
+const cancelled = ref(false);
 
 // Filter mode: "stream" = view a whole stream; "agent" = view a single agent,
 // whose source stream + trace filter both come from the agents API.
@@ -1669,6 +1686,7 @@ async function loadInsights(
     const end = endTime ?? props.endTime;
     if (!start || !end) return;
     insightsWindow.value = { start, end };
+    cancelled.value = false;
     // Stream-mode reads `effectiveStream` from `activeStream`, which is only set
     // once the stream list loads — so make sure that's done before we fetch,
     // regardless of whether this call raced ahead of the mount's stream load.
@@ -1830,8 +1848,28 @@ watch(
   { flush: "sync" },
 );
 
+// The header's Cancel. The data health check and the agents list have no abort:
+// they run to the end, and the load they belonged to goes no further.
+function cancel() {
+  // A load still waiting on the stream list or the agents must not go on to fetch.
+  loadSeq++;
+  switching.value = false;
+  // Only P95 is still out: the tiles already show this load's numbers, so they stay.
+  const summaryLanded = !loading.value && p95Loading.value;
+  // cancelAll ends `loading`, which the watcher above stamps as a run; a cancelled load is not one.
+  const stamped = lastRunAt.value;
+  cancelAll();
+  lastRunAt.value = stamped;
+  versionCompare.cancel();
+  // Else the P95 tile would keep the previous window's value beside the new totals.
+  if (summaryLanded) p95Unavailable.value = true;
+  // Compare renders its own view; set there, the flag would only surface on leaving it.
+  else cancelled.value = !compareMode.value;
+}
+
 defineExpose({
   refresh,
+  cancel,
   lastRunAt,
   loading,
   compareDateDisabled,
