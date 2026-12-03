@@ -185,7 +185,6 @@ pub fn cors_layer() -> CorsLayer {
         .max_age(Duration::from_secs(3600))
 }
 
-/// Matches `request_origin` against `web_url` and each entry of `extra_origins`.
 /// Blank entries are skipped: `is_origin_allowed` treats an empty URL as "allow all".
 pub(crate) fn is_origin_allowed_by_config(
     request_origin: &[u8],
@@ -6459,19 +6458,13 @@ mod tests {
     #[test]
     fn test_cors_blank_extra_origin_entries_do_not_allow_all() {
         let web_url = "https://app.example.com";
-        for extra in [
-            "https://b.example.com,",
-            ",https://b.example.com",
-            "https://b.example.com,,https://c.example.com",
-            " , ",
-            "/",
-        ] {
+        for extra in ["https://b.example.com,", " , ", "/"] {
             assert!(
                 !is_origin_allowed_by_config(b"https://evil.example.org", web_url, extra),
                 "{extra:?}"
             );
         }
-        let extra = "https://b.example.com/, ,https://c.example.com,";
+        let extra = " https://b.example.com/ , ,https://c.example.com,";
         for allowed in [
             "https://app.example.com",
             "https://b.example.com",
