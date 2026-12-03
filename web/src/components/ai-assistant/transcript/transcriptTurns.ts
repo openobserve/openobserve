@@ -13,13 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { stepsOf, trailRowCount } from "@/composables/assistant/pure";
+import { isApprovalResumePrompt, stepsOf, trailRowCount } from "@/composables/assistant/pure";
 import type { ChatMessage, ContentBlock, TurnOutcomeRecord } from "@/ts/interfaces/chat";
 import { raw } from "@/types/i18n";
 
 const PARAGRAPH_END = /(^|\n)\s*$/;
 
-/** Groups a flat record into turns; a turn starts at each user message (`30` §0 decision 1). */
+/** Groups a flat record into turns; a turn starts at each user message (`30` §0 decision 1).
+ * A resumed turn keeps its own turn but shows no prompt, so it reads as the agent going on. */
 export function groupTurns(messages: ChatMessage[]): {
   turnId: string;
   user: ChatMessage | null;
@@ -29,7 +30,8 @@ export function groupTurns(messages: ChatMessage[]): {
   messages.forEach((message, index) => {
     if (message.role === "user" || turns.length === 0) {
       const id = message.turnId ?? `m${index}`;
-      turns.push({ turnId: id, user: message.role === "user" ? message : null, answers: [] });
+      const shown = message.role === "user" && !isApprovalResumePrompt(message);
+      turns.push({ turnId: id, user: shown ? message : null, answers: [] });
       if (message.role === "user") return;
     }
     turns[turns.length - 1].answers.push(message);

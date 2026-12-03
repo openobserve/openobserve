@@ -22887,6 +22887,10 @@
     "openCalibrationDesc": "접근 권한이 있는 실행과 결과를 확인하세요",
     "protectedStreamInternal": "내부 기록은 여기에서 검색할 수 없습니다",
     "protectedStreamInternalDesc": "이 스트림에는 OpenObserve가 자체적으로 사용하기 위해 보관하는 기록이 있으므로 검색에서 제외됩니다.",
+    "protectedStreamAutoResolve": "AutoResolve 실행은 여기에서 검색할 수 없습니다",
+    "protectedStreamAutoResolveDesc": "AutoResolve 실행 페이지에서 AutoResolve 권한이 있는 사용자에게 표시됩니다.",
+    "openAutoResolveRuns": "AutoResolve 실행 열기",
+    "openAutoResolveRunsDesc": "실행, 계획 및 실행에서 수행한 변경 사항을 확인하세요",
     "generic": "쿼리 오류",
     "genericDesc": "쿼리를 처리하는 동안 오류가 발생했습니다.",
     "configureResource": "스트림 구성",
@@ -35756,6 +35760,8 @@
       "connectionsLabel": "이 실행에서 사용할 수 있는 MCP"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP는 AutoResolve를 클러스터나 코드 호스트 같은 시스템에 연결하는 도구 세트로, AutoResolve가 해당 시스템을 읽고 변경할 수 있게 합니다.",
+      "docs": "도구 세트 작동 방식",
       "chooseOne": "MCP를 하나 이상 선택하세요.",
       "upTo": "최대 {mcps}",
       "noneYouCanUse": "사용할 수 있는 MCP가 없습니다. IAM › 역할에서 관리자에게 액세스를 요청하세요.",
@@ -35851,7 +35857,10 @@
         "endedAt": "{time}에 종료됨",
         "error": "실행에서 오류가 보고되었습니다: {reason}",
         "refusedReason": "마지막 계획이 거부된 이유: {reason}",
-        "causeFound": "에이전트가 찾은 원인: {cause}"
+        "causeFound": "에이전트가 찾은 원인: {cause}",
+        "unreachableNext": "다음:",
+        "checkToolsets": "AI 도구 세트에서 MCP 확인",
+        "startNew": "새 실행 시작"
       },
       "timeline": {
         "title": "타임라인",
@@ -35881,7 +35890,9 @@
         "connectionAddedRun": "{name}님이 이 실행에 {mcp}을 추가하고 새 계획을 요청했습니다",
         "triggerOff": "알림 트리거는 누군가 다시 승인할 때까지 꺼져 있습니다.",
         "planningAgain": "계획 다시 수립 중",
-        "markedFixed": "{name}님이 해결됨으로 표시했습니다"
+        "markedFixed": "{name}님이 해결됨으로 표시했습니다",
+        "declined": "{name}님이 거절함",
+        "replanned": "{name}님이 다른 계획을 요청함"
       },
       "facts": {
         "title": "이 실행",
@@ -35891,6 +35902,7 @@
         "canApprove": "승인 가능",
         "option": "옵션",
         "approval": "승인",
+        "declinedBy": "거절한 사람",
         "check": "검사",
         "outcome": "결과",
         "notChosen": "아직 선택되지 않음",
@@ -35926,7 +35938,9 @@
       "omittedNoReason": "다른 옵션 {count}개가 제외되었습니다. | 다른 옵션 {count}개가 제외되었습니다.",
       "missingCapability": "이 실행의 MCP 중 이 작업을 수행할 수 있는 것은 없습니다: {capability}",
       "inFull": "{title} 전체",
-      "changes": "{mcps}의 변경 사항을 승인합니다.",
+      "changes": "실행을 승인하면 {mcps}를 통해 {count}건이 변경됩니다. | 실행을 승인하면 {mcps}를 통해 {count}건이 변경됩니다.",
+      "changesProduction": "프로덕션 변경: {tools}, {mcps}를 통해",
+      "aiWritten": "AI가 작성했습니다. 승인하기 전에 근거와 정확한 호출을 확인하세요.",
       "canApprove": "승인 가능: {names}",
       "lapsesAt": "{time}에 만료",
       "lapsesOn": "{time}에 만료",
@@ -35956,7 +35970,9 @@
       "declined": "이 요청은 거절되었습니다. 아무것도 변경되지 않았습니다.",
       "correctPlan": "이 계획 수정",
       "partialFix": "부분 수정",
-      "partialFixLeaves": "미완료 항목: {text}"
+      "partialFixLeaves": "미완료 항목: {text}",
+      "makesWorse": "상황을 악화시킴",
+      "makesWorseExpected": "상황을 악화시킬 것으로 예상됨: {text}"
     },
     "step": {
       "runningFor": "{elapsed} 동안 실행 중",
@@ -36348,6 +36364,7 @@
         "failedCredits": "이 조직의 AI 크레딧이 모두 소진되었습니다.",
         "failedForbidden": "이 변경을 수행할 권한이 없습니다.",
         "failedItem": "{name} 실패: {reason}",
+        "failedRows": "변경된 내용이 없습니다.",
         "itemsName": "각 항목의 결과",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "{name} 열기 (새 탭에서 열림)",
@@ -37367,7 +37384,6 @@
       "needsYouCountNameOpen": "{product}, 확인 필요, {count}개 대기 중, 열림",
       "needsYouName": "{product}, 확인 필요",
       "needsYouNameOpen": "{product}, 확인 필요, 열림",
-      "offName": "{product}, 설정되지 않음",
       "open": "열림",
       "readyName": "{product}, 답변 준비됨",
       "stateDone": "답변 준비됨: {title}",
@@ -38053,6 +38069,7 @@
       "copyMarkdown": "Markdown으로 복사",
       "goToApp": "OpenObserve로 이동",
       "goToChats": "내 채팅으로 이동",
+      "hiddenSummary": "일부 콘텐츠가 숨겨져 있습니다",
       "live": "실시간 · 마지막 변경 {time}",
       "loadFailed": "이 공유 채팅을 불러오지 못했습니다",
       "markdownYou": "나",
@@ -38284,6 +38301,9 @@
       "titleName": "{title}, 채팅 및 채팅 작업",
       "titleNameNeeds": "{title}, 채팅 및 채팅 작업, {count}개의 다른 채팅에서 응답이 필요합니다 | {title}, 채팅 및 채팅 작업, {count}개의 다른 채팅에서 응답이 필요합니다",
       "titleNameAnswering": "{title}, 채팅 및 채팅 작업, {count}개의 다른 채팅이 답변 중입니다 | {title}, 채팅 및 채팅 작업, {count}개의 다른 채팅이 답변 중입니다",
+      "titleChats": "{title}, 채팅",
+      "titleChatsNeeds": "{title}, 채팅, {count}개의 다른 채팅에서 응답이 필요합니다 | {title}, 채팅, {count}개의 다른 채팅에서 응답이 필요합니다",
+      "titleChatsAnswering": "{title}, 채팅, {count}개의 다른 채팅이 답변 중입니다 | {title}, 채팅, {count}개의 다른 채팅이 답변 중입니다",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "추가 작업",

@@ -21,10 +21,9 @@
 //! request (client disconnect) does not keep scanning.
 
 use config::meta::{
-    search::{Request, Response, SearchEventType, StreamResponses},
+    search::{CAPPED_RESULTS_MSG, Request, Response, SearchEventType, StreamResponses},
     sql::OrderBy,
     stream::StreamType,
-    stream_fold::fold_page,
 };
 use tokio::sync::mpsc;
 
@@ -64,11 +63,15 @@ pub async fn search_partition_mode(
     .await?;
     let req_order_by = sql.order_by.first().map(|v| v.1).unwrap_or_default();
 
+    let mut stream_req = req.clone();
+    let default_limit = config::get_config().limit.query_default_limit;
+    let row_cap = apply_partition_limit(&mut stream_req.query.size, sql.limit, default_limit);
+
     let mut res = search_stream_collect(
         org_id,
         user_id,
         trace_id,
-        req.clone(),
+        stream_req,
         stream_type,
         stream_names,
         req_order_by,
@@ -77,6 +80,10 @@ pub async fn search_partition_mode(
         is_multi_stream_search,
     )
     .await?;
+
+    if let Some(cap) = row_cap {
+        apply_row_cap(&mut res, cap);
+    }
 
     // attach the range-clamp note the same way the cache path does
     if !range_error.is_empty() {
@@ -148,4 +155,193 @@ async fn search_stream_collect(
     }
 
     Ok(merged.unwrap_or_default())
+}
+
+// Fetch one extra row under the default limit so truncation matches `_search`'s partial marker.
+fn apply_partition_limit(req_size: &mut i64, sql_limit: i64, default_limit: i64) -> Option<usize> {
+    if sql_limit > 0 {
+        *req_size = sql_limit;
+        None
+    } else if sql_limit > config::QUERY_WITH_NO_LIMIT && default_limit > 0 {
+        *req_size = default_limit + 1;
+        Some(default_limit as usize)
+    } else {
+        None
+    }
+}
+
+fn apply_row_cap(res: &mut Response, cap: usize) {
+    if res.hits.len() > cap {
+        res.hits.truncate(cap);
+        res.total = cap;
+        res.size = cap as i64;
+        mark_partial(res, CAPPED_RESULTS_MSG);
+    } else if res.size > cap as i64 {
+        res.size = cap as i64;
+    }
+}
+
+// Streaming-aggs events carry the merged state so they replace data; plain pages append in order.
+fn fold_page(merged: &mut Option<Response>, mut results: Response, streaming_aggs: bool) {
+    let Some(acc) = merged.as_mut() else {
+        results.total = results.hits.len();
+        *merged = Some(results);
+        return;
+    };
+
+    if streaming_aggs {
+        results.scan_size += acc.scan_size;
+        results.idx_scan_size += acc.idx_scan_size;
+        results.scan_records += acc.scan_records;
+        results.took += acc.took;
+        results.took_detail.add(&acc.took_detail);
+        results.is_partial |= acc.is_partial;
+        for e in std::mem::take(&mut acc.function_error).into_iter().rev() {
+            if !results.function_error.contains(&e) {
+                results.function_error.insert(0, e);
+            }
+        }
+        results.total = results.hits.len();
+        *merged = Some(results);
+        return;
+    }
+
+    acc.hits.append(&mut results.hits);
+    acc.total = acc.hits.len();
+    acc.scan_size += results.scan_size;
+    acc.idx_scan_size += results.idx_scan_size;
+    acc.scan_records += results.scan_records;
+    acc.took += results.took;
+    acc.took_detail.add(&results.took_detail);
+    acc.cached_ratio = acc.cached_ratio.max(results.cached_ratio);
+    acc.result_cache_ratio = acc.result_cache_ratio.max(results.result_cache_ratio);
+    acc.is_partial |= results.is_partial;
+    for e in results.function_error {
+        if !acc.function_error.contains(&e) {
+            acc.function_error.push(e);
+        }
+    }
+    if results.new_start_time.is_some() {
+        acc.new_start_time = results.new_start_time;
+        acc.new_end_time = results.new_end_time;
+    }
+    if acc.order_by.is_none() {
+        acc.order_by = results.order_by;
+    }
+    if acc.histogram_interval.is_none() {
+        acc.histogram_interval = results.histogram_interval;
+    }
+}
+
+fn mark_partial(res: &mut Response, reason: &str) {
+    res.is_partial = true;
+    if !res.function_error.iter().any(|e| e == reason) {
+        res.function_error.push(reason.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use config::utils::json::json;
+
+    use super::*;
+
+    fn page(hits: Vec<config::utils::json::Value>, scan_size: usize) -> Response {
+        Response {
+            hits,
+            scan_size,
+            took: 10,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn fold_page_merges_partitions_like_the_one_shot_response() {
+        let mut merged = None;
+        fold_page(&mut merged, page(vec![json!({"a": 1})], 100), false);
+        let mut second = page(vec![json!({"a": 2}), json!({"a": 3})], 50);
+        second.function_error = vec!["range clamped".to_string()];
+        second.is_partial = true;
+        fold_page(&mut merged, second.clone(), false);
+        fold_page(&mut merged, second, false);
+        let res = merged.unwrap();
+        assert_eq!(
+            (res.hits.len(), res.total, res.scan_size, res.took),
+            (5, 5, 200, 30)
+        );
+        assert!(res.is_partial);
+        assert_eq!(res.function_error, vec!["range clamped"]);
+
+        let mut merged = None;
+        let mut partial = page(vec![json!({"cnt": 10})], 100);
+        partial.function_error = vec!["partition failed".to_string()];
+        partial.is_partial = true;
+        fold_page(&mut merged, partial, true);
+        fold_page(&mut merged, page(vec![json!({"cnt": 25})], 60), true);
+        let res = merged.unwrap();
+        assert_eq!(res.hits, vec![json!({"cnt": 25})]);
+        assert_eq!((res.scan_size, res.took), (160, 20));
+        assert!(res.is_partial);
+        assert_eq!(res.function_error, vec!["partition failed"]);
+    }
+
+    #[test]
+    fn mark_partial_sets_flag_and_deduplicates_reason() {
+        let mut res = Response::default();
+        mark_partial(&mut res, "capped");
+        mark_partial(&mut res, "capped");
+        assert!(res.is_partial);
+        assert_eq!(res.function_error, vec!["capped"]);
+    }
+
+    #[test]
+    fn partition_limit_uses_default_cap_only_for_non_unlimited_non_positive_limits() {
+        let mut size = 0;
+        assert_eq!(apply_partition_limit(&mut size, 0, 100), Some(100));
+        assert_eq!(size, 101);
+
+        let mut size = -1;
+        assert_eq!(apply_partition_limit(&mut size, -1, 100), Some(100));
+        assert_eq!(size, 101);
+
+        let mut size = config::QUERY_WITH_NO_LIMIT;
+        assert_eq!(
+            apply_partition_limit(&mut size, config::QUERY_WITH_NO_LIMIT, 100),
+            None
+        );
+        assert_eq!(size, config::QUERY_WITH_NO_LIMIT);
+
+        let mut size = 0;
+        assert_eq!(apply_partition_limit(&mut size, 25, 100), None);
+        assert_eq!(size, 25);
+    }
+
+    #[test]
+    fn row_cap_truncates_and_marks_partial_only_when_default_limit_is_exceeded() {
+        let mut uncapped = Response {
+            hits: vec![json!({"i": 0}), json!({"i": 1})],
+            total: 2,
+            size: 3,
+            ..Default::default()
+        };
+        apply_row_cap(&mut uncapped, 2);
+        assert_eq!(uncapped.hits.len(), 2);
+        assert_eq!(uncapped.total, 2);
+        assert_eq!(uncapped.size, 2);
+        assert!(!uncapped.is_partial);
+        assert!(uncapped.function_error.is_empty());
+
+        let mut capped = Response {
+            hits: vec![json!({"i": 0}), json!({"i": 1}), json!({"i": 2})],
+            total: 3,
+            size: 3,
+            ..Default::default()
+        };
+        apply_row_cap(&mut capped, 2);
+        assert_eq!(capped.hits.len(), 2);
+        assert_eq!(capped.total, 2);
+        assert_eq!(capped.size, 2);
+        assert!(capped.is_partial);
+        assert_eq!(capped.function_error, vec![CAPPED_RESULTS_MSG]);
+    }
 }

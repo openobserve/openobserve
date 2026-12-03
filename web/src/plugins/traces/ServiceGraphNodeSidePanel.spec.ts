@@ -117,7 +117,18 @@ vi.mock("vue-i18n", async () => {
   };
   return {
     useI18n: vi.fn(() => ({
-      t: (key: string) => resolve(key),
+      t: (key: string, params?: Record<string, unknown>, plural?: number) => {
+        let text = resolve(key);
+        if (typeof plural === "number" && text.includes(" | ")) {
+          const forms = text.split(" | ");
+          text =
+            forms[Math.min(forms.length === 2 ? Number(plural !== 1) : plural, forms.length - 1)];
+        }
+        if (!params || typeof params !== "object") return text;
+        return text.replace(/\{(\w+)\}/g, (match, name) =>
+          name in params ? String(params[name]) : match,
+        );
+      },
     })),
   };
 });
@@ -2223,9 +2234,9 @@ describe("ServiceGraphNodeSidePanel", () => {
     it.each([
       {
         discovery: "resolves",
-        tabs: ["operations", "service-version", "k8s-pod", "metrics"],
+        tabs: ["operations", "dependencies", "service-version", "k8s-pod", "metrics"],
       },
-      { discovery: "fails", tabs: ["operations", "metrics"] },
+      { discovery: "fails", tabs: ["operations", "dependencies", "metrics"] },
     ])(
       "holds a tab skeleton until discovery $discovery, then shows every tab at once",
       async (c) => {
@@ -2884,5 +2895,181 @@ describe("ServiceGraphNodeSidePanel — license locks", () => {
     (wrapper.vm as any).viewInTraces();
     (wrapper.vm as any).navigateToTraces({ operationName: "GET /" });
     expect(wrapper.emitted("view-traces")).toBeUndefined();
+  });
+});
+
+describe("ServiceGraphNodeSidePanel dependencies", () => {
+  let wrapper: VueWrapper;
+
+  afterEach(() => {
+    wrapper?.unmount();
+    vi.clearAllMocks();
+  });
+
+  const cart = { id: "cart", name: "cart", label: "cart", value: 100, errors: 0, error_rate: 0 };
+  const edge = (from: string, to: string, total: number, failed = 0, extra = {}) => ({
+    from,
+    to,
+    total_requests: total,
+    failed_requests: failed,
+    p95_latency_ns: 22_000_000,
+    ...extra,
+  });
+  const cartGraph = {
+    nodes: [cart],
+    edges: [
+      edge("frontend", "cart", 3400, 14),
+      edge("checkout", "cart", 1200),
+      edge("load-generator", "cart", 3, 1),
+      edge("cart", "flagd", 640, 13),
+      edge("cart", "valkey-cart", 8900),
+    ],
+  };
+  const chip = (id: string) =>
+    wrapper.find(`[data-test="service-graph-node-panel-dependencies-${id}-chip"]`);
+
+  it("summarises callers and callees as one-line chips instead of a list", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    expect(wrapper.find("ul[data-test]").exists()).toBe(false);
+    expect(chip("callers").text()).toContain("← 3 callers");
+    expect(chip("callers").attributes("aria-label")).toBe(
+      "3 callers: frontend, checkout, load-generator",
+    );
+    expect(chip("callees").text()).toContain("2 callees →");
+  });
+
+  it("names the peer when a direction has exactly one edge, and drops an empty direction", async () => {
+    wrapper = mountPanel({
+      selectedNode: cart,
+      graphData: { nodes: [cart], edges: [edge("cart", "flagd", 10)] },
+    });
+    await flushPromises();
+    expect(chip("callees").text()).toContain("flagd →");
+    expect(chip("callers").exists()).toBe(false);
+  });
+
+  it("lists five names, then how many more", async () => {
+    const peers = ["a", "b", "c", "d", "e", "f", "g"];
+    wrapper = mountPanel({
+      selectedNode: cart,
+      graphData: { nodes: [cart], edges: peers.map((p) => edge(p, "cart", 10)) },
+    });
+    await flushPromises();
+    expect(chip("callers").attributes("aria-label")).toBe("7 callers: a, b, c, d, e, 2 more");
+  });
+
+  it("flags the edge with the most failed requests among edges with 20+ requests and 1%+ errors", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    // frontend has more failures but 0.4%; load-generator has 33% of only 3 requests.
+    expect(chip("failure").text()).toContain("→ flagd · 13 of 640 failed");
+    expect(chip("failure").attributes("aria-label")).toBe(
+      "cart → flagd: 13 of 640 requests failed (2.0%) in this time range",
+    );
+  });
+
+  it("computes the rate from the counts, not edge.error_rate", async () => {
+    wrapper = mountPanel({
+      selectedNode: cart,
+      graphData: { nodes: [cart], edges: [edge("cart", "flagd", 640, 0, { error_rate: 50 })] },
+    });
+    await flushPromises();
+    expect(chip("failure").exists()).toBe(false);
+  });
+
+  it("flags a failing edge even when edge.error_rate is missing or 0", async () => {
+    wrapper = mountPanel({
+      selectedNode: cart,
+      graphData: { nodes: [cart], edges: [edge("cart", "flagd", 640, 13, { error_rate: 0 })] },
+    });
+    await flushPromises();
+    expect(chip("failure").text()).toContain("13 of 640 failed");
+  });
+
+  it("cuts a long peer name in the failure chip and keeps it whole in the tooltip", async () => {
+    wrapper = mountPanel({
+      selectedNode: cart,
+      graphData: { nodes: [cart], edges: [edge("cart", "recommendation-service", 100, 5)] },
+    });
+    await flushPromises();
+    expect(chip("failure").text()).toContain("→ recommendatio… · 5 of 100 failed");
+    expect(chip("failure").attributes("aria-label")).toContain("cart → recommendation-service");
+  });
+
+  it("opens the Dependencies tab from a chip, and the tab survives the tab-list check", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    await chip("failure").trigger("click");
+    await flushPromises();
+    await flushPromises();
+    expect((wrapper.vm as any).resourceTabsSettled).toBe(true);
+    expect((wrapper.vm as any).activeTab).toBe("dependencies");
+    expect(wrapper.find('[data-test="service-graph-side-panel-dependencies-table"]').exists()).toBe(
+      true,
+    );
+    expect(wrapper.find('[data-test="service-graph-node-panel-dependencies-count"]').text()).toBe(
+      "5",
+    );
+  });
+
+  it("keeps the chips static in all-streams mode, with a hint to pick a stream", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph, streamFilter: "all" });
+    await flushPromises();
+    expect(chip("callers").attributes("aria-disabled")).toBe("true");
+    await chip("callers").trigger("click");
+    expect((wrapper.vm as any).activeTab).toBe("operations");
+    expect((wrapper.vm as any).dependencyChips[0].tooltip).toBe(
+      "frontend, checkout, load-generator · Pick a stream to see the full list",
+    );
+    expect(chip("callers").attributes("aria-label")).toBe(
+      "3 callers: frontend, checkout, load-generator · Pick a stream to see the full list",
+    );
+  });
+
+  it("says when there are no dependencies and hides the tab count", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: { nodes: [cart], edges: [] } });
+    await flushPromises();
+    expect(wrapper.find('[data-test="service-graph-node-panel-no-dependencies"]').text()).toBe(
+      "No dependencies in this time range",
+    );
+    expect(wrapper.find('[data-test="service-graph-node-panel-dependencies-count"]').exists()).toBe(
+      false,
+    );
+    await wrapper.find('[data-test="service-graph-node-panel-tab-dependencies"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="service-graph-side-panel-dependencies-empty"]').exists()).toBe(
+      true,
+    );
+  });
+
+  it("shows no dependency claims when opened with the catalog's empty graph", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: { nodes: [], edges: [] } });
+    await flushPromises();
+    expect(wrapper.find('[data-test="service-graph-node-panel-dependencies"]').exists()).toBe(
+      false,
+    );
+    expect(wrapper.find('[data-test="service-graph-node-panel-tab-dependencies"]').exists()).toBe(
+      false,
+    );
+  });
+
+  it("sorts by failed then requests by default, and cycles a column sort asc → desc → cleared", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    const vm = wrapper.vm as any;
+    const peers = () => vm.sortedDependencyRows.map((r: any) => r.peer);
+    expect(peers()).toEqual(["frontend", "flagd", "load-generator", "valkey-cart", "checkout"]);
+    vm.handleDependencySortChange("p95");
+    vm.handleDependencySortChange("requests");
+    expect(peers()[0]).toBe("load-generator");
+    vm.handleDependencySortChange("requests");
+    expect(peers()[0]).toBe("valkey-cart");
+    vm.handleDependencySortChange("requests");
+    expect(vm.dependencySort).toBeNull();
+    vm.handleDependencySortChange("p95");
+    vm.handleDependencySortChange("");
+    expect(vm.dependencySort).toBeNull();
+    expect(peers()[0]).toBe("frontend");
   });
 });

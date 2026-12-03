@@ -42,15 +42,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="lineEl"
         tabindex="-1"
         data-approval-line
-        class="focus-visible:ring-assistant-focus-ring rounded-default flex min-w-0 items-start gap-1.5 outline-none focus-visible:ring-2"
+        class="focus-visible:ring-assistant-focus-ring rounded-default flex min-w-0 items-center gap-1.5 outline-none focus-visible:ring-2"
       >
-        <OSpinner v-if="view.state === 'sending'" size="xs" class="mt-0.5 shrink-0" />
+        <OSpinner v-if="view.state === 'sending'" size="xs" class="shrink-0" />
         <OIcon
           v-else
           :name="glyph"
           size="sm"
           :class="[
-            'mt-0.5 shrink-0',
+            'shrink-0',
             view.state === 'skipped' ? 'text-status-warning-text' : 'text-text-secondary',
           ]"
           aria-hidden="true"
@@ -58,12 +58,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
         <p
           :class="[
-            'min-w-0 flex-1 text-sm break-words',
+            'min-w-0 flex-1 text-sm',
+            createdName ? 'truncate' : 'break-words',
             view.state === 'expired' ? 'text-text-secondary' : 'text-text-body',
           ]"
           data-test="assistant-approval-result-line"
         >
           {{ line }}
+          <template v-if="createdName">{{ createdName }}</template>
           <template v-if="standingAllowed">
             {{ raw("·") }}
             <span data-test="assistant-approval-result-always">{{ standingAllowed }}</span>
@@ -74,7 +76,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="warning-soft"
           size="xs"
           shape="rounded"
-          class="mt-0.5 shrink-0"
+          class="shrink-0"
           data-test="assistant-approval-result-new"
         >
           {{ t("assistant.message.newTag") }}
@@ -83,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="meta"
           variant="meta"
           as="span"
-          class="shrink-0 pt-0.5 whitespace-nowrap"
+          class="shrink-0 whitespace-nowrap"
           data-test="assistant-approval-result-meta"
         >
           {{ meta }}
@@ -100,8 +102,40 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{ t("assistant.approval.revoke") }}
         </OButton>
-        <span v-if="undoEntry && sid" class="flex shrink-0 items-center gap-1.5 text-xs">
+        <span
+          v-if="(action && live) || (undoEntry && sid)"
+          class="flex shrink-0 items-center gap-1.5 text-xs"
+          data-test="assistant-approval-result-actions"
+        >
+          <template v-if="action && live">
+            <OButton
+              v-if="action.href"
+              variant="ghost"
+              size="xs"
+              as="a"
+              :href="action.href"
+              :target="action.to ? undefined : '_blank'"
+              :rel="action.to ? undefined : 'noopener noreferrer'"
+              :aria-label="action.name"
+              :class="TOUCH_TARGET_CLASS"
+              :data-test="`assistant-approval-result-${action.id}`"
+              @click="openInApp($event, action.to)"
+            >
+              {{ action.label }}
+            </OButton>
+            <OButton
+              v-else
+              variant="ghost"
+              size="xs"
+              :class="TOUCH_TARGET_CLASS"
+              :data-test="`assistant-approval-result-${action.id}`"
+              @click="action.run?.()"
+            >
+              {{ action.label }}
+            </OButton>
+          </template>
           <AssistantUndoControl
+            v-if="undoEntry && sid"
             :entry="undoEntry"
             :sid="sid"
             test-id="assistant-approval-result-undo"
@@ -195,32 +229,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
         </template>
       </p>
-      <div v-if="action && live" class="flex flex-wrap gap-1">
-        <OButton
-          v-if="action.href"
-          variant="ghost-primary"
-          size="chip"
-          as="a"
-          :href="action.href"
-          target="_blank"
-          rel="noopener noreferrer"
-          :aria-label="action.name"
-          :class="TOUCH_TARGET_CLASS"
-          :data-test="`assistant-approval-result-${action.id}`"
-        >
-          {{ action.label }}
-        </OButton>
-        <OButton
-          v-else
-          variant="ghost-primary"
-          size="chip"
-          :class="TOUCH_TARGET_CLASS"
-          :data-test="`assistant-approval-result-${action.id}`"
-          @click="action.run?.()"
-        >
-          {{ action.label }}
-        </OButton>
-      </div>
     </template>
     <div v-if="back" class="flex min-w-0 flex-col gap-0.5">
       <OButton
@@ -251,7 +259,7 @@ const MAX_SPOKEN = 200;
 <script setup lang="ts">
 import { MutationObserver, QueryObserver } from "@tanstack/vue-query";
 import { computed, inject, nextTick, onScopeDispose, ref, shallowRef, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRouter, type RouteLocationRaw } from "vue-router";
 
 import AssistantErrorRow from "@/components/ai-assistant/common/AssistantErrorRow.vue";
 import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconButton.vue";
@@ -267,11 +275,14 @@ import {
   approvalName,
   approvalNoun,
   approvalObjectId,
-  approvalTargetHref,
+  approvalFolderId,
+  approvalTargetRoute,
   approvalToolEntity,
+  approvalTotal,
   approvalVerb,
   assistantEvidenceHostKey,
   assistantTranscriptHostKey,
+  pushFromThread,
   undoLimitsApply,
   type ActionLedgerEntry,
   type ApprovalBlockData,
@@ -303,7 +314,9 @@ import {
   approvalActionPhrase,
   approvalDiffRows,
   lowerFirst,
+  isBareId,
   panelDashboardId,
+  panelTabId,
   pauseUntil,
   readableCard,
   readableReason,
@@ -463,7 +476,7 @@ const view = computed<ApprovalResultView | null>(() => {
   return { state: "unconfirmed", outcome: null, result: null };
 });
 
-const total = computed(() => card.value?.total ?? card.value?.targets?.length ?? 0);
+const total = computed(() => (card.value ? approvalTotal(card.value) : 0));
 
 const line = computed<I18nText>(() => {
   const current = view.value;
@@ -488,7 +501,7 @@ const line = computed<I18nText>(() => {
         ? t("assistant.approval.recheckFailed")
         : t("assistant.approval.changedSince");
     case "failed":
-      return t("assistant.approval.result.failed", { reason: failedReason() });
+      return failedLine();
     case "declined":
       return deniedLine();
     case "editing":
@@ -539,6 +552,23 @@ const meta = computed<I18nText | null>(() => {
   if (!current || !at || !TIMED_STATES.has(current.state)) return null;
   const time = raw(formatOrgTime(at));
   return BY_YOU_STATES.has(current.state) ? t("assistant.approval.record.youAt", { time }) : time;
+});
+
+// The name a created record shows after "Created dashboard"; the result's own name wins over the card's.
+const createdName = computed(() => {
+  const state = view.value?.state;
+  if ((state !== "done" && state !== "standing") || card.value?.kind !== "create") return "";
+  if (total.value > 1) return "";
+  const facts = cardFacts();
+  const items = view.value?.result?.items ?? [];
+  const made = items.length === 1 && items[0].status === "done" ? items[0].name : "";
+  const dashboard = facts ? panelDashboardId(facts) : null;
+  // A new panel's result can carry its dashboard's id as the name.
+  return (
+    [made, targetName()]
+      .map((name) => name.trim())
+      .find((name) => name && !isBareId(name) && name !== dashboard) ?? ""
+  );
 });
 
 const undoEntries = computed(() => {
@@ -782,13 +812,7 @@ const rows = computed(() => {
       key: item.id ?? `${index}`,
       failed: item.status !== "done",
       undo: item.status === "done" ? undoEntryOf(item) : null,
-      text:
-        item.status === "done"
-          ? raw(item.name)
-          : t("assistant.approval.result.failedItem", {
-              name: raw(item.name),
-              reason: itemReason(item),
-            }),
+      text: rowText(item, items.length),
     };
   });
 });
@@ -798,6 +822,7 @@ const action = computed<{
   label: I18nText;
   name?: I18nText;
   href?: string;
+  to?: RouteLocationRaw;
   run?: () => void;
 } | null>(() => {
   const state = view.value?.state;
@@ -814,13 +839,15 @@ const action = computed<{
       run: () => host.sendAgain(current, id),
     };
   if (state === "approved" || state === "done" || state === "editing" || state === "standing") {
-    const href = targetHref();
-    if (href)
+    const to = targetTo();
+    const href = to && hrefOf(to);
+    if (to && href)
       return {
         id: "open",
         label: t("assistant.approval.open"),
         name: t("assistant.approval.result.open", { name: raw(targetName()) }),
         href,
+        to,
       };
     // A create whose result names no id or link is found by its name in the list.
     const listed = madeWithoutId() ? listHref() : null;
@@ -863,23 +890,46 @@ function cardFacts() {
   return current ? readableCard({ ...current, targets: current.targets ?? [] }) : null;
 }
 
+// A plain click stays in this tab through the thread's own push; a modified click keeps the browser's.
+function openInApp(event: MouseEvent, to: RouteLocationRaw | undefined): void {
+  if (!to || event.defaultPrevented || event.button !== 0) return;
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  void pushFromThread(router, to).catch(() => undefined);
+}
+
+function hrefOf(to: RouteLocationRaw): string | null {
+  try {
+    return router.resolve(to).href;
+  } catch {
+    return null;
+  }
+}
+
 // What the write answered with wins over what the card asked for; a new panel opens its dashboard.
-function targetHref(): string | null {
+function targetTo(): RouteLocationRaw | null {
   const facts = cardFacts();
   if (!facts || facts.kind === "delete") return null;
-  if (total.value > 1) return listHref();
-  const made = createdHref();
+  if (total.value > 1) return listTo();
+  const made = createdTo(facts);
   if (made) return made;
+  const folder = approvalFolderId(facts) ?? undefined;
   const dashboard = panelDashboardId(facts);
-  if (dashboard) return approvalTargetHref(router, org.value, { type: "dashboard", id: dashboard });
+  if (dashboard)
+    return approvalTargetRoute(org.value, {
+      type: "dashboard",
+      id: dashboard,
+      folder,
+      tab: panelTabId(facts) ?? undefined,
+    });
   const id = approvalObjectId(facts);
   const type = facts.targets[0]?.type ?? approvalToolEntity(facts);
   if (!id || !type) return null;
-  return approvalTargetHref(router, org.value, { type, id, name: targetName() });
+  return approvalTargetRoute(org.value, { type, id, name: targetName(), folder });
 }
 
 // Only a same-origin link: the record is model-influenced, and Open never leaves the app.
-function createdHref(): string | null {
+function createdTo(facts: NonNullable<ReturnType<typeof cardFacts>>): RouteLocationRaw | null {
   const items = view.value?.result?.items ?? [];
   const item = items.length === 1 && items[0].status === "done" ? items[0] : null;
   if (!item) return null;
@@ -895,7 +945,12 @@ function createdHref(): string | null {
   }
   const type = item.type || card.value?.targets?.[0]?.type;
   return item.id && type
-    ? approvalTargetHref(router, org.value, { type, id: item.id, name: item.name })
+    ? approvalTargetRoute(org.value, {
+        type,
+        id: item.id,
+        name: item.name,
+        folder: approvalFolderId(facts) ?? undefined,
+      })
     : null;
 }
 
@@ -906,7 +961,8 @@ function madeWithoutId(): boolean {
 
 function targetName(): string {
   const facts = cardFacts();
-  return facts ? (approvalName(facts) ?? "") : "";
+  const name = facts ? (approvalName(facts) ?? "") : "";
+  return isBareId(name) ? "" : name;
 }
 
 // A record read back without its card has no heading; the server's detail is a reason, never the name of what was denied.
@@ -923,11 +979,14 @@ function headingText(): I18nText {
   return facts ? approvalHeading(t, facts, total.value) : raw("");
 }
 
-function listHref(): string | null {
+function listTo(): RouteLocationRaw | null {
   const type = approvalEntity(card.value ?? { targets: [] });
-  return type === "alert" || type === "dashboard"
-    ? approvalTargetHref(router, org.value, { type })
-    : null;
+  return type === "alert" || type === "dashboard" ? approvalTargetRoute(org.value, { type }) : null;
+}
+
+function listHref(): string | null {
+  const to = listTo();
+  return to && hrefOf(to);
 }
 
 function cardOf(id: string | undefined): ApprovalBlockData | null {
@@ -1082,6 +1141,16 @@ function partialLine(): I18nText {
   });
 }
 
+// A failed row already says why in red, so the line repeats it only for a refusal that row lacks.
+function failedLine(): I18nText {
+  const status = view.value?.outcome?.httpStatus;
+  const refusal = status === 402 || status === 403 || status === 412;
+  if (!refusal && rows.value.some((row) => row.failed)) {
+    return t("assistant.approval.result.failedRows");
+  }
+  return t("assistant.approval.result.failed", { reason: failedReason() });
+}
+
 function failedReason(): I18nText {
   const status = view.value?.outcome?.httpStatus;
   if (status === 403) return t("assistant.approval.result.failedForbidden");
@@ -1090,6 +1159,18 @@ function failedReason(): I18nText {
   const first = view.value?.result?.items.find((item) => item.status !== "done");
   if (first) return itemReason(first);
   return view.value?.outcome?.reason ? readableReason(view.value.outcome.reason, t) : raw("");
+}
+
+// A lone row can borrow the card's readable name for a bare id; in a batch it would name every row alike.
+function rowText(item: ApprovalResultItem, count: number): I18nText {
+  if (item.status === "done" || !isBareId(item.name)) return failedOrDone(item, item.name);
+  const name = count === 1 ? targetName() : "";
+  return name ? failedOrDone(item, name) : itemReason(item);
+}
+
+function failedOrDone(item: ApprovalResultItem, name: string): I18nText {
+  if (item.status === "done") return raw(name);
+  return t("assistant.approval.result.failedItem", { name: raw(name), reason: itemReason(item) });
 }
 
 function itemReason(item: ApprovalResultItem): I18nText {

@@ -22887,6 +22887,10 @@
     "openCalibrationDesc": "アクセス可能な実行と検出結果を表示します",
     "protectedStreamInternal": "内部レコードはここでは検索できません",
     "protectedStreamInternalDesc": "このストリームには OpenObserve が独自用途で保持するレコードが含まれるため、検索の対象外となります。",
+    "protectedStreamAutoResolve": "AutoResolve の実行はここでは検索できません",
+    "protectedStreamAutoResolveDesc": "AutoResolve の権限を持つユーザーには、AutoResolve Runs ページに表示されます。",
+    "openAutoResolveRuns": "AutoResolve の実行を開く",
+    "openAutoResolveRunsDesc": "実行、その計画、加えた変更を確認できます",
     "generic": "クエリエラー",
     "genericDesc": "クエリの処理中にエラーが発生しました。",
     "configureResource": "ストリームを設定",
@@ -35756,6 +35760,8 @@
       "connectionsLabel": "この実行で使用できる MCP"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP は、AutoResolve をクラスターやコードホストなどのシステムに接続するツールセットで、そのシステムを読み取ったり変更したりできます。",
+      "docs": "ツールセットの仕組み",
       "chooseOne": "MCP を少なくとも 1 つ選択してください。",
       "upTo": "最大 {mcps}",
       "noneYouCanUse": "使用できる MCP がありません。管理者に IAM › ロール でのアクセスを依頼してください。",
@@ -35851,7 +35857,10 @@
         "endedAt": "{time} に終了",
         "error": "実行がエラーを報告しました: {reason}",
         "refusedReason": "前回のプランが拒否された理由: {reason}",
-        "causeFound": "エージェントが特定した原因: {cause}"
+        "causeFound": "エージェントが特定した原因: {cause}",
+        "unreachableNext": "次:",
+        "checkToolsets": "AI ツールセットで MCP を確認",
+        "startNew": "新しい実行を開始"
       },
       "timeline": {
         "title": "タイムライン",
@@ -35881,7 +35890,9 @@
         "connectionAddedRun": "{name} がこの実行に {mcp} を追加し、新しい計画を要求しました",
         "triggerOff": "アラートトリガーは、誰かが再承認するまでオフです。",
         "planningAgain": "再計画中",
-        "markedFixed": "{name} が修正済みとしてマークしました"
+        "markedFixed": "{name} が修正済みとしてマークしました",
+        "declined": "{name} により却下",
+        "replanned": "{name} が別の計画を求めました"
       },
       "facts": {
         "title": "この実行",
@@ -35891,6 +35902,7 @@
         "canApprove": "承認可能",
         "option": "オプション",
         "approval": "承認",
+        "declinedBy": "却下したユーザー",
         "check": "チェック",
         "outcome": "結果",
         "notChosen": "まだ選択されていません",
@@ -35926,7 +35938,9 @@
       "omittedNoReason": "{count} 個の他のオプションは除外されました。 | {count} 個の他のオプションは除外されました。",
       "missingCapability": "この実行の MCP のいずれも、これを行うことはできません: {capability}",
       "inFull": "{title} 全体",
-      "changes": "{mcps} の変更を承認しています。",
+      "changes": "実行を承認すると、{mcps} 経由で {count} 件の変更が行われます。 | 実行を承認すると、{mcps} 経由で {count} 件の変更が行われます。",
+      "changesProduction": "本番環境を変更: {mcps} 経由で {tools}",
+      "aiWritten": "AI が作成しました。承認する前に、根拠と正確な呼び出し内容を確認してください。",
       "canApprove": "承認可能: {names}",
       "lapsesAt": "{time} に失効",
       "lapsesOn": "{time} に失効",
@@ -35956,7 +35970,9 @@
       "declined": "このリクエストは拒否されました。何も変更されませんでした。",
       "correctPlan": "この計画を修正",
       "partialFix": "部分的な修正",
-      "partialFixLeaves": "未完了: {text}"
+      "partialFixLeaves": "未完了: {text}",
+      "makesWorse": "状況を悪化させる",
+      "makesWorseExpected": "状況を悪化させると予想されます: {text}"
     },
     "step": {
       "runningFor": "{elapsed} 間実行中",
@@ -36348,6 +36364,7 @@
         "failedCredits": "この組織の AI クレジットは使い果たされています。",
         "failedForbidden": "この変更を行う権限がありません。",
         "failedItem": "{name} が失敗しました: {reason}",
+        "failedRows": "変更はありませんでした。",
         "itemsName": "各項目の結果",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "{name} を開く（新しいタブで開きます）",
@@ -37367,7 +37384,6 @@
       "needsYouCountNameOpen": "{product}、対応が必要、{count} 件待機中、開いています",
       "needsYouName": "{product}、対応が必要",
       "needsYouNameOpen": "{product}、対応が必要、開いています",
-      "offName": "{product}、未設定",
       "open": "開く",
       "readyName": "{product}、回答の準備ができました",
       "stateDone": "回答の準備ができました: {title}",
@@ -38053,6 +38069,7 @@
       "copyMarkdown": "Markdown としてコピー",
       "goToApp": "OpenObserve へ移動",
       "goToChats": "自分のチャットへ移動",
+      "hiddenSummary": "一部のコンテンツは非表示です",
       "live": "ライブ · 最終変更 {time}",
       "loadFailed": "この共有チャットを読み込めませんでした",
       "markdownYou": "あなた",
@@ -38284,6 +38301,9 @@
       "titleName": "{title}、チャットとチャット操作",
       "titleNameNeeds": "{title}、チャットとチャット操作、他 {count} 件のチャットが対応を待っています | {title}、チャットとチャット操作、他 {count} 件のチャットが対応を待っています",
       "titleNameAnswering": "{title}、チャットとチャット操作、他 {count} 件のチャットが回答中 | {title}、チャットとチャット操作、他 {count} 件のチャットが回答中",
+      "titleChats": "{title}、チャット",
+      "titleChatsNeeds": "{title}、チャット、他 {count} 件のチャットが対応を待っています | {title}、チャット、他 {count} 件のチャットが対応を待っています",
+      "titleChatsAnswering": "{title}、チャット、他 {count} 件のチャットが回答中 | {title}、チャット、他 {count} 件のチャットが回答中",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "その他の操作",

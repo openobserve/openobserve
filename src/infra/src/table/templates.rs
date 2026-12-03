@@ -116,27 +116,18 @@ pub async fn put_with<C: ConnectionTrait>(db: &C, template: Template) -> Result<
     Ok(model.try_into()?)
 }
 
+/// The org's own row only; the shared system templates are resolved in `db::alerts::templates`.
 pub async fn get(org_id: &str, name: &str) -> Result<Option<Template>, Error> {
     let client = get_orm_client_ro().await;
     get_with(client, org_id, name).await
 }
 
-/// The org's own row only, with no fallback to the shared default org.
-pub async fn get_own(org_id: &str, name: &str) -> Result<Option<Template>, Error> {
-    let client = get_orm_client_ro().await;
-    match get_org_model(client, org_id, name).await? {
-        Some(model) => Ok(Some(Template::try_from(model)?)),
-        None => Ok(None),
-    }
-}
-
-/// Returns the org's own row, falling back to the shared default org.
 pub async fn get_with<C: ConnectionTrait>(
     db: &C,
     org_id: &str,
     name: &str,
 ) -> Result<Option<Template>, Error> {
-    match get_model(db, org_id, name).await? {
+    match get_org_model(db, org_id, name).await? {
         Some(model) => Ok(Some(Template::try_from(model)?)),
         None => Ok(None),
     }
@@ -193,21 +184,6 @@ async fn get_org_model<C: ConnectionTrait>(
         .filter(Column::Name.eq(name))
         .one(db)
         .await
-}
-
-// Reads fall back to the shared default org; writes stay org-exact via `get_org_model`.
-async fn get_model<C: ConnectionTrait>(
-    db: &C,
-    org_id: &str,
-    name: &str,
-) -> Result<Option<Model>, sea_orm::DbErr> {
-    if let Some(model) = get_org_model(db, org_id, name).await? {
-        return Ok(Some(model));
-    }
-    if org_id == DEFAULT_ORG {
-        return Ok(None);
-    }
-    get_org_model(db, DEFAULT_ORG, name).await
 }
 
 async fn list_models<C: ConnectionTrait>(
@@ -383,6 +359,19 @@ pub fn is_reserved_default_name(name: &str) -> bool {
     name == DEFAULT_TEMPLATE_NAME
         || name == LEGACY_DEFAULT_NAME
         || name.starts_with(RESERVED_PREFIX)
+}
+
+/// A system template: the `prebuilt_*` family, the reserved default names and the retired names.
+pub fn is_system_template_name(name: &str) -> bool {
+    config::prebuilt_loader::is_prebuilt_template_name(name)
+        || is_reserved_default_name(name)
+        || RETIRED_DEFAULT_NAMES.contains(&name)
+}
+
+/// Whether a lookup that misses in `org_id` reads the default org's row: only for a system
+/// template, the one kind of row the default org shares with every org.
+pub fn reads_default_row(org_id: &str, name: &str) -> bool {
+    org_id != DEFAULT_ORG && is_system_template_name(name)
 }
 
 /// Renames user rows with a reserved default name to `user_{name}` and moves their references.
@@ -945,7 +934,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_prefers_the_org_row_and_falls_back_to_default() {
+    async fn get_reads_only_the_org_row() {
         let db = db().await;
         put_with(&db, template(DEFAULT_ORG, "foo", "shared"))
             .await
@@ -959,10 +948,27 @@ mod tests {
             Some("mine".to_string())
         );
         assert_eq!(
-            body(get_with(&db, "other", "foo").await.unwrap()),
+            body(get_with(&db, DEFAULT_ORG, "foo").await.unwrap()),
             Some("shared".to_string())
         );
+        assert_eq!(body(get_with(&db, "other", "foo").await.unwrap()), None);
         assert_eq!(body(get_with(&db, "other", "bar").await.unwrap()), None);
+    }
+
+    #[test]
+    fn only_a_system_template_reads_the_default_row() {
+        for name in [
+            "prebuilt_slack",
+            "prebuilt_default",
+            "o2_default_x",
+            "o2_default_content",
+        ] {
+            assert!(reads_default_row("acme", name), "{name}");
+            assert!(!reads_default_row(DEFAULT_ORG, name), "{name}");
+        }
+        for name in ["foo", "prebuilt_nope", "user_o2_default_x"] {
+            assert!(!reads_default_row("acme", name), "{name}");
+        }
     }
 
     fn make_model(id: &str, title: Option<&str>, tmpl_type: &str) -> Model {
@@ -1065,34 +1071,6 @@ mod tests {
         model.kind = "content".to_string();
         let tmpl = Template::try_from(model).unwrap();
         assert_eq!(tmpl.kind, TemplateKind::Content);
-    }
-
-    #[tokio::test]
-    async fn destination_template_lookup_never_resolves_another_nondefault_org() {
-        let db = db().await;
-        put_with(&db, template("owner", "private", "mine"))
-            .await
-            .unwrap();
-        assert!(get_with(&db, "other", "private").await.unwrap().is_none());
-        assert_eq!(
-            get_with(&db, "owner", "private")
-                .await
-                .unwrap()
-                .unwrap()
-                .org_id,
-            "owner"
-        );
-        put_with(&db, template(DEFAULT_ORG, "private", "shared"))
-            .await
-            .unwrap();
-        assert_eq!(
-            get_with(&db, "other", "private")
-                .await
-                .unwrap()
-                .unwrap()
-                .org_id,
-            DEFAULT_ORG
-        );
     }
 
     #[tokio::test]
@@ -1444,10 +1422,15 @@ mod tests {
                 .await
                 .unwrap();
         }
-        // The acme alert reads the default row through the fallback.
+        // The row an acme reference names: acme's own, else the default org's of that name.
         insert_alert(&db, "alerts", "acme", "acme-alert", "o2_default_mine").await;
         async fn body_for(db: &DatabaseConnection, name: &str) -> String {
-            get_model(db, "acme", name).await.unwrap().unwrap().body
+            let own = get_org_model(db, "acme", name).await.unwrap();
+            let row = match own {
+                Some(row) => row,
+                None => get_org_model(db, DEFAULT_ORG, name).await.unwrap().unwrap(),
+            };
+            row.body
         }
         let before = body_for(&db, "o2_default_mine").await;
         assert_eq!(before, "shared body");

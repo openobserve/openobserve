@@ -11512,6 +11512,15 @@ export class LogsPage {
         return count;
     }
 
+    // SQL OFF Build init resets customQuery before it writes the parsed filter, so a filter here means a Custom click sticks.
+    async expectBuildFilterConditionCount(count, timeout = 30000) {
+        const layout = this.page
+            .locator('[data-test="logs-build-query-page"] [data-test="dashboard-filter-layout"][data-condition-count]:visible')
+            .first();
+        await expect(layout).toHaveAttribute('data-condition-count', String(count), { timeout });
+        testLogger.info(`Build filter has ${count} condition(s)`);
+    }
+
     /**
      * Expect the logs table to be visible (when on Logs tab)
      */

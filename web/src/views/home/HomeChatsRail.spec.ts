@@ -126,7 +126,7 @@ afterEach(() => {
 });
 
 describe("HomeChatsRail", () => {
-  it("heads the shared chat list with Chats, search and New chat, groups the chats by day with no time per row, from one list read", async () => {
+  it("heads the shared chat list with Chats, search and New chat, groups the chats by day with each row's time, from one list read", async () => {
     const listChats = vi.spyOn(assistant, "listChats").mockResolvedValue({
       chats: [
         chat(1, NOW - HOUR, { title: "Waiting on approval", pending_approval: true }),
@@ -149,7 +149,8 @@ describe("HomeChatsRail", () => {
     ]);
     expect(groups[0].get('[data-test="assistant-history-row-state"]').text()).toBe("Needs you");
     expect(groups[1].text()).toContain("Checkout errors");
-    expect(wrapper.find('[data-test="assistant-history-row-time"]').exists()).toBe(false);
+    expect(groups[1].get('[data-test="assistant-history-row-time"]').text()).toMatch(/\d{2}:\d{2}/);
+    expect(groups[2].get('[data-test="assistant-history-row-time"]').exists()).toBe(true);
     expect(groups[2].text()).toContain("Slow login");
     expect(listChats).toHaveBeenCalledTimes(1);
   });
@@ -192,7 +193,9 @@ describe("HomeChatsRail", () => {
       expect(row.classes()).toContain("min-h-8");
       expect(row.get('[data-test="o-truncated-text"]').classes()).toContain("truncate");
     }
-    expect(wrapper.find('[data-test="assistant-history-row-time"]').exists()).toBe(false);
+    const times = wrapper.findAll('[data-test="assistant-history-row-time"]');
+    expect(times).toHaveLength(2);
+    for (const time of times) expect(time.classes()).toEqual(expect.arrayContaining(["text-end"]));
     const state = wrapper.get('[data-test="assistant-history-row-state"]');
     expect(state.classes()).toEqual(["sr-only"]);
     expect(state.text()).toBe("Needs you");

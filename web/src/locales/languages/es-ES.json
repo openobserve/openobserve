@@ -22887,6 +22887,10 @@
     "openCalibrationDesc": "Consulta las ejecuciones y los hallazgos a los que tienes acceso",
     "protectedStreamInternal": "Los registros internos no se pueden buscar aquí",
     "protectedStreamInternalDesc": "Este stream contiene registros que OpenObserve guarda para su propio uso, por lo que la búsqueda lo omite.",
+    "protectedStreamAutoResolve": "Las ejecuciones de AutoResolve no se pueden buscar aquí",
+    "protectedStreamAutoResolveDesc": "Se muestran en la página de ejecuciones de AutoResolve, para las personas con el permiso de AutoResolve",
+    "openAutoResolveRuns": "Abrir ejecuciones de AutoResolve",
+    "openAutoResolveRunsDesc": "Ver las ejecuciones, sus planes y los cambios que realizaron",
     "generic": "Error de consulta",
     "genericDesc": "Se ha producido un error al procesar la consulta.",
     "configureResource": "Configurar stream",
@@ -35756,6 +35760,8 @@
       "connectionsLabel": "MCP que puede usar esta ejecución"
     },
     "connectionPicker": {
+      "whatIsMcp": "Un MCP es un conjunto de herramientas que conecta AutoResolve con un sistema, como un clúster o un host de código, para que pueda leerlo y realizar cambios.",
+      "docs": "Cómo funcionan los conjuntos de herramientas",
       "chooseOne": "Elige al menos un MCP.",
       "upTo": "Hasta {mcps}",
       "noneYouCanUse": "No hay MCP que puedas usar. Pide acceso a un administrador en IAM › Roles.",
@@ -35851,7 +35857,10 @@
         "endedAt": "Finalizado a las {time}",
         "error": "La ejecución notificó un error: {reason}",
         "refusedReason": "Por qué se rechazó el último plan: {reason}",
-        "causeFound": "Causa encontrada por el agente: {cause}"
+        "causeFound": "Causa encontrada por el agente: {cause}",
+        "unreachableNext": "A continuación:",
+        "checkToolsets": "Comprueba el MCP en Conjuntos de herramientas de IA",
+        "startNew": "Iniciar una nueva ejecución"
       },
       "timeline": {
         "title": "Cronología",
@@ -35881,7 +35890,9 @@
         "connectionAddedRun": "{name} añadió {mcp} a esta ejecución y solicitó un nuevo plan",
         "triggerOff": "El disparador de la alerta está desactivado hasta que alguien vuelva a aprobarlo.",
         "planningAgain": "Planificando de nuevo",
-        "markedFixed": "Marcado como solucionado por {name}"
+        "markedFixed": "Marcado como solucionado por {name}",
+        "declined": "Rechazado por {name}",
+        "replanned": "{name} solicitó un plan diferente"
       },
       "facts": {
         "title": "Esta ejecución",
@@ -35891,6 +35902,7 @@
         "canApprove": "Puede aprobar",
         "option": "Opción",
         "approval": "Aprobación",
+        "declinedBy": "Rechazado por",
         "check": "Comprobación",
         "outcome": "Resultado",
         "notChosen": "Aún no elegida",
@@ -35926,7 +35938,9 @@
       "omittedNoReason": "{count} opción más se ha omitido. | {count} opciones más se han omitido.",
       "missingCapability": "Ninguno de los MCP de esta ejecución puede hacer esto: {capability}",
       "inFull": "{title} completo",
-      "changes": "Aprobando cambios en {mcps}.",
+      "changes": "Aprobar las ejecuciones realiza {count} cambio mediante {mcps}. | Aprobar las ejecuciones realiza {count} cambios mediante {mcps}.",
+      "changesProduction": "Modifica producción: {tools} mediante {mcps}",
+      "aiWritten": "Escrito por IA. Comprueba la evidencia y la llamada exacta antes de aprobar.",
       "canApprove": "Pueden aprobar: {names}",
       "lapsesAt": "Caduca a las {time}",
       "lapsesOn": "Caduca {time}",
@@ -35956,7 +35970,9 @@
       "declined": "Esta solicitud se rechazó. No se cambió nada.",
       "correctPlan": "Corregir este plan",
       "partialFix": "Corrección parcial",
-      "partialFixLeaves": "Queda sin hacer: {text}"
+      "partialFixLeaves": "Queda sin hacer: {text}",
+      "makesWorse": "Empeora las cosas",
+      "makesWorseExpected": "Se espera que empeore las cosas: {text}"
     },
     "step": {
       "runningFor": "En ejecución desde hace {elapsed}",
@@ -36348,6 +36364,7 @@
         "failedCredits": "Se han agotado los créditos de IA para esta organización.",
         "failedForbidden": "No tienes permiso para realizar este cambio.",
         "failedItem": "{name} falló: {reason}",
+        "failedRows": "No se cambió nada.",
         "itemsName": "Resultado de cada elemento",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "Abrir {name} (se abre en una pestaña nueva)",
@@ -37077,7 +37094,7 @@
       },
       "run_limit_member": {
         "action": "Mostrar chats en curso",
-        "title": "Hay {n} chats en curso. Tu mensaje no se ha enviado."
+        "title": "Hay {n} chats en ejecución. Tu mensaje no se envió."
       },
       "run_limit_org": {
         "action": "Reintentar",
@@ -37367,7 +37384,6 @@
       "needsYouCountNameOpen": "{product}, te necesita, {count} en espera, abierto",
       "needsYouName": "{product}, te necesita",
       "needsYouNameOpen": "{product}, te necesita, abierto",
-      "offName": "{product}, no configurado",
       "open": "Abrir",
       "readyName": "{product}, respuesta lista",
       "stateDone": "Respuesta lista: {title}",
@@ -38053,6 +38069,7 @@
       "copyMarkdown": "Copiar como Markdown",
       "goToApp": "Ir a OpenObserve",
       "goToChats": "Ir a mis chats",
+      "hiddenSummary": "Parte del contenido está oculto",
       "live": "En tiempo real · último cambio {time}",
       "loadFailed": "No se pudo cargar este chat compartido",
       "markdownYou": "Tú",
@@ -38284,6 +38301,9 @@
       "titleName": "{title}, chats y acciones de chat",
       "titleNameNeeds": "{title}, chats y acciones de chat, {count} otro chat te necesita | {title}, chats y acciones de chat, {count} otros chats te necesitan",
       "titleNameAnswering": "{title}, chats y acciones de chat, {count} otro chat respondiendo | {title}, chats y acciones de chat, {count} otros chats respondiendo",
+      "titleChats": "{title}, chats",
+      "titleChatsNeeds": "{title}, chats, {count} otro chat te necesita | {title}, chats, {count} otros chats te necesitan",
+      "titleChatsAnswering": "{title}, chats, {count} otro chat respondiendo | {title}, chats, {count} otros chats respondiendo",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "Más acciones",

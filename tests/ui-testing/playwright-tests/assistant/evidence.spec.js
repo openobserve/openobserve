@@ -191,6 +191,7 @@ test.describe("assistant evidence", () => {
   test("EVID-08 a navigation frame becomes a link card that opens only on its click", { tag: ["@mock"] }, async ({ page }) => {
     await openOnLogs(page);
     await expect.poll(() => page.url(), { timeout: 15_000 }).not.toContain("from=NaN");
+    await assistant.waitForLogsUrlSynced();
     const before = page.url();
     await ask(page, "navigation_card");
     const card = assistant.answer().locator('[data-test="assistant-link-card"]');

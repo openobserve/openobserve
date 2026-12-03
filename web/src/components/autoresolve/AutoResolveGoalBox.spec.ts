@@ -158,6 +158,26 @@ describe("AutoResolveGoalBox", () => {
     expect(push).toHaveBeenCalledWith(expect.objectContaining({ name: "aiToolsets" }));
   });
 
+  it("a refused summary shows the server's sentence on the no-access state", async () => {
+    const sentence = "AutoResolve needs the AutoResolve permission; ask an org admin.";
+    vi.mocked(autoresolve).getSummary.mockRejectedValue({
+      response: { status: 403, data: sentence },
+    });
+    vi.mocked(aiToolsets.list).mockResolvedValue(axiosReply({ toolsets: THREE }));
+    wrapper = mount(AutoResolveHome, {
+      global: {
+        plugins: [i18n, store, router],
+        provide: { store },
+        stubs: { AutoResolveRunsTable: true },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="autoresolve-home-summary-forbidden"]').text()).toContain(
+      sentence,
+    );
+  });
+
   it("keeps a start refusal while the reread MCP list drops the refused connection, until the person edits", async () => {
     const gone = "A chosen MCP no longer exists. Choose your MCPs again.";
     const service = vi.mocked(autoresolve);

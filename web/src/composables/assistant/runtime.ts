@@ -283,6 +283,8 @@ function buildRuntime(): AssistantRuntime {
       (sids) => pruneQueryRuns(new Set(sids)),
     );
     const capability = createAssistantCapability(capabilityDeps(context));
+    // Live sync reads the history, so the list learns of it only after both exist.
+    const liveSyncRef = shallowRef<LiveSync | null>(null);
     const history = createAssistantHistory({
       ...historyDeps(
         context,
@@ -291,6 +293,7 @@ function buildRuntime(): AssistantRuntime {
         deps,
       ),
       approvals: () => approvals,
+      polls: (org) => liveSyncRef.value?.polls(org) ?? false,
     });
     deps.history = history;
     const hosts = createHostRegistry();
@@ -322,6 +325,7 @@ function buildRuntime(): AssistantRuntime {
       refreshUsage(hint.org);
     });
     const liveSync = createLiveSync(liveSyncDeps(context, capability, hints, history));
+    liveSyncRef.value = liveSync;
     const runs = createRuns(
       runsDeps(
         context,
@@ -592,6 +596,11 @@ function historyDeps(
       if (typeof document === "undefined") return () => undefined;
       document.addEventListener("visibilitychange", cb);
       return () => document.removeEventListener("visibilitychange", cb);
+    },
+    onFocus(cb) {
+      if (typeof window === "undefined") return () => undefined;
+      window.addEventListener("focus", cb);
+      return () => window.removeEventListener("focus", cb);
     },
     toast: (options) => void toast(options),
     userHash: () => (deps.hints as AssistantHintChannel).userHash(),

@@ -18682,6 +18682,24 @@
       "streamNotFound": "Stream not found"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Dependencies",
+      "callers": "← {count} caller | ← {count} callers",
+      "callees": "{count} callee → | {count} callees →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} caller: {names} | {count} callers: {names}",
+      "calleesAria": "{count} callee: {names} | {count} callees: {names}",
+      "peerNamesMore": "{names}, {count} more",
+      "failedOf": "{arrow} {peer} · {failed} of {total} failed",
+      "failedTooltip": "{source} → {target}: {failed} of {total} requests failed ({rate}) in this time range",
+      "pickStream": "{text} · Pick a stream to see the full list",
+      "noDependencies": "No dependencies in this time range",
+      "noDependenciesTitle": "No dependencies",
+      "noDependenciesDescription": "No calls to or from {service} were seen in this time range. Try a wider time range.",
+      "calledBy": "Called by · {count}",
+      "calls": "Calls · {count}",
+      "service": "Service",
+      "requests": "Requests",
       "viewRelated": "View Related",
       "logs": "Logs",
       "traces": "Traces",
@@ -22885,6 +22903,10 @@
     "openCalibrationDesc": "See the runs and findings you have access to",
     "protectedStreamInternal": "Internal records can't be searched here",
     "protectedStreamInternalDesc": "This stream holds records OpenObserve keeps for its own use, so search leaves it out.",
+    "protectedStreamAutoResolve": "AutoResolve runs can't be searched here",
+    "protectedStreamAutoResolveDesc": "They are shown on the AutoResolve Runs page, to people with the AutoResolve permission.",
+    "openAutoResolveRuns": "Open AutoResolve runs",
+    "openAutoResolveRunsDesc": "See the runs, their plans and the changes they made",
     "generic": "Query error",
     "genericDesc": "An error occurred while processing your query.",
     "configureResource": "Configure stream",
@@ -35754,6 +35776,8 @@
       "connectionsLabel": "MCPs this run can use"
     },
     "connectionPicker": {
+      "whatIsMcp": "An MCP is a toolset that connects AutoResolve to a system, such as a cluster or a code host, so it can read it and make changes.",
+      "docs": "How toolsets work",
       "chooseOne": "Choose at least one MCP.",
       "upTo": "Up to {mcps}",
       "noneYouCanUse": "No MCPs you can use. Ask an admin for access in IAM › Roles.",
@@ -35849,7 +35873,10 @@
         "endedAt": "Ended at {time}",
         "error": "The run reported an error: {reason}",
         "refusedReason": "Why the last plan was refused: {reason}",
-        "causeFound": "Cause the agent found: {cause}"
+        "causeFound": "Cause the agent found: {cause}",
+        "unreachableNext": "Next:",
+        "checkToolsets": "Check the MCP in AI Toolsets",
+        "startNew": "Start a new run"
       },
       "timeline": {
         "title": "Timeline",
@@ -35879,7 +35906,9 @@
         "connectionAddedRun": "{name} added {mcp} to this run and asked for a new plan",
         "triggerOff": "The alert trigger is off until someone re-approves it.",
         "planningAgain": "Planning again",
-        "markedFixed": "Marked fixed by {name}"
+        "markedFixed": "Marked fixed by {name}",
+        "declined": "Declined by {name}",
+        "replanned": "{name} asked for a different plan"
       },
       "facts": {
         "title": "This run",
@@ -35889,6 +35918,7 @@
         "canApprove": "Can approve",
         "option": "Option",
         "approval": "Approval",
+        "declinedBy": "Declined by",
         "check": "Check",
         "outcome": "Outcome",
         "notChosen": "Not chosen yet",
@@ -35924,7 +35954,9 @@
       "omittedNoReason": "{count} other option was left out. | {count} other options were left out.",
       "missingCapability": "None of this run's MCPs can do this: {capability}",
       "inFull": "{title} in full",
-      "changes": "Approving changes {mcps}.",
+      "changes": "Approving runs {count} change through {mcps}. | Approving runs {count} changes through {mcps}.",
+      "changesProduction": "Changes production: {tools} through {mcps}",
+      "aiWritten": "Written by AI. Check the evidence and the exact call before you approve.",
       "canApprove": "Can approve: {names}",
       "lapsesAt": "Lapses at {time}",
       "lapsesOn": "Lapses {time}",
@@ -35954,7 +35986,9 @@
       "declined": "This request was declined. Nothing was changed.",
       "correctPlan": "Correct this plan",
       "partialFix": "Partial fix",
-      "partialFixLeaves": "Leaves undone: {text}"
+      "partialFixLeaves": "Leaves undone: {text}",
+      "makesWorse": "Makes things worse",
+      "makesWorseExpected": "Expected to make things worse: {text}"
     },
     "step": {
       "runningFor": "Running for {elapsed}",
@@ -36346,6 +36380,7 @@
         "failedCredits": "AI credits are used up for this organization.",
         "failedForbidden": "You don't have permission to make this change.",
         "failedItem": "{name} failed: {reason}",
+        "failedRows": "Nothing was changed.",
         "itemsName": "Result of each item",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "Open {name} (opens in a new tab)",
@@ -36625,6 +36660,8 @@
       "queue": {
         "waiting": "Queued · sent when this answer finishes",
         "held": "Held · you stopped the answer",
+        "heldRefused": "Held · this message was not sent",
+        "heldFailed": "Held · the answer did not finish",
         "send": "Send {count}",
         "count": "Queued · {count}",
         "heldCount": "Held · {count}",
@@ -37085,6 +37122,9 @@
         "action": "Reload chat",
         "title": "This chat was reset on the server. Reload to continue."
       },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
       "session_expired": {
         "action": "Sign in",
         "body": "Sign in opens a new tab; come back here to send.",
@@ -37365,7 +37405,6 @@
       "needsYouCountNameOpen": "{product}, needs you, {count} waiting, open",
       "needsYouName": "{product}, needs you",
       "needsYouNameOpen": "{product}, needs you, open",
-      "offName": "{product}, not set up",
       "open": "Open",
       "readyName": "{product}, answer ready",
       "stateDone": "Answer ready: {title}",
@@ -38051,6 +38090,7 @@
       "copyMarkdown": "Copy as Markdown",
       "goToApp": "Go to OpenObserve",
       "goToChats": "Go to my chats",
+      "hiddenSummary": "Some content is hidden",
       "live": "Live · last change {time}",
       "loadFailed": "Couldn't load this shared chat",
       "markdownYou": "You",
@@ -38282,6 +38322,9 @@
       "titleName": "{title}, chats and chat actions",
       "titleNameNeeds": "{title}, chats and chat actions, {count} other chat needs you | {title}, chats and chat actions, {count} other chats need you",
       "titleNameAnswering": "{title}, chats and chat actions, {count} other chat answering | {title}, chats and chat actions, {count} other chats answering",
+      "titleChats": "{title}, chats",
+      "titleChatsNeeds": "{title}, chats, {count} other chat needs you | {title}, chats, {count} other chats need you",
+      "titleChatsAnswering": "{title}, chats, {count} other chat answering | {title}, chats, {count} other chats answering",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "More actions",
