@@ -104,6 +104,7 @@ pub fn hook_audit_message(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
     }
@@ -134,6 +135,7 @@ pub fn reveal_audit_message(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
     }

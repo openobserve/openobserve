@@ -1338,6 +1338,7 @@ pub async fn config_reload(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
     })
@@ -1387,6 +1388,7 @@ pub async fn redirect(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
     };
@@ -1677,6 +1679,7 @@ pub async fn refresh_token_with_dex(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
     };
@@ -2328,6 +2331,7 @@ pub async fn logout(
                 trace_id: None,
             },
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
         })

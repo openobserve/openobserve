@@ -360,6 +360,7 @@ mod tests {
                 trace_id: None,
             },
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
         }
