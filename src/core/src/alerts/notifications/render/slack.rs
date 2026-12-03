@@ -169,7 +169,22 @@ pub fn render_slack(c: &RenderedContent, ctx: &NotificationContext) -> Value {
         .map(|part| json!({"color": color, "blocks": part}))
         .collect();
     // The default drops its dot through a Slack title override; an authored dot stays.
-    json!({ "blocks": [title_block(&c.title, ctx)], "attachments": attachments })
+    json!({
+        "text": push_text(&c.title, ctx),
+        "blocks": [title_block(&c.title, ctx)],
+        "attachments": attachments,
+    })
+}
+
+/// Slack builds the push and desktop notification from top-level `text`; without it a message
+/// with top-level blocks shows "[no preview available]".
+fn push_text(title: &str, ctx: &NotificationContext) -> String {
+    let title = [title, ctx.alert_name.as_str()]
+        .into_iter()
+        .map(str::trim)
+        .find(|t| !t.is_empty())
+        .unwrap_or("OpenObserve");
+    escape_mrkdwn(&clamp(title, HEADER_MAX))
 }
 
 fn title_block(title: &str, ctx: &NotificationContext) -> Value {
@@ -395,6 +410,26 @@ mod tests {
 
     fn strip(msg: &str) -> Option<StrippedPayload> {
         strip_image_blocks_with_base(msg, BASE)
+    }
+
+    #[test]
+    fn push_text_is_escaped_clamped_and_never_empty() {
+        use config::meta::alerts::notification_kind::NotificationKind;
+
+        use crate::alerts::notifications::examples::example_context;
+        let mut ctx = example_context(NotificationKind::Alert, false);
+        assert_eq!(
+            push_text("cpu <high> & hot", &ctx),
+            "cpu &lt;high&gt; &amp; hot"
+        );
+        assert_eq!(
+            push_text(&"x".repeat(400), &ctx).chars().count(),
+            HEADER_MAX
+        );
+        ctx.alert_name = "disk full".into();
+        assert_eq!(push_text("  ", &ctx), "disk full");
+        ctx.alert_name.clear();
+        assert_eq!(push_text("", &ctx), "OpenObserve");
     }
 
     #[test]

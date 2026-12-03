@@ -1,5 +1,6 @@
 {
   "slack_firing": {
+    "text": "error rate on web-logs firing",
     "blocks": [
       {
         "type": "section",
@@ -89,6 +90,7 @@
     ]
   },
   "slack_resolved": {
+    "text": "error rate on web-logs resolved",
     "blocks": [
       {
         "type": "section",

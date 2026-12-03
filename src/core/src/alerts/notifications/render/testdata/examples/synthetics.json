@@ -1,5 +1,6 @@
 {
   "slack_firing": {
+    "text": "checkout API failing",
     "blocks": [
       {
         "type": "section",
@@ -81,6 +82,7 @@
     ]
   },
   "slack_resolved": {
+    "text": "checkout API recovered",
     "blocks": [
       {
         "type": "section",
