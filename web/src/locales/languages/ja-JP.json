@@ -13591,7 +13591,10 @@
           "percentile": "{field} の {percentile}"
         }
       },
-      "liveQuietSome": "{total} 件中 {quiet} 件のアラートが現在静穏です | {total} 件中 {quiet} 件のアラートが現在静穏です"
+      "liveQuietSome": "{total} 件中 {quiet} 件のアラートが現在静穏です | {total} 件中 {quiet} 件のアラートが現在静穏です",
+      "linkedCase": "リンクされたケース | {n} 件のリンクされたケース",
+      "linkedCaseUnavailable": "ケースは利用できません",
+      "linkedCaseTip": "{n} 件のセキュリティケースからエスカレーションされました"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -36644,6 +36647,8 @@
       "queue": {
         "waiting": "キュー済み · この回答の完了後に送信",
         "held": "保留中 · 回答を停止しました",
+        "heldRefused": "保留 · このメッセージは送信されませんでした",
+        "heldFailed": "保留 · 回答が完了しませんでした",
         "send": "{count} 件を送信",
         "count": "キューに追加済み · {count}",
         "heldCount": "保留中 · {count}",
@@ -37103,6 +37108,9 @@
       "restore_required": {
         "action": "チャットを再読み込み",
         "title": "このチャットはサーバーでリセットされました。続けるには再読み込みしてください。"
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "サインイン",
