@@ -21,10 +21,10 @@
 //! request (client disconnect) does not keep scanning.
 
 use config::meta::{
-    search::{Request, Response, SearchEventType, StreamResponses},
+    search::{CAPPED_RESULTS_MSG, Request, Response, SearchEventType, StreamResponses},
     sql::OrderBy,
     stream::StreamType,
-    stream_fold::fold_page,
+    stream_fold::{fold_page, mark_partial},
 };
 use tokio::sync::mpsc;
 
@@ -64,11 +64,15 @@ pub async fn search_partition_mode(
     .await?;
     let req_order_by = sql.order_by.first().map(|v| v.1).unwrap_or_default();
 
+    let mut stream_req = req.clone();
+    let default_limit = config::get_config().limit.query_default_limit;
+    let row_cap = apply_partition_limit(&mut stream_req.query.size, sql.limit, default_limit);
+
     let mut res = search_stream_collect(
         org_id,
         user_id,
         trace_id,
-        req.clone(),
+        stream_req,
         stream_type,
         stream_names,
         req_order_by,
@@ -77,6 +81,10 @@ pub async fn search_partition_mode(
         is_multi_stream_search,
     )
     .await?;
+
+    if let Some(cap) = row_cap {
+        apply_row_cap(&mut res, cap);
+    }
 
     // attach the range-clamp note the same way the cache path does
     if !range_error.is_empty() {
@@ -148,4 +156,86 @@ async fn search_stream_collect(
     }
 
     Ok(merged.unwrap_or_default())
+}
+
+// Fetch one extra row under the default limit so truncation matches `_search`'s partial marker.
+fn apply_partition_limit(req_size: &mut i64, sql_limit: i64, default_limit: i64) -> Option<usize> {
+    if sql_limit > 0 {
+        *req_size = sql_limit;
+        None
+    } else if sql_limit > config::QUERY_WITH_NO_LIMIT && default_limit > 0 {
+        *req_size = default_limit + 1;
+        Some(default_limit as usize)
+    } else {
+        None
+    }
+}
+
+fn apply_row_cap(res: &mut Response, cap: usize) {
+    if res.hits.len() > cap {
+        res.hits.truncate(cap);
+        res.total = cap;
+        res.size = cap as i64;
+        mark_partial(res, CAPPED_RESULTS_MSG);
+    } else if res.size > cap as i64 {
+        res.size = cap as i64;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use config::utils::json::json;
+
+    use super::*;
+
+    #[test]
+    fn partition_limit_uses_default_cap_only_for_non_unlimited_non_positive_limits() {
+        let mut size = 0;
+        assert_eq!(apply_partition_limit(&mut size, 0, 100), Some(100));
+        assert_eq!(size, 101);
+
+        let mut size = -1;
+        assert_eq!(apply_partition_limit(&mut size, -1, 100), Some(100));
+        assert_eq!(size, 101);
+
+        let mut size = config::QUERY_WITH_NO_LIMIT;
+        assert_eq!(
+            apply_partition_limit(&mut size, config::QUERY_WITH_NO_LIMIT, 100),
+            None
+        );
+        assert_eq!(size, config::QUERY_WITH_NO_LIMIT);
+
+        let mut size = 0;
+        assert_eq!(apply_partition_limit(&mut size, 25, 100), None);
+        assert_eq!(size, 25);
+    }
+
+    #[test]
+    fn row_cap_truncates_and_marks_partial_only_when_default_limit_is_exceeded() {
+        let mut uncapped = Response {
+            hits: vec![json!({"i": 0}), json!({"i": 1})],
+            total: 2,
+            size: 3,
+            ..Default::default()
+        };
+        apply_row_cap(&mut uncapped, 2);
+        assert_eq!(uncapped.hits.len(), 2);
+        assert_eq!(uncapped.total, 2);
+        assert_eq!(uncapped.size, 2);
+        assert!(!uncapped.is_partial);
+        assert!(uncapped.function_error.is_empty());
+
+        let mut capped = Response {
+            hits: vec![json!({"i": 0}), json!({"i": 1}), json!({"i": 2})],
+            total: 3,
+            size: 3,
+            ..Default::default()
+        };
+        apply_row_cap(&mut capped, 2);
+        assert_eq!(capped.hits.len(), 2);
+        assert_eq!(capped.total, 2);
+        assert_eq!(capped.size, 2);
+        assert!(capped.is_partial);
+        assert_eq!(capped.function_error, vec![CAPPED_RESULTS_MSG]);
+    }
 }

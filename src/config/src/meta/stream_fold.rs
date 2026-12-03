@@ -13,48 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Fold a search's streamed events back into one `Response`, for callers that
-//! need the one-shot shape: the agent partition mode in-process, and the MCP
-//! tools that read the SSE body of `_search_stream` or `traces/latest_stream`.
+//! Fold a search's streamed partition responses back into one `Response` for
+//! the in-process agent partition mode.
 
-use serde::{Deserialize, Serialize};
-
-use crate::{meta::search::Response, utils::json};
-
-const STREAM_CANCELLED_MSG: &str =
-    "the search was cancelled before it finished; results are partial";
-const STREAM_UNFINISHED_MSG: &str =
-    "the search stream ended before it finished; results are partial";
-
-/// The `error` event of a search stream, or a stream that could not be read.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct StreamError {
-    pub code: u16,
-    pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error_detail: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hint: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub suggestions: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trace_id: Option<String>,
-    /// The application error code; `code` is the HTTP status.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error_code: Option<u16>,
-}
-
-#[derive(Deserialize)]
-struct MetadataEvent {
-    results: Response,
-    #[serde(default)]
-    streaming_aggs: bool,
-}
-
-#[derive(Deserialize)]
-struct HitsEvent {
-    hits: Vec<json::Value>,
-}
+use crate::meta::search::Response;
 
 /// Fold one per-partition response into the accumulator.
 ///
@@ -122,86 +84,10 @@ pub fn mark_partial(res: &mut Response, reason: &str) {
     }
 }
 
-/// Fold the SSE body of a search stream into one `Response`, or its `error` event.
-///
-/// A metadata event opens a partition's page and the hits events after it fill
-/// that page. A cancelled stream, or one cut before `[[DONE]]`, is partial.
-pub fn collect_sse(body: &str) -> Result<Response, StreamError> {
-    let mut merged: Option<Response> = None;
-    let mut page: Option<(Response, bool)> = None;
-    let mut end = None;
-    for (event, data) in sse_events(body) {
-        match (event, data.as_str()) {
-            (_, "[[DONE]]") => end = Some(None),
-            (_, "[[CANCELLED]]") => end = Some(Some(STREAM_CANCELLED_MSG)),
-            (Some("search_response_metadata"), data) => {
-                let meta: MetadataEvent = parse_event(data)?;
-                if let Some((results, aggs)) = page.take() {
-                    fold_page(&mut merged, results, aggs);
-                }
-                page = Some((meta.results, meta.streaming_aggs));
-            }
-            (Some("search_response_hits"), data) => {
-                let hits: HitsEvent = parse_event(data)?;
-                page.get_or_insert_with(Default::default)
-                    .0
-                    .hits
-                    .extend(hits.hits);
-            }
-            (Some("error"), data) => return Err(parse_event(data)?),
-            _ => {}
-        }
-        if end.is_some() {
-            break;
-        }
-    }
-    if let Some((results, aggs)) = page.take() {
-        fold_page(&mut merged, results, aggs);
-    }
-    let mut res = merged.unwrap_or_default();
-    match end {
-        Some(None) => {}
-        Some(Some(reason)) => mark_partial(&mut res, reason),
-        None => mark_partial(&mut res, STREAM_UNFINISHED_MSG),
-    }
-    Ok(res)
-}
-
-fn parse_event<T: serde::de::DeserializeOwned>(data: &str) -> Result<T, StreamError> {
-    json::from_str(data).map_err(|e| StreamError {
-        code: 500,
-        message: format!("unreadable search stream event: {e}"),
-        ..Default::default()
-    })
-}
-
-/// `(event name, data)` per SSE event; multi-line data joins with `\n` as the spec says.
-fn sse_events(body: &str) -> Vec<(Option<&str>, String)> {
-    let mut events = Vec::new();
-    let mut name = None;
-    let mut data: Vec<&str> = Vec::new();
-    for line in body.lines().chain(std::iter::once("")) {
-        if line.is_empty() {
-            if name.is_some() || !data.is_empty() {
-                events.push((name.take(), data.join("\n")));
-                data.clear();
-            }
-        } else if let Some(v) = line.strip_prefix("event:") {
-            name = Some(v.trim());
-        } else if let Some(v) = line.strip_prefix("data:") {
-            data.push(v.strip_prefix(' ').unwrap_or(v));
-        }
-    }
-    events
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        meta::search::{StreamResponses, TimeOffset},
-        utils::json::json,
-    };
+    use crate::utils::json::{self, json};
 
     fn page(hits: Vec<json::Value>, scan_size: usize) -> Response {
         Response {
@@ -209,29 +95,6 @@ mod tests {
             scan_size,
             took: 10,
             ..Default::default()
-        }
-    }
-
-    fn sse(events: &[StreamResponses]) -> String {
-        events
-            .iter()
-            .flat_map(|e| e.to_chunks())
-            .map(|chunk| String::from_utf8(chunk.unwrap().to_vec()).unwrap())
-            .collect()
-    }
-
-    fn partition(hits: Vec<json::Value>, aggs: bool) -> StreamResponses {
-        StreamResponses::SearchResponse {
-            results: Response {
-                trace_id: "t1".to_string(),
-                ..page(hits, 100)
-            },
-            streaming_aggs: aggs,
-            streaming_id: None,
-            time_offset: TimeOffset {
-                start_time: 0,
-                end_time: 1,
-            },
         }
     }
 
@@ -266,103 +129,11 @@ mod tests {
     }
 
     #[test]
-    fn collect_sse_reassembles_what_the_stream_wrote() {
-        let rows = |r: std::ops::Range<i64>| r.map(|i| json!({"i": i})).collect::<Vec<_>>();
-        let error = StreamResponses::Error {
-            code: 400,
-            message: "unknown field 'x'".to_string(),
-            error_detail: None,
-            hint: None,
-            suggestions: Some(vec!["xx".to_string()]),
-            trace_id: Some("t1".to_string()),
-            error_code: Some(20004),
-        };
-        let hits_only = StreamResponses::SearchResponseHits { hits: rows(9..10) };
-        // (case, events on the wire, hits read back, is_partial, error code)
-        type Case = (
-            &'static str,
-            Vec<StreamResponses>,
-            Vec<json::Value>,
-            bool,
-            Option<u16>,
-        );
-        let cases: Vec<Case> = vec![
-            ("empty", vec![StreamResponses::Done], vec![], false, None),
-            (
-                "pages append in order",
-                vec![
-                    StreamResponses::Progress { percent: 10 },
-                    partition(rows(0..2), false),
-                    partition(rows(2..5), false),
-                    StreamResponses::Done,
-                ],
-                rows(0..5),
-                false,
-                None,
-            ),
-            (
-                "hits split across chunks join their page",
-                vec![
-                    partition(rows(0..1), false),
-                    hits_only,
-                    StreamResponses::Done,
-                ],
-                vec![json!({"i": 0}), json!({"i": 9})],
-                false,
-                None,
-            ),
-            (
-                "streaming aggs replace",
-                vec![
-                    partition(vec![json!({"n": 1})], true),
-                    partition(vec![json!({"n": 3})], true),
-                    StreamResponses::Done,
-                ],
-                vec![json!({"n": 3})],
-                false,
-                None,
-            ),
-            (
-                "cancelled",
-                vec![partition(rows(0..2), false), StreamResponses::Cancelled],
-                rows(0..2),
-                true,
-                None,
-            ),
-            (
-                "cut before done",
-                vec![partition(rows(0..2), false)],
-                rows(0..2),
-                true,
-                None,
-            ),
-            (
-                "error mid-stream",
-                vec![partition(rows(0..2), false), error, StreamResponses::Done],
-                vec![],
-                false,
-                Some(400),
-            ),
-        ];
-        for (case, events, hits, partial, code) in cases {
-            match collect_sse(&sse(&events)) {
-                Ok(res) => {
-                    assert_eq!(code, None, "{case}");
-                    assert_eq!(res.hits, hits, "{case}");
-                    assert_eq!(res.total, hits.len(), "{case}");
-                    assert_eq!(res.is_partial, partial, "{case}");
-                    assert_eq!(!res.function_error.is_empty(), partial, "{case}");
-                    if !hits.is_empty() {
-                        assert_eq!(res.trace_id, "t1", "{case}");
-                    }
-                }
-                Err(e) => {
-                    assert_eq!(Some(e.code), code, "{case}");
-                    assert_eq!(e.suggestions, Some(vec!["xx".to_string()]), "{case}");
-                    assert_eq!(e.trace_id.as_deref(), Some("t1"), "{case}");
-                    assert_eq!(e.error_code, Some(20004), "{case}");
-                }
-            }
-        }
+    fn mark_partial_sets_flag_and_deduplicates_reason() {
+        let mut res = Response::default();
+        mark_partial(&mut res, "capped");
+        mark_partial(&mut res, "capped");
+        assert!(res.is_partial);
+        assert_eq!(res.function_error, vec!["capped"]);
     }
 }
