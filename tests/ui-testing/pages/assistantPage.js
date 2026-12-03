@@ -70,6 +70,11 @@ export class AssistantPage {
     return cell;
   }
 
+  /** Waits for Logs' own URL write after its first search; only that full write carries `quick_mode`. */
+  async waitForLogsUrlSynced() {
+    await expect.poll(() => new URL(this.page.url()).searchParams.get("quick_mode"), { timeout: 30_000 }).not.toBeNull();
+  }
+
   /** Drops focus to the document so a page shortcut reaches the app, without clicking whatever sits under a fixed point. */
   async blurPage() {
     await this.page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
