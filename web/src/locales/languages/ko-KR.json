@@ -13593,7 +13593,10 @@
           "percentile": "{field}의 {percentile}"
         }
       },
-      "liveQuietSome": "{total}개 알림 중 {quiet}개가 현재 조용함 | {total}개 알림 중 {quiet}개가 현재 조용함"
+      "liveQuietSome": "{total}개 알림 중 {quiet}개가 현재 조용함 | {total}개 알림 중 {quiet}개가 현재 조용함",
+      "linkedCase": "연결된 케이스 | 연결된 케이스 {n}개",
+      "linkedCaseUnavailable": "케이스 사용 불가",
+      "linkedCaseTip": "보안 케이스 {n}개에서 에스컬레이션됨"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -18073,13 +18076,14 @@
         "didYouMean": "혹시 {field}인가요?",
         "didYouMeanDesc": "쿼리에서 {field}을 교체한 후 실행합니다",
         "outOfMemoryTitle": "이 쿼리의 메모리가 부족합니다",
-        "outOfMemoryAdvice": "쿼리에 서버가 허용하는 것보다 더 많은 메모리가 필요했습니다. 필드를 줄이거나, 그룹화할 열 수를 줄이거나, 시간 범위를 좁히세요.",
+        "outOfMemoryDesc": "긴 범위의 쿼리는 서버가 허용하는 것보다 많은 메모리를 사용할 수 있습니다.",
         "useLastHour": "최근 1시간 사용",
         "useLastHourDesc": "시간 범위를 좁힌 후 쿼리를 실행합니다",
         "missingStreamTitle": "FROM 뒤에 스트림 이름이 없습니다",
         "missingStreamDesc": "FROM 뒤에 스트림 이름을 작성하세요. 예: FROM \"{stream}\".",
         "noFullTextTitle": "이 스트림에는 전체 텍스트 필드가 없습니다",
-        "noFullTextDesc": "match_all은 전체 텍스트 필드만 검색합니다. 대신 str_match로 하나의 필드를 검색하세요."
+        "noFullTextDesc": "match_all은 전체 텍스트 필드만 검색합니다. 대신 str_match로 하나의 필드를 검색하세요.",
+        "outOfMemoryAdvice": "쿼리에 서버가 허용하는 것보다 더 많은 메모리가 필요했습니다. 필드를 줄이거나, 그룹화할 열 수를 줄이거나, 시간 범위를 좁히세요."
       },
       "matchAllEmpty": {
         "title": "스팬을 찾을 수 없습니다",
@@ -18638,7 +18642,6 @@
     },
     "results": {
       "tracesWithMatchingSpan": "일치하는 스팬이 있는 트레이스 {count}개 | 일치하는 스팬이 있는 트레이스 {count}개",
-      "countUnavailable": "총 개수를 사용할 수 없음",
       "spansColumnTooltip": "트레이스의 총 스팬 수",
       "fieldValueCountsCaption": "개수는 현재 범위에서 이 값을 가진 스팬 수입니다",
       "errorColumn": "오류",
@@ -18651,7 +18654,8 @@
       "eventKindException": "예외",
       "eventKindLog": "로그",
       "eventOffset": "+{offset}",
-      "moreEvents": "+{count}개 더"
+      "moreEvents": "+{count}개 더",
+      "countUnavailable": "총 개수를 사용할 수 없음"
     },
     "tableColumns": {
       "service": "서비스",
@@ -18687,24 +18691,6 @@
       "streamNotFound": "스트림을 찾을 수 없음"
     },
     "serviceGraphNodeSidePanel": {
-      "dependencies": "종속성",
-      "callers": "← 호출자 {count}개 | ← 호출자 {count}개",
-      "callees": "피호출자 {count}개 → | 피호출자 {count}개 →",
-      "callerNamed": "← {name}",
-      "calleeNamed": "{name} →",
-      "callersAria": "호출자 {count}개: {names} | 호출자 {count}개: {names}",
-      "calleesAria": "피호출자 {count}개: {names} | 피호출자 {count}개: {names}",
-      "peerNamesMore": "{names}, {count}개 더",
-      "failedOf": "{arrow} {peer} · {total}개 중 {failed}개 실패",
-      "failedTooltip": "{source} → {target}: 이 시간 범위에서 {total}개 요청 중 {failed}개 실패 ({rate})",
-      "pickStream": "{text} · 전체 목록을 보려면 스트림을 선택하세요",
-      "noDependencies": "이 시간 범위에 종속성이 없습니다",
-      "noDependenciesTitle": "종속성 없음",
-      "noDependenciesDescription": "이 시간 범위에서 {service}와 주고받은 호출이 없습니다. 더 넓은 시간 범위를 시도해 보세요.",
-      "calledBy": "호출한 서비스 · {count}",
-      "calls": "호출 · {count}",
-      "service": "서비스",
-      "requests": "요청",
       "viewRelated": "관련 항목 보기",
       "logs": "로그",
       "traces": "트레이스",
@@ -18753,7 +18739,25 @@
       "metricsLoadFailed": "이 서비스의 상관 메트릭을 불러오지 못했습니다. {reason}",
       "noResourceRecorded": "이 시간 범위에서 이 서비스의 스팬에는 {resource}이(가) 기록되지 않습니다.",
       "resourceLoadFailed": "이 서비스의 {resource}을(를) 불러오지 못했습니다. {reason}",
-      "noVersionTraffic": "이 스트림에서 이 서비스의 스팬에는 버전이 기록되지 않으므로 버전별로 분할할 트래픽이 없습니다."
+      "noVersionTraffic": "이 스트림에서 이 서비스의 스팬에는 버전이 기록되지 않으므로 버전별로 분할할 트래픽이 없습니다.",
+      "dependencies": "종속성",
+      "callers": "← 호출자 {count}개 | ← 호출자 {count}개",
+      "callees": "피호출자 {count}개 → | 피호출자 {count}개 →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "호출자 {count}개: {names} | 호출자 {count}개: {names}",
+      "calleesAria": "피호출자 {count}개: {names} | 피호출자 {count}개: {names}",
+      "peerNamesMore": "{names}, {count}개 더",
+      "failedOf": "{arrow} {peer} · {total}개 중 {failed}개 실패",
+      "failedTooltip": "{source} → {target}: 이 시간 범위에서 {total}개 요청 중 {failed}개 실패 ({rate})",
+      "pickStream": "{text} · 전체 목록을 보려면 스트림을 선택하세요",
+      "noDependencies": "이 시간 범위에 종속성이 없습니다",
+      "noDependenciesTitle": "종속성 없음",
+      "noDependenciesDescription": "이 시간 범위에서 {service}와 주고받은 호출이 없습니다. 더 넓은 시간 범위를 시도해 보세요.",
+      "calledBy": "호출한 서비스 · {count}",
+      "calls": "호출 · {count}",
+      "service": "서비스",
+      "requests": "요청"
     },
     "traceErrorTab": {
       "httpStatusCode": "HTTP 상태 코드",
@@ -36666,7 +36670,7 @@
         "waiting": "대기 중 · 이 답변이 끝나면 전송",
         "held": "보류됨 · 답변을 중지했습니다",
         "heldRefused": "보류됨 · 이 메시지는 전송되지 않았습니다",
-        "heldFailed": "보류됨 · 답변이 완료되지 않았습니다",
+        "heldFailed": "보류됨 · 응답이 완료되지 않았습니다",
         "send": "{count}개 보내기",
         "count": "대기열에 추가됨 · {count}",
         "heldCount": "보류됨 · {count}",

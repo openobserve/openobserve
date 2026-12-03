@@ -13593,7 +13593,10 @@
           "percentile": "{percentile} de {field}"
         }
       },
-      "liveQuietSome": "{quiet} sur {total} alerte inactive actuellement | {quiet} sur {total} alertes inactives actuellement"
+      "liveQuietSome": "{quiet} sur {total} alerte inactive actuellement | {quiet} sur {total} alertes inactives actuellement",
+      "linkedCase": "Cas lié | {n} cas liés",
+      "linkedCaseUnavailable": "Cas indisponible",
+      "linkedCaseTip": "Escaladé depuis {n} cas de sécurité"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -18073,13 +18076,14 @@
         "didYouMean": "Vouliez-vous dire {field} ?",
         "didYouMeanDesc": "Remplace {field} dans la requête, puis l'exécute",
         "outOfMemoryTitle": "Cette requête a manqué de mémoire",
-        "outOfMemoryAdvice": "La requête a nécessité plus de mémoire que le serveur ne l’autorise. Sélectionnez moins de champs, regroupez par moins de colonnes ou réduisez la plage temporelle.",
+        "outOfMemoryDesc": "Les requêtes sur de longues périodes peuvent utiliser plus de mémoire que le serveur ne l'autorise.",
         "useLastHour": "Utiliser la dernière heure",
         "useLastHourDesc": "Réduit la plage temporelle, puis exécute la requête",
         "missingStreamTitle": "Nom du flux manquant après FROM",
         "missingStreamDesc": "Indiquez le nom du flux après FROM, par exemple FROM \"{stream}\".",
         "noFullTextTitle": "Ce flux n'a pas de champs de texte intégral.",
-        "noFullTextDesc": "match_all ne recherche que les champs de texte intégral. Recherchez plutôt un champ avec str_match."
+        "noFullTextDesc": "match_all ne recherche que les champs de texte intégral. Recherchez plutôt un champ avec str_match.",
+        "outOfMemoryAdvice": "La requête a nécessité plus de mémoire que le serveur ne l’autorise. Sélectionnez moins de champs, regroupez par moins de colonnes ou réduisez la plage temporelle."
       },
       "matchAllEmpty": {
         "title": "Aucun span trouvé",
@@ -18638,7 +18642,6 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} trace avec un span correspondant | {count} traces avec un span correspondant",
-      "countUnavailable": "Nombre total indisponible",
       "spansColumnTooltip": "Total des spans dans la trace",
       "fieldValueCountsCaption": "Les décomptes correspondent aux spans ayant cette valeur, dans la plage actuelle",
       "errorColumn": "Erreur",
@@ -18651,7 +18654,8 @@
       "eventKindException": "exception",
       "eventKindLog": "log",
       "eventOffset": "+{offset}",
-      "moreEvents": "+{count} autres"
+      "moreEvents": "+{count} autres",
+      "countUnavailable": "Nombre total indisponible"
     },
     "tableColumns": {
       "service": "Service",
@@ -18687,24 +18691,6 @@
       "streamNotFound": "Flux introuvable"
     },
     "serviceGraphNodeSidePanel": {
-      "dependencies": "Dépendances",
-      "callers": "← {count} appelant | ← {count} appelants",
-      "callees": "{count} appelé → | {count} appelés →",
-      "callerNamed": "← {name}",
-      "calleeNamed": "{name} →",
-      "callersAria": "{count} appelant : {names} | {count} appelants : {names}",
-      "calleesAria": "{count} appelé : {names} | {count} appelés : {names}",
-      "peerNamesMore": "{names}, {count} de plus",
-      "failedOf": "{arrow} {peer} · {failed} sur {total} en échec",
-      "failedTooltip": "{source} → {target} : {failed} requêtes sur {total} ont échoué ({rate}) sur cette plage temporelle",
-      "pickStream": "{text} · Sélectionnez un flux pour voir la liste complète",
-      "noDependencies": "Aucune dépendance sur cette plage temporelle",
-      "noDependenciesTitle": "Aucune dépendance",
-      "noDependenciesDescription": "Aucun appel vers ou depuis {service} n’a été observé sur cette plage temporelle. Essayez une plage temporelle plus large.",
-      "calledBy": "Appelé par · {count}",
-      "calls": "Appels · {count}",
-      "service": "Service",
-      "requests": "Requêtes",
       "viewRelated": "Afficher les éléments associés",
       "logs": "Logs",
       "traces": "Traces",
@@ -18753,7 +18739,25 @@
       "metricsLoadFailed": "Impossible de charger les métriques corrélées de ce service. {reason}",
       "noResourceRecorded": "Les spans de ce service sur cette plage temporelle ne renseignent pas « {resource} ».",
       "resourceLoadFailed": "Impossible de charger les données « {resource} » de ce service. {reason}",
-      "noVersionTraffic": "Les spans de ce service dans ce flux n'enregistrent pas de version, il n'y a donc pas de trafic à répartir par version."
+      "noVersionTraffic": "Les spans de ce service dans ce flux n'enregistrent pas de version, il n'y a donc pas de trafic à répartir par version.",
+      "dependencies": "Dépendances",
+      "callers": "← {count} appelant | ← {count} appelants",
+      "callees": "{count} appelé → | {count} appelés →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} appelant : {names} | {count} appelants : {names}",
+      "calleesAria": "{count} appelé : {names} | {count} appelés : {names}",
+      "peerNamesMore": "{names}, {count} de plus",
+      "failedOf": "{arrow} {peer} · {failed} sur {total} en échec",
+      "failedTooltip": "{source} → {target} : {failed} requêtes sur {total} ont échoué ({rate}) sur cette plage temporelle",
+      "pickStream": "{text} · Sélectionnez un flux pour voir la liste complète",
+      "noDependencies": "Aucune dépendance sur cette plage temporelle",
+      "noDependenciesTitle": "Aucune dépendance",
+      "noDependenciesDescription": "Aucun appel vers ou depuis {service} n’a été observé sur cette plage temporelle. Essayez une plage temporelle plus large.",
+      "calledBy": "Appelé par · {count}",
+      "calls": "Appels · {count}",
+      "service": "Service",
+      "requests": "Requêtes"
     },
     "traceErrorTab": {
       "httpStatusCode": "Code de statut HTTP",
@@ -36665,8 +36669,8 @@
       "queue": {
         "waiting": "En file d’attente · envoyé à la fin de cette réponse",
         "held": "En attente · vous avez arrêté la réponse",
-        "heldRefused": "Retenu · ce message n’a pas été envoyé",
-        "heldFailed": "Retenu · la réponse n’a pas abouti",
+        "heldRefused": "En attente · ce message n'a pas été envoyé",
+        "heldFailed": "En attente · la réponse ne s'est pas terminée",
         "send": "Envoyer {count}",
         "count": "En file d'attente · {count}",
         "heldCount": "En attente · {count}",

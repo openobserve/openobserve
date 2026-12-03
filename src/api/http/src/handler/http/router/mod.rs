@@ -2176,21 +2176,7 @@ fn service_route_table() -> Router {
 
     #[cfg(feature = "enterprise")]
     {
-        router = router
-            .route("/{org_id}/security/cases", post(security::cases::promote_to_case))
-            .route("/{org_id}/security/cases/by_alert", get(security::cases::lookup_cases))
-            .route("/{org_id}/security/cases/settings", get(security::cases::get_case_settings).put(security::cases::update_case_settings))
-            // Queue work across every page: search is a read, bulk and merge are triage
-            .route("/{org_id}/security/cases/search", get(security::triage::search_cases))
-            .route("/{org_id}/security/cases/bulk", post(security::triage::bulk_update))
-            .route("/{org_id}/security/cases/merge", post(security::triage::merge_cases))
-            // Tuning applied when detections run: reads GET, writes author POST, removals admin DELETE
-            .route("/{org_id}/security/detections/{alert_id}/exceptions", get(security::tuning::list_exceptions).post(security::tuning::create_exception))
-            .route("/{org_id}/security/detections/{alert_id}/exceptions/{exception_id}", put(security::tuning::update_exception).delete(security::tuning::delete_exception))
-            .route("/{org_id}/security/allowlists", get(security::tuning::list_allowlists))
-            .route("/{org_id}/security/allowlists/{list_id}", put(security::tuning::put_allowlist).delete(security::tuning::delete_allowlist))
-            .route("/{org_id}/security/suppressions", get(security::tuning::list_suppressions).post(security::tuning::create_suppression))
-            .route("/{org_id}/security/suppressions/{suppression_id}", delete(security::tuning::delete_suppression));
+        router = router.merge(security_case_routes());
     }
 
     #[cfg(feature = "enterprise")]
@@ -3139,6 +3125,28 @@ fn ai_factory_settings_routes() -> Router {
             get(ai_factory::settings::get_ai_factory_settings).put(ai_factory::settings::put_ai_factory_settings),
         )
         .route("/{org_id}/ai_factory/dashboards/{name}", get(ai_factory::dashboards::get_ai_factory_dashboard))
+}
+
+/// Security case, triage and detection tuning routes.
+#[cfg(feature = "enterprise")]
+#[rustfmt::skip]
+fn security_case_routes() -> Router {
+    Router::new()
+        .route("/{org_id}/security/cases", post(security::cases::promote_to_case))
+        .route("/{org_id}/security/cases/by_alert", get(security::cases::lookup_cases))
+        .route("/{org_id}/security/cases/settings", get(security::cases::get_case_settings).put(security::cases::update_case_settings))
+        .route("/{org_id}/security/cases/{case_id}/escalate", post(security::cases::escalate_case))
+        // Queue work across every page: search is a read, bulk and merge are triage
+        .route("/{org_id}/security/cases/search", get(security::triage::search_cases))
+        .route("/{org_id}/security/cases/bulk", post(security::triage::bulk_update))
+        .route("/{org_id}/security/cases/merge", post(security::triage::merge_cases))
+        // Tuning applied when detections run: reads GET, writes author POST, removals admin DELETE
+        .route("/{org_id}/security/detections/{alert_id}/exceptions", get(security::tuning::list_exceptions).post(security::tuning::create_exception))
+        .route("/{org_id}/security/detections/{alert_id}/exceptions/{exception_id}", put(security::tuning::update_exception).delete(security::tuning::delete_exception))
+        .route("/{org_id}/security/allowlists", get(security::tuning::list_allowlists))
+        .route("/{org_id}/security/allowlists/{list_id}", put(security::tuning::put_allowlist).delete(security::tuning::delete_allowlist))
+        .route("/{org_id}/security/suppressions", get(security::tuning::list_suppressions).post(security::tuning::create_suppression))
+        .route("/{org_id}/security/suppressions/{suppression_id}", delete(security::tuning::delete_suppression))
 }
 
 /// Routes that read customer data through search; the licence gate answers 429 while search is blocked.

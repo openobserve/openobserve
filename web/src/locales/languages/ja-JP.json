@@ -13593,7 +13593,10 @@
           "percentile": "{field} の {percentile}"
         }
       },
-      "liveQuietSome": "{total} 件中 {quiet} 件のアラートが現在静穏です | {total} 件中 {quiet} 件のアラートが現在静穏です"
+      "liveQuietSome": "{total} 件中 {quiet} 件のアラートが現在静穏です | {total} 件中 {quiet} 件のアラートが現在静穏です",
+      "linkedCase": "リンクされたケース | {n} 件のリンクされたケース",
+      "linkedCaseUnavailable": "ケースは利用できません",
+      "linkedCaseTip": "{n} 件のセキュリティケースからエスカレーションされました"
     },
     "alertDetails": {
       "sql": "SQL",

@@ -13593,7 +13593,10 @@
           "percentile": "phân vị {percentile} của {field}"
         }
       },
-      "liveQuietSome": "{quiet} trên {total} cảnh báo hiện đang im lặng | {quiet} trên {total} cảnh báo hiện đang im lặng"
+      "liveQuietSome": "{quiet} trên {total} cảnh báo hiện đang im lặng | {quiet} trên {total} cảnh báo hiện đang im lặng",
+      "linkedCase": "Vụ việc liên kết | {n} vụ việc liên kết",
+      "linkedCaseUnavailable": "Vụ việc không khả dụng",
+      "linkedCaseTip": "Được chuyển cấp từ {n} vụ việc bảo mật"
     },
     "alertDetails": {
       "sql": "SQL",

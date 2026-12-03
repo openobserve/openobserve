@@ -13593,7 +13593,10 @@
           "percentile": "{percentile} من {field}"
         }
       },
-      "liveQuietSome": "{quiet} من {total} تنبيه هادئ الآن | {quiet} من {total} تنبيهات هادئة الآن"
+      "liveQuietSome": "{quiet} من {total} تنبيه هادئ الآن | {quiet} من {total} تنبيهات هادئة الآن",
+      "linkedCase": "حالة مرتبطة | {n} حالات مرتبطة",
+      "linkedCaseUnavailable": "الحالة غير متاحة",
+      "linkedCaseTip": "تم التصعيد من {n} حالات أمنية"
     },
     "alertDetails": {
       "sql": "SQL",

@@ -1287,6 +1287,7 @@ pub struct ApiDoc;
     openobserve_api_management::request::security::cases::update_case_settings,
     openobserve_api_management::request::security::cases::lookup_cases,
     openobserve_api_management::request::security::cases::promote_to_case,
+    openobserve_api_management::request::security::cases::escalate_case,
     openobserve_api_management::request::security::triage::search_cases,
     openobserve_api_management::request::security::triage::bulk_update,
     openobserve_api_management::request::security::triage::merge_cases,

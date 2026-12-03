@@ -13593,7 +13593,10 @@
           "percentile": "{percentile} от {field}"
         }
       },
-      "liveQuietSome": "Сейчас заглушено {quiet} из {total} оповещений | Сейчас заглушено {quiet} из {total} оповещений"
+      "liveQuietSome": "Сейчас заглушено {quiet} из {total} оповещений | Сейчас заглушено {quiet} из {total} оповещений",
+      "linkedCase": "Связанный кейс | {n} связанных кейсов",
+      "linkedCaseUnavailable": "Кейс недоступен",
+      "linkedCaseTip": "Эскалировано из {n} кейсов безопасности"
     },
     "alertDetails": {
       "sql": "SQL",

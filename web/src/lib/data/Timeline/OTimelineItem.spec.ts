@@ -68,10 +68,12 @@ describe("OTimelineItem", () => {
     );
   });
 
-  it.each([["primary"], ["success"], ["destructive"], ["info"], ["muted"]] as const)(
-    "accepts variant=%s without throwing",
+  it.each([["primary"], ["success"], ["destructive"], ["warning"], ["info"], ["muted"]] as const)(
+    "paints the dot with the %s variant's own timeline token",
     (variant) => {
-      expect(() => mount(OTimelineItem, { props: { variant } })).not.toThrow();
+      const wrapper = mount(OTimelineItem, { props: { variant, icon: "check_circle" } });
+      const dot = wrapper.find(".material-icons").element.parentElement as HTMLElement;
+      expect(dot.style.backgroundColor).toBe(`var(--color-timeline-dot-${variant})`);
     },
   );
 });

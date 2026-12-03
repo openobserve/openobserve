@@ -13593,7 +13593,10 @@
           "percentile": "{percentile} van {field}"
         }
       },
-      "liveQuietSome": "{quiet} van {total} alarm nu stil | {quiet} van {total} alarmen nu stil"
+      "liveQuietSome": "{quiet} van {total} alarm nu stil | {quiet} van {total} alarmen nu stil",
+      "linkedCase": "Gekoppelde case | {n} gekoppelde cases",
+      "linkedCaseUnavailable": "Case niet beschikbaar",
+      "linkedCaseTip": "Geëscaleerd vanuit {n} beveiligingscases"
     },
     "alertDetails": {
       "sql": "SQL",

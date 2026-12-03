@@ -13593,7 +13593,10 @@
           "percentile": "{percentile} di {field}"
         }
       },
-      "liveQuietSome": "{quiet} avviso su {total} in quiete ora | {quiet} avvisi su {total} in quiete ora"
+      "liveQuietSome": "{quiet} avviso su {total} in quiete ora | {quiet} avvisi su {total} in quiete ora",
+      "linkedCase": "Caso collegato | {n} casi collegati",
+      "linkedCaseUnavailable": "Caso non disponibile",
+      "linkedCaseTip": "Escalato da {n} casi di sicurezza"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -18073,13 +18076,14 @@
         "didYouMean": "Intendevi {field}?",
         "didYouMeanDesc": "Sostituisce {field} nella query, poi la esegue",
         "outOfMemoryTitle": "Questa query ha esaurito la memoria",
-        "outOfMemoryAdvice": "La query ha richiesto più memoria di quella consentita dal server. Seleziona meno campi, raggruppa per meno colonne o restringi l'intervallo di tempo.",
+        "outOfMemoryDesc": "Le query su intervalli lunghi possono usare più memoria di quella consentita dal server.",
         "useLastHour": "Usa l'ultima ora",
         "useLastHourDesc": "Restringe l'intervallo di tempo, poi esegue la query",
         "missingStreamTitle": "Nome dello stream mancante dopo FROM",
         "missingStreamDesc": "Scrivi il nome dello stream dopo FROM, ad esempio FROM \"{stream}\".",
         "noFullTextTitle": "Questo stream non ha campi full-text",
-        "noFullTextDesc": "match_all cerca solo nei campi full-text. Per cercare in un singolo campo usa str_match."
+        "noFullTextDesc": "match_all cerca solo nei campi full-text. Per cercare in un singolo campo usa str_match.",
+        "outOfMemoryAdvice": "La query ha richiesto più memoria di quella consentita dal server. Seleziona meno campi, raggruppa per meno colonne o restringi l'intervallo di tempo."
       },
       "matchAllEmpty": {
         "title": "Nessuno span trovato",
@@ -18638,7 +18642,6 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} traccia con uno span corrispondente | {count} tracce con uno span corrispondente",
-      "countUnavailable": "Conteggio totale non disponibile",
       "spansColumnTooltip": "Span totali nella traccia",
       "fieldValueCountsCaption": "I conteggi indicano gli span con questo valore, nell'intervallo corrente",
       "errorColumn": "Errore",
@@ -18651,7 +18654,8 @@
       "eventKindException": "eccezione",
       "eventKindLog": "log",
       "eventOffset": "+{offset}",
-      "moreEvents": "+{count} altri"
+      "moreEvents": "+{count} altri",
+      "countUnavailable": "Conteggio totale non disponibile"
     },
     "tableColumns": {
       "service": "Servizio",
@@ -18687,24 +18691,6 @@
       "streamNotFound": "Stream non trovato"
     },
     "serviceGraphNodeSidePanel": {
-      "dependencies": "Dipendenze",
-      "callers": "← {count} chiamante | ← {count} chiamanti",
-      "callees": "{count} chiamato → | {count} chiamati →",
-      "callerNamed": "← {name}",
-      "calleeNamed": "{name} →",
-      "callersAria": "{count} chiamante: {names} | {count} chiamanti: {names}",
-      "calleesAria": "{count} chiamato: {names} | {count} chiamati: {names}",
-      "peerNamesMore": "{names}, altri {count}",
-      "failedOf": "{arrow} {peer} · {failed} di {total} non riusciti",
-      "failedTooltip": "{source} → {target}: {failed} di {total} richieste non riuscite ({rate}) in questo intervallo di tempo",
-      "pickStream": "{text} · Seleziona uno stream per vedere l'elenco completo",
-      "noDependencies": "Nessuna dipendenza in questo intervallo di tempo",
-      "noDependenciesTitle": "Nessuna dipendenza",
-      "noDependenciesDescription": "Nessuna chiamata da o verso {service} è stata rilevata in questo intervallo di tempo. Prova un intervallo più ampio.",
-      "calledBy": "Chiamato da · {count}",
-      "calls": "Chiamate · {count}",
-      "service": "Servizio",
-      "requests": "Richieste",
       "viewRelated": "Visualizza correlati",
       "logs": "Log",
       "traces": "Tracce",
@@ -18753,7 +18739,25 @@
       "metricsLoadFailed": "Impossibile caricare le metriche correlate di questo servizio. {reason}",
       "noResourceRecorded": "Gli span di questo servizio in questo intervallo di tempo non registrano {resource}.",
       "resourceLoadFailed": "Impossibile caricare {resource} per questo servizio. {reason}",
-      "noVersionTraffic": "Gli span di questo servizio in questo stream non registrano una versione, quindi non c'è traffico da suddividere per versione."
+      "noVersionTraffic": "Gli span di questo servizio in questo stream non registrano una versione, quindi non c'è traffico da suddividere per versione.",
+      "dependencies": "Dipendenze",
+      "callers": "← {count} chiamante | ← {count} chiamanti",
+      "callees": "{count} chiamato → | {count} chiamati →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} chiamante: {names} | {count} chiamanti: {names}",
+      "calleesAria": "{count} chiamato: {names} | {count} chiamati: {names}",
+      "peerNamesMore": "{names}, altri {count}",
+      "failedOf": "{arrow} {peer} · {failed} di {total} non riusciti",
+      "failedTooltip": "{source} → {target}: {failed} di {total} richieste non riuscite ({rate}) in questo intervallo di tempo",
+      "pickStream": "{text} · Seleziona uno stream per vedere l'elenco completo",
+      "noDependencies": "Nessuna dipendenza in questo intervallo di tempo",
+      "noDependenciesTitle": "Nessuna dipendenza",
+      "noDependenciesDescription": "Nessuna chiamata da o verso {service} è stata rilevata in questo intervallo di tempo. Prova un intervallo più ampio.",
+      "calledBy": "Chiamato da · {count}",
+      "calls": "Chiamate · {count}",
+      "service": "Servizio",
+      "requests": "Richieste"
     },
     "traceErrorTab": {
       "httpStatusCode": "Codice di stato HTTP",
@@ -36665,8 +36669,8 @@
       "queue": {
         "waiting": "In coda · inviato al termine di questa risposta",
         "held": "In attesa · hai fermato la risposta",
-        "heldRefused": "In attesa · questo messaggio non è stato inviato",
-        "heldFailed": "In attesa · la risposta non è stata completata",
+        "heldRefused": "In sospeso · questo messaggio non è stato inviato",
+        "heldFailed": "In sospeso · la risposta non è stata completata",
         "send": "Invia {count}",
         "count": "In coda · {count}",
         "heldCount": "In attesa · {count}",

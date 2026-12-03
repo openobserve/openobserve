@@ -323,6 +323,7 @@ mod m20261231_000001_fold_ai_assistant_tables;
 mod m20261231_000002_drop_secret_backend_cache_ages;
 mod m20261231_000003_add_alert_warning_destinations;
 mod m20261231_000004_add_autoresolve_run_declined_by;
+mod m20261231_000005_create_security_entity_evaluations;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1091,6 +1092,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000002_drop_secret_backend_cache_ages::Migration),
             Box::new(m20261231_000003_add_alert_warning_destinations::Migration),
             Box::new(m20261231_000004_add_autoresolve_run_declined_by::Migration),
+            Box::new(m20261231_000005_create_security_entity_evaluations::Migration),
         ]
     }
 }
@@ -1266,6 +1268,7 @@ mod tests {
         (187, "m20261231_000002_drop_secret_backend_cache_ages"),
         (188, "m20261231_000003_add_alert_warning_destinations"),
         (189, "m20261231_000004_add_autoresolve_run_declined_by"),
+        (190, "m20261231_000005_create_security_entity_evaluations"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

@@ -13593,7 +13593,10 @@
           "percentile": "{field} 的 {percentile}"
         }
       },
-      "liveQuietSome": "{total} 个告警中有 {quiet} 个当前处于静默 | {total} 个告警中有 {quiet} 个当前处于静默"
+      "liveQuietSome": "{total} 个告警中有 {quiet} 个当前处于静默 | {total} 个告警中有 {quiet} 个当前处于静默",
+      "linkedCase": "关联案件 | {n} 个关联案件",
+      "linkedCaseUnavailable": "案件不可用",
+      "linkedCaseTip": "由 {n} 个安全案件升级而来"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -18073,13 +18076,14 @@
         "didYouMean": "您指的是 {field} 吗？",
         "didYouMeanDesc": "在查询中替换 {field}，然后运行查询",
         "outOfMemoryTitle": "此查询内存不足",
-        "outOfMemoryAdvice": "查询所需内存超出了服务器允许的上限。请减少选择的字段、减少分组列，或缩小时间范围。",
+        "outOfMemoryDesc": "长时间范围的查询可能使用超过服务器允许的内存。",
         "useLastHour": "使用最近 1 小时",
         "useLastHourDesc": "缩小时间范围，然后运行查询",
         "missingStreamTitle": "FROM 后缺少数据流名称",
         "missingStreamDesc": "在 FROM 后写入数据流名称，例如 FROM \"{stream}\"。",
         "noFullTextTitle": "此数据流没有全文检索字段",
-        "noFullTextDesc": "match_all 仅搜索全文检索字段。请改用 str_match 搜索单个字段。"
+        "noFullTextDesc": "match_all 仅搜索全文检索字段。请改用 str_match 搜索单个字段。",
+        "outOfMemoryAdvice": "查询所需内存超出了服务器允许的上限。请减少选择的字段、减少分组列，或缩小时间范围。"
       },
       "matchAllEmpty": {
         "title": "未找到 Span",
@@ -18638,7 +18642,6 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} 条包含匹配 Span 的追踪 | {count} 条包含匹配 Span 的追踪",
-      "countUnavailable": "总数不可用",
       "spansColumnTooltip": "追踪中的 Span 总数",
       "fieldValueCountsCaption": "计数表示当前范围内具有该值的 Span 数量",
       "errorColumn": "错误",
@@ -18651,7 +18654,8 @@
       "eventKindException": "异常",
       "eventKindLog": "日志",
       "eventOffset": "+{offset}",
-      "moreEvents": "还有 {count} 个"
+      "moreEvents": "还有 {count} 个",
+      "countUnavailable": "总数不可用"
     },
     "tableColumns": {
       "service": "服务",
@@ -18687,24 +18691,6 @@
       "streamNotFound": "未找到流"
     },
     "serviceGraphNodeSidePanel": {
-      "dependencies": "依赖关系",
-      "callers": "← {count} 个调用方 | ← {count} 个调用方",
-      "callees": "{count} 个被调用方 → | {count} 个被调用方 →",
-      "callerNamed": "← {name}",
-      "calleeNamed": "{name} →",
-      "callersAria": "{count} 个调用方：{names} | {count} 个调用方：{names}",
-      "calleesAria": "{count} 个被调用方：{names} | {count} 个被调用方：{names}",
-      "peerNamesMore": "{names}，另有 {count} 个",
-      "failedOf": "{arrow} {peer} · {total} 个中有 {failed} 个失败",
-      "failedTooltip": "{source} → {target}：此时间范围内 {total} 个请求中有 {failed} 个失败（{rate}）",
-      "pickStream": "{text} · 选择一个数据流以查看完整列表",
-      "noDependencies": "此时间范围内无依赖关系",
-      "noDependenciesTitle": "无依赖关系",
-      "noDependenciesDescription": "此时间范围内未发现与 {service} 之间的调用。请尝试扩大时间范围。",
-      "calledBy": "调用方 · {count}",
-      "calls": "调用 · {count}",
-      "service": "服务",
-      "requests": "请求",
       "viewRelated": "查看相关",
       "logs": "日志",
       "traces": "追踪",
@@ -18753,7 +18739,25 @@
       "metricsLoadFailed": "无法加载此服务的关联指标。{reason}",
       "noResourceRecorded": "此时间范围内该服务的 Span 未记录 {resource}。",
       "resourceLoadFailed": "无法加载此服务的 {resource}。{reason}",
-      "noVersionTraffic": "该服务在此数据流中的 Span 未记录版本，因此没有可按版本拆分的流量。"
+      "noVersionTraffic": "该服务在此数据流中的 Span 未记录版本，因此没有可按版本拆分的流量。",
+      "dependencies": "依赖关系",
+      "callers": "← {count} 个调用方 | ← {count} 个调用方",
+      "callees": "{count} 个被调用方 → | {count} 个被调用方 →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} 个调用方：{names} | {count} 个调用方：{names}",
+      "calleesAria": "{count} 个被调用方：{names} | {count} 个被调用方：{names}",
+      "peerNamesMore": "{names}，另有 {count} 个",
+      "failedOf": "{arrow} {peer} · {total} 个中有 {failed} 个失败",
+      "failedTooltip": "{source} → {target}：此时间范围内 {total} 个请求中有 {failed} 个失败（{rate}）",
+      "pickStream": "{text} · 选择一个数据流以查看完整列表",
+      "noDependencies": "此时间范围内无依赖关系",
+      "noDependenciesTitle": "无依赖关系",
+      "noDependenciesDescription": "此时间范围内未发现与 {service} 之间的调用。请尝试扩大时间范围。",
+      "calledBy": "调用方 · {count}",
+      "calls": "调用 · {count}",
+      "service": "服务",
+      "requests": "请求"
     },
     "traceErrorTab": {
       "httpStatusCode": "HTTP状态码",
@@ -36665,8 +36669,8 @@
       "queue": {
         "waiting": "已排队 · 此回答结束后发送",
         "held": "已暂留 · 你停止了回答",
-        "heldRefused": "已保留 · 此消息未发送",
-        "heldFailed": "已保留 · 回答未完成",
+        "heldRefused": "已暂存 · 此消息未发送",
+        "heldFailed": "已暂存 · 回答未完成",
         "send": "发送 {count} 条",
         "count": "已排队 · {count}",
         "heldCount": "已暂存 · {count}",

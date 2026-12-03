@@ -13591,7 +13591,10 @@
           "percentile": "{percentile} ของ {field}"
         }
       },
-      "liveQuietSome": "{quiet} จาก {total} การแจ้งเตือนที่ปิดเสียงอยู่ตอนนี้ | {quiet} จาก {total} การแจ้งเตือนที่ปิดเสียงอยู่ตอนนี้"
+      "liveQuietSome": "{quiet} จาก {total} การแจ้งเตือนที่ปิดเสียงอยู่ตอนนี้ | {quiet} จาก {total} การแจ้งเตือนที่ปิดเสียงอยู่ตอนนี้",
+      "linkedCase": "เคสที่เชื่อมโยง | เคสที่เชื่อมโยง {n} เคส",
+      "linkedCaseUnavailable": "เคสไม่พร้อมใช้งาน",
+      "linkedCaseTip": "ถูกยกระดับมาจากเคสความปลอดภัย {n} เคส"
     },
     "alertDetails": {
       "sql": "SQL",

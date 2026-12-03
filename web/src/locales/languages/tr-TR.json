@@ -13593,7 +13593,10 @@
           "percentile": "{field} için {percentile}"
         }
       },
-      "liveQuietSome": "{total} uyarıdan {quiet} tanesi şu anda sessiz | {total} uyarıdan {quiet} tanesi şu anda sessiz"
+      "liveQuietSome": "{total} uyarıdan {quiet} tanesi şu anda sessiz | {total} uyarıdan {quiet} tanesi şu anda sessiz",
+      "linkedCase": "Bağlı vaka | {n} bağlı vaka",
+      "linkedCaseUnavailable": "Vaka kullanılamıyor",
+      "linkedCaseTip": "{n} güvenlik vakasından eskalasyonla aktarıldı"
     },
     "alertDetails": {
       "sql": "SQL",

@@ -13593,7 +13593,10 @@
           "percentile": "{percentile} von {field}"
         }
       },
-      "liveQuietSome": "{quiet} von {total} Alarmen ist jetzt ruhig | {quiet} von {total} Alarmen sind jetzt ruhig"
+      "liveQuietSome": "{quiet} von {total} Alarmen ist jetzt ruhig | {quiet} von {total} Alarmen sind jetzt ruhig",
+      "linkedCase": "Verknüpfter Fall | {n} verknüpfte Fälle",
+      "linkedCaseUnavailable": "Fall nicht verfügbar",
+      "linkedCaseTip": "Aus {n} Sicherheitsfällen eskaliert"
     },
     "alertDetails": {
       "sql": "SQL",
