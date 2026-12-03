@@ -19018,7 +19018,7 @@
     "header": "AI Toolsets",
     "name": "Name",
     "nameRequired": "Name is required",
-    "nameInvalid": "Use lowercase letters, digits and single hyphens, not at the start or end (e.g. datadog-prod)",
+    "nameInvalid": "Use lowercase letters, digits and single hyphens, not at the start or end (e.g. search-prod)",
     "nameTooLong": "Name must not exceed 64 characters",
     "kind": "Type",
     "kindRequired": "Type is required",
@@ -19150,7 +19150,8 @@
       "automationAudit": "Each automation run writes a {event} audit event.",
       "automationNeedsManage": "Needs manage on every secret in this toolset (missing: {names}).",
       "headerPicker": "Insert a secret into header {index}"
-    }
+    },
+    "mcpUrlInvalid": "Endpoint URL must be a valid http:// or https:// URL"
   },
   "cipherKey": {
     "configuration": "Configuration",
@@ -24986,6 +24987,7 @@
       "actions": "Actions",
       "llmProviders": "LLM Providers",
       "aiToolsets": "AI Toolsets",
+      "aiMemory": "AI Memory",
       "orgManagement": "Organization Management",
       "userManagement": "User Management",
       "rumErrors": "RUM — Error Tracking",
@@ -25107,6 +25109,7 @@
       "actionsRefresh": "Refresh list",
       "llmProvidersRefresh": "Refresh list",
       "aiToolsetsRefresh": "Refresh list",
+      "aiMemoryRefresh": "Refresh list",
       "orgManagementRefresh": "Refresh list",
       "userManagementRefresh": "Refresh list",
       "rumErrorsRefresh": "Refresh list",
@@ -36247,10 +36250,6 @@
       "undone": "Undone · {name} restored",
       "you": "you"
     },
-    "activity": {
-      "next": "Next",
-      "previous": "Previous"
-    },
     "announce": {
       "approval": "Waiting for your approval: {title}.",
       "approvalExpires": "Waiting for your approval: {title}. Expires in {duration}.",
@@ -38667,10 +38666,6 @@
     "none": "—",
     "noMemories": "No memories yet",
     "noMemoriesHint": "Org memory and each MCP toolset's memory appear here.",
-    "noAccess": "You can't read these memories",
-    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
-    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
-    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "Changes the AI proposes appear here for review.",
     "noHistory": "No history yet",
     "noHistoryHint": "Saved and proposed changes to this memory appear here.",
@@ -38690,6 +38685,7 @@
     "sizeLimit": "Size limit (KiB)",
     "sizeLimitUser": "Size limit per user (KiB)",
     "sizeInvalid": "Enter a size greater than 0",
+    "sizeOutOfRange": "Enter a size from {min} to {max} KiB",
     "sizeHint": "{size} of {max} used",
     "placeholder": "Nothing saved yet. Write notes the AI should read in every chat.",
     "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
@@ -38700,7 +38696,9 @@
       "auto": "The AI saves changes straight away, with no approval.",
       "off": "The AI cannot change this memory."
     },
-    "notesHint": "The AI reads org memory and every toolset's memory in every chat, even when it doesn't use that toolset."
+    "notesHint": "The AI reads org memory and every toolset's memory in every chat, even when it doesn't use that toolset.",
+    "about": "About memory",
+    "authorAgent": "AI agent"
   },
   "aiFactory": {
     "title": "AI Factory",

@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { flushPromises, mount } from "@vue/test-utils";
 import { ref } from "vue";
 import { createStore } from "vuex";
@@ -92,6 +93,8 @@ const mountCard = (zoConfig: Record<string, unknown> = {}) =>
       stubs: { OCodeBlock: CODE_BLOCK_STUB },
     },
   });
+
+beforeEach(() => markFullConfigLoaded("default"));
 
 describe("McpServerCard", () => {
   beforeEach(() => {
@@ -337,7 +340,7 @@ describe("McpServerCard", () => {
 describe("McpServerCard with the assistant", () => {
   const blank = { template: "<div />" };
 
-  async function mountOnClientTab(ssoEnabled: boolean) {
+  async function mountOnClientTab(ssoEnabled: boolean, isOrgAdmin = true) {
     const router = createRouter({
       history: createWebHistory(),
       routes: [
@@ -353,7 +356,7 @@ describe("McpServerCard with the assistant", () => {
           router,
           createStore({
             state: {
-              zoConfig: { sso_enabled: ssoEnabled },
+              zoConfig: { sso_enabled: ssoEnabled, is_org_admin: isOrgAdmin },
               selectedOrganization: { identifier: "default" },
             },
           }),
@@ -381,6 +384,14 @@ describe("McpServerCard with the assistant", () => {
     );
     expect(w.find('[data-test="mcp-server-assistant-toolsets-link"]').attributes("href")).toBe(
       "/settings/ai_toolsets?org_identifier=default",
+    );
+  });
+
+  it("names the toolsets path without a link for a member, since the page is admin only", async () => {
+    const w = await mountOnClientTab(false, false);
+    expect(w.find('[data-test="mcp-server-assistant-toolsets-link"]').exists()).toBe(false);
+    expect(w.find('[data-test="mcp-server-assistant-parity"]').text()).toContain(
+      "Settings › AI Toolsets",
     );
   });
 

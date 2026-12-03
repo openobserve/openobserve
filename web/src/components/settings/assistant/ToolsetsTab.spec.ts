@@ -25,6 +25,7 @@ import assistantSettings from "@/services/assistant_settings";
 import { readEditorDraft, writeEditorDraft } from "@/utils/drafts/editorDraftStore";
 
 import ToolsetsTab from "./ToolsetsTab.vue";
+import { pushToolsetForm } from "./toolsetFormHistory";
 import { settingsHarness } from "./assistantSettings.test-helpers";
 import en from "@/locales/languages/en-US.json";
 
@@ -407,6 +408,40 @@ describe("ToolsetsTab", () => {
     await settle();
     expect(router.currentRoute.value.query.action).toBe("add");
     expect(w.find('[data-test="ai-toolset-form"]').exists()).toBe(true);
+  });
+
+  it("pops every form step on close, so browser Back never reopens the form", async () => {
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({ data: { presets: [] } } as never);
+    const { w, router } = await mountTab();
+    wrapper = w;
+    await w.find('[data-test="ai-toolsets-add-btn"]').trigger("click");
+    await settle();
+    await pushToolsetForm(router, { action: "add", kind: "mcp" });
+    await settle();
+    await w.get('[data-test="ai-toolset-cancel-btn"]').trigger("click");
+    await settle();
+    expect(router.currentRoute.value.query).toEqual({});
+
+    router.back();
+    await settle();
+    expect(router.currentRoute.value.query.action).toBeUndefined();
+  });
+
+  it("replaces a form opened by URL with the list, after popping its later steps", async () => {
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({ data: { presets: [] } } as never);
+    const { w, router } = await mountTab();
+    wrapper = w;
+    await router.push({ query: { action: "add" } });
+    await settle();
+    await pushToolsetForm(router, { action: "add", kind: "mcp" });
+    await settle();
+    await w.get('[data-test="ai-toolset-cancel-btn"]').trigger("click");
+    await settle();
+    expect(router.currentRoute.value.query).toEqual({});
+
+    router.back();
+    await settle();
+    expect(router.currentRoute.value.query.action).toBeUndefined();
   });
 
   it("closes the form with its type step's query too", async () => {

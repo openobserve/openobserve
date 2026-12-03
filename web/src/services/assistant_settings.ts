@@ -34,11 +34,6 @@ export interface OrgAiSettings {
   public_link_count?: number;
 }
 
-export type OrgAiSettingsUpdate = Pick<
-  OrgAiSettings,
-  "enabled" | "permission_tier" | "org_sharing" | "public_sharing" | "data_sharing_level"
->;
-
 export interface ToolsetTestResult {
   ok: boolean;
   duration_ms?: number;
@@ -74,43 +69,7 @@ export interface AssistantGrant {
   granted_at: number;
 }
 
-export type ActivityApprovalKind = "approved" | "standing" | "none";
-
-export type ActivityResultState = "done" | "failed" | "undone";
-
-export interface AssistantActivityEntry {
-  id: string;
-  at: number;
-  action: string;
-  /** The member the assistant acted for. */
-  on_behalf_of: string;
-  target?: { type?: string; id?: string; name?: string; link?: string; deleted?: boolean };
-  approval?: { kind: ActivityApprovalKind; by?: string };
-  result?: { state: ActivityResultState; message?: string };
-  undo: { available: boolean; until?: number; reason?: string };
-  /** On an undo's own row, the row it reverted. */
-  undo_of?: string;
-  chat_id?: string;
-}
-
-export interface AssistantActivityPage {
-  rows: AssistantActivityEntry[];
-  next_cursor?: string;
-}
-
-export interface AssistantActivityFilter {
-  from?: number;
-  to?: number;
-  actor?: string;
-  q?: string;
-  cursor?: string;
-  /** Rows per page; the server caps it at MAX_ACTIVITY_PAGE. */
-  limit?: number;
-}
-
 export const MAX_GRANTS = 500;
-
-export const MAX_ACTIVITY_PAGE = 200;
 
 const MAX_TEXT = 500;
 
@@ -215,54 +174,6 @@ function parseGrant(value: unknown): AssistantGrant | null {
   return grant;
 }
 
-const APPROVAL_KINDS: ReadonlySet<string> = new Set(["approved", "standing", "none"]);
-
-const RESULT_STATES: ReadonlySet<string> = new Set(["done", "failed", "undone"]);
-
-function parseActivityTarget(t: Record<string, unknown>): AssistantActivityEntry["target"] {
-  return {
-    type: text(t.type),
-    id: text(t.id),
-    name: text(t.name),
-    link: text(t.link),
-    deleted: t.deleted === true,
-  };
-}
-
-function parseActivityEntry(value: unknown): AssistantActivityEntry | null {
-  if (!isRecord(value)) return null;
-  const id = text(value.id);
-  const at = time(value.at);
-  const action = text(value.action);
-  const actor = text(value.on_behalf_of);
-  if (!id || at === undefined || !action || !actor) return null;
-  const undo = isRecord(value.undo) ? value.undo : {};
-  const entry: AssistantActivityEntry = {
-    id,
-    at,
-    action,
-    on_behalf_of: actor,
-    undo: {
-      available: undo.available === true,
-      until: time(undo.until),
-      reason: text(undo.reason),
-    },
-  };
-  if (isRecord(value.target)) entry.target = parseActivityTarget(value.target);
-  const approval = value.approval;
-  if (isRecord(approval) && APPROVAL_KINDS.has(approval.kind as string))
-    entry.approval = { kind: approval.kind as ActivityApprovalKind, by: text(approval.by) };
-  const result = value.result;
-  if (isRecord(result) && RESULT_STATES.has(result.state as string))
-    entry.result = { state: result.state as ActivityResultState, message: text(result.message) };
-  entry.undo_of = text(value.undo_of);
-  entry.chat_id = text(value.chat_id);
-  return entry;
-}
-
-const definedOnly = <T extends object>(value: T): T =>
-  Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && v !== "")) as T;
-
 const assistantSettings = {
   /** `null` when the server predates org settings (404). */
   get: async (org: string): Promise<OrgAiSettings | null> => {
@@ -273,19 +184,6 @@ const assistantSettings = {
       if (statusOf(err) === 404) return null;
       throw err;
     }
-  },
-
-  /** Sends only the five writable keys, never the read-only metadata. */
-  update: async (org: string, body: OrgAiSettingsUpdate): Promise<OrgAiSettings | null> => {
-    const payload: OrgAiSettingsUpdate = {
-      enabled: body.enabled,
-      permission_tier: body.permission_tier,
-      org_sharing: body.org_sharing,
-      public_sharing: body.public_sharing,
-      data_sharing_level: body.data_sharing_level,
-    };
-    const res = await http().put<unknown>(`/api/${enc(org)}/ai/settings`, payload);
-    return parseOrgAiSettings(res.data);
   },
 
   setToolsetEnabled: async (org: string, id: string, enabled: boolean): Promise<void> => {
@@ -317,34 +215,6 @@ const assistantSettings = {
 
   revokeGrant: async (org: string, id: string): Promise<void> => {
     await http().delete(`/api/${enc(org)}/ai/grants/${enc(id)}`);
-  },
-
-  /** `null` when the server records no assistant activity (404). */
-  activity: async (
-    org: string,
-    filter: AssistantActivityFilter = {},
-  ): Promise<AssistantActivityPage | null> => {
-    try {
-      const res = await http().get<unknown>(`/api/${enc(org)}/ai/activity`, {
-        ...READ_REQUEST,
-        params: definedOnly(filter),
-      });
-      const body = isRecord(res.data) ? res.data : {};
-      const rows = Array.isArray(body.rows) ? body.rows.slice(0, MAX_ACTIVITY_PAGE) : [];
-      const page: AssistantActivityPage = {
-        rows: rows.map(parseActivityEntry).filter((e): e is AssistantActivityEntry => e !== null),
-      };
-      const cursor = text(body.next_cursor);
-      if (cursor) page.next_cursor = cursor;
-      return page;
-    } catch (err) {
-      if (statusOf(err) === 404) return null;
-      throw err;
-    }
-  },
-
-  undoActivity: async (org: string, id: string): Promise<void> => {
-    await http().post(`/api/${enc(org)}/ai/activity/${enc(id)}/undo`, {});
   },
 };
 

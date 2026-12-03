@@ -20,6 +20,12 @@ import type { SectionHubGroup } from "@/components/common/SectionHub.vue";
 import i18n from "@/locales";
 import { createRouter, createWebHistory } from "vue-router";
 import buildFlags from "@/aws-exports";
+import { nextTick } from "vue";
+import {
+  fullConfigLoad,
+  markFullConfigFailed,
+  markFullConfigLoaded,
+} from "@/composables/useFullConfigLoad";
 
 // Mock external dependencies
 vi.mock("@/aws-exports", () => ({
@@ -128,6 +134,8 @@ describe("SettingsIndex", () => {
     mockStore.state.zoConfig = { service_streams_enabled: true };
     mockIsMetaOrg.value = true;
     mockRouterPush.mockClear();
+    fullConfigLoad.failedOrg = "";
+    markFullConfigLoaded("test-org");
 
     // Set up router state
     await router.push("/");
@@ -284,19 +292,34 @@ describe("SettingsIndex", () => {
       it.each(["ai_toolsets", "ai_memory"])(
         "places %s in the assistant group, locked or hidden with either AI license",
         (key) => {
-          expect(byKeyUnder({})(key)).toMatchObject({
+          expect(byKeyUnder({ is_org_admin: true })(key)).toMatchObject({
             visible: true,
             locked: false,
             licenseLocked: false,
             group: "Assistant",
           });
           for (const feature of ["ai_toolsets", "ai_assistant"]) {
-            expect(byKeyUnder({ features: { [feature]: "locked" } })(key)).toMatchObject({
+            expect(
+              byKeyUnder({ is_org_admin: true, features: { [feature]: "locked" } })(key),
+            ).toMatchObject({
               visible: true,
               licenseLocked: true,
             });
-            expect(byKeyUnder({ features: { [feature]: "hidden" } })(key)?.visible).toBe(false);
+            expect(
+              byKeyUnder({ is_org_admin: true, features: { [feature]: "hidden" } })(key)?.visible,
+            ).toBe(false);
           }
+        },
+      );
+
+      it.each(["ai_toolsets", "ai_memory"])(
+        "shows %s to org admins only, and hides it while the role is unknown",
+        (key) => {
+          expect(byKeyUnder({ is_org_admin: true })(key)?.visible).toBe(true);
+          expect(byKeyUnder({ is_org_admin: false })(key)?.visible).toBe(false);
+          expect(byKeyUnder({})(key)?.visible).toBe(false);
+          markFullConfigLoaded("previous-org");
+          expect(byKeyUnder({ is_org_admin: true })(key)?.visible).toBe(false);
         },
       );
 
@@ -502,6 +525,7 @@ describe("SettingsIndex", () => {
     });
 
     it("lists AI Toolsets and AI Memory as entries, with no assistant settings page", () => {
+      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: true } as any;
       const keys = getAllItems(createWrapper()).map((i: any) => i.key);
       expect(keys).toContain("ai_toolsets");
       expect(keys).toContain("ai_memory");
@@ -602,6 +626,84 @@ describe("SettingsIndex", () => {
             path: "/settings/general",
             query: { org_identifier: "test-org" },
           }),
+        );
+      });
+    });
+
+    const onRoute = (name: string, run: () => void) => {
+      const originalRoute = router.currentRoute.value;
+      router.currentRoute.value = { ...router.currentRoute.value, name, path: `/${name}` } as any;
+      try {
+        run();
+      } finally {
+        router.currentRoute.value = originalRoute;
+      }
+    };
+
+    it.each(["aiToolsets", "aiMemory"])("sends a member who opens %s to general", async (name) => {
+      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: false } as any;
+      onRoute(name, () => {
+        createWrapper();
+        expect(mockRouterPush).toHaveBeenCalledWith(
+          expect.objectContaining({ path: "/settings/general" }),
+        );
+      });
+    });
+
+    it.each([
+      ["an org admin", { is_org_admin: true }],
+      ["a user whose role is not loaded yet", {}],
+    ])("keeps %s on the AI settings pages", async (_who, flag) => {
+      mockStore.state.zoConfig = { service_streams_enabled: true, ...flag } as any;
+      for (const name of ["aiToolsets", "aiMemory"]) {
+        onRoute(name, () => {
+          createWrapper();
+          expect(mockRouterPush).not.toHaveBeenCalledWith(
+            expect.objectContaining({ path: "/settings/general" }),
+          );
+        });
+      }
+    });
+
+    it("keeps the page while the loaded config is another org's", async () => {
+      markFullConfigLoaded("previous-org");
+      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: false } as any;
+      onRoute("aiToolsets", () => {
+        createWrapper();
+        expect(mockRouterPush).not.toHaveBeenCalledWith(
+          expect.objectContaining({ path: "/settings/general" }),
+        );
+      });
+    });
+
+    it("sends a member to general once the selected org's config lands", async () => {
+      markFullConfigLoaded("previous-org");
+      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: false } as any;
+      const originalRoute = router.currentRoute.value;
+      router.currentRoute.value = { ...originalRoute, name: "aiMemory", path: "/aiMemory" } as any;
+      try {
+        createWrapper();
+        expect(mockRouterPush).not.toHaveBeenCalledWith(
+          expect.objectContaining({ path: "/settings/general" }),
+        );
+        markFullConfigLoaded("test-org");
+        await nextTick();
+        expect(mockRouterPush).toHaveBeenCalledWith(
+          expect.objectContaining({ path: "/settings/general" }),
+        );
+      } finally {
+        router.currentRoute.value = originalRoute;
+      }
+    });
+
+    it("sends the user to general when the selected org's config failed to load", async () => {
+      fullConfigLoad.loadedOrg = "";
+      markFullConfigFailed("test-org");
+      mockStore.state.zoConfig = { service_streams_enabled: true } as any;
+      onRoute("aiToolsets", () => {
+        createWrapper();
+        expect(mockRouterPush).toHaveBeenCalledWith(
+          expect.objectContaining({ path: "/settings/general" }),
         );
       });
     });

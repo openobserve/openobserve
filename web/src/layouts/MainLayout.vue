@@ -1014,7 +1014,8 @@ export default defineComponent({
       filterMenus();
 
       // TODO OK : Clean get config functions which sets rum user and functions menu. Move it to common method.
-      if (needsFullConfig()) {
+      // A config left by an earlier layout has no recorded org, so reload it (cached per org) to record one.
+      if (needsFullConfig() || store.state.selectedOrganization?.identifier) {
         getConfig();
       } else {
         if (config.isCloud == "false") {

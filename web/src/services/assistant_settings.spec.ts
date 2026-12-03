@@ -67,17 +67,6 @@ describe("assistant settings service", () => {
     await expect(assistantSettings.get("acme")).rejects.toThrow("request failed");
   });
 
-  it("puts only the five writable keys", async () => {
-    await assistantSettings.update("acme", { ...SETTINGS, extra: "x" } as any);
-    expect(api.put).toHaveBeenCalledWith("/api/acme/ai/settings", {
-      enabled: true,
-      permission_tier: "propose",
-      org_sharing: true,
-      public_sharing: false,
-      data_sharing_level: "aggregates",
-    });
-  });
-
   it.each([
     ["an unknown tier", { ...SETTINGS, permission_tier: "admin" }],
     ["an unknown level", { ...SETTINGS, data_sharing_level: "all" }],
@@ -133,68 +122,9 @@ describe("assistant settings service", () => {
     await expect(assistantSettings.grants("acme")).resolves.toBeNull();
   });
 
-  it("pages activity with only the filters that are set", async () => {
-    api.get.mockResolvedValue({
-      data: {
-        rows: [{ id: "a1", at: 5, action: "Updated alert", on_behalf_of: "ada@example.com" }, {}],
-        next_cursor: "c2",
-      },
-    });
-    const page = await assistantSettings.activity("acme", { from: 1, actor: "", cursor: "c1" });
-    expect(api.get).toHaveBeenCalledWith("/api/acme/ai/activity", {
-      silentForbidden: true,
-      params: { from: 1, cursor: "c1" },
-    });
-    expect(page?.rows.map((e) => e.id)).toEqual(["a1"]);
-    expect(page?.next_cursor).toBe("c2");
-    api.get.mockRejectedValue(httpError(404));
-    await expect(assistantSettings.activity("acme")).resolves.toBeNull();
-  });
-
-  it("reads activity rows in the server's shape", async () => {
-    const serverRow = {
-      id: "r1",
-      at: 1_700_000_000_000_000,
-      action: "Deleted alert",
-      target: { type: "alert", id: "a9", name: "cpu", deleted: true },
-      on_behalf_of: "ada@example.com",
-      approval: { kind: "approved", by: "bob@example.com" },
-      result: { state: "done" },
-      undo: { available: true, until: 1_700_000_900_000_000 },
-      chat_id: "c1",
-      turn_id: "t1",
-    };
-    const undone = {
-      ...serverRow,
-      id: "r2",
-      approval: { kind: "standing" },
-      result: { state: "undone", message: "Reverted" },
-      undo: { available: false, reason: "already_undone" },
-    };
-    const undoRow = { ...serverRow, id: "r3", undo_of: "r2", approval: { kind: "bogus" } };
-    api.get.mockResolvedValue({ data: { rows: [serverRow, undone, undoRow] } });
-    const page = await assistantSettings.activity("acme");
-    expect(page?.rows).toHaveLength(3);
-    expect(page?.rows[0]).toMatchObject({
-      on_behalf_of: "ada@example.com",
-      approval: { kind: "approved", by: "bob@example.com" },
-      result: { state: "done" },
-      undo: { available: true, until: 1_700_000_900_000_000 },
-      target: { name: "cpu", deleted: true },
-      chat_id: "c1",
-    });
-    expect(page?.rows[1].result).toEqual({ state: "undone", message: "Reverted" });
-    expect(page?.rows[1].undo).toMatchObject({ available: false, reason: "already_undone" });
-    expect(page?.rows[2].undo_of).toBe("r2");
-    expect(page?.rows[2].approval).toBeUndefined();
-    expect(page?.next_cursor).toBeUndefined();
-  });
-
-  it("revokes a grant and undoes an activity entry", async () => {
+  it("revokes a grant", async () => {
     await assistantSettings.revokeGrant("acme", "g/1");
     expect(api.delete).toHaveBeenCalledWith("/api/acme/ai/grants/g%2F1");
-    await assistantSettings.undoActivity("acme", "a1");
-    expect(api.post).toHaveBeenCalledWith("/api/acme/ai/activity/a1/undo", {});
   });
 });
 

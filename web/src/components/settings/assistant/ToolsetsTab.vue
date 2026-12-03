@@ -33,13 +33,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @forbidden="writeForbidden = true"
   />
   <section v-else class="flex flex-col" data-test="settings-assistant-toolsets-tab">
-    <p
-      v-if="writeForbidden"
-      class="text-text-body px-page-edge pt-3 text-sm"
-      data-test="ai-toolsets-view-only"
-    >
-      {{ t("assistant.toolsets.viewOnly") }}
-    </p>
+    <div v-if="writeForbidden" class="px-page-edge pt-3">
+      <OInlineNotice
+        variant="warning"
+        :text="t('assistant.toolsets.viewOnly')"
+        data-test="ai-toolsets-view-only"
+      />
+    </div>
     <Teleport v-if="canCreate" defer :to="PAGE_ACTIONS_SLOT" :disabled="!pageSlots.actions.value">
       <OButton
         v-if="superCluster"
@@ -221,9 +221,11 @@ import { COL, type OTableColumnDef, type OTableRowAction } from "@/lib/core/Tabl
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import { popToolsetForm, pushToolsetForm } from "./toolsetFormHistory";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import aiToolsetsService from "@/services/ai_toolsets";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
@@ -370,7 +372,7 @@ const rowActions = computed<OTableRowAction<ToolsetRow>[]>(() => [
     id: "toggle",
     label: (row) => (row.enabled === false ? t("common.enable") : t("common.disable")),
     icon: (row) => (row.enabled === false ? "play-arrow" : "pause"),
-    tone: (row) => (row.enabled === false ? "success" : "destructive"),
+    tone: (row) => (row.enabled === false ? "success" : undefined),
     shortcut: (row) => (row.enabled === false ? "resume" : "pause"),
     inline: true,
     visible: (row) => health.value && canEditRow(row.id),
@@ -486,8 +488,10 @@ function refresh() {
 }
 
 function openForm(action: "add" | "edit", id?: string) {
-  void router.push({
-    query: { ...router.currentRoute.value.query, action, ...(id ? { id } : {}) },
+  void pushToolsetForm(router, {
+    ...router.currentRoute.value.query,
+    action,
+    ...(id ? { id } : {}),
   });
 }
 
@@ -544,8 +548,11 @@ function openReview(row: ToolsetRow) {
 
 /** Opens the edit form on its tool picker. */
 function chooseTools(row: ToolsetRow) {
-  void router.push({
-    query: { ...router.currentRoute.value.query, action: "edit", id: row.id, section: "tools" },
+  void pushToolsetForm(router, {
+    ...router.currentRoute.value.query,
+    action: "edit",
+    id: row.id,
+    section: "tools",
   });
 }
 
@@ -570,16 +577,18 @@ async function resync() {
   }
 }
 
-function closeForm(replace = false) {
+// Popping the form's entries means browser Back never reopens a closed form.
+async function closeForm() {
+  await popToolsetForm(router);
   const {
-    action: _action,
+    action,
     id: _id,
     section: _section,
     preset: _preset,
     kind: _kind,
     ...query
   } = router.currentRoute.value.query;
-  void (replace ? router.replace({ query }) : router.push({ query }));
+  if (FORM_ACTIONS.has(String(action))) await router.replace({ query });
 }
 
 // The page header names the form from the URL, so a form this caller can't open leaves the URL too.
@@ -589,7 +598,7 @@ watch(
     !formMode.value &&
     !editableUnknown.value,
   (stale) => {
-    if (stale) closeForm(true);
+    if (stale) void closeForm();
   },
   { immediate: true, flush: "post" },
 );

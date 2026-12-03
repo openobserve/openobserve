@@ -78,6 +78,7 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import { useI18nTyped } from "@/types/i18n";
 import { aiToolsetsState } from "@/utils/enterpriseFeatures";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 
 import { BAR_CONTROL_SIZE } from "./AssistantComposerBottomRow.vue";
 import AssistantConnectorsMenu from "./AssistantConnectorsMenu.vue";
@@ -90,12 +91,13 @@ const { t } = useI18nTyped();
 const vuex = useStore();
 const { locked: assistantLocked } = useLicenseLock("ai_assistant");
 
-// The same gates as the AI Toolsets page: the edition offers it and neither license locks or hides it.
+// The same gates as the AI Toolsets page; its switches turn a toolset on or off for the whole org.
 const connectorsShown = computed(
   () =>
     props.actions.includes("connectors") &&
     !assistantLocked.value &&
-    aiToolsetsState(vuex?.state.zoConfig) === "enabled",
+    aiToolsetsState(vuex?.state.zoConfig) === "enabled" &&
+    isOrgAdmin(vuex?.state),
 );
 
 const items = computed(() => {

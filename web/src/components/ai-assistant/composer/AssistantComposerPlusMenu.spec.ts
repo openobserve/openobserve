@@ -16,6 +16,7 @@
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { computed } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createStore } from "vuex";
@@ -82,7 +83,7 @@ const TOOLSETS = [
   { id: "t3", name: "kubectl", kind: "cli", description: "", enabled: false },
 ];
 
-function setup(actions: ComposerPlusAction[], disabled = false) {
+function setup(actions: ComposerPlusAction[], disabled = false, isOrgAdmin: boolean | null = true) {
   const queryClient = new QueryClient();
   return mount(AssistantComposerPlusMenu, {
     props: { actions, disabled },
@@ -101,7 +102,12 @@ function setup(actions: ComposerPlusAction[], disabled = false) {
           ],
         }),
         [VueQueryPlugin, { queryClient }],
-        createStore({ state: { selectedOrganization: { identifier: "acme" }, zoConfig: {} } }),
+        createStore({
+          state: {
+            selectedOrganization: { identifier: "acme" },
+            zoConfig: isOrgAdmin === null ? {} : { is_org_admin: isOrgAdmin },
+          },
+        }),
       ],
     },
   });
@@ -113,6 +119,8 @@ beforeEach(() => {
   locked.value = false;
   gate.allowed = true;
 });
+
+beforeEach(() => markFullConfigLoaded("acme"));
 
 describe("AssistantComposerPlusMenu", () => {
   it("offers Photo and AI Toolsets, in that order (D3)", async () => {
@@ -222,6 +230,18 @@ describe("AssistantComposerPlusMenu", () => {
     gate.allowed = false;
     expect(setup(["attach", "connectors"]).find('[data-test="sub"]').exists()).toBe(false);
     expect(listToolsets).not.toHaveBeenCalled();
+  });
+
+  it("leaves AI Toolsets out for a member, or while the role is unknown, keeping Photo", async () => {
+    for (const role of [false, null]) {
+      const wrapper = setup(["attach", "connectors"], false, role);
+      await flushPromises();
+      expect(wrapper.find('[data-test="sub"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="assistant-attach-image"]').exists()).toBe(true);
+    }
+    expect(
+      setup(["connectors"], false, false).find('[data-test="assistant-composer-plus"]').exists(),
+    ).toBe(false);
   });
 
   it("draws nothing with nothing to offer, and turns off as a whole", () => {

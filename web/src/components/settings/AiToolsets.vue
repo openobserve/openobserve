@@ -29,13 +29,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div :id="PAGE_ACTIONS_SLOT_ID" class="flex items-center gap-2"></div>
     </template>
     <div class="flex h-full min-h-0 flex-col">
-      <p
-        v-if="!page.aiEnabled.value"
-        class="text-text-secondary px-page-edge pt-3 text-sm"
-        data-test="ai-toolsets-off-in-deployment"
-      >
-        {{ t("assistant.settings.offInDeployment") }}
-      </p>
+      <div v-if="!page.aiEnabled.value" class="px-page-edge pt-3">
+        <OInlineNotice
+          variant="warning"
+          :text="t('assistant.settings.offInDeployment')"
+          data-test="ai-toolsets-off-in-deployment"
+        />
+      </div>
       <ToolsetsTab ref="panel" :key="page.org.value" class="min-h-0 flex-1" />
     </div>
   </OPageLayout>
@@ -48,6 +48,7 @@ import { useRouter } from "vue-router";
 import { provideAssistantSurface } from "@/components/ai-assistant/common/assistantUi";
 import { useFeatureLock } from "@/composables/useFeatureLock";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
+import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import { useI18nTyped } from "@/types/i18n";
 
 import ToolsetsTab from "./assistant/ToolsetsTab.vue";
@@ -63,7 +64,7 @@ const router = useRouter();
 const page = useAssistantSettingsPage();
 const { locked } = useFeatureLock();
 
-const panel = ref<{ closeForm?: () => void } | null>(null);
+const panel = ref<{ closeForm?: () => Promise<void> } | null>(null);
 
 const toolsetForm = computed(() => {
   // A locked page never mounts the form, so its header and back action must not appear either.
@@ -78,7 +79,7 @@ const pageTitle = computed(() => {
 });
 const toolsetBack = computed(() => ({
   label: t("aiToolset.header"),
-  onClick: () => panel.value?.closeForm?.(),
+  onClick: () => void panel.value?.closeForm?.(),
   dataTest: "ai-toolset-back-btn",
 }));
 </script>

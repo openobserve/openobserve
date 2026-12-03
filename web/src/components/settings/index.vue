@@ -68,13 +68,14 @@ import ConstrainedPage from "@/components/common/ConstrainedPage.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import SectionRail from "@/components/common/SectionRail.vue";
 import { type SectionHubGroup, type SectionHubItem } from "@/components/common/SectionHub.vue";
-import { defineComponent, ref, onBeforeMount, onActivated, onUpdated, computed } from "vue";
+import { defineComponent, ref, onBeforeMount, onActivated, onUpdated, computed, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useRouter, useRoute } from "vue-router";
 import config from "@/aws-exports";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import { useOrgRole } from "@/composables/useOrgRole";
+import { deniedOrgAdmin, isOrgAdmin } from "@/utils/orgAdmin";
 import {
   checkFeatureAccess,
   buildFeatureGateContext,
@@ -206,6 +207,11 @@ export default defineComponent({
         toGeneral();
         return;
       }
+      // Org-wide AI settings are admin only; an unknown role (config still loading) does not redirect.
+      if ((name === "aiToolsets" || name === "aiMemory") && deniedOrgAdmin(store.state)) {
+        toGeneral();
+        return;
+      }
       // A cold load has no org config yet; redirecting then would bounce a valid deep link.
       const slackConfigLoaded = typeof store.state.zoConfig?.slack_enabled === "boolean";
       if (name === "slack" && slackConfigLoaded && !slackVisible.value) {
@@ -216,6 +222,8 @@ export default defineComponent({
     onBeforeMount(handleSettingsRouting);
     onActivated(handleSettingsRouting);
     onUpdated(handleSettingsRouting);
+    // A member's hidden rail does not re-render when the config lands, so react to the flag itself.
+    watch(() => deniedOrgAdmin(store.state), handleSettingsRouting);
 
     // Order the section groups appear in (hub + switcher).
     const settingsGroupOrder = [
@@ -271,7 +279,8 @@ export default defineComponent({
       const aiToolsetsVisible =
         aiToolsetsLicense !== "hidden" &&
         aiAssistantLicense !== "hidden" &&
-        aiToolsetsAccess.visible;
+        aiToolsetsAccess.visible &&
+        isOrgAdmin(store.state);
       const aiToolsetsLicenseLocked =
         aiToolsetsLicense === "locked" || aiAssistantLicense === "locked";
       const byobLicense = featureState(z?.features, "byob");

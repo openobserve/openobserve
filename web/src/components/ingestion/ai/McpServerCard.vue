@@ -57,6 +57,7 @@ import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { aiToolsetsState } from "@/utils/enterpriseFeatures";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import SetupCardRenderer from "@/components/ingestion/setupCard/SetupCardRenderer.vue";
 import type { RichCardContent } from "@/components/ingestion/setupCard/types";
 
@@ -72,9 +73,12 @@ const { generate, generating, error: genError, credential } = useMcpCredential()
 const assistantName = useAssistantName();
 const deepLinkNoteId = useId();
 const { locked: mcpLocked, lockedReason: mcpLockedReason } = useLicenseLock("mcp");
-// Pure Cloud builds register no AI Toolsets page, so the path is named without a link there.
+// Pure Cloud builds register no AI Toolsets page, and it is admin only, so others get the path without a link.
 const toolsetsLinked = computed(
-  () => router.hasRoute("aiToolsets") && aiToolsetsState(store.state.zoConfig) !== "hidden",
+  () =>
+    router.hasRoute("aiToolsets") &&
+    aiToolsetsState(store.state.zoConfig) !== "hidden" &&
+    isOrgAdmin(store.state),
 );
 
 const endpoint = computed(() => `${props.subs.url}/api/${props.subs.org}/mcp`);

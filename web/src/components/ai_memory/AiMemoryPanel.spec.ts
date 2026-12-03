@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
@@ -25,9 +26,14 @@ const mountPanel = () =>
     global: {
       plugins: [i18n, store],
       provide: { store },
-      stubs: { AiMemoryEditor: true },
+      stubs: {
+        AiMemoryEditor: { template: "<div><slot name='actions' /></div>" },
+        OPopover: { template: "<div><slot name='trigger' /><slot /></div>" },
+      },
     },
   });
+
+beforeEach(() => markFullConfigLoaded("default"));
 
 describe("AiMemoryPanel", () => {
   const features = store.state.zoConfig.features;
@@ -38,6 +44,18 @@ describe("AiMemoryPanel", () => {
   afterEach(() => {
     config.isEnterprise = edition;
     store.state.zoConfig.features = features;
+    delete store.state.zoConfig.is_org_admin;
+  });
+
+  it.each([
+    [true, true],
+    [false, false],
+    [undefined, false],
+  ])("shows the settings link when the org-admin flag is %s: %s", (flag, shown) => {
+    store.state.zoConfig.features = { ...features, ai_toolsets: "enabled" };
+    store.state.zoConfig.is_org_admin = flag;
+    const wrapper = mountPanel();
+    expect(wrapper.find('[data-test="ai-memory-panel-link"]').exists()).toBe(shown);
   });
 
   it("offers the memory button where toolsets are offered and licensed", () => {
