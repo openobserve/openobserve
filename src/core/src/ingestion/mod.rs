@@ -257,13 +257,12 @@ pub async fn get_stream_alerts(
             continue;
         }
 
-        let stream_alerts_cacher = STREAM_ALERTS.read().await;
-        let alerts_id_list = stream_alerts_cacher.get(&key);
-        if alerts_id_list.is_none() {
+        // Alert delete takes ALERTS then STREAM_ALERTS, so this guard must drop before ALERTS.
+        let Some(alert_ids) = STREAM_ALERTS.read().await.get(&key).cloned() else {
             continue;
-        }
+        };
         let mut alerts_list = vec![];
-        for alert_id in alerts_id_list.unwrap().iter() {
+        for alert_id in alert_ids.iter() {
             if let Some((_, alert)) = alert::get_alert_from_cache(&stream.org_id, alert_id).await {
                 alerts_list.push(alert);
             }
@@ -2260,5 +2259,41 @@ mod tests {
                 "{status:?}: {res:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_get_stream_alerts_does_not_block_alert_delete() {
+        use common::infra::config::ALERTS;
+
+        let org = "stream-alerts-lock-order-org";
+        let stream = StreamParams::new(org, "default", StreamType::Logs);
+        let key = alert::cache_stream_key(org, StreamType::Logs, "default");
+        STREAM_ALERTS
+            .write()
+            .await
+            .insert(key.clone(), vec!["a1".into()]);
+
+        // The alert delete in db::alerts::alert::delete_from_cache: ALERTS, then STREAM_ALERTS.
+        let alerts_guard = ALERTS.write().await;
+        let ingestion = tokio::spawn(async move {
+            get_stream_alerts(&[stream], &mut HashMap::new()).await;
+        });
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        let stream_alerts_guard =
+            tokio::time::timeout(std::time::Duration::from_secs(5), STREAM_ALERTS.write()).await;
+        assert!(
+            stream_alerts_guard.is_ok(),
+            "ingestion held STREAM_ALERTS while waiting for ALERTS"
+        );
+        drop(stream_alerts_guard);
+        drop(alerts_guard);
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), ingestion)
+            .await
+            .expect("ingestion finished")
+            .unwrap();
+        STREAM_ALERTS.write().await.remove(&key);
     }
 }
