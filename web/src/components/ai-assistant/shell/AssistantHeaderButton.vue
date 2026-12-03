@@ -61,7 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span
           v-else-if="view.badge"
           aria-hidden="true"
-          data-test="assistant-header-badge"
+          data-test="menu-link-ai-badge"
           class="rounded-default bg-surface-base text-text-secondary absolute -end-1.5 -top-1.5 inline-flex size-3.5 items-center justify-center"
         >
           <OIcon :name="assistantGlyph[view.badge]" size="xs" />
