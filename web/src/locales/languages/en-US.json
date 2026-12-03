@@ -22885,6 +22885,10 @@
     "openCalibrationDesc": "See the runs and findings you have access to",
     "protectedStreamInternal": "Internal records can't be searched here",
     "protectedStreamInternalDesc": "This stream holds records OpenObserve keeps for its own use, so search leaves it out.",
+    "protectedStreamAutoResolve": "AutoResolve runs can't be searched here",
+    "protectedStreamAutoResolveDesc": "They are shown on the AutoResolve Runs page, to people with the AutoResolve permission.",
+    "openAutoResolveRuns": "Open AutoResolve runs",
+    "openAutoResolveRunsDesc": "See the runs, their plans and the changes they made",
     "generic": "Query error",
     "genericDesc": "An error occurred while processing your query.",
     "configureResource": "Configure stream",
@@ -35754,6 +35758,8 @@
       "connectionsLabel": "MCPs this run can use"
     },
     "connectionPicker": {
+      "whatIsMcp": "An MCP is a toolset that connects AutoResolve to a system, such as a cluster or a code host, so it can read it and make changes.",
+      "docs": "How toolsets work",
       "chooseOne": "Choose at least one MCP.",
       "upTo": "Up to {mcps}",
       "noneYouCanUse": "No MCPs you can use. Ask an admin for access in IAM › Roles.",
@@ -35849,7 +35855,10 @@
         "endedAt": "Ended at {time}",
         "error": "The run reported an error: {reason}",
         "refusedReason": "Why the last plan was refused: {reason}",
-        "causeFound": "Cause the agent found: {cause}"
+        "causeFound": "Cause the agent found: {cause}",
+        "unreachableNext": "Next:",
+        "checkToolsets": "Check the MCP in AI Toolsets",
+        "startNew": "Start a new run"
       },
       "timeline": {
         "title": "Timeline",
@@ -35879,7 +35888,9 @@
         "connectionAddedRun": "{name} added {mcp} to this run and asked for a new plan",
         "triggerOff": "The alert trigger is off until someone re-approves it.",
         "planningAgain": "Planning again",
-        "markedFixed": "Marked fixed by {name}"
+        "markedFixed": "Marked fixed by {name}",
+        "declined": "Declined by {name}",
+        "replanned": "{name} asked for a different plan"
       },
       "facts": {
         "title": "This run",
@@ -35889,6 +35900,7 @@
         "canApprove": "Can approve",
         "option": "Option",
         "approval": "Approval",
+        "declinedBy": "Declined by",
         "check": "Check",
         "outcome": "Outcome",
         "notChosen": "Not chosen yet",
@@ -35924,7 +35936,9 @@
       "omittedNoReason": "{count} other option was left out. | {count} other options were left out.",
       "missingCapability": "None of this run's MCPs can do this: {capability}",
       "inFull": "{title} in full",
-      "changes": "Approving changes {mcps}.",
+      "changes": "Approving runs {count} change through {mcps}. | Approving runs {count} changes through {mcps}.",
+      "changesProduction": "Changes production: {tools} through {mcps}",
+      "aiWritten": "Written by AI. Check the evidence and the exact call before you approve.",
       "canApprove": "Can approve: {names}",
       "lapsesAt": "Lapses at {time}",
       "lapsesOn": "Lapses {time}",
@@ -35954,7 +35968,9 @@
       "declined": "This request was declined. Nothing was changed.",
       "correctPlan": "Correct this plan",
       "partialFix": "Partial fix",
-      "partialFixLeaves": "Leaves undone: {text}"
+      "partialFixLeaves": "Leaves undone: {text}",
+      "makesWorse": "Makes things worse",
+      "makesWorseExpected": "Expected to make things worse: {text}"
     },
     "step": {
       "runningFor": "Running for {elapsed}",

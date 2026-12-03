@@ -22887,6 +22887,10 @@
     "openCalibrationDesc": "Voir les exécutions et les constats auxquels vous avez accès",
     "protectedStreamInternal": "Les enregistrements internes ne peuvent pas être recherchés ici",
     "protectedStreamInternalDesc": "Ce flux contient des enregistrements qu'OpenObserve conserve pour son propre usage ; la recherche l'exclut donc.",
+    "protectedStreamAutoResolve": "Les exécutions AutoResolve ne peuvent pas être recherchées ici",
+    "protectedStreamAutoResolveDesc": "Elles sont affichées sur la page Exécutions AutoResolve, pour les personnes disposant de la permission AutoResolve.",
+    "openAutoResolveRuns": "Ouvrir les exécutions AutoResolve",
+    "openAutoResolveRunsDesc": "Consultez les exécutions, leurs plans et les modifications qu'elles ont apportées",
     "generic": "Erreur de requête",
     "genericDesc": "Une erreur s'est produite lors du traitement de votre requête.",
     "configureResource": "Configurer le flux",
@@ -35756,6 +35760,8 @@
       "connectionsLabel": "MCP que cette exécution peut utiliser"
     },
     "connectionPicker": {
+      "whatIsMcp": "Un MCP est un ensemble d'outils qui connecte AutoResolve à un système, comme un cluster ou un hôte de code, afin qu'il puisse le lire et y apporter des modifications.",
+      "docs": "Fonctionnement des ensembles d'outils",
       "chooseOne": "Choisissez au moins un MCP.",
       "upTo": "Jusqu'à {mcps}",
       "noneYouCanUse": "Aucun MCP que vous pouvez utiliser. Demandez l'accès à un administrateur dans IAM › Rôles.",
@@ -35851,7 +35857,10 @@
         "endedAt": "Terminé à {time}",
         "error": "L'exécution a signalé une erreur : {reason}",
         "refusedReason": "Pourquoi le dernier plan a été refusé : {reason}",
-        "causeFound": "Cause identifiée par l'agent : {cause}"
+        "causeFound": "Cause identifiée par l'agent : {cause}",
+        "unreachableNext": "Suivant :",
+        "checkToolsets": "Vérifiez le MCP dans Ensembles d'outils IA",
+        "startNew": "Démarrer une nouvelle exécution"
       },
       "timeline": {
         "title": "Chronologie",
@@ -35881,7 +35890,9 @@
         "connectionAddedRun": "{name} a ajouté {mcp} à cette exécution et a demandé un nouveau plan",
         "triggerOff": "Le déclencheur de l'alerte est désactivé jusqu'à ce que quelqu'un l'approuve à nouveau.",
         "planningAgain": "Nouvelle planification",
-        "markedFixed": "Marqué comme résolu par {name}"
+        "markedFixed": "Marqué comme résolu par {name}",
+        "declined": "Refusé par {name}",
+        "replanned": "{name} a demandé un autre plan"
       },
       "facts": {
         "title": "Cette exécution",
@@ -35891,6 +35902,7 @@
         "canApprove": "Peut approuver",
         "option": "Option",
         "approval": "Approbation",
+        "declinedBy": "Refusé par",
         "check": "Vérification",
         "outcome": "Résultat",
         "notChosen": "Pas encore choisi",
@@ -35926,7 +35938,9 @@
       "omittedNoReason": "{count} autre option a été omise. | {count} autres options ont été omises.",
       "missingCapability": "Aucun MCP de cette exécution ne peut faire cela : {capability}",
       "inFull": "{title} en entier",
-      "changes": "Approbation des modifications {mcps}.",
+      "changes": "L'approbation des exécutions modifie {count} élément via {mcps}. | L'approbation des exécutions modifie {count} éléments via {mcps}.",
+      "changesProduction": "Modifie la production : {tools} via {mcps}",
+      "aiWritten": "Rédigé par l'IA. Vérifiez les preuves et l'appel exact avant d'approuver.",
       "canApprove": "Peuvent approuver : {names}",
       "lapsesAt": "Expire à {time}",
       "lapsesOn": "Expire le {time}",
@@ -35956,7 +35970,9 @@
       "declined": "Cette demande a été refusée. Rien n'a été modifié.",
       "correctPlan": "Corriger ce plan",
       "partialFix": "Correction partielle",
-      "partialFixLeaves": "Reste à faire : {text}"
+      "partialFixLeaves": "Reste à faire : {text}",
+      "makesWorse": "Aggrave la situation",
+      "makesWorseExpected": "Devrait aggraver la situation : {text}"
     },
     "step": {
       "runningFor": "En cours depuis {elapsed}",

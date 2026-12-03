@@ -117,6 +117,8 @@ use crate::{
 const FLEET_RETRY_AFTER_SECS: &str = "60";
 #[cfg(feature = "enterprise")]
 const LICENSE_DENIAL_AUDIT_MSG: &str = "The license does not entitle this feature";
+/// A refused role on an AutoResolve route learns which permission it lacks and who grants it.
+const AUTORESOLVE_REFUSAL: &str = "AutoResolve needs the AutoResolve permission; ask an org admin.";
 /// Stream routes a `/{org_id}/secrets/{secret_id}/..` route would otherwise shadow for a stream
 /// named `secrets`.
 const SECRETS_STREAM_SUFFIXES: [&str; 5] =
@@ -175,24 +177,28 @@ pub fn cors_layer() -> CorsLayer {
         // like https://app.example.com.evil.com when the allowed URL is https://app.example.com.
         .allow_origin(AllowOrigin::predicate(|origin, _parts| {
             let cfg = config::get_config();
-            let web_url = cfg.common.web_url.trim_end_matches('/');
-            if is_origin_allowed(origin.as_bytes(), web_url) {
-                return true;
-            }
-            // Also check any extra origins in ZO_CORS_ALLOWED_ORIGINS.
-            let extra = cfg.common.cors_allowed_origins.trim();
-            if !extra.is_empty() {
-                for url in extra.split(',') {
-                    let url = url.trim().trim_end_matches('/');
-                    if is_origin_allowed(origin.as_bytes(), url) {
-                        return true;
-                    }
-                }
-            }
-            false
+            is_origin_allowed_by_config(
+                origin.as_bytes(),
+                &cfg.common.web_url,
+                &cfg.common.cors_allowed_origins,
+            )
         }))
         .allow_credentials(true)
         .max_age(Duration::from_secs(3600))
+}
+
+/// Blank entries are skipped: `is_origin_allowed` treats an empty URL as "allow all".
+pub(crate) fn is_origin_allowed_by_config(
+    request_origin: &[u8],
+    web_url: &str,
+    extra_origins: &str,
+) -> bool {
+    is_origin_allowed(request_origin, web_url.trim_end_matches('/'))
+        || extra_origins
+            .split(',')
+            .map(|url| url.trim().trim_end_matches('/'))
+            .filter(|url| !url.is_empty())
+            .any(|url| is_origin_allowed(request_origin, url))
 }
 
 /// Returns `true` if `request_origin` should be permitted for CORS.
@@ -349,9 +355,12 @@ fn license_denial(_required: &[Feature]) -> Option<Response> {
 }
 
 /// Only a refused role learns what is locked; a failed credential must not read the license state.
-fn refusal_response(error: AuthError, denial: Option<Response>) -> Response {
+fn refusal_response(error: AuthError, denial: Option<Response>, o2_type: &str) -> Response {
     match (error, denial) {
         (AuthError::RoleRefused { .. }, Some(denied)) => denied,
+        (AuthError::RoleRefused { .. }, None) if o2_type.starts_with("autoresolve:") => {
+            (StatusCode::FORBIDDEN, AUTORESOLVE_REFUSAL).into_response()
+        }
         (error, _) => error.into_response(),
     }
 }
@@ -407,7 +416,10 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
                 audit_refusal(&parts, user_email, message).await;
             }
             let denial = auth_info.feature.and_then(license_denial);
-            return maybe_add_mcp_www_authenticate(&uri, refusal_response(e, denial));
+            return maybe_add_mcp_www_authenticate(
+                &uri,
+                refusal_response(e, denial, &auth_info.o2_type),
+            );
         }
     };
 
@@ -6452,6 +6464,28 @@ mod tests {
     }
 
     #[test]
+    fn test_cors_blank_extra_origin_entries_do_not_allow_all() {
+        let web_url = "https://app.example.com";
+        for extra in ["https://b.example.com,", " , ", "/"] {
+            assert!(
+                !is_origin_allowed_by_config(b"https://evil.example.org", web_url, extra),
+                "{extra:?}"
+            );
+        }
+        let extra = " https://b.example.com/ , ,https://c.example.com,";
+        for allowed in [
+            "https://app.example.com",
+            "https://b.example.com",
+            "https://c.example.com",
+        ] {
+            assert!(
+                is_origin_allowed_by_config(allowed.as_bytes(), web_url, extra),
+                "{allowed}"
+            );
+        }
+    }
+
+    #[test]
     fn test_cors_empty_web_url_allows_all() {
         // Empty web_url is permissive (dev mode)
         assert!(is_origin_allowed(b"https://any.origin.com", ""));
@@ -6908,6 +6942,14 @@ mod tests {
     }
 
     async fn refusal_parts(error: AuthError, denied: bool) -> (StatusCode, String) {
+        refusal_parts_on(error, denied, "workflows:default").await
+    }
+
+    async fn refusal_parts_on(
+        error: AuthError,
+        denied: bool,
+        o2_type: &str,
+    ) -> (StatusCode, String) {
         let denial = denied.then(|| {
             let err = infra::errors::ErrorCodes::LicenseFeatureNotEntitled("workflows".into());
             (
@@ -6916,7 +6958,7 @@ mod tests {
             )
                 .into_response()
         });
-        let response = refusal_response(error, denial);
+        let response = refusal_response(error, denial, o2_type);
         let status = response.status();
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
@@ -6947,6 +6989,34 @@ mod tests {
             refusal_parts(AuthError::Forbidden("Not allowed".to_string()), true).await,
             (StatusCode::FORBIDDEN, "Not allowed".to_string())
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_role_on_autoresolve_is_told_which_permission_it_lacks() {
+        let role = || AuthError::RoleRefused {
+            user_email: "editor@example.com".to_string(),
+            message: "Unauthorized Access".to_string(),
+        };
+        let refused = (StatusCode::FORBIDDEN, AUTORESOLVE_REFUSAL.to_string());
+        let bare = (StatusCode::FORBIDDEN, "Unauthorized Access".to_string());
+        #[rustfmt::skip]
+        let cases: [(&str, AuthError, &str, (StatusCode, String)); 5] = [
+            ("autoresolve_org", role(), "autoresolve:myorg", refused.clone()),
+            ("autoresolve_all_org", role(), "autoresolve:_all_myorg", refused),
+            ("other_resource", role(), "workflows:myorg", bare.clone()),
+            ("prefix_lookalike", role(), "autoresolve_x:myorg", bare),
+            ("failed_credential", AuthError::Unauthorized("no".to_string()), "autoresolve:myorg", (StatusCode::UNAUTHORIZED, "no".to_string())),
+        ];
+        for (case, error, o2_type, expected) in cases {
+            assert_eq!(
+                refusal_parts_on(error, false, o2_type).await,
+                expected,
+                "{case}"
+            );
+        }
+        // An unlicensed AutoResolve still answers with the license denial.
+        let (_, body) = refusal_parts_on(role(), true, "autoresolve:myorg").await;
+        assert!(body.contains("40001"), "{body}");
     }
 
     /// Paths of the `.route(` calls in `source` that no `require_features` covers.

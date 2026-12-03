@@ -22887,6 +22887,10 @@
     "openCalibrationDesc": "عرض عمليات التشغيل والنتائج التي يمكنك الوصول إليها",
     "protectedStreamInternal": "لا يمكن البحث عن السجلات الداخلية هنا",
     "protectedStreamInternalDesc": "يحتوي هذا التدفق على سجلات تحتفظ بها OpenObserve لاستخدامها الخاص، لذا يستبعدها البحث.",
+    "protectedStreamAutoResolve": "لا يمكن البحث عن تشغيلات AutoResolve هنا",
+    "protectedStreamAutoResolveDesc": "تظهر في صفحة تشغيلات AutoResolve، لمن لديهم إذن AutoResolve.",
+    "openAutoResolveRuns": "فتح تشغيلات AutoResolve",
+    "openAutoResolveRunsDesc": "اطّلع على التشغيلات وخططها والتغييرات التي أجرتها",
     "generic": "خطأ في الاستعلام",
     "genericDesc": "حدث خطأ أثناء معالجة استعلامك.",
     "configureResource": "تكوين التدفق",
@@ -35756,6 +35760,8 @@
       "connectionsLabel": "MCPs التي يمكن لهذا التشغيل استخدامها"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP هي مجموعة أدوات تربط AutoResolve بنظام، مثل عنقود أو مضيف شيفرة، لتتمكن من قراءته وإجراء تغييرات عليه.",
+      "docs": "كيف تعمل مجموعات الأدوات",
       "chooseOne": "اختر MCP واحدًا على الأقل.",
       "upTo": "بحد أقصى {mcps}",
       "noneYouCanUse": "لا توجد MCPs يمكنك استخدامها. اطلب من مسؤول الوصول في IAM › الأدوار.",
@@ -35851,7 +35857,10 @@
         "endedAt": "انتهى في {time}",
         "error": "أبلغ التشغيل عن خطأ: {reason}",
         "refusedReason": "سبب رفض آخر خطة: {reason}",
-        "causeFound": "السبب الذي وجده الوكيل: {cause}"
+        "causeFound": "السبب الذي وجده الوكيل: {cause}",
+        "unreachableNext": "التالي:",
+        "checkToolsets": "تحقق من MCP في أدوات الذكاء الاصطناعي",
+        "startNew": "بدء تشغيل جديد"
       },
       "timeline": {
         "title": "الخط الزمني",
@@ -35881,7 +35890,9 @@
         "connectionAddedRun": "أضاف {name} {mcp} إلى هذا التشغيل وطلب خطة جديدة",
         "triggerOff": "مُشغِّل التنبيه معطّل حتى يعيد شخص ما الموافقة عليه.",
         "planningAgain": "إعادة التخطيط",
-        "markedFixed": "وضع {name} علامة الإصلاح"
+        "markedFixed": "وضع {name} علامة الإصلاح",
+        "declined": "رفضه {name}",
+        "replanned": "طلب {name} خطة مختلفة"
       },
       "facts": {
         "title": "هذا التشغيل",
@@ -35891,6 +35902,7 @@
         "canApprove": "يمكنه الموافقة",
         "option": "الخيار",
         "approval": "الموافقة",
+        "declinedBy": "رفضه",
         "check": "الفحص",
         "outcome": "النتيجة",
         "notChosen": "لم يتم اختياره بعد",
@@ -35926,7 +35938,9 @@
       "omittedNoReason": "تم استبعاد {count} خيار آخر. | تم استبعاد {count} خيارات أخرى.",
       "missingCapability": "لا يمكن لأي من MCPs الخاصة بهذا التشغيل تنفيذ ذلك: {capability}",
       "inFull": "{title} بالكامل",
-      "changes": "جارٍ الموافقة على تغييرات {mcps}.",
+      "changes": "الموافقة على التشغيلات تُجري {count} تغيير عبر {mcps}. | الموافقة على التشغيلات تُجري {count} تغييرات عبر {mcps}.",
+      "changesProduction": "يغيّر بيئة الإنتاج: {tools} عبر {mcps}",
+      "aiWritten": "مكتوب بواسطة الذكاء الاصطناعي. تحقق من الأدلة والاستدعاء الدقيق قبل الموافقة.",
       "canApprove": "المخوّلون بالموافقة: {names}",
       "lapsesAt": "ينتهي عند {time}",
       "lapsesOn": "ينتهي {time}",
@@ -35956,7 +35970,9 @@
       "declined": "تم رفض هذا الطلب. لم يتم تغيير أي شيء.",
       "correctPlan": "صحّح هذه الخطة",
       "partialFix": "إصلاح جزئي",
-      "partialFixLeaves": "يترك دون إنجاز: {text}"
+      "partialFixLeaves": "يترك دون إنجاز: {text}",
+      "makesWorse": "يزيد الأمور سوءًا",
+      "makesWorseExpected": "متوقع أن يزيد الأمور سوءًا: {text}"
     },
     "step": {
       "runningFor": "قيد التشغيل منذ {elapsed}",
@@ -37078,7 +37094,7 @@
       },
       "run_limit_member": {
         "action": "عرض المحادثات الجارية",
-        "title": "لديك {n} محادثة قيد التشغيل. لم تُرسل رسالتك."
+        "title": "{n} محادثة قيد التشغيل. لم يتم إرسال رسالتك."
       },
       "run_limit_org": {
         "action": "إعادة المحاولة",
