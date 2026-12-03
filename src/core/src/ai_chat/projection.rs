@@ -2571,11 +2571,14 @@ fn tool_description(tool: &str) -> String {
         )
 }
 
+// A toolset call is shown as "toolset · tool"; each side must still be a plain name.
 fn is_plain_tool_name(tool: &str) -> bool {
-    !tool.is_empty()
-        && tool
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    tool.split(" · ").all(|part| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    })
 }
 
 fn generated_title(title: &Value) -> Option<String> {
@@ -7140,11 +7143,20 @@ mod tests {
 
     #[test]
     fn tool_description_never_echoes_a_malformed_tool_name() {
-        for bad in ["style>", "<style>x", "a b", "", "tool\nname", "x;y"] {
+        for bad in [
+            "style>",
+            "<style>x",
+            "a b",
+            "",
+            "tool\nname",
+            "x;y",
+            "a · ",
+            " · b",
+        ] {
             let label = tool_description(bad);
             assert_eq!(label, "Running a tool", "{bad:?}");
         }
-        for ok in ["GetDestination", "mcp.server-tool_1"] {
+        for ok in ["GetDestination", "mcp.server-tool_1", "infra · search_logs"] {
             assert_eq!(tool_description(ok), format!("Executing {ok}"));
         }
     }
