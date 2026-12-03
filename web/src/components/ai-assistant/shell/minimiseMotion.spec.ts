@@ -90,14 +90,14 @@ describe("flyIntoTab", () => {
 });
 
 describe("pulseTab", () => {
-  it("rings the tab for 600ms after a flight landed, with the assistant primary token", async () => {
+  it("rings the tab for 600ms after a flight landed, with the pulse shadow token", async () => {
     const target = tab(rect(900, 760, 56, 16));
     await flyIntoTab(el(rect(100, 100, 400, 500)));
     animate.mockClear();
     pulseTab(target);
     const [frames, options] = animate.mock.calls[0];
     expect(options.duration).toBe(600);
-    expect(JSON.stringify(frames)).toContain("--color-assistant-primary");
+    expect(JSON.stringify(frames)).toContain("--shadow-assistant-pulse-from");
   });
 
   it("pulses briefly, without scaling, under reduced motion", async () => {

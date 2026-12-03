@@ -175,16 +175,17 @@ export function pulseTab(el: Element | null): boolean {
   landedAt = 0;
   if (!landed || !(el instanceof HTMLElement)) return false;
   const reduced = prefersReducedMotion();
-  const ring = (share: number) =>
-    `color-mix(in srgb, var(--color-assistant-primary) ${share}%, transparent)`;
   fly(
     el,
     reduced
-      ? [{ boxShadow: `0 0 0 0.25rem ${ring(70)}` }, { boxShadow: `0 0 0 0.25rem ${ring(0)}` }]
+      ? [
+          { boxShadow: "var(--shadow-assistant-pulse-reduced-from)" },
+          { boxShadow: "var(--shadow-assistant-pulse-reduced-to)" },
+        ]
       : [
-          { boxShadow: `0 0 0 0 ${ring(70)}`, transform: "scale(1)" },
+          { boxShadow: "var(--shadow-assistant-pulse-from)", transform: "scale(1)" },
           { transform: "scale(1.08)", offset: 0.3 },
-          { boxShadow: `0 0 0 0.5rem ${ring(0)}`, transform: "scale(1)" },
+          { boxShadow: "var(--shadow-assistant-pulse-to)", transform: "scale(1)" },
         ],
     { duration: reduced ? PULSE_REDUCED_MS : PULSE_MS, easing: "ease-out" },
   );
