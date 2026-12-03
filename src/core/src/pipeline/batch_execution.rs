@@ -3077,6 +3077,17 @@ async fn process_destination_node(
                 .await;
             }
             if let Err(e) =
+                crate::alerts::notifications::send::refuse_literal_refs_after_latch(&endpoint).await
+            {
+                return drain_destination_node_with_error(
+                    &metadata,
+                    &mut channels,
+                    node,
+                    e.to_string(),
+                )
+                .await;
+            }
+            if let Err(e) =
                 common::utils::ssrf_guard::SsrfGuard::validate_destination_url_with_config_async(
                     &endpoint.url,
                 )
@@ -5748,6 +5759,77 @@ mod tests {
                         .iter()
                         .any(|m| m.starts_with("secret_error:ref_not_allowed_in_field")),
                     "a store reference must refuse the send, got {messages:?}"
+                );
+                assert!(!result.outputs.contains_key("d1"));
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_refs_off_after_the_latch_a_store_reference_destination_is_not_sent() {
+        crate::ssrf_test_support::isolated_store(
+            concat!(
+                module_path!(),
+                "::test_refs_off_after_the_latch_a_store_reference_destination_is_not_sent"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("O2_SECRET_STORE_REFS_ENABLED", "false"),
+            ],
+            || async {
+                std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
+                let coordinator = infra::db::get_coordinator().await;
+                coordinator.create_table().await.unwrap();
+                let latch = infra::secret_store::gate::LatchRecord {
+                    level: infra::secret_store::capability::LEVEL_STORE,
+                    latched_at: config::utils::time::now_micros(),
+                };
+                coordinator
+                    .put(
+                        "/secret_store/sys/gate",
+                        json::to_vec(&latch).unwrap().into(),
+                        false,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+
+                let base = crate::ssrf_test_support::secret_server().await;
+                let name = "latched-ref";
+                seed_pipeline_destination_with_url(
+                    "org-1",
+                    name,
+                    &format!("{base}/ok?token={{{{secrets.TOKEN}}}}"),
+                );
+                let workflow = destination_workflow(name);
+                let executable = ExecutablePipeline::new_from_workflow(&workflow)
+                    .await
+                    .expect("workflow must build");
+
+                let result = executable
+                    .process_workflow(
+                        "org-1",
+                        vec![json::json!({"severity": "high"})],
+                        None,
+                        WorkflowRunOptions {
+                            suppress_destinations: false,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .expect("run must complete");
+
+                let messages: Vec<String> = result
+                    .errors
+                    .get("d1")
+                    .map(|e| e.errors.iter().map(|(m, _)| m.clone()).collect())
+                    .unwrap_or_default();
+                assert!(
+                    messages
+                        .iter()
+                        .any(|m| m.starts_with("secret_error:store_disabled")),
+                    "a latched install must not send ref text, got {messages:?}"
                 );
                 assert!(!result.outputs.contains_key("d1"));
             },

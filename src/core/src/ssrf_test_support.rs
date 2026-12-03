@@ -25,29 +25,43 @@ pub(crate) fn isolated<F: Future<Output = ()>>(
 ) {
     let test = path.split_once("::").map_or(path, |(_, test)| test);
     if std::env::var("O2_SSRF_ISOLATED_TEST").as_deref() == Ok(test) {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(task());
-        return;
+        return run_task(task);
     }
+    spawn_child(test, envs, Command::new(std::env::current_exe().unwrap()));
+}
+
+/// Like [`isolated`], on a local SQLite meta store and coordinator in a fresh directory; the child
+/// starts there, so no `.env` above the crate can point it at a real store.
+#[cfg(feature = "enterprise")]
+pub(crate) fn isolated_store<F: Future<Output = ()>>(
+    path: &str,
+    envs: &[(&str, &str)],
+    task: impl FnOnce() -> F,
+) {
+    let test = path.split_once("::").map_or(path, |(_, test)| test);
+    if std::env::var("O2_SSRF_ISOLATED_TEST").as_deref() == Ok(test) {
+        return run_task(task);
+    }
+    let dir = std::env::temp_dir().join(format!("o2-isolated-{}", config::ider::ksuid()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let data = format!("{}/", dir.display());
+    let db = format!("{data}db/");
+    let store = [
+        ("ZO_LOCAL_MODE", "true"),
+        ("ZO_META_STORE", "sqlite"),
+        ("ZO_DATA_DIR", data.as_str()),
+        ("ZO_DATA_DB_DIR", db.as_str()),
+    ];
+    let envs: Vec<_> = store.into_iter().chain(envs.iter().copied()).collect();
     let mut command = Command::new(std::env::current_exe().unwrap());
-    for (name, _) in std::env::vars().filter(|(name, _)| name.contains("SSRF")) {
-        command.env_remove(name);
+    command.current_dir(&dir);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        spawn_child(test, &envs, command)
+    }));
+    std::fs::remove_dir_all(&dir).unwrap();
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
     }
-    let output = command
-        .args(["--exact", test, "--nocapture"])
-        .env("O2_SSRF_ISOLATED_TEST", test)
-        .envs(envs.iter().copied())
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "{test} failed in its child process:\n{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// Base URL of a local server that answers `secret` with 200 on `/ok` and with 500 elsewhere.
@@ -131,4 +145,30 @@ async fn read_request(sock: &mut tokio::net::TcpStream) -> String {
         }
     }
     head
+}
+
+fn run_task<F: Future<Output = ()>>(task: impl FnOnce() -> F) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(task());
+}
+
+fn spawn_child(test: &str, envs: &[(&str, &str)], mut command: Command) {
+    for (name, _) in std::env::vars().filter(|(name, _)| name.contains("SSRF")) {
+        command.env_remove(name);
+    }
+    let output = command
+        .args(["--exact", test, "--nocapture"])
+        .env("O2_SSRF_ISOLATED_TEST", test)
+        .envs(envs.iter().copied())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{test} failed in its child process:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

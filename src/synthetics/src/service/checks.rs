@@ -48,6 +48,18 @@ pub(super) const CHECK_CONSUMER: ConsumerType = ConsumerType::SyntheticsCheck;
 const LOCK_BATCH_SIZE: usize = 200;
 const DOTTED_COOKIE_DOMAIN: &str = "the cookie domain starts with a leading dot, which sends the \
     secret to every subdomain; enter the exact host without the leading dot";
+pub(crate) const STORE_VARIABLE_UNSUPPORTED: &str = "store variables ({{vars.NAME}}) are not \
+    supported in synthetics checks yet; use a synthetics variable ({{NAME}}) instead";
+/// Runners at most copy these into logs, result records and RUM labels, never into a request.
+const NEVER_SENT_FIELDS: [&str; 7] = [
+    "name",
+    "description",
+    "tags",
+    "folder_id",
+    "destinations",
+    "template",
+    "owner",
+];
 static WRITE_ONLY_READS: AtomicBool = AtomicBool::new(false);
 #[cfg(test)]
 static TEST_LATCHED: AtomicU8 = AtomicU8::new(0);
@@ -1119,11 +1131,54 @@ fn inspect_live_refs(
     snapshot: &Synthetic,
     latched: bool,
 ) -> Result<CheckSlots, CheckSecretRefusal> {
+    inspect_saved_refs(snapshot, snapshot, latched)
+}
+
+/// `shown` is the check as the editor sent it, before kept values were restored into `snapshot`.
+fn inspect_saved_refs(
+    snapshot: &Synthetic,
+    shown: &Synthetic,
+    latched: bool,
+) -> Result<CheckSlots, CheckSecretRefusal> {
     if latched || config::get_config().common.secret_store_refs_enabled {
+        refuse_store_variables(snapshot, shown)?;
         inspect_check_refs(snapshot)
     } else {
         Ok(CheckSlots::default())
     }
+}
+
+/// Checks do not fill store variables yet, so every sent string and key is refused, not only
+/// slots. The refusal names a variable only when the editor's own text shows it.
+fn refuse_store_variables(
+    snapshot: &Synthetic,
+    shown: &Synthetic,
+) -> Result<(), CheckSecretRefusal> {
+    let unavailable = |_| CheckSecretRefusal::from(SecretErrorCode::SecretUnavailable);
+    if grammar::first_var_ref(&sent_text(snapshot).map_err(unavailable)?).is_none() {
+        return Ok(());
+    }
+    let shown = sent_text(shown).map_err(unavailable)?;
+    let refusal = match grammar::first_var_ref(&shown) {
+        Some(name) => CheckSecretRefusal::named(SecretErrorCode::StoreVariableUnsupported, name),
+        None => SecretErrorCode::StoreVariableUnsupported.into(),
+    };
+    Err(CheckSecretRefusal {
+        message: Some(STORE_VARIABLE_UNSUPPORTED),
+        ..refusal
+    })
+}
+
+/// The check as JSON without the fields only listing, results and alerting read; a new field is
+/// scanned until it is shown never to reach a request or an assertion.
+pub(crate) fn sent_text(check: &Synthetic) -> serde_json::Result<String> {
+    let mut value = serde_json::to_value(check)?;
+    if let Some(fields) = value.as_object_mut() {
+        for field in NEVER_SENT_FIELDS {
+            fields.remove(field);
+        }
+    }
+    Ok(value.to_string())
 }
 
 fn inspect_snapshot(
@@ -1687,7 +1742,7 @@ async fn save_check(
     let mut snapshot = body.clone();
     restore_kept_values(&mut snapshot, stored.as_ref(), write.as_ref())?;
     crate::job_api::expand_snapshot_for_save(conn, &mut snapshot).await?;
-    let slots = inspect_live_refs(&snapshot, latched)?;
+    let slots = inspect_saved_refs(&snapshot, &body, latched)?;
     if latched {
         refuse_write_only_url_placeholders(&snapshot, &shared_secret_names(conn, org_id).await?)
             .map_err(CheckSecretRefusal::from)?;
@@ -3120,6 +3175,204 @@ mod tests {
                 .refs
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn live_refs_refuse_a_store_variable_in_any_check_string() {
+        use config::meta::{
+            secret_store::SecretErrorCode,
+            synthetics::{SyntheticAuth, SyntheticCookie, SyntheticVariable},
+        };
+        use serde_json::json;
+
+        let http = Synthetic {
+            name: "check".into(),
+            target: "https://example.test/".into(),
+            config: json!({"headers":[{"name":"X-Token","value":"{{secrets.TOKEN}}"}]}),
+            ..Default::default()
+        };
+        let browser = Synthetic {
+            check_type: SyntheticType::Browser,
+            config: json!({"steps":[{"id":"open","action":"navigate","url":"https://example.test/"}]}),
+            ..http.clone()
+        };
+        let edited = |base: &Synthetic, edit: &dyn Fn(&mut Synthetic)| {
+            let mut check = base.clone();
+            edit(&mut check);
+            check
+        };
+        let checks = [
+            edited(&http, &|c: &mut Synthetic| {
+                c.target = "https://example.test/?q={{vars.Q}}".into();
+            }),
+            edited(&http, &|c: &mut Synthetic| {
+                c.config["headers"][0]["value"] = json!("Bearer {{vars.Q}}");
+            }),
+            edited(&http, &|c: &mut Synthetic| {
+                c.config["headers"][0]["name"] = json!("X-{{vars.Q}}");
+            }),
+            edited(&http, &|c: &mut Synthetic| {
+                c.config["body"] = json!("{\"k\":\"{{vars.Q}}\"}");
+            }),
+            edited(&http, &|c: &mut Synthetic| {
+                c.config["assertions"] = json!([{"type":"body","value":"{{vars.Q}}"}]);
+            }),
+            edited(&http, &|c: &mut Synthetic| {
+                c.config["unknown_future_field"] = json!({"{{vars.Q}}": 1});
+            }),
+            edited(&http, &|c: &mut Synthetic| {
+                c.auth = Some(SyntheticAuth::Basic {
+                    username: "{{vars.Q}}".into(),
+                    password: "p".into(),
+                });
+            }),
+            edited(&http, &|c: &mut Synthetic| {
+                c.cookies = vec![SyntheticCookie {
+                    domain: "example.test".into(),
+                    value: "{{vars.Q}}".into(),
+                    ..Default::default()
+                }];
+            }),
+            edited(&http, &|c: &mut Synthetic| {
+                c.variables = vec![SyntheticVariable {
+                    name: "V".into(),
+                    value: "{{vars.Q}}".into(),
+                    ..Default::default()
+                }];
+            }),
+            edited(&browser, &|c: &mut Synthetic| {
+                c.config["steps"][0]["url"] = json!("https://example.test/{{vars.Q}}");
+            }),
+            edited(&browser, &|c: &mut Synthetic| {
+                c.config["steps"][0]["value"] = json!("{{vars.Q}}");
+            }),
+            edited(&browser, &|c: &mut Synthetic| {
+                c.config["steps"][0]["description"] = json!("{{vars.Q}}");
+            }),
+        ];
+        assert!(!config::get_config().common.secret_store_refs_enabled);
+        for check in &checks {
+            let refusal = super::inspect_live_refs(check, true).unwrap_err();
+            assert_eq!(refusal.code, SecretErrorCode::StoreVariableUnsupported);
+            assert_eq!(refusal.secret.as_deref(), Some("Q"));
+            assert_eq!(refusal.message, Some(super::STORE_VARIABLE_UNSUPPORTED));
+            assert_eq!(refusal.code.http_status(), Some(400));
+            // Before refs are enabled or latched the text stays literal, as `{{secrets.` does.
+            assert!(super::inspect_live_refs(check, false).is_ok());
+        }
+
+        let legacy = edited(&http, &|c: &mut Synthetic| {
+            c.config["body"] = json!("{{LEGACY}} {{ vars.Q }}");
+            c.target = "https://example.test/?q={{LEGACY}}".into();
+        });
+        assert_eq!(
+            super::inspect_live_refs(&legacy, true).unwrap().refs,
+            [("/config/headers/0/value".to_owned(), "TOKEN".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_store_variable_in_check_metadata_is_not_refused() {
+        use serde_json::json;
+
+        let text = "{{vars.Q}}";
+        let check = Synthetic {
+            name: format!("check {text}"),
+            description: text.into(),
+            tags: vec![text.into()],
+            folder_id: text.into(),
+            destinations: vec![text.into()],
+            template: Some(text.into()),
+            owner: Some(text.into()),
+            target: "https://example.test/".into(),
+            config: json!({"method": "GET"}),
+            ..Default::default()
+        };
+        assert!(
+            super::inspect_live_refs(&check, true)
+                .unwrap()
+                .refs
+                .is_empty()
+        );
+        assert!(!super::sent_text(&check).unwrap().contains("vars."));
+
+        let mut sent = check.clone();
+        sent.config["description"] = json!(text);
+        let refusal = super::inspect_live_refs(&sent, true).unwrap_err();
+        assert_eq!(refusal.secret.as_deref(), Some("Q"));
+    }
+
+    #[test]
+    fn a_kept_value_is_refused_without_naming_its_variable() {
+        use config::meta::{
+            secret_store::SecretErrorCode,
+            synthetics::{KEEP_MARKER, SyntheticAuth, SyntheticCookie, SyntheticVariable},
+        };
+        use serde_json::json;
+
+        let shown = Synthetic {
+            name: "check".into(),
+            check_type: SyntheticType::Browser,
+            target: "https://example.test/".into(),
+            config: json!({
+                "headers": [{"name": "X-Key", "value": {"keep": true}}],
+                "body": {"keep": true},
+                "steps": [{"id": "fill", "action": "fill", "value": {"keep": true}}]
+            }),
+            auth: Some(SyntheticAuth::Basic {
+                username: "probe".into(),
+                password: KEEP_MARKER.into(),
+            }),
+            cookies: vec![SyntheticCookie {
+                domain: "example.test".into(),
+                value: KEEP_MARKER.into(),
+                ..Default::default()
+            }],
+            variables: vec![SyntheticVariable {
+                name: "V".into(),
+                value: KEEP_MARKER.into(),
+                secure: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let restored = |edit: &dyn Fn(&mut Synthetic)| {
+            let mut check = shown.clone();
+            edit(&mut check);
+            check
+        };
+        let hidden = "{{vars.HIDDEN}}";
+        let snapshots = [
+            restored(&|c: &mut Synthetic| {
+                c.auth = Some(SyntheticAuth::Basic {
+                    username: "probe".into(),
+                    password: hidden.into(),
+                });
+            }),
+            restored(&|c: &mut Synthetic| {
+                c.auth = Some(SyntheticAuth::Bearer {
+                    token: hidden.into(),
+                });
+            }),
+            restored(&|c: &mut Synthetic| c.cookies[0].value = hidden.into()),
+            restored(&|c: &mut Synthetic| c.variables[0].value = hidden.into()),
+            restored(&|c: &mut Synthetic| c.config["headers"][0]["value"] = json!(hidden)),
+            restored(&|c: &mut Synthetic| c.config["body"] = json!(hidden)),
+            restored(&|c: &mut Synthetic| c.config["steps"][0]["value"] = json!(hidden)),
+        ];
+        for snapshot in &snapshots {
+            let refusal = super::inspect_saved_refs(snapshot, &shown, true).unwrap_err();
+            assert_eq!(refusal.code, SecretErrorCode::StoreVariableUnsupported);
+            assert_eq!(refusal.secret, None);
+            assert!(!serde_json::to_string(&refusal).unwrap().contains("HIDDEN"));
+        }
+
+        let mut typed = shown.clone();
+        typed.target = "https://example.test/?q={{vars.SHOWN}}".into();
+        let mut snapshot = snapshots[0].clone();
+        snapshot.target.clone_from(&typed.target);
+        let refusal = super::inspect_saved_refs(&snapshot, &typed, true).unwrap_err();
+        assert_eq!(refusal.secret.as_deref(), Some("SHOWN"));
     }
 
     #[tokio::test]

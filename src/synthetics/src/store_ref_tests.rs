@@ -1553,6 +1553,83 @@ async fn a_write_only_placeholder_in_a_url_is_refused_at_save_and_resolve() {
     .await;
 }
 
+#[tokio::test]
+async fn a_store_variable_is_refused_at_save_and_a_saved_one_at_resolve() {
+    in_child(
+        "a_store_variable_is_refused_at_save_and_a_saved_one_at_resolve",
+        || async {
+            let store = Store::new().await;
+            let with_config = |config: serde_json::Value| Synthetic {
+                config,
+                ..plain_check(&store)
+            };
+            let region = json!({"method": "GET", "headers": [{"name": "X-Region", "value": "{{vars.REGION}}"}]});
+            let refused_code = |error: anyhow::Error| {
+                error
+                    .downcast_ref::<CheckSecretRefusal>()
+                    .unwrap_or_else(|| panic!("not a store refusal: {error:#}"))
+                    .code
+            };
+            for body in [
+                with_config(region.clone()),
+                with_config(json!({"method": "POST", "body": "{\"r\":\"{{vars.REGION}}\"}"})),
+                Synthetic {
+                    target: format!("{HOST}/x?r={{{{vars.REGION}}}}"),
+                    ..plain_check(&store)
+                },
+            ] {
+                let refused = crate::service::create_synthetic(&store.org, body, "user")
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    refused_code(refused),
+                    SecretErrorCode::StoreVariableUnsupported
+                );
+            }
+
+            let saved = crate::service::create_synthetic(&store.org, plain_check(&store), "user")
+                .await
+                .unwrap();
+            let refused = crate::service::update_synthetic_as(
+                &store.org,
+                &saved.id,
+                with_config(region.clone()),
+                "user",
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                refused_code(refused),
+                SecretErrorCode::StoreVariableUnsupported
+            );
+            let (job_id, token) = store.lease(&saved).await;
+            store.resolve(&job_id, Some(&token)).await.unwrap();
+
+            let labelled = Synthetic {
+                name: format!("{} {{{{vars.REGION}}}}", saved.name),
+                description: "{{vars.REGION}}".into(),
+                tags: vec!["{{vars.REGION}}".into()],
+                ..plain_check(&store)
+            };
+            let labelled = crate::service::create_synthetic(&store.org, labelled, "user")
+                .await
+                .unwrap();
+            let (job_id, token) = store.lease(&labelled).await;
+            store.resolve(&job_id, Some(&token)).await.unwrap();
+
+            // A check saved before the refusal existed never sends the reference text.
+            edit_row(&store, &saved.id, |row| row.config = region).await;
+            let (job_id, token) = store.lease(&saved).await;
+            let refused = store.resolve(&job_id, Some(&token)).await.unwrap_err();
+            assert_eq!(
+                config_reason(&refused),
+                Some("secret_error:store_variable_unsupported")
+            );
+        },
+    )
+    .await;
+}
+
 #[test]
 fn a_token_without_a_post_cutover_row_needs_rotation() {
     use job_api::token_rotation_required as needs;

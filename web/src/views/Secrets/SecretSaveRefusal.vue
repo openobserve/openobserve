@@ -63,6 +63,11 @@ const line = computed((): I18nText => {
   if (r.code === "secret_access_required") return t("secrets.consumer.accessRequired", { name });
   if (r.code === "pin_mismatch") return t("secrets.consumer.pinMismatch", { name });
   if (r.code === "save_before_test") return t("secrets.consumer.saveThenTest");
+  if (r.code === "store_variable_unsupported" && r.secret) {
+    return t("secrets.consumer.storeVariableUnsupported", {
+      ref: raw(refText("variable", r.secret)),
+    });
+  }
   if (r.code === "secret_kind_mismatch" && r.secret) {
     return t("secrets.consumer.kindMismatch", {
       name: r.secret,

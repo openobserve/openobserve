@@ -220,6 +220,15 @@ pub fn has_secret_ref(text: &str) -> bool {
     })
 }
 
+/// The name in the first `{{vars.NAME}}` of `text`; secret refs and typos are skipped.
+pub fn first_var_ref(text: &str) -> Option<&str> {
+    STORE_REF.captures_iter(text).find_map(|captures| {
+        let namespace = captures.name("kind")?;
+        let name = captures.name("name")?;
+        (namespace.as_str() == "vars").then_some(name.as_str())
+    })
+}
+
 pub fn slot_allows(consumer: ConsumerType, slot: &Slot, kind: RefKind) -> bool {
     match consumer {
         ConsumerType::AlertDestination | ConsumerType::PipelineDestination => match slot {
@@ -384,6 +393,12 @@ mod tests {
         assert!(has_secret_ref(text));
         assert!(has_secret_ref("{{Vars.X}}{{secrets.A}}"));
         assert!(!has_secret_ref("{{NAME}}{{vars.X}}"));
+        assert_eq!(first_var_ref(text), Some("_b2"));
+        assert_eq!(
+            first_var_ref("{{ vars.X }}{{Vars.Y}}{{secrets.Z}}{{vars.W}}"),
+            Some("W")
+        );
+        assert_eq!(first_var_ref("{{NAME}} {{secrets.Z}} {{ vars.X}}"), None);
         assert!(
             parse_refs("{{NAME}} {{secret}} {{vars}}")
                 .unwrap()

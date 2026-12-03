@@ -155,6 +155,49 @@ describe("SecretPicker", () => {
     );
   });
 
+  it("offers store variables everywhere except in a synthetics check", async () => {
+    const items = [
+      item({ name: "API_TOKEN" }),
+      item({ name: "REGION", kind: "variable" }),
+      item({ name: "STAGE", kind: "variable" }),
+    ];
+    const check = await mountOpen(items, "on", { consumerType: "synthetics_check" });
+    expect(check.find("[data-test='secret-picker-item-API_TOKEN']").exists()).toBe(true);
+    expect(check.find("[data-test='secret-picker-item-REGION']").exists()).toBe(false);
+    expect(check.text()).not.toContain("Variables");
+    expect(check.find("[data-test='secret-picker-search'] input").attributes("placeholder")).toBe(
+      "Search secrets",
+    );
+    expect(check.find("[data-test='secret-picker-trigger']").attributes("aria-label")).toBe(
+      "Insert a secret",
+    );
+    expect(check.find("[data-test='secret-picker']").attributes("aria-label")).toBe("Secrets");
+    check.unmount();
+
+    for (const consumerType of ["alert_destination", "pipeline_destination", "ai_toolset"]) {
+      queryClient.clear();
+      const w = await mountOpen(items, "on", { consumerType });
+      expect(w.find("[data-test='secret-picker-item-REGION']").exists()).toBe(true);
+      await w.find("[data-test='secret-picker-item-REGION']").trigger("click");
+      expect(w.emitted("pick")?.[0]).toEqual([items[1]]);
+      expect(w.find("[data-test='secret-picker-trigger']").attributes("aria-label")).toBe(
+        "Insert a secret or variable",
+      );
+      expect(w.find("[data-test='secret-picker']").attributes("aria-label")).toBe(
+        "Secrets and variables",
+      );
+      w.unmount();
+    }
+  });
+
+  it("shows the empty state in a check when the org has only variables", async () => {
+    const w = await mountOpen([item({ name: "REGION", kind: "variable" })], "on", {
+      consumerType: "synthetics_check",
+    });
+    expect(w.find("[data-test='secret-picker-empty']").exists()).toBe(true);
+    expect(w.find("[data-test='secret-picker-item-REGION']").exists()).toBe(false);
+  });
+
   it("marks a secret allowed on private locations in a check's picker, not a destination's", async () => {
     const items = [
       item({ name: "API_TOKEN", private_locations: "on" }),

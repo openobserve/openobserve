@@ -57,6 +57,7 @@ const REFUSAL_CODES = new Set([
   "pin_hosts_empty",
   "pin_entry_invalid",
   "ref_not_allowed_in_field",
+  "store_variable_unsupported",
   "ref_typo",
   "insecure_transport",
   "save_before_test",

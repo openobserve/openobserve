@@ -94,7 +94,8 @@ pub struct RequestUrl {
 pub struct Resolved {
     pub redactor: Redactor,
     values: BTreeMap<String, BTreeMap<String, Arc<SecretValue>>>,
-    /// `None` for a synthetics check: its runner fills `{{vars.*}}` from the check's own tiers.
+    /// `None` for a synthetics check, which refuses `{{vars.*}}` until store variables are built
+    /// for it.
     vars: Option<BTreeMap<String, Arc<SecretValue>>>,
     bound: Vec<policy::Model>,
     /// Bytes added per substituted field; keyed so a repeated send of one field is not recharged.
@@ -1021,7 +1022,7 @@ fn replace_tokens<'a>(
         let value = match (token.kind, vars) {
             (RefKind::Secret, _) => lookup(&token.name),
             (RefKind::Var, Some(vars)) => vars.get(&token.name),
-            (RefKind::Var, None) => continue,
+            (RefKind::Var, None) => return Err(SecretErrorCode::StoreVariableUnsupported),
         };
         let value = value.ok_or(SecretErrorCode::SecretUnbound)?;
         added = added.saturating_add(value.len());
@@ -2180,7 +2181,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn t19_synthetics_leaves_vars_to_the_runner() {
+    async fn t19_synthetics_refuses_vars_instead_of_sending_their_text() {
         let Some(f) = Fixture::new(ConsumerType::SyntheticsCheck).await else {
             return;
         };
@@ -2188,10 +2189,19 @@ mod tests {
         f.seal(&secret, NamedValueClass::OrgSecret, "s").await;
         let resolved = f.authorize().await.unwrap();
         assert!(resolved.var("V").is_none());
-        let sent = resolved
-            .substitute_slot(FIELD, "{{secrets.X}}{{vars.V}}")
-            .unwrap();
-        assert_eq!(sent.as_str(), "s{{vars.V}}");
+        assert_eq!(
+            resolved
+                .substitute_slot(FIELD, "{{secrets.X}}{{vars.V}}")
+                .err(),
+            Some(Code::StoreVariableUnsupported)
+        );
+        assert_eq!(
+            resolved
+                .substitute_slot(FIELD, "{{secrets.X}}")
+                .unwrap()
+                .as_str(),
+            "s"
+        );
     }
 
     #[tokio::test]
