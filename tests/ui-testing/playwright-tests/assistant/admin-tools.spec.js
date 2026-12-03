@@ -70,9 +70,9 @@ test.describe("AI Toolsets settings", () => {
     state.toolsetsDelayMs = 0;
     state.toolsetsStatus = 500;
     await control(page, "ai-toolsets-list-refresh-btn").click();
-    await expect(control(page, "ai-toolsets-load-error")).toBeVisible();
+    await expect(control(page, "o2-table-error")).toBeVisible();
     state.toolsetsStatus = 200;
-    await control(page, "ai-toolsets-retry").click();
+    await control(page, "o2-table-error-retry-btn").click();
     await expect(rows(page, "settings-assistant-toolsets-table")).toHaveCount(2);
 
     await control(page, "ai-toolsets-search").locator("input").fill("pager");
