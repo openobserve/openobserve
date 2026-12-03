@@ -125,6 +125,23 @@ test.describe('Service Graph Side Panel Regression', () => {
     }
   });
 
+  test('A dependency chip opens the Dependencies tab with one row per edge', {
+    tag: ['@P1', '@regression', '@serviceGraph', '@tracesRegressionEnt', '@enterprise'],
+  }, async ({ page }) => {
+    await pm.serviceGraphPage.clickDependencyChip('callees');
+    await pm.serviceGraphPage.expectDependenciesTableVisible();
+
+    const columnIds = await pm.serviceGraphPage.getResourceTableColumnIds(pm.serviceGraphPage.dependenciesTable);
+    testLogger.info(`Dependencies columns: ${columnIds.join(', ')}`);
+    for (const expected of ['peer', 'requests', 'errorRate', 'p95']) {
+      expect(columnIds, `dependencies table must expose the ${expected} column`).toContain(expected);
+    }
+    // The gateway calls the seeded services, so its rows name it as the source.
+    await expect(
+      page.locator(`[data-test^="service-graph-node-panel-dependency-${TARGET_SERVICE}-"]`).first(),
+    ).toBeVisible();
+  });
+
   test('Resource tabs carry the operations table columns', {
     tag: ['@bug-11360', '@P2', '@regression', '@serviceGraph', '@tracesRegressionEnt', '@enterprise'],
   }, async () => {

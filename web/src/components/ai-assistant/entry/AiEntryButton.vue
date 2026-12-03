@@ -620,7 +620,9 @@ const glyph = computed<IconName>(() => {
 
 const glyphClass = computed(() => (locked.value ? "text-text-secondary" : "text-ai-accent"));
 // The assistant's own door shows its full-colour spark; a locked or task door keeps a one-colour glyph.
-const sparkGlyph = computed(() => glyph.value === assistantGlyph.assistant && !locked.value);
+const sparkGlyph = computed(
+  () => props.verb !== "explain" && glyph.value === assistantGlyph.assistant && !locked.value,
+);
 
 const tooltipLines = computed(() => {
   if (locked.value)
