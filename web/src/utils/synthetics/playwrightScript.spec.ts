@@ -378,6 +378,16 @@ describe("saving an edited signed script (AC 82)", () => {
 });
 
 describe("filter length in code points", () => {
+  it("names a target placeholder that env does not list (design 4.2)", () => {
+    const script = emptyScriptFor();
+    expect(validateScriptForSave(script, "https://{{SHOP_HOST}}/x").targetName).toBe("SHOP_HOST");
+    expect(
+      validateScriptForSave({ ...script, env: ["SHOP_HOST"] }, "https://{{ SHOP_HOST }}/x")
+        .targetName,
+    ).toBeUndefined();
+    expect(validateScriptForSave(script, "https://shop.example").targetName).toBeUndefined();
+  });
+
   it("counts an emoji as one, as the server and the agent do", () => {
     expect(grepLength("😀".repeat(200))).toBe(200);
     const script = { ...emptyScriptFor(), grep: "😀".repeat(200) };

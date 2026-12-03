@@ -285,6 +285,7 @@ const info = (over: Partial<ScriptRunInfo> = {}): ScriptRunInfo => ({
   stderrTruncated: false,
   artifactsWithheld: null,
   statusReason: "",
+  errorLocation: "",
   ...over,
 });
 const rows: ScriptRowRaw[] = [
@@ -397,6 +398,26 @@ describe("ScriptRunDetail", () => {
     const w = mountRun();
     const src = w.find('[data-test="synthetics-run-detail-screenshot"]').attributes("src");
     expect(src).toMatch(/^\/api\/acme\/synthetics\/chk\/artifact\?key=/);
+  });
+
+  it("marks the source line of a syntax error that has no rows", () => {
+    const w = mountRun({
+      rows: [],
+      executionError: "SyntaxError: Unexpected token",
+      info: info({ errorLocation: "checkout.spec.ts:2:7" }),
+    });
+    expect(w.find('[data-test="synthetics-run-detail-run-error-location"]').text()).toContain(
+      "checkout.spec.ts:2:7",
+    );
+    expect(
+      w.find('[data-test="synthetics-run-detail-script-highlight-line"]').attributes("data-line"),
+    ).toBe("2");
+  });
+
+  it("shows no source for a zero-row run without a location", () => {
+    const w = mountRun({ rows: [] });
+    expect(w.find('[data-test="synthetics-run-detail-run-error-location"]').exists()).toBe(false);
+    expect(w.find('[data-test="synthetics-run-detail-script-source"]').exists()).toBe(false);
   });
 
   it("shows the forbidden empty state without read permission", () => {

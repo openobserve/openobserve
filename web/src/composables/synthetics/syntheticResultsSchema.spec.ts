@@ -2083,9 +2083,14 @@ describe("Playwright script runs (AC 25, 69)", () => {
       check_runtime: "playwright-test",
       runtime: "agent",
       stderr: "SyntaxError: Unexpected token",
+      error_location: "checkout.spec.ts:3:9",
       last_attempt_steps: "[]",
     });
     expect(detail?.script?.stderr).toBe("SyntaxError: Unexpected token");
+    expect(detail?.script?.errorLocation).toBe("checkout.spec.ts:3:9");
+    expect(buildRunDetailSql("chk", "r", "e", new Set(["run_id"]))).toContain(
+      "'' as error_location",
+    );
     expect(mapRunDetail({ ts: 1, status: "error", runtime: "agent" })?.script).toBeNull();
   });
 

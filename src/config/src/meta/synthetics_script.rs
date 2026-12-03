@@ -254,6 +254,14 @@ pub fn target_placeholders(target: &str) -> BTreeSet<String> {
     super::synthetics_variables::placeholder_names(target)
 }
 
+/// Target placeholders the script did not list in `env`, sorted; the save refuses any.
+pub fn target_names_missing_from_env(target: &str, script: &BrowserScript) -> Vec<String> {
+    target_placeholders(target)
+        .into_iter()
+        .filter(|name| !script.env.contains(name))
+        .collect()
+}
+
 /// Variable and secret names whose value reaches the script: `env` and target placeholders.
 pub fn script_input_names(target: &str, script: &BrowserScript) -> BTreeSet<String> {
     let mut names = target_placeholders(target);
@@ -455,6 +463,19 @@ mod tests {
         assert!(!is_valid_step_id("../x"));
         assert!(!is_valid_step_id(""));
         assert!(!is_valid_step_id(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn target_names_outside_env_are_listed() {
+        let s = BrowserScript {
+            env: vec!["SHOP_HOST".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            target_names_missing_from_env("https://{{SHOP_HOST}}/{{REGION}}", &s),
+            vec!["REGION".to_string()]
+        );
+        assert!(target_names_missing_from_env("https://shop.example", &s).is_empty());
     }
 
     #[test]

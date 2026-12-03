@@ -297,7 +297,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- Playwright script run: its own tree, which also shows the rows of an
                    interrupted run under the error banner. -->
               <ScriptRunDetail
-                v-else-if="scriptInfo && scriptRows.length"
+                v-else-if="scriptInfo && (scriptRows.length || scriptInfo.errorLocation)"
                 :rows="scriptRows"
                 :info="scriptInfo"
                 :execution-error="

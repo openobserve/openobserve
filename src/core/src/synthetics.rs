@@ -470,6 +470,7 @@ pub fn synthetics_notification_context(
         render_hints: RenderHints {
             fallback_subject: Some(check_title(n)),
             escape_email_attributes: true,
+            display_attributes: vec!["check_error"],
             ..Default::default()
         },
         ..Default::default()
@@ -729,7 +730,12 @@ fn build_slack_json(n: &CheckNotification) -> String {
         lines.push(format!("*Environments:* {envs}"));
     }
     if let Some(e) = n.error.as_deref().filter(|e| !e.is_empty()) {
-        lines.push(format!("*Error:* ```{e}```"));
+        // A script error is page text: it must not close the fence or add a mention or link.
+        let shown = crate::alerts::notifications::format::display_escape(
+            crate::alerts::notifications::ChannelFormat::Slack,
+            e,
+        );
+        lines.push(format!("*Error:* ```{shown}```"));
     }
     let checked_human = checked_at_utc(n.checked_at);
     lines.push(format!(
@@ -1234,6 +1240,54 @@ mod tests {
             content.fields.iter().any(|(_, v)| v.contains("timed out")),
             "the Error field carries the error"
         );
+    }
+
+    const HOSTILE: &str = "boom```\n<!channel> <https://evil.example|click> & done";
+
+    #[test]
+    fn a_script_error_stays_inside_the_legacy_fence() {
+        let n = CheckNotification {
+            error: Some(HOSTILE.into()),
+            ..firing()
+        };
+        let body: serde_json::Value = serde_json::from_str(&build_slack_json(&n)).unwrap();
+        let text = body["text"].as_str().unwrap();
+        assert_eq!(text.matches("```").count(), 2, "{text}");
+        assert!(
+            !text.contains("<!channel>") && !text.contains("<https://evil"),
+            "{text}"
+        );
+        assert!(
+            text.contains("&lt;!channel&gt;") && text.contains("&amp; done"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_custom_body_escapes_the_script_error_for_its_channel() {
+        use crate::alerts::notifications::{
+            ChannelFormat, apply_custom_template, send::displayed_for_tests,
+        };
+        let n = CheckNotification {
+            error: Some(HOSTILE.into()),
+            ..firing()
+        };
+        let ctx = synthetics_notification_context(&n);
+        let tpl = r#"{"text": "*Error:* ```{check_error}``` on {check_name}"}"#;
+        let slack = displayed_for_tests(&ctx, ChannelFormat::Slack);
+        let body: serde_json::Value =
+            serde_json::from_str(&apply_custom_template(tpl, &slack, false)).unwrap();
+        let text = body["text"].as_str().unwrap();
+        assert_eq!(text.matches("```").count(), 2, "{text}");
+        assert!(
+            !text.contains("<!channel>") && !text.contains("<https://"),
+            "{text}"
+        );
+        // A plain webhook keeps the error as written, still valid JSON.
+        let plain = displayed_for_tests(&ctx, ChannelFormat::Webhook);
+        let body: serde_json::Value =
+            serde_json::from_str(&apply_custom_template(tpl, &plain, false)).unwrap();
+        assert!(body["text"].as_str().unwrap().contains("<!channel>"));
     }
 
     #[test]

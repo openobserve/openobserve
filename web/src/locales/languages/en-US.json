@@ -23016,6 +23016,9 @@
         "secretWarning": "A secret turns off the trace and the screenshots for this check, so that the secret is not stored in them.",
         "undefinedCount": "{count} name not defined | {count} names not defined"
       },
+      "target": {
+        "notInEnv": "The URL uses the variable {name}. Add {name} to the script variables, because a script check gets only the names it lists."
+      },
       "grep": {
         "label": "Test filter",
         "placeholder": "For example: @smoke",

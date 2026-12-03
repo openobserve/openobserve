@@ -116,6 +116,10 @@ const columns = computed<OTableColumnDef<ScriptTreeRow>[]>(() => [
 ]);
 
 const withheldDetails = computed(() => props.info.artifactsWithheld);
+// A syntax or import error has no row; the run's own location marks the source line.
+const markedLocation = computed(
+  () => selected.value?.errorLocation ?? (props.info.errorLocation || null),
+);
 </script>
 
 <template>
@@ -152,9 +156,24 @@ const withheldDetails = computed(() => props.info.artifactsWithheld);
       </template>
     </OBanner>
 
-    <p v-if="!rows.length" class="text-text-secondary m-0 p-2 text-sm">
-      {{ t("synthetics.script.run.noRows") }}
-    </p>
+    <template v-if="!rows.length">
+      <p class="text-text-secondary m-0 p-2 text-sm">
+        {{ t("synthetics.script.run.noRows") }}
+      </p>
+      <template v-if="info.errorLocation">
+        <span
+          class="text-text-secondary px-2 font-mono text-xs"
+          data-test="synthetics-run-detail-run-error-location"
+          >{{ t("synthetics.script.run.errorLocation", { location: info.errorLocation }) }}</span
+        >
+        <ScriptSourceView
+          v-if="source && source !== 'error' && source !== 'forbidden'"
+          :source="source"
+          :error-location="info.errorLocation"
+          :run-sha="info.sha256"
+        />
+      </template>
+    </template>
 
     <div v-else class="grid grid-cols-2 gap-3 max-lg:grid-cols-1">
       <OTable
@@ -257,7 +276,7 @@ const withheldDetails = computed(() => props.info.artifactsWithheld);
         <ScriptSourceView
           v-else-if="source && source !== 'error'"
           :source="source"
-          :error-location="selected?.errorLocation ?? null"
+          :error-location="markedLocation"
           :run-sha="info.sha256"
         />
       </section>

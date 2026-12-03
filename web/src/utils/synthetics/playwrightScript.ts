@@ -15,6 +15,7 @@
 
 import type { I18nKey } from "@/types/i18n";
 import type { BrowserCheck, BrowserScript, SyntheticsLocation } from "@/types/synthetics";
+import { placeholderNames } from "@/components/synthetics/variables/placeholders";
 
 export const RUNTIME_PLAYWRIGHT_TEST = "playwright-test";
 export const SCRIPT_MAX_BYTES = 256 * 1024;
@@ -481,11 +482,16 @@ export interface ScriptSaveIssues {
   filename?: true;
   source?: "empty" | "tooLarge";
   grep?: true;
+  /** The first target placeholder missing from `env`. */
+  targetName?: string;
 }
 
 /** The checks the server also makes, run before save so the errors land on the fields. */
-export function validateScriptForSave(script: BrowserScript): ScriptSaveIssues {
+export function validateScriptForSave(script: BrowserScript, target = ""): ScriptSaveIssues {
   const issues: ScriptSaveIssues = {};
+  // Design section 4.2: every target placeholder must be in env, as the server checks.
+  const missing = placeholderNames(target).find((name) => !script.env.includes(name));
+  if (missing) issues.targetName = missing;
   if (!validateScriptFilename(script.filename)) issues.filename = true;
   if (!script.source.trim()) issues.source = "empty";
   else if (scriptByteSize(script.source) > SCRIPT_MAX_BYTES) issues.source = "tooLarge";

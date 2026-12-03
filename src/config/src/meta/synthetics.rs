@@ -2189,6 +2189,19 @@ impl Synthetic {
                             .to_string(),
                     );
                 }
+                // Design section 4.2: a signing probe refuses a target name the script did not
+                // list.
+                if let Some(script) = cfg.script.as_ref() {
+                    let missing = super::synthetics_script::target_names_missing_from_env(
+                        &self.target,
+                        script,
+                    );
+                    if let Some(name) = missing.first() {
+                        return Err(format!(
+                            "target: {{{{{name}}}}} must also be listed in config.script.env"
+                        ));
+                    }
+                }
                 validate_browser_config(
                     &cfg,
                     &self.frequency,
@@ -3463,6 +3476,19 @@ mod tests {
                 .unwrap_err()
                 .starts_with("config.secrets")
         );
+    }
+
+    #[test]
+    fn script_check_needs_target_placeholders_in_env() {
+        let mut s = valid_script_synthetic();
+        s.target = "https://{{SHOP_HOST}}/".into();
+        s.config["script"]["env"] = serde_json::json!([]);
+        assert_eq!(
+            validate_script(&s).unwrap_err(),
+            "target: {{SHOP_HOST}} must also be listed in config.script.env"
+        );
+        s.config["script"]["env"] = serde_json::json!(["SHOP_HOST"]);
+        assert!(validate_script(&s).is_ok());
     }
 
     // AC 39 / 52: reserved names in env give a 400.

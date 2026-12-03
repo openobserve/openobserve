@@ -1203,7 +1203,15 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
   }
   secretRefusal.value = null;
   if (isScriptMode.value && check.value.script) {
-    const scriptIssues = validateScriptForSave(check.value.script);
+    const scriptIssues = validateScriptForSave(check.value.script, check.value.url);
+    if (scriptIssues.targetName) {
+      validationErrors.value = {
+        url: t("synthetics.script.target.notInEnv", { name: scriptIssues.targetName }),
+      };
+      currentStep.value = 2;
+      toast({ variant: "error", message: t("synthetics.validation.fixHighlightedFields") });
+      return false;
+    }
     const messages = {
       filename: scriptIssues.filename && t("synthetics.script.editor.filenameInvalid"),
       source:

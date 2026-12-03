@@ -73,6 +73,23 @@ impl ChannelFormat {
     }
 }
 
+/// Untrusted text shown as text in `format`: no mention, link or closed code fence survives.
+pub fn display_escape(format: ChannelFormat, s: &str) -> String {
+    use super::render::markdown::{escape_discord_markdown, escape_mrkdwn};
+    // A backslash does not work inside a code span, so a lookalike stops the fence closing.
+    let unfenced = || s.replace('`', "\u{2cb}");
+    match format {
+        ChannelFormat::Slack => escape_mrkdwn(&unfenced()),
+        ChannelFormat::Discord => escape_discord_markdown(s),
+        ChannelFormat::TeamsAdaptiveCard | ChannelFormat::TeamsMessageCard => unfenced()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;"),
+        // Email bodies already HTML-escape attributes; the rest show text as written.
+        _ => s.to_string(),
+    }
+}
+
 /// Derive the channel format for a destination type.
 ///
 /// Priority order (§4.3):
@@ -394,5 +411,25 @@ mod tests {
         let dest = DestinationType::SlackApp(config::meta::destinations::SlackAppTarget::default());
         assert_eq!(derive_channel_format(&dest), ChannelFormat::Slack);
         assert!(super::super::platform::platform_of(&dest).is_none());
+    }
+
+    #[test]
+    fn display_escape_neutralizes_markup_per_channel() {
+        let raw = "x```<!here> @everyone & y";
+        let slack = display_escape(ChannelFormat::Slack, raw);
+        assert!(!slack.contains('`') && !slack.contains('<'), "{slack}");
+        assert!(
+            slack.contains("&lt;!here&gt;") && slack.contains("&amp; y"),
+            "{slack}"
+        );
+        let discord = display_escape(ChannelFormat::Discord, raw);
+        assert!(
+            discord.contains("\\`") && discord.contains("\\@everyone"),
+            "{discord}"
+        );
+        let teams = display_escape(ChannelFormat::TeamsAdaptiveCard, raw);
+        assert!(!teams.contains('`') && !teams.contains('<'), "{teams}");
+        assert_eq!(display_escape(ChannelFormat::Webhook, raw), raw);
+        assert_eq!(display_escape(ChannelFormat::Email, raw), raw);
     }
 }

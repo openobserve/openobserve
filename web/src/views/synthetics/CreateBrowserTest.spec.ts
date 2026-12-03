@@ -906,6 +906,32 @@ describe("CreateBrowserTest", () => {
       );
     });
 
+    it("puts a target placeholder missing from the script env under the URL", async () => {
+      wrapper = await mountValidEdit();
+      const vm = wrapper.vm as any;
+      vm.check.url = "https://{{SHOP_HOST}}/";
+      vm.check.journey = [];
+      vm.check.script = {
+        filename: "a.spec.ts",
+        source: "test()",
+        grep: null,
+        env: [],
+        signature: null,
+        signed_revision: null,
+      };
+      await flushPromises();
+
+      // Script authoring is off in this harness, so the footer is read-only; save directly.
+      expect(await vm.persist("stay")).toBe(false);
+      await flushPromises();
+
+      expect(mockServiceUpdate).not.toHaveBeenCalled();
+      const configure = wrapper.findComponent('[data-test="synthetics-check-configure"]');
+      expect((configure.props("validationErrors") as Record<string, string>).url).toContain(
+        "SHOP_HOST",
+      );
+    });
+
     it("should not navigate when validation fails", async () => {
       mockServiceGet.mockResolvedValue({
         data: { name: "", url: "https://example.com", journey: [] },

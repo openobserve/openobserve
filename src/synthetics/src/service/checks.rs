@@ -792,12 +792,28 @@ pub async fn delete_synthetics_bulk(
     _folder_id: Option<&str>,
 ) -> anyhow::Result<()> {
     let conn = get_orm_client_rw().await;
+    let mut script_ids = HashSet::new();
+    for id in ids {
+        if is_script_check(org_id, id).await.unwrap_or(false) {
+            script_ids.insert(id.clone());
+        }
+    }
     let locked = holds_browser_check(conn, org_id, ids).await?;
     let (org, batch) = (org_id.to_owned(), ids.to_vec());
     let (deleted, outcome) = run_composition_mutation(org_id, locked, async move {
         Ok(delete_synthetics_bulk_under_lock(conn, &org, &batch).await)
     })
     .await?;
+    // Before replication can return early: a partial batch still purges what it deleted.
+    let purge = deleted_script_ids(&deleted, &script_ids);
+    if !purge.is_empty() {
+        let org = org_id.to_owned();
+        tokio::spawn(async move {
+            for check_id in purge {
+                crate::scripts::purge_artifacts(&org, &check_id).await;
+            }
+        });
+    }
 
     // Hoisted so the loop does not re-read the config per id.
     #[cfg(feature = "enterprise")]
@@ -2673,6 +2689,15 @@ async fn delete_synthetic_under_lock(
 }
 
 /// Returns the ids the bulk delete removed, plus the error that stopped it part-way, if any.
+/// The deleted checks whose script artifacts must go with them (design section 9).
+fn deleted_script_ids(deleted: &[String], script_ids: &HashSet<String>) -> Vec<String> {
+    deleted
+        .iter()
+        .filter(|id| script_ids.contains(*id))
+        .cloned()
+        .collect()
+}
+
 async fn delete_synthetics_bulk_under_lock(
     conn: &DatabaseConnection,
     org_id: &str,
@@ -2764,8 +2789,9 @@ mod tests {
 
     use super::{
         CheckSaver, ChildFacts, composition_fields, create_synthetic_under_lock,
-        delete_synthetic_under_lock, delete_synthetics_bulk_under_lock, holds_browser_check,
-        keep_stored_settings, keep_stored_type, needs_composition_lock, run_composition_mutation,
+        delete_synthetic_under_lock, delete_synthetics_bulk_under_lock, deleted_script_ids,
+        holds_browser_check, keep_stored_settings, keep_stored_type, needs_composition_lock,
+        run_composition_mutation,
     };
     use crate::service::{
         composition::{CompositionError, tests::db_with_synthetics_defaults, validate_for_save},
@@ -3733,5 +3759,15 @@ mod tests {
             }
             (saved, deleted) => panic!("no serial order ends here: {saved:?} / {deleted:?}"),
         }
+    }
+
+    #[test]
+    fn a_partial_bulk_delete_purges_each_deleted_script() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let scripts: HashSet<String> = ids(&["s1", "s2", "s3"]).into_iter().collect();
+        // s3 failed to delete; b1 is a recorded check.
+        let deleted = ids(&["s1", "b1", "s2"]);
+        assert_eq!(deleted_script_ids(&deleted, &scripts), ids(&["s1", "s2"]));
+        assert!(deleted_script_ids(&[], &scripts).is_empty());
     }
 }

@@ -963,6 +963,7 @@ describe("RunDetail — script run header overflow", () => {
         stderrTruncated: false,
         artifactsWithheld: null,
         statusReason: "",
+        errorLocation: "",
       },
     } as any;
   });
@@ -980,6 +981,20 @@ describe("RunDetail — script run header overflow", () => {
       "md:hidden",
     );
     expect(w.find('[data-test="synthetics-run-detail-rerun-item"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("opens the script detail for a zero-row error that names a source line", async () => {
+    const base = mockRunDetailRef.value as any;
+    mockRunDetailRef.value = {
+      ...base,
+      status: "error",
+      lastAttemptSteps: [],
+      script: { ...base.script, errorLocation: "checkout.spec.ts:3:9" },
+    } as any;
+    const w = mount(RunDetail, { global: { stubs: scriptStubs } });
+    await flushPromises();
+    expect(w.find('[data-test="script-run-detail-stub"]').exists()).toBe(true);
     w.unmount();
   });
 

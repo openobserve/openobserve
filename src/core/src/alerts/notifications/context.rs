@@ -129,6 +129,9 @@ pub struct RenderHints {
     pub escape_email_attributes: bool,
     /// A producer's test send: every title and subject starts with `[TEST] `.
     pub test_marker: bool,
+    /// Attributes holding untrusted text, such as a script error: a Custom body escapes them for
+    /// the channel so they cannot add mentions, links or close a code fence.
+    pub display_attributes: Vec<&'static str>,
 }
 
 /// Builds a producer's pre-template JSON body only when the legacy rule selects it.

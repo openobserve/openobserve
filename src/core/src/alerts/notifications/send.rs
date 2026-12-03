@@ -352,6 +352,8 @@ pub async fn send_to_destination(
 
     match template.kind {
         TemplateKind::Custom => {
+            let shown = displayed(ctx, derive_channel_format(dest_type));
+            let body_ctx = shown.as_ref().unwrap_or(&*ctx);
             // Unchanged legacy path — byte-identical output.
             let msg = if platform_of(dest_type) == Some(platform::Platform::PagerDuty)
                 && store_refs_enabled
@@ -359,9 +361,9 @@ pub async fn send_to_destination(
                     .get("routing_key")
                     .is_some_and(|v| grammar::has_secret_ref(v))
             {
-                super::custom::apply_template_body_without_routing_key(template, ctx)
+                super::custom::apply_template_body_without_routing_key(template, body_ctx)
             } else {
-                apply_template_body(template, ctx, is_email)
+                apply_template_body(template, body_ctx, is_email)
             };
             let title = custom_title(template, ctx, is_email);
             let (email_subject, sns_subject) = custom_subjects(subject, title);
@@ -765,6 +767,32 @@ fn members_to_send(kept: Vec<String>, skipped: &[String]) -> Result<Email, SendE
         return Err(SendError::NoOrgMemberRecipient(skipped.to_vec()));
     }
     Ok(Email { recipients: kept })
+}
+
+#[cfg(all(test, feature = "enterprise"))]
+pub(crate) fn displayed_for_tests(
+    ctx: &NotificationContext,
+    format: ChannelFormat,
+) -> NotificationContext {
+    displayed(ctx, format).unwrap_or_else(|| ctx.clone())
+}
+
+/// `ctx` with its untrusted attributes escaped for `format`, or None when it names none.
+fn displayed(ctx: &NotificationContext, format: ChannelFormat) -> Option<NotificationContext> {
+    if ctx.render_hints.display_attributes.is_empty() {
+        return None;
+    }
+    let mut shown = ctx.clone();
+    for (key, value) in shown.context_attributes.iter_mut() {
+        if shown
+            .render_hints
+            .display_attributes
+            .contains(&key.as_str())
+        {
+            *value = super::format::display_escape(format, value);
+        }
+    }
+    Some(shown)
 }
 
 /// The subject of a Custom template; alerts never set a fallback, so their subjects are unchanged.

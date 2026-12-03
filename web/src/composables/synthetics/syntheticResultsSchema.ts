@@ -229,6 +229,8 @@ export interface ScriptRunInfo {
    */
   artifactsWithheld: string[] | null;
   statusReason: string;
+  /** `file:line:col` of the deciding error; a syntax or import error has it with no rows. */
+  errorLocation: string;
 }
 
 /** One timing phase of a protocol run (dns/connect/tls/ttfb), for waterfall display. */
@@ -1793,6 +1795,7 @@ const RUN_DETAIL_COLUMNS: { field: string; alias: string; fallback: string }[] =
   { field: "stdout_truncated", alias: "stdout_truncated", fallback: "false" },
   { field: "stderr_truncated", alias: "stderr_truncated", fallback: "false" },
   { field: "artifacts_withheld", alias: "artifacts_withheld", fallback: "''" },
+  { field: "error_location", alias: "error_location", fallback: "''" },
 ];
 
 /** run/execution WHERE clauses restricted to fields that exist in the schema.
@@ -2380,6 +2383,7 @@ function mapScriptRunInfo(rawHit: Record<string, unknown>, rows: any[]): ScriptR
     stderrTruncated: bool(rawHit.stderr_truncated),
     artifactsWithheld: parseArtifactsWithheld(withheld),
     statusReason: str(rawHit.status_reason),
+    errorLocation: str(rawHit.error_location),
   };
 }
 
