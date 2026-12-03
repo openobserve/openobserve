@@ -7509,6 +7509,46 @@ describe("Index.vue (Main Traces Page)", () => {
         expect(clampToast()).toHaveLength(1);
       });
 
+      it("says so for a linked Past 6 Hours even when the picker shrinks it before the run", async () => {
+        mockGetStreams.mockResolvedValue({
+          list: mockStreamList.list.map((s: any) =>
+            s.name === "default" ? { ...s, settings: { ...s.settings, max_query_range: 1 } } : s,
+          ),
+        });
+        // The real picker fits its period to a new limit on its own, without a notice.
+        mockGetStream.mockImplementation(() => {
+          mockSearchObj.data.datetime.relativeTimePeriod = "1h";
+          return new Promise(() => {});
+        });
+        routerCurrentRouteSpy.mockReturnValue({
+          value: { query: { stream: "default" }, name: "traces", path: "/traces" },
+        } as any);
+        pick({ type: "relative", relativeTimePeriod: "6h" }, -1);
+        mockSearchObj.meta.searchMode = "spans";
+        mockSearchObj.meta.sqlMode = false;
+        mockFetchQueryDataWithHttpStream.mockClear();
+        mockToast.mockClear();
+        wrapper = mount(Index, {
+          attachTo: node,
+          global: {
+            plugins: [i18n, router],
+            provide: { store: store },
+            stubs: {
+              "search-bar": PickerBar,
+              StreamFieldPanel: true,
+              "search-result": SearchResultStub,
+              "service-graph": true,
+              "services-catalog": true,
+              SanitizedHtmlRenderer: true,
+            },
+          },
+        });
+        await vi.waitFor(() => expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalled());
+
+        expect(mockSearchObj.data.datetime.relativeTimePeriod).toBe("1h");
+        expect(clampToast()).toHaveLength(1);
+      });
+
       it("moves the clamped relative window forward with the clock", async () => {
         await mountWithPicker();
         pick({ type: "relative", relativeTimePeriod: "6h" }, 1);
