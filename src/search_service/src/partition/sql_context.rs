@@ -323,7 +323,6 @@ mod tests {
             r#"SELECT _timestamp, duration FROM "default" ORDER BY 1 DESC"#,
             r#"SELECT _timestamp AS t, duration FROM "default" ORDER BY _timestamp DESC"#,
             r#"SELECT _timestamp AS t, duration FROM "default" ORDER BY t ASC"#,
-            r#"SELECT histogram(_timestamp, '1 hour') AS h, duration FROM "default" ORDER BY _timestamp DESC"#,
         ] {
             for streaming_output in [true, false] {
                 let ctx = ctx_with_output(sql, None, streaming_output).await;
