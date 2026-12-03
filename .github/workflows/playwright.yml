@@ -93,6 +93,7 @@ jobs:
       actions: read  # for `gh run list` (last nightly's commit and result)
     outputs:
       has_changes: ${{ steps.check.outputs.has_changes }}
+      run_guard: ${{ steps.guard_paths.outputs.run_guard }}
     steps:
       # Debounce: a push inside this window cancels the run (concurrency) before anything paid starts.
       - if: github.event_name == 'pull_request'
@@ -107,6 +108,19 @@ jobs:
       # this workflow file re-tests itself on top of it.
       - uses: ./.github/actions/classify-changes
         id: classify
+      # classify.sh files .github/scripts/* under build_support, which runs no Playwright, so these paths are matched here.
+      - id: guard_paths
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          # A failed diff runs the guard (fail-safe); an empty one has nothing to check.
+          if CHANGED=$(git -c core.quotepath=false diff --no-renames --name-only "$BASE...$GITHUB_SHA"); then
+            RUN=$(printf '%s\n' "$CHANGED" | grep -qE '^(tests/ui-testing/|\.github/scripts/(ent-only-spec-guard|build-ci-matrix|e2e-results-tree)(\.test)?\.js$|\.github/workflows/playwright\.yml$)' && echo true || echo false)
+          else
+            RUN=true
+          fi
+          echo "run_guard=$RUN" | tee -a "$GITHUB_OUTPUT"
       # A nightly on the main commit the last nightly already passed on would only repeat its result.
       - id: main_changed
         if: github.event_name == 'schedule'
@@ -544,12 +558,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           filter: blob:none
       - name: Selection contract tests
-        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js .github/scripts/ent-only-spec-guard.test.js
-      # OSS only skips an ENT-only spec and the ENT crosscheck skips base specs, so one listed here runs nowhere.
-      # HEAD is the PR merge commit; its first parent is the exact base it was tested against.
-      - name: Guard — no ENT-only specs in ci_matrix.json
-        if: github.event_name == 'pull_request'
-        run: node .github/scripts/ent-only-spec-guard.js --target-ref HEAD^1
+        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js
       - id: gen
         env:
           # Smoke selection runs on PR pushes; the merge queue no longer runs Playwright, so the
@@ -615,6 +624,29 @@ jobs:
           else
             gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" -f body="$BODY" >/dev/null && echo "Posted triage comment."
           fi
+
+  # Own job so a finding fails playwright_summary without holding back the shards; PR-only, like its trigger.
+  ci_matrix_guard:
+    timeout-minutes: 5
+    name: ci_matrix_guard
+    needs: [check_changes]
+    if: github.event_name == 'pull_request' && needs.check_changes.outputs.run_guard == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The guard reads the base tree at HEAD^1; blobs load on demand.
+          fetch-depth: 2
+          filter: blob:none
+      - name: Contract tests (matrix builder, results tree, ENT-only guard)
+        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js .github/scripts/ent-only-spec-guard.test.js
+      # OSS only skips an ENT-only spec and the ENT crosscheck skips base specs, so one listed here runs nowhere.
+      # HEAD is the PR merge commit; its first parent is the exact base it was tested against.
+      - name: Guard — no ENT-only specs in ci_matrix.json
+        if: ${{ !cancelled() }}
+        run: node .github/scripts/ent-only-spec-guard.js --target-ref HEAD^1
 
   # A same-commit run queued behind a passed one would only repeat it; own job so build_binary never waits on generate_matrix.
   prior_pass:
@@ -1418,6 +1450,7 @@ jobs:
         generate_matrix,
         prior_pass,
         ui_integration_tests,
+        ci_matrix_guard,
       ]
     if: always() && github.event_name != 'merge_group' && (github.event_name != 'schedule' || github.repository == 'openobserve/openobserve') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ready-for-ci') && github.event.pull_request.draft == false))
     env:
@@ -1449,6 +1482,12 @@ jobs:
             exit 1
           fi
 
+          # Ahead of both pass shortcuts below, so neither "no Playwright changes" nor prior_pass can skip it.
+          if [ "${{ needs.check_changes.outputs.run_guard }}" = "true" ] && [ "${{ needs.ci_matrix_guard.result }}" != "success" ]; then
+            echo "ci_matrix_guard did not succeed: ${{ needs.ci_matrix_guard.result }} (contract tests or ENT-only spec guard; see its annotations)"
+            exit 1
+          fi
+
           # 2. Nothing Playwright-relevant changed → nothing ran → allow.
           if [ "${{ needs.check_changes.outputs.has_changes }}" != "true" ]; then
             echo "✅ No Playwright-relevant changes — suite not required."
@@ -1465,11 +1504,6 @@ jobs:
             fi
             echo "✅ Every selected shard already passed on this commit in $PRIOR_RUN_URL"
             exit 0
-          fi
-
-          if [ "${{ needs.generate_matrix.result }}" != "success" ]; then
-            echo "generate_matrix did not succeed: ${{ needs.generate_matrix.result }} (matrix build or ENT-only spec guard; see its annotations)"
-            exit 1
           fi
 
           # 3. Suite was expected to run. The resolver must succeed, and either

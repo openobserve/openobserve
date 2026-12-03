@@ -2,7 +2,7 @@
   "_comment": "ci_matrix.json specs that .github/scripts/ent-only-spec-guard.js lets through although they carry an ENT-only skip. kind: mixed = OSS and ENT tests in one spec, awaiting a split; ent-ci-skips-too = the ENT-only tests also skip on ENT CI (feature off there), so moving them would run nothing. An entry that stops matching fails the PR that made it stale. Counts: passed on OSS / ENT PR runs of 2026-12-03.",
   "specs": [
     { "spec": "Alerts/alertCalibration.spec.js", "kind": "mixed", "reason": "1 OSS upgrade-screen test, 4 ENT calibration tests (OSS 1/5, ENT 4/5)" },
-    { "spec": "Alerts/alerts-ui-operations.spec.js", "kind": "ent-ci-skips-too", "reason": "5 alert tests run on OSS; the 3 incidents tests need O2_INCIDENTS_ENABLED, which ENT playwright.yml does not set, so they skip on ENT CI too" },
+    { "spec": "Alerts/alerts-ui-operations.spec.js", "kind": "ent-ci-skips-too", "reason": "5 alert tests run on OSS; the 3 incidents tests skip on ENT CI too although it sets O2_INCIDENTS_ENABLED: their probe waits for menu-link-/incidents-item, which the Reliability flyout replaced, so it never shows (ENT run 47105057280: 3 skipped). Suspected silent skip, tracked separately" },
     { "spec": "Logs/shareLink.spec.js", "kind": "mixed", "reason": "the other 26 share-link tests are OSS; J-C29 needs the Patterns toggle, which the OSS build lacks" },
     { "spec": "Management/edition-features.spec.js", "kind": "mixed", "reason": "one test per edition: OSS, Enterprise, Cloud (1/3 on each)" },
     { "spec": "Management/iam-form-validation.spec.js", "kind": "ent-ci-skips-too", "reason": "11 user/service-account tests run on OSS; the 8 RBAC group/role tests need OpenFGA, which ENT playwright.yml does not start, so they skip on ENT CI too" },

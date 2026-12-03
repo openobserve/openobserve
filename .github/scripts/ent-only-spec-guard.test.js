@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Run with: node --test .github/scripts/ent-only-spec-guard.test.js (wired into generate_matrix in CI).
+// Run with: node --test .github/scripts/ent-only-spec-guard.test.js (run by ci_matrix_guard in playwright.yml).
 const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { ALLOWLIST, MATRIX, MOVE_HINT, check, entMarkers, fsTree, gitTree } = require("./ent-only-spec-guard.js");
+const { ALLOWLIST, MATRIX, MOVE_HINT, check, entMarkers, fsTree, gitTree, tokenize } = require("./ent-only-spec-guard.js");
 
 const SCRIPT = path.join(__dirname, "ent-only-spec-guard.js");
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "ent-guard-test-"));
@@ -47,6 +47,8 @@ const FLAGGED = {
   "edition gate on ENT or cloud": "test.skip(buildType !== 'enterprise' && buildType !== 'cloud', 'calibration');\n",
   "regex literal with a quote before the skip": "const re = /it's/;\ntest.skip(true, 'enterprise-only');\n",
   "fixme with an edition gate": "test.fixme(config.build_type === 'opensource', 'x');\n",
+  "not-supported-on-open-source wording": "test.skip(!avail, 'Not supported on open source');\n",
+  "regex literal after an if condition": "if (x) /\"/.test(y);\ntest.skip(true, 'enterprise-only');\n",
 };
 
 const NOT_FLAGGED = {
@@ -76,12 +78,21 @@ test("an apostrophe in a comment inside the call args does not hide later skips"
   assert.deepStrictEqual(lines(src), [4]);
 });
 
+test("a slash after a non-control paren is division, not a regex", () => {
+  const types = tokenize("const r = (a) / 2 / b;\nwhile (k) /x/.test(s);\n").map((t) => t.type);
+  assert.deepStrictEqual(types.filter((t) => t === "regex").length, 1);
+});
+
 test("a hit reports the line of the skip call", () => {
   assert.deepStrictEqual(lines("const a = 1;\n\nif (!isEnt) {\n  test.skip(true, 'x');\n}\n"), [4]);
 });
 
 test("an unterminated string fails the scan loudly", () => {
   assert.throws(() => entMarkers("test.skip(true, 'oops);\n"), /unterminated string/);
+});
+
+test("a regex with a quote right after a block's } fails the scan loudly", () => {
+  assert.throws(() => entMarkers("if (a) { b(); } /\"/.test(y);\n"), /unterminated string/);
 });
 
 test("policy: a new ENT-only spec is an error that names the fix", () => {

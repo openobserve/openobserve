@@ -46,17 +46,29 @@ in **both** repos automatically — no more hand-syncing two workflow files.
   - a whole new ENT-only shard → add an object to `"shards": [ … ]`.
 
   OSS only skips such a spec, and the ENT crosscheck runs only overlay specs, so one
-  listed here runs nowhere. `generate_matrix` in `playwright.yml` (behind the required
-  `playwright_summary` check) runs `.github/scripts/ent-only-spec-guard.js` on every PR
-  that runs Playwright (any change under `tests/ui-testing/` does) and fails one that adds a spec with a skip that fires on OSS but not ENT: an edition
-  check (`buildType !== 'enterprise'`, `!isEnterprise`, `rbacEnabled`), or a reason that
-  says enterprise-only, Enterprise/Cloud or "absent in the OSS build". A spec mixing OSS
-  and ENT tests stays here only while `ent_only_allowlist.json` lists it with a kind and
-  a reason; an entry that stops matching fails the PR that made it stale. The guard
-  reads source, not runtime results: `Management/onboarding-form-validation.spec.js`
-  calls its ENT-run feature "cloud-only" and is caught only because its reason adds
-  "absent in the OSS build". A probe skip whose reason says just "cloud-only" passes, as
-  a real cloud-only skip must, so give probe skips a reason that names the OSS build.
+  listed here runs nowhere. The `ci_matrix_guard` job in `playwright.yml` runs
+  `.github/scripts/ent-only-spec-guard.js` on a PR that changes `tests/ui-testing/`,
+  `playwright.yml`, or the guard, `build-ci-matrix` or `e2e-results-tree` scripts and
+  their tests. The required `playwright_summary` check fails when it fails; the e2e
+  shards still run. It fails a PR that adds a spec with a skip that fires on OSS but
+  not ENT: an edition check (`buildType !== 'enterprise'`, `!isEnterprise`,
+  `rbacEnabled`), or a reason that says enterprise-only, Enterprise/Cloud, "absent in
+  the OSS build" or "not supported on open source". A spec mixing OSS and ENT tests
+  stays here only while `ent_only_allowlist.json` lists it with a kind and a reason; an
+  entry that stops matching fails the PR that made it stale.
+
+  The guard reads source, not runtime results, so it misses these skips:
+  - a condition stored in a variable first:
+    `const s = buildType !== 'enterprise'; test.skip(s, …)`
+  - a ternary, `!['enterprise', 'cloud'].includes(edition)`, or a `switch` on the edition
+  - `edition === 'opensource' && test.skip()`, or `process.env.IS_OSS === 'true'`
+  - a reason with other wording, or one that says only "cloud-only": that passes, as a
+    real cloud-only skip must. `Management/onboarding-form-validation.spec.js` calls its
+    ENT-run feature "cloud-only" and is caught only because it adds "absent in the OSS
+    build", so give a probe skip a reason that names the OSS build.
+
+  A spec the tokenizer cannot read (an unbalanced bracket, or a regex literal holding a
+  quote right after `}`) fails the guard with "could not scan" rather than passing.
 - **A new shard:** add a new object to `ci_matrix.json` with `testfolder`,
   `actual_folder`, `group`, `browser`, `run_files`.
 - **Splitting a hot folder:** shards may share one `actual_folder` with disjoint

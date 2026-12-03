@@ -16,6 +16,7 @@ const USAGE = `usage: ent-only-spec-guard.js [--root <dir>] [--target-ref <git-r
 
 const REGEX_AFTER = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
 const OPS = ["===", "!==", "...", "**=", "&&=", "||=", "??=", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=", "*=", "/=", "%=", "**", "<<", ">>"];
+const CONTROL_HEADS = new Set(["if", "while", "for", "with"]);
 const SKIP_METHODS = new Set(["skip", "fixme"]);
 const ENT_FLAG = /^(?:is_?|has_?)?(?:ent|enterprise)(?:_?(?:build|edition|mode|enabled|on))?$/i;
 const OSS_FLAG = /^(?:is_?)?(?:oss|open_?source)(?:_?(?:build|edition|mode))?$/i;
@@ -32,7 +33,7 @@ const ENT_MSG = new RegExp(
     String.raw`\bonly (?:on|in|with) (?:an? |the )?enterprise\b`,
     String.raw`\b(?:requires|needs) (?:an? |the )?enterprise\b`,
     String.raw`\bRBAC is off\b`,
-    String.raw`\b(?:absent|missing|unavailable|not available|not present|hidden|not rendered)\b[^.;:]{0,40}?\b(?:in|on|from) (?:the |an? )?(?:OSS|open[- ]?source)\b`,
+    String.raw`\b(?:absent|missing|unavailable|not available|not supported|not present|hidden|not rendered)\b[^.;:]{0,40}?\b(?:in|on|from) (?:the |an? )?(?:OSS|open[- ]?source)\b`,
     String.raw`\(OSS(?: build| binary)?\)`,
     String.raw`\bskipping on OSS\b`,
   ].join("|"),
@@ -50,6 +51,7 @@ function tokenize(src) {
   const toks = [];
   let i = 0;
   let line = 1;
+  const parens = [];
   const fail = (what) => {
     throw new Error(`line ${line}: ${what}`);
   };
@@ -58,7 +60,9 @@ function tokenize(src) {
     if (!p) return true;
     if (p.type === "ident") return REGEX_AFTER.has(p.value);
     if (p.type !== "punct") return false;
-    return !(p.value === ")" || p.value === "]" || p.value === "}");
+    // `if (x) /re/` starts a regex; `(a) / 2` divides.
+    if (p.value === ")") return p.closesControl === true;
+    return !(p.value === "]" || p.value === "}");
   };
   const readQuoted = (q) => {
     const start = i++;
@@ -158,7 +162,10 @@ function tokenize(src) {
           return;
         }
         i += op.length;
-        out.push({ type: "punct", value: op, start, end: i, line });
+        const tok = { type: "punct", value: op, start, end: i, line };
+        if (op === "(") parens.push(isIdent(out[out.length - 1]) && CONTROL_HEADS.has(out[out.length - 1].value));
+        if (op === ")") tok.closesControl = parens.pop() === true;
+        out.push(tok);
       }
     }
     if (inTemplateExpr) fail("unterminated template expression");
