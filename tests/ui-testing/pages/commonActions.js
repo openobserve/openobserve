@@ -54,11 +54,7 @@ export const NAV_FLYOUT_CHILD = {
  */
 export async function openNavFlyoutChild(page, child) {
     const item = await revealNavFlyoutChild(page, child);
-    // The pointer is still over the tile (revealNavFlyoutChild hovered it last), so the flyout stays
-    // open. Force-click the child: a normal click's stability wait gives the
-    // mouseleave close-timer / slide-in animation a window to detach the element
-    // mid-click; force skips that wait and clicks the (already-visible) item
-    // immediately on arrival, before the close timer can fire.
+    // Force-click: a normal click's stability wait lets the flyout's mouseleave timer detach the item mid-click.
     await item.click({ force: true });
 }
 

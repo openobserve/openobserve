@@ -9,6 +9,20 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
+const { makeTracker } = require('./iam-fixtures.js');
+
+const made = makeTracker();
+
+test.afterAll(async ({ browser }) => {
+    const page = await browser.newPage();
+    try {
+        await made.cleanup(page);
+        const left = await made.survivors(page);
+        if (left.length) throw new Error(`teardown left its own artifacts behind: ${left}`);
+    } finally {
+        await page.close();
+    }
+});
 
 // ── Group form (@enterprise — Groups tab requires isEnterprise && rbac_enabled) ──
 
@@ -74,7 +88,7 @@ test.describe("IAM Group form validation", { tag: '@enterprise' }, () => {
     test("should create group successfully with valid name", {
         tag: ['@iamFormValidation', '@smoke', '@P0']
     }, async ({ page }) => {
-        const groupName = `e2e_iam_group_${Date.now()}`;
+        const groupName = made.group(`e2e_iam_group_${Date.now()}`);
         testLogger.info(`Creating group: ${groupName}`);
 
         await pm.iamFormValidation.openGroupForm();
@@ -156,7 +170,7 @@ test.describe("IAM Role form validation", { tag: '@enterprise' }, () => {
     test("should create role successfully with valid name", {
         tag: ['@iamFormValidation', '@smoke', '@P0']
     }, async ({ page }) => {
-        const roleName = `e2e_iam_role_${Date.now()}`;
+        const roleName = made.role(`e2e_iam_role_${Date.now()}`);
         testLogger.info(`Creating role: ${roleName}`);
 
         await pm.iamFormValidation.openRoleForm();
