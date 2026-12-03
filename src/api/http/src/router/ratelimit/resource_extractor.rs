@@ -30,10 +30,9 @@ use o2_ratelimit::{
 };
 use openobserve_api_common::auth::validator::get_user_email_from_auth_str;
 use regex::Regex;
-use utoipa::OpenApi;
 
 use crate::{
-    handler::http::{request::ratelimit::QUOTA_PAGE_GLOBAL_RULES_ORG, router::openapi::ApiDoc},
+    handler::http::{request::ratelimit::QUOTA_PAGE_GLOBAL_RULES_ORG, router::openapi::api_doc},
     service::auth::extract_auth_str_from_headers,
 };
 
@@ -332,10 +331,10 @@ fn extract_openapi_path(path: &str, method: &Method) -> Option<String> {
 
 /// The spec's paths in its iteration order, each with its pattern and documented methods.
 fn openapi_path_table() -> Vec<(String, Regex, Vec<Method>)> {
-    ApiDoc::openapi()
+    api_doc()
         .paths
         .paths
-        .into_iter()
+        .iter()
         .map(|(openapi_path, item)| {
             let methods = [
                 (Method::GET, item.get.is_some()),
@@ -350,8 +349,8 @@ fn openapi_path_table() -> Vec<(String, Regex, Vec<Method>)> {
             .into_iter()
             .filter_map(|(method, documented)| documented.then_some(method))
             .collect();
-            let pattern = path_to_regex(&openapi_path);
-            (openapi_path, pattern, methods)
+            let pattern = path_to_regex(openapi_path);
+            (openapi_path.clone(), pattern, methods)
         })
         .collect()
 }

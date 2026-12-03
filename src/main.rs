@@ -28,7 +28,9 @@ use config::{
     utils::size::bytes_to_human_readable,
 };
 use db::{self, scheduler::TriggerModule::QueryRecommendations};
-use infra::runtime::{create_grpc_runtime, create_job_runtime, create_main_runtime};
+use infra::runtime::{
+    THREAD_STACK_SIZE, create_grpc_runtime, create_job_runtime, create_main_runtime,
+};
 use openobserve::{
     cli::basic::cli,
     migration,
@@ -39,7 +41,6 @@ use openobserve_core::bootstrap;
 use openobserve_jobs::job;
 use tokio::sync::oneshot;
 use tracing_appender::non_blocking::WorkerGuard;
-use utoipa::OpenApi;
 #[cfg(feature = "enterprise")]
 use {config::Config, o2_enterprise::enterprise::common::config::O2Config};
 
@@ -164,7 +165,11 @@ async fn run() -> Result<(), anyhow::Error> {
     let (job_init_tx, job_init_rx) = oneshot::channel();
     let (job_shutudown_tx, job_shutdown_rx) = oneshot::channel();
     let (job_stopped_tx, job_stopped_rx) = oneshot::channel();
-    let job_rt_handle = std::thread::spawn(move || {
+    // The init future runs on this thread, not a runtime worker, so it needs their stack size.
+    let job_init_thread = std::thread::Builder::new()
+        .name("job_init".to_string())
+        .stack_size(THREAD_STACK_SIZE);
+    let job_rt_handle = job_init_thread.spawn(move || {
         let Ok(rt) = create_job_runtime() else {
             job_init_tx.send(false).ok();
             panic!("job runtime init failed")
@@ -227,13 +232,16 @@ async fn run() -> Result<(), anyhow::Error> {
                 panic!("common infra init failed: {e}");
             }
 
+            // Swagger reads the shared spec from the main thread; build it here on the big stack.
+            if get_config().common.swagger_enabled {
+                openapi::api_doc();
+            }
             // Initialize MCP tools from the OpenAPI spec for all editions.
             // Deriving the registry materialises the whole OpenAPI spec plus a
             // tool (with its JSON schema) per operation, all retained for the
             // process lifetime, so a node that serves no MCP client can skip it.
             if get_config().common.mcp_enabled {
-                let api = openapi::ApiDoc::openapi();
-                if let Err(e) = openobserve_mcp::tools::init_mcp_tools(&api) {
+                if let Err(e) = openobserve_mcp::tools::init_mcp_tools(openapi::api_doc()) {
                     log::error!("Failed to initialize MCP tools: {e}");
                 } else {
                     log::info!("Initialized MCP tools");
@@ -308,6 +316,7 @@ async fn run() -> Result<(), anyhow::Error> {
             }
         });
     });
+    let job_rt_handle = job_rt_handle.expect("failed to spawn the job init thread");
 
     // wait for job init
     match job_init_rx.await {
