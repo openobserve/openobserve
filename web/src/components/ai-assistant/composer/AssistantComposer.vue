@@ -53,6 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :readonly="inertKind !== null"
         :placeholder="placeholder"
         :input-attrs="textboxAttrs"
+        :mentions="mentions"
         :tabindex="inertKind ? -1 : undefined"
         placeholder-tone="strong"
         data-test="assistant-composer"
@@ -267,6 +268,14 @@ import AssistantMentionMenu, {
 } from "@/components/ai-assistant/context/AssistantMentionMenu.vue";
 import AssistantAskAdminPopover from "@/components/ai-assistant/gate/AssistantAskAdminPopover.vue";
 import AssistantContextChip from "@/components/ai-assistant/context/AssistantContextChip.vue";
+import {
+  inlineMentionIds,
+  insertMention,
+  lostMentions,
+  mentionLabels,
+  selectTokenToDelete,
+  tokenAround,
+} from "@/components/ai-assistant/context/mentionTokens";
 import { isCreditsRefusal } from "@/components/ai-assistant/turn/creditsRefusal";
 import {
   MAX_IMAGES,
@@ -398,6 +407,8 @@ const pasteOffer = ref<{ chipId: string; text: string; at: number } | null>(null
 const now = ref(Date.now());
 let emptyEnterSaid = false;
 let mentionTimer: ReturnType<typeof setTimeout> | null = null;
+// The draft as an IME composition began; its interim strings never unstage a mention, its end does.
+let composeBase: string | null = null;
 let pointerDown = false;
 let cancelDeferredClose: (() => void) | null = null;
 let clearedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -428,9 +439,13 @@ const stagedChips = computed(() =>
   (composer.value?.chips ?? []).filter((chip) => chip.provenance !== "page"),
 );
 const attached = computed(() => stagedChips.value.length > 0 || images.value.length > 0);
-// The strip holds only what the user added: an image, or a staged chip other than the time.
+const mentions = computed(() => mentionLabels(stagedChips.value));
+const inlineIds = computed(() => inlineMentionIds(text.value, stagedChips.value));
+// The strip holds only what the user added: an image, or a staged chip other than the time or a token in the text.
 const chipsShown = computed(
-  () => images.value.length > 0 || stagedChips.value.some((chip) => chip.kind !== "time"),
+  () =>
+    images.value.length > 0 ||
+    stagedChips.value.some((chip) => chip.kind !== "time" && !inlineIds.value.has(chip.id)),
 );
 // An empty box draws no strip: it holds only a notice, or the chips the user added.
 const stripShown = computed(
@@ -468,7 +483,7 @@ const voice = useAssistantVoice({
   writeDraft(id, value) {
     freshSendId(id);
     emptyEnterSaid = false;
-    store.setDraft(id, { text: value });
+    writeText(id, value);
   },
   blocked: () => !props.visible || !!inertKind.value || props.accessLost,
   tap: () => {
@@ -989,8 +1004,29 @@ function onInput(value: string): void {
   emptyEnterSaid = false;
   // Typing in the new chat ends the Undo offer, so Undo never replaces new work (U9).
   if (ui.value.cleared) composerUi(props.sid ?? id).cleared = null;
-  store.setDraft(id, { text: value });
+  writeText(id, value);
   void nextTick(detectMention);
+}
+
+function writeText(id: Sid, value: string): void {
+  const before = store.state.sessions[id]?.composer.text ?? "";
+  store.setDraft(id, { text: value });
+  if (composeBase === null) unstageLost(id, before, value);
+}
+
+// An edit that leaves no whole `@label` of a mention unstages its chip; the leftover characters stay as text.
+function unstageLost(id: Sid, before: string, after: string): void {
+  const chips = store.state.sessions[id]?.composer.chips ?? [];
+  for (const chip of lostMentions(before, after, chips)) {
+    store.removeChip(id, chip.id);
+    say(t("assistant.context.removed", { label: chip.label }));
+    trackAssistant("ai_context_changed", {
+      action: "remove",
+      kind: chip.kind,
+      count: 1,
+      bytes: chip.sizeBytes,
+    });
+  }
 }
 
 // `@` opens the menu only at a word boundary, so `ops@acme.com` stays text (CT-05 AC 7).
@@ -998,6 +1034,9 @@ function detectMention(): void {
   const target = el();
   if (!target) return closeMention();
   const caret = target.selectionStart ?? 0;
+  // A caret inside a picked token, or at its end with no query open, is on the mention, not asking for one.
+  const picked = tokenAround(target.value, caret, mentions.value);
+  if (picked && (caret < picked.end || mentionAt.value === null)) return closeMention();
   const before = target.value.slice(0, caret);
   const start = Math.max(before.lastIndexOf(" "), before.lastIndexOf("\n")) + 1;
   const token = before.slice(start);
@@ -1053,8 +1092,13 @@ function pickMention(option: MentionOption): void {
   if (text.value[at] !== "@" || caret <= at || caret > end) return;
   // A chip refused at the cap leaves the typed token in place, so the user loses neither.
   if (!applyOption(id, option)) return;
-  store.setDraft(id, { text: text.value.slice(0, at) + text.value.slice(end) });
-  void nextTick(() => focusInput(at));
+  // An agent has no chip, so its query just leaves the text.
+  const next = option.chip
+    ? insertMention(text.value, at, end, String(option.chip.label))
+    : { text: text.value.slice(0, at) + text.value.slice(end), caret: at };
+  // A pick only adds a token; the query it replaces may spell a staged label without being its token.
+  store.setDraft(id, { text: next.text });
+  void nextTick(() => focusInput(next.caret));
 }
 
 // Adds the option's chip; false when a cap refused it.
@@ -1108,7 +1152,7 @@ function onKeydown(event: KeyboardEvent): void {
     return;
   }
   if (mentionAt.value !== null && mentionKey(event)) return;
-  if (!target) return;
+  if (!target || selectTokenToDelete(event, target, mentions.value)) return;
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     return void trySend();
@@ -1548,7 +1592,7 @@ function startMention(): void {
   const at = el()?.selectionStart ?? text.value.length;
   const before = text.value.slice(0, at);
   const lead = before && !/\s$/.test(before) ? " " : "";
-  store.setDraft(id, { text: `${before}${lead}@${text.value.slice(at)}` });
+  writeText(id, `${before}${lead}@${text.value.slice(at)}`);
   void nextTick(() => {
     focusInput(at + lead.length + 1);
     detectMention();
@@ -1601,7 +1645,7 @@ function pasteInline(): void {
   if (!id || !offer) return;
   store.removeChip(id, offer.chipId);
   const at = Math.min(offer.at, text.value.length);
-  store.setDraft(id, { text: text.value.slice(0, at) + offer.text + text.value.slice(at) });
+  writeText(id, text.value.slice(0, at) + offer.text + text.value.slice(at));
   void nextTick(() => focusInput(at + offer.text.length));
 }
 
@@ -1906,8 +1950,17 @@ onMounted(() => {
     voice.noteCaret(field?.selectionStart ?? 0);
   };
   document.addEventListener("selectionchange", onSelection);
-  const onCompositionStart = () => voice.setComposing(true, field?.selectionStart ?? 0);
-  const onCompositionEnd = () => voice.setComposing(false, field?.selectionStart ?? 0);
+  const onCompositionStart = () => {
+    composeBase = text.value;
+    voice.setComposing(true, field?.selectionStart ?? 0);
+  };
+  const onCompositionEnd = () => {
+    voice.setComposing(false, field?.selectionStart ?? 0);
+    const base = composeBase;
+    composeBase = null;
+    if (base !== null && liveSid.value)
+      unstageLost(liveSid.value, base, field?.value ?? text.value);
+  };
   field?.addEventListener("compositionstart", onCompositionStart);
   field?.addEventListener("compositionend", onCompositionEnd);
   const press = () => (pointerDown = true);

@@ -253,7 +253,7 @@ describe("rows (§1, S1)", () => {
     expect(wrapper.find('[data-test="assistant-composer-strip"]').exists()).toBe(false);
     store.addChip(sid, ROW);
     await flushPromises();
-    const frame = textarea().element.parentElement!;
+    const frame = textarea().element.closest(".border")!;
     const strip = wrapper.get('[data-test="assistant-composer-strip"]').element;
     const bar = wrapper.get('[data-test="assistant-composer-bar"]').element;
     expect(frame.contains(bar)).toBe(true);
@@ -1005,6 +1005,198 @@ describe("keys (`40` §1.4, CT-09)", () => {
   });
 });
 
+describe("inline mention tokens", () => {
+  const field = (textarea: ReturnType<ReturnType<typeof setup>["textarea"]>) =>
+    textarea.element as HTMLTextAreaElement;
+
+  async function picked(text = "what is on @che") {
+    seedMentionGroups();
+    const ctx = setup();
+    field(ctx.textarea()).focus();
+    await type(ctx.textarea(), text);
+    await ctx.textarea().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    return ctx;
+  }
+
+  // jsdom runs no default key action, so the browser's delete of the selection is done here.
+  async function nativeDelete(textarea: ReturnType<ReturnType<typeof setup>["textarea"]>) {
+    field(textarea).setRangeText("");
+    await textarea.trigger("input");
+    await flushPromises();
+  }
+
+  it("puts `@label ` where the query was, stages the chip and lands the caret after the space", async () => {
+    const { textarea, store, sid, wrapper } = await picked();
+    expect(store.state.sessions[sid].composer.text).toBe("what is on @checkout ");
+    expect(field(textarea()).selectionStart).toBe(21);
+    const chips = store.state.sessions[sid].composer.chips;
+    expect(chips.map((c: ContextChip) => [c.kind, c.label, c.provenance])).toEqual([
+      ["stream", "checkout", "mention"],
+    ]);
+    expect(vi.mocked(trackAssistant)).toHaveBeenCalledWith("ai_context_changed", {
+      action: "mention",
+      kind: "stream",
+      count: 1,
+      bytes: 8,
+    });
+    expect(wrapper.find('[data-test="assistant-mention-menu"]').exists()).toBe(false);
+  });
+
+  it("draws the token behind its text and no strip for a mention alone", async () => {
+    const { wrapper } = await picked();
+    const tokens = wrapper.findAll('[data-test="assistant-mention-token"]');
+    expect(tokens.map((token) => token.text())).toEqual(["@checkout"]);
+    const underlay = wrapper.get('[data-test="assistant-composer-token-layer"]');
+    expect(underlay.attributes("aria-hidden")).toBe("true");
+    expect(underlay.text()).toBe("what is on @checkout");
+    expect(wrapper.find('[data-test="assistant-composer-strip"]').exists()).toBe(false);
+  });
+
+  it("scrolls the token layer with the field past the row cap", async () => {
+    const { wrapper, textarea } = await picked();
+    const layer = wrapper.get('[data-test="assistant-composer-token-layer"]').element;
+    let layerTop = 0;
+    Object.defineProperty(layer, "scrollTop", {
+      get: () => layerTop,
+      set: (value: number) => {
+        layerTop = value;
+      },
+    });
+    Object.defineProperty(field(textarea()), "scrollTop", { get: () => 48 });
+    field(textarea()).dispatchEvent(new Event("scroll"));
+    expect(layerTop).toBe(48);
+  });
+
+  it("removes the whole token and its chip on Backspace right after it", async () => {
+    const { textarea, store, sid, status } = await picked();
+    field(textarea()).setSelectionRange(20, 20);
+    await textarea().trigger("keydown", { key: "Backspace" });
+    expect([field(textarea()).selectionStart, field(textarea()).selectionEnd]).toEqual([11, 20]);
+    await nativeDelete(textarea());
+    expect(store.state.sessions[sid].composer.text).toBe("what is on  ");
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+    expect(status()).toBe("checkout removed from context");
+  });
+
+  it("removes the whole token on Delete right before it", async () => {
+    const { textarea, store, sid } = await picked("@che");
+    field(textarea()).setSelectionRange(0, 0);
+    await textarea().trigger("keydown", { key: "Delete" });
+    expect([field(textarea()).selectionStart, field(textarea()).selectionEnd]).toEqual([0, 9]);
+    await nativeDelete(textarea());
+    expect(store.state.sessions[sid].composer.text).toBe(" ");
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+  });
+
+  it("unstages the chip when typing inside the token, keeping the characters as text", async () => {
+    const { textarea, store, sid, wrapper } = await picked();
+    await type(textarea(), "what is on @chexckout ");
+    expect(store.state.sessions[sid].composer.text).toBe("what is on @chexckout ");
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+    expect(wrapper.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
+  });
+
+  it("keeps the menu shut while the caret sits on a picked token", async () => {
+    const { textarea } = await picked();
+    field(textarea()).setSelectionRange(20, 20);
+    await textarea().trigger("click");
+    expect(textarea().attributes("aria-controls")).toBeUndefined();
+  });
+
+  it("keeps a typed query open when it spells a staged label, so a namesake can be picked", async () => {
+    const { textarea, wrapper } = await picked();
+    await type(textarea(), "what is on @checkout and @");
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
+    await type(textarea(), "what is on @checkout and @checkout");
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
+    expect(wrapper.findComponent({ name: "AssistantMentionMenu" }).props("query")).toBe("checkout");
+  });
+
+  describe("a pick over a query that spells a staged label", () => {
+    // A chip staged without a token of its own, as a Home starter's stream is.
+    const tokenless = (label: string): ContextChip => ({
+      id: `starter-${label}`,
+      kind: "panel",
+      label: raw(label),
+      sizeBytes: label.length,
+      provenance: "mention",
+      sent: "whitelist",
+    });
+    const labels = (chips: ContextChip[]) => chips.map((chip) => String(chip.label));
+
+    it("keeps that chip when the picked label only shares the query's prefix", async () => {
+      seedMentionGroups();
+      queryClient.setQueryData(streamKeys.nameList("default", "logs"), [{ name: "checkout_v2" }]);
+      const { textarea, store, sid, status } = setup();
+      store.addChip(sid, tokenless("checkout"));
+      field(textarea()).focus();
+      await type(textarea(), "look at @");
+      await type(textarea(), "look at @checkout");
+      await textarea().trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      expect(store.state.sessions[sid].composer.text).toBe("look at @checkout_v2 ");
+      expect(labels(store.state.sessions[sid].composer.chips)).toEqual(["checkout", "checkout_v2"]);
+      expect(status()).toBe("checkout_v2 added to context");
+    });
+
+    it("keeps that chip when an agent pick takes the query out", async () => {
+      seedMentionGroups();
+      fake.current = fakeAssistant("available", {
+        agents: [
+          { id: "o2-ai", pickable: true, available: true },
+          { id: "sre", pickable: true, available: true },
+        ],
+      });
+      const store = fake.current.store;
+      const sid = store.createSession({
+        origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+      });
+      store.addChip(sid, tokenless("sre"));
+      const wrapper = mount(AssistantComposer, {
+        props: { sid },
+        global: { plugins: [fakeRouter(), fakeVuex()] },
+        attachTo: document.body,
+      });
+      mounted.push(wrapper);
+      const textarea = wrapper.get<HTMLTextAreaElement>('[data-test="assistant-composer-field"]');
+      textarea.element.focus();
+      await type(textarea, "why @");
+      await type(textarea, "why @sre");
+      await textarea.trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      expect(store.state.sessions[sid].agentId).toBe("sre");
+      expect(store.state.sessions[sid].composer.text).toBe("why ");
+      expect(labels(store.state.sessions[sid].composer.chips)).toEqual(["sre"]);
+    });
+  });
+
+  it("judges an IME composition only at its end, never on an interim string", async () => {
+    const { textarea, store, sid } = await picked();
+    await textarea().trigger("compositionstart");
+    await type(textarea(), "what is on @che");
+    expect(store.state.sessions[sid].composer.chips).toHaveLength(1);
+    await type(textarea(), "what is on @checkout ");
+    await textarea().trigger("compositionend");
+    expect(store.state.sessions[sid].composer.chips).toHaveLength(1);
+    await textarea().trigger("compositionstart");
+    await type(textarea(), "what is on 結帳 ");
+    expect(store.state.sessions[sid].composer.chips).toHaveLength(1);
+    await textarea().trigger("compositionend");
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+  });
+
+  it("sends the text with its token as typed, and the chip as context", async () => {
+    const { textarea, store, sid, send } = await picked();
+    await type(textarea(), "what is on @checkout now?");
+    await textarea().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(store.state.sessions[sid].composer.text).toBe("what is on @checkout now?");
+    expect(store.state.sessions[sid].composer.chips).toHaveLength(1);
+  });
+});
+
 describe("agent mention in a floating chat (MULTI-AGENT-02)", () => {
   it("changes the chat it was typed in, leaving the active sidebar chat alone", async () => {
     seedMentionGroups();
@@ -1344,7 +1536,7 @@ describe("one frame, the + menu and long pastes (D4 §3.1, §3.6, §3.9)", () =>
 
   it("holds the text and the controls inside the one bordered frame", () => {
     const { wrapper, textarea } = setup();
-    const frame = textarea().element.parentElement!;
+    const frame = textarea().element.closest(".border")!;
     expect(frame.className).toContain("border");
     expect(frame.querySelector('[data-test="assistant-composer-bar"]')).not.toBeNull();
     expect(frame.querySelector('[data-test="assistant-composer-plus"]')).not.toBeNull();
@@ -2094,7 +2286,7 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     await flushPromises();
     await textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
-    expect(store.state.sessions[sid].composer.text).toBe("look  more");
+    expect(store.state.sessions[sid].composer.text).toBe("look @checkout more");
     expect(store.state.sessions[sid].composer.chips.map((c: ContextChip) => c.kind)).toEqual([
       "stream",
     ]);

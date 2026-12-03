@@ -198,6 +198,48 @@ describe("AssistantContextTray", () => {
     expect(document.body.textContent).not.toContain("Fewer chips");
   });
 
+  it("leaves out a mention shown as a token in the text, from the row and from +N", async () => {
+    const { store, sid, labels, wrapper } = await setup();
+    const mention = (id: string, label: string): ContextChip => ({
+      id,
+      kind: "panel",
+      label: raw(label),
+      sizeBytes: label.length,
+      provenance: "mention",
+      sent: "whitelist",
+    });
+    store.addChip(sid, mention("m1", "Checkout"));
+    store.addChip(sid, mention("m2", "Payments"));
+    store.addImage(sid, { data: "aGk=", mimeType: "image/png", filename: "shot.png", size: 2 });
+    store.setDraft(sid, { text: "what is on @Checkout?" });
+    await flushPromises();
+    // Two chips fit before +N, so a counted mention would push the image behind it.
+    expect(labels()).toEqual(["Payments", "shot.png"]);
+    expect(wrapper.find('[data-test="assistant-context-more"]').exists()).toBe(false);
+  });
+
+  it("keeps a pill for a same-label mention that has no token of its own", async () => {
+    const { store, sid, wrapper } = await setup();
+    const mention = (id: string, kind: ContextChip["kind"]): ContextChip => ({
+      id,
+      kind,
+      label: raw("default"),
+      sizeBytes: 7,
+      provenance: "mention",
+      sent: "whitelist",
+    });
+    store.addChip(sid, mention("logs", "stream"));
+    store.addChip(sid, mention("board", "panel"));
+    store.setDraft(sid, { text: "what is on @default?" });
+    await flushPromises();
+    const kinds = () =>
+      wrapper.findAll("[data-assistant-chip]").map((chip) => chip.attributes("data-test"));
+    expect(kinds()).toEqual(["assistant-context-chip-stream"]);
+    store.setDraft(sid, { text: "@default vs @default" });
+    await flushPromises();
+    expect(kinds()).toEqual([]);
+  });
+
   it("carries images as chips, removed like any other (U1)", async () => {
     const { store, sid, labels, wrapper } = await setup();
     store.addImage(sid, { data: "aGk=", mimeType: "image/png", filename: "shot.png", size: 2 });

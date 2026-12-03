@@ -39,6 +39,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <slot name="strip" />
         </div>
       </template>
+      <template #underlay>
+        <div
+          ref="underlay"
+          aria-hidden="true"
+          :class="UNDERLAY_CLASS"
+          data-test="assistant-composer-token-layer"
+        >
+          <AssistantMentionText v-if="mentions.length" :text="underlayText" :labels="mentions" />
+        </div>
+      </template>
       <template #footer>
         <slot name="bar" />
       </template>
@@ -59,6 +69,8 @@ export interface AssistantComposerFrameProps {
   inputAttrs?: Record<string, string | number | boolean | undefined>;
   /** The mic is live: the border turns the recording colour so nobody misses it. */
   listening?: boolean;
+  /** The staged mention chips' labels; each `@label` in the text draws as a token. */
+  mentions?: readonly string[];
 }
 
 export interface AssistantComposerFrameEmits {
@@ -80,15 +92,21 @@ const LISTENING_CLASS =
   "[&>div]:border-status-error-text! [&>div]:ring-1 [&>div]:ring-status-error-text! [&>div]:focus-within:border-status-error-text! [&>div]:focus-within:ring-status-error-text!";
 
 const FIELD_CLASS = "px-1.5! py-0! my-1! min-h-6 max-h-36! text-sm leading-6! basis-auto!";
+
+// FIELD_CLASS's box, font and wrapping (`inset-y-1` is its `my-1`); scrolling like the field, it
+// takes the same scrollbar room past the row cap, so both wrap at one width.
+const UNDERLAY_CLASS =
+  "pointer-events-none absolute inset-x-0 inset-y-1 overflow-y-auto px-1.5 py-0 text-sm leading-6 wrap-break-word whitespace-pre-wrap text-transparent";
 </script>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import {
   ASSISTANT_MOTION,
   prefersReducedMotion,
 } from "@/components/ai-assistant/common/assistantMotion";
+import AssistantMentionText from "@/components/ai-assistant/context/AssistantMentionText.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 
 defineOptions({ inheritAttrs: false });
@@ -99,6 +117,7 @@ const props = withDefaults(defineProps<AssistantComposerFrameProps>(), {
   opening: false,
   inputAttrs: () => ({}),
   listening: false,
+  mentions: () => [],
 });
 
 const emit = defineEmits<AssistantComposerFrameEmits>();
@@ -119,6 +138,12 @@ const fieldAttrs = computed(() => ({
 }));
 
 const root = ref<HTMLElement | null>(null);
+const underlay = ref<HTMLElement | null>(null);
+
+// A div drops the empty line after a trailing newline that the textarea keeps; a space holds it.
+const underlayText = computed(() =>
+  props.modelValue.endsWith("\n") ? `${props.modelValue} ` : props.modelValue,
+);
 
 // The field is one line tall, so a tap on the box that is not a control lands in it; Tab reaches the field itself.
 function focusFromFrame(event: MouseEvent): void {
@@ -127,8 +152,26 @@ function focusFromFrame(event: MouseEvent): void {
   textbox.value?.focus();
 }
 
-onMounted(() => root.value?.addEventListener("click", focusFromFrame));
-onBeforeUnmount(() => root.value?.removeEventListener("click", focusFromFrame));
+function followScroll(): void {
+  const field = textbox.value?.textarea;
+  if (underlay.value && field) underlay.value.scrollTop = field.scrollTop;
+}
+
+// An edit re-renders the layer and may resize the field without a scroll event, so both settle first.
+watch(
+  () => [props.modelValue, props.mentions],
+  () => void nextTick(followScroll),
+  { flush: "post" },
+);
+
+onMounted(() => {
+  root.value?.addEventListener("click", focusFromFrame);
+  textbox.value?.textarea?.addEventListener("scroll", followScroll);
+});
+onBeforeUnmount(() => {
+  root.value?.removeEventListener("click", focusFromFrame);
+  textbox.value?.textarea?.removeEventListener("scroll", followScroll);
+});
 
 defineExpose({
   focus: (options?: FocusOptions) => textbox.value?.focus(options),

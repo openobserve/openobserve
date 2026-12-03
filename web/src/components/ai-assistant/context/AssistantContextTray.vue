@@ -81,6 +81,7 @@ import AssistantChipPopover from "./AssistantChipPopover.vue";
 import AssistantChipTray, { useChipCollapse } from "./AssistantChipTray.vue";
 import AssistantContextChip from "./AssistantContextChip.vue";
 import AssistantHiddenChipRow from "./AssistantHiddenChipRow.vue";
+import { inlineMentionIds } from "./mentionTokens";
 
 const props = defineProps<AssistantContextTrayProps>();
 
@@ -104,8 +105,14 @@ const session = computed(() => {
 
 // Page context shows in the `i` and the placeholder; chips are only what the user added (composer §1).
 const imageChips = computed(() => (session.value?.composer.images ?? []).map(imageChipOf));
+// A mention whose `@label` is in the text shows there as a token, not as a chip.
+const inlineIds = computed(() =>
+  inlineMentionIds(session.value?.composer.text ?? "", context.chips.value),
+);
 const allChips = computed(() => [
-  ...context.chips.value.filter((chip) => chip.kind !== "time" && chip.provenance !== "page"),
+  ...context.chips.value.filter(
+    (chip) => chip.kind !== "time" && chip.provenance !== "page" && !inlineIds.value.has(chip.id),
+  ),
   ...imageChips.value,
 ]);
 const { shown: shownChips, hidden: hiddenChips } = useChipCollapse(allChips, layout);
