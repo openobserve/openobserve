@@ -22915,10 +22915,6 @@
     "openCalibrationDesc": "查看您有权访问的运行记录和发现结果",
     "protectedStreamInternal": "无法在此搜索内部记录",
     "protectedStreamInternalDesc": "此数据流存放 OpenObserve 自用的记录，因此搜索会将其排除。",
-    "protectedStreamAutoResolve": "AutoResolve 运行记录无法在此处搜索",
-    "protectedStreamAutoResolveDesc": "它们会在 AutoResolve 运行页面上向拥有 AutoResolve 权限的人员显示。",
-    "openAutoResolveRuns": "打开 AutoResolve 运行记录",
-    "openAutoResolveRunsDesc": "查看运行记录、其计划以及所做的更改",
     "generic": "查询错误",
     "genericDesc": "处理您的查询时出错。",
     "configureResource": "配置数据流",
@@ -22951,7 +22947,11 @@
       "notANumber": "{value} 是文本，但与之比较的字段存储的是数字。请使用不带引号的数字。",
       "functionArgs": "传给 {name} 的值与该函数接受的参数不匹配。请检查参数的数量和类型。",
       "notGrouped": "{name} 被选中，但既未分组也未聚合。请将其加入 {groupBy}，或从所选列中移除。"
-    }
+    },
+    "protectedStreamAutoResolve": "AutoResolve 运行记录无法在此处搜索",
+    "protectedStreamAutoResolveDesc": "它们会在 AutoResolve 运行页面上向拥有 AutoResolve 权限的人员显示。",
+    "openAutoResolveRuns": "打开 AutoResolve 运行记录",
+    "openAutoResolveRunsDesc": "查看运行记录、其计划以及所做的更改"
   },
   "dataAge": {
     "updated": "更新于 {time}",
@@ -35793,12 +35793,12 @@
       "connectionsLabel": "本次运行可使用的 MCP"
     },
     "connectionPicker": {
-      "whatIsMcp": "MCP 是一组工具集，用于将 AutoResolve 连接到系统（例如集群或代码托管平台），以便它能够读取系统并进行更改。",
-      "docs": "工具集的工作原理",
       "chooseOne": "请至少选择一个 MCP。",
       "upTo": "最多 {mcps}",
       "noneYouCanUse": "没有你可以使用的 MCP。请在 IAM › 角色 中向管理员申请访问权限。",
-      "noneYet": "此组织还没有 MCP。请先在 设置 › AI 工具集 中添加一个。"
+      "noneYet": "此组织还没有 MCP。请先在 设置 › AI 工具集 中添加一个。",
+      "whatIsMcp": "MCP 是一组工具集，用于将 AutoResolve 连接到系统（例如集群或代码托管平台），以便它能够读取系统并进行更改。",
+      "docs": "工具集的工作原理"
     },
     "runs": {
       "regionNote": "运行记录和已保存的 AutoResolve 归属于其创建时所在的区域。",
@@ -35935,7 +35935,6 @@
         "canApprove": "可审批",
         "option": "选项",
         "approval": "审批",
-        "declinedBy": "拒绝者",
         "check": "检查",
         "outcome": "结果",
         "notChosen": "尚未选择",
@@ -35956,7 +35955,8 @@
         "checkDidNotRun": "未运行",
         "notKnown": "尚不清楚",
         "evidenceNote": "每次调用都会作为证据保留，包含其参数和结果。",
-        "notInAutoResolve": "不在此 AutoResolve 中：{mcps}"
+        "notInAutoResolve": "不在此 AutoResolve 中：{mcps}",
+        "declinedBy": "拒绝者"
       }
     },
     "approval": {
@@ -35972,8 +35972,6 @@
       "missingCapability": "本次运行使用的 MCP 均无法执行此操作：{capability}",
       "inFull": "{title} 完整版",
       "changes": "批准运行将通过 {mcps} 进行 {count} 项更改。 | 批准运行将通过 {mcps} 进行 {count} 项更改。",
-      "changesProduction": "更改生产环境：通过 {mcps} 执行 {tools}",
-      "aiWritten": "由 AI 编写。批准前请检查证据和确切调用。",
       "canApprove": "可批准人员：{names}",
       "lapsesAt": "将于 {time} 失效",
       "lapsesOn": "失效时间：{time}",
@@ -36004,6 +36002,8 @@
       "correctPlan": "修正此方案",
       "partialFix": "部分修复",
       "partialFixLeaves": "未完成项：{text}",
+      "changesProduction": "更改生产环境：通过 {mcps} 执行 {tools}",
+      "aiWritten": "由 AI 编写。批准前请检查证据和确切调用。",
       "makesWorse": "会让情况更糟",
       "makesWorseExpected": "预计会使情况变得更糟：{text}"
     },
@@ -36461,11 +36461,11 @@
         "access": "您好，能否为 {org} 组织授予我在 OpenObserve（{whereToGrant}，聊天）中的 {product} 访问权限？",
         "consent": "能否为 {org} 启用付费 AI 用量？账单 › 付费使用：{link}",
         "credits": "能否为 {org} 启用付费 AI 用量？账单 › 付费使用：{link}",
-        "enable": "Could you turn {product} on for {org}?",
+        "enable": "能否为 {org} 开启 {product}？",
         "share_read": "能否在 {org} 中授予我聊天共享访问权限（{whereToGrant}，聊天共享）？",
         "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}?",
-        "settings": "Could you change the {product} settings for {org}?"
+        "agent_access": "能否允许我在 {org} 的 {product} 中使用 {agent}？",
+        "settings": "能否修改 {org} 的 {product} 设置？"
       },
       "messageLabel": "消息",
       "subject": {
@@ -37190,7 +37190,7 @@
       },
       "agent_not_permitted": {
         "title": "您的角色无法使用 {agent}。您的消息未发送。",
-        "body": "An admin can grant it.",
+        "body": "管理员可以授予该权限。",
         "action": "联系管理员"
       },
       "agent_unreachable": {
@@ -37351,7 +37351,7 @@
         "tooltip": "{product} 是 OpenObserve 企业版和云版的一部分"
       },
       "offForOrg": {
-        "body": "Past chats stay readable.",
+        "body": "历史对话仍可查看。",
         "title": "{product} 已对此组织关闭"
       },
       "tryAgain": "重试",
@@ -37724,7 +37724,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "被策略阻止：{tool}。{detail}",
-      "deniedAdmin": "An admin can allow it.",
+      "deniedAdmin": "管理员可以允许此操作。",
       "deniedPlain": "被策略阻止：{tool}。",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "查看更改内容",

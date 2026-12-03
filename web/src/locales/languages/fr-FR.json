@@ -36461,11 +36461,11 @@
         "access": "Bonjour, pourriez-vous m'accorder l'accès à {product} dans OpenObserve ({whereToGrant}, Chat) pour l'organisation {org} ?",
         "consent": "Pourriez-vous activer l'utilisation payante de l'IA pour {org} ? Facturation › Utilisation payante : {link}",
         "credits": "Pourriez-vous activer l'utilisation payante de l'IA pour {org} ? Facturation › Utilisation payante : {link}",
-        "enable": "Could you turn {product} on for {org}?",
+        "enable": "Pourriez-vous activer {product} pour {org} ?",
         "share_read": "Pourriez-vous m'accorder l'accès au partage de chat ({whereToGrant}, Partage de chat) dans {org} ?",
         "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}?",
-        "settings": "Could you change the {product} settings for {org}?"
+        "agent_access": "Pourriez-vous m'autoriser à utiliser {agent} dans {product} pour {org} ?",
+        "settings": "Pourriez-vous modifier les paramètres de {product} pour {org} ?"
       },
       "messageLabel": "Message",
       "subject": {
@@ -37190,7 +37190,7 @@
       },
       "agent_not_permitted": {
         "title": "Votre rôle ne permet pas d'utiliser {agent}. Votre message n'a pas été envoyé.",
-        "body": "An admin can grant it.",
+        "body": "Un administrateur peut l'accorder.",
         "action": "Demander à un administrateur"
       },
       "agent_unreachable": {
@@ -37351,7 +37351,7 @@
         "tooltip": "{product} fait partie d'OpenObserve Enterprise et Cloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable.",
+        "body": "Les conversations passées restent lisibles.",
         "title": "{product} est désactivé pour cette organisation"
       },
       "tryAgain": "Réessayer",
@@ -37724,7 +37724,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "Bloqué par la stratégie : {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it.",
+      "deniedAdmin": "Un administrateur peut l'autoriser.",
       "deniedPlain": "Bloqué par la stratégie : {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "Voir ce qui a changé",

@@ -22915,10 +22915,6 @@
     "openCalibrationDesc": "Xem các lần chạy và phát hiện mà bạn có quyền truy cập",
     "protectedStreamInternal": "Không thể tìm kiếm bản ghi nội bộ ở đây",
     "protectedStreamInternalDesc": "Stream này chứa các bản ghi OpenObserve giữ để dùng riêng, nên tìm kiếm sẽ bỏ qua stream này.",
-    "protectedStreamAutoResolve": "Không thể tìm kiếm các lần chạy AutoResolve ở đây",
-    "protectedStreamAutoResolveDesc": "Chúng được hiển thị trên trang Lần chạy AutoResolve, dành cho những người có quyền AutoResolve.",
-    "openAutoResolveRuns": "Mở các lần chạy AutoResolve",
-    "openAutoResolveRunsDesc": "Xem các lần chạy, kế hoạch của chúng và những thay đổi chúng đã thực hiện",
     "generic": "Lỗi truy vấn",
     "genericDesc": "Đã xảy ra lỗi khi xử lý truy vấn của bạn.",
     "configureResource": "Cấu hình stream",
@@ -22951,7 +22947,11 @@
       "notANumber": "{value} là văn bản, nhưng trường được so sánh chứa số. Hãy dùng số không có dấu nháy.",
       "functionArgs": "Các giá trị truyền vào {name} không khớp với những gì hàm chấp nhận. Hãy kiểm tra số lượng và kiểu của giá trị.",
       "notGrouped": "{name} được chọn nhưng không được nhóm hay tổng hợp. Hãy thêm vào {groupBy} hoặc bỏ khỏi các cột đã chọn."
-    }
+    },
+    "protectedStreamAutoResolve": "Không thể tìm kiếm các lần chạy AutoResolve ở đây",
+    "protectedStreamAutoResolveDesc": "Chúng được hiển thị trên trang Lần chạy AutoResolve, dành cho những người có quyền AutoResolve.",
+    "openAutoResolveRuns": "Mở các lần chạy AutoResolve",
+    "openAutoResolveRunsDesc": "Xem các lần chạy, kế hoạch của chúng và những thay đổi chúng đã thực hiện"
   },
   "dataAge": {
     "updated": "Đã cập nhật {time}",
@@ -35793,12 +35793,12 @@
       "connectionsLabel": "Các MCP mà lần chạy này có thể dùng"
     },
     "connectionPicker": {
-      "whatIsMcp": "MCP là một bộ công cụ kết nối AutoResolve với một hệ thống, chẳng hạn như cụm hoặc dịch vụ lưu trữ mã nguồn, để nó có thể đọc và thực hiện thay đổi.",
-      "docs": "Cách bộ công cụ hoạt động",
       "chooseOne": "Chọn ít nhất một MCP.",
       "upTo": "Tối đa {mcps}",
       "noneYouCanUse": "Không có MCP nào bạn có thể dùng. Hãy yêu cầu quản trị viên cấp quyền trong IAM › Vai trò.",
-      "noneYet": "Tổ chức này chưa có MCP nào. Hãy thêm một MCP trong Cài đặt › AI Toolsets trước."
+      "noneYet": "Tổ chức này chưa có MCP nào. Hãy thêm một MCP trong Cài đặt › AI Toolsets trước.",
+      "whatIsMcp": "MCP là một bộ công cụ kết nối AutoResolve với một hệ thống, chẳng hạn như cụm hoặc dịch vụ lưu trữ mã nguồn, để nó có thể đọc và thực hiện thay đổi.",
+      "docs": "Cách bộ công cụ hoạt động"
     },
     "runs": {
       "regionNote": "Các lần chạy và AutoResolves đã lưu thuộc về khu vực nơi chúng được tạo.",
@@ -35935,7 +35935,6 @@
         "canApprove": "Có thể phê duyệt",
         "option": "Tùy chọn",
         "approval": "Phê duyệt",
-        "declinedBy": "Người từ chối",
         "check": "Kiểm tra",
         "outcome": "Kết quả",
         "notChosen": "Chưa được chọn",
@@ -35956,7 +35955,8 @@
         "checkDidNotRun": "Đã không chạy",
         "notKnown": "Chưa rõ",
         "evidenceNote": "Mọi lệnh gọi đều được lưu làm bằng chứng, kèm theo đối số và kết quả.",
-        "notInAutoResolve": "Không có trong AutoResolve này: {mcps}"
+        "notInAutoResolve": "Không có trong AutoResolve này: {mcps}",
+        "declinedBy": "Người từ chối"
       }
     },
     "approval": {
@@ -35972,8 +35972,6 @@
       "missingCapability": "Không MCP nào trong lần chạy này có thể thực hiện việc này: {capability}",
       "inFull": "Toàn bộ {title}",
       "changes": "Phê duyệt các lần chạy sẽ thực hiện {count} thay đổi thông qua {mcps}. | Phê duyệt các lần chạy sẽ thực hiện {count} thay đổi thông qua {mcps}.",
-      "changesProduction": "Thay đổi production: {tools} thông qua {mcps}",
-      "aiWritten": "Được viết bởi AI. Hãy kiểm tra bằng chứng và lệnh gọi chính xác trước khi phê duyệt.",
       "canApprove": "Có thể phê duyệt: {names}",
       "lapsesAt": "Hết hạn lúc {time}",
       "lapsesOn": "Hết hạn {time}",
@@ -36004,6 +36002,8 @@
       "correctPlan": "Điều chỉnh kế hoạch này",
       "partialFix": "Sửa một phần",
       "partialFixLeaves": "Còn lại chưa xử lý: {text}",
+      "changesProduction": "Thay đổi production: {tools} thông qua {mcps}",
+      "aiWritten": "Được viết bởi AI. Hãy kiểm tra bằng chứng và lệnh gọi chính xác trước khi phê duyệt.",
       "makesWorse": "Khiến tình hình tệ hơn",
       "makesWorseExpected": "Dự kiến sẽ khiến tình hình tệ hơn: {text}"
     },
@@ -36461,11 +36461,11 @@
         "access": "Xin chào, bạn có thể cấp cho tôi quyền truy cập {product} trong OpenObserve ({whereToGrant}, Trò chuyện) cho tổ chức {org} không?",
         "consent": "Bạn có thể bật sử dụng AI trả phí cho {org} không? Thanh toán › Sử dụng trả phí: {link}",
         "credits": "Bạn có thể bật sử dụng AI trả phí cho {org} không? Thanh toán › Sử dụng trả phí: {link}",
-        "enable": "Could you turn {product} on for {org}?",
+        "enable": "Bạn có thể bật {product} cho {org} không?",
         "share_read": "Bạn có thể cấp cho tôi quyền chia sẻ cuộc trò chuyện ({whereToGrant}, Chia sẻ cuộc trò chuyện) trong {org} không?",
         "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}?",
-        "settings": "Could you change the {product} settings for {org}?"
+        "agent_access": "Bạn có thể cho phép tôi dùng {agent} trong {product} cho {org} không?",
+        "settings": "Bạn có thể thay đổi cài đặt {product} cho {org} không?"
       },
       "messageLabel": "Tin nhắn",
       "subject": {
@@ -37190,7 +37190,7 @@
       },
       "agent_not_permitted": {
         "title": "Vai trò của bạn không thể sử dụng {agent}. Tin nhắn của bạn chưa được gửi.",
-        "body": "An admin can grant it.",
+        "body": "Quản trị viên có thể cấp quyền này.",
         "action": "Hỏi quản trị viên"
       },
       "agent_unreachable": {
@@ -37351,7 +37351,7 @@
         "tooltip": "{product} là một phần của OpenObserve Enterprise và Cloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable.",
+        "body": "Các cuộc trò chuyện trước vẫn có thể đọc được.",
         "title": "{product} đã bị tắt cho tổ chức này"
       },
       "tryAgain": "Thử lại",
@@ -37724,7 +37724,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "Bị chặn bởi chính sách: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it.",
+      "deniedAdmin": "Quản trị viên có thể cho phép.",
       "deniedPlain": "Bị chặn bởi chính sách: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "Xem những gì đã thay đổi",

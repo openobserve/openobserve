@@ -36461,11 +36461,11 @@
         "access": "Hoi, kun je mij {product}-toegang geven in OpenObserve ({whereToGrant}, Chat) voor de organisatie {org}?",
         "consent": "Kun je betaald AI-gebruik inschakelen voor {org}? Facturatie › Betaald gebruik: {link}",
         "credits": "Kun je betaald AI-gebruik inschakelen voor {org}? Facturatie › Betaald gebruik: {link}",
-        "enable": "Could you turn {product} on for {org}?",
+        "enable": "Kun je {product} aanzetten voor {org}?",
         "share_read": "Kun je mij toegang geven tot chatdeling ({whereToGrant}, Chatdeling) in {org}?",
         "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}?",
-        "settings": "Could you change the {product} settings for {org}?"
+        "agent_access": "Kun je mij {agent} laten gebruiken in {product} voor {org}?",
+        "settings": "Kun je de {product}-instellingen voor {org} wijzigen?"
       },
       "messageLabel": "Bericht",
       "subject": {
@@ -37190,7 +37190,7 @@
       },
       "agent_not_permitted": {
         "title": "Je rol kan {agent} niet gebruiken. Je bericht is niet verzonden.",
-        "body": "An admin can grant it.",
+        "body": "Een beheerder kan dit toekennen.",
         "action": "Vraag een beheerder"
       },
       "agent_unreachable": {
@@ -37351,7 +37351,7 @@
         "tooltip": "{product} maakt deel uit van OpenObserve Enterprise en Cloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable.",
+        "body": "Eerdere chats blijven leesbaar.",
         "title": "{product} is uitgeschakeld voor deze organisatie"
       },
       "tryAgain": "Opnieuw proberen",
@@ -37724,7 +37724,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "Geblokkeerd door beleid: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it.",
+      "deniedAdmin": "Een beheerder kan dit toestaan.",
       "deniedPlain": "Geblokkeerd door beleid: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "Bekijk wat er is gewijzigd",

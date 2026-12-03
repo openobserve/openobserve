@@ -36461,11 +36461,11 @@
         "access": "Merhaba, {org} kuruluşu için OpenObserve'da ({whereToGrant}, Sohbet) bana {product} erişimi verebilir misiniz?",
         "consent": "{org} için ücretli yapay zeka kullanımını etkinleştirebilir misiniz? Faturalandırma › Ücretli kullanım: {link}",
         "credits": "{org} için ücretli yapay zeka kullanımını etkinleştirebilir misiniz? Faturalandırma › Ücretli kullanım: {link}",
-        "enable": "Could you turn {product} on for {org}?",
+        "enable": "{org} için {product} özelliğini açabilir misiniz?",
         "share_read": "Bana {org} içinde sohbet paylaşımı erişimi ({whereToGrant}, Sohbet paylaşımı) verebilir misiniz?",
         "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}?",
-        "settings": "Could you change the {product} settings for {org}?"
+        "agent_access": "{org} için {product} içinde {agent} kullanmama izin verebilir misiniz?",
+        "settings": "{org} için {product} ayarlarını değiştirebilir misiniz?"
       },
       "messageLabel": "Mesaj",
       "subject": {
@@ -37190,7 +37190,7 @@
       },
       "agent_not_permitted": {
         "title": "Rolünüz {agent} kullanamıyor. Mesajınız gönderilmedi.",
-        "body": "An admin can grant it.",
+        "body": "Bir yönetici bunu verebilir.",
         "action": "Yöneticiye sor"
       },
       "agent_unreachable": {
@@ -37351,7 +37351,7 @@
         "tooltip": "{product}, OpenObserve Enterprise ve Cloud'un bir parçasıdır"
       },
       "offForOrg": {
-        "body": "Past chats stay readable.",
+        "body": "Geçmiş sohbetler okunabilir kalır.",
         "title": "{product} bu kuruluş için kapalı"
       },
       "tryAgain": "Yeniden dene",
@@ -37724,7 +37724,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "İlke tarafından engellendi: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it.",
+      "deniedAdmin": "Bir yönetici buna izin verebilir.",
       "deniedPlain": "İlke tarafından engellendi: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "Neyin değiştiğini gör",
