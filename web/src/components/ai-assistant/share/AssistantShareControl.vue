@@ -35,6 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :z-index="zIndex"
       :aria-label="t('assistant.share.title')"
       :content-class="quickWidth"
+      @open-auto-focus="focusCopy"
     >
       <AssistantShareQuick
         v-if="open"
@@ -148,6 +149,16 @@ const created = ref<ShareView | null>(null);
 // Create mode beside an existing link, so a second audience never needs a revoke first.
 const anotherLink = ref(false);
 const escaped = ref(false);
+
+// The read-only link field would otherwise open with a focus ring before any click.
+function focusCopy(event: Event): void {
+  const copy = (event.target as HTMLElement | null)?.querySelector<HTMLElement>(
+    '[data-test="assistant-share-quick-copy"]',
+  );
+  if (!copy) return;
+  event.preventDefault();
+  copy.focus();
+}
 
 const org = computed(
   () => view.session.value?.org ?? vuex.state.selectedOrganization?.identifier ?? "",
