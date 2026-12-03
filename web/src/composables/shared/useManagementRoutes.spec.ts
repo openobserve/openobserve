@@ -15,6 +15,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import useManagementRoutes from "./useManagementRoutes";
+import { featureState, routeLockedFeature } from "@/utils/featureGate";
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
 import enLocale from "@/locales/languages/en-US.json";
@@ -1050,6 +1051,22 @@ describe("useManagementRoutes AI Toolsets, AI Memory and the old assistant page"
     expect(route.redirect).toBeUndefined();
     expect(route.component).toBeTypeOf("function");
     expect(route.meta).toMatchObject({ titleKey, licenseFeature: "ai_toolsets" });
+  });
+
+  it.each([
+    ["aiToolsets", { ai_toolsets: "locked" }, "ai_toolsets"],
+    ["aiToolsets", { ai_assistant: "locked" }, "ai_assistant"],
+    ["aiToolsets", { ai_assistant: "hidden" }, null],
+    ["aiToolsets", { ai_toolsets: "locked", ai_assistant: "hidden" }, "ai_toolsets"],
+    ["aiMemory", { ai_toolsets: "locked" }, "ai_toolsets"],
+    ["aiMemory", { ai_assistant: "locked" }, "ai_assistant"],
+    ["aiMemory", { ai_assistant: "hidden" }, null],
+    ["aiMemory", { ai_toolsets: "locked", ai_assistant: "hidden" }, "ai_toolsets"],
+  ] as const)("locks %s under %o by %s", (name, features, expected) => {
+    const route = child((r: any) => r.name === name);
+    expect(routeLockedFeature(route, (key) => featureState(features, key) === "locked")).toBe(
+      expected,
+    );
   });
 
   it("sends an OSS build from AI Toolsets to the enterprise-locked page", () => {
