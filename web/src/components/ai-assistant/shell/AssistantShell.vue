@@ -114,7 +114,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :sid="activeSid"
             variant="quick"
             @settings="openShareDrawer"
-            @dismissed="threadHeader?.focusChats()"
+            @dismissed="threadHeader?.focusActions()"
           />
         </template>
       </AssistantThreadHeader>

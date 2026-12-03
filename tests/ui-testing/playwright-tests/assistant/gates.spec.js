@@ -105,18 +105,18 @@ test.describe("assistant gates", () => {
     await expect(page.locator("[data-gate]")).toHaveCount(0);
   });
 
-  test("GATE-02 not configured mutes the door for admins and opens the setup card", { tag: ["@mock", "@stack-ee-noagent"] }, async ({
+  test("GATE-02 not configured keeps the door at rest for admins and opens the setup card", { tag: ["@mock", "@stack-ee-noagent"] }, async ({
     context,
     page,
   }) => {
     await start(context, page, { aiEnabled: false });
     await page.goto(url("/logs"), { waitUntil: "domcontentloaded" });
-    await expect(assistant.headerButton).toHaveAttribute("data-state", "off", {
+    await expect(assistant.headerButton).toHaveAttribute("data-state", "idle", {
       timeout: 30_000,
     });
     await expect(assistant.headerButton).toHaveAttribute(
       "aria-label",
-      `${BRAND.autobot}, not set up`,
+      `Ask ${BRAND.autobot}`,
     );
     await expect(assistant.headerButton).not.toHaveAttribute(
       "aria-disabled",
@@ -138,7 +138,7 @@ test.describe("assistant gates", () => {
     await start(context, page, { aiEnabled: false });
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(url("/logs"), { waitUntil: "domcontentloaded" });
-    await expect(assistant.headerButton).toHaveAttribute("data-state", "off", { timeout: 30_000 });
+    await expect(assistant.headerButton).toHaveAttribute("data-state", "idle", { timeout: 30_000 });
     await assistant.headerButton.click();
     const sheet = page.locator('[data-test="assistant-header-gate-sheet"]');
     await expect(sheet.locator('[data-gate="not_configured"]')).toBeVisible();

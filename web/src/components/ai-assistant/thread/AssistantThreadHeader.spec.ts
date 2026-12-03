@@ -147,7 +147,7 @@ describe("AssistantThreadHeader", () => {
     expect(heading.text()).toContain("New chat");
     const button = wrapper.get(title);
     expect(button.attributes("aria-haspopup")).toBe("menu");
-    expect(button.attributes("aria-label")).toBe("New chat, chats and chat actions");
+    expect(button.attributes("aria-label")).toBe("New chat, chats");
     expect(wrapper.get('[data-test="assistant-thread-new"]').attributes("aria-disabled")).toBe(
       "true",
     );
@@ -347,6 +347,31 @@ describe("AssistantThreadHeader", () => {
     expect(newChat).toHaveBeenCalledTimes(1);
     await wrapper.get('[data-test="assistant-title-menu-new"]').trigger("click");
     expect(newChat).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["side panel", { placement: "sidebar" }],
+    ["floating window", { placement: "window", narrow: false }],
+  ] as const)("draws More in the %s bar between + and the mode buttons", async (_name, props) => {
+    const { wrapper } = await setup({ ...props });
+    const order = wrapper
+      .findAll("[data-test]")
+      .map((el) => el.attributes("data-test"))
+      .filter((id) =>
+        ["assistant-thread-new", "assistant-thread-more", "close-stub"].includes(id ?? ""),
+      );
+    expect(order).toEqual(["assistant-thread-new", "assistant-thread-more", "close-stub"]);
+    expect(wrapper.get('[data-test="assistant-thread-more"]').attributes("aria-haspopup")).toBe(
+      "menu",
+    );
+    const items = wrapper.findAll("[data-test^='assistant-thread-menu-']");
+    expect(items[0].attributes("data-test")).toBe("assistant-thread-menu-copy-for-agent");
+    expect(wrapper.find('[data-test="assistant-thread-title-button"]').exists()).toBe(true);
+  });
+
+  it("draws no More before the chat has anything to act on", async () => {
+    const { wrapper } = await setup({ placement: "sidebar" }, { messages: false });
+    expect(wrapper.find('[data-test="assistant-thread-more"]').exists()).toBe(false);
   });
 
   it("moves New chat into the title menu on a phone's Full page, so the title keeps the bar (B-shell3-7)", async () => {
@@ -657,6 +682,13 @@ describe("AssistantThreadHeader", () => {
     expect(wrapper.find('[data-test="assistant-thread-menu-delete"]').exists()).toBe(false);
   });
 
+  it("names the chat's actions on the title only where the title menu still holds them", async () => {
+    const { wrapper } = await setup({ placement: "full", container: "full_view" });
+    expect(wrapper.get(title).attributes("aria-label")).toBe(
+      "Checkout 5xx spike, chats and chat actions",
+    );
+  });
+
   it("marks waiting chats in amber over answering ones, and names the count", async () => {
     const { wrapper, sid, runs } = await setup();
     const mark = () => wrapper.find('[data-test="assistant-title-mark"]');
@@ -666,14 +698,14 @@ describe("AssistantThreadHeader", () => {
     expect(mark().attributes("data-state")).toBe("working");
     expect(mark().text()).toBe("2");
     expect(wrapper.get(title).attributes("aria-label")).toBe(
-      "Checkout 5xx spike, chats and chat actions, 2 other chats answering",
+      "Checkout 5xx spike, chats, 2 other chats answering",
     );
     runs.rows.value = [runRow("a", { group: "needs_you" }), runRow("b")];
     await nextTick();
     expect(mark().attributes("data-state")).toBe("attention");
     expect(mark().text()).toBe("1");
     expect(wrapper.get(title).attributes("aria-label")).toBe(
-      "Checkout 5xx spike, chats and chat actions, 1 other chat needs you",
+      "Checkout 5xx spike, chats, 1 other chat needs you",
     );
     // A phone shows the count on the header button; the title's name still says it (B-shell3-7).
     expect(mark().classes()).toContain("max-md:hidden");

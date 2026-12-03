@@ -1156,14 +1156,14 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
     response
 }
 
-/// The chat, confirm, cancel and steer routes drive the assistant itself; `/{org}/mcp` checks each
-/// tool, and `agent_edits` checks the internal secret and the running turn.
+/// The chat, confirm, cancel, steer and feedback routes drive the assistant itself; `/{org}/mcp`
+/// checks each tool, and `agent_edits` checks the internal secret and the running turn.
 fn assistant_approval_exempt(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     matches!(
         segments.as_slice(),
         [_org, "mcp"]
-            | [_org, "ai", "chat" | "chat_stream"]
+            | [_org, "ai", "chat" | "chat_stream" | "feedback"]
             | [_org, "ai", "confirm", _]
             | [_org, "ai", "chats", _, "cancel" | "steer"]
             | ["v2", _org, "ai", "memory", "agent_edits"]
@@ -6516,6 +6516,7 @@ mod tests {
             "/ai/mcp",
             "/v2/ai/chat",
             "/v2/default/ai/memory/agent_edits",
+            "/default/ai/feedback",
         ] {
             assert!(assistant_approval_exempt(path), "{path} should be exempt");
         }
@@ -6537,6 +6538,8 @@ mod tests {
             "/default/ai/toolsets/t1",
             "/default/ai/grants/g1",
             "/default/ai/chats/s1/shares",
+            "/default/ai/feedback/x",
+            "/v2/default/ai/feedback",
             "/default/ai/activity/a1/undo",
             "/default/ai/memory/agent_edits",
             "/v2/default/ai/memory/org",

@@ -543,7 +543,7 @@ const { locked: anomalyLocked, lockedReason: anomalyLockedReason } =
 
 const alertId = computed(() => String(route.params.alert_id || ""));
 const orgId = computed(() => store.state.selectedOrganization?.identifier);
-// The GET carries no folder; entries navigate here with it, else the alert's list row names it.
+// The alert GET sends this folder so folder-scoped grants match; entries navigate here with it.
 const routeFolderId = computed(() => String(route.query.folder || ""));
 const downtimesEnabled = useDowntimesEnabled();
 
@@ -989,7 +989,11 @@ const fetchAlert = async () => {
   const recentId = request.id;
   const recentFolder = String(route.query.folder ?? "default");
   try {
-    const res = await alertsService.get_by_alert_id(request.org, request.id);
+    const res = await alertsService.get_by_alert_id(
+      request.org,
+      request.id,
+      request.folder || undefined,
+    );
     if (!isCurrentDetailRequest(request)) return;
     alert.value = res.data;
     loadFailure.value = res.data ? null : "not-found";

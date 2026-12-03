@@ -36,6 +36,7 @@ import {
   DELETE_TTL_MS,
   MAX_CARD_MS,
   PERMISSION_TTL_MS,
+  RESUME_RETRY_MS,
   UNCONFIRMED_REREAD_MS,
   approvalEntity,
   approvalHeading,
@@ -388,6 +389,50 @@ describe("useAssistantApprovals", () => {
     });
   });
 
+  it("tells the other tabs an approve failed, with the server's reason", async () => {
+    const { sid, env, approvals, session, posted, block } = setup();
+    env.confirm.mockResolvedValueOnce({
+      status: "failed",
+      items: [
+        {
+          id: "2Yx9alert",
+          type: "alert",
+          name: "checkout-latency-old",
+          status: "failed",
+          code: "404",
+          message: "Alert not found",
+        },
+      ],
+    });
+    await approvals.decide(sid, { approved: true, scope: "once" }, held(sid));
+    expect(posted).toHaveBeenCalledWith(session.userOrgKey, {
+      v: 1,
+      type: "approval_resolved",
+      sid,
+      callId: block.id,
+      approved: true,
+      outcome: "failed",
+      detail: "Alert not found",
+      at: now,
+    });
+  });
+
+  it("shows another tab's failed approve as failed, never as approved elsewhere", () => {
+    const { sid, session, handlers, outcome, block } = setup();
+    handlers.get("approval_resolved")?.({
+      v: 1,
+      type: "approval_resolved",
+      sid,
+      callId: block.id,
+      approved: true,
+      outcome: "failed",
+      detail: "Alert not found",
+      at: now,
+    });
+    expect(session.pendingApproval).toBeNull();
+    expect(outcome()).toMatchObject({ state: "failed", reason: "Alert not found", at: now });
+  });
+
   it("lets its copy of a card go when another tab answered that card, never posting it again", () => {
     const { sid, env, session, handlers, outcome, engine, block } = setup();
     handlers.get("approval_resolved")?.({
@@ -443,6 +488,22 @@ describe("useAssistantApprovals", () => {
     expect(resend).toHaveBeenCalledWith(
       sid,
       expect.objectContaining({ text: "use staging", chips: [] }),
+      "typed",
+      { replyToApproval: "per_1" },
+    );
+  });
+
+  it("still sends a typed deny reply queued before the user stopped the turn", async () => {
+    const { sid, approvals, resend, session } = setup(PERMISSION);
+    session.turn = { state: "awaiting_approval", callId: "per_1" };
+    await approvals.decide(sid, { approved: false, reason: "reply", reply: "use staging" });
+    expect(resend).not.toHaveBeenCalled();
+    session.turn = { state: "stopped", steps: 1, partial: true };
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resend).toHaveBeenCalledWith(
+      sid,
+      expect.objectContaining({ text: "use staging" }),
       "typed",
       { replyToApproval: "per_1" },
     );
@@ -1251,5 +1312,241 @@ describe("useAssistantApprovals restore after a reload", () => {
     expect(session.pendingApproval).toBeNull();
     expect(outcome()).toBeUndefined();
     expect(env.confirm).not.toHaveBeenCalled();
+  });
+});
+
+describe("resuming the agent after an approved write", () => {
+  const CREATE: ConfirmationRequiredFrame = {
+    type: "confirmation_required",
+    id: "apr_8322fe27c073007f4499",
+    kind: "create",
+    operation: "CreateDashboard",
+    tool: "CreateDashboard",
+    message: "Create the Checkout dashboard?",
+    targets: [{ type: "dashboard", name: "Checkout" }],
+    args: {},
+  } as ConfirmationRequiredFrame;
+  const QUERY = "[o2-approval-result apr_8322fe27c073007f4499]";
+  const RESUME = { approval_id: "apr_8322fe27c073007f4499", query: QUERY };
+  const approve = { approved: true as const, scope: "once" as const };
+  const busy = { state: "refused", error: { code: "turn_busy" } };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    now = 1_760_000_000_000;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  async function settled() {
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it("sends the resume query once as the card's chat's next turn", async () => {
+    const { sid, env, approvals, resend } = setup(CREATE);
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await Promise.all([
+      approvals.decide(sid, approve, held(sid)),
+      approvals.decide(sid, approve, held(sid)),
+    ]);
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+    expect(resend).toHaveBeenCalledWith(
+      sid,
+      expect.objectContaining({ text: QUERY, chips: [] }),
+      "continue",
+      { replyToApproval: CREATE.id },
+    );
+  });
+
+  it("resumes from a 409 approval_resolved whose answer was lost, and leaves the ending to the server", async () => {
+    const { sid, env, approvals, resend, outcome } = setup(CREATE, false, () => ({
+      active_turn: false,
+      pending_approval: false,
+      approvals: [{ id: CREATE.id!, status: "approved" }],
+    }));
+    const data = { code: "already_submitted", reason: "approval_resolved", approved: true };
+    env.confirm.mockRejectedValue({ response: { status: 409, data: { ...data, resume: RESUME } } });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(env.confirm).toHaveBeenCalledTimes(1);
+    expect(outcome()?.state).toBe("deciding");
+    expect(resend).toHaveBeenCalledTimes(1);
+    expect(resend).toHaveBeenCalledWith(sid, expect.objectContaining({ text: QUERY }), "continue", {
+      replyToApproval: CREATE.id,
+    });
+    await vi.advanceTimersByTimeAsync(DECIDING_REREAD_MS[0]);
+    expect(outcome()?.state).toBe("approved_elsewhere");
+    expect(env.confirm).toHaveBeenCalledTimes(1);
+    expect(resend).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers the resume when a re-read finds the approve it was refused as deciding", async () => {
+    let status: "pending" | "approved" = "pending";
+    const { sid, env, approvals, resend, outcome } = setup(CREATE, false, () => ({
+      active_turn: false,
+      pending_approval: status === "pending",
+      approvals: [{ id: CREATE.id!, status }],
+    }));
+    const resolved = { code: "already_submitted", reason: "approval_resolved", approved: true };
+    env.confirm
+      .mockRejectedValueOnce({
+        response: { status: 409, data: { code: "already_submitted", reason: "approval_deciding" } },
+      })
+      .mockRejectedValueOnce({ response: { status: 409, data: { ...resolved, resume: RESUME } } });
+    await approvals.decide(sid, approve, held(sid));
+    expect(outcome()?.state).toBe("deciding");
+    status = "approved";
+    await vi.advanceTimersByTimeAsync(DECIDING_REREAD_MS[0]);
+    await settled();
+    expect(env.confirm).toHaveBeenCalledTimes(2);
+    expect(outcome()?.state).toBe("approved_elsewhere");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(resend).toHaveBeenCalledTimes(1);
+    expect(resend).toHaveBeenCalledWith(sid, expect.objectContaining({ text: QUERY }), "continue", {
+      replyToApproval: CREATE.id,
+    });
+  });
+
+  it("sends nothing when the answer offers no resume", async () => {
+    const { sid, env, approvals, resend } = setup(CREATE);
+    env.confirm.mockResolvedValue({ approved: true, status: "done" });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(resend).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing on a decline", async () => {
+    const { sid, env, approvals, resend } = setup(CREATE);
+    env.confirm.mockResolvedValue({ approved: false, resume: RESUME });
+    await approvals.decide(sid, { approved: false, reason: "deny" }, held(sid));
+    await settled();
+    expect(resend).not.toHaveBeenCalled();
+  });
+
+  it("waits for the running turn of the chat to end, then sends it", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    session.turn = { state: "responding.writing" };
+    env.confirm.mockResolvedValue({ approved: true, status: "failed", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(resend).not.toHaveBeenCalled();
+    session.turn = { state: "done", saved: "server" };
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the queued resume when the user stops the turn it waited on", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    session.turn = { state: "responding.writing" };
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    session.turn = { state: "stopped", steps: 1, partial: true };
+    await settled();
+    expect(resend).not.toHaveBeenCalled();
+    session.turn = { state: "done", saved: "server" };
+    await settled();
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS * 2);
+    expect(resend).not.toHaveBeenCalled();
+  });
+
+  it("drops the resume when the confirm lands after the user already stopped the turn", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    session.turn = { state: "awaiting_approval", callId: CREATE.id! };
+    let answer!: (value: unknown) => void;
+    env.confirm.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const decided = approvals.decide(sid, approve, held(sid));
+    session.turn = { state: "stopped", steps: 1, partial: true };
+    await settled();
+    answer({ approved: true, status: "done", resume: RESUME });
+    await decided;
+    await settled();
+    await vi.runAllTimersAsync();
+    expect(resend).not.toHaveBeenCalled();
+  });
+
+  it("still resumes when the chat was already stopped before the decision was sent", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    session.turnMeta.turnId = "t-old";
+    session.turn = { state: "stopped", steps: 1, partial: true };
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a turn_busy retry when the turn it waited on ends stopped", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    resend.mockResolvedValue(busy as never);
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+    session.turn = { state: "responding.writing" };
+    await settled();
+    session.turn = { state: "stopped", steps: 1, partial: true };
+    await settled();
+    await vi.runAllTimersAsync();
+    expect(resend).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps waiting when a turn starts between the idle check and the resume send", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    session.turn = { state: "responding.writing" };
+    await settled();
+    expect(resend).not.toHaveBeenCalled();
+    session.turn = { state: "done", saved: "server" };
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a turn_busy refusal once, after the running turn ends", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    resend.mockResolvedValue(busy as never);
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+    session.turn = { state: "responding.writing" };
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(1);
+    session.turn = { state: "done", saved: "server" };
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(2);
+    session.turn = { state: "responding.writing" };
+    await settled();
+    session.turn = { state: "done", saved: "server" };
+    await vi.runAllTimersAsync();
+    expect(resend).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a turn_busy retry for the end of a turn that outlives the fallback", async () => {
+    const { sid, env, approvals, resend, session } = setup(CREATE);
+    resend.mockResolvedValue(busy as never);
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    session.turn = { state: "responding.writing" };
+    await settled();
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS * 2);
+    expect(resend).toHaveBeenCalledTimes(1);
+    session.turn = { state: "done", saved: "server" };
+    await settled();
+    expect(resend).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a turn_busy refusal after the fallback when no running turn shows in this tab", async () => {
+    const { sid, env, approvals, resend } = setup(CREATE);
+    resend.mockResolvedValue(busy as never);
+    env.confirm.mockResolvedValue({ approved: true, status: "done", resume: RESUME });
+    await approvals.decide(sid, approve, held(sid));
+    await settled();
+    await vi.advanceTimersByTimeAsync(RESUME_RETRY_MS);
+    expect(resend).toHaveBeenCalledTimes(2);
+    await vi.runAllTimersAsync();
+    expect(resend).toHaveBeenCalledTimes(2);
   });
 });

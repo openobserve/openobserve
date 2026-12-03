@@ -39,6 +39,8 @@ import { MARKDOWN_LINK_ROUTES } from "../../navigationRoutes";
 import { registerApplier, type ActionEnv, type Applier } from "../registry";
 import type { ActionResult, AssistantAction, RouteTarget } from "../types";
 
+const DASHBOARD_ROUTE_NAME = "viewDashboard";
+
 // Every route a link card may open; anything else is refused before the router sees it.
 // The walkthrough also opens the streams list, which answers never link to.
 const LINK_ROUTE_NAMES: ReadonlySet<string> = new Set([
@@ -131,13 +133,17 @@ function isLicenseLocked(router: Pick<Router, "resolve">, target: RouteTarget): 
   return !!key && featureState(store.state.zoConfig?.features, key) === "locked";
 }
 
+function isOnDashboard(env: Pick<ActionEnv, "router">): boolean {
+  return env.router()?.currentRoute?.value.name === DASHBOARD_ROUTE_NAME;
+}
+
 // A docked container or a host with unsaved changes never navigates its own page.
 export function mustOpenElsewhere(env: Pick<ActionEnv, "store" | "hosts">): boolean {
   if (env.store().state.shell.placement.kind === "docked") return true;
   return env.hosts.mounted.value.some((id) => env.hosts.get(id)?.isDirty() === true);
 }
 
-/** Open in {explorer}: the typed route with stream, absolute range and query; the page applies it and never runs it. */
+/** Open in {explorer}: the typed route with stream, absolute range and query; a dashboard stays open behind a new tab. */
 export const explorerApplier: Applier<Extract<AssistantAction, { kind: "open_in_explorer" }>> = (
   sid,
   action,
@@ -146,7 +152,7 @@ export const explorerApplier: Applier<Extract<AssistantAction, { kind: "open_in_
   const session = env.store().state.sessions[sid];
   if (!session) return { ok: false, reason: "failed" };
   const target = explorerTarget({ ...action.query, org: session.org }, action.explorer, "");
-  return openTarget(sid, target, env, { newTab: false });
+  return openTarget(sid, target, env, { newTab: isOnDashboard(env) });
 };
 
 export function registerExplorerAppliers(): void {

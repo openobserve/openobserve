@@ -209,6 +209,7 @@ export {
   approvalHeading,
   approvalOutcomeOf,
   approvalTargetHref,
+  approvalTargetRoute,
   entityKeyOf,
   assistantApprovals,
   useAssistantApprovals,

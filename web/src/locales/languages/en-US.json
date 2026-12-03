@@ -36483,6 +36483,7 @@
         "failedCredits": "AI credits are used up for this organization.",
         "failedForbidden": "You don't have permission to make this change.",
         "failedItem": "{name} failed: {reason}",
+        "failedRows": "Nothing was changed.",
         "itemsName": "Result of each item",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "Open {name} (opens in a new tab)",
@@ -36762,6 +36763,8 @@
       "queue": {
         "waiting": "Queued · sent when this answer finishes",
         "held": "Held · you stopped the answer",
+        "heldRefused": "Held · this message was not sent",
+        "heldFailed": "Held · the answer did not finish",
         "send": "Send {count}",
         "count": "Queued · {count}",
         "heldCount": "Held · {count}",
@@ -37222,6 +37225,9 @@
         "action": "Reload chat",
         "title": "This chat was reset on the server. Reload to continue."
       },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
       "session_expired": {
         "action": "Sign in",
         "body": "Sign in opens a new tab; come back here to send.",
@@ -37502,7 +37508,6 @@
       "needsYouCountNameOpen": "{product}, needs you, {count} waiting, open",
       "needsYouName": "{product}, needs you",
       "needsYouNameOpen": "{product}, needs you, open",
-      "offName": "{product}, not set up",
       "open": "Open",
       "readyName": "{product}, answer ready",
       "stateDone": "Answer ready: {title}",
@@ -38188,6 +38193,7 @@
       "copyMarkdown": "Copy as Markdown",
       "goToApp": "Go to OpenObserve",
       "goToChats": "Go to my chats",
+      "hiddenSummary": "Some content is hidden",
       "live": "Live · last change {time}",
       "loadFailed": "Couldn't load this shared chat",
       "markdownYou": "You",
@@ -38419,6 +38425,9 @@
       "titleName": "{title}, chats and chat actions",
       "titleNameNeeds": "{title}, chats and chat actions, {count} other chat needs you | {title}, chats and chat actions, {count} other chats need you",
       "titleNameAnswering": "{title}, chats and chat actions, {count} other chat answering | {title}, chats and chat actions, {count} other chats answering",
+      "titleChats": "{title}, chats",
+      "titleChatsNeeds": "{title}, chats, {count} other chat needs you | {title}, chats, {count} other chats need you",
+      "titleChatsAnswering": "{title}, chats, {count} other chat answering | {title}, chats, {count} other chats answering",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "More actions",

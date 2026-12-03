@@ -79,6 +79,13 @@ describe("AssistantActionTimeline", () => {
     );
   });
 
+  it("names the expanded list for assistive tech without repeating the bar as a heading", async () => {
+    const { wrapper } = mountTimeline([entry()]);
+    await expand(wrapper);
+    expect(wrapper.get("ul").attributes("aria-label")).toBe("Actions in this chat");
+    expect(wrapper.text().match(/Actions in this chat/g)).toBeNull();
+  });
+
   it("B-approvals-rca-P3-3: calls a pause a pause, by its verb or, on an older entry, by its tool", async () => {
     const { wrapper } = mountTimeline([
       entry({ id: "p1", tool: "MuteAlert", op: "update", verb: "pause" }),
