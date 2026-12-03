@@ -40,6 +40,7 @@ export const NAV_FLYOUT_CHILD = {
     // the way you reach them is.
     destinations: { group: 'reliability', name: 'alertDestinations' },
     templates: { group: 'reliability', name: 'alertTemplates' },
+    incidents: { group: 'reliability', name: 'incidentList' },
     // Synthetics is feature-gated, so the Experience tile itself lands on RUM.
     synthetics: { group: 'experience', name: 'synthetics' },
     // IAM has no rail tile of its own; it is the second row of the Settings flyout.
@@ -52,6 +53,21 @@ export const NAV_FLYOUT_CHILD = {
  * @param {keyof typeof NAV_FLYOUT_CHILD} child - logical child key (e.g. 'pipeline')
  */
 export async function openNavFlyoutChild(page, child) {
+    const item = await revealNavFlyoutChild(page, child);
+    // The pointer is still over the tile (revealNavFlyoutChild hovered it last), so the flyout stays
+    // open. Force-click the child: a normal click's stability wait gives the
+    // mouseleave close-timer / slide-in animation a window to detach the element
+    // mid-click; force skips that wait and clicks the (already-visible) item
+    // immediately on arrival, before the close timer can fire.
+    await item.click({ force: true });
+}
+
+/**
+ * Hover a left-nav group tile until one of its flyout children is visible, and return that child.
+ * @param {import('@playwright/test').Page} page
+ * @param {keyof typeof NAV_FLYOUT_CHILD} child - logical child key (e.g. 'pipeline')
+ */
+export async function revealNavFlyoutChild(page, child) {
     const entry = NAV_FLYOUT_CHILD[child];
     if (!entry) throw new Error(`Unknown nav flyout child: ${child}`);
     const tile = page.locator(NAV_GROUP_TILE[entry.group]);
@@ -68,12 +84,7 @@ export async function openNavFlyoutChild(page, child) {
         await tile.hover();
         await expect(item).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 30000 });
-    // The pointer is still over the tile (last hover above), so the flyout stays
-    // open. Force-click the child: a normal click's stability wait gives the
-    // mouseleave close-timer / slide-in animation a window to detach the element
-    // mid-click; force skips that wait and clicks the (already-visible) item
-    // immediately on arrival, before the close timer can fire.
-    await item.click({ force: true });
+    return item;
 }
 
 /**
