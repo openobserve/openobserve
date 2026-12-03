@@ -49,6 +49,7 @@ export class LogsPage {
         this.queryButton = "[data-test='logs-search-bar-refresh-btn']";
         this.runQueryButton = "button[data-test='logs-search-bar-refresh-btn']:not([title*='Cancel'])";
         this.queryEditor = '[data-test="logs-search-bar-query-editor"]';
+        this.queryEditorPlaceholder = '[data-test="logs-search-bar-query-placeholder"]';
         // Post UX-revamp: renamed from logs-search-bar-quick-mode-toggle-btn
         this.quickModeToggle = '[data-test="logs-search-bar-menu-quick-mode-toggle-btn"]';
         // FieldListPagination schema-toggle buttons (data-test set per-slot in FieldListPagination.vue).
@@ -3119,6 +3120,47 @@ export class LogsPage {
 
     async typeInQueryEditor(text) {
         return await this.page.keyboard.type(text);
+    }
+
+    // Escape closes the editor's suggestion list, which can cover the field search the user then clicks.
+    async leaveQueryEditor() {
+        await this.page.keyboard.press('Escape');
+        await this.page.locator(this.logSearchIndexListFieldSearchInput).click();
+    }
+
+    // The typewriter types its examples once and rests on the last, so recording must start before navigation.
+    async recordQueryPlaceholder() {
+        await this.page.addInitScript((selector) => {
+            window.__o2PlaceholderTexts = [];
+            window.__o2PlaceholderChangedAt = Date.now();
+            new MutationObserver(() => {
+                const texts = window.__o2PlaceholderTexts;
+                const text = document.querySelector(selector)?.textContent ?? '';
+                if (text === texts[texts.length - 1]) return;
+                texts.push(text);
+                window.__o2PlaceholderChangedAt = Date.now();
+            }).observe(document, { subtree: true, childList: true, characterData: true });
+        }, this.queryEditorPlaceholder);
+    }
+
+    // Waits for the placeholder to change and rest, then returns the examples typed out since the previous call.
+    async takeQueryPlaceholderExamples({ restMs = 3000, timeout = 60000 } = {}) {
+        // restMs exceeds the typewriter's 2s hold, so a still text is the final rest, not a pause between examples.
+        await expect.poll(() => this.page.evaluate((rest) => {
+            const texts = window.__o2PlaceholderTexts ?? [];
+            return texts.length > (window.__o2PlaceholderTaken ?? 0)
+                && Boolean(texts[texts.length - 1]?.trim())
+                && Date.now() - window.__o2PlaceholderChangedAt >= rest;
+        }, restMs), { timeout, message: 'the query placeholder must change, finish typing and rest' }).toBe(true);
+        const texts = await this.page.evaluate(() => {
+            const all = window.__o2PlaceholderTexts;
+            const taken = all.slice(window.__o2PlaceholderTaken ?? 0);
+            window.__o2PlaceholderTaken = all.length;
+            return taken;
+        });
+        const peaks = texts.filter((t, i) => t.trim() && !(texts[i + 1] ?? '').startsWith(t));
+        // An example swapped in whole, without its last keystroke, was shown but not typed.
+        return [...new Set(peaks)].filter((p) => texts.includes(p.slice(0, -1)) && !texts.some((o) => o !== p && o.startsWith(p)));
     }
 
     /**
