@@ -88,9 +88,10 @@ test.describe("assistant composer and context", () => {
 
   test("CTX-01 Tab past a chip popover's last control moves on and stays there", { tag: ["@mock"] }, async ({ page }) => {
     await openOnLogs(page);
-    await mentionStream(page);
-    const stream = assistant.chips().first().locator('[data-test="assistant-context-chip-button"]');
-    await stream.click();
+    // An @ pick stays in the text as a token, so an image is the chip with a popover here.
+    await pasteImages(page, 1);
+    const image = assistant.chips().first().locator('[data-test="assistant-context-chip-button"]');
+    await image.click();
     const popover = page.locator('[data-test="assistant-chip-popover"]');
     await expect(popover).toBeVisible();
     const inPopover = () => page.evaluate(() => !!document.activeElement?.closest("[data-o-popover-content]"));
@@ -104,19 +105,24 @@ test.describe("assistant composer and context", () => {
   test("CTX-02 a refused turn gives back the text, the chips and the images", { tag: ["@mock"] }, async ({ page }) => {
     await openOnLogs(page);
     await mentionStream(page);
-    await expect(assistant.chips()).toHaveCount(1);
+    // The picked stream is a token in the text, not a pill in the tray.
+    const token = assistant.container().locator('[data-test="assistant-mention-token"]');
+    await expect(token).toHaveCount(1);
+    await expect(assistant.chips()).toHaveCount(0);
     await pasteImages(page, 1);
-    await expect(assistant.chips()).toHaveCount(2);
+    await expect(assistant.chips()).toHaveCount(1);
     await expect(assistant.tray().locator('[data-test="assistant-context-more"]')).toHaveCount(0);
-    await assistant.openMore();
-    await expect(assistant.allChips()).toHaveCount(2);
-    await assistant.composer().fill("why is it slow?");
+    // Typed after the token, since replacing the whole text would delete the token and its chip.
+    await assistant.composer().pressSequentially("why is it slow?");
+    const typed = await assistant.composer().inputValue();
+    expect(typed).toMatch(/^@\S+ why is it slow\?$/);
     await page.evaluate(() => (window.__o2mock.next = "turn_limit"));
     await assistant.composer().press("Enter");
     await expect.poll(async () => (await requests(page)).length).toBe(1);
-    await expect(assistant.composer()).toHaveValue("why is it slow?");
+    await expect(assistant.composer()).toHaveValue(typed);
+    await expect(token).toHaveCount(1);
     await assistant.openMore();
-    await expect(assistant.allChips()).toHaveCount(2);
+    await expect(assistant.allChips()).toHaveCount(1);
   });
 
   test("CTX-03 an IME Enter never sends; the Enter after composition sends once", { tag: ["@mock"] }, async ({ page }) => {
