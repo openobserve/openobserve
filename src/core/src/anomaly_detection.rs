@@ -6376,7 +6376,6 @@ mod tests {
                         Some(TemplateKind::Content),
                         Some(vec![Incident]),
                         false,
-                        false,
                     )
                     .await
                     .unwrap_err();
@@ -6398,7 +6397,6 @@ mod tests {
                         Some(TemplateKind::Content),
                         Some(vec![Anomaly, Incident]),
                         false,
-                        false,
                     )
                     .await
                     .unwrap();
@@ -6409,7 +6407,6 @@ mod tests {
                         content("acme", "ops-card", vec![]),
                         None,
                         None,
-                        false,
                         false,
                     )
                     .await
@@ -6503,7 +6500,6 @@ mod tests {
                         None,
                         Some(vec![Incident]),
                         false,
-                        false,
                     )
                     .await
                     .unwrap_err();
@@ -6512,7 +6508,7 @@ mod tests {
                         "{err}"
                     );
 
-                    let err = svc::delete("acme", "ops-card", false).await.unwrap_err();
+                    let err = svc::delete("acme", "ops-card").await.unwrap_err();
                     assert!(
                         matches!(&err, TemplateError::DeleteWithBinding(by)
                             if by.contains("anomaly config 'error rate on web-logs'")),
