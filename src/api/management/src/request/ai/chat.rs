@@ -44,9 +44,10 @@ use {
             },
             client::{
                 CLIENT_ID_HEADER, DEFAULT_AGENT_TYPE, GENERATE_QUERY_AGENT_TYPE, ImageAttachment,
-                QueryRequest, RCA_AGENT_TYPE, SESSION_OWNER_UNAVAILABLE, SRE_CHAT_AGENT_TYPE,
-                TurnPolicy, get_agent_client, is_agent_unreachable, is_session_owner_unavailable,
-                upstream_error_code, upstream_error_status, upstream_retry_after,
+                QueryRequest, RCA_AGENT_TYPE, RelayedCaller, SESSION_OWNER_UNAVAILABLE,
+                SRE_CHAT_AGENT_TYPE, TurnPolicy, get_agent_client, is_agent_unreachable,
+                is_session_owner_unavailable, upstream_error_code, upstream_error_status,
+                upstream_retry_after,
             },
             toolsets::push::{
                 load_agent_tools, load_turn_memory, report_unavailable, unregistered,
@@ -1379,6 +1380,38 @@ fn authenticated_email(headers: &axum::http::HeaderMap) -> Option<&str> {
         .get("user_id")
         .and_then(|v| v.to_str().ok())
         .filter(|email| !email.is_empty())
+}
+
+/// The caller o2-ai may trust beside the secret: the stamped email and its account id.
+#[cfg(feature = "enterprise")]
+fn stamped_caller(
+    headers: &axum::http::HeaderMap,
+    account_id: Option<String>,
+) -> Option<RelayedCaller> {
+    authenticated_email(headers).map(|email| RelayedCaller {
+        email: email.to_string(),
+        id: account_id,
+    })
+}
+
+/// The immutable account id behind an email, which a re-created account with that email lacks.
+#[cfg(feature = "enterprise")]
+async fn account_id(email: Option<&str>) -> Option<String> {
+    openobserve_core::ai_chat::admission::resolve_owner(email?)
+        .await
+        .ok()
+}
+
+/// The credential o2-ai can carry back; a sign-in whose credential stays here is refused.
+#[cfg(feature = "enterprise")]
+async fn forwardable_auth(headers: &axum::http::HeaderMap) -> Result<String, Response> {
+    let auth = openobserve_core::auth::forwardable_auth_from_headers(headers).await;
+    if auth.is_empty() {
+        return Err(error::permission_denied(
+            "This sign-in cannot use the assistant; sign in with your own account",
+        ));
+    }
+    Ok(auth)
 }
 
 /// The body o2-ai gets: `org_id` is the authorized path org, `approved` true only for JSON `true`.
@@ -3389,8 +3422,14 @@ pub async fn confirm_action(
             return refusal;
         }
 
-        // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
+        let auth_str = match forwardable_auth(&parts.headers).await {
+            Ok(auth) => auth,
+            Err(resp) => return resp,
+        };
+        let relayed = stamped_caller(
+            &parts.headers,
+            account_id(authenticated_email(&parts.headers)).await,
+        );
 
         let caller = authenticated_email(&parts.headers).unwrap_or_default();
         let deciding = deciding_card(&body_bytes, &session_id);
@@ -3414,12 +3453,7 @@ pub async fn confirm_action(
         // The client routes the confirm to the replica holding the paused turn.
         let sent = tokio::time::timeout(
             CONFIRM_RELAY_TIMEOUT,
-            client.confirm_action(
-                &session_id,
-                forward_bytes,
-                &auth_str,
-                authenticated_email(&parts.headers),
-            ),
+            client.confirm_action(&session_id, forward_bytes, &auth_str, relayed.as_ref()),
         )
         .await;
         match sent {
@@ -3633,15 +3667,16 @@ pub async fn steer(
             // o2-ai refuses it if another turn started before the relay reached it.
             turn_id: Some(turn_id),
         };
-        let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
+        let auth = match forwardable_auth(&parts.headers).await {
+            Ok(auth) => auth,
+            Err(resp) => return resp,
+        };
+        let caller = stamped_caller(
+            &parts.headers,
+            account_id(authenticated_email(&parts.headers)).await,
+        );
         let result = client
-            .steer_session(
-                &session_id,
-                &org_id,
-                &auth,
-                &relay,
-                authenticated_email(&parts.headers),
-            )
+            .steer_session(&session_id, &org_id, &auth, &relay, caller.as_ref())
             .await;
         steer_response(relay.steer_id, result)
     }
@@ -3718,9 +3753,10 @@ async fn chat_turn(
             return ai_authorization_error_response(error);
         }
 
-        // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
-        // Auth header is passed directly to agent - no need to extract user_token
+        let auth_str = match forwardable_auth(&parts.headers).await {
+            Ok(auth) => auth,
+            Err(resp) => return resp,
+        };
 
         // Get global agent client singleton
         let client = match get_agent_client() {
@@ -3888,7 +3924,11 @@ async fn chat_turn(
                 query_req,
                 &auth_str,
                 headers_to_forward,
-                authenticated_email(&parts.headers),
+                stamped_caller(
+                    &parts.headers,
+                    account_id(authenticated_email(&parts.headers)).await,
+                )
+                .as_ref(),
             )
             .await
         {
@@ -4161,8 +4201,15 @@ async fn stream_turn(
             }
         };
 
-        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
-        // Auth header is passed directly to agent - no need to extract user_token
+        let auth_str = match forwardable_auth(&parts.headers).await {
+            Ok(auth) => auth,
+            Err(resp) => {
+                audit
+                    .report(StatusCode::FORBIDDEN, Some("Sign-in cannot be forwarded"))
+                    .await;
+                return resp;
+            }
+        };
         let replaces_turn_id = prompt_body.replaces_turn_id.clone();
 
         // Transform PromptRequest -> QueryRequest
@@ -4463,6 +4510,10 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         settings.retention_days,
         settings.max_event_bytes,
     );
+    let caller = (!user_id.is_empty()).then(|| RelayedCaller {
+        email: user_id.clone(),
+        id: Some(owner.clone()),
+    });
     let identity = TurnIdentity {
         org_id,
         session_id,
@@ -4488,7 +4539,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
             request: query_req,
             auth_header: auth,
             forward_headers,
-            caller_email: Some(user_id.clone()).filter(|email| !email.is_empty()),
+            caller,
             client,
             store,
             lease,
@@ -4664,6 +4715,13 @@ async fn direct_turn(turn: StreamTurn) -> Response {
         }
         None => tools.load_into(&org_id, &mut query).await,
     }
+    let caller = match user_id.as_str() {
+        "" => None,
+        email => Some(RelayedCaller {
+            email: email.to_string(),
+            id: account_id(Some(email)).await,
+        }),
+    };
     // The upstream accepts before headers or usage go out, so startup errors keep statuses.
     let response = match client
         .query_stream_with_headers(
@@ -4671,7 +4729,7 @@ async fn direct_turn(turn: StreamTurn) -> Response {
             query,
             &auth,
             forward_headers.as_ref(),
-            Some(user_id.as_str()).filter(|email| !email.is_empty()),
+            caller.as_ref(),
         )
         .await
     {
@@ -7185,19 +7243,148 @@ mod tests {
     }
 
     #[test]
-    fn every_relay_to_o2_ai_forwards_the_native_session_bearer() {
-        // `forwardable_auth_table` (core auth.rs) proves this form is `Bearer o2sess_<id>`.
+    fn no_relay_resolves_credentials_without_rewriting_them() {
         let source = include_str!("chat.rs");
         let production = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
         assert!(!production.contains("extract_auth_str_from_headers"));
-        let handoff = include_str!("handoff.rs");
-        let handoff = &handoff[..handoff.find("#[cfg(test)]\nmod tests").unwrap()];
-        assert!(!handoff.contains("extract_auth_str_from_headers"));
-        assert!(handoff.contains("forwardable_auth_from_headers(in_req.headers())"));
-        let start = production.find("pub async fn steer(").unwrap();
-        let steer = &production[start..start + production[start..].find("\n}\n").unwrap()];
-        assert!(steer.contains("forwardable_auth_from_headers(&parts.headers)"));
-        assert!(steer.contains("authenticated_email(&parts.headers)"));
+    }
+
+    /// A stand-in o2-ai that records the headers of every request it answers.
+    #[cfg(feature = "enterprise")]
+    async fn recording_o2ai() -> (String, Arc<std::sync::Mutex<Vec<axum::http::HeaderMap>>>) {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
+            let log = log.clone();
+            async move {
+                log.lock().unwrap().push(headers);
+                (
+                    [("content-type", "application/json")],
+                    r#"{"response":"ok","history":[],"compacted":false}"#,
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}"), seen)
+    }
+
+    /// A request as the auth middleware hands it on, with forged identity headers from the client.
+    #[cfg(feature = "enterprise")]
+    fn signed_in(authorization: &str) -> axum::http::HeaderMap {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("authorization", authorization.parse().unwrap());
+        headers.insert("user_id", "alice@acme.io".parse().unwrap());
+        headers.insert("x-o2-caller-email", "mallory@evil.io".parse().unwrap());
+        headers.insert("x-o2-caller-id", "mallory-id".parse().unwrap());
+        headers
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn header_values<'a>(headers: &'a axum::http::HeaderMap, name: &str) -> Vec<&'a str> {
+        headers
+            .get_all(name)
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect()
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn every_relay_sends_the_session_bearer_and_only_the_stamped_caller() {
+        let live = config::utils::time::now_micros() + 3_600_000_000;
+        let now = config::utils::time::now_micros();
+        db::session::cache_session("relay-native", "Native alice@acme.io", live, now);
+        let (base, seen) = recording_o2ai().await;
+        let client = o2_enterprise::enterprise::ai::client::AiAgentClient::new(&base, false)
+            .unwrap()
+            .with_internal_secret("s3cret");
+        let headers = signed_in("Bearer o2sess_relay-native");
+        let auth = forwardable_auth(&headers).await.unwrap();
+        let caller = stamped_caller(&headers, Some("acct-alice".to_string()));
+        let sid = "6f9619ff-8b86-4d01-b42d-00c04fc964ff";
+
+        client
+            .confirm_action(sid, b"{}".to_vec(), &auth, caller.as_ref())
+            .await
+            .unwrap();
+        let relay = o2_enterprise::enterprise::ai::client::SteerRelay {
+            steer_id: "stg_1".to_string(),
+            text: "look".to_string(),
+            turn_id: None,
+        };
+        client
+            .steer_session(sid, "acme", &auth, &relay, caller.as_ref())
+            .await;
+        let direct = QueryRequest::new("hi".to_string(), serde_json::json!({"org_id": "acme"}));
+        client
+            .query_stream_with_headers(DEFAULT_AGENT_TYPE, direct, &auth, None, caller.as_ref())
+            .await
+            .unwrap();
+        client
+            .cancel_session_as_caller(sid, "acme", &auth)
+            .await
+            .unwrap();
+
+        let seen = seen.lock().unwrap().clone();
+        let [confirm, steer, turn, stop] = seen.as_slice() else {
+            panic!("expected four relays, got {}", seen.len());
+        };
+        // (relay, internal secret, capability-gated secret, caller relayed)
+        for (sent, secret, relayed_secret, relays_caller) in [
+            (confirm, false, true, true),
+            (steer, true, false, true),
+            (turn, false, false, false),
+            (stop, false, false, false),
+        ] {
+            assert_eq!(
+                header_values(sent, "authorization"),
+                ["Bearer o2sess_relay-native"]
+            );
+            let want = |on: bool, value: &'static str| if on { vec![value] } else { vec![] };
+            assert_eq!(
+                header_values(sent, "x-o2-internal-secret"),
+                want(secret, "s3cret")
+            );
+            assert_eq!(
+                header_values(sent, "x-o2-relayed-caller-v1"),
+                want(relayed_secret, "s3cret")
+            );
+            assert_eq!(
+                header_values(sent, "x-o2-caller-email"),
+                want(relays_caller, "alice@acme.io")
+            );
+            assert_eq!(
+                header_values(sent, "x-o2-caller-id"),
+                want(relays_caller, "acct-alice")
+            );
+            for (_, value) in sent {
+                let value = value.to_str().unwrap();
+                assert!(
+                    !value.contains("Session::") && !value.contains("mallory"),
+                    "{value}"
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_sign_in_whose_credential_stays_here_is_refused_before_any_relay() {
+        let live = config::utils::time::now_micros() + 3_600_000_000;
+        let now = config::utils::time::now_micros();
+        db::session::cache_session("relay-assumed", "Basic c2FAYWNtZS5pbzpwdw==", live, now);
+        for authorization in [
+            "session relay-assumed",
+            "Bearer o2sess_relay-assumed",
+            "Session::relay-assumed::Basic c2FAYWNtZS5pbzpwdw==",
+        ] {
+            let Err(refused) = forwardable_auth(&signed_in(authorization)).await else {
+                panic!("{authorization} must not be forwarded");
+            };
+            assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{authorization}");
+        }
     }
 
     #[cfg(feature = "enterprise")]

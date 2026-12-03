@@ -27,7 +27,9 @@ use common::meta::organization::OrgAiSettings;
 use config::utils::redact::redact_secrets;
 use infra::table::ai_chat_turns;
 use o2_enterprise::enterprise::{
-    ai::client::{HANDOFF_AGENT_TYPE, QueryRequest, get_agent_client},
+    ai::client::{
+        AiAgentClient, HANDOFF_AGENT_TYPE, QueryRequest, QueryResponse, get_agent_client,
+    },
     common::config::get_config as get_o2_config,
 };
 use openobserve_core::ai_chat::{
@@ -74,12 +76,11 @@ pub struct HandoffSummaryResponse {
     pub truncated: bool,
 }
 
-/// Who a summary is for and the credentials its model call runs under.
+/// Who a summary is for; its model call carries no user credential.
 struct Summary<'a> {
     org_id: &'a str,
     session_id: &'a str,
     user_email: &'a str,
-    auth: &'a str,
 }
 
 impl Summary<'_> {
@@ -101,8 +102,7 @@ impl Summary<'_> {
         charge.charge().await.map_err(IntoResponse::into_response)?;
         let request = summary_request(transcript, self.org_id);
         let headers = trace_headers(&trace_id);
-        let call =
-            client.query_with_headers(HANDOFF_AGENT_TYPE, request, self.auth, Some(&headers), None);
+        let call = ask_summary_agent(&client, request, &headers);
         let reply = match tokio::time::timeout(SUMMARY_TIMEOUT, call).await {
             Ok(Ok(reply)) => reply,
             Ok(Err(e)) => {
@@ -185,7 +185,6 @@ pub async fn handoff_summary(
         Ok(owner) => owner,
         Err(e) => return admit_error_response(e),
     };
-    let auth = openobserve_core::auth::forwardable_auth_from_headers(in_req.headers()).await;
     let req = match read_request(in_req).await {
         Ok(req) => req,
         Err(resp) => return resp,
@@ -233,7 +232,6 @@ pub async fn handoff_summary(
         org_id: &org_id,
         session_id: &row.session_id,
         user_email: &user_email,
-        auth: &auth,
     };
     match summary.ask(transcript.text).await {
         Ok(text) => Json(HandoffSummaryResponse {
@@ -245,6 +243,17 @@ pub async fn handoff_summary(
         .into_response(),
         Err(resp) => resp,
     }
+}
+
+/// The summary agent has no tools, so it is sent no user credential: the internal secret suffices.
+async fn ask_summary_agent(
+    client: &AiAgentClient,
+    request: QueryRequest,
+    headers: &HashMap<String, String>,
+) -> anyhow::Result<QueryResponse> {
+    client
+        .query_with_headers(HANDOFF_AGENT_TYPE, request, "", Some(headers), None)
+        .await
 }
 
 /// The assistant must be on, reachable and configured for this org before anything is charged.
@@ -439,5 +448,38 @@ mod tests {
             ("00", trace_id.as_str(), "01")
         );
         assert_eq!(parts[2].len(), 16);
+    }
+
+    #[tokio::test]
+    async fn the_summary_call_carries_no_user_credential() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
+            let log = log.clone();
+            async move {
+                log.lock().unwrap().push(headers);
+                (
+                    [("content-type", "application/json")],
+                    r#"{"response":"ok","history":[],"compacted":false}"#,
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = AiAgentClient::new(&base, false)
+            .unwrap()
+            .with_internal_secret("s3cret");
+        let request = summary_request("transcript".to_string(), "acme");
+        ask_summary_agent(&client, request, &trace_headers("t1"))
+            .await
+            .unwrap();
+        let seen = seen.lock().unwrap();
+        let [sent] = seen.as_slice() else {
+            panic!("expected one summary call");
+        };
+        assert!(sent.get("authorization").is_none());
+        assert!(sent.get("x-o2-caller-email").is_none());
+        assert_eq!(sent["x-o2-internal-secret"], "s3cret");
     }
 }

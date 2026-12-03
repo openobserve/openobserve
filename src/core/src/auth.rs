@@ -681,10 +681,12 @@ pub async fn extract_auth_str_from_headers(headers: &HeaderMap) -> String {
 }
 
 /// What a request's credentials resolve to, rewritten so the assistant service can carry it back.
+/// Empty for any other resolved session: its inner credential never leaves OpenObserve.
 pub async fn forwardable_auth_from_headers(headers: &HeaderMap) -> String {
     let auth = extract_auth_str_from_headers(headers).await;
     match native_session(&auth) {
         Some((session_id, _)) => format!("Bearer {NATIVE_SESSION_BEARER_PREFIX}{session_id}"),
+        None if auth.starts_with(SESSION_AUTH_MARKER) => String::new(),
         None => auth,
     }
 }
@@ -1511,6 +1513,53 @@ mod tests {
                 user,
                 "{value}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn no_resolved_session_forwards_its_inner_credential() {
+        let live = config::utils::time::now_micros() + 3_600_000_000;
+        // Every kind of row a session can hold: native, assumed service account, stored bearer,
+        // raw.
+        let sessions = [
+            ("fwd-kind-native", "Native kind@example.com"),
+            ("fwd-kind-assumed", "Basic c2FAYWNtZS5pbzpzZWNyZXQ="),
+            ("fwd-kind-bearer", "Bearer inner.idp.token"),
+            ("fwd-kind-raw", "eyJraw.jwt.sig"),
+        ];
+        for (id, token) in sessions {
+            crate::db::session::cache_session(id, token, live, config::utils::time::now_micros());
+        }
+        for (id, token) in sessions {
+            let tokens = format!(r#"{{"access_token":"session {id}","refresh_token":""}}"#);
+            let cookie = format!("auth_tokens={}", config::utils::base64::encode(&tokens));
+            let requests = [
+                (http::header::COOKIE, cookie),
+                (http::header::AUTHORIZATION, format!("session {id}")),
+                (http::header::AUTHORIZATION, format!("Bearer o2sess_{id}")),
+            ];
+            for (name, value) in requests {
+                let mut headers = HeaderMap::new();
+                headers.insert(name, value.parse().unwrap());
+                let forwarded = forwardable_auth_from_headers(&headers).await;
+                assert!(
+                    !forwarded.contains(SESSION_AUTH_MARKER),
+                    "{value}: {forwarded}"
+                );
+                assert!(!forwarded.contains("Basic"), "{value}: {forwarded}");
+                assert!(
+                    !forwarded.contains("inner.idp.token"),
+                    "{value}: {forwarded}"
+                );
+                let native = token.starts_with(crate::session::NATIVE_SESSION_PREFIX);
+                let raw = token.starts_with("eyJ") && !value.contains("o2sess_");
+                let expected = match (native, raw) {
+                    (true, _) => format!("Bearer o2sess_{id}"),
+                    (_, true) => format!("Bearer {token}"),
+                    _ => String::new(),
+                };
+                assert_eq!(forwarded, expected, "{value}");
+            }
         }
     }
 }
