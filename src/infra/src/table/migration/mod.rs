@@ -326,6 +326,7 @@ mod m20261231_000004_create_oncall_push_devices;
 mod m20261231_000005_create_mobile_pairing_codes;
 mod m20261231_000006_create_mobile_sessions;
 mod m20261231_000007_add_mobile_sessions_prev_refresh_index;
+mod m20261231_000008_create_push_relay_registration;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1091,6 +1092,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000005_create_mobile_pairing_codes::Migration),
             Box::new(m20261231_000006_create_mobile_sessions::Migration),
             Box::new(m20261231_000007_add_mobile_sessions_prev_refresh_index::Migration),
+            Box::new(m20261231_000008_create_push_relay_registration::Migration),
         ]
     }
 }
@@ -1272,6 +1274,7 @@ mod tests {
             192,
             "m20261231_000007_add_mobile_sessions_prev_refresh_index",
         ),
+        (193, "m20261231_000008_create_push_relay_registration"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
