@@ -22911,6 +22911,10 @@
     "openCalibrationDesc": "عرض عمليات التشغيل والنتائج التي يمكنك الوصول إليها",
     "protectedStreamInternal": "لا يمكن البحث عن السجلات الداخلية هنا",
     "protectedStreamInternalDesc": "يحتوي هذا التدفق على سجلات تحتفظ بها OpenObserve لاستخدامها الخاص، لذا يستبعدها البحث.",
+    "protectedStreamAutoResolve": "لا يمكن البحث عن تشغيلات AutoResolve هنا",
+    "protectedStreamAutoResolveDesc": "تظهر في صفحة تشغيلات AutoResolve، لمن لديهم إذن AutoResolve.",
+    "openAutoResolveRuns": "فتح تشغيلات AutoResolve",
+    "openAutoResolveRunsDesc": "اطّلع على التشغيلات وخططها والتغييرات التي أجرتها",
     "generic": "خطأ في الاستعلام",
     "genericDesc": "حدث خطأ أثناء معالجة استعلامك.",
     "configureResource": "تكوين التدفق",
@@ -22943,11 +22947,7 @@
       "notANumber": "{value} نص، لكن الحقل الذي يُقارن به يحتوي على أرقام. استخدم رقمًا بدون علامات اقتباس.",
       "functionArgs": "القيم المُمررة إلى {name} لا تطابق ما تقبله الدالة. تحقق من عدد القيم وأنواعها.",
       "notGrouped": "تم اختيار {name} دون تجميعه أو تلخيصه. أضفه إلى {groupBy} أو احذفه من الأعمدة المختارة."
-    },
-    "protectedStreamAutoResolve": "لا يمكن البحث عن تشغيلات AutoResolve هنا",
-    "protectedStreamAutoResolveDesc": "تظهر في صفحة تشغيلات AutoResolve، لمن لديهم إذن AutoResolve.",
-    "openAutoResolveRuns": "فتح تشغيلات AutoResolve",
-    "openAutoResolveRunsDesc": "اطّلع على التشغيلات وخططها والتغييرات التي أجرتها"
+    }
   },
   "dataAge": {
     "updated": "تم التحديث {time}",
@@ -35784,12 +35784,12 @@
       "connectionsLabel": "MCPs التي يمكن لهذا التشغيل استخدامها"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP هي مجموعة أدوات تربط AutoResolve بنظام، مثل عنقود أو مضيف شيفرة، لتتمكن من قراءته وإجراء تغييرات عليه.",
+      "docs": "كيف تعمل مجموعات الأدوات",
       "chooseOne": "اختر MCP واحدًا على الأقل.",
       "upTo": "بحد أقصى {mcps}",
       "noneYouCanUse": "لا توجد MCPs يمكنك استخدامها. اطلب من مسؤول الوصول في IAM › الأدوار.",
-      "noneYet": "لا تحتوي هذه المؤسسة على أي MCPs بعد. أضف واحدًا في الإعدادات › أدوات الذكاء الاصطناعي أولًا.",
-      "whatIsMcp": "MCP هي مجموعة أدوات تربط AutoResolve بنظام، مثل عنقود أو مضيف شيفرة، لتتمكن من قراءته وإجراء تغييرات عليه.",
-      "docs": "كيف تعمل مجموعات الأدوات"
+      "noneYet": "لا تحتوي هذه المؤسسة على أي MCPs بعد. أضف واحدًا في الإعدادات › أدوات الذكاء الاصطناعي أولًا."
     },
     "runs": {
       "regionNote": "تنتمي عمليات التشغيل و AutoResolves المحفوظة إلى المنطقة التي أُنشئت فيها.",
@@ -35926,6 +35926,7 @@
         "canApprove": "يمكنه الموافقة",
         "option": "الخيار",
         "approval": "الموافقة",
+        "declinedBy": "رفضه",
         "check": "الفحص",
         "outcome": "النتيجة",
         "notChosen": "لم يتم اختياره بعد",
@@ -35946,8 +35947,7 @@
         "checkDidNotRun": "لم يتم تشغيله",
         "notKnown": "غير معروف بعد",
         "evidenceNote": "يُحتفظ بكل استدعاء كدليل، مع وسائطه ونتيجته.",
-        "notInAutoResolve": "غير موجود في AutoResolve هذا: {mcps}",
-        "declinedBy": "رفضه"
+        "notInAutoResolve": "غير موجود في AutoResolve هذا: {mcps}"
       }
     },
     "approval": {
@@ -35963,6 +35963,8 @@
       "missingCapability": "لا يمكن لأي من MCPs الخاصة بهذا التشغيل تنفيذ ذلك: {capability}",
       "inFull": "{title} بالكامل",
       "changes": "الموافقة على التشغيلات تُجري {count} تغيير عبر {mcps}. | الموافقة على التشغيلات تُجري {count} تغييرات عبر {mcps}.",
+      "changesProduction": "يغيّر بيئة الإنتاج: {tools} عبر {mcps}",
+      "aiWritten": "مكتوب بواسطة الذكاء الاصطناعي. تحقق من الأدلة والاستدعاء الدقيق قبل الموافقة.",
       "canApprove": "المخوّلون بالموافقة: {names}",
       "lapsesAt": "ينتهي عند {time}",
       "lapsesOn": "ينتهي {time}",
@@ -35993,8 +35995,6 @@
       "correctPlan": "صحّح هذه الخطة",
       "partialFix": "إصلاح جزئي",
       "partialFixLeaves": "يترك دون إنجاز: {text}",
-      "changesProduction": "يغيّر بيئة الإنتاج: {tools} عبر {mcps}",
-      "aiWritten": "مكتوب بواسطة الذكاء الاصطناعي. تحقق من الأدلة والاستدعاء الدقيق قبل الموافقة.",
       "makesWorse": "يزيد الأمور سوءًا",
       "makesWorseExpected": "متوقع أن يزيد الأمور سوءًا: {text}"
     },

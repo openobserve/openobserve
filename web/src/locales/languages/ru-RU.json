@@ -22911,6 +22911,10 @@
     "openCalibrationDesc": "Просмотрите доступные вам запуски и результаты.",
     "protectedStreamInternal": "Внутренние записи нельзя искать здесь",
     "protectedStreamInternalDesc": "Этот поток содержит записи, которые OpenObserve хранит для собственного использования, поэтому поиск его не включает.",
+    "protectedStreamAutoResolve": "Запуски AutoResolve нельзя искать здесь",
+    "protectedStreamAutoResolveDesc": "Они отображаются на странице запусков AutoResolve для пользователей с разрешением AutoResolve.",
+    "openAutoResolveRuns": "Открыть запуски AutoResolve",
+    "openAutoResolveRunsDesc": "Просмотрите запуски, их планы и внесённые изменения",
     "generic": "Ошибка запроса",
     "genericDesc": "При обработке вашего запроса произошла ошибка.",
     "configureResource": "Настроить поток",
@@ -22943,11 +22947,7 @@
       "notANumber": "{value} — это текст, а поле, с которым идёт сравнение, содержит числа. Укажите число без кавычек.",
       "functionArgs": "Значения, переданные в {name}, не подходят этой функции. Проверьте количество значений и их типы.",
       "notGrouped": "{name} выбрано без группировки и агрегации. Добавьте его в {groupBy} или уберите из выбранных столбцов."
-    },
-    "protectedStreamAutoResolve": "Запуски AutoResolve нельзя искать здесь",
-    "protectedStreamAutoResolveDesc": "Они отображаются на странице запусков AutoResolve для пользователей с разрешением AutoResolve.",
-    "openAutoResolveRuns": "Открыть запуски AutoResolve",
-    "openAutoResolveRunsDesc": "Просмотрите запуски, их планы и внесённые изменения"
+    }
   },
   "dataAge": {
     "updated": "Обновлено {time}",
@@ -35784,12 +35784,12 @@
       "connectionsLabel": "MCP, которые может использовать этот запуск"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP — это набор инструментов, который подключает AutoResolve к системе (например, к кластеру или хосту кода), чтобы AutoResolve мог читать её и вносить изменения.",
+      "docs": "Как работают наборы инструментов",
       "chooseOne": "Выберите хотя бы один MCP.",
       "upTo": "До {mcps}",
       "noneYouCanUse": "Нет доступных вам MCP. Запросите доступ у администратора в IAM › Роли.",
-      "noneYet": "В этой организации ещё нет MCP. Сначала добавьте его в Настройки › AI Toolsets.",
-      "whatIsMcp": "MCP — это набор инструментов, который подключает AutoResolve к системе (например, к кластеру или хосту кода), чтобы AutoResolve мог читать её и вносить изменения.",
-      "docs": "Как работают наборы инструментов"
+      "noneYet": "В этой организации ещё нет MCP. Сначала добавьте его в Настройки › AI Toolsets."
     },
     "runs": {
       "regionNote": "Запуски и сохранённые AutoResolve принадлежат региону, в котором они созданы.",
@@ -35926,6 +35926,7 @@
         "canApprove": "Может одобрять",
         "option": "Вариант",
         "approval": "Одобрение",
+        "declinedBy": "Кем отклонено",
         "check": "Проверка",
         "outcome": "Результат",
         "notChosen": "Ещё не выбран",
@@ -35946,8 +35947,7 @@
         "checkDidNotRun": "Не запускалось",
         "notKnown": "Пока неизвестно",
         "evidenceNote": "Каждый вызов сохраняется как доказательство — с аргументами и результатом.",
-        "notInAutoResolve": "Нет в этом AutoResolve: {mcps}",
-        "declinedBy": "Кем отклонено"
+        "notInAutoResolve": "Нет в этом AutoResolve: {mcps}"
       }
     },
     "approval": {
@@ -35963,6 +35963,8 @@
       "missingCapability": "Ни один из MCP этого запуска не может это выполнить: {capability}",
       "inFull": "{title} полностью",
       "changes": "При одобрении запусков будет внесено {count} изменение через {mcps}. | При одобрении запусков будет внесено {count} изменений через {mcps}.",
+      "changesProduction": "Вносит изменения в продакшен: {tools} через {mcps}",
+      "aiWritten": "Написано ИИ. Перед одобрением проверьте подтверждающие данные и точный вызов.",
       "canApprove": "Могут одобрить: {names}",
       "lapsesAt": "Истекает в {time}",
       "lapsesOn": "Истекает {time}",
@@ -35993,8 +35995,6 @@
       "correctPlan": "Исправить этот план",
       "partialFix": "Частичное исправление",
       "partialFixLeaves": "Остаётся невыполненным: {text}",
-      "changesProduction": "Вносит изменения в продакшен: {tools} через {mcps}",
-      "aiWritten": "Написано ИИ. Перед одобрением проверьте подтверждающие данные и точный вызов.",
       "makesWorse": "Ухудшает ситуацию",
       "makesWorseExpected": "Ожидается, что станет хуже: {text}"
     },

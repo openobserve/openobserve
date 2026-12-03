@@ -22909,6 +22909,10 @@
     "openCalibrationDesc": "ดูการทำงานและข้อค้นพบที่คุณมีสิทธิ์เข้าถึง",
     "protectedStreamInternal": "ไม่สามารถค้นหาบันทึกภายในได้ที่นี่",
     "protectedStreamInternalDesc": "สตรีมนี้เก็บบันทึกที่ OpenObserve เก็บไว้เพื่อการใช้งานของตนเอง การค้นหาจึงไม่รวมสตรีมนี้ไว้",
+    "protectedStreamAutoResolve": "ไม่สามารถค้นหาการทำงานของ AutoResolve ที่นี่ได้",
+    "protectedStreamAutoResolveDesc": "จะแสดงให้ผู้ที่มีสิทธิ์ AutoResolve เห็นบนหน้า AutoResolve Runs.",
+    "openAutoResolveRuns": "เปิดรายการการทำงานของ AutoResolve",
+    "openAutoResolveRunsDesc": "ดูรายการการทำงาน แผนงาน และการเปลี่ยนแปลงที่เกิดขึ้น",
     "generic": "Query error",
     "genericDesc": "An error occurred while processing your query.",
     "configureResource": "Configure stream",
@@ -22941,11 +22945,7 @@
       "notANumber": "{value} เป็นข้อความ แต่ฟิลด์ที่นำมาเปรียบเทียบเก็บตัวเลข โปรดใช้ตัวเลขโดยไม่ใส่เครื่องหมายคำพูด",
       "functionArgs": "ค่าที่ส่งให้ {name} ไม่ตรงกับสิ่งที่ฟังก์ชันยอมรับ โปรดตรวจสอบจำนวนค่าและชนิดของค่า",
       "notGrouped": "{name} ถูกเลือกโดยไม่ได้จัดกลุ่มหรือรวมค่า โปรดเพิ่มลงใน {groupBy} หรือนำออกจากคอลัมน์ที่เลือก"
-    },
-    "protectedStreamAutoResolve": "ไม่สามารถค้นหาการทำงานของ AutoResolve ที่นี่ได้",
-    "protectedStreamAutoResolveDesc": "จะแสดงให้ผู้ที่มีสิทธิ์ AutoResolve เห็นบนหน้า AutoResolve Runs.",
-    "openAutoResolveRuns": "เปิดรายการการทำงานของ AutoResolve",
-    "openAutoResolveRunsDesc": "ดูรายการการทำงาน แผนงาน และการเปลี่ยนแปลงที่เกิดขึ้น"
+    }
   },
   "dataAge": {
     "updated": "อัปเดตเมื่อ {time}",
@@ -35782,12 +35782,12 @@
       "connectionsLabel": "MCP ที่การทำงานนี้ใช้ได้"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP คือชุดเครื่องมือที่เชื่อมต่อ AutoResolve เข้ากับระบบ เช่น คลัสเตอร์หรือบริการโฮสต์โค้ด เพื่อให้สามารถอ่านข้อมูลและทำการเปลี่ยนแปลงได้.",
+      "docs": "การทำงานของชุดเครื่องมือ",
       "chooseOne": "เลือก MCP อย่างน้อยหนึ่งรายการ",
       "upTo": "สูงสุด {mcps}",
       "noneYouCanUse": "ไม่มี MCP ที่คุณใช้งานได้ โปรดขอสิทธิ์การเข้าถึงจากผู้ดูแลระบบใน การจัดการสิทธิ์ (IAM) › บทบาท",
-      "noneYet": "องค์กรนี้ยังไม่มี MCP โปรดเพิ่ม MCP ใน การตั้งค่า › ชุดเครื่องมือ AI ก่อน",
-      "whatIsMcp": "MCP คือชุดเครื่องมือที่เชื่อมต่อ AutoResolve เข้ากับระบบ เช่น คลัสเตอร์หรือบริการโฮสต์โค้ด เพื่อให้สามารถอ่านข้อมูลและทำการเปลี่ยนแปลงได้.",
-      "docs": "การทำงานของชุดเครื่องมือ"
+      "noneYet": "องค์กรนี้ยังไม่มี MCP โปรดเพิ่ม MCP ใน การตั้งค่า › ชุดเครื่องมือ AI ก่อน"
     },
     "runs": {
       "regionNote": "การทำงานและ AutoResolve ที่บันทึกไว้จะผูกกับภูมิภาคที่สร้างขึ้น",
@@ -35924,6 +35924,7 @@
         "canApprove": "อนุมัติได้",
         "option": "ตัวเลือก",
         "approval": "การอนุมัติ",
+        "declinedBy": "ปฏิเสธโดย",
         "check": "การตรวจสอบ",
         "outcome": "ผลลัพธ์",
         "notChosen": "ยังไม่ได้เลือก",
@@ -35944,8 +35945,7 @@
         "checkDidNotRun": "ไม่ได้รัน",
         "notKnown": "ยังไม่ทราบ",
         "evidenceNote": "ทุกการเรียกจะถูกเก็บเป็นหลักฐาน พร้อมอาร์กิวเมนต์และผลลัพธ์",
-        "notInAutoResolve": "ไม่อยู่ใน AutoResolve นี้: {mcps}",
-        "declinedBy": "ปฏิเสธโดย"
+        "notInAutoResolve": "ไม่อยู่ใน AutoResolve นี้: {mcps}"
       }
     },
     "approval": {
@@ -35961,6 +35961,8 @@
       "missingCapability": "ไม่มี MCP ใดของการทำงานนี้ที่สามารถทำสิ่งนี้ได้: {capability}",
       "inFull": "{title} ฉบับเต็ม",
       "changes": "การอนุมัติจะดำเนินการเปลี่ยนแปลง {count} รายการผ่าน {mcps}. | การอนุมัติจะดำเนินการเปลี่ยนแปลง {count} รายการผ่าน {mcps}.",
+      "changesProduction": "จะเปลี่ยนแปลงโปรดักชัน: {tools} ผ่าน {mcps}",
+      "aiWritten": "เขียนโดย AI. ตรวจสอบหลักฐานและรายละเอียดการเรียกใช้งานที่แน่ชัดก่อนอนุมัติ.",
       "canApprove": "อนุมัติได้: {names}",
       "lapsesAt": "หมดอายุเมื่อ {time}",
       "lapsesOn": "หมดอายุ {time}",
@@ -35991,8 +35993,6 @@
       "correctPlan": "แก้ไขแผนนี้",
       "partialFix": "การแก้ไขบางส่วน",
       "partialFixLeaves": "สิ่งที่ยังไม่ได้ทำ: {text}",
-      "changesProduction": "จะเปลี่ยนแปลงโปรดักชัน: {tools} ผ่าน {mcps}",
-      "aiWritten": "เขียนโดย AI. ตรวจสอบหลักฐานและรายละเอียดการเรียกใช้งานที่แน่ชัดก่อนอนุมัติ.",
       "makesWorse": "ทำให้แย่ลง",
       "makesWorseExpected": "คาดว่าจะทำให้แย่ลง: {text}"
     },

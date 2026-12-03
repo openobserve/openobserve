@@ -22911,6 +22911,10 @@
     "openCalibrationDesc": "Ver as execuções e as constatações a que tem acesso",
     "protectedStreamInternal": "Os registos internos não podem ser pesquisados aqui",
     "protectedStreamInternalDesc": "Este stream contém registos que o OpenObserve mantém para uso próprio, pelo que a pesquisa o exclui.",
+    "protectedStreamAutoResolve": "As execuções do AutoResolve não podem ser pesquisadas aqui",
+    "protectedStreamAutoResolveDesc": "São apresentadas na página Execuções do AutoResolve, para pessoas com a permissão AutoResolve.",
+    "openAutoResolveRuns": "Abrir execuções do AutoResolve",
+    "openAutoResolveRunsDesc": "Ver as execuções, os respetivos planos e as alterações que fizeram",
     "generic": "Erro de consulta",
     "genericDesc": "Ocorreu um erro ao processar a sua consulta.",
     "configureResource": "Configurar stream",
@@ -22943,11 +22947,7 @@
       "notANumber": "{value} é texto, mas o campo com que é comparado contém números. Use um número sem aspas.",
       "functionArgs": "Os valores passados a {name} não correspondem ao que a função aceita. Verifique quantos valores aceita e os seus tipos.",
       "notGrouped": "{name} está selecionado sem ser agrupado nem agregado. Adicione-o a {groupBy} ou remova-o das colunas selecionadas."
-    },
-    "protectedStreamAutoResolve": "As execuções do AutoResolve não podem ser pesquisadas aqui",
-    "protectedStreamAutoResolveDesc": "São apresentadas na página Execuções do AutoResolve, para pessoas com a permissão AutoResolve.",
-    "openAutoResolveRuns": "Abrir execuções do AutoResolve",
-    "openAutoResolveRunsDesc": "Ver as execuções, os respetivos planos e as alterações que fizeram"
+    }
   },
   "dataAge": {
     "updated": "Atualizado {time}",
@@ -35784,12 +35784,12 @@
       "connectionsLabel": "MCPs que esta execução pode utilizar"
     },
     "connectionPicker": {
+      "whatIsMcp": "Um MCP é um conjunto de ferramentas que liga o AutoResolve a um sistema, como um cluster ou um serviço de alojamento de código, para que o possa ler e fazer alterações.",
+      "docs": "Como funcionam os conjuntos de ferramentas",
       "chooseOne": "Escolha pelo menos um MCP.",
       "upTo": "Até {mcps}",
       "noneYouCanUse": "Não há MCPs que possa utilizar. Peça acesso a um administrador em IAM › Funções.",
-      "noneYet": "Esta organização ainda não tem MCPs. Adicione um em Definições › Conjuntos de ferramentas de IA.",
-      "whatIsMcp": "Um MCP é um conjunto de ferramentas que liga o AutoResolve a um sistema, como um cluster ou um serviço de alojamento de código, para que o possa ler e fazer alterações.",
-      "docs": "Como funcionam os conjuntos de ferramentas"
+      "noneYet": "Esta organização ainda não tem MCPs. Adicione um em Definições › Conjuntos de ferramentas de IA."
     },
     "runs": {
       "regionNote": "As execuções e os AutoResolves guardados pertencem à região onde foram criados.",
@@ -35926,6 +35926,7 @@
         "canApprove": "Pode aprovar",
         "option": "Opção",
         "approval": "Aprovação",
+        "declinedBy": "Recusado por",
         "check": "Verificação",
         "outcome": "Resultado",
         "notChosen": "Ainda não escolhida",
@@ -35946,8 +35947,7 @@
         "checkDidNotRun": "Não foi executada",
         "notKnown": "Ainda não se sabe",
         "evidenceNote": "Todas as chamadas são mantidas como evidência, com os respetivos argumentos e resultado.",
-        "notInAutoResolve": "Não incluído neste AutoResolve: {mcps}",
-        "declinedBy": "Recusado por"
+        "notInAutoResolve": "Não incluído neste AutoResolve: {mcps}"
       }
     },
     "approval": {
@@ -35963,6 +35963,8 @@
       "missingCapability": "Nenhum dos MCPs desta execução consegue fazer isto: {capability}",
       "inFull": "{title} na íntegra",
       "changes": "A aprovar execuções, é feita {count} alteração através de {mcps}. | A aprovar execuções, são feitas {count} alterações através de {mcps}.",
+      "changesProduction": "Altera a produção: {tools} através de {mcps}",
+      "aiWritten": "Escrito por IA. Verifique as evidências e a chamada exata antes de aprovar.",
       "canApprove": "Podem aprovar: {names}",
       "lapsesAt": "Expira às {time}",
       "lapsesOn": "Expira em {time}",
@@ -35993,8 +35995,6 @@
       "correctPlan": "Corrigir este plano",
       "partialFix": "Correção parcial",
       "partialFixLeaves": "Deixa por fazer: {text}",
-      "changesProduction": "Altera a produção: {tools} através de {mcps}",
-      "aiWritten": "Escrito por IA. Verifique as evidências e a chamada exata antes de aprovar.",
       "makesWorse": "Piora as coisas",
       "makesWorseExpected": "Prevê-se que piore as coisas: {text}"
     },
