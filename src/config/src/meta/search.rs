@@ -1917,15 +1917,6 @@ pub enum StreamResponses {
         code: u16,
         message: String,
         error_detail: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hint: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        suggestions: Option<Vec<String>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        trace_id: Option<String>,
-        /// The application error code; `code` is the HTTP status.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        error_code: Option<u16>,
     },
     PatternExtractionResult {
         patterns: json::Value,
@@ -1955,16 +1946,12 @@ impl Iterator for StreamResponseChunks {
 }
 
 impl StreamResponses {
-    /// An `error` event with no hint, suggestions or trace id.
+    /// Construct a stream `error` event.
     pub fn error(code: u16, message: String, error_detail: Option<String>) -> Self {
         StreamResponses::Error {
             code,
             message,
             error_detail,
-            hint: None,
-            suggestions: None,
-            trace_id: None,
-            error_code: None,
         }
     }
 
