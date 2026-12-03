@@ -46,12 +46,9 @@ in **both** repos automatically — no more hand-syncing two workflow files.
   - a whole new ENT-only shard → add an object to `"shards": [ … ]`.
 
   OSS only skips such a spec, and the ENT crosscheck runs only overlay specs, so one
-  listed here runs nowhere. The `ci_matrix_guard` job in `playwright.yml` runs
-  `.github/scripts/ent-only-spec-guard.js` on a PR that changes `tests/ui-testing/`,
-  `playwright.yml`, or the guard, `build-ci-matrix` or `e2e-results-tree` scripts and
-  their tests, and nightly with no target branch. The required `playwright_summary`
-  check fails when it fails; the e2e
-  shards still run. It fails a PR that adds a spec with a skip that fires on OSS but
+  listed here runs nowhere. The required `Playwright E2E Crosscheck` check
+  (`ent-e2e-gate.yml`) runs `.github/scripts/ent-only-spec-guard.js` first on every
+  PR, before it defers to a sister ENT PR. It fails a PR that adds a spec with a skip that fires on OSS but
   not ENT: an edition check (`buildType !== 'enterprise'`, `!isEnterprise`,
   `rbacEnabled`), or a reason that says enterprise-only, Enterprise/Cloud, "absent in
   the OSS build" or "not supported on open source". A spec mixing OSS and ENT tests

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Run with: node --test .github/scripts/ent-only-spec-guard.test.js (run by ci_matrix_guard in playwright.yml).
+// Run with: node --test .github/scripts/ent-only-spec-guard.test.js (run by the Playwright E2E Crosscheck in ent-e2e-gate.yml).
 const { test, after } = require("node:test");
 const assert = require("node:assert");
 const { execFileSync, spawnSync } = require("node:child_process");
