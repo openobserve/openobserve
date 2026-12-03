@@ -572,7 +572,7 @@
   font-weight: var(--font-semibold);
   box-shadow:
     var(--shadow-xs),
-    0 0 0 0.0625rem color-mix(in srgb, var(--color-border-button) 70%, transparent);
+    0 0 0 0.0625rem var(--color-accent);
 }
 /* The AI entry wears the sparkle's own purple (violet to magenta), not the brand accent, so it reads as the AI family on any theme. */
 @property --ai-ring-angle {
@@ -708,11 +708,33 @@
     padding-inline-start: 0.25rem;
   }
 }
+/* The strip's actions are neutral controls, so their glyphs stay grey instead of taking the theme primary. */
+:root:not(.dark) .o-field-row .o-field-row__actions {
+  --color-button-ghost-primary-text: var(--color-text-secondary);
+  --color-button-ghost-primary-hover-text: var(--color-text-heading);
+  --color-button-ghost-primary-hover-bg: color-mix(
+    in srgb,
+    var(--color-text-secondary) 16%,
+    transparent
+  );
+  --color-button-ghost-primary-active-bg: color-mix(
+    in srgb,
+    var(--color-text-secondary) 24%,
+    transparent
+  );
+}
 /* The row fill stops 10px short of the panel's left edge, as it does on the right; the chevron then lines up with the group heading text. */
 :root .o-field-row {
   margin-inline-start: calc(0.625rem - var(--spacing-page-edge));
   width: calc(100% + var(--spacing-page-edge) + var(--spacing-page-edge) - 0.625rem);
   padding-inline-start: calc(0.625rem + 0.25rem);
+}
+/* Field rows take the control radius that folder and nav rows use; the action strip inherits it so its corners match. */
+:root:not(.dark) .o-field-row {
+  border-radius: var(--radius-default);
+}
+:root:not(.dark) .o-field-row .o-field-row__actions {
+  border-radius: inherit;
 }
 /* The collapsible trigger under a field row paints its own accent hover; the row owns its fill, so the trigger stays clear and a translucent selected fill is not tinted by it. */
 :root:not(.dark) .field-expansion-item {
