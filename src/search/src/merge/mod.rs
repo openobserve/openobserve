@@ -136,7 +136,7 @@ async fn run_merge_query(
     let ctx = DataFusionContextBuilder::new()
         .trace_id("merge_parquet_files")
         .sort_order(sort_order)
-        .build(cfg.limit.datafusion_min_partition_num)
+        .build(config::DATAFUSION_MIN_PARTITIONS)
         .await?;
     // register union table
     let union_table = Arc::new(NewUnionTable::new(schema, tables));

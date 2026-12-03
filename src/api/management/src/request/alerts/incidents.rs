@@ -3073,6 +3073,7 @@ mod tests {
             schema.create_table_from_entity(rca_runs::Entity),
             schema.create_table_from_entity(ai_chat_sessions::Entity),
             schema.create_table_from_entity(alert_incidents::Entity),
+            schema.create_table_from_entity(infra::table::entity::ai_chat_user_versions::Entity),
         ] {
             conn.execute(backend.build(table.if_not_exists()))
                 .await
@@ -3186,6 +3187,8 @@ mod tests {
             seed: None,
             search_text: None,
             branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         };
         ai_chat_sessions::Entity::insert(ai_chat_sessions::ActiveModel::from(session).reset_all())
             .exec(conn)
@@ -3421,6 +3424,8 @@ mod tests {
             seed: None,
             search_text: None,
             branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         };
         ai_chat_sessions::Entity::insert(ai_chat_sessions::ActiveModel::from(session).reset_all())
             .exec(conn)
@@ -3616,6 +3621,8 @@ mod tests {
             seed: None,
             search_text: None,
             branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         };
         ai_chat_sessions::Entity::insert(ai_chat_sessions::ActiveModel::from(session).reset_all())
             .exec(conn)
@@ -3823,7 +3830,7 @@ mod tests {
                 2,
                 None,
                 ResponderRole::Owner,
-                None,
+                infra::table::oncall_responses::Provenance::default(),
             )
             .await
             .unwrap();
@@ -4750,6 +4757,8 @@ mod tests {
             seed: None,
             search_text: None,
             branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         }
     }
 

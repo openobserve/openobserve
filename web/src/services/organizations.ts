@@ -15,6 +15,7 @@
 
 import http from "./http";
 import analytics from "./product_analytics";
+import { dropInviteProof, heldInviteProof } from "@/utils/inviteProof";
 
 // verification_state: 0 pending, 1 verified, 2 failed; failure reason: 0 record missing, 1 value mismatch, 2 DNS failure.
 export interface OrgDomainOwnership {
@@ -98,10 +99,20 @@ const organizations = {
     return http().delete(`api/${orgIdentifier}/invites/${token}`);
   },
   process_subscription: (s: string, action: string, orgIdentifier: string) => {
-    return http().put(`api/${orgIdentifier}/member_subscription/${s}?action=${action}`, {});
+    const proof = heldInviteProof(s);
+    const body = proof ? { accept_proof: proof } : {};
+    // The page shows the refusal itself, so a 403 for an unusable invite is not an access error.
+    return http()
+      .put(`api/${orgIdentifier}/member_subscription/${s}?action=${action}`, body, {
+        skipAccessToast: true,
+      })
+      .then((res) => {
+        if (proof && res.status === 200) dropInviteProof();
+        return res;
+      });
   },
   decline_subscription: (s: string) => {
-    return http().delete(`api/invites/${s}`, {});
+    return http().delete(`api/invites/${s}`, { skipAccessToast: true });
   },
   get_associated_members: (orgIdentifier: string) => {
     return http().get(`api/${orgIdentifier}/organizations/associated_members`);

@@ -16,7 +16,8 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { turnAnnotationKey } from "@/composables/assistant/pure";
+import { assistantWalkthroughKey, turnAnnotationKey } from "@/composables/assistant/pure";
+import { createWalkthroughHost } from "@/composables/assistant/walkthrough";
 
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
 import { raw } from "@/types/i18n";
@@ -24,6 +25,8 @@ import { raw } from "@/types/i18n";
 import { fakeEvidence } from "../__tests__/fakeEvidence";
 import { fakeRouter } from "../__tests__/fakeAssistant";
 import AssistantQueriesGroup from "./AssistantQueriesGroup.vue";
+import AssistantWalkthroughPane from "./AssistantWalkthroughPane.vue";
+import { WALKTHROUGH_PANE_ID } from "./AssistantWalkthroughChip.vue";
 import { revealStep } from "./evidenceText";
 
 vi.mock("@/components/QueryEditor.vue", () => ({
@@ -85,12 +88,32 @@ describe("AssistantQueriesGroup", () => {
     return { wrapper, ...evidence };
   };
 
+  it("opens the walkthrough pane from the same steps control in the full page, listing no rows", async () => {
+    const evidence = fakeEvidence();
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    const wrapper = mount(AssistantQueriesGroup, {
+      props: { message: message([query("a", "default")]), turn: evidence.turn(), inPane: true },
+      global: {
+        plugins: [fakeRouter([])],
+        provide: { ...evidence.provide, [assistantWalkthroughKey as symbol]: walkthrough },
+      },
+    });
+    const line = wrapper.get('[data-test="assistant-queries-line"]');
+    expect(line.attributes("aria-controls")).toBe(WALKTHROUGH_PANE_ID);
+    expect(line.attributes("aria-expanded")).toBe("false");
+    await line.trigger("click");
+    expect(walkthrough.turnId.value).toBe(evidence.turn().turnId);
+    expect(line.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.find('[data-test="assistant-queries-rows"]').exists()).toBe(false);
+  });
+
   it("shows one closed line counting the queries, their window only inside the open trail", async () => {
     const { wrapper } = mountGroup([query("a", "default"), query("b", "default")]);
     const line = wrapper.get('[data-test="assistant-queries-line"]');
     expect(line.text()).toBe("2 queries");
     expect(line.attributes("aria-expanded")).toBe("false");
-    expect(line.classes()).toContain("[&&:focus-visible]:outline-offset-0!");
+    expect(line.classes().some((name) => name.startsWith("bg-surface-accent"))).toBe(false);
+    expect(line.attributes("aria-controls")).toBeUndefined();
     expect(wrapper.find('[data-test="assistant-queries-rows"]').exists()).toBe(false);
     await line.trigger("click");
     expect(wrapper.get('[data-test="assistant-queries-range"]').text()).toMatch(
@@ -98,7 +121,7 @@ describe("AssistantQueriesGroup", () => {
     );
   });
 
-  it("puts the answer's own line end beside the count, and renders it alone when no step ran", () => {
+  it("puts the answer's own line end below the count, and renders it alone when no step ran", () => {
     const slots = { "line-end": '<span data-test="end">Copy</span>' };
     const { wrapper } = mountGroup([query("a", "default")], {}, undefined, {}, undefined);
     expect(wrapper.find('[data-test="end"]').exists()).toBe(false);
@@ -107,8 +130,10 @@ describe("AssistantQueriesGroup", () => {
       slots,
       global: { plugins: [fakeRouter([])] },
     });
-    const head = withEnd.get('[data-test="assistant-queries-line"]').element.parentElement!;
-    expect(head.querySelector('[data-test="end"]')).not.toBeNull();
+    const head = withEnd.get('[data-test="assistant-queries-line"]').element;
+    const end = withEnd.get('[data-test="end"]').element;
+    expect(head.parentElement!.contains(end)).toBe(false);
+    expect(head.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const alone = mount(AssistantQueriesGroup, {
       props: { message: message([]) },
       slots,
@@ -234,6 +259,33 @@ describe("AssistantQueriesGroup", () => {
     expect(wrapper.get('[data-test="assistant-queries-line"]').text()).toBe("2 steps");
   });
 
+  it("counts and numbers the rows 1..n, the same rows the walkthrough pane lists", async () => {
+    const second: ContentBlock = { ...schema, call_id: "s2", context: { stream_name: "other" } };
+    const list = [query("a", "default"), schema, second, query("b", "default"), query("c", "x")];
+    const { wrapper } = mountGroup(list);
+    const line = wrapper.get('[data-test="assistant-queries-line"]');
+    expect(line.text()).toBe("4 steps");
+    await line.trigger("click");
+    const numbers = (w: { findAll: typeof wrapper.findAll }) =>
+      w.findAll('[data-test="assistant-step-n"]').map((n) => n.text());
+    expect(numbers(wrapper)).toEqual(["1", "2", "3", "4"]);
+    const evidence = fakeEvidence();
+    const pane = mount(AssistantWalkthroughPane, {
+      props: { entry: { message: message(list), turn: evidence.turn(), live: false } },
+      global: { plugins: [fakeRouter([])], provide: evidence.provide },
+    });
+    expect(numbers(pane)).toEqual(["1", "2", "3", "4"]);
+    const ids = pane
+      .findAll('[data-test^="assistant-walkthrough-step-"]')
+      .map((row) => row.attributes("data-test"));
+    expect(ids).toEqual([
+      "assistant-walkthrough-step-a",
+      "assistant-walkthrough-step-s1",
+      "assistant-walkthrough-step-b",
+      "assistant-walkthrough-step-c",
+    ]);
+  });
+
   it("opens a citation's line when the answer asks for that step, and leaves the row closed", async () => {
     const article = document.createElement("article");
     document.body.appendChild(article);
@@ -251,6 +303,27 @@ describe("AssistantQueriesGroup", () => {
     await flushPromises();
     expect(wrapper.find('[data-test="assistant-queries-rows"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="assistant-queries-body-a"]').exists()).toBe(false);
+  });
+
+  it("opens the walkthrough pane at a cited step in the full page", async () => {
+    const article = document.createElement("article");
+    document.body.appendChild(article);
+    const evidence = fakeEvidence();
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    const wrapper = mount(AssistantQueriesGroup, {
+      props: { message: message([query("a", "default")]), turn: evidence.turn(), inPane: true },
+      attachTo: article,
+      global: {
+        plugins: [fakeRouter([{ path: "/logs", name: "logs", component: { render: () => null } }])],
+        provide: { ...evidence.provide, [assistantWalkthroughKey as symbol]: walkthrough },
+      },
+    });
+    await flushPromises();
+    article.dispatchEvent(new CustomEvent("o2-assistant-open-step", { detail: { callId: "a" } }));
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe(evidence.turn().turnId);
+    expect(walkthrough.revealed.value).toEqual({ callId: "a" });
+    expect(wrapper.find('[data-test="assistant-queries-rows"]').exists()).toBe(false);
   });
 
   it("lands a citation of the second folded schema read on the visible plain row", async () => {

@@ -177,7 +177,7 @@ test.describe("assistant shell", () => {
   );
 
   test(
-    "Full page opens Home's AI tab in a new tab, whose bar lists Full page, Side and Floating in that order",
+    "Full page opens Home's AI tab in a new tab, whose bar lists Side and Floating, not the page it is in",
     { tag: ["@mock"] },
     async ({ page }) => {
       await gotoLogs(page);
@@ -200,7 +200,6 @@ test.describe("assistant shell", () => {
         .locator('[data-test^="assistant-shell-place-"]')
         .evaluateAll((els) => els.map((el) => el.getAttribute("data-test")));
       expect(places).toEqual([
-        "assistant-shell-place-full",
         "assistant-shell-place-sidebar",
         "assistant-shell-place-window",
       ]);
@@ -327,12 +326,13 @@ test.describe("assistant shell", () => {
   );
 
   test(
-    "SHELL-12 Escape in the composer closes and never stops a running turn; an IME Escape does nothing",
+    "SHELL-12 Escape during an answer warns, a second Escape stops it and nothing closes; an IME Escape does nothing",
     { tag: ["@mock", "@responsive"] },
     async ({ page }) => {
+      const cancels = () => page.evaluate(() => (window.__o2mock.cancels || []).length);
       await gotoLogs(page);
       await assistant.open("header");
-      await assistant.send("keep going", "slow");
+      await assistant.send("keep going", "hang_tool");
       await expect(
         assistant.container().locator('[data-test="assistant-stop"]'),
       ).toBeVisible();
@@ -345,6 +345,12 @@ test.describe("assistant shell", () => {
         });
       await expect(assistant.sidebar).toBeVisible();
       await assistant.composer().press("Escape");
+      await expect(
+        assistant.container().locator('[data-test="assistant-composer-notice"]'),
+      ).toContainText("Press Esc again to stop");
+      await expect(assistant.sidebar).toBeVisible();
+      expect(await cancels()).toBe(0);
+      await assistant.close();
       await expect(assistant.sidebar).toBeHidden();
       await expect(
         page.locator('[data-test="assistant-container-status"]'),
@@ -353,9 +359,20 @@ test.describe("assistant shell", () => {
         "data-state",
         "working",
       );
-      expect(
-        await page.evaluate(() => (window.__o2mock.cancels || []).length),
-      ).toBe(0);
+      expect(await cancels()).toBe(0);
+      await assistant.open("header");
+      await expect(
+        assistant.container().locator('[data-test="assistant-stop"]'),
+      ).toBeVisible();
+      await expect(
+        assistant
+          .container()
+          .locator('[data-test="assistant-composer-notice"]', { hasText: "Press Esc again to stop" }),
+      ).toHaveCount(0);
+      await assistant.composer().press("Escape");
+      await assistant.composer().press("Escape");
+      await expect.poll(cancels).toBe(1);
+      await expect(assistant.sidebar).toBeVisible();
     },
   );
 });

@@ -1287,15 +1287,15 @@ mod tests {
             .iter()
             .map(|f| f.name().to_string())
             .collect();
-        assert!(names.contains(&TIMESTAMP_COL_NAME.to_string()));
-        assert!(!names.contains(&O2_INGEST_TS_COL_NAME.to_string()));
+        assert!(names.iter().any(|i: &String| i == TIMESTAMP_COL_NAME));
+        assert!(!names.iter().any(|i: &String| i == O2_INGEST_TS_COL_NAME));
         assert!(names.contains(&get_config().common.column_all));
-        assert!(names.contains(&ID_COL_NAME.to_string()));
-        assert!(names.contains(&ORIGINAL_DATA_COL_NAME.to_string()));
-        assert!(names.contains(&ALL_VALUES_COL_NAME.to_string()));
-        assert!(names.contains(&"field0".to_string()));
-        assert!(names.contains(&"field1".to_string()));
-        assert!(!names.contains(&"field2".to_string()));
+        assert!(names.iter().any(|i: &String| i == ID_COL_NAME));
+        assert!(names.iter().any(|i: &String| i == ORIGINAL_DATA_COL_NAME));
+        assert!(names.iter().any(|i: &String| i == ALL_VALUES_COL_NAME));
+        assert!(names.iter().any(|i: &String| i == "field0"));
+        assert!(names.iter().any(|i: &String| i == "field1"));
+        assert!(!names.iter().any(|i: &String| i == "field2"));
     }
 
     #[test]

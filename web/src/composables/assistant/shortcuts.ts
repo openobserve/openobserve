@@ -35,10 +35,7 @@ import { getAssistantRuntime } from "./runtime";
 import { ASSISTANT_ROOT_SELECTOR } from "./uiHelpers";
 
 /** The Escape ladder's rungs, innermost first (`10` §6.3). */
-export const ESCAPE_RUNGS = ["a", "a2", "b", "c", "d", "e", "f", "g", "h", "i"] as const;
-
-/** How long Ctrl+I / ⌘I must stay down before it dictates (`40` §1.8.6). */
-export const HOLD_MS = 350;
+export const ESCAPE_RUNGS = ["a", "a2", "b", "c", "d", "c2", "e", "f", "g", "h", "i"] as const;
 
 const COMPOSER_SELECTOR = "[data-assistant-composer]";
 
@@ -76,7 +73,7 @@ const openChordInstances: symbol[] = [];
 
 let openChordOwnerRef: ShallowRef<symbol | undefined> | null = null;
 
-// Mounted history triggers answer the `assistantHistory` chord, the rail before any header; reactive so a rail's mount re-renders.
+// Mounted history triggers answer the `assistantHistory` and `assistantNewChat` chords, the rail before any header; reactive so a rail's mount re-renders.
 const historyTargets = /* @__PURE__ */ shallowReactive<HistoryTarget[]>([]);
 
 export type EscapeRung = (typeof ESCAPE_RUNGS)[number];
@@ -90,6 +87,8 @@ export interface HistoryTarget {
   /** The rail outranks a header on the same page. */
   priority: number;
   run(): void;
+  /** Starts a new chat in this target's container; the `assistantNewChat` chord asks only targets that have it. */
+  newChat?(): void;
 }
 
 export interface AssistantShortcutsOptions {
@@ -111,9 +110,14 @@ export function useAssistantShortcuts(options: AssistantShortcutsOptions = {}): 
     focusInside.value = !!document.activeElement?.closest(ASSISTANT_ROOT_SELECTOR);
   };
 
-  useShortcuts([{ id: "assistantHistory", handler: runHistoryTarget }], undefined, {
-    active: registered,
-  });
+  useShortcuts(
+    [
+      { id: "assistantHistory", handler: runHistoryTarget },
+      { id: "assistantNewChat", handler: runNewChatTarget },
+    ],
+    undefined,
+    { active: registered },
+  );
   // The `assistant` scope is acquired only while focus is inside, so global `closeDialog` never fires with it.
   useShortcuts([{ id: "assistantClose", handler: runEscapeLadder }], undefined, {
     active: computed(() => registered.value && focusInside.value),
@@ -172,13 +176,16 @@ export function historyTargetAbove(priority: number): boolean {
 
 /** Runs the chord on the highest-priority trigger; among equals the one next to focus, else the newest. */
 export function runHistoryTarget(): boolean {
-  const live = historyTargets.filter((target) => target.el()?.isConnected);
-  if (live.length === 0) return false;
-  const top = Math.max(...live.map((target) => target.priority));
-  const ranked = live.filter((target) => target.priority === top);
-  const root = document.activeElement?.closest(ASSISTANT_ROOT_SELECTOR);
-  const focused = root ? ranked.find((target) => root.contains(target.el())) : undefined;
-  (focused ?? ranked.at(-1)!).run();
+  const target = pickTarget(historyTargets);
+  target?.run();
+  return !!target;
+}
+
+/** Starts a new chat in the container next to focus, else the newest one that can. */
+export function runNewChatTarget(): boolean {
+  const target = pickTarget(historyTargets.filter((candidate) => candidate.newChat));
+  if (!target) return false;
+  target.newChat!();
   return true;
 }
 
@@ -247,12 +254,14 @@ export function assistantFocusCard(): boolean {
 
 /** Opens or focuses; the chord never closes (`10` §6.2). */
 export function onAssistantOpen(event?: KeyboardEvent): void {
-  // MS-IME converts on Ctrl+I, and a hold in the textbox dictates at the caret, which a refocus would move.
+  // MS-IME converts on Ctrl+I.
   if (event?.isComposing || event?.keyCode === 229) return;
   const { store } = getAssistantRuntime();
   setLauncherDismissed(store.state.userOrgKey, false);
   if (document.activeElement?.matches(COMPOSER_SELECTOR) && !assistantFocusCard()) {
-    cycleComposersOnTap(store, event);
+    if (event?.repeat) return;
+    if (cycleComposers(store))
+      trackAssistant("ai_shortcut", { shortcut_id: "assistantOpen", effect: "focus" });
     return;
   }
   if (store.anyContainerVisible() && (focusCard() || focusFirst())) {
@@ -353,20 +362,14 @@ function cycleComposers(store: AssistantStoreInternal): boolean {
   return true;
 }
 
-// A hold dictates at the caret, so the step waits for a release that comes before the hold fires.
-function cycleComposersOnTap(store: AssistantStoreInternal, event?: KeyboardEvent): void {
-  const step = () => {
-    if (cycleComposers(store))
-      trackAssistant("ai_shortcut", { shortcut_id: "assistantOpen", effect: "focus" });
-  };
-  if (!event) return step();
-  if (event.repeat) return;
-  const release = (up: KeyboardEvent) => {
-    if (!["i", "control", "meta"].includes(up.key.toLowerCase())) return;
-    document.removeEventListener("keyup", release, true);
-    if (up.timeStamp - event.timeStamp < HOLD_MS) step();
-  };
-  document.addEventListener("keyup", release, true);
+function pickTarget(targets: readonly HistoryTarget[]): HistoryTarget | undefined {
+  const live = targets.filter((target) => target.el()?.isConnected);
+  if (live.length === 0) return undefined;
+  const top = Math.max(...live.map((target) => target.priority));
+  const ranked = live.filter((target) => target.priority === top);
+  const root = document.activeElement?.closest(ASSISTANT_ROOT_SELECTOR);
+  const focused = root ? ranked.find((target) => root.contains(target.el())) : undefined;
+  return focused ?? ranked.at(-1);
 }
 
 function focusFirst(): boolean {

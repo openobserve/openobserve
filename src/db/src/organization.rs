@@ -115,6 +115,19 @@ pub async fn read_org_setting<T>(
     Ok(picked)
 }
 
+/// The org's stored settings read from the primary past the node cache, for a writer that must
+/// see a change another node made; leaves the cache as it is.
+pub async fn read_org_setting_primary(org_id: &str) -> Result<OrganizationSetting, Error> {
+    let key = format!("{ORG_SETTINGS_KEY_PREFIX}/{org_id}");
+    match infra::db::get_db().await.get_primary(&key).await {
+        Ok(settings) => Ok(json::from_slice(&settings)?),
+        Err(Error::DbError(infra::errors::DbError::KeyNotExists(_))) => {
+            Ok(OrganizationSetting::default())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Days a stream keeps data, resolved on read; 0 keeps it forever.
 pub async fn stream_retention_days(
     org_id: &str,
@@ -1005,6 +1018,38 @@ mod tests {
         assert!(!store.wrote.load(Ordering::SeqCst));
         let key = format!("{ORG_SETTINGS_KEY_PREFIX}/{org_id}");
         assert!(!ORGANIZATION_SETTING.read().await.contains_key(&key));
+    }
+
+    // A writer under the domain's lock reads the settings past a node's stale cache.
+    #[tokio::test]
+    async fn the_primary_read_sees_settings_a_stale_cache_misses() {
+        let _ = infra::db::create_table().await;
+        let now = config::utils::time::now_micros();
+        let org_id = format!("primaryorg{now}");
+        let key = format!("{ORG_SETTINGS_KEY_PREFIX}/{org_id}");
+        let stored = OrganizationSetting {
+            scrape_interval: 42,
+            ..Default::default()
+        };
+        db::put(&key, json::to_vec(&stored).unwrap().into(), false, None)
+            .await
+            .unwrap();
+        ORGANIZATION_SETTING
+            .write()
+            .await
+            .insert(key, OrganizationSetting::default());
+        let cached = read_org_setting(&org_id, |s| s.scrape_interval).await;
+        assert_ne!(cached.unwrap(), 42, "the node cache is stale");
+        let read = read_org_setting_primary(&org_id).await.unwrap();
+        assert_eq!(
+            read.scrape_interval, 42,
+            "stale cache, newer in the database"
+        );
+        let missing = read_org_setting_primary(&format!("noorg{now}"))
+            .await
+            .unwrap();
+        let defaults = OrganizationSetting::default().scrape_interval;
+        assert_eq!(missing.scrape_interval, defaults, "no stored settings");
     }
 
     #[tokio::test]

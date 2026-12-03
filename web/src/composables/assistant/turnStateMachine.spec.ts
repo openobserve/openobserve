@@ -572,6 +572,20 @@ describe("turnReducer: every transition", () => {
     );
   });
 
+  it("titles a member's run limit by its cap", () => {
+    const limited = {
+      code: "run_limit_member" as const,
+      phase: "pre_admission" as const,
+      retryable: false,
+      action: "show_running" as const,
+      limit: 10,
+    };
+    expect(errorTitle(limited)).toEqual({
+      key: "assistant.error.run_limit_member.title",
+      params: { n: 10 },
+    });
+  });
+
   it("drops the no-change claim from the title once an approved change ran (D7 §3.2)", () => {
     const failed = (code: "agent_unavailable" | "stream_dropped" | "approval_expired") => ({
       code,
@@ -763,6 +777,20 @@ describe("turnStatusText", () => {
     expect(toolWords("o2_alert_mute")).toBe("alert mute");
     expect(stepLabel("o2_UpdateAlert", "checkout")).toEqual({
       key: "assistant.step.update",
+      params: { resource: "checkout" },
+    });
+  });
+
+  it("says o2_delete only asks to delete, while a named delete is deleting", () => {
+    const request: TurnState = {
+      state: "running_tool",
+      tool: "o2_delete",
+      target: "checkout",
+      callId: "d",
+    };
+    expect(turnStatusText(request, meta(), t, 1_000)?.line).toBe("Asking to delete checkout");
+    expect(stepLabel("o2_DeleteDashboard", "checkout")).toEqual({
+      key: "assistant.step.delete",
       params: { resource: "checkout" },
     });
   });

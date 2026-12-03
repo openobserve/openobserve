@@ -219,7 +219,8 @@ async fn alert_usage(org_id: &str) -> Result<Vec<DestinationUse>, DestinationErr
         let names = alert
             .destinations
             .into_iter()
-            .chain(alert.recovery_destinations);
+            .chain(alert.recovery_destinations)
+            .chain(alert.warning_destinations);
         for destination_name in unique_names(names.collect()) {
             uses.push(DestinationUse {
                 consumer: DestinationConsumer::Alert,

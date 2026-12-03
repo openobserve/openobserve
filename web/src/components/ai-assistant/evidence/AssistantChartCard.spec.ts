@@ -111,10 +111,10 @@ describe("AssistantChartCard", () => {
     });
   });
 
-  it("offers Show chart on a reloaded turn, which kept no series", () => {
+  it("offers Open in Metrics on a reloaded turn, which kept no series", () => {
     const { wrapper } = mountCard({ chart: null });
     expect(wrapper.find('[data-test="assistant-chart-card"]').exists()).toBe(false);
-    expect(wrapper.get('[data-test="assistant-chart-show"]').text()).toBe("Show chart");
+    expect(wrapper.get('[data-test="assistant-chart-show"]').text()).toBe("Open in Metrics");
   });
 
   it("drops the actions on a readonly page but keeps the chart", () => {

@@ -1289,7 +1289,7 @@ mod tests {
                 .map(|r| r.version)
                 .collect();
             assert_eq!(left.len(), 3);
-            assert!(!left.contains(&"expired".to_string()));
+            assert!(!left.iter().any(|i| i == "expired"));
         }
     }
 

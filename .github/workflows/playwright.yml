@@ -418,7 +418,7 @@ jobs:
         if: env.BUILD_BINARY == 'true'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: nightly-2026-10-24
+          toolchain: nightly-2026-12-01
           targets: x86_64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         id: rust_cache
@@ -545,7 +545,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           filter: blob:none
       - name: Selection contract tests
-        run: node --test .github/scripts/build-ci-matrix.test.js
+        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js
       - id: gen
         env:
           # Smoke selection runs on PR pushes; the merge queue no longer runs Playwright, so the
@@ -749,9 +749,9 @@ jobs:
         # runner where Docker-in-Docker is not guaranteed, and the app itself is
         # already launched the same way. ~2s, and it makes ZO_SMTP_* real.
         #
-        # Gated to the one shard that needs it — every other shard would
-        # otherwise pay a GitHub-releases download for nothing.
-        if: matrix.testfolder == 'Alerts'
+        # Gated to shards that set "mail_sink" in ci_matrix.json — every other
+        # shard would otherwise pay a GitHub-releases download for nothing.
+        if: matrix.mail_sink == 'true'
         env:
           # Pinned, not "latest": an upstream release must never change what this
           # shard does without a commit here.
@@ -838,8 +838,8 @@ jobs:
         # same way alerts-content-templates.spec.js stands up an HTTP receiver to
         # capture what a webhook destination really sent.
         #
-        # Gated to the one shard that needs it, matching the Mailpit step above.
-        if: matrix.testfolder == 'Alerts'
+        # Gated on "mail_sink", matching the Mailpit step above.
+        if: matrix.mail_sink == 'true'
         run: |
           if ! command -v node > /dev/null 2>&1; then
             echo "::warning::node not on PATH; DL fan-out case will skip"
@@ -1400,6 +1400,18 @@ jobs:
           fi
           printf '%s\n' "$COMPUTED" > "$ADVICE"
           echo "rerun advice kept; failed shards checked:$FAILED_SHARDS"
+
+      - name: Write results tree to the job summary
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MATRIX: ${{ needs.generate_matrix.outputs.matrix }}
+        run: |
+          curl -sSf -H "Authorization: token $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100" \
+            > "$RUNNER_TEMP/jobs.json"
+          node .github/scripts/e2e-results-tree.js "$RUNNER_TEMP/jobs.json" tests/ui-testing/playwright-results/report.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload rerun advice
         if: always()

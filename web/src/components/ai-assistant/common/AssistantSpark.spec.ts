@@ -15,19 +15,18 @@
 
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
-import { defineComponent, h } from "vue";
 
 import AssistantSpark from "./AssistantSpark.vue";
 import { ASSISTANT_MOTION } from "./assistantMotion";
 
 describe("AssistantSpark", () => {
-  it("is a decorative gradient star with no image", () => {
+  it("draws the AI icon, light or dark by theme, as decoration", () => {
     const spark = mount(AssistantSpark).get('[data-test="assistant-spark"]');
     expect(spark.attributes("aria-hidden")).toBe("true");
-    expect(spark.find("img").exists()).toBe(false);
-    const stops = spark.findAll("stop").map((stop) => stop.attributes("style"));
-    expect(stops.join(" ")).toContain("--color-assistant-spark-from");
-    expect(stops.join(" ")).toContain("--color-assistant-spark-to");
+    const [light, dark] = spark.findAll("img");
+    expect(light.attributes("alt")).toBe("");
+    expect(light.classes()).toContain("dark:hidden");
+    expect(dark.classes()).toEqual(expect.arrayContaining(["hidden", "dark:block"]));
   });
 
   it.each([
@@ -39,16 +38,9 @@ describe("AssistantSpark", () => {
     expect(mount(AssistantSpark, { props: { size } }).classes()).toContain(cls);
   });
 
-  it("gives each spark on a page its own gradient", () => {
-    const pair = mount(defineComponent(() => () => [h(AssistantSpark), h(AssistantSpark)]));
-    const ids = pair.findAll("linearGradient").map((g) => g.attributes("id"));
-    expect(new Set(ids).size).toBe(2);
-    for (const [i, path] of pair.findAll("path").entries())
-      expect(path.attributes("fill")).toBe(`url(#${ids[i]})`);
-  });
-
-  it("paints the system text colour in forced colours", () => {
-    expect(mount(AssistantSpark).get("path").classes()).toContain("forced-colors:fill-current");
+  it("paints the system text colour in forced colours when muted", () => {
+    const muted = mount(AssistantSpark, { props: { muted: true } });
+    expect(muted.get("path").classes()).toContain("forced-colors:fill-current");
   });
 
   it("turns its colours while working, unless muted", () => {

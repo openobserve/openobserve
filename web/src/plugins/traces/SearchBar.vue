@@ -738,10 +738,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OButton
           v-if="showFilterBuilder && isAiEnabled"
           data-test="traces-search-bar-filter-builder-ai-btn"
-          variant="ghost"
+          variant="ai-subtle"
           size="icon-toolbar"
           :aria-label="t('search.aiModeIconAlt')"
-          class="rounded-default border-card-glass-border! absolute! top-0.75 right-1 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5! border!"
+          class="rounded-default absolute! top-0.75 right-1 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5!"
           @click="openAiFromBuilder"
         >
           <AssistantSpark :size="16" />

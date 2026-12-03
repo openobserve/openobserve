@@ -630,9 +630,9 @@ mod tests {
         }
 
         assert_eq!(columns.len(), 3);
-        assert!(columns.contains(&"field1".to_string()));
-        assert!(columns.contains(&"field2".to_string()));
-        assert!(columns.contains(&"field3".to_string()));
+        assert!(columns.iter().any(|i: &String| i == "field1"));
+        assert!(columns.iter().any(|i: &String| i == "field2"));
+        assert!(columns.iter().any(|i: &String| i == "field3"));
     }
 
     #[test]

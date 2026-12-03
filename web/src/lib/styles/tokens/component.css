@@ -683,6 +683,9 @@
   --color-checkbox-checked-fg: var(--color-white);
   --color-checkbox-disabled-bg: var(--color-surface-subtle);
   --color-checkbox-disabled-border: var(--color-border-default);
+  --color-checkbox-checked-disabled-bg: var(--color-primary-600);
+  --color-checkbox-checked-disabled-border: var(--color-primary-600);
+  --color-checkbox-checked-disabled-fg: var(--color-white);
   --color-checkbox-focus-ring: var(--color-focus-ring-accent);
   --color-checkbox-label: var(--color-text-heading);
   --color-checkbox-label-disabled: var(--color-text-disabled);
@@ -1632,6 +1635,9 @@
   --color-checkbox-checked-fg: var(--color-checkbox-checked-fg);
   --color-checkbox-disabled-bg: var(--color-checkbox-disabled-bg);
   --color-checkbox-disabled-border: var(--color-checkbox-disabled-border);
+  --color-checkbox-checked-disabled-bg: var(--color-checkbox-checked-disabled-bg);
+  --color-checkbox-checked-disabled-border: var(--color-checkbox-checked-disabled-border);
+  --color-checkbox-checked-disabled-fg: var(--color-checkbox-checked-disabled-fg);
   --color-checkbox-focus-ring: var(--color-checkbox-focus-ring);
   --color-checkbox-label: var(--color-checkbox-label);
   --color-checkbox-label-disabled: var(--color-checkbox-label-disabled);

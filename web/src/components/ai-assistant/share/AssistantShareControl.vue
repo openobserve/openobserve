@@ -165,7 +165,12 @@ const stored = computed(() => {
 });
 const sharesRead = useQuery(() =>
   Object.assign(chatSharesQuery(org.value, props.sid), {
-    enabled: !!org.value && !!props.sid && capability.value.persistence && stored.value,
+    enabled:
+      !!org.value &&
+      !!props.sid &&
+      capability.value.persistence &&
+      capability.value.canShareRead !== "no" &&
+      stored.value,
   }),
 );
 const shares = computed<ShareView[]>(() => {
@@ -204,7 +209,7 @@ const quickWidth = computed(() => (mdUp.value ? "w-80 p-3" : "w-70 p-3"));
 
 const settingsProps = computed(() => ({
   org: org.value,
-  orgName: orgDisplayName(org.value, vuex.state.selectedOrganization),
+  orgName: orgDisplayName(org.value, vuex.state.selectedOrganization, vuex.state.organizations),
   sid: props.sid,
   share: anotherLink.value ? null : current.value,
   cancelable: anotherLink.value,

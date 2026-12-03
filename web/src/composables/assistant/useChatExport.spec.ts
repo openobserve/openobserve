@@ -94,11 +94,177 @@ describe("chatMarkdown", () => {
     expect(md).toContain("legacy answer");
   });
 
+  it("drops claim markers from prose but keeps code that looks like one", () => {
+    const answerText = [
+      "Errors rose at 09:00 [^call_ab12].",
+      "Match with `[^a-z]` inline.",
+      "```sql",
+      "SELECT * FROM logs WHERE msg ~ '[^a-z]' [^x1]",
+      "```",
+    ].join("\n");
+    const md = chatMarkdown(
+      source([], {
+        messages: [
+          { role: "user", content: raw("why?") },
+          { role: "assistant", content: raw(answerText) },
+        ],
+      }),
+      ctx,
+    );
+    expect(md).not.toContain("[^call_");
+    expect(md).toContain("Errors rose at 09:00.");
+    expect(md).toContain("Match with `[^a-z]` inline.");
+    expect(md).toContain("SELECT * FROM logs WHERE msg ~ '[^a-z]' [^x1]");
+  });
+
   it("keeps tool names but never tool inputs or outputs", () => {
     const md = chatMarkdown(source(toolRedaction.turns), ctx);
     const raw = JSON.stringify(toolRedaction.turns);
     expect(raw).toContain("context");
     expect(md).not.toContain('"context"');
+  });
+});
+
+describe("chatMarkdown withQueries", () => {
+  it("is the download plus each step's query in a fence, never its rows", () => {
+    const plain = chatMarkdown(source(toolRedaction.turns), ctx);
+    const md = chatMarkdown(source(toolRedaction.turns), ctx, { withQueries: true });
+    expect(md).toContain("```sql\nSELECT count(*) FROM checkout WHERE level='error'\n```");
+    expect(md).toContain("```sql\nSELECT * FROM payments_audit\n```");
+    expect(md).not.toContain("1287");
+    expect(md).not.toContain("card 4111");
+    const withoutFences = md.replace(/\n\n```sql\n[^`]*```/g, "");
+    expect(withoutFences).toBe(plain);
+  });
+
+  it("redacts secrets in queries and text", () => {
+    const turns = structuredClone(toolRedaction.turns) as typeof toolRedaction.turns;
+    turns[0]!.frames[1]!.context!.sql = "SELECT * FROM t WHERE auth = 'Bearer abc.def.ghi-123'";
+    const md = chatMarkdown(source(turns), ctx, { withQueries: true });
+    expect(md).not.toContain("abc.def.ghi-123");
+    expect(md).toContain("[redacted]");
+  });
+
+  it("puts each turn's queries under that turn's answer when a turn has no user text", () => {
+    const step = (callId: string, sql: string, answer: string) => [
+      { type: "tool_call", tool: "SearchSQL", context: { sql }, call_id: callId },
+      { type: "tool_result", tool: "SearchSQL", success: true, call_id: callId },
+      { type: "message_delta", content: answer },
+      { type: "complete" },
+    ];
+    const turns = [
+      ...structuredClone(toolRedaction.turns),
+      { turn_id: "t-cont", created: 1772418720000000, frames: step("c2", "SELECT 2", "a2") },
+      {
+        turn_id: "t-3",
+        created: 1772418780000000,
+        user: { text: "q3" },
+        frames: step("c3", "SELECT 3", "a3"),
+      },
+    ];
+    const md = chatMarkdown(source(turns), ctx, { withQueries: true });
+    expect(md.split("FROM checkout WHERE level='error'").length).toBe(2);
+    expect(md.indexOf("SELECT 2")).toBeLessThan(md.indexOf("a2"));
+    expect(md.indexOf("a2")).toBeLessThan(md.indexOf("q3"));
+    expect(md.indexOf("q3")).toBeLessThan(md.indexOf("SELECT 3"));
+  });
+});
+
+describe("chatMarkdown withQueries, exact queries", () => {
+  const step = (tool: string, context: Record<string, unknown>) =>
+    chatMarkdown(
+      source([
+        {
+          turn_id: "t-1",
+          created: NOW * 1000,
+          user: { text: "q" },
+          frames: [
+            { type: "tool_call", tool, context, call_id: "c1" },
+            { type: "tool_result", tool, success: true, call_id: "c1" },
+            { type: "message_delta", content: "a" },
+            { type: "complete" },
+          ],
+        },
+      ]),
+      ctx,
+      { withQueries: true },
+    );
+
+  it("decodes a base64 SQL step before redacting it", () => {
+    const encoded = btoa("SELECT * FROM logs WHERE password = 'hunter22'");
+    const md = step("SearchSQL", {
+      sql: encoded,
+      request_body: { query: { sql: encoded }, encoding: "base64" },
+    });
+    expect(md).not.toContain(encoded);
+    expect(md).not.toContain("hunter22");
+    expect(md).toContain("```sql\nSELECT * FROM logs WHERE password = [redacted]\n```");
+  });
+
+  it("keeps a traces step's filter", () => {
+    const md = step("SearchTraces", { filter: "service_name = 'checkout'" });
+    expect(md).toContain("```\nservice_name = 'checkout'\n```");
+  });
+
+  it("decodes the base64 SQL of an o2_-prefixed step before redacting it", () => {
+    const encoded = btoa("SELECT * FROM logs WHERE password = 'hunter22'");
+    const md = step("o2_SearchSQL", {
+      sql: encoded,
+      request_body: { query: { sql: encoded }, encoding: "base64" },
+    });
+    expect(md).not.toContain(encoded);
+    expect(md).not.toContain("hunter22");
+    expect(md).toContain("```sql\nSELECT * FROM logs WHERE password = [redacted]\n```");
+  });
+
+  it("keeps a query carried only on the step's result frame", () => {
+    const md = chatMarkdown(
+      source([
+        {
+          turn_id: "t-1",
+          created: NOW * 1000,
+          user: { text: "q" },
+          frames: [
+            { type: "tool_call", tool: "o2_tools_call", context: {}, call_id: "c1" },
+            {
+              type: "tool_result",
+              tool: "o2_tools_call",
+              success: true,
+              call_id: "c1",
+              query: { language: "promql", text: "up", stream_type: "metrics" },
+            },
+            { type: "message_delta", content: "a" },
+            { type: "complete" },
+          ],
+        },
+      ]),
+      ctx,
+      { withQueries: true },
+    );
+    expect(md).toContain("```promql\nup\n```");
+  });
+
+  it("keeps a PromQL POST step's nested query", () => {
+    const md = step("PrometheusRangeQueryPost", { request_body: { query: "up", start: 1 } });
+    expect(md).toContain("```promql\nup\n```");
+  });
+
+  it("keeps the queries of a chat this browser alone holds", () => {
+    const messages = [
+      { role: "user", content: raw("q") },
+      {
+        role: "assistant",
+        content: raw("a"),
+        contentBlocks: [
+          { type: "tool_call", tool: "SearchSQL", context: { sql: "SELECT 1 FROM local" } },
+          { type: "text", text: "a" },
+        ],
+      },
+    ];
+    const md = chatMarkdown(source([], { messages: messages as never }), ctx, {
+      withQueries: true,
+    });
+    expect(md).toContain("```sql\nSELECT 1 FROM local\n```");
   });
 });
 

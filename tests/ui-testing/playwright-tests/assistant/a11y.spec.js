@@ -351,6 +351,8 @@ test.describe("assistant accessibility", () => {
         return [...document.querySelectorAll("[data-assistant-root]")].flatMap((root) =>
           root
             .getAnimations({ subtree: true })
+            // Reduced motion clamps durations to 0.01ms and getAnimations can catch one before its next frame reaps it.
+            .filter((a) => !(a.effect?.getComputedTiming().activeDuration < 1))
             .filter((a) => !(a.transitionProperty && fade.test(a.transitionProperty)) && !fadesOnly(a))
             .map((a) => a.animationName ?? `${a.constructor.name}:${a.transitionProperty}`),
         );
@@ -407,7 +409,8 @@ test.describe("assistant accessibility", () => {
       if (!(await assistant.sidebar.isVisible())) await assistant.open("header");
       await assistant.send("delete stale alerts", scenario);
       await ready();
-      await assistant.composer().press("Escape");
+      // Escape during an answer warns instead of closing, so the close button closes every signal alike.
+      await assistant.close();
       await expect(assistant.sidebar).toBeHidden();
       await closeWhen();
       await expect(light).toBeVisible({ timeout: 20_000 });

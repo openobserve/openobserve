@@ -155,14 +155,14 @@ pub async fn get_or_create(org_id: &str, team_id: &str) -> Result<EscalationPoli
         .unwrap_or_default();
     let defaults = match rotations.first() {
         Some(primary) => EscalationPolicy::default_for_team(
-            ider::uuid(),
+            ider::ksuid(),
             org_id,
             team_id,
             primary.id.clone(),
             rotations.get(1).map(|r| r.id.clone()),
         ),
         // A team with no rotations still needs a policy, and only the whole team resolves.
-        None => EscalationPolicy::whole_team_fallback(ider::uuid(), org_id, team_id),
+        None => EscalationPolicy::whole_team_fallback(ider::ksuid(), org_id, team_id),
     };
     match insert(&defaults).await {
         Ok(created) => Ok(created),
@@ -405,7 +405,6 @@ mod tests {
 
     /// The upgrade contract, at the layer that reads the row: a policy whose
     /// repeat columns hold their defaults must come back as the ladder the
-
     #[test]
     fn test_rungs_round_trip_through_the_json_column() {
         let defaults = EscalationPolicy::default_for_team(

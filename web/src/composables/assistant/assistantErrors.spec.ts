@@ -169,7 +169,22 @@ describe("toAssistantError: the B-01 envelope", () => {
     expect(toAssistantError(read("envelope", "credits_exhausted.json")).action).toBe(
       ERROR_LEDGER.credits_exhausted.action,
     );
-    expect(toAssistantError(read("envelope", "persistence_failed.json")).action).toBe("retry_save");
+  });
+
+  it("reads a 413 prompt_too_large as a quiet notice with no action", () => {
+    const body = { code: "invalid_request", reason: "prompt_too_large", message: "too large" };
+    expect(toAssistantError({ status: 413, body })).toMatchObject({
+      code: "prompt_too_large",
+      action: "none",
+      retryable: false,
+    });
+  });
+
+  it("offers no Retry save for a save the server reports failed with action none", () => {
+    expect(toAssistantError(read("envelope", "persistence_failed.json")).action).toBe("none");
+    expect(toAssistantError(read("wire", "I1.persistence_failed_frame.json")).action).toBe(
+      "retry_save",
+    );
   });
 
   it("reads the wire action only for a code the ledger does not know", () => {
@@ -262,6 +277,8 @@ describe("toAssistantError: status beats body", () => {
     expect(refusal({ scope: "user" }).code).toBe("turn_limit");
     expect(refusal({ scope: "node", limit: 200 }).code).toBe("turn_limit");
     expect(refusal({}).code).toBe("turn_limit");
+    const waiting = refusal({ scope: "user", limit: 10, active: 10, waiting_approvals: 2 });
+    expect(waiting).not.toHaveProperty("waitingApprovals");
   });
 
   it("reads a busy admission lock as a calm retry, not a full cap", () => {

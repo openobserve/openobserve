@@ -1473,6 +1473,69 @@ describe("ConfigPanel", () => {
     });
   });
 
+  describe("Trellis Y-axis scale", () => {
+    const trellisPanel = (
+      trellis: Record<string, unknown> = { layout: "auto" },
+      breakdown: unknown[] = [{ field: "service" }],
+    ) => ({
+      ...mockDashboardPanelData,
+      data: {
+        ...mockDashboardPanelData.data,
+        type: "bar",
+        config: { ...mockDashboardPanelData.data.config, trellis: { ...trellis } },
+        queries: [{ ...mockDashboardPanelData.data.queries[0], fields: { breakdown } }],
+      },
+    });
+    const scaleToggle = () =>
+      wrapper
+        .findAllComponents({ name: "OToggleGroup" })
+        .find((group: any) => group.text().includes("Trellis Y-axis scale"));
+
+    it("offers Auto, Shared and Independent and reads Auto when unset", () => {
+      wrapper = createWrapper({ dashboardPanelData: trellisPanel() });
+      expect(scaleToggle()?.text()).toContain("AutoSharedIndependent");
+      expect(scaleToggle()?.props("modelValue")).toBe("__auto__");
+      const info = wrapper.find('[data-test="dashboard-config-trellis-y-axis-mode-info"]');
+      expect(info.attributes("aria-label")).toBe("More information about Trellis Y-axis scale");
+      expect(info.attributes("tabindex")).toBe("0");
+    });
+
+    it("writes the mode when a real toggle button is clicked", async () => {
+      const panel = trellisPanel();
+      wrapper = createWrapper({ dashboardPanelData: panel });
+      const independent = scaleToggle()
+        ?.findAll('[data-test="dashboard-config-trellis-y-axis-mode-option"]')
+        .find((item: any) => item.text() === "Independent");
+      await independent?.trigger("click");
+      expect(panel.data.config.trellis.y_axis_mode).toBe("independent");
+    });
+
+    it("maps Auto back to null and Shared to an explicit value", async () => {
+      const panel = trellisPanel({ layout: "auto", y_axis_mode: "independent" });
+      wrapper = createWrapper({ dashboardPanelData: panel });
+      expect(scaleToggle()?.props("modelValue")).toBe("independent");
+      await scaleToggle()?.vm.$emit("update:modelValue", "shared");
+      expect(panel.data.config.trellis.y_axis_mode).toBe("shared");
+      await scaleToggle()?.vm.$emit("update:modelValue", "__auto__");
+      expect(panel.data.config.trellis.y_axis_mode).toBeNull();
+    });
+
+    it("reads an unknown saved value as Auto", () => {
+      wrapper = createWrapper({
+        dashboardPanelData: trellisPanel({ layout: "auto", y_axis_mode: "bogus" }),
+      });
+      expect(scaleToggle()?.props("modelValue")).toBe("__auto__");
+    });
+
+    it("is hidden without a trellis layout or without a breakdown", () => {
+      wrapper = createWrapper({ dashboardPanelData: trellisPanel({ layout: null }) });
+      expect(scaleToggle()).toBeUndefined();
+      wrapper.unmount();
+      wrapper = createWrapper({ dashboardPanelData: trellisPanel({ layout: "auto" }, []) });
+      expect(scaleToggle()).toBeUndefined();
+    });
+  });
+
   describe("Top Results Others Configuration", () => {
     it("should show top results others toggle for supported chart types", () => {
       const supportedChartTypes = [

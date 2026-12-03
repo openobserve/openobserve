@@ -272,7 +272,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OPopover v-if="aiLicenseLocked" side="bottom" align="end" :aria-label="aiButtonLabel">
             <template #trigger>
               <OButton
-                variant="ghost"
+                variant="ai-subtle"
                 size="icon-toolbar"
                 data-test="menu-link-ai-locked"
                 :aria-label="aiButtonLabel"

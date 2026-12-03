@@ -22,9 +22,14 @@ use axum::{
 use config::{
     DEFAULT_ORG, get_config,
     meta::user::{DBUser, User, UserRole, UserType},
-    utils::base64,
+    utils::{base64, str::constant_time_eq},
 };
 use db::{self, user::is_root_user};
+use infra::table::{
+    entity::synthetics_jobs::{Column, Entity, Model},
+    synthetics_jobs::{LEASE_TOKEN_PREFIX, LeaseIssuer},
+    synthetics_probe_tokens::token_sha256,
+};
 #[cfg(feature = "enterprise")]
 use o2_dex::config::get_config as get_dex_config;
 #[cfg(feature = "enterprise")]
@@ -37,8 +42,10 @@ use openobserve_core::{
         AuthExtractor, SESSION_AUTH_MARKER, get_hash, get_user_details,
         is_license_path_without_org, org_from_path, routed_path, try_get_hash,
     },
+    session::NATIVE_SESSION_PREFIX,
     users,
 };
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
 use crate::common::{
     infra::config::ORG_INGESTION_TOKENS,
@@ -65,6 +72,23 @@ pub struct RequestData {
     pub headers: HeaderMap,
     /// The route template axum matched (`MatchedPath`); ingestion is classified by it.
     pub route: Option<String>,
+}
+
+pub struct AuthenticatedLease {
+    pub org: String,
+    pub job_id: String,
+    pub attempt: i32,
+    pub lease_sha256: String,
+}
+
+impl std::fmt::Debug for AuthenticatedLease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthenticatedLease")
+            .field("org", &self.org)
+            .field("job_id", &self.job_id)
+            .field("attempt", &self.attempt)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Error type for auth validation
@@ -231,65 +255,107 @@ pub async fn validator(
         )
         .await
     } {
-        Ok(res) => {
-            if res.is_valid {
-                // Check and create organization if needed
-                check_and_create_org(user_id, &req_data.method, path, req_data.route.as_deref())
-                    .await?;
-
-                #[cfg(feature = "enterprise")]
-                let path = path.to_owned();
-
-                #[cfg(feature = "enterprise")]
-                if let Some(role) = &res.user_role
-                    && role.eq(&UserRole::Viewer)
-                    && req_data.method.eq(&Method::PUT)
-                    && path.ends_with(&format!("users/{}", res.user_email))
-                {
-                    // Viewer should be able to update its own details
-                    return Ok(AuthValidationResult {
-                        user_email: res.user_email,
-                        user_role: res.user_role,
-                        is_internal_user: res.is_internal_user,
-                        token_name: None,
-                        delegation: None,
-                    });
-                }
-
-                if auth_info.bypass_check
-                    || check_permissions(
-                        &res.user_email,
-                        auth_info.clone(),
-                        res.user_role.clone().unwrap_or(get_default_user_role()),
-                        !res.is_internal_user,
-                    )
-                    .await
-                {
-                    let token_name = password
-                        .trim()
-                        .starts_with(infra::table::org_ingestion_tokens::ORG_INGESTION_TOKEN_PREFIX)
-                        .then_some(res.user_name);
-                    Ok(AuthValidationResult {
-                        user_email: res.user_email,
-                        user_role: res.user_role,
-                        is_internal_user: res.is_internal_user,
-                        token_name,
-                        delegation: None,
-                    })
-                } else {
-                    Err(AuthError::RoleRefused {
-                        user_email: res.user_email,
-                        message: "Unauthorized Access".to_string(),
-                    })
-                }
-            } else {
-                Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
-            }
-        }
+        Ok(res) => authorize_validated(req_data, user_id, password, auth_info, path, res).await,
         Err(err) => {
             log::debug!("Token Validation Error: {err:#?}");
             Err(err)
         }
+    }
+}
+
+/// A native session is a password sign-in the server remembers, so it runs every check the
+/// password ran except the password itself.
+pub async fn validate_native_session(
+    user_id: &str,
+    path: &str,
+) -> Result<TokenValidationResponse, AuthError> {
+    let path = path.strip_prefix('/').unwrap_or(path);
+    let path_columns = request_path_columns(path);
+    let Some(user) = lookup_request_user(user_id, path, &path_columns).await else {
+        return Ok(TokenValidationResponse::default());
+    };
+    #[cfg(feature = "enterprise")]
+    if blocked_external(&user).await {
+        return Ok(TokenValidationResponse::default());
+    }
+    if user.role.is_service_account() || user.is_external || native_login_refused(user_id, &user) {
+        return Ok(TokenValidationResponse::default());
+    }
+    user_route_response(user, user_id, path)
+}
+
+async fn native_session_validator(
+    req_data: &RequestData,
+    user_id: &str,
+    auth_info: &AuthExtractor,
+    path_prefix: &str,
+) -> Result<AuthValidationResult, AuthError> {
+    let uri_path = req_data.uri.path();
+    let path = routed_path(uri_path.strip_prefix(path_prefix).unwrap_or(uri_path));
+    let res = validate_native_session(user_id, path).await?;
+    authorize_validated(req_data, user_id, "", auth_info, path, res).await
+}
+
+/// The org and permission checks every credential faces once it has proven who the caller is.
+async fn authorize_validated(
+    req_data: &RequestData,
+    user_id: &str,
+    password: &str,
+    auth_info: &AuthExtractor,
+    path: &str,
+    res: TokenValidationResponse,
+) -> Result<AuthValidationResult, AuthError> {
+    if res.is_valid {
+        // Check and create organization if needed
+        check_and_create_org(user_id, &req_data.method, path, req_data.route.as_deref()).await?;
+
+        #[cfg(feature = "enterprise")]
+        let path = path.to_owned();
+
+        #[cfg(feature = "enterprise")]
+        if let Some(role) = &res.user_role
+            && role.eq(&UserRole::Viewer)
+            && req_data.method.eq(&Method::PUT)
+            && path.ends_with(&format!("users/{}", res.user_email))
+        {
+            // Viewer should be able to update its own details
+            return Ok(AuthValidationResult {
+                user_email: res.user_email,
+                user_role: res.user_role,
+                is_internal_user: res.is_internal_user,
+                token_name: None,
+                delegation: None,
+            });
+        }
+
+        if auth_info.bypass_check
+            || check_permissions(
+                &res.user_email,
+                auth_info.clone(),
+                res.user_role.clone().unwrap_or(get_default_user_role()),
+                !res.is_internal_user,
+            )
+            .await
+        {
+            let token_name = password
+                .trim()
+                .starts_with(infra::table::org_ingestion_tokens::ORG_INGESTION_TOKEN_PREFIX)
+                .then_some(res.user_name);
+            Ok(AuthValidationResult {
+                user_email: res.user_email,
+                user_role: res.user_role,
+                is_internal_user: res.is_internal_user,
+                token_name,
+                delegation: None,
+            })
+        } else {
+            Err(AuthError::RoleRefused {
+                user_email: res.user_email,
+                message: "Unauthorized Access".to_string(),
+            })
+        }
+    } else {
+        Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
     }
 }
 
@@ -305,6 +371,31 @@ pub async fn validate_token(token: &str, org_id: &str) -> Result<(), AuthError> 
             "User associated with this token not found".to_string(),
         )),
     }
+}
+
+/// Keep lease token parsing in one place so the super-cluster form can use the same entry point.
+pub fn parse_lease_token(token: &str) -> Option<&str> {
+    let (job_id, secret) = token.strip_prefix(LEASE_TOKEN_PREFIX)?.split_once('.')?;
+    (!job_id.is_empty()
+        && job_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && secret.len() == 43
+        && secret.bytes().all(|b| b.is_ascii_alphanumeric()))
+    .then_some(job_id)
+}
+
+pub async fn authenticate_lease(path_org: &str, token: &str) -> Option<AuthenticatedLease> {
+    let job_id = parse_lease_token(token)?;
+    let conn = infra::db::get_orm_client_rw().await;
+    let row = Entity::find()
+        .filter(Column::Id.eq(job_id))
+        .filter(Column::OrgId.eq(path_org))
+        .one(conn)
+        .await
+        .inspect_err(|e| log::error!("[synthetics] lease auth job_id={job_id}: {e}"))
+        .ok()??;
+    lease_from_row(&row, token, path_org, chrono::Utc::now().timestamp_micros())
 }
 
 /// System-wide domain-management blocklist check.
@@ -335,6 +426,43 @@ fn is_org_agnostic_path(path: &str) -> bool {
 /// GHSA-29xv-5rx7-5q7v: matching only the last segment let `/{org}/kv/organizations` skip the org.
 fn is_top_level_org_route(path_columns: &[&str]) -> bool {
     matches!(path_columns, ["organizations"])
+}
+
+fn lease_from_row(
+    row: &Model,
+    token: &str,
+    path_org: &str,
+    now_us: i64,
+) -> Option<AuthenticatedLease> {
+    if row.org_id != path_org
+        || row.id != parse_lease_token(token)?
+        || row.status != 1
+        || row.lease_expires_at? <= now_us
+        || row.lease_issuer.as_deref() != Some(LeaseIssuer::Dispatcher.as_str())
+    {
+        return None;
+    }
+    let lease_sha256 = token_sha256(token);
+    let stored_hash = row.lease_token_sha256.as_deref()?;
+    constant_time_eq(lease_sha256.as_bytes(), stored_hash.as_bytes()).then(|| AuthenticatedLease {
+        org: row.org_id.clone(),
+        job_id: row.id.clone(),
+        attempt: row.dispatch_attempts,
+        lease_sha256,
+    })
+}
+
+fn is_lease_route(method: &Method, path_columns: &[&str]) -> bool {
+    method == Method::POST
+        && matches!(
+            path_columns,
+            [
+                _,
+                "synthetics",
+                "jobs",
+                "resolve" | "ack" | "artifact-urls" | "upload"
+            ]
+        )
 }
 
 /// Compare a password under the lockout policy, recording the attempt.
@@ -471,11 +599,28 @@ pub async fn validate_credentials(
     }
     // Strip leading slash if present
     let path = path.strip_prefix('/').unwrap_or(path);
-    let mut path_columns = path.split('/').collect::<Vec<&str>>();
-    if let Some(v) = path_columns.last()
-        && v.is_empty()
-    {
-        path_columns.pop();
+    let path_columns = request_path_columns(path);
+
+    if user_password.starts_with(LEASE_TOKEN_PREFIX) {
+        if is_lease_route(method, &path_columns)
+            && authenticate_lease(path_columns[0], user_password)
+                .await
+                .is_some()
+        {
+            return Ok(TokenValidationResponse {
+                is_valid: true,
+                user_email: "synthetics-lease".to_owned(),
+                is_internal_user: true,
+                user_role: None,
+                user_name: "synthetics-lease".to_owned(),
+                family_name: String::new(),
+                given_name: "synthetics-lease".to_owned(),
+            });
+        }
+        return Ok(TokenValidationResponse {
+            is_valid: false,
+            ..Default::default()
+        });
     }
 
     // Synthetics probe job + agent APIs — `/{org_id}/synthetics/{jobs,agent}/*`.
@@ -623,82 +768,17 @@ pub async fn validate_credentials(
         }
     }
 
-    let mut user = if is_top_level_org_route(&path_columns) {
-        let db_user = db::user::get_db_user(user_id).await;
-        match db_user {
-            Ok(user) => {
-                let all_users = user.get_all_users();
-                if all_users.is_empty() {
-                    None
-                } else {
-                    // For organizations endpoint, specifically look for user in _meta org
-                    // since permission check at line 966 expects the user to be in _meta
-                    all_users
-                        .iter()
-                        .find(|u| u.org == config::META_ORG_ID)
-                        .cloned()
-                        .or_else(|| all_users.first().cloned())
-                }
-            }
-            Err(e) => {
-                log::debug!("Error getting user in validate_credentials: {e}");
-                None
-            }
-        }
-    } else {
-        match path.find('/') {
-            Some(_) => {
-                let org_id = org_from_path(&path_columns);
-
-                if is_root_user(user_id) {
-                    users::get_user(Some(DEFAULT_ORG), user_id).await
-                } else {
-                    users::get_user(Some(org_id), user_id).await
-                }
-            }
-            None => users::get_user(None, user_id).await,
-        }
+    let Some(user) = lookup_request_user(user_id, path, &path_columns).await else {
+        return Ok(TokenValidationResponse {
+            is_valid: false,
+            user_email: "".to_string(),
+            is_internal_user: false,
+            user_role: None,
+            user_name: "".to_string(),
+            family_name: "".to_string(),
+            given_name: "".to_string(),
+        });
     };
-
-    if user.is_none() {
-        // for license, we do not provide org in path, but
-        // want to be able to access it in all orgs, as long as user has
-        // logged in. So here we check if the user id is part of atleast one
-        // org, and if so, allow the call. If the user is not part of the current org
-        // rest of api calls will get blocked anyways, but without this,
-        // native users get stuck in logout loop if they go to any page calling license
-        // api call
-        if is_org_agnostic_path(path)
-            && let Ok(v) = db::user::get_user_record(user_id).await
-        {
-            // we set the record manually with minimal permission,
-            // so the password check later can be done correctly
-            user = Some(User {
-                email: v.email,
-                first_name: v.first_name,
-                last_name: v.last_name,
-                password: v.password,
-                salt: v.salt,
-                token: "".into(),
-                rum_token: None,
-                role: UserRole::User,
-                org: "".into(),
-                is_external: v.user_type == UserType::External,
-                password_ext: v.password_ext,
-            });
-        } else {
-            return Ok(TokenValidationResponse {
-                is_valid: false,
-                user_email: "".to_string(),
-                is_internal_user: false,
-                user_role: None,
-                user_name: "".to_string(),
-                family_name: "".to_string(),
-                given_name: "".to_string(),
-            });
-        }
-    }
-    let user = user.unwrap();
 
     // System-wide blocklist — deny external SSO identities before any token/password branch, so it
     // also covers external service-account static tokens and ingestion. Native/internal untouched.
@@ -770,31 +850,16 @@ pub async fn validate_credentials(
 
     // Enforce native login restrictions only for password-based authentication
     // (Token authentication has already been checked above)
-    #[cfg(feature = "enterprise")]
-    {
-        if !get_dex_config().native_login_enabled && !user.is_external {
-            return Ok(TokenValidationResponse {
-                is_valid: false,
-                user_email: "".to_string(),
-                is_internal_user: false,
-                user_role: None,
-                user_name: "".to_string(),
-                family_name: "".to_string(),
-                given_name: "".to_string(),
-            });
-        }
-
-        if get_dex_config().root_only_login && !is_root_user(user_id) {
-            return Ok(TokenValidationResponse {
-                is_valid: false,
-                user_email: "".to_string(),
-                is_internal_user: false,
-                user_role: None,
-                user_name: "".to_string(),
-                family_name: "".to_string(),
-                given_name: "".to_string(),
-            });
-        }
+    if native_login_refused(user_id, &user) {
+        return Ok(TokenValidationResponse {
+            is_valid: false,
+            user_email: "".to_string(),
+            is_internal_user: false,
+            user_role: None,
+            user_name: "".to_string(),
+            family_name: "".to_string(),
+            given_name: "".to_string(),
+        });
     }
     let password_check: PasswordCheck =
         enforce_lockout_and_compare_password(&user.email, !user.is_external, || {
@@ -818,6 +883,105 @@ pub async fn validate_credentials(
             given_name: "".to_string(),
         });
     }
+    user_route_response(user, user_id, path)
+}
+
+fn request_path_columns(path: &str) -> Vec<&str> {
+    let mut path_columns = path.split('/').collect::<Vec<&str>>();
+    if let Some(v) = path_columns.last()
+        && v.is_empty()
+    {
+        path_columns.pop();
+    }
+    path_columns
+}
+
+/// The account a path-scoped credential acts as: its membership in the path's org.
+async fn lookup_request_user(user_id: &str, path: &str, path_columns: &[&str]) -> Option<User> {
+    let mut user = if is_top_level_org_route(path_columns) {
+        let db_user = db::user::get_db_user(user_id).await;
+        match db_user {
+            Ok(user) => {
+                let all_users = user.get_all_users();
+                if all_users.is_empty() {
+                    None
+                } else {
+                    // For organizations endpoint, specifically look for user in _meta org
+                    // since permission check at line 966 expects the user to be in _meta
+                    all_users
+                        .iter()
+                        .find(|u| u.org == config::META_ORG_ID)
+                        .cloned()
+                        .or_else(|| all_users.first().cloned())
+                }
+            }
+            Err(e) => {
+                log::debug!("Error getting user in validate_credentials: {e}");
+                None
+            }
+        }
+    } else {
+        match path.find('/') {
+            Some(_) => {
+                let org_id = org_from_path(path_columns);
+
+                if is_root_user(user_id) {
+                    users::get_user(Some(DEFAULT_ORG), user_id).await
+                } else {
+                    users::get_user(Some(org_id), user_id).await
+                }
+            }
+            None => users::get_user(None, user_id).await,
+        }
+    };
+
+    if user.is_none() {
+        // The license API has no org in its path: a user in any org may call it, else native users
+        // loop on logout from any page that reads the license.
+        if is_org_agnostic_path(path)
+            && let Ok(v) = db::user::get_user_record(user_id).await
+        {
+            // we set the record manually with minimal permission,
+            // so the password check later can be done correctly
+            user = Some(User {
+                email: v.email,
+                first_name: v.first_name,
+                last_name: v.last_name,
+                password: v.password,
+                salt: v.salt,
+                token: "".into(),
+                rum_token: None,
+                role: UserRole::User,
+                org: "".into(),
+                is_external: v.user_type == UserType::External,
+                password_ext: v.password_ext,
+            });
+        } else {
+            return None;
+        }
+    }
+    user
+}
+
+fn native_login_refused(user_id: &str, user: &User) -> bool {
+    #[cfg(feature = "enterprise")]
+    {
+        let dex = get_dex_config();
+        (!dex.native_login_enabled && !user.is_external)
+            || (dex.root_only_login && !is_root_user(user_id))
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (user_id, user);
+        false
+    }
+}
+
+fn user_route_response(
+    user: User,
+    user_id: &str,
+    path: &str,
+) -> Result<TokenValidationResponse, AuthError> {
     if !path.contains("/user")
         || (path.contains("/user")
             && (user.role.eq(&UserRole::Admin)
@@ -1120,6 +1284,28 @@ async fn validate_user_from_db(
     }
 }
 
+/// The stable `users.id` of the account whose stored row the sign-in credential matches, read on
+/// the writer without the lockout bookkeeping; a recreated account has a new id.
+pub async fn credential_holder(
+    user_id: &str,
+    credential: &str,
+    link: Option<(&str, i64)>,
+) -> Option<String> {
+    let (id, record) = db::user::get_latest_user_record(user_id).await.ok()?;
+    let matches = match link {
+        None => password_matches(credential, &record.password, &record.salt),
+        Some((request_time, expires_in)) => record
+            .password_ext
+            .as_deref()
+            .filter(|ext| !ext.is_empty())
+            .is_some_and(|ext| {
+                password_ext_credential(ext, request_time, expires_in, &config::get_ext_auth_salt())
+                    == credential
+            }),
+    };
+    matches.then_some(id)
+}
+
 pub async fn validate_user(
     user_id: &str,
     user_password: &str,
@@ -1375,7 +1561,13 @@ async fn oo_validator_internal(
         None => (false, auth_info.auth.clone()),
     };
 
-    if let Some(info) = auth_str.strip_prefix("Basic ").map(str::trim) {
+    if let Some(email) = auth_str.strip_prefix(NATIVE_SESSION_PREFIX) {
+        // Only a session row may say "this browser signed in as": from a client it is a forgery.
+        if !is_from_session {
+            return Err(AuthError::Unauthorized("Unauthorized Access".to_string()));
+        }
+        native_session_validator(req_data, email, auth_info, path_prefix).await
+    } else if let Some(info) = auth_str.strip_prefix("Basic ").map(str::trim) {
         let decoded = match base64::decode(info) {
             Ok(val) => val,
             Err(_) => return Err(AuthError::Unauthorized("Unauthorized Access".to_string())),
@@ -1538,7 +1730,7 @@ mod tests {
 
     use super::*;
     use crate::common::{
-        infra::config::{ORG_USERS, USER_SESSIONS, USER_SESSIONS_EXPIRY, USERS},
+        infra::config::{ORG_USERS, USERS},
         meta::user::UserRequest,
     };
 
@@ -1574,6 +1766,211 @@ CN5lTowpVXP2OIiiNTGa75Fj
 -----END PRIVATE KEY-----";
     #[cfg(feature = "enterprise")]
     const TEST_DEX_JWKS: &str = r#"{"keys":[{"kty":"RSA","kid":"test-key","alg":"RS256","use":"sig","n":"xkwTZfEqwHZQFH7F7gwO5gFQDnfXrd88ec8WjwsRmxwlMjHwcT01IgYCVX2cPNjxBmVv5yAYNCYfcqFcXz2SPCIwU1sob_qY3sHtmvLCKrhHnitZHuiDVIUz_fD9sXmm8Pi3k7bgTlVccvOPsCK0jjKcrcolvjz0aX1GeqHUwZ1dZT1XrCP893qHZlQaxgKRCtZkaPswkW6IezemYFiSzXKfeAoRzdBJCpLcgS2hUBXf-p92WRjvQa5WlDUyDGtnMOFuk2YEOOD4NlxLnZK_ZyDyEEpIltQWqZwdm1rnxTu0GuV0L9YtYwOxYzjIhSzNOISbVTSrBKnUw8zUwL4CFQ","e":"AQAB"}]}"#;
+
+    const LEASE_SECRET: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg";
+
+    #[test]
+    fn lease_token_parser_requires_job_and_base62_secret() {
+        let token = format!("{LEASE_TOKEN_PREFIX}job_1-A.{LEASE_SECRET}");
+        assert_eq!(parse_lease_token(&token), Some("job_1-A"));
+        for invalid in [
+            format!("job.{LEASE_SECRET}"),
+            format!("{LEASE_TOKEN_PREFIX}job{LEASE_SECRET}"),
+            format!("{LEASE_TOKEN_PREFIX}.{LEASE_SECRET}"),
+            format!("{LEASE_TOKEN_PREFIX}job/1.{LEASE_SECRET}"),
+            format!("{LEASE_TOKEN_PREFIX}job.{}", &LEASE_SECRET[1..]),
+            format!("{LEASE_TOKEN_PREFIX}job.{LEASE_SECRET}a"),
+            format!("{LEASE_TOKEN_PREFIX}job.-{}", &LEASE_SECRET[1..]),
+            format!("{LEASE_TOKEN_PREFIX}job..{}", &LEASE_SECRET[1..]),
+        ] {
+            assert!(parse_lease_token(&invalid).is_none());
+        }
+    }
+
+    #[test]
+    fn dispatcher_lease_authenticates_only_for_current_row() {
+        let token = format!("{LEASE_TOKEN_PREFIX}job.{LEASE_SECRET}");
+        let row = Model {
+            id: "job".into(),
+            org_id: "org".into(),
+            synthetics_id: String::new(),
+            synthetics_name: String::new(),
+            location: String::new(),
+            env: None,
+            pool: String::new(),
+            scheduled_ts: 0,
+            valid_until: 0,
+            status: 1,
+            claimed_by: None,
+            claimed_at: None,
+            lease_expires_at: Some(100),
+            dispatch_attempts: 3,
+            run_id: String::new(),
+            browser_devices: None,
+            steps_configured: 1,
+            metadata: String::new(),
+            result: None,
+            started_at: None,
+            completed_at: None,
+            lease_token_sha256: Some(token_sha256(&token)),
+            lease_issuer: Some(LeaseIssuer::Dispatcher.as_str().into()),
+            env_incarnation: None,
+        };
+        let lease = lease_from_row(&row, &token, "org", 99).unwrap();
+        assert_eq!(lease.org, row.org_id);
+        assert_eq!(lease.job_id, row.id);
+        assert_eq!(lease.attempt, row.dispatch_attempts);
+        assert_eq!(Some(&lease.lease_sha256), row.lease_token_sha256.as_ref());
+        assert!(!format!("{lease:?}").contains(&lease.lease_sha256));
+        assert!(lease_from_row(&row, &token, "other", 99).is_none());
+        assert!(lease_from_row(&row, &token, "org", 100).is_none());
+        for invalid in [
+            Model {
+                lease_issuer: Some(LeaseIssuer::Agent.as_str().into()),
+                ..row.clone()
+            },
+            Model {
+                status: 0,
+                ..row.clone()
+            },
+            Model {
+                status: 3,
+                ..row.clone()
+            },
+            Model {
+                lease_token_sha256: Some(token_sha256("other token")),
+                ..row.clone()
+            },
+            Model {
+                id: "other".into(),
+                ..row
+            },
+        ] {
+            assert!(lease_from_row(&invalid, &token, "org", 99).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn lease_credentials_use_fixed_identity_for_any_username() {
+        use config::meta::{
+            folder::{Folder, FolderType},
+            synthetics::Synthetic,
+        };
+        use infra::table::{
+            entity::{synthetics_jobs::ActiveModel, synthetics_runs},
+            folders, synthetics_checks,
+        };
+        use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+
+        std::fs::create_dir_all(&config::get_config().common.data_db_dir).expect("db dir");
+        infra::db_init().await.expect("meta store");
+        infra::table::migrate().await.expect("migrations");
+        let conn = get_orm_client_rw().await;
+        let job_id = config::ider::ksuid();
+        let org = format!("lease-auth-{job_id}");
+        let token = format!("{LEASE_TOKEN_PREFIX}{job_id}.{LEASE_SECRET}");
+        let now = Utc::now().timestamp_micros();
+        let (folder_id, ..) = folders::get_or_create_with(
+            conn,
+            &org,
+            Folder {
+                folder_id: "default".into(),
+                name: "default".into(),
+                ..Default::default()
+            },
+            FolderType::Synthetics,
+        )
+        .await
+        .unwrap();
+        synthetics_checks::insert_row(
+            conn,
+            &org,
+            &job_id,
+            &Synthetic {
+                folder_id: folder_id.to_string(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        synthetics_runs::ActiveModel {
+            id: Set(job_id.clone()),
+            synthetics_id: Set(job_id.clone()),
+            org_id: Set(org.clone()),
+            scheduled_ts: Set(now),
+            created_at: Set(now),
+            ..Default::default()
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+        ActiveModel {
+            id: Set(job_id.clone()),
+            synthetics_id: Set(job_id.clone()),
+            org_id: Set(org.clone()),
+            location: Set("location".into()),
+            pool: Set("pool".into()),
+            scheduled_ts: Set(now),
+            valid_until: Set(now + 60_000_000),
+            status: Set(1),
+            lease_expires_at: Set(Some(now + 60_000_000)),
+            run_id: Set(job_id.clone()),
+            lease_token_sha256: Set(Some(token_sha256(&token))),
+            lease_issuer: Set(Some(LeaseIssuer::Dispatcher.as_str().into())),
+            ..Default::default()
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+
+        for user_id in ["caller@example.com", "other@example.com"] {
+            for route in ["resolve", "ack", "artifact-urls", "upload"] {
+                let checked = validate_credentials(
+                    user_id,
+                    &token,
+                    &format!("{org}/synthetics/jobs/{route}"),
+                    None,
+                    &Method::POST,
+                    false,
+                )
+                .await
+                .unwrap();
+                assert!(checked.is_valid);
+                assert_eq!(checked.user_email, "synthetics-lease");
+                assert_eq!(checked.user_name, "synthetics-lease");
+                assert_eq!(checked.given_name, "synthetics-lease");
+            }
+        }
+        synthetics_checks::delete(conn, &org, &job_id)
+            .await
+            .unwrap();
+        infra::table::entity::folders::Entity::delete_by_id(folder_id.to_string())
+            .exec(conn)
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn lease_routes_accept_only_job_attempt_posts() {
+        for route in ["resolve", "ack", "artifact-urls", "upload"] {
+            assert!(is_lease_route(
+                &Method::POST,
+                &["org", "synthetics", "jobs", route]
+            ));
+        }
+        assert!(!is_lease_route(
+            &Method::GET,
+            &["org", "synthetics", "jobs", "resolve"]
+        ));
+        for path in [
+            &["org", "synthetics", "jobs", "lease"][..],
+            &["org", "synthetics", "agent", "register"],
+            &["org", "synthetics", "checks"],
+            &["org", "synthetics", "jobs", "resolve", "more"],
+        ] {
+            assert!(!is_lease_route(&Method::POST, path));
+        }
+    }
 
     #[tokio::test]
     async fn splunk_scheme_is_rejected_on_the_api_tree() {
@@ -2429,10 +2826,11 @@ CN5lTowpVXP2OIiiNTGa75Fj
 
         // The same marker backed by a real assume_service_account session still authenticates.
         let session_id = "session-forged-marker-test";
-        USER_SESSIONS.insert(session_id.to_string(), format!("Basic {credentials}"));
-        USER_SESSIONS_EXPIRY.insert(
-            session_id.to_string(),
+        db::session::cache_session(
+            session_id,
+            &format!("Basic {credentials}"),
             Utc::now().timestamp_micros() + 3_600_000_000,
+            Utc::now().timestamp_micros(),
         );
         let genuine = AuthExtractor {
             auth: format!("{SESSION_AUTH_MARKER}{session_id}::Basic {credentials}"),
@@ -2778,7 +3176,8 @@ CN5lTowpVXP2OIiiNTGa75Fj
         #[cfg(feature = "enterprise")]
         {
             failures.extend(routed_org_failures(&auth_ext_for_kv_member().await, "auth_ext").await);
-            failures.extend(routed_org_failures(&dex_bearer_for(member).await, "Bearer").await);
+            let sso_member = sso_member_of_kv().await;
+            failures.extend(routed_org_failures(&dex_bearer_for(sso_member).await, "Bearer").await);
         }
         assert!(failures.is_empty(), "{failures:#?}");
     }
@@ -2857,7 +3256,36 @@ CN5lTowpVXP2OIiiNTGa75Fj
         )
     }
 
-    // Serves the fixed test key below as the Dex JWKS, so a bearer token minted here verifies.
+    // A native member is refused on every Dex path, so the Bearer case needs an SSO-created one.
+    #[cfg(feature = "enterprise")]
+    async fn sso_member_of_kv() -> &'static str {
+        let email = "kv-sso-member@example.com";
+        infra::table::users::add(infra::table::users::UserRecord {
+            email: email.to_string(),
+            first_name: "Sso".to_string(),
+            last_name: "Member".to_string(),
+            password: String::new(),
+            salt: String::new(),
+            is_root: false,
+            password_ext: Some(String::new()),
+            user_type: UserType::External,
+            created_at: 0,
+            updated_at: 0,
+            must_reset_password: false,
+            password_reset_reason: None,
+            flagged_at: None,
+            password_updated_at: None,
+        })
+        .await
+        .unwrap();
+        db::org_users::add_with_flags("kv", email, UserRole::Admin, "kv-sso-tok", None, true)
+            .await
+            .unwrap();
+        email
+    }
+
+    // Serves the fixed test key below as the Dex JWKS, so a bearer token minted here verifies, and
+    // binds its Dex subject first: a request passes only on a live binding.
     #[cfg(feature = "enterprise")]
     async fn dex_bearer_for(email: &str) -> AuthExtractor {
         use jsonwebtoken::{EncodingKey, Header, encode};
@@ -2873,14 +3301,46 @@ CN5lTowpVXP2OIiiNTGa75Fj
                 content: TEST_DEX_JWKS.to_string(),
                 fetched_at: Utc::now(),
                 max_age: std::time::Duration::from_secs(3600),
+                ..Default::default()
             },
         );
+        let mut proto = vec![0x0a, email.len() as u8];
+        proto.extend(email.bytes());
+        proto.extend([0x12, 5]);
+        proto.extend(b"local");
+        let sub =
+            ::base64::Engine::encode(&::base64::engine::general_purpose::URL_SAFE_NO_PAD, proto);
+        let subject = crate::auth::sso_identity::binding_subject(&sub).unwrap();
+        let (identity, subject_kind) =
+            crate::auth::sso_binding::identity_for(&subject, None, email);
         let now = Utc::now().timestamp();
+        let binding = db::sso_binding::Binding {
+            identity,
+            email: email.to_string(),
+            state: db::sso_binding::BindingState::Bound,
+            subject_kind,
+            bind_method: db::sso_binding::BindMethod::Sighting,
+            remap_from: None,
+            sign_up_token: None,
+            account_key: None,
+            row_region: None,
+            rows: Default::default(),
+            first: false,
+            moved_to: None,
+            account_id: infra::table::users::get_id_by_email(email).await.unwrap(),
+            created_at: now,
+            updated_at: now,
+        };
+        db::sso_binding::commit(&binding, None, db::sso_binding::EmailGuard::Latest)
+            .await
+            .unwrap();
+        db::sso_binding::cache().await.unwrap();
         let mut header = Header::new(jsonwebtoken::Algorithm::RS256);
         header.kid = Some("test-key".to_string());
         let claims = serde_json::json!({
             "aud": dex.client_id,
             "email": email,
+            "sub": sub,
             "iat": now,
             "exp": now + 3600,
         });
@@ -3477,6 +3937,108 @@ CN5lTowpVXP2OIiiNTGa75Fj
                     "{file}: another auth error sits between the role check and RoleRefused: {}",
                     &before[guard..]
                 );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn native_session_validator_table() {
+        let org_id = "default";
+        let member = "native-member@example.com";
+        let sa_email = "native-sa@example.com";
+        let _ = get_orm_client_rw().await;
+        let _ = infra_db::create_table().await;
+        let _ = infra_table::create_user_tables().await;
+        let _ = organization::check_and_create_org_without_ofga(org_id).await;
+        let salt = "native-salt";
+        db::user::add(&DBUser {
+            email: member.to_string(),
+            password: get_hash("Complexpass#123", salt),
+            salt: salt.to_string(),
+            first_name: "native".to_string(),
+            last_name: String::new(),
+            is_external: false,
+            organizations: vec![config::meta::user::UserOrg {
+                role: UserRole::Editor,
+                name: org_id.to_string(),
+                org_name: org_id.to_string(),
+                token: "native-member-token".to_string(),
+                rum_token: None,
+            }],
+            password_ext: None,
+        })
+        .await
+        .unwrap();
+        users::create_service_account_if_not_exists(sa_email)
+            .await
+            .unwrap();
+        db::org_users::add(org_id, sa_email, UserRole::ServiceAccount, "sa-token", None)
+            .await
+            .unwrap();
+        let _ = db::user::cache().await;
+        let _ = db::org_users::cache().await;
+
+        let live = Utc::now().timestamp_micros() + 3_600_000_000;
+        for (id, email) in [
+            ("ns-member", member),
+            ("ns-sa", sa_email),
+            ("ns-ghost", "native-ghost@example.com"),
+        ] {
+            db::session::cache_session(
+                id,
+                &format!("Native {email}"),
+                live,
+                Utc::now().timestamp_micros(),
+            );
+        }
+        let req_data = RequestData {
+            route: None,
+            uri: "/default/streams".parse().unwrap(),
+            method: Method::GET,
+            headers: HeaderMap::new(),
+        };
+        let marked = |id: &str, email: &str| format!("{SESSION_AUTH_MARKER}{id}::Native {email}");
+        let cases = [
+            (
+                "live session of a member",
+                marked("ns-member", member),
+                true,
+            ),
+            ("no live row", marked("ns-gone", member), false),
+            (
+                "row names another user",
+                marked("ns-member", sa_email),
+                false,
+            ),
+            (
+                "client-sent native claim",
+                format!("Native {member}"),
+                false,
+            ),
+            (
+                "not a member of the org",
+                marked("ns-ghost", "native-ghost@example.com"),
+                false,
+            ),
+            ("service account", marked("ns-sa", sa_email), false),
+        ];
+        for (name, auth, allowed) in cases {
+            let auth_info = AuthExtractor {
+                auth,
+                method: "GET".to_string(),
+                o2_type: String::new(),
+                org_id: org_id.to_string(),
+                bypass_check: true,
+                parent_id: String::new(),
+                use_all_org: false,
+                use_self_context: false,
+                use_self_parent: false,
+                feature: None,
+            };
+            let result = oo_validator(&req_data, &auth_info).await;
+            assert_eq!(result.is_ok(), allowed, "{name}");
+            if let Ok(result) = result {
+                assert_eq!(result.user_email, member, "{name}");
             }
         }
     }

@@ -292,6 +292,7 @@ test.describe("assistant doors", () => {
       const panelTitle = page.getByText("Codes by count").first();
       await expect(panelTitle).toBeVisible({ timeout: 30_000 });
       await panelTitle.hover();
+      await page.locator('[data-test="dashboard-edit-panel-Codes by count-dropdown"]').click();
       const door = page.locator('[data-test="ai-entry-panel-explain"]').first();
       await expect(door).toBeVisible();
       await door.click();

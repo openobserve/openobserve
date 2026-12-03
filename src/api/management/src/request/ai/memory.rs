@@ -1914,7 +1914,7 @@ pub(crate) mod tests {
 
     fn unique_org(label: &str) -> String {
         // Not the time: tests that start in the same microsecond would share an org.
-        format!("{label}_{}", config::ider::uuid())
+        format!("{label}_{}", config::ider::ksuid())
     }
 
     #[tokio::test]
@@ -2215,7 +2215,7 @@ pub(crate) mod tests {
     }
 
     /// A new member of `org` as `(user id, email)`.
-    async fn member_with_email(org: &str, label: &str) -> (String, String) {
+    pub(crate) async fn member_with_email(org: &str, label: &str) -> (String, String) {
         use config::meta::{organization::OrganizationType, user::UserRole};
         use infra::table::{org_users, organizations, users};
         let email = format!("{label}-{}@example.com", config::utils::time::now_micros());
@@ -2463,8 +2463,8 @@ pub(crate) mod tests {
         use infra::table::{ai_chat_sessions, ai_chat_turns};
         let org = unique_org("memory_agent");
         let user_id = member(&org, "agent-user").await;
-        let session = config::ider::uuid();
-        let turn = config::ider::uuid();
+        let session = config::ider::ksuid();
+        let turn = config::ider::ksuid();
         let now = config::utils::time::now_micros();
         ai_chat_sessions::get_or_create(&org, &session, &user_id, "u@example.com", agent_type, now)
             .await
@@ -2569,7 +2569,7 @@ pub(crate) mod tests {
         let org = unique_org("memory_agent_edits");
         let (owner, owner_email) = member_with_email(&org, "owner").await;
         let (_, other_email) = member_with_email(&org, "other").await;
-        let (session, turn) = (config::ider::uuid(), config::ider::uuid());
+        let (session, turn) = (config::ider::ksuid(), config::ider::ksuid());
         let now = config::utils::time::now_micros();
         ai_chat_sessions::get_or_create(&org, &session, &owner, &owner_email, "o2-ai", now)
             .await
@@ -2598,7 +2598,7 @@ pub(crate) mod tests {
             (status, outcome.unwrap_or_default().to_string())
         };
         let refused = |code: &str| (StatusCode::FORBIDDEN, code.to_string());
-        let other_session = config::ider::uuid();
+        let other_session = config::ider::ksuid();
         #[rustfmt::skip]
         let cases = [
             ("another user", org.as_str(), other_email.as_str(), session.as_str(), turn.as_str(), "not_chat_owner"),
@@ -2769,7 +2769,7 @@ pub(crate) mod tests {
         let (status, reply) = write_for_turn(elsewhere).await;
         forbidden(status, &reply);
 
-        let second = config::ider::uuid();
+        let second = config::ider::ksuid();
         let now = config::utils::time::now_micros();
         ai_chat_turns::admit(&org, &session, &second, 0, now)
             .await
@@ -2798,8 +2798,8 @@ pub(crate) mod tests {
             write_for_turn(agent_write(current, MemoryScope::Org, None, 0, add("- a"))).await;
         forbidden(status, &reply);
 
-        let stale_session = config::ider::uuid();
-        let stale_turn = config::ider::uuid();
+        let stale_session = config::ider::ksuid();
+        let stale_turn = config::ider::ksuid();
         ai_chat_sessions::get_or_create(&org, &stale_session, "u1", "u@example.com", "o2-ai", 1)
             .await
             .unwrap();

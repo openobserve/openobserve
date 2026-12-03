@@ -45,13 +45,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
     <template v-if="variant === 'answer'">
       <AssistantIconButton
-        v-if="turnId"
-        :label="t('assistant.message.shareAnswer')"
-        :icon="assistantGlyph.shareLink"
-        data-test="assistant-msg-share-link"
-        @click="copyLink"
-      />
-      <AssistantIconButton
         v-if="fresh && rerunShown"
         :label="
           fresh.range
@@ -75,7 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
       <slot name="versions" />
       <AssistantIconButton
-        v-if="turnId"
+        v-if="turnId && asks"
         :label="t('assistant.message.branch')"
         :icon="assistantGlyph.branch"
         :loading="branching.pending.value"
@@ -83,6 +76,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :disabled-reason="lockedReason ?? undefined"
         data-test="assistant-msg-branch"
         @click="branch"
+      />
+      <AssistantIconButton
+        v-if="turnId"
+        :label="t('assistant.message.shareAnswer')"
+        :icon="assistantGlyph.shareLink"
+        data-test="assistant-msg-share-link"
+        @click="copyLink"
       />
     </template>
   </div>
@@ -172,9 +172,11 @@ const view = useAssistantSession(() => props.sid);
 const org = () => view.session.value?.org ?? "";
 const branching = useBranchChat(org);
 
+// A role that cannot chat reads its chats only, so nothing here may start a turn.
+const asks = computed(() => capability.value.gate !== "no_permission");
 // Without B-12 a version replaces the latest answer only, so older turns never offer Re-run.
 const rerunShown = computed(
-  () => props.isLast && !!props.prompt && (props.canRegenerate || !!props.fresh),
+  () => asks.value && props.isLast && !!props.prompt && (props.canRegenerate || !!props.fresh),
 );
 const lockedReason = computed(() => {
   if (turnLock.value) return t(turnLockKey(turnLock.value));

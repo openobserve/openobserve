@@ -70,6 +70,14 @@ struct CleanupTaskView {
     exhausted: bool,
 }
 
+/// What Accept may send: the proof the invitation email carried, when the browser holds one.
+#[cfg(feature = "cloud")]
+#[derive(Debug, Default, serde::Deserialize, utoipa::ToSchema)]
+pub struct AcceptInviteBody {
+    #[serde(default)]
+    pub accept_proof: Option<String>,
+}
+
 /// GetOrganizations
 
 #[utoipa::path(
@@ -1833,6 +1841,7 @@ pub async fn delete_org_invite(Path(path): Path<(String, String)>) -> Response {
         ("org_id" = String, Path, description = "Organization id"),
         ("invite_token" = String, Path, description = "The token sent to the user"),
       ),
+    request_body(content = inline(AcceptInviteBody), description = "Optional: the accept proof the invitation email carried", content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(MetaHttpResponse)),
     ),
@@ -1843,14 +1852,42 @@ pub async fn delete_org_invite(Path(path): Path<(String, String)>) -> Response {
 )]
 pub async fn accept_org_invite(
     Headers(user_email): Headers<UserEmail>,
+    real_ip: Option<axum::Extension<config::axum::middlewares::RealIp>>,
+    headers: axum::http::HeaderMap,
     Path(path): Path<(String, String)>,
+    body: axum::body::Bytes,
 ) -> Response {
     let (_org, invite_token) = path;
-
-    let result = organization::accept_invitation(&user_email.user_id, &invite_token).await;
+    // Before the binding check, which emails a code even for a token accepting would refuse.
+    if let Err(err) = organization::pending_invitation(&user_email.user_id, &invite_token).await {
+        return organization::invite_error_response(&err);
+    }
+    let email = &user_email.user_id;
+    let proof = accept_proof(&body);
+    let now = config::utils::time::now_micros();
+    let with_proof = organization::accept_invitation(email, &invite_token);
+    let proven =
+        db::sso_invite_proof::accept_with(proof.as_deref(), email, &invite_token, now, with_proof);
+    let result = match proven.await {
+        Some(result) => result,
+        None => {
+            if !openobserve_api_common::auth::sso_binding::may_accept_invite(email, &headers).await
+            {
+                let ip = real_ip.map(|axum::Extension(ip)| ip.0.to_string());
+                return crate::request::status::sso_link::invite_link_response(
+                    email,
+                    &invite_token,
+                    ip.as_deref(),
+                    &headers,
+                )
+                .await;
+            }
+            organization::accept_invitation(email, &invite_token).await
+        }
+    };
     match result {
         Ok(_) => MetaHttpResponse::ok("Invitation accepted successfully"),
-        Err(err) => MetaHttpResponse::bad_request(err),
+        Err(err) => organization::invite_error_response(&err),
     }
 }
 
@@ -2393,6 +2430,15 @@ async fn may_retry_cleanup(user_id: &str, target_org_id: &str) -> bool {
             openobserve_core::users::get_user(Some(target_org_id), user_id).await,
             Some(user) if user.role == UserRole::Admin
         )
+}
+
+/// The invitation email's proof, which stands in for confirming the email; a body without one
+/// (or none at all) leaves the confirmation as before.
+#[cfg(feature = "cloud")]
+fn accept_proof(body: &[u8]) -> Option<String> {
+    config::utils::json::from_slice::<AcceptInviteBody>(body)
+        .ok()
+        .and_then(|body| body.accept_proof)
 }
 
 /// Helper function to collect nodes from the local cluster

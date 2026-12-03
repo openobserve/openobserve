@@ -13,8 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use ::search::{
-    datafusion::physical_plan::streaming_aggs_exec::{
+use std::sync::Arc;
+
+use ::search::datafusion::{
+    context::{SearchContextBuilder, register_table},
+    physical_optimizer::stream_aggregate::cache_point::{
+        CachePoint, find_cache_point, has_time_dependent_function,
+    },
+    physical_plan::streaming_aggs_exec::{
         files::{create_aggregation_cache_file_path, get_aggregation_cache_key_from_request},
         partition::{
             discovery::{CacheDiscoveryResult, discover_cache_for_query},
@@ -22,10 +28,11 @@ use ::search::{
         },
         registry,
     },
-    sql::visitor::streaming_aggregate,
 };
 use config::{
-    TIMESTAMP_COL_NAME, ider,
+    TIMESTAMP_COL_NAME,
+    datafusion::request::Request,
+    ider,
     meta::{
         search::{
             CardinalityLevel, RawStreams, SearchPartitionRequest,
@@ -33,7 +40,7 @@ use config::{
         },
         sql::resolve_stream_names,
     },
-    utils::sql::is_simple_aggregate_query,
+    utils::sql::is_explain_query,
 };
 use datafusion::common::TableReference;
 use infra::errors::Error;
@@ -46,20 +53,36 @@ use crate::{
     sql::Sql,
 };
 
-/// Determine whether a streaming aggregate query should be used for the given SQL query.
-pub fn is_streaming_aggregate(
-    sql: &str,
+/// GROUP BY fields of the query's cache point when the aggregation cache serves this request.
+pub async fn agg_cache_group_by_fields(
+    trace_id: &str,
+    req: &SearchPartitionRequest,
+    sql: &Sql,
     ts_column: Option<&str>,
-    is_ranked_histogram: bool,
-) -> bool {
-    let feature_query_streaming_aggs = config::get_config().search.feature_query_streaming_aggs;
-    let mut is_cachable_aggs = is_simple_aggregate_query(sql).unwrap_or(false);
-
-    if let Ok(matches_pattern) = streaming_aggregate::matches_streaming_aggregate_pattern(sql) {
-        is_cachable_aggs = matches_pattern || is_cachable_aggs;
+    time_splittable: bool,
+) -> Option<Vec<String>> {
+    // Time-ordered splittable output stays with the result cache: the plan analyzer cannot yet
+    // cut final rows per slice (o2-enterprise#3810).
+    let prefers_agg_cache =
+        ts_column.is_none() || is_ranked_histogram(sql, ts_column) || !time_splittable;
+    // Non-UTC slices cannot share merged state.
+    if !req.streaming_output
+        || !config::get_config().search.feature_query_streaming_aggs
+        || !prefers_agg_cache
+        || sql.histogram_offset != Some(0)
+        || is_explain_query(&req.sql)
+    {
+        return None;
     }
-
-    (ts_column.is_none() || is_ranked_histogram) && is_cachable_aggs && feature_query_streaming_aggs
+    match plan_cache_point(sql).await {
+        Ok(point) => point.map(|point| point.group_by_fields),
+        Err(e) => {
+            log::warn!(
+                "[trace_id {trace_id}] streaming aggregation admission could not plan the query: {e}"
+            );
+            None
+        }
+    }
 }
 
 /// Whether the leading ORDER BY is not the time column, so time slices cannot be concatenated.
@@ -136,13 +159,9 @@ pub async fn prepare_streaming_aggregate(
     #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] raw_streams: &RawStreams,
     use_cache: bool,
 ) -> Result<(bool, Option<String>, Option<StreamingAggsPartitionStrategy>), Error> {
-    if ctx.sql.histogram_offset != Some(0) {
-        return Ok((false, None, None));
-    }
-
     let org_id = &ctx.sql.org_id;
     let stream_type = ctx.sql.stream_type;
-    let streaming_id = if req.streaming_output && ctx.is_streaming_aggregate {
+    let streaming_id = if ctx.agg_cache_fields.is_some() {
         let (stream_name, _all_streams) = match resolve_stream_names(&req.sql) {
             // TODO: cache don't not support multiple stream names
             Ok(v) => (v[0].clone(), v.join(",")),
@@ -151,8 +170,7 @@ pub async fn prepare_streaming_aggregate(
             }
         };
 
-        // check cardinality for group by fields
-        let group_by_fields = cardinality_fields(&ctx.sql).await?;
+        let group_by_fields = cardinality_fields(ctx);
         let cardinality_map = crate::cardinality::check_cardinality(
             org_id,
             stream_type,
@@ -173,7 +191,7 @@ pub async fn prepare_streaming_aggregate(
 
         let cache_interval_mins = cache_interval.get_duration_minutes();
         if cache_interval_mins > 0 {
-            let streaming_id = ider::uuid();
+            let streaming_id = ider::ksuid();
             #[cfg(feature = "enterprise")]
             let digest = redaction_digest(
                 org_id,
@@ -290,14 +308,32 @@ pub async fn prepare_streaming_aggregate(
     ))
 }
 
+/// Plans `sql` as a search would, to find where the aggregation cache can store slice state.
+async fn plan_cache_point(sql: &Sql) -> Result<Option<CachePoint>, Error> {
+    if sql.schemas.len() != 1 {
+        return Ok(None);
+    }
+    let sql = Arc::new(sql.clone());
+    let ctx = SearchContextBuilder::new()
+        .build(&Request::default(), &sql)
+        .await?;
+    register_table(&ctx, &sql).await?;
+    let plan = ctx.state().create_logical_plan(&sql.sql).await?;
+    if has_time_dependent_function(&plan) {
+        return Ok(None);
+    }
+    let physical_plan = ctx.state().create_physical_plan(&plan).await?;
+    Ok(find_cache_point(&physical_plan))
+}
+
 /// GROUP BY fields whose distinct counts size the aggregation cache chunks.
-pub(crate) async fn cardinality_fields(sql: &Sql) -> Result<Vec<String>, Error> {
-    let mut fields = crate::sql::visitor::group_by::get_group_by_fields(sql).await?;
+pub(crate) fn cardinality_fields(ctx: &PartitionSqlContext) -> Vec<String> {
+    let mut fields = ctx.agg_cache_fields.clone().unwrap_or_default();
     // A chunk holds a bounded number of histogram buckets, not one per distinct _timestamp.
-    if sql.histogram_interval.is_some() {
+    if ctx.sql.histogram_interval.is_some() {
         fields.retain(|field| field != TIMESTAMP_COL_NAME);
     }
-    Ok(fields)
+    fields
 }
 
 #[cfg(test)]

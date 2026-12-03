@@ -399,8 +399,14 @@ describe("assistant entries", () => {
       allowInInput: true,
     });
     expect(getShortcutDef("assistantHistory")).toMatchObject({
-      keyForWindows: "ctrl+shift+h",
-      keyForMac: "meta+shift+h",
+      keyForWindows: "ctrl+shift+k",
+      keyForMac: "meta+shift+k",
+      scope: undefined,
+      allowInInput: true,
+    });
+    expect(getShortcutDef("assistantNewChat")).toMatchObject({
+      keyForWindows: "ctrl+shift+o",
+      keyForMac: "meta+shift+o",
       scope: undefined,
       allowInInput: true,
     });
@@ -418,7 +424,9 @@ describe("assistant entries", () => {
     for (const id of [
       "assistantComposerSend",
       "assistantComposerNewline",
+      "assistantComposerNewlineMod",
       "assistantComposerRecall",
+      "assistantComposerDictate",
     ])
       expect(getShortcutDef(id), id).toBeUndefined();
   });

@@ -140,6 +140,8 @@ export interface ComposerState {
   sendId: string;
   /** The text came from a Home starter; cleared when it is replaced or emptied (PO A26). */
   homeStarter?: boolean;
+  /** The text is a drained queue; its parts and steer ids, cleared by any other text. */
+  queuedParts?: ComposerSnapshot["queuedParts"];
 }
 
 /** Captured at `queued` and given back whole on a refusal (HT-03, constraint 13). */
@@ -152,6 +154,8 @@ export interface ComposerSnapshot {
   /** The page fields removed at Send, so a retry sends what was on screen then. */
   removedPageKeys?: string[];
   homeStarter?: boolean;
+  /** A drained queue: each message joined into `text`, with the steer id it carries, if any. */
+  queuedParts?: { text: string; steerId?: string }[];
 }
 
 /** Token counters from `usage`/`complete.usage`; never credits (constraint 33). */
@@ -213,6 +217,8 @@ export interface RecordMeta {
   historyUnavailable: boolean;
   ephemeral: boolean;
   pinned: boolean;
+  /** An AutoResolve run's chat: read-only here, answered on the run page; null on any other chat. */
+  autoresolve?: { runId: string | null } | null;
   seed?: ForkSeed;
   /** Ms `updated_at` of the read that found nothing waiting though the server still said pending. */
   lapsedAt?: number | null;
@@ -375,6 +381,8 @@ export interface ApprovalTarget {
 export interface PendingApproval {
   /** `call_id` or batch id from the server; the key for resolve and withdraw. */
   id: string;
+  /** The tool call the card stands for, when it differs from `id`; the stored row may be keyed by it. */
+  callId?: string;
   /** Originating session; `/confirm` is always posted here (constraint 6). */
   sessionId: string;
   turnId: string;
@@ -608,6 +616,8 @@ export interface AssistantCapability {
   historySearch?: boolean;
   historyPins?: boolean;
   historyImport?: boolean;
+  /** The role may list and read its chats; set only when the server says so. */
+  canReadHistory?: boolean;
   /** The server answers a turn's versions (`turn_versions`). */
   turnVersions?: boolean;
   /** `mode: "chat"` with `incident_id` reaches the interactive incident agent (`rca_chat_mode`). */
@@ -616,6 +626,8 @@ export interface AssistantCapability {
   dataLevel?: DataLevel;
   /** Absent off Cloud; doors read it for the cost line (`80` §3.3). */
   creditMode?: CreditMode;
+  /** The server pushes chat-list changes on `/ai/events` (`live_sync`). */
+  liveSync?: boolean;
   isAdmin: boolean;
   rcaEnabled: boolean;
   source: "config" | "capabilities" | "heuristic" | "probe" | "cached_403";
@@ -666,7 +678,8 @@ export type AssistantErrorCode =
   | "agent_disabled"
   | "agent_not_permitted"
   | "agent_unreachable"
-  | "handoff_failed";
+  | "handoff_failed"
+  | "prompt_too_large";
 
 /** The one action a terminal block offers (`80` §1.3); `none` renders Details only. */
 export type AssistantErrorAction =
@@ -772,6 +785,20 @@ export interface AssistantState {
   runs: { cap: number; cleared: Sid[] };
 }
 
+/** Why a browser polls instead of following `/ai/events`; the server clamps `lr` to these. */
+export type LiveFallbackReason =
+  | "no_hello"
+  | "early_close"
+  | "h1"
+  | "no_locks"
+  | "degraded"
+  | "cap"
+  | "draining"
+  | "disabled"
+  | "old_cluster"
+  | "org_refused"
+  | "errors";
+
 /** Ids, enums and timestamps only; a receiver re-reads and never applies the payload as state. */
 export type AssistantHint =
   | {
@@ -823,7 +850,31 @@ export type AssistantHint =
     }
   | { v: 1; type: "share_changed"; sid: string; at: number }
   /** A row cleared or opened in this browser; receivers re-read the cleared set. */
-  | { v: 1; type: "runs_cleared"; sid: string; at: number };
+  | { v: 1; type: "runs_cleared"; sid: string; at: number }
+  /** A server event the live-sync leader relays; receivers compare `version` with their own reads. */
+  | {
+      v: 1;
+      type: "live";
+      org: string;
+      version: number;
+      sid?: string;
+      scope: "list" | "history" | "detail";
+      at: number;
+    }
+  /** Per-user channel: a tab's org, so the leader streams for every org a tab shows. */
+  | { v: 1; type: "live_org"; org: string; visible: boolean; at: number }
+  /** Per-user channel: the leader's stream health and newest version for one org. */
+  | {
+      v: 1;
+      type: "live_state";
+      org: string;
+      mode: "live" | "fallback";
+      reason: LiveFallbackReason | null;
+      version: number;
+      at: number;
+    }
+  /** Per-user channel: a visible tab asks a hidden leader to hand over the stream. */
+  | { v: 1; type: "live_want"; at: number };
 
 export interface AssistantStoreApi {
   /** Reactive; components read through `computed()`. */

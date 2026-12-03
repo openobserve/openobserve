@@ -32,6 +32,7 @@ import AssistantHistoryList, {
   INVESTIGATION_AUTO_PAGES,
   VIRTUAL_FROM,
 } from "./AssistantHistoryList.vue";
+import { SEARCH_DEBOUNCE_MS } from "./useChatSearch";
 
 const { fake, exporter, listOrgRcaRuns } = vi.hoisted(() => ({
   fake: { current: null as any },
@@ -252,6 +253,20 @@ describe("AssistantHistoryList", () => {
     await flushPromises();
     expect(db.rows.has(1)).toBe(false);
     expect(String(history.announcement.value?.text)).toBe("Chat deleted");
+  });
+
+  it("hands focus back to the row's menu when the delete dialog closes without deleting", async () => {
+    const { wrapper } = await setup();
+    const item = wrapper.findAll('[data-test="assistant-history-item"]')[1];
+    await item.trigger("pointerenter");
+    await item.get('[data-test="assistant-history-row-delete"]').trigger("click");
+    wrapper.findComponent(AssistantHistoryConfirm).vm.$emit("update:open", false);
+    await flushPromises();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(wrapper.find('[data-test="assistant-history-delete-dialog"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(
+      item.get('[data-test="assistant-history-row-menu"]').element,
+    );
   });
 
   it("asks to type the word before clearing 25 chats or more", async () => {
@@ -486,12 +501,9 @@ describe("AssistantHistoryList", () => {
     expect(root.attributes("role")).toBe("region");
     expect(root.attributes("aria-label")).toBe("All chats");
     expect(wrapper.find('[data-test="assistant-history-new"]').exists()).toBe(false);
-    const open = wrapper.get('[data-test="assistant-history-search-open"]');
-    expect(open.text()).toBe("");
-    expect(open.attributes("aria-label")).toBe("Search chats");
-    await open.trigger("click");
-    await flushPromises();
-    expect(wrapper.find('[data-test="assistant-chat-search"]').exists()).toBe(true);
+    const input = wrapper.get('[data-test="assistant-history-search"] input');
+    expect(input.attributes("placeholder")).toBe("Search chats");
+    expect(wrapper.find('[data-test="assistant-chat-search"]').exists()).toBe(false);
     await root.trigger("keydown", { key: "Escape" });
     expect(wrapper.emitted("close")).toHaveLength(1);
   });
@@ -516,6 +528,34 @@ describe("AssistantHistoryList", () => {
     expect(count.classes()).not.toContain("rounded-full");
     expect(groups[0].text()).toContain("Gamma this week");
     expect(wrapper.find('[data-group="week"]').exists()).toBe(false);
+  });
+
+  it("keeps a streaming chat in its day group, with no group of its own", async () => {
+    const { wrapper, store } = await setup();
+    const sid = SEED[2].sessionId;
+    await store.openSession({ sid });
+    store.state.sessions[sid].turn = { state: "streaming" } as never;
+    await flushPromises();
+    const groups = wrapper.findAll('[data-test="assistant-history-group"]');
+    expect(groups.map((group) => group.attributes("data-group"))).not.toContain("running");
+    const row = wrapper.get(`[data-test="assistant-history-item"][data-sid="${sid}"]`);
+    expect(row.find('[data-test="assistant-history-row-streaming"]').exists()).toBe(true);
+    expect(wrapper.get('[data-group="week"]').text()).toContain("Gamma this week");
+  });
+
+  it("filters the list in place from its search field, and Escape clears the query first", async () => {
+    const { wrapper } = await setup();
+    const input = wrapper.get('[data-test="assistant-history-search"] input');
+    await input.setValue("gamma");
+    await new Promise((resolve) => setTimeout(resolve, SEARCH_DEBOUNCE_MS + 50));
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-history-list"]').exists()).toBe(false);
+    const results = wrapper.findAll('[data-test="assistant-chat-search-result"]');
+    expect(results.map((row) => row.text())).toEqual([expect.stringContaining("Gamma")]);
+    await input.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(wrapper.emitted("close")).toBeUndefined();
+    expect(wrapper.find('[data-test="assistant-history-list"]').exists()).toBe(true);
   });
 
   it("puts the rail's search in a 40 px band on the panel surface", async () => {

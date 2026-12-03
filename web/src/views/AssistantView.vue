@@ -103,11 +103,12 @@ import type { GateCode, GateReason } from "@/composables/assistant";
 export type AssistantViewState = "loading" | "gate" | "not_found" | "shell";
 
 /** What `/assistant` renders for a gate (`10` §2; round 1 X-23): G1 members get not-found, never the setup card. */
-export function viewFor(gate: GateCode, isAdmin: boolean): AssistantViewState {
+export function viewFor(gate: GateCode, isAdmin: boolean, readsChat = false): AssistantViewState {
   if (gate === "loading") return "loading";
   if (gate === "not_configured" && !isAdmin) return "not_found";
   if (gate === "available" || gate === "unhealthy") return "shell";
-  return "gate";
+  // A role that may only read its chats opens one read-only; anything else is the gate.
+  return gate === "no_permission" && readsChat ? "shell" : "gate";
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -204,7 +205,13 @@ let settledSid: string | null = null;
 let lastShownSid: string | null = null;
 
 const org = computed<string>(() => vuex.state.selectedOrganization?.identifier ?? "");
-const view = computed(() => viewFor(capability.gate.value, capability.value.isAdmin));
+const view = computed(() =>
+  viewFor(
+    capability.gate.value,
+    capability.value.isAdmin,
+    capability.value.canReadHistory === true && !!chatId.value,
+  ),
+);
 const gateReason = computed<GateReason>(() => {
   const gate = capability.gate.value;
   return gate === "not_entitled" || gate === "not_configured" || gate === "off_for_org"

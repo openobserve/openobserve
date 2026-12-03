@@ -643,7 +643,7 @@ pub async fn search_partition(
 
     let role_group = req.search_type.map(RoleGroup::from);
 
-    let ctx = PartitionSqlContext::new(req, org_id, stream_type).await?;
+    let ctx = PartitionSqlContext::new(trace_id, req, org_id, stream_type).await?;
     let raw_streams = match &req.raw_streams {
         Some(raw_streams) => raw_streams.clone(),
         None => crate::raw_streams::resolve(org_id, stream_type, &req.sql, user_id).await,
@@ -671,7 +671,7 @@ pub async fn search_partition(
     let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
 
     if ctx.use_single_partition
-        || (ctx.is_streaming_aggregate && total_secs <= cfg.limit.aggs_min_num_partition_secs)
+        || (ctx.agg_cache_fields.is_some() && total_secs <= cfg.limit.aggs_min_num_partition_secs)
     {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because (using single partition {}) or (total_secs ({total_secs}) <= aggs_min_num_partition_secs ({})) is true",
@@ -691,10 +691,10 @@ pub async fn search_partition(
     resp.streaming_aggs = streaming_aggs;
     resp.streaming_id = streaming_id;
 
-    // The agg cache can still decline a ranked histogram, e.g. on huge cardinality.
-    if ctx.is_ranked_by_non_ts && !streaming_aggs {
+    // Partitioning assumed merged agg state; a declined cache would concatenate the slices.
+    if ctx.agg_cache_fields.is_some() && !streaming_aggs {
         log::info!(
-            "[trace_id {trace_id}] search_partition: return single partition because the leading ORDER BY is not the time column"
+            "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
         );
         resp.partitions = vec![[req.start_time, req.end_time]];
         return Ok(resp);

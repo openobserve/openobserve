@@ -114,6 +114,7 @@ function setup(
   const resend = vi.fn(async () => undefined);
   const extend = vi.fn(async () => ({ expires_at: now + 300_000 }));
   const changed = vi.fn();
+  const readCards = vi.fn();
   const approvals = createApprovalsRuntime({
     state: () => ctx.store.state,
     annotate: (sid, key, patch) => ctx.store.annotate(sid, key, patch),
@@ -123,7 +124,10 @@ function setup(
     extend,
     extendable: () => extendable,
     changed,
-    readCard: async (_org, _sid, turnId, id, kind) => serverCardOf(detail!(), turnId, id, kind),
+    readCard: async (_org, _sid, turnId, id, kind, hold) => {
+      readCards(id);
+      return serverCardOf(detail!(), turnId, id, kind, hold, now);
+    },
     hints: {
       on: (type, handler) => {
         handlers.set(type, handler as (hint: AssistantHint) => void);
@@ -152,6 +156,7 @@ function setup(
     session,
     block,
     outcome,
+    readCards,
   };
 }
 
@@ -523,6 +528,18 @@ describe("useAssistantApprovals", () => {
     await expect(approvals.extendInBackground(sid, held(sid)!)).resolves.toBe("spent");
   });
 
+  it("reads a card by its id and its tool call, when the two differ", async () => {
+    const frame = { ...DELETE, id: "turn-1:2", call_id: "call_9" };
+    const { sid, approvals, session, readCards } = setup(frame, false, () => ({
+      active_turn: true,
+      pending_approval: true,
+      approvals: [],
+    }));
+    expect(session.pendingApproval).toMatchObject({ id: "turn-1:2", callId: "call_9" });
+    await approvals.reconcile(sid);
+    expect(readCards).toHaveBeenCalledWith({ id: "turn-1:2", callId: "call_9" });
+  });
+
   it("takes a stored row's expiry in microseconds on a reconcile", async () => {
     const expires_at = (now + 120_000) * 1000;
     const { sid, approvals, session } = setup(PERMISSION, false, () => ({
@@ -532,6 +549,71 @@ describe("useAssistantApprovals", () => {
     }));
     await approvals.reconcile(sid);
     expect(session.pendingApproval?.expiresAt).toBe(now + 120_000);
+  });
+
+  it("keeps a delete card its ended turn left pending with an untimed row", async () => {
+    const { sid, approvals, session, engine } = setup(DELETE, false, () => ({
+      active_turn: false,
+      pending_approval: true,
+      approvals: [{ id: session.pendingApproval!.id, status: "pending", expires_at: 0 }],
+    }));
+    await approvals.reconcile(sid);
+    expect(session.pendingApproval?.id).toBe("turn-1:1");
+    expect(session.pendingApproval?.expiresAt).toBe(now + DELETE_TTL_MS);
+    expect(engine.approvalDecided).not.toHaveBeenCalled();
+  });
+
+  it("keeps a delete card whose row is not stored yet for 30 s, then withdraws it", async () => {
+    const { sid, approvals, session, outcome } = setup(DELETE, false, () => ({
+      active_turn: false,
+      pending_approval: false,
+      approvals: [],
+    }));
+    now += 29_000;
+    await approvals.reconcile(sid);
+    expect(session.pendingApproval?.id).toBe("turn-1:1");
+    now += 2_000;
+    await approvals.reconcile(sid);
+    expect(session.pendingApproval).toBeNull();
+    expect(outcome()?.state).toBe("withdrawn");
+  });
+
+  it("keeps a delete card with a pending row past the grace until the row's expiry", async () => {
+    const expiresAt = now + DELETE_TTL_MS;
+    const { sid, approvals, session, outcome } = setup(DELETE, false, () => ({
+      active_turn: false,
+      pending_approval: true,
+      approvals: [{ id: "turn-1:1", status: "pending", expires_at: expiresAt * 1000 }],
+    }));
+    now += 60_000;
+    await approvals.reconcile(sid);
+    expect(session.pendingApproval?.id).toBe("turn-1:1");
+    now = expiresAt;
+    await approvals.reconcile(sid);
+    expect(session.pendingApproval).toBeNull();
+    expect(outcome()?.state).toBe("expired");
+  });
+
+  it("keeps a single delete card keyed on the server's id live past its turn, then ends it on that id (3873-1)", async () => {
+    const frame = { ...DELETE, id: "apr_x", call_id: "c1" };
+    const { sid, approvals, session, outcome, engine } = setup(frame, false, () => ({
+      active_turn: false,
+      pending_approval: true,
+      approvals: [{ id: "apr_x", status: "pending", expires_at: (now + DELETE_TTL_MS) * 1000 }],
+    }));
+    expect(session.pendingApproval?.id).toBe("apr_x");
+    now += 60_000;
+    await approvals.reconcile(sid);
+    expect(session.pendingApproval?.id).toBe("apr_x");
+    expect(engine.approvalDecided).not.toHaveBeenCalled();
+    approvals.onResolved(sid, {
+      type: "confirmation_resolved",
+      id: "apr_x",
+      approved: false,
+      at: 7,
+    });
+    expect(session.pendingApproval).toBeNull();
+    expect(outcome()?.state).toBe("declined_elsewhere");
   });
 
   it("reads a 409 approval_deciding as already being decided, offers no Send again, and re-reads the chat until it ends (O2AI-01)", async () => {

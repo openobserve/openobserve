@@ -966,6 +966,9 @@ async fn values_inner(
     trace_id: String,
     http_span: Span,
 ) -> Response {
+    if let Some(res) = protected_values_refusal(stream_name, &trace_id) {
+        return res;
+    }
     let start = std::time::Instant::now();
     let started_at = Utc::now().timestamp_micros();
 
@@ -1549,6 +1552,16 @@ fn calibration_refusal(streams: &[(String, StreamType)], trace_id: &str) -> Opti
         }
         _ => None,
     }
+}
+
+/// Refused before the schema drops unknown fields, so the answer never tells which fields exist.
+fn protected_values_refusal(stream_name: &str, trace_id: &str) -> Option<Response> {
+    search::sql::protected_stream_refusal([stream_name], None).map(|code| {
+        map_error_to_http_response(
+            &infra::errors::Error::ErrorCode(code),
+            Some(trace_id.to_string()),
+        )
+    })
 }
 
 /// The digest refusal on its own, for builds and handlers without the stream-permission check.
@@ -2361,6 +2374,34 @@ mod tests {
     }
 
     #[test]
+    fn values_refuse_a_protected_stream_whatever_fields_it_names() {
+        let refused = protected_values_refusal("_o2_ai_chat_events", "t").expect("refused");
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        let code = refused
+            .headers()
+            .get(crate::common::meta::http::ERROR_HEADER);
+        assert_eq!(code.unwrap().to_str().unwrap(), "20002");
+        assert!(protected_values_refusal("default", "t").is_none());
+        for (file, text, signature) in [
+            ("mod.rs", include_str!("mod.rs"), "async fn values_inner("),
+            (
+                "search_stream.rs",
+                include_str!("search_stream.rs"),
+                "pub async fn values_http2_stream(",
+            ),
+        ] {
+            let start = text.find(signature).expect(signature);
+            let body = &text[start..];
+            let refusal = body.find("protected_values_refusal(").expect(file);
+            let schema = body.find("infra::schema::get(").unwrap_or(usize::MAX);
+            let per_field = body
+                .find("build_search_request_per_field(")
+                .unwrap_or(usize::MAX);
+            assert!(refusal < schema.min(per_field), "{file}: {signature}");
+        }
+    }
+
+    #[test]
     fn oss_search_handlers_refuse_the_digest_before_they_run() {
         let handlers = [
             ("mod.rs", include_str!("mod.rs"), "pub async fn search("),
@@ -2590,7 +2631,7 @@ mod tests {
                 data: std::sync::Arc::new(vec![]),
             },
         );
-        let caller = format!("{}@example.com", config::ider::uuid());
+        let caller = format!("{}@example.com", config::ider::ksuid());
         let vrl = r#"row = get_enrichment_table_record!("qf_table", {"k": .k})"#;
         let encoded = base64::encode_url(vrl);
         for query_fn in [encoded.as_str(), vrl] {
@@ -2661,7 +2702,7 @@ mod tests {
                     .await
                     .insert(format!("{ORG}/logs/qf2_logs"), SchemaCache::new(schema));
             }
-            let email = format!("{}@example.com", config::ider::uuid());
+            let email = format!("{}@example.com", config::ider::ksuid());
             common::infra::config::ORG_USERS.insert(
                 format!("{}/{email}", config::DEFAULT_ORG),
                 infra::table::org_users::OrgUserRecord {

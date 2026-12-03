@@ -15,56 +15,40 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <section
-    class="flex min-w-0 flex-col gap-1"
+    class="flex min-w-0 flex-col items-start gap-0.5"
     :aria-label="t('assistant.transcript.followUps')"
     data-test="assistant-follow-ups"
   >
-    <OText as="span" variant="meta" aria-hidden="true">
-      {{ t("assistant.transcript.followUps") }}
-    </OText>
-    <div class="flex min-w-0 flex-col" data-test="assistant-follow-up-list">
-      <button
-        v-for="item in items"
-        :key="item"
-        type="button"
-        :class="ROW_CLASS"
-        data-test="assistant-follow-up"
-        @click="stage(item)"
-      >
-        <OIcon
-          :name="assistantGlyph.handoff"
-          size="xs"
-          class="text-text-link shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none"
-          aria-hidden="true"
-        />
-        <OTruncatedText class="min-w-0 text-start">{{ raw(item) }}</OTruncatedText>
-      </button>
-    </div>
+    <OButton
+      v-for="item in items"
+      :key="item"
+      variant="ghost-muted"
+      size="xs"
+      :icon-left="REPLY_ICON"
+      :class="[ROW_CLASS, TOUCH_TARGET_CLASS]"
+      data-test="assistant-follow-up"
+      @click="emit('pick', item)"
+    >
+      <OTruncatedText class="min-w-0">{{ raw(item) }}</OTruncatedText>
+    </OButton>
   </section>
 </template>
 
 <script setup lang="ts">
-import { inject } from "vue";
-
-import { assistantTranscriptHostKey } from "@/composables/assistant/pure";
-import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
-import OText from "@/lib/core/Typography/OText.vue";
+import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
+import OButton from "@/lib/core/Button/OButton.vue";
+import type { IconName } from "@/lib/core/Icon/OIcon.types";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 
+// A suggestion answers the turn above, so it reads as a reply, quieter than the answer itself.
+const REPLY_ICON: IconName = "subdirectory-arrow-right";
 const ROW_CLASS =
-  "group text-text-body hover:text-text-heading focus-visible:ring-border-strong rounded-default flex min-h-8 w-full cursor-pointer items-center gap-2 py-1.5 text-sm outline-none focus-visible:ring-2 max-md:min-h-11 pointer-coarse:min-h-11";
+  "h-auto! max-w-full min-w-0 py-0.5! ps-0! pe-1! font-normal! text-start text-text-secondary! hover:bg-transparent! hover:text-text-body! hover:underline underline-offset-2 focus-visible:text-text-body!";
+
+defineProps<{ items: string[] }>();
+
+const emit = defineEmits<{ (e: "pick", text: string): void }>();
 
 const { t } = useI18nTyped();
-
-const props = defineProps<{ sid: string; items: string[] }>();
-
-// Through the host, so the public shared page never pulls in the assistant store.
-const host = inject(assistantTranscriptHostKey, null);
-
-function stage(text: string): void {
-  host?.stageFollowUp(props.sid, text);
-  host?.focusComposer();
-}
 </script>

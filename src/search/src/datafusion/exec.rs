@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{cmp::max, num::NonZero, str::FromStr, sync::Arc};
+use std::{cmp::max, fmt, num::NonZero, str::FromStr, sync::Arc};
 
 use arrow_schema::Field;
 use config::{
@@ -73,12 +73,6 @@ pub(crate) fn create_session_config(
     target_partitions: usize,
 ) -> Result<SessionConfig> {
     let cfg = get_config();
-    let target_partitions = if target_partitions == 0 {
-        cfg.limit.cpu_num
-    } else {
-        target_partitions
-    };
-    let target_partitions = max(cfg.limit.datafusion_min_partition_num, target_partitions);
     let mut config = SessionConfig::from_env()?
         .with_batch_size(get_batch_size())
         .with_target_partitions(target_partitions)
@@ -265,19 +259,8 @@ impl<'a> DataFusionContextBuilder<'a> {
 
     pub async fn build(self, target_partitions: usize) -> Result<SessionContext, DataFusionError> {
         let cfg = get_config();
-        let (target_partitions, memory_size) = (
-            target_partitions,
-            memory_budget().quota(MemoryConsumer::DataFusionPool),
-        );
-        #[cfg(feature = "enterprise")]
-        let (target_partitions, memory_size) = get_cpu_and_mem_limit(
-            self.trace_id,
-            self.work_group.clone(),
-            target_partitions,
-            memory_size,
-        )
-        .await?;
-
+        let (target_partitions, memory_size) =
+            resolve_resources(self.trace_id, self.work_group.clone(), target_partitions).await?;
         let session_config = create_session_config(self.sort_order, target_partitions)?;
         let runtime_env = Arc::new(create_runtime_env(self.trace_id, memory_size).await?);
         let mut builder = SessionStateBuilder::new()
@@ -442,6 +425,7 @@ impl TableBuilder {
         self
     }
 
+    /// Filters rows by the index condition in the files the index did not decide exactly.
     pub fn index_condition(mut self, index_condition: Option<IndexCondition>) -> Self {
         self.index_condition = index_condition;
         self
@@ -459,31 +443,19 @@ impl TableBuilder {
         files: Vec<FileKey>,
         schema: Arc<Schema>,
     ) -> Result<Vec<Arc<dyn TableProvider>>> {
-        let cfg = get_config();
-        let target_partitions = if session.target_partitions == 0 {
-            cfg.limit.cpu_num
-        } else {
-            session.target_partitions
-        };
-        let target_partitions = max(cfg.limit.datafusion_min_partition_num, target_partitions);
-
-        #[cfg(feature = "enterprise")]
-        let (target_partitions, _) = get_cpu_and_mem_limit(
+        let (target_partitions, _) = resolve_resources(
             &session.id,
             session.work_group.clone(),
-            target_partitions,
-            memory_budget().quota(MemoryConsumer::DataFusionPool),
+            session.target_partitions,
         )
         .await?;
-
         let parts = self.split_files(files);
         let mut tables: Vec<Arc<dyn TableProvider>> = Vec::with_capacity(parts.len());
         for part in parts {
             log::info!(
-                "[trace_id: {}] scan part format: {:?}, timestamp_filter: {}, files: {}",
+                "[trace_id: {}] scan part {}, files: {}",
                 session.id,
-                part.format,
-                part.timestamp_filter.is_some(),
+                part.key,
                 part.files.len(),
             );
             let table = self
@@ -494,26 +466,31 @@ impl TableBuilder {
         Ok(tables)
     }
 
-    /// Groups the files by how they are read: by format, and by whether rows
-    /// outside the time range must be filtered.
+    /// How `file` is read: its format, and the filters its rows still need.
+    fn scan_key(&self, file: &FileKey) -> ScanKey {
+        let format = match FileFormat::from_extension(&file.key) {
+            Some(FileFormat::Vortex) => FileFormat::Vortex,
+            _ => FileFormat::Parquet,
+        };
+        let timestamp_filter = self
+            .timestamp_filter
+            .filter(|(start, end)| file.meta.min_ts < *start || file.meta.max_ts >= *end);
+        ScanKey {
+            format,
+            timestamp_filter,
+            index_filter: self.index_condition.is_some() && !file.index_exact(),
+        }
+    }
+
+    /// Groups the files by their `ScanKey`, keeping the first-seen order.
     fn split_files(&self, files: Vec<FileKey>) -> Vec<ScanPart> {
         let mut parts: Vec<ScanPart> = Vec::new();
         for file in files {
-            let format = match FileFormat::from_extension(&file.key) {
-                Some(FileFormat::Vortex) => FileFormat::Vortex,
-                _ => FileFormat::Parquet,
-            };
-            let timestamp_filter = self
-                .timestamp_filter
-                .filter(|(start, end)| file.meta.min_ts < *start || file.meta.max_ts >= *end);
-            match parts
-                .iter_mut()
-                .find(|p| p.format == format && p.timestamp_filter == timestamp_filter)
-            {
+            let key = self.scan_key(&file);
+            match parts.iter_mut().find(|part| part.key == key) {
                 Some(part) => part.files.push(file),
                 None => parts.push(ScanPart {
-                    format,
-                    timestamp_filter,
+                    key,
                     files: vec![file],
                 }),
             }
@@ -528,12 +505,8 @@ impl TableBuilder {
         schema: Arc<Schema>,
         target_partitions: usize,
     ) -> Result<Arc<dyn TableProvider>> {
-        let ScanPart {
-            format,
-            timestamp_filter,
-            files,
-        } = part;
-        let file_format: Arc<dyn DataFusionFileFormat> = match format {
+        let ScanPart { key, files } = part;
+        let file_format: Arc<dyn DataFusionFileFormat> = match key.format {
             FileFormat::Parquet => Arc::new(ParquetFormat::default()),
             FileFormat::Vortex => {
                 let vortex_session = VortexSession::default().with_tokio();
@@ -556,25 +529,14 @@ impl TableBuilder {
                 listing_options.with_file_sort_order(vec![self.sort_order.logical_sort_exprs()]);
         }
 
-        let schema_key = schema.hash_key();
-        let format = format.extension();
-        // file_list keys files by trace id, schema and format, so two parts of one
-        // format need different trace ids
-        let trace_id = &match timestamp_filter {
-            Some(_) => format!("{}-ts", session.id),
-            None => session.id.clone(),
+        // the file statistics cache keys files from `schema=` on, so the part name goes before it
+        let file_list_key = format!("{}/{key}/schema={}", session.id, schema.hash_key());
+        file_list::set(&file_list_key, files).await;
+        let scheme = match session.storage_type {
+            StorageType::Memory => "memory",
+            StorageType::Wal => "wal",
         };
-        let prefix = match session.storage_type {
-            StorageType::Memory => {
-                file_list::set(trace_id, &schema_key, format, files).await;
-                format!("memory:///{trace_id}/schema={schema_key}/format={format}/",)
-            }
-            StorageType::Wal => {
-                file_list::set(trace_id, &schema_key, format, files).await;
-                format!("wal:///{trace_id}/schema={schema_key}/format={format}/",)
-            }
-        };
-        let prefix = match ListingTableUrl::parse(prefix) {
+        let prefix = match ListingTableUrl::parse(format!("{scheme}:///{file_list_key}/")) {
             Ok(url) => url,
             Err(e) => {
                 return Err(DataFusionError::Execution(format!(
@@ -607,12 +569,13 @@ impl TableBuilder {
         };
         config = config.with_schema(schema);
         config = config.with_expr_adapter_factory(Arc::new(DefaultPhysicalExprAdapterFactory {}));
+        let index_condition = self.index_condition.clone().filter(|_| key.index_filter);
         let mut table = ListingTableAdapter::try_new(
             config,
-            trace_id.clone(),
+            session.id.clone(),
             self.sort_order,
-            self.index_condition.clone(),
-            timestamp_filter,
+            index_condition,
+            key.timestamp_filter,
             target_partitions,
         )?;
         if self.file_stat_cache.is_some() {
@@ -622,11 +585,57 @@ impl TableBuilder {
     }
 }
 
-/// Files that are read the same way: one format and one set of filters.
+/// Files that are read the same way.
 struct ScanPart {
+    key: ScanKey,
+    files: Vec<FileKey>,
+}
+
+/// How a file is read: its format, and the filters its rows still need.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ScanKey {
     format: FileFormat,
     timestamp_filter: Option<(i64, i64)>,
-    files: Vec<FileKey>,
+    index_filter: bool,
+}
+
+impl fmt::Display for ScanKey {
+    /// A short name such as `parquet`, `parquet-ts` or `vortex-ts-idx`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.format)?;
+        if self.timestamp_filter.is_some() {
+            f.write_str("-ts")?;
+        }
+        if self.index_filter {
+            f.write_str("-idx")?;
+        }
+        Ok(())
+    }
+}
+
+/// The partitions and memory a query session gets: 0 partitions means `cpu_num`, the work group
+/// may shrink both, and partitions never fall below `DATAFUSION_MIN_PARTITIONS`.
+async fn resolve_resources(
+    trace_id: &str,
+    work_group: Option<String>,
+    target_partitions: usize,
+) -> Result<(usize, usize)> {
+    let cfg = get_config();
+    let target_partitions = if target_partitions == 0 {
+        cfg.limit.cpu_num
+    } else {
+        target_partitions
+    };
+    let memory_size = memory_budget().quota(MemoryConsumer::DataFusionPool);
+    #[cfg(feature = "enterprise")]
+    let (target_partitions, memory_size) =
+        get_cpu_and_mem_limit(trace_id, work_group, target_partitions, memory_size).await?;
+    #[cfg(not(feature = "enterprise"))]
+    let _ = (trace_id, work_group);
+    Ok((
+        max(config::DATAFUSION_MIN_PARTITIONS, target_partitions),
+        memory_size,
+    ))
 }
 
 #[cfg(feature = "enterprise")]
@@ -647,10 +656,6 @@ async fn get_cpu_and_mem_limit(
     } else {
         (target_partitions, memory_size)
     };
-    let target_partitions = std::cmp::max(
-        get_config().limit.datafusion_min_partition_num,
-        target_partitions,
-    );
 
     log::info!(
         "[trace_id: {trace_id}] work_group: {work_group:?}, target_partitions: {target_partitions}, memory_size: {memory_size}"
@@ -665,6 +670,7 @@ mod tests {
 
     use arrow_schema::{DataType, Field, Schema};
     use config::get_config;
+    use itertools::Itertools;
 
     use super::*;
 
@@ -678,16 +684,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_create_session_config_default() -> Result<()> {
-        let config = create_session_config(FileSortOrder::None, 0)?;
+        let config = create_session_config(FileSortOrder::None, 3)?;
 
-        // Test default configurations
-        assert_eq!(
-            config.options().execution.target_partitions,
-            get_config()
-                .limit
-                .cpu_num
-                .max(get_config().limit.datafusion_min_partition_num)
-        );
+        assert_eq!(config.options().execution.target_partitions, 3);
         assert_eq!(
             config.options().execution.batch_size.get(),
             get_batch_size()
@@ -714,19 +713,23 @@ mod tests {
 
     #[tokio::test]
     async fn test_create_session_config_with_partitions() -> Result<()> {
-        let target_partitions = 8;
-        let config = create_session_config(FileSortOrder::TimestampDesc, target_partitions)?;
-
-        let expected_partitions = std::cmp::max(
-            get_config().limit.datafusion_min_partition_num,
-            target_partitions,
-        );
-
-        assert_eq!(
-            config.options().execution.target_partitions,
-            expected_partitions
-        );
+        let config = create_session_config(FileSortOrder::TimestampDesc, 8)?;
+        assert_eq!(config.options().execution.target_partitions, 8);
         assert!(config.options().execution.split_file_groups_by_statistics);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_resolve_resources_partitions() -> Result<()> {
+        let cfg = get_config();
+        let min = config::DATAFUSION_MIN_PARTITIONS;
+        let (zero, _) = resolve_resources("test", None, 0).await?;
+        assert_eq!(zero, cfg.limit.cpu_num.max(min));
+        let (one, _) = resolve_resources("test", None, 1).await?;
+        assert_eq!(one, min);
+        let (big, _) = resolve_resources("test", None, min + 7).await?;
+        assert_eq!(big, min + 7);
 
         Ok(())
     }
@@ -883,8 +886,8 @@ mod tests {
             .iter()
             .map(|p| {
                 (
-                    p.format,
-                    p.timestamp_filter.is_some(),
+                    p.key.format,
+                    p.key.timestamp_filter.is_some(),
                     p.files.iter().map(|f| f.key.as_str()).collect(),
                 )
             })
@@ -918,7 +921,7 @@ mod tests {
         assert!(
             parts
                 .iter()
-                .filter_map(|p| p.timestamp_filter)
+                .filter_map(|p| p.key.timestamp_filter)
                 .all(|range| range == (100, 200))
         );
 
@@ -940,6 +943,56 @@ mod tests {
         );
     }
 
+    fn index_exact(mut file: FileKey) -> FileKey {
+        file.with_selection(config::meta::stream::FileSelection::Rows {
+            rows: Arc::new(arrow::buffer::BooleanBuffer::new_set(1)),
+            exact: true,
+        });
+        file
+    }
+
+    #[test]
+    fn test_split_files_by_index_filter() {
+        let files = vec![
+            index_exact(file_in("exact.parquet", 100, 199)),
+            file_in("skipped.parquet", 100, 199),
+            index_exact(file_in("exact.vortex", 100, 199)),
+        ];
+        let summary = |builder: TableBuilder| {
+            builder
+                .split_files(files.clone())
+                .iter()
+                .map(|p| {
+                    (
+                        p.key.format,
+                        p.key.index_filter,
+                        p.files.iter().map(|f| f.key.as_str()).join(","),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            summary(TableBuilder::new().index_condition(Some(IndexCondition::default()))),
+            vec![
+                (FileFormat::Parquet, false, "exact.parquet".to_string()),
+                (FileFormat::Parquet, true, "skipped.parquet".to_string()),
+                (FileFormat::Vortex, false, "exact.vortex".to_string()),
+            ]
+        );
+        assert_eq!(
+            summary(TableBuilder::new()),
+            vec![
+                (
+                    FileFormat::Parquet,
+                    false,
+                    "exact.parquet,skipped.parquet".to_string()
+                ),
+                (FileFormat::Vortex, false, "exact.vortex".to_string()),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn test_build_registers_each_part_under_its_own_key() -> Result<()> {
         let session = SearchSession {
@@ -950,27 +1003,29 @@ mod tests {
         };
         let schema = create_test_schema();
         let files = vec![
-            file_in("a.parquet", 100, 199),
-            file_in("b.parquet", 50, 150),
-            file_in("c.parquet", 120, 130),
+            index_exact(file_in("a.parquet", 100, 199)),
+            index_exact(file_in("b.parquet", 50, 150)),
+            index_exact(file_in("c.parquet", 120, 130)),
+            file_in("d.parquet", 120, 130),
+            file_in("e.parquet", 50, 130),
         ];
         let tables = TableBuilder::new()
             .timestamp_filter((100, 200))
+            .index_condition(Some(IndexCondition::default()))
             .build(session, files, schema.clone())
             .await?;
-        assert_eq!(tables.len(), 2);
+        assert_eq!(tables.len(), 4);
 
         let schema_key = schema.hash_key();
-        let listed = |trace_id: &str| {
-            file_list::get(&format!(
-                "{trace_id}/schema={schema_key}/format={}",
-                FileFormat::Parquet.extension()
-            ))
-            .unwrap()
-            .len()
+        let listed = |part: &str| {
+            file_list::get(&format!("test-build-parts/{part}/schema={schema_key}"))
+                .unwrap()
+                .len()
         };
-        assert_eq!(listed("test-build-parts"), 2);
-        assert_eq!(listed("test-build-parts-ts"), 1);
+        assert_eq!(listed("parquet"), 2);
+        assert_eq!(listed("parquet-ts"), 1);
+        assert_eq!(listed("parquet-idx"), 1);
+        assert_eq!(listed("parquet-ts-idx"), 1);
         file_list::clear("test-build-parts");
         Ok(())
     }
@@ -1110,12 +1165,10 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn test_session_config_partition_bounds() -> Result<()> {
-            // Test minimum partition enforcement
-            let config = create_session_config(FileSortOrder::None, 1)?; // Very small number
-
-            let actual_partitions = config.options().execution.target_partitions;
-            assert!(actual_partitions >= get_config().limit.datafusion_min_partition_num);
+        async fn test_context_partition_bounds() -> Result<()> {
+            let ctx = DataFusionContextBuilder::new().build(1).await?;
+            let actual_partitions = ctx.state().config().target_partitions();
+            assert!(actual_partitions >= config::DATAFUSION_MIN_PARTITIONS);
 
             Ok(())
         }

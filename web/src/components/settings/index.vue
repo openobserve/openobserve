@@ -74,6 +74,7 @@ import { useStore } from "vuex";
 import { useRouter, useRoute } from "vue-router";
 import config from "@/aws-exports";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
+import { useOrgRole } from "@/composables/useOrgRole";
 import {
   checkFeatureAccess,
   buildFeatureGateContext,
@@ -82,6 +83,7 @@ import {
 import { featureState, menuState } from "@/utils/featureGate";
 import { isSlackSettingsVisible, readSlackOrgConfig } from "@/utils/slackSettings";
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
+import { orgDisplayName } from "@/composables/assistant/pure";
 import { PAGE_ACTIONS_SLOT_ID } from "./pageActionsSlot";
 import { SAVE_BAR_SLOT_ID } from "./saveBarSlot";
 
@@ -96,6 +98,7 @@ export default defineComponent({
   setup() {
     const { t } = useI18nTyped();
     const store = useStore();
+    const { isRoot } = useOrgRole();
     const router: any = useRouter();
     const route = useRoute();
 
@@ -114,6 +117,8 @@ export default defineComponent({
       telephonySettings: "telephony",
       storageSettings: "storageSettings",
       cipherKeys: "cipher-keys",
+      secrets: "secrets",
+      secretStoreStatus: "secret_store_status",
       aiToolsets: "assistant",
       aiMemory: "assistant",
       license: "license",
@@ -297,6 +302,27 @@ export default defineComponent({
           visible: cipherKeysEnabled(z),
           dataTest: "management-cipher-key-tab",
           group: "Access & Security",
+        },
+        {
+          key: "secrets",
+          label: t("secrets.title"),
+          description: t("secrets.navDesc"),
+          icon: "lock",
+          to: { name: "secrets", query: { org_identifier: org } },
+          // The store API exists only in enterprise builds.
+          visible: config.isEnterprise == "true",
+          dataTest: "management-secrets-tab",
+          group: "Access & Security",
+        },
+        {
+          key: "secret_store_status",
+          label: t("secrets.rootStatus.title"),
+          description: t("secrets.rootStatus.navDesc"),
+          icon: "dns",
+          to: { name: "secretStoreStatus", query: { org_identifier: org } },
+          visible: config.isEnterprise == "true" && meta && isRoot.value,
+          dataTest: "management-secret-store-status-tab",
+          group: "Operations",
         },
         {
           key: "regex_patterns",
@@ -528,7 +554,10 @@ export default defineComponent({
 
     // The header describes the page for this organization; the rail keeps its shorter description.
     const pageSubtitles = computed<Record<string, string>>(() => {
-      const org = store.state.selectedOrganization?.label ?? "";
+      const selected = store.state.selectedOrganization;
+      const org = selected?.identifier
+        ? orgDisplayName(selected.identifier, selected, store.state.organizations)
+        : "";
       return {
         general: t("settings.generalSubtitle", { org }),
         organization: t("settings.orgSubtitle", { org }),

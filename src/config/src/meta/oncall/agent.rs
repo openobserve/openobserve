@@ -3545,7 +3545,9 @@ mod tests {
         let unchanged = SeverityDecision::Unchanged { current: P3 };
         let lines = verdict_lines(&state, &unchanged);
         assert!(
-            lines.contains(&"· [1] PromQL · prom_checkout · orders pool at 100/100".to_string()),
+            lines
+                .iter()
+                .any(|i| i == "· [1] PromQL · prom_checkout · orders pool at 100/100"),
             "{lines:?}"
         );
         assert!(lines.iter().all(|l| !l.contains("http")), "{lines:?}");

@@ -208,6 +208,11 @@ pub trait Db: Sync + Send + 'static {
     async fn stats(&self) -> Result<Stats>;
     async fn get(&self, key: &str) -> Result<Bytes>;
 
+    /// `get` from the primary, for a read that must see a write a lagging replica may not have.
+    async fn get_primary(&self, key: &str) -> Result<Bytes> {
+        self.get(key).await
+    }
+
     /// Like `get`, but returns `None` when `key` is missing. Prefer it for
     /// exact-key lookups expected to miss: `get` falls back to a prefix scan,
     /// which on NATS costs a full bucket listing per miss.
@@ -225,6 +230,12 @@ pub trait Db: Sync + Send + 'static {
             let revision = value_revision(&value);
             (value, revision)
         }))
+    }
+
+    /// `get_with_revision` from the primary, for a cache refresh that must see the write it
+    /// follows.
+    async fn get_with_revision_primary(&self, key: &str) -> Result<Option<(Bytes, u64)>> {
+        self.get_with_revision(key).await
     }
 
     /// Writes `value` only while `key` still holds `revision` (`None`: only while missing).
@@ -250,6 +261,13 @@ pub trait Db: Sync + Send + 'static {
         )
         .await?;
         Ok(applied.load(Ordering::Acquire))
+    }
+
+    /// Deletes `key` only while it still holds `revision`; false when it changed or is gone.
+    async fn delete_if_revision(&self, key: &str, revision: u64) -> Result<bool> {
+        Err(Error::Message(format!(
+            "conditional delete of {key} at {revision} is not supported"
+        )))
     }
 
     async fn put(
@@ -283,6 +301,11 @@ pub trait Db: Sync + Send + 'static {
     }
 
     async fn list(&self, prefix: &str) -> Result<HashMap<String, Bytes>>;
+
+    /// `list` from the primary, for a reload that must not cache a state a replica lags behind.
+    async fn list_primary(&self, prefix: &str) -> Result<HashMap<String, Bytes>> {
+        self.list(prefix).await
+    }
     async fn list_keys(&self, prefix: &str) -> Result<Vec<String>>;
     async fn list_values(&self, prefix: &str) -> Result<Vec<Bytes>>;
     async fn list_values_by_start_dt(

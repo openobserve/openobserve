@@ -259,6 +259,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ actionLabel }}
           </OButton>
         </div>
+        <AssistantErrorDetails
+          v-else-if="kind === 'doneNotSaved' && error"
+          variant="popover"
+          :error="error"
+          :at="at ?? now()"
+          :is-admin="role === 'admin'"
+        />
       </div>
     </div>
   </OBanner>
@@ -460,7 +467,8 @@ export function outcomeActionOf(
   opts: { role: "admin" | "member"; persistence: boolean; signedIn: boolean; gated?: boolean },
 ): OutcomeAction | null {
   if (kind === "stopped") return "continue";
-  if (kind === "doneNotSaved") return opts.persistence ? "retry_save" : null;
+  if (kind === "doneNotSaved")
+    return opts.persistence && error?.action !== "none" ? "retry_save" : null;
   if (kind === "expired") return opts.gated ? null : "ask_again";
   if (kind === "restored" || kind === "cancelledElsewhere" || !error) return null;
   // The unsent text is back in the composer, so Send is the retry.

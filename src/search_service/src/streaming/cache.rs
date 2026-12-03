@@ -521,50 +521,6 @@ async fn send_cached_responses(
     Ok(())
 }
 
-/// Write partial results to cache if search is cancelled
-#[allow(unused_variables)]
-#[cfg(feature = "enterprise")]
-pub async fn write_partial_results_to_cache(
-    error: &infra::errors::Error,
-    trace_id: &str,
-    c_resp: MultiCachedQueryResponse,
-    start_time: i64,
-    end_time: i64,
-    accumulated_results: &mut Vec<SearchResultType>,
-    clear_cache: bool,
-) {
-    // TEMPORARY: disable writing partial cache
-    return;
-    // write the partial results to cache if search is cancelled
-    #[allow(unreachable_code)]
-    match error {
-        #[cfg(feature = "enterprise")]
-        infra::errors::Error::ErrorCode(infra::errors::ErrorCodes::SearchCancelQuery(_)) => {
-            log::info!(
-                "[HTTP2_STREAM trace_id {trace_id}] Search cancelled, writing results to cache",
-            );
-            // write the result to cache
-            match write_results_to_cache(
-                c_resp,
-                start_time,
-                end_time,
-                accumulated_results,
-                clear_cache,
-            )
-            .await
-            {
-                Ok(_) => {}
-                Err(e) => {
-                    log::error!(
-                        "[HTTP2_STREAM trace_id {trace_id}] Error writing results to cache: {e}",
-                    );
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
 /// Usage timing for a cache hit: `took_ms` in milliseconds, and 0 queue wait because the
 /// cached `wait_in_queue` belongs to the query that filled the cache.
 fn cache_hit_usage_timing(took_ms: usize) -> (f64, Option<usize>) {

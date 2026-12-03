@@ -21,11 +21,21 @@ use {
 };
 #[cfg(feature = "enterprise")]
 use {
-    crate::common::meta::user::TokenValidationResponse,
-    config::meta::user::DBUser,
+    crate::{
+        auth::{
+            sso_binding,
+            sso_identity::{
+                SsoRefusal, binding_subject, checked_sso_user, provision_while_external,
+            },
+        },
+        common::meta::user::TokenValidationResponse,
+    },
+    common::utils::jwt::DexSubject,
+    config::meta::{sso::ConnectorPolicy, user::DBUser},
     jsonwebtoken::TokenData,
-    o2_openfga::authorizer::authz::{get_new_user_creation_tuple, update_tuples},
+    o2_openfga::authorizer::authz::update_tuples,
     o2_openfga::config::get_config as get_openfga_config,
+    openobserve_core::ofga::deferred::{self, run_or_defer},
     regex::Regex,
     serde_json::Value,
     std::collections::HashMap,
@@ -39,13 +49,13 @@ use {
     db::{org_users, organization::get_org_setting},
     o2_enterprise::enterprise::cloud::org_invites,
     o2_enterprise::enterprise::{cloud::billing_group, domain_management::meta::AccessDecision},
-    o2_openfga::authorizer::authz::get_add_user_to_org_tuples,
+    o2_openfga::authorizer::authz::{get_add_user_to_org_tuples, get_new_user_creation_tuple},
     o2_openfga::authorizer::roles::{
         check_and_get_crole_tuple_for_new_user, get_roles_for_org_user,
         get_user_crole_removal_tuples,
     },
     openobserve_core::org_domain_ownership::get_cached_org_for_domain,
-    openobserve_core::organization::{LoginOrgs, list_org_users_by_user, login_orgs},
+    openobserve_core::organization::{DomainJoin, LoginOrgs, list_org_users_by_user, login_orgs},
     openobserve_core::self_reporting::cloud_events::{CloudEvent, EventType, enqueue_cloud_event},
     openobserve_core::users,
     std::{collections::HashSet, str::FromStr as _},
@@ -53,7 +63,6 @@ use {
 #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
 use {
     config::meta::user::{UserOrg, UserRole},
-    o2_openfga::authorizer::authz::{get_add_user_to_org_tuples, get_user_role_deletion_tuple},
     o2_openfga::authorizer::roles::{
         check_and_get_crole_tuple_for_new_user, get_roles_for_user, get_user_crole_removal_tuples,
     },
@@ -69,12 +78,22 @@ use crate::common::meta::{
 #[cfg(feature = "enterprise")]
 static RE_ROLE_NAME: Lazy<Regex> = Lazy::new(|| Regex::new(r"[^a-zA-Z0-9_]+").unwrap());
 
+/// The connector a sign-in came through, and its policy entry when a policy lists it.
+#[cfg(feature = "enterprise")]
+pub struct SignInConnector {
+    pub subject: Option<DexSubject>,
+    pub entry: Option<ConnectorPolicy>,
+}
+
 #[cfg(feature = "enterprise")]
 pub async fn process_token(
     res: (
         TokenValidationResponse,
         Option<TokenData<HashMap<String, Value>>>,
     ),
+    access_token: &str,
+    path: &str,
+    invite: Option<&db::sso_invite_proof::CarriedProof>,
 ) -> Result<Option<(bool, bool)>, anyhow::Error> {
     let dec_token = res.1.unwrap();
 
@@ -90,16 +109,100 @@ pub async fn process_token(
         log::warn!("Blocked external identity denied at token processing: {user_email}");
         return Err(anyhow::anyhow!("User is blocked"));
     }
+    // Before any write: an SSO email that names root or a native user never becomes that user,
+    // and provisioning below acts only on this checked record.
+    let sub = dec_token
+        .claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let subject = sub.as_deref().and_then(binding_subject);
+    let entry = subject.as_ref().and_then(|s| {
+        o2_dex::config::connector_policy()
+            .get(&s.connector)
+            .cloned()
+    });
+    let (sso_user, variants) = match checked_sso_user(&user_email, sub.as_deref(), path).await {
+        Ok(checked) => checked,
+        Err(refusal) => {
+            let refusal = sso_binding::note_early_refusal(
+                &user_email,
+                subject.as_ref(),
+                entry.as_ref(),
+                refusal,
+            )
+            .await;
+            return Err(refusal.into());
+        }
+    };
+    // Before any user or org write: a refused binding writes nothing.
+    let iat = dec_token.claims.get("iat").and_then(Value::as_i64);
+    // The id of the row a sign-up creates is fixed here, so its first binding names that row.
+    let sign_up = config::ider::ksuid();
+    let token_sha256 = db::sso_binding::token_sha256(access_token);
+    let claim = sso_binding::SignUpClaim {
+        id: &sign_up,
+        token_sha256: &token_sha256,
+        invite,
+    };
+    sso_binding::bind_or_check(
+        &user_email,
+        subject.as_ref(),
+        iat,
+        Some(claim),
+        entry.as_ref(),
+        path,
+    )
+    .await?;
+    // A password account keeps the memberships its admins set; a bound identity only signs it in.
+    let password_row = sso_user.as_ref().is_some_and(|user| {
+        let account = crate::auth::sso_identity::SsoAccount::from_db_user(user);
+        !account.is_external && !account.is_service_account
+    });
+    if password_row {
+        return Ok(None);
+    }
+    // An absent user is checked against the row this sign-in creates for it.
+    let checked_email = sso_user
+        .as_ref()
+        .map_or_else(|| user_email.clone(), |user| user.email.clone());
+    provision_while_external(
+        &checked_email,
+        sub.as_deref(),
+        path,
+        &variants,
+        provision_sso_user(
+            res.0,
+            dec_token.claims,
+            sso_user,
+            SignInConnector { subject, entry },
+            sign_up,
+        ),
+    )
+    .await?
+}
 
-    let name = match dec_token.claims.get("name") {
-        None => res.0.user_email.to_owned(),
+/// Creates or updates the SSO user from its token, acting only on the checked `sso_user`.
+#[cfg(feature = "enterprise")]
+async fn provision_sso_user(
+    validation: TokenValidationResponse,
+    claims: HashMap<String, Value>,
+    sso_user: Option<DBUser>,
+    via: SignInConnector,
+    sign_up: String,
+) -> Result<Option<(bool, bool)>, anyhow::Error> {
+    let user_email = &validation.user_email;
+    let new_row = Some(sign_up);
+
+    let name = match claims.get("name") {
+        None => user_email.to_owned(),
         Some(name) => name.as_str().unwrap().to_string(),
     };
 
     #[cfg(feature = "cloud")]
     {
         Ok(Some(
-            check_and_add_to_org(&user_email, &name, dec_token.claims).await?,
+            check_and_add_to_org(user_email, &name, claims, sso_user, &via, new_row).await?,
         ))
     }
 
@@ -108,9 +211,12 @@ pub async fn process_token(
         use common::meta::user::UserOrgRole;
         use config::get_config;
 
+        use crate::auth::sso_identity::{cap_claimed_orgs, cap_custom_roles};
+
+        let entry = via.entry;
         let dex_cfg = get_dex_config();
         let openfga_cfg = get_openfga_config();
-        let groups = match dec_token.claims.get(&dex_cfg.group_claim) {
+        let groups = match claims.get(&dex_cfg.group_claim) {
             None => vec![],
             Some(groups) => {
                 if !groups.is_array() {
@@ -123,11 +229,10 @@ pub async fn process_token(
 
         let mut source_orgs: Vec<UserOrg> = vec![];
         let mut custom_roles: Vec<String> = vec![];
-        let mut tuples_to_add = HashMap::new();
 
         // Try custom claim parsing first, always from _meta
         if let Some((parsed_orgs, parsed_roles)) =
-            process_custom_claim_parsing(&dec_token.claims, "_meta").await
+            process_custom_claim_parsing(&claims, "_meta").await
         {
             log::info!(
                 "Using custom claim parsing results: {} orgs, {} custom roles",
@@ -137,10 +242,10 @@ pub async fn process_token(
             source_orgs = parsed_orgs;
             custom_roles = parsed_roles;
         } else if groups.is_empty() {
-            let role = if let Some(role) = &res.0.user_role {
+            let role = if let Some(role) = &validation.user_role {
                 role.clone()
             } else {
-                UserRole::from_str(&dex_cfg.default_role).unwrap()
+                sso_role(None, &dex_cfg.default_role)
             };
             source_orgs.push(UserOrg {
                 role,
@@ -175,6 +280,17 @@ pub async fn process_token(
             let mut seen_orgs = std::collections::HashSet::new();
             source_orgs.retain(|org| seen_orgs.insert(org.name.clone()));
         }
+        let held = sso_user
+            .as_ref()
+            .map_or(&[][..], |user| &user.organizations);
+        let creates_orgs = entry.is_none();
+        let source_orgs = existing_claimed_orgs(
+            cap_claimed_orgs(source_orgs, entry.as_ref(), &dex_cfg.default_org, held),
+            &dex_cfg.default_org,
+            creates_orgs,
+        )
+        .await?;
+        let custom_roles = cap_custom_roles(custom_roles, entry.as_ref(), &dex_cfg.default_org);
 
         // Assign users custom roles in RBAC
         // Only use custom role mapping if we have custom roles to assign
@@ -185,21 +301,48 @@ pub async fn process_token(
             source_orgs.len()
         );
 
+        let claimed = validation
+            .user_role
+            .clone()
+            .unwrap_or_else(|| sso_role(None, &dex_cfg.default_role));
+        // A service account keeps its role so its role sync is skipped.
+        let fallback = if claimed == UserRole::ServiceAccount {
+            claimed.clone()
+        } else {
+            config::meta::sso::claim_role(entry.as_ref(), claimed.clone())
+        };
+        // The default org a sign-in falls back to settles a held role as a claimed org does.
+        let held_default = held.iter().find(|org| org.name == dex_cfg.default_org);
+        let default_org_role = match held_default {
+            Some(org) if fallback != UserRole::ServiceAccount => {
+                config::meta::sso::settled_role(entry.as_ref(), Some(&org.role), claimed)
+            }
+            _ => fallback.clone(),
+        };
         if openfga_cfg.map_group_to_role {
             log::info!("Calling map_group_to_custom_role");
-            map_group_to_custom_role(&user_email, &name, custom_roles, res.0.user_role).await;
+            let sync_down = config::meta::sso::claims_sync_custom_roles(entry.as_ref());
+            map_group_to_custom_role(
+                user_email,
+                &name,
+                custom_roles,
+                Some(fallback),
+                sso_user,
+                new_row,
+                sync_down,
+            )
+            .await?;
             return Ok(None);
         }
 
         log::info!("Using standard user creation flow");
-        // Check if the user exists in the database
-        let db_user = db::user::get_user_by_email(&user_email).await;
+        let source_orgs = or_default_org(source_orgs, default_org_role, &dex_cfg.default_org);
+        let db_user = sso_user;
 
         if let Some(db_user) = db_user {
             // check if user is service account and skip the role update ,
             // assumption is always a service account irrespective of the orgs it belongs to
-            if res
-                .0
+            if validation
                 .user_role
                 .is_some_and(|r| r.eq(&UserRole::ServiceAccount))
             {
@@ -208,14 +351,10 @@ pub async fn process_token(
             }
 
             log::info!("User exists in the database perform check for role change");
-            let existing_db_user = db_user;
-            let existing_orgs = existing_db_user.organizations;
+            let existing_orgs = db_user.organizations;
             let mut orgs_removed = Vec::new();
-            let mut orgs_role_changed = HashMap::new();
+            let mut orgs_role_changed = Vec::new();
             let mut orgs_added = Vec::new();
-
-            let mut write_tuples = Vec::new();
-            let mut delete_tuples = Vec::new();
 
             // Check for newly added organizations
             for source_org in &source_orgs {
@@ -232,33 +371,35 @@ pub async fn process_token(
                     .iter()
                     .find(|&src_org| src_org.name == existing_org.name)
                 {
-                    Some(src_org) => {
-                        if src_org.role != existing_org.role {
-                            // The role has changed for this organization
-                            orgs_role_changed.insert(existing_org.role.to_string(), src_org);
-                        }
+                    Some(src_org) if src_org.role != existing_org.role => {
+                        orgs_role_changed.push((existing_org, src_org.role.clone()));
                     }
-                    None => {
-                        // The organization is not found in source_orgs, hence removed
-                        orgs_removed.push(existing_org);
-                    }
+                    Some(_) => {}
+                    // The organization is not found in source_orgs, hence removed
+                    None => orgs_removed.push(existing_org),
                 }
             }
 
+            // Any failed write, a lost notification included, refuses the sign-in.
+            let mut write_failed = false;
+            // Only a membership that stays or an add that landed keeps the row through the
+            // removals.
+            let mut kept = existing_orgs.len() - orgs_removed.len();
             // Add the user to the newly added organizations
             for org in orgs_added {
-                // A missing org is still created here, so only blocked orgs are skipped.
                 if db::org_status::is_blocked(&org.name) {
                     log::warn!("Skipping SSO membership in blocked org {}", org.name);
                     continue;
                 }
-                if let Err(error) = organization::check_and_create_org(&org.name).await {
+                if (creates_orgs || org.name == dex_cfg.default_org)
+                    && let Err(error) = organization::check_and_create_org(&org.name).await
+                {
                     log::warn!("Failed to auto-create organization '{}': {error}", org.name);
                 }
 
                 match users::add_user_to_org(
                     &org.name,
-                    &user_email,
+                    user_email,
                     UserOrgRole {
                         base_role: org.role.clone(),
                         custom_role: None,
@@ -267,137 +408,103 @@ pub async fn process_token(
                 )
                 .await
                 {
-                    Ok(_) => {
+                    Ok(resp) if resp.status().is_success() => {
+                        kept += 1;
                         log::info!("User added to the organization {}", org.name);
-                        get_add_user_to_org_tuples(
-                            &org.name,
-                            &user_email,
-                            &org.role.to_string(),
-                            &mut write_tuples,
+                    }
+                    Ok(resp) => {
+                        write_failed |= resp.status().is_server_error();
+                        log::error!(
+                            "Error adding user to the organization {}: {}",
+                            org.name,
+                            resp.status()
                         );
                     }
                     Err(e) => {
+                        write_failed = true;
                         log::error!("Error adding user to the organization {}: {}", org.name, e);
                     }
                 }
             }
 
+            if kept == 0 && !write_failed {
+                match orgs_removed
+                    .iter()
+                    .position(|o| o.name == dex_cfg.default_org)
+                {
+                    Some(at) => {
+                        orgs_removed.remove(at);
+                    }
+                    None if !orgs_removed.is_empty() => {
+                        write_failed = add_to_default_org(user_email, &fallback).await.is_err();
+                    }
+                    None => {}
+                }
+            }
+            // After a failed write nothing is removed, so a refused sign-in keeps every membership.
+            if write_failed {
+                orgs_removed.clear();
+            }
             for org in orgs_removed {
                 match users::remove_user_from_org(
                     &org.name,
-                    &user_email,
+                    user_email,
                     &get_config().auth.root_user_email,
                     users::RemovalTarget::Any,
                 )
                 .await
                 {
-                    Ok(_) => {
+                    Ok(resp) if resp.status().is_success() => {
                         log::info!("User removed from the organization {}", org.name);
-                        delete_tuples.push(get_user_role_deletion_tuple(
-                            &org.role.to_string(),
-                            &user_email,
-                            &org.name,
-                        ));
                     }
-                    Err(e) => {
+                    removal => {
+                        write_failed |=
+                            !matches!(&removal, Ok(resp) if !resp.status().is_server_error());
                         log::error!(
-                            "Error removing user to the organization {}: {}",
+                            "Error removing user from the organization {}: {:?}",
                             org.name,
-                            e
+                            removal.map(|resp| resp.status())
                         );
                     }
                 }
             }
-            for (existing_role, org) in orgs_role_changed {
-                match users::update_user(
-                    &org.name,
-                    &user_email,
-                    common::meta::user::UserUpdateMode::OtherUpdate,
-                    &get_config().auth.root_user_email,
-                    common::meta::user::UpdateUser {
-                        role: Some(common::meta::user::UserRoleRequest {
-                            role: org.role.to_string(),
-                            custom: None,
-                        }),
-                        ..Default::default()
-                    },
-                )
-                .await
-                {
-                    Ok(_) => {
-                        log::info!("User update for the organization {}", org.name);
-                        delete_tuples.push(get_user_role_deletion_tuple(
-                            &existing_role,
-                            &user_email,
-                            &org.name,
-                        ));
-                        get_add_user_to_org_tuples(
-                            &org.name,
-                            &user_email,
-                            &org.role.to_string(),
-                            &mut write_tuples,
-                        );
+            // Through the guarded write: the users API refuses external users' role changes.
+            for (org, role) in orgs_role_changed {
+                match users::set_sso_org_role(user_email, org, role.clone()).await {
+                    Ok(()) => {
+                        log::info!("User role updated for the organization {}", org.name);
                     }
                     Err(e) => {
+                        write_failed = true;
                         log::error!(
-                            "Error updating user to the organization {}: {}",
-                            org.name,
-                            e
+                            "Error updating user role for the organization {}: {e}",
+                            org.name
                         );
                     }
                 }
             }
             if openfga_cfg.enabled {
-                if write_tuples.is_empty() && delete_tuples.is_empty() {
-                    log::info!("No changes to the user information tuples");
-                } else {
-                    log::info!("openfga tuples: wt {write_tuples:?} ,dt {delete_tuples:?} ");
-
-                    match update_tuples(write_tuples, delete_tuples).await {
-                        Ok(_) => {
-                            log::info!("User updated to the openfga");
-                        }
-                        Err(_) => {
-                            log::error!("Error updating user to the openfga");
-                        }
-                    }
-                }
+                deferred::reconcile_memberships_of(user_email, true);
+            }
+            if write_failed {
+                return Err(SsoRefusal::ProvisioningFailed.into());
             }
             Ok(None)
         } else {
             log::info!("User does not exist in the database");
+            let mut source_orgs = source_orgs;
             let maps_any_org = !source_orgs.is_empty();
             source_orgs.retain(|org| !db::org_status::is_blocked(&org.name));
 
             if openfga_cfg.enabled {
-                for (index, org) in source_orgs.iter().enumerate() {
-                    // Assuming all the relevant tuples for this org exist
-                    let mut tuples = vec![];
-                    get_add_user_to_org_tuples(
-                        &org.name,
-                        &user_email,
-                        &org.role.to_string(),
-                        &mut tuples,
-                    );
-
-                    // Create the org if it does not exist. `org.name` is the id of the org.
-                    // Also it creates necessary ofga tuples for the newly created org
-                    if let Err(error) = organization::check_and_create_org(&org.name).await {
+                for org in &source_orgs {
+                    // `existing_claimed_orgs` kept a missing org only for a connector that creates
+                    // it.
+                    if (creates_orgs || org.name == dex_cfg.default_org)
+                        && let Err(error) = organization::check_and_create_org(&org.name).await
+                    {
                         log::warn!("Failed to auto-create organization '{}': {error}", org.name);
                     }
-
-                    if index == 0 {
-                        // this is to allow user call organization api with org
-                        get_new_user_creation_tuple(&user_email, &mut tuples);
-                    }
-
-                    tuples_to_add.insert(org.name.to_owned(), tuples);
-                }
-                // Index 0 carries it otherwise, and the existing-user path never writes it later.
-                if maps_any_org && source_orgs.is_empty() {
-                    let mut tuples = vec![];
-                    get_new_user_creation_tuple(&user_email, &mut tuples);
-                    tuples_to_add.insert(user_email.to_owned(), tuples);
                 }
             }
             let (first_name, last_name) = split_name(&name);
@@ -412,26 +519,18 @@ pub async fn process_token(
                 password_ext: Some("".to_owned()),
             };
 
-            match users::create_new_user(updated_db_user).await {
+            match users::create_new_user(updated_db_user, new_row).await {
                 Ok(_) => {
                     log::info!("User added to the database");
                     if openfga_cfg.enabled {
-                        for (_, tuples) in tuples_to_add {
-                            match update_tuples(tuples, vec![]).await {
-                                Ok(_) => {
-                                    log::info!("User updated to the openfga");
-                                }
-                                Err(e) => {
-                                    log::error!("Error updating user to the openfga: {e}");
-                                }
-                            }
-                        }
+                        // Also when every mapped org is blocked, so it can still call the orgs API.
+                        deferred::reconcile_memberships_of(user_email, maps_any_org);
                     }
                     Ok(None)
                 }
                 Err(e) => {
                     log::error!("Error adding user to the database: {e}");
-                    Ok(None)
+                    Err(SsoRefusal::ProvisioningFailed.into())
                 }
             }
         }
@@ -470,11 +569,7 @@ fn parse_dn(dn: &str) -> Option<RoleOrg> {
             org = dn;
         }
     }
-    let role = if role.is_empty() {
-        UserRole::from_str(&dex_cfg.default_role).unwrap()
-    } else {
-        UserRole::from_str(role).unwrap()
-    };
+    let role = sso_role(Some(role), &dex_cfg.default_role);
 
     // Only fall back to default org if org is still empty (shouldn't happen with the above logic)
     if org.is_empty() {
@@ -487,27 +582,41 @@ fn parse_dn(dn: &str) -> Option<RoleOrg> {
     })
 }
 
+/// An IdP never grants Root: `root` in any case falls back to the default role, and a Root
+/// default to User.
+#[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+fn sso_role(role: Option<&str>, default_role: &str) -> UserRole {
+    match role.filter(|role| !role.is_empty() && !role.eq_ignore_ascii_case("root")) {
+        Some(role) => UserRole::from_str(role).unwrap(),
+        None if default_role.eq_ignore_ascii_case("root") => {
+            log::warn!("[SSO] O2_DEX_DEFAULT_ROLE is root, which SSO never grants; using user");
+            UserRole::User
+        }
+        None => UserRole::from_str(default_role).unwrap(),
+    }
+}
+
 #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
 async fn map_group_to_custom_role(
     user_email: &str,
     name: &str,
     custom_roles: Vec<String>,
     default_role: Option<UserRole>,
-) {
+    db_user: Option<DBUser>,
+    new_row: Option<String>,
+    sync_down: bool,
+) -> Result<(), SsoRefusal> {
     let dex_cfg = get_dex_config();
     let openfga_cfg = get_openfga_config();
-    // Check if the user exists in the database
-    let db_user = db::user::get_user_by_email(user_email).await;
     log::debug!("map_group_to_custom_role custom roles: {custom_roles:#?}");
 
     if db_user.is_none() {
-        let mut tuples = vec![];
         log::info!("group_to_custom_role: User does not exist in the database");
 
         let role = if let Some(role) = default_role {
             role
         } else {
-            UserRole::from_str(&dex_cfg.default_role).unwrap()
+            sso_role(None, &dex_cfg.default_role)
         };
 
         // Always create default org (system org)
@@ -520,63 +629,6 @@ async fn map_group_to_custom_role(
 
         let custom_orgs =
             validate_and_filter_custom_orgs(&custom_roles, &dex_cfg.default_org, user_email).await;
-
-        if openfga_cfg.enabled {
-            // Always add user to default org
-            get_add_user_to_org_tuples(
-                &dex_cfg.default_org,
-                user_email,
-                &role.to_string(),
-                &mut tuples,
-            );
-
-            // If custom claim parsing enabled, also add to custom orgs
-            for org_name in custom_orgs.keys() {
-                if org_name != &dex_cfg.default_org {
-                    get_add_user_to_org_tuples(
-                        org_name,
-                        user_email,
-                        &role.to_string(),
-                        &mut tuples,
-                    );
-                }
-            }
-
-            // this check added to avoid service accounts from logging in
-            if !role.eq(&UserRole::ServiceAccount) {
-                get_new_user_creation_tuple(user_email, &mut tuples);
-            }
-
-            // Write user-to-org tuples FIRST so the orgs exist in OpenFGA
-            // before we query for roles
-            if let Err(e) = update_tuples(tuples.clone(), vec![]).await {
-                log::error!("Error writing user-to-org tuples: {e}");
-            }
-
-            // Clear the tuples vector since we've already written them
-            // Now we'll collect only the role assignment tuples
-            tuples.clear();
-
-            // Group custom roles by organization
-            // Custom claim parsing: roles are assigned to their respective orgs
-            // custom_orgs already has roles grouped by org: { org_name => [role1, role2, ...] }
-            for (org_name, role_names) in &custom_orgs {
-                // Format roles as "org_name/role_name" for the tuple function
-                let org_roles: Vec<String> = role_names
-                    .iter()
-                    .map(|role_name| format!("{org_name}/{role_name}"))
-                    .collect();
-
-                check_and_get_crole_tuple_for_new_user(
-                    user_email,
-                    org_name,
-                    org_roles,
-                    !openfga_cfg.map_group_to_role_skip_role_creation,
-                    &mut tuples,
-                )
-                .await;
-            }
-        }
 
         let mut organizations = Vec::new();
 
@@ -613,16 +665,22 @@ async fn map_group_to_custom_role(
             password_ext: Some("".to_owned()),
         };
 
-        match users::create_new_user(updated_db_user).await {
-            Ok(_) => {
-                if openfga_cfg.enabled
-                    && let Err(e) = update_tuples(tuples, vec![]).await
-                {
-                    log::error!("Error writing role tuples to OpenFGA: {e}");
-                }
-            }
-            Err(e) => {
-                log::error!("Error adding user to the database: {e}");
+        if let Err(e) = users::create_new_user(updated_db_user, new_row).await {
+            log::error!("Error adding user to the database: {e}");
+            return Err(SsoRefusal::ProvisioningFailed);
+        }
+
+        if openfga_cfg.enabled {
+            // A service account gets no tuple to list orgs as a user.
+            deferred::reconcile_memberships_of(user_email, !role.eq(&UserRole::ServiceAccount));
+            let email = user_email.to_owned();
+            let create_roles = !openfga_cfg.map_group_to_role_skip_role_creation;
+            if let Err(e) = run_or_defer(move || {
+                write_new_custom_role_user_tuples(email, custom_orgs, create_roles)
+            })
+            .await
+            {
+                log::error!("Error writing the new user's tuples to OpenFGA: {e}");
             }
         }
     } else if let Some(mut existing_user) = db_user {
@@ -634,7 +692,7 @@ async fn map_group_to_custom_role(
             log::info!(
                 "group_to_custom_role: User is external service account and skipping the role update"
             );
-            return;
+            return Ok(());
         }
         log::info!("group_to_custom_role: User exists in the database");
 
@@ -651,16 +709,15 @@ async fn map_group_to_custom_role(
         let role = if let Some(role) = default_role {
             role
         } else {
-            UserRole::from_str(&dex_cfg.default_role).unwrap()
+            sso_role(None, &dex_cfg.default_role)
         };
 
-        let mut add_tuples = vec![];
-        let mut remove_tuples = vec![];
-
+        // Any failed write, a lost notification included, refuses the sign-in.
+        let mut write_failed = false;
         // Org membership is only managed via the claim parser. When custom claim
         // parsing is disabled, map_group_to_role only maps groups to custom roles
         // within the default org, so we must not touch the user's org mappings.
-        if openfga_cfg.custom_claim_parsing_enabled {
+        if openfga_cfg.custom_claim_parsing_enabled && sync_down {
             // Add new orgs to user's organizations list with default role
             for org_name in custom_orgs.keys() {
                 if !existing_org_names.contains(org_name) {
@@ -671,10 +728,8 @@ async fn map_group_to_custom_role(
                         token: Default::default(),
                         rum_token: Default::default(),
                     };
-                    existing_user.organizations.push(new_org.clone());
-
                     // Add user to org in the database
-                    if let Err(e) = db::org_users::add(
+                    match db::org_users::add(
                         org_name,
                         user_email,
                         role.clone(),
@@ -683,24 +738,28 @@ async fn map_group_to_custom_role(
                     )
                     .await
                     {
-                        log::error!("Error adding user to org {org_name} in DB: {e}");
-                    }
-
-                    // Add user to org tuples for OpenFGA
-                    if openfga_cfg.enabled {
-                        get_add_user_to_org_tuples(
-                            org_name,
-                            user_email,
-                            &role.to_string(),
-                            &mut add_tuples,
-                        );
+                        // Only a landed add counts toward the membership the row keeps.
+                        Ok(()) => existing_user.organizations.push(new_org),
+                        Err(e) => {
+                            write_failed = true;
+                            log::error!("Error adding user to org {org_name} in DB: {e}");
+                        }
                     }
                 }
             }
 
+            let keeps_one = existing_user
+                .organizations
+                .iter()
+                .any(|org| org.name == dex_cfg.default_org || custom_orgs.contains_key(&org.name));
+            if !keeps_one {
+                let added = add_to_default_org(user_email, &role).await?;
+                existing_user.organizations.push(added);
+            }
             // Remove orgs no longer assigned via group membership (default org is never removed)
             for existing_org in existing_user.organizations.iter() {
-                if existing_org.name != dex_cfg.default_org
+                if !write_failed
+                    && existing_org.name != dex_cfg.default_org
                     && !custom_orgs.contains_key(&existing_org.name)
                 {
                     match users::remove_user_from_org(
@@ -711,23 +770,19 @@ async fn map_group_to_custom_role(
                     )
                     .await
                     {
-                        Ok(_) => {
+                        Ok(resp) if resp.status().is_success() => {
                             log::info!(
                                 "group_to_custom_role: User removed from org {} (group no longer assigned)",
                                 existing_org.name
                             );
-                            if openfga_cfg.enabled {
-                                remove_tuples.push(get_user_role_deletion_tuple(
-                                    &existing_org.role.to_string(),
-                                    user_email,
-                                    &existing_org.name,
-                                ));
-                            }
                         }
-                        Err(e) => {
+                        removal => {
+                            write_failed |=
+                                !matches!(&removal, Ok(resp) if !resp.status().is_server_error());
                             log::error!(
-                                "group_to_custom_role: Error removing user from org {}: {e}",
-                                existing_org.name
+                                "group_to_custom_role: Error removing user from org {}: {:?}",
+                                existing_org.name,
+                                removal.map(|resp| resp.status())
                             );
                         }
                     }
@@ -735,58 +790,99 @@ async fn map_group_to_custom_role(
             }
         }
 
-        // Diffing against the desired roles when they cannot be read writes no role change at all.
-        let existing_roles = get_roles_for_user(user_email).await.unwrap_or_else(|e| {
-            log::error!("group_to_custom_role: Error reading roles for {user_email}: {e}");
-            custom_roles.clone()
-        });
-
-        // Find roles to delete: present in existing_role but not in custom_role
-        for existing_role in &existing_roles {
-            if !custom_roles.contains(existing_role) {
-                // delete role
-                get_user_crole_removal_tuples(user_email, existing_role, &mut remove_tuples);
+        if openfga_cfg.enabled {
+            deferred::reconcile_memberships_of(user_email, true);
+        }
+        // A capped sign-in grants no custom role, so a diff against that would remove every one.
+        if openfga_cfg.enabled && sync_down {
+            let email = user_email.to_owned();
+            let create_roles = !openfga_cfg.map_group_to_role_skip_role_creation;
+            if let Err(e) = run_or_defer(move || {
+                sync_custom_role_user_tuples(email, custom_roles, create_roles)
+            })
+            .await
+            {
+                log::error!("Error updating user role tuples to OpenFGA: {e}");
             }
         }
-
-        // Find new roles to add: present in custom_role but not in existing_role
-        let new_roles: Vec<String> = custom_roles
-            .iter()
-            .filter(|&role| !existing_roles.contains(role))
-            .cloned()
-            .collect();
-
-        // Group new roles by organization
-        let mut new_roles_by_org: std::collections::HashMap<String, Vec<String>> =
-            std::collections::HashMap::new();
-        for role_str in &new_roles {
-            let mut parts = role_str.split('/');
-            if let (Some(org_name), Some(_role_name)) = (parts.next(), parts.next()) {
-                new_roles_by_org
-                    .entry(org_name.to_string())
-                    .or_default()
-                    .push(role_str.clone());
-            }
-        }
-
-        // Add tuples for each org
-        for (org_name, org_roles) in new_roles_by_org {
-            check_and_get_crole_tuple_for_new_user(
-                user_email,
-                &org_name,
-                org_roles,
-                !openfga_cfg.map_group_to_role_skip_role_creation,
-                &mut add_tuples,
-            )
-            .await;
-        }
-
-        if openfga_cfg.enabled
-            && let Err(e) = update_tuples(add_tuples, remove_tuples).await
-        {
-            log::error!("Error updating user role tuples to OpenFGA: {e}");
+        if write_failed {
+            return Err(SsoRefusal::ProvisioningFailed);
         }
     }
+    Ok(())
+}
+
+/// A user first provisioned through custom roles gets its groups' roles; the sign-in's reconcile
+/// writes its memberships before this runs, so the orgs exist in OpenFGA by then.
+#[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+async fn write_new_custom_role_user_tuples(
+    email: String,
+    custom_orgs: HashMap<String, Vec<String>>,
+    create_roles: bool,
+) -> Result<(), anyhow::Error> {
+    let mut tuples = vec![];
+    for (org_name, role_names) in &custom_orgs {
+        let org_roles: Vec<String> = role_names
+            .iter()
+            .map(|role_name| format!("{org_name}/{role_name}"))
+            .collect();
+        check_and_get_crole_tuple_for_new_user(
+            &email,
+            org_name,
+            org_roles,
+            create_roles,
+            &mut tuples,
+        )
+        .await;
+    }
+    update_tuples(tuples, vec![])
+        .await
+        .inspect_err(|e| log::error!("Error writing role tuples to OpenFGA: {e}"))
+}
+
+/// Moves an existing custom-role user's custom roles to the ones its groups name, diffed against
+/// the roles OpenFGA holds now.
+#[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+async fn sync_custom_role_user_tuples(
+    email: String,
+    custom_roles: Vec<String>,
+    create_roles: bool,
+) -> Result<(), anyhow::Error> {
+    // Unread roles refuse the sign-in: a diff against the desired roles would keep a revoked one.
+    let existing_roles = get_roles_for_user(&email).await.map_err(|e| {
+        anyhow::anyhow!("group_to_custom_role: Error reading roles for {email}: {e}")
+    })?;
+    let mut add_tuples = vec![];
+    let mut remove_tuples = vec![];
+    for existing_role in existing_roles
+        .iter()
+        .filter(|role| !custom_roles.contains(role))
+    {
+        get_user_crole_removal_tuples(&email, existing_role, &mut remove_tuples);
+    }
+    let mut new_roles_by_org: HashMap<String, Vec<String>> = HashMap::new();
+    for role_str in custom_roles
+        .iter()
+        .filter(|role| !existing_roles.contains(role))
+    {
+        if let Some((org_name, _)) = role_str.split_once('/') {
+            new_roles_by_org
+                .entry(org_name.to_string())
+                .or_default()
+                .push(role_str.clone());
+        }
+    }
+    for (org_name, org_roles) in new_roles_by_org {
+        check_and_get_crole_tuple_for_new_user(
+            &email,
+            &org_name,
+            org_roles,
+            create_roles,
+            &mut add_tuples,
+        )
+        .await;
+    }
+    update_tuples(add_tuples, remove_tuples).await
 }
 
 #[cfg(feature = "enterprise")]
@@ -839,6 +935,69 @@ async fn validate_and_filter_custom_orgs(
     valid_orgs
 }
 
+/// Claims through a policy entry create no org but the default one, so a missing org is skipped;
+/// with no entry it is kept for the add to create, as on main.
+#[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+async fn existing_claimed_orgs(
+    orgs: Vec<UserOrg>,
+    default_org: &str,
+    creates_orgs: bool,
+) -> Result<Vec<UserOrg>, SsoRefusal> {
+    let mut kept = Vec::with_capacity(orgs.len());
+    for org in orgs {
+        // A failed read refuses: reading it as missing would remove the membership.
+        let found = infra::table::organizations::find(&org.name)
+            .await
+            .map_err(|e| {
+                log::error!("[SSO] reading the claimed org {} failed: {e}", org.name);
+                SsoRefusal::LookupFailed
+            });
+        if org.name == default_org || found?.is_some() || creates_orgs {
+            kept.push(org);
+        } else {
+            log::warn!(
+                "[SSO] claimed org {} does not exist and claims do not create orgs; skipped",
+                org.name
+            );
+        }
+    }
+    Ok(kept)
+}
+
+/// Claims that place the user in no org keep it in the default org: an SSO sign-in removing the
+/// last membership would delete the account's row.
+#[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+fn or_default_org(orgs: Vec<UserOrg>, role: UserRole, default_org: &str) -> Vec<UserOrg> {
+    if !orgs.is_empty() {
+        return orgs;
+    }
+    vec![UserOrg {
+        role,
+        name: default_org.to_string(),
+        org_name: default_org.to_string(),
+        token: Default::default(),
+        rum_token: Default::default(),
+    }]
+}
+
+/// Adds the user to the default org before a removal that would leave it in none.
+#[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+async fn add_to_default_org(user_email: &str, role: &UserRole) -> Result<UserOrg, SsoRefusal> {
+    let org = or_default_org(Vec::new(), role.clone(), &get_dex_config().default_org).remove(0);
+    if let Err(error) = organization::check_and_create_org(&org.name).await {
+        log::warn!("Failed to auto-create organization '{}': {error}", org.name);
+    }
+    let added = db::org_users::add(&org.name, user_email, role.clone(), &org.token, None);
+    added.await.map_err(|e| {
+        log::error!(
+            "Error adding {user_email} to the default org {}: {e}",
+            org.name
+        );
+        SsoRefusal::ProvisioningFailed
+    })?;
+    Ok(org)
+}
+
 /// Splits a full name into (first_name, last_name).
 /// Everything before the first space is the first name, everything after is the last name.
 /// If there is no space, last_name will be an empty string.
@@ -878,24 +1037,24 @@ async fn publish_org_not_found_error(org_id: &str, user_email: &str) {
     usage_reporting::publish_error(error_data).await;
 }
 
+/// `None` leaves the sign-in to the normal flow; `Some` names the orgs a domain block tried to
+/// remove the user from.
 #[cfg(feature = "cloud")]
 pub async fn process_domain_org_mapping(
     user_email: &str,
     claims: HashMap<String, Value>,
     is_new_user: bool,
-) -> Result<bool, anyhow::Error> {
-    // split email to get the domain
-    let Some((_, domain)) = user_email.split_once("@") else {
-        log::warn!(
-            "user email {user_email} could not be split correctly at @, skipping org domain mapping"
-        );
-        return Ok(false);
+    via: &SignInConnector,
+) -> Result<Option<Vec<String>>, anyhow::Error> {
+    // The binding's domain check parses the same way, so both agree on case and a trailing dot.
+    let Some(domain) = db::sso_lock::email_domain(user_email) else {
+        log::warn!("user email {user_email} names no domain, skipping org domain mapping");
+        return Ok(None);
     };
-    let domain = domain.trim().to_lowercase();
 
     let Some(org_id) = get_cached_org_for_domain(&domain).await else {
         log::info!("no cached domain org mapping found for user {user_email}, continuing normally");
-        return Ok(false);
+        return Ok(None);
     };
 
     let org_settings = get_org_setting(&org_id).await?;
@@ -911,9 +1070,9 @@ pub async fn process_domain_org_mapping(
     let decision = org_settings.domain_management_config.evaluate(user_email);
     if matches!(decision, AccessDecision::Deny) {
         if is_new_user {
-            // for new user who is blocked via domain, we return false, so
+            // for new user who is blocked via domain, we return None, so
             // the normal flow can take place
-            return Ok(false);
+            return Ok(None);
         }
         let orgs = org_users::list_orgs_by_user(user_email).await?;
         let mut orgs_to_remove = Vec::new();
@@ -923,12 +1082,15 @@ pub async fn process_domain_org_mapping(
             }
         }
 
-        for org in orgs_to_remove {
-            match users::remove_user_from_org(
-                &org,
-                &user_email,
+        // A deleted row would be re-created as another account, which this sign-in's identity
+        // guard refuses; kept, it goes on into an org of its own below.
+        for org in &orgs_to_remove {
+            match users::remove_user_from_org_with(
+                org,
+                user_email,
                 &get_config().auth.root_user_email,
                 users::RemovalTarget::User,
+                users::LastMembership::KeepsUser,
             )
             .await
             {
@@ -949,7 +1111,22 @@ pub async fn process_domain_org_mapping(
         }
 
         log::info!("user {user_email} blocked by domain management config of org {org_id}");
-        return Ok(true);
+        // Every attempt counts: a removal deletes the org's invites first and can fail after.
+        return Ok(Some(orgs_to_remove));
+    }
+
+    // After the block above, so a blocked user is still removed whichever connector it used.
+    let bound_connector =
+        crate::auth::sso_binding::bound_connector(&org_settings.sso_domain_connectors, &domain);
+    let connector = via.subject.as_ref().map(|s| s.connector.as_str());
+    let auto_join = via.entry.as_ref().is_none_or(|entry| entry.auto_join);
+    let through_bound = bound_connector.is_some() && bound_connector == connector;
+    if !crate::auth::sso_identity::domain_join_allowed(bound_connector, connector, auto_join) {
+        log::info!(
+            "[SSO] {user_email} signed in through connector {} that does not join orgs by domain {domain}",
+            connector.unwrap_or("unknown")
+        );
+        return Ok(None);
     }
 
     let mapped_orgs: Vec<_> = mappings
@@ -961,7 +1138,7 @@ pub async fn process_domain_org_mapping(
         log::info!(
             "domain {domain} is owned by {org_id} but no mapping found, processing user {user_email} normally"
         );
-        return Ok(false);
+        return Ok(None);
     }
 
     let mut added = 0;
@@ -1002,28 +1179,62 @@ pub async fn process_domain_org_mapping(
                 mapped.base_role
             )
         })?;
+        if base_role == UserRole::Root {
+            log::warn!(
+                "[SSO] skipping domain org mapping {} for {user_email}: SSO never grants root",
+                mapped.org_id
+            );
+            continue;
+        }
 
         let need_to_add_user = org_users::get_optional(&mapped.org_id, user_email)
             .await?
             .is_none();
 
+        let mut accepted_invite = None;
+        let mut read_invites = Vec::new();
         if is_new_user || need_to_add_user {
+            let join =
+                invited_join_role(user_email, &mapped.org_id, base_role, through_bound).await?;
+            let role = match join {
+                DomainJoin::Skip => {
+                    log::info!(
+                        "[SSO] {user_email} has a pending invite to {}, so the domain join leaves that org to it",
+                        mapped.org_id
+                    );
+                    continue;
+                }
+                DomainJoin::Invited(role, token) => {
+                    accepted_invite = Some(token);
+                    role
+                }
+                DomainJoin::Mapped(role, read) => {
+                    read_invites = read;
+                    role
+                }
+            };
+            let joined = org_users::add(
+                &mapped.org_id,
+                user_email,
+                role.clone(),
+                &generate_random_string(16),
+                Some(format!("rum{}", generate_random_string(16))),
+            )
+            .await;
+            if let Err(e) = joined {
+                if let Some(token) = &accepted_invite {
+                    reopen_joined_invite(&mapped.org_id, user_email, token).await;
+                }
+                return Err(e);
+            }
             let mut new_tuples = Vec::new();
             get_add_user_to_org_tuples(
                 &mapped.org_id,
                 user_email,
-                &mapped.base_role,
+                &role.to_string(),
                 &mut new_tuples,
             );
-            update_tuples(new_tuples, vec![]).await?;
-            org_users::add(
-                &mapped.org_id,
-                user_email,
-                base_role,
-                &generate_random_string(16),
-                Some(format!("rum{}", generate_random_string(16))),
-            )
-            .await?;
+            deferred::grant_membership(move || update_tuples(new_tuples, vec![])).await?;
         }
         if let Some(claim_name) = mapped.role_claim_name
             && let Some(v) = claims.get(&claim_name)
@@ -1035,69 +1246,39 @@ pub async fn process_domain_org_mapping(
                     roles.insert(format_role_name_only(role));
                 }
             }
-            // Diffing against the claimed roles when they cannot be read writes no role change.
-            let existing_roles = get_roles_for_org_user(&mapped.org_id, user_email)
-                .await
-                .unwrap_or_else(|e| {
-                    log::error!(
-                        "error reading roles for user {user_email} org {} : {e}",
-                        mapped.org_id
-                    );
-                    roles.iter().cloned().collect()
-                });
-
-            let mut add_roles = Vec::new();
-            let mut add_tuples = Vec::new();
-            let mut remove_tuples = Vec::new();
-
-            for role in &existing_roles {
-                if !roles.contains(role) {
-                    let name = format_role_name(&mapped.org_id, role);
-                    get_user_crole_removal_tuples(user_email, &name, &mut remove_tuples);
-                }
-            }
-            for role in &roles {
-                if !existing_roles.contains(role) {
-                    add_roles.push(format_role_name(&mapped.org_id, role))
-                }
-            }
-            if !add_roles.is_empty() {
-                check_and_get_crole_tuple_for_new_user(
-                    user_email,
-                    &mapped.org_id,
-                    add_roles,
-                    mapped.create_missing_roles,
-                    &mut add_tuples,
-                )
-                .await;
-            }
-
-            if !add_tuples.is_empty() || !remove_tuples.is_empty() {
-                if let Err(e) = update_tuples(add_tuples, remove_tuples).await {
-                    log::error!(
-                        "error updating claim based role tuples for user {user_email} org {} : {e}",
-                        mapped.org_id
-                    );
-                }
+            let (org_id, email) = (mapped.org_id.clone(), user_email.to_string());
+            let create_missing = mapped.create_missing_roles;
+            if let Err(e) =
+                run_or_defer(move || sync_claimed_org_roles(org_id, email, roles, create_missing))
+                    .await
+            {
+                log::error!(
+                    "error updating claim based role tuples for user {user_email} org {} : {e}",
+                    mapped.org_id
+                );
             }
         }
         log::info!(
             "user {user_email} mapped to org {} successfully via domain org mapping",
             mapped.org_id
         );
-        if need_to_add_user {
+        if accepted_invite.is_some() {
             log::info!(
-                "deleting any invites for {user_email} in org {} as added via org mapping",
+                "{user_email} joined {} by domain and accepted its invite",
                 mapped.org_id
             );
-            if let Err(e) =
-                org_invites::delete_invites_for_user(&mapped.org_id, &user_email.to_lowercase())
-                    .await
-            {
-                log::error!(
-                    "error in deleting invites for user {user_email} for org {} after joining via domain mapping : {e}",
-                    mapped.org_id
-                );
+        } else if need_to_add_user {
+            log::info!(
+                "deleting the invites the join read for {user_email} in org {} as added via org mapping",
+                mapped.org_id
+            );
+            for token in &read_invites {
+                if let Err(e) = org_invites::delete_invite_by_token(&mapped.org_id, token).await {
+                    log::error!(
+                        "error in deleting an invite for user {user_email} for org {} after joining via domain mapping : {e}",
+                        mapped.org_id
+                    );
+                }
             }
         }
         added += 1;
@@ -1119,7 +1300,7 @@ pub async fn process_domain_org_mapping(
         for org in orgs_to_remove {
             match users::remove_user_from_org(
                 &org,
-                &user_email,
+                user_email,
                 &get_config().auth.root_user_email,
                 users::RemovalTarget::User,
             )
@@ -1144,11 +1325,105 @@ pub async fn process_domain_org_mapping(
         log::info!(
             "no mapped orgs were viable, so skipped processing domain mapping for user {user_email} from org {org_id}"
         );
-        return Ok(false);
+        return Ok(None);
     }
 
     log::info!("domain org mapping for user {user_email} successfully processed");
-    Ok(true)
+    Ok(Some(Vec::new()))
+}
+
+/// How a domain join treats one mapped org: through the bound method a pending invite's role wins,
+/// claimed as accepted first; another sign-in leaves an org with a usable invite to that invite.
+#[cfg(feature = "cloud")]
+async fn invited_join_role(
+    user_email: &str,
+    org_id: &str,
+    default_role: UserRole,
+    through_bound: bool,
+) -> Result<DomainJoin, anyhow::Error> {
+    use o2_enterprise::enterprise::cloud::{InvitationRecord, OrgInviteStatus};
+    use openobserve_core::organization::{JoinInvite, claim_domain_join_role};
+
+    let email = user_email.to_lowercase();
+    let join_invites = |read: Result<Vec<InvitationRecord>, anyhow::Error>| {
+        read.map(|invites| {
+            invites
+                .into_iter()
+                .map(|invite| JoinInvite {
+                    pending: invite.status == OrgInviteStatus::Pending,
+                    accepted: invite.status == OrgInviteStatus::Accepted,
+                    org_id: invite.org_id,
+                    token: invite.token,
+                    role: invite.role,
+                    expires_at: invite.expires_at,
+                })
+                .collect()
+        })
+        .map_err(|e| anyhow::anyhow!("reading the invites of {user_email} failed: {e}"))
+    };
+    let stored = || {
+        let email = email.clone();
+        async move { join_invites(org_invites::list_by_invitee_uncached(&email).await) }
+    };
+    let now = chrono::Utc::now().timestamp_micros();
+    let claim = |token: String| {
+        let email = email.clone();
+        async move { org_invites::claim(&token, &email, OrgInviteStatus::Accepted).await }
+    };
+    claim_domain_join_role(default_role, org_id, through_bound, now, stored, claim).await
+}
+
+/// Puts back the invite a domain join claimed when the join then failed, so the next sign-in
+/// still takes its role; a revoke in between deleted the row, so nothing is reopened.
+#[cfg(feature = "cloud")]
+async fn reopen_joined_invite(org_id: &str, user_email: &str, token: &str) {
+    use o2_enterprise::enterprise::cloud::OrgInviteStatus;
+
+    let email = user_email.to_lowercase();
+    if let Err(e) = org_invites::update_invite_status(token, &email, OrgInviteStatus::Pending).await
+    {
+        log::error!("reopening {user_email}'s invite to {org_id} after a failed join failed: {e}");
+    }
+}
+
+/// Moves a domain-mapped user's custom roles in `org_id` to the ones its claim names, diffed
+/// against the roles OpenFGA holds now.
+#[cfg(feature = "cloud")]
+async fn sync_claimed_org_roles(
+    org_id: String,
+    email: String,
+    roles: HashSet<String>,
+    create_missing_roles: bool,
+) -> Result<(), anyhow::Error> {
+    // Unread roles refuse the sign-in: a diff against the claimed roles would keep a revoked one.
+    let existing_roles = get_roles_for_org_user(&org_id, &email)
+        .await
+        .map_err(|e| anyhow::anyhow!("error reading roles for user {email} org {org_id} : {e}"))?;
+
+    let mut add_roles = Vec::new();
+    let mut add_tuples = Vec::new();
+    let mut remove_tuples = Vec::new();
+    for role in existing_roles.iter().filter(|role| !roles.contains(*role)) {
+        let name = format_role_name(&org_id, role);
+        get_user_crole_removal_tuples(&email, &name, &mut remove_tuples);
+    }
+    for role in roles.iter().filter(|role| !existing_roles.contains(*role)) {
+        add_roles.push(format_role_name(&org_id, role));
+    }
+    if !add_roles.is_empty() {
+        check_and_get_crole_tuple_for_new_user(
+            &email,
+            &org_id,
+            add_roles,
+            create_missing_roles,
+            &mut add_tuples,
+        )
+        .await;
+    }
+    if add_tuples.is_empty() && remove_tuples.is_empty() {
+        return Ok(());
+    }
+    update_tuples(add_tuples, remove_tuples).await
 }
 
 #[cfg(feature = "cloud")]
@@ -1156,17 +1431,22 @@ pub async fn check_and_add_to_org(
     user_email: &str,
     name: &str,
     claims: HashMap<String, Value>,
+    db_user: Option<DBUser>,
+    via: &SignInConnector,
+    new_row: Option<String>,
 ) -> Result<(bool, bool), anyhow::Error> {
     use config::{ider, utils::json};
     use o2_enterprise::enterprise::cloud::OrgInviteStatus;
     use o2_openfga::authorizer::authz::save_org_tuples;
     use openobserve_core::users::{add_admin_to_org, create_new_user};
     let o2cfg = get_openfga_config();
+    if o2cfg.enabled {
+        deferred::reconcile_memberships_of(user_email, false);
+    }
 
     let mut is_new_user = false;
     let mut tuples_to_add = HashMap::new();
     let (first_name, last_name) = split_name(name);
-    let db_user = db::user::get_user_by_email(user_email).await;
     let now = chrono::Utc::now().timestamp_micros();
     let pending_invites = match db::user::list_user_invites(user_email).await {
         Ok(v) => v,
@@ -1181,19 +1461,24 @@ pub async fn check_and_add_to_org(
     if db_user.is_none() {
         is_new_user = true;
         if let Err(e) = o2_enterprise::enterprise::cloud::email::check_email(user_email).await {
-            log::info!("blocking user with email {user_email} as domain blocked with : {e}",);
-            return Err(anyhow::anyhow!("Email Domain not allowed"));
+            let refused = e.is::<o2_enterprise::enterprise::cloud::email::DomainNotAllowed>();
+            return Err(crate::auth::sso_identity::email_check_refusal(
+                e, refused, user_email,
+            ));
         }
-        match create_new_user(DBUser {
-            email: user_email.to_owned(),
-            first_name: first_name.to_owned(),
-            last_name: last_name.to_owned(),
-            password: "".to_owned(),
-            salt: "".to_owned(),
-            organizations: vec![], // No org
-            is_external: true,
-            password_ext: Some("".to_owned()),
-        })
+        match create_new_user(
+            DBUser {
+                email: user_email.to_owned(),
+                first_name: first_name.to_owned(),
+                last_name: last_name.to_owned(),
+                password: "".to_owned(),
+                salt: "".to_owned(),
+                organizations: vec![], // No org
+                is_external: true,
+                password_ext: Some("".to_owned()),
+            },
+            new_row.clone(),
+        )
         .await
         {
             Ok(_) => {
@@ -1204,29 +1489,32 @@ pub async fn check_and_add_to_org(
             }
             Err(e) => {
                 log::error!("Error adding user to the database: {}", e);
-                return Ok((is_new_user, has_pending_invites));
+                return Err(SsoRefusal::ProvisioningFailed.into());
             }
         }
     }
 
     // always process the org mappings
-    match process_domain_org_mapping(user_email, claims, is_new_user).await {
+    match process_domain_org_mapping(user_email, claims, is_new_user, via).await {
         Ok(processed) => {
-            if processed {
+            if let Some(blocked_from) = processed {
                 let user_record = db::user::get_user_by_email(user_email).await;
                 if user_record.is_none() {
                     is_new_user = true;
                     has_pending_invites = false;
-                    match create_new_user(DBUser {
-                        email: user_email.to_owned(),
-                        first_name: first_name.to_owned(),
-                        last_name: last_name.to_owned(),
-                        password: "".to_owned(),
-                        salt: "".to_owned(),
-                        organizations: vec![], // No org
-                        is_external: true,
-                        password_ext: Some("".to_owned()),
-                    })
+                    match create_new_user(
+                        DBUser {
+                            email: user_email.to_owned(),
+                            first_name: first_name.to_owned(),
+                            last_name: last_name.to_owned(),
+                            password: "".to_owned(),
+                            salt: "".to_owned(),
+                            organizations: vec![], // No org
+                            is_external: true,
+                            password_ext: Some("".to_owned()),
+                        },
+                        new_row,
+                    )
                     .await
                     {
                         Ok(_) => {
@@ -1240,7 +1528,7 @@ pub async fn check_and_add_to_org(
                                 "Error adding user to the database after domain mapping: {}",
                                 e
                             );
-                            return Ok((is_new_user, has_pending_invites));
+                            return Err(SsoRefusal::ProvisioningFailed.into());
                         }
                     }
                 } else {
@@ -1248,8 +1536,12 @@ pub async fn check_and_add_to_org(
                     let orgs = org_users::list_orgs_by_user(user_email).await?;
                     if orgs.is_empty() {
                         is_new_user = true;
+                        // The block's removals deleted those orgs' invites; the snapshot predates
+                        // them, and the invite cache catches up later.
                         has_pending_invites = pending_invites.iter().any(|invite| {
-                            invite.status == OrgInviteStatus::Pending && invite.expires_at > now
+                            invite.status == OrgInviteStatus::Pending
+                                && invite.expires_at > now
+                                && !blocked_from.contains(&invite.org_id)
                         });
                     } else {
                         return Ok((false, has_pending_invites));
@@ -1301,7 +1593,7 @@ pub async fn check_and_add_to_org(
             // Create a default org for the user
             let org = Organization {
                 // id will be overridden by the service function
-                identifier: ider::uuid(),
+                identifier: ider::ksuid(),
                 name: DEFAULT_ORG.to_string(),
                 org_type: USER_DEFAULT.to_owned(),
                 service_account: None,
@@ -1341,7 +1633,7 @@ pub async fn check_and_add_to_org(
 
     if o2cfg.enabled {
         for (_, tuples) in tuples_to_add {
-            match update_tuples(tuples, vec![]).await {
+            match run_or_defer(move || update_tuples(tuples, vec![])).await {
                 Ok(_) => {
                     log::info!("User updated to the openfga");
                 }
@@ -1584,8 +1876,7 @@ async fn process_custom_claim_parsing(
                 );
                 // Check if the given role is standard role, otherwise use default role
                 source_orgs.push(UserOrg {
-                    role: UserRole::from_str(&assignment.role)
-                        .unwrap_or(UserRole::from_str(&dex_cfg.default_role).unwrap()),
+                    role: sso_role(Some(&assignment.role), &dex_cfg.default_role),
                     name: assignment.org.clone(),
                     org_name: assignment.org.clone(),
                     token: Default::default(),
@@ -1620,6 +1911,19 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    /// A Dex `sub` for `user_id` through the `local` connector.
+    #[cfg(feature = "enterprise")]
+    fn dex_sub(user_id: &str) -> Value {
+        let mut proto = vec![0x0a, user_id.len() as u8];
+        proto.extend(user_id.bytes());
+        proto.extend([0x12, 5]);
+        proto.extend(b"local");
+        Value::String(base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            proto,
+        ))
+    }
 
     #[test]
     fn test_format_role_name_only() {
@@ -1696,6 +2000,10 @@ mod tests {
     async fn test_process_token_with_invalid_token() {
         use common::meta::user::TokenValidationResponse;
 
+        let _ = infra::db::create_table().await;
+        let _ = infra::table::create_user_tables().await;
+        // An untrusted binding cache refuses every sign-in that writes a binding.
+        db::sso_binding::cache().await.unwrap();
         let validation_response = TokenValidationResponse {
             user_name: "Test User".to_string(),
             family_name: "Test".to_string(),
@@ -1712,15 +2020,25 @@ mod tests {
             "email".to_string(),
             Value::String("test@example.com".to_string()),
         );
+        claims.insert("sub".to_string(), dex_sub("invalid-token-test"));
+        claims.insert(
+            "iat".to_string(),
+            Value::from(chrono::Utc::now().timestamp()),
+        );
 
         let token_data = jsonwebtoken::TokenData {
             header: jsonwebtoken::Header::default(),
             claims,
         };
 
-        let result = process_token((validation_response, Some(token_data)))
-            .await
-            .unwrap();
+        let result = process_token(
+            (validation_response, Some(token_data)),
+            "t",
+            "/config/redirect",
+            None,
+        )
+        .await
+        .unwrap();
         assert!(result.is_none() || result == Some((false, false)));
     }
 
@@ -1819,5 +2137,452 @@ mod tests {
         assert_eq!(full_role_name, format!("{org}/{formatted_role}"));
         assert!(!full_role_name.contains("-"));
         assert!(!full_role_name.contains("@"));
+    }
+
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[test]
+    fn an_idp_role_of_root_is_never_granted() {
+        for (role, default_role, want) in [
+            (Some("root"), "user", UserRole::User),
+            (Some("Root"), "viewer", UserRole::Viewer),
+            (Some("ROOT"), "editor", UserRole::Editor),
+            (Some("root"), "root", UserRole::User),
+            (None, "Root", UserRole::User),
+            (Some(""), "admin", UserRole::Admin),
+            (Some("editor"), "root", UserRole::Editor),
+        ] {
+            assert_eq!(
+                sso_role(role, default_role),
+                want,
+                "{role:?} / {default_role}"
+            );
+        }
+        for dn in ["ou=acme,cn=root", "ou=acme,cn=ROOT"] {
+            assert_eq!(parse_dn(dn).unwrap().role, UserRole::User, "{dn}");
+        }
+    }
+
+    // A password row signs in only once an admin allowed the identity, keeping its password and
+    // memberships; an external Foo@ beside a native foo@ refuses, before any write to either row.
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[tokio::test]
+    async fn process_token_refuses_a_native_user_before_any_write() {
+        use config::meta::user::UserType;
+        use infra::table::users::UserRecord;
+
+        use crate::auth::sso_identity::SsoRefusal;
+
+        let _ = infra::db::get_orm_client_rw().await;
+        let _ = infra::db::create_table().await;
+        let _ = infra::table::create_user_tables().await;
+        let org = "sso-native-org";
+        let _ = organization::check_and_create_org_without_ofga(org).await;
+        let add_row = |email: &str, user_type, role| {
+            let email = email.to_string();
+            async move {
+                infra::table::users::add(UserRecord {
+                    email: email.clone(),
+                    first_name: String::new(),
+                    last_name: String::new(),
+                    password: "hash".to_string(),
+                    salt: "salt".to_string(),
+                    is_root: false,
+                    password_ext: None,
+                    user_type,
+                    created_at: 0,
+                    updated_at: 0,
+                    must_reset_password: false,
+                    password_reset_reason: None,
+                    flagged_at: None,
+                    password_updated_at: None,
+                })
+                .await
+                .unwrap();
+                db::org_users::add(org, &email, role, "tok", None)
+                    .await
+                    .unwrap();
+            }
+        };
+        let memberships = |email: String| async move {
+            let row = infra::table::users::find_by_email(&email)
+                .await
+                .unwrap()
+                .unwrap();
+            let orgs: Vec<_> = infra::table::org_users::list_orgs_of_row(&email)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|o| (o.org_id, o.role))
+                .collect();
+            (row.email, row.user_type, orgs)
+        };
+        let stamp = config::utils::time::now_micros();
+        let shared = format!("Shared-{stamp}@x.io");
+        for (token_email, native, external, want) in [
+            (
+                format!("native-{stamp}@x.io"),
+                format!("native-{stamp}@x.io"),
+                None,
+                SsoRefusal::PasswordAccount,
+            ),
+            (
+                shared.clone(),
+                shared.to_lowercase(),
+                Some(shared.clone()),
+                SsoRefusal::NativeCollision,
+            ),
+        ] {
+            add_row(&native, UserType::Internal, UserRole::Editor).await;
+            if let Some(external) = &external {
+                add_row(external, UserType::External, UserRole::User).await;
+            }
+
+            let validation = TokenValidationResponse {
+                user_name: String::new(),
+                family_name: String::new(),
+                given_name: String::new(),
+                is_internal_user: false,
+                user_email: token_email.clone(),
+                is_valid: true,
+                user_role: None,
+            };
+            let claims = HashMap::from([
+                ("email".to_string(), Value::String(token_email.clone())),
+                (
+                    "sub".to_string(),
+                    Value::String("CgVhZG1pbhIFbG9jYWw".to_string()),
+                ),
+                ("iat".to_string(), Value::from(stamp / 1_000_000)),
+            ]);
+            let token = jsonwebtoken::TokenData {
+                header: jsonwebtoken::Header::default(),
+                claims,
+            };
+            let retry = (validation.clone(), Some(token.clone()));
+            let err = process_token((validation, Some(token)), "t", "/config/redirect", None)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.downcast_ref::<SsoRefusal>(),
+                Some(&want),
+                "{token_email}"
+            );
+            let org = org.to_string();
+            assert_eq!(
+                memberships(native.clone()).await,
+                (
+                    native.clone(),
+                    UserType::Internal,
+                    vec![(org.clone(), UserRole::Editor)]
+                )
+            );
+            if want == SsoRefusal::PasswordAccount {
+                let subject = binding_subject("CgVhZG1pbhIFbG9jYWw").unwrap();
+                let (identity, kind) = sso_binding::identity_for(&subject, None, &token_email);
+                openobserve_core::sign_in_methods::allow_identity(&token_email, &identity, kind)
+                    .await
+                    .unwrap();
+                let signed_in = process_token(retry, "t", "/config/redirect", None).await;
+                assert!(
+                    matches!(signed_in, Ok(None)),
+                    "{token_email}: {signed_in:?}"
+                );
+                assert_eq!(
+                    memberships(native.clone()).await,
+                    (
+                        native.clone(),
+                        UserType::Internal,
+                        vec![(org.clone(), UserRole::Editor)]
+                    )
+                );
+                let row = infra::table::users::get(&native).await.unwrap();
+                assert_eq!((row.password, row.salt), ("hash".into(), "salt".into()));
+            }
+            if let Some(external) = external {
+                assert_eq!(
+                    memberships(external.clone()).await,
+                    (external, UserType::External, vec![(org, UserRole::User)])
+                );
+            }
+        }
+    }
+
+    // The users API refuses external users' updates, so an IdP role change goes through the
+    // guarded write; claims that place the user nowhere, or only where no add lands, keep its row.
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[tokio::test]
+    async fn process_token_syncs_claimed_orgs_and_keeps_the_row() {
+        use common::infra::config::{ORG_USERS, ROOT_USER};
+        use config::{
+            META_ORG_ID,
+            meta::user::{User, UserType},
+        };
+        use infra::table::{org_users::OrgUserRecord, users::UserRecord};
+
+        let _ = infra::db::get_orm_client_rw().await;
+        let _ = infra::db::create_table().await;
+        let _ = infra::table::create_user_tables().await;
+        db::sso_binding::cache().await.unwrap();
+        let dex_cfg = get_dex_config();
+        let org = dex_cfg.default_org.clone();
+        let root = config::get_config().auth.root_user_email.clone();
+        ORG_USERS.insert(
+            format!("{}/{root}", config::DEFAULT_ORG),
+            OrgUserRecord {
+                email: root.clone(),
+                org_id: config::DEFAULT_ORG.to_string(),
+                role: UserRole::Root,
+                token: String::new(),
+                rum_token: None,
+                created_at: 0,
+                allow_static_token: false,
+            },
+        );
+        ROOT_USER.insert(
+            "root".to_string(),
+            User {
+                email: root,
+                first_name: String::new(),
+                last_name: String::new(),
+                password: String::new(),
+                salt: String::new(),
+                token: String::new(),
+                rum_token: None,
+                role: UserRole::Root,
+                org: config::DEFAULT_ORG.to_string(),
+                is_external: false,
+                password_ext: None,
+            },
+        );
+        let fallback = sso_role(None, &dex_cfg.default_role);
+        let run = config::utils::time::now_micros();
+        let (member, blocked, failing, created, skipped) = (
+            format!("sso-member-{run}"),
+            format!("sso-blocked-{run}"),
+            format!("sso-failing-{run}"),
+            format!("sso-created-{run}"),
+            format!("sso-skipped-{run}"),
+        );
+        for claimed in [&blocked, &failing] {
+            let _ = organization::check_and_create_org_without_ofga(claimed).await;
+        }
+        common::infra::config::ORG_STATUS_CACHE.insert(
+            blocked.clone(),
+            common::meta::organization::OrgStatus::Blocked,
+        );
+        // Blocked only in its row, so the sign-in tries the add and the add fails.
+        infra::table::organizations::set_status(&failing, "blocked")
+            .await
+            .unwrap();
+        #[rustfmt::skip]
+        let cases = [
+            ("no policy: a viewer claim lowers an admin row to viewer", org.as_str(), UserRole::Admin, Some(UserRole::Viewer), None, true, org.as_str(), UserRole::Viewer, None),
+            ("_meta-only user, no policy: a _meta claim keeps _meta at the claimed role", META_ORG_ID, UserRole::Admin, None, Some(META_ORG_ID), true, META_ORG_ID, fallback.clone(), None),
+            ("claims name only a blocked org: keeps the row in the default org", member.as_str(), UserRole::Editor, None, Some(blocked.as_str()), true, org.as_str(), fallback.clone(), None),
+            ("the only claimed org's add fails: removes nothing and refuses", member.as_str(), UserRole::Editor, None, Some(failing.as_str()), false, member.as_str(), UserRole::Editor, None),
+            ("no policy: a group claim for a missing org creates it and adds the user", member.as_str(), UserRole::Editor, None, Some(created.as_str()), true, created.as_str(), fallback.clone(), None),
+            ("a policy entry: a group claim for a missing org is skipped", member.as_str(), UserRole::Editor, None, Some(skipped.as_str()), true, org.as_str(), fallback, Some(r#"[{"id":"local"}]"#)),
+        ];
+        for (name, start, start_role, user_role, group, want_ok, want_org, want_role, policy) in
+            cases
+        {
+            if let Some(policy) = policy {
+                // SAFETY: nextest runs this test alone in its process, and config is read after.
+                unsafe { std::env::set_var("O2_DEX_CONNECTOR_POLICY", policy) };
+                o2_dex::config::refresh_config().unwrap();
+            }
+            let _ = organization::check_and_create_org_without_ofga(start).await;
+            let email = format!("idp-org-{}@x.io", config::utils::time::now_micros());
+            infra::table::users::add(UserRecord {
+                email: email.clone(),
+                first_name: String::new(),
+                last_name: String::new(),
+                password: "hash".to_string(),
+                salt: "salt".to_string(),
+                is_root: false,
+                password_ext: None,
+                user_type: UserType::External,
+                created_at: 0,
+                updated_at: 0,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
+            })
+            .await
+            .unwrap();
+            db::org_users::add(start, &email, start_role, "tok", None)
+                .await
+                .unwrap();
+
+            let validation = TokenValidationResponse {
+                user_name: String::new(),
+                family_name: String::new(),
+                given_name: String::new(),
+                is_internal_user: false,
+                user_email: email.clone(),
+                is_valid: true,
+                user_role,
+            };
+            let mut claims = HashMap::from([
+                ("email".to_string(), Value::String(email.clone())),
+                ("sub".to_string(), dex_sub(&email)),
+                (
+                    "iat".to_string(),
+                    Value::from(chrono::Utc::now().timestamp()),
+                ),
+            ]);
+            if let Some(group) = group {
+                claims.insert(dex_cfg.group_claim.clone(), Value::from(vec![group]));
+            }
+            let token = jsonwebtoken::TokenData {
+                header: jsonwebtoken::Header::default(),
+                claims,
+            };
+            let signed_in =
+                process_token((validation, Some(token)), "t", "/config/redirect", None).await;
+            assert_eq!(signed_in.is_ok(), want_ok, "{name}: {signed_in:?}");
+
+            let row = infra::table::users::find_by_email(&email).await.unwrap();
+            assert!(row.is_some(), "{name}: the row stays");
+            let orgs: Vec<_> = infra::table::org_users::list_orgs_of_row(&email)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|o| (o.org_id, o.role))
+                .collect();
+            assert_eq!(orgs, [(want_org.to_string(), want_role)], "{name}");
+            let _ = db::user::delete(&email).await;
+        }
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("O2_DEX_CONNECTOR_POLICY") };
+        o2_dex::config::refresh_config().unwrap();
+        for (org_id, want) in [(&created, true), (&skipped, false)] {
+            let found = infra::table::organizations::find(org_id).await.unwrap();
+            assert_eq!(found.is_some(), want, "{org_id} created");
+        }
+        common::infra::config::ORG_STATUS_CACHE.remove(&blocked);
+    }
+
+    // A second upstream account for a bound email is refused and audited, and nothing is written.
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[tokio::test]
+    async fn process_token_refuses_a_second_pair_before_any_write() {
+        use config::meta::user::UserType;
+        use db::sso_binding::{BindMethod, Binding, BindingState, SubjectKind};
+        use infra::table::users::UserRecord;
+
+        use crate::auth::sso_identity::SsoRefusal;
+
+        let _ = infra::db::get_orm_client_rw().await;
+        let _ = infra::db::create_table().await;
+        let _ = infra::table::create_user_tables().await;
+        let org = "sso-binding-org";
+        let _ = organization::check_and_create_org_without_ofga(org).await;
+        let email = format!("bound-{}@x.io", config::utils::time::now_micros());
+        infra::table::users::add(UserRecord {
+            email: email.clone(),
+            first_name: String::new(),
+            last_name: String::new(),
+            password: String::new(),
+            salt: String::new(),
+            is_root: false,
+            password_ext: None,
+            user_type: UserType::External,
+            created_at: 0,
+            updated_at: 0,
+            must_reset_password: false,
+            password_reset_reason: None,
+            flagged_at: None,
+            password_updated_at: None,
+        })
+        .await
+        .unwrap();
+        db::org_users::add(org, &email, UserRole::Editor, "tok", None)
+            .await
+            .unwrap();
+        let subject = |sub| binding_subject(sub).unwrap();
+        let now = config::utils::time::now_micros();
+        let own = DexSubject {
+            user_id: format!("bound-{now}"),
+            connector: "local".to_string(),
+        };
+        let (bound, _) = sso_binding::identity_for(&own, None, &email);
+        let binding = Binding {
+            identity: bound,
+            email: email.clone(),
+            state: BindingState::Bound,
+            subject_kind: SubjectKind::Upstream,
+            bind_method: BindMethod::SignUp,
+            remap_from: None,
+            sign_up_token: None,
+            account_key: None,
+            row_region: None,
+            rows: Default::default(),
+            first: false,
+            moved_to: None,
+            account_id: infra::table::users::get_id_by_email(&email).await.unwrap(),
+            created_at: now,
+            updated_at: now,
+        };
+        let guard = db::sso_binding::EmailGuard::Latest;
+        assert_eq!(
+            db::sso_binding::commit(&binding, None, guard)
+                .await
+                .unwrap(),
+            db::sso_binding::WriteOutcome::Written
+        );
+        let stored = db::sso_binding::load(&email).await.unwrap().bindings;
+
+        let validation = TokenValidationResponse {
+            user_name: String::new(),
+            family_name: String::new(),
+            given_name: String::new(),
+            is_internal_user: false,
+            user_email: email.clone(),
+            is_valid: true,
+            user_role: None,
+        };
+        let second = "CgNib2ISBGxkYXA";
+        let claims = HashMap::from([
+            ("email".to_string(), Value::String(email.clone())),
+            ("sub".to_string(), Value::String(second.to_string())),
+            (
+                "iat".to_string(),
+                Value::from(chrono::Utc::now().timestamp()),
+            ),
+        ]);
+        let token = jsonwebtoken::TokenData {
+            header: jsonwebtoken::Header::default(),
+            claims,
+        };
+        let err = process_token((validation, Some(token)), "t", "/config/redirect", None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<SsoRefusal>(),
+            Some(&SsoRefusal::BindingMismatch)
+        );
+        let conflict = err.downcast_ref::<sso_binding::BindingConflict>().unwrap();
+        assert_eq!(
+            (
+                conflict.connector_id.as_str(),
+                conflict.bound_connectors.clone()
+            ),
+            ("ldap", vec!["local".to_string()])
+        );
+        let orgs: Vec<_> = db::org_users::list_orgs_by_user(&email)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|o| (o.org_id, o.role))
+            .collect();
+        assert_eq!(orgs, vec![(org.to_string(), UserRole::Editor)]);
+        let (refused, _) = sso_binding::identity_for(&subject(second), None, &email);
+        assert!(db::sso_binding::get_pair(&refused).await.unwrap().is_none());
+        assert_eq!(
+            db::sso_binding::load(&email).await.unwrap().bindings,
+            stored
+        );
     }
 }

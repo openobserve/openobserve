@@ -37,8 +37,8 @@ pub fn get(trace_id: &str) -> Result<Vec<ObjectMeta>, anyhow::Error> {
     Ok(data)
 }
 
-pub async fn set(trace_id: &str, schema_key: &str, format: &str, files: Vec<FileKey>) {
-    let key = format!("{trace_id}/schema={schema_key}/format={format}");
+/// Registers `files` under `key`, which must start with the trace id so `clear` removes it.
+pub async fn set(key: &str, files: Vec<FileKey>) {
     let mut values = Vec::with_capacity(files.len());
     let mut scan_selections = HashMap::new();
     for file in files {
@@ -62,8 +62,10 @@ pub async fn set(trace_id: &str, schema_key: &str, format: &str, files: Vec<File
             scan_selections.insert(file.key, selection);
         }
     }
-    FILES.write().insert(key.clone(), values);
-    SCAN_SELECTIONS.write().insert(key, scan_selections);
+    FILES.write().insert(key.to_string(), values);
+    SCAN_SELECTIONS
+        .write()
+        .insert(key.to_string(), scan_selections);
 }
 
 pub fn clear(trace_id: &str) {
@@ -150,9 +152,10 @@ mod tests {
             2..3,
             6..7,
         ])));
-        set(trace_id, "schema", "parquet", vec![plain, multi]).await;
+        let key = format!("{trace_id}/schema=schema");
+        set(&key, vec![plain, multi]).await;
 
-        let locations: Vec<String> = get(&format!("{trace_id}/schema=schema/format=parquet"))
+        let locations: Vec<String> = get(&key)
             .unwrap()
             .into_iter()
             .map(|m| m.location.to_string())

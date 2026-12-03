@@ -131,7 +131,13 @@ pub fn default_field_applies(field: &ContentField, kind: NotificationKind) -> bo
 pub fn compiled_default_content() -> ContentSpec {
     ContentSpec {
         title: "{status_dot} {alert_name} {alert_status}".into(),
-        title_overrides: Default::default(),
+        // Slack draws the severity as the attachment color bar, so its title drops the dot.
+        title_overrides: [(
+            "slack".to_string(),
+            "{alert_name} {alert_status}".to_string(),
+        )]
+        .into_iter()
+        .collect(),
         body: "{alert_description}".into(),
         fields: FIELDS
             .iter()
@@ -294,7 +300,11 @@ mod tests {
                 .map(|(label, _)| label)
                 .collect()
         };
-        assert!(!labels(&compiled_default_content()).contains(&"Score".to_string()));
+        assert!(
+            !labels(&compiled_default_content())
+                .iter()
+                .any(|i: &String| i == "Score")
+        );
         let mut authored = compiled_default_content();
         authored.fields = vec![
             ContentField {
@@ -312,7 +322,7 @@ mod tests {
         let mut edited = compiled_default_content();
         edited.fields.pop();
         assert!(
-            labels(&edited).contains(&"Score".to_string()),
+            labels(&edited).iter().any(|i: &String| i == "Score"),
             "an edited copy of the default is an authored list"
         );
     }
@@ -337,11 +347,11 @@ mod tests {
             ..compiled_default_content()
         };
         assert_eq!(labels(&main_copy), labels(&compiled_default_content()));
-        assert!(labels(&main_copy).contains(&"Expected".to_string()));
+        assert!(labels(&main_copy).iter().any(|i: &String| i == "Expected"));
         let mut edited = main_copy.clone();
         edited.fields[0].value = "{alert_level}".into();
         assert!(
-            labels(&edited).contains(&"Score".to_string()),
+            labels(&edited).iter().any(|i: &String| i == "Score"),
             "one changed field makes the list authored"
         );
         let (_, default) = fields_for(&main_copy.fields, NotificationKind::Alert);

@@ -579,7 +579,7 @@ describe("Header Component", () => {
       const aiButton = aiWrapper.find('[data-test="menu-link-ai-locked"]');
       expect(aiButton.exists()).toBe(true);
       expect(aiButton.find('[data-test="assistant-spark"]').exists()).toBe(true);
-      expect(aiButton.find("img").exists()).toBe(false);
+      expect(aiButton.find('[data-test="assistant-spark-logo"]').exists()).toBe(true);
       expect(aiButton.findComponent(OLockBadge).exists()).toBe(true);
       expect(aiButton.attributes("aria-label")).toContain("Locked: needs");
       aiWrapper.unmount();
