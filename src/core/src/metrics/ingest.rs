@@ -982,8 +982,8 @@ mod tests {
         HashMap::from([("ra_src".to_string(), compiled)])
     }
 
-    /// One record per R4 outcome: a valid, a missing and an invalid `__type__`, and a missing and
-    /// a non-integer `_timestamp`.
+    /// One record per side-extraction outcome: a valid, a missing and an invalid `__type__`,
+    /// and a missing and a non-integer `_timestamp`.
     fn result_array_records() -> [json::Value; 5] {
         [
             json::json!({"value": 1, "__type__": "COUNTER", "_timestamp": 1000}),

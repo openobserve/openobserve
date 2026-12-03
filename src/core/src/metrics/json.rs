@@ -30,7 +30,7 @@ use config::{
             HASH_LABEL, METADATA_LABEL, METRICS_HASH_EXCLUDED_LABELS, Metadata, NAME_LABEL,
             TYPE_LABEL, VALUE_LABEL,
         },
-        self_reporting::usage::UsageType,
+        self_reporting::{error::ErrorData, usage::UsageType},
         stream::{StreamParams, StreamPartition, StreamType},
     },
     utils::{
@@ -259,6 +259,36 @@ fn fail_stream<'a>(
     stream_status.status.failed += records as u32;
     stream_status.status.error = error;
     &mut stream_status.status
+}
+
+/// Fails the stream each pipeline failure names; returns the reports for the pipeline error list.
+fn apply_pipeline_failures(
+    failures: Vec<PipelineFailure>,
+    stream_status_map: &mut HashMap<String, StreamStatus>,
+) -> Vec<ErrorData> {
+    let mut reports = Vec::new();
+    for failure in failures {
+        match failure {
+            PipelineFailure::Batch {
+                stream_name,
+                records,
+                message,
+            } => {
+                fail_stream(stream_status_map, &stream_name, records, message);
+            }
+            PipelineFailure::DroppedOutputs {
+                stream_name,
+                records,
+                message,
+                error,
+            } => {
+                fail_stream(stream_status_map, &stream_name, records, message);
+                reports.push(*error);
+            }
+            PipelineFailure::MissingInputs { .. } => {}
+        }
+    }
+    reports
 }
 
 /// One stream's rows, each with a checked value, `__hash__` and string labels, and its first type.
@@ -517,23 +547,8 @@ pub async fn ingest(
         &mut lookups.partitions,
     )
     .await;
-    for failure in failures {
-        match failure {
-            PipelineFailure::Batch {
-                stream_name,
-                records,
-                message,
-            }
-            | PipelineFailure::DroppedOutputs {
-                stream_name,
-                records,
-                message,
-                ..
-            } => {
-                fail_stream(&mut stream_status_map, &stream_name, records, message);
-            }
-            PipelineFailure::MissingInputs { .. } => {}
-        }
+    for report in apply_pipeline_failures(failures, &mut stream_status_map) {
+        usage_reporting::publish_error(report).await;
     }
     for (stream_name, reason, records) in lookups
         .stream_keys
@@ -1627,5 +1642,37 @@ mod tests {
             let parsed: serde_json::Value = serde_json::from_str(&json_string).unwrap();
             assert_eq!(parsed, record);
         }
+    }
+
+    #[test]
+    fn test_a_dropped_output_fails_its_stream_and_is_reported_to_the_pipeline() {
+        use config::meta::self_reporting::error::{ErrorSource, PipelineError};
+
+        let report = ErrorData {
+            _timestamp: 1,
+            stream_params: StreamParams::new("org", "src", StreamType::Metrics),
+            error_source: ErrorSource::Pipeline(PipelineError::new("pl", "pl")),
+        };
+        let failures = vec![
+            PipelineFailure::DroppedOutputs {
+                stream_name: "dst".to_string(),
+                records: 2,
+                message: "dropped".to_string(),
+                error: Box::new(report.clone()),
+            },
+            PipelineFailure::Batch {
+                stream_name: "other".to_string(),
+                records: 1,
+                message: "batch failed".to_string(),
+            },
+        ];
+        let mut stream_status_map = HashMap::new();
+
+        let reports = apply_pipeline_failures(failures, &mut stream_status_map);
+
+        assert_eq!(reports, vec![report]);
+        assert_eq!(stream_status_map["dst"].status.failed, 2);
+        assert_eq!(stream_status_map["dst"].status.error, "dropped");
+        assert_eq!(stream_status_map["other"].status.failed, 1);
     }
 }
