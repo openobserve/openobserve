@@ -18,15 +18,9 @@ use std::cmp::max;
 use chrono::Duration;
 use config::get_config;
 
-use crate::{
-    partition::sql_context::PartitionSqlContext,
-    sql::visitor::histogram_interval::{
-        convert_histogram_interval_to_seconds, generate_histogram_interval,
-    },
-};
+use crate::partition::sql_context::PartitionSqlContext;
 
 pub struct PartitionSettings {
-    pub min_step: i64,
     pub step: i64,
 }
 
@@ -42,9 +36,6 @@ pub fn calculate_partition_settings(
     let query_partition_max_num = cfg.limit.query_partition_max_num;
     let start_time = ctx.sql.time_range.0;
     let end_time = ctx.sql.time_range.1;
-    let histogram_interval = ctx.sql.histogram_interval;
-    let is_complex_query = ctx.sql.is_complex;
-    let has_ts_column = ctx.ts_column.is_some();
 
     let mut part_num = max(1, total_secs / query_partition_by_secs);
     if part_num * query_partition_by_secs < total_secs {
@@ -56,38 +47,17 @@ pub fn calculate_partition_settings(
         part_num = max_partition_num;
     }
 
-    // Calculate step with all constraints
-    let mut min_step = Duration::try_seconds(1)
+    // Partition edges land on whole seconds.
+    let min_step = Duration::try_seconds(1)
         .unwrap()
         .num_microseconds()
         .unwrap();
-    if is_complex_query && has_ts_column {
-        let hist_int = if let Some(hist_int) = histogram_interval {
-            hist_int
-        } else {
-            let interval = generate_histogram_interval((start_time, end_time));
-            match convert_histogram_interval_to_seconds(interval) {
-                Ok(v) => v,
-                Err(e) => {
-                    log::error!(
-                        "[trace_id {trace_id}] search_partition: convert_histogram_interval_to_seconds error: {e:?}",
-                    );
-                    10
-                }
-            }
-        };
-        // add a check if histogram interval is greater than 0 to avoid panic with min_step being 0
-        if hist_int > 0 {
-            min_step *= hist_int;
-        }
-    }
 
     let mut step = (end_time - start_time) / part_num as i64;
     // step must be times of min_step
     if step < min_step {
         step = min_step;
     }
-    // Align step with min_step to ensure partition boundaries match histogram intervals
     if min_step > 0 && step % min_step > 0 {
         // If step is not perfectly divisible by min_step, round it down to the nearest multiple
         // Example: If min_step = 5 minutes  and step = 17 minutes
@@ -110,5 +80,5 @@ pub fn calculate_partition_settings(
         cfg.limit.query_partition_by_secs,
     );
 
-    PartitionSettings { min_step, step }
+    PartitionSettings { step }
 }

@@ -510,6 +510,7 @@ pub fn get_cache_file_path(file_path: &str, file_name: &str) -> String {
 pub fn get_aggregation_cache_key_from_request(
     req: &SearchPartitionRequest,
     histogram_interval: Option<i64>,
+    histogram_offset: i64,
     redaction_digest: Option<&str>,
 ) -> u64 {
     // Bump whenever cached partial states can change shape, e.g. on a DataFusion upgrade:
@@ -518,6 +519,10 @@ pub fn get_aggregation_cache_key_from_request(
     // `histogram(_timestamp)` buckets by the time range, so equal SQL can hold different buckets.
     if let Some(interval) = histogram_interval {
         hash_body.push(format!("histogram_interval={interval}"));
+    }
+    // The pinned offset, not the zone name: one zone shifts its buckets across DST.
+    if histogram_offset != 0 {
+        hash_body.push(format!("histogram_offset={histogram_offset}"));
     }
     if let Some(vrl_function) = &req.query_fn {
         hash_body.push(vrl_function.to_string());
@@ -552,10 +557,10 @@ mod tests {
             "end_time": 2,
         }))
         .unwrap();
-        let utc = get_aggregation_cache_key_from_request(&req, None, None);
+        let utc = get_aggregation_cache_key_from_request(&req, None, 0, None);
         assert_eq!(
             utc,
-            get_aggregation_cache_key_from_request(&req, None, None)
+            get_aggregation_cache_key_from_request(&req, None, 0, None)
         );
         assert_ne!(
             utc,
@@ -572,19 +577,41 @@ mod tests {
             "end_time": 2,
         }))
         .unwrap();
-        let minute = get_aggregation_cache_key_from_request(&req, Some(60), None);
+        let minute = get_aggregation_cache_key_from_request(&req, Some(60), 0, None);
         assert_eq!(
             minute,
-            get_aggregation_cache_key_from_request(&req, Some(60), None)
+            get_aggregation_cache_key_from_request(&req, Some(60), 0, None)
         );
         assert_ne!(
             minute,
-            get_aggregation_cache_key_from_request(&req, Some(30), None)
+            get_aggregation_cache_key_from_request(&req, Some(30), 0, None)
         );
         assert_ne!(
             minute,
-            get_aggregation_cache_key_from_request(&req, None, None)
+            get_aggregation_cache_key_from_request(&req, None, 0, None)
         );
+    }
+
+    #[test]
+    fn aggregation_cache_key_separates_histogram_offsets() {
+        let req: SearchPartitionRequest = serde_json::from_value(serde_json::json!({
+            "sql": "SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM t GROUP BY ts",
+            "start_time": 1,
+            "end_time": 2,
+        }))
+        .unwrap();
+        let utc = get_aggregation_cache_key_from_request(&req, Some(86_400), 0, None);
+        let legacy_utc = config::utils::hash::sum64(&format!(
+            "aggregation-v3,{},histogram_interval=86400",
+            req.sql
+        ));
+        assert_eq!(utc, legacy_utc, "UTC keys must not change");
+        let winter =
+            get_aggregation_cache_key_from_request(&req, Some(86_400), 3_600_000_000, None);
+        let summer =
+            get_aggregation_cache_key_from_request(&req, Some(86_400), 7_200_000_000, None);
+        assert_ne!(utc, winter);
+        assert_ne!(winter, summer);
     }
 
     #[test]
@@ -595,12 +622,12 @@ mod tests {
             "end_time": 2,
         }))
         .unwrap();
-        let plain = get_aggregation_cache_key_from_request(&req, None, None);
-        let first = get_aggregation_cache_key_from_request(&req, None, Some("sdr=a"));
+        let plain = get_aggregation_cache_key_from_request(&req, None, 0, None);
+        let first = get_aggregation_cache_key_from_request(&req, None, 0, Some("sdr=a"));
         assert_ne!(plain, first);
         assert_ne!(
             first,
-            get_aggregation_cache_key_from_request(&req, None, Some("sdr=b"))
+            get_aggregation_cache_key_from_request(&req, None, 0, Some("sdr=b"))
         );
     }
 

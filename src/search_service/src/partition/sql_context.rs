@@ -80,10 +80,13 @@ impl PartitionSqlContext {
                 && RESULT_ARRAY.is_match(&base64::decode_url(v).unwrap_or_else(|_| v.to_string()))
         });
 
-        // Agg cache slices merge state; any other split concatenates final rows, so it needs
-        // time-ordered splittable output.
-        let concatenates_slices =
-            time_splittable && ts_column.is_some() && !apply_over_hits && !is_ranked_by_non_ts;
+        // Agg cache slices merge state; any other split concatenates final rows, which only
+        // time-ordered rows without an aggregate survive.
+        let concatenates_slices = !sql.is_complex
+            && time_splittable
+            && ts_column.is_some()
+            && !apply_over_hits
+            && !is_ranked_by_non_ts;
         let use_single_partition =
             is_explain || (agg_cache_fields.is_none() && !concatenates_slices);
 
@@ -284,8 +287,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_ranked_histogram_off_streaming_aggs_uses_single_partition() {
+    async fn test_histogram_off_streaming_aggs_uses_single_partition() {
         for sql in [
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts DESC"#,
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY 1 ASC, 2 DESC LIMIT 3"#,
             r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#,
             r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY 2 DESC LIMIT 3"#,
         ] {
@@ -303,38 +308,28 @@ mod tests {
             r#"SELECT _timestamp, duration FROM "default" ORDER BY 1 DESC"#,
             r#"SELECT _timestamp AS t, duration FROM "default" ORDER BY _timestamp DESC"#,
             r#"SELECT _timestamp AS t, duration FROM "default" ORDER BY t ASC"#,
-            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts DESC"#,
-            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY 1 ASC, 2 DESC LIMIT 3"#,
+            r#"SELECT histogram(_timestamp, '1 hour') AS h, duration FROM "default" ORDER BY _timestamp DESC"#,
         ] {
             for streaming_output in [true, false] {
                 let ctx = ctx_with_output(sql, None, streaming_output).await;
                 assert!(ctx.ts_column.is_some(), "{sql}");
                 assert!(!ctx.use_single_partition, "{sql}");
-                let aggregates = streaming_output && sql.contains("histogram");
-                assert_eq!(ctx.agg_cache_fields.is_some(), aggregates, "{sql}");
+                assert!(ctx.concatenates_slices, "{sql}");
+                assert!(ctx.agg_cache_fields.is_none(), "{sql}");
             }
         }
     }
 
     #[tokio::test]
-    async fn test_complex_query_leaves_result_cache_and_keeps_concatenation_flag() {
-        for (sql, concatenates) in [
-            (
-                r#"SELECT _timestamp AS ts, service, count(*) AS c FROM "default" GROUP BY _timestamp, service ORDER BY ts"#,
-                true,
-            ),
-            (
-                r#"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts"#,
-                true,
-            ),
-            (
-                r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#,
-                false,
-            ),
+    async fn test_aggregate_never_concatenates_slices() {
+        for sql in [
+            r#"SELECT _timestamp AS ts, service, count(*) AS c FROM "default" GROUP BY _timestamp, service ORDER BY ts"#,
+            r#"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts"#,
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#,
         ] {
             let ctx = ctx_for(sql, None).await;
             assert!(ctx.agg_cache_fields.is_some(), "{sql}");
-            assert_eq!(ctx.concatenates_slices, concatenates, "{sql}");
+            assert!(!ctx.concatenates_slices, "{sql}");
         }
     }
 
@@ -356,38 +351,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_ranked_histogram_non_utc_skips_streaming_aggs() {
-        let sql = r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#;
-        let ctx = ctx_for(sql, Some("Asia/Kolkata")).await;
-        assert_ne!(ctx.sql.histogram_offset, Some(0));
+    async fn test_non_utc_histogram_uses_streaming_aggs() {
+        for sql in [
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts"#,
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#,
+        ] {
+            let ctx = ctx_for(sql, Some("Asia/Kolkata")).await;
+            assert_eq!(ctx.sql.histogram_offset, Some(19_800_000_000), "{sql}");
+            assert!(ctx.agg_cache_fields.is_some(), "{sql}");
+            assert!(!ctx.use_single_partition, "{sql}");
+        }
+
+        let mixed = r#"SELECT histogram(_timestamp, '1 hour', '+05:30') AS a, histogram(_timestamp, '1 hour', '+00:00') AS b, count(*) AS c FROM "default" GROUP BY a, b ORDER BY a"#;
+        let ctx = ctx_for(mixed, None).await;
+        assert_eq!(ctx.sql.histogram_offset, None);
         assert!(ctx.agg_cache_fields.is_none());
         assert!(ctx.use_single_partition);
-        let req = SearchPartitionRequest {
-            sql: sql.to_string(),
-            start_time: 1_700_000_000_000_000,
-            end_time: 1_700_086_400_000_000,
-            encoding: Default::default(),
-            regions: vec![],
-            clusters: vec![],
-            query_fn: None,
-            streaming_output: true,
-            histogram_interval: 0,
-            search_type: None,
-            timezone: Some("Asia/Kolkata".to_string()),
-            raw_streams: None,
-        };
-        let (streaming_aggs, streaming_id, strategy) =
-            crate::partition::aggregate::prepare_streaming_aggregate(
-                "t",
-                &req,
-                &ctx,
-                &Default::default(),
-                true,
-            )
-            .await
-            .unwrap();
-        assert!(!streaming_aggs);
-        assert!(streaming_id.is_none());
-        assert!(strategy.is_none());
     }
 }

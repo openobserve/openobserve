@@ -55,12 +55,12 @@ pub async fn agg_cache_group_by_fields(
     req: &SearchPartitionRequest,
     sql: &Sql,
 ) -> Option<Vec<String>> {
-    // Non-UTC slices cannot share merged state. A query that is not complex has no aggregate,
-    // so planning it could never find a cache point.
+    // Mixed offsets have no single key. A query that is not complex has no aggregate, so
+    // planning it could never find a cache point.
     if !req.streaming_output
         || !config::get_config().search.feature_query_streaming_aggs
         || !sql.is_complex
-        || sql.histogram_offset != Some(0)
+        || sql.histogram_offset.is_none()
         || is_explain_query(&req.sql)
     {
         return None;
@@ -182,6 +182,7 @@ pub async fn prepare_streaming_aggregate(
             let hashed_query = get_aggregation_cache_key_from_request(
                 req,
                 ctx.sql.histogram_interval,
+                ctx.sql.histogram_offset.unwrap_or_default(),
                 digest.as_deref(),
             );
             let cache_file_path = create_aggregation_cache_file_path(
