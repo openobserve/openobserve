@@ -37089,7 +37089,7 @@
         "title": "This chat was reset on the server. Reload to continue."
       },
       "resume_refused": {
-        "title": "This approval result was already sent to the assistant."
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Sign in",
