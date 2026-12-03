@@ -662,10 +662,6 @@ mod tests {
 
         let read = |org: &'static str, name: &'static str| template_id_in(&db, org, name);
         assert_eq!(read("myorg", "prebuilt_slack").await.unwrap(), system);
-        assert_eq!(
-            read(config::DEFAULT_ORG, "prebuilt_slack").await.unwrap(),
-            system
-        );
         assert_eq!(read("myorg", "mine").await.unwrap(), own);
         assert!(read("myorg", "shared").await.is_err());
         assert!(read("other", "mine").await.is_err());

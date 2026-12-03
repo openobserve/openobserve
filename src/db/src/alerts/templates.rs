@@ -641,13 +641,10 @@ fn ownership_owners<'a>(org_id: &'a str, name: &'a str, name_shared: bool) -> Ve
 
 #[cfg(test)]
 mod tests {
-    use config::{
-        DEFAULT_ORG,
-        meta::{
-            alerts::alert::Alert,
-            destinations::{Destination, Module},
-            folder::Folder,
-        },
+    use config::meta::{
+        alerts::alert::Alert,
+        destinations::{Destination, Module},
+        folder::Folder,
     };
 
     use super::*;
@@ -682,7 +679,7 @@ mod tests {
         assert!(references_from("acme", "acme/dest"));
         assert!(!references_from("acme", "acme2/dest"));
         assert!(!references_from("acme2", "acme/dest"));
-        assert!(!references_from(DEFAULT_ORG, "acme/dest"));
+        assert!(!references_from(META_ORG_ID, "acme/dest"));
     }
 
     #[tokio::test]
@@ -710,7 +707,7 @@ mod tests {
             format!("tpl_scope_other/{name}"),
             (Folder::default(), alert),
         );
-        assert!(check_not_in_use(DEFAULT_ORG, name).await.is_ok());
+        assert!(check_not_in_use(META_ORG_ID, name).await.is_ok());
         assert!(matches!(
             check_not_in_use("tpl_scope_other", name).await,
             Err(TemplateError::DeleteWithDestination(d)) if d == "d"
@@ -971,36 +968,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_other_org_lists_the_system_templates_of_the_meta_org() {
+    async fn another_org_lists_only_the_system_templates_of_the_meta_org() {
         let suffix = config::utils::time::now_micros();
         let (user, system) = (
             format!("t_tpl_list_{suffix}"),
             format!("o2_default_t_tpl_list_{suffix}"),
         );
-        for (org, name) in [(DEFAULT_ORG, &user), (META_ORG_ID, &system)] {
+        for name in [&user, &system] {
             let template = Template {
-                org_id: org.to_string(),
+                org_id: META_ORG_ID.to_string(),
                 name: name.clone(),
                 ..Default::default()
             };
-            ALERTS_TEMPLATES.insert(format!("{org}/{name}"), template);
+            ALERTS_TEMPLATES.insert(format!("{META_ORG_ID}/{name}"), template);
         }
-        let names = |org: String| async move {
-            list(&org)
-                .await
-                .unwrap()
-                .into_iter()
-                .map(|t| (t.org_id, t.name))
-                .collect::<Vec<_>>()
-        };
-        let other = names(format!("t_tpl_list_other_{suffix}")).await;
-        assert!(other.contains(&(META_ORG_ID.to_string(), system.clone())));
-        assert!(!other.iter().any(|(_, n)| n == &user), "{other:?}");
-        let default = names(DEFAULT_ORG.to_string()).await;
-        assert!(default.contains(&(META_ORG_ID.to_string(), system.clone())));
-        assert!(default.contains(&(DEFAULT_ORG.to_string(), user.clone())));
-        for (org, name) in [(DEFAULT_ORG, &user), (META_ORG_ID, &system)] {
-            ALERTS_TEMPLATES.remove(&format!("{org}/{name}"));
+        let names: Vec<String> = list(&format!("t_tpl_list_other_{suffix}"))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert!(names.contains(&system), "{names:?}");
+        assert!(!names.contains(&user), "{names:?}");
+        for name in [&user, &system] {
+            ALERTS_TEMPLATES.remove(&format!("{META_ORG_ID}/{name}"));
         }
     }
 
@@ -1015,24 +1006,21 @@ mod tests {
             format!("t_tpl_get_{suffix}"),
             format!("o2_default_t_tpl_get_{suffix}"),
         );
-        put_template(DEFAULT_ORG, &user).await;
+        put_template(META_ORG_ID, &user).await;
         put_template(META_ORG_ID, &system).await;
 
         assert!(matches!(
             get(&other, &user).await,
             Err(TemplateError::NotFound)
         ));
-        assert_eq!(get(DEFAULT_ORG, &user).await.unwrap().org_id, DEFAULT_ORG);
-        for org in [other.as_str(), DEFAULT_ORG, META_ORG_ID] {
-            assert_eq!(get(org, &system).await.unwrap().org_id, META_ORG_ID);
-        }
+        assert_eq!(get(META_ORG_ID, &user).await.unwrap().org_id, META_ORG_ID);
+        assert_eq!(get(&other, &system).await.unwrap().org_id, META_ORG_ID);
         put_template(&other, &user).await;
         assert_eq!(get(&other, &user).await.unwrap().org_id, other);
     }
 
-    /// The default org holds no system row of its own, so it reads them from `_meta` too.
     #[tokio::test]
-    async fn another_org_and_the_default_org_resolve_the_seeded_names_from_meta() {
+    async fn another_org_resolves_the_seeded_names_from_meta() {
         if !meta_store().await {
             return;
         }
@@ -1045,10 +1033,8 @@ mod tests {
             {
                 put_template(META_ORG_ID, name).await;
             }
-            for org in [other.as_str(), DEFAULT_ORG] {
-                assert!(own_row(org, name).await.unwrap().is_none(), "{org}/{name}");
-                assert_eq!(get(org, name).await.unwrap().org_id, META_ORG_ID);
-            }
+            assert!(own_row(&other, name).await.unwrap().is_none(), "{name}");
+            assert_eq!(get(&other, name).await.unwrap().org_id, META_ORG_ID);
         }
     }
 
@@ -1061,16 +1047,16 @@ mod tests {
         let owner = format!("t_tpl_put_owner_{suffix}");
         let other = format!("t_tpl_put_other_{suffix}");
         let name = format!("t_tpl_put_{suffix}");
-        put_template(DEFAULT_ORG, &name).await;
+        put_template(META_ORG_ID, &name).await;
 
-        // `other` holds no row of that name, so a fallback to another org's row would cache it
-        // under `other/name` and shadow that org's entry.
+        // `other` holds no row of that name, so a fallback to the shared `_meta` row would cache
+        // it under `other/name` and shadow the shared entry.
         let entry = put_event_entry(&format!("{TEMPLATE_WATCHER_PREFIX}{other}/{name}")).await;
         assert!(entry.is_none(), "cached {entry:?}");
 
         let entry =
-            put_event_entry(&format!("{TEMPLATE_WATCHER_PREFIX}{DEFAULT_ORG}/{name}")).await;
-        assert_eq!(entry.map(|e| e.0), Some(format!("{DEFAULT_ORG}/{name}")));
+            put_event_entry(&format!("{TEMPLATE_WATCHER_PREFIX}{META_ORG_ID}/{name}")).await;
+        assert_eq!(entry.map(|e| e.0), Some(format!("{META_ORG_ID}/{name}")));
 
         put_template(&owner, &name).await;
         let entry = put_event_entry(&format!("{TEMPLATE_WATCHER_PREFIX}{owner}/{name}")).await;

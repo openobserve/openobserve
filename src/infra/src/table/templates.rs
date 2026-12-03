@@ -1057,7 +1057,6 @@ mod tests {
             "o2_default_content",
         ] {
             assert!(reads_meta_row("acme", name), "{name}");
-            assert!(reads_meta_row(DEFAULT_ORG, name), "{name}");
             assert!(!reads_meta_row(META_ORG_ID, name), "{name}");
         }
         for name in ["foo", "prebuilt_nope", "user_o2_default_x"] {

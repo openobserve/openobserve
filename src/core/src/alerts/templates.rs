@@ -782,8 +782,6 @@ fn fold_used_by(
 
 #[cfg(test)]
 mod tests {
-    use config::DEFAULT_ORG;
-
     use super::*;
 
     #[test]
@@ -1129,10 +1127,10 @@ mod tests {
         assert_eq!(bound, vec!["composite alert 'the composite'".to_string()]);
     }
 
-    /// Bindings are org exact: another org's composite naming a `default` template is not one of
+    /// Bindings are org exact: another org's composite naming a `_meta` template is not one of
     /// its bindings, so narrowing and deleting it go through.
     #[tokio::test]
-    async fn test_a_default_template_is_not_bound_from_another_org() {
+    async fn test_a_meta_template_is_not_bound_from_another_org() {
         use infra::table::entity::alert_composites;
         use sea_orm::ActiveValue::Set;
 
@@ -1142,7 +1140,7 @@ mod tests {
         let suffix = config::utils::time::now_micros();
         let (other, name) = (format!("t_b41_org_{suffix}"), format!("t_b41_{suffix}"));
         let template = Template {
-            org_id: DEFAULT_ORG.to_string(),
+            org_id: META_ORG_ID.to_string(),
             name: name.clone(),
             body: "{}".to_string(),
             is_default: true,
@@ -1185,7 +1183,7 @@ mod tests {
         .unwrap();
 
         assert!(
-            bindings_for(DEFAULT_ORG, &name, NotificationKind::Alert)
+            bindings_for(META_ORG_ID, &name, NotificationKind::Alert)
                 .await
                 .unwrap()
                 .is_empty()
@@ -1205,7 +1203,7 @@ mod tests {
         )
         .await;
         assert!(narrowed.is_ok(), "{narrowed:?}");
-        let deleted = delete(DEFAULT_ORG, &name).await;
+        let deleted = delete(META_ORG_ID, &name).await;
         assert!(deleted.is_ok(), "{deleted:?}");
     }
 
@@ -1297,7 +1295,7 @@ mod tests {
             .entry(format!("{META_ORG_ID}/prebuilt_slack"))
             .or_insert(shared.clone());
         for name in ["prebuilt_slack", "o2_default_content", "prebuilt_downtime"] {
-            for org in [META_ORG_ID, DEFAULT_ORG, "tpl_root_acme"] {
+            for org in [META_ORG_ID, "tpl_root_acme"] {
                 let mut template = shared.clone();
                 template.org_id = org.to_string();
                 let err = save(name, template.clone(), None, None, false)
@@ -1328,16 +1326,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_save_non_root_update_of_a_default_template_is_not_found() {
+    async fn test_save_non_root_update_of_a_meta_template_is_not_found() {
         let name = "tpl_scope_shared";
         let shared = Template {
-            org_id: DEFAULT_ORG.to_string(),
+            org_id: META_ORG_ID.to_string(),
             name: name.to_string(),
             body: "shared".to_string(),
             template_type: TemplateType::Http,
             ..Default::default()
         };
-        common::infra::config::ALERTS_TEMPLATES.insert(format!("{DEFAULT_ORG}/{name}"), shared);
+        common::infra::config::ALERTS_TEMPLATES.insert(format!("{META_ORG_ID}/{name}"), shared);
         let mut mine = Template {
             org_id: "tpl_scope_acme".to_string(),
             name: name.to_string(),
@@ -1349,22 +1347,22 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, TemplateError::NotFound), "{err}");
-        mine.org_id = DEFAULT_ORG.to_string();
+        mine.org_id = META_ORG_ID.to_string();
         let err = save(name, mine, None, None, true).await.unwrap_err();
         assert!(matches!(err, TemplateError::AlreadyExists), "{err}");
     }
 
     #[tokio::test]
-    async fn test_delete_non_root_of_a_default_template_is_not_found() {
+    async fn test_delete_non_root_of_a_meta_template_is_not_found() {
         let name = "tpl_scope_shared_delete";
         let shared = Template {
-            org_id: DEFAULT_ORG.to_string(),
+            org_id: META_ORG_ID.to_string(),
             name: name.to_string(),
             body: "shared".to_string(),
             template_type: TemplateType::Http,
             ..Default::default()
         };
-        common::infra::config::ALERTS_TEMPLATES.insert(format!("{DEFAULT_ORG}/{name}"), shared);
+        common::infra::config::ALERTS_TEMPLATES.insert(format!("{META_ORG_ID}/{name}"), shared);
         let err = delete("tpl_scope_acme", name).await.unwrap_err();
         assert!(matches!(err, TemplateError::NotFound), "{err}");
     }
