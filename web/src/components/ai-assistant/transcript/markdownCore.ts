@@ -33,8 +33,6 @@ import { Marked, type Token, type Tokens } from "marked";
 import { promql } from "./grammars/promql";
 import { vrl } from "./grammars/vrl";
 
-export { stripProseClaimMarkers } from "./claimMarkers";
-
 /** The fence languages WP-08 renders as query blocks once the fence is closed (`30` §2.3). */
 export const QUERY_LANGUAGES: ReadonlySet<string> = new Set(["sql", "promql", "vrl"]);
 
