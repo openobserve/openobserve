@@ -3892,7 +3892,7 @@ mod tests {
     }
 
     /// An unknown name and a user template of the default org are refused; a system template
-    /// of the default org still saves.
+    /// of the `_meta` org still saves.
     #[tokio::test]
     async fn test_save_refuses_an_unknown_template_and_shares_only_system_templates() {
         meta_store().await;
@@ -3914,16 +3914,16 @@ mod tests {
         );
         assert_eq!(err.to_string(), "template 'no_such_t' does not exist");
 
-        for name in [user, system] {
+        for (org, name) in [(config::DEFAULT_ORG, user), (config::META_ORG_ID, system)] {
             infra::table::templates::put(Template {
-                org_id: config::DEFAULT_ORG.to_string(),
+                org_id: org.to_string(),
                 name: name.to_string(),
                 body: "{}".to_string(),
                 template_type: config::meta::destinations::TemplateType::Http,
                 ..Default::default()
             })
             .await
-            .expect("default org template");
+            .expect("template");
         }
         let err = save("b22_shared", sns_destination(org_id, "", Some(user)), true)
             .await
@@ -3938,12 +3938,12 @@ mod tests {
             true,
         )
         .await
-        .expect("a system template of the default org saves");
+        .expect("a system template of the _meta org saves");
         assert!(
             matches!(&saved.module, Module::Alert { template: Some(t), .. } if t == system),
             "{saved:?}"
         );
-        // Read the row back: the write stored the default org template's id, not null.
+        // Read the row back: the write stored the _meta org template's id, not null.
         let stored = infra::table::destinations::get(org_id, "b22_shared")
             .await
             .expect("read back")
@@ -3954,8 +3954,8 @@ mod tests {
         );
 
         let _ = db::alerts::destinations::delete(org_id, "b22_shared").await;
-        for name in [user, system] {
-            let _ = infra::table::templates::delete(config::DEFAULT_ORG, name).await;
+        for (org, name) in [(config::DEFAULT_ORG, user), (config::META_ORG_ID, system)] {
+            let _ = infra::table::templates::delete(org, name).await;
         }
     }
 

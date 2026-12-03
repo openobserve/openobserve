@@ -21,7 +21,7 @@
 use std::collections::HashMap;
 
 use config::{
-    DEFAULT_ORG,
+    META_ORG_ID,
     meta::{
         alerts::{content_spec::ContentSpec, notification_kind::NotificationKind},
         destinations::{Template, TemplateKind, TemplateType},
@@ -196,7 +196,8 @@ pub async fn save(
         return Err(TemplateError::EmptyTitle);
     }
 
-    template.is_default = template.org_id.eq(DEFAULT_ORG);
+    // Marks a user row in the seeds' org, so the boot rename tells it from a seed.
+    template.is_default = template.org_id.eq(META_ORG_ID);
     let saved = db::alerts::templates::set(template).await?;
     if name.is_empty() {
         let (owner, object) = ownership_of(&saved);
@@ -542,9 +543,7 @@ pub(crate) fn should_apply_prebuilt(shipped: u32, applied: u32, drifted: bool) -
     shipped > applied || (shipped == applied && drifted)
 }
 
-/// Ensures system prebuilt templates exist in the database.
-/// Creates templates in DEFAULT_ORG if they don't exist.
-/// Uses distributed lock to prevent race conditions in distributed mode.
+/// Ensures the system prebuilt templates exist in the `_meta` org, under a distributed lock.
 pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
     use config::{
         meta::system_settings::{SettingScope, SystemSetting},
@@ -604,11 +603,10 @@ pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
 
     let prebuilt = prebuilt_types.into_iter().filter_map(get_prebuilt_template);
     for mut template in prebuilt {
-        // Set org_id to DEFAULT_ORG for global visibility
-        template.org_id = DEFAULT_ORG.to_string();
+        template.org_id = META_ORG_ID.to_string();
 
         // Check if template already exists
-        match db::alerts::templates::get(DEFAULT_ORG, &template.name).await {
+        match db::alerts::templates::get(META_ORG_ID, &template.name).await {
             Ok(existing) => {
                 // System templates are protected from user edits, so the
                 // prebuilt definition is the source of truth. Refresh the
@@ -633,14 +631,14 @@ pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
                             log::info!(
                                 "[TEMPLATES] Updated system template '{}' in {}",
                                 template.name,
-                                DEFAULT_ORG
+                                META_ORG_ID
                             );
                         }
                         Err(e) => {
                             log::error!(
                                 "[TEMPLATES] Failed to update system template '{}' in {}: {}",
                                 template.name,
-                                DEFAULT_ORG,
+                                META_ORG_ID,
                                 e
                             );
                         }
@@ -650,7 +648,7 @@ pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
                     log::debug!(
                         "[TEMPLATES] System template '{}' already up to date in {}",
                         template.name,
-                        DEFAULT_ORG
+                        META_ORG_ID
                     );
                 }
             }
@@ -662,14 +660,14 @@ pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
                         log::info!(
                             "[TEMPLATES] Created system template '{}' in {}",
                             template.name,
-                            DEFAULT_ORG
+                            META_ORG_ID
                         );
                     }
                     Err(e) => {
                         log::error!(
                             "[TEMPLATES] Failed to create system template '{}' in {}: {}",
                             template.name,
-                            DEFAULT_ORG,
+                            META_ORG_ID,
                             e
                         );
                     }
@@ -679,7 +677,7 @@ pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
                 log::error!(
                     "[TEMPLATES] Error checking system template '{}' in {}: {}",
                     template.name,
-                    DEFAULT_ORG,
+                    META_ORG_ID,
                     e
                 );
             }
@@ -784,6 +782,8 @@ fn fold_used_by(
 
 #[cfg(test)]
 mod tests {
+    use config::DEFAULT_ORG;
+
     use super::*;
 
     #[test]
@@ -1031,9 +1031,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn root_cannot_update_or_delete_a_seeded_default_row() {
+    async fn root_cannot_update_or_delete_a_seeded_meta_row() {
         let template = Template {
-            org_id: DEFAULT_ORG.to_string(),
+            org_id: META_ORG_ID.to_string(),
             body: "{}".to_string(),
             ..Default::default()
         };
@@ -1044,7 +1044,7 @@ mod tests {
             matches!(err, TemplateError::PrebuiltReadOnly(ref n) if n == "prebuilt_default"),
             "{err}"
         );
-        let err = delete(DEFAULT_ORG, "prebuilt_default").await.unwrap_err();
+        let err = delete(META_ORG_ID, "prebuilt_default").await.unwrap_err();
         assert!(
             matches!(err, TemplateError::PrebuiltReadOnly(ref n) if n == "prebuilt_default"),
             "{err}"
@@ -1292,12 +1292,12 @@ mod tests {
     #[tokio::test]
     async fn test_system_templates_are_read_only_for_every_caller() {
         let mut shared = config::prebuilt_loader::get_prebuilt_template("slack").unwrap();
-        shared.org_id = DEFAULT_ORG.to_string();
+        shared.org_id = META_ORG_ID.to_string();
         common::infra::config::ALERTS_TEMPLATES
-            .entry(format!("{DEFAULT_ORG}/prebuilt_slack"))
+            .entry(format!("{META_ORG_ID}/prebuilt_slack"))
             .or_insert(shared.clone());
         for name in ["prebuilt_slack", "o2_default_content", "prebuilt_downtime"] {
-            for org in [DEFAULT_ORG, "tpl_root_acme"] {
+            for org in [META_ORG_ID, DEFAULT_ORG, "tpl_root_acme"] {
                 let mut template = shared.clone();
                 template.org_id = org.to_string();
                 let err = save(name, template.clone(), None, None, false)

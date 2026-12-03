@@ -16,7 +16,7 @@
 use std::str::FromStr;
 
 use config::{
-    ider,
+    META_ORG_ID, ider,
     meta::{
         alerts::notification_kind::NotificationKind,
         destinations::{Template, TemplateKind, TemplateType},
@@ -33,7 +33,6 @@ use crate::{
     table::entity::templates::{ActiveModel, Column, Entity, Model},
 };
 
-const DEFAULT_ORG: &str = "default";
 /// Names per `IN` list, well under every backend's bind-parameter limit.
 const NAMES_PER_QUERY: usize = 500;
 
@@ -86,7 +85,7 @@ pub async fn put(template: Template) -> Result<Template, Error> {
     put_with(client, template).await
 }
 
-/// Upserts the row owned by the template's org; the shared default row is never the target.
+/// Upserts the row owned by the template's org; the shared `_meta` row is never the target.
 pub async fn put_with<C: ConnectionTrait>(db: &C, template: Template) -> Result<Template, Error> {
     let title = match &template.template_type {
         TemplateType::Email { title } => Some(title.to_string()),
@@ -315,7 +314,7 @@ pub const MIGRATION_SEEDS: [&str; 1] = ["o2_default_content"];
 /// After the migrations the seeder owns `prebuilt_default`, so a boot rename leaves its row alone.
 pub const BOOT_SEEDS: [&str; 2] = [DEFAULT_TEMPLATE_NAME, "o2_default_content"];
 /// The rows an earlier build of this release seeded with `is_default` false; a user row saved in
-/// the default org always has it true, so the flag tells the two apart.
+/// the system templates' org always has it true, so the flag tells the two apart.
 pub const BRANCH_KIND_SEEDS: [&str; 5] = [
     LEGACY_DEFAULT_NAME,
     "o2_default_incident",
@@ -334,20 +333,19 @@ pub const NAME_MAX_CHARS: usize = 256;
 /// B14). Seeder and super-cluster writes do not go through the API save.
 pub const BODY_MAX_BYTES: usize = 5 * 1_048_576;
 
-/// A shipped seed row: the default org, one of `seeds` or a branch kind seed, Content; the seeder
-/// writes `prebuilt_default` with `is_default` false, which an API save in the default org never
-/// does.
-fn is_shipped_seed(seeds: &[&str], m: &Model) -> bool {
+/// A shipped seed row: the `home` org, one of `seeds` or a branch kind seed, Content; the seeder
+/// writes `prebuilt_default` with `is_default` false, which an API save in `home` never does.
+fn is_shipped_seed(home: &str, seeds: &[&str], m: &Model) -> bool {
     let seeded =
         seeds.contains(&m.name.as_str()) && (m.name != DEFAULT_TEMPLATE_NAME || !m.is_default);
-    m.org == DEFAULT_ORG
+    m.org == home
         && m.kind == TemplateKind::Content.to_string()
-        && (seeded || is_branch_kind_seed(m))
+        && (seeded || is_branch_kind_seed(home, m))
 }
 
 /// A per-kind row an earlier build seeded, which the fold retires instead of renaming.
-fn is_branch_kind_seed(m: &Model) -> bool {
-    m.org == DEFAULT_ORG
+fn is_branch_kind_seed(home: &str, m: &Model) -> bool {
+    m.org == home
         && !m.is_default
         && m.kind == TemplateKind::Content.to_string()
         && BRANCH_KIND_SEEDS.contains(&m.name.as_str())
@@ -368,17 +366,17 @@ pub fn is_system_template_name(name: &str) -> bool {
         || RETIRED_DEFAULT_NAMES.contains(&name)
 }
 
-/// Whether a lookup that misses in `org_id` reads the default org's row: only for a system
-/// template, the one kind of row the default org shares with every org.
-pub fn reads_default_row(org_id: &str, name: &str) -> bool {
-    org_id != DEFAULT_ORG && is_system_template_name(name)
+/// Whether a lookup that misses in `org_id` reads the `_meta` org's row: only for a system
+/// template, the one kind of row `_meta` shares with every org.
+pub fn reads_meta_row(org_id: &str, name: &str) -> bool {
+    org_id != META_ORG_ID && is_system_template_name(name)
 }
 
-/// Renames user rows with a reserved default name to `user_{name}` and moves their references.
-/// `overrides` also moves the anomaly, synthetics and on-call template columns; migration 137
-/// runs before 138 to 140 add them, so it passes false.
+/// Renames user rows with a reserved default name to `user_{name}` and moves their references; a
+/// rename in `home` acts in every org, and `overrides` also moves the override columns.
 pub async fn rename_reserved_collisions<C>(
     db: &C,
+    home: &str,
     seeds: &[&str],
     overrides: bool,
 ) -> Result<Vec<ReservedRename>, sea_orm::DbErr>
@@ -396,19 +394,19 @@ where
         .await?
         .into_iter()
         .filter(|m| is_reserved_default_name(&m.name))
-        .filter(|m| !is_shipped_seed(seeds, m))
+        .filter(|m| !is_shipped_seed(home, seeds, m))
         .collect();
-    // Other orgs first, so a reference left on the old name afterwards reads the default row.
-    rows.sort_by_key(|m| (m.org == DEFAULT_ORG, m.org.clone(), m.name.clone()));
+    // Other orgs first, so a reference left on the old name afterwards reads the home row.
+    rows.sort_by_key(|m| (m.org == home, m.org.clone(), m.name.clone()));
     let mut renames = Vec::with_capacity(rows.len());
     for row in rows {
-        let to = free_name(&txn, &row.org, &row.name).await?;
+        let to = free_name(&txn, home, &row.org, &row.name).await?;
         Entity::update_many()
             .col_expr(Column::Name, sea_orm::sea_query::Expr::value(to.clone()))
             .filter(Column::Id.eq(row.id.clone()))
             .exec(&txn)
             .await?;
-        let scope = (row.org != DEFAULT_ORG).then_some(row.org.as_str());
+        let scope = (row.org != home).then_some(row.org.as_str());
         follow_rename(&txn, scope, &row.name, &to).await?;
         if overrides {
             follow_override_rename(&txn, scope, &row.name, &to).await?;
@@ -424,10 +422,11 @@ where
     Ok(renames)
 }
 
-/// A `user_{name}` free in `org`; a default org row needs one free in every org, because
-/// its references follow it everywhere and an org's own row of that name would win the read.
+/// A `user_{name}` free in `org`; a `home` row needs one free in every org, because its
+/// references follow it everywhere and an org's own row of that name would win the read.
 async fn free_name<C: ConnectionTrait>(
     db: &C,
+    home: &str,
     org: &str,
     name: &str,
 ) -> Result<String, sea_orm::DbErr> {
@@ -439,7 +438,7 @@ async fn free_name<C: ConnectionTrait>(
     let base = format!("user_{kept}");
     let mut candidate = base.clone();
     let mut n = 1;
-    while name_taken(db, org, &candidate).await? {
+    while name_taken(db, home, org, &candidate).await? {
         n += 1;
         candidate = format!("{base}_{n}");
     }
@@ -448,13 +447,14 @@ async fn free_name<C: ConnectionTrait>(
 
 async fn name_taken<C: ConnectionTrait>(
     db: &C,
+    home: &str,
     org: &str,
     name: &str,
 ) -> Result<bool, sea_orm::DbErr> {
-    if org != DEFAULT_ORG {
-        // A default org row of that name is shared, so it would collide with this org's row.
+    if org != home {
+        // A home row of that name is shared, so it would collide with this org's row.
         return Ok(get_org_model(db, org, name).await?.is_some()
-            || get_org_model(db, DEFAULT_ORG, name).await?.is_some());
+            || get_org_model(db, home, name).await?.is_some());
     }
     Ok(Entity::find()
         .filter(Column::Name.eq(name))
@@ -619,7 +619,7 @@ pub async fn renamed_in(org: &str, name: &str) -> Result<Option<String>, sea_orm
         .and_then(|v| v["to"].as_str().map(str::to_string)))
 }
 
-/// The name `name` was renamed or retired to in `org` (or in the shared default org), if any.
+/// The name `name` was renamed or retired to in `org` (or in the shared `_meta` org), if any.
 pub async fn renamed_to(org: &str, name: &str) -> Result<Option<String>, sea_orm::DbErr> {
     renamed_to_with(get_orm_client_ro().await, org, name).await
 }
@@ -640,7 +640,7 @@ pub async fn renamed_to_with<C: ConnectionTrait>(
             .find(|v| v["org"] == owner && v["from"] == name)
             .and_then(|v| v["to"].as_str().map(str::to_string))
     };
-    Ok(found(org).or_else(|| found(DEFAULT_ORG)))
+    Ok(found(org).or_else(|| found(META_ORG_ID)))
 }
 
 async fn setting_row<C: ConnectionTrait>(
@@ -733,9 +733,12 @@ async fn pending_row<C: ConnectionTrait>(
         .await
 }
 
-/// Folds the retired default rows into `prebuilt_default`, moves every reference to it and drops
-/// the org default pointers; safe to run again.
-pub async fn retire_default_templates<C>(db: &C) -> Result<Vec<ReservedRename>, sea_orm::DbErr>
+/// Folds the retired default rows of `home` into `prebuilt_default`, moves every reference to it
+/// and drops the org default pointers; safe to run again.
+pub async fn retire_default_templates<C>(
+    db: &C,
+    home: &str,
+) -> Result<Vec<ReservedRename>, sea_orm::DbErr>
 where
     C: ConnectionTrait + sea_orm::TransactionTrait,
 {
@@ -745,12 +748,14 @@ where
 
     let txn = db.begin().await?;
     let mut retired: Vec<Model> = Entity::find()
-        .filter(Column::Org.eq(DEFAULT_ORG))
+        .filter(Column::Org.eq(home))
         .filter(Column::Name.is_in(RETIRED_DEFAULT_NAMES.into_iter().chain(BRANCH_KIND_SEEDS)))
         .all(&txn)
         .await?
         .into_iter()
-        .filter(|m| RETIRED_DEFAULT_NAMES.contains(&m.name.as_str()) || is_branch_kind_seed(m))
+        .filter(|m| {
+            RETIRED_DEFAULT_NAMES.contains(&m.name.as_str()) || is_branch_kind_seed(home, m)
+        })
         .collect();
     // The alert default's row becomes prebuilt_default, so a destination bound to it keeps its id.
     retired.sort_by_key(|m| {
@@ -759,7 +764,7 @@ where
             m.name != LEGACY_DEFAULT_NAME,
         )
     });
-    let mut target = get_org_model(&txn, DEFAULT_ORG, DEFAULT_TEMPLATE_NAME)
+    let mut target = get_org_model(&txn, home, DEFAULT_TEMPLATE_NAME)
         .await?
         .map(|m| m.id);
     let mut moved = Vec::with_capacity(retired.len());
@@ -800,6 +805,51 @@ where
         .filter(system_settings::Column::SettingKey.is_in(POINTER_KEYS))
         .exec(&txn)
         .await?;
+    txn.commit().await?;
+    Ok(moved)
+}
+
+/// Moves the default org's system rows to `_meta` with their ids, and their global aliases; a
+/// name `_meta` already holds keeps that row and the other's destinations follow it.
+pub async fn move_system_rows_to_meta<C>(db: &C) -> Result<Vec<String>, sea_orm::DbErr>
+where
+    C: ConnectionTrait + sea_orm::TransactionTrait,
+{
+    use sea_orm::sea_query::Expr;
+
+    use super::entity::destinations;
+
+    let txn = db.begin().await?;
+    let rows: Vec<Model> = Entity::find()
+        .filter(Column::Org.eq(config::DEFAULT_ORG))
+        .order_by(Column::Name, sea_orm::Order::Asc)
+        .all(&txn)
+        .await?
+        .into_iter()
+        .filter(|m| is_system_template_name(&m.name))
+        .collect();
+    let mut moved = Vec::with_capacity(rows.len());
+    for row in rows {
+        match get_org_model(&txn, META_ORG_ID, &row.name).await? {
+            Some(kept) => {
+                destinations::Entity::update_many()
+                    .col_expr(destinations::Column::TemplateId, Expr::value(kept.id))
+                    .filter(destinations::Column::TemplateId.eq(row.id.clone()))
+                    .exec(&txn)
+                    .await?;
+                Entity::delete_by_id(row.id).exec(&txn).await?;
+            }
+            None => {
+                Entity::update_many()
+                    .col_expr(Column::Org, Expr::value(META_ORG_ID))
+                    .filter(Column::Id.eq(row.id))
+                    .exec(&txn)
+                    .await?;
+            }
+        }
+        moved.push(row.name);
+    }
+    move_system_aliases(&txn).await?;
     txn.commit().await?;
     Ok(moved)
 }
@@ -860,8 +910,51 @@ async fn point_names_at_default<C: ConnectionTrait>(
     Ok(())
 }
 
+/// The default org's aliases onto a system row become `_meta` aliases, which every org reads; a
+/// user row's rename stays scoped to the default org.
+async fn move_system_aliases<C: ConnectionTrait>(db: &C) -> Result<(), sea_orm::DbErr> {
+    use super::entity::system_settings;
+
+    let Some(row) = setting_row(db, RENAMED_ALIASES_KEY).await? else {
+        return Ok(());
+    };
+    let list = row.setting_value.as_array().cloned().unwrap_or_default();
+    let moved = system_aliases_in_meta(&list);
+    if moved == list {
+        return Ok(());
+    }
+    let mut active: system_settings::ActiveModel = row.into();
+    active.setting_value = Set(serde_json::Value::Array(moved));
+    active.updated_at = Set(chrono::Utc::now().timestamp_micros());
+    active.update(db).await?;
+    Ok(())
+}
+
+/// `list` with each default org alias onto a system name moved to `_meta`, unless `_meta`
+/// already holds an alias for that name.
+fn system_aliases_in_meta(list: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    let held: Vec<&serde_json::Value> = list
+        .iter()
+        .filter(|v| v["org"] == META_ORG_ID)
+        .map(|v| &v["from"])
+        .collect();
+    let mut moved = Vec::with_capacity(list.len());
+    for entry in list {
+        let onto_system = entry["to"].as_str().is_some_and(is_system_template_name);
+        if entry["org"] != config::DEFAULT_ORG || !onto_system {
+            moved.push(entry.clone());
+        } else if !held.contains(&&entry["from"]) {
+            let mut entry = entry.clone();
+            entry["org"] = serde_json::Value::from(META_ORG_ID);
+            moved.push(entry);
+        }
+    }
+    moved
+}
+
 #[cfg(test)]
 mod tests {
+    use config::DEFAULT_ORG;
     use sea_orm::{Database, DatabaseConnection, Schema};
     use svix_ksuid::KsuidLike;
 
@@ -898,9 +991,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn put_from_another_org_never_touches_the_default_row() {
+    async fn put_from_another_org_never_touches_the_meta_row() {
         let db = db().await;
-        put_with(&db, template(DEFAULT_ORG, "foo", "shared"))
+        put_with(&db, template(META_ORG_ID, "foo", "shared"))
             .await
             .unwrap();
         put_with(&db, template("acme", "foo", "mine"))
@@ -912,31 +1005,31 @@ mod tests {
         assert_eq!(
             bodies(&db, "foo").await,
             vec![
+                (META_ORG_ID.to_string(), "shared".to_string()),
                 ("acme".to_string(), "mine-v2".to_string()),
-                (DEFAULT_ORG.to_string(), "shared".to_string()),
             ]
         );
     }
 
     #[tokio::test]
-    async fn delete_from_another_org_leaves_the_default_row() {
+    async fn delete_from_another_org_leaves_the_meta_row() {
         let db = db().await;
-        put_with(&db, template(DEFAULT_ORG, "foo", "shared"))
+        put_with(&db, template(META_ORG_ID, "foo", "shared"))
             .await
             .unwrap();
         assert!(!delete_with(&db, "acme", "foo").await.unwrap());
         assert_eq!(
             bodies(&db, "foo").await,
-            vec![(DEFAULT_ORG.to_string(), "shared".to_string())]
+            vec![(META_ORG_ID.to_string(), "shared".to_string())]
         );
-        assert!(delete_with(&db, DEFAULT_ORG, "foo").await.unwrap());
+        assert!(delete_with(&db, META_ORG_ID, "foo").await.unwrap());
         assert!(bodies(&db, "foo").await.is_empty());
     }
 
     #[tokio::test]
     async fn get_reads_only_the_org_row() {
         let db = db().await;
-        put_with(&db, template(DEFAULT_ORG, "foo", "shared"))
+        put_with(&db, template(META_ORG_ID, "foo", "shared"))
             .await
             .unwrap();
         put_with(&db, template("acme", "foo", "mine"))
@@ -948,7 +1041,7 @@ mod tests {
             Some("mine".to_string())
         );
         assert_eq!(
-            body(get_with(&db, DEFAULT_ORG, "foo").await.unwrap()),
+            body(get_with(&db, META_ORG_ID, "foo").await.unwrap()),
             Some("shared".to_string())
         );
         assert_eq!(body(get_with(&db, "other", "foo").await.unwrap()), None);
@@ -956,18 +1049,19 @@ mod tests {
     }
 
     #[test]
-    fn only_a_system_template_reads_the_default_row() {
+    fn only_a_system_template_reads_the_meta_row() {
         for name in [
             "prebuilt_slack",
             "prebuilt_default",
             "o2_default_x",
             "o2_default_content",
         ] {
-            assert!(reads_default_row("acme", name), "{name}");
-            assert!(!reads_default_row(DEFAULT_ORG, name), "{name}");
+            assert!(reads_meta_row("acme", name), "{name}");
+            assert!(reads_meta_row(DEFAULT_ORG, name), "{name}");
+            assert!(!reads_meta_row(META_ORG_ID, name), "{name}");
         }
         for name in ["foo", "prebuilt_nope", "user_o2_default_x"] {
-            assert!(!reads_default_row("acme", name), "{name}");
+            assert!(!reads_meta_row("acme", name), "{name}");
         }
     }
 
@@ -1076,7 +1170,7 @@ mod tests {
     #[tokio::test]
     async fn org_teardown_deletes_every_owned_template_without_touching_other_orgs() {
         let db = db().await;
-        for org in ["deleted", "live", DEFAULT_ORG] {
+        for org in ["deleted", "live", META_ORG_ID] {
             put_with(&db, template(org, "shared-name", org))
                 .await
                 .unwrap();
@@ -1103,7 +1197,7 @@ mod tests {
         assert_eq!(
             bodies(&db, "shared-name").await,
             [
-                (DEFAULT_ORG.to_string(), DEFAULT_ORG.to_string()),
+                (META_ORG_ID.to_string(), META_ORG_ID.to_string()),
                 ("live".to_string(), "live".to_string())
             ]
         );
@@ -1267,15 +1361,15 @@ mod tests {
         use crate::table::entity::system_settings;
 
         let db = reference_db().await;
-        // The shipped seeds: default org, written by the seeder, Content.
-        insert_row(&db, DEFAULT_ORG, "o2_default_content", false, "content").await;
-        insert_row(&db, DEFAULT_ORG, "o2_default", false, "content").await;
-        // User rows: another org, and a default org row a user saved.
+        // The shipped seeds: the _meta org, written by the seeder, Content.
+        insert_row(&db, META_ORG_ID, "o2_default_content", false, "content").await;
+        insert_row(&db, META_ORG_ID, "o2_default", false, "content").await;
+        // User rows: another org, and a _meta org row a user saved.
         insert_row(&db, "acme", "o2_default_anomaly", false, "custom").await;
         insert_row(&db, "acme", "user_o2_default_anomaly", false, "custom").await;
-        insert_row(&db, DEFAULT_ORG, "o2_default_mine", true, "content").await;
-        // A root user's Content row in the default org is not a seed.
-        insert_row(&db, DEFAULT_ORG, "o2_default_foo", false, "content").await;
+        insert_row(&db, META_ORG_ID, "o2_default_mine", true, "content").await;
+        // A root user's Content row in the _meta org is not a seed.
+        insert_row(&db, META_ORG_ID, "o2_default_foo", false, "content").await;
         insert_row(&db, "acme", "ops-card", false, "content").await;
         insert_alert(&db, "alerts", "acme", "acme-alert", "o2_default_anomaly").await;
         insert_alert(&db, "alerts", "other", "other-alert", "o2_default_content").await;
@@ -1301,7 +1395,7 @@ mod tests {
         .await
         .unwrap();
 
-        let renames = rename_reserved_collisions(&db, &BOOT_SEEDS, false)
+        let renames = rename_reserved_collisions(&db, META_ORG_ID, &BOOT_SEEDS, false)
             .await
             .unwrap();
 
@@ -1314,12 +1408,12 @@ mod tests {
                     to: "user_o2_default_anomaly_2".to_string(),
                 },
                 ReservedRename {
-                    org: DEFAULT_ORG.to_string(),
+                    org: META_ORG_ID.to_string(),
                     from: "o2_default_foo".to_string(),
                     to: "user_o2_default_foo".to_string(),
                 },
                 ReservedRename {
-                    org: DEFAULT_ORG.to_string(),
+                    org: META_ORG_ID.to_string(),
                     from: "o2_default_mine".to_string(),
                     to: "user_o2_default_mine".to_string(),
                 },
@@ -1334,7 +1428,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            names(&db, DEFAULT_ORG).await,
+            names(&db, META_ORG_ID).await,
             vec![
                 "o2_default",
                 "o2_default_content",
@@ -1353,7 +1447,7 @@ mod tests {
                 .as_deref(),
             Some("o2_default_content")
         );
-        // A renamed default org row is shared, so every org's reference follows it.
+        // A renamed _meta org row is shared, so every org's reference follows it.
         assert_eq!(
             alert_template(&db, "alerts", "shared-alert")
                 .await
@@ -1378,7 +1472,7 @@ mod tests {
 
         // A second boot finds nothing left under the prefix that is not a seed.
         assert!(
-            rename_reserved_collisions(&db, &BOOT_SEEDS, false)
+            rename_reserved_collisions(&db, META_ORG_ID, &BOOT_SEEDS, false)
                 .await
                 .unwrap()
                 .is_empty()
@@ -1386,12 +1480,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_org_rename_skips_a_name_the_default_org_holds() {
+    async fn an_org_rename_skips_a_name_the_meta_org_holds() {
         let db = reference_db().await;
         insert_row(&db, "acme", "o2_default_anomaly", false, "custom").await;
-        insert_row(&db, DEFAULT_ORG, "user_o2_default_anomaly", false, "custom").await;
+        insert_row(&db, META_ORG_ID, "user_o2_default_anomaly", false, "custom").await;
 
-        let renames = rename_reserved_collisions(&db, &BOOT_SEEDS, false)
+        let renames = rename_reserved_collisions(&db, META_ORG_ID, &BOOT_SEEDS, false)
             .await
             .unwrap();
 
@@ -1408,10 +1502,10 @@ mod tests {
     #[tokio::test]
     async fn an_inherited_reference_keeps_its_body_when_another_org_owns_the_new_name() {
         let db = reference_db().await;
-        insert_row(&db, DEFAULT_ORG, "o2_default_mine", false, "custom").await;
+        insert_row(&db, META_ORG_ID, "o2_default_mine", false, "custom").await;
         insert_row(&db, "acme", "user_o2_default_mine", false, "custom").await;
         for (org, name, body) in [
-            (DEFAULT_ORG, "o2_default_mine", "shared body"),
+            (META_ORG_ID, "o2_default_mine", "shared body"),
             ("acme", "user_o2_default_mine", "acme body"),
         ] {
             Entity::update_many()
@@ -1422,27 +1516,27 @@ mod tests {
                 .await
                 .unwrap();
         }
-        // The row an acme reference names: acme's own, else the default org's of that name.
+        // The row an acme reference names: acme's own, else the _meta org's of that name.
         insert_alert(&db, "alerts", "acme", "acme-alert", "o2_default_mine").await;
         async fn body_for(db: &DatabaseConnection, name: &str) -> String {
             let own = get_org_model(db, "acme", name).await.unwrap();
             let row = match own {
                 Some(row) => row,
-                None => get_org_model(db, DEFAULT_ORG, name).await.unwrap().unwrap(),
+                None => get_org_model(db, META_ORG_ID, name).await.unwrap().unwrap(),
             };
             row.body
         }
         let before = body_for(&db, "o2_default_mine").await;
         assert_eq!(before, "shared body");
 
-        let renames = rename_reserved_collisions(&db, &BOOT_SEEDS, false)
+        let renames = rename_reserved_collisions(&db, META_ORG_ID, &BOOT_SEEDS, false)
             .await
             .unwrap();
 
         assert_eq!(
             renames,
             vec![ReservedRename {
-                org: DEFAULT_ORG.to_string(),
+                org: META_ORG_ID.to_string(),
                 from: "o2_default_mine".to_string(),
                 to: "user_o2_default_mine_2".to_string(),
             }]
@@ -1505,8 +1599,8 @@ mod tests {
     #[tokio::test]
     async fn a_user_row_named_like_a_kind_default_survives_both_migrations() {
         let db = retire_db().await;
-        // A row saved through the API in the default org always has is_default set.
-        insert_row(&db, DEFAULT_ORG, "o2_default_incident", true, "content").await;
+        // A row saved through the API in the _meta org always has is_default set.
+        insert_row(&db, META_ORG_ID, "o2_default_incident", true, "content").await;
         insert_alert(
             &db,
             "alerts",
@@ -1515,20 +1609,20 @@ mod tests {
             "o2_default_incident",
         )
         .await;
-        let mine = row_id(&db, DEFAULT_ORG, "o2_default_incident").await;
+        let mine = row_id(&db, META_ORG_ID, "o2_default_incident").await;
         insert_destination(&db, "mine-dest", &mine).await;
 
-        rename_reserved_collisions(&db, &BOOT_SEEDS, false)
+        rename_reserved_collisions(&db, META_ORG_ID, &BOOT_SEEDS, false)
             .await
             .unwrap();
-        retire_default_templates(&db).await.unwrap();
+        retire_default_templates(&db, META_ORG_ID).await.unwrap();
 
         assert_eq!(
-            names(&db, DEFAULT_ORG).await,
+            names(&db, META_ORG_ID).await,
             vec!["user_o2_default_incident"]
         );
         assert_eq!(
-            row_id(&db, DEFAULT_ORG, "user_o2_default_incident").await,
+            row_id(&db, META_ORG_ID, "user_o2_default_incident").await,
             mine
         );
         assert_eq!(
@@ -1550,10 +1644,10 @@ mod tests {
         let seed = row_id(&db, DEFAULT_ORG, "o2_default_anomaly").await;
         insert_destination(&db, "seed-dest", &seed).await;
 
-        let renames = rename_reserved_collisions(&db, &MIGRATION_SEEDS, false)
+        let renames = rename_reserved_collisions(&db, DEFAULT_ORG, &MIGRATION_SEEDS, false)
             .await
             .unwrap();
-        retire_default_templates(&db).await.unwrap();
+        retire_default_templates(&db, DEFAULT_ORG).await.unwrap();
 
         // Only the row a user saved moves aside; the seeded one folds into prebuilt_default.
         assert_eq!(
@@ -1577,12 +1671,12 @@ mod tests {
         use crate::table::entity::system_settings;
 
         let db = retire_db().await;
-        insert_row(&db, DEFAULT_ORG, "o2_default_content", false, "content").await;
-        insert_row(&db, DEFAULT_ORG, "prebuilt_downtime", true, "custom").await;
-        insert_row(&db, DEFAULT_ORG, "prebuilt_downtime_email", true, "custom").await;
+        insert_row(&db, META_ORG_ID, "o2_default_content", false, "content").await;
+        insert_row(&db, META_ORG_ID, "prebuilt_downtime", true, "custom").await;
+        insert_row(&db, META_ORG_ID, "prebuilt_downtime_email", true, "custom").await;
         insert_row(&db, "acme", "ops-card", false, "content").await;
-        let content = row_id(&db, DEFAULT_ORG, "o2_default_content").await;
-        let downtime = row_id(&db, DEFAULT_ORG, "prebuilt_downtime").await;
+        let content = row_id(&db, META_ORG_ID, "o2_default_content").await;
+        let downtime = row_id(&db, META_ORG_ID, "prebuilt_downtime").await;
         let ops = row_id(&db, "acme", "ops-card").await;
         insert_destination(&db, "alerts-dest", &content).await;
         insert_destination(&db, "downtime-dest", &downtime).await;
@@ -1616,12 +1710,12 @@ mod tests {
             .unwrap();
         }
 
-        let moved = retire_default_templates(&db).await.unwrap();
+        let moved = retire_default_templates(&db, META_ORG_ID).await.unwrap();
 
         assert_eq!(moved.len(), 3);
-        assert_eq!(names(&db, DEFAULT_ORG).await, vec!["prebuilt_default"]);
+        assert_eq!(names(&db, META_ORG_ID).await, vec!["prebuilt_default"]);
         // The alert default's row keeps its id, so a destination bound to it needs no rewrite.
-        assert_eq!(row_id(&db, DEFAULT_ORG, "prebuilt_default").await, content);
+        assert_eq!(row_id(&db, META_ORG_ID, "prebuilt_default").await, content);
         assert_eq!(
             destination_template(&db, "alerts-dest").await.as_deref(),
             Some(content.as_str())
@@ -1658,7 +1752,12 @@ mod tests {
         assert_eq!(keys, vec!["other_setting"]);
 
         // A second boot finds nothing left to fold.
-        assert!(retire_default_templates(&db).await.unwrap().is_empty());
+        assert!(
+            retire_default_templates(&db, META_ORG_ID)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -1683,15 +1782,15 @@ mod tests {
         let mine = row_id(&db, DEFAULT_ORG, DEFAULT_TEMPLATE_NAME).await;
 
         // Migration 137 then 143, as an upgrade from main runs them.
-        let renames = rename_reserved_collisions(&db, &MIGRATION_SEEDS, false)
+        let renames = rename_reserved_collisions(&db, DEFAULT_ORG, &MIGRATION_SEEDS, false)
             .await
             .unwrap();
         record_pending_renames(&db, &renames).await.unwrap();
-        let renames = rename_reserved_collisions(&db, &MIGRATION_SEEDS, false)
+        let renames = rename_reserved_collisions(&db, DEFAULT_ORG, &MIGRATION_SEEDS, false)
             .await
             .unwrap();
         record_pending_renames(&db, &renames).await.unwrap();
-        retire_default_templates(&db).await.unwrap();
+        retire_default_templates(&db, DEFAULT_ORG).await.unwrap();
 
         assert_eq!(
             names(&db, DEFAULT_ORG).await,
@@ -1720,9 +1819,10 @@ mod tests {
         assert!(pending_renames(&db).await.unwrap().is_empty());
         set_pending_renames(&db, &pending).await.unwrap();
         assert_eq!(pending_renames(&db).await.unwrap(), pending);
-        // The seeder's own prebuilt_default is a seed at boot.
+        // After the `_meta` move, the seeder's own prebuilt_default is a seed at boot.
+        move_system_rows_to_meta(&db).await.unwrap();
         assert!(
-            rename_reserved_collisions(&db, &BOOT_SEEDS, false)
+            rename_reserved_collisions(&db, META_ORG_ID, &BOOT_SEEDS, false)
                 .await
                 .unwrap()
                 .is_empty()
@@ -1734,7 +1834,7 @@ mod tests {
         let db = reference_db().await;
         let long = format!("o2_default_{}", "x".repeat(245));
         insert_row(&db, "acme", &long, false, "custom").await;
-        let renames = rename_reserved_collisions(&db, &BOOT_SEEDS, false)
+        let renames = rename_reserved_collisions(&db, META_ORG_ID, &BOOT_SEEDS, false)
             .await
             .unwrap();
         assert!(renames[0].to.starts_with("user_o2_default_x"));
@@ -1744,17 +1844,17 @@ mod tests {
     #[tokio::test]
     async fn an_o2_default_seed_folds_into_prebuilt_default_and_a_user_row_moves_aside() {
         let db = retire_db().await;
-        insert_row(&db, DEFAULT_ORG, "o2_default", false, "content").await;
+        insert_row(&db, META_ORG_ID, "o2_default", false, "content").await;
         insert_row(&db, "acme", "o2_default", false, "content").await;
-        let seed = row_id(&db, DEFAULT_ORG, "o2_default").await;
+        let seed = row_id(&db, META_ORG_ID, "o2_default").await;
         insert_destination(&db, "seed-dest", &seed).await;
         insert_alert(&db, "alerts", "other", "seed-alert", "o2_default").await;
         insert_alert(&db, "alerts", "acme", "mine-alert", "o2_default").await;
 
-        let renames = rename_reserved_collisions(&db, &BOOT_SEEDS, false)
+        let renames = rename_reserved_collisions(&db, META_ORG_ID, &BOOT_SEEDS, false)
             .await
             .unwrap();
-        retire_default_templates(&db).await.unwrap();
+        retire_default_templates(&db, META_ORG_ID).await.unwrap();
 
         assert_eq!(
             renames,
@@ -1764,9 +1864,9 @@ mod tests {
                 to: "user_o2_default".to_string(),
             }]
         );
-        assert_eq!(names(&db, DEFAULT_ORG).await, vec!["prebuilt_default"]);
+        assert_eq!(names(&db, META_ORG_ID).await, vec!["prebuilt_default"]);
         assert_eq!(names(&db, "acme").await, vec!["user_o2_default"]);
-        assert_eq!(row_id(&db, DEFAULT_ORG, "prebuilt_default").await, seed);
+        assert_eq!(row_id(&db, META_ORG_ID, "prebuilt_default").await, seed);
         assert_eq!(destination_template(&db, "seed-dest").await, Some(seed));
         assert_eq!(
             alert_template(&db, "alerts", "seed-alert").await.as_deref(),
@@ -1781,8 +1881,8 @@ mod tests {
     #[tokio::test]
     async fn a_boot_rename_moves_the_anomaly_synthetics_and_on_call_overrides() {
         let db = retire_db().await;
-        // A user row saved in the default org has is_default set, so it is not the seed.
-        insert_row(&db, DEFAULT_ORG, "prebuilt_default", true, "content").await;
+        // A user row saved in the _meta org has is_default set, so it is not the seed.
+        insert_row(&db, META_ORG_ID, "prebuilt_default", true, "content").await;
         insert_alert(
             &db,
             "anomaly_detection_config",
@@ -1794,7 +1894,7 @@ mod tests {
         insert_alert(&db, "synthetics", "acme", "home", "prebuilt_default").await;
         insert_alert(&db, "oncall_policies", "acme", "team-a", "prebuilt_default").await;
 
-        rename_reserved_collisions(&db, &BOOT_SEEDS, true)
+        rename_reserved_collisions(&db, META_ORG_ID, &BOOT_SEEDS, true)
             .await
             .unwrap();
 
@@ -1815,13 +1915,13 @@ mod tests {
     #[tokio::test]
     async fn a_renamed_or_retired_name_resolves_to_its_new_name() {
         let db = retire_db().await;
-        insert_row(&db, DEFAULT_ORG, "o2_default_content", false, "content").await;
+        insert_row(&db, META_ORG_ID, "o2_default_content", false, "content").await;
         insert_row(&db, "acme", "o2_default_mine", false, "custom").await;
 
-        rename_reserved_collisions(&db, &BOOT_SEEDS, false)
+        rename_reserved_collisions(&db, META_ORG_ID, &BOOT_SEEDS, false)
             .await
             .unwrap();
-        retire_default_templates(&db).await.unwrap();
+        retire_default_templates(&db, META_ORG_ID).await.unwrap();
 
         assert_eq!(
             renamed_to_with(&db, "acme", "o2_default_mine")
@@ -1829,12 +1929,182 @@ mod tests {
                 .unwrap(),
             Some("user_o2_default_mine".to_string())
         );
-        // A default org move is shared, so every org's stale name follows it.
+        // A _meta org move is shared, so every org's stale name follows it.
         assert_eq!(
             renamed_to_with(&db, "other", "o2_default_content")
                 .await
                 .unwrap(),
             Some("prebuilt_default".to_string())
+        );
+        assert_eq!(
+            renamed_to_with(&db, "other", "o2_default_mine")
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    async fn insert_alias(db: &DatabaseConnection, org: &str, from: &str, to: &str) {
+        record_aliases(
+            db,
+            &[ReservedRename {
+                org: org.to_string(),
+                from: from.to_string(),
+                to: to.to_string(),
+            }],
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_move_keeps_system_row_ids_and_leaves_user_rows_in_the_default_org() {
+        let db = retire_db().await;
+        insert_row(&db, DEFAULT_ORG, "prebuilt_slack", false, "custom").await;
+        insert_row(&db, DEFAULT_ORG, DEFAULT_TEMPLATE_NAME, false, "content").await;
+        insert_row(&db, DEFAULT_ORG, "ops-card", true, "content").await;
+        insert_row(&db, "acme", "prebuilt_slack", false, "custom").await;
+        let (slack, unified, ops) = (
+            row_id(&db, DEFAULT_ORG, "prebuilt_slack").await,
+            row_id(&db, DEFAULT_ORG, DEFAULT_TEMPLATE_NAME).await,
+            row_id(&db, DEFAULT_ORG, "ops-card").await,
+        );
+        insert_destination(&db, "slack-dest", &slack).await;
+        insert_destination(&db, "unified-dest", &unified).await;
+        insert_destination(&db, "ops-dest", &ops).await;
+        insert_alias(
+            &db,
+            DEFAULT_ORG,
+            "o2_default_content",
+            DEFAULT_TEMPLATE_NAME,
+        )
+        .await;
+        insert_alias(&db, DEFAULT_ORG, "o2_default_mine", "user_o2_default_mine").await;
+
+        let moved = move_system_rows_to_meta(&db).await.unwrap();
+
+        assert_eq!(moved, vec![DEFAULT_TEMPLATE_NAME, "prebuilt_slack"]);
+        assert_eq!(
+            names(&db, META_ORG_ID).await,
+            vec![DEFAULT_TEMPLATE_NAME, "prebuilt_slack"]
+        );
+        assert_eq!(names(&db, DEFAULT_ORG).await, vec!["ops-card"]);
+        assert_eq!(names(&db, "acme").await, vec!["prebuilt_slack"]);
+        assert_eq!(row_id(&db, META_ORG_ID, "prebuilt_slack").await, slack);
+        assert_eq!(
+            row_id(&db, META_ORG_ID, DEFAULT_TEMPLATE_NAME).await,
+            unified
+        );
+        assert_eq!(destination_template(&db, "slack-dest").await, Some(slack));
+        assert_eq!(
+            destination_template(&db, "unified-dest").await,
+            Some(unified)
+        );
+        assert_eq!(destination_template(&db, "ops-dest").await, Some(ops));
+        let alias = |org: &'static str, name: &'static str| renamed_to_with(&db, org, name);
+        for org in ["acme", DEFAULT_ORG] {
+            assert_eq!(
+                alias(org, "o2_default_content").await.unwrap().as_deref(),
+                Some(DEFAULT_TEMPLATE_NAME)
+            );
+        }
+        assert_eq!(alias("acme", "o2_default_mine").await.unwrap(), None);
+        assert_eq!(
+            alias(DEFAULT_ORG, "o2_default_mine")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("user_o2_default_mine")
+        );
+
+        let aliases = setting_row(&db, RENAMED_ALIASES_KEY).await.unwrap();
+        assert!(move_system_rows_to_meta(&db).await.unwrap().is_empty());
+        assert_eq!(
+            setting_row(&db, RENAMED_ALIASES_KEY).await.unwrap(),
+            aliases
+        );
+        assert_eq!(names(&db, DEFAULT_ORG).await, vec!["ops-card"]);
+    }
+
+    #[tokio::test]
+    async fn a_name_meta_already_holds_keeps_its_row_and_takes_the_bindings() {
+        let db = retire_db().await;
+        insert_row(&db, META_ORG_ID, "prebuilt_slack", false, "custom").await;
+        insert_row(&db, DEFAULT_ORG, "prebuilt_slack", false, "custom").await;
+        let kept = row_id(&db, META_ORG_ID, "prebuilt_slack").await;
+        let dropped = row_id(&db, DEFAULT_ORG, "prebuilt_slack").await;
+        insert_destination(&db, "old-dest", &dropped).await;
+        insert_destination(&db, "new-dest", &kept).await;
+
+        move_system_rows_to_meta(&db).await.unwrap();
+
+        assert_eq!(names(&db, META_ORG_ID).await, vec!["prebuilt_slack"]);
+        assert!(names(&db, DEFAULT_ORG).await.is_empty());
+        assert_eq!(row_id(&db, META_ORG_ID, "prebuilt_slack").await, kept);
+        assert_eq!(
+            destination_template(&db, "old-dest").await,
+            Some(kept.clone())
+        );
+        assert_eq!(destination_template(&db, "new-dest").await, Some(kept));
+    }
+
+    #[test]
+    fn a_default_alias_onto_a_system_name_moves_unless_meta_holds_one() {
+        let entry = |org: &str, from: &str, to: &str| serde_json::json!({"org": org, "from": from, "to": to});
+        let list = [
+            entry(DEFAULT_ORG, "o2_default_content", DEFAULT_TEMPLATE_NAME),
+            entry(DEFAULT_ORG, "prebuilt_downtime", DEFAULT_TEMPLATE_NAME),
+            entry(META_ORG_ID, "prebuilt_downtime", DEFAULT_TEMPLATE_NAME),
+            entry(DEFAULT_ORG, "o2_default_mine", "user_o2_default_mine"),
+            entry("acme", "o2_default_x", DEFAULT_TEMPLATE_NAME),
+        ];
+        assert_eq!(
+            system_aliases_in_meta(&list),
+            vec![
+                entry(META_ORG_ID, "o2_default_content", DEFAULT_TEMPLATE_NAME),
+                entry(META_ORG_ID, "prebuilt_downtime", DEFAULT_TEMPLATE_NAME),
+                entry(DEFAULT_ORG, "o2_default_mine", "user_o2_default_mine"),
+                entry("acme", "o2_default_x", DEFAULT_TEMPLATE_NAME),
+            ]
+        );
+    }
+
+    /// The default org is an ordinary org now: its renamed user row stays its own.
+    #[tokio::test]
+    async fn a_boot_rename_in_the_default_org_is_scoped_to_the_default_org() {
+        let db = retire_db().await;
+        insert_row(&db, DEFAULT_ORG, "o2_default_mine", true, "custom").await;
+        insert_alert(&db, "alerts", DEFAULT_ORG, "own-alert", "o2_default_mine").await;
+        insert_alert(&db, "alerts", "other", "other-alert", "o2_default_mine").await;
+
+        let renames = rename_reserved_collisions(&db, META_ORG_ID, &BOOT_SEEDS, false)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            renames,
+            vec![ReservedRename {
+                org: DEFAULT_ORG.to_string(),
+                from: "o2_default_mine".to_string(),
+                to: "user_o2_default_mine".to_string(),
+            }]
+        );
+        assert_eq!(
+            alert_template(&db, "alerts", "own-alert").await.as_deref(),
+            Some("user_o2_default_mine")
+        );
+        assert_eq!(
+            alert_template(&db, "alerts", "other-alert")
+                .await
+                .as_deref(),
+            Some("o2_default_mine")
+        );
+        assert_eq!(
+            renamed_to_with(&db, DEFAULT_ORG, "o2_default_mine")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("user_o2_default_mine")
         );
         assert_eq!(
             renamed_to_with(&db, "other", "o2_default_mine")

@@ -15,7 +15,7 @@
 
 use std::str::FromStr;
 
-use config::{DEFAULT_ORG, ider, meta::destinations, utils::json};
+use config::{META_ORG_ID, ider, meta::destinations, utils::json};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, DatabaseTransaction, EntityTrait, ModelTrait, QueryFilter, QueryOrder,
@@ -299,8 +299,8 @@ async fn template_id_in<C: ConnectionTrait>(
     name: &str,
 ) -> Result<String, Error> {
     let mut template = super::templates::get_with(conn, org_id, name).await?;
-    if template.is_none() && super::templates::reads_default_row(org_id, name) {
-        template = super::templates::get_with(conn, DEFAULT_ORG, name).await?;
+    if template.is_none() && super::templates::reads_meta_row(org_id, name) {
+        template = super::templates::get_with(conn, META_ORG_ID, name).await?;
     }
     template
         .and_then(|t| t.id)
@@ -642,7 +642,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn template_id_reads_the_default_org_only_for_a_system_template() {
+    async fn template_id_reads_the_meta_org_only_for_a_system_template() {
         let db = db_with_rows().await;
         let id = |t: destinations::Template| t.id.unwrap().to_string();
         let put = |org: &str, name: &str| {
@@ -656,12 +656,16 @@ mod tests {
                 },
             )
         };
-        let system = id(put(DEFAULT_ORG, "prebuilt_slack").await.unwrap());
-        put(DEFAULT_ORG, "shared").await.unwrap();
+        let system = id(put(META_ORG_ID, "prebuilt_slack").await.unwrap());
+        put(META_ORG_ID, "shared").await.unwrap();
         let own = id(put("myorg", "mine").await.unwrap());
 
         let read = |org: &'static str, name: &'static str| template_id_in(&db, org, name);
         assert_eq!(read("myorg", "prebuilt_slack").await.unwrap(), system);
+        assert_eq!(
+            read(config::DEFAULT_ORG, "prebuilt_slack").await.unwrap(),
+            system
+        );
         assert_eq!(read("myorg", "mine").await.unwrap(), own);
         assert!(read("myorg", "shared").await.is_err());
         assert!(read("other", "mine").await.is_err());
