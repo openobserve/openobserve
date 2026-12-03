@@ -22887,6 +22887,10 @@
     "openCalibrationDesc": "Ver as execuções e as constatações a que tem acesso",
     "protectedStreamInternal": "Os registos internos não podem ser pesquisados aqui",
     "protectedStreamInternalDesc": "Este stream contém registos que o OpenObserve mantém para uso próprio, pelo que a pesquisa o exclui.",
+    "protectedStreamAutoResolve": "As execuções do AutoResolve não podem ser pesquisadas aqui",
+    "protectedStreamAutoResolveDesc": "São apresentadas na página Execuções do AutoResolve, para pessoas com a permissão AutoResolve.",
+    "openAutoResolveRuns": "Abrir execuções do AutoResolve",
+    "openAutoResolveRunsDesc": "Ver as execuções, os respetivos planos e as alterações que fizeram",
     "generic": "Erro de consulta",
     "genericDesc": "Ocorreu um erro ao processar a sua consulta.",
     "configureResource": "Configurar stream",
@@ -35756,6 +35760,8 @@
       "connectionsLabel": "MCPs que esta execução pode utilizar"
     },
     "connectionPicker": {
+      "whatIsMcp": "Um MCP é um conjunto de ferramentas que liga o AutoResolve a um sistema, como um cluster ou um serviço de alojamento de código, para que o possa ler e fazer alterações.",
+      "docs": "Como funcionam os conjuntos de ferramentas",
       "chooseOne": "Escolha pelo menos um MCP.",
       "upTo": "Até {mcps}",
       "noneYouCanUse": "Não há MCPs que possa utilizar. Peça acesso a um administrador em IAM › Funções.",
@@ -35851,7 +35857,10 @@
         "endedAt": "Terminado às {time}",
         "error": "A execução reportou um erro: {reason}",
         "refusedReason": "Motivo pelo qual o último plano foi recusado: {reason}",
-        "causeFound": "Causa identificada pelo agente: {cause}"
+        "causeFound": "Causa identificada pelo agente: {cause}",
+        "unreachableNext": "Seguinte:",
+        "checkToolsets": "Verifique o MCP em Conjuntos de ferramentas de IA",
+        "startNew": "Iniciar uma nova execução"
       },
       "timeline": {
         "title": "Cronologia",
@@ -35881,7 +35890,9 @@
         "connectionAddedRun": "{name} adicionou {mcp} a esta execução e pediu um novo plano",
         "triggerOff": "O acionador do alerta está desativado até alguém o voltar a aprovar.",
         "planningAgain": "A planear novamente",
-        "markedFixed": "Marcado como resolvido por {name}"
+        "markedFixed": "Marcado como resolvido por {name}",
+        "declined": "Recusado por {name}",
+        "replanned": "{name} pediu um plano diferente"
       },
       "facts": {
         "title": "Esta execução",
@@ -35891,6 +35902,7 @@
         "canApprove": "Pode aprovar",
         "option": "Opção",
         "approval": "Aprovação",
+        "declinedBy": "Recusado por",
         "check": "Verificação",
         "outcome": "Resultado",
         "notChosen": "Ainda não escolhida",
@@ -35926,7 +35938,9 @@
       "omittedNoReason": "{count} outra opção foi omitida. | {count} outras opções foram omitidas.",
       "missingCapability": "Nenhum dos MCPs desta execução consegue fazer isto: {capability}",
       "inFull": "{title} na íntegra",
-      "changes": "A aprovar alterações em {mcps}.",
+      "changes": "A aprovar execuções, é feita {count} alteração através de {mcps}. | A aprovar execuções, são feitas {count} alterações através de {mcps}.",
+      "changesProduction": "Altera a produção: {tools} através de {mcps}",
+      "aiWritten": "Escrito por IA. Verifique as evidências e a chamada exata antes de aprovar.",
       "canApprove": "Podem aprovar: {names}",
       "lapsesAt": "Expira às {time}",
       "lapsesOn": "Expira em {time}",
@@ -35956,7 +35970,9 @@
       "declined": "Este pedido foi recusado. Nada foi alterado.",
       "correctPlan": "Corrigir este plano",
       "partialFix": "Correção parcial",
-      "partialFixLeaves": "Deixa por fazer: {text}"
+      "partialFixLeaves": "Deixa por fazer: {text}",
+      "makesWorse": "Piora as coisas",
+      "makesWorseExpected": "Prevê-se que piore as coisas: {text}"
     },
     "step": {
       "runningFor": "Em execução há {elapsed}",
@@ -37077,7 +37093,7 @@
       },
       "run_limit_member": {
         "action": "Mostrar conversas em execução",
-        "title": "{n} conversas estão em curso. A sua mensagem não foi enviada."
+        "title": "Estão a decorrer {n} conversas. A sua mensagem não foi enviada."
       },
       "run_limit_org": {
         "action": "Tentar novamente",

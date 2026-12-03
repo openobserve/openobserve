@@ -22887,6 +22887,10 @@
     "openCalibrationDesc": "Bekijk de runs en bevindingen waartoe je toegang hebt",
     "protectedStreamInternal": "Interne records kunnen hier niet worden doorzocht",
     "protectedStreamInternalDesc": "Deze stream bevat records die OpenObserve voor eigen gebruik bewaart, dus zoeken slaat hem over.",
+    "protectedStreamAutoResolve": "AutoResolve-uitvoeringen kunnen hier niet worden doorzocht",
+    "protectedStreamAutoResolveDesc": "Ze worden op de pagina AutoResolve-uitvoeringen getoond aan mensen met de AutoResolve-machtiging.",
+    "openAutoResolveRuns": "AutoResolve-uitvoeringen openen",
+    "openAutoResolveRunsDesc": "Bekijk de uitvoeringen, hun plannen en de wijzigingen die ze hebben aangebracht",
     "generic": "Fout bij de zoekopdracht",
     "genericDesc": "Er is een fout opgetreden tijdens het verwerken van uw vraag.",
     "configureResource": "Stream configureren",
@@ -35756,6 +35760,8 @@
       "connectionsLabel": "MCP's die deze uitvoering kan gebruiken"
     },
     "connectionPicker": {
+      "whatIsMcp": "Een MCP is een toolset die AutoResolve verbindt met een systeem, zoals een cluster of een codehost, zodat AutoResolve het kan lezen en er wijzigingen in kan aanbrengen.",
+      "docs": "Hoe toolsets werken",
       "chooseOne": "Kies ten minste één MCP.",
       "upTo": "Maximaal {mcps}",
       "noneYouCanUse": "Geen MCP's die je kunt gebruiken. Vraag een beheerder om toegang in IAM › Rollen.",
@@ -35851,7 +35857,10 @@
         "endedAt": "Beëindigd op {time}",
         "error": "De uitvoering meldde een fout: {reason}",
         "refusedReason": "Waarom het laatste plan is geweigerd: {reason}",
-        "causeFound": "Door de agent gevonden oorzaak: {cause}"
+        "causeFound": "Door de agent gevonden oorzaak: {cause}",
+        "unreachableNext": "Volgende:",
+        "checkToolsets": "Controleer de MCP in AI Toolsets",
+        "startNew": "Start een nieuwe uitvoering"
       },
       "timeline": {
         "title": "Tijdlijn",
@@ -35881,7 +35890,9 @@
         "connectionAddedRun": "{name} heeft {mcp} aan deze uitvoering toegevoegd en om een nieuw plan gevraagd",
         "triggerOff": "De alarmtrigger staat uit totdat iemand deze opnieuw goedkeurt.",
         "planningAgain": "Opnieuw aan het plannen",
-        "markedFixed": "Gemarkeerd als opgelost door {name}"
+        "markedFixed": "Gemarkeerd als opgelost door {name}",
+        "declined": "Afgewezen door {name}",
+        "replanned": "{name} heeft om een ander plan gevraagd"
       },
       "facts": {
         "title": "Deze uitvoering",
@@ -35891,6 +35902,7 @@
         "canApprove": "Kan goedkeuren",
         "option": "Optie",
         "approval": "Goedkeuring",
+        "declinedBy": "Afgewezen door",
         "check": "Controle",
         "outcome": "Resultaat",
         "notChosen": "Nog niet gekozen",
@@ -35926,7 +35938,9 @@
       "omittedNoReason": "{count} andere optie is weggelaten. | {count} andere opties zijn weggelaten.",
       "missingCapability": "Geen van de MCP's van deze uitvoering kan dit: {capability}",
       "inFull": "{title} volledig",
-      "changes": "Wijzigingen aan {mcps} goedkeuren.",
+      "changes": "Bij het goedkeuren van uitvoeringen wordt {count} wijziging via {mcps} doorgevoerd. | Bij het goedkeuren van uitvoeringen worden {count} wijzigingen via {mcps} doorgevoerd.",
+      "changesProduction": "Wijzigt productie: {tools} via {mcps}",
+      "aiWritten": "Geschreven door AI. Controleer het bewijs en de exacte aanroep voordat je goedkeurt.",
       "canApprove": "Kan goedkeuren: {names}",
       "lapsesAt": "Vervalt om {time}",
       "lapsesOn": "Vervalt op {time}",
@@ -35956,7 +35970,9 @@
       "declined": "Deze aanvraag is afgewezen. Er is niets gewijzigd.",
       "correctPlan": "Dit plan corrigeren",
       "partialFix": "Gedeeltelijke oplossing",
-      "partialFixLeaves": "Blijft ongedaan: {text}"
+      "partialFixLeaves": "Blijft ongedaan: {text}",
+      "makesWorse": "Maakt het erger",
+      "makesWorseExpected": "Naar verwachting maakt dit het erger: {text}"
     },
     "step": {
       "runningFor": "Loopt al {elapsed}",
@@ -37077,7 +37093,7 @@
       },
       "run_limit_member": {
         "action": "Lopende chats tonen",
-        "title": "Er lopen {n} chats. Je bericht is niet verzonden."
+        "title": "{n} chats zijn actief. Je bericht is niet verzonden."
       },
       "run_limit_org": {
         "action": "Opnieuw proberen",
