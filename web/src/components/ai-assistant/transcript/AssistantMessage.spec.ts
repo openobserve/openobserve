@@ -325,13 +325,14 @@ describe("AssistantMessage", () => {
   });
 
   describe("mention tokens", () => {
-    const mention = (id: string, label: string) => ({
+    const mention = (id: string, label: string, tokenAt?: number) => ({
       id,
       kind: "panel" as const,
       label: raw(label),
       sizeBytes: label.length,
       provenance: "mention" as const,
       sent: "whitelist" as const,
+      ...(tokenAt !== undefined && { tokenAt }),
     });
     const door = {
       id: "c1",
@@ -342,26 +343,26 @@ describe("AssistantMessage", () => {
       sent: "serialized" as const,
     };
 
-    it("draws each @label of a mention chip inline in the bubble, the text unchanged", () => {
-      const content = "is @Checkout slower than @Checkout (prod)?";
-      const wrapper = mountMessage(
-        user({ content: raw(content), chips: [mention("m1", "Checkout"), door] }),
-      );
+    it("draws each picked token inline in the bubble, the text unchanged", () => {
+      const content = "is @Checkout slower than @Checkout (prod) or @Checkout?";
+      const chips = [mention("m1", "Checkout", 3), mention("m2", "Checkout (prod)", 25), door];
+      const wrapper = mountMessage(user({ content: raw(content), chips }));
       const bubble = wrapper.get('[data-test="assistant-message-text"]');
       expect(bubble.element.textContent).toBe(content);
+      // The last `@Checkout` was typed, not picked, so it stays plain text.
       expect(
         bubble.findAll('[data-test="assistant-mention-token"]').map((token) => token.text()),
-      ).toEqual(["@Checkout", "@Checkout"]);
+      ).toEqual(["@Checkout", "@Checkout (prod)"]);
       expect(wrapper.get('[data-test="assistant-message-chips"]').text()).toBe("Log row · cart");
     });
 
     it("drops the chips line when every chip is inline, and keeps it for an older message", () => {
       const inline = mountMessage(
-        user({ content: raw("what is on @Checkout?"), chips: [mention("m1", "Checkout")] }),
+        user({ content: raw("what is on @Checkout?"), chips: [mention("m1", "Checkout", 11)] }),
       );
       expect(inline.find('[data-test="assistant-message-chips"]').exists()).toBe(false);
       const older = mountMessage(
-        user({ content: raw("what is on this?"), chips: [mention("m1", "Checkout")] }),
+        user({ content: raw("what is on @Checkout?"), chips: [mention("m1", "Checkout")] }),
       );
       expect(older.get('[data-test="assistant-message-chips"]').text()).toBe("Checkout");
       expect(older.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
