@@ -15,6 +15,7 @@
 
 import type useHttpStreaming from "@/composables/useStreamingSearch";
 import { b64EncodeUnicode } from "@/utils/zincutils";
+import { createStreamingHits } from "@/utils/traces/streamingHits";
 
 import type { SearchRequest } from "./registry";
 
@@ -44,6 +45,7 @@ export function streamSearch(
     const aborted = () => reject(new DOMException("Aborted", "AbortError"));
     if (request.signal.aborted) return aborted();
     const hits: Record<string, unknown>[] = [];
+    const hitsStep = createStreamingHits();
     // A partitioned stream sends metadata per partition; Logs sums them the same way.
     const totals = { total: 0, took: 0, scan_size: 0, seen: false };
     let settled = false;
@@ -81,9 +83,12 @@ export function streamSearch(
         data: (_request: unknown, frame: StreamFrame) => {
           const results = frame.content?.results;
           if (settled || !isRecord(results) || !frame.type?.startsWith("search_response")) return;
+          // Under streaming_aggs each batch and each total is the whole answer so far, as in Logs.
+          if (hitsStep(frame) === "replace") hits.length = 0;
           if (frame.type === "search_response_metadata") {
             totals.seen = true;
-            totals.total += numberOr(results.total, 0);
+            const total = numberOr(results.total, 0);
+            totals.total = frame.content?.streaming_aggs ? total : totals.total + total;
             totals.took += numberOr(results.took, 0);
             totals.scan_size += numberOr(results.scan_size, 0);
           }

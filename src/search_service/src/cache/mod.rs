@@ -739,7 +739,9 @@ fn is_result_cacheable(
         && !req.query.track_total_hits
         && is_result_cache_allowed(stream_type)
         && !ts_column.is_empty()
-        && sql.histogram_offset == Some(0)
+        // aggregates, histograms included, are cached only as their state (o2-enterprise#3810)
+        && !sql.is_complex
+        && sql.histogram_interval.is_none()
         // #16650: a top-N ranked by another field cannot be split or reused across time ranges
         && !result_utils::is_ranked_by_non_timestamp(&sql.order_by, ts_column)
         && is_time_splittable(&req.query.sql).unwrap_or(false)
@@ -1568,7 +1570,7 @@ mod tests {
             (
                 format!("{histogram} ORDER BY ts ASC, count(*) DESC"),
                 "ts",
-                true,
+                false,
             ),
             (
                 "SELECT * FROM t ORDER BY k".to_string(),
@@ -1580,9 +1582,13 @@ mod tests {
                 "_timestamp",
                 true,
             ),
-            (format!("{histogram} ORDER BY ts DESC"), "ts", true),
-            (format!("{histogram} ORDER BY ts ASC, c DESC"), "ts", true),
-            (format!("{histogram} ORDER BY 1 ASC, 2 DESC"), "ts", true),
+            (format!("{histogram} ORDER BY ts DESC"), "ts", false),
+            (format!("{histogram} ORDER BY ts ASC, c DESC"), "ts", false),
+            (
+                "SELECT * FROM t ORDER BY _timestamp ASC, k DESC".to_string(),
+                "_timestamp",
+                true,
+            ),
         ];
         for (sql, ts_column, eligible) in cases {
             for mode in [CacheMode::Bypass, CacheMode::ReadWrite, CacheMode::Refresh] {
@@ -1693,7 +1699,12 @@ mod tests {
             (
                 "SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM t GROUP BY ts",
                 "ts",
-                true,
+                false,
+            ),
+            (
+                "SELECT _timestamp AS ts, k, count(*) AS c FROM t GROUP BY _timestamp, k ORDER BY ts",
+                "ts",
+                false,
             ),
             (
                 "SELECT * FROM t ORDER BY _timestamp DESC LIMIT 10 OFFSET 0",
@@ -1780,7 +1791,7 @@ mod tests {
         // (case, sql, stream type, track_total_hits, from, eligible)
         let cases = [
             ("rows", rows, StreamType::Logs, false, 0, true),
-            ("histogram", histogram, StreamType::Logs, false, 0, true),
+            ("histogram", histogram, StreamType::Logs, false, 0, false),
             ("track_total_hits", rows, StreamType::Logs, true, 0, false),
             ("later page", rows, StreamType::Logs, false, 10, false),
             (
@@ -1831,13 +1842,6 @@ mod tests {
                     eligible && mode == CacheMode::ReadWrite,
                     "{case}"
                 );
-                if name == "histogram" {
-                    assert_eq!(
-                        prepared.histogram_interval > 0,
-                        mode != CacheMode::Bypass,
-                        "{case}"
-                    );
-                }
                 prepared_sql.push(req.query.sql);
             }
             // a refresh must store what a read would look up: the same normalized SQL
