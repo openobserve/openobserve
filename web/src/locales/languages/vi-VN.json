@@ -22915,6 +22915,10 @@
     "openCalibrationDesc": "Xem các lần chạy và phát hiện mà bạn có quyền truy cập",
     "protectedStreamInternal": "Không thể tìm kiếm bản ghi nội bộ ở đây",
     "protectedStreamInternalDesc": "Stream này chứa các bản ghi OpenObserve giữ để dùng riêng, nên tìm kiếm sẽ bỏ qua stream này.",
+    "protectedStreamAutoResolve": "Không thể tìm kiếm các lần chạy AutoResolve ở đây",
+    "protectedStreamAutoResolveDesc": "Chúng được hiển thị trên trang Lần chạy AutoResolve, dành cho những người có quyền AutoResolve.",
+    "openAutoResolveRuns": "Mở các lần chạy AutoResolve",
+    "openAutoResolveRunsDesc": "Xem các lần chạy, kế hoạch của chúng và những thay đổi chúng đã thực hiện",
     "generic": "Lỗi truy vấn",
     "genericDesc": "Đã xảy ra lỗi khi xử lý truy vấn của bạn.",
     "configureResource": "Cấu hình stream",
@@ -22947,11 +22951,7 @@
       "notANumber": "{value} là văn bản, nhưng trường được so sánh chứa số. Hãy dùng số không có dấu nháy.",
       "functionArgs": "Các giá trị truyền vào {name} không khớp với những gì hàm chấp nhận. Hãy kiểm tra số lượng và kiểu của giá trị.",
       "notGrouped": "{name} được chọn nhưng không được nhóm hay tổng hợp. Hãy thêm vào {groupBy} hoặc bỏ khỏi các cột đã chọn."
-    },
-    "protectedStreamAutoResolve": "Không thể tìm kiếm các lần chạy AutoResolve ở đây",
-    "protectedStreamAutoResolveDesc": "Chúng được hiển thị trên trang Lần chạy AutoResolve, dành cho những người có quyền AutoResolve.",
-    "openAutoResolveRuns": "Mở các lần chạy AutoResolve",
-    "openAutoResolveRunsDesc": "Xem các lần chạy, kế hoạch của chúng và những thay đổi chúng đã thực hiện"
+    }
   },
   "dataAge": {
     "updated": "Đã cập nhật {time}",
@@ -35793,12 +35793,12 @@
       "connectionsLabel": "Các MCP mà lần chạy này có thể dùng"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP là một bộ công cụ kết nối AutoResolve với một hệ thống, chẳng hạn như cụm hoặc dịch vụ lưu trữ mã nguồn, để nó có thể đọc và thực hiện thay đổi.",
+      "docs": "Cách bộ công cụ hoạt động",
       "chooseOne": "Chọn ít nhất một MCP.",
       "upTo": "Tối đa {mcps}",
       "noneYouCanUse": "Không có MCP nào bạn có thể dùng. Hãy yêu cầu quản trị viên cấp quyền trong IAM › Vai trò.",
-      "noneYet": "Tổ chức này chưa có MCP nào. Hãy thêm một MCP trong Cài đặt › AI Toolsets trước.",
-      "whatIsMcp": "MCP là một bộ công cụ kết nối AutoResolve với một hệ thống, chẳng hạn như cụm hoặc dịch vụ lưu trữ mã nguồn, để nó có thể đọc và thực hiện thay đổi.",
-      "docs": "Cách bộ công cụ hoạt động"
+      "noneYet": "Tổ chức này chưa có MCP nào. Hãy thêm một MCP trong Cài đặt › AI Toolsets trước."
     },
     "runs": {
       "regionNote": "Các lần chạy và AutoResolves đã lưu thuộc về khu vực nơi chúng được tạo.",
@@ -35935,6 +35935,7 @@
         "canApprove": "Có thể phê duyệt",
         "option": "Tùy chọn",
         "approval": "Phê duyệt",
+        "declinedBy": "Người từ chối",
         "check": "Kiểm tra",
         "outcome": "Kết quả",
         "notChosen": "Chưa được chọn",
@@ -35955,8 +35956,7 @@
         "checkDidNotRun": "Đã không chạy",
         "notKnown": "Chưa rõ",
         "evidenceNote": "Mọi lệnh gọi đều được lưu làm bằng chứng, kèm theo đối số và kết quả.",
-        "notInAutoResolve": "Không có trong AutoResolve này: {mcps}",
-        "declinedBy": "Người từ chối"
+        "notInAutoResolve": "Không có trong AutoResolve này: {mcps}"
       }
     },
     "approval": {
@@ -35972,6 +35972,8 @@
       "missingCapability": "Không MCP nào trong lần chạy này có thể thực hiện việc này: {capability}",
       "inFull": "Toàn bộ {title}",
       "changes": "Phê duyệt các lần chạy sẽ thực hiện {count} thay đổi thông qua {mcps}. | Phê duyệt các lần chạy sẽ thực hiện {count} thay đổi thông qua {mcps}.",
+      "changesProduction": "Thay đổi production: {tools} thông qua {mcps}",
+      "aiWritten": "Được viết bởi AI. Hãy kiểm tra bằng chứng và lệnh gọi chính xác trước khi phê duyệt.",
       "canApprove": "Có thể phê duyệt: {names}",
       "lapsesAt": "Hết hạn lúc {time}",
       "lapsesOn": "Hết hạn {time}",
@@ -36002,8 +36004,6 @@
       "correctPlan": "Điều chỉnh kế hoạch này",
       "partialFix": "Sửa một phần",
       "partialFixLeaves": "Còn lại chưa xử lý: {text}",
-      "changesProduction": "Thay đổi production: {tools} thông qua {mcps}",
-      "aiWritten": "Được viết bởi AI. Hãy kiểm tra bằng chứng và lệnh gọi chính xác trước khi phê duyệt.",
       "makesWorse": "Khiến tình hình tệ hơn",
       "makesWorseExpected": "Dự kiến sẽ khiến tình hình tệ hơn: {text}"
     },
