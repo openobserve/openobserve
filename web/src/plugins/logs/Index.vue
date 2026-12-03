@@ -114,8 +114,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         <OButton
                           data-test="log-search-index-list-back-to-logs-btn"
                           variant="outline"
-                          size="icon-sm"
-                          class="border-border-default rounded-default h-8 w-8 shrink-0 border p-0"
+                          size="icon-panel"
+                          :aria-label="t('search.switchToLogs')"
                           @click="fieldSource.backToLogs()"
                         >
                           <OIcon name="swap-horiz" size="sm" />
@@ -721,8 +721,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OButton
                 data-test="log-search-index-list-back-to-logs-btn"
                 variant="outline"
-                size="icon-sm"
-                class="border-border-default rounded-default h-8 w-8 shrink-0 border p-0"
+                size="icon-panel"
+                :aria-label="t('search.switchToLogs')"
                 @click="fieldSource.backToLogs()"
               >
                 <OIcon name="swap-horiz" size="sm" />
