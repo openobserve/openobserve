@@ -57,6 +57,8 @@ export interface RunBudgetInput {
   waitBeforeRetrySecs: number;
   /** Per-attempt ceiling. Absent means the server default. */
   journeyBudgetMs?: number;
+  /** The server's lease ceiling. Absent means the default, `JOB_LEASE_MS`. */
+  leaseLimitMs?: number;
 }
 
 export interface RunBudget {
@@ -83,7 +85,7 @@ export function computeRunBudget(input: RunBudgetInput): RunBudget {
     combos * (attempts * perAttemptMs + retries * Math.max(0, input.waitBeforeRetrySecs) * 1000);
   return {
     worstCaseMs,
-    exceedsLease: worstCaseMs > JOB_LEASE_MS,
+    exceedsLease: worstCaseMs > (input.leaseLimitMs ?? JOB_LEASE_MS),
     attempts,
     combos,
     perAttemptMs,
@@ -108,7 +110,7 @@ export function computeScriptRunBudget(input: RunBudgetInput): RunBudget {
   const leaseMs = Math.ceil(wholeMs / 1000) * 1000 + SCRIPT_REPORT_MS;
   return {
     worstCaseMs: leaseMs,
-    exceedsLease: leaseMs > JOB_LEASE_MS,
+    exceedsLease: leaseMs > (input.leaseLimitMs ?? JOB_LEASE_MS),
     attempts,
     combos,
     perAttemptMs: budgetMs,

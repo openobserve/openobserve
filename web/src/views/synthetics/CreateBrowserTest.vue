@@ -284,6 +284,11 @@ const validationErrors = ref<Record<string, string>>({});
  * the lease the server holds for it. Recomputed live so the Configure step can
  * show the number before the author hits Save.
  */
+// The server's configured ceiling, so the form blocks only what the server would refuse.
+const leaseLimitMs = computed(() => {
+  const secs = scriptsInfo.value?.job_lease_max_secs;
+  return typeof secs === "number" && secs > 0 ? secs * 1000 : JOB_LEASE_MS;
+});
 const runBudget = computed(() =>
   isScriptCheck(check.value)
     ? computeScriptRunBudget({
@@ -291,11 +296,13 @@ const runBudget = computed(() =>
         retries: check.value.retries ?? 0,
         waitBeforeRetrySecs: check.value.waitBeforeRetrySecs ?? 0,
         journeyBudgetMs: check.value.browserConfigExtras?.journey_budget_ms,
+        leaseLimitMs: leaseLimitMs.value,
       })
     : computeRunBudget({
         combos: check.value.browserDevices?.length ?? 1,
         retries: check.value.retries ?? 0,
         waitBeforeRetrySecs: check.value.waitBeforeRetrySecs ?? 0,
+        leaseLimitMs: leaseLimitMs.value,
       }),
 );
 
@@ -1281,14 +1288,14 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
   if (runBudget.value.exceedsLease) {
     const message = t("synthetics.validation.runBudgetExceeded", {
       worstCase: formatBudgetDuration(runBudget.value.worstCaseMs),
-      limit: formatBudgetDuration(JOB_LEASE_MS),
+      limit: formatBudgetDuration(leaseLimitMs.value),
       combos: runBudget.value.combos,
       attempts: runBudget.value.attempts,
       perAttempt: formatBudgetDuration(runBudget.value.perAttemptMs),
     });
     validationErrors.value = {
       retries: t("synthetics.validation.runBudgetRetriesHint", {
-        limit: formatBudgetDuration(JOB_LEASE_MS),
+        limit: formatBudgetDuration(leaseLimitMs.value),
       }),
       browserDevices: message,
     };

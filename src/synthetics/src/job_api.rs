@@ -2479,26 +2479,63 @@ async fn bound_holder_check(
     }
     let agent_leased = row.lease_issuer.as_deref() != Some(LeaseIssuer::Dispatcher.as_str())
         && matches!(caller, JobCaller::Probe { .. });
-    match agent_id {
-        // With agent_id the whole binding holds: claimer, lease token (checked equal at bind),
-        // a running job and a live lease. Only an old agent without agent_id skips it.
-        Some(id)
-            if agent_leased
-                && (row.claimed_by.as_deref() != Some(id)
-                    || !leased
-                    || row.status != 1
-                    || row.lease_expires_at.is_none_or(|t| t <= now)) =>
-        {
-            Err(AttemptError::NotHolder("the agent does not hold this job").into())
-        }
-        None if agent_leased && row.claimed_by.is_some() => {
+    let Some(id) = agent_id.filter(|_| agent_leased) else {
+        if agent_id.is_none() && agent_leased && row.claimed_by.is_some() {
             log::warn!(
                 "[synthetics] resolve of job {} without agent_id is deprecated; update the agent",
                 row.id
             );
-            Ok(false)
         }
-        _ => Ok(false),
+        return Ok(false);
+    };
+    // A tokenless (legacy) lease has no per-job token, so the registered agent's token binds it.
+    let agent = if row.lease_token_sha256.is_none() {
+        synthetics_agents::get_cached(id)
+            .await
+            .map_err(|e| anyhow::anyhow!("agent lookup failed: {e}"))?
+    } else {
+        None
+    };
+    match recorded_holder_refusal(row, caller, id, leased, agent.as_ref(), now) {
+        Some(reason) => Err(AttemptError::NotHolder(reason).into()),
+        None => Ok(false),
+    }
+}
+
+/// Why `agent_id` may not resolve this agent-leased recorded job, or None. A lease that
+/// negotiated a per-job token needs it (checked equal at bind); a tokenless one needs the
+/// caller to use the registered agent's token at the job's org and location.
+fn recorded_holder_refusal(
+    row: &job_entity::Model,
+    caller: &JobCaller,
+    agent_id: &str,
+    leased: bool,
+    agent: Option<&synthetics_agents::SyntheticsAgentRecord>,
+    now: i64,
+) -> Option<&'static str> {
+    const NOT_HOLDER: &str = "the agent does not hold this job";
+    if row.claimed_by.as_deref() != Some(agent_id)
+        || row.status != 1
+        || row.lease_expires_at.is_none_or(|t| t <= now)
+    {
+        return Some(NOT_HOLDER);
+    }
+    if row.lease_token_sha256.is_some() {
+        return (!leased).then_some(NOT_HOLDER);
+    }
+    let JobCaller::Probe { token_id, .. } = caller else {
+        return Some(NOT_HOLDER);
+    };
+    match agent {
+        Some(agent)
+            if agent.org_id == row.org_id
+                && agent.location_id == row.location
+                && agent.token_id.is_some()
+                && agent.token_id.as_deref() == token_id.as_deref() =>
+        {
+            None
+        }
+        _ => Some(NOT_HOLDER),
     }
 }
 
@@ -6987,50 +7024,62 @@ mod script_tests {
             org: "o".into(),
             token_id: Some("t1".into()),
         };
-        // 81: a recorded job refuses an agent that does not hold the lease.
+        // 81: a recorded job refuses an agent that does not hold the lease. Without agent_id an
+        // old agent still resolves, and no agent lookup runs.
         let recorded = job_row(None, "agent-a");
-        let err = bound_holder_check(&recorded, &probe, Some("agent-b"), true, 0)
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            err.downcast_ref::<AttemptError>(),
-            Some(AttemptError::NotHolder(_))
-        ));
-        assert!(
-            bound_holder_check(&recorded, &probe, Some("agent-a"), true, 0)
-                .await
-                .is_ok()
-        );
-        // With agent_id, the holder's id alone is not enough: no lease token, a lapsed lease
-        // or a job no longer running is refused. Without agent_id an old agent still resolves.
-        let not_holder = |r: anyhow::Result<bool>| {
-            matches!(
-                r.unwrap_err().downcast_ref::<AttemptError>(),
-                Some(AttemptError::NotHolder(_))
-            )
-        };
-        assert!(not_holder(
-            bound_holder_check(&recorded, &probe, Some("agent-a"), false, 0).await
-        ));
-        let lapsed = job_entity::Model {
-            lease_expires_at: Some(10),
-            ..recorded.clone()
-        };
-        assert!(not_holder(
-            bound_holder_check(&lapsed, &probe, Some("agent-a"), true, 10).await
-        ));
-        let done = job_entity::Model {
-            status: 2,
-            ..recorded.clone()
-        };
-        assert!(not_holder(
-            bound_holder_check(&done, &probe, Some("agent-a"), true, 0).await
-        ));
         assert!(
             bound_holder_check(&recorded, &probe, None, false, 0)
                 .await
                 .is_ok()
         );
+        let agent = synthetics_agents::SyntheticsAgentRecord::new_registration(
+            "agent-a".into(),
+            "o".into(),
+            "loc".into(),
+            "a".into(),
+            None,
+            None,
+            Some("t1".into()),
+            0,
+        );
+        let refused = |row: &job_entity::Model, caller: &JobCaller, id: &str, leased, now| {
+            recorded_holder_refusal(row, caller, id, leased, Some(&agent), now).is_some()
+        };
+        // A released probe: agent_id, no lease token, on a tokenless lease. Its holder passes.
+        assert!(!refused(&recorded, &probe, "agent-a", false, 0));
+        // Another token of the org naming the holder is refused, as is another agent id.
+        let other = JobCaller::Probe {
+            org: "o".into(),
+            token_id: Some("t2".into()),
+        };
+        assert!(refused(&recorded, &other, "agent-a", false, 0));
+        assert!(refused(&recorded, &probe, "agent-b", false, 0));
+        assert!(recorded_holder_refusal(&recorded, &probe, "agent-a", false, None, 0).is_some());
+        let moved = synthetics_agents::SyntheticsAgentRecord {
+            location_id: "elsewhere".into(),
+            ..agent.clone()
+        };
+        assert!(
+            recorded_holder_refusal(&recorded, &probe, "agent-a", false, Some(&moved), 0).is_some()
+        );
+        // A lapsed lease or a job no longer running is refused.
+        let lapsed = job_entity::Model {
+            lease_expires_at: Some(10),
+            ..recorded.clone()
+        };
+        assert!(refused(&lapsed, &probe, "agent-a", false, 10));
+        let done = job_entity::Model {
+            status: 2,
+            ..recorded.clone()
+        };
+        assert!(refused(&done, &probe, "agent-a", false, 0));
+        // A lease that negotiated a per-job token needs it; the agent token alone is not enough.
+        let tokened = job_entity::Model {
+            lease_token_sha256: Some("h".into()),
+            ..recorded.clone()
+        };
+        assert!(refused(&tokened, &probe, "agent-a", false, 0));
+        assert!(!refused(&tokened, &other, "agent-a", true, 0));
         // 22: with the flag off, a queued script job is never handed out.
         let script = job_row(
             Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST),

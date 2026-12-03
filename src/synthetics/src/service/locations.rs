@@ -116,6 +116,8 @@ pub struct ScriptsInfo {
     pub enabled: bool,
     pub can_author: bool,
     pub runner_version: String,
+    /// `ZO_SYNTHETICS_JOB_LEASE_MAX_SECS`: the lease ceiling save checks the run budget against.
+    pub job_lease_max_secs: i64,
 }
 
 impl Default for ScriptsInfo {
@@ -124,6 +126,7 @@ impl Default for ScriptsInfo {
             enabled: !cfg!(feature = "cloud") && infra::table::synthetics_jobs::scripts_available(),
             can_author: false,
             runner_version: config::meta::synthetics_script::PLAYWRIGHT_RUNNER_VERSION.to_string(),
+            job_lease_max_secs: config::get_config().synthetics.job_lease_max_secs,
         }
     }
 }
@@ -919,6 +922,15 @@ async fn private_location_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The form checks the run budget against this ceiling, so it must be the configured one.
+    #[test]
+    fn scripts_info_carries_the_lease_ceiling() {
+        assert_eq!(
+            ScriptsInfo::default().job_lease_max_secs,
+            config::get_config().synthetics.job_lease_max_secs
+        );
+    }
 
     #[test]
     fn label_only_update_preserves_disabled() {

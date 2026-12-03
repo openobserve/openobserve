@@ -125,3 +125,19 @@ describe("computeScriptRunBudget", () => {
     expect(b.exceedsLease).toBe(true);
   });
 });
+
+describe("the server's lease ceiling", () => {
+  const input = { combos: 2, retries: 1, waitBeforeRetrySecs: 5, journeyBudgetMs: 300_000 };
+
+  it("passes a script that fits a raised ceiling and blocks it at the default", () => {
+    expect(computeScriptRunBudget(input).worstCaseMs).toBe(1_430_000);
+    expect(computeScriptRunBudget(input).exceedsLease).toBe(true);
+    expect(computeScriptRunBudget({ ...input, leaseLimitMs: 1_800_000 }).exceedsLease).toBe(false);
+  });
+
+  it("applies the same ceiling to a recorded check", () => {
+    const recorded = { combos: 4, retries: 2, waitBeforeRetrySecs: 0, journeyBudgetMs: 120_000 };
+    expect(computeRunBudget(recorded).exceedsLease).toBe(true);
+    expect(computeRunBudget({ ...recorded, leaseLimitMs: 1_800_000 }).exceedsLease).toBe(false);
+  });
+});

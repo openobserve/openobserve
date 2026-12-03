@@ -628,6 +628,8 @@ export interface SyntheticsScriptsInfo {
   can_author: boolean;
   /** Playwright version of the current probe release. */
   runner_version: string;
+  /** The server's lease ceiling for one job; absent on an older server. */
+  job_lease_max_secs?: number;
 }
 
 /** `config.script` of a Playwright script check. */
