@@ -257,7 +257,7 @@ describe("AssistantLauncher", () => {
     expect(open.mock.calls[0][0]).toMatchObject({ agent: "sre" });
   });
 
-  it("opens the composer's @ menu on Home and sends the picked stream as a chip, not as text", async () => {
+  describe("@ mentions", () => {
     const chip = {
       id: "mention:stream:logs|ta_composer_logs",
       kind: "stream",
@@ -267,24 +267,126 @@ describe("AssistantLauncher", () => {
       provenance: "mention",
       sent: "whitelist",
     };
-    mentionPick.current = { id: chip.id, kind: "stream", label: chip.label, chip };
-    const { wrapper } = setupOn({});
-    await flushPromises();
-    await input(wrapper).setValue("@ta_comp");
-    await flushPromises();
-    expect(wrapper.get('[data-test="assistant-mention-panel"]').attributes("data-query")).toBe(
-      "ta_comp",
-    );
-    await input(wrapper).trigger("keydown", { key: "Enter" });
-    await flushPromises();
-    expect(open).not.toHaveBeenCalled();
-    expect(wrapper.find('[data-test="assistant-mention-panel"]').exists()).toBe(false);
-    expect(wrapper.findAll('[data-test="assistant-launcher-mention-chip"]')).toHaveLength(1);
-    expect((input(wrapper).element as HTMLTextAreaElement).value).toBe("");
-    await input(wrapper).setValue("count errors");
-    await input(wrapper).trigger("keydown", { key: "Enter" });
-    expect(open.mock.calls[0][0].payload).toMatchObject({ text: "count errors", chips: [chip] });
-    expect(wrapper.findAll('[data-test="assistant-launcher-mention-chip"]')).toHaveLength(0);
+    const field = (wrapper: ReturnType<typeof setup>["wrapper"]) =>
+      input(wrapper).element as HTMLTextAreaElement;
+
+    async function picked(text = "count errors in @ta_comp") {
+      mentionPick.current = { id: chip.id, kind: "stream", label: chip.label, chip };
+      const ctx = setupOn({});
+      await flushPromises();
+      field(ctx.wrapper).focus();
+      await input(ctx.wrapper).setValue(text);
+      await flushPromises();
+      await input(ctx.wrapper).trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      return ctx;
+    }
+
+    it("opens the composer's @ menu on Home and puts the picked stream in the text as a token", async () => {
+      const { wrapper } = await picked();
+      expect(open).not.toHaveBeenCalled();
+      expect(wrapper.find('[data-test="assistant-mention-panel"]').exists()).toBe(false);
+      expect(field(wrapper).value).toBe("count errors in @ta_composer_logs ");
+      expect(field(wrapper).selectionStart).toBe(34);
+      expect(
+        wrapper.findAll('[data-test="assistant-mention-token"]').map((token) => token.text()),
+      ).toEqual(["@ta_composer_logs"]);
+      expect(wrapper.find('[data-test="assistant-launcher-chip-row"]').exists()).toBe(false);
+      await input(wrapper).setValue("count errors in @ta_composer_logs today");
+      await input(wrapper).trigger("keydown", { key: "Enter" });
+      expect(open.mock.calls[0][0].payload).toMatchObject({
+        text: "count errors in @ta_composer_logs today",
+        chips: [chip],
+      });
+    });
+
+    it("removes the whole token and its chip on Backspace right after it", async () => {
+      const { wrapper } = await picked("@ta_comp");
+      field(wrapper).setSelectionRange(17, 17);
+      await input(wrapper).trigger("keydown", { key: "Backspace" });
+      expect([field(wrapper).selectionStart, field(wrapper).selectionEnd]).toEqual([0, 17]);
+      // jsdom runs no default key action, so the browser's delete of the selection is done here.
+      field(wrapper).setRangeText("");
+      await input(wrapper).trigger("input");
+      await flushPromises();
+      expect(field(wrapper).value).toBe(" ");
+      expect(wrapper.get('[data-test="assistant-launcher-status"]').text()).toBe(
+        "ta_composer_logs removed from context",
+      );
+      await input(wrapper).setValue("count errors");
+      await input(wrapper).trigger("keydown", { key: "Enter" });
+      expect(open.mock.calls[0][0].payload).toMatchObject({ text: "count errors", chips: [] });
+    });
+
+    it("unstages the chip when typing inside the token, keeping the characters as text", async () => {
+      const { wrapper } = await picked();
+      await input(wrapper).setValue("count errors in @ta_compXoser_logs ");
+      await flushPromises();
+      expect(wrapper.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
+      await input(wrapper).trigger("keydown", { key: "Enter" });
+      expect(open.mock.calls[0][0].payload).toMatchObject({
+        text: "count errors in @ta_compXoser_logs",
+        chips: [],
+      });
+    });
+
+    it("keeps images in the row and draws no chip for a mention", async () => {
+      const { wrapper } = await picked();
+      wrapper
+        .findComponent(OFile)
+        .vm.$emit("change", [new File([new Uint8Array(4)], "shot.png", { type: "image/png" })]);
+      await vi.waitFor(() =>
+        expect(wrapper.findAll('[data-test="assistant-launcher-image-chip"]')).toHaveLength(1),
+      );
+      expect(wrapper.findAll('[data-test="assistant-launcher-mention-chip"]')).toHaveLength(0);
+      expect(wrapper.find('[data-test="assistant-context-more"]').exists()).toBe(false);
+    });
+
+    it("keeps a staged chip whose label a query spelled when the pick only shares its prefix", async () => {
+      const longer = { ...chip, id: `${chip.id}_v2`, label: raw("ta_composer_logs_v2") };
+      mentionPick.current = { id: longer.id, kind: "stream", label: longer.label, chip: longer };
+      const { wrapper } = setupOn({});
+      await flushPromises();
+      // A starter's chip arrives without a token of its own.
+      (
+        wrapper.vm as unknown as { fill(prompt: string, agent?: string, chips?: unknown[]): void }
+      ).fill("look at", undefined, [chip]);
+      await flushPromises();
+      await input(wrapper).setValue("look at @");
+      await flushPromises();
+      await input(wrapper).setValue("look at @ta_composer_logs");
+      await flushPromises();
+      await input(wrapper).trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      expect(field(wrapper).value).toBe("look at @ta_composer_logs_v2 ");
+      await input(wrapper).trigger("keydown", { key: "Enter" });
+      expect(open.mock.calls[0][0].payload).toMatchObject({ chips: [chip, longer] });
+    });
+
+    it("keeps the menu shut on a picked token, but open for a query that spells its label", async () => {
+      const { wrapper } = await picked();
+      await input(wrapper).setValue("count errors in @ta_composer_logs");
+      await flushPromises();
+      expect(wrapper.find('[data-test="assistant-mention-panel"]').exists()).toBe(false);
+      await input(wrapper).setValue("count errors in @ta_composer_logs and @");
+      await flushPromises();
+      expect(wrapper.find('[data-test="assistant-mention-panel"]').exists()).toBe(true);
+      await input(wrapper).setValue("count errors in @ta_composer_logs and @ta_composer_logs");
+      await flushPromises();
+      expect(wrapper.get('[data-test="assistant-mention-panel"]').attributes("data-query")).toBe(
+        "ta_composer_logs",
+      );
+    });
+
+    it("judges an IME composition only at its end, never on an interim string", async () => {
+      const { wrapper } = await picked();
+      await input(wrapper).trigger("compositionstart");
+      await input(wrapper).setValue("count errors in @ta_");
+      await input(wrapper).setValue("count errors in @ta_composer_logs ");
+      await input(wrapper).trigger("compositionend");
+      await input(wrapper).trigger("keydown", { key: "Enter" });
+      expect(open.mock.calls[0][0].payload).toMatchObject({ chips: [chip] });
+    });
   });
 
   it("keeps an unmatched @query as text and lists context only in the @ menu", async () => {
@@ -734,7 +836,7 @@ describe("AssistantLauncher", () => {
       await input(wrapper).setValue("@check");
       await flushPromises();
       await input(wrapper).trigger("keydown", { key: "Enter" });
-      await input(wrapper).setValue("why 5xx?");
+      await input(wrapper).setValue("@checkout why 5xx?");
       await input(wrapper).trigger("keydown", { key: "Enter" });
       expect(open).toHaveBeenCalledTimes(1);
       expect(open).toHaveBeenCalledWith({
@@ -744,7 +846,7 @@ describe("AssistantLauncher", () => {
         intent: "send",
         thread: "new",
         container: "full",
-        payload: { text: "why 5xx?", chips: [chip] },
+        payload: { text: "@checkout why 5xx?", chips: [chip] },
       });
     });
 
