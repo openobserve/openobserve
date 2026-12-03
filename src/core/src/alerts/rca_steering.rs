@@ -346,7 +346,11 @@ impl SteerDeps for LiveDeps {
         body: &SteerRelay,
     ) -> SteerRelayResult {
         match get_agent_client() {
-            Some(client) => client.steer_session(session_id, org_id, auth, body).await,
+            Some(client) => {
+                client
+                    .steer_session(session_id, org_id, auth, body, None)
+                    .await
+            }
             None => SteerRelayResult::Unreachable,
         }
     }

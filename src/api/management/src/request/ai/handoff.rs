@@ -102,7 +102,7 @@ impl Summary<'_> {
         let request = summary_request(transcript, self.org_id);
         let headers = trace_headers(&trace_id);
         let call =
-            client.query_with_headers(HANDOFF_AGENT_TYPE, request, self.auth, Some(&headers));
+            client.query_with_headers(HANDOFF_AGENT_TYPE, request, self.auth, Some(&headers), None);
         let reply = match tokio::time::timeout(SUMMARY_TIMEOUT, call).await {
             Ok(Ok(reply)) => reply,
             Ok(Err(e)) => {
@@ -185,7 +185,7 @@ pub async fn handoff_summary(
         Ok(owner) => owner,
         Err(e) => return admit_error_response(e),
     };
-    let auth = openobserve_core::auth::extract_auth_str_from_headers(in_req.headers()).await;
+    let auth = openobserve_core::auth::forwardable_auth_from_headers(in_req.headers()).await;
     let req = match read_request(in_req).await {
         Ok(req) => req,
         Err(resp) => return resp,

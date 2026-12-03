@@ -1372,6 +1372,15 @@ fn declines(body: &[u8]) -> bool {
         .is_ok_and(|body| body.get("approved") == Some(&Value::Bool(false)))
 }
 
+/// The caller's email as the auth middleware stamped it on `user_id`, replacing any client value.
+#[cfg(any(feature = "enterprise", test))]
+fn authenticated_email(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get("user_id")
+        .and_then(|v| v.to_str().ok())
+        .filter(|email| !email.is_empty())
+}
+
 /// The body o2-ai gets: `org_id` is the authorized path org, `approved` true only for JSON `true`.
 #[cfg(any(feature = "enterprise", test))]
 fn bind_confirm_body_to_org(body: &[u8], org_id: &str, caller: &str) -> Option<Value> {
@@ -3383,11 +3392,7 @@ pub async fn confirm_action(
         // Extract user auth from headers to pass to the agent
         let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
 
-        let caller = parts
-            .headers
-            .get("user_id")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default();
+        let caller = authenticated_email(&parts.headers).unwrap_or_default();
         let deciding = deciding_card(&body_bytes, &session_id);
         if let Some(id) = &deciding
             && !super::grants::claim_decision(&org_id, id).await
@@ -3409,7 +3414,12 @@ pub async fn confirm_action(
         // The client routes the confirm to the replica holding the paused turn.
         let sent = tokio::time::timeout(
             CONFIRM_RELAY_TIMEOUT,
-            client.confirm_action(&session_id, forward_bytes, &auth_str),
+            client.confirm_action(
+                &session_id,
+                forward_bytes,
+                &auth_str,
+                authenticated_email(&parts.headers),
+            ),
         )
         .await;
         match sent {
@@ -3623,9 +3633,15 @@ pub async fn steer(
             // o2-ai refuses it if another turn started before the relay reached it.
             turn_id: Some(turn_id),
         };
-        let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
         let result = client
-            .steer_session(&session_id, &org_id, &auth, &relay)
+            .steer_session(
+                &session_id,
+                &org_id,
+                &auth,
+                &relay,
+                authenticated_email(&parts.headers),
+            )
             .await;
         steer_response(relay.steer_id, result)
     }
@@ -3867,7 +3883,13 @@ async fn chat_turn(
         };
 
         return match client
-            .query_with_headers(agent_type, query_req, &auth_str, headers_to_forward)
+            .query_with_headers(
+                agent_type,
+                query_req,
+                &auth_str,
+                headers_to_forward,
+                authenticated_email(&parts.headers),
+            )
             .await
         {
             Ok(response) => {
@@ -4466,6 +4488,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
             request: query_req,
             auth_header: auth,
             forward_headers,
+            caller_email: Some(user_id.clone()).filter(|email| !email.is_empty()),
             client,
             store,
             lease,
@@ -4643,7 +4666,13 @@ async fn direct_turn(turn: StreamTurn) -> Response {
     }
     // The upstream accepts before headers or usage go out, so startup errors keep statuses.
     let response = match client
-        .query_stream_with_headers(agent_type, query, &auth, forward_headers.as_ref())
+        .query_stream_with_headers(
+            agent_type,
+            query,
+            &auth,
+            forward_headers.as_ref(),
+            Some(user_id.as_str()).filter(|email| !email.is_empty()),
+        )
         .await
     {
         Ok(response) => response,
@@ -4891,7 +4920,7 @@ fn cancel_signed_out_upstream(
     let (client, org_id) = (client.clone(), org_id.to_string());
     let (session_id, auth) = (session_id.to_string(), auth.to_string());
     tokio::spawn(async move {
-        let asked = client.cancel_session(&session_id, &org_id, &auth, CancelBy::SignedOut);
+        let asked = client.cancel_session(&session_id, &org_id, &auth, CancelBy::SignedOut, None);
         match tokio::time::timeout(UPSTREAM_CANCEL_WAIT, asked).await {
             Ok(Ok(resp)) if resp.status().is_success() => {}
             Ok(Ok(resp)) => log::warn!(
@@ -7137,6 +7166,38 @@ mod tests {
                 String::from_utf8_lossy(body)
             );
         }
+    }
+
+    #[test]
+    fn the_caller_email_comes_only_from_the_authenticated_user_id() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-o2-caller-email", "mallory@evil.io".parse().unwrap());
+        assert_eq!(authenticated_email(&headers), None);
+        headers.insert("user_id", "".parse().unwrap());
+        assert_eq!(authenticated_email(&headers), None);
+        headers.insert("user_id", "alice@acme.io".parse().unwrap());
+        assert_eq!(authenticated_email(&headers), Some("alice@acme.io"));
+
+        let source = include_str!("chat.rs");
+        let production = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
+        assert!(!production.contains("x-o2-caller-email"));
+        assert!(!production.contains("CALLER_EMAIL_HEADER"));
+    }
+
+    #[test]
+    fn every_relay_to_o2_ai_forwards_the_native_session_bearer() {
+        // `forwardable_auth_table` (core auth.rs) proves this form is `Bearer o2sess_<id>`.
+        let source = include_str!("chat.rs");
+        let production = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
+        assert!(!production.contains("extract_auth_str_from_headers"));
+        let handoff = include_str!("handoff.rs");
+        let handoff = &handoff[..handoff.find("#[cfg(test)]\nmod tests").unwrap()];
+        assert!(!handoff.contains("extract_auth_str_from_headers"));
+        assert!(handoff.contains("forwardable_auth_from_headers(in_req.headers())"));
+        let start = production.find("pub async fn steer(").unwrap();
+        let steer = &production[start..start + production[start..].find("\n}\n").unwrap()];
+        assert!(steer.contains("forwardable_auth_from_headers(&parts.headers)"));
+        assert!(steer.contains("authenticated_email(&parts.headers)"));
     }
 
     #[cfg(feature = "enterprise")]

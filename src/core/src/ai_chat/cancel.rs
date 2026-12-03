@@ -58,7 +58,7 @@ pub async fn cancel_chat_turn(
             );
             let task = tokio::spawn(async move {
                 client
-                    .cancel_session(&session_id, &org_id, &auth, CancelBy::User)
+                    .cancel_session(&session_id, &org_id, &auth, CancelBy::User, None)
                     .await
             });
             Some(tokio::time::timeout(UPSTREAM_CANCEL_WAIT, task).await)
