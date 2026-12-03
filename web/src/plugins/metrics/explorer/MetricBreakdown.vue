@@ -157,7 +157,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-for="value in heatmapValues"
               :key="value"
               class="rounded-default flex h-44 flex-col border"
-              :class="value === selectedValue ? 'border-primary' : 'border-transparent'"
+              :class="value === selectedValue ? 'border-text-secondary' : 'border-transparent'"
               :data-selected="value === selectedValue"
               :data-test="`metrics-breakdown-heatmap-${value}`"
             >
@@ -421,7 +421,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <MetricChartTile
             v-for="label in labels"
             :key="label"
-            class="hover:border-primary h-56 cursor-pointer"
+            class="hover:border-border-control h-56 cursor-pointer"
             parent-reports-failures
             :retry-token="retryToken"
             @busy="(on: boolean) => onTileBusy(label, on)"

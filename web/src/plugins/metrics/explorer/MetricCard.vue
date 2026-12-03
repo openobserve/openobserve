@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div
     ref="root"
-    class="group border-border-default rounded-default hover:border-primary focus-within:border-primary relative flex h-full flex-col overflow-hidden border"
+    class="group border-border-default rounded-default hover:border-border-control focus-within:border-border-control relative flex h-full flex-col overflow-hidden border"
     role="group"
     :aria-label="
       t('metrics.explorer.card.ariaLabel', {
