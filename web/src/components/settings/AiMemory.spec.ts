@@ -310,6 +310,18 @@ describe("AiMemory page", () => {
     expect(w.find('[data-test="ai-memory-pending-drawer"]').exists()).toBe(false);
   });
 
+  it("says No matches under a search and clears it from the empty state", async () => {
+    setup();
+    const w = await mountPage();
+    await w.get('[data-test="ai-memory-notes-search"] input').setValue("no-such-memory");
+    await flushPromises();
+    const empty = w.getComponent(OEmptyState);
+    expect(empty.props("filtered")).toBe(true);
+    empty.vm.$emit("action", "clear-filters");
+    await flushPromises();
+    expect(w.findAll('[data-test="row"]')).toHaveLength(2);
+  });
+
   it("hides the header button when nothing is pending", async () => {
     setup();
     vi.mocked(aiMemory.pending).mockResolvedValue({ data: { pending: [] } } as any);

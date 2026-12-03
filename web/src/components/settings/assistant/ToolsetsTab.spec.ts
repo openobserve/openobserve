@@ -88,7 +88,7 @@ async function settle() {
 async function mountTab(rows: unknown[] = ROWS, zoConfig: Record<string, unknown> = {}) {
   vi.mocked(aiToolsets.list).mockResolvedValue({ data: { toolsets: rows } } as never);
   const h = settingsHarness(zoConfig);
-  await h.router.push("/settings/assistant/toolsets");
+  await h.router.push("/settings/ai_toolsets");
   const w = mount(ToolsetsTab, { global: { plugins: h.plugins }, attachTo: document.body });
   await settle();
   // OTable holds its loading state for a moment, so the rows land a few ticks after the data.
@@ -265,7 +265,7 @@ describe("ToolsetsTab", () => {
       data: { toolsets: [row], can_create: false },
     } as never);
     const h = settingsHarness({});
-    await h.router.push("/settings/assistant/toolsets");
+    await h.router.push("/settings/ai_toolsets");
     const w = mount(ToolsetsTab, { global: { plugins: h.plugins }, attachTo: document.body });
     wrapper = w;
     await settle();
@@ -285,7 +285,7 @@ describe("ToolsetsTab", () => {
         }) as never,
     );
     const h = settingsHarness({});
-    await h.router.push("/settings/assistant/toolsets?action=edit&id=1");
+    await h.router.push("/settings/ai_toolsets?action=edit&id=1");
     const w = mount(ToolsetsTab, { global: { plugins: h.plugins }, attachTo: document.body });
     wrapper = w;
     await settle();
@@ -307,7 +307,7 @@ describe("ToolsetsTab", () => {
       data: { toolsets: ROWS, can_create: false },
     } as never);
     const h = settingsHarness({});
-    await h.router.push("/settings/assistant/toolsets?action=add&kind=mcp");
+    await h.router.push("/settings/ai_toolsets?action=add&kind=mcp");
     const w = mount(ToolsetsTab, { global: { plugins: h.plugins }, attachTo: document.body });
     wrapper = w;
     await settle();
@@ -385,7 +385,7 @@ describe("ToolsetsTab", () => {
       data: { ...ROWS[0], data: { url: "https://x", headers: { Authorization: "***" } } },
     } as never);
     const h = settingsHarness();
-    await h.router.push("/settings/assistant/toolsets?action=edit&id=1");
+    await h.router.push("/settings/ai_toolsets?action=edit&id=1");
     const w = (wrapper = mount(ToolsetsTab, {
       global: { plugins: h.plugins },
       attachTo: document.body,

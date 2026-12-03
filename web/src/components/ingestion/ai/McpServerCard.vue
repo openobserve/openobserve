@@ -56,6 +56,7 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import { aiToolsetsState } from "@/utils/enterpriseFeatures";
 import SetupCardRenderer from "@/components/ingestion/setupCard/SetupCardRenderer.vue";
 import type { RichCardContent } from "@/components/ingestion/setupCard/types";
 
@@ -71,6 +72,10 @@ const { generate, generating, error: genError, credential } = useMcpCredential()
 const assistantName = useAssistantName();
 const deepLinkNoteId = useId();
 const { locked: mcpLocked, lockedReason: mcpLockedReason } = useLicenseLock("mcp");
+// Pure Cloud builds register no AI Toolsets page, so the path is named without a link there.
+const toolsetsLinked = computed(
+  () => router.hasRoute("aiToolsets") && aiToolsetsState(store.state.zoConfig) !== "hidden",
+);
 
 const endpoint = computed(() => `${props.subs.url}/api/${props.subs.org}/mcp`);
 
@@ -663,15 +668,16 @@ const openSkillsRepo = () => {
           <template #product>{{ assistantName.product }}</template>
           <template #link>
             <router-link
+              v-if="toolsetsLinked"
               class="text-text-link hover:text-text-link-hover underline"
               data-test="mcp-server-assistant-toolsets-link"
               :to="{
-                name: 'assistantSettings',
-                params: { tab: 'toolsets' },
+                name: 'aiToolsets',
                 query: { org_identifier: store.state.selectedOrganization?.identifier },
               }"
-              >{{ t("assistant.mcp.toolsetsPath", assistantName) }}</router-link
+              >{{ t("assistant.mcp.toolsetsPath") }}</router-link
             >
+            <template v-else>{{ t("assistant.mcp.toolsetsPath") }}</template>
           </template>
         </i18n-t>
         <OTabs v-model="selectedClient" dense>

@@ -281,6 +281,31 @@ describe("SettingsIndex", () => {
         expect(both("correlation_settings")?.licenseLocked).toBe(true);
       });
 
+      it.each(["ai_toolsets", "ai_memory"])(
+        "places %s in the assistant group, locked or hidden with either AI license",
+        (key) => {
+          expect(byKeyUnder({})(key)).toMatchObject({
+            visible: true,
+            locked: false,
+            licenseLocked: false,
+            group: "Assistant",
+          });
+          for (const feature of ["ai_toolsets", "ai_assistant"]) {
+            expect(byKeyUnder({ features: { [feature]: "locked" } })(key)).toMatchObject({
+              visible: true,
+              licenseLocked: true,
+            });
+            expect(byKeyUnder({ features: { [feature]: "hidden" } })(key)?.visible).toBe(false);
+          }
+        },
+      );
+
+      it("routes AI Toolsets and AI Memory to their own pages", () => {
+        const byKey = byKeyUnder({});
+        expect(byKey("ai_toolsets")?.to).toMatchObject({ name: "aiToolsets" });
+        expect(byKey("ai_memory")?.to).toMatchObject({ name: "aiMemory" });
+      });
+
       it("keeps Telephony visible and locked under a locked oncall license", () => {
         const byKey = byKeyUnder({ oncall_enabled: false, features: { oncall: "locked" } });
         expect(byKey("telephony")).toMatchObject({ visible: true, licenseLocked: true });
@@ -476,11 +501,20 @@ describe("SettingsIndex", () => {
       expect(pipelineItem?.visible).toBe(false);
     });
 
-    it("lists AI Toolsets and AI Memory only as assistant settings tabs, not as entries", () => {
+    it("lists AI Toolsets and AI Memory as entries, with no assistant settings page", () => {
       const keys = getAllItems(createWrapper()).map((i: any) => i.key);
-      expect(keys).not.toContain("ai_toolsets");
-      expect(keys).not.toContain("ai_memory");
-      expect(keys).toContain("assistant");
+      expect(keys).toContain("ai_toolsets");
+      expect(keys).toContain("ai_memory");
+      expect(keys).not.toContain("assistant");
+    });
+
+    it("hides AI Toolsets and AI Memory in a pure Cloud build", async () => {
+      const config = await import("@/aws-exports");
+      vi.mocked(config.default).isEnterprise = "false";
+      vi.mocked(config.default).isCloud = "true";
+      const items = getAllItems(createWrapper());
+      for (const key of ["ai_toolsets", "ai_memory"])
+        expect(items.find((i: any) => i.key === key)?.visible).toBe(false);
     });
 
     // Synthetics ships in OSS: the locations hub card stays visible on an OSS
