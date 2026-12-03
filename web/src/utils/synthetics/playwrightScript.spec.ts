@@ -40,8 +40,10 @@ import {
   signatureIsStale,
   SCRIPT_MAX_BYTES,
   validateScriptUpload,
+  withoutStaleSignature,
   type ScriptRowRaw,
 } from "./playwrightScript";
+import { buildCreateBrowserTestPayload, mapResponseToBrowserCheck } from "./buildPayload";
 
 function loc(over: Partial<SyntheticsLocation> & { id: string }): SyntheticsLocation {
   return {
@@ -333,5 +335,43 @@ describe("script signature state (AC 82)", () => {
     expect(signatureIsStale(next, resigned)).toBe(false);
     const unsigned = { ...signed, script: { ...signed.script!, signature: null } };
     expect(nextSignatureBaseline(next, unsigned)).toBeNull();
+  });
+});
+
+describe("saving an edited signed script (AC 82)", () => {
+  const saved = mapResponseToBrowserCheck({
+    id: "c1",
+    name: "Checkout",
+    type: "browser",
+    target: "https://shop.test",
+    locations: ["p1"],
+    config: {
+      runtime: "playwright-test",
+      script: {
+        filename: "a.spec.ts",
+        source: "test()",
+        grep: null,
+        env: ["SHOP_PASS"],
+        signature: "sig-1",
+        signed_revision: 3,
+      },
+    },
+  });
+  const scriptOf = (payload: Record<string, unknown>) => (payload.config as any).script;
+
+  it("sends neither signature nor revision once an edit broke the signature", () => {
+    const baseline = nextSignatureBaseline(null, saved);
+    const edited = { ...saved, script: { ...saved.script!, source: "test(1)" } };
+    const sent = scriptOf(buildCreateBrowserTestPayload(withoutStaleSignature(edited, baseline)));
+    expect(sent.source).toBe("test(1)");
+    expect(sent.signature).toBeNull();
+    expect(sent.signed_revision).toBeNull();
+  });
+
+  it("keeps both while the signed inputs are unchanged", () => {
+    const baseline = nextSignatureBaseline(null, saved);
+    const sent = scriptOf(buildCreateBrowserTestPayload(withoutStaleSignature(saved, baseline)));
+    expect(sent.signature).toBe("sig-1");
+    expect(sent.signed_revision).toBe(3);
   });
 });

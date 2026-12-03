@@ -239,6 +239,7 @@ impl Store {
             user_id: "user",
             role: "admin",
             authz: &AllowAll,
+            automated: false,
         };
         let binds = vec![SecretBindOption {
             secret_id: secret.id.clone(),
@@ -2247,6 +2248,7 @@ async fn a_child_save_reads_its_parents_bindings_in_one_statement() {
                 user_id: "user",
                 role: "admin",
                 authz: &AllowAll,
+                automated: false,
             };
             crate::service::update_synthetic_with_binds(
                 &store.org,

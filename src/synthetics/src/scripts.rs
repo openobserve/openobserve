@@ -329,10 +329,14 @@ pub async fn script_input_write_refusal<C: sea_orm::ConnectionTrait>(
     org: &str,
     names: &[&str],
     user: Option<&str>,
+    automated: bool,
 ) -> anyhow::Result<Option<&'static str>> {
     let inputs = infra::table::synthetics_checks::script_input_names(conn, org).await?;
     if !touches_script_input(&inputs, names) {
         return Ok(None);
+    }
+    if automated {
+        return Ok(Some(script::ERR_HUMAN_ONLY));
     }
     match user {
         Some(user) if script_author_allowed(org, user).await => Ok(None),
@@ -590,7 +594,7 @@ mod tests {
         let refusal = |names: &'static [&'static str], user: Option<&'static str>| {
             let db = &db;
             async move {
-                script_input_write_refusal(db, "o", names, user)
+                script_input_write_refusal(db, "o", names, user, false)
                     .await
                     .unwrap()
             }
@@ -604,5 +608,10 @@ mod tests {
             Some(script::ERR_NO_PERMISSION)
         );
         assert_eq!(refusal(&["OTHER"], None).await, None);
+        // An MCP or assistant caller is refused before Q1 is even asked.
+        let automated = script_input_write_refusal(&db, "o", &["SHOP_URL"], Some("a@x"), true)
+            .await
+            .unwrap();
+        assert_eq!(automated, Some(script::ERR_HUMAN_ONLY));
     }
 }

@@ -182,6 +182,7 @@ impl StrictAuthz {
             user_id,
             role,
             authz: self,
+            automated: false,
         }
     }
 }

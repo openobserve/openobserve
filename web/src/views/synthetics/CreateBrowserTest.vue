@@ -49,6 +49,7 @@ import {
   scriptEligibleLocations,
   signatureIsStale,
   validateScriptForSave,
+  withoutStaleSignature,
   type SignatureBaseline,
 } from "@/utils/synthetics/playwrightScript";
 import ScriptModeChoice, {
@@ -1306,9 +1307,7 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
   // The payload drops the template without a destination; read now, the user can edit during the save.
   const sentNullTemplate = !check.value.notifications?.destinations?.length;
   // The agent refuses every run of a broken signature, so the check does not keep it.
-  if (signatureStale.value && check.value.script) {
-    check.value = { ...check.value, script: { ...check.value.script, signature: null } };
-  }
+  check.value = withoutStaleSignature(check.value, signatureBaseline.value);
   try {
     const payload = {
       ...apiPayload.value,

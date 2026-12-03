@@ -2213,7 +2213,7 @@ pub(crate) async fn resolve_at(
     )
     .await?;
     let script_revision = if is_script {
-        let rev = script_policy(&synthetic, &bound.row.location).await?;
+        let rev = script_policy(&synthetic, &bound.row.location, check.env.as_deref()).await?;
         limit_script_env(&synthetic, &mut env_inject);
         Some(rev)
     } else {
@@ -2538,6 +2538,7 @@ pub(crate) async fn require_script_holder<C: ConnectionTrait>(
 async fn script_policy(
     synthetic: &Synthetic,
     location: &str,
+    job_env: Option<&str>,
 ) -> anyhow::Result<config::meta::synthetics_script::ScriptRevision> {
     use config::meta::synthetics_script as script;
     let refuse = |message: String| {
@@ -2561,7 +2562,8 @@ async fn script_policy(
     {
         return Err(refuse(e));
     }
-    if let Some(e) = crate::scripts::secret_access_refusal(synthetic, updated_by).await? {
+    let delivered = scoped_to_job_env(synthetic, job_env);
+    if let Some(e) = crate::scripts::secret_access_refusal(&delivered, updated_by).await? {
         return Err(refuse(e));
     }
     let source = script::script_of(&synthetic.config).unwrap_or_default();
@@ -2570,6 +2572,15 @@ async fn script_policy(
         updated_at: 0,
         sha256: script::source_sha256(&source.source),
     }))
+}
+
+/// The check as resolve delivers it: secrets come from the job's queued environment, which an
+/// edit after enqueue can have removed from the check.
+fn scoped_to_job_env(synthetic: &Synthetic, job_env: Option<&str>) -> Synthetic {
+    Synthetic {
+        environments: job_env.map(str::to_owned).into_iter().collect(),
+        ..synthetic.clone()
+    }
 }
 
 /// A script gets only the names in `script.env` and in target placeholders (design section 4.2).
@@ -7059,6 +7070,17 @@ mod script_tests {
             .collect();
         let names = secret_names_of(&check, &["SHOP_PASS".into(), "GONE".into()], &env);
         assert_eq!(names, vec!["LOCAL_SECRET", "SHOP_PASS"]);
+    }
+
+    // The GET check covers the environment the queued job delivers, not the check's current list.
+    #[test]
+    fn script_secrets_are_authorized_for_the_job_environment() {
+        let mut check = script_check("https://x", &["SHOP_PASS"]);
+        check.environments = vec!["stage".into()];
+        let delivered = scoped_to_job_env(&check, Some("prod"));
+        assert_eq!(delivered.environments, vec!["prod".to_string()]);
+        assert_eq!(delivered.config, check.config);
+        assert!(scoped_to_job_env(&check, None).environments.is_empty());
     }
 
     // Resolve reads script text as literal, as save does: only `env` stays in the ref check.

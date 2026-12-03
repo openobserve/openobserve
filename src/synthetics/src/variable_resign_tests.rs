@@ -129,6 +129,7 @@ impl Store {
             user_id: EDITOR,
             role: ROLE,
             authz: &AllowAll,
+            automated: false,
         };
         service::update_synthetic_with_binds(
             &self.org,
@@ -159,6 +160,7 @@ impl Store {
             user_id: EDITOR,
             role: ROLE,
             authz,
+            automated: false,
         };
         let (updated, request) = service::update_variable_with_actor(
             &self.org,

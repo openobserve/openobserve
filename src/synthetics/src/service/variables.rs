@@ -1405,16 +1405,7 @@ where
     C: ConnectionTrait + TransactionTrait,
     W: for<'t> Fn(&'t DatabaseTransaction, &'t &'a ()) -> WriteFuture<'t, T> + Sync,
 {
-    if let Some(refusal) = crate::scripts::script_input_write_refusal(
-        conn,
-        consumers.org,
-        consumers.names,
-        actor.map(|a| a.user_id),
-    )
-    .await?
-    {
-        anyhow::bail!(refusal);
-    }
+    let scripts_on = infra::table::synthetics_jobs::scripts_available();
     for _ in 0..2 {
         let ids = variable_consumer_ids(conn, consumers).await?;
         let required = required_variable_uses(conn, consumers.org, &ids).await?;
@@ -1428,11 +1419,14 @@ where
                 synthetics_dek(consumers.org).await?,
             ))
         };
-        let guard = SaveCompositionGuard::acquire(
-            consumers.org,
-            !ids.is_empty() || checks::store_latched(),
-        )
-        .await?;
+        let locked = write_needs_lock(!ids.is_empty(), checks::store_latched(), scripts_on);
+        let guard = SaveCompositionGuard::acquire(consumers.org, locked).await?;
+        // A script save holds the same lock, so it cannot add these names as inputs until this
+        // write commits; the check runs under the lock for that reason.
+        if let Err(e) = refuse_script_input_write(conn, consumers, actor).await {
+            guard.release().await;
+            return Err(e);
+        }
         let attempt =
             variable_write_attempt(conn, consumers, &checked, keys.as_ref(), actor, &write).await;
         guard.release().await;
@@ -1441,6 +1435,30 @@ where
         }
     }
     Err(variable_feeds_secret_consumer())
+}
+
+/// The org lock a variable write takes: for its consumers, a latched store, or script checks.
+fn write_needs_lock(has_consumers: bool, latched: bool, scripts_on: bool) -> bool {
+    has_consumers || latched || scripts_on
+}
+
+async fn refuse_script_input_write<C: ConnectionTrait>(
+    conn: &C,
+    consumers: &VariableConsumers<'_>,
+    actor: Option<CheckSaveActor<'_>>,
+) -> anyhow::Result<()> {
+    let refusal = crate::scripts::script_input_write_refusal(
+        conn,
+        consumers.org,
+        consumers.names,
+        actor.map(|a| a.user_id),
+        actor.is_some_and(|a| a.automated),
+    )
+    .await?;
+    match refusal {
+        Some(refusal) => anyhow::bail!(refusal),
+        None => Ok(()),
+    }
 }
 
 async fn variable_write_attempt<'a, C, T, W>(
@@ -4242,6 +4260,16 @@ mod tests {
 #[cfg(test)]
 mod script_tests {
     use super::*;
+
+    // A script save takes the org lock, so with scripts on every variable write takes it too and
+    // rechecks script inputs under it.
+    #[test]
+    fn variable_writes_share_the_script_save_lock() {
+        assert!(write_needs_lock(false, false, true));
+        assert!(write_needs_lock(true, false, false));
+        assert!(write_needs_lock(false, true, false));
+        assert!(!write_needs_lock(false, false, false));
+    }
 
     // Design section 4.2: a script check references only its target and `script.env`.
     #[test]

@@ -127,6 +127,15 @@ export function signatureIsStale(baseline: SignatureBaseline | null, check: Brow
   );
 }
 
+/** The check to save: a stale signature goes with its revision, as the server needs both or none. */
+export function withoutStaleSignature(
+  check: BrowserCheck,
+  baseline: SignatureBaseline | null,
+): BrowserCheck {
+  if (!check.script || !signatureIsStale(baseline, check)) return check;
+  return { ...check, script: { ...check.script, signature: null, signed_revision: null } };
+}
+
 /** UTF-8 size, because the server limit counts bytes, not characters. */
 export function scriptByteSize(source: string): number {
   return new TextEncoder().encode(source).length;

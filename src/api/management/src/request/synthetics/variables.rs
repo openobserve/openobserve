@@ -87,10 +87,11 @@ struct VariableWriter {
     authz: Option<StrictAuthz>,
     role: String,
     user_id: String,
+    automated: bool,
 }
 
 impl VariableWriter {
-    async fn of(org_id: &str, user_id: &str) -> Self {
+    async fn of(org_id: &str, user_id: &str, headers: &axum::http::HeaderMap) -> Self {
         let authz = super::caller_role(org_id, user_id)
             .await
             .map(|role| StrictAuthz { role });
@@ -102,13 +103,15 @@ impl VariableWriter {
             authz,
             role,
             user_id: user_id.to_owned(),
+            automated: super::scripts::is_automated(headers),
         }
     }
 
     fn actor(&self) -> Option<CheckSaveActor<'_>> {
-        self.authz
-            .as_ref()
-            .map(|authz| authz.actor(&self.user_id, &self.role))
+        self.authz.as_ref().map(|authz| CheckSaveActor {
+            automated: self.automated,
+            ..authz.actor(&self.user_id, &self.role)
+        })
     }
 }
 
@@ -197,7 +200,7 @@ pub async fn create_synthetics_variable(
     let created_by = user_email.user_id.clone();
     #[cfg(not(feature = "enterprise"))]
     let created_by = String::new();
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::create_variable_with_actor(
         &org_id,
         None,
@@ -254,7 +257,7 @@ pub async fn update_synthetics_variable(
     {
         return response;
     }
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::update_variable_with_actor(
         &org_id,
         None,
@@ -310,7 +313,7 @@ pub async fn delete_synthetics_variable(
     {
         return response;
     }
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::delete_variable_with_actor(
         &org_id,
         None,
@@ -568,7 +571,7 @@ pub async fn create_synthetics_environment_variable(
         Ok(None) => return MetaHttpResponse::not_found("environment not found"),
         Err(response) => return response,
     };
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::create_variable_with_actor(
         &org_id,
         Some(&record),
@@ -631,7 +634,7 @@ pub async fn update_synthetics_environment_variable(
         Ok(None) => return MetaHttpResponse::not_found("environment not found"),
         Err(response) => return response,
     };
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::update_variable_with_actor(
         &org_id,
         Some(&record),
@@ -693,7 +696,7 @@ pub async fn delete_synthetics_environment_variable(
         Ok(None) => return MetaHttpResponse::not_found("environment not found"),
         Err(response) => return response,
     };
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::delete_variable_with_actor(
         &org_id,
         Some(&record),
@@ -931,7 +934,7 @@ pub async fn promote_synthetic_variable(
         return response;
     }
 
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::promote_check_variable_with_actor(
         &org_id,
         &id,
@@ -1003,7 +1006,7 @@ pub async fn promote_environment_variable(
         }
     }
 
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::promote_to_global_with_actor(
         &org_id,
         &record,
@@ -1078,7 +1081,7 @@ pub async fn split_synthetics_variable(
         }
     }
 
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::split_to_environments_with_actor(
         &org_id,
         &id,

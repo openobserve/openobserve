@@ -63,6 +63,8 @@ pub struct CheckSaveActor<'a> {
     pub user_id: &'a str,
     pub role: &'a str,
     pub authz: &'a dyn SecretStoreAuthz,
+    /// An MCP or assistant request, which the handler sees from its headers.
+    pub automated: bool,
 }
 
 #[derive(Debug, Serialize, thiserror::Error)]
