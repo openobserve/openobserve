@@ -15,6 +15,7 @@
 
 interface Observed {
   callback: IntersectionObserverCallback;
+  options: IntersectionObserverInit;
   targets: Set<Element>;
 }
 
@@ -28,8 +29,8 @@ export function installFakeIntersectionObserver({ autoVisible = false } = {}) {
 
   class FakeIntersectionObserver {
     private entry: Observed;
-    constructor(callback: IntersectionObserverCallback) {
-      this.entry = { callback, targets: new Set() };
+    constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit = {}) {
+      this.entry = { callback, options, targets: new Set() };
       observers.add(this.entry);
     }
     observe(target: Element) {
@@ -50,9 +51,14 @@ export function installFakeIntersectionObserver({ autoVisible = false } = {}) {
   globalThis.IntersectionObserver = FakeIntersectionObserver as any;
 
   return {
-    setVisible(target: Element, isIntersecting: boolean) {
+    /** `only` narrows the notification to the observers whose options it accepts. */
+    setVisible(
+      target: Element,
+      isIntersecting: boolean,
+      only: (options: IntersectionObserverInit) => boolean = () => true,
+    ) {
       for (const entry of observers) {
-        if (entry.targets.has(target)) notify(entry, target, isIntersecting);
+        if (entry.targets.has(target) && only(entry.options)) notify(entry, target, isIntersecting);
       }
     },
     restore() {

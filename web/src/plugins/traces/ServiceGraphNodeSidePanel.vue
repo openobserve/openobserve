@@ -966,7 +966,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-else-if="metricsCorrelationLoaded"
               size="inline"
               icon="insights"
-              :title="t('traces.serviceGraphNodeSidePanel.noMetricsAvailable')"
+              :title="
+                metricsCorrelationNotice ?? t('traces.serviceGraphNodeSidePanel.noMetricsAvailable')
+              "
               hide-action
               class="py-16"
               data-test="service-graph-side-panel-metrics-empty"
@@ -1068,6 +1070,8 @@ import {
 import { buildWorkloadChipDimensions } from "@/composables/useMetricSubjectButtons";
 import { genAiAgentsQuery } from "@/services/gen-ai-agent-mapping.queries";
 import { queryClient } from "@/composables/query/queryClient";
+import { servicesListQuery } from "@/services/service_streams.queries";
+import { loadIdentityConfig } from "@/utils/identityConfig";
 import OAgentBadges from "@/components/shared/OAgentBadges.vue";
 import { normalizeSeverity } from "@/utils/sourceEventSeverity";
 import { serviceHealthFromErrorRate, serviceNodeErrorRate } from "@/utils/traces/serviceHealth";
@@ -1092,6 +1096,8 @@ const RenderDashboardCharts = defineAsyncComponent(
 );
 
 const OTable = defineAsyncComponent(() => import("@/lib/core/Table/OTable.vue"));
+
+class LatestSpanError extends Error {}
 
 // Agent-scoped behavior signals shown on agent nodes (enterprise). Async so the
 // enterprise chunk only loads when an agent node's Behavior tab is opened.
@@ -2266,6 +2272,7 @@ export default defineComponent({
       traceStreams: any[];
     } | null>(null);
     const metricsCorrelationLoaded = ref(false);
+    const metricsCorrelationNotice = ref<I18nText | null>(null);
 
     const fetchCorrelatedStreams = async (force = false) => {
       if (!props.selectedNode || correlationLocked.value) return;
@@ -2275,9 +2282,10 @@ export default defineComponent({
       correlationError.value = null;
 
       try {
-        const { data } = await correlateSelectedService();
+        const { data, notice } = await correlateSelectedService();
         if (!data) {
-          correlationError.value = t("traces.serviceGraphNodeSidePanel.noCorrelatedStreams");
+          correlationError.value =
+            notice ?? t("traces.serviceGraphNodeSidePanel.noCorrelatedStreams");
           correlationData.value = null;
           return;
         }
@@ -2312,7 +2320,6 @@ export default defineComponent({
       correlationError.value = null;
     });
 
-    // The latest span only enriches the metric chips, so a failed read degrades to no span.
     const fetchLatestSpan = async (): Promise<Record<string, any> | null> => {
       const streamName = props.streamFilter || "default";
       try {
@@ -2326,23 +2333,49 @@ export default defineComponent({
         });
         return rows[0] ?? null;
       } catch {
-        return null;
+        throw new LatestSpanError(t("traces.serviceGraphNodeSidePanel.latestSpanFailed"));
       }
     };
 
-    // Under service_optional the backend drops a bare service name, so send the latest span's
-    // dimensions. An inferred dependency's span is its caller's, so it keeps the bare name.
+    // Discovery stores names lowercased; with several rows the most recently seen wins.
+    const storedServiceLocation = async (
+      serviceName: string,
+    ): Promise<Record<string, string> | null> => {
+      const org = store.state.selectedOrganization.identifier;
+      const rows = await queryClient.fetchQuery(servicesListQuery(org));
+      const name = serviceName.trim().toLowerCase();
+      let latest: Record<string, any> | null = null;
+      for (const row of rows) {
+        if (row.service_name !== name) continue;
+        if (!latest || (row.last_seen ?? 0) > (latest.last_seen ?? 0)) latest = row;
+      }
+      const location = latest?.disambiguation ?? {};
+      return Object.keys(location).length ? { ...location } : null;
+    };
+
+    // Under service_optional the backend drops a bare service name, so send the latest span's location,
+    // else the stored row's. An inferred dependency's span is its caller's, so it keeps the bare name.
     const correlateSelectedService = async (checkData = false) => {
       const node = props.selectedNode;
       const serviceName = node?.name || node?.label || node?.id || "";
       const org = store.state.selectedOrganization.identifier;
       const base = { source_stream: props.streamFilter || "default", source_type: "traces" };
       const { startTime, endTime } = props.timeRange;
-      const [latestSpan] = await Promise.all([fetchLatestSpan(), loadOrgSemanticGroups()]);
-      const dataCheck = checkData
-        ? { check_data: true, start_time: startTime, end_time: endTime }
-        : {};
-      if (node?.service_type) {
+      const inferred = !!node?.service_type;
+      const [identityConfig] = await Promise.all([
+        loadIdentityConfig(org),
+        loadOrgSemanticGroups(),
+      ]);
+      const optional = identityConfig.service_optional === true;
+      // Only an instrumented service in a service_optional org takes its location from the span.
+      const latestSpan = await fetchLatestSpan().catch((err) => {
+        if (optional && !inferred) throw err;
+        return null;
+      });
+      if (inferred) {
+        const dataCheck = checkData
+          ? { check_data: true, start_time: startTime, end_time: endTime }
+          : {};
         const response = await correlateStreams(org, {
           ...base,
           ...dataCheck,
@@ -2350,13 +2383,20 @@ export default defineComponent({
         });
         return { data: response.data, latestSpan };
       }
-      const dimensions = {
-        ...extractSemanticDimensions(
-          { timestamp: 0, fields: latestSpan ?? {} },
+      let location: Record<string, string> | null = {};
+      if (latestSpan) {
+        location = extractSemanticDimensions(
+          { timestamp: 0, fields: latestSpan },
           orgSemanticGroups.value,
-        ),
-        service: serviceName,
-      };
+        );
+      } else if (optional) {
+        location = await storedServiceLocation(serviceName);
+      }
+      if (!location) {
+        const notice = t("traces.serviceGraphNodeSidePanel.serviceIdentityMissing");
+        return { data: null, latestSpan, notice };
+      }
+      const dimensions = { ...location, service: serviceName };
       const response = await correlateStreams(org, {
         ...base,
         available_dimensions: dimensions,
@@ -2377,11 +2417,12 @@ export default defineComponent({
       metricsCorrelationLoading.value = true;
       metricsCorrelationError.value = null;
       metricsCorrelationData.value = null;
+      metricsCorrelationNotice.value = null;
 
       try {
-        const { data, latestSpan } = await correlateSelectedService(true);
+        const { data, latestSpan, notice } = await correlateSelectedService(true);
         if (!data) {
-          metricsCorrelationData.value = null;
+          metricsCorrelationNotice.value = notice ?? null;
           return;
         }
 
@@ -3539,7 +3580,7 @@ export default defineComponent({
       let filterQuery = `${serviceNameField.value}='${serviceName}'`;
 
       try {
-        const { data } = await correlateSelectedService();
+        const { data, notice } = await correlateSelectedService();
         const logStreams = data?.related_streams?.logs || [];
         if (logStreams.length > 0) {
           const sourceStream = props.streamFilter || "default";
@@ -3558,15 +3599,16 @@ export default defineComponent({
         } else {
           toast({
             variant: "warning",
-            message: t("traces.noLogsAvailableForService"),
+            message: notice ?? t("traces.noLogsAvailableForService"),
           });
           return;
         }
-      } catch {
-        toast({
-          variant: "warning",
-          message: t("traces.noLogsAvailableForService"),
-        });
+      } catch (err) {
+        toast(
+          err instanceof LatestSpanError
+            ? { variant: "error", message: raw(err.message) }
+            : { variant: "warning", message: t("traces.noLogsAvailableForService") },
+        );
         return;
       }
 
@@ -3768,6 +3810,7 @@ export default defineComponent({
       metricsCorrelationError,
       metricsCorrelationData,
       metricsCorrelationLoaded,
+      metricsCorrelationNotice,
       fetchMetricsCorrelation,
       metricGroupResources,
       sortedOperationsTableRows,

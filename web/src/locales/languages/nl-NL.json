@@ -18726,6 +18726,8 @@
       "durationRange": "Duur: {start} – {end}",
       "statusError": "Status: Fout",
       "noCorrelatedStreams": "Geen gecorreleerde streams gevonden.",
+      "serviceIdentityMissing": "Geen span in het geselecteerde tijdsbereik en geen ontdekte locatie voor deze service, dus de gerelateerde gegevens kunnen niet worden gevonden.",
+      "latestSpanFailed": "Kan de nieuwste span van deze service niet lezen.",
       "enterpriseFeature": "Servicedetectie is een enterprise-functie.",
       "failedToLoadStreams": "Kan servicestreams niet laden.",
       "errors": "Fouten",

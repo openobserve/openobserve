@@ -18726,6 +18726,8 @@
       "durationRange": "Süre: {start} – {end}",
       "statusError": "Durum: Hata",
       "noCorrelatedStreams": "İlişkili akış bulunamadı.",
+      "serviceIdentityMissing": "Seçili zaman aralığında span yok ve bu hizmet için keşfedilmiş bir konum yok; bu nedenle ilgili verileri bulunamıyor.",
+      "latestSpanFailed": "Bu hizmetin en son spanı okunamadı.",
       "enterpriseFeature": "Hizmet Keşfi bir kurumsal özelliktir.",
       "failedToLoadStreams": "Hizmet akışları yüklenemedi.",
       "errors": "Hatalar",

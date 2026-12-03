@@ -15,7 +15,7 @@
 
 import { ref, type Ref } from "vue";
 
-import { stripProseClaimMarkers } from "@/components/ai-assistant/transcript/markdownCore";
+import { stripProseClaimMarkers } from "@/components/ai-assistant/transcript/claimMarkers";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
