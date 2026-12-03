@@ -15,7 +15,7 @@
 
 //! Window and next-run tests for scheduled pipelines with a delay (o2-enterprise#3553).
 
-use config::meta::alerts::FrequencyType;
+use config::{meta::alerts::FrequencyType, utils::time::hour_micros};
 
 use super::*;
 

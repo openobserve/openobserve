@@ -33,7 +33,7 @@ use config::{
     utils::{
         json,
         rand::get_rand_num_within,
-        time::{hour_micros, now_micros, second_micros},
+        time::{now_micros, second_micros},
     },
 };
 use cron::Schedule;
@@ -2445,20 +2445,6 @@ fn skipped_cron_timestamps(
     let (fires, next) = cron_fires_between(&cron, timezone, tz_offset, after, until)?;
     let skipped = fires.iter().map(|t| t.timestamp_micros()).collect();
     Some((skipped, next.timestamp_micros()))
-}
-
-/// Returns maximum considerable delay in microseconds - minimum of 1 hour or 20% of the frequency.
-fn _get_max_considerable_delay(frequency: i64) -> i64 {
-    // Calculate the maximum delay that can be considered for the alert evaluation.
-    // If the delay is more than this, the alert will be skipped.
-    // The maximum delay is the lowest of 1 hour or 20% of the frequency.
-    // E.g. if the frequency is 5 mins, the maximum delay is 1 min.
-    let frequency = second_micros(frequency);
-    let max_delay = hour_micros(1);
-    // limit.alert_considerable_delay is in percentage, convert into float
-    let considerable_delay = get_config().limit.alert_considerable_delay as f64 * 0.01;
-    let max_considerable_delay = (frequency as f64 * considerable_delay) as i64;
-    std::cmp::min(max_delay, max_considerable_delay)
 }
 
 /// Merge this attempt's successful destinations into the retry ledger
