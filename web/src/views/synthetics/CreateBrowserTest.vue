@@ -966,6 +966,8 @@ const hasUnsavedChanges = computed(() => {
 });
 
 function onConfigureUpdate(val: BrowserCheck) {
+  // A reader without Q1 sees a script check read-only; the server would refuse any change.
+  if (scriptReadOnly.value) return;
   check.value = val;
   isDirty.value = true;
 }
@@ -1012,7 +1014,8 @@ const browserDraft = useEditorDraft<BrowserTestDraft>({
   base: () => serverCheck,
   // The base is the check alone, not the draft's wrapper, so the draft's own redaction cannot run on it.
   redactBase: (base) => redactCheckDraftSecrets(base as BrowserCheck).data,
-  hasChanges: () => hasUnsavedChanges.value,
+  // Read-only: nothing to keep, so the leave dialog never offers a Save the server refuses.
+  hasChanges: () => !scriptReadOnly.value && hasUnsavedChanges.value,
   save: saveFromLeaveDialog,
   redact: (data) => {
     const redacted = redactCheckDraftSecrets(data.check, "/check");
@@ -2273,7 +2276,7 @@ function onClearResults() {
           :selected-ids="check.environments ?? []"
           :check-variables="check.variables ?? []"
           :globals="sharedGlobals"
-          :disabled="startControlsLocked"
+          :disabled="startControlsLocked || scriptReadOnly"
           @update:url="onConfigureUpdate({ ...check, url: $event })"
           @update:selected-ids="onConfigureUpdate({ ...check, environments: $event })"
         />

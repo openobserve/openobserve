@@ -906,6 +906,32 @@ describe("CreateBrowserTest", () => {
       );
     });
 
+    it("keeps the header URL and environments read-only on a script without Q1", async () => {
+      wrapper = await mountValidEdit();
+      const vm = wrapper.vm as any;
+      vm.check.script = {
+        filename: "a.spec.ts",
+        source: "test()",
+        grep: null,
+        env: [],
+        signature: null,
+        signed_revision: null,
+      };
+      vm.savedCheck = JSON.parse(JSON.stringify(vm.check));
+      await flushPromises();
+      expect(vm.scriptReadOnly).toBe(true);
+
+      const pill = wrapper.findComponent({ name: "JourneyStartPill" });
+      expect(pill.props("disabled")).toBe(true);
+      const url = vm.check.url;
+      pill.vm.$emit("update:url", "https://elsewhere.test");
+      pill.vm.$emit("update:selected-ids", ["env-x"]);
+      await flushPromises();
+      expect(vm.check.url).toBe(url);
+      expect(vm.check.environments ?? []).not.toContain("env-x");
+      expect(vm.hasUnsavedChanges).toBe(false);
+    });
+
     it("puts a target placeholder missing from the script env under the URL", async () => {
       wrapper = await mountValidEdit();
       const vm = wrapper.vm as any;
