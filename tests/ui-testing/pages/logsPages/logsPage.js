@@ -8082,7 +8082,8 @@ export class LogsPage {
             headers: getAuthHeaders(),
         });
         expect(response.ok(), await response.text()).toBe(true);
-        return this.parseUrlParams(JSON.parse(await response.text()));
+        // The API may answer with a path, so resolve it against the server.
+        return this.parseUrlParams(new URL(JSON.parse(await response.text()), process.env.ZO_BASE_URL).href);
     }
 
     /**
