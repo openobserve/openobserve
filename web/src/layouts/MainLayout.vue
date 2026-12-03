@@ -56,7 +56,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div class="flex shrink-0">
       <div
-        v-if="store.state.printMode !== true && !focusMode && !store.state.kioskMode"
+        v-if="
+          store.state.printMode !== true &&
+          !focusMode &&
+          !store.state.kioskMode &&
+          menuStyle !== 'classic'
+        "
         class="bg-surface-chrome-deeper flex h-10 w-40 shrink-0 items-center px-3.5 max-md:hidden"
         data-test="main-layout-logo"
       >
@@ -96,8 +101,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <div class="flex min-h-0 flex-1">
+      <ONavbar
+        v-if="
+          store.state.printMode !== true &&
+          !focusMode &&
+          !store.state.kioskMode &&
+          menuStyle === 'classic'
+        "
+        class="max-md:hidden"
+        :links-list="navLinks"
+        :flat="store.state.solutionMode === 'security'"
+        :loading="!menuReady"
+      />
       <OSidebar
-        v-if="store.state.printMode !== true && !focusMode && !store.state.kioskMode"
+        v-else-if="store.state.printMode !== true && !focusMode && !store.state.kioskMode"
         class="max-md:hidden"
         :links-list="navLinks"
         :flat="store.state.solutionMode === 'security'"
@@ -244,6 +261,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { configFullQuery } from "@/services/config.queries";
 import { orgSettingsQuery } from "@/services/organizations.queries";
 import OSidebar from "@/lib/core/Navbar/OSidebar.vue";
+import ONavbar from "@/lib/core/Navbar/ONavbar.vue";
+import { useMenuStyle } from "@/composables/useMenuStyle";
 import OSidebarLogo from "@/lib/core/Navbar/OSidebarLogo.vue";
 import { useRouteEnterFade } from "@/layouts/useRouteEnterFade";
 import { PAGE_ENTRANCE_KEY } from "@/lib/core/PageLayout/pageEntrance";
@@ -402,6 +421,7 @@ export default defineComponent({
     "keep-alive": KeepAlive,
     OAccessBoundary,
     OSidebar,
+    ONavbar,
     OSidebarLogo,
     "router-view": RouterView,
     SlackIcon,
@@ -497,6 +517,7 @@ export default defineComponent({
     const { t } = useI18nTyped();
     // Once, here: the mixin calls inject() and onMounted(), which outside setup() warn and do nothing.
     const layoutMixin = mainLayoutMixin.setup();
+    const { menuStyle } = useMenuStyle();
     const {
       enterClass: routeEnterClass,
       forgetKeptViews,
@@ -1917,6 +1938,7 @@ export default defineComponent({
       layoutMixin,
       router,
       store,
+      menuStyle,
       config,
       announcementBarRef,
       langList,
