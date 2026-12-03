@@ -1,6 +1,6 @@
 {
   "slack_firing": {
-    "text": "Nightly database upgrade started",
+    "text": "🔵 Nightly database upgrade started",
     "blocks": [
       {
         "type": "section",
@@ -66,7 +66,7 @@
     ]
   },
   "slack_resolved": {
-    "text": "Nightly database upgrade ended",
+    "text": "🟢 Nightly database upgrade ended",
     "blocks": [
       {
         "type": "section",
