@@ -315,6 +315,7 @@ pub async fn process_search_stream_request(
                                 trace_id: Some(trace_id.to_string()),
                             },
                             delegated: None,
+                            mobile: None,
                             fleet_id: None,
                             target: None,
                         })
@@ -425,6 +426,7 @@ pub async fn process_search_stream_request(
                                 trace_id: Some(trace_id.to_string()),
                             },
                             delegated: None,
+                            mobile: None,
                             fleet_id: None,
                             target: None,
                         })
@@ -498,6 +500,7 @@ pub async fn process_search_stream_request(
                                 trace_id: Some(trace_id.to_string()),
                             },
                             delegated: None,
+                            mobile: None,
                             fleet_id: None,
                             target: None,
                         })
@@ -562,6 +565,7 @@ pub async fn process_search_stream_request(
                                 trace_id: Some(trace_id.to_string()),
                             },
                             delegated: None,
+                            mobile: None,
                             fleet_id: None,
                             target: None,
                         })
@@ -630,6 +634,7 @@ pub async fn process_search_stream_request(
                             trace_id: Some(trace_id.to_string()),
                         },
                         delegated: None,
+                        mobile: None,
                         fleet_id: None,
                         target: None,
                     })
@@ -709,6 +714,7 @@ pub async fn process_search_stream_request(
                     trace_id: Some(trace_id.to_string()),
                 },
                 delegated: None,
+                mobile: None,
                 fleet_id: None,
                 target: None,
             })
@@ -1146,6 +1152,7 @@ pub async fn process_search_stream_request_multi(
                 trace_id: Some(trace_id.to_string()),
             },
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
         })

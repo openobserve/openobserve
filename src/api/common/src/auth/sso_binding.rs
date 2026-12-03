@@ -1945,6 +1945,7 @@ async fn audit_sign_in_change(email: &str, path: &str, detail: String) {
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: Some(detail),
     })

@@ -619,6 +619,17 @@ fn internal_error(context: &str, e: &impl std::fmt::Display) -> Response {
     .into_response()
 }
 
+/// Names what the call acted on for `audit_middleware` (A5-R3). [pure][no-fail]
+#[cfg(feature = "enterprise")]
+fn audit_target(mut res: Response, target: &str) -> Response {
+    res.extensions_mut()
+        .insert(o2_enterprise::enterprise::common::auditor::AuditTarget {
+            fleet_id: None,
+            target: target.to_string(),
+        });
+    res
+}
+
 /// A validation failure must not read as a server fault, or a typo looks like an outage.
 #[cfg(feature = "enterprise")]
 fn to_response(e: anyhow::Error) -> Response {

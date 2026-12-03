@@ -798,6 +798,7 @@ pub(crate) async fn audit_security_change(
         _timestamp: config::utils::time::now_micros(),
         protocol: auditor::Protocol::Http,
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
         response_meta: auditor::ResponseMeta {
