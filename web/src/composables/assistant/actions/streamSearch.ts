@@ -46,7 +46,6 @@ export function streamSearch(
     if (request.signal.aborted) return aborted();
     const hits: Record<string, unknown>[] = [];
     const hitsStep = createStreamingHits();
-    let aggregated = false;
     // A partitioned stream sends metadata per partition; Logs sums them the same way.
     const totals = { total: 0, took: 0, scan_size: 0, seen: false };
     let settled = false;
@@ -84,14 +83,12 @@ export function streamSearch(
         data: (_request: unknown, frame: StreamFrame) => {
           const results = frame.content?.results;
           if (settled || !isRecord(results) || !frame.type?.startsWith("search_response")) return;
-          // Under streaming_aggs each batch is the whole answer so far, and partition totals overlap.
-          if (hitsStep(frame) === "replace") {
-            aggregated = true;
-            hits.length = 0;
-          }
+          // Under streaming_aggs each batch and each total is the whole answer so far, as in Logs.
+          if (hitsStep(frame) === "replace") hits.length = 0;
           if (frame.type === "search_response_metadata") {
             totals.seen = true;
-            totals.total += numberOr(results.total, 0);
+            const total = numberOr(results.total, 0);
+            totals.total = frame.content?.streaming_aggs ? total : totals.total + total;
             totals.took += numberOr(results.took, 0);
             totals.scan_size += numberOr(results.scan_size, 0);
           }
@@ -105,8 +102,7 @@ export function streamSearch(
         },
         complete: () => {
           const { seen, ...sums } = totals;
-          const total = seen && !aggregated ? sums.total : hits.length;
-          finish(() => resolve({ hits, ...sums, total }));
+          finish(() => resolve({ hits, ...(seen ? sums : { total: hits.length }) }));
         },
       },
     );
