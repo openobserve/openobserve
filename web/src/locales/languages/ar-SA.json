@@ -22911,10 +22911,6 @@
     "openCalibrationDesc": "عرض عمليات التشغيل والنتائج التي يمكنك الوصول إليها",
     "protectedStreamInternal": "لا يمكن البحث عن السجلات الداخلية هنا",
     "protectedStreamInternalDesc": "يحتوي هذا التدفق على سجلات تحتفظ بها OpenObserve لاستخدامها الخاص، لذا يستبعدها البحث.",
-    "protectedStreamAutoResolve": "لا يمكن البحث عن تشغيلات AutoResolve هنا",
-    "protectedStreamAutoResolveDesc": "تظهر في صفحة تشغيلات AutoResolve، لمن لديهم إذن AutoResolve.",
-    "openAutoResolveRuns": "فتح تشغيلات AutoResolve",
-    "openAutoResolveRunsDesc": "اطّلع على التشغيلات وخططها والتغييرات التي أجرتها",
     "generic": "خطأ في الاستعلام",
     "genericDesc": "حدث خطأ أثناء معالجة استعلامك.",
     "configureResource": "تكوين التدفق",
@@ -22947,7 +22943,11 @@
       "notANumber": "{value} نص، لكن الحقل الذي يُقارن به يحتوي على أرقام. استخدم رقمًا بدون علامات اقتباس.",
       "functionArgs": "القيم المُمررة إلى {name} لا تطابق ما تقبله الدالة. تحقق من عدد القيم وأنواعها.",
       "notGrouped": "تم اختيار {name} دون تجميعه أو تلخيصه. أضفه إلى {groupBy} أو احذفه من الأعمدة المختارة."
-    }
+    },
+    "protectedStreamAutoResolve": "لا يمكن البحث عن تشغيلات AutoResolve هنا",
+    "protectedStreamAutoResolveDesc": "تظهر في صفحة تشغيلات AutoResolve، لمن لديهم إذن AutoResolve.",
+    "openAutoResolveRuns": "فتح تشغيلات AutoResolve",
+    "openAutoResolveRunsDesc": "اطّلع على التشغيلات وخططها والتغييرات التي أجرتها"
   },
   "dataAge": {
     "updated": "تم التحديث {time}",
@@ -35784,12 +35784,12 @@
       "connectionsLabel": "MCPs التي يمكن لهذا التشغيل استخدامها"
     },
     "connectionPicker": {
-      "whatIsMcp": "MCP هي مجموعة أدوات تربط AutoResolve بنظام، مثل عنقود أو مضيف شيفرة، لتتمكن من قراءته وإجراء تغييرات عليه.",
-      "docs": "كيف تعمل مجموعات الأدوات",
       "chooseOne": "اختر MCP واحدًا على الأقل.",
       "upTo": "بحد أقصى {mcps}",
       "noneYouCanUse": "لا توجد MCPs يمكنك استخدامها. اطلب من مسؤول الوصول في IAM › الأدوار.",
-      "noneYet": "لا تحتوي هذه المؤسسة على أي MCPs بعد. أضف واحدًا في الإعدادات › أدوات الذكاء الاصطناعي أولًا."
+      "noneYet": "لا تحتوي هذه المؤسسة على أي MCPs بعد. أضف واحدًا في الإعدادات › أدوات الذكاء الاصطناعي أولًا.",
+      "whatIsMcp": "MCP هي مجموعة أدوات تربط AutoResolve بنظام، مثل عنقود أو مضيف شيفرة، لتتمكن من قراءته وإجراء تغييرات عليه.",
+      "docs": "كيف تعمل مجموعات الأدوات"
     },
     "runs": {
       "regionNote": "تنتمي عمليات التشغيل و AutoResolves المحفوظة إلى المنطقة التي أُنشئت فيها.",
@@ -35926,7 +35926,6 @@
         "canApprove": "يمكنه الموافقة",
         "option": "الخيار",
         "approval": "الموافقة",
-        "declinedBy": "رفضه",
         "check": "الفحص",
         "outcome": "النتيجة",
         "notChosen": "لم يتم اختياره بعد",
@@ -35947,7 +35946,8 @@
         "checkDidNotRun": "لم يتم تشغيله",
         "notKnown": "غير معروف بعد",
         "evidenceNote": "يُحتفظ بكل استدعاء كدليل، مع وسائطه ونتيجته.",
-        "notInAutoResolve": "غير موجود في AutoResolve هذا: {mcps}"
+        "notInAutoResolve": "غير موجود في AutoResolve هذا: {mcps}",
+        "declinedBy": "رفضه"
       }
     },
     "approval": {
@@ -35963,8 +35963,6 @@
       "missingCapability": "لا يمكن لأي من MCPs الخاصة بهذا التشغيل تنفيذ ذلك: {capability}",
       "inFull": "{title} بالكامل",
       "changes": "الموافقة على التشغيلات تُجري {count} تغيير عبر {mcps}. | الموافقة على التشغيلات تُجري {count} تغييرات عبر {mcps}.",
-      "changesProduction": "يغيّر بيئة الإنتاج: {tools} عبر {mcps}",
-      "aiWritten": "مكتوب بواسطة الذكاء الاصطناعي. تحقق من الأدلة والاستدعاء الدقيق قبل الموافقة.",
       "canApprove": "المخوّلون بالموافقة: {names}",
       "lapsesAt": "ينتهي عند {time}",
       "lapsesOn": "ينتهي {time}",
@@ -35995,6 +35993,8 @@
       "correctPlan": "صحّح هذه الخطة",
       "partialFix": "إصلاح جزئي",
       "partialFixLeaves": "يترك دون إنجاز: {text}",
+      "changesProduction": "يغيّر بيئة الإنتاج: {tools} عبر {mcps}",
+      "aiWritten": "مكتوب بواسطة الذكاء الاصطناعي. تحقق من الأدلة والاستدعاء الدقيق قبل الموافقة.",
       "makesWorse": "يزيد الأمور سوءًا",
       "makesWorseExpected": "متوقع أن يزيد الأمور سوءًا: {text}"
     },
@@ -36442,11 +36442,11 @@
         "access": "مرحبًا، هل يمكنك أن تمنحني صلاحية الوصول إلى {product} في OpenObserve ({whereToGrant}، المحادثة) لمؤسسة {org}؟",
         "consent": "هل يمكنك تفعيل استخدام الذكاء الاصطناعي المدفوع لمؤسسة {org}؟ الفوترة › الاستخدام المدفوع: {link}",
         "credits": "هل يمكنك تفعيل استخدام الذكاء الاصطناعي المدفوع لمؤسسة {org}؟ الفوترة › الاستخدام المدفوع: {link}",
-        "enable": "Could you turn {product} on for {org}?",
+        "enable": "هل يمكنك تفعيل {product} لـ {org}؟",
         "share_read": "هل يمكنك أن تمنحني صلاحية مشاركة المحادثة ({whereToGrant}، مشاركة المحادثة) في {org}؟",
         "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}?",
-        "settings": "Could you change the {product} settings for {org}?"
+        "agent_access": "هل يمكنك السماح لي باستخدام {agent} في {product} لـ {org}؟",
+        "settings": "هل يمكنك تغيير إعدادات {product} لـ {org}؟"
       },
       "messageLabel": "الرسالة",
       "subject": {
@@ -37163,7 +37163,7 @@
       },
       "agent_not_permitted": {
         "title": "لا يمكن لدورك استخدام {agent}. لم يتم إرسال رسالتك.",
-        "body": "An admin can grant it.",
+        "body": "يمكن للمسؤول منحه.",
         "action": "اطلب من المسؤول"
       },
       "agent_unreachable": {
@@ -37324,7 +37324,7 @@
         "tooltip": "{product} جزء من OpenObserve Enterprise وCloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable.",
+        "body": "تبقى المحادثات السابقة قابلة للقراءة.",
         "title": "تم إيقاف {product} لهذه المؤسسة"
       },
       "tryAgain": "إعادة المحاولة",
@@ -37697,7 +37697,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "محظور بواسطة السياسة: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it.",
+      "deniedAdmin": "يمكن للمسؤول السماح بذلك.",
       "deniedPlain": "محظور بواسطة السياسة: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "عرض ما تغيّر",

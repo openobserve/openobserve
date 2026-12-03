@@ -22911,10 +22911,6 @@
     "openCalibrationDesc": "Ver as execuções e as constatações a que tem acesso",
     "protectedStreamInternal": "Os registos internos não podem ser pesquisados aqui",
     "protectedStreamInternalDesc": "Este stream contém registos que o OpenObserve mantém para uso próprio, pelo que a pesquisa o exclui.",
-    "protectedStreamAutoResolve": "As execuções do AutoResolve não podem ser pesquisadas aqui",
-    "protectedStreamAutoResolveDesc": "São apresentadas na página Execuções do AutoResolve, para pessoas com a permissão AutoResolve.",
-    "openAutoResolveRuns": "Abrir execuções do AutoResolve",
-    "openAutoResolveRunsDesc": "Ver as execuções, os respetivos planos e as alterações que fizeram",
     "generic": "Erro de consulta",
     "genericDesc": "Ocorreu um erro ao processar a sua consulta.",
     "configureResource": "Configurar stream",
@@ -22947,7 +22943,11 @@
       "notANumber": "{value} é texto, mas o campo com que é comparado contém números. Use um número sem aspas.",
       "functionArgs": "Os valores passados a {name} não correspondem ao que a função aceita. Verifique quantos valores aceita e os seus tipos.",
       "notGrouped": "{name} está selecionado sem ser agrupado nem agregado. Adicione-o a {groupBy} ou remova-o das colunas selecionadas."
-    }
+    },
+    "protectedStreamAutoResolve": "As execuções do AutoResolve não podem ser pesquisadas aqui",
+    "protectedStreamAutoResolveDesc": "São apresentadas na página Execuções do AutoResolve, para pessoas com a permissão AutoResolve.",
+    "openAutoResolveRuns": "Abrir execuções do AutoResolve",
+    "openAutoResolveRunsDesc": "Ver as execuções, os respetivos planos e as alterações que fizeram"
   },
   "dataAge": {
     "updated": "Atualizado {time}",
@@ -35784,12 +35784,12 @@
       "connectionsLabel": "MCPs que esta execução pode utilizar"
     },
     "connectionPicker": {
-      "whatIsMcp": "Um MCP é um conjunto de ferramentas que liga o AutoResolve a um sistema, como um cluster ou um serviço de alojamento de código, para que o possa ler e fazer alterações.",
-      "docs": "Como funcionam os conjuntos de ferramentas",
       "chooseOne": "Escolha pelo menos um MCP.",
       "upTo": "Até {mcps}",
       "noneYouCanUse": "Não há MCPs que possa utilizar. Peça acesso a um administrador em IAM › Funções.",
-      "noneYet": "Esta organização ainda não tem MCPs. Adicione um em Definições › Conjuntos de ferramentas de IA."
+      "noneYet": "Esta organização ainda não tem MCPs. Adicione um em Definições › Conjuntos de ferramentas de IA.",
+      "whatIsMcp": "Um MCP é um conjunto de ferramentas que liga o AutoResolve a um sistema, como um cluster ou um serviço de alojamento de código, para que o possa ler e fazer alterações.",
+      "docs": "Como funcionam os conjuntos de ferramentas"
     },
     "runs": {
       "regionNote": "As execuções e os AutoResolves guardados pertencem à região onde foram criados.",
@@ -35926,7 +35926,6 @@
         "canApprove": "Pode aprovar",
         "option": "Opção",
         "approval": "Aprovação",
-        "declinedBy": "Recusado por",
         "check": "Verificação",
         "outcome": "Resultado",
         "notChosen": "Ainda não escolhida",
@@ -35947,7 +35946,8 @@
         "checkDidNotRun": "Não foi executada",
         "notKnown": "Ainda não se sabe",
         "evidenceNote": "Todas as chamadas são mantidas como evidência, com os respetivos argumentos e resultado.",
-        "notInAutoResolve": "Não incluído neste AutoResolve: {mcps}"
+        "notInAutoResolve": "Não incluído neste AutoResolve: {mcps}",
+        "declinedBy": "Recusado por"
       }
     },
     "approval": {
@@ -35963,8 +35963,6 @@
       "missingCapability": "Nenhum dos MCPs desta execução consegue fazer isto: {capability}",
       "inFull": "{title} na íntegra",
       "changes": "A aprovar execuções, é feita {count} alteração através de {mcps}. | A aprovar execuções, são feitas {count} alterações através de {mcps}.",
-      "changesProduction": "Altera a produção: {tools} através de {mcps}",
-      "aiWritten": "Escrito por IA. Verifique as evidências e a chamada exata antes de aprovar.",
       "canApprove": "Podem aprovar: {names}",
       "lapsesAt": "Expira às {time}",
       "lapsesOn": "Expira em {time}",
@@ -35995,6 +35993,8 @@
       "correctPlan": "Corrigir este plano",
       "partialFix": "Correção parcial",
       "partialFixLeaves": "Deixa por fazer: {text}",
+      "changesProduction": "Altera a produção: {tools} através de {mcps}",
+      "aiWritten": "Escrito por IA. Verifique as evidências e a chamada exata antes de aprovar.",
       "makesWorse": "Piora as coisas",
       "makesWorseExpected": "Prevê-se que piore as coisas: {text}"
     },
@@ -36442,11 +36442,11 @@
         "access": "Olá, pode conceder-me acesso a {product} no OpenObserve ({whereToGrant}, Chat) para a organização {org}?",
         "consent": "Pode ativar a utilização paga de IA para {org}? Faturação › Utilização paga: {link}",
         "credits": "Pode ativar a utilização paga de IA para {org}? Faturação › Utilização paga: {link}",
-        "enable": "Could you turn {product} on for {org}?",
+        "enable": "Pode ativar o {product} para a {org}?",
         "share_read": "Pode conceder-me acesso à partilha de chats ({whereToGrant}, Partilha de chats) em {org}?",
         "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}?",
-        "settings": "Could you change the {product} settings for {org}?"
+        "agent_access": "Pode deixar-me usar {agent} no {product} para a {org}?",
+        "settings": "Pode alterar as definições do {product} para a {org}?"
       },
       "messageLabel": "Mensagem",
       "subject": {
@@ -37163,7 +37163,7 @@
       },
       "agent_not_permitted": {
         "title": "A sua função não pode utilizar {agent}. A sua mensagem não foi enviada.",
-        "body": "An admin can grant it.",
+        "body": "Um administrador pode conceder a permissão.",
         "action": "Peça a um administrador"
       },
       "agent_unreachable": {
@@ -37324,7 +37324,7 @@
         "tooltip": "{product} faz parte do OpenObserve Enterprise e Cloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable.",
+        "body": "As conversas anteriores continuam legíveis.",
         "title": "{product} está desativado para esta organização"
       },
       "tryAgain": "Tentar novamente",
@@ -37697,7 +37697,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "Bloqueado pela política: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it.",
+      "deniedAdmin": "Um administrador pode permitir.",
       "deniedPlain": "Bloqueado pela política: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "Ver o que mudou",

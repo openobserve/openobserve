@@ -36442,11 +36442,11 @@
         "access": "안녕하세요, 제게 {product} 접근 권한을 OpenObserve({whereToGrant}, 채팅)의 {org} 조직에 부여해 주실 수 있나요?",
         "consent": "{org}의 유료 AI 사용을 활성화해 주실 수 있나요? 요금 청구 › 유료 사용: {link}",
         "credits": "{org}의 유료 AI 사용을 활성화해 주실 수 있나요? 요금 청구 › 유료 사용: {link}",
-        "enable": "Could you turn {product} on for {org}?",
+        "enable": "{org}에서 {product}를 켜 주시겠어요?",
         "share_read": "채팅 공유 접근 권한({whereToGrant}, 채팅 공유)을 {org}에서 제게 부여해 주실 수 있나요?",
         "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}?",
-        "settings": "Could you change the {product} settings for {org}?"
+        "agent_access": "제가 {org}의 {product}에서 {agent}를 사용할 수 있게 해 주시겠어요?",
+        "settings": "{org}의 {product} 설정을 변경해 주시겠어요?"
       },
       "messageLabel": "메시지",
       "subject": {
@@ -37163,7 +37163,7 @@
       },
       "agent_not_permitted": {
         "title": "현재 역할로는 {agent}을(를) 사용할 수 없습니다. 메시지가 전송되지 않았습니다.",
-        "body": "An admin can grant it.",
+        "body": "관리자가 권한을 부여할 수 있습니다.",
         "action": "관리자에게 문의"
       },
       "agent_unreachable": {
@@ -37324,7 +37324,7 @@
         "tooltip": "{product}은(는) OpenObserve Enterprise 및 Cloud에 포함되어 있습니다"
       },
       "offForOrg": {
-        "body": "Past chats stay readable.",
+        "body": "지난 채팅은 계속 읽을 수 있습니다.",
         "title": "{product}이(가) 이 조직에서 꺼져 있습니다"
       },
       "tryAgain": "재시도",
@@ -37697,7 +37697,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "정책에 의해 차단됨: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it.",
+      "deniedAdmin": "관리자가 허용할 수 있습니다.",
       "deniedPlain": "정책에 의해 차단됨: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "변경 내용 보기",

@@ -36442,11 +36442,11 @@
         "access": "こんにちは、{product} へのアクセス権を OpenObserve ({whereToGrant}、チャット) で私に付与していただけますか（対象組織: {org}）？",
         "consent": "{org} の有料 AI 利用を有効にしていただけますか？請求 › 有料利用: {link}",
         "credits": "{org} の有料 AI 利用を有効にしていただけますか？請求 › 有料利用: {link}",
-        "enable": "Could you turn {product} on for {org}?",
+        "enable": "{org} で {product} を有効にしていただけますか？",
         "share_read": "チャット共有のアクセス権を私に付与していただけますか（{whereToGrant}、チャット共有、{org}）？",
         "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}?",
-        "settings": "Could you change the {product} settings for {org}?"
+        "agent_access": "{org} の {product} で {agent} を使用できるようにしていただけますか？",
+        "settings": "{org} の {product} 設定を変更していただけますか？"
       },
       "messageLabel": "メッセージ",
       "subject": {
@@ -37163,7 +37163,7 @@
       },
       "agent_not_permitted": {
         "title": "お使いのロールでは {agent} を使用できません。メッセージは送信されませんでした。",
-        "body": "An admin can grant it.",
+        "body": "管理者が付与できます。",
         "action": "管理者に問い合わせる"
       },
       "agent_unreachable": {
@@ -37324,7 +37324,7 @@
         "tooltip": "{product} は OpenObserve Enterprise および Cloud の一部です"
       },
       "offForOrg": {
-        "body": "Past chats stay readable.",
+        "body": "過去のチャットは引き続き閲覧できます。",
         "title": "{product} はこの組織では無効になっています"
       },
       "tryAgain": "再試行",
@@ -37697,7 +37697,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "ポリシーによりブロックされました: {tool}。{detail}",
-      "deniedAdmin": "An admin can allow it.",
+      "deniedAdmin": "管理者が許可できます。",
       "deniedPlain": "ポリシーによりブロックされました: {tool}。",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "変更内容を確認",

@@ -36442,11 +36442,11 @@
         "access": "Ciao, potresti concedermi l'accesso a {product} in OpenObserve ({whereToGrant}, Chat) per l'organizzazione {org}?",
         "consent": "Potresti abilitare l'utilizzo AI a pagamento per {org}? Fatturazione › Utilizzo a pagamento: {link}",
         "credits": "Potresti abilitare l'utilizzo AI a pagamento per {org}? Fatturazione › Utilizzo a pagamento: {link}",
-        "enable": "Could you turn {product} on for {org}?",
+        "enable": "Potresti attivare {product} per {org}?",
         "share_read": "Potresti concedermi l'accesso alla condivisione chat ({whereToGrant}, Condivisione chat) in {org}?",
         "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}?",
-        "settings": "Could you change the {product} settings for {org}?"
+        "agent_access": "Potresti consentirmi di usare {agent} in {product} per {org}?",
+        "settings": "Potresti modificare le impostazioni di {product} per {org}?"
       },
       "messageLabel": "Messaggio",
       "subject": {
@@ -37082,7 +37082,7 @@
       },
       "run_limit_member": {
         "action": "Mostra chat in esecuzione",
-        "title": "{n} chat sono in esecuzione. Il tuo messaggio non è stato inviato."
+        "title": "{n} chat in esecuzione. Il tuo messaggio non è stato inviato."
       },
       "run_limit_org": {
         "action": "Riprova",
@@ -37163,7 +37163,7 @@
       },
       "agent_not_permitted": {
         "title": "Il tuo ruolo non può usare {agent}. Il tuo messaggio non è stato inviato.",
-        "body": "An admin can grant it.",
+        "body": "Un amministratore può concederlo.",
         "action": "Chiedi a un amministratore"
       },
       "agent_unreachable": {
@@ -37324,7 +37324,7 @@
         "tooltip": "{product} fa parte di OpenObserve Enterprise e Cloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable.",
+        "body": "Le chat precedenti restano leggibili.",
         "title": "{product} è disattivato per questa organizzazione"
       },
       "tryAgain": "Riprova",
@@ -37697,7 +37697,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "Bloccato dalla policy: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it.",
+      "deniedAdmin": "Un amministratore può consentirlo.",
       "deniedPlain": "Bloccato dalla policy: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "Vedi cosa è cambiato",

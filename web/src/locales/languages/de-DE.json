@@ -36442,11 +36442,11 @@
         "access": "Hallo, könnten Sie mir {product}-Zugriff in OpenObserve ({whereToGrant}, Chat) für die Organisation {org} gewähren?",
         "consent": "Könnten Sie die kostenpflichtige KI-Nutzung für {org} aktivieren? Abrechnungen › Kostenpflichtige Nutzung: {link}",
         "credits": "Könnten Sie die kostenpflichtige KI-Nutzung für {org} aktivieren? Abrechnungen › Kostenpflichtige Nutzung: {link}",
-        "enable": "Could you turn {product} on for {org}?",
+        "enable": "Können Sie {product} für {org} aktivieren?",
         "share_read": "Könnten Sie mir Zugriff auf die Chat-Freigabe ({whereToGrant}, Chat-Freigabe) in {org} gewähren?",
         "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}?",
-        "settings": "Could you change the {product} settings for {org}?"
+        "agent_access": "Können Sie mir die Nutzung von {agent} in {product} für {org} erlauben?",
+        "settings": "Können Sie die Einstellungen von {product} für {org} ändern?"
       },
       "messageLabel": "Nachricht",
       "subject": {
@@ -37163,7 +37163,7 @@
       },
       "agent_not_permitted": {
         "title": "Ihre Rolle kann {agent} nicht verwenden. Ihre Nachricht wurde nicht gesendet.",
-        "body": "An admin can grant it.",
+        "body": "Ein Administrator kann dies gewähren.",
         "action": "Admin fragen"
       },
       "agent_unreachable": {
@@ -37324,7 +37324,7 @@
         "tooltip": "{product} ist Teil von OpenObserve Enterprise und Cloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable.",
+        "body": "Vergangene Chats bleiben lesbar.",
         "title": "{product} ist für diese Organisation deaktiviert"
       },
       "tryAgain": "Erneut versuchen",
@@ -37697,7 +37697,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "Durch Richtlinie blockiert: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it.",
+      "deniedAdmin": "Ein Administrator kann dies erlauben.",
       "deniedPlain": "Durch Richtlinie blockiert: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "Änderungen ansehen",
