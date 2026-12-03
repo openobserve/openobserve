@@ -36437,7 +36437,7 @@
       "changedSince": "เปลี่ยนแปลงตั้งแต่ขออนุมัติ",
       "recheckFailed": "ไม่สามารถตรวจสอบการเปลี่ยนแปลงได้ จึงไม่ได้เขียนข้อมูลใดๆ",
       "more": "การดำเนินการเพิ่มเติม",
-      "revokeFailed": "ไม่สามารถเพิกถอนได้ โปรดลองอีกครั้งจาก การตั้งค่า",
+      "revokeFailed": "ไม่สามารถเพิกถอนได้ โปรดลองอีกครั้ง",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "กำลังสร้าง {entity}",

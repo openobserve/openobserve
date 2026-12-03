@@ -36439,7 +36439,7 @@
       "changedSince": "Sorulduğundan beri değişti",
       "recheckFailed": "Değişiklikler denetlenemedi; bu nedenle hiçbir şey yazılmadı.",
       "more": "Diğer işlemler",
-      "revokeFailed": "Geri alınamadı. Ayarlar'dan tekrar deneyin.",
+      "revokeFailed": "Geri alınamadı. Tekrar deneyin.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "{entity} oluşturma",

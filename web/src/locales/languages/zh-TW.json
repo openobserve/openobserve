@@ -36434,7 +36434,7 @@
       "changedSince": "自詢問後已變更",
       "recheckFailed": "無法檢查變更，因此未寫入任何內容",
       "more": "更多動作",
-      "revokeFailed": "無法撤銷。請至管理重試。",
+      "revokeFailed": "無法撤銷。請重試。",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "建立 {entity}",

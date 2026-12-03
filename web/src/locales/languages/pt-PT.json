@@ -36439,7 +36439,7 @@
       "changedSince": "Alterado desde o pedido",
       "recheckFailed": "Não foi possível verificar alterações, por isso nada foi escrito",
       "more": "Mais ações",
-      "revokeFailed": "Não foi possível revogar. Tente novamente em Definições.",
+      "revokeFailed": "Não foi possível revogar. Tente novamente.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "criar {entity}",

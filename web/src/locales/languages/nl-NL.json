@@ -36439,7 +36439,7 @@
       "changedSince": "Gewijzigd sinds de aanvraag",
       "recheckFailed": "Kon niet controleren op wijzigingen, dus er is niets geschreven",
       "more": "Meer acties",
-      "revokeFailed": "Kon niet intrekken. Probeer het opnieuw via Instellingen.",
+      "revokeFailed": "Kon niet intrekken. Probeer het opnieuw.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "het aanmaken van {entity}",

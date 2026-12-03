@@ -36439,7 +36439,7 @@
       "changedSince": "依頼後に変更あり",
       "recheckFailed": "変更を確認できなかったため、何も書き込まれませんでした",
       "more": "その他のアクション",
-      "revokeFailed": "取り消せませんでした。設定から再試行してください。",
+      "revokeFailed": "取り消せませんでした。再試行してください。",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "{entity} の作成",
