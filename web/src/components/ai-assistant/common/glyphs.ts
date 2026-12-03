@@ -23,7 +23,7 @@ export const assistantGlyph = {
   agentInvestigator: "target",
   agentQueryBuilder: "auto-fix-high",
   handoff: "arrow-forward",
-  explain: "auto-awesome",
+  explain: "assistant-spark",
   troubleshoot: "build",
   addToChat: "add-comment",
   helper: "auto-fix-high",
