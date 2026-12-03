@@ -725,6 +725,17 @@
   --color-input-border-focus: var(--color-border-control);
   --color-input-focus-glow: color-mix(in srgb, var(--color-text-secondary) 18%, transparent);
 }
+/* Classic rail: resting icons use the heading ink, so they read darker than the secondary label grey; the active tile keeps its accent. */
+:root:not(.dark) [data-o2-navbar] .nav-menu-item:not(.nav-menu-item--active) .icon-wrapper {
+  color: var(--color-text-heading);
+}
+/* A currentColor stroke thickens the thin 300-weight glyphs, so rail icons read bold and active matches resting. */
+:root:not(.dark) [data-o2-navbar] .icon-wrapper svg path[fill="currentColor"] {
+  stroke: currentColor;
+  /* eslint-disable-next-line local/no-hardcoded-px -- icon stroke width */
+  stroke-width: 1px;
+  stroke-linejoin: round;
+}
 /* The row fill stops 10px short of the panel's left edge, as it does on the right; the chevron then lines up with the group heading text. */
 :root .o-field-row {
   margin-inline-start: calc(0.625rem - var(--spacing-page-edge));

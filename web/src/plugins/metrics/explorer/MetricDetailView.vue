@@ -639,7 +639,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <MetricChartTile
                 v-for="row in related"
                 :key="row.name"
-                class="hover:border-primary h-56 cursor-pointer"
+                class="hover:border-border-control h-56 cursor-pointer"
                 :queries="row.chart.queries"
                 :chart-type="row.chart.chartType"
                 :unit="row.chart.unit"
