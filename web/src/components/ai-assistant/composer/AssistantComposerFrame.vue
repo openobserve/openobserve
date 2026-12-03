@@ -46,7 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :class="UNDERLAY_CLASS"
           data-test="assistant-composer-token-layer"
         >
-          <AssistantMentionText v-if="mentions.length" :text="underlayText" :labels="mentions" />
+          <AssistantMentionText v-if="mentions.length" :text="underlayText" :chips="mentions" />
         </div>
       </template>
       <template #footer>
@@ -57,6 +57,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
+import type { ContextChip } from "@/composables/assistant";
+
 export interface AssistantComposerFrameProps {
   modelValue: string;
   /** Mirrors the composer's state for styling and specs. */
@@ -69,8 +71,8 @@ export interface AssistantComposerFrameProps {
   inputAttrs?: Record<string, string | number | boolean | undefined>;
   /** The mic is live: the border turns the recording colour so nobody misses it. */
   listening?: boolean;
-  /** The staged mention chips' labels; each `@label` in the text draws as a token. */
-  mentions?: readonly string[];
+  /** The staged chips; each one's token in the text draws tinted behind it. */
+  mentions?: readonly ContextChip[];
 }
 
 export interface AssistantComposerFrameEmits {
@@ -93,8 +95,7 @@ const LISTENING_CLASS =
 
 const FIELD_CLASS = "px-1.5! py-0! my-1! min-h-6 max-h-36! text-sm leading-6! basis-auto!";
 
-// FIELD_CLASS's box, font and wrapping (`inset-y-1` is its `my-1`); scrolling like the field, it
-// takes the same scrollbar room past the row cap, so both wrap at one width.
+// Must mirror FIELD_CLASS's box, font and scrolling, or the tokens drift off their text.
 const UNDERLAY_CLASS =
   "pointer-events-none absolute inset-x-0 inset-y-1 overflow-y-auto px-1.5 py-0 text-sm leading-6 wrap-break-word whitespace-pre-wrap text-transparent";
 </script>

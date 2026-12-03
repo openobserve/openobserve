@@ -53,7 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :readonly="inertKind !== null"
         :placeholder="placeholder"
         :input-attrs="textboxAttrs"
-        :mentions="mentions"
+        :mentions="stagedChips"
         :tabindex="inertKind ? -1 : undefined"
         placeholder-tone="strong"
         data-test="assistant-composer"
@@ -269,12 +269,15 @@ import AssistantMentionMenu, {
 import AssistantAskAdminPopover from "@/components/ai-assistant/gate/AssistantAskAdminPopover.vue";
 import AssistantContextChip from "@/components/ai-assistant/context/AssistantContextChip.vue";
 import {
+  carryMentions,
   inlineMentionIds,
   insertMention,
-  lostMentions,
-  mentionLabels,
+  placeTokens,
+  recordLoss,
   selectTokenToDelete,
+  takeLoss,
   tokenAround,
+  type MentionLoss,
 } from "@/components/ai-assistant/context/mentionTokens";
 import { isCreditsRefusal } from "@/components/ai-assistant/turn/creditsRefusal";
 import {
@@ -407,8 +410,10 @@ const pasteOffer = ref<{ chipId: string; text: string; at: number } | null>(null
 const now = ref(Date.now());
 let emptyEnterSaid = false;
 let mentionTimer: ReturnType<typeof setTimeout> | null = null;
-// The draft as an IME composition began; its interim strings never unstage a mention, its end does.
-let composeBase: string | null = null;
+// The draft as an IME composition began; its interim strings only move tokens, its end may unstage one.
+let composeBase: { text: string; chips: ContextChip[] } | null = null;
+// Per chat, the edits that unstaged a mention, so an undo back to that text stages it again.
+const mentionLosses = new Map<Sid, MentionLoss[]>();
 let pointerDown = false;
 let cancelDeferredClose: (() => void) | null = null;
 let clearedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -439,7 +444,6 @@ const stagedChips = computed(() =>
   (composer.value?.chips ?? []).filter((chip) => chip.provenance !== "page"),
 );
 const attached = computed(() => stagedChips.value.length > 0 || images.value.length > 0);
-const mentions = computed(() => mentionLabels(stagedChips.value));
 const inlineIds = computed(() => inlineMentionIds(text.value, stagedChips.value));
 // The strip holds only what the user added: an image, or a staged chip other than the time or a token in the text.
 const chipsShown = computed(
@@ -1004,29 +1008,58 @@ function onInput(value: string): void {
   emptyEnterSaid = false;
   // Typing in the new chat ends the Undo offer, so Undo never replaces new work (U9).
   if (ui.value.cleared) composerUi(props.sid ?? id).cleared = null;
-  writeText(id, value);
+  writeText(id, value, el()?.selectionEnd);
   void nextTick(detectMention);
 }
 
-function writeText(id: Sid, value: string): void {
-  const before = store.state.sessions[id]?.composer.text ?? "";
-  store.setDraft(id, { text: value });
-  if (composeBase === null) unstageLost(id, before, value);
+// `caret` is where the edit ends; without it, repeated text can move a token onto its twin.
+function writeText(id: Sid, value: string, caret?: number): void {
+  const composer = store.state.sessions[id]?.composer;
+  const base = composeBase ?? { text: composer?.text ?? "", chips: composer?.chips ?? [] };
+  const lost = carryText(id, base, value, caret);
+  if (composeBase === null) settleMentions(id, base.text, value, lost);
 }
 
-// An edit that leaves no whole `@label` of a mention unstages its chip; the leftover characters stay as text.
-function unstageLost(id: Sid, before: string, after: string): void {
+// Never unstages: an IME's interim strings pass through here, and only the composition's end may drop a chip.
+function carryText(
+  id: Sid,
+  base: { text: string; chips: ContextChip[] },
+  value: string,
+  caret?: number,
+): ContextChip[] {
   const chips = store.state.sessions[id]?.composer.chips ?? [];
-  for (const chip of lostMentions(before, after, chips)) {
+  const carried = carryMentions(base.text, value, base.chips, caret);
+  const placed = placeTokens(chips, carried.at);
+  store.setDraft(id, placed === chips ? { text: value } : { text: value, chips: placed });
+  return carried.lost;
+}
+
+// A broken token unstages its chip, leaving its characters as text; an undo back to it stages the chip again.
+function settleMentions(id: Sid, before: string, after: string, lost: ContextChip[]): void {
+  const losses = mentionLosses.get(id) ?? [];
+  mentionLosses.set(id, losses);
+  const back = takeLoss(losses, after);
+  for (const chip of lost) {
     store.removeChip(id, chip.id);
     say(t("assistant.context.removed", { label: chip.label }));
-    trackAssistant("ai_context_changed", {
-      action: "remove",
-      kind: chip.kind,
-      count: 1,
-      bytes: chip.sizeBytes,
-    });
+    trackContext("remove", chip);
   }
+  recordLoss(losses, before, lost);
+  for (const chip of back) {
+    if (store.state.sessions[id]?.composer.chips.some((held) => held.id === chip.id)) continue;
+    if (!store.addChip(id, chip).ok) continue;
+    say(t("assistant.context.added", { label: chip.label }));
+    trackContext("add", chip);
+  }
+}
+
+function trackContext(action: "add" | "remove", chip: ContextChip): void {
+  trackAssistant("ai_context_changed", {
+    action,
+    kind: chip.kind,
+    count: 1,
+    bytes: chip.sizeBytes,
+  });
 }
 
 // `@` opens the menu only at a word boundary, so `ops@acme.com` stays text (CT-05 AC 7).
@@ -1034,9 +1067,8 @@ function detectMention(): void {
   const target = el();
   if (!target) return closeMention();
   const caret = target.selectionStart ?? 0;
-  // A caret inside a picked token, or at its end with no query open, is on the mention, not asking for one.
-  const picked = tokenAround(target.value, caret, mentions.value);
-  if (picked && (caret < picked.end || mentionAt.value === null)) return closeMention();
+  // A caret on a picked token is on the mention, not asking for one.
+  if (tokenAround(target.value, caret, stagedChips.value)) return closeMention();
   const before = target.value.slice(0, caret);
   const start = Math.max(before.lastIndexOf(" "), before.lastIndexOf("\n")) + 1;
   const token = before.slice(start);
@@ -1090,14 +1122,18 @@ function pickMention(option: MentionOption): void {
   const end = tokenEnd(text.value, at);
   // Only a caret inside the `@` token may edit; the pick replaces the whole token, never leaving its tail (V2, W1).
   if (text.value[at] !== "@" || caret <= at || caret > end) return;
+  const chip = option.chip && { ...option.chip, tokenAt: at };
+  const held = (chipId: string) =>
+    !!store.state.sessions[id]?.composer.chips.some((staged) => staged.id === chipId);
+  const fresh = !!chip && !held(chip.id);
   // A chip refused at the cap leaves the typed token in place, so the user loses neither.
-  if (!applyOption(id, option)) return;
-  // An agent has no chip, so its query just leaves the text.
-  const next = option.chip
-    ? insertMention(text.value, at, end, String(option.chip.label))
-    : { text: text.value.slice(0, at) + text.value.slice(end), caret: at };
-  // A pick only adds a token; the query it replaces may spell a staged label without being its token.
-  store.setDraft(id, { text: next.text });
+  if (!applyOption(id, chip ? { ...option, chip } : option)) return;
+  // Only a chip this pick staged owns a token; an agent, or an item already in context, just leaves.
+  const next =
+    chip && fresh && held(chip.id)
+      ? insertMention(text.value, at, end, String(chip.label))
+      : { text: text.value.slice(0, at) + text.value.slice(end), caret: at };
+  writeText(id, next.text, next.caret);
   void nextTick(() => focusInput(next.caret));
 }
 
@@ -1152,7 +1188,7 @@ function onKeydown(event: KeyboardEvent): void {
     return;
   }
   if (mentionAt.value !== null && mentionKey(event)) return;
-  if (!target || selectTokenToDelete(event, target, mentions.value)) return;
+  if (!target || selectTokenToDelete(event, target, stagedChips.value)) return;
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     return void trySend();
@@ -1589,10 +1625,12 @@ function onPlus(action: ComposerPlusAction): void {
 function startMention(): void {
   const id = ensureSid();
   if (!id || inertKind.value) return;
-  const at = el()?.selectionStart ?? text.value.length;
+  const caret = el()?.selectionStart ?? text.value.length;
+  // Inside a token, the `@` goes after it, so the token stays whole.
+  const at = tokenAround(text.value, caret, stagedChips.value)?.end ?? caret;
   const before = text.value.slice(0, at);
   const lead = before && !/\s$/.test(before) ? " " : "";
-  writeText(id, `${before}${lead}@${text.value.slice(at)}`);
+  writeText(id, `${before}${lead}@${text.value.slice(at)}`, at + lead.length + 1);
   void nextTick(() => {
     focusInput(at + lead.length + 1);
     detectMention();
@@ -1645,7 +1683,11 @@ function pasteInline(): void {
   if (!id || !offer) return;
   store.removeChip(id, offer.chipId);
   const at = Math.min(offer.at, text.value.length);
-  writeText(id, text.value.slice(0, at) + offer.text + text.value.slice(at));
+  writeText(
+    id,
+    text.value.slice(0, at) + offer.text + text.value.slice(at),
+    at + offer.text.length,
+  );
   void nextTick(() => focusInput(at + offer.text.length));
 }
 
@@ -1951,15 +1993,17 @@ onMounted(() => {
   };
   document.addEventListener("selectionchange", onSelection);
   const onCompositionStart = () => {
-    composeBase = text.value;
+    composeBase = { text: text.value, chips: composer.value?.chips ?? [] };
     voice.setComposing(true, field?.selectionStart ?? 0);
   };
   const onCompositionEnd = () => {
     voice.setComposing(false, field?.selectionStart ?? 0);
     const base = composeBase;
     composeBase = null;
-    if (base !== null && liveSid.value)
-      unstageLost(liveSid.value, base, field?.value ?? text.value);
+    const id = liveSid.value;
+    if (!base || !id) return;
+    const value = field?.value ?? text.value;
+    settleMentions(id, base.text, value, carryText(id, base, value, field?.selectionEnd));
   };
   field?.addEventListener("compositionstart", onCompositionStart);
   field?.addEventListener("compositionend", onCompositionEnd);

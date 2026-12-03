@@ -200,15 +200,16 @@ describe("AssistantContextTray", () => {
 
   it("leaves out a mention shown as a token in the text, from the row and from +N", async () => {
     const { store, sid, labels, wrapper } = await setup();
-    const mention = (id: string, label: string): ContextChip => ({
+    const mention = (id: string, label: string, tokenAt?: number): ContextChip => ({
       id,
       kind: "panel",
       label: raw(label),
       sizeBytes: label.length,
       provenance: "mention",
       sent: "whitelist",
+      ...(tokenAt !== undefined && { tokenAt }),
     });
-    store.addChip(sid, mention("m1", "Checkout"));
+    store.addChip(sid, mention("m1", "Checkout", 11));
     store.addChip(sid, mention("m2", "Payments"));
     store.addImage(sid, { data: "aGk=", mimeType: "image/png", filename: "shot.png", size: 2 });
     store.setDraft(sid, { text: "what is on @Checkout?" });
@@ -218,18 +219,20 @@ describe("AssistantContextTray", () => {
     expect(wrapper.find('[data-test="assistant-context-more"]').exists()).toBe(false);
   });
 
-  it("keeps a pill for a same-label mention that has no token of its own", async () => {
+  it("keeps a pill for a mention whose label is typed but that no pick placed there", async () => {
     const { store, sid, wrapper } = await setup();
-    const mention = (id: string, kind: ContextChip["kind"]): ContextChip => ({
+    const mention = (id: string, kind: ContextChip["kind"], tokenAt?: number): ContextChip => ({
       id,
       kind,
       label: raw("default"),
       sizeBytes: 7,
       provenance: "mention",
       sent: "whitelist",
+      ...(tokenAt !== undefined && { tokenAt }),
     });
-    store.addChip(sid, mention("logs", "stream"));
-    store.addChip(sid, mention("board", "panel"));
+    // A Home starter's stream chip has no token, so the same `@default` never hides its pill.
+    store.addChip(sid, mention("starter-stream-default", "stream"));
+    store.addChip(sid, mention("board", "panel", 11));
     store.setDraft(sid, { text: "what is on @default?" });
     await flushPromises();
     const kinds = () =>
@@ -237,7 +240,7 @@ describe("AssistantContextTray", () => {
     expect(kinds()).toEqual(["assistant-context-chip-stream"]);
     store.setDraft(sid, { text: "@default vs @default" });
     await flushPromises();
-    expect(kinds()).toEqual([]);
+    expect(kinds()).toEqual(["assistant-context-chip-stream", "assistant-context-chip-panel"]);
   });
 
   it("carries images as chips, removed like any other (U1)", async () => {

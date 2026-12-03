@@ -1068,13 +1068,13 @@ describe("inline mention tokens", () => {
     expect(layerTop).toBe(48);
   });
 
-  it("removes the whole token and its chip on Backspace right after it", async () => {
+  it("removes the whole token, the space the pick put after it and its chip on Backspace", async () => {
     const { textarea, store, sid, status } = await picked();
     field(textarea()).setSelectionRange(20, 20);
     await textarea().trigger("keydown", { key: "Backspace" });
-    expect([field(textarea()).selectionStart, field(textarea()).selectionEnd]).toEqual([11, 20]);
+    expect([field(textarea()).selectionStart, field(textarea()).selectionEnd]).toEqual([11, 21]);
     await nativeDelete(textarea());
-    expect(store.state.sessions[sid].composer.text).toBe("what is on  ");
+    expect(store.state.sessions[sid].composer.text).toBe("what is on ");
     expect(store.state.sessions[sid].composer.chips).toEqual([]);
     expect(status()).toBe("checkout removed from context");
   });
@@ -1083,10 +1083,99 @@ describe("inline mention tokens", () => {
     const { textarea, store, sid } = await picked("@che");
     field(textarea()).setSelectionRange(0, 0);
     await textarea().trigger("keydown", { key: "Delete" });
-    expect([field(textarea()).selectionStart, field(textarea()).selectionEnd]).toEqual([0, 9]);
+    expect([field(textarea()).selectionStart, field(textarea()).selectionEnd]).toEqual([0, 10]);
     await nativeDelete(textarea());
-    expect(store.state.sessions[sid].composer.text).toBe(" ");
+    expect(store.state.sessions[sid].composer.text).toBe("");
     expect(store.state.sessions[sid].composer.chips).toEqual([]);
+  });
+
+  it("stages the chip again when an undo brings its deleted token back", async () => {
+    const { textarea, store, sid, status, wrapper } = await picked();
+    field(textarea()).setSelectionRange(20, 20);
+    await textarea().trigger("keydown", { key: "Backspace" });
+    await nativeDelete(textarea());
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+    field(textarea()).value = "what is on @checkout ";
+    field(textarea()).setSelectionRange(11, 21);
+    await textarea().trigger("input");
+    await flushPromises();
+    const chips = store.state.sessions[sid].composer.chips;
+    expect(chips.map((c: ContextChip) => [c.label, c.tokenAt])).toEqual([["checkout", 11]]);
+    expect(status()).toBe("checkout added to context");
+    expect(wrapper.findAll('[data-test="assistant-mention-token"]')).toHaveLength(1);
+  });
+
+  it("deletes one character of an open query that spells a staged label", async () => {
+    const { textarea } = await picked();
+    await type(textarea(), "what is on @checkout and @checkout");
+    field(textarea()).setSelectionRange(34, 34);
+    await textarea().trigger("keydown", { key: "Backspace" });
+    expect([field(textarea()).selectionStart, field(textarea()).selectionEnd]).toEqual([34, 34]);
+  });
+
+  it("removes the chip whose token was deleted when two chips share a label", async () => {
+    const { textarea, store, sid } = setup();
+    const named = (id: string, kind: ContextChip["kind"], tokenAt: number): ContextChip => ({
+      id,
+      kind,
+      label: raw("default"),
+      sizeBytes: 7,
+      provenance: "mention",
+      sent: "whitelist",
+      tokenAt,
+    });
+    store.addChip(sid, named("logs", "stream", 0));
+    store.addChip(sid, named("board", "panel", 13));
+    store.setDraft(sid, { text: "@default and @default " });
+    await flushPromises();
+    field(textarea()).focus();
+    field(textarea()).setSelectionRange(21, 21);
+    await textarea().trigger("keydown", { key: "Backspace" });
+    await nativeDelete(textarea());
+    expect(store.state.sessions[sid].composer.text).toBe("@default and ");
+    expect(store.state.sessions[sid].composer.chips.map((c: ContextChip) => c.id)).toEqual([
+      "logs",
+    ]);
+  });
+
+  it("leaves no token for a pick of an item a door already put in context", async () => {
+    seedMentionGroups();
+    const { textarea, store, sid, wrapper } = setup();
+    const door: ContextChip = {
+      id: "door-stream",
+      kind: "stream",
+      label: raw("checkout"),
+      ref: {
+        type: "stream",
+        id: "checkout",
+        org: "default",
+        stream: "checkout",
+        streamType: "logs",
+      },
+      sizeBytes: 8,
+      provenance: "door",
+      sent: "whitelist",
+    };
+    store.addChip(sid, door);
+    field(textarea()).focus();
+    await type(textarea(), "what is on @che");
+    await textarea().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.text).toBe("what is on ");
+    expect(store.state.sessions[sid].composer.chips.map((c: ContextChip) => c.id)).toEqual([
+      "door-stream",
+    ]);
+    expect(wrapper.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
+  });
+
+  it("puts Add to context's @ after a token the caret sits inside, keeping the token whole", async () => {
+    const { textarea, store, sid, wrapper } = await picked();
+    field(textarea()).setSelectionRange(15, 15);
+    plus(wrapper, "context");
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.text).toBe("what is on @checkout @ ");
+    expect(store.state.sessions[sid].composer.chips).toHaveLength(1);
+    expect(field(textarea()).selectionStart).toBe(22);
   });
 
   it("unstages the chip when typing inside the token, keeping the characters as text", async () => {
@@ -1111,6 +1200,27 @@ describe("inline mention tokens", () => {
     await type(textarea(), "what is on @checkout and @checkout");
     expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
     expect(wrapper.findComponent({ name: "AssistantMentionMenu" }).props("query")).toBe("checkout");
+  });
+
+  it("never unstages a starter's chip when its label is typed and then edited", async () => {
+    const { textarea, store, sid, wrapper, status } = setup();
+    store.addChip(sid, {
+      id: "starter-stream-checkout",
+      kind: "stream",
+      label: raw("checkout"),
+      sizeBytes: 8,
+      provenance: "mention",
+      sent: "whitelist",
+    });
+    field(textarea()).focus();
+    await type(textarea(), "look at @checkout");
+    expect(wrapper.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
+    await type(textarea(), "look at @checkout_");
+    await type(textarea(), "look at @check");
+    expect(store.state.sessions[sid].composer.chips.map((c: ContextChip) => c.id)).toEqual([
+      "starter-stream-checkout",
+    ]);
+    expect(status()).not.toBe("checkout removed from context");
   });
 
   describe("a pick over a query that spells a staged label", () => {
