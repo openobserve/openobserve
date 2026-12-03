@@ -13775,6 +13775,8 @@
       "notifyOnRecoveryTemplateHint": "Ziele, die Ihre Vorlage wiederverwenden, müssen {'{'}alert_status{'}'} enthalten, sonst sieht die Wiederherstellungsnachricht wie ein neuer Alarm aus.",
       "recoveryDestinations": "Wiederherstellungsziel",
       "recoveryDestinationsTooltip": "Leer lassen, um die Wiederherstellung überall dort zu melden, wo der Alarm ausgelöst wurde. Wählen Sie hier Ziele, um sie stattdessen woandershin zu senden. PagerDuty, Opsgenie und ServiceNow schließen weiterhin das Ticket, das ihre eigene Auslösung geöffnet hat.",
+      "warningDestinations": "Warnziele",
+      "warningDestinationsTooltip": "Wohin Benachrichtigungen der Warnstufe gesendet werden. Leer lassen, um für jede Stufe die Hauptziele des Alarms zu verwenden. Benachrichtigungen der Stufe Kritisch verwenden immer die Hauptziele.",
       "recoveryResolvesIncident": "behebt den Vorfall",
       "recoveryClosesAlert": "schließt den Alarm",
       "recoveryChatMessage": "neue \"Behoben\"-Nachricht",

@@ -846,6 +846,7 @@ mod tests {
             pending_period_sec: 0,
             notify_on_recovery: None,
             recovery_destinations: None,
+            warning_destinations: None,
             keep_firing_for_seconds: None,
             suppress_repeats: None,
         }

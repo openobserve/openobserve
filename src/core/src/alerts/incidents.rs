@@ -908,12 +908,13 @@ fn extract_service_name_parallel(
 ///
 /// `base_destinations` (the current alert's destinations) are always included.
 /// Any additional destinations from other alerts in the incident are appended,
-/// deduplicated by name.
+/// deduplicated by name; each alert contributes its route for `level`.
 #[cfg(feature = "enterprise")]
 async fn collect_incident_destinations(
     org_id: &str,
     incident_id: &str,
     base_destinations: &[String],
+    level: Option<config::meta::alerts::level::AlertLevel>,
 ) -> Vec<String> {
     let mut seen: std::collections::HashSet<String> = base_destinations.iter().cloned().collect();
     let mut destinations: Vec<String> = base_destinations.to_vec();
@@ -934,7 +935,7 @@ async fn collect_incident_destinations(
         if let Some((_folder, other_alert)) =
             crate::db::alerts::alert::get_alert_from_cache(org_id, &ia.alert_id).await
         {
-            for dest in &other_alert.destinations {
+            for dest in other_alert.destinations_for_level(level) {
                 if seen.insert(dest.clone()) {
                     destinations.push(dest.clone());
                 }
@@ -966,7 +967,7 @@ async fn send_incident_notifications(
     let (own, others): (Vec<String>, Vec<String>) = dest_names
         .iter()
         .cloned()
-        .partition(|name| alert.destinations.contains(name));
+        .partition(|name| alert.destinations_for_level(level).contains(name));
     let alert_template = match alert.template.as_ref().filter(|n| !n.is_empty()) {
         Some(name) => crate::db::alerts::templates::get(&alert.org_id, name)
             .await
@@ -1279,7 +1280,7 @@ async fn send_incident_severity_notification(org_id: &str, incident_id: &str) {
     };
 
     let merged_destinations =
-        collect_incident_destinations(org_id, incident_id, &first_alert.destinations).await;
+        collect_incident_destinations(org_id, incident_id, &first_alert.destinations, None).await;
 
     send_incident_notifications(
         &first_alert,
@@ -1955,9 +1956,13 @@ async fn correlate_rows(
                     IncidentCorrelationOutcome::FiredAfterReopen { .. } => FIRED_AFTER_REOPEN_EVENT,
                     _ => "new_alert_correlated",
                 };
-                let merged_destinations =
-                    collect_incident_destinations(&alert.org_id, incident_id, &alert.destinations)
-                        .await;
+                let merged_destinations = collect_incident_destinations(
+                    &alert.org_id,
+                    incident_id,
+                    alert.destinations_for_level(eval_level),
+                    eval_level,
+                )
+                .await;
                 notify_attempted = !merged_destinations.is_empty();
                 notify_error = send_incident_notifications(
                     alert,
@@ -2074,7 +2079,7 @@ pub async fn open_manual_incident(
         outcome,
         IncidentCorrelationOutcome::ExistingAlertRepeated { .. }
     ) {
-        let destinations = collect_incident_destinations(org, &id, &[]).await;
+        let destinations = collect_incident_destinations(org, &id, &[], None).await;
         let send = IncidentSend {
             ctx: subject_notification_context(org, &request.title, now).await,
             dest_names: destinations,
@@ -2305,9 +2310,13 @@ async fn correlate_external_event_with(
                 IncidentCorrelationOutcome::FiredAfterReopen { .. } => FIRED_AFTER_REOPEN_EVENT,
                 _ => "new_alert_correlated",
             };
-            let merged_destinations =
-                collect_incident_destinations(org_id, incident_id, &subject.base_destinations)
-                    .await;
+            let merged_destinations = collect_incident_destinations(
+                org_id,
+                incident_id,
+                &subject.base_destinations,
+                None,
+            )
+            .await;
             let send = IncidentSend {
                 ctx: subject_notification_context(org_id, &subject.name, triggered_at).await,
                 dest_names: merged_destinations,
@@ -5398,7 +5407,7 @@ async fn start_removed_member_incident(
     }
     crate::autoresolve::triggers::on_incident_created(org_id, incident_id, &firing.alert_id);
     let destinations =
-        collect_incident_destinations(org_id, incident_id, &subject.base_destinations).await;
+        collect_incident_destinations(org_id, incident_id, &subject.base_destinations, None).await;
     if let Some(alert) = definition {
         send_incident_notifications(
             alert,
@@ -11072,7 +11081,8 @@ mod tests {
             common::infra::config::ALERTS.write().await.extend([entry]);
         }
         // Until the verdict the joined alert is an ordinary member.
-        let mut merged = collect_incident_destinations(&org, &id, &["base".to_string()]).await;
+        let mut merged =
+            collect_incident_destinations(&org, &id, &["base".to_string()], None).await;
         merged.sort();
         assert_eq!(merged, ["base", "opener-dest", "unrelated-dest"]);
 

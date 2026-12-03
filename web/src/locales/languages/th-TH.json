@@ -13705,6 +13705,8 @@
       "notifyOnRecoveryTemplateHint": "Destinations that reuse your template must include {'{'}alert_status{'}'}, or the recovery message will look like a new alert.",
       "recoveryDestinations": "Recovery destination",
       "recoveryDestinationsTooltip": "Leave empty to announce the recovery wherever the alert fired. Pick destinations here to send it somewhere else instead. PagerDuty, Opsgenie and ServiceNow still close the ticket their own firing opened.",
+      "warningDestinations": "ปลายทางการแจ้งเตือนระดับคำเตือน",
+      "warningDestinationsTooltip": "ตำแหน่งที่การแจ้งเตือนระดับคำเตือนจะถูกส่งไป หากเว้นว่างไว้ จะใช้ปลายทางหลักของการแจ้งเตือนสำหรับทุกระดับ การแจ้งเตือนระดับวิกฤตจะใช้ปลายทางหลักเสมอ",
       "recoveryResolvesIncident": "resolves the incident",
       "recoveryClosesAlert": "closes the alert",
       "recoveryChatMessage": "new \"Resolved\" message",

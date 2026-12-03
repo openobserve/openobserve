@@ -13773,6 +13773,8 @@
       "notifyOnRecoveryTemplateHint": "Destinations that reuse your template must include {'{'}alert_status{'}'}, or the recovery message will look like a new alert.",
       "recoveryDestinations": "Recovery destination",
       "recoveryDestinationsTooltip": "Leave empty to announce the recovery wherever the alert fired. Pick destinations here to send it somewhere else instead. PagerDuty, Opsgenie and ServiceNow still close the ticket their own firing opened.",
+      "warningDestinations": "Warning destinations",
+      "warningDestinationsTooltip": "Where warning-level notifications go. Leave empty to use the alert's main destinations for every level. Critical-level notifications always use the main destinations.",
       "recoveryResolvesIncident": "resolves the incident",
       "recoveryClosesAlert": "closes the alert",
       "recoveryChatMessage": "new \"Resolved\" message",

@@ -126,6 +126,16 @@ impl TryFrom<alerts::Model> for MetaAlert {
                 ))
             })?
             .unwrap_or_default();
+        let warning_destinations: Vec<String> = value
+            .warning_destinations
+            .map(|raw| serde_json::from_str(&raw))
+            .transpose()
+            .map_err(|e| {
+                errors::Error::Message(format!(
+                    "alert {id} has an invalid warning_destinations value: {e}"
+                ))
+            })?
+            .unwrap_or_default();
         let context_attributes: Option<HashMap<String, String>> = value
             .context_attributes
             .map(serde_json::from_value)
@@ -259,6 +269,7 @@ impl TryFrom<alerts::Model> for MetaAlert {
         // NULL predates the feature, which is the same as off / no hold.
         alert.notify_on_recovery = value.notify_on_recovery.unwrap_or(false);
         alert.recovery_destinations = recovery_destinations;
+        alert.warning_destinations = warning_destinations;
         alert.keep_firing_for = value.keep_firing_for_seconds.unwrap_or(0);
         alert.suppress_repeats = value.suppress_repeats.unwrap_or(false);
 
@@ -1160,6 +1171,11 @@ fn update_mutable_fields(
     } else {
         Some(serde_json::to_string(&alert.recovery_destinations)?)
     };
+    let warning_destinations = if alert.warning_destinations.is_empty() {
+        None
+    } else {
+        Some(serde_json::to_string(&alert.warning_destinations)?)
+    };
     let keep_firing_for_seconds = alert.keep_firing_for;
     let suppress_repeats = alert.suppress_repeats;
 
@@ -1220,6 +1236,7 @@ fn update_mutable_fields(
     alert_am.pending_period_sec = Set(pending_periond_sec);
     alert_am.notify_on_recovery = Set(Some(notify_on_recovery));
     alert_am.recovery_destinations = Set(recovery_destinations);
+    alert_am.warning_destinations = Set(warning_destinations);
     alert_am.keep_firing_for_seconds = Set(Some(keep_firing_for_seconds));
     alert_am.suppress_repeats = Set(Some(suppress_repeats));
     Ok(())
@@ -1302,6 +1319,7 @@ pub(super) mod tests {
             pending_period_sec: 0,
             notify_on_recovery: None,
             recovery_destinations: None,
+            warning_destinations: None,
             keep_firing_for_seconds: None,
             suppress_repeats: None,
         }

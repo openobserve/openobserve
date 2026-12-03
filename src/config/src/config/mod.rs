@@ -199,7 +199,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 //      trial_quota_usage, ai_turn_marks and ai_chat_sessions, and drop them.
 // 186: create ai_factory_jobs.
 // 187: drop secret_backends.ttl_secs and stale_max_secs.
-pub const DB_SCHEMA_VERSION: u64 = 188;
+// 188: add alerts.warning_destinations.
+// 189: add synthetics_jobs.runtime, the synthetics agent script approval and probe token kind.
+pub const DB_SCHEMA_VERSION: u64 = 189;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
