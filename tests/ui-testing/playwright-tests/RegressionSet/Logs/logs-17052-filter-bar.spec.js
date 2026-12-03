@@ -58,7 +58,6 @@ test.describe("Logs filter bar and query editor (#17052)", () => {
     async () => {
       const where = `"limit" > 5 AND note = '${NOTE}'`;
       const sql = `SELECT * FROM "${STREAM}" WHERE ${where}`;
-      await pm.logsPage.setQueryInputModeBeforeLoad("editor");
       await pm.logsPage.openLogsWithSqlQuery(STREAM, sql, "1h");
       expect(await pm.logsPage.runQueryAndReadHitsCount()).toBe(
         ROWS.filter((r) => r.limit > 5 && r.note === NOTE).length,
@@ -223,7 +222,6 @@ test.describe("Logs filter bar and query editor (#17052)", () => {
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
     async ({ page }) => {
       const sql = `SELECT svc_name, count(*) AS cnt FROM "${STREAM}" GROUP BY svc_name`;
-      await pm.logsPage.setQueryInputModeBeforeLoad("editor");
       await pm.logsPage.openLogsWithSqlQuery(STREAM, sql, "1h");
       await pm.logsPage.runQueryAndWaitForResults();
       expect(await pm.logsPage.isRunQueryPending()).toBe(false);

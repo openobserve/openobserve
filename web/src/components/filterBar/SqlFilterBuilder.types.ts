@@ -36,6 +36,10 @@ export interface SqlFilterBuilderProps {
 export interface SqlFilterBuilderExpose {
   /** Focuses the bar and opens its list, as a click on it does. */
   activate: () => void;
+  /** Undo, redo or clear the filter; false when there was nothing to do. */
+  undo: () => boolean;
+  redo: () => boolean;
+  clear: () => boolean;
 }
 
 export interface SqlFilterBuilderEmits {
@@ -43,8 +47,6 @@ export interface SqlFilterBuilderEmits {
   (_e: "submit"): void;
   /** Enter turned the typed text into a chip; fires after `update:query`. */
   (_e: "enter-commit"): void;
-  /** The user chose to keep editing an unparsable query as text. */
-  (_e: "exit"): void;
   /** The field list is about to be shown. */
   (_e: "focus"): void;
   (_e: "extra-select", _key: string, _event: MouseEvent | KeyboardEvent): void;
