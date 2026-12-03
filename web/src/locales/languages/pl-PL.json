@@ -13707,6 +13707,8 @@
       "notifyOnRecoveryTemplateHint": "Miejsca docelowe, które ponownie wykorzystują twój szablon, muszą zawierać {'{'}alert_status{'}'}, w przeciwnym razie komunikat o przywróceniu będzie wyglądał jak nowy alert.",
       "recoveryDestinations": "Miejsce docelowe przywrócenia",
       "recoveryDestinationsTooltip": "Pozostaw puste, aby ogłosić przywrócenie wszędzie tam, gdzie alert się wyzwolił. Wybierz tutaj miejsca docelowe, aby wysłać je gdzie indziej. PagerDuty, Opsgenie i ServiceNow nadal zamkną zgłoszenie otwarte przez ich własne wyzwolenie.",
+      "warningDestinations": "Miejsca docelowe ostrzeżeń",
+      "warningDestinationsTooltip": "Gdzie trafiają powiadomienia poziomu ostrzeżenia. Pozostaw to pole puste, aby dla każdego poziomu używać głównych miejsc docelowych alertu. Powiadomienia poziomu krytycznego zawsze korzystają z głównych miejsc docelowych.",
       "recoveryResolvesIncident": "rozwiązuje incydent",
       "recoveryClosesAlert": "zamyka alert",
       "recoveryChatMessage": "nowa wiadomość \"Rozwiązany\"",

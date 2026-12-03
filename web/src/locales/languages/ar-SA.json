@@ -13775,6 +13775,8 @@
       "notifyOnRecoveryTemplateHint": "يجب أن تتضمن الوجهات التي تعيد استخدام قالبك {'{'}alert_status{'}'}، وإلا ستبدو رسالة التعافي وكأنها تنبيه جديد.",
       "recoveryDestinations": "وجهة التعافي",
       "recoveryDestinationsTooltip": "اتركه فارغًا للإعلان عن التعافي حيثما أُطلق التنبيه. اختر وجهات هنا لإرساله إلى مكان آخر بدلًا من ذلك. لا يزال PagerDuty وOpsgenie وServiceNow يغلقون التذكرة التي فتحها إطلاق التنبيه لديهم.",
+      "warningDestinations": "وجهات التحذير",
+      "warningDestinationsTooltip": "إلى أين تذهب الإشعارات من مستوى التحذير. اتركه فارغًا لاستخدام الوجهات الرئيسية للتنبيه لكل المستويات. تستخدم إشعارات المستوى الحرج دائمًا الوجهات الرئيسية.",
       "recoveryResolvesIncident": "يحل الحادث",
       "recoveryClosesAlert": "يغلق التنبيه",
       "recoveryChatMessage": "رسالة \"تم الحل\" جديدة",

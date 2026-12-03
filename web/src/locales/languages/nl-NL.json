@@ -13775,6 +13775,8 @@
       "notifyOnRecoveryTemplateHint": "Bestemmingen die uw sjabloon hergebruiken moeten {'{'}alert_status{'}'} bevatten, anders lijkt het herstelbericht op een nieuw alarm.",
       "recoveryDestinations": "Herstelbestemming",
       "recoveryDestinationsTooltip": "Laat leeg om het herstel aan te kondigen waar het alarm ook afging. Kies hier bestemmingen om het ergens anders naartoe te sturen. PagerDuty, Opsgenie en ServiceNow sluiten nog steeds het ticket dat hun eigen activering heeft geopend.",
+      "warningDestinations": "Waarschuwingsbestemmingen",
+      "warningDestinationsTooltip": "Waar meldingen op waarschuwingsniveau naartoe gaan. Laat leeg om voor elk niveau de hoofdbestemmingen van het alarm te gebruiken. Meldingen op kritiek niveau gebruiken altijd de hoofdbestemmingen.",
       "recoveryResolvesIncident": "lost het incident op",
       "recoveryClosesAlert": "sluit het alarm",
       "recoveryChatMessage": "nieuw \"Opgelost\"-bericht",
