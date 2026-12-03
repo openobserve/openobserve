@@ -905,6 +905,25 @@ mod tests {
     }
 
     #[test]
+    fn every_slack_webhook_payload_has_a_plain_push_text() {
+        for kind in [
+            NotificationKind::Alert,
+            NotificationKind::Anomaly,
+            NotificationKind::Incident,
+            NotificationKind::Synthetics,
+            NotificationKind::OnCall,
+            NotificationKind::Downtime,
+        ] {
+            for resolved in [false, true] {
+                let v = rendered(kind, resolved, ChannelFormat::Slack);
+                let text = v["text"].as_str().unwrap_or_default();
+                assert!(!text.trim().is_empty(), "{kind:?} resolved={resolved}: {v}");
+                assert!(!text.contains(['<', '|', '*']), "{kind:?}: {text}");
+            }
+        }
+    }
+
+    #[test]
     fn anomaly_recovery_hides_empty_fields() {
         let ctx = example_context(NotificationKind::Anomaly, true);
         let content = resolve_content(&compiled_default_content(), &ctx, "slack");

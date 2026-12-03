@@ -1,5 +1,6 @@
 {
   "slack_firing": {
+    "text": "🔴 Sample CPU alert firing",
     "blocks": [
       {
         "type": "section",
@@ -88,6 +89,7 @@
     ]
   },
   "slack_resolved": {
+    "text": "🟢 Sample CPU alert resolved",
     "blocks": [
       {
         "type": "section",
