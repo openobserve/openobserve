@@ -157,7 +157,7 @@ const fieldWidthClass = computed(() => {
   }
 });
 
-// An underlay needs a positioned box the textarea's size; a field without one keeps its markup as it was.
+// An underlay needs a positioned box the textarea's size.
 const UnderlayBox: FunctionalComponent<{ on: boolean; dataTest?: string }> = (box, { slots }) =>
   box.on
     ? h(
