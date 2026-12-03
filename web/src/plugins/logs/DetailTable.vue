@@ -298,10 +298,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template #cell-field="{ value }">
                 <!-- `log-key` (assets/styles/log-highlighting.css) is the same class the
                      JSON tab puts on its keys, so both tabs stay one color in both themes. -->
-                <span
-                  :data-test="`log-detail-${value}-key`"
-                  class="log-key text-text-secondary! text-left"
-                >
+                <span :data-test="`log-detail-${value}-key`" class="log-key text-left">
                   {{ value }}
                 </span>
               </template>

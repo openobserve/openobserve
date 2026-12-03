@@ -23,7 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-cy="syntax-guide-button"
           variant="ghost"
           size="sm"
-          class="rounded-default! h-8! min-h-8! w-full! justify-start! gap-2! px-3! py-1! font-normal!"
+          class="rounded-default! h-8! min-h-8! w-full! justify-start! gap-2! py-1! ps-2! pe-3! font-normal!"
         >
           <template #icon-left>
             <span

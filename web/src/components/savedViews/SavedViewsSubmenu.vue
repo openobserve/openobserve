@@ -93,7 +93,7 @@ const summary = computed(() =>
     <span
       v-if="slots.actions"
       ref="actions"
-      class="absolute end-3 top-1/2 flex -translate-y-1/2 items-center"
+      class="absolute end-1 top-1/2 flex -translate-y-1/2 items-center"
     >
       <slot name="actions" />
     </span>

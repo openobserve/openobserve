@@ -43,6 +43,8 @@ const props = withDefaults(
     expanded?: boolean;
     /** The row opens a flyout, which stands in for the collapsed-rail tooltip. */
     flyout?: boolean;
+    /** The row's flyout is open, so the row keeps its hover fill while the pointer is inside it. */
+    flyoutOpen?: boolean;
     /** Larger label for rows inside the flyout panel. */
     large?: boolean;
   }>(),
@@ -60,6 +62,7 @@ const props = withDefaults(
     alpha: false,
     expanded: undefined,
     flyout: false,
+    flyoutOpen: false,
     large: false,
   },
 );
@@ -103,8 +106,14 @@ const rowClass = computed(() => [
   props.active
     ? "bg-[var(--selected-tint)] text-text-body! font-normal"
     : props.childActive
-      ? "bg-transparent hover:bg-surface-hover font-normal text-text-heading!"
-      : "bg-transparent hover:bg-surface-hover hover:text-text-body! font-normal text-text-body!",
+      ? [
+          props.flyoutOpen ? "bg-surface-hover" : "bg-transparent",
+          "hover:bg-surface-hover font-normal text-text-heading!",
+        ]
+      : [
+          props.flyoutOpen ? "bg-surface-hover" : "bg-transparent",
+          "hover:bg-surface-hover hover:text-text-body! font-normal text-text-body!",
+        ],
   props.locked || props.paywalled ? "opacity-70" : "",
 ]);
 

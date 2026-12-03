@@ -356,7 +356,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               {{ t("search.sqlModeLabel") }}
               <template #icon-right>
-                <span class="ms-auto flex items-center gap-1">
+                <span class="ms-auto -me-3 flex items-center gap-1">
                   <OSwitch
                     class="dark:[&_[role=switch][data-state=checked]]:bg-button-primary! [&_[role=switch]>span]:shadow-none!"
                     :model-value="searchObj.meta.sqlMode"
@@ -419,7 +419,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               {{ t("search.showHistogramLabel") }}
               <template #icon-right>
-                <span class="ms-auto flex items-center gap-1">
+                <span class="ms-auto -me-3 flex items-center gap-1">
                   <OSwitch
                     class="dark:[&_[role=switch][data-state=checked]]:bg-button-primary! [&_[role=switch]>span]:shadow-none!"
                     v-model="searchObj.meta.showHistogram"
@@ -465,7 +465,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               {{ t("search.quickModeLabel") }}
               <template #icon-right>
-                <span class="ms-auto flex items-center gap-1">
+                <span class="ms-auto -me-3 flex items-center gap-1">
                   <OSwitch
                     class="dark:[&_[role=switch][data-state=checked]]:bg-button-primary! [&_[role=switch]>span]:shadow-none!"
                     :model-value="searchObj.meta.quickMode"
@@ -509,7 +509,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               {{ t("search.functionEditorLabel") }}
               <template #icon-right>
-                <span class="ms-auto flex items-center gap-1">
+                <span class="ms-auto -me-3 flex items-center gap-1">
                   <OSwitch
                     class="dark:[&_[role=switch][data-state=checked]]:bg-button-primary! [&_[role=switch]>span]:shadow-none!"
                     data-test="logs-search-bar-show-query-toggle-btn"
@@ -589,7 +589,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
 
           <!-- SYNTAX GUIDE -->
-          <div class="flex h-8 w-full items-center pe-3">
+          <div class="flex h-8 w-full items-center pe-1">
             <SyntaxGuide
               :sqlmode="searchObj.meta.sqlMode"
               :menuItem="true"

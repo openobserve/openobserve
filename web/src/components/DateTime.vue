@@ -225,7 +225,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             calendarToken === null &&
                             relativePeriod == period.value &&
                             relativeValue == item
-                              ? 'bg-selected-bg! text-selected-fg! font-medium!'
+                              ? 'bg-selected-bg! text-text-heading! font-semibold!'
                               : relativePeriod
                           "
                           variant="ghost"

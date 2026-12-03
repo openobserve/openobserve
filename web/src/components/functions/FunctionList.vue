@@ -24,9 +24,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       icon="function"
       bleed
     >
-      <template #header-tabs>
-        <PipelineSectionTabs />
-      </template>
       <template #actions>
         <OButton
           variant="outline"
@@ -360,7 +357,6 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
-import PipelineSectionTabs from "@/components/pipeline/PipelineSectionTabs.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
@@ -384,7 +380,6 @@ export default defineComponent({
   components: {
     OEmptyState,
     OPageLayout,
-    PipelineSectionTabs,
     OTable,
     AddFunction: defineAsyncComponent(() => import("./AddFunction.vue")),
     ConfirmDialog,
