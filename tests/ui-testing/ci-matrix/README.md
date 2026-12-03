@@ -44,6 +44,11 @@ in **both** repos automatically — no more hand-syncing two workflow files.
   (the overlay), never this file. Two shapes:
   - add it to an existing shared shard → `"append": { "<testfolder>": ["my.spec.js"] }`
   - a whole new ENT-only shard → add an object to `"shards": [ … ]`.
+
+  OSS only skips such a spec, and the ENT crosscheck runs only overlay specs, so the
+  crosscheck fails a PR that lists one here (an enterprise-only `test.skip`, see
+  `o2-enterprise/.github/scripts/ent_gate_spec_guard.py`). A spec mixing OSS and ENT
+  tests stays here only while listed in `ent_gate_mixed_allowlist.json` next to it.
 - **A new shard:** add a new object to `ci_matrix.json` with `testfolder`,
   `actual_folder`, `group`, `browser`, `run_files`.
 - **Splitting a hot folder:** shards may share one `actual_folder` with disjoint

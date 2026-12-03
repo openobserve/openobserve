@@ -9,7 +9,6 @@
       "alert-library-anomaly.spec.js",
       "alert-library.spec.js",
       "alertCalibration.spec.js",
-      "alertCalibrationDismiss.spec.js",
       "alerts-composite-builder.spec.js",
       "alerts-composite-detail.spec.js",
       "alerts-composite-list.spec.js",
@@ -351,12 +350,9 @@
       "dateTimeCustomRange.spec.js",
       "otableSelectCell.spec.js",
       "shared-components-form-validation.spec.js",
-      "ai-toolsets-form-validation.spec.js",
-      "annotationQueueInputPreview.spec.js",
       "login-form-validation.spec.js",
       "stale-build-toast.spec.js",
       "oselect-search-scroll-reset.spec.js",
-      "runningQueriesCancel.spec.js",
       "navRailHeaderKeyboard.spec.js"
     ],
     "disabled": [
@@ -379,13 +375,10 @@
       "iam-form-validation.spec.js",
       "serviceAccount.spec.js",
       "users.spec.js",
-      "passwordPolicy.spec.js",
-      "cipher-keys-form-validation.spec.js",
       "settings-form-validation.spec.js",
       "theme.spec.js",
       "languageTranslation.spec.js",
       "edition-features.spec.js",
-      "onboarding-form-validation.spec.js",
       "settings-query-management-redirect.spec.js"
     ],
     "disabled": []
