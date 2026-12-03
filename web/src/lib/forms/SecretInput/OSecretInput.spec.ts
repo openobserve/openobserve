@@ -164,3 +164,14 @@ describe("OSecretInput", () => {
     expect(w.find('[data-test="secret-replace"]').attributes("disabled")).toBeDefined();
   });
 });
+
+describe("OSecretInput session replay privacy", () => {
+  it("keeps a revealed value hidden from session replay", async () => {
+    const w = mountSecret("new");
+    await w.find('[data-test="secret-visibility"]').trigger("click");
+
+    const input = w.get("input").element;
+    expect(input.getAttribute("type")).toBe("text");
+    expect(input.closest('[data-o2-privacy="hidden"]')).not.toBeNull();
+  });
+});

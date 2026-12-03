@@ -623,7 +623,7 @@ export interface AgentSetup {
   script_url: string;
   /** Legacy docker one-liner (drawer fallback when composing is impossible). */
   install: string;
-  /** Oldest runner that holds leases (`runner_contract=1`); named in the old-runner notice. */
+  /** Oldest runner that holds leases (`runner_contract=2`); named in the old-runner notice. */
   min_runner_version?: string;
   lease_deadline_us?: number;
   public_locations_leased?: boolean;

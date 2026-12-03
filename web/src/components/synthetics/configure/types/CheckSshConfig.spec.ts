@@ -217,3 +217,18 @@ describe("CheckSshConfig", () => {
     });
   });
 });
+
+describe("CheckSshConfig session replay privacy", () => {
+  it("hides the private key textarea from session replay", () => {
+    const wrapper = mount(CheckSshConfig, {
+      props: {
+        check: { ...mockProtocolCheckSsh, ssh: { ...mockSshConfig, authType: "private_key" } },
+      },
+      global: { stubs: { ORadioGroup: ORadioGroupStub, ORadio: ORadioStub } },
+    });
+
+    const textarea = wrapper.get("textarea").element;
+    expect(textarea.closest('[data-o2-privacy="hidden"]')).not.toBeNull();
+    wrapper.unmount();
+  });
+});

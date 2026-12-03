@@ -120,8 +120,9 @@ const startRumSdk = (
     actionNameAttribute: "data-test",
     apiVersion,
     insecureHTTP,
-    // Cloud console replays can show other organizations' data, so mask all text there.
-    defaultPrivacyLevel: config.isCloud === "true" ? "mask" : "allow",
+    // Cloud replays can show other organizations' data, so mask all text there. Elsewhere typed
+    // input can be a credential, so it must not be recorded.
+    defaultPrivacyLevel: config.isCloud === "true" ? "mask" : "mask-user-input",
     // Session renewal drops the forced replay start, so sampling must keep every renewed session recording.
     sessionReplaySampleRate: 100,
     startSessionReplayRecordingManually: true,

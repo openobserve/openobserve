@@ -1155,7 +1155,7 @@ fn code_error(code: SecretErrorCode) -> Response {
         .unwrap_or(StatusCode::CONFLICT);
     let body = SecretErrorBody {
         code,
-        message: code.as_str().to_string(),
+        message: code.message().to_string(),
     };
     (status, Json(body)).into_response()
 }

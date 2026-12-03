@@ -39723,8 +39723,8 @@
       "cookieSecureAlways": "含密鑰的 cookie 永遠開啟"
     },
     "runner": {
-      "noticeWithDeadline": "將無法運作的代理程式：{agents} 缺少 runner_contract=1，因此無法執行使用密鑰或已儲存密碼、權杖及 cookie 的檢查。請在 {deadline} 前升級至 {version} 或更新版本。其餘檢查仍會繼續執行。 | 將無法運作的代理程式：{agents} 缺少 runner_contract=1，因此無法執行使用密鑰或已儲存密碼、權杖及 cookie 的檢查。請在 {deadline} 前升級至 {version} 或更新版本。其餘檢查仍會繼續執行。",
-      "notice": "將無法運作的代理程式：{agents} 缺少 runner_contract=1，因此無法執行使用密鑰或已儲存密碼、權杖及 cookie 的檢查。請升級至 {version} 或更新版本。其餘檢查仍會繼續執行。 | 將無法運作的代理程式：{agents} 缺少 runner_contract=1，因此無法執行使用密鑰或已儲存密碼、權杖及 cookie 的檢查。請升級至 {version} 或更新版本。其餘檢查仍會繼續執行。",
+      "noticeWithDeadline": "將無法運作的代理程式：{agents} 缺少 runner_contract=2，因此無法執行使用密鑰或已儲存密碼、權杖及 cookie 的檢查。請在 {deadline} 前升級至 {version} 或更新版本。其餘檢查仍會繼續執行。 | 將無法運作的代理程式：{agents} 缺少 runner_contract=2，因此無法執行使用密鑰或已儲存密碼、權杖及 cookie 的檢查。請在 {deadline} 前升級至 {version} 或更新版本。其餘檢查仍會繼續執行。",
+      "notice": "將無法運作的代理程式：{agents} 缺少 runner_contract=2，因此無法執行使用密鑰或已儲存密碼、權杖及 cookie 的檢查。請升級至 {version} 或更新版本。其餘檢查仍會繼續執行。 | 將無法運作的代理程式：{agents} 缺少 runner_contract=2，因此無法執行使用密鑰或已儲存密碼、權杖及 cookie 的檢查。請升級至 {version} 或更新版本。其餘檢查仍會繼續執行。",
       "publicNotice": "在公用執行器升級至 {version} 或更新版本之前，公用位置將停止執行含內嵌憑證的檢查。私人位置不受影響。",
       "publicNoticeWithDeadline": "在 {deadline} 之後，除非公用執行器升級至 {version} 或更新版本，公用位置將停止執行含內嵌憑證的檢查。私人位置不受影響。",
       "tokenLabel": "代理程式權杖",

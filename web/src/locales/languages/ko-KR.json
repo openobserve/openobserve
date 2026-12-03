@@ -39728,8 +39728,8 @@
       "cookieSecureAlways": "시크릿이 있는 쿠키에는 항상 켜짐"
     },
     "runner": {
-      "noticeWithDeadline": "중단될 에이전트: {agents}에 runner_contract=1이 없어 시크릿이나 저장된 비밀번호, 토큰, 쿠키를 사용하는 체크를 실행할 수 없습니다. {deadline}까지 {version} 이상으로 업그레이드하세요. 다른 체크는 계속 실행됩니다. | 중단될 에이전트: {agents}에 runner_contract=1이 없어 시크릿이나 저장된 비밀번호, 토큰, 쿠키를 사용하는 체크를 실행할 수 없습니다. {deadline}까지 {version} 이상으로 업그레이드하세요. 다른 체크는 계속 실행됩니다.",
-      "notice": "중단될 에이전트: {agents}에 runner_contract=1이 없어 시크릿이나 저장된 비밀번호, 토큰, 쿠키를 사용하는 체크를 실행할 수 없습니다. {version} 이상으로 업그레이드하세요. 다른 체크는 계속 실행됩니다. | 중단될 에이전트: {agents}에 runner_contract=1이 없어 시크릿이나 저장된 비밀번호, 토큰, 쿠키를 사용하는 체크를 실행할 수 없습니다. {version} 이상으로 업그레이드하세요. 다른 체크는 계속 실행됩니다.",
+      "noticeWithDeadline": "중단될 에이전트: {agents}에 runner_contract=2이 없어 시크릿이나 저장된 비밀번호, 토큰, 쿠키를 사용하는 체크를 실행할 수 없습니다. {deadline}까지 {version} 이상으로 업그레이드하세요. 다른 체크는 계속 실행됩니다. | 중단될 에이전트: {agents}에 runner_contract=2이 없어 시크릿이나 저장된 비밀번호, 토큰, 쿠키를 사용하는 체크를 실행할 수 없습니다. {deadline}까지 {version} 이상으로 업그레이드하세요. 다른 체크는 계속 실행됩니다.",
+      "notice": "중단될 에이전트: {agents}에 runner_contract=2이 없어 시크릿이나 저장된 비밀번호, 토큰, 쿠키를 사용하는 체크를 실행할 수 없습니다. {version} 이상으로 업그레이드하세요. 다른 체크는 계속 실행됩니다. | 중단될 에이전트: {agents}에 runner_contract=2이 없어 시크릿이나 저장된 비밀번호, 토큰, 쿠키를 사용하는 체크를 실행할 수 없습니다. {version} 이상으로 업그레이드하세요. 다른 체크는 계속 실행됩니다.",
       "publicNotice": "공용 위치는 공용 러너가 {version} 이상으로 업그레이드될 때까지 인라인 자격 증명을 사용하는 체크 실행을 중단합니다. 프라이빗 위치는 영향을 받지 않습니다.",
       "publicNoticeWithDeadline": "공용 위치는 {deadline} 이후 공용 러너가 {version} 이상으로 업그레이드될 때까지 인라인 자격 증명을 사용하는 체크 실행을 중단합니다. 프라이빗 위치는 영향을 받지 않습니다.",
       "tokenLabel": "에이전트 토큰",

@@ -26,7 +26,6 @@ use super::platform::{Platform, platform_of};
 pub const AUTH_KEY: &str = "servicenow_auth";
 pub const USERNAME_KEY: &str = "servicenow_username";
 pub const PASSWORD_KEY: &str = "servicenow_password";
-pub const RATE_LIMIT_RULE_HEADER: &str = "x-ratelimit-rule";
 const API_KEY_HEADER: &str = "x-sn-apikey";
 const SIGN_IN_KEYS: [&str; 3] = [AUTH_KEY, USERNAME_KEY, PASSWORD_KEY];
 const BASIC_REFUSED: &str = "ServiceNow refused the username and password (401). The account \
@@ -37,6 +36,8 @@ const API_KEY_REFUSED: &str =
 const REQUEST_FORBIDDEN: &str = "ServiceNow refused the request (403). The account OpenObserve \
                                  signs in with needs a role that can create incidents, such as \
                                  itil, or a table ACL blocks it. Ask your ServiceNow team.";
+const REQUEST_LIMITED: &str = "ServiceNow is rate limiting requests. A ServiceNow admin can \
+                               raise the limit for this user.";
 
 /// A sign-in method named by `servicenow_auth`; a destination without one keeps its own headers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,11 +94,7 @@ pub fn check(dest_type: &DestinationType) -> Result<(), String> {
 }
 
 /// The text a refused request shows after "{destination}:", or `None` to keep today's. [pure]
-pub fn rejection(
-    sign_in: Option<SignIn>,
-    status: StatusCode,
-    rate_rule: Option<&str>,
-) -> Option<String> {
+pub fn rejection(sign_in: Option<SignIn>, status: StatusCode) -> Option<String> {
     let sign_in = sign_in?;
     let text = match status {
         StatusCode::UNAUTHORIZED => match sign_in {
@@ -106,17 +103,8 @@ pub fn rejection(
         }
         .to_owned(),
         StatusCode::FORBIDDEN => REQUEST_FORBIDDEN.to_owned(),
-        StatusCode::TOO_MANY_REQUESTS => {
-            let rule = rate_rule
-                .map(str::trim)
-                .filter(|rule| !rule.is_empty())
-                .map(|rule| format!(" ({rule})"))
-                .unwrap_or_default();
-            format!(
-                "ServiceNow is rate limiting requests{rule}. A ServiceNow admin can raise the \
-                 limit for this user."
-            )
-        }
+        // The receiver's rule name is never shown: it is untrusted text.
+        StatusCode::TOO_MANY_REQUESTS => REQUEST_LIMITED.to_owned(),
         _ => return None,
     };
     Some(text)
@@ -471,34 +459,25 @@ mod tests {
         let forbidden = "ServiceNow refused the request (403). The account OpenObserve signs in \
                          with needs a role that can create incidents, such as itil, or a table \
                          ACL blocks it. Ask your ServiceNow team.";
-        let limited = |rule: &str| {
-            format!(
-                "ServiceNow is rate limiting requests{rule}. A ServiceNow admin can raise the \
-                 limit for this user."
-            )
-        };
+        let limited = "ServiceNow is rate limiting requests. A ServiceNow admin can raise the \
+                       limit for this user.";
         use SignIn::*;
-        for (sign_in, status, rule, expected) in [
-            (Some(Basic), 401, None, Some(basic_401.to_owned())),
-            (Some(ApiKey), 401, None, Some(api_key_401.to_owned())),
-            (Some(Basic), 403, None, Some(forbidden.to_owned())),
-            (Some(ApiKey), 403, None, Some(forbidden.to_owned())),
-            (
-                Some(Basic),
-                429,
-                Some("incident-create"),
-                Some(limited(" (incident-create)")),
-            ),
-            (Some(ApiKey), 429, None, Some(limited(""))),
-            (Some(Basic), 500, None, None),
-            (Some(ApiKey), 404, None, None),
-            (None, 401, None, None),
-            (None, 403, None, None),
-            (None, 429, Some("incident-create"), None),
+        for (sign_in, status, expected) in [
+            (Some(Basic), 401, Some(basic_401)),
+            (Some(ApiKey), 401, Some(api_key_401)),
+            (Some(Basic), 403, Some(forbidden)),
+            (Some(ApiKey), 403, Some(forbidden)),
+            (Some(Basic), 429, Some(limited)),
+            (Some(ApiKey), 429, Some(limited)),
+            (Some(Basic), 500, None),
+            (Some(ApiKey), 404, None),
+            (None, 401, None),
+            (None, 403, None),
+            (None, 429, None),
         ] {
             let status = StatusCode::from_u16(status).unwrap();
             assert_eq!(
-                rejection(sign_in, status, rule),
+                rejection(sign_in, status).as_deref(),
                 expected,
                 "{sign_in:?} {status}"
             );

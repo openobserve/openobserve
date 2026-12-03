@@ -248,3 +248,15 @@ describe("MissingValueDialog", () => {
     expect(wrapper.text()).not.toContain("Replay anyway");
   });
 });
+
+describe("MissingValueDialog session replay privacy", () => {
+  it("hides the value from session replay only when it is stored as a secret", () => {
+    const secret = mountDialog({ existingKind: "secret" });
+    expect(secret.get(INPUT_FIELD).element.closest('[data-o2-privacy="hidden"]')).not.toBeNull();
+    secret.unmount();
+
+    const plain = mountDialog({ existingKind: "plain" });
+    expect(plain.get(INPUT_FIELD).element.closest('[data-o2-privacy="hidden"]')).toBeNull();
+    plain.unmount();
+  });
+});

@@ -325,6 +325,7 @@ mod m20261231_000003_add_alert_warning_destinations;
 mod m20261231_000004_add_autoresolve_run_declined_by;
 mod m20261231_000005_create_security_entity_evaluations;
 mod m20261231_000006_move_system_templates_to_meta;
+mod m20261231_000007_restrict_llm_secrets_view;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1095,6 +1096,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000004_add_autoresolve_run_declined_by::Migration),
             Box::new(m20261231_000005_create_security_entity_evaluations::Migration),
             Box::new(m20261231_000006_move_system_templates_to_meta::Migration),
+            Box::new(m20261231_000007_restrict_llm_secrets_view::Migration),
         ]
     }
 }
@@ -1272,6 +1274,7 @@ mod tests {
         (189, "m20261231_000004_add_autoresolve_run_declined_by"),
         (190, "m20261231_000005_create_security_entity_evaluations"),
         (191, "m20261231_000006_move_system_templates_to_meta"),
+        (192, "m20261231_000007_restrict_llm_secrets_view"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

@@ -310,6 +310,19 @@ pub async fn add(entry: CipherEntry) -> Result<(), errors::Error> {
     Ok(())
 }
 
+/// Adds a user key a peer region sent; each region mints its own system keys, so those are refused.
+pub async fn add_from_peer(entry: CipherEntry) -> Result<bool, errors::Error> {
+    if entry.is_system || entry.name.starts_with("__") {
+        log::error!(
+            "[CRITICAL] cipher: refusing a peer's system key '{}' for org {}",
+            entry.name,
+            entry.org
+        );
+        return Ok(false);
+    }
+    add(entry).await.map(|()| true)
+}
+
 /// Updates a user key; a row with `is_system = true` is never matched, whatever the entry says.
 pub async fn update(entry: CipherEntry) -> Result<(), errors::Error> {
     let id = WrapId {
@@ -495,6 +508,39 @@ pub async fn get_existing_dek_in<C: ConnectionTrait>(
     Ok(Some(dek))
 }
 
+/// As [`get_existing_dek_in`], for sealing a store secret: with a master key installed, a row still
+/// stored unwrapped is refused. Reads the live row, so a peer's wrap or re-create shows at once.
+pub async fn get_wrapped_dek_in<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+) -> Result<Option<Vec<u8>>, errors::Error> {
+    let Some(row) = find_dek_row_in(conn, org).await? else {
+        return Ok(None);
+    };
+    if is_encrypting() && !is_wrapped(&row.data) {
+        log::error!(
+            "[CRITICAL] cipher: org {org} key row is unwrapped; restart with O2_CIPHER_MIGRATE_WRAPS=true"
+        );
+        return Err(errors::Error::SecretStore(SecretErrorCode::DekNotWrapped));
+    }
+    let dek = decode_dek_row(master_key()?, &row)?;
+    cache_dek(org, &dek);
+    Ok(Some(dek))
+}
+
+/// Whether a master key is installed and the org's key row, if it has one, is wrapped under it.
+pub async fn is_org_encrypted_at_rest<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+) -> Result<bool, errors::Error> {
+    if !is_encrypting() {
+        return Ok(false);
+    }
+    Ok(find_dek_row_in(conn, org)
+        .await?
+        .is_none_or(|row| is_wrapped(&row.data)))
+}
+
 /// Always the live row, never the cache, so nothing is sealed under a key a re-created org lost.
 pub async fn get_dek(org: &str) -> Result<Vec<u8>, errors::Error> {
     let dek = get_or_create_dek(org).await?;
@@ -664,28 +710,37 @@ async fn get_dek_row(org: &str) -> Result<Option<Vec<u8>>, errors::Error> {
     get_dek_row_in(get_orm_client_rw().await, org).await
 }
 
-/// Reads `__default__` only as a system row, so a user key never acts as a DEK.
 async fn get_dek_row_in<C: ConnectionTrait>(
     conn: &C,
     org: &str,
 ) -> Result<Option<Vec<u8>>, errors::Error> {
     let mode = master_key()?;
-    let row = Entity::find()
+    find_dek_row_in(conn, org)
+        .await?
+        .map(|row| decode_dek_row(mode, &row))
+        .transpose()
+}
+
+/// Reads `__default__` only as a system row, so a user key never acts as a DEK.
+async fn find_dek_row_in<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+) -> Result<Option<Model>, errors::Error> {
+    Ok(Entity::find()
         .filter(Column::Org.eq(org))
         .filter(Column::Kind.eq(EntryKind::CipherKey.to_string()))
         .filter(Column::Name.eq(DEFAULT_DEK_NAME))
         .filter(Column::IsSystem.eq(true))
         .into_model::<Model>()
         .one(conn)
-        .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let b64 = unwrap(mode, wrap_floor(), &WrapId::from(&row), &row.data)?;
-    BASE64_STANDARD
-        .decode(b64)
-        .map(Some)
-        .map_err(|e| errors::Error::Message(format!("failed to decode DEK for org {org}: {e}")))
+        .await?)
+}
+
+fn decode_dek_row(mode: &MasterKeyMode, row: &Model) -> Result<Vec<u8>, errors::Error> {
+    let b64 = unwrap(mode, wrap_floor(), &WrapId::from(row), &row.data)?;
+    BASE64_STANDARD.decode(b64).map_err(|e| {
+        errors::Error::Message(format!("failed to decode DEK for org {}: {e}", row.org))
+    })
 }
 
 fn cache_dek(org: &str, dek: &[u8]) {
@@ -1894,6 +1949,36 @@ mod tests {
             created,
             Err(errors::Error::SecretStore(SecretErrorCode::DekNameTaken))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_peer_cannot_install_a_system_key_but_its_user_keys_replicate() {
+        if !booted_meta_store().await {
+            return;
+        }
+        let org = crate::table::testing::unique("t_cipher_peer");
+        let refused = [
+            (DEFAULT_DEK_NAME, true),
+            (DEFAULT_DEK_NAME, false),
+            ("__other", false),
+            ("plain", true),
+        ];
+        for (name, is_system) in refused {
+            let entry = user_entry(&org, name, "cGVlcg==", is_system);
+            assert!(!add_from_peer(entry).await.unwrap(), "{name} {is_system}");
+        }
+        let user = user_entry(&org, "user_key", "cGVlcg==", false);
+        let added = add_from_peer(user).await.unwrap();
+        let conn = get_orm_client_rw().await;
+        let rows = Entity::find()
+            .filter(Column::Org.eq(&org))
+            .all(conn)
+            .await
+            .unwrap();
+        delete_by_org(&org).await.unwrap();
+        assert!(added);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "user_key");
     }
 
     #[tokio::test]

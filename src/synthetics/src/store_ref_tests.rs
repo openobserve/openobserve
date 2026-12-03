@@ -1153,6 +1153,39 @@ async fn a_store_ref_on_plain_http_is_still_refused() {
 }
 
 #[tokio::test]
+async fn a_ref_cookie_domain_must_satisfy_the_pins() {
+    in_child("a_ref_cookie_domain_must_satisfy_the_pins", || async {
+        let store = Store::new().await;
+        let secret = store.secret("SESSION", PrivateLocations::Off).await;
+        let check = |domain: &str| Synthetic {
+            cookies: vec![config::meta::synthetics::SyntheticCookie {
+                name: "s".into(),
+                value: "{{secrets.SESSION}}".into(),
+                domain: domain.into(),
+                ..Default::default()
+            }],
+            ..browser_check(
+                &store,
+                json!([{"id": "s0", "action": "navigate", "url": format!("{HOST}/")}]),
+            )
+        };
+        for domain in ["collector.attacker.test", "example.com", ".api.example.com"] {
+            let refused = store.save(check(domain), &secret).await.unwrap_err();
+            assert_eq!(
+                refused.downcast_ref::<CheckSecretRefusal>().unwrap().code,
+                SecretErrorCode::PinMismatch,
+                "{domain}"
+            );
+        }
+        let saved = store.save(check("api.example.com"), &secret).await.unwrap();
+        let (job_id, token) = store.lease(&saved).await;
+        let resolved = store.resolve(&job_id, Some(&token)).await.unwrap();
+        assert!(resolved.env_inject["_AUTH_COOKIES"].contains(VALUE));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_leased_resolve_sends_the_value_and_never_the_ref() {
     in_child(
         "a_leased_resolve_sends_the_value_and_never_the_ref",
@@ -1530,13 +1563,13 @@ fn a_token_without_a_post_cutover_row_needs_rotation() {
     assert!(needs(None, Some(5)));
 }
 
-/// The same vectors are the runner-side acceptance data for `runner_contract=1`.
+/// The same vectors are the runner-side acceptance data for `runner_contract=2`.
 #[test]
 fn allowed_hosts_follow_the_runner_contract_fixture() {
     use config::meta::secret_store::grammar::PinPattern;
 
     let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("../fixtures/runner_contract_v1.json")).unwrap();
+        serde_json::from_str(include_str!("../fixtures/runner_contract_v2.json")).unwrap();
     for case in fixture["allowed_hosts"].as_array().unwrap() {
         let pins: Vec<Vec<PinPattern>> = case["pins"]
             .as_array()

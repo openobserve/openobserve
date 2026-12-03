@@ -357,7 +357,7 @@ async fn request_for(
     }
     if !status.is_success() {
         let rejected = PlatformRejected { status, body: None }.into();
-        return Err(attempt.explain(rejected, status, resp.headers()));
+        return Err(attempt.explain(rejected, status));
     }
     let sys_ids = if lookup {
         let text = resp.text().await.map_err(|e| attempt.transport_error(e))?;

@@ -225,17 +225,8 @@ impl SecretRequest {
     }
 
     /// Puts the ServiceNow sign-in words on a refused answer; others keep their text. [pure]
-    pub(crate) fn explain(
-        &self,
-        error: anyhow::Error,
-        status: StatusCode,
-        headers: &HeaderMap,
-    ) -> anyhow::Error {
-        let rule = headers
-            .get(servicenow::RATE_LIMIT_RULE_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .map(|rule| self.resolved.redactor.redact(rule));
-        match servicenow::rejection(self.sign_in, status, rule.as_deref()) {
+    pub(crate) fn explain(&self, error: anyhow::Error, status: StatusCode) -> anyhow::Error {
+        match servicenow::rejection(self.sign_in, status) {
             Some(text) => error.context(text),
             None => error,
         }
@@ -469,7 +460,7 @@ pub(crate) fn refuse_endpoint_refs(endpoint: &Endpoint) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// With refs off after the latch a ref would leave as literal text, so the send fails closed.
+/// With refs off a ref leaves as literal text, so a set or unreadable latch fails the send.
 pub(crate) async fn refuse_literal_refs_after_latch(endpoint: &Endpoint) -> anyhow::Result<()> {
     literal_refs_refusal(
         endpoint,
@@ -488,8 +479,8 @@ async fn literal_refs_refusal(
         return Ok(());
     }
     let latched = latch.await.unwrap_or_else(|e| {
-        log::warn!("secret store latch unreadable, sending ref text as literal: {e}");
-        false
+        log::warn!("secret store latch unreadable, refusing ref text: {e}");
+        true
     });
     if latched {
         return Err(secret_error(endpoint, SecretErrorCode::StoreDisabled));
@@ -1369,6 +1360,49 @@ server.serve_forever()
         );
     }
 
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_manual_anomaly_send_checks_use_for_its_requester() {
+        run(
+            concat!(
+                module_path!(),
+                "::a_manual_anomaly_send_checks_use_for_its_requester"
+            ),
+            |dir| async move {
+                use o2_enterprise::enterprise::anomaly_detection::types::{
+                    AnomalyAlertContext, AnomalyAlertKind,
+                };
+
+                let mut receiver = Receiver::start(&dir).await;
+                let fixture = Fixture::new(&receiver.base, "TOKEN", CANARY).await;
+                let destination = fixture
+                    .save(with_header(format!("{}/events", receiver.base), None))
+                    .await;
+                let mut context: AnomalyAlertContext = serde_json::from_value(json!({
+                    "org_id": destination.org_id,
+                    "config_name": "errors",
+                    "anomaly_id": "a1",
+                    "anomaly_count": 1,
+                    "stream_name": "app",
+                    "kind": AnomalyAlertKind::Value,
+                    "window_start_us": 1,
+                    "window_end_us": 2,
+                }))
+                .unwrap();
+                context.requester = Some("no-use@example.com".into());
+                let refused =
+                    crate::anomaly_detection::send_anomaly_alert(destination.name.clone(), context)
+                        .await
+                        .expect_err("a requester without use sends nothing");
+                assert!(
+                    refused.to_string().contains("secret_use_denied"),
+                    "{refused}"
+                );
+                receiver.assert_no_request().await;
+            },
+        );
+    }
+
     #[test]
     fn t19_store_variables_are_substituted_in_saved_destination_sends() {
         run(
@@ -1955,14 +1989,14 @@ server.serve_forever()
                         let lookup = receiver.request().await;
                         assert_eq!(lookup["headers"]["authorization"], basic("rotated"));
                         receiver
-                            .reply(json!({"status": 429, "headers": {"X-RateLimit-Rule": "incident-create"}}))
+                            .reply(json!({"status": 429, "headers": {"X-RateLimit-Rule": "left=rota | right=ted"}}))
                             .await;
                     },
                 );
                 assert_eq!(
                     outcome.unwrap_err().to_string(),
-                    "ServiceNow is rate limiting requests (incident-create). A ServiceNow admin \
-                     can raise the limit for this user."
+                    "ServiceNow is rate limiting requests. A ServiceNow admin can raise the limit \
+                     for this user."
                 );
 
                 let principal = root_sender("servicenow-test-send@example.org");
@@ -2043,6 +2077,52 @@ server.serve_forever()
     }
 
     #[test]
+    fn jira_secret_sends_never_show_the_receivers_issue_key() {
+        run(
+            concat!(
+                module_path!(),
+                "::jira_secret_sends_never_show_the_receivers_issue_key"
+            ),
+            |dir| async move {
+                let mut receiver = Receiver::start(&dir).await;
+                let fixture = Fixture::new(&receiver.base, "TOKEN", CANARY).await;
+                let mut endpoint = with_header(receiver.base.clone(), Some("jira"));
+                endpoint.metadata = [("jira_project_key".into(), "OPS".into())].into();
+                let destination = fixture.save(endpoint).await;
+                let (_, endpoint) = http(&destination);
+                let ctx = NotificationContext {
+                    alert_id: "a1".into(),
+                    ..Default::default()
+                };
+                let send = || jira::send_saved(&destination, endpoint, &ctx);
+                // No success text may show any part of the key.
+                let half = &CANARY[4..10];
+
+                let (outcome, ()) = tokio::join!(send(), async {
+                    receiver.request().await;
+                    receiver
+                        .reply(json!({"status": 200, "body": r#"{"issues":[]}"#}))
+                        .await;
+                    receiver.request().await;
+                    receiver
+                        .reply(json!({"status": 201, "body": json!({"key": half}).to_string()}))
+                        .await;
+                });
+                assert_eq!(outcome.unwrap(), "sent status: 201 Created");
+
+                let (outcome, ()) = tokio::join!(send(), async {
+                    let status = receiver.request().await;
+                    assert!(status["path"].as_str().unwrap().contains(half));
+                    receiver.reply(json!({"status": 200, "body": "{}"})).await;
+                    receiver.request().await;
+                    receiver.reply(json!({"status": 201})).await;
+                });
+                assert_eq!(outcome.unwrap(), "sent status: 201 Created");
+            },
+        );
+    }
+
+    #[test]
     fn other_metadata_refs_fail_at_materialization() {
         isolated(
             concat!(
@@ -2101,6 +2181,11 @@ server.serve_forever()
                 .await
                 .is_ok()
         );
+        let unreadable = async { Err(infra::errors::Error::Message("meta down".into())) };
+        let refusal = literal_refs_refusal(&endpoint, false, unreadable)
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.to_string(), "secret_error:store_disabled:T");
         let plain = Endpoint {
             url: "https://example.com".into(),
             ..Default::default()

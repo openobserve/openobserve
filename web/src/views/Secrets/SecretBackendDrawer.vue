@@ -144,11 +144,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             required
             autocomplete="off"
             :label="t('secrets.backends.form.accessKeyId')"
+            data-o2-privacy="hidden"
             data-test="secret-backend-access-key-id"
           />
           <OFormTextarea
             v-if="kind === 'gcp_sm'"
             name="credential"
+            data-o2-privacy="hidden"
             :rows="4"
             :placeholder="t('secrets.backends.form.keyFilePlaceholder')"
             data-test="secret-backend-credential-input"

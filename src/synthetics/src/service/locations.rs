@@ -529,7 +529,7 @@ pub struct LocationAgentInfo {
     pub created_at: i64,
     pub live: bool,
     /// `0` once the agent resolved a credentialed check without a lease in the last 7 days;
-    /// absent when nothing shows it lacks `runner_contract=1`.
+    /// absent when nothing shows it lacks the lease contract.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runner_contract: Option<u8>,
 }
