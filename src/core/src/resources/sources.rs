@@ -54,7 +54,7 @@ impl<'a> Folders<'a> {
 }
 
 /// One org's rows of `kind`, read from the caches of the module that owns them.
-/// Blocks on the alert and schema cache locks, so it runs on a blocking thread.
+/// Blocks on the alert cache lock, so it runs on a blocking thread.
 pub(super) fn load(org: &str, kind: ResourceKind) -> Vec<ResourceSummary> {
     let folders = |folder_type| infra::table::folders::cache::list(org, folder_type);
     match kind {
@@ -76,10 +76,7 @@ pub(super) fn load(org: &str, kind: ResourceKind) -> Vec<ResourceSummary> {
             ));
             rows
         }
-        ResourceKind::Stream => streams(
-            org,
-            infra::schema::STREAM_SCHEMAS_LATEST.blocking_read().keys(),
-        ),
+        ResourceKind::Stream => streams(org, infra::schema::list_stream_settings_keys(org).iter()),
         ResourceKind::Function => {
             let prefix = format!("{org}/");
             transform::QUERY_FUNCTIONS
@@ -183,7 +180,7 @@ fn anomaly_configs(configs: Vec<ConfigSummary>, folders: &Folders) -> Vec<Resour
         .collect()
 }
 
-/// Logs, metrics and traces streams from `org/type/name` schema cache keys, as the UI routes them.
+/// Logs, metrics and traces streams from `org/type/name` settings keys, as the UI routes them.
 fn streams<'a>(org: &str, keys: impl Iterator<Item = &'a String>) -> Vec<ResourceSummary> {
     let prefix = format!("{org}/");
     keys.filter_map(|key| key.strip_prefix(&prefix))
@@ -203,7 +200,7 @@ fn stream(org: &str, id: &str) -> Option<ResourceSummary> {
         Some(version) => version.parse::<i64>().is_ok() && parts.next().is_none(),
     };
     let Some(name) = name.filter(|_| version_ok) else {
-        log::warn!("[RESOURCE SEARCH] skipping stream {id} in {org}: invalid schema cache key");
+        log::warn!("[RESOURCE SEARCH] skipping stream {id} in {org}: invalid stream cache key");
         return None;
     };
     if is_protected_ai_chat_stream(name) {

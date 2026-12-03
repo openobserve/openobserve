@@ -176,4 +176,33 @@ mod tests {
         transform::QUERY_FUNCTIONS.remove(&key);
         assert!(search_functions().await.unwrap().hits.is_empty());
     }
+
+    #[tokio::test]
+    async fn a_stream_put_and_delete_are_visible_to_the_very_next_search() {
+        let org = "resources_search_stream_visibility";
+        let search_streams = || {
+            search(
+                org,
+                SearchQuery {
+                    q: "checkout".into(),
+                    types: vec![ResourceKind::Stream],
+                    limit: 20,
+                    offset: 0,
+                },
+                vec![ResourceAccess {
+                    kind: ResourceKind::Stream,
+                    predicate: Arc::new(|_| true),
+                    partial: false,
+                    unavailable_reason: None,
+                }],
+            )
+        };
+        let key = format!("{org}/logs/checkout");
+        infra::schema::put_stream_settings(key.clone(), Arc::default()).await;
+        let found = search_streams().await.unwrap();
+        assert_eq!(found.hits.len(), 1);
+        assert_eq!(found.hits[0].summary.id, "logs/checkout");
+        infra::schema::remove_stream_settings(&key).await;
+        assert!(search_streams().await.unwrap().hits.is_empty());
+    }
 }
