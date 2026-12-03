@@ -174,8 +174,11 @@ export function buildCreateBrowserTestPayload(check: BrowserCheck): Record<strin
             journey[i]?.valueSet ? { ...wire, value: writeStepValue(journey[i]) } : wire,
           ),
       browser_devices: browserDevices ?? [{ browser: "chromium", device: "desktop" }],
-      // Defaults apply on create only; on edit the stored values win.
-      timeout_ms: extras?.timeout_ms ?? 30000,
+      // Defaults apply on create only; on edit the stored values win. A script signature
+      // covers timeout_ms as stored, so an omitted value stays omitted.
+      ...(extras?.timeout_ms !== undefined
+        ? { timeout_ms: extras.timeout_ms }
+        : !isScript && { timeout_ms: 30000 }),
       ...(extras?.journey_budget_ms !== undefined && {
         journey_budget_ms: extras.journey_budget_ms,
       }),

@@ -113,15 +113,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("synthetics.runDetail.openTrace") }}
           </OButton>
           <OButton
+            v-if="canRerun"
             variant="outline"
             size="sm"
             icon-left="replay"
+            :loading="rerunLoading"
             :class="isScriptRun ? 'max-md:hidden' : undefined"
             data-test="synthetics-run-detail-rerun-btn"
+            @click="rerun"
           >
             {{ t("synthetics.journey.reRun") }}
           </OButton>
-          <ODropdown v-if="isScriptRun" align="end">
+          <ODropdown v-if="isScriptRun && (scriptTraceKey || canRerun)" align="end">
             <template #trigger>
               <OButton
                 :aria-label="t('common.more')"
@@ -142,7 +145,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               {{ t("synthetics.runDetail.openTrace") }}
             </ODropdownItem>
-            <ODropdownItem data-test="synthetics-run-detail-rerun-item">
+            <ODropdownItem
+              v-if="canRerun"
+              :disabled="rerunLoading"
+              data-test="synthetics-run-detail-rerun-item"
+              @select="rerun"
+            >
               <template #icon-left>
                 <OIcon name="replay" size="sm" />
               </template>
@@ -744,6 +752,7 @@ import { useRoute } from "vue-router";
 import { useListBackNavigation } from "@/composables/useListBackNavigation";
 import { useStore } from "vuex";
 import syntheticsService from "@/services/synthetics";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 import { errorHeadline, locationDisplayLabel } from "@/utils/synthetics/format";
 import { syntheticsResultsRoute } from "@/utils/synthetics/routes";
@@ -856,9 +865,12 @@ const locationNames = ref<Record<string, string>>({});
 function locationLabel(id: string): string {
   return locationNames.value[id] ?? id;
 }
+// A script run is re-run only by a Q1 author; the locations answer says whether the caller is one.
+const canAuthorScripts = ref(false);
 syntheticsService
   .getLocations(store.state.selectedOrganization.identifier)
   .then((res) => {
+    canAuthorScripts.value = !!(res.data as any).scripts?.can_author;
     const locations: { id: string; label: string; region: string }[] =
       (res.data as any).locations ?? [];
     locationNames.value = Object.fromEntries(
@@ -1542,6 +1554,35 @@ const isFailed = computed(
 );
 
 const isErrorRun = computed(() => currentRun.value.status === "error");
+
+// ── Re-run ───────────────────────────────────────────────────────────────────
+const canRerun = computed(() => !isScriptRun.value || canAuthorScripts.value);
+const rerunLoading = ref(false);
+
+/** Queues a run of the check now; the run lands in the results later. */
+async function rerun() {
+  if (rerunLoading.value) return;
+  rerunLoading.value = true;
+  const name = displayMonitorName.value;
+  try {
+    await syntheticsService.run(
+      store.state.selectedOrganization.identifier,
+      monitorId.value,
+      {},
+      folderId.value,
+    );
+    toast({ variant: "success", message: t("synthetics.toast.triggerSuccessSingle", { name }) });
+  } catch (err: any) {
+    toast({
+      variant: "error",
+      message: err?.response?.data?.message
+        ? raw(err.response.data.message)
+        : t("synthetics.toast.triggerFailedSingle", { name }),
+    });
+  } finally {
+    rerunLoading.value = false;
+  }
+}
 
 // ── Playwright script run ────────────────────────────────────────────────────
 const scriptInfo = computed(() => synthetics.runDetail.value?.script ?? null);

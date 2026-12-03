@@ -2190,7 +2190,14 @@ pub(crate) async fn resolve_at(
     )
     .await
     .map_err(anyhow::Error::new)?;
-    let is_script = bound_holder_check(&bound.row, caller, req.agent_id.as_deref(), now).await?;
+    let is_script = bound_holder_check(
+        &bound.row,
+        caller,
+        req.agent_id.as_deref(),
+        bound.lease_sha256.is_some(),
+        now,
+    )
+    .await?;
     let check = synthetics_jobs::get_by_id(conn, &bound.row.id)
         .await
         .map_err(|e| anyhow::anyhow!(e.to_string()))?
@@ -2452,6 +2459,7 @@ async fn bound_holder_check(
     row: &job_entity::Model,
     caller: &JobCaller,
     agent_id: Option<&str>,
+    leased: bool,
     now: i64,
 ) -> anyhow::Result<bool> {
     if row.runtime.as_deref() == Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST) {
@@ -2472,7 +2480,15 @@ async fn bound_holder_check(
     let agent_leased = row.lease_issuer.as_deref() != Some(LeaseIssuer::Dispatcher.as_str())
         && matches!(caller, JobCaller::Probe { .. });
     match agent_id {
-        Some(id) if agent_leased && row.claimed_by.as_deref() != Some(id) => {
+        // With agent_id the whole binding holds: claimer, lease token (checked equal at bind),
+        // a running job and a live lease. Only an old agent without agent_id skips it.
+        Some(id)
+            if agent_leased
+                && (row.claimed_by.as_deref() != Some(id)
+                    || !leased
+                    || row.status != 1
+                    || row.lease_expires_at.is_none_or(|t| t <= now)) =>
+        {
             Err(AttemptError::NotHolder("the agent does not hold this job").into())
         }
         None if agent_leased && row.claimed_by.is_some() => {
@@ -6973,7 +6989,7 @@ mod script_tests {
         };
         // 81: a recorded job refuses an agent that does not hold the lease.
         let recorded = job_row(None, "agent-a");
-        let err = bound_holder_check(&recorded, &probe, Some("agent-b"), 0)
+        let err = bound_holder_check(&recorded, &probe, Some("agent-b"), true, 0)
             .await
             .unwrap_err();
         assert!(matches!(
@@ -6981,7 +6997,37 @@ mod script_tests {
             Some(AttemptError::NotHolder(_))
         ));
         assert!(
-            bound_holder_check(&recorded, &probe, Some("agent-a"), 0)
+            bound_holder_check(&recorded, &probe, Some("agent-a"), true, 0)
+                .await
+                .is_ok()
+        );
+        // With agent_id, the holder's id alone is not enough: no lease token, a lapsed lease
+        // or a job no longer running is refused. Without agent_id an old agent still resolves.
+        let not_holder = |r: anyhow::Result<bool>| {
+            matches!(
+                r.unwrap_err().downcast_ref::<AttemptError>(),
+                Some(AttemptError::NotHolder(_))
+            )
+        };
+        assert!(not_holder(
+            bound_holder_check(&recorded, &probe, Some("agent-a"), false, 0).await
+        ));
+        let lapsed = job_entity::Model {
+            lease_expires_at: Some(10),
+            ..recorded.clone()
+        };
+        assert!(not_holder(
+            bound_holder_check(&lapsed, &probe, Some("agent-a"), true, 10).await
+        ));
+        let done = job_entity::Model {
+            status: 2,
+            ..recorded.clone()
+        };
+        assert!(not_holder(
+            bound_holder_check(&done, &probe, Some("agent-a"), true, 0).await
+        ));
+        assert!(
+            bound_holder_check(&recorded, &probe, None, false, 0)
                 .await
                 .is_ok()
         );
@@ -6990,7 +7036,7 @@ mod script_tests {
             Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST),
             "a",
         );
-        let err = bound_holder_check(&script, &probe, Some("a"), 0)
+        let err = bound_holder_check(&script, &probe, Some("a"), true, 0)
             .await
             .unwrap_err();
         assert!(matches!(

@@ -81,10 +81,14 @@ pub fn display_escape(format: ChannelFormat, s: &str) -> String {
     match format {
         ChannelFormat::Slack => escape_mrkdwn(&unfenced()),
         ChannelFormat::Discord => escape_discord_markdown(s),
-        ChannelFormat::TeamsAdaptiveCard | ChannelFormat::TeamsMessageCard => unfenced()
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;"),
+        // The Teams renderer's own link break, so `[x](url)` stays text.
+        ChannelFormat::TeamsAdaptiveCard => super::render::teams::card_raw(&unfenced()),
+        ChannelFormat::TeamsMessageCard => super::render::teams::card_raw(
+            &unfenced()
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;"),
+        ),
         // Email bodies already HTML-escape attributes; the rest show text as written.
         _ => s.to_string(),
     }
@@ -427,8 +431,20 @@ mod tests {
             discord.contains("\\`") && discord.contains("\\@everyone"),
             "{discord}"
         );
-        let teams = display_escape(ChannelFormat::TeamsAdaptiveCard, raw);
-        assert!(!teams.contains('`') && !teams.contains('<'), "{teams}");
+        let card = display_escape(ChannelFormat::TeamsAdaptiveCard, raw);
+        assert!(!card.contains('`'), "{card}");
+        let message = display_escape(ChannelFormat::TeamsMessageCard, raw);
+        assert!(
+            !message.contains('`') && !message.contains('<'),
+            "{message}"
+        );
+        for format in [
+            ChannelFormat::TeamsAdaptiveCard,
+            ChannelFormat::TeamsMessageCard,
+        ] {
+            let link = display_escape(format, "[review](https://evil.example)");
+            assert!(!link.contains("]("), "{link}");
+        }
         assert_eq!(display_escape(ChannelFormat::Webhook, raw), raw);
         assert_eq!(display_escape(ChannelFormat::Email, raw), raw);
     }

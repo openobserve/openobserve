@@ -341,6 +341,40 @@ describe("playwright script round-trip (AC 63, 75)", () => {
     }
   });
 
+  it("keeps every signed field of an API-created check as stored", () => {
+    const stored = {
+      name: "api",
+      type: "browser",
+      target: "https://{{HOST}}/",
+      folder_id: "default",
+      retries: 1,
+      wait_before_retry_secs: 7,
+      frequency: { type: "minutes", interval: 5 },
+      locations: ["loc"],
+      destinations: [],
+      config: {
+        runtime: "playwright-test",
+        steps: [],
+        browser_devices: [{ browser: "firefox", device: "mobile" }],
+        script: { ...script, env: ["HOST"], grep: "", signature: "sig", signed_revision: 3 },
+      },
+    };
+    const sent = buildCreateBrowserTestPayload({
+      ...mapResponseToBrowserCheck(stored),
+      description: "edited",
+    } as any);
+    const cfg = sent.config as Record<string, any>;
+    expect("timeout_ms" in cfg).toBe(false);
+    expect("journey_budget_ms" in cfg).toBe(false);
+    expect(cfg.browser_devices).toEqual(stored.config.browser_devices);
+    expect(cfg.script).toEqual(stored.config.script);
+    expect(sent.target).toBe(stored.target);
+    expect(sent.retries).toBe(1);
+    expect(sent.wait_before_retry_secs).toBe(7);
+    // A recorded check still gets the create default.
+    expect((buildCreateBrowserTestPayload(check()).config as any).timeout_ms).toBe(30000);
+  });
+
   it("a draft copy of the check keeps the script", () => {
     const draft = JSON.parse(JSON.stringify(check({ script })));
     expect(buildCreateBrowserTestPayload(draft).config).toHaveProperty("script.env", ["SHOP_URL"]);

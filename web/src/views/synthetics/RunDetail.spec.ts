@@ -167,6 +167,7 @@ vi.mock("@/composables/useSyntheticResults", () => ({
 // control the timing of its resolution.
 const mockGetSynthetics = vi.fn().mockResolvedValue({ data: { type: "browser" } });
 const mockGetLocations = vi.fn().mockResolvedValue({ data: { locations: [] } });
+const mockRun = vi.fn().mockResolvedValue({ data: {} });
 
 vi.mock("@/services/synthetics", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
@@ -174,6 +175,7 @@ vi.mock("@/services/synthetics", async (importOriginal) => {
     default: {
       get: (...args: any[]) => mockGetSynthetics(...args),
       getLocations: (...args: any[]) => mockGetLocations(...args),
+      run: (...args: any[]) => mockRun(...args),
       presignArtifacts: vi.fn().mockResolvedValue({ data: { urls: [] } }),
       artifactUrl: vi.fn(() => ""),
       // useSyntheticEvidence asks this before fetching, to decide whether the URL
@@ -966,6 +968,8 @@ describe("RunDetail — script run header overflow", () => {
         errorLocation: "",
       },
     } as any;
+    mockGetLocations.mockResolvedValue({ data: { locations: [], scripts: { can_author: true } } });
+    mockRun.mockClear();
   });
   afterEach(() => {
     mockRunDetailRef.value = { ...mockRunDetail };
@@ -995,6 +999,25 @@ describe("RunDetail — script run header overflow", () => {
     const w = mount(RunDetail, { global: { stubs: scriptStubs } });
     await flushPromises();
     expect(w.find('[data-test="script-run-detail-stub"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("re-runs the check from the phone menu item", async () => {
+    const w = mount(RunDetail, { global: { stubs: scriptStubs } });
+    await flushPromises();
+    await w.find('[data-test="synthetics-run-detail-rerun-item"]').trigger("click");
+    await flushPromises();
+    expect(mockRun).toHaveBeenCalledTimes(1);
+    expect(mockRun.mock.calls[0][2]).toEqual({});
+    w.unmount();
+  });
+
+  it("offers no script re-run to a reader without the author permission", async () => {
+    mockGetLocations.mockResolvedValue({ data: { locations: [], scripts: { can_author: false } } });
+    const w = mount(RunDetail, { global: { stubs: scriptStubs } });
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-run-detail-rerun-item"]').exists()).toBe(false);
+    expect(w.find('[data-test="synthetics-run-detail-rerun-btn"]').exists()).toBe(false);
     w.unmount();
   });
 

@@ -1288,6 +1288,23 @@ mod tests {
         let body: serde_json::Value =
             serde_json::from_str(&apply_custom_template(tpl, &plain, false)).unwrap();
         assert!(body["text"].as_str().unwrap().contains("<!channel>"));
+        // A Custom Teams card gets the Teams renderer's link break.
+        let n = CheckNotification {
+            error: Some("see [review](https://evil.example)".into()),
+            ..firing()
+        };
+        let ctx = synthetics_notification_context(&n);
+        let card = r#"{"type": "TextBlock", "text": "{check_error}"}"#;
+        for format in [
+            ChannelFormat::TeamsAdaptiveCard,
+            ChannelFormat::TeamsMessageCard,
+        ] {
+            let shown = displayed_for_tests(&ctx, format);
+            let body: serde_json::Value =
+                serde_json::from_str(&apply_custom_template(card, &shown, false)).unwrap();
+            let text = body["text"].as_str().unwrap();
+            assert!(text.contains("review") && !text.contains("]("), "{text}");
+        }
     }
 
     #[test]

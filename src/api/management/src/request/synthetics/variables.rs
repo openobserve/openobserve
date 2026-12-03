@@ -115,6 +115,17 @@ impl VariableWriter {
     }
 }
 
+/// The caller of an environment delete or copy, for the script-input guard under the org lock.
+fn environment_writer<'a>(
+    user_id: &'a str,
+    headers: &axum::http::HeaderMap,
+) -> openobserve_synthetics::service::EnvironmentWriter<'a> {
+    openobserve_synthetics::service::EnvironmentWriter {
+        user_id: Some(user_id),
+        automated: super::scripts::is_automated(headers),
+    }
+}
+
 // Only documents the resolved-variables answer, whose shape the `envs` query parameter picks.
 #[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(untagged)]
@@ -471,8 +482,12 @@ pub async fn update_synthetics_environment(
 pub async fn delete_synthetics_environment(
     Path((org_id, env)): Path<(String, String)>,
     Query(q): Query<ForceQuery>,
+    Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
-    match openobserve_synthetics::service::delete_environment(&org_id, &env, q.force).await {
+    let writer = environment_writer(&user_email.user_id, &headers);
+    match openobserve_synthetics::service::delete_environment(&org_id, &env, q.force, writer).await
+    {
         Ok(true) => MetaHttpResponse::ok("environment deleted"),
         Ok(false) => MetaHttpResponse::not_found("environment not found"),
         Err(e) => MetaHttpResponse::conflict(e),
@@ -1154,7 +1169,8 @@ pub struct DuplicateEnvironmentBody {
 )]
 pub async fn duplicate_synthetics_environment(
     Path((org_id, env)): Path<(String, String)>,
-    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+    Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<DuplicateEnvironmentBody>,
 ) -> Response {
     // OSS has no per-request identity to attribute a write to.
@@ -1186,6 +1202,7 @@ pub async fn duplicate_synthetics_environment(
         &env,
         &body.name,
         &created_by,
+        environment_writer(&user_email.user_id, &headers),
     )
     .await
     {

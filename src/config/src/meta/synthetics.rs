@@ -2189,6 +2189,20 @@ impl Synthetic {
                             .to_string(),
                     );
                 }
+                // A signature covers the devices as stored, so a serde default would not match.
+                if cfg.runtime.as_deref() == Some(super::synthetics_script::RUNTIME_PLAYWRIGHT_TEST)
+                    && self
+                        .config
+                        .get("browser_devices")
+                        .and_then(|v| v.as_array())
+                        .is_none_or(|v| v.is_empty())
+                {
+                    return Err(
+                        "config.browser_devices: a Playwright script check lists its \
+                         browser and device combos explicitly"
+                            .to_string(),
+                    );
+                }
                 // Design section 4.2: a signing probe refuses a target name the script did not
                 // list.
                 if let Some(script) = cfg.script.as_ref() {
@@ -3476,6 +3490,23 @@ mod tests {
                 .unwrap_err()
                 .starts_with("config.secrets")
         );
+    }
+
+    #[test]
+    fn script_check_needs_explicit_browser_devices() {
+        for devices in [None, Some(serde_json::json!([]))] {
+            let mut s = valid_script_synthetic();
+            let cfg = s.config.as_object_mut().unwrap();
+            match devices {
+                None => cfg.remove("browser_devices"),
+                Some(v) => cfg.insert("browser_devices".into(), v),
+            };
+            assert!(
+                validate_script(&s)
+                    .unwrap_err()
+                    .starts_with("config.browser_devices"),
+            );
+        }
     }
 
     #[test]
