@@ -15,7 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { catchBounce, flyIntoTab, growFromOrigin, noteRestoreOrigin } from "./minimiseMotion";
+import { flyIntoTab, growFromOrigin, noteRestoreOrigin, pulseTab } from "./minimiseMotion";
 
 const rect = (left: number, top: number, width: number, height: number) =>
   ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
@@ -89,18 +89,40 @@ describe("flyIntoTab", () => {
   });
 });
 
-describe("catchBounce", () => {
-  it("bounces the tab when a chat lands in it", () => {
-    catchBounce(tab(rect(900, 784, 56, 16)));
+describe("pulseTab", () => {
+  it("rings the tab for 600ms after a flight landed, with the pulse shadow token", async () => {
+    const target = tab(rect(900, 760, 56, 16));
+    await flyIntoTab(el(rect(100, 100, 400, 500)));
+    animate.mockClear();
+    pulseTab(target);
     const [frames, options] = animate.mock.calls[0];
-    expect(options.duration).toBe(250);
-    expect(JSON.stringify(frames)).toContain("scale(1.15)");
+    expect(options.duration).toBe(600);
+    expect(JSON.stringify(frames)).toContain("--shadow-assistant-pulse-from");
   });
 
-  it("stays still under reduced motion", () => {
+  it("pulses briefly, without scaling, under reduced motion", async () => {
     reduced = true;
-    catchBounce(tab(rect(900, 784, 56, 16)));
+    const target = tab(rect(900, 760, 56, 16));
+    await flyIntoTab(el(rect(100, 100, 400, 500)));
+    animate.mockClear();
+    pulseTab(target);
+    const [frames, options] = animate.mock.calls[0];
+    expect(options.duration).toBe(300);
+    expect(frames.some((frame: Keyframe) => "transform" in frame)).toBe(false);
+  });
+
+  it("stays still for a chat that was minimised before the page loaded", () => {
+    pulseTab(tab(rect(900, 760, 56, 16)));
     expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("rings only once per landing", async () => {
+    const target = tab(rect(900, 760, 56, 16));
+    await flyIntoTab(el(rect(100, 100, 400, 500)));
+    animate.mockClear();
+    pulseTab(target);
+    pulseTab(target);
+    expect(animate).toHaveBeenCalledTimes(1);
   });
 });
 
