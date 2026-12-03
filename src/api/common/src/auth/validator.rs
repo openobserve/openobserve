@@ -188,6 +188,8 @@ pub struct AuthValidationResult {
     /// Name of the org ingestion token the request authenticated with.
     pub token_name: Option<String>,
     pub delegation: Option<super::delegation::DelegatedCaller>,
+    /// Set only for an admitted `o2m.` token; `auth_middleware` checks its proof (A2b-R2).
+    pub mobile: Option<super::mobile::MobileAuth>,
 }
 
 /// What a password comparison decided, once the lockout policy has had its say.
@@ -325,6 +327,7 @@ async fn authorize_validated(
                 is_internal_user: res.is_internal_user,
                 token_name: None,
                 delegation: None,
+                mobile: None,
             });
         }
 
@@ -347,6 +350,7 @@ async fn authorize_validated(
                 is_internal_user: res.is_internal_user,
                 token_name,
                 delegation: None,
+                mobile: None,
             })
         } else {
             Err(AuthError::RoleRefused {
@@ -1375,6 +1379,7 @@ pub async fn validator_aws(req_data: &RequestData) -> Result<AuthValidationResul
                                 is_internal_user: res.is_internal_user,
                                 token_name: None,
                                 delegation: None,
+                                mobile: None,
                             })
                         } else {
                             Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
@@ -1428,6 +1433,7 @@ pub async fn validator_gcp(req_data: &RequestData) -> Result<AuthValidationResul
                             is_internal_user: res.is_internal_user,
                             token_name: None,
                             delegation: None,
+                            mobile: None,
                         })
                     } else {
                         Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
@@ -1511,6 +1517,7 @@ pub async fn validator_rum(req_data: &RequestData) -> Result<AuthValidationResul
                         is_internal_user: !user.is_external,
                         token_name: None,
                         delegation: None,
+                        mobile: None,
                     })
                 } else {
                     Ok(AuthValidationResult {
@@ -1519,6 +1526,7 @@ pub async fn validator_rum(req_data: &RequestData) -> Result<AuthValidationResul
                         is_internal_user: false,
                         token_name: None,
                         delegation: None,
+                        mobile: None,
                     })
                 }
             }
@@ -1592,6 +1600,19 @@ async fn oo_validator_internal(
         .filter(|token| token.starts_with(config::utils::delegation::TOKEN_PREFIX))
     {
         let result = super::delegation::validate_delegated(
+            token,
+            req_data.uri.path(),
+            path_prefix,
+            &req_data.method,
+        )
+        .await?;
+        super::delegation::authorize(result, auth_info).await
+    } else if let Some(token) = auth_str
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+        .filter(|token| token.starts_with(config::meta::oncall::pairing::ACCESS_PREFIX))
+    {
+        let result = super::mobile::validate_mobile(
             token,
             req_data.uri.path(),
             path_prefix,
@@ -3907,9 +3928,10 @@ CN5lTowpVXP2OIiiNTGa75Fj
         }
     }
 
-    /// A2a-R12: until the allow-list lands (A2b), an `o2m.` bearer opens no org route.
+    /// A2b-R2: without `enterprise` an `o2m.` bearer stays 401, even on an allow-listed route.
+    #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
-    async fn an_o2m_bearer_token_is_refused_on_org_routes() {
+    async fn an_o2m_bearer_token_is_refused_without_enterprise() {
         let req_data = RequestData {
             route: None,
             uri: "/api/default/oncall/my/devices".parse::<Uri>().unwrap(),
