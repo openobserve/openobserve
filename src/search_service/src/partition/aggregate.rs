@@ -61,10 +61,9 @@ pub async fn agg_cache_group_by_fields(
     ts_column: Option<&str>,
     time_splittable: bool,
 ) -> Option<Vec<String>> {
-    // Time-ordered splittable output stays with the result cache: the plan analyzer cannot yet
-    // cut final rows per slice (o2-enterprise#3810).
+    // Every histogram merges slice state here; the result cache keeps only time-ordered rows.
     let prefers_agg_cache =
-        ts_column.is_none() || is_ranked_histogram(sql, ts_column) || !time_splittable;
+        ts_column.is_none() || sql.histogram_interval.is_some() || !time_splittable;
     // Non-UTC slices cannot share merged state.
     if !req.streaming_output
         || !config::get_config().search.feature_query_streaming_aggs
@@ -90,12 +89,6 @@ pub fn is_ranked_by_non_ts_column(sql: &Sql, ts_column: Option<&str>) -> bool {
     ts_column.is_some_and(|ts| {
         is_ranked_by_non_timestamp(&normalize_ts_order_by(&sql.order_by, ts, &sql.aliases), ts)
     })
-}
-
-/// A histogram whose leading ORDER BY is not its time column: its top-N is only right after
-/// every slice is merged, which the aggregation cache does and the result cache cannot.
-pub fn is_ranked_histogram(sql: &Sql, ts_column: Option<&str>) -> bool {
-    sql.histogram_interval.is_some() && is_ranked_by_non_ts_column(sql, ts_column)
 }
 
 /// A streaming id reads and writes the cache its partition registered without checking the SQL,
