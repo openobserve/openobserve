@@ -1004,7 +1004,7 @@ describe("IncidentDetailDrawer.vue", () => {
       wrapper = await createWrapper({}, {}, "test-123");
       await flushPromises();
       wrapper.vm.activeTab = "alertTriggers";
-      wrapper.vm.selectedAlertIndex = 0;
+      wrapper.vm.handleTriggerRowClick("a1", 1);
       await nextTick();
     };
 
@@ -2305,6 +2305,335 @@ describe("IncidentDetailDrawer.vue", () => {
     });
   });
 
+  describe("Load failure, refresh and alert selection", () => {
+    const byTest = (id: string) => wrapper.find(`[data-test="${id}"]`);
+
+    it("shows Incident not found for a 404 and hides the tabs", async () => {
+      (incidentsService.get as any).mockRejectedValue({
+        isAxiosError: true,
+        response: { status: 404 },
+      });
+      wrapper = await createWrapper({}, {}, "gone");
+      await flushPromises();
+      expect(byTest("incident-detail-not-found").exists()).toBe(true);
+      expect(byTest("incident-overview-tab").exists()).toBe(false);
+    });
+
+    it("shows a load error with Retry for any other failure, and Retry loads it", async () => {
+      (incidentsService.get as any).mockRejectedValueOnce(new Error("boom"));
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      expect(byTest("incident-detail-load-error").exists()).toBe(true);
+
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1" }),
+      });
+      wrapper.vm.retryLoad();
+      await flushPromises();
+      expect(byTest("incident-detail-load-error").exists()).toBe(false);
+      expect(wrapper.vm.incidentDetails.id).toBe("1");
+    });
+
+    it("refresh re-reads the incident in place, without the page spinner", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1", alert_count: 1 }),
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1", alert_count: 4 }),
+      });
+      const done = wrapper.vm.refreshDetails();
+      expect(wrapper.vm.loading).toBe(false);
+      await done;
+      await flushPromises();
+      expect(wrapper.vm.incidentDetails.alert_count).toBe(4);
+    });
+
+    it("a failed refresh keeps the incident on screen", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1" }),
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      (incidentsService.get as any).mockRejectedValueOnce(new Error("boom"));
+      await wrapper.vm.refreshDetails();
+      await flushPromises();
+      expect(wrapper.vm.incidentDetails.id).toBe("1");
+      expect(wrapper.vm.loadError).toBeNull();
+    });
+
+    const held = () => {
+      let release!: (value: unknown) => void;
+      const promise = new Promise((resolve) => (release = resolve));
+      return { promise, release };
+    };
+    const goTo = async (id: string, query: Record<string, string> = {}) => {
+      router.currentRoute.value = { ...router.currentRoute.value, params: { id }, query } as any;
+      await nextTick();
+    };
+
+    it("Refresh during the first load does not leave the spinner on", async () => {
+      const groups = held();
+      (serviceStreamsApi.getSemanticGroups as any).mockReturnValueOnce(groups.promise);
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1" }),
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      expect(wrapper.vm.loading).toBe(true);
+      await wrapper.vm.refreshDetails();
+      groups.release({ data: [] });
+      await flushPromises();
+      expect(wrapper.vm.loading).toBe(false);
+    });
+
+    it("a poll that started before a status write does not paint the old status back", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      try {
+        (incidentsService.get as any).mockResolvedValue({
+          data: createIncidentWithAlerts({ id: "1", status: "open" }),
+        });
+        wrapper = await createWrapper({}, {}, "1");
+        await flushPromises();
+        const poll = held();
+        (incidentsService.get as any).mockReturnValueOnce(poll.promise);
+        await vi.advanceTimersByTimeAsync(30_000);
+        (incidentsService.updateStatus as any).mockResolvedValueOnce({
+          data: createIncident({ id: "1", status: "resolved" }),
+        });
+        mockConfirm.mockResolvedValueOnce(true);
+        await wrapper.vm.handleStatusChange("resolved");
+        await flushPromises();
+        expect(wrapper.vm.incidentDetails.status).toBe("resolved");
+        poll.release({ data: createIncidentWithAlerts({ id: "1", status: "open" }) });
+        await flushPromises();
+        expect(wrapper.vm.incidentDetails.status).toBe("resolved");
+      } finally {
+        visibility.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it("skips a poll tick while the previous poll is still in flight", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      try {
+        (incidentsService.get as any).mockResolvedValue({
+          data: createIncidentWithAlerts({ id: "1", status: "open" }),
+        });
+        wrapper = await createWrapper({}, {}, "1");
+        await flushPromises();
+        const calls = (incidentsService.get as any).mock.calls.length;
+        const poll = held();
+        (incidentsService.get as any).mockReturnValueOnce(poll.promise);
+        await vi.advanceTimersByTimeAsync(30_000);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(incidentsService.get).toHaveBeenCalledTimes(calls + 1);
+        poll.release({ data: createIncidentWithAlerts({ id: "1", alert_count: 7 }) });
+        await flushPromises();
+        expect(wrapper.vm.incidentDetails.alert_count).toBe(7);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(incidentsService.get).toHaveBeenCalledTimes(calls + 2);
+      } finally {
+        visibility.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it("hides the previous incident's header and actions while the next one loads", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "A" }),
+      });
+      wrapper = await createWrapper({}, {}, "A");
+      await flushPromises();
+      expect(byTest("incident-detail-refresh-btn").exists()).toBe(true);
+      const next = held();
+      (incidentsService.get as any).mockReturnValueOnce(next.promise);
+      await goTo("B");
+      await flushPromises();
+      expect(wrapper.vm.incidentDetails).toBeNull();
+      expect(byTest("incident-detail-refresh-btn").exists()).toBe(false);
+      expect(byTest("incident-detail-title").exists()).toBe(false);
+      next.release({ data: createIncidentWithAlerts({ id: "B" }) });
+      await flushPromises();
+      expect(wrapper.vm.incidentDetails.id).toBe("B");
+    });
+
+    it("a license error on the next incident leaves nothing of the previous one", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "A" }),
+      });
+      wrapper = await createWrapper({}, {}, "A");
+      await flushPromises();
+      (incidentsService.get as any).mockRejectedValueOnce({
+        response: { status: 403, data: { code: 40001, error_detail: "incidents" } },
+      });
+      await goTo("B");
+      await flushPromises();
+      expect(byTest("incident-detail-license-denied").exists()).toBe(true);
+      expect(wrapper.vm.incidentDetails).toBeNull();
+      expect(byTest("incident-detail-title").exists()).toBe(false);
+    });
+
+    it("a link from a finding to a regular incident keeps the tab it asks for", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({
+          id: "F",
+          group_values: {
+            autoobserve_finding: "stream_silence",
+            stream_type: "logs",
+            stream_name: "checkout",
+          },
+          triggers: [
+            {
+              ...createAlert({ alert_id: "autoobserve:f1", correlation_reason: "alert_id" }),
+              alert_kind: "autoobserve",
+            } as IncidentAlert,
+          ],
+        }),
+      });
+      wrapper = await createWrapper({}, {}, "F");
+      await flushPromises();
+      expect(wrapper.vm.shownTabs).not.toContain("metrics");
+      const next = held();
+      (incidentsService.get as any).mockReturnValueOnce(next.promise);
+      await goTo("R", { tab: "metrics" });
+      expect(wrapper.vm.activeTab).toBe("metrics");
+      next.release({ data: createIncidentWithAlerts({ id: "R" }) });
+      await flushPromises();
+      expect(wrapper.vm.activeTab).toBe("metrics");
+      router.currentRoute.value = { ...router.currentRoute.value, query: {} } as any;
+    });
+
+    it("Retry after a failed first load still opens the linked run", async () => {
+      router.currentRoute.value = {
+        ...router.currentRoute.value,
+        query: { tab: "report", run: "run-retry" },
+      } as any;
+      (incidentsService.get as any).mockRejectedValueOnce(new Error("boom"));
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      expect(byTest("incident-detail-load-error").exists()).toBe(true);
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({
+          id: "1",
+          rca: rcaSummary({
+            state: "completed",
+            current_run: rcaRun({ state: "completed", run_id: "run-latest" }),
+            report_run: rcaRunItem({ run_id: "run-latest" }),
+            history: [rcaRunItem({ run_id: "run-latest" }), rcaRunItem({ run_id: "run-retry" })],
+          }),
+        }),
+      });
+      wrapper.vm.retryLoad();
+      await flushPromises();
+      expect(wrapper.vm.rcaViewedRun?.run_id).toBe("run-retry");
+      router.currentRoute.value = { ...router.currentRoute.value, query: {} } as any;
+    });
+
+    it("Refresh re-reads the correlated telemetry against the new firings", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1" }),
+      });
+      (incidentsService.getCorrelatedStreams as any).mockResolvedValue({
+        serviceName: "svc",
+        matchedDimensions: {},
+        additionalDimensions: {},
+        logStreams: [{ stream_name: "app", stream_type: "Logs", filters: {} }],
+        metricStreams: [],
+        traceStreams: [],
+        correlationData: {},
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      wrapper.vm.activeTab = "logs";
+      await flushPromises();
+      const calls = (incidentsService.getCorrelatedStreams as any).mock.calls.length;
+      expect(calls).toBeGreaterThan(0);
+      await wrapper.vm.refreshDetails();
+      await flushPromises();
+      expect(incidentsService.getCorrelatedStreams).toHaveBeenCalledTimes(calls + 1);
+    });
+
+    it("one Activity refresh sends one events read", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1" }),
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      wrapper.vm.activeTab = "activity";
+      await flushPromises();
+      const calls = (incidentsService.getEvents as any).mock.calls.length;
+      await wrapper.vm.refreshDetails();
+      await flushPromises();
+      expect(incidentsService.getEvents).toHaveBeenCalledTimes(calls + 1);
+    });
+
+    it("selecting one firing highlights that firing, not every firing of its alert", async () => {
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      wrapper.vm.handleTriggerRowClick("a1", 5, "a1:5");
+      expect(wrapper.vm.selectedTriggerRowId).toBe("a1:5");
+      wrapper.vm.handleTriggerRowClick("a1", 9, "a1:9");
+      expect(wrapper.vm.selectedTriggerRowId).toBe("a1:9");
+    });
+
+    it("Unacknowledge from the status menu asks with its own dialog", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1", status: "acknowledged" }),
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      mockConfirm.mockResolvedValueOnce(false);
+      await wrapper.vm.handleStatusChange("open");
+      expect(mockConfirm).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: "Unacknowledge incident?" }),
+      );
+    });
+
+    it("hides Analysis and Report while AI analysis is off", async () => {
+      store.state.zoConfig.incidents_rca_enabled = false;
+      (incidentsService.get as any).mockResolvedValue({
+        data: createIncidentWithAlerts({ id: "1" }),
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      expect(wrapper.vm.shownTabs).not.toContain("incidentAnalysis");
+      expect(wrapper.vm.shownTabs).not.toContain("report");
+      expect(["incidentAnalysis", "report"]).not.toContain(wrapper.vm.activeTab);
+    });
+
+    it("selects a trigger's alert by id when two alerts share a name", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: {
+          ...createIncidentWithAlerts({ id: "1" }),
+          alerts: [
+            { id: "a1", name: "cpu_high", stream_type: "metrics" },
+            {
+              id: "a2",
+              name: "cpu_high",
+              stream_type: "logs",
+              stream_name: "app",
+              query_condition: { type: "sql", sql: "SELECT * FROM app" },
+              trigger_condition: { period: 5 },
+            },
+          ],
+        },
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      wrapper.vm.handleTriggerRowClick("a2", 1700000000000000);
+      await flushPromises();
+      expect(wrapper.vm.selectedAlert.id).toBe("a2");
+      expect(wrapper.vm.selectedAlertRoute).toEqual(
+        expect.objectContaining({ name: "alertDetail", params: { alert_id: "a2" } }),
+      );
+      expect(wrapper.vm.selectedLogsHref).not.toBe("");
+    });
+  });
+
   describe("Deep link", () => {
     const succeeded = () =>
       rcaSummary({
@@ -2542,6 +2871,30 @@ describe("IncidentDetailDrawer.vue", () => {
 
     /// The drawer is opened and closed over the same incident all day, and the
     /// team catalogue behind it is read by nine other screens.
+    it("a late on-call read for the previous incident does not land on the next one", async () => {
+      let releaseA!: (value: unknown) => void;
+      (oncallService.listResponsesForIncident as any).mockImplementation(({ incident_id }: any) =>
+        incident_id === "oc-A"
+          ? new Promise((resolve) => (releaseA = resolve))
+          : Promise.resolve({ data: [record({ id: "resp-B", team_id: "team_2" })] }),
+      );
+      (oncallService.listTeams as any).mockResolvedValue({ data: [] });
+      (incidentsService.get as any).mockImplementation((_org: string, id: string) =>
+        Promise.resolve({ data: createIncidentWithAlerts({ id }) }),
+      );
+      wrapper = await createWrapper({}, {}, "oc-A");
+      await flushPromises();
+      router.currentRoute.value = {
+        ...router.currentRoute.value,
+        params: { id: "oc-B" },
+      } as any;
+      await flushPromises();
+      expect(wrapper.vm.oncallResponse?.id).toBe("resp-B");
+      releaseA({ data: [record({ id: "resp-A" })] });
+      await flushPromises();
+      expect(wrapper.vm.oncallResponse?.id).toBe("resp-B");
+    });
+
     it("serves a reopened drawer's on-call panel from the cache", async () => {
       wrapper = await withRecords([record()]);
       expect(oncallService.listResponsesForIncident).toHaveBeenCalledTimes(1);

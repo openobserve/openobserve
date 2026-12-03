@@ -1971,7 +1971,7 @@ pub async fn get_incident_rca_live_stream(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "Get the event timeline of an incident", "category": "alerts"}))
     )
 )]
 pub async fn get_incident_events(
@@ -1982,7 +1982,11 @@ pub async fn get_incident_events(
     {
         return resp;
     }
-    let events = match infra::table::incident_events::get(&org_id, &incident_id).await {
+    // The analysis agent reads a case without history access; earlier runs' questions stay hidden.
+    let hide_analysis =
+        openobserve_core::organization::is_system_service_account(&user_email.user_id)
+            && security::incident_touches_siem(&org_id, &incident_id).await;
+    let mut events = match infra::table::incident_events::get(&org_id, &incident_id).await {
         Ok(events) => events,
         Err(e) => return MetaHttpResponse::internal_error(format!("Failed to get events: {e}")),
     };
@@ -1994,7 +1998,10 @@ pub async fn get_incident_events(
     if events.is_empty() {
         match infra::table::incident_events::reconstruct_if_empty(&org_id, &incident_id).await {
             Ok(Some(_)) => match infra::table::incident_events::get(&org_id, &incident_id).await {
-                Ok(rebuilt) => {
+                Ok(mut rebuilt) => {
+                    if hide_analysis {
+                        rebuilt.retain(|e| !e.event_type.is_ai_analysis());
+                    }
                     return MetaHttpResponse::json(serde_json::json!({
                         "events": rebuilt,
                         // Flags that the timeline was rebuilt from incident/alert rows and is
@@ -2015,6 +2022,9 @@ pub async fn get_incident_events(
         }
     }
 
+    if hide_analysis {
+        events.retain(|e| !e.event_type.is_ai_analysis());
+    }
     MetaHttpResponse::json(serde_json::json!({ "events": events }))
 }
 
@@ -3304,6 +3314,7 @@ mod tests {
             observed: None,
             change_rows: None,
             result_summary,
+            coverage: None,
         }];
         let submit = parse_submit(&json!({
             "markdown": "report",
@@ -5529,6 +5540,67 @@ mod tests {
 
         let ops = get_incident_events(Path((org.clone(), sid(&org, "ops"))), stranger()).await;
         assert_eq!(ops.status(), StatusCode::OK);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_the_analysis_agent_reads_a_case_timeline_without_analysis_events() {
+        use config::meta::alerts::incidents::IncidentEvent;
+
+        const ANALYST: &str = "analyst@steering.incidents.test";
+        let conn = steering_tables().await;
+        let org = steering_org("caseevents");
+        let agent = format!(
+            "{}{org}{}",
+            config::meta::user::SRE_AGENT_EMAIL_PREFIX,
+            config::meta::user::SRE_AGENT_EMAIL_SUFFIX
+        );
+        steering_incident(conn, &org, "case", None).await;
+        steering_incident(conn, &org, "ops", None).await;
+        infra::table::alert_incidents::mark_security_case(&org, &sid(&org, "case"))
+            .await
+            .unwrap();
+        for name in ["case", "ops"] {
+            for event in [
+                IncidentEvent::comment(ANALYST, "looking"),
+                IncidentEvent::ai_analysis_needs_input("run", "q1", "earlier need", "q?", 42),
+            ] {
+                infra::table::incident_events::append(&org, &sid(&org, name), event)
+                    .await
+                    .unwrap();
+            }
+        }
+        crate::request::security::tests::grant(&agent, &["GET"]);
+        crate::request::security::tests::grant(ANALYST, &["GET"]);
+        let types = |response: Response| async move {
+            assert_eq!(response.status(), axum::http::StatusCode::OK);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            body["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["type"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let read = |user: &str, name: &str| {
+            get_incident_events(
+                Path((org.clone(), sid(&org, name))),
+                Headers(UserEmail {
+                    user_id: user.to_string(),
+                }),
+            )
+        };
+
+        let case = types(read(agent.as_str(), "case").await).await;
+        assert!(case.contains(&"Comment".to_string()));
+        assert!(!case.iter().any(|t| t.starts_with("ai_analysis")));
+        for (user, name) in [(agent.as_str(), "ops"), (ANALYST, "case")] {
+            let events = types(read(user, name).await).await;
+            assert!(events.contains(&"ai_analysis_needs_input".to_string()));
+        }
     }
     #[cfg(feature = "enterprise")]
     #[tokio::test]

@@ -1,0 +1,397 @@
+{
+ "invalid_nested_cause_top_level_fallback": {
+  "id": "prt_submit_2",
+  "type": "tool",
+  "callID": "call_submit_2",
+  "tool": "submit_report",
+  "state": {
+   "status": "completed",
+   "input": {
+    "markdown": "# Incident Analysis Report\n\n## Subject Summary\n...",
+    "verdict": {
+     "probable_cause": 42,
+     "claimed_confidence": "low",
+     "claimed_outcome": "inconclusive",
+     "page_recommendation": {
+      "action": "page",
+      "reason": "Errors continue."
+     },
+     "report_ref": "inc-1"
+    },
+    "timeline": [
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     }
+    ],
+    "probable_cause": "The pool ran dry after the deploy."
+   },
+   "output": "{\"type\": \"rca_report\", \"markdown\": \"# Incident Analysis Report\\n\\n## Subject Summary\\n...\", \"verdict\": {\"probable_cause\": 42, \"claimed_confidence\": \"low\", \"claimed_outcome\": \"inconclusive\", \"page_recommendation\": {\"action\": \"page\", \"reason\": \"Errors continue.\"}, \"report_ref\": \"inc-1\"}, \"timeline\": [{\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}], \"probable_cause\": \"The pool ran dry after the deploy.\", \"repairs\": [\"(arguments)\", \"verdict.probable_cause\"]}"
+  }
+ },
+ "markdown_only": {
+  "id": "prt_submit_6",
+  "type": "tool",
+  "callID": "call_submit_6",
+  "tool": "submit_report",
+  "state": {
+   "status": "completed",
+   "input": {
+    "markdown": "# Incident Analysis Report\n\n## Subject Summary\n..."
+   },
+   "output": "{\"type\": \"rca_report\", \"markdown\": \"# Incident Analysis Report\\n\\n## Subject Summary\\n...\", \"repairs\": [\"verdict\"]}"
+  }
+ },
+ "missing_claimed_confidence": {
+  "id": "prt_submit_5",
+  "type": "tool",
+  "callID": "call_submit_5",
+  "tool": "submit_report",
+  "state": {
+   "status": "completed",
+   "input": {
+    "markdown": "# Incident Analysis Report\n\n## Subject Summary\n...",
+    "verdict": {
+     "probable_cause": "cause unknown",
+     "claimed_outcome": "inconclusive",
+     "page_recommendation": {
+      "action": "page",
+      "reason": "Errors continue."
+     },
+     "report_ref": "inc-1"
+    },
+    "timeline": [
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     }
+    ]
+   },
+   "output": "{\"type\": \"rca_report\", \"markdown\": \"# Incident Analysis Report\\n\\n## Subject Summary\\n...\", \"verdict\": {\"probable_cause\": \"cause unknown\", \"claimed_outcome\": \"inconclusive\", \"page_recommendation\": {\"action\": \"page\", \"reason\": \"Errors continue.\"}, \"report_ref\": \"inc-1\"}, \"timeline\": [{\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}], \"repairs\": [\"verdict.claimed_confidence\"]}"
+  }
+ },
+ "strict_valid": {
+  "id": "prt_submit_0",
+  "type": "tool",
+  "callID": "call_submit_0",
+  "tool": "submit_report",
+  "state": {
+   "status": "completed",
+   "input": {
+    "markdown": "# Incident Analysis Report\n\n## Subject Summary\n...",
+    "verdict": {
+     "probable_cause": "cause unknown",
+     "claimed_confidence": "low",
+     "claimed_outcome": "inconclusive",
+     "page_recommendation": {
+      "action": "page",
+      "reason": "Errors continue."
+     },
+     "report_ref": "inc-1"
+    },
+    "timeline": [
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     }
+    ]
+   },
+   "output": "{\"type\": \"rca_report\", \"markdown\": \"# Incident Analysis Report\\n\\n## Subject Summary\\n...\", \"verdict\": {\"probable_cause\": \"cause unknown\", \"claimed_confidence\": \"low\", \"claimed_outcome\": \"inconclusive\", \"page_recommendation\": {\"action\": \"page\", \"reason\": \"Errors continue.\"}, \"report_ref\": \"inc-1\"}, \"timeline\": [{\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}]}"
+  }
+ },
+ "string_verdict": {
+  "id": "prt_submit_1",
+  "type": "tool",
+  "callID": "call_submit_1",
+  "tool": "submit_report",
+  "state": {
+   "status": "completed",
+   "input": {
+    "markdown": "# Incident Analysis Report\n\n## Subject Summary\n...",
+    "verdict": "{\"probable_cause\": \"cause unknown\", \"claimed_confidence\": \"low\", \"claimed_outcome\": \"inconclusive\", \"page_recommendation\": {\"action\": \"page\", \"reason\": \"Errors continue.\"}, \"report_ref\": \"inc-1\"}",
+    "timeline": [
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     }
+    ]
+   },
+   "output": "{\"type\": \"rca_report\", \"markdown\": \"# Incident Analysis Report\\n\\n## Subject Summary\\n...\", \"verdict\": \"{\\\"probable_cause\\\": \\\"cause unknown\\\", \\\"claimed_confidence\\\": \\\"low\\\", \\\"claimed_outcome\\\": \\\"inconclusive\\\", \\\"page_recommendation\\\": {\\\"action\\\": \\\"page\\\", \\\"reason\\\": \\\"Errors continue.\\\"}, \\\"report_ref\\\": \\\"inc-1\\\"}\", \"timeline\": [{\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}], \"repairs\": [\"verdict\"]}"
+  }
+ },
+ "timeline_25_entries": {
+  "id": "prt_submit_4",
+  "type": "tool",
+  "callID": "call_submit_4",
+  "tool": "submit_report",
+  "state": {
+   "status": "completed",
+   "input": {
+    "markdown": "# Incident Analysis Report\n\n## Subject Summary\n...",
+    "verdict": {
+     "probable_cause": "cause unknown",
+     "claimed_confidence": "low",
+     "claimed_outcome": "inconclusive",
+     "page_recommendation": {
+      "action": "page",
+      "reason": "Errors continue."
+     },
+     "report_ref": "inc-1"
+    },
+    "timeline": [
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     },
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     }
+    ]
+   },
+   "output": "{\"type\": \"rca_report\", \"markdown\": \"# Incident Analysis Report\\n\\n## Subject Summary\\n...\", \"verdict\": {\"probable_cause\": \"cause unknown\", \"claimed_confidence\": \"low\", \"claimed_outcome\": \"inconclusive\", \"page_recommendation\": {\"action\": \"page\", \"reason\": \"Errors continue.\"}, \"report_ref\": \"inc-1\"}, \"timeline\": [{\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}, {\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}], \"repairs\": [\"timeline\"]}"
+  }
+ },
+ "whitespace_cause_top_level_fallback": {
+  "id": "prt_submit_3",
+  "type": "tool",
+  "callID": "call_submit_3",
+  "tool": "submit_report",
+  "state": {
+   "status": "completed",
+   "input": {
+    "markdown": "# Incident Analysis Report\n\n## Subject Summary\n...",
+    "verdict": {
+     "probable_cause": "   ",
+     "claimed_confidence": "low",
+     "claimed_outcome": "inconclusive",
+     "page_recommendation": {
+      "action": "page",
+      "reason": "Errors continue."
+     },
+     "report_ref": "inc-1"
+    },
+    "timeline": [
+     {
+      "at": 1,
+      "text": "Errors start",
+      "status": "confirmed",
+      "evidence_ids": [
+       "e1"
+      ]
+     }
+    ],
+    "probable_cause": "The pool ran dry."
+   },
+   "output": "{\"type\": \"rca_report\", \"markdown\": \"# Incident Analysis Report\\n\\n## Subject Summary\\n...\", \"verdict\": {\"probable_cause\": \"   \", \"claimed_confidence\": \"low\", \"claimed_outcome\": \"inconclusive\", \"page_recommendation\": {\"action\": \"page\", \"reason\": \"Errors continue.\"}, \"report_ref\": \"inc-1\"}, \"timeline\": [{\"at\": 1, \"text\": \"Errors start\", \"status\": \"confirmed\", \"evidence_ids\": [\"e1\"]}], \"probable_cause\": \"The pool ran dry.\", \"repairs\": [\"(arguments)\", \"verdict.probable_cause\"]}"
+  }
+ }
+}

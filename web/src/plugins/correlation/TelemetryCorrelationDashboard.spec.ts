@@ -748,6 +748,37 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       expect(result).toEqual([]);
     });
 
+    it("cancels a direct trace lookup on unmount and never starts its span search", async () => {
+      let metaHandlers: any = null;
+      mockFetchQueryDataWithHttpStream.mockImplementation((payload: any, handlers: any) => {
+        if (payload.type === "traces") metaHandlers = handlers;
+        return Promise.resolve();
+      });
+      wrapper = createWrapper();
+      const lookup = wrapper.vm.fetchTraceByTraceId("abc123");
+      const settled = lookup.catch((err: any) => err);
+      await flushPromises();
+      expect(metaHandlers).not.toBeNull();
+      const metaCall = mockFetchQueryDataWithHttpStream.mock.calls.find(
+        (c: any[]) => c[0].type === "traces",
+      );
+      wrapper.unmount();
+      expect(mockCancelStreamQueryBasedOnRequestId).toHaveBeenCalledWith(
+        expect.objectContaining({ trace_id: metaCall[0].traceId }),
+      );
+      metaHandlers.data(null, {
+        content: { results: { hits: [{ start_time: 1_000_000, end_time: 2_000_000 }] } },
+      });
+      metaHandlers.complete();
+      expect((await settled).name).toBe("AbortError");
+      await flushPromises();
+      expect(
+        mockFetchQueryDataWithHttpStream.mock.calls.some((c: any[]) =>
+          String(c[0].queryReq?.query?.sql ?? "").includes("abc123"),
+        ),
+      ).toBe(false);
+    });
+
     it("should call fetchQueryDataWithHttpStream with correct stream params", async () => {
       mockFetchQueryDataWithHttpStream.mockImplementation((_payload: any, handlers: any) => {
         handlers.complete();

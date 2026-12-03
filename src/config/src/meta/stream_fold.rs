@@ -13,9 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Fold a search's streamed events back into one `Response`, for callers that
-//! need the one-shot shape: the agent partition mode in-process, and the MCP
-//! tools that read the SSE body of `_search_stream` or `traces/latest_stream`.
+//! Fold a search's streamed events back into one `Response`, for callers that need the one-shot
+//! shape: the in-process agent partition mode and the MCP tools that read a search stream.
 
 use serde::{Deserialize, Serialize};
 
@@ -56,12 +55,229 @@ struct HitsEvent {
     hits: Vec<json::Value>,
 }
 
-/// Fold one per-partition response into the accumulator.
-///
-/// Streaming-aggs events carry the progressively merged aggregation state, so
-/// each event replaces the previous one. Plain events are one partition's page
-/// each: hits append (partitions arrive already in scan order, each page
-/// sorted), scan counters add up, and flags/meta widen.
+/// A search stream's SSE body folded as it arrives; a page counts once the stream moves past it.
+/// A cancelled stream, or one cut before `[[DONE]]`, is partial.
+#[derive(Debug, Default)]
+pub struct SseFold {
+    pending: Vec<u8>,
+    event: Option<String>,
+    data: Vec<String>,
+    data_bytes: usize,
+    merged: Option<Response>,
+    merged_bytes: usize,
+    page: Option<Page>,
+    end: Option<StreamEnd>,
+    error: Option<StreamError>,
+    row_limit: Option<usize>,
+    byte_limit: Option<usize>,
+    oversize: Option<usize>,
+    results: usize,
+}
+
+impl SseFold {
+    /// Keeps at most `rows` hits, so a capped result never holds the rows it drops.
+    pub fn with_row_limit(rows: Option<usize>) -> Self {
+        Self {
+            row_limit: rows,
+            ..Default::default()
+        }
+    }
+
+    /// Stops folding once the result would hold more than `bytes`, before the event is parsed.
+    pub fn with_byte_limit(mut self, bytes: usize) -> Self {
+        self.byte_limit = Some(bytes);
+        self
+    }
+
+    /// Fold the complete events in `chunk`; the number that showed the search moving on.
+    pub fn push(&mut self, chunk: &[u8]) -> usize {
+        self.pending.extend_from_slice(chunk);
+        let mut progressed = 0;
+        let mut start = 0;
+        while self.end.is_none()
+            && let Some(n) = self.pending[start..].iter().position(|b| *b == b'\n')
+        {
+            let end = start + n;
+            let line = String::from_utf8_lossy(&self.pending[start..end]).into_owned();
+            start = end + 1;
+            progressed += usize::from(self.line(line.strip_suffix('\r').unwrap_or(&line)));
+        }
+        self.pending.drain(..start);
+        if self.end.is_none() {
+            self.check_size(self.retained_bytes());
+        }
+        progressed
+    }
+
+    /// The bytes the result would have held when it passed the byte limit.
+    pub fn oversize(&self) -> Option<usize> {
+        self.oversize
+    }
+
+    /// A terminal frame (`[[DONE]]`, `[[CANCELLED]]` or `error`) arrived; nothing after it counts.
+    pub fn is_finished(&self) -> bool {
+        self.end.is_some()
+    }
+
+    /// Result and metadata events folded so far.
+    pub fn results(&self) -> usize {
+        self.results
+    }
+
+    /// Bytes held for the result: rows and metadata kept plus the event still arriving.
+    pub fn retained_bytes(&self) -> usize {
+        self.held_bytes() + self.pending.len()
+    }
+
+    /// The folded result, or the stream's `error` event.
+    pub fn finish(mut self) -> Result<Response, StreamError> {
+        if let Some(error) = self.error.take() {
+            return Err(error);
+        }
+        // An unfinished aggregate page holds only some groups; the last complete one stays.
+        if let Some(page) = self.page.take()
+            && !(page.aggs && self.merged.is_some())
+        {
+            fold_page(&mut self.merged, page.results, page.aggs);
+        }
+        let mut res = self.merged.unwrap_or_default();
+        match self.end {
+            Some(StreamEnd::Done) => {}
+            Some(StreamEnd::Cancelled) => mark_partial(&mut res, STREAM_CANCELLED_MSG),
+            _ => mark_partial(&mut res, STREAM_UNFINISHED_MSG),
+        }
+        Ok(res)
+    }
+
+    /// Read one line; true when it completed an event that shows progress.
+    fn line(&mut self, line: &str) -> bool {
+        if line.is_empty() {
+            return self.dispatch();
+        }
+        if let Some(v) = line.strip_prefix("event:") {
+            self.event = Some(v.trim().to_string());
+        } else if let Some(v) = line.strip_prefix("data:") {
+            let v = v.strip_prefix(' ').unwrap_or(v);
+            self.data_bytes += v.len();
+            self.data.push(v.to_string());
+            self.check_size(self.held_bytes());
+        }
+        false
+    }
+
+    fn held_bytes(&self) -> usize {
+        self.merged_bytes + self.page.as_ref().map_or(0, |p| p.bytes) + self.data_bytes
+    }
+
+    fn check_size(&mut self, bytes: usize) {
+        if self.byte_limit.is_some_and(|limit| bytes > limit) {
+            self.oversize = Some(bytes);
+            self.end = Some(StreamEnd::Oversize);
+        }
+    }
+
+    fn dispatch(&mut self) -> bool {
+        if self.end.is_some() {
+            return false;
+        }
+        let name = self.event.take();
+        let data = std::mem::take(&mut self.data).join("\n");
+        self.data_bytes = 0;
+        match (name.as_deref(), data.as_str()) {
+            (_, "[[DONE]]") => self.close(StreamEnd::Done),
+            (_, "[[CANCELLED]]") => self.close(StreamEnd::Cancelled),
+            (Some("error"), data) => {
+                self.error = Some(parse_event(data).unwrap_or_else(|e| e));
+                self.end = Some(StreamEnd::Failed);
+            }
+            (Some("search_response_metadata"), data) => match parse_event::<MetadataEvent>(data) {
+                Ok(meta) => {
+                    self.close_page();
+                    self.results += 1;
+                    self.page = Some(Page {
+                        results: meta.results,
+                        aggs: meta.streaming_aggs,
+                        bytes: data.len(),
+                    });
+                    return true;
+                }
+                Err(e) => self.fail(e),
+            },
+            (Some("search_response_hits"), data) => match parse_event::<HitsEvent>(data) {
+                Ok(hits) => {
+                    self.results += 1;
+                    self.add_hits(hits.hits);
+                    return true;
+                }
+                Err(e) => self.fail(e),
+            },
+            (Some("progress"), data) if !data.trim().is_empty() => {
+                self.close_page();
+                return true;
+            }
+            _ => {}
+        }
+        false
+    }
+
+    fn add_hits(&mut self, mut hits: Vec<json::Value>) {
+        let page = self.page.get_or_insert_with(Default::default);
+        let held = page.results.hits.len()
+            + if page.aggs {
+                0
+            } else {
+                self.merged.as_ref().map_or(0, |m| m.hits.len())
+            };
+        let room = self
+            .row_limit
+            .map_or(usize::MAX, |l| l.saturating_sub(held));
+        hits.truncate(room);
+        page.bytes += hits.iter().map(json_bytes).sum::<usize>();
+        page.results.hits.extend(hits);
+    }
+
+    fn close_page(&mut self) {
+        let Some(page) = self.page.take() else {
+            return;
+        };
+        if page.aggs {
+            self.merged_bytes = page.bytes;
+        } else {
+            self.merged_bytes += page.bytes;
+        }
+        fold_page(&mut self.merged, page.results, page.aggs);
+    }
+
+    fn close(&mut self, end: StreamEnd) {
+        self.close_page();
+        self.end = Some(end);
+    }
+
+    fn fail(&mut self, error: StreamError) {
+        self.error = Some(error);
+        self.end = Some(StreamEnd::Failed);
+    }
+}
+
+/// One partition's page while its hits arrive.
+#[derive(Debug, Default)]
+struct Page {
+    results: Response,
+    aggs: bool,
+    bytes: usize,
+}
+
+/// How a search stream ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StreamEnd {
+    Done,
+    Cancelled,
+    Failed,
+    Oversize,
+}
+
+/// Fold one partition's page: a streaming-aggs page holds the merged state so far and replaces
+/// the last; a plain page appends its hits, already in scan order, and adds its counters.
 pub fn fold_page(merged: &mut Option<Response>, mut results: Response, streaming_aggs: bool) {
     let Some(acc) = merged.as_mut() else {
         results.total = results.hits.len();
@@ -123,48 +339,14 @@ pub fn mark_partial(res: &mut Response, reason: &str) {
 }
 
 /// Fold the SSE body of a search stream into one `Response`, or its `error` event.
-///
-/// A metadata event opens a partition's page and the hits events after it fill
-/// that page. A cancelled stream, or one cut before `[[DONE]]`, is partial.
 pub fn collect_sse(body: &str) -> Result<Response, StreamError> {
-    let mut merged: Option<Response> = None;
-    let mut page: Option<(Response, bool)> = None;
-    let mut end = None;
-    for (event, data) in sse_events(body) {
-        match (event, data.as_str()) {
-            (_, "[[DONE]]") => end = Some(None),
-            (_, "[[CANCELLED]]") => end = Some(Some(STREAM_CANCELLED_MSG)),
-            (Some("search_response_metadata"), data) => {
-                let meta: MetadataEvent = parse_event(data)?;
-                if let Some((results, aggs)) = page.take() {
-                    fold_page(&mut merged, results, aggs);
-                }
-                page = Some((meta.results, meta.streaming_aggs));
-            }
-            (Some("search_response_hits"), data) => {
-                let hits: HitsEvent = parse_event(data)?;
-                page.get_or_insert_with(Default::default)
-                    .0
-                    .hits
-                    .extend(hits.hits);
-            }
-            (Some("error"), data) => return Err(parse_event(data)?),
-            _ => {}
-        }
-        if end.is_some() {
-            break;
-        }
-    }
-    if let Some((results, aggs)) = page.take() {
-        fold_page(&mut merged, results, aggs);
-    }
-    let mut res = merged.unwrap_or_default();
-    match end {
-        Some(None) => {}
-        Some(Some(reason)) => mark_partial(&mut res, reason),
-        None => mark_partial(&mut res, STREAM_UNFINISHED_MSG),
-    }
-    Ok(res)
+    let mut fold = SseFold::default();
+    fold.push(body.as_bytes());
+    fold.finish()
+}
+
+fn json_bytes(value: &json::Value) -> usize {
+    json::to_string(value).map_or(0, |s| s.len())
 }
 
 fn parse_event<T: serde::de::DeserializeOwned>(data: &str) -> Result<T, StreamError> {
@@ -174,27 +356,6 @@ fn parse_event<T: serde::de::DeserializeOwned>(data: &str) -> Result<T, StreamEr
         ..Default::default()
     })
 }
-
-/// `(event name, data)` per SSE event; multi-line data joins with `\n` as the spec says.
-fn sse_events(body: &str) -> Vec<(Option<&str>, String)> {
-    let mut events = Vec::new();
-    let mut name = None;
-    let mut data: Vec<&str> = Vec::new();
-    for line in body.lines().chain(std::iter::once("")) {
-        if line.is_empty() {
-            if name.is_some() || !data.is_empty() {
-                events.push((name.take(), data.join("\n")));
-                data.clear();
-            }
-        } else if let Some(v) = line.strip_prefix("event:") {
-            name = Some(v.trim());
-        } else if let Some(v) = line.strip_prefix("data:") {
-            data.push(v.strip_prefix(' ').unwrap_or(v));
-        }
-    }
-    events
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,6 +524,156 @@ mod tests {
                     assert_eq!(e.error_code, Some(20004), "{case}");
                 }
             }
+        }
+    }
+
+    fn metadata_only(aggs: bool) -> String {
+        sse(&[StreamResponses::SearchResponseMetadata {
+            results: page(vec![], 1),
+            streaming_aggs: aggs,
+            streaming_id: None,
+            time_offset: TimeOffset {
+                start_time: 0,
+                end_time: 1,
+            },
+        }])
+    }
+
+    #[test]
+    fn a_terminal_frame_ends_the_fold_and_later_bytes_are_ignored() {
+        let rows = |r: std::ops::Range<i64>| r.map(|i| json!({"i": i})).collect::<Vec<_>>();
+        let mut fold = SseFold::default();
+        fold.push(sse(&[partition(rows(0..2), false), StreamResponses::Done]).as_bytes());
+        assert!(fold.is_finished());
+        fold.push(sse(&[partition(rows(2..4), false)]).as_bytes());
+        let res = fold.finish().unwrap();
+        assert_eq!((res.hits, res.is_partial), (rows(0..2), false));
+
+        let mut fold = SseFold::default();
+        fold.push(sse(&[partition(rows(0..1), false), StreamResponses::Cancelled]).as_bytes());
+        assert!(fold.is_finished());
+        assert!(fold.finish().unwrap().is_partial);
+    }
+
+    #[test]
+    fn an_incomplete_trailing_event_keeps_the_rows_before_it() {
+        let rows = |r: std::ops::Range<i64>| r.map(|i| json!({"i": i})).collect::<Vec<_>>();
+        let body = format!(
+            "{}event: search_response_hits\ndata: {{\"hits\":[{{\"i\"",
+            sse(&[partition(rows(0..2), false)])
+        );
+        let res = collect_sse(&body).unwrap();
+        assert_eq!((res.hits, res.is_partial), (rows(0..2), true));
+    }
+
+    #[test]
+    fn an_unfinished_aggregate_page_keeps_the_last_complete_one() {
+        let first = sse(&[partition(vec![json!({"n": 1})], true)]);
+        for (case, tail) in [
+            ("metadata then silence", metadata_only(true)),
+            (
+                "metadata and part of its hits",
+                format!(
+                    "{}{}",
+                    metadata_only(true),
+                    sse(&[StreamResponses::SearchResponseHits {
+                        hits: vec![json!({"n": 0})]
+                    }])
+                ),
+            ),
+        ] {
+            let res = collect_sse(&format!("{first}{tail}")).unwrap();
+            assert_eq!(res.hits, vec![json!({"n": 1})], "{case}");
+            assert!(res.is_partial, "{case}");
+        }
+        let progressed = format!(
+            "{first}{}{}",
+            sse(&[StreamResponses::Progress { percent: 50 }]),
+            sse(&[partition(vec![json!({"n": 2})], true)])
+        );
+        let res = collect_sse(&progressed).unwrap();
+        assert_eq!(res.hits, vec![json!({"n": 1})], "the open page is not done");
+        let only = collect_sse(&sse(&[partition(vec![json!({"n": 5})], true)])).unwrap();
+        assert_eq!(only.hits, vec![json!({"n": 5})], "nothing complete to keep");
+    }
+
+    #[test]
+    fn the_fold_holds_only_the_rows_it_keeps() {
+        let wide = |n: i64| vec![json!({"n": n, "pad": "x".repeat(10_000)})];
+        let mut fold = SseFold::default();
+        for n in 0..20 {
+            fold.push(sse(&[partition(wide(n), true)]).as_bytes());
+        }
+        assert!(fold.retained_bytes() < 25_000, "{}", fold.retained_bytes());
+        fold.push(sse(&[StreamResponses::Done]).as_bytes());
+        assert_eq!(fold.finish().unwrap().hits[0]["n"], json!(19));
+
+        let rows = |r: std::ops::Range<i64>| r.map(|i| json!({"i": i})).collect::<Vec<_>>();
+        let mut fold = SseFold::with_row_limit(Some(3));
+        let body = sse(&[
+            partition(rows(0..2), false),
+            partition(rows(2..4), false),
+            partition(rows(4..9), false),
+            StreamResponses::Done,
+        ]);
+        for byte in body.as_bytes() {
+            fold.push(std::slice::from_ref(byte));
+        }
+        assert_eq!(fold.finish().unwrap().hits, rows(0..3));
+    }
+
+    #[test]
+    fn held_bytes_count_metadata_and_the_rows_actually_kept() {
+        let mut meta = page(vec![], 1);
+        meta.function_error = vec!["e".repeat(20_000)];
+        let mut fold = SseFold::default();
+        fold.push(
+            sse(&[StreamResponses::SearchResponseMetadata {
+                results: meta,
+                streaming_aggs: false,
+                streaming_id: None,
+                time_offset: TimeOffset {
+                    start_time: 0,
+                    end_time: 1,
+                },
+            }])
+            .as_bytes(),
+        );
+        assert!(fold.retained_bytes() >= 20_000, "{}", fold.retained_bytes());
+
+        let mut hits = vec![json!({"pad": "x".repeat(10_000)})];
+        hits.extend((0..200).map(|i| json!({"i": i})));
+        let mut fold = SseFold::with_row_limit(Some(1));
+        fold.push(sse(&[partition(hits, false)]).as_bytes());
+        assert!(fold.retained_bytes() >= 10_000, "{}", fold.retained_bytes());
+        assert!(fold.retained_bytes() < 11_000, "{}", fold.retained_bytes());
+    }
+
+    #[test]
+    fn an_event_over_the_byte_limit_is_refused_before_it_is_parsed() {
+        let big = vec![json!({"pad": "x".repeat(50_000)})];
+        let body = sse(&[
+            partition(vec![json!({"i": 0})], false),
+            StreamResponses::SearchResponseHits { hits: big },
+            StreamResponses::Done,
+        ]);
+        for bytewise in [false, true] {
+            let mut fold = SseFold::default().with_byte_limit(10_000);
+            if bytewise {
+                for byte in body.as_bytes() {
+                    fold.push(std::slice::from_ref(byte));
+                }
+            } else {
+                fold.push(body.as_bytes());
+            }
+            assert!(fold.is_finished(), "bytewise {bytewise}");
+            assert!(
+                fold.oversize().is_some_and(|b| b > 10_000),
+                "bytewise {bytewise}"
+            );
+            let res = fold.finish().unwrap();
+            assert_eq!(res.hits, vec![json!({"i": 0})], "bytewise {bytewise}");
+            assert!(res.is_partial, "bytewise {bytewise}");
         }
     }
 }

@@ -2811,23 +2811,21 @@ async fn trigger_rca_for_alert_firing(
             .all(|p| p.dimensions == representative.dimensions)
             .then(|| serde_json::to_value(&representative.dimensions).ok())
             .flatten();
+        let fired_at_us = pending
+            .iter()
+            .fold(representative.response.opened_at, |first, paged| {
+                first.min(paged.response.opened_at)
+            });
 
         // §2.2: one context for the whole firing — every record it opened reads the same answer.
-        let context = config::meta::oncall::RcaContext {
-            subject_type: config::meta::oncall::SubjectType::Alert,
-            subject_id: subject_id.clone(),
-            // Omitted, never null — the agent routes on `"incident_id" in context`.
-            incident_id: None,
-            org_id: org_id.clone(),
-            previous_analysis: None,
-            severity: Some(severity),
-            past_causes: rca_service::past_causes_for_record(&org_id, &representative.response.id)
-                .await,
-            alert_name: Some(alert_name.clone()),
-            stream: Some(stream_name.clone()),
-            dimensions,
-            evidence: None,
-        };
+        let mut context =
+            crate::alerts::rca_capabilities::alert_context(&org_id, &subject_id, fired_at_us);
+        context.severity = Some(severity);
+        context.past_causes =
+            rca_service::past_causes_for_record(&org_id, &representative.response.id).await;
+        context.alert_name = Some(alert_name.clone());
+        context.stream = Some(stream_name.clone());
+        context.dimensions = dimensions;
 
         // The turn's finalizer delivers the report to `oncall_subjects` or releases them.
         let run = RcaTurnRun {

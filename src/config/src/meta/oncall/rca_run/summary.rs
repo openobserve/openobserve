@@ -332,21 +332,42 @@ pub fn hypotheses_view(
         .collect()
 }
 
-// A waiting run has no stored verdict, so a shown change is either read or not read.
+/// Confirmed only by verified change support from a cause the grade scored in a run whose
+/// outcome names a cause.
 fn shown_change_state(
     ledger: &EvidenceLedger,
-    evidence: &[EvidenceEntry],
-    cited_calls: &[ToolCallRecord],
+    record: &RcaRunRecord,
     reference: &str,
 ) -> ShownChangeState {
+    let confirming = matches!(
+        record.outcome,
+        Some(
+            RcaOutcome::RootCauseIdentified
+                | RcaOutcome::MultipleRootCauses
+                | RcaOutcome::ContributingFactor
+        )
+    );
+    let graded: Vec<&str> = match record.grade.as_ref() {
+        Some(grade) if confirming && grade.causes.is_empty() => {
+            grade.subject_id.iter().map(String::as_str).collect()
+        }
+        Some(grade) if confirming => grade
+            .causes
+            .iter()
+            .map(|c| c.hypothesis_id.as_str())
+            .collect(),
+        _ => Vec::new(),
+    };
+    let (evidence, cited_calls) = (&record.evidence, &record.cited_calls);
     let cause = |id: &str| {
-        ledger.hypotheses.iter().any(|h| {
-            h.id == id
-                && matches!(
-                    h.status,
-                    HypothesisStatus::RootCause | HypothesisStatus::Contributing
-                )
-        })
+        graded.contains(&id)
+            && ledger.hypotheses.iter().any(|h| {
+                h.id == id
+                    && matches!(
+                        h.status,
+                        HypothesisStatus::RootCause | HypothesisStatus::Contributing
+                    )
+            })
     };
     let reads_reference = |e: &EvidenceEntry| {
         cited_calls
@@ -386,6 +407,25 @@ fn steering_lead(
         .cloned()
 }
 
+/// The record's ledger with each cause a disproof check ruled out shown as ruled out; the agent's
+/// own status stays in its history.
+fn graded_ledger(record: &RcaRunRecord) -> EvidenceLedger {
+    let mut ledger = record.ledger.clone();
+    let failed: Vec<&str> = record
+        .grade
+        .iter()
+        .flat_map(|g| &g.disproof)
+        .filter(|n| n.fails())
+        .map(|n| n.hypothesis_id.as_str())
+        .collect();
+    for h in &mut ledger.hypotheses {
+        if failed.contains(&h.id.as_str()) {
+            h.status = HypothesisStatus::RuledOut;
+        }
+    }
+    ledger
+}
+
 /// The summary of a finished run, from its stored record.
 pub fn summary_from_record(
     run_id: &str,
@@ -394,7 +434,8 @@ pub fn summary_from_record(
     record: &RcaRunRecord,
 ) -> RcaRunSummary {
     let completed = state == RunState::Completed;
-    let ledger = &record.ledger;
+    let graded = graded_ledger(record);
+    let ledger = &graded;
     let headline = match record.outcome {
         Some(
             RcaOutcome::RootCauseIdentified
@@ -431,12 +472,7 @@ pub fn summary_from_record(
             reference: c.reference.clone(),
             author: c.author.clone(),
             occurred_at: c.occurred_at,
-            shown_state: shown_change_state(
-                ledger,
-                &record.evidence,
-                &record.cited_calls,
-                &c.reference,
-            ),
+            shown_state: shown_change_state(ledger, record, &c.reference),
             lead_author: steering_lead(ledger, &record.steer_authors),
         });
     let card = SummaryCard {
@@ -558,12 +594,12 @@ mod tests {
 
     use super::*;
     use crate::meta::oncall::rca_run::{
-        EndedBy, RunEndInput, SuspectChangeState,
+        CheckContext, EndedBy, RunEndInput, RunEndOptions, SuspectChangeState,
         fixtures::{
             BASH, PROM, SQL, hyp, hyp_input, item, logs, prom, shell, spot, submit, submitted,
             suspect,
         },
-        record_run_end,
+        record_run_end, record_run_end_checked,
     };
 
     fn log() -> Vec<ToolCallRecord> {
@@ -680,7 +716,8 @@ mod tests {
         let s = summary_from_record("r", RunState::Completed, "v".into(), &r);
         assert_eq!(
             s.card.headline.as_deref(),
-            Some("pool shrank and the app crashed")
+            Some("h1 statement; h2 statement"),
+            "the headline names the graded causes"
         );
         let causes: Vec<_> = s
             .card
@@ -931,6 +968,90 @@ mod tests {
         );
     }
 
+    /// Only a cause the grade scored, in a run whose outcome names a cause, confirms the change.
+    #[test]
+    fn only_a_graded_cause_confirms_the_suspect_change() {
+        let card = |calls: &[LedgerCall]| {
+            let mut v = submitted("pool", Confidence::High);
+            v.suspect_change = Some(suspect(SuspectChangeState::Confirmed));
+            let r = record(calls, Some(v), true);
+            let shown = summary_from_record("r", RunState::Completed, "v".into(), &r)
+                .card
+                .suspect_change
+                .unwrap()
+                .shown_state;
+            (r.outcome, shown)
+        };
+        let metric = item("e2", PROM, "pool_active", "supports", "decisive");
+        let diff = item("e1", BASH, "gh pr diff 812", "supports", "decisive");
+        let (outcome, shown) = card(&[
+            hyp(1, "h1", "root_cause", vec![metric]),
+            hyp(2, "h2", "contributing", vec![diff]),
+        ]);
+        assert_eq!(outcome, Some(RcaOutcome::RootCauseIdentified));
+        assert_eq!(
+            shown,
+            ShownChangeState::NotRead,
+            "the diff backs only the ungraded contributor"
+        );
+        let weak = item("e1", BASH, "gh pr diff 812", "supports", "supporting");
+        let (outcome, shown) = card(&[hyp(1, "h1", "root_cause", vec![weak])]);
+        assert_eq!(outcome, Some(RcaOutcome::Inconclusive));
+        assert_eq!(shown, ShownChangeState::NotRead, "an inconclusive run");
+    }
+
+    /// A completed card shows a cause that failed a disproof check as ruled out, never confirmed.
+    #[test]
+    fn a_cause_that_failed_its_check_shows_ruled_out_on_the_completed_card() {
+        let mut failed = hyp(
+            1,
+            "h1",
+            "root_cause",
+            vec![item("e1", BASH, "gh pr diff 812", "supports", "decisive")],
+        );
+        failed.input["checks"] = json!([
+            {"check": "temporal_precedence", "result": "pass", "evidence_ids": ["e1"]},
+            {"check": "path", "result": "fail", "evidence_ids": ["e1"]},
+        ]);
+        let calls = [failed, h(2, "h2", "likely")];
+        let mut v = submitted("pool", Confidence::High);
+        v.suspect_change = Some(suspect(SuspectChangeState::Confirmed));
+        let log = log();
+        let r = record_run_end_checked(
+            &RunEndInput {
+                submit: Some(&submit(v, vec![])),
+                calls: &calls,
+                tool_log: &log,
+                stages_run: &[],
+                ended_by: EndedBy::Agent,
+                completed: true,
+                steer_authors: &BTreeMap::new(),
+                ended_at_us: crate::meta::oncall::rca_run::fixtures::RUN_END_US,
+            },
+            &Default::default(),
+            &RunEndOptions {
+                checks: Some(CheckContext::default()),
+                max_band: None,
+            },
+        )
+        .record;
+        assert_eq!(r.outcome, Some(RcaOutcome::Inconclusive));
+        let s = summary_from_record("r", RunState::Completed, "v".into(), &r);
+        assert_eq!(s.card.headline.as_deref(), Some("h2 statement"));
+        let h1 = s.hypotheses.iter().find(|h| h.id == "h1").unwrap();
+        assert_eq!(h1.status, HypothesisStatus::RuledOut);
+        assert_eq!(
+            h1.history.last().unwrap().status,
+            HypothesisStatus::RootCause,
+            "the agent's own status stays in the history"
+        );
+        assert_eq!(
+            s.card.suspect_change.unwrap().shown_state,
+            ShownChangeState::NotRead
+        );
+        assert_eq!(r.ledger.hypotheses[0].status, HypothesisStatus::RootCause);
+    }
+
     /// A cancelled run's card has no outcome or band; a legacy run is legacy.
     #[test]
     fn cancelled_and_legacy_runs_have_no_band() {
@@ -982,7 +1103,7 @@ mod tests {
         let r = record(&calls, Some(submitted("pool", Confidence::High)), true);
         let s = summary_from_record("r", RunState::Completed, "v".into(), &r);
         assert_eq!(s.card.outcome, Some(RcaOutcome::Blocked));
-        assert_eq!(s.card.headline.as_deref(), Some("pool"));
+        assert_eq!(s.card.headline.as_deref(), Some("h1 statement"));
         assert_eq!(s.card.needs.as_deref(), Some("Change history"));
         assert_eq!(s.hypotheses[0].unverified_ids, ["e7"]);
         assert_eq!(s.hypotheses[0].evidence_numbers, [1]);

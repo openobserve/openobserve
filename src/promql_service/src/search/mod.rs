@@ -40,8 +40,12 @@ use infra::{
 use promql::{
     DEFAULT_LOOKBACK, DEFAULT_MAX_POINTS_PER_SERIES, adjust_start_end,
     ast::{
-        at_modifier::resolve_query, name_visitor::MetricNameVisitor, result_order::top_level_order,
-        selector_window::selector_window, subquery_grid::max_subquery_steps, visitor::walk_expr,
+        at_modifier::{latest_pinned_read, resolve_query_on},
+        name_visitor::MetricNameVisitor,
+        result_order::top_level_order,
+        selector_window::selector_window,
+        subquery_grid::max_subquery_steps,
+        visitor::walk_expr,
     },
     micros,
 };
@@ -68,6 +72,22 @@ pub struct SearchResponse {
     pub warnings: Vec<String>,
 }
 
+/// The grid a range query evaluates on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grid {
+    /// Start and end rounded to step multiples; the result cache may answer.
+    Rounded,
+    /// `start + k * step` exactly. No pinned read may pass `pin_end`: the whole request's end
+    /// when this range is one partition of it.
+    Exact { pin_end: i64 },
+}
+
+impl Grid {
+    pub fn is_exact(self) -> bool {
+        matches!(self, Self::Exact { .. })
+    }
+}
+
 pub async fn init() -> Result<()> {
     if !config::cluster::LOCAL_NODE.is_querier() {
         return Ok(());
@@ -87,6 +107,29 @@ pub async fn search(
     timeout: i64,
     is_super_cluster: bool,
 ) -> Result<SearchResponse> {
+    search_on_grid(
+        trace_id,
+        org_id,
+        req,
+        user_email,
+        timeout,
+        is_super_cluster,
+        Grid::Rounded,
+    )
+    .await
+}
+
+/// [`search`] on `grid`; an exact one has no step-boundary rounding and no result cache.
+pub async fn search_on_grid(
+    trace_id: &str,
+    org_id: &str,
+    req: &MetricsQueryRequest,
+    user_email: &str,
+    timeout: i64,
+    is_super_cluster: bool,
+    grid: Grid,
+) -> Result<SearchResponse> {
+    let exact_grid = grid.is_exact();
     let trace_id = search_service::leader_trace_id(trace_id);
     let trace_id = trace_id.as_str();
     // callers such as Grafana share one trace_id across concurrent requests
@@ -116,12 +159,8 @@ pub async fn search(
     req.timeout = timeout as i64;
     req.is_super_cluster = is_super_cluster;
     // whatever splits the range below sees only its own part of it
-    let stmt = req.query.as_mut().unwrap();
-    if let Some(query) = resolve_query(&stmt.query, stmt.start, stmt.end, stmt.step)
-        .map_err(|e| Error::ErrorCode(ErrorCodes::InvalidParams(e)))?
-    {
-        stmt.query = query;
-    }
+    resolve_stmt(req.query.as_mut().unwrap(), grid)
+        .map_err(|e| Error::ErrorCode(ErrorCodes::InvalidParams(e)))?;
 
     let mut stop_watch = TookWatcher::new();
 
@@ -225,7 +264,7 @@ pub async fn search(
     let trace_id_move = trace_id.to_string();
     let user_email_move = user_email.to_string();
     let query_task = DATAFUSION_RUNTIME.spawn(async move {
-        search_in_cluster(&trace_id_move, req, &user_email_move, &nodes).await
+        search_in_cluster(&trace_id_move, req, &user_email_move, &nodes, exact_grid).await
     });
     tokio::pin!(query_task);
 
@@ -267,12 +306,39 @@ pub async fn search(
     }
 }
 
+/// The query with `@ start()` / `@ end()` and window calls resolved on `grid` (`None` when
+/// unchanged); an exact grid refuses a pinned read after its `pin_end`.
+pub fn resolve_on_grid(
+    query: &str,
+    start: i64,
+    end: i64,
+    step: i64,
+    grid: Grid,
+) -> std::result::Result<Option<String>, String> {
+    let resolved = resolve_query_on(query, start, end, step, grid.is_exact())?;
+    if let Grid::Exact { pin_end } = grid {
+        check_pinned_reads(resolved.as_deref().unwrap_or(query), pin_end)?;
+    }
+    Ok(resolved)
+}
+
+/// Refuses a query whose latest pinned read, `@` less its offset, is after `pin_end` (µs).
+pub fn check_pinned_reads(query: &str, pin_end: i64) -> std::result::Result<(), String> {
+    match latest_pinned_read(query)? {
+        Some(read) if read > pin_end => Err(format!(
+            "an @ modifier reads {read} µs, after the query end {pin_end} µs"
+        )),
+        _ => Ok(()),
+    }
+}
+
 #[tracing::instrument(name = "promql:search:cluster", skip_all, fields(org_id = req.org_id))]
 async fn search_in_cluster(
     trace_id: &str,
     req: cluster_rpc::MetricsQueryRequest,
     user_email: &str,
     nodes: &[Node],
+    exact_grid: bool,
 ) -> Result<SearchResponse> {
     let start_ins = std::time::Instant::now();
     let started_at = now_micros();
@@ -302,10 +368,13 @@ async fn search_in_cluster(
     // cache enabled if result cache is enabled and use_cache is true and start != end
     // the cache keys on the output range, but a pinned value follows the data at `T` (#14688)
     // the cache key ignores the query type, so exemplar results never share it with samples
-    let cacheable = cfg.common.result_cache_enabled && window.pinned.is_none() && !query_exemplars;
+    // the cache keys on the step-aligned grid, which an exact grid is not
+    let cacheable = cfg.common.result_cache_enabled
+        && window.pinned.is_none()
+        && !query_exemplars
+        && !exact_grid;
     let use_cache = cacheable && req.use_cache && start != end;
-    // adjust start and end time
-    let (start, end) = adjust_start_end(start, end, step);
+    let (start, end) = evaluated_range(start, end, step, exact_grid);
     let max_points = if cfg.limit.metrics_max_points_per_series > 0 {
         cfg.limit.metrics_max_points_per_series
     } else {
@@ -403,12 +472,7 @@ async fn search_in_cluster(
         )));
     }
 
-    // A span of time covered by an individual querier (worker).
-    let worker_dt = if nr_steps > nr_queriers {
-        partition_step * ((nr_steps + nr_queriers - 1) / nr_queriers)
-    } else {
-        partition_step
-    };
+    let worker_dt = worker_span(nr_steps, nr_queriers, partition_step, step, exact_grid);
 
     let job = cluster_rpc::Job {
         trace_id: trace_id.to_string(),
@@ -618,6 +682,46 @@ async fn search_in_cluster(
         value: values,
         warnings,
     })
+}
+
+fn resolve_stmt(
+    stmt: &mut cluster_rpc::MetricsQueryStmt,
+    grid: Grid,
+) -> std::result::Result<(), String> {
+    if let Some(query) = resolve_on_grid(&stmt.query, stmt.start, stmt.end, stmt.step, grid)? {
+        stmt.query = query;
+    }
+    Ok(())
+}
+
+/// The range evaluated: the requested one on an exact grid, else rounded to step multiples.
+fn evaluated_range(start: i64, end: i64, step: i64, exact_grid: bool) -> (i64, i64) {
+    if exact_grid {
+        (start, end)
+    } else {
+        adjust_start_end(start, end, step)
+    }
+}
+
+/// The span each querier evaluates; on an exact grid a whole number of steps, so every worker
+/// starts on the requested grid.
+fn worker_span(
+    nr_steps: i64,
+    nr_queriers: i64,
+    partition_step: i64,
+    step: i64,
+    exact_grid: bool,
+) -> i64 {
+    let span = if nr_steps > nr_queriers {
+        partition_step * ((nr_steps + nr_queriers - 1) / nr_queriers)
+    } else {
+        partition_step
+    };
+    if exact_grid && step > 0 {
+        (span + step - 1) / step * step
+    } else {
+        span
+    }
 }
 
 /// Whether a range query would answer with a subquery's own samples, which sit off its grid.
@@ -867,6 +971,55 @@ fn truncate_series<T>(series: &mut Vec<T>, max_limit: usize, warnings: &mut Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SECOND: i64 = 1_000_000;
+
+    /// The 16 h probe at 540 s buckets: rounding moved its first bucket 163 s before the start.
+    #[test]
+    fn an_exact_grid_keeps_the_requested_start_and_workers_on_it() {
+        let step = 540 * SECOND;
+        let start = 1_791_999_883 * SECOND;
+        let end = start + 16 * 3_600 * SECOND;
+        assert_eq!(evaluated_range(start, end, step, true), (start, end));
+        let (rounded, _) = evaluated_range(start, end, step, false);
+        assert_eq!(start - rounded, 163 * SECOND);
+
+        let partition_step = 600 * SECOND;
+        let span = worker_span(97, 4, partition_step, step, true);
+        assert_eq!(span % step, 0, "every worker starts on the grid");
+        assert!(span >= worker_span(97, 4, partition_step, step, false));
+        assert_eq!(worker_span(97, 4, partition_step, 0, true), 15_000 * SECOND);
+    }
+
+    #[test]
+    fn an_exact_grid_pins_end_to_the_request_and_refuses_later_reads() {
+        let stmt = |query: &str| cluster_rpc::MetricsQueryStmt {
+            query: query.to_string(),
+            start: 1_791_999_883 * SECOND,
+            end: 1_792_057_483 * SECOND,
+            step: 540 * SECOND,
+            ..Default::default()
+        };
+        let exact = Grid::Exact {
+            pin_end: 1_792_057_483 * SECOND,
+        };
+        let mut pinned = stmt("a @ end()");
+        resolve_stmt(&mut pinned, exact).unwrap();
+        assert_eq!(pinned.query, "a @ 1792057483.000");
+        let mut rounded = stmt("a @ end()");
+        resolve_stmt(&mut rounded, Grid::Rounded).unwrap();
+        assert_ne!(rounded.query, pinned.query, "the rounded grid ends later");
+
+        for late in ["a @ 1792057483.001", "a @ 1792057000 offset -9m"] {
+            let mut refused = stmt(late);
+            assert!(resolve_stmt(&mut refused, exact).is_err(), "{late}");
+            assert!(
+                resolve_stmt(&mut stmt(late), Grid::Rounded).is_ok(),
+                "{late}"
+            );
+        }
+        assert!(resolve_stmt(&mut stmt("a @ 1792057483.0004"), exact).is_ok());
+    }
 
     #[test]
     fn test_is_root_subquery() {

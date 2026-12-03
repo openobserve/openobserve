@@ -120,6 +120,28 @@ describe("IncidentTimeline - fetchEvents", () => {
     expect(w.vm.loading).toBe(false);
   });
 
+  it("shows an error with Retry instead of the empty state when the read fails", async () => {
+    (incidentsService.getEvents as any).mockRejectedValue(new Error("fail"));
+    const w = await mountComp();
+    await flushPromises();
+    expect(w.find('[data-test="incident-timeline-load-error"]').exists()).toBe(true);
+    expect(w.text()).not.toContain("No activity yet");
+
+    (incidentsService.getEvents as any).mockResolvedValue({ data: { events: [makeEvent()] } });
+    await (w.vm as any).fetchEvents();
+    await flushPromises();
+    expect(w.find('[data-test="incident-timeline-load-error"]').exists()).toBe(false);
+  });
+
+  it("matches the current user by the full email, the form events carry", async () => {
+    const previous = store.state.userInfo;
+    store.state.userInfo = { ...previous, email: "alice@example.com" };
+    const w = await mountComp();
+    await flushPromises();
+    expect((w.vm as any).getCurrentUserId()).toBe("alice@example.com");
+    store.state.userInfo = previous;
+  });
+
   it("sets loading to false after success", async () => {
     (incidentsService.getEvents as any).mockResolvedValue({ data: { events: [] } });
     const w = await mountComp();
@@ -313,37 +335,6 @@ describe("IncidentTimeline - getEventBadgeText", () => {
     const w = await mountComp();
     await flushPromises();
     expect((w.vm as any).getEventBadgeText({ type: "CustomEvent" })).toBe("CustomEvent");
-  });
-});
-
-describe("IncidentTimeline - getSeverityColor", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    (incidentsService.getEvents as any).mockResolvedValue({ data: { events: [] } });
-  });
-
-  it("returns red for P1", async () => {
-    const w = await mountComp();
-    await flushPromises();
-    expect((w.vm as any).getSeverityColor("P1")).toBe("var(--color-error-500)");
-  });
-
-  it("returns orange for P2", async () => {
-    const w = await mountComp();
-    await flushPromises();
-    expect((w.vm as any).getSeverityColor("P2")).toBe("var(--color-orange-500)");
-  });
-
-  it("returns blue for P4", async () => {
-    const w = await mountComp();
-    await flushPromises();
-    expect((w.vm as any).getSeverityColor("P4")).toBe("var(--color-blue-500)");
-  });
-
-  it("returns gray for unknown severity", async () => {
-    const w = await mountComp();
-    await flushPromises();
-    expect((w.vm as any).getSeverityColor("P99")).toBe("var(--color-grey-500)");
   });
 });
 

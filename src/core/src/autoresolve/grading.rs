@@ -133,6 +133,7 @@ fn ledger(cause: &str, cited: &[PlanEvidence]) -> EvidenceLedger {
         strength: e.strength,
         observation: e.observation.clone(),
         first_cited_seq: seq,
+        claim_scope: None,
     };
     let hypothesis = |id: String, statement: String, status, seq| Hypothesis {
         id,
@@ -144,6 +145,9 @@ fn ledger(cause: &str, cited: &[PlanEvidence]) -> EvidenceLedger {
         first_seen_seq: seq,
         onset_us: None,
         history: Vec::new(),
+        prediction: None,
+        refutation: None,
+        checks: None,
     };
     let mut root = hypothesis(
         CAUSE_ID.to_string(),
@@ -188,6 +192,7 @@ fn verdict(cause: &str, claimed: Confidence) -> SubmittedVerdict {
         proposed_actions: Vec::new(),
         report_ref: String::new(),
         next_step: None,
+        advice_cause_ids: Vec::new(),
     }
 }
 
@@ -197,6 +202,8 @@ fn classified(log: &[ToolCallRecord]) -> Vec<ToolCallRecord> {
     log.iter()
         .cloned()
         .map(|mut record| {
+            // Plans cite no claim scope; coverage-aware grading would never count their rule-outs.
+            record.coverage = None;
             if record.signal == SignalClass::Unclassified
                 && let Some(signal) = mcp_signal(&record.tool)
             {
@@ -294,6 +301,7 @@ mod tests {
             },
             observed: None,
             result_summary: "OK".into(),
+            coverage: None,
         }
     }
 
@@ -374,6 +382,31 @@ mod tests {
         // No cause, or no transcript: no band at all.
         assert_eq!(grade_cause(None, &one, Some(high), &log), None);
         assert_eq!(grade_cause(Some(CRASH), &one, Some(high), &[]), None);
+    }
+
+    #[test]
+    fn proxy_coverage_keeps_the_legacy_grade() {
+        use Polarity::{RulesOut, Supports};
+        use Strength::Decisive;
+        let logs = call(
+            "c1",
+            "ar_sandbox_get_service_logs",
+            SignalClass::Unclassified,
+        );
+        let releases = call("c2", "ar_sandbox_list_releases", SignalClass::Unclassified);
+        let mut sql = call("c3", "SearchSQL", SignalClass::Logs);
+        sql.coverage = Some(config::meta::oncall::rca_run::CallCoverage {
+            is_partial: Some(false),
+            proxy_metadata: true,
+            ..Default::default()
+        });
+        let cited = [
+            cite("e1", &logs, Supports, Decisive),
+            cite("e2", &releases, Supports, Decisive),
+            cite("e3", &sql, RulesOut, Decisive),
+        ];
+        let graded = grade_cause(Some(CRASH), &cited, None, &[logs, releases, sql]).unwrap();
+        assert_eq!(graded.graded, Confidence::High);
     }
 
     #[test]

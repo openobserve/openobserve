@@ -21,14 +21,21 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 
+pub use super::rca_run::grading::GradeTrust;
 use super::{
     agent::Confidence,
     rca_run::{
-        BlindSpot, BlindSpotAxis, EvidenceItem, EvidenceLedger, EvidenceTarget, HypothesisStatus,
-        OutcomeReason, Polarity, RcaOutcome, Strength, SubmittedVerdict, TimeWindow, subject,
+        BlindSpot, BlindSpotAxis, CauseEligibility, DisproofNote, EvidenceItem, EvidenceLedger,
+        EvidenceTarget, Hypothesis, HypothesisStatus, OutcomeReason, Polarity, RcaOutcome,
+        Strength, SubmittedVerdict, TimeWindow,
+        eligibility::check_label,
+        grading::{cited_change, effective_strength, independent_classes, rules_out},
+        status_rank,
     },
 };
 use crate::meta::alerts::rca_steering::STEER_ID_PREFIX;
+
+pub const COMPARE_SERVICE_VERSIONS: &str = "CompareServiceVersions";
 
 /// Statements of ruled-out hypotheses in a grade are cut to this many chars.
 const RULED_OUT_MAX_CHARS: usize = 80;
@@ -278,6 +285,8 @@ pub struct ToolCallRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change_rows: Option<String>,
     pub result_summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<super::rca_run::CallCoverage>,
 }
 
 impl ToolCallRecord {
@@ -482,6 +491,10 @@ pub struct ConfidenceGrade {
     /// Each root cause's own grade, in first-seen order; empty unless there are two or more.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub causes: Vec<CauseGrade>,
+    /// Failed checks of ruled-out causes, then checks that capped a graded cause. A field of its
+    /// own, not `reasons`, so an older node still reads the record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disproof: Vec<DisproofNote>,
 }
 
 /// Claim, evidence level with its reason, and the caps that lowered it.
@@ -535,10 +548,40 @@ impl ConfidenceGrade {
             return Vec::new();
         }
         let lead_author = self.lead_author.as_deref();
-        self.reasons
+        let mut caps: Vec<String> = self
+            .reasons
             .iter()
             .filter_map(|r| r.cap_text(lead_author))
-            .collect()
+            .collect();
+        let mut unchecked: Vec<&str> = Vec::new();
+        for note in self.disproof.iter().filter(|n| !n.fails()) {
+            let label = check_label(note.check);
+            if !unchecked.contains(&label) {
+                unchecked.push(label);
+            }
+        }
+        if !unchecked.is_empty() {
+            caps.push(format!("disproof check not done: {}", unchecked.join(", ")));
+        }
+        caps
+    }
+
+    /// `"<statement>" ruled out by the <check> check`, one per ineligible cause.
+    fn disproved(&self) -> Vec<String> {
+        let mut seen: Vec<&str> = Vec::new();
+        let mut lines = Vec::new();
+        for note in self.disproof.iter().filter(|n| n.fails()) {
+            if seen.contains(&note.hypothesis_id.as_str()) {
+                continue;
+            }
+            seen.push(&note.hypothesis_id);
+            lines.push(format!(
+                "\"{}\" ruled out by the {} check",
+                note.statement,
+                check_label(note.check)
+            ));
+        }
+        lines
     }
 
     /// The breakdown the verdict card shows. With several root causes, the run level is the
@@ -563,6 +606,10 @@ impl ConfidenceGrade {
                 "alternatives"
             };
             evidence_reason.push_str(&format!(", {n} {noun} ruled out"));
+        }
+        for line in self.disproved() {
+            evidence_reason.push_str("; ");
+            evidence_reason.push_str(&line);
         }
         let next_level = match evidence {
             _ if floor.is_some() => None,
@@ -648,6 +695,10 @@ impl ConfidenceGrade {
                 1 => line.push_str(" · 1 citation did not run"),
                 n => line.push_str(&format!(" · {n} citations did not run")),
             }
+            for disproved in self.disproved() {
+                line.push_str(" · ");
+                line.push_str(&disproved);
+            }
             return line;
         }
         if self.causes.len() > 1 {
@@ -667,8 +718,20 @@ impl ConfidenceGrade {
             line.push_str(" · capped: ");
             line.push_str(&caps.join(", "));
         }
+        for disproved in self.disproved() {
+            line.push_str(" · ");
+            line.push_str(&disproved);
+        }
         line
     }
+}
+
+/// The grade of one cause hypothesis, before the run takes it.
+struct CauseGrading {
+    graded: Confidence,
+    reasons: Vec<GradeReason>,
+    decisive_classes: Vec<SignalClass>,
+    lead_author: Option<String>,
 }
 
 /// Key argument as compared: JSON objects/arrays by value, else normalized text.
@@ -701,6 +764,9 @@ pub fn stream_type(tool: &str, input: &serde_json::Value) -> Option<String> {
 
 /// From the bare tool name and unwrapped input, never from the ledger.
 pub fn signal_class(tool: &str, input: &serde_json::Value) -> SignalClass {
+    if tool == COMPARE_SERVICE_VERSIONS {
+        return SignalClass::Change;
+    }
     if SEARCH_TOOLS.contains(&tool) {
         return match input.get("type").and_then(serde_json::Value::as_str) {
             Some("metrics") => SignalClass::Metrics,
@@ -711,7 +777,10 @@ pub fn signal_class(tool: &str, input: &serde_json::Value) -> SignalClass {
     if is_prometheus_tool(tool) {
         return SignalClass::Metrics;
     }
-    if tool == "GetLatestTraces" {
+    if matches!(
+        tool,
+        "GetLatestTraces" | "GetServiceGraphEdgeTrend" | "GetTraceDAG"
+    ) {
         return SignalClass::Traces;
     }
     if CONTEXT_TOOLS.contains(&tool) {
@@ -1012,7 +1081,57 @@ pub fn grade_confidence(
     tool_log: &[ToolCallRecord],
     steer_authors: &BTreeMap<String, String>,
 ) -> ConfidenceGrade {
+    grade_confidence_with(
+        verdict,
+        ledger,
+        blind_spots,
+        tool_log,
+        steer_authors,
+        &GradeTrust::default(),
+    )
+}
+
+/// Grades every root and contributing cause as eligible: disproof checks are not enforced.
+pub fn grade_confidence_with(
+    verdict: &SubmittedVerdict,
+    ledger: Option<&EvidenceLedger>,
+    blind_spots: &[BlindSpot],
+    tool_log: &[ToolCallRecord],
+    steer_authors: &BTreeMap<String, String>,
+    trust: &GradeTrust,
+) -> ConfidenceGrade {
+    grade_confidence_checked(
+        verdict,
+        ledger,
+        blind_spots,
+        tool_log,
+        steer_authors,
+        trust,
+        &CauseEligibility::unchecked(ledger),
+    )
+}
+
+/// Grades only the causes `eligibility` keeps; a cause with a check not done is capped at medium.
+pub fn grade_confidence_checked(
+    verdict: &SubmittedVerdict,
+    ledger: Option<&EvidenceLedger>,
+    blind_spots: &[BlindSpot],
+    tool_log: &[ToolCallRecord],
+    steer_authors: &BTreeMap<String, String>,
+    trust: &GradeTrust,
+    eligibility: &CauseEligibility,
+) -> ConfidenceGrade {
     let hypotheses = ledger.map(|l| l.hypotheses.as_slice()).unwrap_or_default();
+    let coverage_aware = hypotheses.iter().any(|h| {
+        h.evidence.iter().any(|item| {
+            item.claim_scope.is_some()
+                && matches!(item.polarity, Polarity::RulesOut | Polarity::Contradicts)
+        })
+    }) || tool_log.iter().any(|record| {
+        record.coverage.as_ref().is_some_and(|coverage| {
+            coverage.has_grading_metadata() || record.tool == COMPARE_SERVICE_VERSIONS
+        })
+    });
 
     // Verify every item of every hypothesis.
     let calls = CallLog::new(tool_log);
@@ -1033,7 +1152,7 @@ pub fn grade_confidence(
         })
         .collect();
 
-    let subject_id = ledger.and_then(subject).map(|h| h.id.clone());
+    let subject_id = graded_subject(hypotheses, eligibility).map(|h| h.id.clone());
     let subject = subject_id
         .as_deref()
         .and_then(|id| hypotheses.iter().position(|h| h.id == id));
@@ -1044,7 +1163,10 @@ pub fn grade_confidence(
         .eq_ignore_ascii_case("cause unknown");
     // Two or more root causes are graded one by one; otherwise the subject is the one cause.
     let mut roots: Vec<usize> = (0..hypotheses.len())
-        .filter(|&i| hypotheses[i].status == HypothesisStatus::RootCause)
+        .filter(|&i| {
+            hypotheses[i].status == HypothesisStatus::RootCause
+                && eligibility.is_eligible(&hypotheses[i].id)
+        })
         .collect();
     roots.sort_by_key(|&i| hypotheses[i].first_seen_seq);
     let several = roots.len() > 1 && !cause_unknown;
@@ -1060,7 +1182,16 @@ pub fn grade_confidence(
             .evidence
             .iter()
             .zip(&verified[i])
-            .filter_map(|(item, rec)| rec.map(|r| (item.polarity, item.strength, r.signal)))
+            .filter_map(|(item, rec)| {
+                rec.map(|r| {
+                    let strength = if coverage_aware {
+                        effective_strength(item, r)
+                    } else {
+                        item.strength
+                    };
+                    (item.polarity, strength, r)
+                })
+            })
     };
 
     let ruled_out: Vec<String> = hypotheses
@@ -1070,21 +1201,24 @@ pub fn grade_confidence(
         .filter(|(i, (h, recs))| {
             !graded_ids.contains(i)
                 && h.status == HypothesisStatus::RuledOut
-                && h.evidence.iter().zip(recs.iter()).any(|(item, rec)| {
-                    rec.is_some()
-                        && matches!(item.polarity, Polarity::RulesOut | Polarity::Contradicts)
-                })
+                && if coverage_aware {
+                    rules_out(h, recs, trust)
+                } else {
+                    h.evidence.iter().zip(recs.iter()).any(|(item, rec)| {
+                        rec.is_some_and(|r| {
+                            !r.coverage
+                                .as_ref()
+                                .is_some_and(super::rca_run::CallCoverage::known_incomplete)
+                        }) && matches!(item.polarity, Polarity::RulesOut | Polarity::Contradicts)
+                    })
+                }
         })
         .map(|(_, (h, _))| h.statement.chars().take(RULED_OUT_MAX_CHARS).collect())
         .collect();
 
     // Floors every cause shares.
-    let has_confirmed = hypotheses.iter().any(|h| {
-        matches!(
-            h.status,
-            HypothesisStatus::RootCause | HypothesisStatus::Contributing
-        )
-    });
+    let has_confirmed =
+        !eligibility.eligible_roots.is_empty() || !eligibility.eligible_contributing.is_empty();
     let mut shared_floors = Vec::new();
     if cause_unknown || !has_confirmed {
         shared_floors.push(GradeReason::NoConfirmedCause);
@@ -1095,10 +1229,13 @@ pub fn grade_confidence(
     // The suspect change belongs to one of the causes, so a read of it by any cause counts.
     let change_read = verdict.suspect_change.as_ref().is_some_and(|change| {
         graded_ids.iter().any(|&i| {
-            verified[i]
-                .iter()
-                .flatten()
-                .any(|r| r.reads_change(&change.reference))
+            verified[i].iter().flatten().any(|r| {
+                if coverage_aware {
+                    cited_change(&change.reference, r)
+                } else {
+                    r.reads_change(&change.reference)
+                }
+            })
         })
     });
     let change_unreachable = blind_spots.iter().any(|b| b.axis == BlindSpotAxis::Change);
@@ -1106,10 +1243,12 @@ pub fn grade_confidence(
         impact_outside_evidence(verdict, verified.iter().flatten().flatten().copied());
 
     let grade_cause = |cause: Option<usize>| {
-        let items: Vec<(Polarity, Strength, SignalClass)> =
+        let items: Vec<(Polarity, Strength, &ToolCallRecord)> =
             cause.map(|i| items_of(i).collect()).unwrap_or_default();
         let mut decisive_classes: Vec<SignalClass> = Vec::new();
-        for (polarity, strength, signal) in &items {
+        let mut decisive = Vec::new();
+        for (polarity, strength, record) in &items {
+            let signal = &record.signal;
             if *polarity == Polarity::Supports
                 && *strength == Strength::Decisive
                 && signal.counts()
@@ -1117,7 +1256,16 @@ pub fn grade_confidence(
             {
                 decisive_classes.push(*signal);
             }
+            if *polarity == Polarity::Supports && *strength == Strength::Decisive && signal.counts()
+            {
+                decisive.push(*record);
+            }
         }
+        let independent = if coverage_aware {
+            independent_classes(&decisive)
+        } else {
+            decisive_classes.len()
+        };
         let has_support = items.iter().any(|(p, ..)| *p == Polarity::Supports);
         let has_contradiction = items.iter().any(|(p, ..)| *p == Polarity::Contradicts);
 
@@ -1128,7 +1276,7 @@ pub fn grade_confidence(
         }
         let mut graded = if !reasons.is_empty() {
             Confidence::Low
-        } else if decisive_classes.len() >= 2 && !ruled_out.is_empty() && !has_contradiction {
+        } else if independent >= 2 && !ruled_out.is_empty() && !has_contradiction {
             reasons.push(GradeReason::TwoDecisiveClassesAndRuledOut);
             Confidence::High
         } else if !decisive_classes.is_empty() {
@@ -1162,6 +1310,9 @@ pub fn grade_confidence(
                     reasons.push(reason);
                     graded = min_band(graded, Confidence::Medium);
                 }
+            }
+            if cause.is_some_and(|i| eligibility.is_capped(&hypotheses[i].id)) {
+                graded = min_band(graded, Confidence::Medium);
             }
         }
         // The first steering lead of the cause whose author is known.
@@ -1206,6 +1357,23 @@ pub fn grade_confidence(
         lead_author,
     } = weakest.unwrap_or_else(|| grade_cause(subject));
 
+    let graded_cause = |id: &str| {
+        graded_ids
+            .iter()
+            .chain(subject.iter())
+            .any(|&i| hypotheses[i].id == id)
+    };
+    let disproof = eligibility
+        .ineligible
+        .iter()
+        .chain(
+            eligibility
+                .capped
+                .iter()
+                .filter(|n| graded_cause(&n.hypothesis_id)),
+        )
+        .cloned()
+        .collect();
     let claimed = verdict.claimed_confidence;
     ConfidenceGrade {
         band: min_band(claimed, graded),
@@ -1218,15 +1386,8 @@ pub fn grade_confidence(
         subject_id,
         lead_author,
         causes,
+        disproof,
     }
-}
-
-/// The grade of one cause hypothesis, before the run takes it.
-struct CauseGrading {
-    graded: Confidence,
-    reasons: Vec<GradeReason>,
-    decisive_classes: Vec<SignalClass>,
-    lead_author: Option<String>,
 }
 
 /// Context calls are not observations of the failure, so only runtime evidence bounds the window.
@@ -1248,6 +1409,29 @@ fn impact_outside_evidence<'a>(
         window.start < c.start.saturating_sub(DATA_WINDOW_SLACK_US)
             || window.end > c.end.saturating_add(DATA_WINDOW_SLACK_US)
     })
+}
+
+/// The earliest eligible root, else contributing cause, else the leading hypothesis still standing.
+fn graded_subject<'a>(
+    hypotheses: &'a [Hypothesis],
+    eligibility: &CauseEligibility,
+) -> Option<&'a Hypothesis> {
+    let earliest = |ids: &[String]| {
+        hypotheses
+            .iter()
+            .filter(|h| ids.contains(&h.id))
+            .min_by_key(|h| h.first_seen_seq)
+    };
+    earliest(&eligibility.eligible_roots)
+        .or_else(|| earliest(&eligibility.eligible_contributing))
+        .or_else(|| {
+            hypotheses
+                .iter()
+                .filter(|h| !eligibility.is_ineligible(&h.id))
+                .filter_map(|h| status_rank(h.status).map(|rank| ((rank, h.first_seen_seq), h)))
+                .min_by_key(|(key, _)| *key)
+                .map(|(_, h)| h)
+        })
 }
 
 /// An `inconclusive` or `blocked` outcome lowers the band to `low`; it never raises it. A cause
@@ -1462,6 +1646,7 @@ mod tests {
                     strength: Strength::Decisive,
                     observation: String::new(),
                     first_cited_seq: 1,
+                    claim_scope: None,
                 })
                 .map(|r| (r.call_id.as_str(), r.started_at_us))
         };
@@ -1563,6 +1748,8 @@ mod tests {
             ("PrometheusFormatQuery", json!({}), Unclassified),
             ("PrometheusLabels", json!({}), Unclassified),
             (TRACES, json!({}), Traces),
+            ("GetServiceGraphEdgeTrend", json!({}), Traces),
+            ("GetTraceDAG", json!({}), Traces),
             (BASH, cmd("gh pr diff 812"), Change),
             (BASH, cmd("gh api repos/o/r/commits/4f2c1e"), Change),
             (BASH, cmd("gh api repos/o/r/commits"), Unclassified),
@@ -1937,6 +2124,17 @@ mod tests {
             vec![GradeReason::TwoDecisiveClassesAndRuledOut]
         );
         assert_eq!(read.graded, Confidence::High);
+
+        let mut covered = deploy.clone();
+        covered.coverage = Some(crate::meta::oncall::rca_run::CallCoverage {
+            is_partial: Some(false),
+            ..Default::default()
+        });
+        assert!(
+            !grade_with(&covered, "v3.8.1")
+                .reasons
+                .contains(&GradeReason::SuspectChangeNotRead)
+        );
 
         // The row is another change, or the rows held no change record.
         for (record, reference) in [(&deploy, "v3.9.0"), (&searched, "v3.8.1")] {
@@ -2537,6 +2735,7 @@ mod tests {
             subject_id: Some("h1".into()),
             lead_author: None,
             causes: vec![],
+            disproof: vec![],
         };
         let cases = [
             (
@@ -3242,5 +3441,280 @@ mod tests {
         ] {
             assert_eq!(glob_matches(glob, name), want, "{glob} {name}");
         }
+    }
+
+    const PASSED: [(&str, &str); 4] = [
+        ("temporal_precedence", "e1"),
+        ("path", "e2"),
+        ("amplifier", "e2"),
+        ("silence", "e1"),
+    ];
+
+    /// `checks` on hypothesis `index` of `calls`, each citing one of its own items.
+    fn with_checks(
+        mut calls: Vec<LedgerCall>,
+        index: usize,
+        checks: &[(&str, &str, &str)],
+    ) -> Vec<LedgerCall> {
+        calls[index].input["checks"] = checks
+            .iter()
+            .map(|(check, result, id)| json!({"check": check, "result": result, "evidence_ids": [id]}))
+            .collect();
+        calls
+    }
+
+    fn passed(fail: Option<&'static str>) -> Vec<(&'static str, &'static str, &'static str)> {
+        PASSED
+            .iter()
+            .map(|&(c, id)| {
+                let result = match c {
+                    _ if Some(c) == fail => "fail",
+                    // These causes are not about missing data, so silence does not apply.
+                    "silence" => "n_a",
+                    _ => "pass",
+                };
+                (c, result, id)
+            })
+            .collect()
+    }
+
+    /// [log] with `m1` a read the server marked complete, so a silence pass can rest on it.
+    fn checked_log() -> Vec<ToolCallRecord> {
+        let mut log = log();
+        log[0].coverage = Some(crate::meta::oncall::rca_run::CallCoverage {
+            is_partial: Some(false),
+            effective_window: Some(TimeWindow {
+                start: 0,
+                end: crate::meta::oncall::rca_run::fixtures::RUN_END_US,
+            }),
+            ..Default::default()
+        });
+        log
+    }
+
+    /// The finalizer's grade: checks judged against the same tool log.
+    fn checked(calls: &[LedgerCall], verdict: &SubmittedVerdict) -> ConfidenceGrade {
+        let (ledger, spots, _) = crate::meta::oncall::rca_run::build_ledger(
+            calls,
+            Some(crate::meta::oncall::rca_run::fixtures::RUN_END_US),
+        );
+        let eligibility = crate::meta::oncall::rca_run::eligibility::evaluate(
+            ledger.as_ref().unwrap(),
+            &checked_log(),
+            &Default::default(),
+            &Default::default(),
+        );
+        grade_confidence_checked(
+            verdict,
+            ledger.as_ref(),
+            &spots,
+            &checked_log(),
+            &BTreeMap::new(),
+            &GradeTrust::default(),
+            &eligibility,
+        )
+    }
+
+    #[test]
+    fn a_cause_with_every_check_passed_keeps_its_high_grade() {
+        let calls = with_checks(high_calls(), 0, &passed(None));
+        let g = checked(&calls, &named(Confidence::High));
+        assert_eq!((g.graded, g.band), (Confidence::High, Confidence::High));
+        assert!(g.disproof.is_empty());
+    }
+
+    #[test]
+    fn a_check_not_done_caps_the_cause_at_medium() {
+        let g = checked(&high_calls(), &named(Confidence::High));
+        assert_eq!((g.graded, g.band), (Confidence::Medium, Confidence::Medium));
+        assert_eq!(g.reasons, [GradeReason::TwoDecisiveClassesAndRuledOut]);
+        assert_eq!(g.disproof.len(), 4);
+        assert_eq!(
+            g.breakdown().caps,
+            ["disproof check not done: temporal precedence, path, amplifier, silence"]
+        );
+        assert_eq!(
+            grade(&high_calls(), &named(Confidence::High)).graded,
+            Confidence::High,
+            "grading without the checks is unchanged"
+        );
+        let mut unchecked = passed(None);
+        unchecked[2].1 = "unchecked";
+        let g = checked(
+            &with_checks(high_calls(), 0, &unchecked),
+            &named(Confidence::High),
+        );
+        assert_eq!(g.graded, Confidence::Medium);
+        assert_eq!(g.breakdown().caps, ["disproof check not done: amplifier"]);
+    }
+
+    #[test]
+    fn a_failed_root_is_not_graded_and_a_separate_eligible_root_is() {
+        let mut calls = with_checks(high_calls(), 0, &passed(Some("path")));
+        calls.push(hyp_input(
+            3,
+            json!({"id": "h3", "statement": "h3 statement", "status": "root_cause", "reason": "r",
+                "evidence": [decisive("e1", PROM, "pool_active")]}),
+        ));
+        let calls = with_checks(calls, 2, &passed(None));
+        let g = checked(&calls, &named(Confidence::High));
+        assert_eq!(g.subject_id.as_deref(), Some("h3"));
+        assert!(g.causes.is_empty(), "one eligible root is graded alone");
+        assert_eq!(g.reasons, [GradeReason::DecisiveClass]);
+        assert_eq!(g.band, Confidence::Medium);
+        let ruled = "\"h1 statement\" ruled out by the path check";
+        assert!(g.reason_line().ends_with(ruled), "{}", g.reason_line());
+        assert!(g.breakdown().evidence_reason.ends_with(ruled));
+    }
+
+    #[test]
+    fn with_every_cause_ineligible_there_is_no_confirmed_cause() {
+        let calls = with_checks(high_calls(), 0, &passed(Some("temporal_precedence")));
+        let g = checked(&calls, &named(Confidence::High));
+        assert_eq!(g.graded, Confidence::Low);
+        assert!(g.reasons.contains(&GradeReason::NoConfirmedCause));
+        assert_eq!(g.subject_id, None, "a ruled-out cause is no subject");
+        assert_eq!(
+            g.reason_line(),
+            "low · claimed high · no confirmed cause · \"h1 statement\" ruled out by the temporal precedence check"
+        );
+    }
+
+    #[test]
+    fn an_eligible_contributing_cause_is_graded_without_a_root() {
+        let mut calls = with_checks(high_calls(), 0, &passed(None));
+        calls[0].input["status"] = json!("contributing");
+        let g = checked(&calls, &named(Confidence::High));
+        assert_eq!(g.subject_id.as_deref(), Some("h1"));
+        assert_eq!(g.graded, Confidence::High);
+        calls[0].input["checks"][1]["result"] = json!("fail");
+        let g = checked(&calls, &named(Confidence::High));
+        assert!(g.reasons.contains(&GradeReason::NoConfirmedCause));
+    }
+
+    #[test]
+    fn a_read_the_server_marked_partial_rules_nothing_out() {
+        let graded = |is_partial: bool| {
+            let mut log = log();
+            log[3].coverage = Some(crate::meta::oncall::rca_run::CallCoverage {
+                is_partial: Some(is_partial),
+                ..Default::default()
+            });
+            let (ledger, spots, _) = crate::meta::oncall::rca_run::build_ledger(
+                &high_calls(),
+                Some(crate::meta::oncall::rca_run::fixtures::RUN_END_US),
+            );
+            grade_confidence(
+                &named(Confidence::High),
+                ledger.as_ref(),
+                &spots,
+                &log,
+                &BTreeMap::new(),
+            )
+        };
+        assert_eq!(graded(false).graded, Confidence::High);
+        let partial = graded(true);
+        assert!(partial.ruled_out.is_empty(), "{:?}", partial.ruled_out);
+        assert_eq!(partial.graded, Confidence::Medium);
+    }
+
+    /// Today's [ConfidenceGrade], frozen: an older node must still read a newer record.
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    struct FrozenGrade {
+        band: Confidence,
+        claimed: Confidence,
+        graded: Confidence,
+        #[serde(default)]
+        reasons: Vec<GradeReason>,
+        #[serde(default)]
+        decisive_classes: Vec<SignalClass>,
+        #[serde(default)]
+        ruled_out: Vec<String>,
+        #[serde(default)]
+        unverified: Vec<UnverifiedCitation>,
+        #[serde(default)]
+        subject_id: Option<String>,
+        #[serde(default)]
+        lead_author: Option<String>,
+        #[serde(default)]
+        causes: Vec<CauseGrade>,
+    }
+
+    #[test]
+    fn an_older_node_reads_a_grade_with_disproof_notes() {
+        let mut calls = with_checks(high_calls(), 0, &passed(Some("silence")));
+        calls.push(hyp(
+            3,
+            "h3",
+            "root_cause",
+            vec![decisive("e1", PROM, "pool_active")],
+        ));
+        let g = checked(&calls, &named(Confidence::High));
+        let json = serde_json::to_value(&g).unwrap();
+        let findings: Vec<&str> = json["disproof"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["finding"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            findings,
+            ["failed", "missing", "missing", "missing", "missing"]
+        );
+        let old: FrozenGrade = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!((old.band, old.graded), (g.band, g.graded));
+        assert_eq!(old.reasons, g.reasons);
+        let back: ConfidenceGrade = serde_json::from_value(json).unwrap();
+        assert_eq!(back, g);
+        let legacy: ConfidenceGrade =
+            serde_json::from_value(json!({"band": "low", "claimed": "low", "graded": "low"}))
+                .unwrap();
+        assert!(legacy.disproof.is_empty());
+    }
+
+    #[test]
+    fn stored_legacy_run_has_the_same_grade_json() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("rca_run/legacy_coverage_golden.json")).unwrap();
+        let verdict: SubmittedVerdict = serde_json::from_value(fixture["verdict"].clone()).unwrap();
+        let ledger: EvidenceLedger = serde_json::from_value(fixture["ledger"].clone()).unwrap();
+        let log: Vec<ToolCallRecord> = serde_json::from_value(fixture["tool_log"].clone()).unwrap();
+        assert!(log.iter().all(|record| record.coverage.is_none()));
+        let grade = grade_confidence(&verdict, Some(&ledger), &[], &log, &BTreeMap::new());
+        assert_eq!(
+            serde_json::to_string(&grade).unwrap(),
+            fixture["grade_json"].as_str().unwrap()
+        );
+        let trust = GradeTrust {
+            super_cluster: true,
+            serving_region: Some("west".into()),
+        };
+        let trusted =
+            grade_confidence_with(&verdict, Some(&ledger), &[], &log, &BTreeMap::new(), &trust);
+        assert_eq!(
+            serde_json::to_string(&trusted).unwrap(),
+            fixture["grade_json"].as_str().unwrap()
+        );
+        // The finalizer enforces the checks: a run that recorded none is capped at medium.
+        let eligibility = crate::meta::oncall::rca_run::eligibility::evaluate(
+            &ledger,
+            &log,
+            &Default::default(),
+            &Default::default(),
+        );
+        let checked = grade_confidence_checked(
+            &verdict,
+            Some(&ledger),
+            &[],
+            &log,
+            &BTreeMap::new(),
+            &GradeTrust::default(),
+            &eligibility,
+        );
+        assert_eq!(
+            serde_json::to_string(&checked).unwrap(),
+            fixture["checked_grade_json"].as_str().unwrap()
+        );
     }
 }

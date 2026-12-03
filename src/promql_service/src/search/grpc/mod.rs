@@ -680,8 +680,8 @@ async fn generate_search_group(
             if file.meta.max_ts > group_max_ts {
                 group_max_ts = file.meta.max_ts;
             }
-            // align group_end to step
-            let group_end = group_max_ts - group_max_ts % step;
+            // align group_end to the request's own grid, which need not sit on step multiples
+            let group_end = group_max_ts - (group_max_ts - start) % step;
             if group_end <= group_start {
                 continue;
             }
@@ -889,6 +889,11 @@ mod tests {
         let expected = vec![(0, 200), (210, 300), (310, 430)];
         assert!(resp.is_ok());
         assert_eq!(resp.unwrap(), expected);
+        // test case 6, a start off the step multiples keeps every group on its own grid
+        let resp = generate_search_group(memory_limit, file_list.clone(), 7, 430, 10).await;
+        assert_eq!(resp.unwrap(), vec![(7, 197), (207, 297), (307, 430)]);
+        let resp = generate_search_group(200, file_list.clone(), 7, 400, 30).await;
+        assert_eq!(resp.unwrap(), vec![(7, 187), (217, 400)]);
     }
 
     fn file(min_ts: i64, max_ts: i64, records: i64) -> FileKey {

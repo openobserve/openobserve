@@ -106,6 +106,31 @@ describe("IncidentAiAnalysisCell (RR-33)", () => {
     });
   });
 
+  it("puts no control inside another: the cell is not a button around Analyze", () => {
+    const wrapper = mountCell();
+    const cell = wrapper.get('[data-test="incident-ai-analysis-cell"]');
+    expect(cell.attributes("role")).toBeUndefined();
+    expect(cell.attributes("tabindex")).toBeUndefined();
+    expect(cell.get('[data-test="incident-ai-analysis-analyze-btn"]').element.tagName).toBe(
+      "BUTTON",
+    );
+  });
+
+  it("a run's chip is a native button, so the keyboard reaches the analysis", async () => {
+    const wrapper = mount(IncidentAiAnalysisCell, {
+      props: {
+        incident: { ...incident, rca: rcaSummary() } as unknown as Incident,
+        rcaEnabled: true,
+        now: Date.now(),
+      },
+      global: { plugins: [store] },
+    });
+    const chip = wrapper.get('[data-test="incident-ai-analysis-label"]');
+    expect(chip.element.tagName).toBe("BUTTON");
+    await chip.trigger("click");
+    expect(wrapper.emitted("open")).toHaveLength(1);
+  });
+
   it("Analyze sends one POST with reanalysis=true and emits started, not open", async () => {
     triggerRca.mockResolvedValue({ data: { message: "started", run_id: "run-1" } } as never);
     const wrapper = mountCell();

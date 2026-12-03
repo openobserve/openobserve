@@ -998,6 +998,24 @@ impl IncidentEventType {
             .and_then(|t| t.as_str())
             .is_some_and(|tag| Self::KNOWN_TAGS.contains(&tag))
     }
+
+    /// An analysis run's own activity; an unknown `ai_analysis*` tag counts, so history stays
+    /// hidden from an older node.
+    pub fn is_ai_analysis(&self) -> bool {
+        match self {
+            Self::AIAnalysisBegin
+            | Self::AIAnalysisComplete
+            | Self::AIAnalysisFailed { .. }
+            | Self::AIAnalysisCancelled { .. }
+            | Self::AiAnalysisSteered { .. }
+            | Self::AiAnalysisNeedsInput { .. } => true,
+            Self::Unknown(raw) => raw
+                .get("type")
+                .and_then(|t| t.as_str())
+                .is_some_and(|tag| tag.starts_with("ai_analysis")),
+            _ => false,
+        }
+    }
 }
 
 impl IncidentEvent {
@@ -1292,6 +1310,30 @@ impl IncidentEvent {
             IncidentEventType::Alert { alert_id: id, .. } if id == alert_id
         )
     }
+}
+
+pub fn affected_services(
+    group_values: &serde_json::Value,
+    topology: Option<&IncidentTopology>,
+) -> Vec<String> {
+    let grouped = group_values
+        .get("service")
+        .and_then(serde_json::Value::as_str);
+    let nodes = topology.into_iter().flat_map(|topology| &topology.nodes);
+    let mut services = Vec::new();
+    for service in grouped
+        .into_iter()
+        .chain(nodes.map(|node| node.service_name.as_str()))
+    {
+        if service.is_empty() || service == "unknown" || services.iter().any(|s| s == service) {
+            continue;
+        }
+        services.push(service.to_string());
+        if services.len() == 20 {
+            break;
+        }
+    }
+    services
 }
 
 /// Counts a firing into the trailing block of Alert events, or appends a new Alert event.
@@ -1899,6 +1941,26 @@ mod tests {
             IncidentEventType::AiAnalysisNeedsInput { .. }
         ));
         assert_eq!(serde_json::to_value(&back).unwrap(), v);
+    }
+
+    #[test]
+    fn only_analysis_events_and_unknown_analysis_tags_are_ai_analysis() {
+        let asked = IncidentEvent::ai_analysis_needs_input("r1", "q1", "need", "q?", 42);
+        assert!(asked.event_type.is_ai_analysis());
+        assert!(
+            IncidentEvent::ai_analysis_begin()
+                .event_type
+                .is_ai_analysis()
+        );
+        assert!(!IncidentEvent::created().event_type.is_ai_analysis());
+        let newer: IncidentEvent = serde_json::from_value(serde_json::json!(
+            {"timestamp": 1, "type": "ai_analysis_paused", "data": {"need": "secret"}}
+        ))
+        .unwrap();
+        assert!(newer.event_type.is_ai_analysis());
+        let other: IncidentEvent =
+            serde_json::from_value(serde_json::json!({"timestamp": 1, "type": "Pinned"})).unwrap();
+        assert!(!other.event_type.is_ai_analysis());
     }
 
     /// Known variants must still win over the untagged catch-all.
@@ -3068,5 +3130,34 @@ mod tests {
             serde_json::to_string(&node).unwrap(),
             r#"{"alert_id":"a","alert_name":"n","service_name":"checkoutservice","alert_count":1,"first_fired_at":1,"last_fired_at":2}"#
         );
+    }
+
+    #[test]
+    fn affected_services_prefers_group_then_topology_and_caps_unique_services() {
+        let topology = IncidentTopology {
+            nodes: ["checkout".to_string(), "unknown".to_string(), String::new()]
+                .into_iter()
+                .chain((0..25).map(|n| format!("service-{n}")))
+                .map(|service_name| AlertNode {
+                    alert_id: String::new(),
+                    alert_name: String::new(),
+                    service_name,
+                    alert_count: 1,
+                    first_fired_at: 1,
+                    last_fired_at: 1,
+                    display_name: None,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let services =
+            affected_services(&serde_json::json!({"service": "checkout"}), Some(&topology));
+        assert_eq!(services.len(), 20);
+        assert_eq!(services[0], "checkout");
+        assert_eq!(services[1], "service-0");
+        assert_eq!(services[19], "service-18");
+        assert_eq!(services.iter().filter(|s| *s == "checkout").count(), 1);
+        assert!(!services.iter().any(|s| s == "unknown" || s.is_empty()));
+        assert!(affected_services(&serde_json::json!({"service": "unknown"}), None).is_empty());
     }
 }

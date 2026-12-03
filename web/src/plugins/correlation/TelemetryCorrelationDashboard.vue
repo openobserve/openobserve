@@ -1156,7 +1156,6 @@ import {
   quoteSqlLiteral,
 } from "@/utils/telemetryCorrelation";
 import streamService from "@/services/stream";
-import searchService from "@/services/search";
 import { b64EncodeUnicode, getUUID } from "@/utils/zincutils";
 import {
   buildSubjectButtons,
@@ -1273,10 +1272,12 @@ const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useH
 
 // Track in-flight dimension-based trace stream so it can be cancelled on re-fetch
 let currentTracesStreamTraceId: string | null = null;
+let traceLookupController: AbortController | null = null;
 
 // The in-flight traces stream outlives this component otherwise; cancel it on unmount.
 onUnmounted(() => {
   noDataCheckController?.abort();
+  traceLookupController?.abort();
   if (currentTracesStreamTraceId) {
     cancelStreamQueryBasedOnRequestId({
       trace_id: currentTracesStreamTraceId,
@@ -3066,52 +3067,89 @@ const fetchTraceByTraceId = async (traceId: string) => {
   const searchStartTime = Math.min(oneDayAgoMicros, props.timeRange.startTime);
   const searchEndTime = nowMicros; // Always search up to now
 
-  // First, get trace metadata to find time range
-  const traceMetaResponse = await searchService.get_traces({
-    org_identifier: currentOrgIdentifier.value,
-    start_time: searchStartTime,
-    end_time: searchEndTime,
-    filter: `trace_id=${quoteSqlLiteral(traceId)}`,
-    size: 1,
-    from: 0,
-    stream_name: streamName,
-  });
-
-  if (!traceMetaResponse.data?.hits?.length) {
+  traceLookupController?.abort();
+  const controller = new AbortController();
+  traceLookupController = controller;
+  const traceMeta = await fetchTraceMeta(
+    streamName,
+    traceId,
+    searchStartTime,
+    searchEndTime,
+    controller.signal,
+  );
+  if (!traceMeta) {
     return null;
   }
 
-  const traceMeta = traceMetaResponse.data.hits[0];
   const traceStartTime = Math.floor(traceMeta.start_time / 1000) - 10000;
   const traceEndTime = Math.ceil(traceMeta.end_time / 1000) + 10000;
 
-  // Now fetch all spans for this trace
-  const query = {
-    query: {
-      sql: b64EncodeUnicode(
-        `SELECT * FROM "${streamName}" WHERE trace_id = ${quoteSqlLiteral(traceId)} ORDER BY start_time`,
-      ),
-      start_time: traceStartTime,
-      end_time: traceEndTime,
-      from: 0,
-      size: 2500,
-    },
-    encoding: "base64",
-  };
+  const spans = await streamTraceRows<any>({
+    org: currentOrgIdentifier.value,
+    sql: `SELECT * FROM "${streamName}" WHERE trace_id = ${quoteSqlLiteral(traceId)} ORDER BY start_time`,
+    startTime: traceStartTime,
+    endTime: traceEndTime,
+    size: 2500,
+    signal: controller.signal,
+  });
 
-  const spansResponse = await searchService.search(
-    {
-      org_identifier: currentOrgIdentifier.value,
-      query: query,
-      page_type: "traces",
-    },
-    "ui",
-  );
+  return { traceMeta, spans };
+};
 
-  return {
-    traceMeta,
-    spans: spansResponse.data?.hits || [],
-  };
+/** The trace's summary row from `/latest_stream`, or null when the trace is not in the window. */
+const fetchTraceMeta = (
+  streamName: string,
+  traceId: string,
+  startTime: number,
+  endTime: number,
+  signal: AbortSignal,
+): Promise<any | null> => {
+  const requestId = getUUID().replace(/-/g, "");
+  let first: any = null;
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      cancelStreamQueryBasedOnRequestId({
+        trace_id: requestId,
+        org_id: currentOrgIdentifier.value,
+      });
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    if (signal.aborted) return cancel();
+    signal.addEventListener("abort", cancel, { once: true });
+    const done = () => signal.removeEventListener("abort", cancel);
+    fetchQueryDataWithHttpStream(
+      {
+        queryReq: {
+          stream_name: streamName,
+          filter: `trace_id=${quoteSqlLiteral(traceId)}`,
+          start_time: startTime,
+          end_time: endTime,
+          from: 0,
+          size: 1,
+        },
+        type: "traces",
+        traceId: requestId,
+        org_id: currentOrgIdentifier.value,
+      },
+      {
+        data: (_: any, response: any) => {
+          first ??= response.content?.results?.hits?.[0] ?? null;
+        },
+        error: (_: any, err: any) => {
+          done();
+          reject(err);
+        },
+        complete: () => {
+          done();
+          resolve(first);
+        },
+        reset: () => {},
+      },
+    ).catch((err) => {
+      done();
+      reject(err);
+    });
+  });
 };
 
 /**
@@ -3313,6 +3351,7 @@ const loadCorrelatedTraces = async () => {
       tracesForDimensions.value = await fetchTracesByDimensions();
     }
   } catch (err: any) {
+    if (err?.name === "AbortError") return;
     const message: string = err.message || t("correlation.tracesError");
     tracesError.value = message;
     showErrorNotification(raw(message));

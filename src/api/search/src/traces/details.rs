@@ -35,7 +35,9 @@ use serde::Serialize;
 use tracing::{Instrument, Span};
 use utoipa::ToSchema;
 
-use super::time_index::{check_stream_permission, parse_optional_time_range, union_ranges};
+use super::time_index::{
+    TraceTimeRange, check_stream_permission, parse_optional_time_range, union_ranges,
+};
 use crate::{
     common::{meta::http::HttpResponse as MetaHttpResponse, utils::http::get_or_create_trace_id},
     search::error_utils::map_error_to_http_response,
@@ -61,19 +63,52 @@ struct TraceDetailsResponse {
     next_after: Option<TraceDetailsCursor>,
 }
 
-/// Spans of one trace in `(start_time, span_id)` order, a total order, after the optional cursor.
-fn details_sql(stream: &str, trace_id: &str, after: Option<(u64, &str)>) -> String {
+/// Spans of one trace in `(start_time, span_id)` order, a total order, after the optional cursor,
+/// started no later than the optional cutoff (ns).
+fn details_sql(
+    stream: &str,
+    trace_id: &str,
+    after: Option<(u64, &str)>,
+    cutoff_ns: Option<u64>,
+) -> String {
     let cursor = after
         .map(|(start, span_id)| {
             let span_id = quote_sql_string(span_id);
             format!(" AND (start_time > {start} OR (start_time = {start} AND span_id > {span_id}))")
         })
         .unwrap_or_default();
+    let cutoff = cutoff_ns
+        .map(|ns| format!(" AND start_time <= {ns}"))
+        .unwrap_or_default();
     format!(
-        "SELECT * FROM {} WHERE trace_id = {}{cursor} ORDER BY start_time, span_id",
+        "SELECT * FROM {} WHERE trace_id = {}{cursor}{cutoff} ORDER BY start_time, span_id",
         quote_identifier(stream),
         quote_sql_string(trace_id),
     )
+}
+
+/// The optional `cutoff_time` (µs): nothing that started or ended after it is returned.
+fn parse_cutoff(params: &HashMap<String, String>) -> Result<Option<i64>, Response> {
+    match params.get("cutoff_time") {
+        None => Ok(None),
+        Some(value) => match value.parse::<i64>() {
+            Ok(value) if value > 0 => Ok(Some(value)),
+            _ => Err(MetaHttpResponse::bad_request(
+                "Invalid cutoff_time parameter",
+            )),
+        },
+    }
+}
+
+/// The searched range ended at the cutoff; `None` when it starts after it.
+fn cut_range(range: TraceTimeRange, cutoff: Option<i64>) -> Option<TraceTimeRange> {
+    let Some(cutoff) = cutoff else {
+        return Some(range);
+    };
+    (range.start_time <= cutoff).then(|| TraceTimeRange {
+        start_time: range.start_time,
+        end_time: range.end_time.min(cutoff),
+    })
 }
 
 /// Page size (clamped to 1..=50,000) and the keyset cursor, which needs both of its params.
@@ -108,10 +143,38 @@ fn parse_page(
 
 /// Exact `start_time` as an integer; an f64 merges ns timestamps into 256 ns buckets.
 fn start_key(hit: &serde_json::Value) -> Option<u64> {
-    match &hit["start_time"] {
+    int_field(hit, "start_time")
+}
+
+/// An integer field sent as a JSON number or as a decimal string.
+fn int_field(hit: &serde_json::Value, field: &str) -> Option<u64> {
+    match &hit[field] {
         serde_json::Value::Number(n) => n.as_u64(),
         serde_json::Value::String(s) => s.parse().ok(),
         _ => None,
+    }
+}
+
+/// Drops spans that started or ended after `cutoff_us`; once one started after it, so do all
+/// later pages.
+fn drop_after_cutoff(page: &mut TraceDetailsResponse, cutoff_us: i64) {
+    let cutoff_ns = u64::try_from(cutoff_us).unwrap_or(0).saturating_mul(1_000);
+    let after = |hit: &serde_json::Value, field: &str| {
+        int_field(hit, field).is_some_and(|ns| ns > cutoff_ns)
+    };
+    let started_after = page
+        .response
+        .hits
+        .iter()
+        .any(|hit| after(hit, "start_time"));
+    page.response
+        .hits
+        .retain(|hit| !after(hit, "start_time") && !after(hit, "end_time"));
+    page.response.size = page.response.hits.len() as i64;
+    page.response.total = page.response.hits.len();
+    if started_after {
+        page.has_more = false;
+        page.next_after = None;
     }
 }
 
@@ -200,6 +263,7 @@ fn details_request(sql: String, size: usize, range: (i64, i64), timeout: i64) ->
         ("size" = Option<i64>, Query, description = "Spans per page (default 50000); values outside 1 to 50000 are clamped"),
         ("after_start_time" = Option<String>, Query, description = "Keyset cursor: start_time (ns, decimal) of the last span of the previous page; needs after_span_id"),
         ("after_span_id" = Option<String>, Query, description = "Keyset cursor: span_id of the last span of the previous page; needs after_start_time"),
+        ("cutoff_time" = Option<i64>, Query, description = "Hard end in microseconds, applied after the trace index widens the range: spans that started or ended after it are left out"),
     ),
     responses(
         (status = 200, description = "Success; has_more and next_after page the trace", body = TraceDetailsResponse),
@@ -228,6 +292,10 @@ pub async fn get_trace_details(
     };
     let caller_range = match parse_optional_time_range(&params) {
         Ok(range) => range,
+        Err(response) => return response,
+    };
+    let cutoff = match parse_cutoff(&params) {
+        Ok(cutoff) => cutoff,
         Err(response) => return response,
     };
     let hint_ts = match params.get("hint_ts") {
@@ -263,6 +331,9 @@ pub async fn get_trace_details(
             );
         }
     };
+    let Some(effective_range) = cut_range(effective_range, cutoff) else {
+        return Json(split_page(SearchResponse::default(), size)).into_response();
+    };
 
     let timeout = match params.get("timeout") {
         Some(value) => match value.parse::<i64>() {
@@ -278,6 +349,7 @@ pub async fn get_trace_details(
             after
                 .as_ref()
                 .map(|(start, span_id)| (*start, span_id.as_str())),
+            cutoff.and_then(|us| u64::try_from(us).ok()?.checked_mul(1_000)),
         ),
         size,
         (effective_range.start_time, effective_range.end_time),
@@ -306,7 +378,11 @@ pub async fn get_trace_details(
     response
         .new_end_time
         .get_or_insert(effective_range.end_time);
-    Json(split_page(response, size)).into_response()
+    let mut page = split_page(response, size);
+    if let Some(cutoff) = cutoff {
+        drop_after_cutoff(&mut page, cutoff);
+    }
+    Json(page).into_response()
 }
 
 #[cfg(test)]
@@ -337,14 +413,15 @@ mod tests {
     #[test]
     fn test_details_sql_without_and_with_cursor() {
         assert_eq!(
-            details_sql("default", "abc", None),
+            details_sql("default", "abc", None, None),
             r#"SELECT * FROM "default" WHERE trace_id = 'abc' ORDER BY start_time, span_id"#
         );
         assert_eq!(
             details_sql(
                 "my\"stream",
                 "t'1",
-                Some((1_700_000_000_000_000_001, "s'1"))
+                Some((1_700_000_000_000_000_001, "s'1")),
+                None
             ),
             "SELECT * FROM \"my\"\"stream\" WHERE trace_id = 't''1' AND (start_time > 1700000000000000001 OR (start_time = 1700000000000000001 AND span_id > 's''1')) ORDER BY start_time, span_id"
         );
@@ -523,5 +600,83 @@ mod tests {
         assert_eq!(value["is_partial"], true);
         assert_eq!(value["function_error"], json!(["shard timed out"]));
         assert_eq!(value["has_more"], false);
+    }
+
+    /// The trace index can widen the range past the as-of time; the cutoff still holds after it.
+    #[test]
+    fn test_cutoff_bounds_the_range_the_query_and_the_page() {
+        let cutoff_us = 1_700_000_100_000_000_i64;
+        let widened = TraceTimeRange {
+            start_time: 1_700_000_000_000_000,
+            end_time: 1_700_000_900_000_000,
+        };
+        let cut = cut_range(widened, Some(cutoff_us)).unwrap();
+        assert_eq!(
+            (cut.start_time, cut.end_time),
+            (widened.start_time, cutoff_us)
+        );
+        let later = TraceTimeRange {
+            start_time: cutoff_us + 1,
+            end_time: cutoff_us + 10,
+        };
+        assert!(cut_range(later, Some(cutoff_us)).is_none());
+        assert_eq!(cut_range(widened, None).unwrap().end_time, widened.end_time);
+        assert!(
+            details_sql("t", "abc", None, Some(1_700_000_100_000_000_000))
+                .contains(" AND start_time <= 1700000100000000000 ORDER BY")
+        );
+        assert_eq!(
+            parse_cutoff(&params(&[("cutoff_time", "0")]))
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            parse_cutoff(&params(&[("cutoff_time", "17")])).unwrap(),
+            Some(17)
+        );
+    }
+
+    #[test]
+    fn test_cutoff_drops_late_spans_sent_as_numbers_or_strings() {
+        let cutoff_us = 1_700_000_100_000_000_i64;
+        let ns = |us: i64| (us * 1_000) as u64;
+        let before = ns(cutoff_us - 5);
+        let after = ns(cutoff_us + 5);
+        let span = |start: u64, end: u64, id: &str, text: bool| {
+            if text {
+                json!({"start_time": start.to_string(), "end_time": end.to_string(), "span_id": id})
+            } else {
+                json!({"start_time": start, "end_time": end, "span_id": id})
+            }
+        };
+        for text in [false, true] {
+            let hits = vec![
+                span(before, before, "kept", text),
+                span(before, after, "ends-late", text),
+                span(after, after, "starts-late", text),
+            ];
+            let mut page = split_page(search_response(hits), 2);
+            assert!(page.has_more, "text {text}");
+            drop_after_cutoff(&mut page, cutoff_us);
+            let ids: Vec<&str> = page
+                .response
+                .hits
+                .iter()
+                .map(|h| h["span_id"].as_str().unwrap())
+                .collect();
+            assert_eq!(ids, vec!["kept"], "text {text}");
+            assert_eq!(page.response.total, 1, "text {text}");
+            assert!(
+                page.has_more,
+                "text {text}: nothing on this page started late"
+            );
+
+            let mut late = split_page(search_response(vec![span(after, after, "s", text)]), 1);
+            late.has_more = true;
+            drop_after_cutoff(&mut late, cutoff_us);
+            assert!(late.response.hits.is_empty(), "text {text}");
+            assert!(!late.has_more, "text {text}: later pages start later still");
+        }
     }
 }
