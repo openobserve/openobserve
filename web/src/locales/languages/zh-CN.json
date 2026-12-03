@@ -13591,7 +13591,10 @@
           "percentile": "{field} 的 {percentile}"
         }
       },
-      "liveQuietSome": "{total} 个告警中有 {quiet} 个当前处于静默 | {total} 个告警中有 {quiet} 个当前处于静默"
+      "liveQuietSome": "{total} 个告警中有 {quiet} 个当前处于静默 | {total} 个告警中有 {quiet} 个当前处于静默",
+      "linkedCase": "关联案件 | {n} 个关联案件",
+      "linkedCaseUnavailable": "案件不可用",
+      "linkedCaseTip": "由 {n} 个安全案件升级而来"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -22887,6 +22890,10 @@
     "openCalibrationDesc": "查看您有权访问的运行记录和发现结果",
     "protectedStreamInternal": "无法在此搜索内部记录",
     "protectedStreamInternalDesc": "此数据流存放 OpenObserve 自用的记录，因此搜索会将其排除。",
+    "protectedStreamAutoResolve": "AutoResolve 运行记录无法在此处搜索",
+    "protectedStreamAutoResolveDesc": "它们会在 AutoResolve 运行页面上向拥有 AutoResolve 权限的人员显示。",
+    "openAutoResolveRuns": "打开 AutoResolve 运行记录",
+    "openAutoResolveRunsDesc": "查看运行记录、其计划以及所做的更改",
     "generic": "查询错误",
     "genericDesc": "处理您的查询时出错。",
     "configureResource": "配置数据流",
@@ -35756,6 +35763,8 @@
       "connectionsLabel": "本次运行可使用的 MCP"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP 是一组工具集，用于将 AutoResolve 连接到系统（例如集群或代码托管平台），以便它能够读取系统并进行更改。",
+      "docs": "工具集的工作原理",
       "chooseOne": "请至少选择一个 MCP。",
       "upTo": "最多 {mcps}",
       "noneYouCanUse": "没有你可以使用的 MCP。请在 IAM › 角色 中向管理员申请访问权限。",
@@ -35851,7 +35860,10 @@
         "endedAt": "结束于 {time}",
         "error": "运行报告错误：{reason}",
         "refusedReason": "上次计划被拒绝的原因：{reason}",
-        "causeFound": "智能体发现的原因：{cause}"
+        "causeFound": "智能体发现的原因：{cause}",
+        "unreachableNext": "下一步：",
+        "checkToolsets": "在 AI 工具集中检查 MCP",
+        "startNew": "启动新运行"
       },
       "timeline": {
         "title": "时间线",
@@ -35881,7 +35893,9 @@
         "connectionAddedRun": "{name} 将 {mcp} 添加到此运行，并要求重新规划",
         "triggerOff": "告警触发器已关闭，直到有人重新批准。",
         "planningAgain": "正在重新规划",
-        "markedFixed": "由 {name} 标记为已修复"
+        "markedFixed": "由 {name} 标记为已修复",
+        "declined": "由 {name} 拒绝",
+        "replanned": "{name} 请求了不同的计划"
       },
       "facts": {
         "title": "本次运行",
@@ -35891,6 +35905,7 @@
         "canApprove": "可审批",
         "option": "选项",
         "approval": "审批",
+        "declinedBy": "拒绝者",
         "check": "检查",
         "outcome": "结果",
         "notChosen": "尚未选择",
@@ -35926,7 +35941,9 @@
       "omittedNoReason": "另有 {count} 个选项未包含在内。 | 另有 {count} 个选项未包含在内。",
       "missingCapability": "本次运行使用的 MCP 均无法执行此操作：{capability}",
       "inFull": "{title} 完整版",
-      "changes": "正在批准对 {mcps} 的更改。",
+      "changes": "批准运行将通过 {mcps} 进行 {count} 项更改。 | 批准运行将通过 {mcps} 进行 {count} 项更改。",
+      "changesProduction": "更改生产环境：通过 {mcps} 执行 {tools}",
+      "aiWritten": "由 AI 编写。批准前请检查证据和确切调用。",
       "canApprove": "可批准人员：{names}",
       "lapsesAt": "将于 {time} 失效",
       "lapsesOn": "失效时间：{time}",
@@ -35956,7 +35973,9 @@
       "declined": "此请求已被拒绝。未做任何更改。",
       "correctPlan": "修正此方案",
       "partialFix": "部分修复",
-      "partialFixLeaves": "未完成项：{text}"
+      "partialFixLeaves": "未完成项：{text}",
+      "makesWorse": "会让情况更糟",
+      "makesWorseExpected": "预计会使情况变得更糟：{text}"
     },
     "step": {
       "runningFor": "已运行 {elapsed}",
@@ -36628,6 +36647,8 @@
       "queue": {
         "waiting": "已排队 · 此回答结束后发送",
         "held": "已暂留 · 你停止了回答",
+        "heldRefused": "已暂存 · 此消息未发送",
+        "heldFailed": "已暂存 · 回答未完成",
         "send": "发送 {count} 条",
         "count": "已排队 · {count}",
         "heldCount": "已暂存 · {count}",
@@ -37078,7 +37099,7 @@
       },
       "run_limit_member": {
         "action": "显示运行中的对话",
-        "title": "有 {n} 个对话正在运行。您的消息未发送。"
+        "title": "{n} 个聊天正在运行。您的消息未发送。"
       },
       "run_limit_org": {
         "action": "重试",
@@ -37087,6 +37108,9 @@
       "restore_required": {
         "action": "重新加载对话",
         "title": "此对话已在服务器上重置。请重新加载以继续。"
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "登录",

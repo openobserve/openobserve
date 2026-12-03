@@ -25,22 +25,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <!-- Under the dialog layer (5999 and up), so an open dialog's buttons are never covered -->
       <!-- At rest only the tab takes the pointer, so the page under the closed panel stays usable -->
-      <!-- It rises over a bottom action bar under it, so a page's Cancel or pager stays reachable -->
-      <!-- eslint-disable vuejs-accessibility/no-static-element-interactions, local/no-hardcoded-px -- unit conversion of the unitless lift the edge writes -->
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
       <nav
         v-if="pills.length"
         ref="root"
         :aria-label="t('assistant.tray.label')"
         :data-open="open ? '' : undefined"
-        class="group/edge pointer-events-none fixed end-24 bottom-[calc(var(--assistant-edge-lift,0)*1px_+_0.5rem)] z-5200 flex items-end motion-safe:transition-[bottom] motion-safe:duration-200"
+        class="group/edge pointer-events-none fixed end-24 bottom-0 z-5200 flex items-end"
         data-test="assistant-minimised-edge"
-        @focusin="onFocusIn"
         @focusout="onFocusOut"
         @keydown.esc="hide"
         @pointerover="onHoverIn"
         @pointerout="onHoverOut"
       >
-        <!-- eslint-enable vuejs-accessibility/no-static-element-interactions, local/no-hardcoded-px -->
         <OButton
           ref="tab"
           variant="ghost"
@@ -48,8 +45,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :aria-label="t('assistant.tray.toggle', { count: pills.length }, pills.length)"
           :aria-expanded="open ? 'true' : 'false'"
           :class="[
-            'text-assistant-primary-foreground! enabled:hover:text-assistant-primary-foreground! pointer-events-auto relative flex-col gap-x-1! shadow-md transition-[filter] duration-200 ease-out enabled:hover:brightness-105 motion-reduce:transition-none',
-            'h-6! w-auto! flex-row! rounded-full! px-3!',
+            'text-assistant-primary-foreground! enabled:hover:text-assistant-primary-foreground! pointer-events-auto relative flex-col gap-x-1! shadow-md transition-[filter,height] duration-200 ease-out enabled:hover:brightness-105 motion-reduce:transition-none',
+            'rounded-t-default! h-4! w-auto! min-w-11! flex-row! rounded-b-none! px-4! group-hover/edge:h-6! group-data-[open]/edge:h-6!',
+            // A resting tab 1rem tall is a sliver to hit, so its hit area reaches 1.5rem up.
+            'before:absolute before:inset-x-0 before:bottom-0 before:h-6',
             urgent === 'approval'
               ? 'bg-assistant-signal-attention! enabled:hover:bg-assistant-signal-attention! shadow-assistant-signal-attention/50'
               : 'bg-ai-accent! bg-gradient-ai enabled:hover:bg-ai-accent! shadow-ai-accent/50',
@@ -69,20 +68,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="assistant-minimised-count"
             >{{ pills.length }}</span
           >
-          <!-- The title grows in on the pulse and on hover or focus, then folds back to the count -->
-          <span
-            aria-hidden="true"
-            :class="[
-              'grid transition-[grid-template-columns] duration-300 ease-out motion-reduce:transition-none',
-              expanded ? 'grid-cols-[1fr]' : 'grid-cols-[0fr]',
-            ]"
-            :data-expanded="expanded ? '' : undefined"
-            data-test="assistant-minimised-title"
-          >
-            <span class="text-2xs min-w-0 overflow-hidden leading-none whitespace-nowrap">{{
-              shownTitle
-            }}</span>
-          </span>
           <!-- The chevron grows in with the tab instead of popping in, so the icons do not jump -->
           <span
             aria-hidden="true"
@@ -94,7 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           :class="[
             'absolute opacity-0 transition group-data-[open]/edge:pointer-events-auto group-data-[open]/edge:translate-0 group-data-[open]/edge:opacity-100 motion-reduce:transition-none',
-            'end-0 bottom-full mb-2 translate-y-2',
+            'end-0 bottom-8 translate-y-2',
           ]"
         >
           <div
@@ -169,12 +154,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 const HOVER_OPEN_MS = 180;
 const HOVER_CLOSE_MS = 300;
-const TITLE_HOLD_MS = 4000;
-const TITLE_MAX_CHARS = 24;
-// Re-measured once the page stops changing, so a streaming page does not hit-test every frame.
-const LIFT_SETTLE_MS = 150;
-// Wide enough for the tab with its title grown in.
-const TAB_REACH_REM = 16;
 </script>
 
 <script setup lang="ts">
@@ -191,8 +170,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatRelative } from "@/utils/formatters";
 
 import { MINIMISED_DOT, minimisedName, urgentOf } from "./minimisedChats";
-import { liftOverBottomBar } from "./minimisedEdgeLift";
-import { collapseRow, noteRestoreOrigin, pulseTab, tickCount } from "./minimiseMotion";
+import { catchBounce, collapseRow, noteRestoreOrigin, tickCount } from "./minimiseMotion";
 import type { ThreadPill } from "./threadsBar";
 
 const props = defineProps<{ pills: ThreadPill[] }>();
@@ -207,18 +185,6 @@ const count = ref<HTMLElement | null>(null);
 const open = ref(false);
 // A click keeps the panel open until a second click, Escape or a click outside; only a hover-opened one closes on leave.
 let pinned = false;
-const announced = ref(false);
-const resting = ref(false);
-const lastTitle = ref("");
-let seen = new Set<Sid>(props.pills.map((pill) => pill.sid));
-let holdTimer: ReturnType<typeof setTimeout> | undefined;
-
-// Hover or focus names a lone chat; with several, the panel lists them.
-const expanded = computed(() => announced.value || (resting.value && props.pills.length === 1));
-const shownTitle = computed(() => {
-  const full = props.pills.length === 1 ? props.pills[0].title : lastTitle.value;
-  return full.length > TITLE_MAX_CHARS ? `${full.slice(0, TITLE_MAX_CHARS)}…` : full;
-});
 
 const urgent = computed(() => urgentOf(props.pills));
 // The chevron points where the panel will go, and flips once it is out.
@@ -233,25 +199,13 @@ watch(open, (now) => {
 watch(
   () => props.pills.length,
   async (now, before) => {
-    if (!now) {
-      seen = new Set();
-      return hide();
-    }
+    if (!now) return hide();
     await nextTick();
     const tabEl = tab.value?.$el as Element | undefined;
-    const fresh = props.pills.find((pill) => !seen.has(pill.sid));
-    seen = new Set(props.pills.map((pill) => pill.sid));
-    if (now > before && pulseTab(tabEl ?? null) && fresh) announce(fresh.title);
+    if (now > before) catchBounce(tabEl ?? null);
     if (now !== before) tickCount(count.value, now > before);
   },
 );
-
-function announce(title: string): void {
-  lastTitle.value = title;
-  announced.value = true;
-  clearTimeout(holdTimer);
-  holdTimer = setTimeout(() => (announced.value = false), TITLE_HOLD_MS);
-}
 
 function hide(): void {
   clearTimeout(hoverTimer);
@@ -263,7 +217,6 @@ function hide(): void {
 let hoverTimer: ReturnType<typeof setTimeout> | undefined;
 function onHoverIn(event: PointerEvent): void {
   if (event.pointerType !== "mouse") return;
-  resting.value = true;
   clearTimeout(hoverTimer);
   if (!open.value) hoverTimer = setTimeout(() => (open.value = true), HOVER_OPEN_MS);
 }
@@ -283,21 +236,13 @@ function onHoverOut(event: PointerEvent): void {
   if (event.pointerType !== "mouse") return;
   const next = event.relatedTarget;
   if (next instanceof Node && root.value?.contains(next)) return;
-  resting.value = false;
   clearTimeout(hoverTimer);
   if (open.value && !pinned) hoverTimer = setTimeout(hide, HOVER_CLOSE_MS);
-}
-
-// Only keyboard focus names the chat; a click's focus would pin the title open.
-function onFocusIn(event: FocusEvent): void {
-  if (event.target instanceof Element && event.target.matches(":focus-visible"))
-    resting.value = true;
 }
 
 function onFocusOut(event: FocusEvent): void {
   const next = event.relatedTarget;
   if (next instanceof Node && root.value?.contains(next)) return;
-  resting.value = false;
   hide();
 }
 
@@ -321,50 +266,8 @@ function restore(sid: Sid, event?: MouseEvent): void {
   emit("restore", sid);
 }
 
-let liftTimer: ReturnType<typeof setTimeout> | undefined;
-let pageWatch: MutationObserver | null = null;
-
-function measureLift(): void {
-  const el = root.value;
-  if (!el || typeof document.elementsFromPoint !== "function") return;
-  const right = el.getBoundingClientRect().right;
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  const lift = liftOverBottomBar(
-    { left: right - TAB_REACH_REM * rem, right },
-    window.innerHeight,
-    (x, y) => document.elementsFromPoint(x, y),
-    el,
-  );
-  el.style.setProperty("--assistant-edge-lift", String(lift));
-}
-
-function scheduleLift(): void {
-  clearTimeout(liftTimer);
-  liftTimer = setTimeout(measureLift, LIFT_SETTLE_MS);
-}
-
-function stopLiftWatch(): void {
-  clearTimeout(liftTimer);
-  pageWatch?.disconnect();
-  pageWatch = null;
-  window.removeEventListener("resize", scheduleLift);
-}
-
-// Any page, route or footer change can move an action bar under the tab.
-watch(root, (el) => {
-  stopLiftWatch();
-  if (!el) return;
-  measureLift();
-  window.addEventListener("resize", scheduleLift);
-  if (typeof MutationObserver === "undefined") return;
-  pageWatch = new MutationObserver(scheduleLift);
-  pageWatch.observe(document.body, { childList: true, subtree: true });
-});
-
 onBeforeUnmount(() => {
-  stopLiftWatch();
   clearTimeout(hoverTimer);
-  clearTimeout(holdTimer);
   document.removeEventListener("pointerdown", onOutsidePointer, true);
 });
 </script>

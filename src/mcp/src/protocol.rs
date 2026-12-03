@@ -23,7 +23,6 @@ use super::{
     approval,
     ledger::{self, Origin},
     response_filter::filter_response,
-    streaming::StreamedCall,
     tools::{
         get_pinned_tools, get_shared_http_client, get_tool_metadata, is_read_only,
         requires_confirmation, tool_search,
@@ -573,6 +572,28 @@ fn encode_path_segment(value: &str) -> String {
     encoded
 }
 
+/// Default MCP `SearchSQL` calls to partitioned execution unless the caller sets a mode.
+fn apply_search_defaults(tool_name: &str, arguments: &mut Value) {
+    if tool_name != "SearchSQL" {
+        return;
+    }
+    let Some(body) = arguments
+        .get_mut("request_body")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let opts = body.entry("agent_options").or_insert_with(|| json!({}));
+    if opts.is_null() {
+        *opts = json!({});
+    }
+    if let Some(opts_obj) = opts.as_object_mut()
+        && opts_obj.get("mode").is_none_or(Value::is_null)
+    {
+        opts_obj.insert("mode".to_string(), json!("partition"));
+    }
+}
+
 fn structured_content(content_text: &str) -> Option<Value> {
     // The spec types structuredContent as an object; arrays and scalars stay text-only
     serde_json::from_str::<Value>(content_text)
@@ -660,8 +681,7 @@ async fn execute_tool(
     if let Err(e) = encode_path_parameters(metadata, &mut arguments) {
         return error_result(format!("Tool execution failed: {e}"));
     }
-    let streamed = StreamedCall::prepare(&metadata.name, &mut arguments);
-    let started = std::time::Instant::now();
+    apply_search_defaults(&metadata.name, &mut arguments);
 
     let before = match &ledger_plan {
         Some(plan) => plan.before(auth_token).await,
@@ -699,14 +719,7 @@ async fn execute_tool(
         ));
     }
 
-    let body = match streamed
-        .map(|call| call.finish(&http_response.body, started.elapsed().as_millis() as usize))
-    {
-        Some(Ok(body)) => body,
-        Some(Err(text)) => return error_result(clipped(text)),
-        None => http_response.body,
-    };
-    let content_text = filter_response(&metadata.name, &body, detail);
+    let content_text = filter_response(&metadata.name, &http_response.body, detail);
     if content_text.len() > MAX_TOOL_RESULT_BYTES {
         return error_result(format!(
             "Result too large: {} bytes exceeds the {MAX_TOOL_RESULT_BYTES}-byte limit. Retry \
@@ -1681,18 +1694,14 @@ mod tests {
     #[tokio::test]
     async fn a_read_only_caller_runs_only_reads() {
         use ToolAccess::{Any, ReadOnly};
-        let search = crate::streaming::route_through_streams(vec![
-            operation("SearchSQL", "POST", "/api/{org_id}/_search"),
-            operation("SearchStreamHttp2", "POST", "/api/{org_id}/_search_stream"),
-        ])
-        .unwrap()
-        .remove(0);
+        let search = operation("SearchSQL", "POST", "/api/{org_id}/_search");
+        assert!(is_read_only(&search));
         let change = operation("CreateDashboard", "POST", "/api/{org_id}/dashboards");
         let list = operation("StreamList", "GET", "/api/{org_id}/streams");
         let cases = [
             ("run token, change", ReadOnly, &change, false),
             ("run token, GET read", ReadOnly, &list, true),
-            ("run token, streamed search", ReadOnly, &search, true),
+            ("run token, search", ReadOnly, &search, true),
             ("person, change", Any, &change, true),
         ];
         for (case, access, tool, runs) in cases {
@@ -1707,10 +1716,14 @@ mod tests {
         }
     }
 
-    /// Answers an SSE `body` on a streaming route and 404 on any other; yields the request seen.
-    async fn client_streaming(
-        body: String,
-    ) -> (rmcp_openapi::HttpClient, tokio::task::JoinHandle<String>) {
+    /// Captures one HTTP request and returns a JSON `200 OK` only on `expected_target`.
+    async fn client_capturing_request(
+        expected_target: &'static str,
+        response_body: &'static str,
+    ) -> (
+        rmcp_openapi::HttpClient,
+        tokio::task::JoinHandle<(String, Value)>,
+    ) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let (listener, base) = loopback_listener().await;
@@ -1739,18 +1752,21 @@ mod tests {
                 request.extend_from_slice(&chunk[..n]);
             }
             let request = String::from_utf8_lossy(&request).to_string();
-            let (status, body) = if request.lines().next().unwrap().contains("_stream") {
-                ("200 OK", body)
+            let (head, body_str) = request.split_once("\r\n\r\n").unwrap();
+            let request_line = head.lines().next().unwrap().to_string();
+            let (status, body) = if request_line.starts_with(expected_target) {
+                ("200 OK", response_body)
             } else {
-                ("404 Not Found", "{}".to_string())
+                ("404 Not Found", "{}")
             };
-            let head = format!(
-                "HTTP/1.1 {status}\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n",
+            let resp_head = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
                 body.len()
             );
-            let _ = socket.write_all(head.as_bytes()).await;
+            let _ = socket.write_all(resp_head.as_bytes()).await;
             let _ = socket.write_all(body.as_bytes()).await;
-            request
+            let sent_json = serde_json::from_str(body_str).unwrap_or(Value::Null);
+            (request_line, sent_json)
         });
         (
             rmcp_openapi::HttpClient::new().with_base_url(base).unwrap(),
@@ -1759,127 +1775,73 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn streamed_tools_fold_the_stream_into_their_one_shot_shape() {
-        use config::meta::search::{Response, StreamResponses, TimeOffset};
-
-        let tools = crate::streaming::route_through_streams(vec![
-            operation("SearchSQL", "POST", "/api/{org_id}/_search"),
-            operation("SearchStreamHttp2", "POST", "/api/{org_id}/_search_stream"),
-        ])
-        .unwrap();
-        let tool = tools.iter().find(|t| t.name == "SearchSQL").unwrap();
-        let rows = |n: usize| (0..n).map(|i| json!({"i": i})).collect::<Vec<_>>();
-        let page = |hits: Vec<Value>| StreamResponses::SearchResponse {
-            results: Response {
-                hits,
-                trace_id: "t1".to_string(),
-                ..Default::default()
-            },
-            streaming_aggs: false,
-            streaming_id: None,
-            time_offset: TimeOffset {
-                start_time: 0,
-                end_time: 1,
-            },
-        };
-        let search = |query: Value| json!({"request_body": {"query": query}});
+    async fn search_sql_uses_search_route_and_defaults_to_partition_mode() {
+        let tool = operation("SearchSQL", "POST", "/api/{org_id}/_search");
+        assert!(is_read_only(&tool));
         let query = json!({"sql": "SELECT * FROM t", "start_time": 1, "end_time": 2, "size": 10});
-        let default_limit = config::get_config().limit.query_default_limit as usize;
-        let error = StreamResponses::Error {
-            code: 400,
-            message: "unknown field 'x'".to_string(),
-            error_detail: None,
-            hint: None,
-            suggestions: Some(vec!["xy".to_string()]),
-            trace_id: Some("t1".to_string()),
-            error_code: Some(20004),
-        };
-        // (case, arguments, events, expected fields of the result, or the error text)
-        type Case = (
-            &'static str,
-            Value,
-            Vec<StreamResponses>,
-            Result<Value, &'static str>,
-        );
-        let cases: Vec<Case> = vec![
+
+        let cases = [
             (
-                "pages and hits chunks fold in order",
-                search(query.clone()),
-                vec![
-                    page(rows(2)),
-                    StreamResponses::SearchResponseHits {
-                        hits: vec![json!({"i": 2})],
-                    },
-                    page(vec![json!({"i": 3})]),
-                    StreamResponses::Done,
-                ],
-                Ok(json!({"hits": rows(4), "total": 4, "is_partial": false})),
+                "missing agent_options defaults mode to partition",
+                json!({"request_body": {"query": query.clone()}}),
+                json!({"mode": "partition"}),
             ),
             (
-                "a default-limit result is cut and flagged as `_search` does",
-                search(
-                    json!({"sql": "SELECT * FROM t", "start_time": 1, "end_time": 2, "size": 0}),
-                ),
-                vec![page(rows(default_limit + 1)), StreamResponses::Done],
-                Ok(
-                    json!({"total": default_limit, "is_partial": true, "function_error": [config::meta::search::CAPPED_RESULTS_MSG]}),
-                ),
+                "null agent_options defaults mode to partition",
+                json!({"request_body": {"query": query.clone(), "agent_options": null}}),
+                json!({"mode": "partition"}),
             ),
             (
-                "a stream cut before it ends is partial",
-                search(query.clone()),
-                vec![page(rows(1))],
-                Ok(json!({"total": 1, "is_partial": true})),
-            ),
-            (
-                "the output format applies to the folded rows",
+                "output_format is preserved when mode defaults to partition",
                 json!({"request_body": {"query": query.clone(), "agent_options": {"output_format": "csv"}}}),
-                vec![page(rows(2)), StreamResponses::Done],
-                Ok(json!({"format": "csv", "data": "i\n0\n1"})),
+                json!({"output_format": "csv", "mode": "partition"}),
             ),
             (
-                "an error mid-stream is a tool error with its suggestions",
-                search(query.clone()),
-                vec![page(rows(1)), error, StreamResponses::Done],
-                Err(
-                    r#"Error 400: {"code":20004,"message":"unknown field 'x'","suggestions":["xy"],"trace_id":"t1"}"#,
-                ),
+                "explicit mode and output_format are not overwritten",
+                json!({"request_body": {"query": query.clone(), "agent_options": {"mode": "default", "output_format": "md_table"}}}),
+                json!({"mode": "default", "output_format": "md_table"}),
+            ),
+            (
+                "explicit partition mode is kept",
+                json!({"request_body": {"query": query.clone(), "agent_options": {"mode": "partition"}}}),
+                json!({"mode": "partition"}),
             ),
         ];
-        for (case, arguments, events, expected) in cases {
-            let sse: String = events
-                .iter()
-                .flat_map(|e| e.to_chunks())
-                .map(|c| String::from_utf8(c.unwrap().to_vec()).unwrap())
-                .collect();
-            let (client, server) = client_streaming(sse).await;
+
+        for (case, arguments, expected_agent_options) in cases {
+            let (client, server) = client_capturing_request(
+                "POST /api/acme/_search ",
+                r#"{"took":1,"hits":[],"total":0,"from":0,"size":10}"#,
+            )
+            .await;
             let result = execute_tool(
                 &client,
                 "acme",
-                tool,
+                &tool,
                 arguments,
                 &DetailLevel::Summary,
                 None,
                 None,
             )
             .await;
-            let request = server.await.unwrap();
-            match expected {
-                Ok(fields) => {
-                    assert_eq!(result.is_error, None, "{case}: {}", text_of(&result));
-                    let body = result.structured_content.unwrap();
-                    for (key, value) in fields.as_object().unwrap() {
-                        assert_eq!(&body[key], value, "{case}: {key}");
-                    }
-                }
-                Err(text) => assert_eq!(text_of(&result), text, "{case}"),
-            }
-            if case.contains("default-limit") {
-                assert!(
-                    request.contains(&format!("\"size\":{}", default_limit + 1)),
-                    "{request}"
-                );
-            }
+            assert_eq!(result.is_error, None, "{case}: {}", text_of(&result));
+            let (request_line, sent_body) = server.await.unwrap();
+            assert!(
+                request_line.starts_with("POST /api/acme/_search "),
+                "{case}: {request_line}"
+            );
+            assert_eq!(
+                sent_body["agent_options"], expected_agent_options,
+                "{case}: {sent_body}"
+            );
         }
+    }
+
+    #[test]
+    fn apply_search_defaults_ignores_other_tools() {
+        let mut args = json!({"request_body": {"query": {"sql": "SELECT 1"}}});
+        let original = args.clone();
+        apply_search_defaults("CreateDashboard", &mut args);
+        assert_eq!(args, original);
     }
 }

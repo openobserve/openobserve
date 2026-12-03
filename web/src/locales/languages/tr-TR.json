@@ -13591,7 +13591,10 @@
           "percentile": "{field} için {percentile}"
         }
       },
-      "liveQuietSome": "{total} uyarıdan {quiet} tanesi şu anda sessiz | {total} uyarıdan {quiet} tanesi şu anda sessiz"
+      "liveQuietSome": "{total} uyarıdan {quiet} tanesi şu anda sessiz | {total} uyarıdan {quiet} tanesi şu anda sessiz",
+      "linkedCase": "Bağlı vaka | {n} bağlı vaka",
+      "linkedCaseUnavailable": "Vaka kullanılamıyor",
+      "linkedCaseTip": "{n} güvenlik vakasından eskalasyonla aktarıldı"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -22887,6 +22890,10 @@
     "openCalibrationDesc": "Erişebildiğiniz çalıştırmaları ve bulguları görün",
     "protectedStreamInternal": "Dahili kayıtlar burada aranamaz",
     "protectedStreamInternalDesc": "Bu akış, OpenObserve'un kendi kullanımı için sakladığı kayıtları içerir; bu nedenle arama bu akışı dışarıda bırakır.",
+    "protectedStreamAutoResolve": "AutoResolve çalışmaları burada aranamaz",
+    "protectedStreamAutoResolveDesc": "AutoResolve Çalışmaları sayfasında, AutoResolve iznine sahip kişilere gösterilir.",
+    "openAutoResolveRuns": "AutoResolve çalışmalarını aç",
+    "openAutoResolveRunsDesc": "Çalışmaları, planlarını ve yaptıkları değişiklikleri görün",
     "generic": "Sorgu hatası",
     "genericDesc": "Sorgunuz işlenirken bir hata oluştu.",
     "configureResource": "Akışı yapılandır",
@@ -35756,6 +35763,8 @@
       "connectionsLabel": "Bu çalıştırmanın kullanabileceği MCP'ler"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP, AutoResolve'u bir küme veya kod barındırıcısı gibi bir sisteme bağlayan araç kümesidir; böylece onu okuyabilir ve değişiklik yapabilir.",
+      "docs": "Araç kümeleri nasıl çalışır",
       "chooseOne": "En az bir MCP seçin.",
       "upTo": "En fazla {mcps}",
       "noneYouCanUse": "Kullanabileceğiniz MCP yok. Erişim için IAM › Roller bölümünden bir yöneticiye başvurun.",
@@ -35851,7 +35860,10 @@
         "endedAt": "{time} tarihinde sona erdi",
         "error": "Çalışma bir hata bildirdi: {reason}",
         "refusedReason": "Son planın neden reddedildiği: {reason}",
-        "causeFound": "Ajanın bulduğu neden: {cause}"
+        "causeFound": "Ajanın bulduğu neden: {cause}",
+        "unreachableNext": "Sonraki:",
+        "checkToolsets": "AI Araç Kümeleri'ndeki MCP'yi kontrol edin",
+        "startNew": "Yeni bir çalışma başlat"
       },
       "timeline": {
         "title": "Zaman çizelgesi",
@@ -35881,7 +35893,9 @@
         "connectionAddedRun": "{name}, bu çalıştırmaya {mcp} ekledi ve yeni bir plan istedi",
         "triggerOff": "Uyarı tetikleyicisi, biri yeniden onaylayana kadar kapalı.",
         "planningAgain": "Yeniden planlanıyor",
-        "markedFixed": "{name} düzeltildi olarak işaretledi"
+        "markedFixed": "{name} düzeltildi olarak işaretledi",
+        "declined": "{name} tarafından reddedildi",
+        "replanned": "{name} farklı bir plan istedi"
       },
       "facts": {
         "title": "Bu çalıştırma",
@@ -35891,6 +35905,7 @@
         "canApprove": "Onaylayabilir",
         "option": "Seçenek",
         "approval": "Onay",
+        "declinedBy": "Reddeden",
         "check": "Kontrol",
         "outcome": "Sonuç",
         "notChosen": "Henüz seçilmedi",
@@ -35926,7 +35941,9 @@
       "omittedNoReason": "{count} diğer seçenek dışarıda bırakıldı. | {count} diğer seçenek dışarıda bırakıldı.",
       "missingCapability": "Bu çalıştırmadaki MCP'lerin hiçbiri bunu yapamaz: {capability}",
       "inFull": "{title} tam hali",
-      "changes": "Değişiklikler onaylanıyor: {mcps}.",
+      "changes": "Onaylamak {mcps} üzerinden {count} değişiklik çalıştırır. | Onaylamak {mcps} üzerinden {count} değişiklik çalıştırır.",
+      "changesProduction": "Üretimi değiştirir: {mcps} üzerinden {tools}",
+      "aiWritten": "AI tarafından yazıldı. Onaylamadan önce kanıtları ve tam çağrıyı kontrol edin.",
       "canApprove": "Onaylayabilenler: {names}",
       "lapsesAt": "Süresi {time} itibarıyla doluyor",
       "lapsesOn": "{time} tarihinde sona eriyor",
@@ -35956,7 +35973,9 @@
       "declined": "Bu istek reddedildi. Hiçbir şey değiştirilmedi.",
       "correctPlan": "Bu planı düzelt",
       "partialFix": "Kısmi düzeltme",
-      "partialFixLeaves": "Yapılmadan kalanlar: {text}"
+      "partialFixLeaves": "Yapılmadan kalanlar: {text}",
+      "makesWorse": "Durumu kötüleştirir",
+      "makesWorseExpected": "Durumu kötüleştirmesi bekleniyor: {text}"
     },
     "step": {
       "runningFor": "{elapsed} süredir çalışıyor",
@@ -36628,6 +36647,8 @@
       "queue": {
         "waiting": "Sırada · bu yanıt bitince gönderilir",
         "held": "Bekletiliyor · yanıtı durdurdunuz",
+        "heldRefused": "Bekletildi · bu mesaj gönderilmedi",
+        "heldFailed": "Bekletildi · yanıt tamamlanmadı",
         "send": "{count} gönder",
         "count": "Kuyruğa alındı · {count}",
         "heldCount": "Bekletiliyor · {count}",
@@ -37087,6 +37108,9 @@
       "restore_required": {
         "action": "Sohbeti yeniden yükle",
         "title": "Bu sohbet sunucuda sıfırlandı. Devam etmek için yeniden yükleyin."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Oturum aç",
@@ -38471,7 +38495,7 @@
       "stopTooltip": "Dikteyi durdur",
       "stopped": "Dikte durdu. {count} kelime eklendi. | Dikte durdu. {count} kelime eklendi.",
       "stoppedEnter": "Dikte durdu. {count} kelime eklendi. Göndermek için Enter'a basın. | Dikte durdu. {count} kelime eklendi. Göndermek için Enter'a basın.",
-      "tooltip": "Dikte · {keys}",
+      "tooltip": "Dikte et · {keys}",
       "tryAgain": "Tekrar dene",
       "waitingPermission": "İzin bekleniyor",
       "waitingShort": "Bekliyor",

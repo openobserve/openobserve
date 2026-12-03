@@ -322,6 +322,8 @@ mod m20261230_000010_create_ai_chat_user_versions;
 mod m20261231_000001_fold_ai_assistant_tables;
 mod m20261231_000002_drop_secret_backend_cache_ages;
 mod m20261231_000003_add_alert_warning_destinations;
+mod m20261231_000004_add_autoresolve_run_declined_by;
+mod m20261231_000005_create_security_entity_evaluations;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -721,6 +723,12 @@ pub(crate) fn autoresolve_step_sent_values_migration_for_test()
     m20261230_000008_add_autoresolve_step_sent_values::Migration
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_run_declined_by_migration_for_test()
+-> m20261231_000004_add_autoresolve_run_declined_by::Migration {
+    m20261231_000004_add_autoresolve_run_declined_by::Migration
+}
+
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn backfill_v1_rca_pointer(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
@@ -1083,6 +1091,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261229_000001_create_ai_factory_jobs::Migration),
             Box::new(m20261231_000002_drop_secret_backend_cache_ages::Migration),
             Box::new(m20261231_000003_add_alert_warning_destinations::Migration),
+            Box::new(m20261231_000004_add_autoresolve_run_declined_by::Migration),
+            Box::new(m20261231_000005_create_security_entity_evaluations::Migration),
         ]
     }
 }
@@ -1257,6 +1267,8 @@ mod tests {
         (186, "m20261229_000001_create_ai_factory_jobs"),
         (187, "m20261231_000002_drop_secret_backend_cache_ages"),
         (188, "m20261231_000003_add_alert_warning_destinations"),
+        (189, "m20261231_000004_add_autoresolve_run_declined_by"),
+        (190, "m20261231_000005_create_security_entity_evaluations"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
