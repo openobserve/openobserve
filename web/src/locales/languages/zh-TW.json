@@ -8611,12 +8611,7 @@
     "typeText": "文字",
     "sectionValueFormatting": "數值格式化",
     "sectionFieldType": "欄位類型",
-    "configSectionFieldOverridesAliases": [
-      "欄位覆寫",
-      "覆寫設定",
-      "覆寫",
-      "欄位格式化"
-    ],
+    "configSectionFieldOverridesAliases": ["欄位覆寫", "覆寫設定", "覆寫", "欄位格式化"],
     "sectionAlignment": "對齊",
     "alignLeft": "靠左",
     "alignCenter": "置中",
@@ -18076,14 +18071,13 @@
         "didYouMean": "您是指 {field} 嗎？",
         "didYouMeanDesc": "在查詢中取代 {field}，然後執行",
         "outOfMemoryTitle": "此查詢記憶體不足",
-        "outOfMemoryDesc": "長時間範圍的查詢可能使用超過伺服器允許的記憶體。",
+        "outOfMemoryAdvice": "查詢所需記憶體超過伺服器允許值。請減少選取欄位、減少分組欄位，或縮小時間範圍。",
         "useLastHour": "使用最近 1 小時",
         "useLastHourDesc": "縮小時間範圍，然後執行查詢",
         "missingStreamTitle": "FROM 之後缺少串流名稱",
         "missingStreamDesc": "在 FROM 之後寫入串流名稱，例如 FROM \"{stream}\"。",
         "noFullTextTitle": "此串流沒有全文欄位",
-        "noFullTextDesc": "match_all 只搜尋全文欄位。請改用 str_match 搜尋單一欄位。",
-        "outOfMemoryAdvice": "查詢所需記憶體超過伺服器允許值。請減少選取欄位、減少分組欄位，或縮小時間範圍。"
+        "noFullTextDesc": "match_all 只搜尋全文欄位。請改用 str_match 搜尋單一欄位。"
       },
       "matchAllEmpty": {
         "title": "找不到 Span",
@@ -18642,6 +18636,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} 個含有相符 Span 的追蹤 | {count} 個含有相符 Span 的追蹤",
+      "countUnavailable": "無法取得總數",
       "spansColumnTooltip": "追蹤中的 Span 總數",
       "fieldValueCountsCaption": "計數為目前時間範圍內具有此值的 Span 數",
       "errorColumn": "錯誤",
@@ -18654,8 +18649,7 @@
       "eventKindException": "例外",
       "eventKindLog": "日誌",
       "eventOffset": "+{offset}",
-      "moreEvents": "還有 {count} 個",
-      "countUnavailable": "無法取得總數"
+      "moreEvents": "還有 {count} 個"
     },
     "tableColumns": {
       "service": "服務",
@@ -18691,6 +18685,24 @@
       "streamNotFound": "找不到串流"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "相依性",
+      "callers": "← {count} 個呼叫方 | ← {count} 個呼叫方",
+      "callees": "{count} 個被呼叫方 → | {count} 個被呼叫方 →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} 個呼叫方：{names} | {count} 個呼叫方：{names}",
+      "calleesAria": "{count} 個被呼叫方：{names} | {count} 個被呼叫方：{names}",
+      "peerNamesMore": "{names}，另有 {count} 個",
+      "failedOf": "{arrow} {peer} · {total} 次中有 {failed} 次失敗",
+      "failedTooltip": "{source} → {target}：此時間範圍內 {total} 次請求中有 {failed} 次失敗（{rate}）",
+      "pickStream": "{text} · 選擇串流以查看完整清單",
+      "noDependencies": "此時間範圍內沒有相依性",
+      "noDependenciesTitle": "沒有相依性",
+      "noDependenciesDescription": "此時間範圍內未看到與 {service} 之間的呼叫。請嘗試擴大時間範圍。",
+      "calledBy": "呼叫來源 · {count}",
+      "calls": "呼叫 · {count}",
+      "service": "服務",
+      "requests": "請求",
       "viewRelated": "檢視相關",
       "logs": "日誌",
       "traces": "追蹤",
@@ -18739,25 +18751,7 @@
       "metricsLoadFailed": "無法載入此服務的關聯指標。{reason}",
       "noResourceRecorded": "此服務在此時間範圍內的 Span 未記錄 {resource}。",
       "resourceLoadFailed": "無法為此服務載入 {resource}。{reason}",
-      "noVersionTraffic": "此服務在此串流中的 Span 未記錄版本，因此沒有可依版本拆分的流量。",
-      "dependencies": "相依性",
-      "callers": "← {count} 個呼叫方 | ← {count} 個呼叫方",
-      "callees": "{count} 個被呼叫方 → | {count} 個被呼叫方 →",
-      "callerNamed": "← {name}",
-      "calleeNamed": "{name} →",
-      "callersAria": "{count} 個呼叫方：{names} | {count} 個呼叫方：{names}",
-      "calleesAria": "{count} 個被呼叫方：{names} | {count} 個被呼叫方：{names}",
-      "peerNamesMore": "{names}，另有 {count} 個",
-      "failedOf": "{arrow} {peer} · {total} 次中有 {failed} 次失敗",
-      "failedTooltip": "{source} → {target}：此時間範圍內 {total} 次請求中有 {failed} 次失敗（{rate}）",
-      "pickStream": "{text} · 選擇串流以查看完整清單",
-      "noDependencies": "此時間範圍內沒有相依性",
-      "noDependenciesTitle": "沒有相依性",
-      "noDependenciesDescription": "此時間範圍內未看到與 {service} 之間的呼叫。請嘗試擴大時間範圍。",
-      "calledBy": "呼叫來源 · {count}",
-      "calls": "呼叫 · {count}",
-      "service": "服務",
-      "requests": "請求"
+      "noVersionTraffic": "此服務在此串流中的 Span 未記錄版本，因此沒有可依版本拆分的流量。"
     },
     "traceErrorTab": {
       "httpStatusCode": "HTTP 狀態碼",
