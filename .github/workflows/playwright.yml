@@ -625,12 +625,13 @@ jobs:
             gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" -f body="$BODY" >/dev/null && echo "Posted triage comment."
           fi
 
-  # Own job so a finding fails playwright_summary without holding back the shards; PR-only, like its trigger.
+  # Own job so a finding fails playwright_summary without holding back the shards.
+  # The nightly runs it with no target, so two PRs that each passed cannot combine into a finding on main.
   ci_matrix_guard:
     timeout-minutes: 5
     name: ci_matrix_guard
     needs: [check_changes]
-    if: github.event_name == 'pull_request' && needs.check_changes.outputs.run_guard == 'true'
+    if: github.event_name == 'schedule' || needs.check_changes.outputs.run_guard == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -646,7 +647,7 @@ jobs:
       # HEAD is the PR merge commit; its first parent is the exact base it was tested against.
       - name: Guard — no ENT-only specs in ci_matrix.json
         if: ${{ !cancelled() }}
-        run: node .github/scripts/ent-only-spec-guard.js --target-ref HEAD^1
+        run: node .github/scripts/ent-only-spec-guard.js ${{ github.event_name == 'pull_request' && '--target-ref HEAD^1' || '' }}
 
   # A same-commit run queued behind a passed one would only repeat it; own job so build_binary never waits on generate_matrix.
   prior_pass:
@@ -1483,7 +1484,7 @@ jobs:
           fi
 
           # Ahead of both pass shortcuts below, so neither "no Playwright changes" nor prior_pass can skip it.
-          if [ "${{ needs.check_changes.outputs.run_guard }}" = "true" ] && [ "${{ needs.ci_matrix_guard.result }}" != "success" ]; then
+          if { [ "${{ needs.check_changes.outputs.run_guard }}" = "true" ] || [ "${{ github.event_name }}" = "schedule" ]; } && [ "${{ needs.ci_matrix_guard.result }}" != "success" ]; then
             echo "ci_matrix_guard did not succeed: ${{ needs.ci_matrix_guard.result }} (contract tests or ENT-only spec guard; see its annotations)"
             exit 1
           fi

@@ -49,7 +49,8 @@ in **both** repos automatically — no more hand-syncing two workflow files.
   listed here runs nowhere. The `ci_matrix_guard` job in `playwright.yml` runs
   `.github/scripts/ent-only-spec-guard.js` on a PR that changes `tests/ui-testing/`,
   `playwright.yml`, or the guard, `build-ci-matrix` or `e2e-results-tree` scripts and
-  their tests. The required `playwright_summary` check fails when it fails; the e2e
+  their tests, and nightly with no target branch. The required `playwright_summary`
+  check fails when it fails; the e2e
   shards still run. It fails a PR that adds a spec with a skip that fires on OSS but
   not ENT: an edition check (`buildType !== 'enterprise'`, `!isEnterprise`,
   `rbacEnabled`), or a reason that says enterprise-only, Enterprise/Cloud, "absent in
@@ -62,6 +63,9 @@ in **both** repos automatically — no more hand-syncing two workflow files.
     `const s = buildType !== 'enterprise'; test.skip(s, …)`
   - a ternary, `!['enterprise', 'cloud'].includes(edition)`, or a `switch` on the edition
   - `edition === 'opensource' && test.skip()`, or `process.env.IS_OSS === 'true'`
+  - `if (!isEnterprise) return;` (an early return, no skip)
+  - `process.env.ZO_EDITION !== 'enterprise'`
+  - a reason like "Requires an ENT license"
   - a reason with other wording, or one that says only "cloud-only": that passes, as a
     real cloud-only skip must. `Management/onboarding-form-validation.spec.js` calls its
     ENT-run feature "cloud-only" and is caught only because it adds "absent in the OSS

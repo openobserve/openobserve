@@ -166,6 +166,12 @@ test("CLI: a clean tree exits 0", () => {
   assert.match(r.stderr, /0 error\(s\), 0 warning\(s\)/);
 });
 
+test("CLI: a listed spec that cannot be scanned exits 1", () => {
+  const r = run(["--root", tree({ "bad.spec.js": "test.skip(true, 'oops);\n" })]);
+  assert.strictEqual(r.status, 1, r.stderr);
+  assert.match(r.stderr, /F\/bad\.spec\.js: could not scan \(line 1: unterminated string/);
+});
+
 test("CLI: an unknown flag fails with usage", () => {
   const r = run(["--nope", "x"]);
   assert.strictEqual(r.status, 1);
