@@ -22887,6 +22887,10 @@
     "openCalibrationDesc": "Visualizza le esecuzioni e i risultati a cui hai accesso",
     "protectedStreamInternal": "I record interni non possono essere cercati qui",
     "protectedStreamInternalDesc": "Questo stream contiene record che OpenObserve conserva per uso interno, quindi la ricerca lo esclude.",
+    "protectedStreamAutoResolve": "Le esecuzioni di AutoResolve non sono ricercabili qui",
+    "protectedStreamAutoResolveDesc": "Sono mostrate nella pagina Esecuzioni di AutoResolve, a chi ha l'autorizzazione AutoResolve.",
+    "openAutoResolveRuns": "Apri le esecuzioni di AutoResolve",
+    "openAutoResolveRunsDesc": "Visualizza le esecuzioni, i relativi piani e le modifiche apportate",
     "generic": "Errore di query",
     "genericDesc": "Si è verificato un errore durante l'elaborazione della richiesta.",
     "configureResource": "Configura lo stream",
@@ -35756,6 +35760,8 @@
       "connectionsLabel": "MCP che questa esecuzione può usare"
     },
     "connectionPicker": {
+      "whatIsMcp": "Un MCP è un set di strumenti che collega AutoResolve a un sistema, come un cluster o un host di codice, così che possa leggerlo e apportare modifiche.",
+      "docs": "Come funzionano i set di strumenti",
       "chooseOne": "Scegli almeno un MCP.",
       "upTo": "Fino a {mcps}",
       "noneYouCanUse": "Nessun MCP utilizzabile. Chiedi a un amministratore l'accesso in IAM › Ruoli.",
@@ -35851,7 +35857,10 @@
         "endedAt": "Terminato alle {time}",
         "error": "L'esecuzione ha segnalato un errore: {reason}",
         "refusedReason": "Perché l'ultimo piano è stato rifiutato: {reason}",
-        "causeFound": "Causa trovata dall'agente: {cause}"
+        "causeFound": "Causa trovata dall'agente: {cause}",
+        "unreachableNext": "Poi:",
+        "checkToolsets": "Controlla l'MCP in AI Toolsets",
+        "startNew": "Avvia una nuova esecuzione"
       },
       "timeline": {
         "title": "Cronologia",
@@ -35881,7 +35890,9 @@
         "connectionAddedRun": "{name} ha aggiunto {mcp} a questa esecuzione e ha chiesto un nuovo piano",
         "triggerOff": "Il trigger dell'avviso è disattivato finché qualcuno non lo approva di nuovo.",
         "planningAgain": "Nuova pianificazione in corso",
-        "markedFixed": "Contrassegnato come risolto da {name}"
+        "markedFixed": "Contrassegnato come risolto da {name}",
+        "declined": "Rifiutato da {name}",
+        "replanned": "{name} ha chiesto un piano diverso"
       },
       "facts": {
         "title": "Questa esecuzione",
@@ -35891,6 +35902,7 @@
         "canApprove": "Può approvare",
         "option": "Opzione",
         "approval": "Approvazione",
+        "declinedBy": "Rifiutato da",
         "check": "Verifica",
         "outcome": "Esito",
         "notChosen": "Non ancora scelto",
@@ -35926,7 +35938,9 @@
       "omittedNoReason": "{count} altra opzione è stata omessa. | {count} altre opzioni sono state omesse.",
       "missingCapability": "Nessuno degli MCP di questa esecuzione può farlo: {capability}",
       "inFull": "{title} per intero",
-      "changes": "Approvazione delle modifiche a {mcps}.",
+      "changes": "Approvare le esecuzioni comporta {count} modifica tramite {mcps}. | Approvare le esecuzioni comporta {count} modifiche tramite {mcps}.",
+      "changesProduction": "Modifica la produzione: {tools} tramite {mcps}",
+      "aiWritten": "Scritto dall'AI. Controlla le prove e la chiamata esatta prima di approvare.",
       "canApprove": "Possono approvare: {names}",
       "lapsesAt": "Scade alle {time}",
       "lapsesOn": "Scade il {time}",
@@ -35956,7 +35970,9 @@
       "declined": "Questa richiesta è stata rifiutata. Non è stato modificato nulla.",
       "correctPlan": "Correggi questo piano",
       "partialFix": "Correzione parziale",
-      "partialFixLeaves": "Lascia da fare: {text}"
+      "partialFixLeaves": "Lascia da fare: {text}",
+      "makesWorse": "Peggiora la situazione",
+      "makesWorseExpected": "Previsto un peggioramento: {text}"
     },
     "step": {
       "runningFor": "In esecuzione da {elapsed}",
@@ -38471,7 +38487,7 @@
       "stopTooltip": "Interrompi dettatura",
       "stopped": "Dettatura interrotta. {count} parola aggiunta. | Dettatura interrotta. {count} parole aggiunte.",
       "stoppedEnter": "Dettatura interrotta. {count} parola aggiunta. Premi Invio per inviare. | Dettatura interrotta. {count} parole aggiunte. Premi Invio per inviare.",
-      "tooltip": "Dettatura · {keys}",
+      "tooltip": "Dettare · {keys}",
       "tryAgain": "Riprova",
       "waitingPermission": "In attesa di autorizzazione",
       "waitingShort": "In attesa",
