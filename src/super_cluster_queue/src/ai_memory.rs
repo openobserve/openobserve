@@ -99,6 +99,7 @@ fn audit_entry(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
     })

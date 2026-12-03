@@ -293,6 +293,7 @@ fn raw_read_audits(
                 trace_id: Some(trace_id.to_string()),
             },
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: Some(stream.clone()),
         })

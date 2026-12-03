@@ -687,6 +687,7 @@ pub async fn authentication(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
     };
@@ -907,6 +908,7 @@ pub async fn get_presigned_url(
                 trace_id: None,
             },
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
         };
@@ -954,6 +956,7 @@ pub async fn get_auth(
                 trace_id: None,
             },
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
         };

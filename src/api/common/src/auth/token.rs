@@ -265,6 +265,7 @@ async fn authorize_dex_identity(
                 Err(AuthError::RoleRefused {
                     user_email,
                     message: "Forbidden".to_string(),
+                    mobile: None,
                 })
             }
         }

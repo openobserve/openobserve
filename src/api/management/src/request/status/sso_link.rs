@@ -497,6 +497,7 @@ fn limited_audit(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
     };
@@ -1345,6 +1346,7 @@ mod tests {
                 trace_id: None,
             },
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
         }

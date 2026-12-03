@@ -1679,6 +1679,7 @@ fn agent_edits_audit_message(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
     }
@@ -1760,6 +1761,7 @@ impl PersonWrite {
                 trace_id: None,
             },
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
         }

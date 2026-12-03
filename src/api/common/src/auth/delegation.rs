@@ -535,6 +535,7 @@ where
         return Err(AuthError::RoleRefused {
             user_email: result.user_email,
             message: "Unauthorized Access".to_string(),
+            mobile: result.mobile.map(|mobile| mobile.caller),
         });
     }
     Ok(result)
@@ -1577,5 +1578,72 @@ mod tests {
         let result =
             validate_delegated(&token, "/api/default/streams", "/api/", &Method::GET).await;
         assert_eq!(status(result), 401);
+    }
+
+    /// A5-R8: a role refusal of an `o2m.` result carries the session the token resolved to.
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_refused_mobile_result_names_its_caller() {
+        const CHILD: &str = "O2_MOBILE_ROLE_REFUSED_CHILD";
+        // The OpenFGA switch is read once per process, so only a child can turn it on.
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "auth::delegation::tests::a_refused_mobile_result_names_its_caller",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .env("O2_OPENFGA_ENABLED", "true")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let caller = super::super::mobile::MobileCaller {
+            session_id: "s_1".into(),
+            install_id: "i_1".into(),
+        };
+        let result = AuthValidationResult {
+            user_email: "ana@example.com".into(),
+            user_role: Some(config::meta::user::UserRole::Viewer),
+            is_internal_user: true,
+            token_name: None,
+            delegation: None,
+            mcp: None,
+            mobile: Some(super::super::mobile::MobileAuth {
+                caller: caller.clone(),
+                device_public_key: "k1".into(),
+                access_token: "o2m.token".into(),
+                prev_pending: false,
+            }),
+        };
+        // An unmapped route is denied before OpenFGA is asked, so no server is needed.
+        let auth = AuthExtractor {
+            auth: String::new(),
+            method: "POST".into(),
+            o2_type: String::new(),
+            org_id: "acme".into(),
+            bypass_check: false,
+            parent_id: String::new(),
+            use_all_org: false,
+            use_self_context: false,
+            use_self_parent: false,
+            feature: None,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        match runtime.block_on(authorize(result, &auth)) {
+            Err(AuthError::RoleRefused { mobile, .. }) => assert_eq!(mobile, Some(caller)),
+            Err(other) => panic!("expected a role refusal, got {other}"),
+            Ok(_) => panic!("an unmapped route was allowed"),
+        }
     }
 }

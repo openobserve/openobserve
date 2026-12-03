@@ -867,6 +867,7 @@ async fn audit_action(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target,
     })
