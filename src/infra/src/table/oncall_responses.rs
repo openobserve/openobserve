@@ -231,6 +231,10 @@ fn to_event(m: oncall_response_events::Model) -> Option<ResponseEvent> {
             .templates
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or_default(),
+        devices: m
+            .devices
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -238,6 +242,13 @@ fn to_event(m: oncall_response_events::Model) -> Option<ResponseEvent> {
 pub(super) fn templates_json(event: &ResponseEvent) -> Option<String> {
     (!event.templates.is_empty())
         .then(|| serde_json::to_string(&event.templates).ok())
+        .flatten()
+}
+
+/// The column value for an event's per-device push answers; null when there are none.
+pub(super) fn devices_json(event: &ResponseEvent) -> Option<String> {
+    (!event.devices.is_empty())
+        .then(|| serde_json::to_string(&event.devices).ok())
         .flatten()
 }
 
@@ -1495,6 +1506,7 @@ pub(super) async fn add_event_in<C: ConnectionTrait>(
         channel: Set(event.channel.map(|c| c.to_i32())),
         delivered: Set(event.delivered),
         templates: Set(templates_json(event)),
+        devices: Set(devices_json(event)),
     };
     let Err(e) = model.insert(conn).await else {
         return Ok(());
@@ -1543,6 +1555,10 @@ pub(super) async fn add_event_in<C: ConnectionTrait>(
         .col_expr(
             oncall_response_events::Column::Templates,
             Expr::value(templates_json(event)),
+        )
+        .col_expr(
+            oncall_response_events::Column::Devices,
+            Expr::value(devices_json(event)),
         )
         .filter(oncall_response_events::Column::ResponseId.eq(response_id))
         .filter(oncall_response_events::Column::LadderRun.eq(event.ladder_run))
@@ -2374,6 +2390,7 @@ mod tests {
             channel: None,
             delivered: None,
             templates: None,
+            devices: None,
         }
     }
 
@@ -2621,6 +2638,65 @@ mod tests {
         assert!(events[1].templates.is_empty());
         let json = serde_json::to_value(&events[1]).unwrap();
         assert!(json.get("templates").is_none());
+    }
+
+    /// A3 Q3: device answers survive the insert, the retry's collision update and the read.
+    #[tokio::test]
+    async fn test_a_push_delivery_keeps_its_device_answers() {
+        use config::meta::oncall::PushedDevice;
+        use sea_orm::{ConnectOptions, Database, Schema, sea_query::Index};
+
+        let mut opts = ConnectOptions::new("sqlite::memory:".to_string());
+        opts.max_connections(1);
+        let db = Database::connect(opts).await.unwrap();
+        let backend = db.get_database_backend();
+        let stmt = Schema::new(backend).create_table_from_entity(oncall_response_events::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
+        let delivery_key = Index::create()
+            .table(oncall_response_events::Entity)
+            .name("idx_oncall_response_events_delivery")
+            .col(oncall_response_events::Column::ResponseId)
+            .col(oncall_response_events::Column::LadderRun)
+            .col(oncall_response_events::Column::RungMicros)
+            .col(oncall_response_events::Column::Recipient)
+            .col(oncall_response_events::Column::Channel)
+            .unique()
+            .take();
+        db.execute(backend.build(&delivery_key)).await.unwrap();
+
+        let push = |at: i64, delivered: bool, status: &str| ResponseEvent {
+            devices: vec![PushedDevice {
+                registration_id: "d_1".into(),
+                device_name: "Pixel 8".into(),
+                status: status.into(),
+            }],
+            ..ResponseEvent::new(ResponseEventKind::Delivery, at, "o2-engine", "push")
+                .at_rung(0)
+                .in_run(1)
+                .delivered_to("ana@o2.ai", Channel::Push, delivered)
+        };
+        let failed = push(10, false, "unavailable");
+        let retried = push(20, true, "accepted");
+
+        add_event_in(&db, "resp_1", &failed).await.unwrap();
+        let events: Vec<ResponseEvent> = oncall_response_events::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(to_event)
+            .collect();
+        assert_eq!(events, vec![failed]);
+
+        add_event_in(&db, "resp_1", &retried).await.unwrap();
+        let events: Vec<ResponseEvent> = oncall_response_events::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(to_event)
+            .collect();
+        assert_eq!(events, vec![retried]);
     }
 
     /// Reachability judges each channel on its own, so SMS failures must not be
