@@ -177,24 +177,28 @@ pub fn cors_layer() -> CorsLayer {
         // like https://app.example.com.evil.com when the allowed URL is https://app.example.com.
         .allow_origin(AllowOrigin::predicate(|origin, _parts| {
             let cfg = config::get_config();
-            let web_url = cfg.common.web_url.trim_end_matches('/');
-            if is_origin_allowed(origin.as_bytes(), web_url) {
-                return true;
-            }
-            // Also check any extra origins in ZO_CORS_ALLOWED_ORIGINS.
-            let extra = cfg.common.cors_allowed_origins.trim();
-            if !extra.is_empty() {
-                for url in extra.split(',') {
-                    let url = url.trim().trim_end_matches('/');
-                    if is_origin_allowed(origin.as_bytes(), url) {
-                        return true;
-                    }
-                }
-            }
-            false
+            is_origin_allowed_by_config(
+                origin.as_bytes(),
+                &cfg.common.web_url,
+                &cfg.common.cors_allowed_origins,
+            )
         }))
         .allow_credentials(true)
         .max_age(Duration::from_secs(3600))
+}
+
+/// Blank entries are skipped: `is_origin_allowed` treats an empty URL as "allow all".
+pub(crate) fn is_origin_allowed_by_config(
+    request_origin: &[u8],
+    web_url: &str,
+    extra_origins: &str,
+) -> bool {
+    is_origin_allowed(request_origin, web_url.trim_end_matches('/'))
+        || extra_origins
+            .split(',')
+            .map(|url| url.trim().trim_end_matches('/'))
+            .filter(|url| !url.is_empty())
+            .any(|url| is_origin_allowed(request_origin, url))
 }
 
 /// Returns `true` if `request_origin` should be permitted for CORS.
@@ -6457,6 +6461,28 @@ mod tests {
             b"https://app.example.com",
             "app.example.com"
         ));
+    }
+
+    #[test]
+    fn test_cors_blank_extra_origin_entries_do_not_allow_all() {
+        let web_url = "https://app.example.com";
+        for extra in ["https://b.example.com,", " , ", "/"] {
+            assert!(
+                !is_origin_allowed_by_config(b"https://evil.example.org", web_url, extra),
+                "{extra:?}"
+            );
+        }
+        let extra = " https://b.example.com/ , ,https://c.example.com,";
+        for allowed in [
+            "https://app.example.com",
+            "https://b.example.com",
+            "https://c.example.com",
+        ] {
+            assert!(
+                is_origin_allowed_by_config(allowed.as_bytes(), web_url, extra),
+                "{allowed}"
+            );
+        }
     }
 
     #[test]
