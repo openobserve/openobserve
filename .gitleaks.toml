@@ -21,6 +21,9 @@ regexes = [
   '''"trainingTokens":\s*"05fa018d3b26f4e8"''',
   '''"credentialPlaceholder":\s*"cd3927180cda59b6"''',
   '''"accessKey":\s*"8663b0d42ef0c511"''',
+  '''"linkedIncident":\s*"7202aec7ac9b324d"''',
+  '''"linkedIncidentTip":\s*"ef3a0002362d3ab7"''',
+  '''"linkedIncidentUnavailable":\s*"43d790db36766a7f"''',
 ]
 
 [[allowlists]]
