@@ -13775,6 +13775,8 @@
       "notifyOnRecoveryTemplateHint": "템플릿을 재사용하는 대상에는 {'{'}alert_status{'}'}가 포함되어야 합니다. 그렇지 않으면 복구 메시지가 새 알림처럼 보입니다.",
       "recoveryDestinations": "복구 대상",
       "recoveryDestinationsTooltip": "비워 두면 알림이 발생한 곳에서 복구를 알립니다. 여기서 대상을 선택하면 대신 다른 곳으로 전송합니다. PagerDuty, Opsgenie, ServiceNow는 자체적으로 발생시킨 티켓을 계속 닫습니다.",
+      "warningDestinations": "경고 대상",
+      "warningDestinationsTooltip": "경고 수준 알림이 전송되는 위치입니다. 비워 두면 모든 수준에서 알림의 기본 대상을 사용합니다. 심각 수준 알림은 항상 기본 대상을 사용합니다.",
       "recoveryResolvesIncident": "인시던트를 해결합니다",
       "recoveryClosesAlert": "알림을 종료합니다",
       "recoveryChatMessage": "새 \"해결됨\" 메시지",

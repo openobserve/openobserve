@@ -13775,6 +13775,8 @@
       "notifyOnRecoveryTemplateHint": "Le destinazioni che riutilizzano il tuo template devono includere {'{'}alert_status{'}'}, altrimenti il messaggio di ripristino sembrerà un nuovo avviso.",
       "recoveryDestinations": "Destinazione di ripristino",
       "recoveryDestinationsTooltip": "Lascia vuoto per annunciare il ripristino ovunque l'avviso si sia attivato. Seleziona qui le destinazioni per inviarlo altrove. PagerDuty, Opsgenie e ServiceNow chiudono comunque il ticket aperto dalla loro attivazione.",
+      "warningDestinations": "Destinazioni di avviso",
+      "warningDestinationsTooltip": "Dove vengono inviate le notifiche di livello warning. Lascia vuoto per utilizzare le destinazioni principali dell'avviso per ogni livello. Le notifiche di livello critical utilizzano sempre le destinazioni principali.",
       "recoveryResolvesIncident": "risolve l'incidente",
       "recoveryClosesAlert": "chiude l'avviso",
       "recoveryChatMessage": "nuovo messaggio \"Risolto\"",

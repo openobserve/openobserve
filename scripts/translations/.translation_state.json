@@ -4655,7 +4655,9 @@
       "targetRequiredNote": "ed2f8d613a66cc05",
       "targetsDestinationsGroup": "72eb63f032e47e34",
       "targetsWorkflowsGroup": "e2073645cb0dbbdd",
-      "timezoneWarning": "6baa6a168e65198c"
+      "timezoneWarning": "6baa6a168e65198c",
+      "warningDestinations": "10995e782a63ed86",
+      "warningDestinationsTooltip": "68b830336dadadcf"
     },
     "alertTriggeredSuccess": "48375656701e029c",
     "alertType": "bd47a0b154de2135",
