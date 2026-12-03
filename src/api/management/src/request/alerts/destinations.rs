@@ -977,7 +977,7 @@ pub async fn test_send(
         }
     };
 
-    let dest = match destinations::get(&org_id, &destination_name).await {
+    let dest = match destinations::get_for_send(&org_id, &destination_name).await {
         Ok(d) => d,
         Err(e) => return destination_error_response(e),
     };

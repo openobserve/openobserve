@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     v-model:open="open"
     side="bottom"
     align="end"
-    :aria-label="t('secrets.picker.title')"
+    :aria-label="offersVariables ? t('secrets.picker.title') : t('secrets.picker.titleSecrets')"
     data-test="secret-picker"
   >
     <template #trigger>
@@ -28,14 +28,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="ghost"
         size="icon-sm"
         icon-left="key"
-        :aria-label="t('secrets.picker.open')"
+        :aria-label="offersVariables ? t('secrets.picker.open') : t('secrets.picker.openSecret')"
         :data-test="`${dataTest}-trigger`"
       />
     </template>
     <div class="flex w-[min(26rem,calc(100vw-1.5rem))] flex-col gap-2 p-2">
       <OSearchInput
         v-model="search"
-        :placeholder="t('secrets.picker.search')"
+        :placeholder="
+          offersVariables ? t('secrets.picker.search') : t('secrets.picker.searchSecrets')
+        "
         data-test="secret-picker-search"
       />
       <div v-if="picker.isPending.value" class="text-text-secondary px-2 py-3 text-sm">
@@ -169,9 +171,14 @@ const status = useQuery(() =>
 );
 const fgaOff = computed(() => status.data.value?.fga === "off");
 
+// Checks refuse store variables until the server fills them, so they are not offered there.
+const offersVariables = computed(() => props.consumerType !== "synthetics_check");
 const items = computed(() => {
   const q = search.value.trim().toLowerCase();
-  return (picker.data.value ?? []).filter((i) => !q || i.name.toLowerCase().includes(q));
+  return (picker.data.value ?? []).filter(
+    (i) =>
+      (i.kind !== "variable" || offersVariables.value) && (!q || i.name.toLowerCase().includes(q)),
+  );
 });
 const groups = computed(() => [
   {

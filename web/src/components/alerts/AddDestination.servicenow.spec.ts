@@ -444,6 +444,23 @@ describe("AddDestination ServiceNow sign-in", () => {
     expect(data.metadata.servicenow_auth).toBe("basic");
   });
 
+  it.each([
+    ["basic", "servicenow-password-secret-picker"],
+    ["api_key", "servicenow-api-key-secret-picker"],
+  ])("keys the %s picker on the saved destination's id, not its name", async (method, pickerId) => {
+    wrapper = mountComp({ destination: { ...BASIC_SAVED, id: "2bX9kqDest" } });
+    await flushPromises();
+    getForm(wrapper).setFieldValue("credentials.authMethod", method);
+    await flushPromises();
+    expect(picker(wrapper, pickerId).props("consumerId")).toBe("2bX9kqDest");
+  });
+
+  it("gives the picker of an unsaved destination no consumer id", async () => {
+    wrapper = mountComp();
+    await newServiceNow(wrapper);
+    expect(picker(wrapper, "servicenow-password-secret-picker").props("consumerId")).toBe("");
+  });
+
   it("opens an old destination with a warning and keeps its plain header when nothing is picked", async () => {
     wrapper = mountComp({ destination: saved({ Authorization: OLD_BASIC }, {}) });
     await flushPromises();

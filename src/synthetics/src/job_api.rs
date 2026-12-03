@@ -513,7 +513,7 @@ use anyhow::Context;
 use config::meta::{
     secret_store::{
         ConsumerType, SecretErrorCode,
-        grammar::{PinPattern, has_secret_ref},
+        grammar::{PinPattern, first_var_ref, has_secret_ref},
     },
     self_reporting::usage::UsageData,
     synthetics::{
@@ -2157,6 +2157,7 @@ pub(crate) async fn resolve_at(
         check.env.as_deref(),
     )
     .await?;
+    refuse_store_variables(conn, &synthetic, &env_inject).await?;
     // Before the store splice rewrites env_inject: the marker holds the values as delivered.
     let legacy_delivered = legacy_values(&legacy_secrets, &env_inject);
     let inline_delivered = Zeroizing::new(
@@ -2615,6 +2616,29 @@ async fn deliver_store_refs(
         secret_ids,
         values,
     })
+}
+
+/// Store variables are not filled for checks yet; once refs are live their text must never reach
+/// a runner as a literal, so the job settles as a config error.
+async fn refuse_store_variables(
+    conn: &sea_orm::DatabaseConnection,
+    synthetic: &Synthetic,
+    env_inject: &HashMap<String, String>,
+) -> anyhow::Result<()> {
+    let text = crate::service::checks::sent_text(synthetic)?;
+    let named =
+        first_var_ref(&text).is_some() || env_inject.values().any(|v| first_var_ref(v).is_some());
+    if !named || !crate::service::refs_live_in(conn).await? {
+        return Ok(());
+    }
+    Err(secret_config_error(
+        SecretErrorCode::StoreVariableUnsupported,
+        format!(
+            "check '{}': {}",
+            synthetic.id,
+            crate::service::checks::STORE_VARIABLE_UNSUPPORTED
+        ),
+    ))
 }
 
 /// Runs the resolver over the signed save form; the outer error is infrastructure, the inner one
@@ -4877,6 +4901,64 @@ mod tests {
         assert!(needs_lease(&snapshot, true, false));
         snapshot.config["steps"][0]["value"] = json!("{{vars.PLAIN}} {{LEGACY}}");
         assert!(!needs_lease(&snapshot, false, true));
+    }
+
+    #[tokio::test]
+    async fn store_variable_text_fails_the_resolve_only_once_refs_are_live() {
+        use infra::table::{
+            entity::kv_store::Entity,
+            secret_store_job_markers::{META_ORG, SYNTHETICS_WRITE_ONLY, insert_if_absent_in},
+        };
+        use sea_orm::{ConnectionTrait, Schema};
+        use serde_json::json;
+
+        let db = crate::service::composition::tests::db_with_synthetics_defaults().await;
+        let backend = db.get_database_backend();
+        db.execute(backend.build(&Schema::new(backend).create_table_from_entity(Entity)))
+            .await
+            .unwrap();
+        let header = |value: &str| Synthetic {
+            target: "https://example.test/".into(),
+            config: json!({"headers": [{"name": "X-Region", "value": value}]}),
+            ..Default::default()
+        };
+        let legacy = HashMap::from([("REGION".to_owned(), "eu".to_owned())]);
+        let in_password = HashMap::from([("_AUTH_PASSWORD".to_owned(), "{{vars.PW}}".to_owned())]);
+
+        assert!(!config::get_config().common.secret_store_refs_enabled);
+        refuse_store_variables(&db, &header("{{vars.REGION}}"), &legacy)
+            .await
+            .unwrap();
+        insert_if_absent_in(&db, META_ORG, SYNTHETICS_WRITE_ONLY, 1)
+            .await
+            .unwrap();
+        for (check, env_inject) in [
+            (header("{{vars.REGION}}"), &legacy),
+            (header("{{REGION}}"), &in_password),
+        ] {
+            let error = refuse_store_variables(&db, &check, env_inject)
+                .await
+                .unwrap_err();
+            let error = error.downcast_ref::<ConfigError>().unwrap();
+            assert_eq!(
+                error.status_reason,
+                "secret_error:store_variable_unsupported"
+            );
+        }
+        for text in ["{{REGION}}", "{{secrets.TOKEN}}", "{{ vars.REGION }}"] {
+            refuse_store_variables(&db, &header(text), &legacy)
+                .await
+                .unwrap();
+        }
+        let labelled = Synthetic {
+            name: "{{vars.REGION}}".into(),
+            description: "{{vars.REGION}}".into(),
+            tags: vec!["{{vars.REGION}}".into()],
+            ..header("{{REGION}}")
+        };
+        refuse_store_variables(&db, &labelled, &legacy)
+            .await
+            .unwrap();
     }
 
     /// The minimum an ack has ever had to carry. Everything else on

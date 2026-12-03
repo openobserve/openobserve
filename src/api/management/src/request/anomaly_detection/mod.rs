@@ -1181,6 +1181,7 @@ mod tests {
         /// Stores an enabled config whose one destination sends a secret header; returns its id.
         async fn config_sending_a_secret_header(user: &Headers<UserEmail>) -> String {
             use config::meta::destinations::{Destination, DestinationType, Endpoint, Module};
+            use infra::table::entity::{destinations, templates};
             use svix_ksuid::KsuidLike as _;
 
             #[cfg(feature = "enterprise")]
@@ -1205,7 +1206,19 @@ mod tests {
                     }),
                 },
             };
-            common::infra::config::DESTINATIONS.insert(format!("ad_org1/{hook}"), destination);
+            let db = infra::db::get_orm_client_rw().await;
+            let backend = db.get_database_backend();
+            let schema = Schema::new(backend);
+            for mut table in [
+                schema.create_table_from_entity(templates::Entity),
+                schema.create_table_from_entity(destinations::Entity),
+            ] {
+                db.execute(backend.build(table.if_not_exists()))
+                    .await
+                    .unwrap();
+            }
+            // A send check reads the row from the primary, so a cached copy alone is not found.
+            infra::table::destinations::put(destination).await.unwrap();
             id
         }
 

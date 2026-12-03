@@ -135,6 +135,7 @@ store_enum!(
         GrantEditTooLarge,
         EnvIsOrgScope,
         RefNotAllowedInField,
+        StoreVariableUnsupported,
         RefTypo,
         RefsTooLarge,
         TemplatedAuthorityRefused,
@@ -211,6 +212,7 @@ impl SecretErrorCode {
             | GrantEditTooLarge
             | EnvIsOrgScope
             | RefNotAllowedInField
+            | StoreVariableUnsupported
             | RefTypo
             | RefsTooLarge
             | TemplatedAuthorityRefused

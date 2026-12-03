@@ -146,7 +146,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :destination-type="dtVal"
                 :hide-actions="true"
                 :servicenow-store-sign-in="servicenowStoreSignIn"
-                :consumer-id="destination?.name ?? ''"
+                :consumer-id="destination?.id ?? ''"
                 data-test="prebuilt-form"
                 @pick-secret="pickServiceNowSecret"
               />

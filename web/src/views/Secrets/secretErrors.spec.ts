@@ -49,6 +49,7 @@ describe("secret errors", () => {
     ["secret_unbound", /save it again/],
     ["delivery_stale", /line break/],
     ["ref_not_allowed_in_field", "Secret and variable references can't be used in this field."],
+    ["store_variable_unsupported", /can't be used in synthetics checks yet/],
     [
       "store_disabled",
       "The secret store is not available on this cluster. Ask an org admin for help.",
@@ -69,6 +70,19 @@ describe("secret errors", () => {
     });
     expect(w.text()).toContain(
       "Not saved: TOKEN is a secret, not a variable. Write {{secrets.TOKEN}} instead.",
+    );
+  });
+
+  it("names the store variable a synthetics check refused", () => {
+    const w = mount(SecretSaveRefusal, {
+      props: { refusal: { code: "store_variable_unsupported", secret: "REGION" } },
+      global: { plugins: [i18n] },
+    });
+    expect(w.text()).toContain(
+      "Not saved: {{vars.REGION}} is a store variable. Store variables can't be used in synthetics checks yet.",
+    );
+    expect(w.find("[data-test='secret-save-refusal-code']").text()).toBe(
+      "store_variable_unsupported",
     );
   });
 

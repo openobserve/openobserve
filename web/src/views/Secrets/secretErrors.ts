@@ -46,6 +46,7 @@ const CODE_KEYS: Record<string, I18nKey> = {
   slot_value_required_on_host_change: "secrets.errors.slotOnHostChange",
   duplicate_slot_identity: "secrets.errors.duplicateSlot",
   ref_not_allowed_in_field: "secrets.errors.refNotAllowed",
+  store_variable_unsupported: "secrets.errors.storeVariableUnsupported",
   refs_too_large: "secrets.errors.refsTooLarge",
   secret_kind_mismatch: "secrets.errors.kindMismatch",
   secret_value_too_large: "secrets.errors.valueTooLarge",

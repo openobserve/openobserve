@@ -831,7 +831,7 @@ pub async fn authorize_human_sends(
 ) -> Result<(), SecretRefusal> {
     let mut principal = None;
     for name in names {
-        let destination = match get(org_id, name).await {
+        let destination = match get_for_send(org_id, name).await {
             Ok(destination) => destination,
             Err(DestinationError::NotFound) => continue,
             Err(_) => return Err(SecretErrorCode::PermissionsUnavailable.into()),
@@ -1034,13 +1034,29 @@ pub async fn get(org_id: &str, name: &str) -> Result<Destination, DestinationErr
     db::alerts::destinations::get(org_id, name).await
 }
 
+/// With refs on, the cache and replica may predate a row's first ref, so alert rows come from the
+/// primary. Pipeline senders already re-read or refuse refs.
+pub async fn get_for_send(org_id: &str, name: &str) -> Result<Destination, DestinationError> {
+    if !get_config().common.secret_store_refs_enabled {
+        return get(org_id, name).await;
+    }
+    if let Some(cached) = common::infra::config::DESTINATIONS.get(&format!("{org_id}/{name}"))
+        && cached.value().is_pipeline_destination()
+    {
+        return Ok(cached.value().clone());
+    }
+    table::destinations::get_on(get_orm_client_rw().await, org_id, name)
+        .await?
+        .ok_or(DestinationError::NotFound)
+}
+
 /// Gets a destination with its optional template.
 /// Returns the destination and optionally the template if one is configured.
 pub async fn get_with_template(
     org_id: &str,
     name: &str,
 ) -> Result<(Destination, Option<Template>), DestinationError> {
-    let dest = get(org_id, name).await?;
+    let dest = get_for_send(org_id, name).await?;
     if let Module::Alert { template, .. } = &dest.module {
         if let Some(template_name) = template {
             let template = db::alerts::templates::get(org_id, template_name)
@@ -3355,6 +3371,119 @@ mod tests {
                         endpoint(&mut cached).headers.as_ref().unwrap()["Authorization"],
                         "{{secrets.RENAMED}}"
                     );
+                },
+            );
+        }
+
+        #[test]
+        fn a_send_reads_the_saved_destination_while_the_cache_is_behind() {
+            run(
+                concat!(
+                    module_path!(),
+                    "::a_send_reads_the_saved_destination_while_the_cache_is_behind"
+                ),
+                true,
+                async {
+                    let f = Fixture::new();
+                    let first = f.secret(PinMode::Hosts, ORG_ENV).await;
+                    f.allow(&first).await;
+                    let next = f.policy("NEXT", "secret", PinMode::Hosts, ORG_ENV).await;
+                    f.allow(&next).await;
+                    let (stale, _) = f.save(f.destination(TOKEN), true).await.unwrap();
+                    let mut edit = stale.clone();
+                    endpoint(&mut edit)
+                        .headers
+                        .as_mut()
+                        .unwrap()
+                        .insert("Authorization".into(), "{{secrets.NEXT}}".into());
+                    f.save(edit, false).await.unwrap();
+                    common::infra::config::DESTINATIONS.insert(format!("{}/webhook", f.org), stale);
+                    let (mut sent, _) = get_with_template(&f.org, "webhook").await.unwrap();
+                    assert_eq!(
+                        endpoint(&mut sent).headers.as_ref().unwrap()["Authorization"],
+                        "{{secrets.NEXT}}"
+                    );
+                },
+            );
+        }
+
+        #[test]
+        fn a_send_and_its_use_check_see_refs_added_after_the_row_was_cached() {
+            run(
+                concat!(
+                    module_path!(),
+                    "::a_send_and_its_use_check_see_refs_added_after_the_row_was_cached"
+                ),
+                true,
+                async {
+                    let f = Fixture::new();
+                    let secret = f.secret(PinMode::Hosts, ORG_ENV).await;
+                    f.allow(&secret).await;
+                    let (plain, _) = f.save(f.destination("literal"), true).await.unwrap();
+                    let mut edit = plain.clone();
+                    endpoint(&mut edit)
+                        .headers
+                        .as_mut()
+                        .unwrap()
+                        .insert("Authorization".into(), TOKEN.into());
+                    f.save(edit, false).await.unwrap();
+                    common::infra::config::DESTINATIONS.insert(format!("{}/webhook", f.org), plain);
+                    let mut sent = get_for_send(&f.org, "webhook").await.unwrap();
+                    assert_eq!(
+                        endpoint(&mut sent).headers.as_ref().unwrap()["Authorization"],
+                        TOKEN
+                    );
+                    let names = ["webhook".to_string()];
+                    let refused = authorize_human_sends(&f.org, "nobody@example.org", &names)
+                        .await
+                        .unwrap_err();
+                    assert_eq!(refused.code, SecretErrorCode::SecretUseDenied);
+                },
+            );
+        }
+
+        #[test]
+        fn with_refs_on_only_a_cached_pipeline_destination_is_sent_without_a_row() {
+            run(
+                concat!(
+                    module_path!(),
+                    "::with_refs_on_only_a_cached_pipeline_destination_is_sent_without_a_row"
+                ),
+                true,
+                async {
+                    let f = Fixture::new();
+                    let key = format!("{}/webhook", f.org);
+                    let pipeline = Destination {
+                        module: Module::Pipeline {
+                            endpoint: Endpoint::default(),
+                        },
+                        ..f.destination("literal")
+                    };
+                    common::infra::config::DESTINATIONS.insert(key.clone(), pipeline);
+                    let sent = get_for_send(&f.org, "webhook").await.unwrap();
+                    assert!(sent.is_pipeline_destination());
+                    common::infra::config::DESTINATIONS.insert(key, f.destination("literal"));
+                    assert!(matches!(
+                        get_for_send(&f.org, "webhook").await,
+                        Err(DestinationError::NotFound)
+                    ));
+                },
+            );
+        }
+
+        #[test]
+        fn with_refs_off_a_send_reads_the_cache_only() {
+            run(
+                concat!(
+                    module_path!(),
+                    "::with_refs_off_a_send_reads_the_cache_only"
+                ),
+                false,
+                async {
+                    let f = Fixture::new();
+                    common::infra::config::DESTINATIONS
+                        .insert(format!("{}/webhook", f.org), f.destination(TOKEN));
+                    assert!(get_for_send(&f.org, "webhook").await.is_ok());
                 },
             );
         }
