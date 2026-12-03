@@ -132,11 +132,12 @@ export function useLLMInsights() {
     streamName: string,
     startTime: number,
     endTime: number,
-    onData: (hits: any[]) => void,
+    onData: (hits: any[], replace: boolean) => void,
     size: number = 100,
   ): Promise<void> {
     return new Promise((resolve, reject) => {
       const traceId = generateTraceContext().traceId;
+      let streamingAggs = false;
       activeTraceIds.push(traceId);
       settleCancelled.set(traceId, resolve);
 
@@ -161,8 +162,10 @@ export function useLLMInsights() {
         },
         {
           data: (_payload: any, response: any) => {
-            const hits: any[] = response.content?.results?.hits || [];
-            if (hits.length > 0) onData(hits);
+            const content = response.content;
+            streamingAggs ||= !!(content?.streaming_aggs ?? content?.results?.streaming_aggs);
+            const hits: any[] = content?.results?.hits || [];
+            if (hits.length > 0) onData(hits, streamingAggs);
           },
           error: (_payload: any, response: any) => {
             settleCancelled.delete(traceId);
@@ -269,9 +272,12 @@ export function useLLMInsights() {
       streamName,
       startTime,
       endTime,
-      (hits) => {
-        // Rows arrive in `ORDER BY ts` order (across streaming chunks too),
-        // so appending preserves the time-series order for the sparkline.
+      (hits, replace) => {
+        // Under streaming_aggs every batch is the whole series so far, so it replaces.
+        if (replace) {
+          for (const points of Object.values(series)) points.length = 0;
+          totals.requestCount = 0;
+        }
         for (const row of hits) {
           const traceCount = Number(row.trace_count) || 0;
           const errorCount = Number(row.error_count) || 0;

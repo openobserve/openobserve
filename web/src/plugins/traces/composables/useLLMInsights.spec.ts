@@ -419,6 +419,36 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
     expect(error.value).toBeNull();
   });
 
+  it("replaces the histogram series under streaming_aggs instead of adding partitions up", async () => {
+    const { fetchAll, kpi, sparklines } = useLLMInsights();
+    const promise = fetchAll("default", 100, 200);
+    await flushPromises();
+
+    const allCallbacks = mockFetchQueryDataWithHttpStream.mock.calls.map(([, cbs]: any) => cbs);
+    const bucket = (ts: string, requests: number) => ({
+      ts,
+      request_count: requests,
+      trace_count: 1,
+      error_count: 0,
+      total_tokens: 10,
+      total_cost: 0.1,
+      p95_duration: 0,
+    });
+    // Each partition sends every bucket merged so far.
+    allCallbacks[0].data(null, { content: { streaming_aggs: true, results: { hits: [] } } });
+    allCallbacks[0].data(null, { content: { results: { hits: [bucket("t0", 5)] } } });
+    allCallbacks[0].data(null, {
+      content: { results: { hits: [bucket("t0", 5), bucket("t1", 7)] } },
+    });
+    allCallbacks[0].complete();
+    allCallbacks[1].complete();
+    allCallbacks[2].complete();
+    await promise;
+
+    expect(kpi.value.requestCount).toBe(12);
+    expect(sparklines.value.traces).toEqual([1, 1]);
+  });
+
   // The strip must NOT wait on the (slower) P95 query. `loading` clears the
   // moment the histogram lands, while `p95Loading` stays true until P95 does.
   it("clears `loading` when the histogram lands but keeps `p95Loading` until P95 resolves", async () => {
