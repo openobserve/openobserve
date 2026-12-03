@@ -91,7 +91,6 @@ mod tests {
             q_end_time,
             is_aggregate: false,
             ts_column: "_timestamp".to_string(),
-            histogram_interval: 0,
             is_descending: false,
         }
     }

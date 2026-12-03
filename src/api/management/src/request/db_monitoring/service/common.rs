@@ -2869,7 +2869,7 @@ mod tests {
         };
         let t2 = e + delay + w;
         let mut deltas = Vec::new();
-        search_service::cache::cacher::calculate_deltas(&meta, lo, t2 + 1, 0, &mut deltas);
+        search_service::cache::cacher::calculate_deltas(&meta, lo, t2 + 1, &mut deltas);
         assert!(meta.end_time >= e, "row E falls inside the cached segment");
         assert!(
             deltas.iter().all(|d| d.delta_start_time > e),
