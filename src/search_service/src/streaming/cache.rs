@@ -433,6 +433,8 @@ async fn send_cached_responses(
     cached
         .cached_response
         .set_took(start_timer.elapsed().as_millis() as usize);
+    // the stored wait belongs to the query that filled the cache
+    cached.cached_response.set_wait_in_queue(0);
 
     log::info!(
         "[HTTP2_STREAM]: Sending cached search response for trace_id: {}, hits: {}, result_cache_ratio: {}",
@@ -519,54 +521,10 @@ async fn send_cached_responses(
     Ok(())
 }
 
-/// Write partial results to cache if search is cancelled
-#[allow(unused_variables)]
-#[cfg(feature = "enterprise")]
-pub async fn write_partial_results_to_cache(
-    error: &infra::errors::Error,
-    trace_id: &str,
-    c_resp: MultiCachedQueryResponse,
-    start_time: i64,
-    end_time: i64,
-    accumulated_results: &mut Vec<SearchResultType>,
-    clear_cache: bool,
-) {
-    // TEMPORARY: disable writing partial cache
-    return;
-    // write the partial results to cache if search is cancelled
-    #[allow(unreachable_code)]
-    match error {
-        #[cfg(feature = "enterprise")]
-        infra::errors::Error::ErrorCode(infra::errors::ErrorCodes::SearchCancelQuery(_)) => {
-            log::info!(
-                "[HTTP2_STREAM trace_id {trace_id}] Search cancelled, writing results to cache",
-            );
-            // write the result to cache
-            match write_results_to_cache(
-                c_resp,
-                start_time,
-                end_time,
-                accumulated_results,
-                clear_cache,
-            )
-            .await
-            {
-                Ok(_) => {}
-                Err(e) => {
-                    log::error!(
-                        "[HTTP2_STREAM trace_id {trace_id}] Error writing results to cache: {e}",
-                    );
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Usage timing for a cache hit: `took_ms` in seconds, and 0 queue wait because the
+/// Usage timing for a cache hit: `took_ms` in milliseconds, and 0 queue wait because the
 /// cached `wait_in_queue` belongs to the query that filled the cache.
 fn cache_hit_usage_timing(took_ms: usize) -> (f64, Option<usize>) {
-    (took_ms as f64 / 1000.0, Some(0))
+    (took_ms as f64, Some(0))
 }
 
 #[cfg(test)]
@@ -831,11 +789,11 @@ mod tests {
         use super::cache_hit_usage_timing;
 
         let (response_time, took_wait_in_queue) = cache_hit_usage_timing(40);
-        assert!((response_time - 0.04).abs() < f64::EPSILON);
+        assert!((response_time - 40.0).abs() < f64::EPSILON);
         assert_eq!(took_wait_in_queue, Some(0));
 
         let (response_time, _) = cache_hit_usage_timing(5185);
-        assert!((response_time - 5.185).abs() < 1e-9);
+        assert!((response_time - 5185.0).abs() < 1e-9);
 
         assert_eq!(cache_hit_usage_timing(0), (0.0, Some(0)));
     }

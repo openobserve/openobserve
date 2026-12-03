@@ -349,9 +349,9 @@ mod tests {
     #[test]
     fn test_collect_additional_reporting_orgs_covers_own_org_skip() {
         let orgs = collect_additional_reporting_orgs("default");
-        assert!(orgs.contains(&"default".to_string()));
-        assert!(orgs.contains(&META_ORG_ID.to_string()));
-        assert!(!orgs.contains(&"other".to_string()));
+        assert!(orgs.iter().any(|i| i == "default"));
+        assert!(orgs.iter().any(|i| i == META_ORG_ID));
+        assert!(!orgs.iter().any(|i| i == "other"));
     }
 
     #[test]

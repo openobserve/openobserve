@@ -15,7 +15,10 @@
 
 use std::sync::Arc;
 
-use ::datafusion::{arrow::datatypes::Schema, error::DataFusionError};
+use ::datafusion::{
+    arrow::datatypes::{Metadata, Schema},
+    error::DataFusionError,
+};
 use bytes::Bytes;
 use config::{
     FileFormat, get_config, ider, is_local_disk_storage,
@@ -167,7 +170,7 @@ pub async fn merge_files(
                 return Err(e);
             }
         };
-        let schema = schema.as_ref().clone().with_metadata(Default::default());
+        let schema = schema.as_ref().clone().with_metadata(Metadata::default());
         let schema_key = schema.hash_key();
         if !schemas.contains_key(&schema_key) {
             schemas.insert(schema_key.clone(), schema);
@@ -187,7 +190,7 @@ pub async fn merge_files(
         id: trace_id.to_string(),
         storage_type: config::meta::search::StorageType::Memory,
         work_group: None,
-        target_partitions: 2,
+        target_partitions: config::DATAFUSION_MIN_PARTITIONS,
     };
 
     let input_sort_order = mode.input_sort_order(&files);
@@ -545,7 +548,7 @@ mod tests {
     }
 
     async fn memory_storage_account() -> String {
-        let id = ider::uuid();
+        let id = ider::ksuid();
         storage::add_account(&id, Box::new(InMemory::new())).await;
         format!("{id}:default")
     }

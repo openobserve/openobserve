@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import http, { attemptTokenRefresh } from "./http";
+import http, { attemptTokenRefresh, endSession } from "./http";
 import store from "@/stores";
 import analytics from "./product_analytics";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
@@ -248,6 +248,10 @@ export interface RcaToolCall {
   input?: unknown;
   /** Present only with the org setting `ai_rca_thread_tool_output`. */
   output?: string | null;
+  /** AutoResolve runs: the guard held this change while planning, so it did not run. */
+  held?: boolean;
+  /** AutoResolve runs: the connection's name for a connection tool; null for any other tool. */
+  connection?: string | null;
 }
 
 /** One step the agent recorded with `record_step`. */
@@ -997,8 +1001,9 @@ const incidents = {
     // The axios interceptor never sees a fetch: refresh the token here, once.
     let response = await fetch(url, init);
     if (response.status === 401) {
-      await attemptTokenRefresh(url);
+      const outcome = await attemptTokenRefresh(url);
       response = await fetch(url, init);
+      if (outcome === "refused" && response.status === 401) await endSession();
     }
     const reader = response.ok ? response.body?.getReader() : undefined;
     if (!reader) throw new RcaLiveStreamRefused(response.status);
@@ -1130,6 +1135,7 @@ const incidents = {
       resolve_from_source: true,
       start_time: firings.window.startTime,
       end_time: Math.min(firings.window.endTime, Date.now() * 1000),
+      check_data: true,
     };
 
     const response = await serviceStreamsApi.correlate(org_identifier, request);

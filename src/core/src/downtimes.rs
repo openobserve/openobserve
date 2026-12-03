@@ -592,7 +592,7 @@ pub async fn preview(
         &db::system_settings::get_semantic_field_groups(org).await,
     )?;
     let condition = req.condition.as_ref().map(normalized_condition);
-    let inventory = inventory::load(org).await?;
+    let inventory = inventory::load(org, &req.targets).await?;
     let matches = matching::match_all(&inventory, condition.as_ref(), &req.targets);
     let visibility =
         access::match_visibility(org, user_id, &matches, access::MatchOutput::Preview).await?;
@@ -1076,7 +1076,7 @@ async fn checked_request(
             .map_err(|e| DowntimeError::BadRequest(format!("{e}.")))?;
     }
     if scope_changed(stored, &req.targets, req.condition.as_ref(), req.groups()) {
-        let inventory = inventory::load(org).await?;
+        let inventory = inventory::load(org, &req.targets).await?;
         access::check_targets(org, user_id, &req.targets, &inventory).await?;
     }
     Ok(req)

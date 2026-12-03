@@ -276,6 +276,9 @@ test.describe("Logs Query Builder - Query Mode Toggle", () => {
         await pm.logsPage.clickBuildToggle();
         await pm.logsPage.waitForBuildTabLoaded();
 
+        // Build init sets Auto mode after loading the schema; a Custom click before that is reverted.
+        await pm.logsPage.expectBuilderModeActive();
+        await pm.logsPage.expectBuildFilterConditionCount(1);
         await pm.logsPage.clickCustomQueryType();
         await pm.logsPage.expectCustomModeActive();
 

@@ -13,325 +13,252 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use base64::Engine;
+use ::db::session::{FAMILY_LEN, FAMILY_SESSION_ID_LEN, family_of};
+pub use ::db::session::{NATIVE_SESSION_PREFIX, Standing, native_session_token};
+use sha2::{Digest, Sha256};
 
 use super::db;
+
+// An SSO session id is its sign-in's family, a part each refresh draws anew and a digest of the
+// refresh token it was minted with; all lowercase alphanumerics, 36 characters.
+const REFRESH_BINDING_LEN: usize = 8;
+const ID_ALPHABET: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+// 26 bytes encode to 35 characters: within the 36-character column, never a family id's length.
+const NATIVE_ID_BYTES: usize = 26;
+
+/// How the browser signed in, which decides what the session row holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionKind {
+    /// A password sign-in; the row names the account and holds no credential.
+    Native,
+    /// An SSO sign-in; the row holds the IdP access token.
+    Dex,
+}
 
 pub async fn get_session(session_id: &str) -> Option<String> {
     db::session::get(session_id).await.ok()
 }
 
-/// Extracts JWT expiry time from a Bearer token
-/// Returns expiry time in microseconds since epoch
-/// If extraction fails, returns a default expiry of 24 hours from now
-fn extract_jwt_expiry(access_token: &str) -> i64 {
-    // Default to 24 hours from now if we can't parse the token
-    let default_expiry = chrono::Utc::now().timestamp_micros() + (24 * 60 * 60 * 1_000_000);
-
-    // JWT tokens are in format: header.payload.signature
-    let parts: Vec<&str> = access_token.split('.').collect();
-    if parts.len() != 3 {
-        log::warn!("Invalid JWT token format, using default expiry");
-        return default_expiry;
-    }
-
-    // Decode the payload (second part)
-    // Use URL_SAFE to support both padded and unpadded JWT payloads
-    let payload = match base64::engine::general_purpose::URL_SAFE.decode(parts[1]) {
-        Ok(data) => data,
-        Err(e) => {
-            log::warn!("Failed to decode JWT payload: {}, using default expiry", e);
-            return default_expiry;
-        }
+/// Mints a session and returns its id; `login_at` and `expires_at` are microseconds.
+pub async fn create_login_session(
+    kind: SessionKind,
+    email: &str,
+    token: Option<&str>,
+    login_at: i64,
+    expires_at: i64,
+) -> anyhow::Result<String> {
+    let value = match kind {
+        SessionKind::Native => native_session_token(email),
+        SessionKind::Dex => token
+            .filter(|token| !token.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("an SSO session needs its access token"))?
+            .to_string(),
     };
-
-    // Parse JSON to extract 'exp' claim
-    let payload_str = match std::str::from_utf8(&payload) {
-        Ok(s) => s,
-        Err(e) => {
-            log::warn!("Invalid UTF-8 in JWT payload: {}, using default expiry", e);
-            return default_expiry;
-        }
-    };
-
-    let payload_json: serde_json::Value = match serde_json::from_str(payload_str) {
-        Ok(json) => json,
-        Err(e) => {
-            log::warn!(
-                "Failed to parse JWT payload JSON: {}, using default expiry",
-                e
-            );
-            return default_expiry;
-        }
-    };
-
-    // Extract 'exp' claim (in seconds) and convert to microseconds
-    match payload_json.get("exp").and_then(|v| v.as_i64()) {
-        Some(exp_seconds) => exp_seconds * 1_000_000, // Convert seconds to microseconds
-        None => {
-            log::warn!("No 'exp' claim in JWT token, using default expiry");
-            default_expiry
-        }
-    }
+    let session_id = native_session_id();
+    db::session::set_with_expiry(&session_id, &value, login_at, expires_at).await?;
+    Ok(session_id)
 }
 
-pub async fn set_session(session_id: &str, val: &str) -> Option<()> {
-    let expires_at = extract_jwt_expiry(val);
-    match db::session::set_with_expiry(session_id, val, expires_at).await {
-        Ok(()) => Some(()),
+/// Mints an SSO session that only the refresh token it was issued with can renew.
+pub async fn create_dex_session(
+    access_token: &str,
+    refresh_token: &str,
+    login_at: i64,
+    expires_at: i64,
+) -> anyhow::Result<String> {
+    if access_token.is_empty() {
+        anyhow::bail!("an SSO session needs its access token");
+    }
+    let session_id = bound_session_id(&random_id_part(FAMILY_LEN), refresh_token);
+    db::session::set_with_expiry(&session_id, access_token, login_at, expires_at).await?;
+    Ok(session_id)
+}
+
+/// Replaces the SSO session, while it still holds `old_token`, by one of the same family for the
+/// refreshed tokens; else returns what became of it, as when another refresh won.
+pub async fn renew_dex_session(
+    old_session: &str,
+    old_token: &str,
+    access_token: &str,
+    refresh_token: &str,
+    expires_at: i64,
+) -> anyhow::Result<Result<String, Standing>> {
+    let Some(family) = family_of(old_session) else {
+        anyhow::bail!("session {old_session} has no sign-in family to renew");
+    };
+    let session_id = bound_session_id(family, refresh_token);
+    Ok(db::session::renew(
+        old_session,
+        old_token,
+        &session_id,
+        access_token,
+        expires_at,
+    )
+    .await?
+    .map(|()| session_id))
+}
+
+/// What became of a session a refresh presented, read from the store.
+pub async fn session_standing(session_id: &str) -> anyhow::Result<Standing> {
+    db::session::standing(session_id).await
+}
+
+/// A fresh session id in sign-in family `family` that commits to `refresh_token`.
+pub fn bound_session_id(family: &str, refresh_token: &str) -> String {
+    let fresh = FAMILY_SESSION_ID_LEN - FAMILY_LEN - REFRESH_BINDING_LEN;
+    format!(
+        "{family}{}{}",
+        random_id_part(fresh),
+        refresh_binding(refresh_token)
+    )
+}
+
+/// Whether `refresh_token` is the one the session was minted with.
+pub fn renews(session_id: &str, refresh_token: &str) -> bool {
+    !refresh_token.is_empty()
+        && family_of(session_id).is_some()
+        && session_id.ends_with(&refresh_binding(refresh_token))
+}
+
+/// When the session's sign-in happened, in microseconds; 0 for a swapped legacy cookie.
+pub async fn login_at(session_id: &str) -> Option<i64> {
+    match db::session::get_record(session_id).await {
+        Ok(record) => record.map(|session| session.created_at),
         Err(e) => {
-            log::error!("Failed to write session {} to database: {}", session_id, e);
+            log::error!("Failed to read session {session_id}: {e}");
             None
         }
     }
 }
 
-pub async fn remove_session(session_id: &str) {
-    let _ = db::session::delete(session_id).await;
+/// Ends every native session of the account in this region and returns how many ended.
+pub async fn revoke_user_sessions(email: &str) -> anyhow::Result<usize> {
+    db::user::revoke_sessions(email).await
+}
+
+/// Ends a session and whatever a refresh replaced it with; `Ok(false)` when it was already gone,
+/// as after a sign-out or a revoke.
+pub async fn remove_session(session_id: &str) -> anyhow::Result<bool> {
+    db::session::end(session_id).await
+}
+
+fn refresh_binding(refresh_token: &str) -> String {
+    let mut digest: String = Sha256::digest(format!("o2-dex-refresh-v1:{refresh_token}"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    digest.truncate(REFRESH_BINDING_LEN);
+    digest
+}
+
+fn native_session_id() -> String {
+    use base64::Engine;
+
+    let bytes = config::utils::rand::random_bytes(NATIVE_ID_BYTES);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// `len` uniformly random characters of [`ID_ALPHABET`]; a session id is a bearer secret.
+fn random_id_part(len: usize) -> String {
+    let limit = u8::MAX - u8::MAX % ID_ALPHABET.len() as u8;
+    std::iter::repeat_with(rand::random::<u8>)
+        .filter(|byte| *byte < limit)
+        .take(len)
+        .map(|byte| ID_ALPHABET[byte as usize % ID_ALPHABET.len()] as char)
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use base64::Engine;
-
     use super::*;
 
-    fn create_jwt_token(exp_seconds: i64) -> String {
-        let header = r#"{"alg":"HS256","typ":"JWT"}"#;
-        let payload = format!(r#"{{"sub":"test","exp":{}}}"#, exp_seconds);
-
-        // Use URL_SAFE to match what extract_jwt_expiry expects
-        let header_b64 = base64::engine::general_purpose::URL_SAFE.encode(header);
-        let payload_b64 = base64::engine::general_purpose::URL_SAFE.encode(payload);
-
-        format!("{}.{}.fake_signature", header_b64, payload_b64)
+    #[test]
+    fn only_the_minting_refresh_token_renews_a_session() {
+        let session_id = bound_session_id(&random_id_part(FAMILY_LEN), "refresh-1");
+        assert_eq!(session_id.len(), 36, "fills the session_id column");
+        let unbound = config::ider::ksuid();
+        let cases = [
+            (session_id.as_str(), "refresh-1", true),
+            (session_id.as_str(), "refresh-2", false),
+            (session_id.as_str(), "", false),
+            (unbound.as_str(), "refresh-1", false),
+        ];
+        for (session_id, refresh_token, renewable) in cases {
+            assert_eq!(
+                renews(session_id, refresh_token),
+                renewable,
+                "{session_id} {refresh_token}"
+            );
+        }
     }
 
-    #[test]
-    fn test_extract_jwt_expiry_valid_token() {
-        // Create a token that expires in 1 hour (3600 seconds from now)
-        let future_exp_seconds = chrono::Utc::now().timestamp() + 3600;
-        let token = create_jwt_token(future_exp_seconds);
+    #[tokio::test]
+    async fn a_sign_out_with_any_cookie_of_a_sign_in_ends_every_refresh_of_it() {
+        infra::db::create_table().await.unwrap();
+        infra::table::sessions::create_table().await.unwrap();
+        let live = config::utils::time::now_micros() + 3_600_000_000;
+        let token = |name: &str| format!("eyJ{name}.jwt.sig");
+        let renew = |old: String, from: &'static str, to: &'static str| async move {
+            renew_dex_session(&old, &token(from), &token(to), to, live)
+                .await
+                .unwrap()
+        };
+        let rows_of = |family: String| async move {
+            infra::table::sessions::list()
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|session| session.session_id.starts_with(&family))
+                .count()
+        };
 
-        let expiry_micros = extract_jwt_expiry(&token);
-        let expected_micros = future_exp_seconds * 1_000_000;
-
-        // Should extract the expiry time correctly (within 1 second tolerance for test execution
-        // time)
-        let diff = (expiry_micros - expected_micros).abs();
+        // After two refreshes the replaced cookies lost to a live session; a sign-out with the
+        // first ends the family and nothing else.
+        let other = create_dex_session(&token("x"), "x", 1, live).await.unwrap();
+        let native = create_login_session(SessionKind::Native, "n@example.com", None, 1, live)
+            .await
+            .unwrap();
+        let old = create_dex_session(&token("a"), "a", 1, live).await.unwrap();
+        let renewed = renew(old.clone(), "a", "a2").await.unwrap();
+        let renewed_again = renew(renewed.clone(), "a2", "a3").await.unwrap();
+        assert_eq!(family_of(&renewed_again), family_of(&old));
         assert!(
-            diff < 1_000_000,
-            "Expiry should match within 1 second: got {}, expected {}",
-            expiry_micros,
-            expected_micros
+            get_session(&old).await.is_none(),
+            "a replaced cookie signs nothing in"
         );
-    }
-
-    #[test]
-    fn test_extract_jwt_expiry_expired_token() {
-        // Create a token that expired 1 hour ago
-        let past_exp = chrono::Utc::now().timestamp() - 3600;
-        let token = create_jwt_token(past_exp);
-
-        let expiry = extract_jwt_expiry(&token);
-        let expected_micros = past_exp * 1_000_000;
-
-        // Should still extract the expiry time (validation happens elsewhere)
-        assert_eq!(expiry, expected_micros);
-    }
-
-    #[test]
-    fn test_extract_jwt_expiry_invalid_format() {
-        let token = "not.a.valid.jwt.token";
-        let before = chrono::Utc::now().timestamp_micros();
-        let expiry = extract_jwt_expiry(token);
-        let after = chrono::Utc::now().timestamp_micros();
-
-        // Should return default expiry (24 hours from now)
-        let expected_min = before + (23 * 60 * 60 * 1_000_000); // 23 hours
-        let expected_max = after + (25 * 60 * 60 * 1_000_000); // 25 hours
-        assert!(
-            expiry >= expected_min && expiry <= expected_max,
-            "Expiry should be approximately 24 hours from now"
+        assert!(get_session(&renewed).await.is_none());
+        assert_eq!(session_standing(&old).await.unwrap(), Standing::Superseded);
+        assert_eq!(
+            session_standing(&renewed).await.unwrap(),
+            Standing::Superseded
         );
-    }
+        assert!(remove_session(&old).await.unwrap());
+        assert!(get_session(&renewed_again).await.is_none());
+        assert_eq!(rows_of(family_of(&old).unwrap().to_string()).await, 0);
+        assert_eq!(session_standing(&old).await.unwrap(), Standing::Ended);
+        assert_eq!(get_session(&other).await, Some(token("x")));
+        assert!(get_session(&native).await.is_some());
 
-    #[test]
-    fn test_extract_jwt_expiry_invalid_base64() {
-        let token = "invalid_header.invalid_payload.signature";
-        let before = chrono::Utc::now().timestamp_micros();
-        let expiry = extract_jwt_expiry(token);
-        let after = chrono::Utc::now().timestamp_micros();
+        // A sign-out before the refresh lands leaves the refresh nothing to renew.
+        let old = create_dex_session(&token("b"), "b", 1, live).await.unwrap();
+        assert!(remove_session(&old).await.unwrap());
+        assert_eq!(renew(old.clone(), "b", "b2").await, Err(Standing::Ended));
+        assert_eq!(rows_of(family_of(&old).unwrap().to_string()).await, 0);
 
-        // Should return default expiry
-        let expected_min = before + (23 * 60 * 60 * 1_000_000);
-        let expected_max = after + (25 * 60 * 60 * 1_000_000);
-        assert!(
-            expiry >= expected_min && expiry <= expected_max,
-            "Should return default expiry for invalid base64"
+        // Of two refreshes that both read the session live, one renews and the other lost.
+        let old = create_dex_session(&token("c"), "c", 1, live).await.unwrap();
+        let first = renew(old.clone(), "c", "c2").await.unwrap();
+        assert_eq!(
+            renew(old.clone(), "c", "c3").await,
+            Err(Standing::Superseded)
         );
-    }
+        assert_eq!(get_session(&first).await, Some(token("c2")));
+        assert_eq!(rows_of(family_of(&old).unwrap().to_string()).await, 1);
 
-    #[test]
-    fn test_extract_jwt_expiry_invalid_json() {
-        let header = r#"{"alg":"HS256","typ":"JWT"}"#;
-        let invalid_json = "not valid json";
-
-        let header_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(header);
-        let payload_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(invalid_json);
-        let token = format!("{}.{}.signature", header_b64, payload_b64);
-
-        let before = chrono::Utc::now().timestamp_micros();
-        let expiry = extract_jwt_expiry(&token);
-        let after = chrono::Utc::now().timestamp_micros();
-
-        // Should return default expiry
-        let expected_min = before + (23 * 60 * 60 * 1_000_000);
-        let expected_max = after + (25 * 60 * 60 * 1_000_000);
-        assert!(
-            expiry >= expected_min && expiry <= expected_max,
-            "Should return default expiry for invalid JSON"
-        );
-    }
-
-    #[test]
-    fn test_extract_jwt_expiry_missing_exp_claim() {
-        let header = r#"{"alg":"HS256","typ":"JWT"}"#;
-        let payload = r#"{"sub":"test","iat":1234567890}"#; // No 'exp' claim
-
-        let header_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(header);
-        let payload_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload);
-        let token = format!("{}.{}.signature", header_b64, payload_b64);
-
-        let before = chrono::Utc::now().timestamp_micros();
-        let expiry = extract_jwt_expiry(&token);
-        let after = chrono::Utc::now().timestamp_micros();
-
-        // Should return default expiry
-        let expected_min = before + (23 * 60 * 60 * 1_000_000);
-        let expected_max = after + (25 * 60 * 60 * 1_000_000);
-        assert!(
-            expiry >= expected_min && expiry <= expected_max,
-            "Should return default expiry when 'exp' claim is missing"
-        );
-    }
-
-    #[test]
-    fn test_extract_jwt_expiry_exp_as_string() {
-        let header = r#"{"alg":"HS256","typ":"JWT"}"#;
-        let payload = r#"{"sub":"test","exp":"not_a_number"}"#; // exp is string, not number
-
-        let header_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(header);
-        let payload_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload);
-        let token = format!("{}.{}.signature", header_b64, payload_b64);
-
-        let before = chrono::Utc::now().timestamp_micros();
-        let expiry = extract_jwt_expiry(&token);
-        let after = chrono::Utc::now().timestamp_micros();
-
-        // Should return default expiry
-        let expected_min = before + (23 * 60 * 60 * 1_000_000);
-        let expected_max = after + (25 * 60 * 60 * 1_000_000);
-        assert!(
-            expiry >= expected_min && expiry <= expected_max,
-            "Should return default expiry when 'exp' is not a number"
-        );
-    }
-
-    #[test]
-    fn test_extract_jwt_expiry_with_padding() {
-        // Test with URL_SAFE encoding (with padding)
-        let future_exp = chrono::Utc::now().timestamp() + 7200; // 2 hours
-        let header = r#"{"alg":"HS256","typ":"JWT"}"#;
-        let payload = format!(r#"{{"sub":"test","exp":{}}}"#, future_exp);
-
-        let header_b64 = base64::engine::general_purpose::URL_SAFE.encode(header);
-        let payload_b64 = base64::engine::general_purpose::URL_SAFE.encode(payload);
-        let token = format!("{}.{}.signature", header_b64, payload_b64);
-
-        let expiry = extract_jwt_expiry(&token);
-        let expected_micros = future_exp * 1_000_000;
-
-        // Should handle padded base64 correctly
-        assert_eq!(expiry, expected_micros);
-    }
-
-    #[test]
-    fn test_extract_jwt_expiry_zero_expiry() {
-        // Edge case: exp = 0 (expired at epoch)
-        let token = create_jwt_token(0);
-        let expiry = extract_jwt_expiry(&token);
-
-        // Should return 0 microseconds
-        assert_eq!(expiry, 0);
-    }
-
-    #[test]
-    fn test_extract_jwt_expiry_large_expiry() {
-        // Edge case: very far future expiry
-        let far_future_exp = i64::MAX / 1_000_000; // Max value that won't overflow
-        let token = create_jwt_token(far_future_exp);
-        let expiry = extract_jwt_expiry(&token);
-
-        // Should handle large values correctly
-        assert_eq!(expiry, far_future_exp * 1_000_000);
-    }
-
-    #[test]
-    fn test_extract_jwt_expiry_negative_expiry() {
-        // Negative expiry (before epoch) should be handled correctly
-        let negative_exp = -3600; // 1 hour before epoch
-        let token = create_jwt_token(negative_exp);
-        let expiry = extract_jwt_expiry(&token);
-
-        // Should return negative microseconds (before epoch)
-        assert_eq!(expiry, negative_exp * 1_000_000);
-    }
-
-    #[test]
-    fn test_extract_jwt_expiry_real_jwt_format() {
-        // Test with a more realistic JWT payload structure
-        let future_exp = chrono::Utc::now().timestamp() + 1800; // 30 minutes
-        let header = r#"{"alg":"RS256","typ":"JWT","kid":"abc123"}"#;
-        let payload = format!(
-            r#"{{"iss":"https://auth.example.com","sub":"user123","aud":"api","exp":{},"iat":{},"nbf":{}}}"#,
-            future_exp,
-            future_exp - 60,
-            future_exp - 60
-        );
-
-        let header_b64 = base64::engine::general_purpose::URL_SAFE.encode(header);
-        let payload_b64 = base64::engine::general_purpose::URL_SAFE.encode(payload);
-        let token = format!("{}.{}.signature", header_b64, payload_b64);
-
-        let expiry = extract_jwt_expiry(&token);
-        let expected_micros = future_exp * 1_000_000;
-
-        assert_eq!(expiry, expected_micros);
-    }
-
-    #[test]
-    fn test_extract_jwt_expiry_float_exp_in_json() {
-        // JWT with float exp value falls back to default expiry because as_i64() doesn't parse
-        // floats
-        let future_exp_int = 1800000000; // Fixed timestamp
-        let header = r#"{"alg":"HS256","typ":"JWT"}"#;
-        let payload = format!(r#"{{"sub":"test","exp":{}.0}}"#, future_exp_int); // Float format
-
-        let header_b64 = base64::engine::general_purpose::URL_SAFE.encode(header);
-        let payload_b64 = base64::engine::general_purpose::URL_SAFE.encode(payload);
-        let token = format!("{}.{}.signature", header_b64, payload_b64);
-
-        let before = chrono::Utc::now().timestamp_micros();
-        let expiry = extract_jwt_expiry(&token);
-        let after = chrono::Utc::now().timestamp_micros();
-
-        // Float values can't be parsed by as_i64(), so it returns default expiry (24 hours)
-        let expected_min = before + (23 * 60 * 60 * 1_000_000);
-        let expected_max = after + (25 * 60 * 60 * 1_000_000);
-        assert!(
-            expiry >= expected_min && expiry <= expected_max,
-            "Float exp should fall back to default expiry"
-        );
+        // Once the live session has expired, a replaced cookie has nothing left to lose to.
+        infra::table::sessions::set_with_expiry(&first, &token("c2"), 1, 0)
+            .await
+            .unwrap();
+        assert_eq!(session_standing(&old).await.unwrap(), Standing::Ended);
     }
 }

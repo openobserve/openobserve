@@ -44,11 +44,19 @@ import {
   type FilterOperatorId,
   NUMBER_PATTERN,
 } from "@/utils/query/filterBar";
-import { parseShorthand, type ShorthandFilter } from "@/utils/query/filterBarParser";
+import {
+  flattenedFieldName,
+  parseShorthand,
+  type ShorthandFilter,
+} from "@/utils/query/filterBarParser";
 import { leafConditions } from "./codecs/types";
 import { PLACEHOLDER } from "./codecs/dashboardFilterCodec";
 import { arityFor, type FilterEditorConfig } from "./filterProfiles";
-import type { FilterBarExtraSection, FilterValueLabel } from "./QueryFilterBar.types";
+import type {
+  FilterBarExtraSection,
+  FilterValueLabel,
+  LoadedFieldValues,
+} from "./QueryFilterBar.types";
 
 export type FilterBarStep = "field" | "operator" | "value";
 
@@ -77,7 +85,9 @@ export interface FilterBarEditorOptions {
   tree: Ref<FilterGroup>;
   fields: Ref<FilterField[]>;
   config: Ref<FilterEditorConfig>;
-  loadValues: Ref<((field: string, search: string) => Promise<string[]>) | undefined>;
+  loadValues: Ref<
+    ((field: string, search: string) => Promise<string[] | LoadedFieldValues>) | undefined
+  >;
   /** Values offered before the loaded ones for every field, e.g. dashboard `$variables`. */
   extraValues?: Ref<((field: string) => string[]) | undefined>;
   valueLabel?: Ref<((field: string, value: string) => FilterValueLabel | undefined) | undefined>;
@@ -87,6 +97,8 @@ export interface FilterBarEditorOptions {
   t: TranslateFn;
   commit: (next: FilterGroup) => void;
   submit: () => void;
+  /** Enter itself turned the typed text or ticked values into a chip, after the tree was committed. */
+  enterCommit?: () => void;
 }
 
 const MAX_ROWS = 100;
@@ -191,6 +203,8 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
   const armedId = ref<string | null>(null);
   const values = ref<string[]>([]);
   const valuesLoading = ref(false);
+  // Hours the last lookup was narrowed to, when it covered only part of the page's range.
+  const valuesCappedToHours = ref<number | null>(null);
   // The value of a chip being edited, until the user types over it.
   const editedValue = ref<string | null>(null);
 
@@ -216,6 +230,13 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
   // An operator the field does not offer is picked again, so only an allowed one checks its value.
   const shorthandFits = ({ field, operator, value }: ShorthandFilter) =>
     !allows(field, operator) || fitsField(field, operator, value);
+  // `http.req-id` is stored as `http_req_id`; a name typed as-is wins when the stream has it.
+  const readShorthand = (input: string): ShorthandFilter | null => {
+    const parsed = parseShorthand(input);
+    if (!parsed || fieldMap.value.has(parsed.field)) return parsed;
+    const stored = flattenedFieldName(parsed.field);
+    return fieldMap.value.has(stored) ? { ...parsed, field: stored } : parsed;
+  };
   const numberHint = () =>
     t(variables.value ? "filterBar.numberOrVariable" : "filterBar.numberOnly");
   const arityOf = (id: FilterOperatorId) => arityFor(config.value, id);
@@ -358,7 +379,7 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     const taken = (name: string) => unique && name !== editedField && usedFields.value.has(name);
     // A picked search function waits for its field, so only fields that take its operator are listed.
     const pending = !editingId.value ? (draft.value?.operator ?? null) : null;
-    const shorthand = pending ? null : parseShorthand(needle);
+    const shorthand = pending ? null : readShorthand(needle);
     if (shorthand && fieldMap.value.has(shorthand.field) && !taken(shorthand.field)) {
       rows.push({
         key: SHORTHAND_KEY,
@@ -548,6 +569,7 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     valueRequest++;
     values.value = [];
     valuesLoading.value = false;
+    valuesCappedToHours.value = null;
   }
 
   // Not cached here: a host's loader reads its stream, metric or time range at call time, and caches by them itself.
@@ -561,9 +583,15 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     valuesLoading.value = true;
     try {
       const result = await loader(field, search);
-      if (request === valueRequest) values.value = result;
+      if (request === valueRequest) {
+        valuesCappedToHours.value = Array.isArray(result) ? null : (result.cappedToHours ?? null);
+        values.value = Array.isArray(result) ? result : result.values;
+      }
     } catch {
-      if (request === valueRequest) values.value = [];
+      if (request === valueRequest) {
+        values.value = [];
+        valuesCappedToHours.value = null;
+      }
     } finally {
       if (request === valueRequest) valuesLoading.value = false;
     }
@@ -587,11 +615,20 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     step.value = "operator";
   }
 
+  // Counts chips committed, so a key handler can tell whether its Enter produced one.
+  let commitSeq = 0;
+  const isEnter = (event: MouseEvent | KeyboardEvent) =>
+    "key" in event && event.key === "Enter" && !event.metaKey && !event.ctrlKey;
+  const reportEnterCommit = (seq: number, event: MouseEvent | KeyboardEvent) => {
+    if (commitSeq !== seq && isEnter(event)) options.enterCommit?.();
+  };
+
   function commitDraft() {
     const current = draft.value;
     if (!current?.operator) return;
     const filled = current.values;
     if (arityOf(current.operator) !== "none" && !filled.length) return;
+    commitSeq++;
     let next: FilterGroup;
     if (editingId.value) {
       const previous = findNode(tree.value, editingId.value);
@@ -679,7 +716,7 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
   }
 
   function addShorthand() {
-    const shorthand = parseShorthand(text.value.trim());
+    const shorthand = readShorthand(text.value.trim());
     if (!shorthand || !shorthandFits(shorthand)) return;
     const allowed = allows(shorthand.field, shorthand.operator);
     startDraft(shorthand.field);
@@ -720,6 +757,12 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
   }
 
   function select(key: string, event: MouseEvent | KeyboardEvent) {
+    const seq = commitSeq;
+    selectRow(key, event);
+    reportEnterCommit(seq, event);
+  }
+
+  function selectRow(key: string, event: MouseEvent | KeyboardEvent) {
     armedId.value = null;
     if (extraRows.value.some((row) => row.key === key)) {
       open.value = false;
@@ -731,6 +774,12 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
   }
 
   function onEnter() {
+    const seq = commitSeq;
+    enterOnCaret();
+    if (commitSeq !== seq) options.enterCommit?.();
+  }
+
+  function enterOnCaret() {
     if (step.value === "value") {
       const typed = text.value.trim();
       if (typed) return acceptsTyped(typed) ? addValue(typed) : undefined;
@@ -744,7 +793,9 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
   }
 
   function applyValues() {
+    const seq = commitSeq;
     if (multiValue.value && draft.value?.values.length) commitDraft();
+    if (commitSeq !== seq) options.enterCommit?.();
   }
 
   /** Applies what a half-built chip already holds, so leaving the bar never drops a filter unseen. */
@@ -1202,6 +1253,7 @@ export function useFilterBarEditor(options: FilterBarEditorOptions) {
     autoHighlight,
     searchPlaceholder,
     valuesLoading,
+    valuesCappedToHours,
     targetGroup,
     select,
     onEnter,

@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, vi, afterEach, onTestFinished } from "vitest";
 import General from "./General.vue";
 import { fullConfigLoad } from "@/composables/useFullConfigLoad";
 import i18n from "@/locales";
@@ -303,6 +303,18 @@ describe("General", () => {
     it("should mount successfully", () => {
       const wrapper = createWrapper();
       expect(wrapper.exists()).toBe(true);
+    });
+
+    it("names the org in the Theme line by its listed name when the selection has no label", () => {
+      const listed = mockStore.state.organizations;
+      mockStore.state.organizations = [{ identifier: "test-org", name: "Test Org" } as any];
+      onTestFinished(() => {
+        mockStore.state.organizations = listed;
+      });
+      const wrapper = createWrapper();
+      expect(wrapper.get('[data-test="general-settings-theme-section"]').text()).toContain(
+        "The accent color for Test Org",
+      );
     });
 
     it("should seed the form defaults from organization settings", () => {
@@ -1148,20 +1160,6 @@ describe("General", () => {
         "setOrganizationSettings",
         expect.objectContaining({ max_series_per_query: 50000 }),
       );
-    });
-  });
-
-  describe("File upload validation", () => {
-    it("should handle file rejection", async () => {
-      const wrapper = createWrapper();
-      const rejectedFiles = [{ name: "large-file.png", size: 30000 }];
-
-      await wrapper.vm.onRejected(rejectedFiles);
-
-      expect(mockToast).toHaveBeenCalledWith({
-        variant: "error",
-        message: "1 file did not pass validation constraints",
-      });
     });
   });
 

@@ -849,6 +849,12 @@ class APICleanup {
                 }
             });
 
+            // The by-name endpoint only sees the default folder, so a report moved elsewhere is deleted by id.
+            if (response.status === 404) {
+                const moved = (await this.fetchReports()).find(r => r.name === reportName && r.report_id);
+                if (moved) return await this.deleteReportById(moved.report_id, reportName);
+            }
+
             if (!response.ok) {
                 testLogger.error('Failed to delete report', { reportName, status: response.status });
                 return { code: response.status, message: 'Failed to delete report' };
@@ -3068,7 +3074,8 @@ class APICleanup {
             'viewer_update_test_',    // RBAC viewer update test alerts (orphaned)
             'editor_create_test_',    // RBAC editor create test alerts (orphaned)
             'editor_delete_test_',    // RBAC editor delete test alerts (orphaned)
-            'pw_lib_'                 // alert-library.spec.js (Alert Library e2e installed alerts)
+            'pw_lib_',                // alert-library.spec.js (Alert Library e2e installed alerts)
+            'e2e_alertlist_'          // dashboard-config-alert-list.spec.js (alert list panel fixtures)
         ];
 
         try {

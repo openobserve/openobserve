@@ -15,11 +15,14 @@
 
 #[cfg(feature = "enterprise")]
 use axum::Json;
-#[cfg(feature = "enterprise")]
-use axum::response::IntoResponse;
 use axum::{extract::Path, response::Response};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
+#[cfg(any(feature = "enterprise", test))]
+use {
+    axum::{http::StatusCode, response::IntoResponse},
+    config::meta::secret_store::{SecretErrorCode, api::SecretErrorBody},
+};
 #[cfg(feature = "enterprise")]
 use {o2_dex::meta::auth::RoleRequest, openobserve_core::auth::check_permissions};
 
@@ -439,7 +442,7 @@ pub async fn update_role(
         update_role.add_users.as_ref(),
         update_role.remove_users.as_ref(),
     ) {
-        return MetaHttpResponse::bad_request(msg);
+        return role_update_refusal(msg);
     }
     match o2_openfga::authorizer::roles::update_role(
         &org_id,
@@ -1243,7 +1246,7 @@ pub async fn get_group_details(Path(_path): Path<(String, String)>) -> Response 
     tag = "Resources",
     operation_id = "GetResources",
     summary = "Get available resources",
-    description = "Retrieves a list of all available resource types that can be used in role and permission assignments. Shows the resource hierarchy and available permission levels for fine-grained access control. Requires enterprise features to be enabled.",
+    description = "Retrieves a list of all available resource types that can be used in role and permission assignments. Shows the resource hierarchy and available permission levels for fine-grained access control. Items carry `group` (e.g. `assistant`, `llm_observability`) and a one-sentence `description` when the resource has them. Requires enterprise features to be enabled.",
     security(
         ("Authorization"= [])
     ),
@@ -1507,6 +1510,20 @@ fn lookup_response<T: serde::Serialize>(
         Ok(found) => Json(found).into_response(),
         Err(e) => failure_response(&e, failure),
     }
+}
+
+// The store's own code lets a client tell this refusal from a malformed role update.
+#[cfg(any(feature = "enterprise", test))]
+fn role_update_refusal(msg: &str) -> Response {
+    let code = SecretErrorCode::SecretGrantsViaStoreOnly;
+    if msg != code.as_str() {
+        return MetaHttpResponse::bad_request(msg);
+    }
+    let body = SecretErrorBody {
+        code,
+        message: "Secret grants are managed on the secret, not on the role".to_string(),
+    };
+    (StatusCode::BAD_REQUEST, axum::Json(body)).into_response()
 }
 
 #[cfg(feature = "enterprise")]
@@ -2344,6 +2361,39 @@ mod tests {
     }
 
     #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn resources_carry_their_iam_group_and_description() {
+        let resp = get_resources(Path("default".to_string())).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let resources: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+        let by_key = |key: &str| {
+            resources
+                .iter()
+                .find(|r| r["key"] == key)
+                .unwrap_or_else(|| panic!("{key} missing"))
+                .clone()
+        };
+        let ai = by_key("ai");
+        assert_eq!(ai["display_name"], "Autobot");
+        assert_eq!(ai["group"], "assistant");
+        assert!(ai["description"].as_str().is_some_and(|d| !d.is_empty()));
+        for (key, label) in [
+            ("ai_toolsets", "Toolsets"),
+            ("ai_chat_share", "Chat sharing"),
+            ("mcp", "MCP access"),
+        ] {
+            assert_eq!(by_key(key)["display_name"], label);
+            assert_eq!(by_key(key)["group"], "assistant");
+        }
+        assert_eq!(by_key("dataset")["group"], "llm_observability");
+        // A resource without a group keeps today's shape.
+        assert!(by_key("stream").get("group").is_none());
+    }
+
+    #[cfg(feature = "enterprise")]
     #[test]
     fn slack_resource_is_listed_only_while_slack_is_enabled() {
         use o2_openfga::meta::mapping::{OFGA_MODELS, Resource};
@@ -2357,6 +2407,19 @@ mod tests {
         let on = hide_slack_unless_enabled(all.clone(), true);
         assert!(keys(&on).contains(&"slack_integration".to_string()));
         assert_eq!(on.len(), all.len());
+    }
+
+    #[tokio::test]
+    async fn store_only_role_grants_get_their_own_code() {
+        let response = role_update_refusal("secret_grants_via_store_only");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "secret_grants_via_store_only");
+        let other = role_update_refusal("Invalid role name");
+        assert_eq!(other.status(), StatusCode::BAD_REQUEST);
     }
 
     #[cfg(feature = "enterprise")]

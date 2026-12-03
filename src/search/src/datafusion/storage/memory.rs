@@ -405,7 +405,7 @@ mod tests {
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
     ) {
-        let id = config::ider::uuid();
+        let id = config::ider::ksuid();
         let key = Path::from(format!("files/{id}/logs/range_fixture"));
         let inner = InMemory::new();
         inner
@@ -476,7 +476,7 @@ mod tests {
             );
             assert_eq!(range_calls.load(Ordering::Relaxed), 1);
         }
-        if config::get_config().memory_cache.enabled {
+        if config::get_config().memory.file_cache.enabled {
             let (location, _, option_calls) = range_tracking_fixture().await;
             let (account, key) = format_location(&location);
             let key = key.to_string();

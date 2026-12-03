@@ -13,8 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use base64::Engine as _;
 #[cfg(feature = "enterprise")]
 use {
+    infra::errors::JwtError,
     jsonwebtoken::{
         Algorithm, DecodingKey, TokenData, Validation, decode, decode_header,
         jwk::{self, AlgorithmParameters, KeyAlgorithm},
@@ -26,8 +28,48 @@ use {
 #[cfg(feature = "enterprise")]
 use crate::meta::user::TokenValidationResponse;
 
+/// What a Dex token is checked for; it decides where the email may come from and the role.
 #[cfg(feature = "enterprise")]
-type VerifyTokenResult = Result<
+#[derive(Clone, Copy, Debug)]
+pub enum TokenPurpose<'a> {
+    /// An interactive sign-in or its refresh.
+    Login,
+    /// The token `/config/token` receives from Dex's token exchange.
+    Exchange,
+    /// A Bearer on an ordinary request; one from the exchange connector is read as `Exchange`.
+    Request { exchange_connector: &'a str },
+    /// A Bearer on `/{org}/mcp` or MCP's loopback call: MCP clients register with Dex
+    /// themselves, so a token issued to any Dex client passes until MCP has its own OAuth.
+    McpRequest { exchange_connector: &'a str },
+}
+
+#[cfg(feature = "enterprise")]
+impl TokenPurpose<'_> {
+    /// The exchange scope carries no `email`, so only an exchanged token names its user by the
+    /// federated id; any other token without a top-level `email` is refused.
+    fn reads_federated_id(self, sub: Option<&str>) -> bool {
+        match self {
+            Self::Login => false,
+            Self::Exchange => true,
+            Self::Request { exchange_connector } | Self::McpRequest { exchange_connector } => {
+                !exchange_connector.is_empty()
+                    && sub
+                        .and_then(dex_subject)
+                        .is_some_and(|subject| subject.connector == exchange_connector)
+            }
+        }
+    }
+}
+
+/// The two fields Dex packs into a token's `sub`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DexSubject {
+    pub user_id: String,
+    pub connector: String,
+}
+
+#[cfg(feature = "enterprise")]
+pub type VerifyTokenResult = Result<
     (
         TokenValidationResponse,
         Option<TokenData<HashMap<String, Value>>>,
@@ -60,6 +102,59 @@ fn key_algorithm_to_algorithm(key_algo: &KeyAlgorithm) -> Option<Algorithm> {
     }
 }
 
+/// `aud` holding O2's client is not enough: a token issued to another client may list it too, so
+/// `azp`, when present, must be O2's client, and a token for several audiences must carry it.
+#[cfg(feature = "enterprise")]
+fn check_authorized_party(
+    claims: &HashMap<String, Value>,
+    client_id: &str,
+) -> Result<(), anyhow::Error> {
+    let authorized = match claims.get("azp") {
+        Some(azp) => azp.as_str() == Some(client_id),
+        None => !claims
+            .get("aud")
+            .and_then(Value::as_array)
+            .is_some_and(|aud| aud.len() > 1),
+    };
+    if authorized {
+        Ok(())
+    } else {
+        Err(anyhow::anyhow!(
+            "token was issued to another client than {client_id}"
+        ))
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn token_email(claims: &HashMap<String, Value>, purpose: TokenPurpose<'_>) -> Option<String> {
+    fn non_empty(value: &Value) -> Option<&str> {
+        value.as_str().filter(|value| !value.is_empty())
+    }
+    let email = claims.get("email").and_then(non_empty);
+    let sub = claims.get("sub").and_then(Value::as_str);
+    if email.is_some() || !purpose.reads_federated_id(sub) {
+        return email.map(str::to_string);
+    }
+    let federated = claims.get("federated_claims").and_then(Value::as_object)?;
+    federated
+        .get("email")
+        .and_then(non_empty)
+        .or_else(|| federated.get("user_id").and_then(non_empty))
+        .map(str::to_string)
+}
+
+fn read_varint(bytes: &[u8]) -> Option<(u64, &[u8])> {
+    let mut value = 0u64;
+    for (i, byte) in bytes.iter().enumerate().take(10) {
+        value |= u64::from(byte & 0x7f) << (7 * i);
+        if byte & 0x80 == 0 {
+            return Some((value, &bytes[i + 1..]));
+        }
+    }
+    None
+}
+
+/// Verifies a Dex token against `jwks`: signature, expiry, and that it was issued to `aud`.
 #[allow(clippy::type_complexity)]
 #[cfg(feature = "enterprise")]
 pub fn verify_decode_token(
@@ -67,10 +162,9 @@ pub fn verify_decode_token(
     jwks: &str,
     aud: &str,
     get_decode_token: bool,
-    login_flow: bool,
+    purpose: TokenPurpose<'_>,
 ) -> VerifyTokenResult {
     use config::meta::user::UserRole;
-    use infra::errors::JwtError;
 
     let jwks: jwk::JwkSet = serde_json::from_str(jwks)?;
     let header = decode_header(token)?;
@@ -93,265 +187,281 @@ pub fn verify_decode_token(
         .and_then(key_algorithm_to_algorithm)
         .map(Validation::new)
         .ok_or(JwtError::ValidationFailed())?;
-    // Expiry is ALWAYS enforced. There is no secondary `exp` check anywhere in
-    // the auth path, so relaxing it here would make session expiry and token
-    // revocation unenforceable for every route that reaches this function.
+    // There is no second `exp` check on the auth path, so expiry is enforced here for every token.
     validation.validate_exp = true;
-    if login_flow {
-        validation.set_audience(&[aud]);
-    } else {
-        // MCP clients register dynamically with Dex, so their `aud` is not our
-        // static `client_id` and cannot be matched against it. Only the audience
-        // check is relaxed for them — never expiry.
+    let any_client = matches!(purpose, TokenPurpose::McpRequest { .. });
+    if any_client {
         validation.validate_aud = false;
-    };
+    } else {
+        validation.set_audience(&[aud]);
+    }
 
     let decoded_token =
         decode::<HashMap<String, serde_json::Value>>(token, &decoding_key, &validation)?;
+    let claims = &decoded_token.claims;
+    if !any_client {
+        check_authorized_party(claims, aud)?;
+    }
 
-    let mut final_claims = decoded_token.claims.clone();
-    if let Some(map) = final_claims
-        .get("federated_claims")
-        .and_then(Value::as_object)
-        .cloned()
-    {
-        final_claims.extend(map);
+    let user_email = token_email(claims, purpose)
+        .ok_or_else(|| JwtError::MissingAttribute("`email` claim".to_owned()))?;
+    let claim = |name: &str| {
+        claims
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
     };
-
-    let user_email = final_claims
-        .get("email")
-        .or_else(|| final_claims.get("user_id"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-
-    let user_name = final_claims
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-
-    let family_name = final_claims
-        .get("family_name")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-
-    let given_name = final_claims
-        .get("given_name")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-
-    let user_role = (!login_flow).then_some(UserRole::ServiceAccount);
 
     Ok((
         TokenValidationResponse {
             is_valid: true,
             user_email,
-            user_name: user_name.to_owned(),
-            family_name: family_name.to_owned(),
-            given_name: given_name.to_owned(),
+            user_name: claim("name"),
+            family_name: claim("family_name"),
+            given_name: claim("given_name"),
             is_internal_user: false,
-            user_role,
+            user_role: matches!(purpose, TokenPurpose::Exchange)
+                .then_some(UserRole::ServiceAccount),
         },
         get_decode_token.then_some(decoded_token),
     ))
 }
 
+/// Verifies a Dex token with the node's cached keys, refetching them once for an unknown `kid`.
+#[cfg(feature = "enterprise")]
+pub async fn verify_dex_token(
+    token: &str,
+    purpose: TokenPurpose<'_>,
+    get_decode_token: bool,
+) -> VerifyTokenResult {
+    use o2_dex::service::auth::{get_dex_jwks, refetch_dex_jwks};
+
+    let client_id = &o2_dex::config::get_config().client_id;
+    let keys = get_dex_jwks().await;
+    match verify_decode_token(token, &keys, client_id, get_decode_token, purpose) {
+        Err(e) if matches!(e.downcast_ref(), Some(JwtError::KeyNotExists())) => {
+            match refetch_dex_jwks().await {
+                Some(keys) => {
+                    verify_decode_token(token, &keys, client_id, get_decode_token, purpose)
+                }
+                None => Err(e),
+            }
+        }
+        verified => verified,
+    }
+}
+
 #[cfg(feature = "enterprise")]
 pub async fn get_user_name_from_token(auth_str: &str) -> Option<String> {
-    let keys = o2_dex::service::auth::get_dex_jwks().await;
-    let result = verify_decode_token(
+    let exchange_connector = &o2_dex::config::get_config().token_exchange_connector_id;
+    let result = verify_dex_token(
         auth_str.strip_prefix("Bearer")?.trim(),
-        &keys,
-        &o2_dex::config::get_config().client_id,
+        TokenPurpose::Request { exchange_connector },
         false,
-        true,
     )
+    .await
     .ok()?;
     result.0.is_valid.then_some(result.0.user_email)
 }
 
-#[cfg(feature = "enterprise")]
+/// Dex's `sub` is base64url(protobuf{1: user_id, 2: connector_id}); `None` when it is not that.
+pub fn dex_subject(sub: &str) -> Option<DexSubject> {
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(sub.trim_end_matches('='))
+        .ok()?;
+    let mut rest = bytes.as_slice();
+    let (mut user_id, mut connector) = (String::new(), None);
+    while !rest.is_empty() {
+        let (key, after) = read_varint(rest)?;
+        // Dex writes only length-delimited string fields, so any other wire type is not a Dex sub.
+        if key & 7 != 2 {
+            return None;
+        }
+        let (len, after) = read_varint(after)?;
+        let len = usize::try_from(len).ok()?;
+        if after.len() < len {
+            return None;
+        }
+        let (value, after) = after.split_at(len);
+        match key >> 3 {
+            1 => user_id = std::str::from_utf8(value).ok()?.to_string(),
+            2 => connector = Some(std::str::from_utf8(value).ok()?.to_string()),
+            _ => {}
+        }
+        rest = after;
+    }
+    Some(DexSubject {
+        user_id,
+        connector: connector?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "enterprise")]
+    use crate::utils::jwt_test_keys as test_keys;
 
-    /// Fixed 2048-bit RSA test keypair. Hard-coded (not generated per-run) so the
-    /// JWKS modulus below stays in sync and the tests remain hermetic and fast.
-    /// Test-only material — never used outside this module.
-    const TEST_PRIV_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----
-MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDGTBNl8SrAdlAU
-fsXuDA7mAVAOd9et3zx5zxaPCxGbHCUyMfBxPTUiBgJVfZw82PEGZW/nIBg0Jh9y
-oVxfPZI8IjBTWyhv+pjewe2a8sIquEeeK1ke6INUhTP98P2xeabw+LeTtuBOVVxy
-84+wIrSOMpytyiW+PPRpfUZ6odTBnV1lPVesI/z3eodmVBrGApEK1mRo+zCRboh7
-N6ZgWJLNcp94ChHN0EkKktyBLaFQFd/6n3ZZGO9BrlaUNTIMa2cw4W6TZgQ44Pg2
-XEudkr9nIPIQSkiW1BapnB2bWufFO7Qa5XQv1i1jA7FjOMiFLM04hJtVNKsEqdTD
-zNTAvgIVAgMBAAECggEAevmE8iyM6cy1vvAbyZP6zVM1FbPmsrKFq7js8YrYwUvE
-GYv05BUkVVRKsD/025tiZigULM6vk++sgwdk5L+nZ9mABMG8oy1TDppPw08XcSzV
-ZVbWrx9dCtaMtsh0XFLoX/quxlGca5fufG9lxcLQHHtwxSpfG8prfNwvEDA6ZFMe
-Rsovk/4UCLWDSA6TDzjl/rgMiiqHPUe2bZn4Dmz6dB75JGqDUlRrHzYf0EpbirXN
-sHqVmCTN5coQ9YEbVxO5YvvCA2VIzaOV/vtjsxVo6AW0Su6Q1zG95e6B+dHT8gq3
-23zdDDyhvuLZZDuJxMjTzYrdKa6Cbj5cxRMARY1HhQKBgQDugLVcmrmD+a+CyROb
-QLJkFpLks6u9mIR88i1GofCdswcic77DFm9dJ08Qf38+liWL8hCr1WJdJgPLXxNp
-h3gseKn6RL1p2dwFAkSRMO88vxVc4PYMFds7PfJC/tuN2Sc1/03o05mwBkeEX9On
-dhhFqJWcCRmPI9nf4L5OL98LfwKBgQDU2EVZqvTTDvqXr7oh7DJ7YD/GUNuEop2K
-1L4fnrq+HVCKZ8wzTh8yjKfO6fpZf4wWZGETBWbg87nexpap8BDzQxwBIJzmEE7H
-qbgoyb1kWbXN7r4Zz9KMK/lrmaH9Uzr/W1ZJNdDhyuJBna7s3Y5BZFEdXTPoB0ez
-tgdHqCXMawKBgQCF9n9oC3RGX9moYV8E5jsNIuzRTuYZMXDBaZnqwY0QVv2b6V1t
-4M0eirTLNIH5Woaua4HXspx0a6TX94hEzxW+DOyUqUWnDfqaSaLP1qeZ/E54g9dQ
-BHrGdM39uX8C1sVCfCt7qlb52x0Simys9BVAEygto6Lalq2LJYZfDl5+6wKBgFao
-k1vVwgZos9isgHEtVMRsxKp+41GWT+Rlh98h5lBfaRpg9n/xD7yqDeyt0PM9fhDj
-36455dAzC3tLia45Av24Vh+TYq4894ZNcKCSutyvtdjZmmax+bx+bvfDPnQAviWX
-z4LROXGlBAfJJp5j+nZfXLNC7k5LIINn2oDvUixvAoGBAMhtnO1d8ufI9swV2i3T
-f65K5EUUYygLm1AXgFCenb6L9golR0XCtibdEI8lCBK7mGjrLAbV0z9gNVoc7uZ7
-plzPFc/u57aR2ej7TOIVdtH4o5dfd55UJFwocNvfSBAAoGHaUlQ19/JZpu1g+LVk
-CN5lTowpVXP2OIiiNTGa75Fj
------END PRIVATE KEY-----";
+    #[cfg(feature = "enterprise")]
+    const CLIENT: &str = "o2-client";
+    #[cfg(feature = "enterprise")]
+    const EXCHANGE: &str = "o2-exchange";
+    /// sub of user `admin` on connector `local`.
+    #[cfg(feature = "enterprise")]
+    const LOCAL_SUB: &str = "CgVhZG1pbhIFbG9jYWw";
+    /// sub of user `sa` on connector `o2-exchange`.
+    #[cfg(feature = "enterprise")]
+    const EXCHANGE_SUB: &str = "CgJzYRILbzItZXhjaGFuZ2U";
 
-    /// JWKS containing the public half of `TEST_PRIV_KEY_PEM`.
-    fn test_jwks() -> String {
-        r#"{"keys":[{"kty":"RSA","kid":"test-key","alg":"RS256","use":"sig","n":"xkwTZfEqwHZQFH7F7gwO5gFQDnfXrd88ec8WjwsRmxwlMjHwcT01IgYCVX2cPNjxBmVv5yAYNCYfcqFcXz2SPCIwU1sob_qY3sHtmvLCKrhHnitZHuiDVIUz_fD9sXmm8Pi3k7bgTlVccvOPsCK0jjKcrcolvjz0aX1GeqHUwZ1dZT1XrCP893qHZlQaxgKRCtZkaPswkW6IezemYFiSzXKfeAoRzdBJCpLcgS2hUBXf-p92WRjvQa5WlDUyDGtnMOFuk2YEOOD4NlxLnZK_ZyDyEEpIltQWqZwdm1rnxTu0GuV0L9YtYwOxYzjIhSzNOISbVTSrBKnUw8zUwL4CFQ","e":"AQAB"}]}"#.to_string()
-    }
-
-    /// Mint a real RS256 token signed by the test key.
-    /// `exp_offset_secs` is relative to now, so negative values yield an EXPIRED token.
-    fn mint_token(aud: &str, exp_offset_secs: i64) -> String {
-        use jsonwebtoken::{EncodingKey, Header, encode};
-
+    /// A real RS256 token signed by the test key: a valid O2 sign-in token with `changes` applied,
+    /// where a `null` value removes the claim.
+    #[cfg(feature = "enterprise")]
+    fn mint_token(changes: serde_json::Value) -> String {
         let now = chrono::Utc::now().timestamp();
-        let mut header = Header::new(jsonwebtoken::Algorithm::RS256);
-        header.kid = Some("test-key".to_string());
-
-        let claims = serde_json::json!({
-            "sub": "CgVhZG1pbhIFbG9jYWw",
-            "aud": aud,
+        let mut claims = serde_json::json!({
+            "sub": LOCAL_SUB,
+            "aud": CLIENT,
             "iss": "http://localhost:5556/dex",
             "email": "victim@example.com",
             "name": "Victim User",
             "iat": now - 3600,
-            "exp": now + exp_offset_secs,
+            "exp": now + 3600,
         });
-
-        encode(
-            &header,
-            &claims,
-            &EncodingKey::from_rsa_pem(TEST_PRIV_KEY_PEM.as_bytes()).expect("valid test RSA key"),
-        )
-        .expect("token encodes")
+        let map = claims.as_object_mut().unwrap();
+        for (name, value) in changes.as_object().unwrap() {
+            if value.is_null() {
+                map.remove(name);
+            } else {
+                map.insert(name.clone(), value.clone());
+            }
+        }
+        test_keys::mint(&claims)
     }
 
-    /// Sanity check: a correctly-audienced, unexpired token must validate in the
-    /// normal login flow. Anchors the tests below — if this fails, the harness is
-    /// broken rather than the security property.
+    #[cfg(feature = "enterprise")]
+    fn purposes() -> [TokenPurpose<'static>; 4] {
+        [
+            TokenPurpose::Login,
+            TokenPurpose::Exchange,
+            TokenPurpose::Request {
+                exchange_connector: EXCHANGE,
+            },
+            TokenPurpose::McpRequest {
+                exchange_connector: EXCHANGE,
+            },
+        ]
+    }
+
+    #[cfg(feature = "enterprise")]
     #[test]
-    fn valid_token_is_accepted_in_login_flow() {
-        let token = mint_token("o2-client", 3600);
-        let result = verify_decode_token(&token, &test_jwks(), "o2-client", false, true);
-        assert!(
-            result.is_ok(),
-            "well-formed token must validate: {:?}",
-            result.err()
-        );
+    fn dex_token_audience_rules() {
+        let (o2, multi) = (serde_json::json!(CLIENT), serde_json::json!([CLIENT, "x"]));
+        let other = serde_json::json!("other-client");
+        for (aud, azp, accepted) in [
+            (&o2, None, true),
+            (&o2, Some(CLIENT), true),
+            (&o2, Some("other-client"), false),
+            (&multi, None, false),
+            (&multi, Some(CLIENT), true),
+            (&other, None, false),
+        ] {
+            let token = mint_token(serde_json::json!({ "aud": aud, "azp": azp }));
+            for purpose in purposes() {
+                let result =
+                    verify_decode_token(&token, &test_keys::jwks(), CLIENT, false, purpose);
+                // A foreign-client token passes only where MCP clients call.
+                let any_client = matches!(purpose, TokenPurpose::McpRequest { .. });
+                assert_eq!(
+                    result.is_ok(),
+                    accepted || any_client,
+                    "aud {aud} azp {azp:?} {purpose:?}"
+                );
+            }
+        }
     }
 
-    /// SECURITY: an EXPIRED token must never be accepted.
-    ///
-    /// `login_flow = false` (set for any MCP-flagged request) disables
-    /// `validate_exp`, so a token that expired long ago still authenticates.
-    /// There is no secondary expiry check anywhere in the auth path, so this
-    /// makes session expiry and revocation unenforceable.
-    ///
-    /// Expected once fixed: expiry is validated unconditionally.
+    #[cfg(feature = "enterprise")]
     #[test]
-    fn expired_token_is_rejected_even_when_audience_check_is_skipped() {
-        // Expired an hour ago.
-        let token = mint_token("o2-client", -3600);
+    fn dex_token_email_by_purpose() {
+        use config::meta::user::UserRole;
 
-        let result = verify_decode_token(&token, &test_jwks(), "o2-client", false, false);
-
-        assert!(
-            result.is_err(),
-            "SECURITY: expired token was accepted because login_flow=false disables \
-             validate_exp. Skipping the `aud` check for dynamically-registered MCP \
-             clients must not also disable expiry validation."
-        );
+        let federated =
+            |field: &str| serde_json::json!({ "connector_id": EXCHANGE, field: "f@x.io" });
+        let shapes = [
+            (
+                "email",
+                serde_json::json!({}),
+                Some("victim@example.com"),
+                None,
+            ),
+            (
+                "federated email",
+                serde_json::json!({ "email": null, "federated_claims": federated("email") }),
+                None,
+                Some("f@x.io"),
+            ),
+            (
+                "user_id only",
+                serde_json::json!({ "email": null, "federated_claims": federated("user_id") }),
+                None,
+                Some("f@x.io"),
+            ),
+            ("none", serde_json::json!({ "email": null }), None, None),
+        ];
+        let request = |exchange_connector| TokenPurpose::Request { exchange_connector };
+        for (name, purpose, sub, reads_federated) in [
+            ("login", TokenPurpose::Login, EXCHANGE_SUB, false),
+            ("exchange", TokenPurpose::Exchange, EXCHANGE_SUB, true),
+            (
+                "request, exchange sub",
+                request(EXCHANGE),
+                EXCHANGE_SUB,
+                true,
+            ),
+            ("request, other sub", request(EXCHANGE), LOCAL_SUB, false),
+            ("request, connector unset", request(""), EXCHANGE_SUB, false),
+        ] {
+            for (shape, changes, email, federated_email) in &shapes {
+                let mut changes = changes.clone();
+                changes["sub"] = sub.into();
+                let token = mint_token(changes);
+                let want = email.or(federated_email.filter(|_| reads_federated));
+                let result =
+                    verify_decode_token(&token, &test_keys::jwks(), CLIENT, false, purpose);
+                assert_eq!(
+                    result.as_ref().ok().map(|(res, _)| res.user_email.as_str()),
+                    want,
+                    "{name}: {shape}"
+                );
+                if let Ok((res, _)) = result {
+                    let role = matches!(purpose, TokenPurpose::Exchange)
+                        .then_some(UserRole::ServiceAccount);
+                    assert_eq!(res.user_role, role, "{name}: {shape}");
+                }
+            }
+        }
     }
 
-    /// No upper bound on token age under the same bypass.
+    #[cfg(feature = "enterprise")]
     #[test]
-    fn ancient_token_is_rejected_when_audience_check_is_skipped() {
-        let token = mint_token("o2-client", -315_360_000); // expired 10 years ago
-        assert!(
-            verify_decode_token(&token, &test_jwks(), "o2-client", false, false).is_err(),
-            "SECURITY: token expired 10 years ago must not authenticate"
-        );
+    fn dex_token_expiry_is_enforced_for_every_purpose() {
+        let now = chrono::Utc::now().timestamp();
+        for (name, exp, accepted) in [
+            ("fresh", now + 3600, true),
+            ("expired an hour ago", now - 3600, false),
+            ("expired ten years ago", now - 315_360_000, false),
+        ] {
+            let token = mint_token(serde_json::json!({ "exp": exp }));
+            for purpose in purposes() {
+                let result =
+                    verify_decode_token(&token, &test_keys::jwks(), CLIENT, false, purpose);
+                assert_eq!(result.is_ok(), accepted, "{name} {purpose:?}");
+            }
+        }
     }
 
-    /// Expiry must also be enforced on the ordinary login path (regression guard).
-    #[test]
-    fn expired_token_is_rejected_in_login_flow() {
-        let token = mint_token("o2-client", -3600);
-        let result = verify_decode_token(&token, &test_jwks(), "o2-client", false, true);
-        assert!(result.is_err(), "expired token must be rejected");
-    }
-
-    /// The Dex refresh flow is unaffected by always-on expiry validation.
-    ///
-    /// `refresh_token_with_dex` reads the REFRESH token from the `auth_tokens`
-    /// cookie and exchanges it at Dex; it never decodes the expired access
-    /// token. The only `verify_decode_token` call in that flow runs on the
-    /// FRESHLY MINTED access token (status/mod.rs:1265), as do the other two
-    /// non-middleware callers — `exchange_code` (status/mod.rs:1010) and
-    /// `exchange_token` (service_accounts.rs:54).
-    ///
-    /// This test pins that contract: a newly issued token validates under both
-    /// `login_flow` settings. If someone later makes a caller decode an
-    /// already-expired token to harvest claims before refreshing, that is a
-    /// design change which must be made explicit rather than relying on
-    /// expiry validation being silently disabled.
-    #[test]
-    fn freshly_minted_token_validates_for_refresh_flow() {
-        let fresh = mint_token("o2-client", 3600);
-        assert!(
-            verify_decode_token(&fresh, &test_jwks(), "o2-client", false, true).is_ok(),
-            "refresh/exchange flows decode the newly minted token, not the expired one"
-        );
-        assert!(
-            verify_decode_token(&fresh, &test_jwks(), "o2-client", false, false).is_ok(),
-            "same token must validate on the MCP path too"
-        );
-    }
-
-    /// Documents the INTENDED relaxation: MCP clients register dynamically with
-    /// Dex, so their tokens carry an `aud` that is not O2's static `client_id`.
-    /// Skipping the audience check for them is deliberate (see commit 1593db0e22).
-    ///
-    /// This test pins that behaviour so a fix for the expiry bug above does not
-    /// silently re-enable `aud` validation and break real MCP clients.
-    #[test]
-    fn foreign_audience_is_tolerated_for_mcp_clients_when_unexpired() {
-        let token = mint_token("some-dynamically-registered-mcp-client", 3600);
-
-        let result = verify_decode_token(&token, &test_jwks(), "o2-client", false, false);
-
-        assert!(
-            result.is_ok(),
-            "MCP tokens from dynamically-registered clients must still be accepted \
-             while unexpired: {:?}",
-            result.err()
-        );
-    }
-
-    /// A foreign audience must still be rejected on the normal login path.
-    #[test]
-    fn foreign_audience_is_rejected_in_login_flow() {
-        let token = mint_token("attacker-registered-client", 3600);
-        let result = verify_decode_token(&token, &test_jwks(), "o2-client", false, true);
-        assert!(
-            result.is_err(),
-            "login flow must enforce audience binding (RFC 8707)"
-        );
-    }
-
+    #[cfg(feature = "enterprise")]
     #[test]
     fn test_verify_decode_token_missing_kid_header() {
         // Test that the function returns an error when the token header is missing the 'kid' field
@@ -360,10 +470,12 @@ CN5lTowpVXP2OIiiNTGa75Fj
         let jwks =
             r#"{"keys":[{"kty":"RSA","kid":"test-key","n":"test-n","e":"AQAB","alg":"RS256"}]}"#;
 
-        let result = verify_decode_token(invalid_token, jwks, "test-aud", false, false);
+        let result =
+            verify_decode_token(invalid_token, jwks, "test-aud", false, TokenPurpose::Login);
         assert!(result.is_err_and(|e| e.to_string().contains("kid")));
     }
 
+    #[cfg(feature = "enterprise")]
     #[test]
     fn test_verify_decode_token_invalid_jwks() {
         // Test that the function handles invalid JWKS format
@@ -371,10 +483,12 @@ CN5lTowpVXP2OIiiNTGa75Fj
 
         let invalid_jwks = "invalid json";
 
-        let result = verify_decode_token(token, invalid_jwks, "test-aud", false, false);
+        let result =
+            verify_decode_token(token, invalid_jwks, "test-aud", false, TokenPurpose::Login);
         assert!(result.is_err(), "Should return error for invalid JWKS");
     }
 
+    #[cfg(feature = "enterprise")]
     #[test]
     fn test_verify_decode_token_key_not_found() {
         // Test that the function returns an error when the kid is not found in JWKS
@@ -382,10 +496,11 @@ CN5lTowpVXP2OIiiNTGa75Fj
 
         let jwks = r#"{"keys":[{"kty":"RSA","kid":"different-key","n":"test-n","e":"AQAB","alg":"RS256"}]}"#;
 
-        let result = verify_decode_token(token, jwks, "test-aud", false, false);
-        assert!(result.is_err_and(|e| e.to_string().contains("No matching JWK found")));
+        let result = verify_decode_token(token, jwks, "test-aud", false, TokenPurpose::Login);
+        assert!(result.is_err_and(|e| matches!(e.downcast_ref(), Some(JwtError::KeyNotExists()))));
     }
 
+    #[cfg(feature = "enterprise")]
     #[test]
     fn test_verify_decode_token_non_rsa_algorithm() {
         // Test that the function returns an error for non-RSA algorithms
@@ -393,67 +508,25 @@ CN5lTowpVXP2OIiiNTGa75Fj
 
         let jwks = r#"{"keys":[{"kty":"EC","kid":"test-key","crv":"P-256","x":"test-x","y":"test-y","alg":"ES256"}]}"#;
 
-        let result = verify_decode_token(token, jwks, "test-aud", false, false);
+        let result = verify_decode_token(token, jwks, "test-aud", false, TokenPurpose::Login);
         assert!(result.is_err_and(|e| e.to_string().contains("Token can't be verified")));
     }
 
     #[test]
-    fn test_verify_decode_token_login_flow_validation() {
-        // Test that login_flow parameter affects validation settings
-        // This test verifies the conditional logic for validation settings
-        let token = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InRlc3Qta2V5In0.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.EkN-DOsnsuRjRO6BxXemmJDm3HbxrbRzXglbN2S4sOkopdU4IsDxTI8jO19W_A4K8ZPJijNLis4EZsHeY559a4DFOd50_OqgHGuERTqYZyuhtF39yxJPAjUESwxk2J5k_4zM3O-vtd1Ghyo4IbqKKSy6J9mTniYJPenn5-HIirE";
-
-        let jwks =
-            r#"{"keys":[{"kty":"RSA","kid":"test-key","n":"test-n","e":"AQAB","alg":"RS256"}]}"#;
-
-        // Test with login_flow = true (should validate exp and aud)
-        let result_login = verify_decode_token(token, jwks, "test-aud", false, true);
-        // This will likely fail due to invalid token, but we're testing the validation logic
-
-        // Test with login_flow = false (should not validate exp and aud)
-        let result_service = verify_decode_token(token, jwks, "test-aud", false, false);
-        // This will likely fail due to invalid token, but we're testing the validation logic
-
-        // Both should fail due to invalid token, but the point is to test the conditional logic
-        assert!(
-            result_login.is_err() || result_service.is_err(),
-            "Both should fail with invalid token"
-        );
-    }
-
-    #[test]
-    fn test_verify_decode_token_get_decode_token_parameter() {
-        // Test that get_decode_token parameter affects the return value
-        let token = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InRlc3Qta2V5In0.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.EkN-DOsnsuRjRO6BxXemmJDm3HbxrbRzXglbN2S4sOkopdU4IsDxTI8jO19W_A4K8ZPJijNLis4EZsHeY559a4DFOd50_OqgHGuERTqYZyuhtF39yxJPAjUESwxk2J5k_4zM3O-vtd1Ghyo4IbqKKSy6J9mTniYJPenn5-HIirE";
-
-        let jwks =
-            r#"{"keys":[{"kty":"RSA","kid":"test-key","n":"test-n","e":"AQAB","alg":"RS256"}]}"#;
-
-        // Test with get_decode_token = false
-        let result_false = verify_decode_token(token, jwks, "test-aud", false, false);
-
-        // Test with get_decode_token = true
-        let result_true = verify_decode_token(token, jwks, "test-aud", true, false);
-
-        // Both should fail due to invalid token, but we're testing the parameter logic
-        assert!(
-            result_false.is_err() || result_true.is_err(),
-            "Both should fail with invalid token"
-        );
-    }
-
-    #[test]
-    fn test_verify_decode_token_claims_processing() {
-        // Test the claims processing logic (email/user_id fallback, federated_claims extension)
-        // This test verifies the logic for extracting user information from claims
-        let token = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InRlc3Qta2V5In0.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.EkN-DOsnsuRjRO6BxXemmJDm3HbxrbRzXglbN2S4sOkopdU4IsDxTI8jO19W_A4K8ZPJijNLis4EZsHeY559a4DFOd50_OqgHGuERTqYZyuhtF39yxJPAjUESwxk2J5k_4zM3O-vtd1Ghyo4IbqKKSy6J9mTniYJPenn5-HIirE";
-
-        let jwks =
-            r#"{"keys":[{"kty":"RSA","kid":"test-key","n":"test-n","e":"AQAB","alg":"RS256"}]}"#;
-
-        let result = verify_decode_token(token, jwks, "test-aud", false, false);
-
-        // Should fail due to invalid token, but we're testing the claims processing logic
-        assert!(result.is_err(), "Should fail with invalid token");
+    fn dex_subject_reads_the_user_and_connector_fields() {
+        let subject = |user_id: &str, connector: &str| DexSubject {
+            user_id: user_id.to_string(),
+            connector: connector.to_string(),
+        };
+        for (sub, want) in [
+            ("CgVhZG1pbhIFbG9jYWw", Some(subject("admin", "local"))),
+            ("CgVhZG1pbhIFbG9jYWw=", Some(subject("admin", "local"))),
+            ("EgVsb2NhbA", Some(subject("", "local"))),
+            ("1234567890", None),
+            ("not a dex sub!", None),
+            ("", None),
+        ] {
+            assert_eq!(dex_subject(sub), want, "{sub:?}");
+        }
     }
 }

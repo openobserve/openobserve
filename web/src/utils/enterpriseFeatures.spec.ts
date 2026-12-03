@@ -27,6 +27,7 @@ import {
   buildFeatureGateContext,
   isFeatureKey,
   withFeatureGate,
+  cipherKeysEnabled,
 } from "@/utils/enterpriseFeatures";
 
 describe("enterpriseFeatures", () => {
@@ -250,5 +251,34 @@ describe("enterpriseFeatures", () => {
       config.isEnterprise = "true";
       expect(lockedMessage(key)).toBe(enLocale.enterpriseFeature.pitch[key]);
     });
+  });
+});
+
+describe("cipherKeysEnabled", () => {
+  beforeEach(() => {
+    config.isEnterprise = "false";
+    config.isCloud = "false";
+  });
+
+  it("is on only for an enterprise build whose /config says true", () => {
+    config.isEnterprise = "true";
+    expect(cipherKeysEnabled({ cipher_keys_enabled: true })).toBe(true);
+  });
+
+  it.each([[{ cipher_keys_enabled: false }], [{}], [undefined], [null]])(
+    "is off on an enterprise build when /config is %j",
+    (zoConfig) => {
+      config.isEnterprise = "true";
+      expect(cipherKeysEnabled(zoConfig)).toBe(false);
+    },
+  );
+
+  it("is off on OSS even when /config says true", () => {
+    expect(cipherKeysEnabled({ cipher_keys_enabled: true })).toBe(false);
+  });
+
+  it("is off on a pure cloud build even when /config says true", () => {
+    config.isCloud = "true";
+    expect(cipherKeysEnabled({ cipher_keys_enabled: true })).toBe(false);
   });
 });

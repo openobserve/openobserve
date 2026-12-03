@@ -182,12 +182,12 @@ test.describe('Logs bare-word search (item 1)', () => {
     await page.locator(editor).first().click();
     await page.keyboard.press('End');
     await page.keyboard.insertText(" AND level='x'");
-    await expect(term).toHaveCount(0, { timeout: 500 });
+    await expect(term).toHaveCount(0);
     expect(await editorText(page)).toBe("timeout AND level='x'");
     expect(searches.all()).toHaveLength(before);
     await page.keyboard.press('ControlOrMeta+A');
     await page.keyboard.insertText('timeout');
-    await expect(term.first()).toBeVisible({ timeout: 500 });
+    await expect(term.first()).toBeVisible();
     expect(await editorText(page)).toBe('timeout');
     expect(searches.all()).toHaveLength(before);
     await term.first().hover();

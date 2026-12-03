@@ -4,7 +4,7 @@ import { LogsQueryPage } from './logsQueryPage.js';
 import { LoginPage } from '../generalPages/loginPage.js';
 import { IngestionPage } from '../generalPages/ingestionPage.js';
 import { ManagementPage } from '../generalPages/managementPage.js';
-import { openNavFlyoutChild, clickNavUntilRoute, selectLogsViewMode } from '../commonActions.js';
+import { openNavFlyoutChild, clickNavUntilRoute, selectLogsViewMode, revealFieldRowAction, clickFieldRowAction } from '../commonActions.js';
 import { openOSelectDropdown } from '../alertsPages/oselectHelpers.js';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -20,6 +20,8 @@ export const decodeUrlSafeBase64 = (text) =>
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment, authedRequest } = require('../../playwright-tests/utils/cloud-auth.js');
 const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
+const { decodeSql } = require('../../playwright-tests/utils/dashboard-auto-run-fixtures.js');
+const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
 
 export class LogsPage {
     /**
@@ -186,7 +188,7 @@ export class LogsPage {
         // OFieldList search input (visible from Visualize-tab panel layouts).
         this.logSearchIndexListFieldSearchInput = '[data-test="logs-search-index-list"] [data-test="o-field-list-search-field"]';
         this.expandCode = 'Expand "code"';
-        // FieldExpansion.vue exposes the row-expand toggle as
+        // FieldPanelRow.vue exposes the row-expand toggle as
         // [data-test="log-search-expand-<field>-field-btn"]. Deterministic data-test for waits.
         this.expandCodeFieldBtn = '[data-test="log-search-expand-code-field-btn"]';
         this.logsDetailTableSearchAroundBtn = '[data-test="logs-detail-table-search-around-btn"]';
@@ -314,7 +316,7 @@ export class LogsPage {
         this.addToYAxis = '[data-test="dashboard-add-y-data"]';
         this.addToBreakdown = '[data-test="dashboard-add-b-data"]';
         this.addToFilter = '[data-test="dashboard-add-filter-data"]';
-        // PanelFieldList uses OFieldList which renders an OInput with data-test="o-field-list-search".
+        // DashboardFieldPanel uses OFieldList which renders an OInput with data-test="o-field-list-search".
         // OInput convention: wrapper carries data-test, inner native <input> carries `-field` suffix.
         // Scoped under [data-test="logs-build-query-page"] because the logs sidebar's IndexList
         // also renders an OFieldList with the same data-test, and in build mode that sidebar is
@@ -581,6 +583,8 @@ export class LogsPage {
         // ===== RUN BUTTON STATES, RECENT SEARCHES DRAWER, VALUE SUGGESTIONS =====
         this.runQueryInFlight = `${this.queryButton}[class*="bg-cancel-query-bg"]`;
         this.runQueryPending = `${this.queryButton}[data-run-pending="true"]`;
+        this.visualizeRunButtonSelector = '[data-test="logs-search-bar-visualize-refresh-btn"]';
+        this.noDataHistogram = '[data-test="logs-search-no-data-histogram"]';
         this.noQueryAppliedText = '[data-test="logs-search-apply-search-text"]';
         this.filterBuilder = '[data-test="logs-search-bar-filter-builder"]';
         this.recentSearchesButton = '[data-test="logs-search-bar-recent-searches-btn"]';
@@ -1034,7 +1038,7 @@ export class LogsPage {
             testLogger.info('selectStream: Skipping page navigation (skipNavigation=true)');
         }
 
-        // Post-OSelect-migration IndexList contract (see web/src/plugins/logs/IndexList.vue):
+        // Post-OSelect-migration IndexList contract (see web/src/components/common/fieldPanel/StreamPicker.vue):
         //  - Wrapper: [data-test="log-search-index-list-select-stream"]   (OSelect outer div)
         //  - Trigger: the inner native <button> that Reka UI's PopoverTrigger renders. A
         //    `[role="button"]` attribute selector does NOT match a native <button> — the
@@ -2292,16 +2296,15 @@ export class LogsPage {
     }
 
     /**
-     * Rendered text and wrapping of a sidebar field's first value row.
-     *
-     * The wrapping lives on an inner value div carrying `title`, not on the
-     * labelled element itself, so reading the label's own computed style
-     * reports the wrapper's `normal` and misses the fix entirely.
+     * Rendered text and wrapping of the full value of a sidebar field's first value row.
+     * The row shows a multi-line value as its first line, so the whole value lives in the hover tooltip.
      */
     async getFirstFieldValueRendering(field) {
-        const label = this.page.locator(this.fieldValueLabelPrefix(field)).first();
-        await label.waitFor({ state: 'visible', timeout: 20000 });
-        const value = label.locator('div[title]').first();
+        const row = this.page.locator(this.fieldValueLabelPrefix(field)).first();
+        await row.waitFor({ state: 'visible', timeout: 20000 });
+        await row.locator('[data-test="field-values-panel-value-text"]').hover();
+        // The bubble's first span holds only the value; the bubble itself also carries the arrow.
+        const value = this.page.locator('[data-test="o-tooltip-content"]').filter({ visible: true }).first().locator('span').first();
         await value.waitFor({ state: 'visible', timeout: 10000 });
         return await value.evaluate((el) => ({
             whiteSpace: getComputedStyle(el).whiteSpace,
@@ -2324,12 +2327,9 @@ export class LogsPage {
         return usable.slice(0, count);
     }
 
-    /** Click a sidebar field's "=" icon; it only renders while its row is hovered. */
+    /** Click a sidebar field's "=" icon; it only shows while its row is hovered. */
     async addEqualsFilterForField(field) {
-        await this.page.locator(this.fieldListItem(field)).first().hover();
-        const button = this.page.locator(this.fieldEqualsButton(field)).first();
-        await button.waitFor({ state: 'visible', timeout: 10000 });
-        await button.click();
+        await clickFieldRowAction(this.page, field, this.fieldEqualsButton(field));
     }
 
     async expandFirstResultRow() {
@@ -2514,13 +2514,13 @@ export class LogsPage {
         const fieldItem = this.page.locator('[data-test^="log-search-index-list-interesting-"]').first();
         await this.ensureQuickModeState(true);
         try {
-            await fieldItem.waitFor({ state: 'visible', timeout: 20000 });
+            await fieldItem.waitFor({ state: 'attached', timeout: 20000 });
         } catch {
             // Fallback: a stray earlier toggle may have flipped quick mode off —
             // re-assert and wait once more before giving up.
             testLogger.warn('Interesting-field buttons not visible after 20s — re-asserting quick mode and waiting');
             await this.ensureQuickModeState(true);
-            await fieldItem.waitFor({ state: 'visible', timeout: 15000 });
+            await fieldItem.waitFor({ state: 'attached', timeout: 15000 });
         }
 
         await this.fillIndexFieldSearchInput(field);
@@ -2595,7 +2595,7 @@ export class LogsPage {
 
     // Kubernetes methods
     async kubernetesContainerName() {
-        // FieldExpansion.vue renders the expand toggle with data-test
+        // FieldPanelRow.vue renders the expand toggle with data-test
         // `log-search-expand-${field.name}-field-btn` — prefer explicit data-test
         // over getByLabel (§2 selector policy bans accessibility queries).
         await this.page.locator('[data-test="log-search-expand-kubernetes_container_name-field-btn"]').first().click();
@@ -3058,7 +3058,7 @@ export class LogsPage {
     }
 
     // Wait for the expand-code field-list row toggle to be visible after filtering.
-    // FieldExpansion.vue renders [data-test="log-search-expand-<field>-field-btn"].
+    // FieldPanelRow.vue renders [data-test="log-search-expand-<field>-field-btn"].
     async waitForExpandCodeButtonVisible(timeout = 10000) {
         await this.page.locator(this.expandCodeFieldBtn).waitFor({ state: 'visible', timeout });
     }
@@ -3962,7 +3962,7 @@ export class LogsPage {
     // "Add field to the table" shares the include data-test, so the menu item is picked by its label.
     async includeLogDetailFieldValue(field) {
         await this.page.locator(this.logDetailDialog).locator(`[data-test="log-details-include-exclude-field-btn-${field}"]`).click();
-        await this.page.locator(this.includeFieldButton).filter({ hasText: 'Include Search Term' }).click();
+        await this.page.locator(this.includeFieldButton).filter({ hasText: /^\s*Include\s*$/ }).click();
     }
 
     /** Include Search Term from a field's menu in the detail drawer's JSON tab (the default tab). */
@@ -5118,14 +5118,13 @@ export class LogsPage {
 
 
     async clickInterestingFieldButton(field) {
-        const btnLocator = this.page.locator(this.interestingFieldBtn(field)).first();
         const inputLocator = this.page.locator(this.logSearchIndexListFieldSearchInput);
 
         for (let attempt = 0; attempt < 5; attempt++) {
-            const visible = await btnLocator.waitFor({ state: 'visible', timeout: 8000 })
-                .then(() => true).catch(() => false);
-            if (visible) {
-                await btnLocator.click({ force: true });
+            const btnLocator = await revealFieldRowAction(this.page, field, this.interestingFieldBtn(field), { timeout: 8000 })
+                .catch(() => null);
+            if (btnLocator) {
+                await btnLocator.click();
                 return;
             }
             // Button not visible — re-apply filter to ensure field is in the list.
@@ -5135,8 +5134,7 @@ export class LogsPage {
             // Wait deterministically for the debounced filter to reflect the typed value
             await expect(inputLocator).toHaveValue(field, { timeout: 5000 }).catch(() => {});
         }
-        await btnLocator.waitFor({ state: 'visible', timeout: 8000 });
-        await btnLocator.click({ force: true });
+        await clickFieldRowAction(this.page, field, this.interestingFieldBtn(field), { timeout: 8000 });
     }
 
     /**
@@ -5145,31 +5143,29 @@ export class LogsPage {
      * action buttons, then click the interesting-field (ⓘ) toggle on that row.
      */
     async hoverAndClickInterestingFieldLast(field) {
-        await this.page.locator(this.fieldListItem(field)).last().hover();
-        await this.page.locator(this.interestingFieldBtn(field)).last().click({ force: true });
+        await clickFieldRowAction(this.page, field, this.interestingFieldBtn(field), { last: true });
     }
 
     /**
      * Idempotent version of clickInterestingFieldButton: only clicks if the field is
      * NOT already marked as interesting.  Use this when the goal is to guarantee the
-     * field is in interestingFieldList, not to toggle it.  If the button's title
+     * field is in interestingFieldList, not to toggle it.  If the button's aria-label
      * already says "Remove from interesting fields" the field is already starred and
      * we skip the click so we don't accidentally remove it.
      */
     async ensureFieldIsInteresting(field) {
-        const btnLocator = this.page.locator(this.interestingFieldBtn(field)).first();
         const inputLocator = this.page.locator(this.logSearchIndexListFieldSearchInput);
 
         for (let attempt = 0; attempt < 5; attempt++) {
-            const visible = await btnLocator.waitFor({ state: 'visible', timeout: 8000 })
-                .then(() => true).catch(() => false);
-            if (visible) {
-                const title = await btnLocator.getAttribute('title').catch(() => '');
-                if (title && title.toLowerCase().includes('remove')) {
+            const btnLocator = await revealFieldRowAction(this.page, field, this.interestingFieldBtn(field), { timeout: 8000 })
+                .catch(() => null);
+            if (btnLocator) {
+                const label = await btnLocator.getAttribute('aria-label').catch(() => '');
+                if (label && label.toLowerCase().includes('remove')) {
                     // Already interesting — nothing to do.
                     return;
                 }
-                await btnLocator.click({ force: true });
+                await btnLocator.click();
                 return;
             }
             await inputLocator.fill('');
@@ -5177,12 +5173,12 @@ export class LogsPage {
             await inputLocator.pressSequentially(field, { delay: 30 });
             await expect(inputLocator).toHaveValue(field, { timeout: 5000 }).catch(() => {});
         }
-        await btnLocator.waitFor({ state: 'visible', timeout: 8000 });
-        const title = await btnLocator.getAttribute('title').catch(() => '');
-        if (title && title.toLowerCase().includes('remove')) {
+        const btnLocator = await revealFieldRowAction(this.page, field, this.interestingFieldBtn(field), { timeout: 8000 });
+        const label = await btnLocator.getAttribute('aria-label').catch(() => '');
+        if (label && label.toLowerCase().includes('remove')) {
             return;
         }
-        await btnLocator.click({ force: true });
+        await btnLocator.click();
     }
 
     async expectInterestingFieldInEditor(field) {
@@ -5456,7 +5452,7 @@ export class LogsPage {
     }
 
     async clickExpandCode() {
-        // FieldExpansion.vue exposes the toggle as
+        // FieldPanelRow.vue exposes the toggle as
         // [data-test="log-search-expand-<field>-field-btn"] — use the data-test selector.
         return await this.page.locator(this.expandCodeFieldBtn).click();
     }
@@ -5945,7 +5941,7 @@ export class LogsPage {
             // default state; nothing to click.
         }
         // Wait for interesting field items to populate (cloud may load slowly)
-        await this.page.locator('[data-test^="log-search-index-list-interesting-"]').first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
+        await this.page.locator('[data-test^="log-search-index-list-interesting-"]').first().waitFor({ state: 'attached', timeout: 15000 }).catch(() => {});
     }
 
     async enableQuickModeIfDisabled() {
@@ -5963,7 +5959,7 @@ export class LogsPage {
         // quick-mode signal — FieldListPagination renders it whenever the stream
         // exposes a user-defined schema (showUserDefinedSchemaToggle), regardless of
         // searchObj.meta.quickMode. The per-field interesting (star) buttons are gated
-        // purely on quickMode (FieldRow/FieldExpansion `v-if="showQuickMode"`), so we
+        // purely on quickMode (FieldPanelRow shows it only in quick mode), so we
         // must verify the actual Quick Mode switch state via the utilities menu rather
         // than infer "quick mode is on" from the sidebar toggle group. Treating the
         // toggle group as an indicator made all interesting-field tests fail on cloud/
@@ -6022,16 +6018,17 @@ export class LogsPage {
         await this.page
             .locator('[data-test^="log-search-index-list-interesting-"]')
             .first()
-            .waitFor({ state: 'visible', timeout: 8000 })
+            .waitFor({ state: 'attached', timeout: 8000 })
             .catch(() => {});
     }
 
     async clickTimestampField() {
-        // Post-OFieldList migration the field row is data-test="logs-field-list-item-<field>"
-        // (FieldRow.vue:22). Click the row directly — it dispatches the field-click event.
+        // The field list pages at 25 rows and groups by the org's key fields, so the row is found by search, not by page.
+        await this.fillIndexFieldSearchInput('_timestamp');
         const field = this.page.locator('[data-test="logs-field-list-item-_timestamp"]').first();
         await field.waitFor({ state: 'visible', timeout: 10000 });
-        return await field.click({ force: true });
+        await field.click({ force: true });
+        await this.fillIndexFieldSearchInput('');
     }
 
     async clickSchemaButton() {
@@ -6090,9 +6087,12 @@ export class LogsPage {
         if (await allFieldsBtn.isVisible().catch(() => false)) {
             await allFieldsBtn.click({ force: true }).catch(() => {});
         }
+        // The list pages at 25 rows, so the row is found by search rather than by its page.
+        await this.fillIndexFieldSearchInput('_timestamp');
         const field = this.page.locator('[data-test="logs-field-list-item-_timestamp"]').first();
         await field.waitFor({ state: 'visible', timeout: 10000 });
-        return await expect(field).toBeVisible();
+        await expect(field).toBeVisible();
+        await this.fillIndexFieldSearchInput('');
     }
 
     // Field management methods for add/remove fields to table
@@ -6123,17 +6123,7 @@ export class LogsPage {
     }
 
     async clickAddFieldToTableButton(fieldName) {
-        const addBtn = this.page.locator(`[data-test="log-search-index-list-add-${fieldName}-field-btn"]`);
-        try {
-            await addBtn.waitFor({ state: 'visible', timeout: 5000 });
-        } catch {
-            // The add button is only revealed while the field row is hovered. Under CI load
-            // the hover state can be lost (or never settled) before the click — re-hover the
-            // field row and wait again before giving up.
-            await this.page.locator(`[data-test="log-search-expand-${fieldName}-field-btn"]`).hover().catch(() => {});
-            await addBtn.waitFor({ state: 'visible', timeout: 10000 });
-        }
-        await addBtn.click();
+        await clickFieldRowAction(this.page, fieldName, `[data-test="log-search-index-list-add-${fieldName}-field-btn"]`);
         // The add operation commits when both (a) the toggle inverts to a remove
         // button in the sidebar, and (b) the field column header appears in the
         // logs table. Wait for either signal — both fire on success.
@@ -6144,9 +6134,7 @@ export class LogsPage {
     }
 
     async clickRemoveFieldFromTableButton(fieldName) {
-        const removeBtn = this.page.locator(`[data-test="log-search-index-list-remove-${fieldName}-field-btn"]`);
-        await removeBtn.waitFor({ state: 'visible', timeout: 5000 });
-        await removeBtn.click();
+        await clickFieldRowAction(this.page, fieldName, `[data-test="log-search-index-list-remove-${fieldName}-field-btn"]`);
         // Symmetric to add: the field column header disappears AND/OR the toggle
         // reverts to an add button. Wait on either DOM convergence.
         await Promise.any([
@@ -6817,6 +6805,19 @@ export class LogsPage {
         return await btn.click({ force: true });
     }
 
+    /** A Visualize panel load disables the picker trigger and can close the open menu, so retry until the label shows the pick. */
+    async pickRelativeTimeUntilApplied(suffix, label, timeout = 30000) {
+        const btn = this.page.locator(this.dateTimeButton);
+        const menu = this.page.locator('#date-time-menu');
+        const chip = this.page.locator(`[data-test="date-time-relative-${suffix}-btn"]`);
+        await expect(async () => {
+            if (!(await menu.isVisible())) await btn.click({ timeout: 5000 });
+            await chip.click({ timeout: 2000 });
+            await expect(btn).toContainText(label, { timeout: 2000 });
+        }).toPass({ timeout });
+        await this.closeDateTimePickerIfOpen();
+    }
+
     async selectRelative6Hours() {
         return await this.page.locator('[data-test="date-time-relative-6-h-btn"]').click();
     }
@@ -7129,18 +7130,12 @@ export class LogsPage {
      * // Returns: ['service-a', 'service-b', 'service-c']
      */
     async getFieldValuesText(fieldName) {
-        const valueElements = this.page.locator(`[data-test^="logs-search-subfield-add-${fieldName}-"]`);
-        const count = await valueElements.count();
-        const values = [];
-        for (let i = 0; i < count; i++) {
-            const text = await valueElements.nth(i).textContent();
-            if (text) {
-                // Extract just the value part (before any count indicator)
-                const cleanValue = text.trim().split(/\s+/)[0];
-                values.push(cleanValue);
-            }
-        }
-        return values;
+        // A middle-cut value shows "head…tail" and keeps the whole value in a screen-reader span.
+        return await this.page
+            .locator(`[data-test^="logs-search-subfield-add-${fieldName}-"] [data-test="field-values-panel-value-text"]`)
+            .evaluateAll((els) => els
+                .map((el) => (el.querySelector('.sr-only') ?? el).textContent.trim())
+                .filter(Boolean));
     }
 
     /**
@@ -10300,7 +10295,7 @@ export class LogsPage {
     }
 
     // ── Build tab: panel field list stream selectors ────────────────────────
-    // PanelFieldList (pageKey "build") owns these. Unlike the Visualize tab's
+    // DashboardFieldPanel (pageKey "build") owns these. Unlike the Visualize tab's
     // copy (pageKey "logs", read-only), both selects here are the user's own.
     // All locator work and every assertion lives here — specs call the semantic
     // methods only, matching the other Logs specs.
@@ -11551,6 +11546,15 @@ export class LogsPage {
         const count = Number.parseInt(raw, 10) || 0;
         testLogger.info(`Filter has ${count} condition(s) (via data-condition-count)`);
         return count;
+    }
+
+    // SQL OFF Build init resets customQuery before it writes the parsed filter, so a filter here means a Custom click sticks.
+    async expectBuildFilterConditionCount(count, timeout = 30000) {
+        const layout = this.page
+            .locator('[data-test="logs-build-query-page"] [data-test="dashboard-filter-layout"][data-condition-count]:visible')
+            .first();
+        await expect(layout).toHaveAttribute('data-condition-count', String(count), { timeout });
+        testLogger.info(`Build filter has ${count} condition(s)`);
     }
 
     /**
@@ -13480,6 +13484,10 @@ export class LogsPage {
         return this.page.locator(`[data-test-variant="${variant}"]`).first();
     }
 
+    async expectToastMessage(variant, message, timeout = 15000) {
+        await expect(this.toastByVariant(variant)).toHaveAttribute('data-test-message', message, { timeout });
+    }
+
     async openLogsWithParams(stream, params) {
         const orgId = getOrgIdentifier() || 'default';
         const query = new URLSearchParams({ org_identifier: orgId, stream_type: 'logs', stream, ...params });
@@ -13577,7 +13585,7 @@ export class LogsPage {
 
     /**
      * Live list of every POST `_search`/`_search_stream` sent from now on, optionally only those whose SQL names `stream`.
-     * Each entry: `{ type, searchType, histogram, size, sql, done }`, with the SQL decoded and whitespace-collapsed.
+     * Each entry: `{ type, searchType, histogram, size, sql, startTime, endTime, done }`, with the SQL decoded and whitespace-collapsed.
      */
     trackSearchRequests({ stream } = {}) {
         const sent = [];
@@ -13592,10 +13600,14 @@ export class LogsPage {
             if (req.method() !== 'POST' || !/\/_search(_stream)?$/.test(url.pathname)) return;
             let sql = '';
             let size;
+            let startTime;
+            let endTime;
             try {
                 const body = JSON.parse(req.postData() || '{}');
                 const q = body.query && typeof body.query === 'object' ? body.query : body;
                 size = q.size;
+                startTime = q.start_time;
+                endTime = q.end_time;
                 sql = body.encoding === 'base64' ? decodeUrlSafeBase64(String(q.sql ?? '')) : String(q.sql ?? '');
             } catch {
                 /* non-JSON body */
@@ -13610,6 +13622,8 @@ export class LogsPage {
                 histogram: url.searchParams.get('is_ui_histogram') === 'true',
                 size,
                 sql,
+                startTime,
+                endTime,
             });
         });
         return sent;
@@ -13659,7 +13673,70 @@ export class LogsPage {
     }
 
     async clickVisualizeRefresh() {
-        await this.page.locator('[data-test="logs-search-bar-visualize-refresh-btn"]:visible').first().click();
+        await this.visualizeRunButton().click();
+    }
+
+    visualizeRunButton() {
+        return this.page.locator(`${this.visualizeRunButtonSelector}:visible`).first();
+    }
+
+    async expectVisualizeRunPending(pending, timeout = 15000) {
+        const button = this.visualizeRunButton();
+        if (pending) await expect(button).toHaveAttribute('data-run-pending', 'true', { timeout });
+        else await expect(button).not.toHaveAttribute('data-run-pending', 'true', { timeout });
+    }
+
+    parseStreamedHits(body) {
+        return body
+            .split('\n')
+            .filter((line) => line.startsWith('data: '))
+            .flatMap((line) => {
+                try {
+                    const event = JSON.parse(line.slice(6));
+                    return event?.hits ?? event?.results?.hits ?? [];
+                } catch {
+                    return [];
+                }
+            });
+    }
+
+    // A bucket can arrive in several partial events with a running count, so each bucket keeps its largest count.
+    histogramTotalFromStream(body) {
+        const byBucket = new Map();
+        for (const hit of this.parseStreamedHits(body)) {
+            if (hit.zo_sql_num === undefined) continue;
+            const key = String(hit.zo_sql_key);
+            byBucket.set(key, Math.max(byBucket.get(key) ?? 0, Number(hit.zo_sql_num)));
+        }
+        return [...byBucket.values()].reduce((sum, n) => sum + n, 0);
+    }
+
+    isHistogramUrl(url) {
+        return url.searchParams.get('is_ui_histogram') === 'true';
+    }
+
+    async runQueryWithShortcut() {
+        await this.page.locator(this.queryEditor).click();
+        await this.page.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
+    }
+
+    async expectHistogramDrawn() {
+        await expect(this.getBarChart()).toBeVisible({ timeout: 30000 });
+        await expect(this.page.locator(this.noDataHistogram)).toBeHidden();
+    }
+
+    // Only the one-shot download search asks for exactly `size` rows; the grid uses the streaming endpoint.
+    async answerCustomDownloadAsPartial(reason, size) {
+        let answered = 0;
+        await this.page.route((url) => url.pathname.endsWith('/_search'), async (route) => {
+            const request = route.request();
+            if (request.method() !== 'POST' || request.postDataJSON()?.query?.size !== size) return route.continue();
+            const response = await route.fetch();
+            const json = await response.json();
+            answered += 1;
+            await route.fulfill({ response, json: { ...json, is_partial: true, function_error: [reason] } });
+        });
+        return () => answered;
     }
 
     drillDownNoDimensionsState() {
@@ -14168,7 +14245,7 @@ export class LogsPage {
         return this.page.locator(this.logsSearchResultLogsTable);
     }
 
-    /** Refreshes and waits for the results table to render. */
+    /** Refreshes, waits for the results table to render and returns this click's results-search response. */
     async runSearchAndWaitForResults(timeout = 30000) {
         // The button reads Run before the load-time search starts, so first wait for that search to have produced a state.
         await expect(this.page.locator(this.searchSettledStates).first()).toBeVisible({ timeout });
@@ -14191,6 +14268,7 @@ export class LogsPage {
         }
         await this.waitForRunQueryButton(timeout);
         await expect(this.resultsTable()).toBeVisible({ timeout });
+        return response;
     }
 
     /** Body cells of one column in the results table. */
@@ -14508,9 +14586,9 @@ export class LogsPage {
         await this.expectSuggestWidgetVisible();
     }
 
-    /** Field-value row (label) in the expanded field list, matched by visible text. */
+    /** Field-value row in the expanded field list, matched by its value text. */
     fieldValueRow(field, text) {
-        return this.page.locator(`label${this.fieldValueLabelPrefix(field)}`).filter({ hasText: text });
+        return this.page.locator(this.fieldValueLabelPrefix(field)).filter({ hasText: text });
     }
 
     /** Checkbox inside the field-value row matched by text. */
@@ -14663,6 +14741,293 @@ export class LogsPage {
             } catch { /* non-JSON body */ }
         });
         return seen;
+    }
+
+    async openMoreOptionsAndReadDownloadLabel() {
+        await this.clickMoreOptionsButton();
+        const trigger = this.page.locator(this.downloadSubmenuTrigger).first();
+        await trigger.waitFor({ state: 'visible', timeout: 10000 });
+        return (await trigger.innerText()).replace(/\s+/g, ' ').trim();
+    }
+
+    // Call with More options already open.
+    async downloadCurrentPageCsvBytes() {
+        await this.hoverDownloadResults();
+        const [download] = await Promise.all([this.page.waitForEvent('download', { timeout: 30000 }), this.clickDownloadCsv()]);
+        return fs.readFileSync(await download.path());
+    }
+
+    /** Serves the streams list with these data bounds for `stream`, since stream stats lag ingest by ZO_CALCULATE_STATS_INTERVAL. */
+    async routeStreamDocTimeRange(stream, docTimeMinUs, docTimeMaxUs) {
+        await this.page.route(/\/api\/[^/]+\/streams(\?|$)/, async (route) => {
+            if (route.request().method() !== 'GET') return route.continue();
+            const response = await route.fetch();
+            const body = await response.json().catch(() => null);
+            if (!body || !Array.isArray(body.list)) return route.fulfill({ response });
+            for (const entry of body.list) {
+                if (entry.name === stream) entry.stats = { ...(entry.stats || {}), doc_time_min: docTimeMinUs, doc_time_max: docTimeMaxUs };
+            }
+            return route.fulfill({ response, json: body });
+        });
+    }
+
+    async clickJumpToLatestData() {
+        const card = this.page.locator('[data-test="logs-no-events-jump-to-data-card"]');
+        await card.waitFor({ state: 'visible', timeout: 30000 });
+        await card.click();
+    }
+
+    logsUrlTimeParams() {
+        const params = new URL(this.page.url()).searchParams;
+        return { period: params.get('period'), from: params.get('from'), to: params.get('to') };
+    }
+
+    async openShortLink(id) {
+        const orgId = getOrgIdentifier() || 'default';
+        await this.page.goto(`${process.env.ZO_BASE_URL}/web/short/${id}?org_identifier=${orgId}`);
+    }
+
+    /** Turns SQL mode on from the utilities menu, as a user does while Drill down is open. */
+    async turnOnSqlModeFromMenu() {
+        await this.page.locator(this.utilitiesMenuButton).click();
+        await this.page.locator('[data-test="logs-search-bar-menu-sql-mode-toggle-btn"]').click();
+        await this.page.keyboard.press('Escape');
+    }
+
+    drillDownSqlModeMessage() {
+        return this.page.locator('[data-test="logs-drill-down-sql-mode-text"]');
+    }
+
+    drillDownTurnOffSqlModeButton() {
+        return this.drillDownSqlModeMessage().locator('[data-test="o2-empty-state-action-turn-off-sql-mode"]');
+    }
+
+    /** Sets the user's display timezone before the app boots; call before the first navigation. */
+    async setUserTimezoneBeforeLoad(zone) {
+        await this.page.addInitScript((tz) => window.localStorage.setItem('timezone', tz), zone);
+    }
+
+    // Visualize keeps a hidden second copy of the panel, whose No Data state must not count.
+    async expectShownVisualizeChartRendered(timeout = 45000) {
+        await expect(this.page.locator(this.renderedChartIndicator).first()).toBeVisible({ timeout });
+        await expect(this.page.locator(`${this.noDataMessage}:visible`)).toHaveCount(0, { timeout: 15000 });
+    }
+
+    async selectBuildChartType(chartType) {
+        const option = this.page.locator(`[data-test="logs-build-query-page"] [data-test="selected-chart-${chartType}-item"]`);
+        await option.waitFor({ state: 'visible', timeout: 15000 });
+        await option.click();
+        await expect(option).toHaveAttribute('data-selected', 'true');
+    }
+
+    // Visualize keeps a hidden second copy of the panel editor, so only the shown button counts.
+    visibleAddToDashboardButton() {
+        return this.page.locator('[data-test="panel-editor-add-to-dashboard-btn"]:visible').first();
+    }
+
+    async openSavedViewsMenuFilteredTo(viewName) {
+        await this.clickSavedViewsExpand();
+        await this.clickSavedViewSearchInput();
+        await this.fillSavedViewSearchInput(viewName);
+    }
+
+    savedViewFavoriteButton(viewId) {
+        return this.page.locator(`[data-test="logs-search-bar-menu-saved-views-favorite-${viewId}"]`);
+    }
+
+    async readFunctionErrorPanelText() {
+        const panel = this.page.locator('[data-test="log-search-result-function-error"]').first();
+        await panel.waitFor({ state: 'visible', timeout: 30000 });
+        await panel.locator('[data-test="table-row-expand-menu"]').click();
+        const body = panel.locator('pre');
+        await body.waitFor({ state: 'visible', timeout: 10000 });
+        return await body.innerText();
+    }
+
+    async openCreateAlertFromLogs() {
+        await this.clickMoreOptionsButton();
+        await this.page.locator('[data-test="logs-create-alert-btn"]').first().click();
+        await this.page.waitForURL(/\/alerts\/add\?.*prefill=logs/, { timeout: 30000 });
+    }
+
+    alertPrefillWarning(key) {
+        return this.page.locator(`[data-test="add-alert-prefill-warning-${key}"]`);
+    }
+
+    /** The rendered value of `key` in the first expanded result row's JSON view, and whether it is drawn as a real null. */
+    async getExpandedRowJsonValue(key) {
+        const entry = this.page.locator(`${this.logsSearchResultLogsTable} [data-test="log-expand-detail-key-${key}"]`).first();
+        await entry.waitFor({ state: 'visible', timeout: 15000 });
+        return await entry.evaluate((el) => {
+            const value = el.querySelector('.log-key')?.nextElementSibling?.nextElementSibling;
+            return { text: (value?.textContent ?? '').replace(/\s+/g, ''), isNull: Boolean(value?.querySelector('.log-null')) };
+        });
+    }
+
+    /** The SVG markup of a field-list row's type icon; equal markup means the same type icon. */
+    async getFieldTypeIconMarkup(field) {
+        const label = this.page.locator(`[data-test="logs-field-list-item-${field}"]`).first();
+        await label.waitFor({ state: 'visible', timeout: 15000 });
+        return await label.locator('svg').first().evaluate((svg) => svg.innerHTML);
+    }
+
+    fieldListGroupHeader(name) {
+        return this.page.locator(`[data-test="o-field-list-group-${name}"]`);
+    }
+
+    /** The open stream picker's listbox, found by role so a missing role fails. */
+    streamPickerListbox() {
+        return this.getStreamPickerPopover().getByRole('listbox');
+    }
+
+    streamPickerOptionByRole(streamName) {
+        return this.streamPickerListbox().getByRole('option', { name: streamName, exact: true });
+    }
+
+    /** Ticks a stream's checkbox cell, which adds it to the selection and keeps the picker open. */
+    async tickStreamPickerOption(streamName) {
+        await this.page
+            .locator(`${this.indexDropDownPopover} [data-test="log-search-index-list-select-stream-option"][data-test-value="${streamName}"] [data-select-checkbox-cell]`)
+            .click();
+    }
+
+    dateTimeGateMessage() {
+        return this.page.locator('[data-test="date-time-gate-message"]');
+    }
+
+    dateTimeStartInputByLabel() {
+        return this.page.getByLabel('Start time', { exact: true });
+    }
+
+    dateTimeEndInputByLabel() {
+        return this.page.getByLabel('End time', { exact: true });
+    }
+
+    /** The picker's Start time input, reached by data-test so the check does not depend on its label. */
+    dateTimeStartInput() {
+        return this.page.locator('[data-test="datetime-start-time"] input').first();
+    }
+
+    async getDateTimeButtonText() {
+        return (await this.page.locator('[data-test="date-time-btn"]').innerText()).replace(/\s+/g, ' ').trim();
+    }
+
+    async openAbsoluteTimePicker() {
+        await this.clickDateTimeButton();
+        await this.clickAbsoluteTimeTab();
+        await this.dateTimeStartInput().waitFor({ state: 'visible', timeout: 10000 });
+    }
+
+    /** Sets the browser's remembered Auto Run toggle for the next page load. */
+    async setAutoRunBeforeLoad(enabled) {
+        await this.page.addInitScript((value) => localStorage.setItem('oo_toggle_auto_run', value), String(enabled));
+    }
+
+    /** Opens Logs on `stream` with the filter builder as query input; `queryText` seeds its chips. Returns the builder. */
+    async openLogsInFilterBuilder(stream, { queryText, period = '1h' } = {}) {
+        await this.openLogsWithParams(stream, {
+            period,
+            sql_mode: 'false',
+            quick_mode: 'false',
+            ...(queryText ? { query: Buffer.from(queryText, 'utf8').toString('base64') } : {}),
+        });
+        const builder = new FilterBuilderDriver(this.page, 'logs-search-bar-filter-builder-bar');
+        await expect(builder.barInput).toBeVisible({ timeout: 30000 });
+        return builder;
+    }
+
+    /** Filter mode shows the chip bar, so the query editor is opened in SQL mode; it stays while focused as the text changes. */
+    async openLogsInQueryEditor(stream, period = '1h') {
+        await this.openLogsWithSqlQuery(stream, `SELECT * FROM "${stream}"`, period);
+    }
+
+    /** Runs the query and returns this run's hit count, failing unless its results search is answered 200. */
+    async runQueryAndReadHitsCount() {
+        const response = await this.runSearchAndWaitForResults(60000);
+        expect(response.status(), 'the results search must succeed').toBe(200);
+        return this.getResultHitsCount();
+    }
+
+    /** Clicks the query editor's text, the way a user focuses it. */
+    async clickQueryEditorLines() {
+        await this.page.locator(this.queryEditorViewLines).click();
+    }
+
+    /** Returns a live list of the decoded SQL of every results search from now on; histogram and page-count searches are left out. */
+    trackResultSearchSql() {
+        const seen = [];
+        this.page.on('request', (req) => {
+            const url = req.url();
+            if (req.method() !== 'POST' || !/\/_search(_stream)?\?/.test(url) || url.includes('is_ui_histogram')) return;
+            try {
+                const body = JSON.parse(req.postData() || '{}');
+                const query = body.query && typeof body.query === 'object' ? body.query : body;
+                if (query.size === 0) return;
+                const sql = decodeSql(body);
+                if (sql && !/histogram\(/i.test(sql)) seen.push(sql);
+            } catch { /* non-JSON body */ }
+        });
+        return seen;
+    }
+
+    /** Full text of the open editor suggest menu, status rows such as the values cap included. */
+    async getSuggestWidgetText() {
+        const widget = this.page.locator(this.suggestWidgetVisible);
+        if (!(await widget.isVisible().catch(() => false))) return '';
+        return (await widget.locator('.monaco-list-row').allInnerTexts()).join('\n');
+    }
+
+    recentSearchesFocusDropdown() {
+        return this.page.locator('[data-test="recent-searches-focus-dropdown"]');
+    }
+
+    async getRecentFocusRowTimes() {
+        const rows = this.recentSearchesFocusDropdown().locator('[data-test^="recent-searches-row-"]');
+        await expect(rows.first()).toBeVisible({ timeout: 15000 });
+        return rows.evaluateAll((els) => els.map((el) => (el.innerText || '').trim().split('\n').pop().trim()));
+    }
+
+    /** Opens a field's values in the sidebar and clicks one; in SQL mode that writes it into the WHERE clause. */
+    async includeSidebarFieldValue(field, value) {
+        const expand = this.page.locator(`[data-test="log-search-expand-${field}-field-btn"]`).first();
+        await expand.scrollIntoViewIfNeeded();
+        await expand.click();
+        const row = this.page.locator(`[data-test="logs-search-subfield-add-${field}-${value}"]`).first();
+        await row.waitFor({ state: 'visible', timeout: 30000 });
+        await row.click();
+    }
+
+    async isRunQueryPending() {
+        return (await this.page.locator(this.runQueryButton).first().getAttribute('data-run-pending')) === 'true';
+    }
+
+    // Monaco bumps the version on every setValue, even an unchanged one, so it shows a write has landed.
+    async getQueryEditorVersionId() {
+        return this.page.evaluate((selector) => {
+            const host = document.querySelector(selector);
+            const ed = (window.monaco?.editor?.getEditors?.() ?? []).find((e) => host?.contains(e.getDomNode?.()));
+            return ed?.getModel()?.getVersionId() ?? -1;
+        }, this.queryEditor);
+    }
+
+    // A reopen can be gone again by the next read, so every appearance is counted as it happens.
+    async startCountingRecentSearchesDropdownShows() {
+        await this.page.evaluate(() => {
+            window.__e2eRecentsShows = 0;
+            let shown = false;
+            const check = () => {
+                const el = document.querySelector('[data-test="recent-searches-focus-dropdown"]');
+                const now = Boolean(el?.checkVisibility?.());
+                if (now && !shown) window.__e2eRecentsShows += 1;
+                shown = now;
+            };
+            check();
+            new MutationObserver(check).observe(document.body, { childList: true, subtree: true, attributes: true });
+        });
+    }
+
+    async recentSearchesDropdownShowCount() {
+        return this.page.evaluate(() => window.__e2eRecentsShows);
     }
 
 }

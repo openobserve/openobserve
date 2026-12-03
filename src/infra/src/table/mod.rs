@@ -21,9 +21,17 @@ use sea_orm_migration::{MigratorTrait, SchemaManager};
 
 use crate::{db::get_orm_client_ddl, dist_lock};
 
+pub mod ai_actions;
+pub mod ai_approvals;
+pub mod ai_chat_feedback;
 pub mod ai_chat_sessions;
 pub mod ai_chat_shares;
 pub mod ai_chat_turns;
+pub mod ai_chat_user_versions;
+pub mod ai_factory_jobs;
+pub mod ai_grants;
+pub mod ai_memory;
+pub mod ai_turn_marks;
 pub mod alert_acks;
 pub mod alert_calibration;
 pub mod alert_composites;
@@ -35,11 +43,19 @@ mod alert_slack_postgres_tests;
 pub mod alert_states;
 pub mod alerts;
 pub mod anomaly_detection;
+pub mod autoresolve;
+pub mod autoresolve_corrections;
+pub mod autoresolve_run_connections;
+pub mod autoresolve_runs;
+pub mod autoresolve_steps;
+#[cfg(test)]
+mod autoresolve_test_support;
 pub mod backfill_jobs;
 pub mod cipher;
 pub mod compactor_manual_jobs;
 #[cfg(test)]
 mod composite_alerts_contract_tests;
+pub mod credential_values;
 pub mod dashboards;
 pub mod destinations;
 pub mod distinct_values;
@@ -66,7 +82,6 @@ pub mod incident_membership;
 pub mod kv_store;
 pub mod llm_eval;
 pub mod llm_prompts;
-pub mod llm_secrets;
 mod migration;
 pub mod model_pricing;
 pub mod oncall_chat_messages;
@@ -88,6 +103,9 @@ pub mod org_cleanup_tasks;
 pub mod org_domain_ownership;
 pub mod org_domain_requests;
 pub mod org_ingestion_tokens;
+pub mod org_secret_consumers;
+pub mod org_secret_values;
+pub mod org_secrets;
 pub mod org_storage_providers;
 pub mod org_telephony;
 pub mod org_users;
@@ -106,6 +124,14 @@ pub mod score_configs;
 pub mod scorers;
 pub mod search_job;
 pub mod search_queue;
+pub mod secret_aliases;
+pub mod secret_backend_identities;
+pub mod secret_backends;
+pub mod secret_consumer_auth;
+pub mod secret_dependencies;
+pub mod secret_identity_jobs;
+pub mod secret_refs;
+pub mod secret_store_job_markers;
 pub mod service_identity_rules;
 pub mod service_name_aliases;
 pub mod service_streams;
@@ -129,10 +155,13 @@ pub mod slo_backfill_jobs;
 pub mod slo_budget;
 pub mod slos;
 pub mod source_maps;
+pub mod sso_write_guard;
+pub mod status_page_domains;
 pub mod status_pages;
 pub mod super_cluster_oncall;
 pub mod synthetics_agents;
 pub mod synthetics_checks;
+pub mod synthetics_env_retired;
 pub mod synthetics_environments;
 pub mod synthetics_jobs;
 pub mod synthetics_locations;
@@ -183,6 +212,7 @@ async fn run_migrations(client: &DatabaseConnection) -> Result<(), anyhow::Error
     // Reading the history fails on the draft migrations' missing files, so forget them first.
     migration::forget_draft_migrations(client).await?;
     migration::forget_renamed_migrations(client).await?;
+    migration::forget_renamed_ai_migrations(client).await?;
     check_migration_history(client).await?;
     // This is a hack to fix the failing alerts migration
     // For postgres, we need to run the migration that populates the alerts table first.
@@ -246,6 +276,9 @@ pub async fn create_user_tables() -> Result<(), anyhow::Error> {
     org_users::create_table().await?;
     user_password_history::create_table().await?;
     user_auth_state::create_table().await?;
+    // Removing a user or a membership deletes the user's AI memory in the same transaction.
+    migration::create_ai_memory_tables(get_orm_client_ddl().await).await?;
+    sessions::create_table().await?;
 
     Ok(())
 }
@@ -328,6 +361,11 @@ pub(crate) fn convert_failing_on_unreadable<M, T, E: std::fmt::Display>(
         .collect()
 }
 
+/// `value` cut to `max_chars` characters, so a row never fails a Postgres/MySQL column width.
+pub(crate) fn fit(value: &str, max_chars: usize) -> String {
+    value.chars().take(max_chars).collect()
+}
+
 #[macro_export]
 macro_rules! orm_err {
     ($e:expr) => {
@@ -342,6 +380,12 @@ mod tests {
     use sea_orm::{ConnectionTrait, Database, Statement};
 
     use super::*;
+
+    #[test]
+    fn fit_cuts_on_characters_not_bytes() {
+        assert_eq!(fit("héllo", 2), "hé");
+        assert_eq!(fit("ok", 64), "ok");
+    }
 
     #[tokio::test]
     async fn test_check_migration_history_allows_a_fresh_database() {

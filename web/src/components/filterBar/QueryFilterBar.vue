@@ -112,6 +112,7 @@ const editor = useFilterBarEditor({
   t,
   commit: commitTree,
   submit: () => emit("submit"),
+  enterCommit: () => emit("enter-commit"),
 });
 
 const history = useFilterBarHistory(toRef(props, "modelValue"), commitTree);
@@ -132,6 +133,7 @@ const {
   autoHighlight,
   searchPlaceholder,
   valuesLoading,
+  valuesCappedToHours,
   targetGroup,
   nextConnector,
   atConditionLimit,
@@ -229,7 +231,10 @@ const emptyText = computed(() => {
   }
   if (step.value === "value") {
     if (valueHint.value) return valueHint.value;
-    return valuesLoading.value ? undefined : t("filterBar.noValues");
+    if (valuesLoading.value) return undefined;
+    return valuesCappedToHours.value !== null
+      ? t("filterBar.noCappedValues", { hours: valuesCappedToHours.value })
+      : t("filterBar.noValues");
   }
   return t("filterBar.noOperators");
 });
@@ -478,6 +483,12 @@ function clearAll() {
 }
 
 // A vertical caret holds a line of its own, so Escape gives that line back instead of leaving it empty.
+// Ctrl/Cmd+Enter is the page's run key, so it also commits typed text and leaves the run, and its report, to the page.
+function onApply(event: KeyboardEvent) {
+  if (event.metaKey || event.ctrlKey) editor.commitForRun();
+  else editor.applyValues();
+}
+
 function onEscape() {
   // Escape out of a chip part's list returns to that part, after the field has put focus on its caret.
   const part = editingId.value ? editAnchor.value : null;
@@ -602,7 +613,7 @@ const draftOperator = computed(() => {
     @update:model-value="editor.onTextChange"
     @select="editor.select"
     @enter="editor.onEnter"
-    @apply="editor.commitForRun"
+    @apply="onApply"
     @separator="editor.onSeparator"
     @backspace-empty="editor.onBackspace"
     @delete-empty="editor.onDelete"
@@ -679,7 +690,11 @@ const draftOperator = computed(() => {
                   ref="draftRef"
                   :field="draftField"
                   :operator="draftOperator"
-                  :value="newDraft.values.length ? raw(newDraft.values.join(', ')) : undefined"
+                  :value="
+                    newDraft.values.length
+                      ? raw(newDraft.values.map((v) => v || t('filterBar.emptyValue')).join(', '))
+                      : undefined
+                  "
                   :active-part="step"
                   :editable="false"
                   :data-test="`${dataTest}-draft`"
@@ -742,7 +757,11 @@ const draftOperator = computed(() => {
             ref="draftRef"
             :field="draftField"
             :operator="draftOperator"
-            :value="newDraft.values.length ? raw(newDraft.values.join(', ')) : undefined"
+            :value="
+              newDraft.values.length
+                ? raw(newDraft.values.map((v) => v || t('filterBar.emptyValue')).join(', '))
+                : undefined
+            "
             :active-part="step"
             :editable="false"
             :data-test="`${dataTest}-draft`"

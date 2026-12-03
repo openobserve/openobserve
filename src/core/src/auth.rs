@@ -33,15 +33,12 @@ use lru::LruCache;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 #[cfg(feature = "enterprise")]
-use {
-    crate::users::get_user, db::user::is_root_user, jsonwebtoken::TokenData,
-    o2_dex::service::auth::get_dex_jwks, o2_openfga::meta::mapping::OFGA_MODELS, serde_json::Value,
-    std::str::FromStr,
-};
+use {crate::users::get_user, db::user::is_root_user, o2_openfga::meta::mapping::OFGA_MODELS};
 
 pub const V2_API_PREFIX: &str = "v2";
 /// Modules routed as `/v2/{org_id}/{module}`; any other path names its org in the first segment.
-pub const V2_ORG_MODULES: [&str; 11] = [
+pub const V2_ORG_MODULES: [&str; 13] = [
+    "ai",
     "alerts",
     "alert_leases",
     "folders",
@@ -53,8 +50,11 @@ pub const V2_ORG_MODULES: [&str; 11] = [
     "alert_calibration",
     "fleets",
     "autoobserve",
+    "autoresolve",
 ];
 pub const SESSION_AUTH_MARKER: &str = "Session::";
+/// The assistant forwards a native session as `Bearer o2sess_<id>`: o2-ai rewrites other schemes.
+pub const NATIVE_SESSION_BEARER_PREFIX: &str = "o2sess_";
 const PASSWORD_HASH_CACHE_CAPACITY: NonZeroUsize = NonZeroUsize::new(10_000).unwrap();
 
 // Every login attempt inserts, so it must stay bounded, and it must never key by the plaintext.
@@ -63,7 +63,9 @@ static PASSWORD_HASH: LazyLock<Mutex<LruCache<String, String>>> =
 
 #[cfg(feature = "enterprise")]
 pub async fn get_user_email_from_auth_str(auth_str: &str) -> Option<String> {
-    if auth_str.starts_with("Basic") {
+    if let Some((_, email)) = native_session(auth_str) {
+        Some(email.to_string())
+    } else if auth_str.starts_with("Basic") {
         let decoded = config::utils::base64::decode(auth_str.strip_prefix("Basic")?.trim()).ok()?;
         get_user_details(decoded).map(|value| value.0)
     } else if auth_str.starts_with("Bearer") {
@@ -81,6 +83,20 @@ pub async fn get_user_email_from_auth_str(auth_str: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+/// The user a credential the server verified names: a native session or a valid Dex token. A
+/// Basic or `auth_ext` credential is not checked here, so it names nobody.
+#[cfg(any(feature = "enterprise", test))]
+pub async fn verified_user_email_from_auth_str(auth_str: &str) -> Option<String> {
+    if let Some((_, email)) = native_session(auth_str) {
+        return Some(email.to_string());
+    }
+    #[cfg(feature = "enterprise")]
+    if auth_str.starts_with("Bearer") {
+        return common::utils::jwt::get_user_name_from_token(auth_str).await;
+    }
+    None
 }
 
 pub fn get_user_details(decoded: impl AsRef<[u8]>) -> Option<(String, String)> {
@@ -511,26 +527,7 @@ where
 
     #[cfg(not(feature = "enterprise"))]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let cookies = extract_cookies_from_headers(&parts.headers);
-        let auth_str = if let Some(cookie) = cookies.get("auth_tokens") {
-            let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
-            let auth_tokens: AuthTokens =
-                json::from_str(std::str::from_utf8(&val).unwrap_or_default()).unwrap_or_default();
-            let access_token = auth_tokens.access_token;
-            if access_token.starts_with("Basic") || access_token.starts_with("Bearer") {
-                access_token
-            } else {
-                format!("Bearer {access_token}")
-            }
-        } else if let Some(auth_header) = parts.headers.get("Authorization") {
-            if let Ok(auth_str) = auth_header.to_str() {
-                reject_forged_session_marker(auth_str.to_owned())
-            } else {
-                "".to_string()
-            }
-        } else {
-            "".to_string()
-        };
+        let auth_str = extract_auth_str_from_headers(&parts.headers).await;
 
         // if let Some(auth_header) = parts.headers.get("Authorization") {
         if !auth_str.is_empty() {
@@ -606,6 +603,13 @@ fn opamp_extractor(
     })
 }
 
+fn auth_tokens_access_token(cookie: &str) -> String {
+    let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
+    let auth_tokens: AuthTokens =
+        json::from_str(std::str::from_utf8(&val).unwrap_or_default()).unwrap_or_default();
+    auth_tokens.access_token
+}
+
 fn extract_cookies_from_headers(headers: &HeaderMap) -> HashMap<&str, &str> {
     // Check cookies
     let cookies = headers
@@ -625,14 +629,10 @@ fn extract_cookies_from_headers(headers: &HeaderMap) -> HashMap<&str, &str> {
     cookie_map
 }
 
-#[cfg(feature = "enterprise")]
 pub async fn extract_auth_str_from_headers(headers: &HeaderMap) -> String {
     let cookies = extract_cookies_from_headers(headers);
     if let Some(cookie) = cookies.get("auth_tokens") {
-        let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
-        let auth_tokens: AuthTokens =
-            json::from_str(std::str::from_utf8(&val).unwrap_or_default()).unwrap_or_default();
-        let access_token = auth_tokens.access_token;
+        let access_token = auth_tokens_access_token(cookie);
         if access_token.is_empty() {
             // If cookie was set but access token is still empty
             // we check auth_ext cookie to get the token.
@@ -648,25 +648,7 @@ pub async fn extract_auth_str_from_headers(headers: &HeaderMap) -> String {
         } else if access_token.starts_with("Basic") || access_token.starts_with("Bearer") {
             access_token
         } else if let Some(session_key) = access_token.strip_prefix("session ") {
-            let session_key = session_key.to_string();
-            match crate::db::session::get(&session_key).await {
-                Ok(token) => {
-                    log::debug!("Session '{}' resolved to token", session_key);
-                    // Check if token already has auth prefix
-                    if token.starts_with("Basic ") || token.starts_with("Bearer ") {
-                        // Add session marker prefix to bypass allow_static_token check
-                        // Format: "Session::<session_id>::<actual_token>"
-                        format!("Session::{}::{}", session_key, token)
-                    } else {
-                        // Plain JWT token from Dex/OAuth, needs Bearer prefix
-                        format!("Bearer {}", token)
-                    }
-                }
-                Err(e) => {
-                    log::error!("Failed to resolve session '{}': {}", session_key, e);
-                    access_token
-                }
-            }
+            resolve_session(session_key).await
         } else {
             format!("Bearer {access_token}")
         }
@@ -674,56 +656,78 @@ pub async fn extract_auth_str_from_headers(headers: &HeaderMap) -> String {
         let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
         reject_forged_session_marker(std::str::from_utf8(&val).unwrap_or_default().to_string())
     } else if let Some(auth_header) = headers.get("Authorization") {
-        if let Ok(auth_str) = auth_header.to_str() {
-            // Log auth type without exposing sensitive tokens
-            let auth_type = if auth_str.starts_with("Basic ") {
-                "Basic"
-            } else if auth_str.starts_with("Bearer ") {
-                "Bearer"
-            } else if auth_str.starts_with("session ") {
-                "session"
+        let Ok(auth_str) = auth_header.to_str() else {
+            return String::new();
+        };
+        if let Some(session_key) = auth_str.strip_prefix("session ") {
+            resolve_session(session_key).await
+        } else if let Some(session_key) = auth_str
+            .strip_prefix("Bearer ")
+            .and_then(|token| token.strip_prefix(NATIVE_SESSION_BEARER_PREFIX))
+        {
+            // The forwarded bearer stands for a native session only, never a Dex or assumed one.
+            let resolved = resolve_session(session_key).await;
+            if native_session(&resolved).is_some() {
+                resolved
             } else {
-                "Other"
-            };
-            log::debug!(
-                "Authorization header (extract_auth_str_from_parts): type='{}', len={}",
-                auth_type,
-                auth_str.len()
-            );
-            // Handle session tokens from Authorization header
-            if auth_str.starts_with("session ") {
-                let session_key = auth_str.strip_prefix("session ").unwrap().to_string();
-                match crate::db::session::get(&session_key).await {
-                    Ok(token) => {
-                        log::debug!("Session '{}' resolved to token from header", session_key);
-                        // Check if token already has auth prefix
-                        if token.starts_with("Basic ") || token.starts_with("Bearer ") {
-                            // Add session marker prefix to bypass allow_static_token check
-                            // Format: "Session::<session_id>::<actual_token>"
-                            format!("Session::{}::{}", session_key, token)
-                        } else {
-                            // Plain JWT token from Dex/OAuth, needs Bearer prefix
-                            format!("Bearer {}", token)
-                        }
-                    }
-                    Err(e) => {
-                        log::error!(
-                            "Failed to resolve session '{}' from header: {}",
-                            session_key,
-                            e
-                        );
-                        auth_str.to_owned()
-                    }
-                }
-            } else {
-                reject_forged_session_marker(auth_str.to_owned())
+                String::new()
             }
         } else {
-            "".to_string()
+            reject_forged_session_marker(auth_str.to_owned())
         }
     } else {
-        "".to_string()
+        String::new()
     }
+}
+
+/// What a request's credentials resolve to, rewritten so the assistant service can carry it back.
+pub async fn forwardable_auth_from_headers(headers: &HeaderMap) -> String {
+    let auth = extract_auth_str_from_headers(headers).await;
+    match native_session(&auth) {
+        Some((session_id, _)) => format!("Bearer {NATIVE_SESSION_BEARER_PREFIX}{session_id}"),
+        None => auth,
+    }
+}
+
+/// The `Basic` credential a pre-session browser cookie still carries, if any.
+pub fn legacy_basic_cookie(headers: &HeaderMap) -> Option<String> {
+    let cookies = extract_cookies_from_headers(headers);
+    let access_token = auth_tokens_access_token(cookies.get("auth_tokens")?);
+    access_token.starts_with("Basic ").then_some(access_token)
+}
+
+/// The id a browser's `auth_tokens` cookie names, whatever kind of session it is.
+pub fn cookie_session_id(headers: &HeaderMap) -> Option<String> {
+    let cookies = extract_cookies_from_headers(headers);
+    auth_tokens_access_token(cookies.get("auth_tokens")?)
+        .strip_prefix("session ")
+        .map(str::to_string)
+}
+
+/// Turns a session id into the credential the validator checks; empty when no live row holds it.
+pub async fn resolve_session(session_id: &str) -> String {
+    match crate::db::session::get(session_id).await {
+        Ok(token)
+            if token.starts_with("Basic ")
+                || token.starts_with("Bearer ")
+                || token.starts_with(crate::session::NATIVE_SESSION_PREFIX) =>
+        {
+            // The marker keeps a session's token apart from the same token sent by a client.
+            format!("{SESSION_AUTH_MARKER}{session_id}::{token}")
+        }
+        Ok(token) => format!("Bearer {token}"),
+        Err(e) => {
+            log::debug!("Failed to resolve session '{session_id}': {e}");
+            String::new()
+        }
+    }
+}
+
+/// The session id and email of a server-resolved native session credential.
+pub fn native_session(auth: &str) -> Option<(&str, &str)> {
+    let (session_id, token) = auth.strip_prefix(SESSION_AUTH_MARKER)?.split_once("::")?;
+    let email = token.strip_prefix(crate::session::NATIVE_SESSION_PREFIX)?;
+    Some((session_id, email))
 }
 
 /// Constructs the login URL with the provided parameters.
@@ -885,21 +889,30 @@ pub async fn check_folder_write_permissions(
 pub async fn extract_auth_expiry_and_user_id(
     parts: &Parts,
 ) -> (Option<chrono::DateTime<chrono::Utc>>, Option<String>) {
-    let decode = async |token: &str| match decode_expiry(token).await {
-        Ok(token_data) => token_data
-            .claims
-            .get("exp")
-            .and_then(|exp| exp.as_i64())
-            .and_then(|exp_ts| chrono::DateTime::from_timestamp(exp_ts, 0)),
-        Err(e) => {
-            log::error!("Error verifying token: {e}");
-            None
-        }
-    };
+    let exchange_connector = &o2_dex::config::get_config().token_exchange_connector_id;
+    let purpose = common::utils::jwt::TokenPurpose::Request { exchange_connector };
+    let decode =
+        async |token: &str| match common::utils::jwt::verify_dex_token(token, purpose, true)
+            .await
+            .map(|(_, token_data)| token_data)
+        {
+            Ok(Some(token_data)) => token_data
+                .claims
+                .get("exp")
+                .and_then(|exp| exp.as_i64())
+                .and_then(|exp_ts| chrono::DateTime::from_timestamp(exp_ts, 0)),
+            Ok(None) => None,
+            Err(e) => {
+                log::error!("Error verifying token: {e}");
+                None
+            }
+        };
 
     let auth_str = extract_auth_str_from_headers(&parts.headers).await;
     if auth_str.is_empty() {
         return (None, None);
+    } else if let Some((_, email)) = native_session(&auth_str) {
+        return (None, Some(email.to_string()));
     } else if auth_str.starts_with("Basic") {
         let user_id = get_user_email_from_auth_str(&auth_str).await;
         return (None, user_id);
@@ -923,47 +936,6 @@ pub async fn extract_auth_expiry_and_user_id(
         return (exp, user_id);
     }
     (None, None)
-}
-
-#[cfg(feature = "enterprise")]
-async fn decode_expiry(token: &str) -> Result<TokenData<HashMap<String, Value>>, anyhow::Error> {
-    use infra::errors::JwtError;
-    use jsonwebtoken::{
-        Algorithm, DecodingKey, Validation, decode, decode_header,
-        jwk::{self, AlgorithmParameters},
-    };
-
-    let header = decode_header(token)?;
-    let kid = match header.kid {
-        Some(k) => k,
-        None => return Err(JwtError::MissingAttribute("`kid` header".to_owned()).into()),
-    };
-    let dex_jwks = get_dex_jwks().await;
-    let jwks: jwk::JwkSet = serde_json::from_str(&dex_jwks).unwrap();
-
-    if let Some(j) = jwks.find(&kid) {
-        match &j.algorithm {
-            AlgorithmParameters::RSA(rsa) => {
-                let decoding_key = DecodingKey::from_rsa_components(&rsa.n, &rsa.e).unwrap();
-
-                let mut validation = Validation::new(
-                    Algorithm::from_str(j.common.key_algorithm.unwrap().to_string().as_str())
-                        .unwrap(),
-                );
-                validation.validate_exp = true;
-                let aud = &o2_dex::config::get_config().client_id;
-                validation.set_audience(&[aud]);
-                Ok(decode::<HashMap<String, serde_json::Value>>(
-                    token,
-                    &decoding_key,
-                    &validation,
-                )?)
-            }
-            _ => Err(JwtError::ValidationFailed().into()),
-        }
-    } else {
-        Err(JwtError::KeyNotExists().into())
-    }
 }
 
 pub fn build_basic_auth_header(email: &str, token: &str) -> String {
@@ -1464,5 +1436,81 @@ mod tests {
             panic!("a cookie must never authenticate OpAMP");
         };
         assert_eq!(rejection.status_code, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn forwardable_auth_table() {
+        let live = config::utils::time::now_micros() + 3_600_000_000;
+        for (id, token) in [
+            ("fwd-native", "Native fwd@example.com"),
+            ("fwd-dex", "eyJdex.jwt.sig"),
+        ] {
+            crate::db::session::cache_session(id, token, live, config::utils::time::now_micros());
+        }
+        let cookie = |id: &str| {
+            let tokens = format!(r#"{{"access_token":"session {id}","refresh_token":""}}"#);
+            let value = format!("auth_tokens={}", config::utils::base64::encode(&tokens));
+            (http::header::COOKIE, value)
+        };
+        let header = |value: &str| (http::header::AUTHORIZATION, value.to_string());
+        let native = "Session::fwd-native::Native fwd@example.com";
+        let verified = Some("fwd@example.com");
+        // (request, what the validator sees, what the assistant service is handed, the verified
+        // user an audit names)
+        let cases = [
+            (
+                cookie("fwd-native"),
+                native,
+                "Bearer o2sess_fwd-native",
+                verified,
+            ),
+            (
+                header("Bearer o2sess_fwd-native"),
+                native,
+                "Bearer o2sess_fwd-native",
+                verified,
+            ),
+            (
+                header("session fwd-native"),
+                native,
+                "Bearer o2sess_fwd-native",
+                verified,
+            ),
+            (
+                cookie("fwd-dex"),
+                "Bearer eyJdex.jwt.sig",
+                "Bearer eyJdex.jwt.sig",
+                None,
+            ),
+            (header("Bearer o2sess_fwd-dex"), "", "", None),
+            (header("Bearer o2sess_fwd-gone"), "", "", None),
+            (
+                header("Basic dXNlcjpwdw=="),
+                "Basic dXNlcjpwdw==",
+                "Basic dXNlcjpwdw==",
+                None,
+            ),
+            (header(native), "", "", None),
+        ];
+        for ((name, value), extracted, forwarded, user) in cases {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, value.parse().unwrap());
+            assert_eq!(
+                extract_auth_str_from_headers(&headers).await,
+                extracted,
+                "{value}"
+            );
+            assert_eq!(
+                forwardable_auth_from_headers(&headers).await,
+                forwarded,
+                "{value}"
+            );
+            let auth = extract_auth_str_from_headers(&headers).await;
+            assert_eq!(
+                verified_user_email_from_auth_str(&auth).await.as_deref(),
+                user,
+                "{value}"
+            );
+        }
     }
 }

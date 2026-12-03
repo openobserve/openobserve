@@ -64,8 +64,7 @@ fn group_by_file_size(mut file_list: Vec<FileKey>, group_size: i64) -> Vec<Vec<F
     let mut current_size = 0;
     for file in file_list {
         if !current_group.is_empty() && current_size + file.meta.original_size > group_size {
-            groups.push(current_group);
-            current_group = Vec::new();
+            groups.push(std::mem::take(&mut current_group));
             current_size = 0;
         }
         current_size += file.meta.original_size;
@@ -84,8 +83,7 @@ fn group_by_file_time(mut file_list: Vec<FileKey>, group_size: i64) -> Vec<Vec<F
     let mut current_size = 0;
     for file in file_list {
         if !current_group.is_empty() && current_size + file.meta.original_size > group_size {
-            groups.push(current_group);
-            current_group = Vec::new();
+            groups.push(std::mem::take(&mut current_group));
             current_size = 0;
         }
         current_size += file.meta.original_size;
@@ -150,7 +148,6 @@ mod tests {
             },
             deleted: false,
             selection: None,
-            row_group_size: None,
         }
     }
 

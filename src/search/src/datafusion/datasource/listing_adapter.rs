@@ -52,7 +52,6 @@ pub struct ListingTableAdapter {
     /// DataFusion could not prove the ordering itself.
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     timestamp_filter: Option<(i64, i64)>,
     target_partitions: usize,
 }
@@ -63,7 +62,6 @@ impl ListingTableAdapter {
         trace_id: String,
         sort_order: FileSortOrder,
         index_condition: Option<IndexCondition>,
-        fst_fields: Vec<String>,
         timestamp_filter: Option<(i64, i64)>,
         target_partitions: usize,
     ) -> Result<Self> {
@@ -76,7 +74,6 @@ impl ListingTableAdapter {
             trace_id,
             sort_order,
             index_condition,
-            fst_fields,
             timestamp_filter,
             target_partitions,
         })
@@ -119,7 +116,7 @@ impl TableProvider for ListingTableAdapter {
     async fn scan(
         &self,
         state: &dyn Session,
-        projection: Option<&Vec<usize>>,
+        projection: Option<&[usize]>,
         filters: &[Expr],
         limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
@@ -142,7 +139,7 @@ impl TableProvider for ListingTableAdapter {
                 let mut filter_projection = self
                     .index_condition
                     .as_ref()
-                    .map(|ic| ic.get_schema_projection(self.schema(), &self.fst_fields))
+                    .map(|ic| ic.get_schema_projection(self.schema()))
                     .unwrap_or_default();
 
                 // add _timestamp column if timestamp_filter is present
@@ -168,10 +165,10 @@ impl TableProvider for ListingTableAdapter {
                 });
                 (Some(filter_projection), projection)
             } else {
-                (projection.cloned(), None)
+                (projection.map(<[usize]>::to_vec), None)
             };
-        let parquet_projection = parquet_projection.as_ref();
-        let filter_projection = filter_projection.as_ref();
+        let parquet_projection = parquet_projection.as_deref();
+        let filter_projection = filter_projection.as_deref();
 
         let parquet_exec = self
             .listing_table
@@ -220,7 +217,6 @@ impl TableProvider for ListingTableAdapter {
             index_condition,
             self.timestamp_filter,
             &parquet_exec.schema(),
-            &self.fst_fields,
             parquet_exec,
             filter_projection,
         )?;
@@ -384,7 +380,6 @@ mod tests {
             "test_hash_prune".to_string(),
             sort_order,
             None,
-            vec![],
             None,
             2,
         )
@@ -526,7 +521,6 @@ mod tests {
             "test_hash_sorted_merge".to_string(),
             sort_order,
             None,
-            vec![],
             None,
             2,
         )
@@ -665,7 +659,6 @@ mod tests {
             "test_vortex_utf8view_stats".to_string(),
             FileSortOrder::None,
             None,
-            vec![],
             None,
             2,
         )
@@ -760,7 +753,6 @@ mod tests {
             "test_vortex_numeric_utf8".to_string(),
             FileSortOrder::None,
             None,
-            vec![],
             None,
             2,
         )
@@ -864,7 +856,6 @@ mod tests {
                             "scan-budget".to_string(),
                             sort_order,
                             None,
-                            vec![],
                             None,
                             target,
                         )

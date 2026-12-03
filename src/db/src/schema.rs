@@ -15,7 +15,7 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use arrow_schema::{DataType, Field, Schema};
+use arrow_schema::{DataType, Field, Metadata, Schema};
 use bytes::Bytes;
 use common::meta::stream::StreamSchema;
 use config::{
@@ -68,8 +68,9 @@ pub async fn update_setting(
     org_id: &str,
     stream_name: &str,
     stream_type: StreamType,
-    metadata: std::collections::HashMap<String, String>,
+    metadata: impl Into<Metadata>,
 ) -> Result<(), anyhow::Error> {
+    let metadata: Metadata = metadata.into();
     infra::schema::update_setting(org_id, stream_name, stream_type, metadata.clone()).await?;
 
     // super cluster
@@ -761,14 +762,26 @@ mod tests {
         let updated = append_gen_ai_fields_to_defined_schema_fields(&mut fields);
 
         assert!(updated);
-        assert!(fields.contains(&"trace_id".to_string()));
-        assert!(fields.contains(&"gen_ai_usage_cache_read_input_tokens".to_string()));
-        assert!(fields.contains(&"gen_ai_usage_cache_creation_input_tokens".to_string()));
-        assert!(fields.contains(&"gen_ai_usage_cost_net_cache_impact".to_string()));
-        assert!(fields.contains(&"gen_ai_agent_env".to_string()));
-        assert!(fields.contains(&"gen_ai_agent_version".to_string()));
-        assert!(fields.contains(&"gen_ai_tool_name".to_string()));
-        assert!(fields.contains(&O2_INGEST_TS_COL_NAME.to_string()));
+        assert!(fields.iter().any(|i: &String| i == "trace_id"));
+        assert!(
+            fields
+                .iter()
+                .any(|i: &String| i == "gen_ai_usage_cache_read_input_tokens")
+        );
+        assert!(
+            fields
+                .iter()
+                .any(|i: &String| i == "gen_ai_usage_cache_creation_input_tokens")
+        );
+        assert!(
+            fields
+                .iter()
+                .any(|i: &String| i == "gen_ai_usage_cost_net_cache_impact")
+        );
+        assert!(fields.iter().any(|i: &String| i == "gen_ai_agent_env"));
+        assert!(fields.iter().any(|i: &String| i == "gen_ai_agent_version"));
+        assert!(fields.iter().any(|i: &String| i == "gen_ai_tool_name"));
+        assert!(fields.iter().any(|i: &String| i == O2_INGEST_TS_COL_NAME));
     }
 
     #[test]

@@ -103,8 +103,8 @@ export interface ChipInputEmits {
   (_e: "history", _action: "undo" | "redo" | "clear"): void;
   /** Delete on an empty caret. */
   (_e: "delete-empty"): void;
-  /** Ctrl or Cmd + Enter: confirm what is picked, e.g. a multi-select. */
-  (_e: "apply"): void;
+  /** Confirm what is picked, e.g. a multi-select: Ctrl/Cmd+Enter, or Enter on ticked rows only hovered. */
+  (_e: "apply", _event: KeyboardEvent): void;
   /** A press on the field's own surface, before the caret is focused; the parent may move the caret there. */
   (_e: "press", _event: PointerEvent): void;
   /** Focus moved from the caret to another control inside the field while its list was open. */

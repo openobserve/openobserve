@@ -25,52 +25,41 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @cancel="router.back()"
     @import="importJson"
   >
-    <!-- Custom URL Input Section with Folder Dropdown -->
-    <template #url-input-section="{ url, updateUrl }">
-      <div class="my-[0.725rem] flex items-end gap-2 max-md:flex-wrap">
-        <div class="w-[69%] max-md:w-full">
-          <OInput
-            data-test="alert-import-url-input"
-            :model-value="url"
-            size="md"
-            @update:model-value="updateUrl"
-            :label="t('dashboard.addURL')"
-          />
-        </div>
-
-        <div class="w-[30%] max-md:w-full" data-test="alert-folder-dropdown">
-          <SelectFolderDropDown
-            :type="'alerts'"
-            @folder-selected="updateActiveFolderId"
-            :activeFolderId="activeFolderId"
-          />
-        </div>
+    <!-- The destination folder applies to both tabs, so it sits above the file and URL inputs -->
+    <template #above-input>
+      <div class="w-full max-w-sm" data-test="alert-folder-dropdown">
+        <SelectFolderDropDown
+          :type="'alerts'"
+          @folder-selected="updateActiveFolderId"
+          :activeFolderId="activeFolderId"
+        />
       </div>
     </template>
 
-    <!-- Custom File Input Section with Folder Dropdown -->
-    <template #file-input-section="{ jsonFiles, updateFiles }">
-      <div class="mb-1 flex w-[calc(100%-0.625rem)] items-start gap-2 max-md:flex-wrap">
-        <div class="w-[69%] max-md:w-full">
-          <OFile
-            data-test="alert-import-json-file-input"
-            :model-value="jsonFiles"
-            @update:model-value="updateFiles"
-            :label="t('dashboard.dropFileMsg')"
-            accept=".json"
-            multiple
-            drop-zone
-            :help-text="t('alerts.jsonFilesOnlyHint')"
-            size="md"
-          />
-        </div>
-        <div class="w-[30%] max-md:w-full">
-          <SelectFolderDropDown
-            :type="'alerts'"
-            @folder-selected="updateActiveFolderId"
-            :activeFolderId="activeFolderId"
-          />
-        </div>
+    <template #url-input-section="{ url, updateUrl }">
+      <div class="my-[0.725rem]">
+        <OInput
+          data-test="alert-import-url-input"
+          :model-value="url"
+          size="md"
+          @update:model-value="updateUrl"
+          :label="t('dashboard.addURL')"
+        />
+      </div>
+    </template>
+
+    <template #file-input-section="{ jsonFiles, updateFiles, clearRejectedJson }">
+      <div class="mb-1">
+        <OFile
+          data-test="alert-import-json-file-input"
+          :label="t('dashboard.selectFile')"
+          :model-value="jsonFiles"
+          @update:model-value="updateFiles"
+          accept=".json"
+          multiple
+          :validate="validateJsonFile"
+          @rejected="clearRejectedJson"
+        />
       </div>
     </template>
 
@@ -290,6 +279,7 @@ import SelectFolderDropDown from "../common/sidebar/SelectFolderDropDown.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OFile from "@/lib/forms/File/OFile.vue";
+import { createJsonFileValidator } from "@/lib/forms/File/validateJsonFile";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import {
@@ -343,6 +333,7 @@ export default defineComponent({
 
     type AlertErrors = (ErrorMessage | string)[][];
     const { t } = useI18nTyped();
+    const validateJsonFile = createJsonFileValidator(t);
     const store = useStore();
     const router = useRouter();
 
@@ -919,6 +910,14 @@ export default defineComponent({
         });
       }
 
+      if (Array.isArray(input.warning_destinations)) {
+        input.warning_destinations.forEach((destination: any) => {
+          if (!checkDestinationInList(props.destinations, destination)) {
+            alertErrors.push(t("alerts.import.destinationNotExist", { index, destination }));
+          }
+        });
+      }
+
       // This condition is added to avoid the error when the updated_at is not a number
       if (typeof input.updated_at !== "number") {
         input.updated_at = null;
@@ -964,6 +963,7 @@ export default defineComponent({
       // The server reads null as a wrong type.
       if (input.destinations === null) input.destinations = [];
       if (input.recovery_destinations === null) input.recovery_destinations = [];
+      if (input.warning_destinations === null) input.warning_destinations = [];
       if (Object.prototype.hasOwnProperty.call(input, "id")) delete input.id;
 
       // VERSION DETECTION AND CONVERSION
@@ -1133,6 +1133,7 @@ export default defineComponent({
     };
 
     return {
+      validateJsonFile,
       t,
       raw,
       importJson,

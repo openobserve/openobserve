@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { carriedInviteProof } from "@/utils/inviteProof";
 import http from "./http";
 
 const auth = {
@@ -21,7 +22,11 @@ const auth = {
   },
 
   get_dex_login: async () => {
-    const res = await http().get("/config/dex_login");
+    // An invited first sign-up then needs no second email: the invitation email proved it.
+    const carried = carriedInviteProof();
+    const res = carried
+      ? await http().get("/config/dex_login", { headers: { "o2-invite-proof": carried } })
+      : await http().get("/config/dex_login");
     return res.data;
   },
   refresh_token: async () => {

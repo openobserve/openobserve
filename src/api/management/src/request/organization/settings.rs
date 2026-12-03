@@ -49,6 +49,15 @@ use crate::common::meta::{
     organization::{OrganizationSetting, OrganizationSettingPayload, OrganizationSettingResponse},
 };
 
+#[cfg(any(feature = "cloud", test))]
+const DOMAIN_IN_TRANSFER: &str = "This domain is still verified by another organization; try again after the transfer completes.";
+#[cfg(any(feature = "cloud", test))]
+const DOMAIN_METHOD_ADMINS_ONLY: &str =
+    "Only an organization admin can change a domain's sign-in method.";
+#[cfg(any(feature = "cloud", test))]
+const DOMAIN_METHOD_UNAVAILABLE: &str =
+    "This sign-in method isn't available to this organization. Choose another one.";
+
 // Only documents the multipart body: the handler concatenates every part it receives.
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
@@ -129,15 +138,63 @@ pub async fn create(
     };
     #[cfg(not(feature = "enterprise"))]
     let judged = None;
+    #[cfg(feature = "cloud")]
+    let (sso_domains, sso_admin) = match &settings.sso_domain_connectors {
+        Some(connectors) => {
+            match sso_domains_touched(&org_id, &user_email.user_id, connectors).await {
+                Ok(touched) => touched,
+                Err(refusal) => return refusal,
+            }
+        }
+        None => (Vec::new(), true),
+    };
     let moved = Arc::new(AtomicBool::new(false));
     let flag = moved.clone();
-    let written = db::organization::update_org_setting(&org_id, move |data| {
+    #[cfg(feature = "cloud")]
+    let (denied, denied_flag) = {
+        let denied = Arc::new(AtomicBool::new(false));
+        (denied.clone(), denied)
+    };
+    let write = db::organization::update_org_setting(&org_id, move |data| {
+        #[cfg(feature = "cloud")]
+        if non_admin_change_under_lock(
+            &data.sso_domain_connectors,
+            settings.sso_domain_connectors.as_deref(),
+            sso_admin,
+        ) {
+            denied_flag.store(true, Ordering::Relaxed);
+            return false;
+        }
         apply_judged_payload(data, settings, judged).unwrap_or_else(|| {
             flag.store(true, Ordering::Relaxed);
             false
         })
-    })
-    .await;
+    });
+    #[cfg(feature = "cloud")]
+    let written = {
+        let keys: Vec<_> = sso_domains
+            .iter()
+            .map(|domain| db::sso_lock::LockKey::Domain(domain))
+            .collect();
+        let fenced = async {
+            db::sso_lock::fence().await?;
+            write.await
+        };
+        match db::sso_lock::serialized(&keys, fenced).await {
+            Err(e) if e.is::<db::sso_lock::WritersBusy>() => {
+                return MetaHttpResponse::service_unavailable(
+                    "Another change to this domain's sign-in method is running. Try again in a moment.",
+                );
+            }
+            written => written,
+        }
+    };
+    #[cfg(not(feature = "cloud"))]
+    let written = write.await;
+    #[cfg(feature = "cloud")]
+    if denied.load(Ordering::Relaxed) {
+        return MetaHttpResponse::forbidden(DOMAIN_METHOD_ADMINS_ONLY);
+    }
     if moved.load(Ordering::Relaxed) {
         return MetaHttpResponse::conflict(
             "The organization retention defaults changed, try again",
@@ -183,12 +240,12 @@ pub async fn create(
 )]
 pub async fn get(Path(org_id): Path<String>) -> Response {
     match get_org_setting(&org_id).await {
-        Ok(data) => settings_response(data),
+        Ok(data) => settings_response(&org_id, without_ai(data)).await,
         Err(err) => {
             if let Error::DbError(DbError::KeyNotExists(_e)) = &err {
                 let setting = OrganizationSetting::default();
                 if let Ok(()) = set_org_setting(&org_id, &setting).await {
-                    return settings_response(setting);
+                    return settings_response(&org_id, setting).await;
                 }
             };
             MetaHttpResponse::bad_request(&err)
@@ -441,7 +498,8 @@ pub async fn delete_logo_text() -> Response {
 }
 
 #[cfg_attr(not(feature = "enterprise"), allow(unused_mut))]
-fn settings_response(mut data: OrganizationSetting) -> Response {
+#[cfg_attr(not(feature = "cloud"), allow(clippy::unused_async, unused_variables))]
+async fn settings_response(org_id: &str, mut data: OrganizationSetting) -> Response {
     // Security tuning has its own Security-gated routes; an org settings reader must not see it.
     #[cfg(feature = "enterprise")]
     {
@@ -455,6 +513,8 @@ fn settings_response(mut data: OrganizationSetting) -> Response {
         Json(OrganizationSettingResponse {
             data,
             resolved_data_retention,
+            #[cfg(feature = "cloud")]
+            joining_domains: openobserve_core::organization::joining_domains(org_id).await,
         }),
     )
         .into_response()
@@ -762,6 +822,11 @@ fn apply_settings_payload(
         data.domain_org_mappings = mappings;
     }
     #[cfg(feature = "cloud")]
+    if let Some(connectors) = settings.sso_domain_connectors {
+        field_found = true;
+        data.sso_domain_connectors = connectors;
+    }
+    #[cfg(feature = "cloud")]
     if let Some(configs) = settings.budget_config {
         field_found = true;
         data.budget_config = configs;
@@ -779,6 +844,121 @@ fn apply_settings_payload(
     // this will always be taken from orgs table, never from settings
     data.free_trial_expiry = None;
     field_found
+}
+
+/// `ai` is read only through `/ai/settings`, which hides all but `enabled` from non-admins.
+fn without_ai(mut data: OrganizationSetting) -> OrganizationSetting {
+    data.ai = None;
+    data
+}
+
+/// The domains a write of the bound connectors may change and whether the caller is an org admin;
+/// a newly bound domain the org has not verified is refused before any domain lock is taken.
+#[cfg(feature = "cloud")]
+async fn sso_domains_touched(
+    org_id: &str,
+    user: &str,
+    connectors: &[common::meta::organization::SsoDomainConnector],
+) -> Result<(Vec<String>, bool), Response> {
+    use openobserve_core::sign_in_methods::{
+        Caller, available_methods, caller_role, known_connectors,
+    };
+
+    let current = get_org_setting(org_id)
+        .await
+        .map(|settings| settings.sso_domain_connectors)
+        .unwrap_or_default();
+    let admin = matches!(
+        caller_role(org_id, user).await,
+        Caller::Admin | Caller::Root
+    );
+    let offered: Vec<String> = available_methods(org_id, &known_connectors())
+        .into_iter()
+        .map(|method| method.id)
+        .collect();
+    if let Some(refusal) = domain_method_refused(&current, connectors, admin, &offered) {
+        return Err(refusal);
+    }
+    for bound in connectors {
+        if current
+            .iter()
+            .any(|c| c.domain.eq_ignore_ascii_case(&bound.domain))
+        {
+            continue;
+        }
+        let domain = bound.domain.trim_end_matches('.').to_ascii_lowercase();
+        let verified = openobserve_core::org_domain_ownership::get_verified_org_for_domain(&domain)
+            .await
+            .map_err(MetaHttpResponse::internal_error)?;
+        if verified.as_deref() == Some(org_id) {
+            continue;
+        }
+        let own = infra::table::org_domain_ownership::get_domain_org_record(org_id, &domain)
+            .await
+            .map_err(MetaHttpResponse::internal_error)?;
+        let verified_here = own.is_some_and(|row| {
+            row.verification_state
+                == infra::table::org_domain_ownership::OwnershipState::Verified as i32
+        });
+        return Err(domain_binding_refused(&domain, verified_here));
+    }
+    let domains = current
+        .iter()
+        .chain(connectors)
+        .map(|bound| bound.domain.clone())
+        .collect();
+    Ok((domains, admin))
+}
+
+/// An org that verified the domain while another still owns it is mid-transfer, so it is told to
+/// wait rather than that the domain is not its own.
+#[cfg(any(feature = "cloud", test))]
+fn domain_binding_refused(domain: &str, verified_here: bool) -> Response {
+    if verified_here {
+        return MetaHttpResponse::conflict(DOMAIN_IN_TRANSFER);
+    }
+    MetaHttpResponse::bad_request(format!(
+        "{domain} is not a verified domain of this organization"
+    ))
+}
+
+/// A change to any domain's sign-in method, clearing included, needs an org admin and a method the
+/// org may offer; re-sending the stored list changes nothing.
+#[cfg(any(feature = "cloud", test))]
+fn domain_method_refused(
+    current: &[common::meta::organization::SsoDomainConnector],
+    next: &[common::meta::organization::SsoDomainConnector],
+    admin: bool,
+    offered: &[String],
+) -> Option<Response> {
+    let held = |list: &[common::meta::organization::SsoDomainConnector],
+                bound: &common::meta::organization::SsoDomainConnector| {
+        list.iter().any(|c| {
+            c.domain.eq_ignore_ascii_case(&bound.domain) && c.connector_id == bound.connector_id
+        })
+    };
+    let added: Vec<_> = next.iter().filter(|bound| !held(current, bound)).collect();
+    if added.is_empty() && current.iter().all(|bound| held(next, bound)) {
+        return None;
+    }
+    if !admin {
+        return Some(MetaHttpResponse::forbidden(DOMAIN_METHOD_ADMINS_ONLY));
+    }
+    added
+        .iter()
+        .any(|bound| !offered.contains(&bound.connector_id))
+        .then(|| MetaHttpResponse::bad_request(DOMAIN_METHOD_UNAVAILABLE))
+}
+
+/// Decided on the list the write's lock read: a non-admin's list must still match it, so an old
+/// list never undoes an admin's change made after the check before the lock.
+#[cfg(any(feature = "cloud", test))]
+fn non_admin_change_under_lock(
+    stored: &[common::meta::organization::SsoDomainConnector],
+    next: Option<&[common::meta::organization::SsoDomainConnector]>,
+    admin: bool,
+) -> bool {
+    !admin && next.is_some_and(|next| domain_method_refused(stored, next, false, &[]).is_some())
 }
 
 fn merge_red_insights_enabled(data: &mut OrganizationSetting, value: Option<bool>) -> bool {
@@ -855,6 +1035,22 @@ mod tests {
     }
 
     #[test]
+    fn the_general_settings_read_never_carries_the_assistant_settings() {
+        let data = OrganizationSetting {
+            ai: Some(Default::default()),
+            ..Default::default()
+        };
+        let body = serde_json::to_value(OrganizationSettingResponse {
+            data: without_ai(data),
+            resolved_data_retention: Default::default(),
+            #[cfg(feature = "cloud")]
+            joining_domains: Vec::new(),
+        })
+        .unwrap();
+        assert!(body["data"].get("ai").is_none(), "{body}");
+    }
+
+    #[test]
     fn test_merge_red_insights_enabled_sets_and_leaves() {
         let mut data = OrganizationSetting::default();
         assert!(!merge_red_insights_enabled(&mut data, None));
@@ -907,5 +1103,64 @@ mod tests {
         // Test value just below minimum
         let value = 500;
         assert!(!(1_000..=1_000_000).contains(&value));
+    }
+
+    #[test]
+    fn only_an_org_admin_changes_a_domains_sign_in_method() {
+        let bound = |domain: &str, id: &str| common::meta::organization::SsoDomainConnector {
+            domain: domain.into(),
+            connector_id: id.into(),
+        };
+        let offered = ["okta".to_string(), "google".to_string()];
+        let current = [bound("acme.io", "okta")];
+        let (forbidden, bad) = (Some(StatusCode::FORBIDDEN), Some(StatusCode::BAD_REQUEST));
+        #[rustfmt::skip]
+        let rows = [
+            ("a non-admin sets a method", vec![bound("acme.io", "google")], false, forbidden),
+            ("a non-admin clears it", vec![], false, forbidden),
+            ("a non-admin re-sends the stored list", vec![bound("ACME.io", "okta")], false, None),
+            ("an admin picks a method it can't offer", vec![bound("acme.io", "local")], true, bad),
+            ("an admin sets a method", vec![bound("acme.io", "google")], true, None),
+            ("an admin clears it", vec![], true, None),
+        ];
+        for (name, next, admin, want) in rows {
+            let got = domain_method_refused(&current, &next, admin, &offered).map(|r| r.status());
+            assert_eq!(got, want, "{name}");
+        }
+
+        // A non-admin's save that read the list before an admin changed it lands after the change.
+        let (old, admins) = ([bound("acme.io", "okta")], [bound("acme.io", "google")]);
+        assert!(domain_method_refused(&old, &old, false, &offered).is_none());
+        let mut stored = admins.to_vec();
+        if !non_admin_change_under_lock(&stored, Some(&old), false) {
+            stored = old.to_vec();
+        }
+        assert_eq!(stored, admins, "the admin's method stays");
+        assert!(
+            !non_admin_change_under_lock(&stored, Some(&old), true),
+            "an admin's save"
+        );
+    }
+
+    #[tokio::test]
+    async fn binding_a_domain_mid_transfer_says_to_wait_for_the_transfer() {
+        for (verified_here, status, says) in [
+            (true, StatusCode::CONFLICT, DOMAIN_IN_TRANSFER.to_string()),
+            (
+                false,
+                StatusCode::BAD_REQUEST,
+                "x.io is not a verified domain of this organization".to_string(),
+            ),
+        ] {
+            let response = domain_binding_refused("x.io", verified_here);
+            assert_eq!(response.status(), status, "{verified_here}");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert!(
+                String::from_utf8_lossy(&body).contains(&says),
+                "{verified_here}"
+            );
+        }
     }
 }

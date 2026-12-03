@@ -45,6 +45,7 @@ if (import.meta.env.DEV && !form) {
         :revealable="props.revealable"
         :autofocus="props.autofocus"
         :autocomplete="props.autocomplete"
+        :spellcheck="props.spellcheck"
         :name="props.name"
         :id="props.id"
         :size="props.size"

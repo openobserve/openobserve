@@ -20,7 +20,9 @@ import DashboardMaxQueryRange from "./dashboardPages/dashboard-max-query-range";
 import DashboardNotices from "./dashboardPages/dashboard-notices.js";
 import DashboardDrilldownPage from "./dashboardPages/dashboard-drilldown";
 import DashboardCellExplorerPage from "./dashboardPages/dashboard-cell-explorer";
+import DashboardPointExplorerPage from "./dashboardPages/dashboard-point-explorer";
 import DashboardTreemap from "./dashboardPages/dashboard-treemap.js";
+import DashboardLogsPanel from "./dashboardPages/dashboard-logs-panel.js";
 import DashboardLegendsCopy from "./dashboardPages/dashboard-legends-copy";
 import DashboardFilter from "./dashboardPages/dashboard-filter";
 import DashboardImport from "./dashboardPages/dashboard-import.js";
@@ -148,7 +150,6 @@ import { SharedComponentsFormValidationPage } from "./generalPages/sharedCompone
 import { SettingsFormValidationPage } from "./generalPages/settingsFormValidationPage.js";
 import { PasswordPolicyPage } from "./generalPages/passwordPolicyPage.js";
 import { AiToolsetsFormValidationPage } from "./generalPages/aiToolsetsFormValidationPage.js";
-import { AiAssistantCreditsPage } from "./generalPages/aiAssistantCreditsPage.js";
 import { RumFormValidationPage } from "./generalPages/rumFormValidationPage.js";
 import { QuickFilterCardsPage } from "./generalPages/quickFilterCardsPage.js";
 const SchemaPage = require("./generalPages/schemaPage.js");
@@ -173,6 +174,7 @@ import { SearchHistoryPage } from "./logsPages/searchHistoryPage.js";
 import { LogsSavedViewsMenuPage } from "./logsPages/logsSavedViewsMenuPage.js";
 import { LogsRecentSearchesPage } from "./logsPages/logsRecentSearchesPage.js";
 import { LogsAutoRefreshPage } from "./logsPages/logsAutoRefreshPage.js";
+import { LogsDrillDownPage } from "./logsPages/logsDrillDownPage.js";
 import { AlertPromqlEditorDialogPage } from "./alertsPages/alertPromqlEditorDialogPage.js";
 import { TraceFlameGraphPage } from "./tracesPages/traceFlameGraphPage.js";
 import UnflattenedPage from "./logsPages/unflattened.js";
@@ -214,6 +216,7 @@ class PageManager {
     this.dashboardFavorites = new DashboardFavorites(page);
     this.dashboardPanelActions = new DashboardactionPage(page);
     this.dashboardTreemap = new DashboardTreemap(page);
+    this.dashboardLogsPanel = new DashboardLogsPanel(page);
     this.dashboardPanelConfigs = new DashboardPanelConfigs(page);
     this.dashboardPanelEdit = new DashboardPanel(page);
     this.dashboardSetting = new DashboardSetting(page);
@@ -230,6 +233,7 @@ class PageManager {
     this.dashboardNotices = new DashboardNotices(page);
     this.dashboardDrilldown = new DashboardDrilldownPage(page);
     this.dashboardCellExplorer = new DashboardCellExplorerPage(page);
+    this.dashboardPointExplorer = new DashboardPointExplorerPage(page);
     this.dashboardLegendsCopy = new DashboardLegendsCopy(page);
     this.dashboardFilter = new DashboardFilter(page);
     this.dashboardImport = new DashboardImport(page);
@@ -313,6 +317,7 @@ class PageManager {
     this.logsSavedViewsMenuPage = new LogsSavedViewsMenuPage(page);
     this.logsRecentSearchesPage = new LogsRecentSearchesPage(page);
     this.logsAutoRefreshPage = new LogsAutoRefreshPage(page);
+    this.logsDrillDownPage = new LogsDrillDownPage(page);
     this.alertPromqlEditorDialogPage = new AlertPromqlEditorDialogPage(page);
     this.traceFlameGraphPage = new TraceFlameGraphPage(page);
     this.streamsPage = new StreamsPage(page);
@@ -412,7 +417,6 @@ class PageManager {
     // ===== DOWNTIMES PAGE OBJECTS =====
     this.downtimesPage = new DowntimesPage(page);
     this.aiToolsetsFormValidation = new AiToolsetsFormValidationPage(page);
-    this.aiAssistantCreditsPage = new AiAssistantCreditsPage(page);
 
     // ===== ONLINE EVALS PAGE OBJECTS =====
     this.llmProvidersPage = new LlmProvidersPage(page);

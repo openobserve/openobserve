@@ -31,7 +31,9 @@ use {
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(feature = "enterprise")]
-use crate::common::utils::http::client_search_type;
+use crate::{
+    common::utils::http::client_search_type, search::error_utils::map_error_to_http_response,
+};
 
 /// Extract patterns from search results
 ///
@@ -66,7 +68,7 @@ use crate::common::utils::http::client_search_type;
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Extract log patterns", "category": "patterns"}))
+        ("x-o2-mcp" = json!({"description": "Extract log patterns", "category": "patterns", "readOnlyHint": true}))
     )
 )]
 #[axum::debug_handler]
@@ -170,16 +172,6 @@ pub async fn extract_patterns(
             config::get_config().limit.query_default_limit,
         );
 
-        // Extraction deliberately does not use row-group sampling.
-        //
-        // The streaming layer splits the window into equal time slices and fetches
-        // each with its own limit, which both bounds the read (the limit stops the
-        // scan early on time-sorted files) and spreads the sample across the whole
-        // window. Row-group sampling on top of that made results non-deterministic:
-        // row-group time ranges are interpolated from file min/max, so a slice
-        // whose selected row group didn't actually overlap it returned nothing.
-        req.query.sampling_ratio = None;
-
         log::info!(
             "[PATTERNS trace_id {trace_id}] Query configuration - size: {}",
             req.query.size,
@@ -234,9 +226,7 @@ pub async fn extract_patterns(
                     log::error!(
                         "[PATTERNS trace_id {trace_id}] Error during pattern extraction: {e}",
                     );
-                    return MetaHttpResponse::internal_error(format!(
-                        "Pattern extraction failed: {e}"
-                    ));
+                    return map_error_to_http_response(&e, Some(trace_id.clone()));
                 }
             }
         }

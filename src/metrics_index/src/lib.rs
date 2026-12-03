@@ -122,7 +122,6 @@ mod tests {
             schema: Arc::clone(&schema),
             batches: vec![batch],
             parent_records: 8,
-            row_group_size: None,
         };
         let matchers = Matchers::new(vec![Matcher::new(MatchOp::Equal, "path", "a")]);
         let filter = create_physical_filter(&schema, &matchers).unwrap();
@@ -209,7 +208,7 @@ mod tests {
                 schema,
             )
             .unwrap();
-        let id = config::ider::uuid();
+        let id = config::ider::ksuid();
         let account = format!("{id}:default");
         let path = format!("files/test/mindex/m/2026/09/22/00/indexed-v1-{id}.midx");
         let data_path = format!("files/test/metrics/m/2026/09/22/00/indexed-v1-{id}.vortex");
@@ -227,7 +226,6 @@ mod tests {
             &account,
             &data_path,
             &path,
-            config::FileFormat::Vortex,
             crate::block::ParentMetadata {
                 rows: rows as u64,
                 compressed_size: 123,

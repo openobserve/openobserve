@@ -210,16 +210,6 @@ pub async fn search(
         return MetaHttpResponse::bad_request(e);
     }
 
-    // Sampling is not available for /_search endpoint
-    if req.query.sampling_config.is_some() || req.query.sampling_ratio.is_some() {
-        log::warn!(
-            "[trace_id {}] Sampling is not available for /_search endpoint. Ignoring sampling parameters.",
-            trace_id
-        );
-        req.query.sampling_config = None;
-        req.query.sampling_ratio = None;
-    }
-
     if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql) {
         req.query.sql = sql;
     };
@@ -995,6 +985,9 @@ async fn values_inner(
     trace_id: String,
     http_span: Span,
 ) -> Response {
+    if let Some(res) = protected_values_refusal(stream_name, &trace_id) {
+        return res;
+    }
     let start = std::time::Instant::now();
     let started_at = Utc::now().timestamp_micros();
 
@@ -1254,19 +1247,21 @@ async fn values_inner(
                 .unwrap_or(0.0)
                 .max(ret.peak_memory_usage.unwrap_or(0.0)),
         );
+        // fields run one after another, so their took details add up
+        resp.took_detail.add(&ret.took_detail);
         work_group_set.push(ret.work_group);
     }
     resp.total = fields.len();
     resp.hits = hit_values;
     resp.size = size;
-    resp.took = start.elapsed().as_millis() as usize;
+    resp.set_took(start.elapsed().as_millis() as usize);
 
     let time = start.elapsed().as_secs_f64();
     http_report_metrics(start, org_id, stream_type, "200", "_values/v1", "", "");
 
     let req_stats = RequestStats {
         records: resp.hits.len() as i64,
-        response_time: time,
+        response_time: time * 1000.0,
         size: resp.scan_size as f64,
         scan_files: if resp.scan_files > 0 {
             Some(resp.scan_files as i64)
@@ -1482,6 +1477,16 @@ fn calibration_refusal(streams: &[(String, StreamType)], trace_id: &str) -> Opti
         }
         _ => None,
     }
+}
+
+/// Refused before the schema drops unknown fields, so the answer never tells which fields exist.
+fn protected_values_refusal(stream_name: &str, trace_id: &str) -> Option<Response> {
+    search::sql::protected_stream_refusal([stream_name], None).map(|code| {
+        map_error_to_http_response(
+            &infra::errors::Error::ErrorCode(code),
+            Some(trace_id.to_string()),
+        )
+    })
 }
 
 /// The digest refusal on its own, for builds and handlers without the stream-permission check.
@@ -1865,7 +1870,7 @@ pub async fn search_history(
     let took_wait_in_queue = Some(search_res.took_detail.wait_in_queue);
     let req_stats = RequestStats {
         records: search_res.hits.len() as i64,
-        response_time: time_taken,
+        response_time: time_taken * 1000.0,
         size: search_res.scan_size as f64,
         request_body: Some(search_query_req.query.sql),
         user_email: user_id,
@@ -2238,6 +2243,34 @@ mod tests {
     }
 
     #[test]
+    fn values_refuse_a_protected_stream_whatever_fields_it_names() {
+        let refused = protected_values_refusal("_o2_ai_chat_events", "t").expect("refused");
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        let code = refused
+            .headers()
+            .get(crate::common::meta::http::ERROR_HEADER);
+        assert_eq!(code.unwrap().to_str().unwrap(), "20002");
+        assert!(protected_values_refusal("default", "t").is_none());
+        for (file, text, signature) in [
+            ("mod.rs", include_str!("mod.rs"), "async fn values_inner("),
+            (
+                "search_stream.rs",
+                include_str!("search_stream.rs"),
+                "pub async fn values_http2_stream(",
+            ),
+        ] {
+            let start = text.find(signature).expect(signature);
+            let body = &text[start..];
+            let refusal = body.find("protected_values_refusal(").expect(file);
+            let schema = body.find("infra::schema::get(").unwrap_or(usize::MAX);
+            let per_field = body
+                .find("build_search_request_per_field(")
+                .unwrap_or(usize::MAX);
+            assert!(refusal < schema.min(per_field), "{file}: {signature}");
+        }
+    }
+
+    #[test]
     fn oss_search_handlers_refuse_the_digest_before_they_run() {
         let handlers = [
             ("mod.rs", include_str!("mod.rs"), "pub async fn search("),
@@ -2465,7 +2498,7 @@ mod tests {
                 data: std::sync::Arc::new(vec![]),
             },
         );
-        let caller = format!("{}@example.com", config::ider::uuid());
+        let caller = format!("{}@example.com", config::ider::ksuid());
         let vrl = r#"row = get_enrichment_table_record!("qf_table", {"k": .k})"#;
         let encoded = base64::encode_url(vrl);
         for query_fn in [encoded.as_str(), vrl] {
@@ -2536,7 +2569,7 @@ mod tests {
                     .await
                     .insert(format!("{ORG}/logs/qf2_logs"), SchemaCache::new(schema));
             }
-            let email = format!("{}@example.com", config::ider::uuid());
+            let email = format!("{}@example.com", config::ider::ksuid());
             common::infra::config::ORG_USERS.insert(
                 format!("{}/{email}", config::DEFAULT_ORG),
                 infra::table::org_users::OrgUserRecord {
@@ -2912,7 +2945,6 @@ mod tests {
                 query_fn: None,
                 streaming_output: false,
                 histogram_interval: 0,
-                sampling_ratio: None,
                 search_type: None,
                 timezone: None,
                 raw_streams: None,

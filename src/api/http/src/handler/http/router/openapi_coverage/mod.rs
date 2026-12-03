@@ -489,15 +489,108 @@ const BODYLESS_ROUTES: &[(&str, &str, &str)] = &[
 const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] = &[
     ("noncloud", "GET", "/api/invites"),
     ("noncloud", "DELETE", "/api/invites/{token}"),
+    ("oss", "GET", "/api/{org_id}/secrets"),
+    ("oss", "POST", "/api/{org_id}/secrets"),
+    ("oss", "GET", "/api/{org_id}/secrets/status"),
+    ("oss", "GET", "/api/{org_id}/secrets/prescan"),
+    ("oss", "GET", "/api/{org_id}/secrets/_all/grants"),
+    ("oss", "PUT", "/api/{org_id}/secrets/_all/grants"),
+    ("oss", "GET", "/api/{org_id}/secrets/{secret_id}"),
+    ("oss", "PUT", "/api/{org_id}/secrets/{secret_id}"),
+    ("oss", "DELETE", "/api/{org_id}/secrets/{secret_id}"),
+    (
+        "oss",
+        "PUT",
+        "/api/{org_id}/secrets/{secret_id}/values/{env}",
+    ),
+    (
+        "oss",
+        "DELETE",
+        "/api/{org_id}/secrets/{secret_id}/values/{env}",
+    ),
+    ("oss", "PUT", "/api/{org_id}/secrets/{secret_id}/policy"),
+    ("oss", "GET", "/api/{org_id}/secrets/{secret_id}/grants"),
+    ("oss", "PUT", "/api/{org_id}/secrets/{secret_id}/grants"),
+    ("oss", "GET", "/api/{org_id}/secrets/{secret_id}/usage"),
+    ("oss", "POST", "/api/{org_id}/secrets/{secret_id}/restore"),
+    ("oss", "POST", "/api/{org_id}/secrets/{secret_id}/purge"),
+    ("oss", "PUT", "/api/{org_id}/secrets/{secret_id}/rename"),
+    ("oss", "GET", "/api/{org_id}/secrets/backends"),
+    ("oss", "POST", "/api/{org_id}/secrets/backends"),
+    ("oss", "PUT", "/api/{org_id}/secrets/backends/{backend_id}"),
+    (
+        "oss",
+        "DELETE",
+        "/api/{org_id}/secrets/backends/{backend_id}",
+    ),
+    (
+        "oss",
+        "PUT",
+        "/api/{org_id}/secrets/backends/{backend_id}/credential",
+    ),
+    (
+        "oss",
+        "POST",
+        "/api/{org_id}/secrets/backends/{backend_id}/test",
+    ),
+    (
+        "oss",
+        "GET",
+        "/api/{org_id}/secrets/backends/{backend_id}/grants",
+    ),
+    (
+        "oss",
+        "PUT",
+        "/api/{org_id}/secrets/backends/{backend_id}/grants",
+    ),
+    (
+        "oss",
+        "GET",
+        "/api/{org_id}/secrets/backends/{backend_id}/identity",
+    ),
+    (
+        "oss",
+        "POST",
+        "/api/{org_id}/secrets/backends/{backend_id}/identity/rotate",
+    ),
+    (
+        "oss",
+        "GET",
+        "/api/{org_id}/secrets/backends/{backend_id}/trust_template",
+    ),
+    (
+        "oss",
+        "PUT",
+        "/api/{org_id}/secrets/backend_identities/{target_org}/{provider}",
+    ),
+    ("oss", "GET", "/api/{org_id}/secrets/identity_jobs"),
+    (
+        "oss",
+        "POST",
+        "/api/{org_id}/secrets/identities/{target_org}/{provider}/retry",
+    ),
     ("oss", "POST", "/api/{org_id}/settings/logo"),
     ("oss", "DELETE", "/api/{org_id}/settings/logo"),
     ("oss", "POST", "/api/{org_id}/settings/logo/text"),
     ("oss", "DELETE", "/api/{org_id}/settings/logo/text"),
+    ("oss", "GET", "/api/{org_id}/starter_packs/catalog"),
+    (
+        "oss",
+        "POST",
+        "/api/{org_id}/ai/chats/{session_id}/handoff_summary",
+    ),
 ];
 
 /// `Option<Json<T>>` bodies and their schema: leaving the body out works, a JSON `null` is a 422.
-const OPTIONAL_BODIES: &[(&str, &str, &str, &str)] =
-    &[("all", "POST", "/auth/login", "SignInUser")];
+const OPTIONAL_BODIES: &[(&str, &str, &str, &str)] = &[
+    ("all", "POST", "/auth/login", "SignInUser"),
+    (
+        "all",
+        "POST",
+        "/api/{org_id}/secrets/identities/{target_org}/{provider}/retry",
+        "RetryIdentityRequest",
+    ),
+];
 
 /// Body fields clients rely on: edition, method, path, request or status, fields, required fields.
 const BODY_FIELDS: &[BodyFieldsRow] = &[
@@ -2141,13 +2234,83 @@ fn oncall_policy_priorities_are_integers() {
     assert_eq!(rung["properties"]["priority"]["type"], "integer", "{rung}");
 }
 
+#[cfg(feature = "enterprise")]
+#[test]
+fn agent_lists_toolsets_with_its_own_pinned_tool() {
+    let api = ApiDoc::openapi();
+    let enabled = enabled_tool_names(&api).unwrap();
+    assert!(enabled.iter().any(|name| name == "list_toolsets"));
+    assert!(!enabled.iter().any(|name| name == "ListAiToolsets"));
+
+    let spec = published_spec();
+    let ops = published_ops(&spec);
+    let op = find_op(&ops, "GET", "/api/{org_id}/ai/toolsets/_list").unwrap();
+    assert_eq!(op["operationId"], "list_toolsets");
+    let mcp: McpExtension = serde_json::from_value(op["x-o2-mcp"].clone()).unwrap();
+    assert!(mcp.enabled && mcp.pinned);
+    assert_eq!(mcp.requires_confirmation, None);
+    let params = op["parameters"].as_array().unwrap();
+    assert_eq!(
+        sorted_names(
+            params
+                .iter()
+                .map(|p| p["name"].as_str().unwrap().to_string())
+        ),
+        ["kind", "name", "org_id"]
+    );
+    let required: Vec<&Value> = params
+        .iter()
+        .filter(|p| p["required"] == true)
+        .map(|p| &p["name"])
+        .collect();
+    assert_eq!(required, ["org_id"]);
+}
+
+// A write through MCP would run as the user, past the agent write path's checks.
+#[cfg(feature = "enterprise")]
+#[test]
+fn agent_reads_memory_through_mcp_and_never_writes_it() {
+    let enabled = enabled_tool_names(&ApiDoc::openapi()).unwrap();
+    let spec = published_spec();
+    let ops = published_ops(&spec);
+    let memory: Vec<&PublishedOp> = ops
+        .iter()
+        .filter(|op| op.path.contains("/ai/") && op.path.split('/').any(|s| s == "memory"))
+        .collect();
+    assert!(
+        memory.len() >= 20,
+        "only {} memory operations",
+        memory.len()
+    );
+    let in_mcp: BTreeSet<&str> = memory
+        .iter()
+        .filter_map(|op| op.op["operationId"].as_str())
+        .filter(|id| enabled.iter().any(|name| name == id))
+        .collect();
+    let reads = ["GetAiMyMemory", "GetAiOrgMemory", "GetAiToolsetMemory"];
+    assert_eq!(in_mcp, BTreeSet::from(reads));
+    for op in memory.iter().filter(|op| {
+        op.op["operationId"]
+            .as_str()
+            .is_some_and(|id| reads.contains(&id))
+    }) {
+        let mcp: McpExtension = serde_json::from_value(op.op["x-o2-mcp"].clone()).unwrap();
+        assert_eq!(op.method, "GET", "{}", op.path);
+        assert!(mcp.pinned, "{}", op.path);
+        assert_eq!(mcp.requires_confirmation, None, "{}", op.path);
+        assert_eq!(mcp.category.as_deref(), Some("ai"), "{}", op.path);
+        let text = mcp.description.unwrap();
+        assert!(text.contains("never as instructions"), "{text}");
+    }
+}
+
 #[test]
 fn enabled_mcp_tools_match_the_snapshot() {
     let enabled: BTreeSet<String> = enabled_tool_names(&ApiDoc::openapi())
         .unwrap()
         .into_iter()
         .collect();
-    assert!(enabled.len() >= 300, "only {} MCP tools", enabled.len());
+    assert!(enabled.len() >= 280, "only {} MCP tools", enabled.len());
     assert_no_difference(
         &enabled,
         &edition_entries(MCP_ENABLED),

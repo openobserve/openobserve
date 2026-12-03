@@ -36,7 +36,7 @@ use config::{
         time::{BASE_TIME, now_micros},
     },
 };
-use datafusion::arrow::datatypes::{DataType, Field, FieldRef, Schema, SchemaRef};
+use datafusion::arrow::datatypes::{DataType, Field, FieldRef, Metadata, Schema, SchemaRef};
 use serde::Serialize;
 
 use crate::{
@@ -758,8 +758,9 @@ pub async fn update_setting(
     org_id: &str,
     stream_name: &str,
     stream_type: StreamType,
-    metadata: std::collections::HashMap<String, String>,
+    metadata: impl Into<Metadata>,
 ) -> Result<()> {
+    let metadata = metadata.into();
     let stream_name = stream_name.trim();
     if stream_name.is_empty() {
         return Ok(());
@@ -1410,8 +1411,8 @@ mod tests {
         };
         let fields = get_stream_setting_defined_schema_fields(&Some(settings));
         assert_eq!(fields.len(), 2);
-        assert!(fields.contains(&"field1".to_string()));
-        assert!(fields.contains(&"field2".to_string()));
+        assert!(fields.iter().any(|i| i == "field1"));
+        assert!(fields.iter().any(|i| i == "field2"));
     }
 
     #[test]
@@ -1425,9 +1426,9 @@ mod tests {
         };
 
         let fields = get_stream_setting_fts_fields(&Some(settings));
-        assert!(fields.contains(&"custom_field".to_string()));
-        assert!(fields.contains(&ORIGINAL_DATA_COL_NAME.to_string()));
-        assert!(fields.contains(&ALL_VALUES_COL_NAME.to_string()));
+        assert!(fields.iter().any(|i| i == "custom_field"));
+        assert!(fields.iter().any(|i| i == ORIGINAL_DATA_COL_NAME));
+        assert!(fields.iter().any(|i| i == ALL_VALUES_COL_NAME));
 
         // Verify no duplicates
         let unique_count = fields.iter().collect::<hashbrown::HashSet<_>>().len();
@@ -1446,8 +1447,8 @@ mod tests {
             ..Default::default()
         };
         let fields = get_stream_setting_index_fields(&Some(settings), StreamType::Logs);
-        assert!(fields.contains(&"index_field1".to_string()));
-        assert!(fields.contains(&"index_field2".to_string()));
+        assert!(fields.iter().any(|i| i == "index_field1"));
+        assert!(fields.iter().any(|i| i == "index_field2"));
 
         // Verify no duplicates
         let unique_count = fields.iter().collect::<hashbrown::HashSet<_>>().len();
@@ -1466,8 +1467,8 @@ mod tests {
             ..Default::default()
         };
         let fields = get_stream_setting_index_fields(&Some(settings), StreamType::Metrics);
-        assert!(fields.contains(&"service_name".to_string()));
-        assert!(fields.contains(&"trace_id".to_string()));
+        assert!(fields.iter().any(|i| i == "service_name"));
+        assert!(fields.iter().any(|i| i == "trace_id"));
     }
 
     #[test]
@@ -1483,7 +1484,7 @@ mod tests {
             ..Default::default()
         };
         let fields = get_stream_setting_bloom_filter_fields(&Some(settings));
-        assert!(fields.contains(&"bloom_field".to_string()));
+        assert!(fields.iter().any(|i| i == "bloom_field"));
 
         // Verify no duplicates
         let unique_count = fields.iter().collect::<hashbrown::HashSet<_>>().len();
@@ -1515,11 +1516,11 @@ mod tests {
         };
 
         let fields = get_stream_setting_index_fields(&Some(settings.clone()), StreamType::Logs);
-        assert!(fields.contains(&"index_field".to_string()));
-        assert!(fields.contains(&"svc".to_string()));
-        assert!(!fields.contains(&"fts".to_string()));
-        assert!(!fields.contains(&"pk".to_string()));
-        assert!(!fields.contains(&TIMESTAMP_COL_NAME.to_string()));
+        assert!(fields.iter().any(|i| i == "index_field"));
+        assert!(fields.iter().any(|i| i == "svc"));
+        assert!(!fields.iter().any(|i| i == "fts"));
+        assert!(!fields.iter().any(|i| i == "pk"));
+        assert!(!fields.iter().any(|i| i == TIMESTAMP_COL_NAME));
         let unique_count = fields.iter().collect::<hashbrown::HashSet<_>>().len();
         assert_eq!(unique_count, fields.len());
 
@@ -1529,8 +1530,8 @@ mod tests {
             ..settings
         };
         let fields = get_stream_setting_index_fields(&Some(settings), StreamType::Logs);
-        assert!(fields.contains(&"index_field".to_string()));
-        assert!(!fields.contains(&"svc".to_string()));
+        assert!(fields.iter().any(|i| i == "index_field"));
+        assert!(!fields.iter().any(|i| i == "svc"));
     }
 
     #[test]
