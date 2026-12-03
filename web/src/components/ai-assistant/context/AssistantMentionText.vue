@@ -26,10 +26,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
+import type { ContextChip } from "@/composables/assistant";
+
 export interface AssistantMentionTextProps {
   text: string;
-  /** The labels of the mention chips; each `@label` in the text draws as a token. */
-  labels: readonly string[];
+  /** The message's chips; each one's token in the text draws tinted. */
+  chips: readonly ContextChip[];
 }
 </script>
 
@@ -40,5 +42,5 @@ import { MENTION_TOKEN_CLASS, mentionParts } from "./mentionTokens";
 
 const props = defineProps<AssistantMentionTextProps>();
 
-const parts = computed(() => mentionParts(props.text, props.labels));
+const parts = computed(() => mentionParts(props.text, props.chips));
 </script>

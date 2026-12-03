@@ -19,20 +19,24 @@ import type { ContextChip } from "@/composables/assistant";
 import { raw } from "@/types/i18n";
 
 import {
+  carryMentions,
   inlineMentionIds,
   insertMention,
-  lostMentions,
-  mentionLabels,
   mentionParts,
   mentionRanges,
+  placeTokens,
+  recordLoss,
   selectTokenToDelete,
+  takeLoss,
   tokenAround,
   tokenToDelete,
+  type MentionLoss,
 } from "./mentionTokens";
 
 const chip = (
   id: string,
   label: string,
+  tokenAt?: number,
   provenance: ContextChip["provenance"] = "mention",
 ): ContextChip => ({
   id,
@@ -41,6 +45,7 @@ const chip = (
   sizeBytes: label.length,
   provenance,
   sent: "whitelist",
+  ...(tokenAt !== undefined && { tokenAt }),
 });
 
 const span = (text: string, ranges: { start: number; end: number }[]) =>
@@ -48,53 +53,59 @@ const span = (text: string, ranges: { start: number; end: number }[]) =>
 
 describe("mentionRanges", () => {
   it.each([
-    ["one label", "what is on @Checkout?", ["Checkout"], ["@Checkout"]],
+    ["a picked token", "what is on @Checkout?", [chip("m1", "Checkout", 11)], ["@Checkout"]],
     [
-      "two labels",
+      "two tokens, left to right",
       "@Checkout vs @Payments today",
-      ["Checkout", "Payments"],
+      [chip("m2", "Payments", 13), chip("m1", "Checkout", 0)],
       ["@Checkout", "@Payments"],
-    ],
-    [
-      "a repeated label, one token each",
-      "@Checkout and @Checkout",
-      ["Checkout"],
-      ["@Checkout", "@Checkout"],
     ],
     [
       "a label with regex characters",
       "see @app.log (prod)[1]* now",
-      ["app.log (prod)[1]*"],
+      [chip("m1", "app.log (prod)[1]*", 4)],
       ["@app.log (prod)[1]*"],
     ],
-    ["the longer of two labels at one @", "@My board here", ["My", "My board"], ["@My board"]],
-    ["a label without its @", "Checkout only", ["Checkout"], []],
-    ["no empty label", "a bare @ sign", [""], []],
-    ["no token glued to a word before it", "ops@Checkout", ["Checkout"], []],
-    ["no token glued to a word after it", "@Checkouts and @Checkout_v2", ["Checkout"], []],
-    ["a token before punctuation", "(@Checkout), right?", ["Checkout"], ["@Checkout"]],
     [
-      "the shorter label where the longer is not whole",
-      "@My boardroom",
-      ["My", "My board"],
-      ["@My"],
+      "a token before punctuation",
+      "(@Checkout), right?",
+      [chip("m1", "Checkout", 1)],
+      ["@Checkout"],
     ],
-  ])("finds %s", (_name, text, labels, tokens) => {
-    expect(span(text, mentionRanges(text, labels))).toEqual(tokens);
+    ["no token for a chip no pick placed", "on @Checkout", [chip("m1", "Checkout")], []],
+    ["no token where the text moved away", "on @Checkout", [chip("m1", "Checkout", 0)], []],
+    ["no token glued to a word before it", "ops@Checkout", [chip("m1", "Checkout", 3)], []],
+    ["no token glued to a word after it", "@Checkouts", [chip("m1", "Checkout", 0)], []],
+    ["no empty label", "a bare @ sign", [chip("m1", "", 7)], []],
+    ["no offset that is not a whole number", "@Checkout", [chip("m1", "Checkout", 0.5)], []],
+  ])("finds %s", (_name, text, chips, tokens) => {
+    expect(span(text, mentionRanges(text, chips))).toEqual(tokens);
   });
 
-  it("keeps offsets on the text, so each part maps back", () => {
-    expect(mentionRanges("hi @a and @b", ["a", "b"])).toEqual([
-      { start: 3, end: 5, label: "a" },
-      { start: 10, end: 12, label: "b" },
+  it("tells apart two chips that share a label by where each token sits", () => {
+    const text = "@default and @default";
+    expect(mentionRanges(text, [chip("s2", "default", 13), chip("s1", "default", 0)])).toEqual([
+      { start: 0, end: 8, chipId: "s1" },
+      { start: 13, end: 21, chipId: "s2" },
     ]);
+  });
+});
+
+describe("inlineMentionIds", () => {
+  it("draws inline only the chips whose token stands in the text", () => {
+    const starter = chip("starter-stream-default", "default");
+    const board = chip("m1", "Checkout", 3);
+    const door = chip("d1", "Checkout", undefined, "door");
+    expect(inlineMentionIds("on @Checkout and @default", [board, starter, door])).toEqual(
+      new Set(["m1"]),
+    );
   });
 });
 
 describe("mentionParts", () => {
   it("splits the text into plain runs and tokens that join back into it", () => {
     const text = "@a, then @b.";
-    const parts = mentionParts(text, ["a", "b"]);
+    const parts = mentionParts(text, [chip("a", "a", 0), chip("b", "b", 9)]);
     expect(parts.map((part) => [part.text, part.token])).toEqual([
       ["@a", true],
       [", then ", false],
@@ -104,13 +115,14 @@ describe("mentionParts", () => {
     expect(parts.map((part) => part.text).join("")).toBe(text);
   });
 
-  it("is one plain run without labels", () => {
+  it("is one plain run without tokens", () => {
     expect(mentionParts("plain", [])).toEqual([{ text: "plain", token: false, start: 0 }]);
   });
 });
 
 describe("tokenToDelete", () => {
   const text = "on @Checkout now";
+  const chips = [chip("m1", "Checkout", 3)];
   it.each([
     ["Backspace right after the token", 12, "Backspace", { start: 3, end: 12 }],
     ["Delete right before the token", 3, "Delete", { start: 3, end: 12 }],
@@ -119,8 +131,13 @@ describe("tokenToDelete", () => {
     ["Delete right after the token", 12, "Delete", null],
     ["Backspace right before the token", 3, "Backspace", null],
   ] as const)("%s", (_name, caret, key, range) => {
-    const found = tokenToDelete(text, caret, key, ["Checkout"]);
+    const found = tokenToDelete(text, caret, key, chips);
     expect(found && { start: found.start, end: found.end }).toEqual(range);
+  });
+
+  it("leaves a typed `@query` that spells a staged label to delete one character at a time", () => {
+    const typed = "@Checkout and @Checkout";
+    expect(tokenToDelete(typed, 23, "Backspace", [chip("m1", "Checkout", 0)])).toBeNull();
   });
 });
 
@@ -143,10 +160,20 @@ describe("selectTokenToDelete", () => {
   };
   const key = (name: string, init: KeyboardEventInit = {}) =>
     new KeyboardEvent("keydown", { key: name, ...init });
+  const chips = [chip("m1", "Checkout", 3)];
 
-  it("selects the whole token for a plain Backspace after it, so the delete takes it all", () => {
-    const el = field("on @Checkout", 12);
-    expect(selectTokenToDelete(key("Backspace"), el, ["Checkout"])).toBe(true);
+  it.each([
+    ["the token at the end of the text", "on @Checkout", 12, [3, 12]],
+    ["the token and the space a pick put after it", "on @Checkout now", 12, [3, 13]],
+  ])("selects %s for a plain Backspace after it", (_name, value, caret, selected) => {
+    const el = field(value, caret);
+    expect(selectTokenToDelete(key("Backspace"), el, chips)).toBe(true);
+    expect([el.selectionStart, el.selectionEnd]).toEqual(selected);
+  });
+
+  it("keeps the space after a token glued to punctuation before it", () => {
+    const el = field("on(@Checkout now", 12);
+    expect(selectTokenToDelete(key("Backspace"), el, chips)).toBe(true);
     expect([el.selectionStart, el.selectionEnd]).toEqual([3, 12]);
   });
 
@@ -156,7 +183,7 @@ describe("selectTokenToDelete", () => {
     ["another key", key("a"), field("on @Checkout", 12)],
   ])("leaves %s to the browser", (_name, event, el) => {
     const before = [el.selectionStart, el.selectionEnd];
-    expect(selectTokenToDelete(event, el, ["Checkout"])).toBe(false);
+    expect(selectTokenToDelete(event, el, chips)).toBe(false);
     expect([el.selectionStart, el.selectionEnd]).toEqual(before);
   });
 });
@@ -164,57 +191,105 @@ describe("selectTokenToDelete", () => {
 describe("tokenAround", () => {
   it("holds a caret inside a token or at its end, not before its @", () => {
     const text = "on @Checkout now";
-    expect(tokenAround(text, 12, ["Checkout"])?.start).toBe(3);
-    expect(tokenAround(text, 5, ["Checkout"])?.start).toBe(3);
-    expect(tokenAround(text, 3, ["Checkout"])).toBeNull();
-    expect(tokenAround(text, 13, ["Checkout"])).toBeNull();
+    const chips = [chip("m1", "Checkout", 3)];
+    expect(tokenAround(text, 12, chips)?.start).toBe(3);
+    expect(tokenAround(text, 5, chips)?.start).toBe(3);
+    expect(tokenAround(text, 3, chips)).toBeNull();
+    expect(tokenAround(text, 13, chips)).toBeNull();
   });
 });
 
-describe("mention chips", () => {
-  const board = chip("m1", "Checkout");
-  const stream = chip("m2", "payments");
-  const door = chip("d1", "Checkout", "door");
-
-  it("labels only the chips picked from the @ menu", () => {
-    expect(mentionLabels([board, door, stream])).toEqual(["Checkout", "payments"]);
-  });
-
-  it("draws inline only a mention chip whose token is in the text", () => {
-    expect(inlineMentionIds("on @Checkout", [board, stream, door])).toEqual(new Set(["m1"]));
-  });
+describe("carryMentions", () => {
+  const board = chip("m1", "Checkout", 3);
+  const stream = chip("m2", "payments", 17);
+  const text = "on @Checkout and @payments";
+  const carry = (after: string, caret?: number, chips = [board, stream]) => {
+    const carried = carryMentions(text, after, chips, caret);
+    return { at: Object.fromEntries(carried.at), lost: carried.lost.map((c) => c.id) };
+  };
 
   it.each([
-    ["typing inside a token", "on @Checkout and @payments", "on @Checkxout and @payments", ["m1"]],
-    ["a partial delete", "on @Checkout and @payments", "on @Check and @payments", ["m1"]],
-    ["select-all delete", "on @Checkout and @payments", "", ["m1", "m2"]],
-    ["one of two copies gone", "@Checkout or @Checkout", "@Checkout or ", []],
-    ["typing after a token", "on @Checkout ", "on @Checkout now", []],
-    ["typing onto a token's end", "on @Checkout", "on @Checkouts", ["m1"]],
-  ])("unstages after %s only the chips whose last token went", (_name, before, after, ids) => {
-    expect(lostMentions(before, after, [board, stream, door]).map((c) => c.id)).toEqual(ids);
+    ["typing after the last token", `${text} now`, undefined, { m1: 3, m2: 17 }, []],
+    ["typing before every token", `so ${text}`, 3, { m1: 6, m2: 20 }, []],
+    ["typing between two tokens", "on @Checkout or @payments", 14, { m1: 3, m2: 16 }, []],
+    ["typing inside a token", "on @Checkxout and @payments", 10, { m2: 18 }, ["m1"]],
+    ["a partial delete", "on @Check and @payments", 9, { m2: 14 }, ["m1"]],
+    ["typing onto a token's end", "on @Checkouts and @payments", 13, { m2: 18 }, ["m1"]],
+    ["typing glued to a token's @", "on x@Checkout and @payments", 4, { m2: 18 }, ["m1"]],
+    ["select-all delete", "", 0, {}, ["m1", "m2"]],
+  ])("after %s, moves each token or loses it", (_name, after, caret, at, lost) => {
+    expect(carry(after, caret)).toEqual({ at, lost });
   });
 
-  it("never unstages a mention chip whose token was never in the text", () => {
-    expect(lostMentions("summarise errors", "summarise", [board])).toEqual([]);
+  it("never loses a chip no pick placed, even when the text spells its label", () => {
+    const starter = chip("starter-stream-default", "default");
+    expect(carryMentions("@default", "@default_", [starter], 9)).toEqual({
+      at: new Map(),
+      lost: [],
+    });
   });
 
   describe("two chips sharing one label", () => {
-    const logs = chip("s1", "default");
-    const dash = chip("s2", "default");
+    const logs = chip("s1", "default", 0);
+    const dash = chip("s2", "default", 13);
+    const both = "@default and @default ";
 
-    it("draws one chip inline per token, the latest staged first, so the other keeps its pill", () => {
-      expect(inlineMentionIds("@default and @default", [logs, dash])).toEqual(
-        new Set(["s1", "s2"]),
-      );
-      expect(inlineMentionIds("on @default", [logs, dash])).toEqual(new Set(["s2"]));
-      expect(inlineMentionIds("on nothing", [logs, dash])).toEqual(new Set());
+    it("loses the chip whose token went, the newer one", () => {
+      const carried = carryMentions(both, "@default and  ", [logs, dash], 13);
+      expect(carried.lost.map((c) => c.id)).toEqual(["s2"]);
+      expect(Object.fromEntries(carried.at)).toEqual({ s1: 0 });
     });
 
-    it("unstages one chip when one of their two tokens goes, and both when both go", () => {
-      const both = "@default and @default";
-      expect(lostMentions(both, "@default and ", [logs, dash]).map((c) => c.id)).toEqual(["s1"]);
-      expect(lostMentions(both, "and", [logs, dash]).map((c) => c.id)).toEqual(["s1", "s2"]);
+    it("loses the older chip and moves the other when the first token went", () => {
+      const carried = carryMentions(both, "and @default ", [logs, dash], 0);
+      expect(carried.lost.map((c) => c.id)).toEqual(["s1"]);
+      expect(Object.fromEntries(carried.at)).toEqual({ s2: 4 });
     });
+
+    it("reads the caret where the text alone repeats, so the deleted token is the one lost", () => {
+      const twins = "@default @default ";
+      const carried = carryMentions(twins, "@default ", [logs, chip("s2", "default", 9)], 0);
+      expect(carried.lost.map((c) => c.id)).toEqual(["s1"]);
+      expect(Object.fromEntries(carried.at)).toEqual({ s2: 0 });
+    });
+  });
+});
+
+describe("placeTokens", () => {
+  it("moves each chip to its new offset and keeps the array when none moved", () => {
+    const chips = [chip("m1", "Checkout", 3), chip("d1", "door", undefined, "door")];
+    expect(placeTokens(chips, new Map([["m1", 3]]))).toBe(chips);
+    const placed = placeTokens(chips, new Map([["m1", 6]]));
+    expect(placed.map((c) => c.tokenAt)).toEqual([6, undefined]);
+    expect(placed[1]).toBe(chips[1]);
+  });
+});
+
+describe("recordLoss and takeLoss", () => {
+  const board = chip("m1", "Checkout", 3);
+
+  it("gives back the chips lost at a text when an undo returns to it, once", () => {
+    const losses: MentionLoss[] = [];
+    recordLoss(losses, "on @Checkout", [board]);
+    expect(takeLoss(losses, "on ")).toEqual([]);
+    expect(takeLoss(losses, "on @Checkout")).toEqual([board]);
+    expect(takeLoss(losses, "on @Checkout")).toEqual([]);
+  });
+
+  it("records nothing for an edit that lost nothing, and keeps only the latest twenty", () => {
+    const losses: MentionLoss[] = [];
+    recordLoss(losses, "on @Checkout", []);
+    expect(losses).toEqual([]);
+    for (let i = 0; i < 25; i += 1) recordLoss(losses, `${i} @Checkout`, [board]);
+    expect(losses).toHaveLength(20);
+    expect(losses[0].text).toBe("5 @Checkout");
+  });
+
+  it("gives back only a chip whose token stands whole in the restored text", () => {
+    const losses: MentionLoss[] = [];
+    recordLoss(losses, "on @Checkout", [board]);
+    expect(takeLoss(losses, "on @Checkout")).toEqual([board]);
+    recordLoss(losses, "xx", [board]);
+    expect(takeLoss(losses, "xx")).toEqual([]);
   });
 });

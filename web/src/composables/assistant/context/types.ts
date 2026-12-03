@@ -73,6 +73,8 @@ export interface ContextChip {
   truncated?: string[];
   /** "Hide internal fields" turned off: `_o2_id` and `_original` are sent too (CT-03 AC 2). */
   includeInternal?: boolean;
+  /** Where a picked mention's `@label` starts in the text; never sent, and a chip without one has no token. */
+  tokenAt?: number;
 }
 
 /** The provider contract (`00` §6.1); one type for the providers, the tray and the wire. */

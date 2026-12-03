@@ -15,11 +15,11 @@
 
 import type { ContextChip } from "@/composables/assistant";
 
-/** One `@label` in a text; `end` is exclusive. */
+/** One chip's `@label` token in a text; `end` is exclusive. */
 export interface MentionRange {
   start: number;
   end: number;
-  label: string;
+  chipId: string;
 }
 
 /** A run of the text, either plain or one mention token. */
@@ -29,37 +29,38 @@ export interface MentionPart {
   start: number;
 }
 
+/** Where each token stands after an edit, and the chips whose token the edit broke. */
+export interface CarriedMentions {
+  at: Map<string, number>;
+  lost: ContextChip[];
+}
+
+/** An edit that unstaged chips, with the text before it, so an undo back to that text stages them again. */
+export interface MentionLoss {
+  text: string;
+  chips: ContextChip[];
+}
+
 /** The token look shared by the composer's underlay and the sent bubble. */
 export const MENTION_TOKEN_CLASS = "rounded-default bg-assistant-primary/15";
+
+// Enough for a run of undos; an older loss is past what anyone undoes back to.
+const MAX_LOSSES = 20;
 
 // A token is a whole word: `ops@acme` or `@checkouts` holds no `@acme` or `@checkout` token.
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 
-/** The labels of the chips picked from the `@` menu. */
-export function mentionLabels(chips: readonly ContextChip[]): string[] {
+/** Each chip's token that stands whole at its `tokenAt`, left to right; a chip no pick placed has none. */
+export function mentionRanges(text: string, chips: readonly ContextChip[]): MentionRange[] {
   return chips
-    .filter((chip) => chip.provenance === "mention")
-    .map((chip) => String(chip.label))
-    .filter((label) => label !== "");
+    .map((chip) => rangeOf(text, chip))
+    .filter((range): range is MentionRange => range !== null)
+    .sort((a, b) => a.start - b.start);
 }
 
-/** Every `@label` in the text, left to right; where two labels start at one `@`, the longer wins. */
-export function mentionRanges(text: string, labels: readonly string[]): MentionRange[] {
-  const longestFirst = [...new Set(labels)]
-    .filter((label) => label !== "")
-    .sort((a, b) => b.length - a.length);
-  const ranges: MentionRange[] = [];
-  if (longestFirst.length === 0) return ranges;
-  let at = text.indexOf("@");
-  while (at !== -1) {
-    const label = WORD_CHAR.test(text[at - 1] ?? "")
-      ? undefined
-      : longestFirst.find((name) => wholeAt(text, name, at + 1));
-    const end = label === undefined ? at + 1 : at + 1 + label.length;
-    if (label !== undefined) ranges.push({ start: at, end, label });
-    at = text.indexOf("@", end);
-  }
-  return ranges;
+/** The ids of the chips this text shows as tokens, so the chip row leaves them out. */
+export function inlineMentionIds(text: string, chips: readonly ContextChip[]): Set<string> {
+  return new Set(mentionRanges(text, chips).map((range) => range.chipId));
 }
 
 /** The text after a pick: `@label` in place of `[at, end)`, one space after it, the caret past that space. */
@@ -75,10 +76,11 @@ export function insertMention(
 }
 
 /** The text as plain runs and tokens, in order; joined, the parts are the text. */
-export function mentionParts(text: string, labels: readonly string[]): MentionPart[] {
+export function mentionParts(text: string, chips: readonly ContextChip[]): MentionPart[] {
   const parts: MentionPart[] = [];
   let from = 0;
-  for (const range of mentionRanges(text, labels)) {
+  for (const range of mentionRanges(text, chips)) {
+    if (range.start < from) continue;
     if (range.start > from)
       parts.push({ text: text.slice(from, range.start), token: false, start: from });
     parts.push({ text: text.slice(range.start, range.end), token: true, start: range.start });
@@ -94,9 +96,9 @@ export function tokenToDelete(
   text: string,
   caret: number,
   key: "Backspace" | "Delete",
-  labels: readonly string[],
+  chips: readonly ContextChip[],
 ): MentionRange | null {
-  const ranges = mentionRanges(text, labels);
+  const ranges = mentionRanges(text, chips);
   const found =
     key === "Backspace"
       ? ranges.find((range) => range.end === caret)
@@ -108,59 +110,105 @@ export function tokenToDelete(
 export function tokenAround(
   text: string,
   caret: number,
-  labels: readonly string[],
+  chips: readonly ContextChip[],
 ): MentionRange | null {
-  return mentionRanges(text, labels).find((r) => r.start < caret && caret <= r.end) ?? null;
+  return mentionRanges(text, chips).find((r) => r.start < caret && caret <= r.end) ?? null;
 }
 
-/** The mention chips this text shows as tokens, so the chip row leaves them out.
- *  Each token covers one chip of its label, the latest staged first; a chip left without one keeps its pill. */
-export function inlineMentionIds(text: string, chips: readonly ContextChip[]): Set<string> {
-  const left = tokenCounts(text, chips);
-  const ids = new Set<string>();
-  for (const chip of [...chips].reverse()) {
-    const label = String(chip.label);
-    const count = left.get(label) ?? 0;
-    if (chip.provenance !== "mention" || count === 0) continue;
-    left.set(label, count - 1);
-    ids.add(chip.id);
-  }
-  return ids;
-}
-
-/** The mention chips an edit unstages: inline in `before`, no longer covered by a token in `after`. */
-export function lostMentions(
+/** Moves each token standing in `before` with the text around it; a token the edit touched is lost.
+ *  `caret` is where the edit ends in `after`, so a token is never moved onto a twin of itself. */
+export function carryMentions(
   before: string,
   after: string,
   chips: readonly ContextChip[],
-): ContextChip[] {
-  const was = inlineMentionIds(before, chips);
-  const now = inlineMentionIds(after, chips);
-  return chips.filter((chip) => was.has(chip.id) && !now.has(chip.id));
+  caret?: number,
+): CarriedMentions {
+  const edit = editSpan(before, after, caret);
+  const shift = after.length - before.length;
+  const at = new Map<string, number>();
+  const lost: ContextChip[] = [];
+  for (const chip of chips) {
+    const range = rangeOf(before, chip);
+    if (!range) continue;
+    let start: number | null = null;
+    if (range.end <= edit.from) start = range.start;
+    else if (range.start >= edit.to) start = range.start + shift;
+    if (start !== null && rangeOf(after, { ...chip, tokenAt: start })) at.set(chip.id, start);
+    else lost.push(chip);
+  }
+  return { at, lost };
+}
+
+/** The chips with each token moved to its offset in `at`; the same array when none moved. */
+export function placeTokens(chips: ContextChip[], at: ReadonlyMap<string, number>): ContextChip[] {
+  let moved = false;
+  const placed = chips.map((chip) => {
+    const start = at.get(chip.id);
+    if (start === undefined || start === chip.tokenAt) return chip;
+    moved = true;
+    return { ...chip, tokenAt: start };
+  });
+  return moved ? placed : chips;
+}
+
+/** Keeps an edit that unstaged chips, newest last, for an undo back to its text. */
+export function recordLoss(losses: MentionLoss[], text: string, chips: ContextChip[]): void {
+  if (chips.length === 0) return;
+  losses.push({ text, chips });
+  if (losses.length > MAX_LOSSES) losses.shift();
+}
+
+/** The chips an edit back to `text` stages again: the newest loss at that text, taken off the list. */
+export function takeLoss(losses: MentionLoss[], text: string): ContextChip[] {
+  for (let i = losses.length - 1; i >= 0; i -= 1) {
+    if (losses[i].text !== text) continue;
+    const [loss] = losses.splice(i, 1);
+    return loss.chips.filter((chip) => rangeOf(text, chip) !== null);
+  }
+  return [];
 }
 
 /** A plain Backspace after a token, or Delete before it, selects the whole token, so the browser's own delete removes it. */
 export function selectTokenToDelete(
   event: KeyboardEvent,
   field: HTMLTextAreaElement,
-  labels: readonly string[],
+  chips: readonly ContextChip[],
 ): boolean {
   if (event.key !== "Backspace" && event.key !== "Delete") return false;
   if (event.ctrlKey || event.metaKey || event.altKey || field.readOnly) return false;
   const caret = field.selectionStart ?? 0;
   if (caret !== field.selectionEnd) return false;
-  const token = tokenToDelete(field.value, caret, event.key, labels);
-  if (token) field.setSelectionRange(token.start, token.end);
-  return !!token;
+  const token = tokenToDelete(field.value, caret, event.key, chips);
+  if (!token) return false;
+  field.setSelectionRange(token.start, token.end + spaceAfter(field.value, token));
+  return true;
 }
 
-function wholeAt(text: string, label: string, at: number): boolean {
-  return text.startsWith(label, at) && !WORD_CHAR.test(text[at + label.length] ?? "");
+function rangeOf(text: string, chip: ContextChip): MentionRange | null {
+  const start = chip.tokenAt;
+  const label = String(chip.label);
+  if (typeof start !== "number" || !Number.isInteger(start) || start < 0 || label === "")
+    return null;
+  const end = start + 1 + label.length;
+  if (text[start] !== "@" || !text.startsWith(label, start + 1)) return null;
+  if (WORD_CHAR.test(text[start - 1] ?? "") || WORD_CHAR.test(text[end] ?? "")) return null;
+  return { start, end, chipId: chip.id };
 }
 
-function tokenCounts(text: string, chips: readonly ContextChip[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const range of mentionRanges(text, mentionLabels(chips)))
-    counts.set(range.label, (counts.get(range.label) ?? 0) + 1);
-  return counts;
+// The changed span of `before`; the caret caps both ends so repeated text is cut where the edit was.
+function editSpan(before: string, after: string, caret?: number): { from: number; to: number } {
+  const most = Math.min(before.length, after.length);
+  let from = 0;
+  while (from < Math.min(most, caret ?? most) && before[from] === after[from]) from += 1;
+  const tailCap = Math.min(most - from, caret === undefined ? most : after.length - caret);
+  let tail = 0;
+  while (tail < tailCap && before[before.length - 1 - tail] === after[after.length - 1 - tail])
+    tail += 1;
+  return { from, to: before.length - tail };
+}
+
+// The space a pick put after a token goes with it when the token starts a word run, so no double space is left.
+function spaceAfter(text: string, token: MentionRange): number {
+  const opens = token.start === 0 || /\s/.test(text[token.start - 1]);
+  return opens && text[token.end] === " " ? 1 : 0;
 }
