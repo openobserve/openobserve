@@ -26,7 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="bg-assistant-user-bg text-text-body rounded-surface max-w-[80%] min-w-0 px-3.5 py-2 text-sm break-words whitespace-pre-wrap"
       data-test="assistant-message-text"
     >
-      {{ userText }}
+      <AssistantMentionText :text="userText" :labels="mentions" />
     </p>
     <div v-if="attachments.length" class="flex w-full min-w-0 flex-col gap-1.5">
       <AssistantAttachmentBlock
@@ -436,6 +436,8 @@ import { useRouter } from "vue-router";
 import AssistantAgentIdentity from "@/components/ai-assistant/agents/AssistantAgentIdentity.vue";
 import { chipGlyph } from "@/components/ai-assistant/common/glyphs";
 import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
+import AssistantMentionText from "@/components/ai-assistant/context/AssistantMentionText.vue";
+import { inlineMentionIds, mentionLabels } from "@/components/ai-assistant/context/mentionTokens";
 import AssistantAnswerMeta from "@/components/ai-assistant/evidence/AssistantAnswerMeta.vue";
 import AssistantChartCard from "@/components/ai-assistant/evidence/AssistantChartCard.vue";
 import { chartOf } from "@/components/ai-assistant/evidence/chartSeries";
@@ -581,9 +583,13 @@ const attachments = computed<{ name: string; body: string; hidden?: boolean }[]>
   ...(legacyUser.value?.blocks ?? []).map((block) => ({ name: block.name, body: block.body })),
 ]);
 
-// The page's own context is the default, so only what the reader added is worth a line.
+const mentions = computed(() => mentionLabels(props.message.chips ?? []));
+const inlineIds = computed(() => inlineMentionIds(userText.value, props.message.chips ?? []));
+// The page's own context is the default, so only what the reader added and the text does not show is worth a line.
 const sentChips = computed(() =>
-  (props.message.chips ?? []).filter((chip) => chip.kind !== "time" && chip.provenance !== "page"),
+  (props.message.chips ?? []).filter(
+    (chip) => chip.kind !== "time" && chip.provenance !== "page" && !inlineIds.value.has(chip.id),
+  ),
 );
 const sentContext = computed(() => raw(sentChips.value.map((chip) => chip.label).join(" · ")));
 const images = computed<ImageAttachment[]>(() => props.message.images ?? []);

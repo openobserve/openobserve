@@ -324,6 +324,50 @@ describe("AssistantMessage", () => {
     expect(wrapper.find('[data-test="assistant-context-chip-remove"]').exists()).toBe(false);
   });
 
+  describe("mention tokens", () => {
+    const mention = (id: string, label: string) => ({
+      id,
+      kind: "panel" as const,
+      label: raw(label),
+      sizeBytes: label.length,
+      provenance: "mention" as const,
+      sent: "whitelist" as const,
+    });
+    const door = {
+      id: "c1",
+      kind: "log_row" as const,
+      label: raw("Log row · cart"),
+      sizeBytes: 3,
+      provenance: "door" as const,
+      sent: "serialized" as const,
+    };
+
+    it("draws each @label of a mention chip inline in the bubble, the text unchanged", () => {
+      const content = "is @Checkout slower than @Checkout (prod)?";
+      const wrapper = mountMessage(
+        user({ content: raw(content), chips: [mention("m1", "Checkout"), door] }),
+      );
+      const bubble = wrapper.get('[data-test="assistant-message-text"]');
+      expect(bubble.element.textContent).toBe(content);
+      expect(
+        bubble.findAll('[data-test="assistant-mention-token"]').map((token) => token.text()),
+      ).toEqual(["@Checkout", "@Checkout"]);
+      expect(wrapper.get('[data-test="assistant-message-chips"]').text()).toBe("Log row · cart");
+    });
+
+    it("drops the chips line when every chip is inline, and keeps it for an older message", () => {
+      const inline = mountMessage(
+        user({ content: raw("what is on @Checkout?"), chips: [mention("m1", "Checkout")] }),
+      );
+      expect(inline.find('[data-test="assistant-message-chips"]').exists()).toBe(false);
+      const older = mountMessage(
+        user({ content: raw("what is on this?"), chips: [mention("m1", "Checkout")] }),
+      );
+      expect(older.get('[data-test="assistant-message-chips"]').text()).toBe("Checkout");
+      expect(older.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
+    });
+  });
+
   it("renders a legacy record's delimiter blocks as attachment blocks, not text (CT-02 AC 9)", () => {
     const legacy: ChatMessage = {
       role: "user",
