@@ -11295,12 +11295,14 @@
     "andMore": "68e544a712d51f35",
     "approval": {
       "aRemovedConnection": "b786a66a99e6cf29",
+      "aiWritten": "e18f703bb21fa036",
       "approve": "168a0280457f4e84",
       "askDifferent": "427cbb6d8088c491",
       "canApprove": "dccd5e2566116e58",
       "cannotApprove": "fd54b0cc48821779",
       "changedSincePlan": "e39caf2b8b399b14",
       "changes": "f8bda715f80f7a25",
+      "changesProduction": "923fe635f2d6345d",
       "chooseConnections": "00a3e3a021fdfdd2",
       "connectionRemoved": "ddc7f3df5be685ef",
       "connectionRemovedOther": "9ddd082e77e8bca0",
@@ -11318,6 +11320,8 @@
       "lapsedOn": "9a879ebb602dac33",
       "lapsesAt": "b64183b024aa38c8",
       "lapsesOn": "96a80607d31460f9",
+      "makesWorse": "d315d62cd1c4eb56",
+      "makesWorseExpected": "f6c294ce3ce1362a",
       "missingCapability": "30da4917d1241c87",
       "noteLabel": "816e2f27add44137",
       "notePlaceholder": "95757d52537efd96",
@@ -11335,11 +11339,7 @@
       "stepSummary": "7e2845f260c0f5bf",
       "unverified": "acd3c4c2a1f702a5",
       "viewChangedRun": "27a3915439a02387",
-      "viewEvidence": "2ed9337dcc8cf799",
-      "aiWritten": "e18f703bb21fa036",
-      "changesProduction": "923fe635f2d6345d",
-      "makesWorse": "d315d62cd1c4eb56",
-      "makesWorseExpected": "f6c294ce3ce1362a"
+      "viewEvidence": "2ed9337dcc8cf799"
     },
     "approvers": {
       "groups": "43a766b94b8f7a1d",
@@ -11359,10 +11359,10 @@
     },
     "connectionPicker": {
       "chooseOne": "c7613929f2fcfd8e",
+      "docs": "1812617253918394",
       "noneYet": "4a66760a89ea0711",
       "noneYouCanUse": "5f9b44e8ee8a93ba",
       "upTo": "d958439d2d6e55b3",
-      "docs": "1812617253918394",
       "whatIsMcp": "457417d124a2a2ba"
     },
     "correction": {
@@ -11479,12 +11479,14 @@
         "connectionAdded": "4f661178ad3a76e2",
         "connectionAddedRun": "242a51f4e2cd337d",
         "correction": "0d6f2f07f27976d8",
+        "declined": "3d22c9dca1ee6d86",
         "ended": "65ad5d9043739bda",
         "markedFixed": "b9a04ba0c8b39392",
         "notFixedNote": "3bc3f3ecb47659c1",
         "planAgain": "f3f19c5820545793",
         "planningAgain": "089181ebe80f833e",
         "remembered": "666652c652632b0a",
+        "replanned": "2ce950de7332a90b",
         "span": "ba318cc195ceff48",
         "started": "bd19fe06ce66b4e2",
         "stepDone": "0a8c0de6b9253117",
@@ -11492,9 +11494,7 @@
         "stepFailed": "84dfa93453f85abd",
         "stepFailedWith": "bd73503ac96108f6",
         "stepSent": "c3686b5275d15923",
-        "triggerOff": "4f5f1090afc32e6a",
-        "declined": "3d22c9dca1ee6d86",
-        "replanned": "2ce950de7332a90b"
+        "triggerOff": "4f5f1090afc32e6a"
       },
       "facts": {
         "approval": "147fb813a2515718",
@@ -11507,6 +11507,7 @@
         "checkNotRun": "b9906c384bf3faaf",
         "checkRunning": "c1f88e9d6c4145cf",
         "correctedNotApproved": "3700ab239cbf70c5",
+        "declinedBy": "c3498e72c145a809",
         "evidenceNote": "decba65de1d14a84",
         "lapsedAt": "64f9813a70e7266c",
         "lapsedOn": "e08cf6cb6ca6f70a",
@@ -11524,8 +11525,7 @@
         "waitingFor": "b9bed24f0d376678",
         "waitingForOn": "32f3699b54a314bb",
         "waitingForYou": "8298488f4e94360f",
-        "waitingForYouOn": "1df96a2dc13402f6",
-        "declinedBy": "c3498e72c145a809"
+        "waitingForYouOn": "1df96a2dc13402f6"
       },
       "investigated": "c1e83526d48c5c3d",
       "investigatedMeta": "8d18ac1e875c2c48",
@@ -11546,11 +11546,11 @@
       },
       "outcome": {
         "causeFound": "b560b6acb8bc24c1",
+        "checkToolsets": "f2307fb2ccf2f1d5",
         "checkedAt": "9f06faa869de4b56",
         "endedAt": "de2aeafeded31c70",
         "error": "a2e2b92d4624a613",
         "refusedReason": "a434d562209f03ec",
-        "checkToolsets": "f2307fb2ccf2f1d5",
         "startNew": "ecf4f480eaa4b2c2",
         "unreachableNext": "5693e770dd678bff"
       },
@@ -28233,9 +28233,13 @@
     "generic": "b633733597616be2",
     "genericDesc": "e12eda2fbd05f08e",
     "hideDetail": "c9722a7a962a8435",
+    "openAutoResolveRuns": "e0d2fc6319f57b9d",
+    "openAutoResolveRunsDesc": "5ff22692937e0959",
     "openCalibration": "884505b7186c7d5c",
     "openCalibrationDesc": "e0ea448bd521c3a4",
     "protectedStream": "cad403d58fee4343",
+    "protectedStreamAutoResolve": "1b2949ff40b3d873",
+    "protectedStreamAutoResolveDesc": "fd5c6863f12eb433",
     "protectedStreamDesc": "17fedc63c6ec79f9",
     "protectedStreamInternal": "39dabd1895099741",
     "protectedStreamInternalDesc": "9f15a45401390dec",
@@ -28249,11 +28253,7 @@
     "sqlErrorDesc": "6cf64a3097090a6e",
     "streamNotFound": "b46fc36172de7113",
     "streamNotFoundDesc": "bdf005c25d75bf1a",
-    "traceId": "13181f1360728438",
-    "openAutoResolveRuns": "e0d2fc6319f57b9d",
-    "openAutoResolveRunsDesc": "5ff22692937e0959",
-    "protectedStreamAutoResolve": "1b2949ff40b3d873",
-    "protectedStreamAutoResolveDesc": "fd5c6863f12eb433"
+    "traceId": "13181f1360728438"
   },
   "quota": {
     "api-search": "294bdbea68745785",
