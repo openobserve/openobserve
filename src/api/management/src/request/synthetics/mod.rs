@@ -2577,9 +2577,7 @@ pub async fn job_ack(
                     }));
                 }
                 Err(e) => {
-                    if matches!(caller, JobCaller::Lease(_))
-                        && let Some(response) = as_attempt_error_response(&e)
-                    {
+                    if let Some(response) = batch_ack_refusal(&caller, &e) {
                         report_step_usage(usage);
                         return response;
                     }
@@ -2622,6 +2620,14 @@ pub async fn job_ack(
             MetaHttpResponse::error(StatusCode::INTERNAL_SERVER_ERROR.as_u16(), msg).into_response()
         }
     }
+}
+
+/// An item error that answers the whole batch: any attempt error of a lease token, and a script
+/// job the agent does not hold, which the contract answers with 403 and the lease kept.
+fn batch_ack_refusal(caller: &JobCaller, e: &anyhow::Error) -> Option<Response> {
+    let attempt = e.downcast_ref::<AttemptError>()?;
+    (matches!(caller, JobCaller::Lease(_)) || matches!(attempt, AttemptError::NotHolder(_)))
+        .then(|| attempt_error_response(attempt))
 }
 
 fn as_attempt_error_response(e: &anyhow::Error) -> Option<Response> {
@@ -4363,6 +4369,20 @@ mod tests {
         let resp = super::slot_refusal_response(&anyhow::Error::new(refusal)).unwrap();
         assert_eq!(resp.status(), axum::http::StatusCode::CONFLICT);
         assert!(super::slot_refusal_response(&anyhow::anyhow!("other")).is_none());
+    }
+
+    #[test]
+    fn a_batch_ack_of_a_script_job_not_held_is_a_403() {
+        let probe = super::JobCaller::Probe {
+            org: "o".into(),
+            token_id: Some("t".into()),
+        };
+        let not_held = anyhow::Error::new(super::AttemptError::NotHolder("revoked"));
+        let resp = super::batch_ack_refusal(&probe, &not_held).unwrap();
+        assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
+        let other = anyhow::Error::new(super::AttemptError::NotFound);
+        assert!(super::batch_ack_refusal(&probe, &other).is_none());
+        assert!(super::batch_ack_refusal(&probe, &anyhow::anyhow!("db")).is_none());
     }
 
     #[test]

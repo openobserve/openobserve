@@ -309,7 +309,7 @@ describe("playwright script round-trip (AC 63, 75)", () => {
     const config = payload.config as Record<string, any>;
     expect(config.steps).toEqual([]);
     expect(config.runtime).toBe("playwright-test");
-    expect(config.script).toEqual({ ...script, grep: null });
+    expect(config.script).toEqual(script);
     expect(config.capture.trace).toBe("off");
     expect("auth" in payload).toBe(false);
     expect("cookies" in payload).toBe(false);
@@ -330,6 +330,15 @@ describe("playwright script round-trip (AC 63, 75)", () => {
     const again = buildCreateBrowserTestPayload(loaded).config as Record<string, any>;
     expect(again.script).toEqual({ ...script, grep: "@smoke" });
     expect(again.runtime).toBe("playwright-test");
+  });
+
+  it("keeps an empty or blank filter exactly, as a signature covers it", () => {
+    for (const grep of ["", " ", null]) {
+      const signed = { ...script, grep, signature: "sig", signed_revision: 2 };
+      const sent = buildCreateBrowserTestPayload(check({ script: signed }));
+      const again = buildCreateBrowserTestPayload(mapResponseToBrowserCheck(sent));
+      expect((again.config as any).script).toEqual(signed);
+    }
   });
 
   it("a draft copy of the check keeps the script", () => {

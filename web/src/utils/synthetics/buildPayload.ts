@@ -188,7 +188,8 @@ export function buildCreateBrowserTestPayload(check: BrowserCheck): Record<strin
           script: {
             filename: script.filename,
             source: script.source,
-            grep: script.grep?.trim() ? script.grep : null,
+            // Exact, because a signature covers it; the field turns an emptied input into null.
+            grep: script.grep ?? null,
             env: [...script.env],
             signature: script.signature ?? null,
             signed_revision: script.signed_revision ?? null,

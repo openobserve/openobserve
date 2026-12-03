@@ -39,6 +39,7 @@ import {
   scriptRowLabel,
   signatureIsStale,
   SCRIPT_MAX_BYTES,
+  grepLength,
   validateScriptUpload,
   withoutStaleSignature,
   type ScriptRowRaw,
@@ -375,3 +376,23 @@ describe("saving an edited signed script (AC 82)", () => {
     expect(sent.signed_revision).toBe(3);
   });
 });
+
+describe("filter length in code points", () => {
+  it("counts an emoji as one, as the server and the agent do", () => {
+    expect(grepLength("😀".repeat(200))).toBe(200);
+    const script = { ...emptyScriptFor(), grep: "😀".repeat(200) };
+    expect(validateScriptForSave(script).grep).toBeUndefined();
+    expect(validateScriptForSave({ ...script, grep: "😀".repeat(201) }).grep).toBe(true);
+  });
+});
+
+function emptyScriptFor() {
+  return {
+    filename: "a.spec.ts",
+    source: "test()",
+    grep: null as string | null,
+    env: [] as string[],
+    signature: null,
+    signed_revision: null,
+  };
+}

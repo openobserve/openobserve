@@ -136,6 +136,11 @@ export function withoutStaleSignature(
   return { ...check, script: { ...check.script, signature: null, signed_revision: null } };
 }
 
+/** Unicode code points, as the server and the agent count the filter. */
+export function grepLength(grep: string): number {
+  return [...grep].length;
+}
+
 /** UTF-8 size, because the server limit counts bytes, not characters. */
 export function scriptByteSize(source: string): number {
   return new TextEncoder().encode(source).length;
@@ -484,7 +489,7 @@ export function validateScriptForSave(script: BrowserScript): ScriptSaveIssues {
   if (!validateScriptFilename(script.filename)) issues.filename = true;
   if (!script.source.trim()) issues.source = "empty";
   else if (scriptByteSize(script.source) > SCRIPT_MAX_BYTES) issues.source = "tooLarge";
-  if ((script.grep ?? "").length > SCRIPT_GREP_MAX) issues.grep = true;
+  if (grepLength(script.grep ?? "") > SCRIPT_GREP_MAX) issues.grep = true;
   return issues;
 }
 

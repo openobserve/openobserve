@@ -2798,6 +2798,12 @@ fn validate_script_browser_config(
     if !cfg.steps.is_empty() {
         return Err("config.steps: must be empty for a Playwright script check".to_string());
     }
+    if !cfg.secrets.is_empty() {
+        return Err(
+            "config.secrets: a Playwright script check gets secrets only through config.script.env"
+                .to_string(),
+        );
+    }
     script::validate_script(s)?;
     for bd in &cfg.browser_devices {
         if !matches!(bd.browser.as_str(), "chromium" | "firefox" | "edge") {
@@ -3445,6 +3451,18 @@ mod tests {
         let mut s = valid_browser_synthetic();
         s.config["script"] = valid_script_synthetic().config["script"].clone();
         assert!(validate_script(&s).unwrap_err().contains("config.script"));
+    }
+
+    // A script gets secrets only through `script.env`, where save classifies and sizes them.
+    #[test]
+    fn script_check_rejects_legacy_browser_secrets() {
+        let mut s = valid_script_synthetic();
+        s.config["secrets"] = serde_json::json!([{ "name": "BIG", "value": "x".repeat(5000) }]);
+        assert!(
+            validate_script(&s)
+                .unwrap_err()
+                .starts_with("config.secrets")
+        );
     }
 
     // AC 39 / 52: reserved names in env give a 400.

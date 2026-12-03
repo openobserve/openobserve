@@ -2213,8 +2213,23 @@ pub(crate) async fn resolve_at(
     )
     .await?;
     let script_revision = if is_script {
-        let rev = script_policy(&synthetic, &bound.row.location, check.env.as_deref()).await?;
+        let rev = script_policy(&synthetic, &bound.row.location).await?;
         limit_script_env(&synthetic, &mut env_inject);
+        let refusal = crate::scripts::delivered_secret_refusal(
+            &synthetic.org_id,
+            &rev.updated_by,
+            shared_rows.as_deref().unwrap_or_default(),
+            &env_inject,
+            check.env.as_deref(),
+        )
+        .await?;
+        if let Some(message) = refusal {
+            return Err(anyhow::Error::new(ConfigError {
+                status_reason: REASON_CONFIG_SCRIPT_REFUSED,
+                message,
+                guard_failure: false,
+            }));
+        }
         Some(rev)
     } else {
         None
@@ -2538,7 +2553,6 @@ pub(crate) async fn require_script_holder<C: ConnectionTrait>(
 async fn script_policy(
     synthetic: &Synthetic,
     location: &str,
-    job_env: Option<&str>,
 ) -> anyhow::Result<config::meta::synthetics_script::ScriptRevision> {
     use config::meta::synthetics_script as script;
     let refuse = |message: String| {
@@ -2562,25 +2576,12 @@ async fn script_policy(
     {
         return Err(refuse(e));
     }
-    let delivered = scoped_to_job_env(synthetic, job_env);
-    if let Some(e) = crate::scripts::secret_access_refusal(&delivered, updated_by).await? {
-        return Err(refuse(e));
-    }
     let source = script::script_of(&synthetic.config).unwrap_or_default();
     Ok(rev.unwrap_or_else(|| script::ScriptRevision {
         updated_by: String::new(),
         updated_at: 0,
         sha256: script::source_sha256(&source.source),
     }))
-}
-
-/// The check as resolve delivers it: secrets come from the job's queued environment, which an
-/// edit after enqueue can have removed from the check.
-fn scoped_to_job_env(synthetic: &Synthetic, job_env: Option<&str>) -> Synthetic {
-    Synthetic {
-        environments: job_env.map(str::to_owned).into_iter().collect(),
-        ..synthetic.clone()
-    }
 }
 
 /// A script gets only the names in `script.env` and in target placeholders (design section 4.2).
@@ -2653,7 +2654,17 @@ async fn prepare_delivery(
 
     // Decrypt credentials and variables; build env_inject for the probe.
     let has_encrypted_config = crate::service::has_encrypted_config(&mut synthetic);
-    let mut shared_rows = fresh_rows_for_store_refs(conn, org_id, &synthetic, None).await?;
+    // A script's secret authorization reads these same rows, so delivery and check agree.
+    let script_rows = if config::meta::synthetics_script::is_script_config(&synthetic.config) {
+        Some(
+            variable_table::list(conn, org_id)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?,
+        )
+    } else {
+        None
+    };
+    let mut shared_rows = fresh_rows_for_store_refs(conn, org_id, &synthetic, script_rows).await?;
     let has_shared_variables = match &shared_rows {
         Some(rows) => !rows.is_empty(),
         None => crate::service::org_has_shared_variables(org_id).await,
@@ -3353,7 +3364,10 @@ fn inject_journey_secrets(
     synthetic: &config::meta::synthetics::Synthetic,
     env_inject: &mut HashMap<String, String>,
 ) {
-    if synthetic.check_type == SyntheticType::Browser {
+    // A script gets secrets only through `script.env`; save refuses `config.secrets` on one.
+    if synthetic.check_type == SyntheticType::Browser
+        && !config::meta::synthetics_script::is_script_config(&synthetic.config)
+    {
         inject_browser_secrets(&synthetic.config, env_inject);
     }
 }
@@ -7072,15 +7086,18 @@ mod script_tests {
         assert_eq!(names, vec!["LOCAL_SECRET", "SHOP_PASS"]);
     }
 
-    // The GET check covers the environment the queued job delivers, not the check's current list.
+    // A legacy `config.secrets` entry never reaches a script, which save also refuses.
     #[test]
-    fn script_secrets_are_authorized_for_the_job_environment() {
-        let mut check = script_check("https://x", &["SHOP_PASS"]);
-        check.environments = vec!["stage".into()];
-        let delivered = scoped_to_job_env(&check, Some("prod"));
-        assert_eq!(delivered.environments, vec!["prod".to_string()]);
-        assert_eq!(delivered.config, check.config);
-        assert!(scoped_to_job_env(&check, None).environments.is_empty());
+    fn a_script_gets_no_legacy_browser_secrets() {
+        let mut check = script_check("https://x", &["BIG"]);
+        check.check_type = SyntheticType::Browser;
+        check.config["secrets"] = serde_json::json!([{"name": "BIG", "value": "x"}]);
+        let mut env = HashMap::new();
+        inject_journey_secrets(&check, &mut env);
+        assert!(env.is_empty());
+        check.config.as_object_mut().unwrap().remove("runtime");
+        inject_journey_secrets(&check, &mut env);
+        assert_eq!(env.get("BIG").map(String::as_str), Some("x"));
     }
 
     // Resolve reads script text as literal, as save does: only `env` stays in the ref check.

@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { SCRIPT_GREP_MAX } from "@/utils/synthetics/playwrightScript";
+import { grepLength, SCRIPT_GREP_MAX } from "@/utils/synthetics/playwrightScript";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
@@ -101,7 +101,7 @@ const grepAboutOpen = ref(false);
 const grep = computed(() => props.check.script?.grep ?? "");
 const grepError = computed<I18nText | undefined>(() => {
   if (props.scriptGrepError) return raw(props.scriptGrepError);
-  if (grep.value.length > SCRIPT_GREP_MAX) return t("synthetics.script.grep.tooLong");
+  if (grepLength(grep.value) > SCRIPT_GREP_MAX) return t("synthetics.script.grep.tooLong");
   return undefined;
 });
 function onGrep(value: string | number | null | undefined) {
@@ -285,7 +285,7 @@ function handleUpdate(value: BrowserCheck) {
                   id="synthetics-script-grep"
                   :model-value="grep"
                   :placeholder="t('synthetics.script.grep.placeholder')"
-                  :maxlength="SCRIPT_GREP_MAX + 1"
+                  :maxlength="SCRIPT_GREP_MAX * 2 + 1"
                   :readonly="scriptReadOnly"
                   :error="!!grepError"
                   :error-message="grepError"

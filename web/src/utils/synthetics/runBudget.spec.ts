@@ -16,6 +16,7 @@
 import { describe, it, expect } from "vitest";
 import {
   computeRunBudget,
+  computeScriptRunBudget,
   formatBudgetDuration,
   DEFAULT_JOURNEY_BUDGET_MS,
   JOB_LEASE_MS,
@@ -103,5 +104,24 @@ describe("formatBudgetDuration", () => {
     expect(formatBudgetDuration(300_000)).toBe("5m");
     expect(formatBudgetDuration(1_210_000)).toBe("20m10s");
     expect(formatBudgetDuration(900_000)).toBe("15m");
+  });
+});
+
+describe("computeScriptRunBudget", () => {
+  it("mirrors the server script lease: 60 s, 2 devices, 1 retry, 5 s wait needs 470 s", () => {
+    const b = computeScriptRunBudget({
+      combos: 2,
+      retries: 1,
+      waitBeforeRetrySecs: 5,
+      journeyBudgetMs: 60_000,
+    });
+    expect(b.worstCaseMs).toBe(470_000);
+    expect(b.exceedsLease).toBe(false);
+  });
+
+  it("refuses a lease over the limit, as save does", () => {
+    const b = computeScriptRunBudget({ combos: 1, retries: 2, waitBeforeRetrySecs: 5 });
+    expect(b.worstCaseMs).toBe(3 * 340_000 + 10_000 + 60_000);
+    expect(b.exceedsLease).toBe(true);
   });
 });

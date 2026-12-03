@@ -90,6 +90,31 @@ export function computeRunBudget(input: RunBudgetInput): RunBudget {
   };
 }
 
+/** `SCRIPT_GRACE_MS + SCRIPT_COLLECT_MS`: watchdog grace and upload time of each script attempt. */
+export const SCRIPT_ATTEMPT_EXTRA_MS = 40_000;
+/** `SCRIPT_REPORT_SECS`: the report and the ack after the last attempt. */
+export const SCRIPT_REPORT_MS = 60_000;
+
+/** `whole_job_budget_ms` and `script_lease_secs` of `synthetics_script.rs`, against the lease. */
+export function computeScriptRunBudget(input: RunBudgetInput): RunBudget {
+  const combos = Math.max(1, input.combos);
+  const budgetMs = input.journeyBudgetMs ?? DEFAULT_JOURNEY_BUDGET_MS;
+  const retries = Math.max(0, input.retries);
+  const attempts = retries + 1;
+  const wholeMs =
+    combos *
+    (attempts * (budgetMs + SCRIPT_ATTEMPT_EXTRA_MS) +
+      retries * Math.max(0, input.waitBeforeRetrySecs) * 1000);
+  const leaseMs = Math.ceil(wholeMs / 1000) * 1000 + SCRIPT_REPORT_MS;
+  return {
+    worstCaseMs: leaseMs,
+    exceedsLease: leaseMs > JOB_LEASE_MS,
+    attempts,
+    combos,
+    perAttemptMs: budgetMs,
+  };
+}
+
 /** `human_ms` — "20m10s", not "1210000". Same rendering as the server message. */
 export function formatBudgetDuration(ms: number): string {
   const totalSecs = Math.round(ms / 1000);

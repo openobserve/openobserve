@@ -244,6 +244,61 @@ pub fn first_oversized(sizes: impl IntoIterator<Item = (String, usize)>) -> Opti
         .map(|(name, _)| name)
 }
 
+/// Why resolve must not deliver these script secrets: `rows` are the rows the values came from,
+/// so the GET check covers exactly the environments that supplied a delivered secret.
+pub async fn delivered_secret_refusal(
+    org: &str,
+    user: &str,
+    rows: &[synthetics_variables::SyntheticsVariableRecord],
+    delivered: &std::collections::HashMap<String, String>,
+    job_env: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    let global = synthetics_environments::global_environment_id(org);
+    let env_ids = delivered_secret_envs(rows, delivered, &global, job_env);
+    if env_ids.is_empty() {
+        return Ok(None);
+    }
+    let conn = infra::db::get_orm_client_ro().await;
+    let envs = synthetics_environments::list(conn, org).await?;
+    let mut names = Vec::with_capacity(env_ids.len());
+    for id in &env_ids {
+        match envs.iter().find(|e| &e.id == id) {
+            Some(env) if env.is_global => {}
+            Some(env) => names.push(env.name.clone()),
+            None => {
+                return Ok(Some(format!(
+                    "script: the environment of a secret is gone ({id})"
+                )));
+            }
+        }
+    }
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let Some(f) = SCRIPT_SECRET_CHECK.get() else {
+        return Ok(cfg!(feature = "enterprise").then(|| script::ERR_NO_PERMISSION.to_string()));
+    };
+    Ok(f(org, user, names).await.map(|denied| {
+        format!("script: no read permission on environment '{denied}', which holds a secret")
+    }))
+}
+
+/// Non-global environments that supplied a delivered secret. Only the job's environment can,
+/// since resolve reads global and that one alone.
+pub fn delivered_secret_envs(
+    rows: &[synthetics_variables::SyntheticsVariableRecord],
+    delivered: &std::collections::HashMap<String, String>,
+    global: &str,
+    job_env: Option<&str>,
+) -> BTreeSet<String> {
+    rows.iter()
+        .filter(|row| row.kind == synthetics_variables::KIND_SECRET)
+        .filter(|row| delivered.contains_key(&row.name))
+        .filter(|row| job_env == Some(row.env.as_str()) && row.env != global)
+        .map(|row| row.env.clone())
+        .collect()
+}
+
 /// Why `user` may not expose the secrets of this script check, or `None`. Global reads are open,
 /// as in the environment list; every other environment that holds one needs its GET.
 pub async fn secret_access_refusal(
@@ -560,6 +615,45 @@ mod tests {
     #[tokio::test]
     async fn an_unstamped_editor_is_refused() {
         assert!(!script_author_allowed("o", "").await);
+    }
+
+    // The GET check covers the job environment's secret rows that resolve delivered, not the
+    // check's current environment list.
+    #[test]
+    fn delivered_secrets_name_their_environment() {
+        let row =
+            |name: &str, env: &str, kind: &str| synthetics_variables::SyntheticsVariableRecord {
+                id: format!("{name}-{env}"),
+                org_id: "o".into(),
+                env: env.into(),
+                name: name.into(),
+                value: "enc".into(),
+                kind: kind.into(),
+                description: String::new(),
+                example: String::new(),
+                tags: Vec::new(),
+                owner: None,
+                created_at: 0,
+                updated_at: 0,
+            };
+        let rows = vec![
+            row("PASS", "prod", synthetics_variables::KIND_SECRET),
+            row("PASS", "g", synthetics_variables::KIND_SECRET),
+            row("URL", "prod", "variable"),
+            row("OTHER", "prod", synthetics_variables::KIND_SECRET),
+            row("PASS", "stage", synthetics_variables::KIND_SECRET),
+        ];
+        let delivered = std::collections::HashMap::from([
+            ("PASS".to_string(), "v".to_string()),
+            ("URL".to_string(), "u".to_string()),
+        ]);
+        let envs = delivered_secret_envs(&rows, &delivered, "g", Some("prod"));
+        assert_eq!(envs, BTreeSet::from(["prod".to_string()]));
+        assert!(delivered_secret_envs(&rows, &delivered, "g", None).is_empty());
+        assert!(
+            delivered_secret_envs(&rows, &std::collections::HashMap::new(), "g", Some("prod"))
+                .is_empty()
+        );
     }
 
     // AC 85: save refuses a secret over 4 KiB that reaches the script; 4 KiB itself passes.

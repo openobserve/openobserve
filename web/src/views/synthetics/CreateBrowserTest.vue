@@ -90,6 +90,7 @@ import {
 import {
   browserMaxSteps,
   computeRunBudget,
+  computeScriptRunBudget,
   formatBudgetDuration,
   JOB_LEASE_MS,
 } from "@/utils/synthetics/runBudget";
@@ -284,11 +285,18 @@ const validationErrors = ref<Record<string, string>>({});
  * show the number before the author hits Save.
  */
 const runBudget = computed(() =>
-  computeRunBudget({
-    combos: check.value.browserDevices?.length ?? 1,
-    retries: check.value.retries ?? 0,
-    waitBeforeRetrySecs: check.value.waitBeforeRetrySecs ?? 0,
-  }),
+  isScriptCheck(check.value)
+    ? computeScriptRunBudget({
+        combos: check.value.browserDevices?.length ?? 1,
+        retries: check.value.retries ?? 0,
+        waitBeforeRetrySecs: check.value.waitBeforeRetrySecs ?? 0,
+        journeyBudgetMs: check.value.browserConfigExtras?.journey_budget_ms,
+      })
+    : computeRunBudget({
+        combos: check.value.browserDevices?.length ?? 1,
+        retries: check.value.retries ?? 0,
+        waitBeforeRetrySecs: check.value.waitBeforeRetrySecs ?? 0,
+      }),
 );
 
 const gateSchema = computed(() => makeBrowserCheckGateSchema(t));
