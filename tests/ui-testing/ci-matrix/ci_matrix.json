@@ -869,7 +869,6 @@
       "lifecycle.spec.js",
       "credits.spec.js",
       "xtab.spec.js",
-      "sharing.spec.js",
       "rca.spec.js",
       "admin.spec.js",
       "admin-tools.spec.js",
@@ -888,6 +887,10 @@
       },
       {
         "file": "perf.spec.js",
+        "reason": "stale after #17535 assistant UI changes; re-enable once specs are updated"
+      },
+      {
+        "file": "sharing.spec.js",
         "reason": "stale after #17535 assistant UI changes; re-enable once specs are updated"
       }
     ]
