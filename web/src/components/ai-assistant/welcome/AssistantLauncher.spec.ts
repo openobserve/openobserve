@@ -300,22 +300,81 @@ describe("AssistantLauncher", () => {
       });
     });
 
+    // jsdom runs no default key action, so the browser's delete of the selection is done here.
+    async function nativeDelete(wrapper: ReturnType<typeof setup>["wrapper"]) {
+      field(wrapper).setRangeText("");
+      await input(wrapper).trigger("input");
+      await flushPromises();
+    }
+
     it("removes the whole token and its chip on Backspace right after it", async () => {
       const { wrapper } = await picked("@ta_comp");
       field(wrapper).setSelectionRange(17, 17);
       await input(wrapper).trigger("keydown", { key: "Backspace" });
-      expect([field(wrapper).selectionStart, field(wrapper).selectionEnd]).toEqual([0, 17]);
-      // jsdom runs no default key action, so the browser's delete of the selection is done here.
-      field(wrapper).setRangeText("");
-      await input(wrapper).trigger("input");
-      await flushPromises();
-      expect(field(wrapper).value).toBe(" ");
+      expect([field(wrapper).selectionStart, field(wrapper).selectionEnd]).toEqual([0, 18]);
+      await nativeDelete(wrapper);
+      expect(field(wrapper).value).toBe("");
       expect(wrapper.get('[data-test="assistant-launcher-status"]').text()).toBe(
         "ta_composer_logs removed from context",
       );
       await input(wrapper).setValue("count errors");
       await input(wrapper).trigger("keydown", { key: "Enter" });
       expect(open.mock.calls[0][0].payload).toMatchObject({ text: "count errors", chips: [] });
+    });
+
+    it("stages the chip again when an undo brings its deleted token back", async () => {
+      const { wrapper } = await picked("@ta_comp");
+      field(wrapper).setSelectionRange(17, 17);
+      await input(wrapper).trigger("keydown", { key: "Backspace" });
+      await nativeDelete(wrapper);
+      field(wrapper).value = "@ta_composer_logs ";
+      field(wrapper).setSelectionRange(0, 18);
+      await input(wrapper).trigger("input");
+      await flushPromises();
+      expect(wrapper.get('[data-test="assistant-launcher-status"]').text()).toBe(
+        "ta_composer_logs added to context",
+      );
+      expect(wrapper.findAll('[data-test="assistant-mention-token"]')).toHaveLength(1);
+      await input(wrapper).trigger("keydown", { key: "Enter" });
+      expect(open.mock.calls[0][0].payload.chips).toEqual([{ ...chip, tokenAt: 0 }]);
+    });
+
+    it("moves each token back by the blanks the sent line loses at its start", async () => {
+      const { wrapper } = await picked("  why @ta_comp");
+      await input(wrapper).trigger("keydown", { key: "Enter" });
+      expect(open.mock.calls[0][0].payload).toEqual({
+        text: "why @ta_composer_logs",
+        chips: [{ ...chip, tokenAt: 4 }],
+      });
+    });
+
+    it("puts Add to context's @ after a token the caret sits inside, keeping the token whole", async () => {
+      const { wrapper } = await picked();
+      field(wrapper).setSelectionRange(20, 20);
+      plus(wrapper, "context");
+      await flushPromises();
+      expect(field(wrapper).value).toBe("count errors in @ta_composer_logs @ ");
+      expect(field(wrapper).selectionStart).toBe(35);
+      expect(wrapper.findAll('[data-test="assistant-mention-token"]')).toHaveLength(1);
+    });
+
+    it("never unstages a starter's chip when its label is typed and then edited", async () => {
+      const { wrapper } = setupOn({});
+      await flushPromises();
+      const starter = { ...chip, id: "starter-stream-ta_composer_logs" };
+      const vm = wrapper.vm as unknown as {
+        fill(prompt: string, agent?: string, chips?: unknown[]): void;
+      };
+      vm.fill("Summarise errors", undefined, [starter]);
+      await flushPromises();
+      await input(wrapper).setValue("Summarise errors in @ta_composer_logs");
+      await input(wrapper).setValue("Summarise errors in @ta_composer_logs_");
+      await flushPromises();
+      expect(wrapper.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
+      await input(wrapper).trigger("keydown", { key: "Escape" });
+      await input(wrapper).setValue("Summarise errors in ta_composer_logs");
+      await input(wrapper).trigger("keydown", { key: "Enter" });
+      expect(open.mock.calls[0][0].payload.chips).toEqual([starter]);
     });
 
     it("unstages the chip when typing inside the token, keeping the characters as text", async () => {
@@ -846,7 +905,7 @@ describe("AssistantLauncher", () => {
         intent: "send",
         thread: "new",
         container: "full",
-        payload: { text: "@checkout why 5xx?", chips: [chip] },
+        payload: { text: "@checkout why 5xx?", chips: [{ ...chip, tokenAt: 0 }] },
       });
     });
 
