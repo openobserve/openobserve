@@ -2864,7 +2864,6 @@ mod tests {
         let meta = infra::cache::meta::ResultCacheMeta {
             start_time: lo,
             end_time: t1 - delay,
-            is_aggregate: false,
             is_descending: false,
         };
         let t2 = e + delay + w;

@@ -35,40 +35,26 @@ use crate::{
     sql::Sql,
 };
 
-/// Invalidate cached response by stream min ts
-/// This is done to ensure that any stale data which is no longer retained in the stream is not
-/// returned as part of the cached response
-/// The cache will eventually remove the stale data as part of the cache eviction policy
-pub async fn invalidate_cached_response_by_stream_min_ts(
+/// Clips a cached response to the data the stream still retains; None once all of it expired.
+pub fn clip_to_stream_min_ts(
     file_path: &str,
-    responses: &[CachedQueryResponse],
-) -> Result<Vec<CachedQueryResponse>, String> {
-    let components: Vec<&str> = file_path.split('/').collect();
-    if components.len() < 3 {
-        return Err(format!(
-            "File path does not contain sufficient components: {file_path}"
-        ));
-    }
-
-    let (org_id, stream_type_str, stream_name) = (components[0], components[1], components[2]);
-    let stream_type = StreamType::from(stream_type_str);
-
+    mut resp: CachedQueryResponse,
+) -> Option<CachedQueryResponse> {
+    let mut components = file_path.split('/');
+    let (Some(org_id), Some(stream_type), Some(stream_name)) =
+        (components.next(), components.next(), components.next())
+    else {
+        log::error!("File path does not contain sufficient components: {file_path}");
+        return Some(resp);
+    };
     let stream_min_ts =
-        infra::cache::stats::get_stream_stats(org_id, stream_name, stream_type).doc_time_min;
-
-    let filtered_responses = responses
-        .iter()
-        .filter(|meta| meta.response_end_time >= stream_min_ts)
-        .cloned()
-        .map(|mut meta| {
-            if meta.response_start_time < stream_min_ts {
-                meta.response_start_time = stream_min_ts;
-            }
-            meta
-        })
-        .collect();
-
-    Ok(filtered_responses)
+        infra::cache::stats::get_stream_stats(org_id, stream_name, StreamType::from(stream_type))
+            .doc_time_min;
+    if resp.response_end_time < stream_min_ts {
+        return None;
+    }
+    resp.response_start_time = resp.response_start_time.max(stream_min_ts);
+    Some(resp)
 }
 
 #[tracing::instrument(
@@ -103,7 +89,7 @@ pub async fn check_cache(
         req.query.end_time
     );
 
-    let c_resp = match get_cached_results(
+    let cached = get_cached_results(
         trace_id,
         file_path,
         CacheQueryRequest {
@@ -114,78 +100,35 @@ pub async fn check_cache(
         },
     )
     .await
-    {
-        Some(mut cached_resp) => {
-            // remove the cached response older than stream min ts
-            match invalidate_cached_response_by_stream_min_ts(file_path, &[cached_resp.clone()])
-                .await
-            {
-                Ok(responses) => {
-                    // single cached query response is expected
-                    cached_resp = match responses.first() {
-                        Some(v) => v.clone(),
-                        None => {
-                            log::error!("No cached response found after validation");
-                            CachedQueryResponse {
-                                is_descending,
-                                ..Default::default()
-                            }
-                        }
-                    };
-                }
-                Err(e) => {
-                    log::error!("Error invalidating cached response by stream min ts: {e:?}")
-                }
-            }
+    .and_then(|resp| clip_to_stream_min_ts(file_path, resp));
 
-            let mut deltas = vec![];
-            calculate_deltas(
-                &(ResultCacheMeta {
-                    start_time: cached_resp.response_start_time,
-                    end_time: cached_resp.response_end_time,
-                    is_aggregate: false,
-                    is_descending,
-                }),
-                req.query.start_time,
-                req.query.end_time,
-                &mut deltas,
-            );
-
-            let search_delta: Vec<QueryDelta> = deltas.to_vec();
-            if search_delta.is_empty() {
-                log::debug!("cached response found");
-                *should_exec_query = false;
-            }
-
-            // older rows can only rank after a full page when the newest rows come first
-            if is_descending
-                && cached_resp.cached_response.total == (sql.limit as usize)
-                && cached_resp.response_end_time == req.query.end_time
-            {
-                *should_exec_query = false;
-                cached_resp.deltas = vec![];
-            } else {
-                cached_resp.deltas = search_delta;
-            }
-
-            cached_resp.cached_response.took = start.elapsed().as_millis() as usize;
-            cached_resp
-        }
-        None => {
-            // since there is no cache & will be cached in the end we should return the response
-            log::debug!("cached response not found");
-            CachedQueryResponse {
+    if let Some(mut cached_resp) = cached {
+        let mut deltas = vec![];
+        calculate_deltas(
+            &(ResultCacheMeta {
+                start_time: cached_resp.response_start_time,
+                end_time: cached_resp.response_end_time,
                 is_descending,
-                ..Default::default()
-            }
+            }),
+            req.query.start_time,
+            req.query.end_time,
+            &mut deltas,
+        );
+        // older rows can only rank after a full page when the newest rows come first
+        let full_newest_page = is_descending
+            && cached_resp.cached_response.total == (sql.limit as usize)
+            && cached_resp.response_end_time == req.query.end_time;
+        if deltas.is_empty() || full_newest_page {
+            log::debug!("cached response found");
+            *should_exec_query = false;
+            deltas.clear();
         }
-    };
-    multi_resp.has_cached_data = c_resp.has_cached_data;
-    if !c_resp.deltas.is_empty() {
-        multi_resp.deltas = c_resp.deltas.clone();
-    };
-    if c_resp.has_cached_data {
-        multi_resp.cached_response.push(c_resp);
+        cached_resp.cached_response.took = start.elapsed().as_millis() as usize;
+        multi_resp.has_cached_data = true;
+        multi_resp.deltas = deltas;
+        multi_resp.cached_response = Some(cached_resp);
+    } else {
+        log::debug!("cached response not found");
     }
     multi_resp.took = start.elapsed().as_millis() as usize;
     multi_resp.cache_query_response = true;
@@ -238,9 +181,9 @@ pub async fn get_cached_results(
             log::error!(
                 "[trace_id {trace_id}] Get results from disk failed: file: {file_path}/{file_name}, error: {e}"
             );
-            // file gone: drop the stale meta; matching flags prove the missed name is its own file
-            if !matching_meta.is_aggregate && matching_meta.is_descending == cache_req.is_descending
-            {
+            // file gone: drop the stale meta; a matching flag proves the missed name is its own
+            // file
+            if matching_meta.is_descending == cache_req.is_descending {
                 remove_stale_cache_meta(file_path, &file_name, &query_key, &matching_meta).await;
             }
             return None;
@@ -279,14 +222,8 @@ pub async fn get_cached_results(
 
     Some(CachedQueryResponse {
         cached_response,
-        deltas: vec![],
-        has_cached_data: true,
-        cache_query_response: true,
         response_start_time: matching_meta.start_time,
         response_end_time: matching_meta.end_time,
-        ts_column: cache_req.ts_column.to_string(),
-        is_descending: cache_req.is_descending,
-        limit: -1,
     })
 }
 
@@ -588,10 +525,9 @@ mod tests {
     use config::{
         TIMESTAMP_COL_NAME,
         meta::{
-            search::{Query, Request, RequestEncoding, Response, ResponseTook, SearchEventType},
+            search::{Query, Request, RequestEncoding, Response, SearchEventType},
             sql::OrderBy,
         },
-        utils::time::now_micros,
     };
     use datafusion::common::TableReference;
     use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache};
@@ -753,102 +689,19 @@ mod tests {
         assert!(!is_descending);
     }
 
-    #[tokio::test]
-    async fn test_invalidate_cached_response_by_stream_min_ts() {
-        let mock_stream_min_ts = now_micros() - 3600000000; // 1 hour ago
-
-        let responses = vec![
-            CachedQueryResponse {
-                cached_response: Response {
-                    took: 100,
-                    took_detail: ResponseTook::default(),
-                    columns: vec![],
-                    hits: vec![serde_json::json!({"timestamp":"2025-01-01T10:00:00Z"})],
-                    total: 1,
-                    from: 0,
-                    size: 10,
-                    scan_files: 1,
-                    cached_ratio: 100,
-                    scan_size: 1000,
-                    idx_scan_size: 1000,
-                    scan_records: 100,
-                    trace_id: "".to_string(),
-                    function_error: vec![],
-                    is_partial: false,
-                    histogram_interval: None,
-                    new_start_time: None,
-                    new_end_time: None,
-                    result_cache_ratio: 100,
-                    work_group: None,
-                    order_by: None,
-                    order_by_metadata: vec![],
-                    converted_histogram_query: None,
-                    is_histogram_eligible: None,
-                    query_index: None,
-                    peak_memory_usage: Some(1024000.0),
-                    histogram_breakdown_field: None,
-                    format: None,
-                    data: None,
-                    advisory: None,
-                },
-                deltas: vec![],
-                has_cached_data: true,
-                cache_query_response: true,
-                response_start_time: mock_stream_min_ts - 7200000000, // 2 hours ago
-                response_end_time: mock_stream_min_ts - 3600000000,   // 1 hour ago
-                ts_column: "_timestamp".to_string(),
-                is_descending: true,
-                limit: 10,
-            },
-            CachedQueryResponse {
-                cached_response: Response {
-                    took: 100,
-                    took_detail: ResponseTook::default(),
-                    columns: vec![],
-                    hits: vec![serde_json::json!({"timestamp": "2025-01-01T11:00:00Z"})],
-                    total: 1,
-                    from: 0,
-                    size: 10,
-                    scan_files: 1,
-                    cached_ratio: 100,
-                    scan_size: 1000,
-                    idx_scan_size: 1000,
-                    scan_records: 100,
-                    trace_id: "".to_string(),
-                    function_error: vec![],
-                    is_partial: false,
-                    histogram_interval: None,
-                    new_start_time: None,
-                    new_end_time: None,
-                    result_cache_ratio: 100,
-                    work_group: None,
-                    order_by: None,
-                    order_by_metadata: vec![],
-                    converted_histogram_query: None,
-                    is_histogram_eligible: None,
-                    query_index: None,
-                    peak_memory_usage: Some(1024000.0),
-                    histogram_breakdown_field: None,
-                    format: None,
-                    data: None,
-                    advisory: None,
-                },
-                deltas: vec![],
-                has_cached_data: true,
-                cache_query_response: true,
-                response_start_time: mock_stream_min_ts - 1800000000, // 30 minutes ago
-                response_end_time: mock_stream_min_ts + 1800000000,   // 30 minutes from now
-                ts_column: "_timestamp".to_string(),
-                is_descending: true,
-                limit: 10,
-            },
-        ];
-
-        let file_path = "test_org/logs/test_stream";
-        let result = invalidate_cached_response_by_stream_min_ts(file_path, &responses).await;
-        assert!(result.is_ok());
-        let filtered_responses = result.unwrap();
-        assert_eq!(filtered_responses.len(), 2);
+    #[test]
+    fn test_clip_to_stream_min_ts_keeps_response_without_stream_stats() {
+        let resp = CachedQueryResponse {
+            response_start_time: 1000,
+            response_end_time: 2000,
+            ..Default::default()
+        };
+        let kept = clip_to_stream_min_ts("clip_org/logs/clip_stream/hash", resp.clone()).unwrap();
+        assert_eq!(
+            (kept.response_start_time, kept.response_end_time),
+            (1000, 2000)
+        );
+        assert!(clip_to_stream_min_ts("bad_path", resp).is_some());
     }
 
     #[tokio::test]
@@ -859,7 +712,6 @@ mod tests {
         let meta = ResultCacheMeta {
             start_time: 1000,
             end_time: 2000,
-            is_aggregate: false,
             is_descending: false,
         };
         QUERY_RESULT_CACHE
@@ -889,7 +741,6 @@ mod tests {
         let meta = ResultCacheMeta {
             start_time: 1000,
             end_time: 2000,
-            is_aggregate: false,
             is_descending: false,
         };
         QUERY_RESULT_CACHE
@@ -1007,7 +858,6 @@ mod tests {
         let meta = ResultCacheMeta {
             start_time: CLIP_START,
             end_time: end,
-            is_aggregate: false,
             is_descending: false,
         };
         let response = Response {

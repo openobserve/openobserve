@@ -32,7 +32,7 @@ use config::{
         base64,
         hash::Sum64,
         json,
-        sql::{is_complex_query, is_eligible_for_histogram, is_time_splittable},
+        sql::{is_eligible_for_histogram, is_time_splittable},
         time::{format_duration, second_micros},
     },
 };
@@ -529,7 +529,6 @@ pub async fn prepare_cache_response(
     cache_mode: CacheMode,
 ) -> Result<(MultiCachedQueryResponse, bool), Error> {
     let mut origin_sql = req.query.sql.clone();
-    let is_complex_query = is_complex_query(&origin_sql).unwrap_or(true);
     let stream_name = match resolve_stream_names(&origin_sql) {
         // result cache doesn't support multiple stream names
         Ok(v) => {
@@ -600,13 +599,13 @@ pub async fn prepare_cache_response(
     let hashed_query = h.sum64(&hash_body.join(","));
 
     let (mut ts_column, is_descending) =
-        cacher::get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, is_complex_query).unwrap_or_default();
+        cacher::get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, sql.is_complex).unwrap_or_default();
 
     // Refine ts_column for non-complex queries with SELECT * or missing _timestamp
     // Also modify the SQL to add _timestamp to SELECT clause if missing
-    if !is_complex_query && origin_sql.contains('*') {
+    if !sql.is_complex && origin_sql.contains('*') {
         ts_column = TIMESTAMP_COL_NAME.to_string();
-    } else if !is_complex_query
+    } else if !sql.is_complex
         && sql.group_by.is_empty()
         && sql.order_by.is_empty()
         && !origin_sql.contains('*')
@@ -621,18 +620,6 @@ pub async fn prepare_cache_response(
             req.query.sql = origin_sql.clone();
             ts_column = TIMESTAMP_COL_NAME.to_string();
         }
-    }
-
-    if cache_mode != CacheMode::ReadWrite && sql.histogram_offset != Some(0) {
-        return Ok((
-            MultiCachedQueryResponse {
-                ts_column,
-                is_descending,
-                order_by: sql.order_by,
-                ..Default::default()
-            },
-            true,
-        ));
     }
 
     // #16175: sort, trim and cache checks compare ORDER BY with the column the hits carry
@@ -839,46 +826,16 @@ pub fn merge_response(
     }
     let mut fn_error = vec![];
 
-    let mut cache_response = if cached_responses.is_empty() {
-        config::meta::search::Response::default()
-    } else {
-        let mut resp = config::meta::search::Response::default();
-        for res in cached_responses {
-            resp.total += res.total;
-            resp.scan_size += res.scan_size;
-            resp.scan_records += res.scan_records;
-            if res.hits.is_empty() {
-                continue;
-            }
-            resp.hits.extend(res.hits);
-            resp.histogram_interval = res.histogram_interval;
-            fn_error.extend(res.function_error);
-        }
-        resp.took = cache_took;
-        resp
-    };
-
-    if cache_response.hits.is_empty()
-        && !search_responses.is_empty()
-        && search_responses
-            .first()
-            .is_none_or(|res| res.hits.is_empty())
-        && search_responses
-            .last()
-            .is_none_or(|res| res.hits.is_empty())
-    {
-        for res in search_responses {
-            cache_response.total += res.total;
-            cache_response.scan_size += res.scan_size;
-            cache_response.took += res.took;
-            cache_response.histogram_interval = res.histogram_interval;
-            fn_error.extend(res.function_error);
-        }
-        cache_response.function_error = fn_error;
-        cache_response.scan_files = delta_scan_files;
-        cache_response.peak_memory_usage = delta_peak;
-        cache_response.took_detail = delta_took;
-        return cache_response;
+    let mut cache_response = config::meta::search::Response::default();
+    if !cached_responses.is_empty() {
+        cache_response.took = cache_took;
+    }
+    for res in cached_responses {
+        cache_response.total += res.total;
+        cache_response.scan_records += res.scan_records;
+        cache_response.hits.extend(res.hits);
+        cache_response.histogram_interval = res.histogram_interval;
+        fn_error.extend(res.function_error);
     }
     let cached_hits_len = cache_response.hits.len();
 
@@ -907,10 +864,6 @@ pub fn merge_response(
         cache_response.histogram_interval = res.histogram_interval;
 
         search_hits_len += res.total;
-
-        if res.hits.is_empty() {
-            continue;
-        }
         fn_error.extend(res.function_error);
         cache_response.hits.extend(res.hits);
     }
@@ -1086,7 +1039,7 @@ fn sort_response(
 ///
 /// 5. **Cache to Disk**:
 ///    - Saves the filtered response to a file named:
-///      `"<start_time>_<end_time>_<is_aggregate>_<is_descending>.json"`.
+///      `"<start_time>_<end_time>_0_<is_descending>.json"`.
 ///
 /// 6. **Per-Key Entry Limit**:
 ///    - Evicts the entries with the oldest data range beyond the per-key entry limit.
@@ -1121,7 +1074,6 @@ pub async fn write_results(
     let meta = ResultCacheMeta {
         start_time: accept_start_time,
         end_time: accept_end_time,
-        is_aggregate: false,
         is_descending,
     };
 
@@ -1194,8 +1146,7 @@ async fn is_range_already_cached(query_key: &str, file_path: &str, meta: &Result
             metas
                 .iter()
                 .filter(|m| {
-                    m.is_aggregate == meta.is_aggregate
-                        && m.is_descending == meta.is_descending
+                    m.is_descending == meta.is_descending
                         && m.start_time <= meta.start_time
                         && m.end_time >= meta.end_time
                 })
@@ -1436,7 +1387,7 @@ mod tests {
                     assert_eq!(prepared.ts_column, "ts");
                     assert!(should_exec_query);
                     assert!(!prepared.has_cached_data);
-                    assert!(prepared.cached_response.is_empty());
+                    assert!(prepared.cached_response.is_none());
                     assert!(prepared.deltas.is_empty());
                     if offset != "+00:00" || mixed_offsets {
                         assert!(!prepared.cache_query_response);
@@ -1652,7 +1603,7 @@ mod tests {
                     eligible && mode == CacheMode::ReadWrite,
                     "{case}"
                 );
-                assert!(prepared.cached_response.is_empty(), "{case}");
+                assert!(prepared.cached_response.is_none(), "{case}");
             }
         }
         STREAM_SCHEMAS_LATEST
@@ -2002,7 +1953,6 @@ mod tests {
         let cached = ResultCacheMeta {
             start_time: 1000,
             end_time: 5000,
-            is_aggregate: false,
             is_descending: true,
         };
         QUERY_RESULT_CACHE

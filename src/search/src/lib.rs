@@ -35,14 +35,8 @@ use utoipa::ToSchema;
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema, Default)]
 pub struct CachedQueryResponse {
     pub cached_response: Response,
-    pub deltas: Vec<QueryDelta>,
-    pub has_cached_data: bool,
-    pub cache_query_response: bool,
     pub response_start_time: i64,
     pub response_end_time: i64,
-    pub ts_column: String,
-    pub is_descending: bool,
-    pub limit: i64,
 }
 #[derive(
     Clone, Debug, Serialize, Deserialize, ToSchema, Default, Eq, PartialEq, Ord, PartialOrd,
@@ -62,7 +56,7 @@ pub struct CacheQueryRequest {
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema, Default)]
 pub struct MultiCachedQueryResponse {
-    pub cached_response: Vec<CachedQueryResponse>,
+    pub cached_response: Option<CachedQueryResponse>,
     pub deltas: Vec<QueryDelta>,
     pub has_cached_data: bool,
     pub cache_query_response: bool,
@@ -118,36 +112,7 @@ impl SearchResultType {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::Response;
-
     use super::*;
-
-    #[test]
-    fn test_cached_query_response() {
-        let response = CachedQueryResponse {
-            cached_response: Response::default(),
-            deltas: vec![QueryDelta {
-                delta_start_time: 1000,
-                delta_end_time: 2000,
-            }],
-            has_cached_data: true,
-            cache_query_response: true,
-            response_start_time: 1000,
-            response_end_time: 2000,
-            ts_column: "timestamp".to_string(),
-            is_descending: false,
-            limit: 100,
-        };
-
-        assert!(response.has_cached_data);
-        assert!(response.cache_query_response);
-        assert_eq!(response.response_start_time, 1000);
-        assert_eq!(response.response_end_time, 2000);
-        assert_eq!(response.ts_column, "timestamp");
-        assert!(!response.is_descending);
-        assert_eq!(response.limit, 100);
-        assert_eq!(response.deltas.len(), 1);
-    }
 
     #[test]
     fn test_query_delta() {
@@ -194,7 +159,7 @@ mod tests {
     #[test]
     fn test_multi_cached_query_response() {
         let response = MultiCachedQueryResponse {
-            cached_response: vec![CachedQueryResponse::default()],
+            cached_response: Some(CachedQueryResponse::default()),
             deltas: vec![QueryDelta::default()],
             has_cached_data: true,
             cache_query_response: true,
@@ -215,7 +180,7 @@ mod tests {
         assert_eq!(response.took, 50);
         assert_eq!(response.file_path, "test.json");
         assert_eq!(response.trace_id, "trace123");
-        assert_eq!(response.cached_response.len(), 1);
+        assert!(response.cached_response.is_some());
         assert_eq!(response.deltas.len(), 1);
     }
 }
