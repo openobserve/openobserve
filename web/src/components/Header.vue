@@ -18,7 +18,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="bg-surface-chrome-deeper flex h-10 w-full shrink-0 flex-nowrap items-center">
     <!-- LEFT SIDE: Logo; the sidebar carries it from md up -->
     <div
-      class="flex shrink-0 items-center justify-start gap-1 ps-3 max-xl:min-w-0 max-xl:shrink max-md:ps-1.5 md:ps-0 xl:flex-1 xl:basis-0"
+      class="flex shrink-0 items-center justify-start gap-1 ps-3 max-xl:min-w-0 max-xl:shrink max-md:ps-1.5 xl:flex-1 xl:basis-0"
+      :class="{ 'md:ps-0': !isClassicMenu }"
     >
       <OButton
         v-if="!focusMode"
@@ -35,7 +36,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- LOGO SECTION: Displays custom or default OpenObserve logo -->
       <!-- Shows custom logo/text if configured in enterprise mode -->
       <div
-        class="relative-position flex md:hidden"
+        class="relative-position flex"
+        :class="{ 'md:hidden': !isClassicMenu }"
         v-if="
           (config.isEnterprise == 'true' &&
             store.state.zoConfig.hasOwnProperty('custom_logo_text') &&
@@ -130,7 +132,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <!-- Default OpenObserve logo (when no custom logo) -->
-      <div v-else class="relative-position relative inline-flex min-h-10 items-center md:hidden">
+      <div
+        v-else
+        class="relative-position relative inline-flex min-h-10 items-center"
+        :class="{ 'md:hidden': !isClassicMenu }"
+      >
         <a :href="homeUrl" @click.prevent="goToHome" class="inline-flex items-center">
           <img
             data-test="header-openobserve-logo"
@@ -148,7 +154,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
       <div
         v-if="securityAccess.canOpen.value"
-        class="flex shrink-0 items-center max-xl:min-w-0 max-xl:shrink max-md:min-w-12 md:-ms-0.75"
+        class="flex shrink-0 items-center max-xl:min-w-0 max-xl:shrink max-md:min-w-12"
+        :class="isClassicMenu ? 'md:ms-2' : 'md:-ms-0.75'"
       >
         <SolutionSwitcher :security-locked="securityAccess.licenseLocked.value" />
       </div>
@@ -455,6 +462,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </template>
                 {{ t("common.manageTheme") }}
               </ODropdownItem>
+              <ODropdownItem data-test="menu-link-menu-style-item" @select="toggleMenuStyle">
+                <template #icon-left>
+                  <OIcon size="xs" name="menu" class="padding-none" />
+                </template>
+                <span class="flex-1 whitespace-nowrap">{{ t("menu.menuStyle") }}</span>
+                <span class="text-text-secondary text-xs whitespace-nowrap">{{
+                  t(isClassicMenu ? "menu.menuStyleClassic" : "menu.menuStyleModern")
+                }}</span>
+              </ODropdownItem>
               <ODropdownSeparator />
 
               <template v-if="linkedAccountsVisible">
@@ -520,6 +536,7 @@ import {
   setComfortMode,
   type ComfortMode,
 } from "@/utils/lightComfort";
+import { useMenuStyle } from "@/composables/useMenuStyle";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import SampleDataHeaderChip from "@/components/sampleData/SampleDataHeaderChip.vue";
 import StarterPackCatalogGate from "@/components/starterPacks/StarterPackCatalogGate.vue";
@@ -710,6 +727,9 @@ export default defineComponent({
     );
     const showLinkedAccounts = ref(false);
 
+    const { menuStyle, toggleMenuStyle } = useMenuStyle();
+    const isClassicMenu = computed(() => menuStyle.value === "classic");
+
     const comfortMode = ref<ComfortMode>(getComfortMode());
     const COMFORT_ORDER: ComfortMode[] = ["off", "auto", "on"];
     const comfortLabelKey = computed(
@@ -839,6 +859,8 @@ export default defineComponent({
       showLinkedAccounts,
       comfortLabelKey,
       cycleComfort,
+      isClassicMenu,
+      toggleMenuStyle,
       openSlack,
       navigateToOpenAPI,
       navigateToDocs,
