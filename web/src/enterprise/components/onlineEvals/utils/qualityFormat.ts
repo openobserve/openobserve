@@ -111,8 +111,15 @@ export const formatNumber = (value: number): string =>
   isTiny(value) ? formatTiny(value) : value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 /** A configured value as entered: thousands grouped, never rounded, so a 0.333 threshold reads "0.333". */
-export const formatExact = (value: number): string =>
-  value.toLocaleString("en-US", { maximumFractionDigits: 20 });
+export function formatExact(value: number, minimumFractionDigits = 0): string {
+  if (isTiny(value)) {
+    return value.toLocaleString("en-US", {
+      maximumSignificantDigits: 21,
+      notation: Math.abs(value) < 1e-20 ? "scientific" : "standard",
+    });
+  }
+  return value.toLocaleString("en-US", { minimumFractionDigits, maximumFractionDigits: 20 });
+}
 
 /** A bucket edge with one more decimal than the bucket width needs, so neighbours never share a label: "0.045" for 0.005-wide buckets. */
 export function formatEdge(value: number, width: number): string {
@@ -497,7 +504,9 @@ export function targetDrawerTrace(score: QualityScore): AiDrawerTrace | null {
 }
 
 /** The judge's trace on `_evaluator`, for the drawer's Evaluator trace toggle. */
-export function evaluatorDrawerTrace(score: QualityScore): AiDrawerTrace | null {
+export function evaluatorDrawerTrace(
+  score: Pick<QualityScore, "evaluatorTraceId" | "timestamp">,
+): AiDrawerTrace | null {
   if (!score.evaluatorTraceId) return null;
   return {
     traceId: score.evaluatorTraceId,
