@@ -966,4 +966,40 @@ mod tests {
         assert!(devices(&org, "ana@o2.ai").await.unwrap().is_empty());
         assert_eq!(devices(&other, "ana@o2.ai").await.unwrap().len(), 1);
     }
+
+    #[tokio::test]
+    async fn test_org_delete_removes_the_orgs_pairing_codes() {
+        if !crate::table::testing::meta_store().await {
+            return;
+        }
+        let org = crate::table::testing::unique("t_org_delete_codes");
+        let other = format!("{org}_other");
+        for org_id in [&org, &other] {
+            let code = config::meta::oncall::pairing::PairingRow {
+                id: format!("{org_id}_c"),
+                org_id: org_id.clone(),
+                code_hash: format!("{org_id}_h"),
+                user_email: "ana@o2.ai".into(),
+                created_at: 1,
+                expires_at: 2,
+                claim: None,
+                match_number: None,
+                approved_at: None,
+                burned_at: None,
+                spent_at: None,
+                spent_by_session: None,
+            };
+            let created = super::super::mobile_pairing_codes::create_capped(&code, 1).await;
+            assert_eq!(
+                created.unwrap(),
+                super::super::mobile_pairing_codes::CreateOutcome::Created
+            );
+        }
+
+        delete_by_org(&org).await.unwrap();
+
+        let code = super::super::mobile_pairing_codes::get_by_hash;
+        assert!(code(&format!("{org}_h")).await.unwrap().is_none());
+        assert!(code(&format!("{other}_h")).await.unwrap().is_some());
+    }
 }
