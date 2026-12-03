@@ -1914,7 +1914,8 @@ mod tests {
                 assert!(
                     results
                         .function_error
-                        .contains(&PARTIAL_ERROR_RESPONSE_MESSAGE.to_string())
+                        .iter()
+                        .any(|i: &String| i == PARTIAL_ERROR_RESPONSE_MESSAGE)
                 );
             }
             _ => panic!("Expected SearchResponse"),

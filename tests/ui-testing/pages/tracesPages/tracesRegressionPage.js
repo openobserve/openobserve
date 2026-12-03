@@ -3,6 +3,11 @@
 import { expect } from "@playwright/test";
 import { decodedSqlOf } from "./tracesPage.js";
 import { getOrgIdentifier } from "../../playwright-tests/utils/cloud-auth.js";
+import {
+  recordCanvasText,
+  canvasTextBoxes,
+} from "../../playwright-tests/utils/canvas-text-recorder.js";
+import { LogsDrillDownPage } from "../logsPages/logsDrillDownPage.js";
 
 const b64 = (s) => Buffer.from(s).toString("base64");
 
@@ -17,6 +22,7 @@ export class TracesRegressionPage {
     this.resultList = '[data-test="traces-search-result-list"]';
     this.resultTable = '[data-test="o2-table"]';
     this.tooltip = '[data-test="o-tooltip-content"]';
+    this.drillDown = new LogsDrillDownPage(page);
   }
 
   baseUrl() {
@@ -124,12 +130,10 @@ export class TracesRegressionPage {
 
   /** The `<=` (or `>=`) button on a duration percentile row such as Max or P25. */
   durationPercentileButton(label, op) {
-    const row = this.page
-      .locator("div")
-      .filter({ has: this.page.getByText(label, { exact: true }) })
-      .filter({ has: this.page.locator(`button[title^="duration ${op}"]`) })
-      .last();
-    return row.locator(`button[title^="duration ${op}"]`);
+    const kind = { "<=": "lte", ">=": "gte" }[op];
+    return this.page.locator(
+      `[data-test="field-panel-duration-${kind}-${label.toLowerCase()}"]`,
+    );
   }
 
   async clickDurationPercentile(label, op) {
@@ -147,6 +151,11 @@ export class TracesRegressionPage {
     );
     await expect(box).toBeVisible({ timeout: 15000 });
     await box.click();
+  }
+
+  /** Ticks the row of spans missing `field`; the text "null" is an ordinary value with its own row. */
+  async clickMissingFieldValue(field) {
+    await this.clickFieldValue(field, "__null__");
   }
 
   /** Reads the badge's own tooltip, which offers to clear the filter only while errors-only is on. */
@@ -306,19 +315,61 @@ export class TracesRegressionPage {
   }
 
   async openDrillDown() {
-    await this.page.locator('[data-test="logs-drilldown-toggle"]').click();
-    await expect(
-      this.page.locator('[data-test="logs-drill-down-page"]'),
-    ).toBeVisible({ timeout: 15000 });
+    await this.drillDown.openDrillDown();
   }
 
   async waitForDrillDownDashboard() {
-    await expect(
-      this.page.locator('[data-test="logs-drilldown-card"]').first(),
-      "the Drill down field cards must load",
-    ).toBeVisible({ timeout: 30000 });
+    await this.drillDown.waitForDrillDownDashboard();
   }
 
+  dimensionCheckbox(field) {
+    return this.drillDown.dimensionCheckbox(field);
+  }
+
+  async isDimensionSelected(field) {
+    return this.drillDown.isDimensionSelected(field);
+  }
+
+  async clickDimensionName(field) {
+    await this.drillDown.clickDimensionName(field);
+  }
+
+  async selectedDimensionNames() {
+    return this.drillDown.selectedDimensionNames();
+  }
+
+  async recordCanvasText() {
+    await recordCanvasText(this.page);
+  }
+
+  async canvasTextBoxes() {
+    return canvasTextBoxes(this.page);
+  }
+
+  /** Drags across the Logs histogram from one fraction of its width to another. */
+  async brushLogsHistogram(startRatio, endRatio) {
+    const box = await this.page
+      .locator('[data-test="logs-search-result-bar-chart"]')
+      .boundingBox();
+    expect(box, "Precondition: the Logs histogram is drawn").toBeTruthy();
+    const y = box.y + box.height * 0.5;
+    const pinBackdrop = this.page.locator(".oo-pin-backdrop");
+    // A drag before the chart arms its brush lands as a click and pins a bar tooltip, so close it and drag again.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await this.page.mouse.move(box.x + box.width * startRatio, y);
+      await this.page.mouse.down();
+      await this.page.mouse.move(box.x + box.width * endRatio, y, {
+        steps: 20,
+      });
+      await this.page.mouse.up();
+      if (!(await pinBackdrop.isVisible())) return;
+      await pinBackdrop.click();
+      await expect(pinBackdrop).toBeHidden();
+    }
+    throw new Error("the Logs histogram never accepted a brush");
+  }
+
+  /** Resolves true once a search whose decoded SQL mentions `text` is sent, false if none within `timeout`. */
   waitForSearchMentioning(text, timeout = 30000) {
     return this.page
       .waitForRequest((r) => (decodedSqlOf(r)?.sql || "").includes(text), {

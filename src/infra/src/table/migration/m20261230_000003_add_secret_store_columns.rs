@@ -156,7 +156,7 @@ fn added_columns() -> Vec<(&'static str, &'static str, ColumnDef)> {
     ]
 }
 
-/// Non-unique until P1-11 makes it partial unique over non-blank hashes.
+/// Non-unique until a later migration makes it partial unique over non-blank hashes.
 fn token_sha256_index() -> IndexCreateStatement {
     Index::create()
         .if_not_exists()

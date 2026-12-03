@@ -915,10 +915,14 @@ mod tests {
     #[test]
     fn variables_for_lists_the_kind_group_after_the_common_one() {
         let vars = variables_for(NotificationKind::Anomaly);
-        assert!(vars.contains(&"alert_name".to_string()));
-        assert!(vars.contains(&"notification_kind".to_string()));
-        assert!(vars.contains(&"anomaly_count".to_string()));
-        assert!(!variables_for(NotificationKind::Alert).contains(&"anomaly_count".to_string()));
+        assert!(vars.iter().any(|i| i == "alert_name"));
+        assert!(vars.iter().any(|i| i == "notification_kind"));
+        assert!(vars.iter().any(|i| i == "anomaly_count"));
+        assert!(
+            !variables_for(NotificationKind::Alert)
+                .iter()
+                .any(|i| i == "anomaly_count")
+        );
     }
 
     /// Regenerate `render/testdata/examples/`; hand-check every file before committing it.

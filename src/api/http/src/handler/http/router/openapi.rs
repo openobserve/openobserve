@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#![allow(clippy::large_unopt_stack_frames)]
+
 use config::{
     get_config,
     meta::{
@@ -158,12 +160,6 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         openobserve_api_management::request::folders::get_folder,
         openobserve_api_management::request::folders::get_folder_by_name,
         openobserve_api_management::request::folders::update_folder,
-        openobserve_api_management::request::folders::deprecated::delete_folder,
-        openobserve_api_management::request::folders::deprecated::create_folder,
-        openobserve_api_management::request::folders::deprecated::list_folders,
-        openobserve_api_management::request::folders::deprecated::get_folder,
-        openobserve_api_management::request::folders::deprecated::get_folder_by_name,
-        openobserve_api_management::request::folders::deprecated::update_folder,
         functions::list_functions,
         functions::update_function,
         functions::save_function,
@@ -408,6 +404,18 @@ const MCP_OPT_OUT_CATEGORIES: [&str; 2] = ["authorization", "users"];
         openobserve_api_management::request::starter_packs::get_catalog,
         openobserve_api_management::request::metrics_usage::get_metric_usage,
         openobserve_api_management::request::metrics_usage::get_org_metric_usage,
+        openobserve_api_management::request::sso_bindings::list,
+        openobserve_api_management::request::sso_bindings::seed,
+        openobserve_api_management::request::sso_bindings::allow,
+        openobserve_api_management::request::sso_bindings::remap,
+        openobserve_api_management::request::sso_bindings::republish,
+        openobserve_api_management::request::sso_bindings::update,
+        openobserve_api_management::request::sign_in_methods::list,
+        openobserve_api_management::request::sign_in_methods::retire,
+        openobserve_api_management::request::sign_in_methods::restore,
+        openobserve_api_management::request::sign_in_methods::allow_again,
+        openobserve_api_management::request::sign_in_methods::refused,
+        openobserve_api_management::request::sign_in_methods::allow,
         openobserve_api_management::request::slos::list_slos,
         openobserve_api_management::request::slos::get_slo,
         openobserve_api_management::request::slos::create_slo,

@@ -968,7 +968,7 @@ pub async fn get_shared(
     }
     let viewer = user_email(&in_req);
     let (parts, _) = in_req.into_parts();
-    let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+    let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
     let reader = Reader {
         auth: Some(&auth),
         viewer: viewer.as_deref(),
@@ -1041,7 +1041,7 @@ pub async fn fork(
         return resp;
     }
     let (parts, _) = in_req.into_parts();
-    let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+    let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
     let reader = Reader {
         auth: Some(&auth),
         viewer: Some(&user_email),

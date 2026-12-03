@@ -225,6 +225,8 @@ const SSE_HEAD_BYTES: usize = 1 << 10;
 /// Bytes a persisted turn may queue for a slow browser before the browser is dropped.
 #[cfg(feature = "enterprise")]
 const BROWSER_MAX_PENDING_BYTES: usize = 8 << 20;
+/// A prompt body's cap: a full-length query and history, four 3 MiB images and the chips fit.
+const PROMPT_BODY_MAX_BYTES: usize = 32 << 20;
 
 /// Where a turn stands on its credit as its frames go by.
 #[cfg(feature = "enterprise")]
@@ -1154,7 +1156,7 @@ fn agent_context(
     context
 }
 
-/// A delegated session never gets an export capability, even when its human holds manage (D41).
+/// A delegated session never gets an export capability, even when its human holds manage.
 #[cfg(feature = "enterprise")]
 async fn toolset_principal(
     org_id: &str,
@@ -1575,6 +1577,67 @@ fn require_json(headers: &axum::http::HeaderMap) -> Result<(), Response> {
     )
     .status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
     .into_response())
+}
+
+/// Whether the asked query is longer than the AI service takes; it would fail mid-stream.
+fn query_too_long(prompt: &PromptRequest) -> bool {
+    use o2_enterprise::enterprise::ai::agent::meta::Role as MessageRole;
+    prompt
+        .messages
+        .iter()
+        .rfind(|m| m.role == MessageRole::User)
+        .is_some_and(|m| {
+            m.content.chars().count()
+                > openobserve_core::ai_chat::handoff::AI_SERVICE_MAX_QUERY_CHARS
+        })
+}
+
+fn prompt_too_large() -> Response {
+    AiErrorEnvelope::new(AiErrorCode::InvalidRequest, "The message is too long")
+        .status(StatusCode::PAYLOAD_TOO_LARGE)
+        .with("reason", "prompt_too_large")
+        .into_response()
+}
+
+/// A feedback body the AI service would refuse; caught here it is a 400, not a delivery failure.
+fn feedback_problem(body: &serde_json::Value) -> Option<&'static str> {
+    use serde_json::Value;
+    let Value::Object(fields) = body else {
+        return Some("Feedback must be a JSON object");
+    };
+    let text = |v: &Value| v.is_string() || v.is_null();
+    let typed = |name: &str, ok: &dyn Fn(&Value) -> bool| fields.get(name).is_none_or(ok);
+    let texts = [
+        "feedback_type",
+        "rating",
+        "comment",
+        "trace_id",
+        "span_id",
+        "turn_id",
+        "session_id",
+    ];
+    if !texts.iter().all(|name| typed(name, &text)) {
+        return Some("feedback_type, rating, comment and ids must be strings");
+    }
+    if !typed("value", &|v: &Value| v.is_number() || v.is_null()) {
+        return Some("value must be a number");
+    }
+    if !typed("query_index", &|v: &Value| v.is_i64()) {
+        return Some("query_index must be an integer");
+    }
+    None
+}
+
+/// A body over [`PROMPT_BODY_MAX_BYTES`] is too large, not malformed.
+fn unreadable_prompt_body(e: axum::Error) -> Response {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&e);
+    while let Some(err) = source {
+        if err.is::<http_body_util::LengthLimitError>() {
+            return prompt_too_large();
+        }
+        source = err.source();
+    }
+    error::invalid_request(format!("Failed to read request body: {e}"))
 }
 
 #[cfg(feature = "cloud")]
@@ -2896,10 +2959,10 @@ pub async fn chat(Path(org_id): Path<String>, in_req: axum::extract::Request) ->
     };
 
     // Parse JSON body
-    let body_bytes = match axum::body::to_bytes(body, usize::MAX).await {
+    let body_bytes = match axum::body::to_bytes(body, PROMPT_BODY_MAX_BYTES).await {
         Ok(bytes) => bytes,
         Err(e) => {
-            let response = error::invalid_request(format!("Failed to read request body: {e}"));
+            let response = unreadable_prompt_body(e);
             #[cfg(feature = "enterprise")]
             audit(None, 0).report_status(response.status()).await;
             return response;
@@ -2917,6 +2980,14 @@ pub async fn chat(Path(org_id): Path<String>, in_req: axum::extract::Request) ->
             return response;
         }
     };
+    if query_too_long(&prompt_body) {
+        let response = prompt_too_large();
+        #[cfg(feature = "enterprise")]
+        audit(None, body_bytes.len())
+            .report_status(response.status())
+            .await;
+        return response;
+    }
 
     #[cfg(feature = "enterprise")]
     {
@@ -3105,6 +3176,9 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
             return error::invalid_request(format!("Invalid JSON body: {}", e));
         }
     };
+    if let Some(problem) = feedback_problem(&feedback_body) {
+        return error::invalid_request(problem);
+    }
     // The header wins; a body that names its chat is routed and stored the same way.
     if !forward_headers.contains_key(X_O2_ASSISTANT_SESSION_ID.as_str())
         && let Some(val) = feedback_body.get("session_id").and_then(Value::as_str)
@@ -3147,7 +3221,7 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
         };
 
         // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
 
         let headers_to_forward = if forward_headers.is_empty() {
             None
@@ -3280,7 +3354,7 @@ pub async fn confirm_action(
         }
 
         // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
 
         let caller = parts
             .headers
@@ -3429,7 +3503,7 @@ pub async fn cancel(
             Ok(persisted) => persisted,
             Err(resp) => return resp,
         };
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
         let caller = parts
             .headers
             .get("user_id")
@@ -3494,6 +3568,9 @@ pub async fn steer(
     {
         if !get_o2_config().ai.enabled {
             return not_enabled_error();
+        }
+        if let Err(refusal) = super::settings::refuse_if_off(&org_id).await {
+            return refusal;
         }
         if !is_valid_session_id(&session_id) {
             return error::invalid_request("Invalid session id");
@@ -3599,7 +3676,7 @@ async fn chat_turn(
         }
 
         // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
         // Auth header is passed directly to agent - no need to extract user_token
 
         // Get global agent client singleton
@@ -3925,11 +4002,9 @@ async fn stream_turn(
     );
 
     // Parse JSON body
-    let body_bytes = match axum::body::to_bytes(body, usize::MAX).await {
+    let body_bytes = match axum::body::to_bytes(body, PROMPT_BODY_MAX_BYTES).await {
         Ok(bytes) => bytes,
-        Err(e) => {
-            return error::invalid_request(format!("Failed to read request body: {}", e));
-        }
+        Err(e) => return unreadable_prompt_body(e),
     };
 
     let prompt_body: PromptRequest = match serde_json::from_slice(&body_bytes) {
@@ -3938,6 +4013,9 @@ async fn stream_turn(
             return error::invalid_request(format!("Invalid JSON body: {}", e));
         }
     };
+    if query_too_long(&prompt_body) {
+        return prompt_too_large();
+    }
 
     #[cfg(feature = "enterprise")]
     {
@@ -4034,7 +4112,7 @@ async fn stream_turn(
             }
         };
 
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
         // Auth header is passed directly to agent - no need to extract user_token
         let replaces_turn_id = prompt_body.replaces_turn_id.clone();
 
@@ -4512,7 +4590,6 @@ async fn direct_turn(turn: StreamTurn) -> Response {
             &org_id,
             session_id.map(String::as_str),
             &charge_key,
-            &user_id,
             &principal,
             auth_session_id.as_deref(),
         )
@@ -4676,7 +4753,6 @@ async fn register_ephemeral_turn(
     org_id: &str,
     session_id: Option<&str>,
     turn_key: &str,
-    user_email: &str,
     principal: &str,
     auth_session_id: Option<&str>,
 ) -> Result<o2_enterprise::enterprise::ai::chat::registry::Registration, Response> {
@@ -4696,7 +4772,7 @@ async fn register_ephemeral_turn(
         client_id: None,
     };
     let caps = registry::TurnCaps::from_config();
-    openobserve_core::ai_chat::admission::register_turn(turn, user_email, principal, owner, caps)
+    openobserve_core::ai_chat::admission::register_turn(turn, principal, owner, caps)
         .await
         .map_err(super::chats::turn_limit_response)
 }
@@ -5117,10 +5193,7 @@ mod tests {
             body.get("error_code").is_none(),
             "never the turn limit's error_code"
         );
-        let turn_limit = body_of(super::super::chats::turn_limit_response(
-            refusal("node").into(),
-        ))
-        .await;
+        let turn_limit = body_of(super::super::chats::turn_limit_response(refusal("node"))).await;
         assert_eq!(turn_limit["code"], "turn_limit");
         assert_ne!(turn_limit["code"], body["code"]);
     }
@@ -5631,9 +5704,9 @@ mod tests {
                 consent_required_error(serde_json::json!({"feature": "ai_credits"})).into_response()
             }
             "authorization_unavailable" => authorization_unavailable_error().into_response(),
-            "turn_limit" => chats::turn_limit_response(refusal("node").into()),
-            "run_limit_member" => chats::turn_limit_response(refusal("user").into()),
-            "run_limit_org" => chats::turn_limit_response(refusal("org").into()),
+            "turn_limit" => chats::turn_limit_response(refusal("node")),
+            "run_limit_member" => chats::turn_limit_response(refusal("user")),
+            "run_limit_org" => chats::turn_limit_response(refusal("org")),
             "agent_unreachable" => agent_unreachable_error(),
             "rate_limited" => {
                 upstream_failure(false, false, Some(429), Some(30), None).into_response()
@@ -7303,16 +7376,16 @@ mod tests {
         let mut held = Vec::new();
         for n in 0..caps.per_user {
             let turn_key = format!("t{n}");
-            let turn = register_ephemeral_turn("eph-org", None, &turn_key, &user, &user, None);
+            let turn = register_ephemeral_turn("eph-org", None, &turn_key, &user, None);
             held.push(turn.await.unwrap());
         }
-        let over = register_ephemeral_turn("eph-org", None, "t-over", &user, &user, None).await;
+        let over = register_ephemeral_turn("eph-org", None, "t-over", &user, None).await;
         let Err(refusal) = over else {
             panic!("a turn over the per-user cap was admitted");
         };
         assert_eq!(refusal.status(), StatusCode::TOO_MANY_REQUESTS);
         drop(held);
-        let again = register_ephemeral_turn("eph-org", None, "t-again", &user, &user, None).await;
+        let again = register_ephemeral_turn("eph-org", None, "t-again", &user, None).await;
         assert!(again.is_ok());
     }
 
@@ -7342,14 +7415,10 @@ mod tests {
                 auth_session_id: None,
                 client_id: None,
             };
-            held.push(
-                register_turn(turn, &email, &owner, no_login, caps)
-                    .await
-                    .unwrap(),
-            );
+            held.push(register_turn(turn, &owner, no_login, caps).await.unwrap());
         }
         let principal = turn_principal(Ok(owner.clone()), &email).unwrap();
-        let over = register_ephemeral_turn("mix-org", None, "eph", &email, &principal, None).await;
+        let over = register_ephemeral_turn("mix-org", None, "eph", &principal, None).await;
         let Err(refusal) = over else {
             panic!("an ephemeral turn past the member's saved turns was admitted");
         };
@@ -7388,10 +7457,9 @@ mod tests {
         let login = format!("login-{}", config::ider::ksuid());
         registry::cancel_for_auth_session(&login);
         let session = uuid::Uuid::now_v7().to_string();
-        let turn =
-            register_ephemeral_turn("so-org", Some(&session), "t1", "a@x", "a@x", Some(&login))
-                .await
-                .unwrap();
+        let turn = register_ephemeral_turn("so-org", Some(&session), "t1", "a@x", Some(&login))
+            .await
+            .unwrap();
         let refusal = refuse_if_signed_out(turn)
             .err()
             .expect("a signed-out turn was dispatched");
@@ -7406,11 +7474,10 @@ mod tests {
         use o2_enterprise::enterprise::ai::chat::{CancelReason, registry};
         let login = format!("login-{}", config::ider::ksuid());
         let session = uuid::Uuid::now_v7().to_string();
-        let turn =
-            register_ephemeral_turn("so-org", Some(&session), "t1", "a@x", "a@x", Some(&login))
-                .await
-                .and_then(refuse_if_signed_out)
-                .unwrap();
+        let turn = register_ephemeral_turn("so-org", Some(&session), "t1", "a@x", Some(&login))
+            .await
+            .and_then(refuse_if_signed_out)
+            .unwrap();
         let mut signal = turn.signal();
         let wait = Duration::from_millis(50);
         assert!(
@@ -7446,10 +7513,9 @@ mod tests {
             Ok(StopTarget::Elsewhere)
         ));
         let session = uuid::Uuid::now_v7().to_string();
-        let _turn =
-            register_ephemeral_turn("eph-org", Some(&session), "t1", "alice", "alice", None)
-                .await
-                .unwrap();
+        let _turn = register_ephemeral_turn("eph-org", Some(&session), "t1", "alice", None)
+            .await
+            .unwrap();
         let running = o2_enterprise::enterprise::ai::chat::registry::turns("eph-org", &session);
         let running: Vec<(&str, &str)> = running
             .iter()
@@ -7460,5 +7526,45 @@ mod tests {
             Ok(StopTarget::Turn(turn)) if turn == "t1"
         ));
         assert!(direct_stop_target(None, &running, "mallory").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_prompt_longer_than_the_ai_service_takes_is_413() {
+        use openobserve_core::ai_chat::handoff::AI_SERVICE_MAX_QUERY_CHARS;
+        let prompt = |chars: usize| -> PromptRequest {
+            serde_json::from_value(serde_json::json!({
+                "messages": [{"role": "user", "content": "x".repeat(chars)}]
+            }))
+            .unwrap()
+        };
+        assert!(!query_too_long(&prompt(AI_SERVICE_MAX_QUERY_CHARS)));
+        assert!(query_too_long(&prompt(AI_SERVICE_MAX_QUERY_CHARS + 1)));
+        assert_eq!(prompt_too_large().status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+        let over = Body::from(vec![b' '; PROMPT_BODY_MAX_BYTES + 1]);
+        let err = axum::body::to_bytes(over, PROMPT_BODY_MAX_BYTES)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            unreadable_prompt_body(err).status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+    }
+
+    #[test]
+    fn feedback_with_wrong_field_types_is_refused_before_the_ai_service() {
+        let ok = serde_json::json!({"feedback_type": "thumbs_up", "value": 1, "comment": null,
+            "query_index": -1, "turn_id": "t-1"});
+        assert_eq!(feedback_problem(&ok), None);
+        assert_eq!(feedback_problem(&serde_json::json!({"rating": "up"})), None);
+        for bad in [
+            serde_json::json!([]),
+            serde_json::json!({"feedback_type": 5}),
+            serde_json::json!({"feedback_type": "thumbs_up", "value": "high"}),
+            serde_json::json!({"feedback_type": "thumbs_up", "comment": {"a": 1}}),
+            serde_json::json!({"feedback_type": "thumbs_up", "query_index": 1.5}),
+        ] {
+            assert!(feedback_problem(&bad).is_some(), "{bad}");
+        }
     }
 }

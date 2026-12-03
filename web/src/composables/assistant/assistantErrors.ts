@@ -78,6 +78,7 @@ export const ASSISTANT_ERROR_CODES = [
   "agent_not_permitted",
   "agent_unreachable",
   "handoff_failed",
+  "prompt_too_large",
 ] as const satisfies readonly AssistantErrorCode[];
 
 /** `80` §1.3; role-split codes carry the admin action, the member one is `.actionMember`. */
@@ -126,6 +127,7 @@ export const ERROR_LEDGER: Record<AssistantErrorCode, ErrorLedgerRow> = {
   agent_not_permitted: { phase: "pre_admission", retryable: false, action: "ask_admin" },
   agent_unreachable: { phase: "pre_admission", retryable: true, action: "retry" },
   handoff_failed: { phase: "post_admission", retryable: true, action: "retry" },
+  prompt_too_large: { phase: "pre_admission", retryable: false, action: "none" },
 };
 
 /** The closed `action` vocabulary of the B-01 envelope; the client words every button from the code (WP-17). */
@@ -219,7 +221,6 @@ interface WireBody {
   scope?: unknown;
   limit?: unknown;
   active?: unknown;
-  waiting_approvals?: unknown;
   action?: unknown;
   trace_id?: unknown;
   turn_id?: unknown;
@@ -325,6 +326,8 @@ function actionOf(
   if (code === "provider_error" && (body.recoverable === false || body.retryable === false))
     return "edit_resend";
   if (code === "unknown" && isWireAction(body.action)) return WIRE_ACTION_MEANING[body.action];
+  // The server keeps its own history, so a save it reports failed has nothing this tab can retry.
+  if (code === "persistence_failed" && body.action === "none") return "none";
   return row.action;
 }
 
@@ -368,8 +371,6 @@ function runLimitCode(named: AssistantErrorCode, body: WireBody): AssistantError
 function readRunLimit(error: AssistantError, body: WireBody): void {
   if (typeof body.limit === "number") error.limit = body.limit;
   if (typeof body.active === "number") error.active = body.active;
-  if (typeof body.waiting_approvals === "number" && body.waiting_approvals > 0)
-    error.waitingApprovals = body.waiting_approvals;
   if (typeof body.retry_after_ms === "number") error.retryAfterMs = body.retry_after_ms;
   else if (typeof body.retry_after === "number") error.retryAfterMs = body.retry_after * 1000;
 }
@@ -380,6 +381,7 @@ function statusCode(status: number, body: WireBody): AssistantErrorCode {
   if (status === 402)
     return body.remedy === "subscribe" ? "subscription_required" : "credits_exhausted";
   if (status === 429) return "rate_limited";
+  if (status === 413 && body.reason === "prompt_too_large") return "prompt_too_large";
   // The 409s and the 400 differ only by their fixed server sentence until B-01 (`80` §1.3).
   if (status === 409)
     return message.includes("already submitted") ? "already_submitted" : "turn_busy";

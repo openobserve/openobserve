@@ -849,6 +849,10 @@ export function useConfigPanel(
         visible:
           showTrellisConfig.value && dashboardPanelData.data.config.trellis?.layout === "custom",
       },
+      "trellis-y-axis-scale": {
+        label: t("dashboard.trellisYAxisScale"),
+        visible: showTrellisConfig.value && Boolean(dashboardPanelData.data.config.trellis?.layout),
+      },
       "trellis-group-by": {
         label: t("dashboard.groupMultiYAxisTrellis"),
         visible: showTrellisConfig.value && dashboardPanelData.data.config.trellis?.layout != null,

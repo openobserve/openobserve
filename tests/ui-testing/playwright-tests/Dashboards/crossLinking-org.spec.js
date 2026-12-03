@@ -13,11 +13,14 @@ test.describe("Cross-Linking testcases", () => {
     test.describe.configure({ mode: 'default' });
     let pm;
     let dataIngested = false;
+    let crossLinkingOff;
 
     test.beforeEach(async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
         await navigateToBase(page);
         pm = new PageManager(page);
+        crossLinkingOff ??= await pm.crossLinkPage.isCrossLinkingOffByConfig();
+        test.skip(crossLinkingOff, 'ZO_ENABLE_CROSS_LINKING is off on this server');
         await page.waitForTimeout(1000);
 
         // Ingest data once on first test, skip on subsequent tests
@@ -73,13 +76,7 @@ test.describe("Cross-Linking testcases", () => {
 
         await pm.crossLinkPage.navigateToOrgSettings();
 
-        // Verify the CrossLinkManager is present (feature flag must be enabled)
-        const addBtn = pm.crossLinkPage.getAddCrossLinkBtnLocator();
-        try {
-            await addBtn.waitFor({ state: 'visible', timeout: 10000 });
-        } catch {
-            test.skip(true, 'Cross-linking not available in org settings');
-        }
+        await pm.crossLinkPage.expectAddCrossLinkVisible();
 
         // Clean up any existing org-level cross-links
         await pm.crossLinkPage.deleteAllCrossLinks();
@@ -110,12 +107,7 @@ test.describe("Cross-Linking testcases", () => {
 
         await pm.crossLinkPage.navigateToOrgSettings();
 
-        const addBtn = pm.crossLinkPage.getAddCrossLinkBtnLocator();
-        try {
-            await addBtn.waitFor({ state: 'visible', timeout: 10000 });
-        } catch {
-            test.skip(true, 'Cross-linking not available in org settings');
-        }
+        await pm.crossLinkPage.expectAddCrossLinkVisible();
 
         // Clean up and create a fresh cross-link
         await pm.crossLinkPage.deleteAllCrossLinks();
@@ -156,12 +148,7 @@ test.describe("Cross-Linking testcases", () => {
 
         await pm.crossLinkPage.navigateToOrgSettings();
 
-        const addBtn = pm.crossLinkPage.getAddCrossLinkBtnLocator();
-        try {
-            await addBtn.waitFor({ state: 'visible', timeout: 10000 });
-        } catch {
-            test.skip(true, 'Cross-linking not available in org settings');
-        }
+        await pm.crossLinkPage.expectAddCrossLinkVisible();
 
         // Clean up and create a fresh cross-link to delete
         await pm.crossLinkPage.deleteAllCrossLinks();
@@ -197,12 +184,7 @@ test.describe("Cross-Linking testcases", () => {
 
         await pm.crossLinkPage.navigateToOrgSettings();
 
-        const addBtn = pm.crossLinkPage.getAddCrossLinkBtnLocator();
-        try {
-            await addBtn.waitFor({ state: 'visible', timeout: 10000 });
-        } catch {
-            test.skip(true, 'Cross-linking not available in org settings');
-        }
+        await pm.crossLinkPage.expectAddCrossLinkVisible();
 
         // Clean up and create a fresh cross-link
         await pm.crossLinkPage.deleteAllCrossLinks();
@@ -237,12 +219,7 @@ test.describe("Cross-Linking testcases", () => {
         // Step 1: Create an org-level cross-link
         await pm.crossLinkPage.navigateToOrgSettings();
 
-        const addBtn = pm.crossLinkPage.getAddCrossLinkBtnLocator();
-        try {
-            await addBtn.waitFor({ state: 'visible', timeout: 10000 });
-        } catch {
-            test.skip(true, 'Cross-linking not available in org settings');
-        }
+        await pm.crossLinkPage.expectAddCrossLinkVisible();
 
         await pm.crossLinkPage.deleteAllCrossLinks();
 
@@ -261,10 +238,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -310,10 +284,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -336,12 +307,7 @@ test.describe("Cross-Linking testcases", () => {
         // Step 1: Create an org-level cross-link with start_time and end_time in URL template
         await pm.crossLinkPage.navigateToOrgSettings();
 
-        const addBtn = pm.crossLinkPage.getAddCrossLinkBtnLocator();
-        try {
-            await addBtn.waitFor({ state: 'visible', timeout: 10000 });
-        } catch {
-            test.skip(true, 'Cross-linking feature not enabled in org settings');
-        }
+        await pm.crossLinkPage.expectAddCrossLinkVisible();
 
         // Clean up any existing org-level cross-links
         await pm.crossLinkPage.deleteAllCrossLinks();
@@ -476,10 +442,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.searchStream(STREAM_NAME);
         await pm.crossLinkPage.openStreamDetail();
 
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         await pm.crossLinkPage.clickCrossLinkingTab();
 
@@ -502,13 +465,7 @@ test.describe("Cross-Linking testcases", () => {
         await pm.crossLinkPage.navigateToOrgSettings();
         testLogger.info('Navigated to org settings');
 
-        const addBtn = pm.crossLinkPage.getAddCrossLinkBtnLocator();
-        try {
-            await addBtn.waitFor({ state: 'visible', timeout: 10000 });
-            testLogger.info('Add cross-link button found in org settings');
-        } catch {
-            test.skip(true, 'Cross-linking feature not enabled in org settings');
-        }
+        await pm.crossLinkPage.expectAddCrossLinkVisible();
 
         // Clean up any existing org-level cross-links
         await pm.crossLinkPage.deleteAllCrossLinks();
@@ -661,12 +618,7 @@ test.describe("Cross-Linking testcases", () => {
 
         await pm.crossLinkPage.navigateToOrgSettings();
 
-        const addBtn = pm.crossLinkPage.getAddCrossLinkBtnLocator();
-        try {
-            await addBtn.waitFor({ state: 'visible', timeout: 10000 });
-        } catch {
-            test.skip(true, 'Cross-linking not available in org settings, nothing to clean');
-        }
+        await pm.crossLinkPage.expectAddCrossLinkVisible();
 
         await pm.crossLinkPage.deleteAllCrossLinks();
         await pm.crossLinkPage.saveOrgSettingsIfChanged();

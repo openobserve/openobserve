@@ -62,6 +62,7 @@ export const assistantGlyph = {
   download: "file-download",
   info: "info-outline",
   addContext: "add",
+  mention: "library-add",
   dictate: "mic",
   dictateOff: "mic-off",
   send: "arrow-upward",

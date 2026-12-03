@@ -34,7 +34,7 @@ use infra::{
     db::{get_orm_client_rw, sqlite::SqliteDb},
     secret_store::{
         bind::{BindPin, SecretBindOption},
-        capability::{FgaMode, LEVEL_P1_11, STORE_FLOOR_VERSION, own_record, write_record_in},
+        capability::{FgaMode, LEVEL_REFS, STORE_FLOOR_VERSION, own_record, write_record_in},
         gate,
         lease_notice::runner_lease_notice,
         reauthorize, respell,
@@ -67,15 +67,18 @@ use crate::{
     service::{CheckSaveActor, CheckSecretRefusal, respell::CheckRespell},
 };
 
-const CHILD: &str = "O2_SYNTHETICS_STORE_REF_TEST";
-const HOST: &str = "https://api.example.com";
-const VALUE: &str = "store-value-7f3a";
+const CHILD: &str = "O2_SYNTHETICS_CHILD_TEST";
+/// The child's meta-store connections carry this `application_name` prefix.
+pub(crate) const CHILD_APP_NAME_PREFIX: &str = "o2-synthetics-child-";
+pub(crate) const HOST: &str = "https://api.example.com";
+pub(crate) const VALUE: &str = "store-value-7f3a";
 const PASSWORD: &str = "inline-pw-91c2";
 const DAY_US: i64 = 24 * 3_600_000_000;
 
-struct AllowAll;
+pub(crate) struct AllowAll;
 
-type Answer<'a, T> = Pin<Box<dyn Future<Output = Result<T, SecretErrorCode>> + Send + 'a>>;
+pub(crate) type Answer<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, SecretErrorCode>> + Send + 'a>>;
 
 // The crate has no `async_trait` dependency; this is the macro's expansion written out.
 impl SecretStoreAuthz for AllowAll {
@@ -120,13 +123,13 @@ impl SecretStoreAuthz for AllowAll {
     }
 }
 
-struct Store {
-    org: String,
-    public: String,
+pub(crate) struct Store {
+    pub(crate) org: String,
+    pub(crate) public: String,
 }
 
 impl Store {
-    async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         infra::db_init().await.unwrap();
         infra::table::migrate().await.unwrap();
         if cipher::master_key().is_err() {
@@ -140,7 +143,7 @@ impl Store {
     }
 
     /// A secret named `name` with one org-scoped value.
-    async fn secret(&self, name: &str, private: PrivateLocations) -> org_secrets::Model {
+    pub(crate) async fn secret(&self, name: &str, private: PrivateLocations) -> org_secrets::Model {
         let conn = get_orm_client_rw().await;
         let row = org_secrets::ActiveModel {
             id: Set(ksuid()),
@@ -227,7 +230,7 @@ impl Store {
         credential_values::insert(conn, sealed).await.unwrap();
     }
 
-    async fn save(
+    pub(crate) async fn save(
         &self,
         body: Synthetic,
         secret: &org_secrets::Model,
@@ -249,7 +252,7 @@ impl Store {
     }
 
     /// A dispatcher lease on a fresh job of `check`; returns the job id and its token.
-    async fn lease(&self, check: &Synthetic) -> (String, String) {
+    pub(crate) async fn lease(&self, check: &Synthetic) -> (String, String) {
         let (job_id, token) = self.claim(check, "runner", Some("dispatcher")).await;
         (job_id, token.unwrap())
     }
@@ -311,7 +314,7 @@ impl Store {
         (job_id, issuer.map(|_| token))
     }
 
-    async fn resolve(
+    pub(crate) async fn resolve(
         &self,
         job_id: &str,
         token: Option<&str>,
@@ -352,6 +355,20 @@ impl Store {
         .await
     }
 
+    async fn environment(&self, name: &str) -> SyntheticsEnvironmentRecord {
+        let request = SyntheticsEnvironmentRequest {
+            name: name.into(),
+            ..Default::default()
+        };
+        crate::service::create_environment(&self.org, request, "user")
+            .await
+            .unwrap();
+        crate::service::get_environment(&self.org, name)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
     /// An agent on the public location registered with a fresh token created at `token_created_at`.
     async fn agent(&self, token_created_at: i64) -> String {
         self.agent_with_token(token_created_at).await.0
@@ -378,20 +395,7 @@ impl Store {
 
     /// [`Self::agent`], returning the agent id and its token id.
     async fn agent_with_token(&self, token_created_at: i64) -> (String, String) {
-        let token_id = ksuid();
-        synthetics_probe_tokens::add(&SyntheticsProbeTokenRecord {
-            id: token_id.clone(),
-            org_id: self.org.clone(),
-            name: format!("t-{token_id}"),
-            token: format!("o2syn_{}", ksuid()),
-            is_default: false,
-            enabled: true,
-            created_by: "user".into(),
-            created_at: token_created_at,
-            updated_at: token_created_at,
-        })
-        .await
-        .unwrap();
+        let token_id = self.token(token_created_at).await;
         let id = ksuid();
         synthetics_agents::register(&SyntheticsAgentRecord {
             id: id.clone(),
@@ -410,12 +414,12 @@ impl Store {
     }
 }
 
-/// Two live nodes at the P1-11 level latch the gate the way the evaluator does in production.
-async fn latch_gate() {
+/// Two live nodes at `LEVEL_REFS` latch the gate the way the evaluator does in production.
+pub(crate) async fn latch_gate() {
     let coordinator = SqliteDb::new();
     let now = config::utils::time::now_micros();
     let mut record = own_record(FgaMode::On, now);
-    record.level = LEVEL_P1_11;
+    record.level = LEVEL_REFS;
     let mut nodes = Vec::new();
     for uuid in ["local", "peer"] {
         write_record_in(&coordinator, uuid, &record).await.unwrap();
@@ -483,6 +487,18 @@ fn inline_check(store: &Store) -> Synthetic {
     }
 }
 
+fn browser_check(store: &Store, steps: serde_json::Value) -> Synthetic {
+    Synthetic {
+        name: format!("browser-{}", ksuid()),
+        check_type: SyntheticType::Browser,
+        target: format!("{HOST}/"),
+        config: json!({ "steps": steps }),
+        locations: vec![store.public.clone()],
+        alert_if_fails: 1,
+        ..Default::default()
+    }
+}
+
 /// Starts the banner period and the agent-token cutover if no boot has; returns the period start.
 async fn boot_markers() -> i64 {
     let conn = get_orm_client_rw().await;
@@ -533,16 +549,28 @@ fn config_reason(error: &anyhow::Error) -> Option<&'static str> {
 
 /// Runs `name` in a child process: refs-enabled config and the meta pool are process-wide.
 async fn in_child<F: Future<Output = ()>>(name: &str, body: impl FnOnce() -> F) {
-    in_child_with_lease_config(name, "v1.3.0-rc1", 0, body).await;
+    in_child_with_lease_config(name, "v1.3.0-rc1", body).await;
 }
 
 async fn in_child_with_lease_config<F: Future<Output = ()>>(
     name: &str,
     min_runner_version: &str,
-    lambda_runner_contract: u32,
     body: impl FnOnce() -> F,
 ) {
-    if std::env::var(CHILD).as_deref() == Ok(name) {
+    let env = [
+        ("O2_SYNTHETICS_LEASE_MIN_RUNNER_VERSION", min_runner_version),
+        ("O2_SYNTHETICS_LAMBDA_RUNNER_CONTRACT", "0"),
+    ];
+    run_in_child(&format!("store_ref_tests::{name}"), &env, body).await;
+}
+
+/// Runs the test at `path` alone in a child process on the PostgreSQL meta store.
+pub(crate) async fn run_in_child<F: Future<Output = ()>>(
+    path: &str,
+    env: &[(&str, &str)],
+    body: impl FnOnce() -> F,
+) {
+    if std::env::var(CHILD).as_deref() == Ok(path) {
         body().await;
         return;
     }
@@ -553,7 +581,10 @@ async fn in_child_with_lease_config<F: Future<Output = ()>>(
         eprintln!("skipped: needs ZO_META_STORE=postgres and ZO_META_POSTGRES_DSN");
         return;
     };
-    let dir = std::env::temp_dir().join(ksuid());
+    let id = ksuid();
+    let dir = std::env::temp_dir().join(&id);
+    let separator = if dsn.contains('?') { '&' } else { '?' };
+    let dsn = format!("{dsn}{separator}application_name={CHILD_APP_NAME_PREFIX}{id}");
     std::fs::create_dir(&dir).unwrap();
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     for (key, _) in std::env::vars_os().filter(|(key, _)| {
@@ -564,22 +595,14 @@ async fn in_child_with_lease_config<F: Future<Output = ()>>(
     }
     let output = command
         .current_dir(&dir)
-        .env(CHILD, name)
+        .env(CHILD, path)
         .env("ZO_LOCAL_MODE", "true")
         .env("ZO_META_STORE", "postgres")
         .env("ZO_META_POSTGRES_DSN", dsn)
         .env("ZO_DATA_DIR", &dir)
         .env("O2_SECRET_STORE_REFS_ENABLED", "true")
-        .env("O2_SYNTHETICS_LEASE_MIN_RUNNER_VERSION", min_runner_version)
-        .env(
-            "O2_SYNTHETICS_LAMBDA_RUNNER_CONTRACT",
-            lambda_runner_contract.to_string(),
-        )
-        .args([
-            "--exact",
-            &format!("store_ref_tests::{name}"),
-            "--nocapture",
-        ])
+        .envs(env.iter().copied())
+        .args(["--exact", path, "--nocapture"])
         .output();
     std::fs::remove_dir_all(dir).unwrap();
     let output = output.unwrap();
@@ -882,16 +905,10 @@ async fn main_way_inline_http_resolves_before_and_after_origins_backfill() {
             assert_eq!(served.allowed_hosts, ["http://api.example.com:80"]);
             assert_eq!(served.env_inject["_AUTH_PASSWORD"], PASSWORD);
             assert_eq!(served.synthetic.config["body"], "{\"ping\":\"pong\"}");
-            let conn = get_orm_client_rw().await;
-            let mut stored = synthetics_checks::get(conn, &store.org, &check.id)
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(stored.config_secrets.remove("#m/body").is_some());
-            synthetics_checks::update_row(conn, &store.org, &check.id, &stored)
-                .await
-                .unwrap();
-            synthetics_checks::invalidate_and_publish(&store.org, &check.id).await;
+            edit_row(&store, &check.id, |row| {
+                assert!(row.config_secrets.remove("#m/body").is_some());
+            })
+            .await;
             let refused = store.resolve(&job_id, Some(&token)).await.unwrap_err();
             assert_eq!(
                 config_reason(&refused),
@@ -1054,96 +1071,66 @@ async fn origins_backfill_creates_a_dek_for_a_main_way_body_only_check() {
 }
 
 #[tokio::test]
-async fn origins_backfill_creates_a_missing_config_and_skips_an_unresolved_host() {
-    in_child(
-        "origins_backfill_creates_a_missing_config_and_skips_an_unresolved_host",
-        || async {
-            use infra::table::entity::synthetics_checks::Entity;
-
-            let store = unlatched_store().await;
-            let healthy = Synthetic {
-                target: "http://api.example.com/".into(),
-                config: json!({"method": "POST", "body": "{\"ping\":\"pong\"}"}),
-                ..plain_check(&store)
-            };
-            let healthy = crate::service::create_synthetic(&store.org, healthy, "user")
-                .await
-                .unwrap();
-            let conn = get_orm_client_rw().await;
-            let row = Entity::find_by_id(&healthy.id)
-                .one(conn)
+async fn origins_backfill_skips_an_unresolved_host() {
+    in_child("origins_backfill_skips_an_unresolved_host", || async {
+        let store = unlatched_store().await;
+        let conn = get_orm_client_rw().await;
+        let variable = crate::service::create_variable(
+            &store.org,
+            None,
+            SyntheticsVariableRequest {
+                name: "HOST".into(),
+                value: Some("api.example.com".into()),
+                kind: Some(SyntheticsVariableKind::Plain),
+                ..Default::default()
+            },
+            "user",
+        )
+        .await
+        .unwrap();
+        let unresolved = crate::service::create_synthetic(
+            &store.org,
+            inline_body_check(&store, "https://{{HOST}}/"),
+            "user",
+        )
+        .await
+        .unwrap();
+        assert!(
+            crate::service::delete_variable(&store.org, None, &variable.id, true)
                 .await
                 .unwrap()
-                .unwrap();
-            let raw: serde_json::Value = serde_json::from_str(&row.secrets).unwrap();
-            assert!(raw.get("config").is_none());
-            let variable = crate::service::create_variable(
-                &store.org,
-                None,
-                SyntheticsVariableRequest {
-                    name: "HOST".into(),
-                    value: Some("api.example.com".into()),
-                    kind: Some(SyntheticsVariableKind::Plain),
-                    ..Default::default()
-                },
-                "user",
-            )
+        );
+        latch_write_only().await;
+        crate::origins_backfill::run_origins_backfill()
             .await
             .unwrap();
-            let unresolved = crate::service::create_synthetic(
-                &store.org,
-                inline_body_check(&store, "https://{{HOST}}/"),
-                "user",
+        assert!(
+            get_marker_in(
+                conn,
+                META_ORG,
+                infra::table::secret_store_job_markers::ORIGINS_BACKFILL,
             )
             .await
+            .unwrap()
+            .is_some()
+        );
+        let stored = synthetics_checks::get(conn, &store.org, &unresolved.id)
+            .await
+            .unwrap()
             .unwrap();
-            assert!(
-                crate::service::delete_variable(&store.org, None, &variable.id, true)
-                    .await
-                    .unwrap()
-            );
-            latch_write_only().await;
-            crate::origins_backfill::run_origins_backfill()
-                .await
-                .unwrap();
-            assert!(
-                get_marker_in(
-                    conn,
-                    META_ORG,
-                    infra::table::secret_store_job_markers::ORIGINS_BACKFILL,
-                )
-                .await
-                .unwrap()
-                .is_some()
-            );
-            let stored = synthetics_checks::get(conn, &store.org, &healthy.id)
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(stored.config_secrets.contains_key("#m/body"));
-            let (job_id, token) = store.lease(&healthy).await;
-            let served = store.resolve(&job_id, Some(&token)).await.unwrap();
-            assert_eq!(served.synthetic.target, "http://api.example.com/");
-            assert_eq!(served.synthetic.config["body"], "{\"ping\":\"pong\"}");
-            assert_eq!(served.allowed_hosts, ["http://api.example.com:80"]);
-            let stored = synthetics_checks::get(conn, &store.org, &unresolved.id)
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(
-                stored
-                    .config_secrets
-                    .keys()
-                    .all(|key| !key.starts_with("#m/"))
-            );
-            let (job_id, token) = store.lease(&unresolved).await;
-            let refused = store.resolve(&job_id, Some(&token)).await.unwrap_err();
-            assert_eq!(
-                config_reason(&refused),
-                Some("secret_error:slot_origin_changed")
-            );
-        },
-    )
+        assert!(
+            stored
+                .config_secrets
+                .keys()
+                .all(|key| !key.starts_with("#m/"))
+        );
+        let (job_id, token) = store.lease(&unresolved).await;
+        let refused = store.resolve(&job_id, Some(&token)).await.unwrap_err();
+        assert_eq!(
+            config_reason(&refused),
+            Some("secret_error:slot_origin_changed")
+        );
+    })
     .await;
 }
 
@@ -1202,16 +1189,10 @@ async fn a_leased_resolve_sends_the_value_and_never_the_ref() {
             );
 
             // A definition edit no bound save signed: the value is never sent.
-            let conn = get_orm_client_rw().await;
-            let mut edited = synthetics_checks::get(conn, &store.org, &check.id)
-                .await
-                .unwrap()
-                .unwrap();
-            edited.target = format!("{HOST}/other");
-            synthetics_checks::update_row(conn, &store.org, &check.id, &edited)
-                .await
-                .unwrap();
-            synthetics_checks::invalidate_and_publish(&store.org, &check.id).await;
+            edit_row(&store, &check.id, |row| {
+                row.target = format!("{HOST}/other");
+            })
+            .await;
             let (job_id, token) = store.lease(&check).await;
             let stale = store.resolve(&job_id, Some(&token)).await.unwrap_err();
             assert_eq!(config_reason(&stale), Some("secret_error:delivery_stale"));
@@ -1229,32 +1210,19 @@ async fn a_private_parent_cannot_embed_a_child_ref_to_a_private_off_secret() {
             let store = Store::new().await;
             let secret = store.secret("STEP_SECRET", PrivateLocations::Off).await;
             let nav = json!({"id": "s0", "action": "navigate", "url": format!("{HOST}/")});
-            let child = Synthetic {
-                name: format!("child-{}", ksuid()),
-                check_type: SyntheticType::Browser,
-                target: format!("{HOST}/"),
-                config: json!({"steps": [
-                    nav,
-                    {"id": "s1", "action": "fill", "locator": {"candidates": [{"kind": "css", "value": "#p"}]}, "value": "{{secrets.STEP_SECRET}}"}
-                ]}),
-                        locations: vec![store.public.clone()],
-                alert_if_fails: 1,
-                ..Default::default()
-            };
+            let child = browser_check(&store, json!([
+                nav,
+                {"id": "s1", "action": "fill", "locator": {"candidates": [{"kind": "css", "value": "#p"}]}, "value": "{{secrets.STEP_SECRET}}"}
+            ]));
             let child = store.save(child, &secret).await.unwrap();
 
             let private = location(&store.org, KIND_PRIVATE).await;
             let parent = Synthetic {
-                name: format!("parent-{}", ksuid()),
-                check_type: SyntheticType::Browser,
-                target: format!("{HOST}/"),
-                config: json!({"steps": [
+                locations: vec![private.clone()],
+                ..browser_check(&store, json!([
                     nav,
                     {"id": "s1", "action": "subtest", "subtest": {"id": child.id}}
-                ]}),
-                        locations: vec![private.clone()],
-                alert_if_fails: 1,
-                ..Default::default()
+                ]))
             };
             let refused = store.save(parent, &secret).await.unwrap_err();
             let refusal = refused
@@ -1362,7 +1330,6 @@ async fn empty_lease_opt_in_keeps_tokenless_inline_credentials_after_seven_days(
     in_child_with_lease_config(
         "empty_lease_opt_in_keeps_tokenless_inline_credentials_after_seven_days",
         "",
-        0,
         || async {
             let store = Store::new().await;
             let after = boot_markers().await + 8 * DAY_US;
@@ -1529,16 +1496,10 @@ async fn a_write_only_placeholder_in_a_url_is_refused_at_save_and_resolve() {
             )
             .await
             .unwrap();
-            let conn = get_orm_client_rw().await;
-            let mut edited = synthetics_checks::get(conn, &store.org, &saved.id)
-                .await
-                .unwrap()
-                .unwrap();
-            edited.target = query;
-            synthetics_checks::update_row(conn, &store.org, &saved.id, &edited)
-                .await
-                .unwrap();
-            synthetics_checks::invalidate_and_publish(&store.org, &saved.id).await;
+            edit_row(&store, &saved.id, |row| {
+                row.target = query;
+            })
+            .await;
             let (job_id, token) = store.lease(&saved).await;
             store
                 .resolve_at(&job_id, Some(&token), start + DAY_US)
@@ -1606,6 +1567,20 @@ fn allowed_hosts_follow_the_runner_contract_fixture() {
             }
         }
     }
+}
+
+/// Writes the check row past the save path, as an out-of-band edit would.
+async fn edit_row(store: &Store, check_id: &str, edit: impl FnOnce(&mut Synthetic)) {
+    let conn = get_orm_client_rw().await;
+    let mut row = synthetics_checks::get(conn, &store.org, check_id)
+        .await
+        .unwrap()
+        .unwrap();
+    edit(&mut row);
+    synthetics_checks::update_row(conn, &store.org, check_id, &row)
+        .await
+        .unwrap();
+    synthetics_checks::invalidate_and_publish(&store.org, check_id).await;
 }
 
 async fn rename_secret(secret: &org_secrets::Model, to: &str) {
@@ -1711,23 +1686,14 @@ async fn composed_checks(store: &Store) -> (org_secrets::Model, [Synthetic; 3]) 
             "value": "{{secrets.STEP_SECRET}}",
         })
     };
-    let browser = |name: &str, steps: serde_json::Value| Synthetic {
-        name: format!("{name}-{}", ksuid()),
-        check_type: SyntheticType::Browser,
-        target: format!("{HOST}/"),
-        config: json!({ "steps": steps }),
-        locations: vec![store.public.clone()],
-        alert_if_fails: 1,
-        ..Default::default()
-    };
     let mut saved = Vec::new();
-    let child = browser("child", json!([nav, fill("s1")]));
+    let child = browser_check(store, json!([nav, fill("s1")]));
     saved.push(store.save(child, &secret).await.unwrap());
     let mut secret = secret;
     let subtest = json!({"id": "p2", "action": "subtest", "subtest": {"id": saved[0].id}});
     for body in [
-        browser("p1", json!([nav, fill("p1"), subtest])),
-        browser("p2", json!([nav, subtest])),
+        browser_check(store, json!([nav, fill("p1"), subtest])),
+        browser_check(store, json!([nav, subtest])),
     ] {
         secret = org_secrets::get_secret_in(get_orm_client_rw().await, &store.org, &secret.id)
             .await
@@ -1824,20 +1790,7 @@ async fn an_environment_job_resolves_that_environments_value() {
         "an_environment_job_resolves_that_environments_value",
         || async {
             let store = Store::new().await;
-            crate::service::create_environment(
-                &store.org,
-                SyntheticsEnvironmentRequest {
-                    name: "staging".into(),
-                    ..Default::default()
-                },
-                "user",
-            )
-            .await
-            .unwrap();
-            let staging = crate::service::get_environment(&store.org, "staging")
-                .await
-                .unwrap()
-                .unwrap();
+            let staging = store.environment("staging").await;
             let secret = store.secret("API_KEY", PrivateLocations::Off).await;
             store
                 .set_value(
@@ -1896,15 +1849,9 @@ async fn a_shared_secret_variable_in_a_url_is_refused_at_save_also_through_a_chi
                 secure: false,
                 example: String::new(),
             }];
-            let browser = |steps: serde_json::Value| Synthetic {
-                name: format!("browser-{}", ksuid()),
-                check_type: SyntheticType::Browser,
-                target: format!("{HOST}/"),
-                config: json!({ "steps": steps }),
-                locations: vec![store.public.clone()],
-                alert_if_fails: 1,
+            let browser = |steps| Synthetic {
                 variables: local.clone(),
-                ..Default::default()
+                ..browser_check(&store, steps)
             };
             let child = crate::service::create_synthetic(
                 &store.org,
@@ -1972,7 +1919,7 @@ async fn secret_now(store: &Store, secret: &org_secrets::Model) -> org_secrets::
         .unwrap()
 }
 
-/// T01 (R2-02): a probe on an unrotated token gets no write-only value of a rotated agent's job.
+/// A probe on an unrotated token gets no write-only value of a rotated agent's job.
 #[tokio::test]
 async fn an_old_token_cannot_resolve_a_rotated_agents_job() {
     in_child(
@@ -2038,7 +1985,7 @@ async fn an_inline_value_gets_allowed_hosts_for_https_and_http() {
     .await;
 }
 
-/// T08: a shared `kind=secret` variable gets the lease, rotation, capture-off, audit and
+/// A shared `kind=secret` variable gets the lease, rotation, capture-off, audit and
 /// ack-redaction rules of an inline write-only value.
 #[tokio::test]
 async fn a_shared_secret_variable_is_delivered_under_the_write_only_rules() {
@@ -2048,20 +1995,7 @@ async fn a_shared_secret_variable_is_delivered_under_the_write_only_rules() {
             const SHARED: &str = "shared-s3cr3t-55e1";
             let store = Store::new().await;
             let start = boot_markers().await;
-            crate::service::create_environment(
-                &store.org,
-                SyntheticsEnvironmentRequest {
-                    name: "prod".into(),
-                    ..Default::default()
-                },
-                "user",
-            )
-            .await
-            .unwrap();
-            let prod = crate::service::get_environment(&store.org, "prod")
-                .await
-                .unwrap()
-                .unwrap();
+            let prod = store.environment("prod").await;
             crate::service::create_variable(
                 &store.org,
                 Some(&prod),
@@ -2131,7 +2065,7 @@ async fn a_shared_secret_variable_is_delivered_under_the_write_only_rules() {
     .await;
 }
 
-/// T02: a value changed after delivery cannot be matched in the ack, so the whole error goes.
+/// A value changed after delivery cannot be matched in the ack, so the whole error goes.
 #[tokio::test]
 async fn an_ack_after_a_mid_run_change_withholds_the_whole_error() {
     in_child(
@@ -2178,7 +2112,7 @@ async fn an_ack_after_a_mid_run_change_withholds_the_whole_error() {
     .await;
 }
 
-/// T03: an embedded child's value typed for one host never travels a parent journey to another.
+/// An embedded child's value typed for one host never travels a parent journey to another.
 #[tokio::test]
 async fn an_embedded_childs_value_follows_the_parents_hosts() {
     in_child(
@@ -2187,15 +2121,7 @@ async fn an_embedded_childs_value_follows_the_parents_hosts() {
             const OTHER: &str = "https://other.example.com";
             const STEP_PW: &str = "child-pw-3b7a";
             let store = Store::new().await;
-            let browser = |steps: serde_json::Value| Synthetic {
-                name: format!("browser-{}", ksuid()),
-                check_type: SyntheticType::Browser,
-                target: format!("{HOST}/"),
-                config: json!({ "steps": steps }),
-                locations: vec![store.public.clone()],
-                alert_if_fails: 1,
-                ..Default::default()
-            };
+            let browser = |steps| browser_check(&store, steps);
             let child = crate::service::create_synthetic(
                 &store.org,
                 browser(json!([
@@ -2235,16 +2161,10 @@ async fn an_embedded_childs_value_follows_the_parents_hosts() {
             store.resolve(&job_id, Some(&token)).await.unwrap();
 
             // A parent row moved to another host past the save check is refused at resolve.
-            let conn = get_orm_client_rw().await;
-            let mut edited = synthetics_checks::get(conn, &store.org, &parent.id)
-                .await
-                .unwrap()
-                .unwrap();
-            edited.config["steps"][0]["url"] = format!("{OTHER}/").into();
-            synthetics_checks::update_row(conn, &store.org, &parent.id, &edited)
-                .await
-                .unwrap();
-            synthetics_checks::invalidate_and_publish(&store.org, &parent.id).await;
+            edit_row(&store, &parent.id, |row| {
+                row.config["steps"][0]["url"] = format!("{OTHER}/").into();
+            })
+            .await;
             let (job_id, token) = store.lease(&parent).await;
             let refused = store.resolve(&job_id, Some(&token)).await.unwrap_err();
             assert_eq!(
@@ -2442,20 +2362,7 @@ async fn a_shared_secret_allows_http_and_a_changed_value_withholds_the_ack() {
                 kind: Some(SyntheticsVariableKind::Secret),
                 ..Default::default()
             };
-            crate::service::create_environment(
-                &store.org,
-                SyntheticsEnvironmentRequest {
-                    name: "prod".into(),
-                    ..Default::default()
-                },
-                "user",
-            )
-            .await
-            .unwrap();
-            let prod = crate::service::get_environment(&store.org, "prod")
-                .await
-                .unwrap()
-                .unwrap();
+            let prod = store.environment("prod").await;
             let variable =
                 crate::service::create_variable(&store.org, Some(&prod), request(OLD), "user")
                     .await
@@ -2529,7 +2436,7 @@ async fn a_shared_secret_allows_http_and_a_changed_value_withholds_the_ack() {
     .await;
 }
 
-/// N04: a lease that expires while the resolve works releases no value.
+/// A lease that expires while the resolve works releases no value.
 #[tokio::test]
 async fn a_lease_that_expires_during_resolve_releases_nothing() {
     in_child(
@@ -2564,7 +2471,7 @@ async fn a_lease_that_expires_during_resolve_releases_nothing() {
     .await;
 }
 
-/// T02: a value sent that the check on record no longer holds leaves the marker unverifiable.
+/// A value sent that the check on record no longer holds leaves the marker unverifiable.
 #[tokio::test]
 async fn a_check_edited_during_resolve_stamps_an_unverifiable_marker() {
     in_child(

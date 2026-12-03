@@ -18,7 +18,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeVoiceEngine, fakeVoiceTarget } from "../__tests__/fakeAssistant";
 import {
-  HOLD_MS,
   PROCESSING_MS,
   SILENCE_MS,
   VOICE_LIMIT_MS,
@@ -38,7 +37,14 @@ let controller: VoiceController;
 let detach: (() => void)[] = [];
 
 function chord(type: "keydown" | "keyup", init: KeyboardEventInit = {}): KeyboardEvent {
-  const event = new KeyboardEvent(type, { key: "i", ctrlKey: true, bubbles: true, ...init });
+  const event = new KeyboardEvent(type, {
+    key: "D",
+    ctrlKey: true,
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
   document.dispatchEvent(event);
   return event;
 }
@@ -430,47 +436,58 @@ describe("errors and limits", () => {
   });
 });
 
-describe("push-to-talk", () => {
-  async function held(target = fakeVoiceTarget()) {
+describe("dictation chord", () => {
+  async function pressed(target = fakeVoiceTarget()) {
     detach.push(controller.attach(target));
-    target.hold.mockImplementation(() => controller.start(target, "hold"));
+    target.hold.mockImplementation(() => controller.start(target, "chord"));
     chord("keydown");
-    vi.advanceTimersByTime(HOLD_MS);
     await flushPromises();
     engine.handlers?.onStart();
     return target;
   }
 
-  it("does nothing for a tap under 350 ms", () => {
+  it("starts on the press and keeps the browser's own chord from running", async () => {
     const target = fakeVoiceTarget();
     detach.push(controller.attach(target));
+    target.hold.mockImplementation(() => controller.start(target, "chord"));
+    const event = chord("keydown");
+    expect(target.hold).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+    await flushPromises();
+    expect(controller.state.via).toBe("chord");
+  });
+
+  it("stops on the next press, not on the release", async () => {
+    const target = await pressed();
+    chord("keyup");
+    expect(target.ends).toEqual([]);
     chord("keydown");
-    vi.advanceTimersByTime(HOLD_MS - 1);
-    chord("keyup");
-    vi.advanceTimersByTime(HOLD_MS);
-    expect(target.hold).not.toHaveBeenCalled();
+    expect(target.ends).toEqual([{ kind: "stopped", reason: "mic", words: 0 }]);
   });
 
-  it("starts after 350 ms and stops on release of I", async () => {
-    const target = await held();
-    expect(controller.state.via).toBe("hold");
-    chord("keyup");
-    expect(target.ends).toEqual([{ kind: "stopped", reason: "release", words: 0 }]);
+  it("stops a mic-started dictation too", async () => {
+    const target = await listening();
+    detach.push(controller.attach(target));
+    chord("keydown");
+    expect(target.ends).toHaveLength(1);
   });
 
-  it("treats the modifier's keyup as release, which macOS sends instead of I's", async () => {
+  it("uses ⌘⇧D on macOS, where Ctrl+Shift+D does nothing", () => {
     mac.on = true;
     const target = fakeVoiceTarget();
     detach.push(controller.attach(target));
-    target.hold.mockImplementation(() => controller.start(target, "hold"));
+    chord("keydown");
+    expect(target.hold).not.toHaveBeenCalled();
     chord("keydown", { ctrlKey: false, metaKey: true });
-    vi.advanceTimersByTime(HOLD_MS);
-    await flushPromises();
-    engine.handlers!.onStart();
+    expect(target.hold).toHaveBeenCalledTimes(1);
+  });
 
-    chord("keyup", { key: "Meta" });
-
-    expect(target.ends).toHaveLength(1);
+  it("leaves Ctrl+I and Ctrl+D without Shift alone", () => {
+    const target = fakeVoiceTarget();
+    detach.push(controller.attach(target));
+    chord("keydown", { key: "i", shiftKey: false });
+    chord("keydown", { key: "d", shiftKey: false });
+    expect(target.hold).not.toHaveBeenCalled();
   });
 
   it("ignores the chord while composing or on auto-repeat", () => {
@@ -478,31 +495,22 @@ describe("push-to-talk", () => {
     detach.push(controller.attach(target));
     chord("keydown", { isComposing: true });
     chord("keydown", { repeat: true });
-    vi.advanceTimersByTime(HOLD_MS);
     expect(target.hold).not.toHaveBeenCalled();
   });
 
-  it("does not start in a target that is not ready", () => {
+  it("leaves the chord to the page when no target is ready", () => {
     const target = fakeVoiceTarget();
     target.ready = false;
     detach.push(controller.attach(target));
-    chord("keydown");
-    vi.advanceTimersByTime(HOLD_MS);
+    const event = chord("keydown");
     expect(target.hold).not.toHaveBeenCalled();
-  });
-
-  it("does not let a release stop a latched mic", async () => {
-    const target = await listening();
-    detach.push(controller.attach(target));
-    chord("keyup");
-    expect(target.ends).toEqual([]);
+    expect(event.defaultPrevented).toBe(false);
   });
 
   it("leaves no key listener behind after the last target detaches", () => {
     const target = fakeVoiceTarget();
     controller.attach(target)();
     chord("keydown");
-    vi.advanceTimersByTime(HOLD_MS);
     expect(target.hold).not.toHaveBeenCalled();
   });
 });

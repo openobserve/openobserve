@@ -572,22 +572,18 @@ describe("turnReducer: every transition", () => {
     );
   });
 
-  it("names the waiting approvals when they hold the member's run limit", () => {
+  it("titles a member's run limit by its cap", () => {
     const limited = {
       code: "run_limit_member" as const,
       phase: "pre_admission" as const,
       retryable: false,
       action: "show_running" as const,
-      limit: 3,
+      limit: 10,
     };
-    expect(errorTitle({ ...limited, waitingApprovals: 2 })).toEqual({
-      key: "assistant.error.run_limit_member.titleWaiting",
-      params: { n: 2 },
+    expect(errorTitle(limited)).toEqual({
+      key: "assistant.error.run_limit_member.title",
+      params: { n: 10 },
     });
-    expect(errorTitle(limited).key).toBe("assistant.error.run_limit_member.title");
-    expect(t("assistant.error.run_limit_member.titleWaiting", { n: 2 })).toBe(
-      "Approvals waiting for you: 2. Approve or deny one to continue.",
-    );
   });
 
   it("drops the no-change claim from the title once an approved change ran (D7 §3.2)", () => {
@@ -781,6 +777,20 @@ describe("turnStatusText", () => {
     expect(toolWords("o2_alert_mute")).toBe("alert mute");
     expect(stepLabel("o2_UpdateAlert", "checkout")).toEqual({
       key: "assistant.step.update",
+      params: { resource: "checkout" },
+    });
+  });
+
+  it("says o2_delete only asks to delete, while a named delete is deleting", () => {
+    const request: TurnState = {
+      state: "running_tool",
+      tool: "o2_delete",
+      target: "checkout",
+      callId: "d",
+    };
+    expect(turnStatusText(request, meta(), t, 1_000)?.line).toBe("Asking to delete checkout");
+    expect(stepLabel("o2_DeleteDashboard", "checkout")).toEqual({
+      key: "assistant.step.delete",
       params: { resource: "checkout" },
     });
   });

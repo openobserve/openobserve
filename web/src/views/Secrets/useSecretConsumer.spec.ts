@@ -40,7 +40,7 @@ const item = (over: Partial<SecretPickerItem>): SecretPickerItem => ({
 });
 const REVS = { s1: "rev-1" };
 
-describe("secret_binds builder (§3.6.1, V38)", () => {
+describe("secret_binds builder", () => {
   it("binds nothing for a pinned, allowed secret", () => {
     expect(needsBind(item({}))).toBe(false);
     expect(buildSecretBinds([item({})], {}, {}, REVS)).toEqual([]);
@@ -87,7 +87,7 @@ describe("secret_binds builder (§3.6.1, V38)", () => {
   });
 });
 
-describe("SecretBindBox (U2)", () => {
+describe("SecretBindBox", () => {
   const mountBox = (items: SecretPickerItem[], pins = {}, allow = {}) =>
     mount(SecretBindBox, { props: { items, pins, allow }, global: { plugins: [i18n] } });
 

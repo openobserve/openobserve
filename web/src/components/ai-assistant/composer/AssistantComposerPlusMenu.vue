@@ -15,7 +15,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <ODropdown v-if="items.length > 0 || connectorsShown" side="top" align="start" privacy="mask">
+  <ODropdown
+    v-if="items.length > 0 || connectorsShown"
+    side="top"
+    align="start"
+    privacy="mask"
+    @close-auto-focus="onCloseFocus"
+  >
     <template #trigger>
       <AssistantIconButton
         :label="t('assistant.composer.plus')"
@@ -39,10 +45,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 
 /** `connectors` opens its own submenu; the others emit `select`. */
-export type ComposerPlusAction = "attach" | "connectors";
+export type ComposerPlusAction = "context" | "attach" | "connectors";
 
 export interface AssistantComposerPlusMenuProps {
-  /** What the menu offers, always listed as Photo, Connectors (D3). */
+  /** What the menu offers, always listed as Add to context, Photo, Connectors (D3). */
   actions: readonly ComposerPlusAction[];
   disabled?: boolean;
 }
@@ -53,6 +59,7 @@ export interface AssistantComposerPlusMenuEmits {
 
 // The image id is the one its old bottom-row button had.
 const ITEMS = [
+  { id: "context", icon: assistantGlyph.mention, test: "assistant-plus-context" },
   { id: "attach", icon: assistantGlyph.chipImage, test: "assistant-attach-image" },
 ] as const satisfies readonly {
   id: Exclude<ComposerPlusAction, "connectors">;
@@ -94,14 +101,26 @@ const connectorsShown = computed(
 );
 
 const items = computed(() => {
-  const label = { attach: t("assistant.composer.attachImage") };
+  const label = {
+    context: t("assistant.composer.mention.title"),
+    attach: t("assistant.composer.attachImage"),
+  };
   return ITEMS.filter((item) => props.actions.includes(item.id)).map((item) => ({
     ...item,
     label: label[item.id],
   }));
 });
 
+let picked: ComposerPlusAction | null = null;
+
 function choose(action: Exclude<ComposerPlusAction, "connectors">): void {
+  picked = action;
   emit("select", action);
+}
+
+// Add to context hands focus to the textbox with its `@`; the menu must not pull it back to the +.
+function onCloseFocus(event: Event): void {
+  if (picked === "context") event.preventDefault();
+  picked = null;
 }
 </script>

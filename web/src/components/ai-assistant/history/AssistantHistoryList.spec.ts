@@ -255,6 +255,20 @@ describe("AssistantHistoryList", () => {
     expect(String(history.announcement.value?.text)).toBe("Chat deleted");
   });
 
+  it("hands focus back to the row's menu when the delete dialog closes without deleting", async () => {
+    const { wrapper } = await setup();
+    const item = wrapper.findAll('[data-test="assistant-history-item"]')[1];
+    await item.trigger("pointerenter");
+    await item.get('[data-test="assistant-history-row-delete"]').trigger("click");
+    wrapper.findComponent(AssistantHistoryConfirm).vm.$emit("update:open", false);
+    await flushPromises();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(wrapper.find('[data-test="assistant-history-delete-dialog"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(
+      item.get('[data-test="assistant-history-row-menu"]').element,
+    );
+  });
+
   it("asks to type the word before clearing 25 chats or more", async () => {
     const many = Array.from({ length: 25 }, (_, i) => record(i + 1, NOW - i * 60_000));
     const { wrapper, db } = await setup({}, { seed: many });

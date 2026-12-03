@@ -62,19 +62,6 @@ pub async fn list_for_secret_in<C: ConnectionTrait>(
         .await?)
 }
 
-pub async fn list_for_env_in<C: ConnectionTrait>(
-    conn: &C,
-    org_id: &str,
-    env_id: &str,
-) -> Result<Vec<Model>, Error> {
-    Ok(Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::EnvId.eq(env_id))
-        .order_by_asc(Column::SecretId)
-        .all(conn)
-        .await?)
-}
-
 pub async fn insert_in<C: ConnectionTrait>(conn: &C, row: ActiveModel) -> Result<Model, Error> {
     Ok(row.insert(conn).await?)
 }

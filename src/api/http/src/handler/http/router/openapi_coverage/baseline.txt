@@ -30,12 +30,6 @@ all response DELETE /api/{org_id}/dashboards/{dashboard_id}/annotations/panels/{
 all response PUT /api/{org_id}/dashboards/{dashboard_id}/annotations/{timed_annotation_id}
 all response GET /api/{org_id}/db_monitoring/query/plans
 all response GET /api/{org_id}/db_monitoring/query/server_metrics
-all route GET /api/{org_id}/folders
-all route POST /api/{org_id}/folders
-all route GET /api/{org_id}/folders/name/{folder_name}
-all route DELETE /api/{org_id}/folders/{folder_id}
-all route GET /api/{org_id}/folders/{folder_id}
-all route PUT /api/{org_id}/folders/{folder_id}
 all summary GET /api/{org_id}/gen_ai/agents
 all response DELETE /api/{org_id}/pipelines/{pipeline_id}/backfill/{job_id}
 all response PUT /api/{org_id}/pipelines/{pipeline_id}/backfill/{job_id}

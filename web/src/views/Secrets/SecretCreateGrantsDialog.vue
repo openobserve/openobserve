@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- The only org-wide secret grant (R13-33); every other right is per secret. -->
+<!-- The only org-wide secret grant; every other right is per secret. -->
 <template>
   <ODialog
     :open="open"

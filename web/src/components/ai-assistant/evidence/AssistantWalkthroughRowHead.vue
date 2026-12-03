@@ -54,6 +54,8 @@ import type { I18nText } from "@/types/i18n";
 /** One line of the pane: a step, or a run of identical steps folded into it. */
 export interface WalkthroughRow {
   step: StepFacts;
+  /** The row's place in the trail, counted as the rows the user sees. */
+  n: number;
   /** The later identical steps; each keeps a header so a citation of it still lands here. */
   folded: string[];
   title: I18nText;

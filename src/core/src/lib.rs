@@ -86,7 +86,9 @@ pub mod service;
 pub mod service_identity;
 pub mod session;
 pub mod short_url;
+pub mod sign_in_methods;
 pub mod slo;
+pub mod sso_mail;
 #[cfg(test)]
 mod ssrf_test_support;
 pub mod status_pages;

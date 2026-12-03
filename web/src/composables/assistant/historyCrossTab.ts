@@ -200,7 +200,7 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
   ) => {
     const kept = restored.get(sid);
     if (!kept) return;
-    const ending = cardEnding(detail, kept.turnId, kept.card.id, kept.card.kind);
+    const ending = cardEnding(detail, kept.turnId, kept.card, kept.card.kind);
     if (ending) deps.approvals?.()?.release(sid, kept.card.id, ending);
   };
 

@@ -8,6 +8,7 @@ paths = [
   '''^web/src/utils/assistant/prompts/redact\.spec\.ts$''',
   '''^web/src/utils/assistant/prompts/__fixtures__/redactCases\.ts$''',
   '''^src/config/src/utils/redact/tests\.rs$''',
+  '''^src/common/src/utils/jwt_test_keys\.rs$''',
 ]
 
 [[allowlists]]

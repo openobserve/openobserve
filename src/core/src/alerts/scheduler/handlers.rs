@@ -1833,6 +1833,8 @@ async fn handle_composite_alert_trigger(
         start_time: now,
         end_time: now,
         next_run_at: trigger.next_run_at,
+        #[cfg(feature = "enterprise")]
+        siem: composite_history_siem(&definition.definition),
         ..Default::default()
     });
 
@@ -1942,6 +1944,16 @@ fn composite_suppressed_by<'a>(
 #[cfg(feature = "enterprise")]
 fn composite_opens_incident(has_targets: bool, creates_incident: bool) -> bool {
     has_targets && creates_incident
+}
+
+/// A marked composite's run rows carry the SIEM flag, so alert history hides them like a
+/// detection's.
+#[cfg(feature = "enterprise")]
+fn composite_history_siem(
+    definition: &infra::table::entity::alert_composites::Model,
+) -> Option<bool> {
+    infra::table::alert_composites::marks_siem(definition.context_attributes.as_ref())
+        .then_some(true)
 }
 
 /// Why a composite's send, or its incident's notification, left a destination unnotified.
@@ -3783,6 +3795,7 @@ async fn handle_alert_triggers(
             last_notified_level: None,
             backfill_job: None,
             notified_destinations: vec![],
+            notified_destinations_level: None,
             written_destinations: None,
             chart_id: None,
             #[cfg(feature = "enterprise")]
@@ -4672,9 +4685,9 @@ async fn handle_alert_triggers(
             // dispatched only here. Skip destinations already handled by the
             // incident path so the same firing cannot page them twice.
             let skip_destinations: &[String] = if incident_handled_notification {
-                &alert.destinations
+                alert.destinations_for_level(eval_level)
             } else {
-                &trigger_data.notified_destinations
+                ledger_for_level(&alert, &trigger_data, eval_level)
             };
             let sent = alert
                 .send_notification(
@@ -4749,8 +4762,12 @@ async fn handle_alert_triggers(
                         // retry must re-evaluate the SAME window so the
                         // re-rendered content matches what the succeeded
                         // destinations already received.
-                        trigger_data.notified_destinations =
-                            merge_ledger(&trigger_data.notified_destinations, &succeeded);
+                        trigger_data.notified_destinations = merge_ledger(
+                            ledger_for_level(&alert, &trigger_data, eval_level),
+                            &succeeded,
+                        );
+                        trigger_data.notified_destinations_level =
+                            eval_level.map(|level| level.to_i32());
                         log::warn!(
                             "[SCHEDULER trace_id {scheduler_trace_id}] Alert {}/{}: {} of {} \
                              destinations failed, retrying only those; ledger now {:?}",
@@ -6300,6 +6317,22 @@ async fn ingest_derived_stream_results(
         };
     }
     (first_error, wrote)
+}
+
+/// The retry ledger a send at `level` honours; one filled for another route is void. [pure]
+fn ledger_for_level<'a>(
+    alert: &config::meta::alerts::alert::Alert,
+    data: &'a ScheduledTriggerData,
+    level: Option<config::meta::alerts::level::AlertLevel>,
+) -> &'a [String] {
+    let filled_at = data
+        .notified_destinations_level
+        .and_then(config::meta::alerts::level::AlertLevel::from_i32);
+    if alert.destinations_for_level(filled_at) == alert.destinations_for_level(level) {
+        &data.notified_destinations
+    } else {
+        &[]
+    }
 }
 
 /// The ledger key of a scheduled pipeline's destination stream. [pure]
@@ -8665,7 +8698,7 @@ mod tests {
             "the failed destination must be retried, and only it"
         );
         assert!(
-            !delivered2.contains(&"slack".to_string()),
+            !delivered2.iter().any(|i: &String| i == "slack"),
             "slack already landed — re-sending would double-page"
         );
         // Cycle complete: ledger cleared, delivery state now stamped.
@@ -8732,12 +8765,17 @@ mod tests {
             3,
         );
         // No double-send: the destination that landed is skipped next attempt.
-        assert!(data.notified_destinations.contains(&"slack".to_string()));
+        assert!(
+            data.notified_destinations
+                .iter()
+                .any(|i: &String| i == "slack")
+        );
         // No silent loss: the failed destination is NOT skipped, so it retries.
         assert!(
             !data
                 .notified_destinations
-                .contains(&"pagerduty".to_string())
+                .iter()
+                .any(|i: &String| i == "pagerduty")
         );
     }
 
@@ -9836,6 +9874,17 @@ mod tests {
         assert!(no_state.is_none());
     }
 
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_a_marked_composites_history_rows_carry_the_siem_flag() {
+        let mut definition = infra::table::entity::alert_composites::Model::default();
+        assert_eq!(composite_history_siem(&definition), None);
+        definition.context_attributes = Some(serde_json::json!({"siem": "false"}));
+        assert_eq!(composite_history_siem(&definition), None);
+        definition.context_attributes = Some(serde_json::json!({"siem": "true"}));
+        assert_eq!(composite_history_siem(&definition), Some(true));
+    }
+
     #[test]
     fn test_composite_history_quotes_a_license_denial() {
         let denied = Err(crate::alerts::alert::all_workflows_failed_error(
@@ -9895,6 +9944,33 @@ mod tests {
         assert_eq!(
             composite_delivery_error(&workflow_failed, incident_error()).as_deref(),
             Some("slack: http 500; workflow timed out")
+        );
+    }
+
+    #[test]
+    fn ledger_for_level_voids_a_ledger_filled_for_another_route() {
+        use config::meta::alerts::level::AlertLevel;
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut alert = config::meta::alerts::alert::Alert::default();
+        alert.destinations = names(&["slack", "pager"]);
+        alert.warning_destinations = names(&["slack", "email"]);
+        let data = ScheduledTriggerData {
+            notified_destinations: names(&["slack"]),
+            notified_destinations_level: Some(AlertLevel::Warning.to_i32()),
+            ..Default::default()
+        };
+        // Same level: the landed destination is skipped on retry.
+        assert_eq!(
+            ledger_for_level(&alert, &data, Some(AlertLevel::Warning)),
+            ["slack"]
+        );
+        // Escalated to critical: slack only got the warning, so it is owed the critical.
+        assert!(ledger_for_level(&alert, &data, Some(AlertLevel::Critical)).is_empty());
+        // One route for every level: a level change keeps the ledger.
+        alert.warning_destinations.clear();
+        assert_eq!(
+            ledger_for_level(&alert, &data, Some(AlertLevel::Critical)),
+            ["slack"]
         );
     }
 

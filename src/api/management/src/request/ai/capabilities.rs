@@ -45,7 +45,7 @@ use o2_enterprise::enterprise::{
 use o2_openfga::meta::route_permissions::{ResolvedRoute, resolve_permission};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{AuthExtractor, UserEmail, extract_auth_str_from_headers, is_ofga_object_visible},
+    auth::{AuthExtractor, UserEmail, forwardable_auth_from_headers, is_ofga_object_visible},
     autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections},
 };
 use serde::Serialize;
@@ -89,7 +89,10 @@ pub struct Capabilities {
     pub model_provider: Option<String>,
     pub redaction_applied: bool,
     pub can_chat: bool,
+    /// Approving a change also needs `POST /{org}/mcp`, the route the agent's tool calls take.
     pub can_write: bool,
+    /// `POST /{org}/mcp`: without it the agent has no tools, whatever else the role allows.
+    pub can_use_tools: bool,
     pub can_share: bool,
     pub can_read_shares: bool,
     /// `GET /ai/chats`: a role that cannot chat may still read its own chats.
@@ -151,7 +154,8 @@ impl Capabilities {
             // Nothing on this path redacts what reaches the model yet.
             redaction_applied: false,
             can_chat: permissions.chat,
-            can_write: permissions.write,
+            can_write: permissions.write && permissions.tools,
+            can_use_tools: permissions.tools,
             can_share: permissions.share,
             can_read_shares: permissions.read_shares,
             can_read_history: permissions.history,
@@ -518,6 +522,7 @@ struct Permissions {
     read_shares: bool,
     toolsets: bool,
     history: bool,
+    tools: bool,
 }
 
 /// The route each `can_*` stands for; its own `RoutePermission` decides, so they cannot drift.
@@ -529,6 +534,7 @@ enum Probe {
     ReadShares,
     Toolsets,
     History,
+    Tools,
 }
 
 impl Probe {
@@ -540,6 +546,7 @@ impl Probe {
             Probe::ReadShares => (&["ai", "shared", PROBE_ID], "GET"),
             Probe::Toolsets => (&["ai", "toolsets"], "GET"),
             Probe::History => (&["ai", "chats"], "GET"),
+            Probe::Tools => (&["mcp"], "POST"),
         };
         let path: Vec<&str> = std::iter::once(org_id)
             .chain(segments.iter().copied())
@@ -604,7 +611,7 @@ pub async fn get_capabilities(
     let permissions = evaluate(&org_id, |route| route_allowed(&org_id, &user_id, route)).await;
     // Used only without an internal secret, and only for a member o2-ai should accept.
     let discover_auth = if permissions.chat {
-        Some(extract_auth_str_from_headers(&headers).await)
+        Some(forwardable_auth_from_headers(&headers).await)
     } else {
         None
     };
@@ -680,7 +687,7 @@ pub async fn test_capabilities(
         .retry_after(Some(wait.as_secs().max(1)))
         .into_response();
     }
-    let auth = extract_auth_str_from_headers(&headers).await;
+    let auth = forwardable_auth_from_headers(&headers).await;
     let started = Instant::now();
     let checked = check_agent(&org_id, Some(&auth)).await;
     HEALTH.lock().unwrap().record(Instant::now(), &checked);
@@ -788,6 +795,7 @@ where
         read_shares: can(Probe::ReadShares).await,
         toolsets: can(Probe::Toolsets).await,
         history: can(Probe::History).await,
+        tools: can(Probe::Tools).await,
     }
 }
 
@@ -1264,15 +1272,19 @@ mod tests {
     #[tokio::test]
     async fn each_can_flag_is_the_permission_of_the_route_it_describes() {
         let expected = [
-            (Role::Admin, [true, true, true, true, true, true]),
-            (Role::Editor, [true, true, false, false, true, true]),
+            (Role::Admin, [true, true, true, true, true, true, true]),
+            (Role::Editor, [true, true, false, false, true, true, true]),
             // A Viewer cannot chat but still reads its own chats.
-            (Role::Viewer, [false, false, false, false, true, true]),
+            (
+                Role::Viewer,
+                [false, false, false, false, true, true, false],
+            ),
             // Every member reaches the toolsets list; it holds only the toolsets each may list.
-            (Role::User, [false, false, false, false, true, false]),
-            (Role::Custom, [true, true, false, true, true, false]),
+            (Role::User, [false, false, false, false, true, false, false]),
+            // Approving needs the tools route too, which this role lacks.
+            (Role::Custom, [true, true, false, true, true, false, false]),
         ];
-        for (role, [chat, write, share, read_shares, toolsets, history]) in expected {
+        for (role, [chat, write, share, read_shares, toolsets, history, tools]) in expected {
             let want = Permissions {
                 chat,
                 write,
@@ -1280,6 +1292,7 @@ mod tests {
                 read_shares,
                 toolsets,
                 history,
+                tools,
             };
             assert_eq!(permissions(role).await, want, "{role:?}");
         }
@@ -1308,6 +1321,7 @@ mod tests {
                 resolved(&[ORG, "ai", "shared", "tok"], "GET"),
                 resolved(&[ORG, "ai", "toolsets"], "GET"),
                 resolved(&[ORG, "ai", "chats"], "GET"),
+                resolved(&[ORG, "mcp"], "POST"),
             ]
         );
         assert_eq!(resolved(&[ORG, "ai", "chat_stream"], "POST").1, "PUT");

@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub mod cache_point;
+
 use std::sync::Arc;
 
 use config::meta::search::Interval;
@@ -23,20 +25,15 @@ use datafusion::{
     },
     config::ConfigOptions,
     physical_optimizer::PhysicalOptimizerRule,
-    physical_plan::{
-        ExecutionPlan,
-        aggregates::{AggregateExec, AggregateMode},
-    },
+    physical_plan::ExecutionPlan,
 };
 use parking_lot::Mutex;
 
-use crate::datafusion::{
-    physical_optimizer::utils::get_final_aggregate_plan,
-    physical_plan::streaming_aggs_exec::{
-        exec::StreamingAggsExec,
-        partition::{discovery::CacheEntry, partition_optimizer::StreamingAggsPartitionStrategy},
-        registry::GLOBAL_CACHE,
-    },
+use self::cache_point::{CachePoint, find_cache_point};
+use crate::datafusion::physical_plan::streaming_aggs_exec::{
+    exec::StreamingAggsExec,
+    partition::{discovery::CacheEntry, partition_optimizer::StreamingAggsPartitionStrategy},
+    registry::GLOBAL_CACHE,
 };
 
 /// Scores a cache file based on its interval and usefulness for the partition
@@ -503,8 +500,12 @@ impl PhysicalOptimizerRule for StreamingAggsRule {
         plan: Arc<dyn ExecutionPlan>,
         config: &ConfigOptions,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        let Some(final_agg_plan) = get_final_aggregate_plan(Arc::clone(&plan)) else {
-            return Ok(plan);
+        // Unwrapped, each slice reports only its own rows and the client keeps just the last slice.
+        let Some(cache_point) = find_cache_point(&plan) else {
+            return Err(DataFusionError::Plan(format!(
+                "[streaming_id {}] streaming aggregation has no cache point in the plan",
+                self.id
+            )));
         };
 
         let mut rewriter = StreamingAggsRewriter::new(
@@ -512,7 +513,7 @@ impl PhysicalOptimizerRule for StreamingAggsRule {
             self.start_time,
             self.end_time,
             config.execution.target_partitions,
-            Arc::new(final_agg_plan),
+            cache_point,
             Arc::clone(&self.is_complete_cache_hit),
             self.overwrite_cache,
         )?;
@@ -536,7 +537,7 @@ pub(crate) struct StreamingAggsRewriter {
     end_time: i64,
     target_partitions: usize,
     pub is_complete_cache_hit: Arc<Mutex<bool>>,
-    pub(crate) final_agg_plan: Arc<AggregateExec>,
+    cache_point: CachePoint,
     overwrite_cache: bool,
 }
 
@@ -546,7 +547,7 @@ impl StreamingAggsRewriter {
         start_time: i64,
         end_time: i64,
         target_partitions: usize,
-        final_agg_plan: Arc<AggregateExec>,
+        cache_point: CachePoint,
         is_complete_cache_hit: Arc<Mutex<bool>>,
         overwrite_cache: bool,
     ) -> Result<Self> {
@@ -556,7 +557,7 @@ impl StreamingAggsRewriter {
             end_time,
             target_partitions,
             is_complete_cache_hit,
-            final_agg_plan,
+            cache_point,
             overwrite_cache,
         };
 
@@ -606,11 +607,7 @@ impl TreeNodeRewriter for StreamingAggsRewriter {
     type Node = Arc<dyn ExecutionPlan>;
 
     fn f_up(&mut self, node: Arc<dyn ExecutionPlan>) -> Result<Transformed<Self::Node>> {
-        if (node.name() == "RemoteScanExec"
-            && node.children().len() == 1
-            && node.children().first().unwrap().name() == "AggregateExec")
-            || is_single_node_aggregate(&node)
-        {
+        if Arc::ptr_eq(&node, &self.cache_point.node) {
             // get all cached files for the streaming_id(first partition -> current partition)
             let cached_files = GLOBAL_CACHE.get(&self.id).unwrap_or_default();
 
@@ -633,7 +630,7 @@ impl TreeNodeRewriter for StreamingAggsRewriter {
                 node,
                 self.target_partitions,
                 *self.is_complete_cache_hit.lock(),
-                self.final_agg_plan.clone(),
+                Arc::clone(&self.cache_point.final_aggregate),
                 self.overwrite_cache,
             )) as _;
 
@@ -643,21 +640,14 @@ impl TreeNodeRewriter for StreamingAggsRewriter {
     }
 }
 
-fn is_single_node_aggregate(node: &Arc<dyn ExecutionPlan>) -> bool {
-    config::get_config()
-        .search
-        .feature_single_node_optimize_enabled
-        && config::cluster::LOCAL_NODE.is_single_node()
-        && node
-            .downcast_ref::<AggregateExec>()
-            .is_some_and(|agg| agg.mode() == &AggregateMode::Partial)
-}
-
 #[cfg(test)]
 mod tests {
     use config::meta::search::Interval;
 
-    use super::*;
+    use super::{
+        cache_point::tests::{admission_ctx, physical_plan},
+        *,
+    };
     use crate::datafusion::physical_plan::streaming_aggs_exec::partition::discovery::CacheEntry;
 
     #[test]
@@ -977,5 +967,64 @@ mod tests {
         // Gap in coverage
         let covered_with_gap = vec![(1000, 2000), (3000, 4000)];
         assert!(!is_range_fully_covered(&covered_with_gap, 1000, 4000));
+    }
+
+    #[tokio::test]
+    async fn test_rule_fails_closed_without_a_cache_point() {
+        let ctx = admission_ctx().await;
+        let plan = physical_plan(&ctx, "SELECT * FROM events").await;
+        let rule = StreamingAggsRule::new(
+            "no_cache_point".to_string(),
+            0,
+            1,
+            Arc::new(Mutex::new(false)),
+            false,
+        );
+        let err = rule.optimize(plan, &ConfigOptions::default()).unwrap_err();
+        assert!(err.to_string().contains("no cache point"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn test_rule_wraps_the_remote_scan_of_a_leader_plan() {
+        use crate::datafusion::physical_optimizer::remote_scan::RemoteScanRule;
+
+        let ctx = admission_ctx().await;
+        let plan = physical_plan(&ctx, "SELECT x, count(*) FROM t GROUP BY x").await;
+        let mut file_lists = hashbrown::HashMap::new();
+        file_lists.insert(datafusion::common::TableReference::from("t"), vec![]);
+        let config = ConfigOptions::default();
+        let plan = RemoteScanRule::new_test(file_lists, false)
+            .optimize(plan, &config)
+            .unwrap();
+        let point = find_cache_point(&plan).unwrap();
+        assert_eq!(point.node.name(), "RemoteScanExec");
+
+        crate::datafusion::physical_plan::streaming_aggs_exec::registry::init_cache(
+            "wraps_remote_scan",
+            0,
+            1,
+            "wraps_remote_scan",
+            60,
+        );
+        let rule = StreamingAggsRule::new(
+            "wraps_remote_scan".to_string(),
+            0,
+            1,
+            Arc::new(Mutex::new(false)),
+            false,
+        );
+        let plan = rule.optimize(plan, &config).unwrap();
+        let mut wrapped = vec![];
+        plan.apply(|node| {
+            if node.name() == "StreamingAggsExec" {
+                wrapped.push(node.children()[0].name().to_string());
+            }
+            Ok(TreeNodeRecursion::Continue)
+        })
+        .unwrap();
+        crate::datafusion::physical_plan::streaming_aggs_exec::registry::remove_cache(
+            "wraps_remote_scan",
+        );
+        assert_eq!(wrapped, vec!["RemoteScanExec"]);
     }
 }

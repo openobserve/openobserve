@@ -51,8 +51,9 @@ use openobserve_api_management::request::{
     ai_factory, alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders,
     gen_ai_health, ingest_rejections, kv, metrics_usage, model_pricing, organization,
     public_dashboards, query_history, resources, rum_analytics, sample_data, secrets, security,
-    service_accounts, service_identity, service_streams, service_versions, short_url, slack, slos,
-    sourcemaps, starter_packs, status, status_pages, stream, synthetics, users,
+    service_accounts, service_identity, service_streams, service_versions, short_url,
+    sign_in_methods, slack, slos, sourcemaps, sso_bindings, starter_packs, status, status_pages,
+    stream, synthetics, users,
 };
 #[cfg(feature = "cloud")]
 use openobserve_api_management::request::{cloud, organization::billing_group};
@@ -161,6 +162,7 @@ pub fn cors_layer() -> CorsLayer {
             header::HeaderName::from_static("last-event-id"),
             // The public dashboard viewer polls conditionally.
             header::IF_NONE_MATCH,
+            header::HeaderName::from_static(status::INVITE_PROOF_HEADER),
         ])
         // Its validator, poll hint and clock source, unreadable cross-origin unless exposed.
         .expose_headers([header::ETAG, header::RETRY_AFTER, header::DATE])
@@ -440,6 +442,13 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
         response.extensions_mut().insert(
             openobserve_core::ingestion::rejections::RejectionTokenName(token_name),
         );
+    }
+    // Upgrade window: a cookie still carrying the password is swapped for a session in place.
+    if auth_info.auth.starts_with("Basic ")
+        && let Some(cookie) = users::session::swap_legacy_cookie(&req_data.headers).await
+        && let Ok(value) = header::HeaderValue::from_str(&cookie.to_string())
+    {
+        response.headers_mut().append(header::SET_COOKIE, value);
     }
     response
 }
@@ -749,6 +758,11 @@ fn is_ai_content_write(method: &Method, path: &str) -> bool {
         ["api", rest @ ..] if rest.get(1) == Some(&"ai") => rest,
         all => all,
     };
+    if *method == Method::POST
+        && matches!(segments, [.., "incidents", _, "rca", "runs", _, "steer"])
+    {
+        return true;
+    }
     if segments.get(1) != Some(&"ai") {
         return false;
     }
@@ -756,7 +770,11 @@ fn is_ai_content_write(method: &Method, path: &str) -> bool {
         (method, &segments[2..]),
         (
             &Method::POST,
-            ["chats", "import"] | ["chats", "seeded"] | ["feedback"] | ["confirm", _]
+            ["chats", "import"]
+                | ["chats", "seeded"]
+                | ["chats", _, "steer"]
+                | ["feedback"]
+                | ["confirm", _]
         ) | (&Method::PATCH, ["chats", _])
     )
 }
@@ -878,6 +896,7 @@ fn is_secret_field(name: &str) -> bool {
         "url" | "endpoint" | "auth" | "authorization" | "cookie" | "passcode"
     ) || name.ends_with("headers")
         || name.ends_with("token")
+        || name.ends_with("proof")
         || SECRET_KEYS.iter().any(|key| name.ends_with(key))
         || ["password", "secret", "credential"]
             .iter()
@@ -912,6 +931,13 @@ fn audits_itself(path: &str) -> bool {
     path.ends_with("ai/chat_stream")
         || path.ends_with("ai/toolsets/_discover")
         || path.ends_with("ai/memory/agent_edits")
+        || sso_binding_write(path)
+}
+
+/// A `_meta/sso_bindings` write: its handler audits every outcome, naming the target.
+#[cfg(feature = "enterprise")]
+fn sso_binding_write(path: &str) -> bool {
+    path.rsplit('/').nth(1) == Some("sso_bindings")
 }
 
 #[cfg(feature = "enterprise")]
@@ -960,7 +986,8 @@ fn refusal_audit(
         .extensions
         .get::<MatchedPath>()
         .map(MatchedPath::as_str);
-    if skips_audit(&parts.method, &path, route) {
+    // The binding handlers never run on an auth-layer 403, so this row is the only one.
+    if skips_audit(&parts.method, &path, route) && !sso_binding_write(&path) {
         return None;
     }
     let path_columns = path.split('/').collect::<Vec<&str>>();
@@ -1585,6 +1612,8 @@ pub fn config_routes() -> Router {
         .route("/dex_login", get(status::dex_login))
         .route("/dex_refresh", get(status::refresh_token_with_dex))
         .route("/token", post(users::service_accounts::exchange_token))
+        .route("/sso_code/verify", post(status::sso_link::verify_code))
+        .route("/sso_code/resend", post(status::sso_link::resend_code))
 }
 
 /// Create main API service routes
@@ -1731,6 +1760,26 @@ fn autoresolve_routes(router: Router) -> Router {
         .route("/v2/{org_id}/autoresolve/saved/{autoresolve_id}/corrections/{correction_id}", delete(autoresolve::saved::remove_correction))
 }
 
+#[rustfmt::skip]
+fn sso_routes(router: Router) -> Router {
+    router
+        // SSO identity bindings, instance admins only
+        .route("/{org_id}/sso_bindings", get(sso_bindings::list))
+        .route("/{org_id}/sso_bindings/seed", post(sso_bindings::seed))
+        .route("/{org_id}/sso_bindings/allow", post(sso_bindings::allow))
+        .route("/{org_id}/sso_bindings/remap", post(sso_bindings::remap))
+        .route("/{org_id}/sso_bindings/republish", post(sso_bindings::republish))
+        .route("/{org_id}/sso_bindings/{id}", put(sso_bindings::update))
+
+        // SSO sign-in methods at an org's verified domains, org admins only
+        .route("/{org_id}/settings/sign_in_methods", get(sign_in_methods::list))
+        .route("/{org_id}/settings/sign_in_methods/retire", post(sign_in_methods::retire))
+        .route("/{org_id}/settings/sign_in_methods/restore", post(sign_in_methods::restore))
+        .route("/{org_id}/settings/sign_in_methods/allow_again", post(sign_in_methods::allow_again))
+        .route("/{org_id}/settings/sign_in_methods/refused", get(sign_in_methods::refused))
+        .route("/{org_id}/settings/sign_in_methods/refused/{key}/allow", post(sign_in_methods::allow))
+}
+
 fn with_secrets_stream_aliases(mut router: Router, suffixes: &[&str]) -> Router {
     let target = router
         .clone()
@@ -1832,7 +1881,7 @@ fn service_route_table() -> Router {
         );
     }
 
-    router = router.route("/{org_id}/users", get(users::list).post(users::save))
+    router = sso_routes(router).route("/{org_id}/users", get(users::list).post(users::save))
         .route("/{org_id}/users/bulk", delete(users::delete_bulk))
         .route("/{org_id}/users/roles", get(users::list_roles))
         .route("/invites", get(users::list_invitations))
@@ -4622,6 +4671,13 @@ mod tests {
         assert!(audits_itself("api/v2/acme/ai/memory/agent_edits"));
         assert!(!audits_itself("api/acme/ai/toolsets"));
         assert!(!audits_itself("api/acme/ai/toolsets/t1"));
+        for write in ["seed", "allow", "remap", "republish", "binding-id"] {
+            assert!(
+                audits_itself(&format!("_meta/sso_bindings/{write}")),
+                "{write}"
+            );
+        }
+        assert!(!audits_itself("_meta/sso_bindings"), "the list is no write");
     }
 
     fn audited(method: Method, path: &str, body: &str) -> String {
@@ -4668,6 +4724,18 @@ mod tests {
                 serde_json::json!({"id": "apr_1", "approved": false, "reply": MARK,
                     "items": ["x-1"]}),
                 vec!["apr_1", "\"approved\":false"],
+            ),
+            (
+                Method::POST,
+                "api/default/ai/chats/s-1/steer",
+                serde_json::json!({"text": MARK, "turn_id": "t-1", "steer_id": "st-1"}),
+                vec!["t-1", "st-1"],
+            ),
+            (
+                Method::POST,
+                "api/v2/default/alerts/incidents/i-1/rca/runs/r-1/steer",
+                serde_json::json!({"text": MARK, "kind": "message"}),
+                vec![],
             ),
         ];
         for (method, path, body, kept) in cases {
@@ -4835,6 +4903,11 @@ mod tests {
         assert!(refusal_audit(&chat, "viewer@example.com", "Forbidden", 7).is_none());
         let stream = parts(Method::POST, "/default/_search_stream");
         assert!(refusal_audit(&stream, "viewer@example.com", "Forbidden", 7).is_none());
+        let binding = parts(Method::POST, "/_meta/sso_bindings/allow");
+        assert!(
+            refusal_audit(&binding, "viewer@example.com", "Forbidden", 7).is_some(),
+            "a binding write refused before its handler is still audited"
+        );
     }
 
     #[test]
@@ -4842,9 +4915,9 @@ mod tests {
         let body = audited(
             Method::PUT,
             "api/default/settings",
-            r#"{"items":[{"api_key":"k-1"}],"config":{"client_secret":"s-1","access_token":"t-1","passcode":"p-1","name":"kept"},"max_tokens":5}"#,
+            r#"{"items":[{"api_key":"k-1"}],"config":{"client_secret":"s-1","access_token":"t-1","passcode":"p-1","name":"kept"},"accept_proof":"a-1","max_tokens":5}"#,
         );
-        for secret in ["k-1", "s-1", "t-1", "p-1"] {
+        for secret in ["k-1", "s-1", "t-1", "p-1", "a-1"] {
             assert!(!body.contains(secret), "{secret} leaked: {body}");
         }
         assert!(
@@ -5608,6 +5681,7 @@ mod tests {
                 "editor_suggest_mode",
                 "native_login_enabled",
                 "sso_enabled",
+                "sso_link_lifetime_minutes",
                 "telemetry_enabled",
             ],
             "unauthenticated /config must expose exactly the login-page bootstrap fields"
@@ -7517,15 +7591,7 @@ mod tests {
     // OSS documents enterprise-only operations without routing them, so this holds only there.
     #[cfg(feature = "enterprise")]
     /// `METHOD /path` OpenAPI operations a non-router node does not route.
-    const UNROUTED_OPENAPI_OPERATIONS: &[&str] = &[
-        // The deprecated v1 folder API is still documented; only `/v2/{org_id}/folders` is routed.
-        "DELETE /api/{org_id}/folders/{folder_id}",
-        "GET /api/{org_id}/folders",
-        "GET /api/{org_id}/folders/name/{folder_name}",
-        "GET /api/{org_id}/folders/{folder_id}",
-        "POST /api/{org_id}/folders",
-        "PUT /api/{org_id}/folders/{folder_id}",
-    ];
+    const UNROUTED_OPENAPI_OPERATIONS: &[&str] = &[];
 
     #[cfg(feature = "enterprise")]
     fn any_param(template: &str) -> String {

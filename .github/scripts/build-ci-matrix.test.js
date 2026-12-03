@@ -73,7 +73,10 @@ test("dashboards source change selects the dashboard shards and Reports", () => 
 });
 
 test("backend (unmapped) change falls back to the core cross-section", () => {
-  assert.deepStrictEqual(run(["src/service/search/mod.rs"]).sort(), CORE_PLUS_CANARY);
+  const folders = run(["src/service/search/mod.rs"]).sort();
+  assert.deepStrictEqual(folders, CORE_PLUS_CANARY);
+  // Destinations/templates and the results table have no other lane in the core set.
+  for (const f of ["Logs-Results", "Alerts-Destinations-Templates"]) assert.ok(folders.includes(f), f);
 });
 
 test("unmapped file alongside a mapped file yields core plus the mapped shard", () => {

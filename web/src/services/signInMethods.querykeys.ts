@@ -13,10 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import http from "./http";
-import { generateTraceContext } from "@/utils/zincutils";
+import { orgKey } from "@/composables/query/keys";
 
-export const getAiChat = (messages: any) => {
-  const { traceparent } = generateTraceContext();
-  return http({ headers: { traceparent } }).post("/api/default/ai/chat_stream", { messages });
+/** `all` is the invalidation scope; the rest are entries beneath it. */
+export const signInMethodsKeys = {
+  all: (org: string) => orgKey(org, "signInMethods"),
+  list: (org: string, params: object) => orgKey(org, "signInMethods", "list", params),
+  refused: (org: string, domain: string | null) => orgKey(org, "signInMethods", "refused", domain),
 };

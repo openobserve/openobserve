@@ -8762,6 +8762,12 @@
     "promqlSeriesLimitTooltip": "Максимум серий, отображаемых на запрос. Лишние серии отбрасываются, и панель сообщает, сколько их отображается. Серверный лимит {max} по-прежнему действует.",
     "stepValueTooltipInfo": "Если не указано, будет использовано значение шага из конфигурации панели.",
     "stepValueExample": "Например: {example}",
+    "trellisYAxisScale": "Масштаб оси Y в Trellis",
+    "trellisYAxisScaleShared": "Общий",
+    "trellisYAxisScaleIndependent": "Независимый",
+    "trellisYAxisScaleAutoTooltip": "Авто: сейчас то же, что и «Общий».",
+    "trellisYAxisScaleSharedTooltip": "Общий: все графики используют один диапазон Y, поэтому размеры можно сравнивать между графиками.",
+    "trellisYAxisScaleIndependentTooltip": "Независимый: каждый график подстраивается под свои данные и показывает свои подписи оси Y.",
     "groupMultiYAxisTrellis": "Группировать несколько осей Y для Trellis",
     "groupMultiYAxisTrellisTooltipTitle": "Группировать несколько осей Y для Trellis",
     "groupMultiYAxisTrellisTooltipEnabled": "Включено: Группирует все метрики по оси Y для одного и того же значения разбивки в одну диаграмму Trellis",
@@ -13673,6 +13679,8 @@
       "notifyOnRecoveryTemplateHint": "Получатели, использующие ваш шаблон, должны включать {'{'}alert_status{'}'}, иначе сообщение о восстановлении будет выглядеть как новое оповещение.",
       "recoveryDestinations": "Получатель для восстановления",
       "recoveryDestinationsTooltip": "Оставьте пустым, чтобы сообщать о восстановлении туда же, где сработало оповещение. Выберите получателей здесь, чтобы отправить его в другое место. PagerDuty, Opsgenie и ServiceNow всё равно закроют тикет, открытый их собственным срабатыванием.",
+      "warningDestinations": "Получатели предупреждений",
+      "warningDestinationsTooltip": "Куда отправляются уведомления уровня предупреждения. Оставьте пустым, чтобы использовать основные получатели оповещения для всех уровней. Уведомления критического уровня всегда отправляются на основные получатели.",
       "recoveryResolvesIncident": "закрывает инцидент",
       "recoveryClosesAlert": "закрывает оповещение",
       "recoveryChatMessage": "новое сообщение «Восстановлено»",
@@ -14039,6 +14047,14 @@
       "servicenowAssignmentGroupHelp": "Группа для назначения инцидентов (например, ИТ-операции)",
       "servicenowResolutionCode": "Код разрешения (необязательно)",
       "servicenowResolutionCodeHelp": "Должен совпадать с допустимым кодом разрешения в вашем экземпляре ServiceNow. Используется, когда OpenObserve закрывает инцидент. По умолчанию — Solved (Permanently).",
+      "servicenowSignIn": "Как OpenObserve выполняет вход",
+      "servicenowSignInBasic": "Имя пользователя и пароль",
+      "servicenowSignInApiKey": "Ключ API",
+      "servicenowPickSecret": "Выберите секрет",
+      "servicenowSecretHelp": "Выберите секрет в разделе «Секреты и переменные». Его значение здесь никогда не отображается.",
+      "servicenowSecretRequired": "Выберите секрет.",
+      "servicenowUsernameColon": "Имя пользователя не может содержать двоеточие (:).",
+      "servicenowPlainPassword": "Пароль хранится в открытом виде. Выберите секрет, чтобы защитить его.",
       "usernameRequired": "Требуется имя пользователя",
       "passwordRequired": "Требуется пароль",
       "emailRecipients": "Адреса электронной почты получателей",
@@ -24781,7 +24797,6 @@
       "securityRecordNext": "Следующая запись",
       "securityRecordPrev": "Предыдущая запись",
       "assistantClose": "Закрыть {product}",
-      "assistantComposerDictate": "Диктовать при удержании",
       "assistantComposerNewline": "Новая строка",
       "assistantComposerRecall": "Вернуть предыдущий запрос",
       "assistantComposerSend": "Отправить сообщение",
@@ -36288,10 +36303,7 @@
         "needsAccess": "Требуется доступ к ИИ",
         "offline": "Не в сети · черновик сохранён",
         "busyFor": "Занято · повторите отправку через {s} с",
-        "pasteInline": "Вставить в сообщение",
-        "enterQueues": "Идёт ответ · Enter ставит в очередь · {mod} Enter отправляет сейчас",
-        "steerOff": "Примите решение выше, чтобы продолжить · {mod} Enter отключён, пока ждёт решение",
-        "enterQueuesAttached": "Идёт ответ · С вложением {mod} Enter тоже ставит в очередь"
+        "pasteInline": "Вставить в сообщение"
       },
       "queuedSentence": "Ваше следующее сообщение будет отправлено после завершения этого ответа.",
       "queuedAlreadySentence": "Одно сообщение уже в очереди.",
@@ -36742,8 +36754,7 @@
       },
       "run_limit_member": {
         "action": "Показать активные чаты",
-        "title": "У вас есть {n} выполняющихся или ожидающих чатов. Ваше сообщение не отправлено.",
-        "titleWaiting": "Ожидают вашего решения: {n}. Одобрите или отклоните одно, чтобы продолжить."
+        "title": "У вас есть {n} выполняющихся чатов. Ваше сообщение не отправлено."
       },
       "run_limit_org": {
         "action": "Повторить",
@@ -37525,7 +37536,6 @@
         "lastError": "Последняя ошибка",
         "lastErrorNone": "нет",
         "model": "Модель",
-        "modelHidden": "Скрыто от участников",
         "notSetUp": "Не настроено",
         "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
         "offBody": "Отключено пользователем {actor} {date}. Участники по-прежнему могут открывать свои прошлые чаты.",
@@ -38125,7 +38135,6 @@
       "primerBody": "Ничего не отправляется, пока вы не нажмёте «Отправить».",
       "primerEngine": "{engineSentence} OpenObserve не сохраняет аудио.",
       "primerTitle": "Надиктовать сообщение",
-      "holdLine": "Отпустите {keys}, чтобы остановить",
       "started": "Слушаю. Enter — отправить, Escape или микрофон — остановить.",
       "stopTooltip": "Остановить диктовку",
       "stopped": "Диктовка остановлена. Добавлено {count} слово. | Диктовка остановлена. Добавлено {count} слов.",
@@ -38329,7 +38338,6 @@
       "noThreads": "Нет активных чатов"
     },
     "chart": {
-      "showChart": "Показать график",
       "openInMetrics": "Открыть в Метриках",
       "addToDashboard": "Добавить на дашборд",
       "createAlert": "Создать оповещение",
@@ -39301,6 +39309,7 @@
       "emptyFgaOff": "Пока детальный контроль доступа отключён, использовать секреты могут только администраторы организации"
     },
     "consumer": {
+      "bindCheckFailed": "Не удалось проверить выбранный секрет, поэтому ничего не сохранено. Попробуйте снова.",
       "needsPin": "Для {name} требуется привязка к хосту",
       "required": "Обязательно",
       "pinTo": "Привязать к",

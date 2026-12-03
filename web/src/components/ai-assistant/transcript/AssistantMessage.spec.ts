@@ -277,7 +277,7 @@ describe("AssistantMessage", () => {
     expect(wrapper.get('[data-test="assistant-message-chips"]').classes()).toContain("justify-end");
   });
 
-  it("shows the user's text as plain text, never Markdown, and no time on the answer line", () => {
+  it("shows the user's text as plain text, never Markdown, and the answer's end time on its line", () => {
     const wrapper = mountMessage(user());
     const body = wrapper.get('[data-test="assistant-message-text"]');
     expect(body.text()).toBe("**not bold** <img src=x onerror=alert(1)>");
@@ -285,11 +285,20 @@ describe("AssistantMessage", () => {
     expect(body.classes()).toContain("whitespace-pre-wrap");
     expect(wrapper.find('[data-test="assistant-message-meta"]').exists()).toBe(false);
     expect(wrapper.attributes("data-test")).toBe("assistant-message-user");
-    const reply = mountMessage(answer([{ type: "text", text: "a" }]), {
-      turn: { prompt: user() } as never,
+    const sentAt = Date.UTC(2026, 0, 2, 3, 4);
+    const blocks: NonNullable<ChatMessage["contentBlocks"]> = [
+      { type: "text", text: "a" },
+      { type: "footer", footer: { durationMs: 90_000 } },
+    ];
+    const reply = mountMessage(answer(blocks), { turn: { prompt: user({ sentAt }) } as never });
+    const time = reply.get('[data-test="assistant-answer-time"]');
+    expect(time.attributes("datetime")).toBe(new Date(sentAt + 90_000).toISOString());
+    expect(time.text()).toMatch(/\d{2}:\d{2}/);
+    const streaming = mountMessage(answer(blocks), {
+      live: true,
+      turn: { prompt: user({ sentAt }) } as never,
     });
-    expect(reply.find('[data-test="assistant-answer-time"]').exists()).toBe(false);
-    expect(reply.text()).not.toMatch(/\d{2}:\d{2}/);
+    expect(streaming.find('[data-test="assistant-answer-time"]').exists()).toBe(false);
   });
 
   it("names the author of a Slack-era record and lists sent chips read-only (CT-02 AC 10)", () => {
@@ -701,7 +710,30 @@ describe("AssistantMessage", () => {
       }
     });
 
-    it("runs no trail: the steps are rows of the queries line, opened above the text", () => {
+    it("runs a fence the turn never ran on the window the turn evaluated, not a default", () => {
+      const from = Date.UTC(2026, 11, 1, 14, 10);
+      const to = from + 24 * 3_600_000;
+      const wrapper = mountLive([
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "call_9",
+          stepState: "done",
+          query: {
+            language: "sql",
+            text: 'SELECT * FROM "app_logs"',
+            stream: "app_logs",
+            from,
+            to,
+          },
+        } as never,
+        { type: "text", text: '```sql\nSELECT count(*) FROM "other"\n```' },
+      ]);
+      const block = wrapper.findComponent({ name: "AssistantQueryBlock" }).props("block");
+      expect(block.query).toMatchObject({ from, to });
+    });
+
+    it("runs no trail: the steps are rows of the queries line, below the text", () => {
       const wrapper = mountLive([
         { type: "text", text: "before" },
         ...steps,
@@ -711,7 +743,7 @@ describe("AssistantMessage", () => {
       const group = wrapper.get('[data-test="assistant-queries-group"]').element;
       const texts = wrapper.findAll('[data-test="assistant-block-text"]');
       expect(
-        group.compareDocumentPosition(texts[0].element) & Node.DOCUMENT_POSITION_FOLLOWING,
+        texts[1].element.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     });
 
@@ -861,20 +893,6 @@ describe("AssistantMessage", () => {
       expect(texts([{ type: "text", text: kept }, card])).toEqual([kept]);
       expect(texts([{ type: "text", text: "Our findings" }, card])).toEqual(["Our findings"]);
       expect(texts([{ type: "text", text: "Done.\n\nFindings" }])[0]).toContain("Findings");
-    });
-
-    it("puts the live line above the text, under the question", () => {
-      const wrapper = mount(AssistantMessage, {
-        props: {
-          message: answer([{ type: "text", text: "partial" }]),
-          turnId: "t1",
-          live: true,
-        },
-        slots: { status: '<p data-test="status">live</p>' },
-      });
-      const status = wrapper.get('[data-test="status"]').element;
-      const text = wrapper.get('[data-test="assistant-block-text"]').element;
-      expect(status.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     it("adds the answer line only once the turn is done, never with feedback", () => {

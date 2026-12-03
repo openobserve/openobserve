@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#![allow(clippy::large_unopt_stack_frames)]
+
 use std::hash::{Hash, Hasher};
 
 use chrono::{DateTime, FixedOffset};
@@ -234,6 +236,7 @@ pub struct Panel {
     #[serde(rename = "type")]
     pub typ: String,
     pub title: String,
+    #[serde(default)]
     pub description: String,
     pub config: PanelConfig,
     #[serde(default)]
@@ -510,6 +513,7 @@ pub struct FilterCondition {
 
 #[derive(Debug, Clone, PartialEq, Hash, Serialize, Deserialize, ToSchema)]
 pub struct PanelConfig {
+    #[serde(default = "default_true")]
     show_legends: bool,
     legends_position: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1181,6 +1185,7 @@ pub struct DrillDownVariables {
 
 #[derive(Debug, Clone, PartialEq, Hash, Serialize, Deserialize, ToSchema)]
 pub struct QueryConfig {
+    #[serde(default)]
     promql_legend: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     step_value: Option<String>,
@@ -1360,6 +1365,8 @@ pub struct Trellis {
     pub num_of_columns: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_by_y_axis: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_axis_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Hash, Serialize, Deserialize, ToSchema, Default)]
@@ -1439,6 +1446,10 @@ pub enum LabelPosition {
     InsideTopRight,
     InsideBottomRight,
     Outside,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[cfg(test)]
@@ -3695,5 +3706,51 @@ mod tests {
         let json = serde_json::to_value(&cfg).unwrap();
         assert!(json.get("no_data_text").is_none());
         assert!(json.get("y_axis_min_interval").is_none());
+    }
+
+    #[test]
+    fn test_minimal_panel_without_optional_ui_fields_deserializes() {
+        let panel: Panel = serde_json::from_value(serde_json::json!({
+            "id": "p1",
+            "type": "line",
+            "title": "Errors",
+            "config": {},
+            "queries": [{
+                "query": "SELECT 1",
+                "customQuery": true,
+                "fields": {
+                    "stream": "default",
+                    "stream_type": "logs",
+                    "x": [],
+                    "y": [],
+                    "filter": {"filterType": "group", "logicalOperator": "AND", "conditions": []}
+                },
+                "config": {}
+            }]
+        }))
+        .unwrap();
+        assert_eq!(panel.description, "");
+        assert!(panel.config.show_legends);
+        assert_eq!(panel.queries[0].config.promql_legend, "");
+    }
+
+    #[test]
+    fn test_schema_does_not_require_optional_ui_fields() {
+        fn required_of<T: utoipa::PartialSchema>() -> Vec<String> {
+            let schema = serde_json::to_value(T::schema()).unwrap();
+            serde_json::from_value(schema["required"].clone()).unwrap_or_default()
+        }
+        assert!(!required_of::<Panel>().iter().any(|i| i == "description"));
+        assert!(
+            !required_of::<PanelConfig>()
+                .iter()
+                .any(|i| i == "show_legends")
+        );
+        assert!(
+            !required_of::<QueryConfig>()
+                .iter()
+                .any(|i| i == "promql_legend")
+        );
+        assert!(required_of::<Panel>().iter().any(|i| i == "title"));
     }
 }

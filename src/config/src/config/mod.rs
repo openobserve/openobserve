@@ -198,7 +198,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 185: fold paid_overage_attribution, ai_access_requests and ai_chat_imports into
 //      trial_quota_usage, ai_turn_marks and ai_chat_sessions, and drop them.
 // 186: create ai_factory_jobs.
-pub const DB_SCHEMA_VERSION: u64 = 186;
+// 187: drop secret_backends.ttl_secs and stale_max_secs.
+// 188: add alerts.warning_destinations.
+pub const DB_SCHEMA_VERSION: u64 = 188;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -232,6 +234,8 @@ pub const SIZE_IN_GB: f64 = 1024.0 * 1024.0 * 1024.0;
 const JOB_RUNTIME_BLOCKING_PER_CPU: usize = 8;
 const JOB_RUNTIME_BLOCKING_FLOOR: usize = 32;
 const JOB_RUNTIME_BLOCKING_CAP: usize = 256;
+/// One partition plans Single aggregates, which our rewrites expecting Partial ones skip.
+pub const DATAFUSION_MIN_PARTITIONS: usize = 2;
 pub const PARQUET_MAX_ROW_GROUP_SIZE: usize = 128 * 1024;
 pub const PARQUET_FILE_CHUNK_SIZE: usize = 100 * 1024; // 100k, num_rows
 pub const DEFAULT_BLOOM_FILTER_FPP: f64 = 0.01;
@@ -2911,6 +2915,18 @@ pub struct Common {
     )]
     pub org_invite_expiry: u32,
     #[env_config(
+        name = "ZO_SSO_LINK_LIFETIME_MINUTES",
+        default = 15,
+        help = "The number of minutes (default 15, minimum 1) an emailed SSO sign-in code stays valid for."
+    )]
+    pub sso_link_lifetime_minutes: u32,
+    #[env_config(
+        name = "ZO_SSO_CODE_WRONG_PER_DAY",
+        default = 20,
+        help = "Wrong emailed SSO codes one email may get in 24 hours before no more codes are sent to it."
+    )]
+    pub sso_code_wrong_per_day: usize,
+    #[env_config(
         name = "ZO_MIN_AUTO_REFRESH_INTERVAL",
         default = 5,
         help = "allow minimum auto refresh interval in seconds"
@@ -3516,8 +3532,6 @@ pub struct Limit {
     pub meta_transaction_retries: usize,
     #[env_config(name = "ZO_CONSISTENT_HASH_VNODES", default = 1000)]
     pub consistent_hash_vnodes: usize,
-    #[env_config(name = "ZO_DATAFUSION_MIN_PARTITION_NUM", default = 2)]
-    pub datafusion_min_partition_num: usize,
     #[env_config(
         name = "ZO_ENRICHMENT_TABLE_LIMIT",
         default = 256,
@@ -4619,8 +4633,6 @@ fn check_limit_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.limit.batch_size = 8192;
     }
     cfg.limit.batch_size = cfg.limit.batch_size.clamp(1024, 8192);
-    // clamp datafusion_min_partition_num to 1
-    cfg.limit.datafusion_min_partition_num = cfg.limit.datafusion_min_partition_num.max(1);
 
     // a zero limit fails every send, so it means the default
     if cfg.limit.alert_notification_timeout == 0 {
@@ -7385,7 +7397,7 @@ mod tests {
     }
 
     #[test]
-    fn d225_cipher_wrap_defaults_and_floor_validation() {
+    fn cipher_wrap_defaults_and_floor_validation() {
         let mut cfg = Config::init().unwrap();
         assert!(!cfg.common.cipher_migrate_wraps);
         assert_eq!(cfg.common.cipher_wrap_floor, "");

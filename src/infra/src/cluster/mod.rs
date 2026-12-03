@@ -780,7 +780,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn d225_version_order_includes_prerelease_and_git_distance() {
+    fn version_order_includes_prerelease_and_git_distance() {
         for (version, min, expected) in [
             ("v1.2.0", "1.2.0", true),
             ("v1.10.0", "v1.9.90", true),
@@ -812,7 +812,7 @@ mod tests {
     }
 
     #[test]
-    fn d225_nodes_below_counts_preparing_nodes_and_ignores_offline_nodes() {
+    fn nodes_below_counts_preparing_nodes_and_ignores_offline_nodes() {
         let node = |name: &str, version: &str, status| Node {
             name: name.to_owned(),
             version: version.to_owned(),

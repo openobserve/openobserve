@@ -107,7 +107,7 @@ export {
 } from "./turnStateMachine";
 export { isRunning, isTerminal } from "./turnStates";
 export { isVendorLabel } from "./vendorTools";
-export { widerPeriodText } from "./chatHelpers";
+export { orgDisplayName, widerPeriodText } from "./chatHelpers";
 export { diffCounts, diffLines, type DiffLine } from "./lineDiff";
 export {
   assistantObjectNameKey,
@@ -163,6 +163,7 @@ export {
   promptRange,
   queryCount,
   stateOf,
+  trailGroups,
   trailRowCount,
   stepsOf,
   toolLinksOf,
@@ -186,6 +187,7 @@ export type {
   StepKind,
   StepResult,
   StepStateName,
+  TrailGroup,
 } from "./evidence";
 export type { QueryRun } from "./actions/appliers/query";
 export { approvalCardOf, canAlwaysAllow, recordedLedger } from "./actions/appliers/approval";

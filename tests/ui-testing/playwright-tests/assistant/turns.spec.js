@@ -198,14 +198,16 @@ test.describe("assistant honest turns", () => {
     );
   });
 
-  test("TURN-08 answered but not saved keeps the answer and offers Retry save", { tag: ["@mock", "@stack-ee"] }, async ({ page }) => {
+  test("TURN-08 answered but not saved keeps the answer and names the failed save in Details", { tag: ["@mock", "@stack-ee"] }, async ({ page }) => {
     await openOnLogs(page);
     await ask(page, "persistence_failed");
     await expect(assistant.outcome()).toHaveAttribute("data-kind", "doneNotSaved");
     await expect(assistant.outcome()).toContainText("Answered, but not saved to history.");
-    await expect(assistant.outcomeAction()).toHaveText("Retry save");
-    await assistant.outcomeAction().click();
-    await expect(assistant.composer()).toBeFocused();
+    await expect(assistant.answer()).toContainText("checkout service returned 214 errors");
+    // The server keeps the history, so a failed server save has no Retry save.
+    await expect(assistant.outcomeAction()).toHaveCount(0);
+    await assistant.outcome().locator('[data-test="assistant-error-details-trigger"]').click();
+    await expect(page.locator('[data-test="assistant-error-details-code"]')).toHaveText("persistence_failed");
   });
 
   test("TURN-09 an oversized frame fails by name and the tab stays responsive", { tag: ["@mock"] }, async ({ page }) => {

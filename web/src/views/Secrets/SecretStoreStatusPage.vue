@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- Root only: deployment internals no tenant admin can act on (R13-37). -->
+<!-- Root only: deployment internals no tenant admin can act on. -->
 <template>
   <OPageLayout :title="t('secrets.rootStatus.title')" icon="dns" bleed>
     <template #actions>
