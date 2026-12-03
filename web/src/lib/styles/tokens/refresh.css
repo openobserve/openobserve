@@ -1068,12 +1068,24 @@
     inset 0.0625rem 0 0 var(--toolbar-group-cut, transparent),
     var(--toolbar-btn-rest-shadow);
 }
-/* The next arrow overlaps the picker by 1px, so it draws the right-hand cut itself. */
+/* The next arrow overlaps the picker by 1px and draws the right-hand divider itself; the cut shows only where the edge is transparent. */
 :root .date-time-container > [data-test="date-time-next-btn"]:not(:focus-visible) {
   box-shadow:
-    inset 0.0625rem 0 0 var(--toolbar-group-cut, transparent),
     inset 0 0 0 0.0625rem var(--toolbar-btn-rest-edge),
+    inset 0.0625rem 0 0 var(--toolbar-group-cut, transparent),
     var(--toolbar-btn-rest-shadow);
+}
+/* A disabled step arrow fades its glyph only, so its edge stays as firm as the picker's. */
+:root
+  .date-time-container
+  > :is([data-test="date-time-prev-btn"], [data-test="date-time-next-btn"]):disabled {
+  opacity: 1;
+}
+:root
+  .date-time-container
+  > :is([data-test="date-time-prev-btn"], [data-test="date-time-next-btn"]):disabled
+  svg {
+  opacity: 0.5;
 }
 /* Toolbar time pickers (not the full-width form field) and outlined actions in page headers and table toolbars join the same set. */
 :root
