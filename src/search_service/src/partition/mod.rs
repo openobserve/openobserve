@@ -50,7 +50,7 @@ pub fn generate_partitions(
         generate_partitions_aligned_with_histogram_interval(
             start_time, end_time, step, order_by, min_step, offset,
         )
-    } else if ctx.is_complex_query {
+    } else if ctx.sql.is_complex {
         vec![[start_time, end_time]]
     } else {
         let mini_partition_duration_secs = get_config().limit.search_mini_partition_duration_secs;

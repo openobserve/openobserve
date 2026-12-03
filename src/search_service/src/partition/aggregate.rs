@@ -47,29 +47,19 @@ use infra::errors::Error;
 
 #[cfg(feature = "enterprise")]
 use crate::datafusion::physical_optimizer::sdr_redact::redaction_digest;
-use crate::{
-    cache::result_utils::{is_ranked_by_non_timestamp, normalize_ts_order_by},
-    partition::sql_context::PartitionSqlContext,
-    sql::Sql,
-};
+use crate::{partition::sql_context::PartitionSqlContext, sql::Sql};
 
 /// GROUP BY fields of the query's cache point when the aggregation cache serves this request.
 pub async fn agg_cache_group_by_fields(
     trace_id: &str,
     req: &SearchPartitionRequest,
     sql: &Sql,
-    ts_column: Option<&str>,
-    time_splittable: bool,
 ) -> Option<Vec<String>> {
-    // The complement of the result cache, which keeps only simple time-ordered rows.
-    let prefers_agg_cache = sql.is_complex
-        || sql.histogram_interval.is_some()
-        || ts_column.is_none()
-        || !time_splittable;
-    // Non-UTC slices cannot share merged state.
+    // Non-UTC slices cannot share merged state. A query that is not complex has no aggregate,
+    // so planning it could never find a cache point.
     if !req.streaming_output
         || !config::get_config().search.feature_query_streaming_aggs
-        || !prefers_agg_cache
+        || !sql.is_complex
         || sql.histogram_offset != Some(0)
         || is_explain_query(&req.sql)
     {
@@ -84,13 +74,6 @@ pub async fn agg_cache_group_by_fields(
             None
         }
     }
-}
-
-/// Whether the leading ORDER BY is not the time column, so time slices cannot be concatenated.
-pub fn is_ranked_by_non_ts_column(sql: &Sql, ts_column: Option<&str>) -> bool {
-    ts_column.is_some_and(|ts| {
-        is_ranked_by_non_timestamp(&normalize_ts_order_by(&sql.order_by, ts, &sql.aliases), ts)
-    })
 }
 
 /// A streaming id reads and writes the cache its partition registered without checking the SQL,

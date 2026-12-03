@@ -20,15 +20,18 @@ use config::{
     },
     utils::{
         base64,
-        sql::{is_complex_query, is_eligible_for_histogram, is_explain_query, is_time_splittable},
+        sql::{is_eligible_for_histogram, is_explain_query, is_time_splittable},
     },
 };
 use infra::errors::Error;
 use proto::cluster_rpc;
 
 use crate::{
-    cache::{cacher::get_ts_col_order_by, result_utils::is_ts_order_field},
-    partition::aggregate::{agg_cache_group_by_fields, is_ranked_by_non_ts_column},
+    cache::{
+        cacher::get_ts_col_order_by,
+        result_utils::{is_ranked_by_non_timestamp, is_ts_order_field, normalize_ts_order_by},
+    },
+    partition::aggregate::agg_cache_group_by_fields,
     sql::Sql,
 };
 
@@ -38,7 +41,6 @@ use crate::{
 /// needed by the partitioning logic.
 pub struct PartitionSqlContext {
     pub sql: Sql,
-    pub is_complex_query: bool,
     pub ts_column: Option<String>,
     /// `Some` when the plan admits the aggregation cache, holding its cache point's GROUP BY.
     /// Partitioning can still decline the cache, e.g. on huge cardinality.
@@ -68,13 +70,11 @@ impl PartitionSqlContext {
         let sql = Sql::new(&query, org_id, stream_type, None).await?;
 
         let is_explain = is_explain_query(&req.sql);
-        let is_complex = is_complex_query(&req.sql).unwrap_or(false);
-        let ts_column = get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, is_complex).map(|(v, _)| v);
+        let ts_column =
+            get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, sql.is_complex).map(|(v, _)| v);
         let is_ranked_by_non_ts = is_ranked_by_non_ts_column(&sql, ts_column.as_deref());
         let time_splittable = is_time_splittable(&req.sql).unwrap_or(false);
-        let agg_cache_fields =
-            agg_cache_group_by_fields(trace_id, req, &sql, ts_column.as_deref(), time_splittable)
-                .await;
+        let agg_cache_fields = agg_cache_group_by_fields(trace_id, req, &sql).await;
         let apply_over_hits = req.query_fn.as_ref().is_some_and(|v| {
             !v.is_empty()
                 && RESULT_ARRAY.is_match(&base64::decode_url(v).unwrap_or_else(|_| v.to_string()))
@@ -107,7 +107,6 @@ impl PartitionSqlContext {
 
         Ok(Self {
             sql,
-            is_complex_query: is_complex,
             ts_column,
             agg_cache_fields,
             concatenates_slices,
@@ -116,6 +115,13 @@ impl PartitionSqlContext {
             sql_order_by,
         })
     }
+}
+
+/// Whether the leading ORDER BY is not the time column, so time slices cannot be concatenated.
+fn is_ranked_by_non_ts_column(sql: &Sql, ts_column: Option<&str>) -> bool {
+    ts_column.is_some_and(|ts| {
+        is_ranked_by_non_timestamp(&normalize_ts_order_by(&sql.order_by, ts, &sql.aliases), ts)
+    })
 }
 
 #[cfg(test)]
@@ -304,6 +310,8 @@ mod tests {
                 let ctx = ctx_with_output(sql, None, streaming_output).await;
                 assert!(ctx.ts_column.is_some(), "{sql}");
                 assert!(!ctx.use_single_partition, "{sql}");
+                let aggregates = streaming_output && sql.contains("histogram");
+                assert_eq!(ctx.agg_cache_fields.is_some(), aggregates, "{sql}");
             }
         }
     }
