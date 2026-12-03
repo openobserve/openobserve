@@ -33,6 +33,8 @@ import { Marked, type Token, type Tokens } from "marked";
 import { promql } from "./grammars/promql";
 import { vrl } from "./grammars/vrl";
 
+export { stripProseClaimMarkers } from "./claimMarkers";
+
 /** The fence languages WP-08 renders as query blocks once the fence is closed (`30` §2.3). */
 export const QUERY_LANGUAGES: ReadonlySet<string> = new Set(["sql", "promql", "vrl"]);
 
@@ -147,12 +149,6 @@ const CLAIM_MARKER =
   /[ \t]*\[\^([A-Za-z0-9_-]{1,64}(?:[ \t]*,[ \t]*\^?[A-Za-z0-9_-]{1,64}){0,15})\]/g;
 
 const CLAIM_ID_SEPARATOR = /[ \t]*,[ \t]*\^?/;
-
-// An inline code span is matched first so its `[^a-z]` is kept; only a bare marker is removed.
-const PROSE_CLAIM_MARKER =
-  /(`+)[^`\n]*?\1|[ \t]*\[\^[A-Za-z0-9_-]{1,64}(?:[ \t]*,[ \t]*\^?[A-Za-z0-9_-]{1,64}){0,15}\]/g;
-
-const CODE_FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 const UNRESOLVED_CLAIM = /^\d+$/;
 
@@ -653,28 +649,6 @@ export function plainResult(blockId: string, text: string): ParseResult {
 /** Plain text with its `[^id]` claim markers removed, for places that show model text without chips. */
 export function stripClaimMarkers(text: string): string {
   return text.replace(CLAIM_MARKER, "");
-}
-
-/** Markdown with claim markers removed outside code, where `[^a-z]` is a character class. */
-export function stripProseClaimMarkers(text: string): string {
-  let fence = "";
-  return text
-    .split("\n")
-    .map((line) => {
-      const marks = CODE_FENCE.exec(line)?.[1] ?? "";
-      if (fence) {
-        const closes =
-          marks[0] === fence[0] && marks.length >= fence.length && !line.trim().slice(marks.length);
-        if (closes) fence = "";
-        return line;
-      }
-      if (marks) {
-        fence = marks;
-        return line;
-      }
-      return line.replace(PROSE_CLAIM_MARKER, (match, ticks?: string) => (ticks ? match : ""));
-    })
-    .join("\n");
 }
 
 /** A text part; runs longer than MAX_RUN_CHARS are split into segments the message joins with `<wbr>`. */
