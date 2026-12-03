@@ -95,21 +95,22 @@ const okta = incident({
   group_values: { actor_alternateid: "carol@acme.io", client_ipaddress: ATTACKER_IP },
 });
 
-const caseDetail = () => ({
+const STOP_LOGGING = {
+  alert_id: "alert-stop-logging",
+  alert_name: "AWS_CloudTrail_Logging_Disabled__aws_cloudtrail",
+};
+const CPU = { alert_id: "alert-cpu", alert_name: "High_CPU_on_web-01" };
+/** A detection the caller's alert list lacks: deleted, or in a folder they can't open. */
+const GONE = { alert_id: "alert-gone", alert_name: "SEC_P2_Disposable_Email_Signup" };
+/** The case that took over from one whose detection was replaced. */
+const NEWER = { id: "inc-newer", title: "Disposable Email Signup", status: "open", alert_count: 9 };
+/** An unlisted detection whose name a listed one has since taken. */
+const REPLACED = { alert_id: "alert-old-stop-logging", alert_name: STOP_LOGGING.alert_name };
+
+const caseDetail = (alerts: { alert_id: string; alert_name: string }[] = [STOP_LOGGING, CPU]) => ({
   ...incident(),
   alerts: [],
-  triggers: [
-    {
-      alert_id: "alert-stop-logging",
-      alert_name: "AWS_CloudTrail_Logging_Disabled__aws_cloudtrail",
-      alert_fired_at: nowMicros() - HOUR_US,
-    },
-    {
-      alert_id: "alert-cpu",
-      alert_name: "High_CPU_on_web-01",
-      alert_fired_at: nowMicros() - HOUR_US,
-    },
-  ],
+  triggers: alerts.map((a) => ({ ...a, alert_fired_at: nowMicros() - HOUR_US })),
 });
 
 const mountView = async (start = "/security/cases") => {
@@ -174,6 +175,9 @@ beforeEach(() => {
   vi.mocked(securityCases.searchCases).mockImplementation(listWithTotals() as never);
   vi.mocked(incidentsService.get).mockResolvedValue(okResponse(caseDetail()) as never);
   vi.mocked(incidentsService.getEvents).mockResolvedValue(okResponse({ events: [] }) as never);
+  vi.mocked(securityCases.getSettings).mockResolvedValue(
+    okResponse({ quiet_after_hours: 24 }) as never,
+  );
   vi.mocked(incidentsService.updateStatus).mockResolvedValue(okResponse({}) as never);
 });
 
@@ -185,13 +189,46 @@ afterEach(() => {
 });
 
 describe("SecurityCases", () => {
-  it("lists correlated cases with priority, assignee and per-status totals", async () => {
+  it("lists correlated cases with priority, assignee, per-status totals and only an unusual case's reason", async () => {
+    const replaced = incident({
+      id: "inc-old-signup",
+      title: NEWER.title,
+      detection_gone: { replaced: true, newer_case: NEWER },
+    });
+    vi.mocked(securityCases.searchCases).mockImplementation(
+      listWithTotals([incident({ detection_gone: { replaced: false } }), okta, replaced]) as never,
+    );
     const w = await mountView();
-    expect(rowOf(w, "svc-deploy key used from 185.220.101.47")?.text()).toContain("P1");
+    const svc = rowOf(w, "svc-deploy key used from 185.220.101.47");
+    expect(svc?.text()).toContain("P1");
     const carol = rowOf(w, "carol@acme.io MFA reset after password spray");
     expect(carol?.text()).toContain("P2");
     expect(carol?.text()).toContain("dave@acme.io");
     expect(w.find('[data-test="security-cases-stat-resolved"]').text()).toContain("4");
+    const reason = w.find('[data-test="security-cases-reason-inc-svc-deploy"]');
+    const tag = w.find('[data-test="security-cases-reason-tag-inc-svc-deploy"]');
+    expect(reason.attributes("title")).toContain(tag.text());
+    expect(reason.attributes("title")).toContain(reason.text().replace(tag.text(), "").trim());
+    expect(reason.find("a").exists()).toBe(false);
+    expect(w.find('[data-test="security-cases-reason-inc-carol-mfa"]').exists()).toBe(false);
+    expect(svc?.text()).not.toContain("inc-svc-deploy");
+    // The newer case shares the old one's title, so its link must open it, not the row's own case.
+    const link = w.find('[data-test="security-cases-reason-link-inc-old-signup"]');
+    expect(link.attributes("href")).toContain(`case=${NEWER.id}`);
+    expect(
+      w.find('[data-test="security-cases-reason-inc-old-signup"]').attributes("title"),
+    ).toContain(NEWER.title);
+    for (const press of [
+      () => link.trigger("click"),
+      () => link.trigger("keydown", { key: " " }),
+    ]) {
+      await router.replace("/security/cases");
+      await settle();
+      await press();
+      await settle();
+      expect(router.currentRoute.value.query.case).toBe(NEWER.id);
+    }
+    expect(incidentsService.get).not.toHaveBeenCalledWith("default", "inc-old-signup");
   });
 
   it("locks the list for a role without the incidents read instead of printing the 403", async () => {
@@ -205,16 +242,113 @@ describe("SecurityCases", () => {
     expect(w.text()).not.toContain("Request failed with status code 403");
   });
 
-  it("opens a case showing only its SIEM detections and the correlated entities", async () => {
+  it.each([
+    {
+      shows: "a SIEM detection, hiding an operational alert",
+      fired: [STOP_LOGGING, CPU],
+      listed: true,
+      names: [RULE_STOP_LOGGING.title],
+      unavailable: 0,
+      alerts: 1,
+      links: 1,
+      banner: "1 firing from non-security alerts in this case is hidden",
+    },
+    {
+      shows: "its only detection, now unavailable, under its stored name",
+      fired: [GONE],
+      listed: true,
+      names: ["SEC P2 Disposable Email Signup"],
+      unavailable: 1,
+      alerts: 1,
+      links: 0,
+      banner: null,
+    },
+    {
+      shows: "an unavailable detection beside a live one under its stored name",
+      fired: [STOP_LOGGING, GONE, CPU],
+      listed: true,
+      names: [RULE_STOP_LOGGING.title, "SEC P2 Disposable Email Signup"],
+      unavailable: 1,
+      alerts: 2,
+      links: 1,
+      banner: "1 firing from non-security alerts in this case is hidden",
+    },
+    {
+      shows: "an unavailable detection apart from the listed one that reuses its name",
+      fired: [REPLACED, STOP_LOGGING],
+      listed: true,
+      names: [RULE_STOP_LOGGING.title, "AWS CloudTrail Logging Disabled aws cloudtrail"],
+      unavailable: 1,
+      alerts: 2,
+      links: 1,
+      banner: null,
+    },
+    {
+      shows: "every firing by its stored name, claiming nothing, while the alert list is unknown",
+      fired: [GONE, CPU],
+      listed: false,
+      names: ["SEC P2 Disposable Email Signup", "High CPU on web-01"],
+      unavailable: 0,
+      alerts: 2,
+      links: 0,
+      banner: null,
+    },
+    {
+      shows: "why it stands apart: its detection was replaced, linking the newer case",
+      fired: [GONE],
+      listed: false,
+      gone: { replaced: true, newer_case: NEWER },
+      names: ["SEC P2 Disposable Email Signup"],
+      unavailable: 0,
+      alerts: 1,
+      links: 0,
+      banner: null,
+      why: [NEWER.id],
+    },
+  ])("opens a case showing $shows, and the correlated entities", async (row) => {
+    if (!row.listed) vi.mocked(alertsService.listByFolderId).mockRejectedValue(new Error("down"));
+    vi.mocked(incidentsService.get).mockResolvedValue(
+      okResponse({
+        ...caseDetail(row.fired),
+        ...(row.gone && { detection_gone: row.gone }),
+      }) as never,
+    );
     const w = await mountView();
     await rowOf(w, "svc-deploy key used")!.trigger("click");
     await flushPromises();
     expect(incidentsService.get).toHaveBeenCalledWith("default", "inc-svc-deploy");
-    const drawer = w.find('[data-test="security-cases-drawer"]');
-    expect(drawer.text()).toContain(RULE_STOP_LOGGING.title);
-    expect(drawer.text()).not.toContain("High_CPU_on_web-01");
-    expect(w.find('[data-test="security-cases-hidden-alerts"]').exists()).toBe(true);
+    const drawer = w.find('[data-test="security-cases-drawer"]').text();
+    for (const name of row.names) expect(drawer).toContain(name);
+    expect(drawer).not.toMatch(/High_CPU|SEC_P2|Not a SIEM rule/);
+    expect(drawer.split("Detection unavailable")).toHaveLength(row.unavailable + 1);
+    const gone = w.findAll('[data-test="security-cases-drawer-detection-gone"]');
+    expect(gone).toHaveLength(row.gone ? 1 : 0);
+    const why = w.find('[data-test="security-cases-drawer-why"]');
+    expect(why.exists()).toBe(!!row.why);
+    if (why.exists()) expect(why.element.parentElement?.querySelector("section")).toBe(why.element);
+    const banner = w.find('[data-test="security-cases-hidden-alerts"]');
+    expect(banner.exists() ? banner.text() : null).toEqual(
+      row.banner && expect.stringContaining(row.banner),
+    );
+    const tabs = w.findComponent({ name: "SecurityRecordDrawer" }).props("tabs") as {
+      name: string;
+      count?: number | null;
+    }[];
+    expect(tabs.find((t) => t.name === "alerts")?.count).toBe(row.alerts);
     expect(w.find('[data-test="security-cases-drawer-entities"]').text()).toContain(ATTACKER_IP);
+    expect(w.find('[data-test="security-cases-drawer-no-entities"]').exists()).toBe(false);
+    const rows = w.findAll('[data-test^="security-cases-drawer-detection-"]');
+    const links = rows.filter((r) => r.attributes("role") === "button");
+    expect(links).toHaveLength(row.links);
+    for (const plain of rows.filter((r) => !links.includes(r))) await plain.trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/security/cases");
+    if (!row.why) return;
+    const whyLinks = w.findAll('[data-test="security-cases-drawer-why-link"]');
+    expect(whyLinks.map((l) => l.text())).toEqual([expect.stringContaining(NEWER.title)]);
+    await whyLinks[0].trigger("click");
+    await settle();
+    expect(router.currentRoute.value.query.case).toBe(row.why[0]);
   });
 
   it("moves an open case to investigating", async () => {
@@ -238,6 +372,7 @@ describe("SecurityCases", () => {
     expect(w.find('[data-test="security-cases-drawer-priority"]').exists()).toBe(false);
     expect(w.find('[data-test="security-cases-drawer-comment"]').exists()).toBe(false);
     expect(w.find('[data-test="security-cases-drawer-run-analysis"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-cases-drawer-escalate"]').exists()).toBe(false);
   });
 
   it("lets a triage-only analyst comment on and acknowledge a case", async () => {
@@ -300,6 +435,412 @@ describe("SecurityCases", () => {
     expect(drawer).toContain("34");
   });
 
+  it("reads an open case quiet past the org's period as no new alerts, and a closed one by its time", async () => {
+    vi.mocked(securityCases.searchCases).mockImplementation(
+      listWithTotals([
+        incident({ status: "open", last_alert_at: nowMicros() - 50 * HOUR_US }),
+        { ...okta, status: "resolved", last_alert_at: nowMicros() - 50 * HOUR_US },
+      ]) as never,
+    );
+    const w = await mountView();
+    expect(w.find('[data-test="security-cases-quiet-inc-svc-deploy"]').text()).toBe(
+      "No new alerts · 2 d",
+    );
+    expect(w.find('[data-test="security-cases-quiet-inc-carol-mfa"]').exists()).toBe(false);
+  });
+
+  it("says the quiet label is unavailable when case settings fail, instead of guessing a period", async () => {
+    vi.mocked(securityCases.getSettings).mockRejectedValue(new Error("down"));
+    vi.mocked(securityCases.searchCases).mockImplementation(
+      listWithTotals([
+        incident({ status: "open", last_alert_at: nowMicros() - 50 * HOUR_US }),
+      ]) as never,
+    );
+    const w = await mountView();
+    await vi.waitFor(() =>
+      expect(w.find('[data-test="security-cases-quiet-unavailable"]').exists()).toBe(true),
+    );
+    expect(w.find('[data-test="security-cases-quiet-inc-svc-deploy"]').exists()).toBe(false);
+    vi.mocked(securityCases.getSettings).mockResolvedValue(
+      okResponse({ quiet_after_hours: 24 }) as never,
+    );
+    await w.find('[data-test="security-cases-quiet-unavailable"]').trigger("click");
+    await vi.waitFor(() =>
+      expect(w.find('[data-test="security-cases-quiet-inc-svc-deploy"]').exists()).toBe(true),
+    );
+    expect(w.find('[data-test="security-cases-quiet-unavailable"]').exists()).toBe(false);
+  });
+
+  it("escalates a case to an incident from the case header", async () => {
+    const w = await mountView("/security/cases?case=inc-svc-deploy");
+    await w.find('[data-test="security-cases-drawer-escalate"]').trigger("click");
+    await settle();
+    expect(w.findComponent({ name: "SecurityCaseEscalateDialog" }).props()).toMatchObject({
+      open: true,
+      caseId: "inc-svc-deploy",
+    });
+  });
+
+  it("shows a linked case's incident on its row and in its header, where the action was", async () => {
+    vi.mocked(securityCases.searchCases).mockImplementation(
+      listWithTotals([incident({ linked_ids: ["inc-9"] }), okta]) as never,
+    );
+    vi.mocked(incidentsService.get).mockResolvedValue(
+      okResponse({ ...caseDetail(), linked_ids: ["inc-9"] }) as never,
+    );
+    const linked = await mountView("/security/cases?case=inc-svc-deploy");
+    expect(linked.find('[data-test="security-cases-drawer-escalate"]').exists()).toBe(false);
+    const tags = linked.findAll('[data-test="linked-incident-link"]');
+    expect(tags).toHaveLength(2);
+    expect(tags.map((tag) => tag.attributes("aria-label"))).not.toContainEqual(
+      expect.stringContaining("inc-9"),
+    );
+  });
+
+  const splitCase = (n: number) =>
+    incident({
+      id: `inc-split-${n}`,
+      title: `Probe on 203.0.113.${n}`,
+      entity: `203.0.113.${n}`,
+      entity_kind: "ip",
+    });
+  const linkEvent = (timestamp: number, type: string, id: string, ip?: string) => ({
+    timestamp,
+    type,
+    data: { incident_id: id, ...(ip ? { entity: { kind: "ip", value: ip } } : {}) },
+  });
+  const splitOut = (...n: number[]) =>
+    n.map((i) => linkEvent(i, "PromotedTo", i ? `inc-split-${i}` : "inc-unloaded"));
+  const DETECTION = "AWS CloudTrail Logging Disabled";
+  const TIMELINE = '[data-test="security-cases-drawer-timeline"]';
+  const inTimeline = (c: { element: Element }) => !!c.element.closest(TIMELINE);
+  // Each header chip by its title, split-out entity or detection, or null for one named by which way it points.
+  it.each([
+    {
+      label: "the case it continues and the one it recurred as",
+      events: [
+        linkEvent(1, "ContinuationOf", "inc-carol-mfa"),
+        linkEvent(2, "RecurredAs", "inc-unloaded"),
+      ],
+      chips: { continues: [okta.title], recurredAs: [null] },
+      timeline: [okta.title],
+      more: 0,
+      box: 0,
+    },
+    {
+      label: "the detection's case it was split from, not loaded",
+      events: [linkEvent(1, "PromotedFrom", "inc-unloaded")],
+      chips: { promotedFrom: [DETECTION] },
+      timeline: [DETECTION],
+      more: 0,
+      box: 0,
+    },
+    {
+      label: "split-out cases named by the entity each event carries, none loaded",
+      events: [
+        linkEvent(1, "PromotedTo", "inc-unloaded-1", "203.0.113.7"),
+        linkEvent(2, "PromotedTo", "inc-unloaded-2", "203.0.113.8"),
+      ],
+      chips: { promotedTo: ["203.0.113.8", "203.0.113.7"] },
+      tips: [`${DETECTION} on 203.0.113.8`, `${DETECTION} on 203.0.113.7`],
+      timeline: ["203.0.113.7", "203.0.113.8"],
+      more: 0,
+      box: 2,
+    },
+    {
+      label: "three split-out cases from an older server, one not loaded",
+      events: splitOut(1, 2, 0),
+      chips: { promotedTo: ["203.0.113.2", "203.0.113.1", null] },
+      tips: ["Probe on 203.0.113.2", "Probe on 203.0.113.1"],
+      timeline: ["203.0.113.1", "203.0.113.2"],
+      more: 0,
+      box: 2,
+    },
+    {
+      label: "many split-out cases",
+      events: splitOut(1, 2, 3, 4, 5),
+      chips: { promotedTo: ["203.0.113.5", "203.0.113.4"] },
+      tips: ["Probe on 203.0.113.5", "Probe on 203.0.113.4"],
+      timeline: ["203.0.113.1", "203.0.113.5"],
+      more: 3,
+      box: 2,
+    },
+  ])(
+    "links $label by name, never by id",
+    async ({ events, chips, tips = [], timeline, more, box }) => {
+      vi.mocked(securityCases.searchCases).mockImplementation(
+        listWithTotals([incident(), okta, ...[1, 2, 3, 4, 5].map(splitCase)]) as never,
+      );
+      vi.mocked(incidentsService.get).mockResolvedValue(
+        okResponse({
+          ...caseDetail(),
+          group_values: { security_detection: STOP_LOGGING.alert_id },
+        }) as never,
+      );
+      vi.mocked(incidentsService.getEvents).mockResolvedValue(okResponse({ events }) as never);
+      const w = await mountView("/security/cases?case=inc-svc-deploy");
+      const drawer = () => w.findComponent({ name: "SecurityRecordDrawer" });
+      const whyLinks = w.findAll('[data-test="security-cases-drawer-why-link"]');
+      expect(whyLinks).toHaveLength(box);
+      whyLinks.forEach((l) => expect(l.text()).not.toMatch(/inc-/));
+      const rest = w.find('[data-test="security-cases-drawer-split-more"]');
+      expect(rest.exists()).toBe(more > 0);
+      if (more) {
+        expect(rest.text()).toContain(String(more));
+        await rest.trigger("click");
+      } else drawer().vm.$emit("update:tab", "timeline");
+      await flushPromises();
+      expect(drawer().props("tab")).toBe("timeline");
+      const header = (key: string) =>
+        w.findAll(`[data-test="linked-${key}-link"]`).filter((c) => !inTimeline(c));
+      for (const [key, titles] of Object.entries(chips)) {
+        const shown = header(key).map((c) => c.text());
+        expect(shown).toHaveLength(titles.length);
+        titles.forEach((title, i) => {
+          if (title) expect(shown[i]).toContain(title);
+          expect(shown[i]).not.toMatch(/inc-/);
+        });
+      }
+      tips.forEach((title, i) => {
+        expect(header("promotedTo")[i].attributes("aria-label")).toBe(title);
+        expect(header("promotedTo")[i].text()).not.toContain(title);
+      });
+      const text = w.find(TIMELINE).text();
+      timeline.forEach((name) => expect(text).toContain(name));
+      const splits = events.filter((e) => e.type.startsWith("Promoted"));
+      const entryLinks = w
+        .find(TIMELINE)
+        .findAll('[data-test="linked-promotedTo-link"], [data-test="linked-promotedFrom-link"]');
+      expect(entryLinks).toHaveLength(splits.length);
+      if (!splits.length) return;
+      const oldest = [...splits].sort((a, b) => a.timestamp - b.timestamp)[0];
+      await entryLinks.at(-1)!.trigger("click");
+      await settle();
+      expect(router.currentRoute.value.query.case).toBe(oldest.data.incident_id);
+    },
+  );
+
+  const related = (id: string, title: string | null, values: string[], count = values.length) => ({
+    id,
+    title,
+    status: "open",
+    severity: "P2",
+    last_alert_at: nowMicros(),
+    shared: values.map((value) => ({ kind: value.includes(".") ? "ip" : "user", value })),
+    shared_count: count,
+  });
+  it.each([
+    { label: "no related cases", cases: [], more: 0 },
+    {
+      label: "one untitled",
+      cases: [related("inc-a", null, ["198.51.100.127", "198.51.100.128"])],
+      more: 0,
+    },
+    {
+      label: "ten and more",
+      cases: [
+        related("inc-b", "Known-Bad IP Probing Our Hosts", ["198.51.100.9", "carol", "dave"], 5),
+        ...ids(9).map((id, i) => related(id, `Probe ${i + 1}`, ["198.51.100.9"])),
+      ],
+      more: 4,
+    },
+  ])("lists $label in the overview, by title and shared entities", async ({ cases, more }) => {
+    vi.mocked(incidentsService.get).mockResolvedValue(
+      okResponse({ ...caseDetail(), related_cases: cases, related_more: more }) as never,
+    );
+    const w = await mountView("/security/cases?case=inc-svc-deploy");
+    expect(w.find('[data-test="security-cases-drawer-related"]').exists()).toBe(cases.length > 0);
+    const rows = w.findAll('[data-test="security-cases-drawer-related-case"]');
+    expect(rows).toHaveLength(cases.length);
+    cases.forEach((c, i) => {
+      const text = rows[i].text();
+      expect(text).not.toContain(c.id);
+      if (c.title) expect(text).toContain(c.title);
+      const title = rows[i].find("[title]").attributes("title");
+      expect(title).toBe(c.title ?? rows[i].find("[title]").text());
+      c.shared.forEach((e) => expect(text).toContain(e.value));
+      const extra = c.shared_count - c.shared.length;
+      expect(text).toMatch(new RegExp(`\\b${c.shared_count} [a-z]`));
+      if (extra) expect(text).toMatch(new RegExp(`\\b${extra} [a-z]`));
+    });
+    const rest = w.find('[data-test="security-cases-drawer-related-more"]');
+    expect(rest.exists()).toBe(more > 0);
+    if (more) expect(rest.text()).toContain(String(more));
+    if (!cases.length) return;
+    await rows[0].trigger("click");
+    await settle();
+    expect(router.currentRoute.value.query.case).toBe(cases[0].id);
+  });
+
+  it.each([
+    { calls: ["fail", "ok"], actions: ["retry"] },
+    { calls: ["fail", "ok"], actions: ["note"] },
+    { calls: ["ok", "fail", "ok"], actions: ["note", "retry"] },
+  ] as const)(
+    "links a case to the case it continues, with timeline loads $calls after $actions",
+    async ({ calls, actions }) => {
+      const timeline = okResponse({
+        events: [{ timestamp: 1, type: "ContinuationOf", data: { incident_id: "inc-carol-mfa" } }],
+      });
+      calls.forEach((c) =>
+        c === "ok"
+          ? vi.mocked(incidentsService.getEvents).mockResolvedValueOnce(timeline as never)
+          : vi.mocked(incidentsService.getEvents).mockRejectedValueOnce(new Error("down")),
+      );
+      vi.mocked(incidentsService.postComment).mockResolvedValue(okResponse({}) as never);
+      const w = await mountView("/security/cases?case=inc-svc-deploy");
+      w.findComponent({ name: "SecurityRecordDrawer" }).vm.$emit("update:tab", "timeline");
+      await flushPromises();
+      const showTab = async (tab: string) => {
+        w.findComponent({ name: "SecurityRecordDrawer" }).vm.$emit("update:tab", tab);
+        await flushPromises();
+      };
+      const expectLoaded = async (ok: boolean) => {
+        expect(w.find('[data-test="security-cases-drawer-links-error"]').exists()).toBe(!ok);
+        expect(w.find('[data-test="security-cases-drawer-timeline-error"]').exists()).toBe(!ok);
+        expect(w.find('[data-test="linked-continues-link"]').exists()).toBe(ok);
+        await showTab("overview");
+        expect(w.find('[data-test="security-cases-drawer-why-error"]').exists()).toBe(!ok);
+        await showTab("timeline");
+      };
+      await expectLoaded(calls[0] === "ok");
+      for (const [i, action] of actions.entries()) {
+        if (action === "retry") {
+          await w.find('[data-test="security-cases-drawer-links-error"] button').trigger("click");
+        } else {
+          await w.find('[data-test="security-cases-drawer-comment-field"]').setValue("Checked");
+          await w.find('[data-test="security-cases-drawer-post-comment"]').trigger("click");
+        }
+        await settle();
+        await expectLoaded(calls[i + 1] === "ok");
+      }
+      await w.find('[data-test="linked-continues-link"]').trigger("click");
+      await settle();
+      expect(router.currentRoute.value.query.case).toBe("inc-carol-mfa");
+      router.back();
+      await settle();
+      expect(router.currentRoute.value.query.case).toBe("inc-svc-deploy");
+      await router.push({ query: { org_identifier: "default" } });
+      await settle();
+      expect(w.findComponent({ name: "SecurityRecordDrawer" }).exists()).toBe(false);
+      expect(router.currentRoute.value.query.case).toBeUndefined();
+      // Holds the next navigation, so a page write is still pending when the URL changes from outside.
+      const holdNext = () => {
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        let first = true;
+        const remove = router.beforeEach(() => (first ? ((first = false), held) : true));
+        return () => (release(), remove());
+      };
+      const drawer = () => w.findComponent({ name: "SecurityRecordDrawer" });
+      const pastDebounce = () => new Promise((resolve) => setTimeout(resolve, 350));
+      let done = holdNext();
+      await w.find('[data-test="security-cases-search"] input').setValue("svc");
+      await pastDebounce();
+      await router.push({ query: { org_identifier: "default", case: "inc-carol-mfa" } });
+      await settle();
+      done();
+      await settle();
+      expect(drawer().exists()).toBe(true);
+      const searchBox = () =>
+        (w.find('[data-test="security-cases-search"] input').element as HTMLInputElement).value;
+      await pastDebounce();
+      await settle();
+      expect(router.currentRoute.value.query).toEqual({
+        org_identifier: "default",
+        case: "inc-carol-mfa",
+        q: "svc",
+      });
+      expect(searchBox()).toBe("svc");
+      done = holdNext();
+      drawer().vm.$emit("close");
+      await flushPromises();
+      const rows = w.findAll('[data-test="security-cases-table"] tbody tr');
+      await rows.find((r) => r.text().includes(incident().title))!.trigger("click");
+      await settle();
+      expect(router.currentRoute.value.query.case).toBe("inc-svc-deploy");
+      await router.push({ query: { org_identifier: "default", q: "svc" } });
+      await settle();
+      done();
+      await settle();
+      expect(drawer().exists()).toBe(false);
+      expect(router.currentRoute.value.query.case).toBeUndefined();
+      const row = (title: string) =>
+        w
+          .findAll('[data-test="security-cases-table"] tbody tr')
+          .find((r) => r.text().includes(title))!;
+      await router.push({ query: { org_identifier: "default", q: "svc", case: "inc-carol-mfa" } });
+      await settle();
+      const listCalls = () =>
+        vi.mocked(securityCases.searchCases).mock.calls.filter(([, p]) => p.limit !== 1).length;
+      const before = listCalls();
+      done = holdNext();
+      await row(incident().title).trigger("click");
+      await router.push({
+        query: { org_identifier: "default", q: "x", priority: "P1", case: "inc-carol-mfa" },
+      });
+      await settle();
+      done();
+      await settle();
+      expect(router.currentRoute.value.query).toMatchObject({
+        case: "inc-carol-mfa",
+        q: "x",
+        priority: "P1",
+      });
+      expect(searchBox()).toBe("x");
+      await pastDebounce();
+      expect(listCalls()).toBe(before + 1);
+      expect(vi.mocked(securityCases.searchCases).mock.lastCall?.[1]).toMatchObject({
+        q: "x",
+        priority: ["P1"],
+      });
+      expect(row(okta.title).classes()).toContain("!bg-table-row-selected-bg");
+      expect(row(incident().title).classes()).not.toContain("!bg-table-row-selected-bg");
+    },
+  );
+
+  it.each([
+    { newer: "ok", older: "fail" },
+    { newer: "fail", older: "ok" },
+  ] as const)(
+    "keeps the newest timeline refresh when an older one settles $older after it",
+    async ({ newer, older }) => {
+      const timeline = okResponse({
+        events: [{ timestamp: 1, type: "ContinuationOf", data: { incident_id: "inc-carol-mfa" } }],
+      });
+      const pending = [0, 1].map(() => {
+        let ok!: () => void;
+        let fail!: () => void;
+        const promise = new Promise((res, rej) => {
+          ok = () => res(timeline);
+          fail = () => rej(new Error("down"));
+        });
+        return { promise, ok, fail };
+      });
+      vi.mocked(incidentsService.getEvents)
+        .mockResolvedValueOnce(timeline as never)
+        .mockReturnValueOnce(pending[0].promise as never)
+        .mockReturnValueOnce(pending[1].promise as never);
+      vi.mocked(incidentsService.postComment).mockResolvedValue(okResponse({}) as never);
+      const w = await mountView("/security/cases?case=inc-svc-deploy");
+      w.findComponent({ name: "SecurityRecordDrawer" }).vm.$emit("update:tab", "timeline");
+      await flushPromises();
+      for (const note of ["First", "Second"]) {
+        await w.find('[data-test="security-cases-drawer-comment-field"]').setValue(note);
+        await w.find('[data-test="security-cases-drawer-post-comment"]').trigger("click");
+        await flushPromises();
+      }
+      pending[1][newer]();
+      await flushPromises();
+      pending[0][older]();
+      await settle();
+      expect(w.find('[data-test="security-cases-drawer-links-error"]').exists()).toBe(
+        newer === "fail",
+      );
+      expect(w.find('[data-test="linked-continues-link"]').exists()).toBe(newer === "ok");
+    },
+  );
+
   it("offers case settings to a Security admin", async () => {
     const w = await mountView();
     await w.find('[data-test="security-cases-settings"]').trigger("click");
@@ -307,11 +848,12 @@ describe("SecurityCases", () => {
     expect(w.findComponent({ name: "SecurityCaseSettingsDialog" }).props("open")).toBe(true);
   });
 
-  it("hides case settings from an analyst who cannot administer Security", async () => {
+  it("shows case settings read-only to an analyst who cannot administer Security", async () => {
     triageOnly();
     const w = await mountView();
-    expect(w.find('[data-test="security-cases-settings"]').exists()).toBe(false);
-    expect(w.findComponent({ name: "SecurityCaseSettingsDialog" }).exists()).toBe(false);
+    await w.find('[data-test="security-cases-settings"]').trigger("click");
+    await settle();
+    expect(w.findComponent({ name: "SecurityCaseSettingsDialog" }).props("readOnly")).toBe(true);
   });
   it("searches every page on the server with the filters and keeps them in the URL", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -327,14 +869,24 @@ describe("SecurityCases", () => {
         limit: 50,
         offset: 0,
       });
-      await w.find('[data-test="security-cases-search"] input').setValue("svc-deploy");
-      await w.find('[data-test="security-cases-filter-entity"] input').setValue("10.0.0.5");
+      const firstTag = router.options.history.state.casesWrite;
+      const box = (name: string) => wrapper!.find(`[data-test="security-cases-${name}"] input`);
+      const listCalls = () =>
+        vi.mocked(securityCases.searchCases).mock.calls.filter(([, p]) => p.limit !== 1);
+      const before = listCalls().length;
+      const replace = vi.spyOn(router, "replace");
+      for (const text of ["s", "sv", "svc-deploy"]) {
+        await box("search").setValue(text);
+        await flushPromises();
+      }
+      await box("filter-entity").setValue("10.0.0.5");
+      expect(replace).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(400);
       await flushPromises();
-      expect(securityCases.searchCases).toHaveBeenCalledWith(
-        "default",
-        expect.objectContaining({ q: "svc-deploy", entity: "10.0.0.5", offset: 0 }),
-      );
+      expect(listCalls().slice(before)).toEqual([
+        ["default", expect.objectContaining({ q: "svc-deploy", entity: "10.0.0.5", offset: 0 })],
+      ]);
+      expect(replace).toHaveBeenCalledTimes(1);
       expect(router.currentRoute.value.query).toMatchObject({
         priority: "P1,P2",
         assignee: "none",
@@ -342,6 +894,48 @@ describe("SecurityCases", () => {
         q: "svc-deploy",
         entity: "10.0.0.5",
       });
+      await box("search").setValue("svc-deploy-2");
+      await router.push({ query: { ...router.currentRoute.value.query, q: "okta" } });
+      await vi.advanceTimersByTimeAsync(400);
+      await flushPromises();
+      expect((box("search").element as HTMLInputElement).value).toBe("okta");
+      expect(router.currentRoute.value.query.q).toBe("okta");
+      expect(listCalls().at(-1)?.[1]).toMatchObject({ q: "okta" });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const hold = router.beforeEach((to) => (to.query.q === "a" ? held : true));
+      await box("search").setValue("a");
+      await vi.advanceTimersByTimeAsync(400);
+      hold();
+      await box("search").setValue("ab");
+      await box("filter-entity").setValue("10.0.0.9");
+      await router.push({ query: { ...router.currentRoute.value.query, q: "a" } });
+      release();
+      await vi.advanceTimersByTimeAsync(400);
+      await flushPromises();
+      expect((box("search").element as HTMLInputElement).value).toBe("a");
+      expect((box("filter-entity").element as HTMLInputElement).value).toBe("10.0.0.5");
+      expect(router.currentRoute.value.query).toMatchObject({ q: "a", entity: "10.0.0.5" });
+      expect(listCalls().at(-1)?.[1]).toMatchObject({ q: "a", entity: "10.0.0.5" });
+      await box("search").setValue("abc");
+      await router.push({ query: { ...router.currentRoute.value.query, case: "inc-carol-mfa" } });
+      await vi.advanceTimersByTimeAsync(400);
+      await flushPromises();
+      expect((box("search").element as HTMLInputElement).value).toBe("abc");
+      expect(router.currentRoute.value.query).toMatchObject({ q: "abc", case: "inc-carol-mfa" });
+      // A second app keeps the router started, as the real app does while the page remounts.
+      wrapper = mount(SecurityCases, { global: { provide: { store }, plugins: [store, router] } });
+      w.unmount();
+      await flushPromises();
+      await box("search").setValue("zz");
+      await router.replace({
+        query: { ...router.currentRoute.value.query, q: "ext" },
+        state: { casesWrite: firstTag },
+      });
+      await vi.advanceTimersByTimeAsync(400);
+      await flushPromises();
+      expect((box("search").element as HTMLInputElement).value).toBe("ext");
+      expect(router.currentRoute.value.query.q).toBe("ext");
     } finally {
       vi.useRealTimers();
     }
@@ -370,7 +964,7 @@ describe("SecurityCases", () => {
     expect(w.find('[data-test="security-cases-stat-resolved"]').text()).toContain("4");
   });
 
-  it("shows each case's primary entity in its own column, with the rest on hover", async () => {
+  it("counts a case's entities over the first two, a searched one first and in bold", async () => {
     vi.mocked(securityCases.searchCases).mockImplementation(
       listWithTotals([
         incident({
@@ -380,16 +974,15 @@ describe("SecurityCases", () => {
             { kind: "ip", value: "185.220.101.47" },
             { kind: "user", value: "svc-deploy" },
           ],
-          detections: 3,
         }),
         noise,
       ]) as never,
     );
-    const w = await mountView();
+    const w = await mountView("/security/cases?entity=svc");
     const cell = w.find('[data-test="security-cases-entity-inc-svc-deploy"]');
-    expect(cell.text()).toContain("185.220.101.47");
-    expect(cell.text()).toContain("+1");
-    expect(rowOf(w, "svc-deploy key used")?.text()).toContain("3 detections · inc-svc-deploy");
+    expect(cell.text()).toContain("2 entities");
+    expect(cell.text()).toContain("svc-deploy, 185.220.101.47");
+    expect(cell.find(".font-bold").text()).toBe("svc-deploy");
     expect(w.find('[data-test="security-cases-entity-inc-gcp-noise"]').text()).toContain(
       "ci@acme-prod.iam",
     );
@@ -517,6 +1110,27 @@ describe("SecurityCases", () => {
       outcome: "updated",
       error: "suppress refused",
     });
+  });
+
+  it("drops a select-all reply that lands after the filter changed", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    vi.mocked(securityCases.searchCases).mockImplementation((async (org: string, params: any) => {
+      if (!params.select_all) return listWithTotals([incident(), okta], 1500)(org, params);
+      if (params.priority) return okResponse({ incidents: [], total: 0, ids: [], capped: false });
+      await held;
+      return okResponse({ incidents: [], total: 1500, ids: ids(1000), capped: true });
+    }) as never);
+    const w = await mountView();
+    selectPage(w);
+    await settle();
+    await w.find('[data-test="security-cases-selection-page-action"]').trigger("click");
+    await w.find('[data-test="security-cases-stat-resolved"]').trigger("click");
+    await settle();
+    release();
+    await settle();
+    expect(w.find('[data-test="security-cases-selection-capped"]').exists()).toBe(false);
+    expect(w.findComponent({ name: "SecurityCaseBulkBar" }).exists()).toBe(false);
   });
 
   it("leaves P1/P2 matches out of select all matching until the analyst includes them", async () => {
@@ -695,18 +1309,83 @@ describe("SecurityCases", () => {
     expect(menuItem(w, "security-cases-drawer-close-suppress")).toBeUndefined();
   });
 
-  it("names the case's detection instead of listing its id as an entity", async () => {
+  it.each([
+    ["a per-entity key", { security_user: "bob@acme.io" }],
+    [
+      "a roll-up's entity list",
+      {
+        security_entities: JSON.stringify([
+          { kind: "user", value: "bob@acme.io" },
+          { kind: "user", value: "bob@acme.io" },
+        ]),
+      },
+    ],
+  ])("names the case's detection and the entities of %s, never a case key", async (_, keyed) => {
     vi.mocked(incidentsService.get).mockResolvedValue(
       okResponse({
         ...caseDetail(),
-        group_values: { security_detection: "alert-stop-logging", security_user: "bob@acme.io" },
+        group_values: { security_detection: "alert-stop-logging", ...keyed },
       }) as never,
     );
     const w = await mountView("/security/cases?case=inc-svc-deploy");
     const entities = w.find('[data-test="security-cases-drawer-entities"]').text();
     expect(entities).toContain(RULE_STOP_LOGGING.title);
-    expect(entities).toContain("bob@acme.io");
-    expect(entities).not.toContain("security_detection");
+    expect(entities.split("bob@acme.io")).toHaveLength(2);
+    expect(entities).not.toMatch(/security_|\{/);
+  });
+
+  it("says a case whose entity list is at the server's cap may name more, and where every firing is", async () => {
+    const ipsAtCap = Array.from({ length: 25 }, (_, i) => ({ kind: "ip", value: `10.0.0.${i}` }));
+    vi.mocked(securityCases.searchCases).mockImplementation(
+      listWithTotals([incident({ entities: ipsAtCap }), okta]) as never,
+    );
+    const w = await mountView("/security/cases?case=inc-svc-deploy");
+    expect(w.find('[data-test="security-cases-entity-inc-svc-deploy"]').text()).toContain("25+");
+    const capped = w.find('[data-test="security-cases-drawer-entities-capped"]');
+    expect(w.find('[data-test="security-cases-drawer-all-entities"]').text()).not.toContain("25+");
+    await capped.find("button").trigger("click");
+    await settle();
+    expect(w.findComponent({ name: "SecurityRecordDrawer" }).props("tab")).toBe("alerts");
+  });
+
+  it.each([
+    { firing: STOP_LOGGING, title: RULE_STOP_LOGGING.title },
+    { firing: GONE, title: "SEC P2 Disposable Email Signup" },
+    { firing: REPLACED, title: "AWS CloudTrail Logging Disabled aws cloudtrail" },
+  ])("reads timeline firings as $title, with the server's count", async ({ firing, title }) => {
+    const firedAt = nowMicros() - HOUR_US;
+    vi.mocked(incidentsService.get).mockResolvedValue(
+      okResponse(caseDetail([firing, CPU])) as never,
+    );
+    vi.mocked(incidentsService.getEvents).mockResolvedValue(
+      okResponse({
+        events: [
+          {
+            timestamp: firedAt + 1,
+            type: "Alert",
+            data: { ...firing, count: 3, first_at: firedAt, last_at: firedAt + 1 },
+          },
+          { timestamp: firedAt + 2, type: "Overflow", data: { ...firing, limit: 5 } },
+          {
+            timestamp: firedAt + 3,
+            type: "AlertsAttached",
+            data: { user_id: "a@b.c", alert_names: [firing.alert_name] },
+          },
+        ],
+      }) as never,
+    );
+    const w = await mountView("/security/cases?case=inc-svc-deploy");
+    w.findComponent({ name: "SecurityRecordDrawer" }).vm.$emit("update:tab", "timeline");
+    await flushPromises();
+    const timeline = w.find('[data-test="security-cases-drawer-timeline"]').text();
+    expect(timeline).not.toContain(firing.alert_name);
+    expect(timeline).toContain(`${title} fired (3)`);
+    expect(timeline).toContain(`Overflow: ${title} opened 5 cases`);
+    expect(timeline.split(title)).toHaveLength(4);
+    const items = w.findAllComponents({ name: "OTimelineItem" });
+    expect(items).toHaveLength(3);
+    // A roll-up is a warning about the case, not another firing.
+    expect(items.map((i) => i.props("variant"))).toEqual(["destructive", "warning", "destructive"]);
   });
 
   it("shows each security firing's evidence rows in the drawer's Alerts tab", async () => {

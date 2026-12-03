@@ -582,6 +582,23 @@ pub async fn resolve_alert_ids_by_tags(org_id: &str, filter_tags: &[String]) -> 
         .collect()
 }
 
+/// Ids of the org's cached alerts that `keep` accepts, given each one's id.
+pub async fn cached_alert_ids(org_id: &str, keep: impl Fn(&str, &Alert) -> bool) -> Vec<String> {
+    cached_alerts(org_id, |id, alert| keep(id, alert).then(|| id.to_string())).await
+}
+
+/// What `pick` takes from each of the org's cached alerts, given its id, under one read lock.
+pub async fn cached_alerts<T>(org_id: &str, pick: impl Fn(&str, &Alert) -> Option<T>) -> Vec<T> {
+    let prefix = format!("{org_id}/");
+    let alerts_cacher = ALERTS.read().await;
+    alerts_cacher
+        .iter()
+        .filter(|(key, _)| key.starts_with(&prefix))
+        .filter_map(|(_, (_, alert))| alert.id.map(|id| (id.to_string(), alert)))
+        .filter_map(|(id, alert)| pick(&id, alert))
+        .collect()
+}
+
 /// Ids of the org's SIEM detections (`context_attributes.siem == "true"`), from the alert cache.
 #[cfg(feature = "enterprise")]
 pub async fn resolve_siem_alert_ids(org_id: &str) -> Vec<String> {

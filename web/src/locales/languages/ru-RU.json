@@ -13591,7 +13591,10 @@
           "percentile": "{percentile} от {field}"
         }
       },
-      "liveQuietSome": "Сейчас заглушено {quiet} из {total} оповещений | Сейчас заглушено {quiet} из {total} оповещений"
+      "liveQuietSome": "Сейчас заглушено {quiet} из {total} оповещений | Сейчас заглушено {quiet} из {total} оповещений",
+      "linkedCase": "Связанный кейс | {n} связанных кейсов",
+      "linkedCaseUnavailable": "Кейс недоступен",
+      "linkedCaseTip": "Эскалировано из {n} кейсов безопасности"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -36644,6 +36647,8 @@
       "queue": {
         "waiting": "В очереди · отправится, когда этот ответ завершится",
         "held": "Удержано · вы остановили ответ",
+        "heldRefused": "Удержано · это сообщение не отправлено",
+        "heldFailed": "Удержано · ответ не был завершён",
         "send": "Отправить {count}",
         "count": "В очереди · {count}",
         "heldCount": "Отложено · {count}",
@@ -37103,6 +37108,9 @@
       "restore_required": {
         "action": "Перезагрузить чат",
         "title": "Этот чат был сброшен на сервере. Перезагрузите, чтобы продолжить."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Войти",

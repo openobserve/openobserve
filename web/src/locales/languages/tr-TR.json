@@ -13591,7 +13591,10 @@
           "percentile": "{field} için {percentile}"
         }
       },
-      "liveQuietSome": "{total} uyarıdan {quiet} tanesi şu anda sessiz | {total} uyarıdan {quiet} tanesi şu anda sessiz"
+      "liveQuietSome": "{total} uyarıdan {quiet} tanesi şu anda sessiz | {total} uyarıdan {quiet} tanesi şu anda sessiz",
+      "linkedCase": "Bağlı vaka | {n} bağlı vaka",
+      "linkedCaseUnavailable": "Vaka kullanılamıyor",
+      "linkedCaseTip": "{n} güvenlik vakasından eskalasyonla aktarıldı"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -36644,6 +36647,8 @@
       "queue": {
         "waiting": "Sırada · bu yanıt bitince gönderilir",
         "held": "Bekletiliyor · yanıtı durdurdunuz",
+        "heldRefused": "Bekletildi · bu mesaj gönderilmedi",
+        "heldFailed": "Bekletildi · yanıt tamamlanmadı",
         "send": "{count} gönder",
         "count": "Kuyruğa alındı · {count}",
         "heldCount": "Bekletiliyor · {count}",
@@ -37103,6 +37108,9 @@
       "restore_required": {
         "action": "Sohbeti yeniden yükle",
         "title": "Bu sohbet sunucuda sıfırlandı. Devam etmek için yeniden yükleyin."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Oturum aç",

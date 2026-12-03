@@ -201,7 +201,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 187: drop secret_backends.ttl_secs and stale_max_secs.
 // 188: add alerts.warning_destinations.
 // 189: add autoresolve_runs.declined_by.
-pub const DB_SCHEMA_VERSION: u64 = 189;
+// 190: create security_entity_evaluations, the week of SIEM detection evaluations per entity.
+pub const DB_SCHEMA_VERSION: u64 = 190;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
