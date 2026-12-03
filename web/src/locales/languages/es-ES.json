@@ -819,7 +819,9 @@
       "spans": "spans",
       "traces": "trazas",
       "logs": "logs",
-      "charts": "gráficos"
+      "charts": "gráficos",
+      "rows": "filas",
+      "groups": "grupos"
     },
     "dismiss": "Descartar",
     "exitFullscreen": "Salir de pantalla completa",
@@ -18071,7 +18073,7 @@
         "didYouMean": "¿Querías decir {field}?",
         "didYouMeanDesc": "Sustituye {field} en la consulta y la ejecuta",
         "outOfMemoryTitle": "Esta consulta se quedó sin memoria",
-        "outOfMemoryDesc": "Las consultas sobre rangos largos pueden usar más memoria de la que permite el servidor.",
+        "outOfMemoryAdvice": "La consulta necesitó más memoria de la que permite el servidor. Selecciona menos campos, agrupa por menos columnas o reduce el intervalo de tiempo.",
         "useLastHour": "Usar la última hora",
         "useLastHourDesc": "Reduce el rango de tiempo y ejecuta la consulta",
         "missingStreamTitle": "Falta el nombre del stream después de FROM",
@@ -18636,6 +18638,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} traza con un span coincidente | {count} trazas con un span coincidente",
+      "countUnavailable": "Recuento total no disponible",
       "spansColumnTooltip": "Total de spans en la traza",
       "fieldValueCountsCaption": "Los recuentos son spans con este valor, en el rango actual",
       "errorColumn": "Error",
@@ -18684,6 +18687,24 @@
       "streamNotFound": "Stream no encontrado"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Dependencias",
+      "callers": "← {count} llamante | ← {count} llamantes",
+      "callees": "{count} llamado → | {count} llamados →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} llamante: {names} | {count} llamantes: {names}",
+      "calleesAria": "{count} llamado: {names} | {count} llamados: {names}",
+      "peerNamesMore": "{names}, {count} más",
+      "failedOf": "{arrow} {peer} · {failed} de {total} fallidas",
+      "failedTooltip": "{source} → {target}: {failed} de {total} solicitudes fallidas ({rate}) en este intervalo de tiempo",
+      "pickStream": "{text} · Selecciona un stream para ver la lista completa",
+      "noDependencies": "No hay dependencias en este intervalo de tiempo",
+      "noDependenciesTitle": "Sin dependencias",
+      "noDependenciesDescription": "No se han visto llamadas hacia o desde {service} en este intervalo de tiempo. Prueba con un intervalo de tiempo más amplio.",
+      "calledBy": "Llamado por · {count}",
+      "calls": "Llamadas · {count}",
+      "service": "Servicio",
+      "requests": "Solicitudes",
       "viewRelated": "Ver relacionados",
       "logs": "Logs",
       "traces": "Trazas",
@@ -36644,6 +36665,8 @@
       "queue": {
         "waiting": "En cola · se envía cuando termine esta respuesta",
         "held": "Retenido · detuviste la respuesta",
+        "heldRefused": "En espera · este mensaje no se envió",
+        "heldFailed": "En espera · la respuesta no terminó",
         "send": "Enviar {count}",
         "count": "En cola · {count}",
         "heldCount": "En espera · {count}",
@@ -37103,6 +37126,9 @@
       "restore_required": {
         "action": "Recargar chat",
         "title": "Este chat se ha restablecido en el servidor. Recarga para continuar."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Iniciar sesión",

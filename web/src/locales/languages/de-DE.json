@@ -819,7 +819,9 @@
       "spans": "Spans",
       "traces": "Traces",
       "logs": "Logs",
-      "charts": "Diagramme"
+      "charts": "Diagramme",
+      "rows": "Zeilen",
+      "groups": "Gruppen"
     },
     "dismiss": "Schließen",
     "exitFullscreen": "Vollbild verlassen",
@@ -18071,7 +18073,7 @@
         "didYouMean": "Meinten Sie {field}?",
         "didYouMeanDesc": "Ersetzt {field} in der Abfrage und führt sie dann aus",
         "outOfMemoryTitle": "Der Arbeitsspeicher reichte für diese Abfrage nicht aus",
-        "outOfMemoryDesc": "Abfragen über lange Zeiträume können mehr Arbeitsspeicher benötigen, als der Server zulässt.",
+        "outOfMemoryAdvice": "Die Abfrage benötigte mehr Speicher, als der Server zulässt. Wählen Sie weniger Felder, gruppieren Sie nach weniger Spalten oder schränken Sie den Zeitraum ein.",
         "useLastHour": "Letzte 1 Stunde verwenden",
         "useLastHourDesc": "Verkleinert den Zeitraum und führt dann die Abfrage aus",
         "missingStreamTitle": "Stream-Name nach FROM fehlt",
@@ -18636,6 +18638,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} Trace mit passendem Span | {count} Traces mit passendem Span",
+      "countUnavailable": "Gesamtanzahl nicht verfügbar",
       "spansColumnTooltip": "Spans im Trace gesamt",
       "fieldValueCountsCaption": "Anzahl sind Spans mit diesem Wert im aktuellen Zeitraum",
       "errorColumn": "Fehler",
@@ -18684,6 +18687,24 @@
       "streamNotFound": "Stream nicht gefunden"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Abhängigkeiten",
+      "callers": "← {count} Aufrufer | ← {count} Aufrufer",
+      "callees": "{count} Aufgerufener → | {count} Aufgerufene →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} Aufrufer: {names} | {count} Aufrufer: {names}",
+      "calleesAria": "{count} Aufgerufener: {names} | {count} Aufgerufene: {names}",
+      "peerNamesMore": "{names}, {count} weitere",
+      "failedOf": "{arrow} {peer} · {failed} von {total} fehlgeschlagen",
+      "failedTooltip": "{source} → {target}: {failed} von {total} Anfragen fehlgeschlagen ({rate}) in diesem Zeitraum",
+      "pickStream": "{text} · Wählen Sie einen Stream, um die vollständige Liste anzuzeigen",
+      "noDependencies": "Keine Abhängigkeiten in diesem Zeitraum",
+      "noDependenciesTitle": "Keine Abhängigkeiten",
+      "noDependenciesDescription": "Es wurden in diesem Zeitraum keine Aufrufe von oder zu {service} festgestellt. Versuchen Sie einen größeren Zeitraum.",
+      "calledBy": "Aufgerufen von · {count}",
+      "calls": "Aufrufe · {count}",
+      "service": "Service",
+      "requests": "Anfragen",
       "viewRelated": "Verwandte anzeigen",
       "logs": "Logs",
       "traces": "Traces",
@@ -36644,6 +36665,8 @@
       "queue": {
         "waiting": "In Warteschlange · wird gesendet, wenn diese Antwort fertig ist",
         "held": "Angehalten · Sie haben die Antwort gestoppt",
+        "heldRefused": "Zurückgehalten · diese Nachricht wurde nicht gesendet",
+        "heldFailed": "Zurückgehalten · die Antwort wurde nicht abgeschlossen",
         "send": "{count} senden",
         "count": "In Warteschlange · {count}",
         "heldCount": "Zurückgehalten · {count}",
@@ -37103,6 +37126,9 @@
       "restore_required": {
         "action": "Chat neu laden",
         "title": "Dieser Chat wurde auf dem Server zurückgesetzt. Zum Fortfahren neu laden."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Anmelden",

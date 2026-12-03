@@ -819,7 +819,9 @@
       "spans": "spans",
       "traces": "traces",
       "logs": "logs",
-      "charts": "graphiques"
+      "charts": "graphiques",
+      "rows": "lignes",
+      "groups": "groupes"
     },
     "dismiss": "Ignorer",
     "exitFullscreen": "Quitter le plein écran",
@@ -18071,7 +18073,7 @@
         "didYouMean": "Vouliez-vous dire {field} ?",
         "didYouMeanDesc": "Remplace {field} dans la requête, puis l'exécute",
         "outOfMemoryTitle": "Cette requête a manqué de mémoire",
-        "outOfMemoryDesc": "Les requêtes sur de longues périodes peuvent utiliser plus de mémoire que le serveur ne l'autorise.",
+        "outOfMemoryAdvice": "La requête a nécessité plus de mémoire que le serveur ne l’autorise. Sélectionnez moins de champs, regroupez par moins de colonnes ou réduisez la plage temporelle.",
         "useLastHour": "Utiliser la dernière heure",
         "useLastHourDesc": "Réduit la plage temporelle, puis exécute la requête",
         "missingStreamTitle": "Nom du flux manquant après FROM",
@@ -18636,6 +18638,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} trace avec un span correspondant | {count} traces avec un span correspondant",
+      "countUnavailable": "Nombre total indisponible",
       "spansColumnTooltip": "Total des spans dans la trace",
       "fieldValueCountsCaption": "Les décomptes correspondent aux spans ayant cette valeur, dans la plage actuelle",
       "errorColumn": "Erreur",
@@ -18684,6 +18687,24 @@
       "streamNotFound": "Flux introuvable"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Dépendances",
+      "callers": "← {count} appelant | ← {count} appelants",
+      "callees": "{count} appelé → | {count} appelés →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} appelant : {names} | {count} appelants : {names}",
+      "calleesAria": "{count} appelé : {names} | {count} appelés : {names}",
+      "peerNamesMore": "{names}, {count} de plus",
+      "failedOf": "{arrow} {peer} · {failed} sur {total} en échec",
+      "failedTooltip": "{source} → {target} : {failed} requêtes sur {total} ont échoué ({rate}) sur cette plage temporelle",
+      "pickStream": "{text} · Sélectionnez un flux pour voir la liste complète",
+      "noDependencies": "Aucune dépendance sur cette plage temporelle",
+      "noDependenciesTitle": "Aucune dépendance",
+      "noDependenciesDescription": "Aucun appel vers ou depuis {service} n’a été observé sur cette plage temporelle. Essayez une plage temporelle plus large.",
+      "calledBy": "Appelé par · {count}",
+      "calls": "Appels · {count}",
+      "service": "Service",
+      "requests": "Requêtes",
       "viewRelated": "Afficher les éléments associés",
       "logs": "Logs",
       "traces": "Traces",
@@ -36644,6 +36665,8 @@
       "queue": {
         "waiting": "En file d’attente · envoyé à la fin de cette réponse",
         "held": "En attente · vous avez arrêté la réponse",
+        "heldRefused": "Retenu · ce message n’a pas été envoyé",
+        "heldFailed": "Retenu · la réponse n’a pas abouti",
         "send": "Envoyer {count}",
         "count": "En file d'attente · {count}",
         "heldCount": "En attente · {count}",
@@ -37103,6 +37126,9 @@
       "restore_required": {
         "action": "Recharger la conversation",
         "title": "Cette conversation a été réinitialisée sur le serveur. Rechargez pour continuer."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Se connecter",

@@ -819,7 +819,9 @@
       "spans": "스팬",
       "traces": "트레이스",
       "logs": "로그",
-      "charts": "차트"
+      "charts": "차트",
+      "rows": "행",
+      "groups": "그룹"
     },
     "dismiss": "닫기",
     "exitFullscreen": "전체 화면 종료",
@@ -18071,7 +18073,7 @@
         "didYouMean": "혹시 {field}인가요?",
         "didYouMeanDesc": "쿼리에서 {field}을 교체한 후 실행합니다",
         "outOfMemoryTitle": "이 쿼리의 메모리가 부족합니다",
-        "outOfMemoryDesc": "긴 범위의 쿼리는 서버가 허용하는 것보다 많은 메모리를 사용할 수 있습니다.",
+        "outOfMemoryAdvice": "쿼리에 서버가 허용하는 것보다 더 많은 메모리가 필요했습니다. 필드를 줄이거나, 그룹화할 열 수를 줄이거나, 시간 범위를 좁히세요.",
         "useLastHour": "최근 1시간 사용",
         "useLastHourDesc": "시간 범위를 좁힌 후 쿼리를 실행합니다",
         "missingStreamTitle": "FROM 뒤에 스트림 이름이 없습니다",
@@ -18636,6 +18638,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "일치하는 스팬이 있는 트레이스 {count}개 | 일치하는 스팬이 있는 트레이스 {count}개",
+      "countUnavailable": "총 개수를 사용할 수 없음",
       "spansColumnTooltip": "트레이스의 총 스팬 수",
       "fieldValueCountsCaption": "개수는 현재 범위에서 이 값을 가진 스팬 수입니다",
       "errorColumn": "오류",
@@ -18684,6 +18687,24 @@
       "streamNotFound": "스트림을 찾을 수 없음"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "종속성",
+      "callers": "← 호출자 {count}개 | ← 호출자 {count}개",
+      "callees": "피호출자 {count}개 → | 피호출자 {count}개 →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "호출자 {count}개: {names} | 호출자 {count}개: {names}",
+      "calleesAria": "피호출자 {count}개: {names} | 피호출자 {count}개: {names}",
+      "peerNamesMore": "{names}, {count}개 더",
+      "failedOf": "{arrow} {peer} · {total}개 중 {failed}개 실패",
+      "failedTooltip": "{source} → {target}: 이 시간 범위에서 {total}개 요청 중 {failed}개 실패 ({rate})",
+      "pickStream": "{text} · 전체 목록을 보려면 스트림을 선택하세요",
+      "noDependencies": "이 시간 범위에 종속성이 없습니다",
+      "noDependenciesTitle": "종속성 없음",
+      "noDependenciesDescription": "이 시간 범위에서 {service}와 주고받은 호출이 없습니다. 더 넓은 시간 범위를 시도해 보세요.",
+      "calledBy": "호출한 서비스 · {count}",
+      "calls": "호출 · {count}",
+      "service": "서비스",
+      "requests": "요청",
       "viewRelated": "관련 항목 보기",
       "logs": "로그",
       "traces": "트레이스",
@@ -36644,6 +36665,8 @@
       "queue": {
         "waiting": "대기 중 · 이 답변이 끝나면 전송",
         "held": "보류됨 · 답변을 중지했습니다",
+        "heldRefused": "보류됨 · 이 메시지는 전송되지 않았습니다",
+        "heldFailed": "보류됨 · 답변이 완료되지 않았습니다",
         "send": "{count}개 보내기",
         "count": "대기열에 추가됨 · {count}",
         "heldCount": "보류됨 · {count}",
@@ -37103,6 +37126,9 @@
       "restore_required": {
         "action": "채팅 새로고침",
         "title": "서버에서 이 채팅이 초기화되었습니다. 계속하려면 새로고침하세요."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "로그인",

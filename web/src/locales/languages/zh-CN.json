@@ -819,7 +819,9 @@
       "spans": "Span",
       "traces": "追踪",
       "logs": "日志",
-      "charts": "图表"
+      "charts": "图表",
+      "rows": "行",
+      "groups": "分组"
     },
     "dismiss": "关闭",
     "exitFullscreen": "退出全屏",
@@ -18071,7 +18073,7 @@
         "didYouMean": "您指的是 {field} 吗？",
         "didYouMeanDesc": "在查询中替换 {field}，然后运行查询",
         "outOfMemoryTitle": "此查询内存不足",
-        "outOfMemoryDesc": "长时间范围的查询可能使用超过服务器允许的内存。",
+        "outOfMemoryAdvice": "查询所需内存超出了服务器允许的上限。请减少选择的字段、减少分组列，或缩小时间范围。",
         "useLastHour": "使用最近 1 小时",
         "useLastHourDesc": "缩小时间范围，然后运行查询",
         "missingStreamTitle": "FROM 后缺少数据流名称",
@@ -18636,6 +18638,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} 条包含匹配 Span 的追踪 | {count} 条包含匹配 Span 的追踪",
+      "countUnavailable": "总数不可用",
       "spansColumnTooltip": "追踪中的 Span 总数",
       "fieldValueCountsCaption": "计数表示当前范围内具有该值的 Span 数量",
       "errorColumn": "错误",
@@ -18684,6 +18687,24 @@
       "streamNotFound": "未找到流"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "依赖关系",
+      "callers": "← {count} 个调用方 | ← {count} 个调用方",
+      "callees": "{count} 个被调用方 → | {count} 个被调用方 →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} 个调用方：{names} | {count} 个调用方：{names}",
+      "calleesAria": "{count} 个被调用方：{names} | {count} 个被调用方：{names}",
+      "peerNamesMore": "{names}，另有 {count} 个",
+      "failedOf": "{arrow} {peer} · {total} 个中有 {failed} 个失败",
+      "failedTooltip": "{source} → {target}：此时间范围内 {total} 个请求中有 {failed} 个失败（{rate}）",
+      "pickStream": "{text} · 选择一个数据流以查看完整列表",
+      "noDependencies": "此时间范围内无依赖关系",
+      "noDependenciesTitle": "无依赖关系",
+      "noDependenciesDescription": "此时间范围内未发现与 {service} 之间的调用。请尝试扩大时间范围。",
+      "calledBy": "调用方 · {count}",
+      "calls": "调用 · {count}",
+      "service": "服务",
+      "requests": "请求",
       "viewRelated": "查看相关",
       "logs": "日志",
       "traces": "追踪",
@@ -36644,6 +36665,8 @@
       "queue": {
         "waiting": "已排队 · 此回答结束后发送",
         "held": "已暂留 · 你停止了回答",
+        "heldRefused": "已保留 · 此消息未发送",
+        "heldFailed": "已保留 · 回答未完成",
         "send": "发送 {count} 条",
         "count": "已排队 · {count}",
         "heldCount": "已暂存 · {count}",
@@ -37103,6 +37126,9 @@
       "restore_required": {
         "action": "重新加载对话",
         "title": "此对话已在服务器上重置。请重新加载以继续。"
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "登录",

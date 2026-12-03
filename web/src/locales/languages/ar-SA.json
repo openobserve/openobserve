@@ -819,7 +819,9 @@
       "spans": "الامتدادات",
       "traces": "التتبعات",
       "logs": "السجلات",
-      "charts": "المخططات"
+      "charts": "المخططات",
+      "rows": "الصفوف",
+      "groups": "المجموعات"
     },
     "dismiss": "تجاهل",
     "exitFullscreen": "إنهاء ملء الشاشة",
@@ -18071,7 +18073,7 @@
         "didYouMean": "هل تقصد {field}؟",
         "didYouMeanDesc": "يستبدل {field} في الاستعلام ثم يشغّله",
         "outOfMemoryTitle": "نفدت الذاكرة أثناء تنفيذ هذا الاستعلام",
-        "outOfMemoryDesc": "قد تستهلك الاستعلامات على نطاقات زمنية طويلة ذاكرةً أكثر مما يسمح به الخادم.",
+        "outOfMemoryAdvice": "احتاج الاستعلام إلى ذاكرة أكثر مما يسمح به الخادم. حدد حقولًا أقل، أو جمّع حسب أعمدة أقل، أو ضيّق النطاق الزمني.",
         "useLastHour": "استخدام آخر ساعة واحدة",
         "useLastHourDesc": "يضيّق النطاق الزمني ثم يشغّل الاستعلام",
         "missingStreamTitle": "اسم التدفق مفقود بعد FROM",
@@ -18636,6 +18638,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} تتبع يحتوي على امتداد مطابق | {count} تتبعات تحتوي على امتداد مطابق",
+      "countUnavailable": "إجمالي العدد غير متاح",
       "spansColumnTooltip": "إجمالي الامتدادات في التتبع",
       "fieldValueCountsCaption": "الأعداد تمثل امتدادات تحمل هذه القيمة، في النطاق الحالي",
       "errorColumn": "خطأ",
@@ -18684,6 +18687,24 @@
       "streamNotFound": "التدفق غير موجود"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "التبعيات",
+      "callers": "← {count} مستدعٍ | ← {count} مستدعين",
+      "callees": "{count} مستدعى → | {count} مستدعون →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} مستدعٍ: {names} | {count} مستدعين: {names}",
+      "calleesAria": "{count} مستدعى: {names} | {count} مستدعون: {names}",
+      "peerNamesMore": "{names}، و{count} أخرى",
+      "failedOf": "{arrow} {peer} · فشل {failed} من {total}",
+      "failedTooltip": "{source} → {target}: فشل {failed} من {total} طلب ({rate}) في هذا النطاق الزمني",
+      "pickStream": "{text} · اختر تدفقًا لعرض القائمة الكاملة",
+      "noDependencies": "لا توجد تبعيات في هذا النطاق الزمني",
+      "noDependenciesTitle": "لا توجد تبعيات",
+      "noDependenciesDescription": "لم تُرصد أي استدعاءات إلى {service} أو منه في هذا النطاق الزمني. جرّب نطاقًا زمنيًا أوسع.",
+      "calledBy": "يُستدعى بواسطة · {count}",
+      "calls": "الاستدعاءات · {count}",
+      "service": "الخدمة",
+      "requests": "الطلبات",
       "viewRelated": "عرض ذات صلة",
       "logs": "السجلات",
       "traces": "التتبعات",
@@ -36644,6 +36665,8 @@
       "queue": {
         "waiting": "في قائمة الانتظار · يُرسل عند انتهاء هذه الإجابة",
         "held": "محتجز · أوقفت الإجابة",
+        "heldRefused": "معلّق · لم تُرسل هذه الرسالة",
+        "heldFailed": "معلّق · لم يكتمل الرد",
         "send": "إرسال {count}",
         "count": "في قائمة الانتظار · {count}",
         "heldCount": "معلّق · {count}",
@@ -37103,6 +37126,9 @@
       "restore_required": {
         "action": "إعادة تحميل المحادثة",
         "title": "أُعيد تعيين هذه المحادثة على الخادم. أعد التحميل للمتابعة."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "تسجيل الدخول",

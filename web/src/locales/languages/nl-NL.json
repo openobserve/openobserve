@@ -819,7 +819,9 @@
       "spans": "spans",
       "traces": "traces",
       "logs": "logs",
-      "charts": "grafieken"
+      "charts": "grafieken",
+      "rows": "rijen",
+      "groups": "groepen"
     },
     "dismiss": "Sluiten",
     "exitFullscreen": "Volledig scherm sluiten",
@@ -18071,7 +18073,7 @@
         "didYouMean": "Bedoelde je {field}?",
         "didYouMeanDesc": "Vervangt {field} in de query en voert deze vervolgens uit",
         "outOfMemoryTitle": "Deze query had onvoldoende geheugen",
-        "outOfMemoryDesc": "Query's over lange perioden kunnen meer geheugen gebruiken dan de server toestaat.",
+        "outOfMemoryAdvice": "De query had meer geheugen nodig dan de server toestaat. Selecteer minder velden, groepeer op minder kolommen of beperk het tijdsbereik.",
         "useLastHour": "Laatste 1 uur gebruiken",
         "useLastHourDesc": "Beperkt het tijdsbereik en voert de query vervolgens uit",
         "missingStreamTitle": "Streamnaam ontbreekt na FROM",
@@ -18636,6 +18638,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} trace met een overeenkomende span | {count} traces met een overeenkomende span",
+      "countUnavailable": "Totaal aantal niet beschikbaar",
       "spansColumnTooltip": "Totaal aantal spans in trace",
       "fieldValueCountsCaption": "Aantallen zijn spans met deze waarde, in het huidige bereik",
       "errorColumn": "Fout",
@@ -18684,6 +18687,24 @@
       "streamNotFound": "Stream niet gevonden"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Afhankelijkheden",
+      "callers": "← {count} aanroeper | ← {count} aanroepers",
+      "callees": "{count} aangeroepene → | {count} aangeroepenen →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} aanroeper: {names} | {count} aanroepers: {names}",
+      "calleesAria": "{count} aangeroepene: {names} | {count} aangeroepenen: {names}",
+      "peerNamesMore": "{names}, nog {count} meer",
+      "failedOf": "{arrow} {peer} · {failed} van {total} mislukt",
+      "failedTooltip": "{source} → {target}: {failed} van {total} aanvragen mislukt ({rate}) in dit tijdsbereik",
+      "pickStream": "{text} · Kies een stream om de volledige lijst te zien",
+      "noDependencies": "Geen afhankelijkheden in dit tijdsbereik",
+      "noDependenciesTitle": "Geen afhankelijkheden",
+      "noDependenciesDescription": "Er zijn in dit tijdsbereik geen aanroepen van of naar {service} gezien. Probeer een breder tijdsbereik.",
+      "calledBy": "Aangeroepen door · {count}",
+      "calls": "Aanroepen · {count}",
+      "service": "Service",
+      "requests": "Aanvragen",
       "viewRelated": "Gerelateerd bekijken",
       "logs": "Logs",
       "traces": "Traces",
@@ -36644,6 +36665,8 @@
       "queue": {
         "waiting": "In de wachtrij · verstuurd als dit antwoord klaar is",
         "held": "Vastgehouden · je hebt het antwoord gestopt",
+        "heldRefused": "Vastgehouden · dit bericht is niet verzonden",
+        "heldFailed": "Vastgehouden · het antwoord is niet voltooid",
         "send": "{count} versturen",
         "count": "In wachtrij · {count}",
         "heldCount": "Vastgehouden · {count}",
@@ -37103,6 +37126,9 @@
       "restore_required": {
         "action": "Chat herladen",
         "title": "Deze chat is op de server gereset. Herlaad om door te gaan."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Inloggen",

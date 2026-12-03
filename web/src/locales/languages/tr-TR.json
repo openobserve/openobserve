@@ -819,7 +819,9 @@
       "spans": "span'ler",
       "traces": "izler",
       "logs": "günlükler",
-      "charts": "grafikler"
+      "charts": "grafikler",
+      "rows": "satırlar",
+      "groups": "gruplar"
     },
     "dismiss": "Kapat",
     "exitFullscreen": "Tam ekrandan çık",
@@ -18071,7 +18073,7 @@
         "didYouMean": "{field} mi demek istediniz?",
         "didYouMeanDesc": "Sorgudaki {field} alanını değiştirir, ardından sorguyu çalıştırır",
         "outOfMemoryTitle": "Bu sorgu belleği tüketti",
-        "outOfMemoryDesc": "Uzun aralıklara yönelik sorgular sunucunun izin verdiğinden daha fazla bellek kullanabilir.",
+        "outOfMemoryAdvice": "Sorgu, sunucunun izin verdiğinden daha fazla bellek gerektirdi. Daha az alan seçin, daha az sütuna göre gruplayın veya zaman aralığını daraltın.",
         "useLastHour": "Son 1 saati kullan",
         "useLastHourDesc": "Zaman aralığını daraltır, ardından sorguyu çalıştırır",
         "missingStreamTitle": "FROM'dan sonra akış adı eksik",
@@ -18636,6 +18638,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} eşleşen span içeren iz | {count} eşleşen span içeren iz",
+      "countUnavailable": "Toplam sayı kullanılamıyor",
       "spansColumnTooltip": "İzdeki toplam span",
       "fieldValueCountsCaption": "Sayımlar, geçerli aralıkta bu değere sahip span sayısıdır",
       "errorColumn": "Hata",
@@ -18684,6 +18687,24 @@
       "streamNotFound": "Akış bulunamadı"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Bağımlılıklar",
+      "callers": "← {count} çağıran | ← {count} çağıran",
+      "callees": "{count} çağrılan → | {count} çağrılan →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} çağıran: {names} | {count} çağıran: {names}",
+      "calleesAria": "{count} çağrılan: {names} | {count} çağrılan: {names}",
+      "peerNamesMore": "{names}, {count} tane daha",
+      "failedOf": "{arrow} {peer} · {total} istekten {failed} tanesi başarısız",
+      "failedTooltip": "{source} → {target}: bu zaman aralığında {total} istekten {failed} tanesi başarısız oldu ({rate})",
+      "pickStream": "{text} · Tam listeyi görmek için bir akış seçin",
+      "noDependencies": "Bu zaman aralığında bağımlılık yok",
+      "noDependenciesTitle": "Bağımlılık yok",
+      "noDependenciesDescription": "Bu zaman aralığında {service} hizmetine giden veya bu hizmetten gelen çağrı görülmedi. Daha geniş bir zaman aralığı deneyin.",
+      "calledBy": "Çağıranlar · {count}",
+      "calls": "Çağrılar · {count}",
+      "service": "Hizmet",
+      "requests": "İstekler",
       "viewRelated": "İlgiliyi Görüntüle",
       "logs": "Günlükler",
       "traces": "İzler",
@@ -36644,6 +36665,8 @@
       "queue": {
         "waiting": "Sırada · bu yanıt bitince gönderilir",
         "held": "Bekletiliyor · yanıtı durdurdunuz",
+        "heldRefused": "Bekletildi · bu mesaj gönderilmedi",
+        "heldFailed": "Bekletildi · yanıt tamamlanmadı",
         "send": "{count} gönder",
         "count": "Kuyruğa alındı · {count}",
         "heldCount": "Bekletiliyor · {count}",
@@ -37103,6 +37126,9 @@
       "restore_required": {
         "action": "Sohbeti yeniden yükle",
         "title": "Bu sohbet sunucuda sıfırlandı. Devam etmek için yeniden yükleyin."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Oturum aç",

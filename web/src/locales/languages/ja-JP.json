@@ -819,7 +819,9 @@
       "spans": "スパン",
       "traces": "トレース",
       "logs": "ログ",
-      "charts": "チャート"
+      "charts": "チャート",
+      "rows": "行",
+      "groups": "グループ"
     },
     "dismiss": "閉じる",
     "exitFullscreen": "全画面表示を終了",
@@ -18071,7 +18073,7 @@
         "didYouMean": "もしかして {field} ですか?",
         "didYouMeanDesc": "クエリ内の {field} を置き換えてから実行します",
         "outOfMemoryTitle": "このクエリはメモリ不足になりました",
-        "outOfMemoryDesc": "長期間のクエリは、サーバーが許容する以上のメモリを使用する可能性があります。",
+        "outOfMemoryAdvice": "クエリにサーバーが許可する以上のメモリが必要でした。選択するフィールドを減らすか、グループ化する列を減らすか、時間範囲を狭めてください。",
         "useLastHour": "直近 1 時間を使用",
         "useLastHourDesc": "時間範囲を絞り込んでからクエリを実行します",
         "missingStreamTitle": "FROM の後にストリーム名がありません",
@@ -18636,6 +18638,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} 件の一致するスパンを含むトレース | {count} 件の一致するスパンを含むトレース",
+      "countUnavailable": "合計件数を取得できません",
       "spansColumnTooltip": "トレース内のスパン総数",
       "fieldValueCountsCaption": "件数は現在の範囲でこの値を持つスパンの数です",
       "errorColumn": "エラー",
@@ -18684,6 +18687,24 @@
       "streamNotFound": "ストリームが見つかりません"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "依存関係",
+      "callers": "{count} 呼び出し元 | ← {count} 呼び出し元",
+      "callees": "{count} 呼び出し先 → | {count} 呼び出し先 →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} 呼び出し元: {names} | {count} 呼び出し元: {names}",
+      "calleesAria": "{count} 呼び出し先: {names} | {count} 呼び出し先: {names}",
+      "peerNamesMore": "{names}、ほか {count} 件",
+      "failedOf": "{arrow} {peer} · {total} 件中 {failed} 件が失敗",
+      "failedTooltip": "{source} → {target}: この時間範囲で {total} 件中 {failed} 件のリクエストが失敗 ({rate})",
+      "pickStream": "{text} · 全リストを表示するにはストリームを選択してください",
+      "noDependencies": "この時間範囲に依存関係はありません",
+      "noDependenciesTitle": "依存関係がありません",
+      "noDependenciesDescription": "No calls to or from {service} were seen in this time range. Try a wider time range.",
+      "calledBy": "呼び出し元 · {count}",
+      "calls": "呼び出し · {count}",
+      "service": "サービス",
+      "requests": "リクエスト",
       "viewRelated": "関連を表示",
       "logs": "ログ",
       "traces": "トレース",
@@ -36644,6 +36665,8 @@
       "queue": {
         "waiting": "キュー済み · この回答の完了後に送信",
         "held": "保留中 · 回答を停止しました",
+        "heldRefused": "保留 · このメッセージは送信されませんでした",
+        "heldFailed": "保留 · 回答が完了しませんでした",
         "send": "{count} 件を送信",
         "count": "キューに追加済み · {count}",
         "heldCount": "保留中 · {count}",
@@ -37103,6 +37126,9 @@
       "restore_required": {
         "action": "チャットを再読み込み",
         "title": "このチャットはサーバーでリセットされました。続けるには再読み込みしてください。"
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "サインイン",

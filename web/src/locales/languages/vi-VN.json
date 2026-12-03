@@ -819,7 +819,9 @@
       "spans": "span",
       "traces": "trace",
       "logs": "nhật ký",
-      "charts": "biểu đồ"
+      "charts": "biểu đồ",
+      "rows": "dòng",
+      "groups": "nhóm"
     },
     "dismiss": "Bỏ qua",
     "exitFullscreen": "Thoát toàn màn hình",
@@ -18071,7 +18073,7 @@
         "didYouMean": "Ý bạn là {field}?",
         "didYouMeanDesc": "Thay thế {field} trong truy vấn, sau đó chạy truy vấn",
         "outOfMemoryTitle": "Truy vấn này đã hết bộ nhớ",
-        "outOfMemoryDesc": "Truy vấn trên khoảng thời gian dài có thể dùng nhiều bộ nhớ hơn mức máy chủ cho phép.",
+        "outOfMemoryAdvice": "Truy vấn cần nhiều bộ nhớ hơn mức máy chủ cho phép. Chọn ít trường hơn, group by ít cột hơn, hoặc thu hẹp khoảng thời gian.",
         "useLastHour": "Dùng 1 giờ qua",
         "useLastHourDesc": "Thu hẹp khoảng thời gian, sau đó chạy truy vấn",
         "missingStreamTitle": "Thiếu tên stream sau FROM",
@@ -18636,6 +18638,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} trace có span khớp | {count} trace có span khớp",
+      "countUnavailable": "Không có tổng số lượng",
       "spansColumnTooltip": "Tổng số span trong trace",
       "fieldValueCountsCaption": "Số đếm là số span có giá trị này, trong khoảng hiện tại",
       "errorColumn": "Lỗi",
@@ -18684,6 +18687,24 @@
       "streamNotFound": "Không tìm thấy stream"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Phụ thuộc",
+      "callers": "← {count} bên gọi | ← {count} bên gọi",
+      "callees": "{count} bên được gọi → | {count} bên được gọi →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} bên gọi: {names} | {count} bên gọi: {names}",
+      "calleesAria": "{count} bên được gọi: {names} | {count} bên được gọi: {names}",
+      "peerNamesMore": "{names}, thêm {count}",
+      "failedOf": "{arrow} {peer} · {failed}/{total} thất bại",
+      "failedTooltip": "{source} → {target}: {failed}/{total} yêu cầu thất bại ({rate}) trong khoảng thời gian này",
+      "pickStream": "{text} · Chọn một stream để xem danh sách đầy đủ",
+      "noDependencies": "Không có phụ thuộc trong khoảng thời gian này",
+      "noDependenciesTitle": "Không có phụ thuộc",
+      "noDependenciesDescription": "Không thấy lệnh gọi đến hoặc từ {service} trong khoảng thời gian này. Hãy thử khoảng thời gian rộng hơn.",
+      "calledBy": "Được gọi bởi · {count}",
+      "calls": "Lệnh gọi · {count}",
+      "service": "Dịch vụ",
+      "requests": "Yêu cầu",
       "viewRelated": "Xem liên quan",
       "logs": "Nhật ký",
       "traces": "Trace",
@@ -36644,6 +36665,8 @@
       "queue": {
         "waiting": "Đang xếp hàng · gửi khi câu trả lời này xong",
         "held": "Đang giữ · bạn đã dừng câu trả lời",
+        "heldRefused": "Tạm giữ · tin nhắn này chưa được gửi",
+        "heldFailed": "Tạm giữ · câu trả lời chưa hoàn tất",
         "send": "Gửi {count}",
         "count": "Đã xếp hàng · {count}",
         "heldCount": "Tạm giữ · {count}",
@@ -37103,6 +37126,9 @@
       "restore_required": {
         "action": "Tải lại cuộc trò chuyện",
         "title": "Cuộc trò chuyện này đã được đặt lại trên máy chủ. Tải lại để tiếp tục."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Đăng nhập",

@@ -819,7 +819,9 @@
       "spans": "spanów",
       "traces": "trace'ów",
       "logs": "logów",
-      "charts": "wykresów"
+      "charts": "wykresów",
+      "rows": "wiersze",
+      "groups": "grupy"
     },
     "dismiss": "Odrzuć",
     "exitFullscreen": "Wyjdź z pełnego ekranu",
@@ -18071,7 +18073,7 @@
         "didYouMean": "Czy chodziło Ci o {field}?",
         "didYouMeanDesc": "Zastępuje {field} w zapytaniu, a następnie je uruchamia",
         "outOfMemoryTitle": "Zabrakło pamięci dla tego zapytania",
-        "outOfMemoryDesc": "Zapytania na długich zakresach mogą zużywać więcej pamięci, niż dopuszcza serwer.",
+        "outOfMemoryAdvice": "Zapytanie wymagało więcej pamięci, niż dopuszcza serwer. Wybierz mniej pól, grupuj według mniejszej liczby kolumn lub zawęź zakres czasu.",
         "useLastHour": "Użyj ostatniej 1 godziny",
         "useLastHourDesc": "Zawęża zakres czasu, a następnie uruchamia zapytanie",
         "missingStreamTitle": "Brak nazwy strumienia po FROM",
@@ -18636,6 +18638,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} trace ze zgodnym spanem | {count} trace ze zgodnymi spanami",
+      "countUnavailable": "Łączna liczba jest niedostępna",
       "spansColumnTooltip": "Łączna liczba spanów w trace",
       "fieldValueCountsCaption": "Zliczenia dotyczą spanów z tą wartością w bieżącym zakresie",
       "errorColumn": "Błąd",
@@ -18684,6 +18687,24 @@
       "streamNotFound": "Nie znaleziono strumienia"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Zależności",
+      "callers": "← {count} wywołujący | ← {count} wywołujących",
+      "callees": "{count} wywoływany → | {count} wywoływanych →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} wywołujący: {names} | {count} wywołujących: {names}",
+      "calleesAria": "{count} wywoływany: {names} | {count} wywoływanych: {names}",
+      "peerNamesMore": "{names}, {count} więcej",
+      "failedOf": "{arrow} {peer} · {failed} z {total} niepowodzeń",
+      "failedTooltip": "{source} → {target}: {failed} z {total} żądań zakończyło się niepowodzeniem ({rate}) w tym zakresie czasu",
+      "pickStream": "{text} · Wybierz strumień, aby zobaczyć pełną listę",
+      "noDependencies": "Brak zależności w tym zakresie czasu",
+      "noDependenciesTitle": "Brak zależności",
+      "noDependenciesDescription": "W tym zakresie czasu nie zaobserwowano wywołań do usługi {service} ani z niej. Spróbuj szerszego zakresu czasu.",
+      "calledBy": "Wywoływana przez · {count}",
+      "calls": "Wywołania · {count}",
+      "service": "Usługa",
+      "requests": "Żądania",
       "viewRelated": "Pokaż powiązane",
       "logs": "Logi",
       "traces": "Trace",
@@ -36644,6 +36665,8 @@
       "queue": {
         "waiting": "W kolejce · wysyłane po zakończeniu tej odpowiedzi",
         "held": "Wstrzymane · zatrzymano odpowiedź",
+        "heldRefused": "Wstrzymano · ta wiadomość nie została wysłana",
+        "heldFailed": "Wstrzymano · odpowiedź nie została ukończona",
         "send": "Wyślij {count}",
         "count": "W kolejce · {count}",
         "heldCount": "Wstrzymane · {count}",
@@ -37103,6 +37126,9 @@
       "restore_required": {
         "action": "Przeładuj czat",
         "title": "Ten czat został zresetowany na serwerze. Przeładuj, aby kontynuować."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Zaloguj się",

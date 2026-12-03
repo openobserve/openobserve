@@ -819,7 +819,9 @@
       "spans": "спанов",
       "traces": "трейсов",
       "logs": "логов",
-      "charts": "графиков"
+      "charts": "графиков",
+      "rows": "строки",
+      "groups": "группы"
     },
     "dismiss": "Закрыть",
     "exitFullscreen": "Выйти из полноэкранного режима",
@@ -18071,7 +18073,7 @@
         "didYouMean": "Возможно, вы имели в виду {field}?",
         "didYouMeanDesc": "Заменяет {field} в запросе и выполняет его",
         "outOfMemoryTitle": "Запросу не хватило памяти",
-        "outOfMemoryDesc": "Запросы за длительные периоды могут использовать больше памяти, чем разрешено сервером.",
+        "outOfMemoryAdvice": "Для выполнения запроса потребовалось больше памяти, чем разрешено на сервере. Выберите меньше полей, уменьшите число столбцов группировки или сузьте временной диапазон.",
         "useLastHour": "Использовать последний час",
         "useLastHourDesc": "Сужает временной диапазон и выполняет запрос",
         "missingStreamTitle": "После FROM отсутствует имя потока",
@@ -18636,6 +18638,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} трейс с совпадающим спаном | {count} трейсов с совпадающим спаном",
+      "countUnavailable": "Общее количество недоступно",
       "spansColumnTooltip": "Всего спанов в трейсе",
       "fieldValueCountsCaption": "Показано количество спанов с этим значением в текущем диапазоне",
       "errorColumn": "Ошибка",
@@ -18684,6 +18687,24 @@
       "streamNotFound": "Поток не найден"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Зависимости",
+      "callers": "← {count} вызывающий сервис | ← {count} вызывающих сервисов",
+      "callees": "{count} вызываемый сервис → | {count} вызываемых сервисов →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} вызывающий сервис: {names} | {count} вызывающих сервисов: {names}",
+      "calleesAria": "{count} вызываемый сервис: {names} | {count} вызываемых сервисов: {names}",
+      "peerNamesMore": "{names}, ещё {count}",
+      "failedOf": "{arrow} {peer} · {failed} из {total} с ошибкой",
+      "failedTooltip": "{source} → {target}: не удалось выполнить {failed} из {total} запросов ({rate}) в этом временном диапазоне",
+      "pickStream": "{text} · Выберите поток, чтобы увидеть полный список",
+      "noDependencies": "В этом временном диапазоне нет зависимостей",
+      "noDependenciesTitle": "Нет зависимостей",
+      "noDependenciesDescription": "В этом временном диапазоне не обнаружено вызовов к сервису {service} или из него. Попробуйте расширить временной диапазон.",
+      "calledBy": "Вызывающие · {count}",
+      "calls": "Вызовы · {count}",
+      "service": "Сервис",
+      "requests": "Запросы",
       "viewRelated": "Посмотреть связанное",
       "logs": "Логи",
       "traces": "Трейсы",
@@ -36644,6 +36665,8 @@
       "queue": {
         "waiting": "В очереди · отправится, когда этот ответ завершится",
         "held": "Удержано · вы остановили ответ",
+        "heldRefused": "Удержано · это сообщение не отправлено",
+        "heldFailed": "Удержано · ответ не был завершён",
         "send": "Отправить {count}",
         "count": "В очереди · {count}",
         "heldCount": "Отложено · {count}",
@@ -37103,6 +37126,9 @@
       "restore_required": {
         "action": "Перезагрузить чат",
         "title": "Этот чат был сброшен на сервере. Перезагрузите, чтобы продолжить."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
       },
       "session_expired": {
         "action": "Войти",
