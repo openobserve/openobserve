@@ -23,6 +23,9 @@ use utoipa::ToSchema;
 
 use super::organization::OrgRoleMapping;
 
+/// What adding a user answers when the email already has an SSO account.
+pub const EXISTING_SSO_ACCOUNT_ADDED: &str = "An account with this email already exists and signs in with SSO; it was added to this organization.";
+
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct UserRequest {
     pub email: String,
@@ -86,6 +89,9 @@ pub struct PostUserRequest {
     pub is_external: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+    /// Creates an SSO account with no password, refused for password login; needs SSO set up.
+    #[serde(default)]
+    pub signs_in_with_sso: bool,
 }
 
 impl From<&PostUserRequest> for UserRequest {
@@ -94,9 +100,13 @@ impl From<&PostUserRequest> for UserRequest {
             email: user.email.clone(),
             first_name: user.first_name.clone(),
             last_name: user.last_name.clone(),
-            password: user.password.clone(),
+            password: if user.signs_in_with_sso {
+                String::new()
+            } else {
+                user.password.clone()
+            },
             role: UserOrgRole::from(&user.role),
-            is_external: user.is_external,
+            is_external: user.is_external || user.signs_in_with_sso,
             token: user.token.clone(),
         }
     }
@@ -181,6 +191,14 @@ pub fn get_roles() -> Vec<UserRole> {
 #[cfg(not(feature = "enterprise"))]
 pub fn get_roles() -> Vec<UserRole> {
     vec![UserRole::Admin, UserRole::Root, UserRole::ServiceAccount]
+}
+
+/// The answer to adding a user whose email already has an SSO account, which gained the membership.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ExistingSsoAccountAdded {
+    pub code: u16,
+    pub message: String,
+    pub existing_sso_account: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -593,6 +611,7 @@ mod tests {
             },
             is_external: false,
             token: None,
+            signs_in_with_sso: false,
         };
 
         assert_eq!(request.email, "test@example.com");
@@ -618,6 +637,7 @@ mod tests {
             },
             is_external: false,
             token: None,
+            signs_in_with_sso: false,
         };
 
         let user_request = UserRequest::from(&post_request);
@@ -630,6 +650,13 @@ mod tests {
         assert!(user_request.role.custom_role.is_none());
         assert!(!user_request.is_external);
         assert!(user_request.token.is_none());
+
+        let sso = UserRequest::from(&PostUserRequest {
+            signs_in_with_sso: true,
+            ..post_request
+        });
+        assert!(sso.is_external);
+        assert_eq!(sso.password, "");
     }
 
     #[test]

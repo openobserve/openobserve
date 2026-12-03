@@ -144,13 +144,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             ]"
           />
         </div>
-        <div
-          v-else-if="aiFirstRun"
-          class="min-h-0 flex-1 overflow-y-auto pt-2.5"
-          data-test="home-ai-first-run"
-        >
-          <HomeNoDataContext />
-          <AgentHomeFirstRun class="mb-4" />
+        <div v-else-if="aiFirstRun" class="-mx-2.5 -mb-2.5 flex min-h-0 flex-1 overflow-hidden">
+          <aside
+            v-if="threadRail"
+            :aria-label="t('assistant.history.title')"
+            :class="HOME_RAIL_CLASS"
+            data-test="assistant-home-chats"
+          >
+            <HomeChatsRail />
+          </aside>
+          <div
+            class="min-h-0 min-w-0 flex-1 overflow-y-auto px-2.5 pt-2.5 pb-2.5"
+            data-test="home-ai-first-run"
+          >
+            <HomeNoDataContext />
+            <AgentHomeFirstRun class="mb-4" />
+          </div>
         </div>
         <FirstDataPanel
           v-else-if="flagOn && isDataTab"

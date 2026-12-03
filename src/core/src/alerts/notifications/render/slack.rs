@@ -15,6 +15,7 @@
 
 //! Slack Block Kit renderer (§5.2).
 
+use config::meta::slack::{STATUS_DOTS, TEST_MARKER};
 use serde_json::{Value, json};
 
 use super::{
@@ -23,7 +24,7 @@ use super::{
 };
 use crate::alerts::notifications::{
     NotificationContext,
-    resolve::{Link, LinkRole, RenderedContent, status_color},
+    resolve::{Link, LinkRole, RenderedContent, status_color, status_dot},
 };
 
 /// Block Kit's hard cap on `fields` per section block.
@@ -169,7 +170,31 @@ pub fn render_slack(c: &RenderedContent, ctx: &NotificationContext) -> Value {
         .map(|part| json!({"color": color, "blocks": part}))
         .collect();
     // The default drops its dot through a Slack title override; an authored dot stays.
-    json!({ "blocks": [title_block(&c.title, ctx)], "attachments": attachments })
+    json!({
+        "text": push_text(&c.title, ctx),
+        "blocks": [title_block(&c.title, ctx)],
+        "attachments": attachments,
+    })
+}
+
+/// Slack mobile push previews read only top-level `text`; without it a message with top-level
+/// blocks shows "[no preview available]". The bar color has no text, so the dot carries it here.
+fn push_text(title: &str, ctx: &NotificationContext) -> String {
+    let title = [title, ctx.alert_name.as_str()]
+        .into_iter()
+        .map(str::trim)
+        .find(|t| !t.is_empty())
+        .unwrap_or("OpenObserve");
+    let text = escape_mrkdwn(&clamp(title, HEADER_MAX));
+    let body = title
+        .strip_prefix(TEST_MARKER)
+        .unwrap_or(title)
+        .trim_start();
+    if STATUS_DOTS.iter().any(|dot| body.starts_with(dot)) {
+        text
+    } else {
+        format!("{} {text}", status_dot(ctx))
+    }
 }
 
 fn title_block(title: &str, ctx: &NotificationContext) -> Value {
@@ -395,6 +420,42 @@ mod tests {
 
     fn strip(msg: &str) -> Option<StrippedPayload> {
         strip_image_blocks_with_base(msg, BASE)
+    }
+
+    #[test]
+    fn push_text_is_escaped_clamped_and_never_empty() {
+        use config::meta::alerts::notification_kind::NotificationKind;
+
+        use crate::alerts::notifications::examples::example_context;
+        let mut ctx = example_context(NotificationKind::Alert, false);
+        assert_eq!(
+            push_text("cpu <high> & hot", &ctx),
+            "🔴 cpu &lt;high&gt; &amp; hot"
+        );
+        assert_eq!(
+            push_text(&"x".repeat(400), &ctx).chars().count(),
+            HEADER_MAX + 2
+        );
+        ctx.alert_name = "disk full".into();
+        assert_eq!(push_text("  ", &ctx), "🔴 disk full");
+        ctx.alert_name.clear();
+        assert_eq!(push_text("", &ctx), "🔴 OpenObserve");
+    }
+
+    #[test]
+    fn push_text_leads_with_the_bar_severity_dot_once() {
+        use config::meta::alerts::notification_kind::NotificationKind;
+
+        use crate::alerts::notifications::examples::example_context;
+        let firing = example_context(NotificationKind::Alert, false);
+        let resolved = example_context(NotificationKind::Alert, true);
+        let notice = example_context(NotificationKind::Downtime, false);
+        assert_eq!(push_text("cpu", &firing), "🔴 cpu");
+        assert_eq!(push_text("cpu", &resolved), "🟢 cpu");
+        assert_eq!(push_text("window", &notice), "🔵 window");
+        assert_eq!(push_text("🟠 cpu", &firing), "🟠 cpu");
+        assert_eq!(push_text("[TEST] 🔴 cpu", &firing), "[TEST] 🔴 cpu");
+        assert_eq!(push_text("[TEST] cpu", &firing), "🔴 [TEST] cpu");
     }
 
     #[test]

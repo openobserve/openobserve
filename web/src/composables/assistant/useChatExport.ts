@@ -24,6 +24,7 @@ import { redactText } from "@/utils/assistant/prompts/redact";
 import { downloadFile } from "@/utils/dom";
 import { formatOrgRange, orgTimeZone } from "@/utils/formatters";
 
+import { isApprovalResumePrompt, isApprovalResumeText } from "./approvalResume";
 import type { EntryOrigin, Sid } from "./assistantStore.types";
 import { stepsOf, windowsOf, type QueryBlockData } from "./evidence";
 import { isHelperChat, rowHints } from "./historyContext";
@@ -188,7 +189,7 @@ export function chatJson(source: ExportSource, ctx: ExportContext) {
       timezone: ctx.timezone,
       scrubModels: true,
       t: ctx.t,
-    }),
+    }).map(withoutResumePrompt),
   };
 }
 
@@ -248,12 +249,19 @@ function markdownOf(messages: ChatMessage[], ctx: ExportContext, withQueries: bo
   let turnAt = ctx.now;
   const parts: string[] = [];
   for (const message of messages) {
+    if (isApprovalResumePrompt(message)) continue;
     if (message.role === "user") {
       turnAt = message.sentAt ?? turnAt;
       parts.push(`**${ctx.t("assistant.export.you")}**`, userText(message, ctx));
     } else parts.push(`**${ctx.product}**`, answerText(message, turnAt, ctx, withQueries));
   }
   return parts.filter(Boolean).join("\n\n");
+}
+
+// A resumed turn's prompt is the client's marker, not anything the user wrote.
+function withoutResumePrompt(turn: StoredTurn): StoredTurn {
+  if (!turn.user || !isApprovalResumeText(String(turn.user.text ?? ""))) return turn;
+  return { ...turn, user: { ...turn.user, text: "" } };
 }
 
 function userText(message: ChatMessage, ctx: ExportContext): string {

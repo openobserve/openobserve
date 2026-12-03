@@ -1560,7 +1560,19 @@ fn confirm_refusal(status: u16, body: &str) -> Response {
             envelope = envelope.with(key, value.clone());
         }
     }
+    if let Some(resume) = resume_offer(&upstream) {
+        envelope = envelope.with("resume", resume);
+    }
     envelope.into_response()
+}
+
+/// The unspent follow-up turn a 409 for an approved card offers, as its two string fields.
+#[cfg(any(feature = "enterprise", test))]
+fn resume_offer(upstream: &Value) -> Option<Value> {
+    let resume = upstream.get("resume")?;
+    let approval_id = resume.get("approval_id")?.as_str()?;
+    let query = resume.get("query")?.as_str()?;
+    Some(serde_json::json!({"approval_id": approval_id, "query": query}))
 }
 
 /// Cross-site forms cannot send JSON without a CORS preflight, so every state change requires it.
@@ -1782,6 +1794,11 @@ fn upstream_failure(
         (_, Some(AiErrorCode::TurnBusy)) => AiErrorEnvelope::new(
             AiErrorCode::TurnBusy,
             "A response is still running in this conversation",
+        ),
+        // The single-use resume was claimed already, so sending it again can only be refused again.
+        (_, Some(AiErrorCode::ResumeRefused)) => AiErrorEnvelope::new(
+            AiErrorCode::ResumeRefused,
+            "This approval result was already sent to the assistant",
         ),
         (Some(StatusCode::TOO_MANY_REQUESTS), _) => AiErrorEnvelope::new(
             AiErrorCode::RateLimited,
@@ -2129,10 +2146,14 @@ async fn prepare_confirm(
     };
     let stored = stored_approval(org_id, session_id, caller, &forward).await;
     if let Some(row) = &stored {
-        if row.status != ai_approvals::STATUS_PENDING {
+        // Only o2-ai knows whether an approved card's resume is unspent; without the record it
+        // never adopts the card, so the decided write cannot run twice.
+        if is_decided(row) && row.status != ai_approvals::STATUS_APPROVED {
             return Err(already_decided(row));
         }
-        if let Ok(card) = serde_json::from_str::<Value>(&row.card) {
+        if !is_decided(row)
+            && let Ok(card) = serde_json::from_str::<Value>(&row.card)
+        {
             forward["approval_record"] = card;
         }
     }
@@ -2216,6 +2237,12 @@ fn set_version_history(
         _ if context.contains_key(FORK_SEED_CONTEXT_KEY) => {}
         _ => *history = None,
     }
+}
+
+/// Whether OpenObserve's record says the card was already decided.
+#[cfg(feature = "enterprise")]
+fn is_decided(row: &ai_approvals::Model) -> bool {
+    row.status != ai_approvals::STATUS_PENDING
 }
 
 /// The 409 o2-ai would give for a card decided on any replica, from OpenObserve's record.
@@ -3223,7 +3250,7 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
         };
 
         // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
 
         let headers_to_forward = if forward_headers.is_empty() {
             None
@@ -3356,7 +3383,7 @@ pub async fn confirm_action(
         }
 
         // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
 
         let caller = parts
             .headers
@@ -3393,10 +3420,14 @@ pub async fn confirm_action(
                 let response_body = resp.text().await.unwrap_or_else(|_| "{}".to_string());
                 if !status.is_success() {
                     log::warn!("Agent confirm endpoint returned {status}");
-                    if status == StatusCode::CONFLICT && conflict_decided(&response_body) {
+                    let decided =
+                        status == StatusCode::CONFLICT && conflict_decided(&response_body);
+                    if decided {
                         record_known_decision(&org_id, &response_body).await;
-                    } else {
-                        release_claim(&org_id, deciding.as_deref()).await;
+                    }
+                    release_claim(&org_id, deciding.as_deref()).await;
+                    if let Some(row) = stored.as_ref().filter(|row| !decided && is_decided(row)) {
+                        return already_decided(row);
                     }
                     return confirm_refusal(status.as_u16(), &response_body);
                 }
@@ -3408,13 +3439,9 @@ pub async fn confirm_action(
                     stored: stored.as_ref(),
                 };
                 let answer = relay_confirm_answer(&answered, &response_body).await;
-                // A chat-wide claim must not block the chat's next card once this one is decided.
-                if deciding
-                    .as_deref()
-                    .is_some_and(|key| key.starts_with(SESSION_CLAIM_PREFIX))
-                {
-                    release_claim(&org_id, deciding.as_deref()).await;
-                }
+                // o2-ai now refuses the decided card, so a retry after a lost answer can reach it
+                // for its resume.
+                release_claim(&org_id, deciding.as_deref()).await;
                 answer
             }
             Ok(Err(e)) if is_timeout(&e) => confirm_timed_out(),
@@ -3505,7 +3532,7 @@ pub async fn cancel(
             Ok(persisted) => persisted,
             Err(resp) => return resp,
         };
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
         let caller = parts
             .headers
             .get("user_id")
@@ -3678,7 +3705,7 @@ async fn chat_turn(
         }
 
         // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
         // Auth header is passed directly to agent - no need to extract user_token
 
         // Get global agent client singleton
@@ -4114,7 +4141,7 @@ async fn stream_turn(
             }
         };
 
-        let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
         // Auth header is passed directly to agent - no need to extract user_token
         let replaces_turn_id = prompt_body.replaces_turn_id.clone();
 
@@ -5226,6 +5253,17 @@ mod tests {
         assert_eq!(busy["code"], "turn_busy");
         assert_eq!(busy["retryable"], false);
         assert_eq!(busy["action"], "none");
+        let spent =
+            upstream_failure(false, false, Some(409), None, Some("resume_refused")).into_response();
+        assert_eq!(spent.status(), StatusCode::CONFLICT);
+        let spent = body_of(spent).await;
+        assert_eq!(spent["code"], "resume_refused");
+        assert_eq!(
+            spent["message"],
+            "This approval result was already sent to the assistant"
+        );
+        assert_eq!(spent["retryable"], false);
+        assert_eq!(spent["action"], "none");
         let crashed = upstream_failure(false, false, Some(500), None, None).into_response();
         assert_eq!(crashed.status(), StatusCode::INTERNAL_SERVER_ERROR);
         let crashed = body_of(crashed).await;
@@ -6113,6 +6151,23 @@ mod tests {
         let failed = confirm_refusal(502, r#"{"code":"Weird Thing"}"#);
         assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(body_of(failed).await["code"], "approval_delivery_failed");
+    }
+
+    #[tokio::test]
+    async fn a_resolved_refusal_keeps_its_unspent_resume() {
+        let resolved = r#"{"code":"approval_resolved","id":"apr_1","approved":true,"resume":{"approval_id":"apr_1","query":"[o2-approval-result apr_1]","extra":{"x":1}}}"#;
+        let body = body_of(confirm_refusal(409, resolved)).await;
+        assert_eq!(
+            body["resume"],
+            serde_json::json!({"approval_id": "apr_1", "query": "[o2-approval-result apr_1]"})
+        );
+        let odd = r#"{"code":"approval_resolved","resume":{"approval_id":7}}"#;
+        assert!(
+            body_of(confirm_refusal(409, odd))
+                .await
+                .get("resume")
+                .is_none()
+        );
     }
 
     #[tokio::test]

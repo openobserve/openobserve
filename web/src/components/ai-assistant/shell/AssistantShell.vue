@@ -114,7 +114,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :sid="activeSid"
             variant="quick"
             @settings="openShareDrawer"
-            @dismissed="threadHeader?.focusChats()"
+            @dismissed="threadHeader?.focusActions()"
           />
         </template>
       </AssistantThreadHeader>
@@ -2165,7 +2165,7 @@ function returnMemoryFocus(event: Event): void {
   const content = event.target instanceof Node ? event.target : null;
   if (at && at !== document.body && !content?.contains(at)) return;
   event.preventDefault();
-  threadHeader.value?.focusChats();
+  threadHeader.value?.focusActions();
 }
 
 // The full page's composer runs to the bottom edge, so the minimised chips sit above it instead of on its controls.

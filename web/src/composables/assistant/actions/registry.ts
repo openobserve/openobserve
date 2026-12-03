@@ -57,7 +57,7 @@ export interface DashboardDraft {
 /** The app the appliers act on; `runtime.ts` provides it and specs pass fakes. */
 export interface ActionEnv {
   store(): AssistantStoreInternal;
-  router(): Pick<Router, "push" | "resolve"> | null;
+  router(): (Pick<Router, "push" | "resolve"> & Partial<Pick<Router, "currentRoute">>) | null;
   hosts: HostRegistry;
   capability(): AssistantCapability;
   currentOrg(): string | null;

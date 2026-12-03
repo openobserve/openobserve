@@ -396,7 +396,7 @@ describe("AssistantShell states", () => {
     const { wrapper, store } = setup({ placement: "docked" });
     expect(root(wrapper).attributes("data-state")).toBe("empty");
     expect(wrapper.find('[data-test="ai-memory-panel-btn"]').exists()).toBe(false);
-    await wrapper.get('[data-test="assistant-thread-title-button"]').trigger("click");
+    await wrapper.get('[data-test="assistant-thread-more"]').trigger("click");
     await flushPromises();
     const item = document.body.querySelector<HTMLElement>('[data-test="assistant-shell-memory"]');
     expect(item?.textContent).toContain("AI Memory");
@@ -415,7 +415,7 @@ describe("AssistantShell states", () => {
 
   it("returns focus to the menu's button as memory's popover closes, unless the user moved it (#37)", async () => {
     const { wrapper } = setup({ placement: "docked" });
-    const button = wrapper.get('[data-test="assistant-thread-title-button"]');
+    const button = wrapper.get('[data-test="assistant-thread-more"]');
     await button.trigger("click");
     await flushPromises();
     document.body.querySelector<HTMLElement>('[data-test="assistant-shell-memory"]')!.click();
@@ -1757,19 +1757,19 @@ describe("AssistantShell history states", () => {
     return { wrapper, store, sid };
   }
 
-  it("opens quick share once the title menu has handed focus back, and Esc returns it to the title", async () => {
+  it("opens quick share once the More menu has handed focus back, and Esc returns it to More", async () => {
     const { wrapper } = mountMenus();
     await flushPromises();
-    const title = wrapper.get('[data-test="assistant-thread-title-button"]').element as HTMLElement;
+    const more = wrapper.get('[data-test="assistant-thread-more"]').element as HTMLElement;
     const outside = document.body.appendChild(document.createElement("button"));
     outside.focus();
+    await wrapper.get('[data-test="assistant-thread-more"]').trigger("click");
     await wrapper.get('[data-test="assistant-thread-menu-share"]').trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-test="assistant-share-quick"]').exists()).toBe(false);
-    title.focus();
+    more.focus();
     await flushPromises();
     const quick = wrapper.get('[data-test="assistant-share-quick"]');
-    outside.focus();
     await quick.trigger("keydown", { key: "Escape" });
     wrapper
       .findAllComponents(AssistantShareControl)
@@ -1777,7 +1777,7 @@ describe("AssistantShell history states", () => {
       ?.vm.$emit("update:open", false);
     await flushPromises();
     expect(wrapper.find('[data-test="assistant-share-quick"]').exists()).toBe(false);
-    expect(document.activeElement).toBe(title);
+    expect(document.activeElement).toBe(more);
   });
 
   it("draws no logo in the panel's or the sheet's bar and keeps what it sees out of the bar and the title menu", async () => {

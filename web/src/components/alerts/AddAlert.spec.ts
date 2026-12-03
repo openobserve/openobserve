@@ -640,7 +640,8 @@ describe("AddAlert (OForm owner)", () => {
       // alerts table (entity/alerts.rs `notify_on_recovery` /
       // `keep_firing_for_seconds` / `recovery_destinations`), all three are on
       // the HTTP model, and all three round-trip — save then GET returns them.
-      // They are not form-only state.
+      // They are not form-only state. `warning_destinations` is the same: a
+      // column on the alerts table, on the HTTP model, and it round-trips.
       expect(Object.keys(payload).sort()).toEqual(
         [
           "context_attributes",
@@ -667,6 +668,7 @@ describe("AddAlert (OForm owner)", () => {
           "pending_period_sec",
           "notify_on_recovery",
           "recovery_destinations",
+          "warning_destinations",
           "keep_firing_for",
           "suppress_repeats",
         ].sort(),

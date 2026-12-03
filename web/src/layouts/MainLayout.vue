@@ -1648,6 +1648,7 @@ export default defineComponent({
           org_storage_enabled:
             orgSettings?.data?.data?.org_storage_enabled ?? defaultSettings.org_storage_enabled,
           domain_org_mappings: orgSettings?.data?.data?.domain_org_mappings ?? [],
+          joining_domains: orgSettings?.data?.joining_domains ?? [],
           red_insights_enabled:
             orgSettings?.data?.data?.red_insights_enabled ?? defaultSettings.red_insights_enabled,
           ai_rca_thread_tool_output:

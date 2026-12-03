@@ -43,6 +43,8 @@ use o2_openfga::{
 };
 
 use super::db::org_users::get_cached_user_org;
+#[cfg(feature = "enterprise")]
+use crate::ofga::deferred::{grant_membership, run_or_defer};
 use crate::{
     auth::{get_hash, get_role, is_valid_email},
     common::{
@@ -51,7 +53,10 @@ use crate::{
             http::HttpResponse as MetaHttpResponse,
             organization::OrgRoleMapping,
             service_account::ServiceAccountCreateResponse,
-            user::{UpdateUser, UserList, UserOrgRole, UserRequest, UserResponse, UserUpdateMode},
+            user::{
+                EXISTING_SSO_ACCOUNT_ADDED, ExistingSsoAccountAdded, UpdateUser, UserList,
+                UserOrgRole, UserRequest, UserResponse, UserUpdateMode,
+            },
         },
     },
     organization,
@@ -82,6 +87,14 @@ impl RemovalTarget {
     }
 }
 
+/// What removing a user's last membership does to their users row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LastMembership {
+    DeletesUser,
+    /// The row stays, so an SSO sign-in that removes its own user goes on as the same account.
+    KeepsUser,
+}
+
 /// An account that already exists, as the cloud service-account check sees it.
 #[cfg(feature = "cloud")]
 struct ExistingAccount {
@@ -109,6 +122,15 @@ fn openfga_role_swap(old: &UserRole, new: &UserRole) -> Option<(String, String)>
     };
     let (old, new) = (relation(old), relation(new));
     (old != new).then_some((old, new))
+}
+
+/// Adding a user whose email already signs in with SSO says so, however the admin added it.
+fn existing_sso_account_added() -> Response {
+    MetaHttpResponse::json(ExistingSsoAccountAdded {
+        code: 200,
+        message: EXISTING_SSO_ACCOUNT_ADDED.to_string(),
+        existing_sso_account: true,
+    })
 }
 
 fn redact_token(token: &str) -> String {
@@ -213,9 +235,16 @@ pub async fn post_user(
                     "Password required to create new user",
                 ));
             }
-            let salt = ider::ksuid();
-            let password = get_hash(&usr_req.password, &salt);
-            let password_ext = get_hash(&usr_req.password, &config::get_ext_auth_salt());
+            // An external row created without a password stores none, so no password matches it.
+            let (password, salt, password_ext) =
+                if usr_req.is_external && usr_req.password.is_empty() {
+                    Default::default()
+                } else {
+                    let salt = ider::ksuid();
+                    let password = get_hash(&usr_req.password, &salt);
+                    let ext = get_hash(&usr_req.password, &config::get_ext_auth_salt());
+                    (password, salt, ext)
+                };
             let token = generate_random_string(16);
             let token_for_response = token.clone();
             let rum_token = format!("rum{}", generate_random_string(16));
@@ -230,7 +259,10 @@ pub async fn post_user(
                 password_ext,
             );
 
-            // Save the user in the database
+            // The insert keeps a row that already exists, so an SSO account gains the membership.
+            let existing_sso = db::user::get_user_by_email(&usr_req.email)
+                .await
+                .is_some_and(|user| user.is_external);
             if db::user::add(&user).await.is_err() {
                 return Ok(MetaHttpResponse::internal_error("Failed to save user"));
             }
@@ -275,6 +307,8 @@ pub async fn post_user(
                     token: token_for_response,
                     user: usr_req.email.clone(),
                 }))
+            } else if existing_sso {
+                Ok(existing_sso_account_added())
             } else {
                 Ok(MetaHttpResponse::ok("User saved successfully"))
             }
@@ -286,7 +320,8 @@ pub async fn post_user(
     }
 }
 
-pub async fn create_new_user(mut db_user: DBUser) -> Result<(), anyhow::Error> {
+/// `id` fixes the new row's id; SSO sign-ups only.
+pub async fn create_new_user(mut db_user: DBUser, id: Option<String>) -> Result<(), anyhow::Error> {
     if db_user.password.is_empty() {
         let salt = ider::ksuid();
         let generated_pass = generate_random_string(8);
@@ -304,7 +339,9 @@ pub async fn create_new_user(mut db_user: DBUser) -> Result<(), anyhow::Error> {
             org.rum_token = Some(rum_token);
         };
     }
-    db::user::add(&db_user).await?;
+    // SSO provisioning is the only caller: a row that appeared after its check must not gain
+    // memberships.
+    db::user::add_new(&db_user, id).await?;
     Ok(())
 }
 
@@ -758,7 +795,7 @@ pub async fn add_admin_to_org(org_id: &str, user_email: &str) -> Result<(), anyh
             if get_openfga_config().enabled {
                 let mut tuples = vec![];
                 get_add_user_to_org_tuples(org_id, user_email, &role.to_string(), &mut tuples);
-                match update_tuples(tuples, vec![]).await {
+                match grant_membership(move || update_tuples(tuples, vec![])).await {
                     Ok(_) => {
                         log::info!("User added to org successfully in openfga");
                     }
@@ -866,12 +903,19 @@ pub async fn add_user_to_org(
                 if get_openfga_config().enabled {
                     let mut tuples = vec![];
                     get_add_user_to_org_tuples(org_id, email, &base_role.to_string(), &mut tuples);
+                    let membership_only = role.custom_role.is_none();
                     if let Some(custom_roles) = role.custom_role {
                         custom_roles.iter().for_each(|crole| {
                             tuples.push(get_user_crole_tuple(org_id, crole, email));
                         });
                     }
-                    match update_tuples(tuples, vec![]).await {
+                    let write = move || update_tuples(tuples, vec![]);
+                    let written = if membership_only {
+                        grant_membership(write).await
+                    } else {
+                        run_or_defer(write).await
+                    };
+                    match written {
                         Ok(_) => {
                             log::info!("User added to org successfully in openfga");
                         }
@@ -881,7 +925,13 @@ pub async fn add_user_to_org(
                     }
                 }
             }
-            Ok(MetaHttpResponse::ok("User added to org successfully"))
+            if existing_user.user_type.is_external() {
+                Ok(existing_sso_account_added())
+            } else {
+                Ok(MetaHttpResponse::ok(
+                    "User added to organization successfully",
+                ))
+            }
         } else {
             Ok(MetaHttpResponse::forbidden("Not Allowed"))
         }
@@ -895,6 +945,29 @@ pub async fn add_user_to_org(
         )
             .into_response())
     }
+}
+
+/// Sets an SSO user's role in `membership`, read from its row, to the one its IdP sent; only
+/// inside an SSO sign-in's guarded provisioning, so it applies only while the row is external.
+pub async fn set_sso_org_role(
+    email: &str,
+    membership: &UserOrg,
+    role: UserRole,
+) -> Result<(), anyhow::Error> {
+    if role == UserRole::Root {
+        anyhow::bail!("SSO never grants root");
+    }
+    if !infra::table::sso_write_guard::is_held(email) {
+        anyhow::bail!("{email} is not being provisioned by an SSO sign-in");
+    }
+    db::org_users::update(
+        &membership.name,
+        email,
+        role,
+        &membership.token,
+        membership.rum_token.clone(),
+    )
+    .await
 }
 
 pub async fn get_user(org_id: Option<&str>, name: &str) -> Option<User> {
@@ -1147,6 +1220,24 @@ pub async fn remove_user_from_org(
     initiator_id: &str,
     target: RemovalTarget,
 ) -> Result<Response, Error> {
+    remove_user_from_org_with(
+        org_id,
+        email_id,
+        initiator_id,
+        target,
+        LastMembership::DeletesUser,
+    )
+    .await
+}
+
+/// As [`remove_user_from_org`]; `last` says whether a last membership takes the users row with it.
+pub async fn remove_user_from_org_with(
+    org_id: &str,
+    email_id: &str,
+    initiator_id: &str,
+    target: RemovalTarget,
+    last: LastMembership,
+) -> Result<Response, Error> {
     let initiating_user = if is_root_user(initiator_id) {
         ROOT_USER.get("root").unwrap().to_owned()
     } else {
@@ -1222,12 +1313,14 @@ pub async fn remove_user_from_org(
         return Ok(resp);
     }
 
-    let removal =
-        if user.organizations.len() == 1 && is_sole_membership(&membership, email_id).await {
-            remove_user_with_last_membership(&user, &membership, user_id.as_deref()).await
-        } else {
-            remove_one_membership(&user, &membership).await
-        };
+    let removal = if last == LastMembership::DeletesUser
+        && user.organizations.len() == 1
+        && is_sole_membership(&membership, email_id).await
+    {
+        remove_user_with_last_membership(&user, &membership, user_id.as_deref()).await
+    } else {
+        remove_one_membership(&user, &membership).await
+    };
     if let Some(resp) = removal {
         return Ok(resp);
     }
@@ -1514,7 +1607,7 @@ async fn remove_user_with_last_membership(
     if membership.role.eq(&UserRole::ServiceAccount) && user.is_external {
         return Some(MetaHttpResponse::forbidden("Not Allowed"));
     }
-    let deleted = db::user::delete(&user.email).await;
+    let deleted = remove_with_tuples(user, membership, db::user::delete(&user.email)).await;
     // The user row went with the last org; their chats must not outlive it.
     if deleted.is_ok() {
         delete_ai_chats(std::slice::from_ref(&membership.name), &user.email, user_id).await;
@@ -1522,27 +1615,6 @@ async fn remove_user_with_last_membership(
     if let Err(e) = deleted.and_then(|d| d.notified) {
         log::error!("error deleting user from db : {e}");
         return Some(MetaHttpResponse::internal_error(e.to_string()));
-    }
-    #[cfg(feature = "enterprise")]
-    if get_openfga_config().enabled {
-        let fga_role = fga_member_role(&membership.role);
-        log::debug!("delete user single org, role: {fga_role}");
-        if let Err(e) = o2_openfga::authorizer::authz::delete_user_from_org(
-            &membership.name,
-            &user.email,
-            &fga_role,
-        )
-        .await
-        {
-            log::error!(
-                "error deleting openfga tuples of {} in {} : {e}",
-                user.email,
-                membership.name
-            );
-        }
-        if membership.role.eq(&UserRole::ServiceAccount) {
-            delete_service_account_from_org(&membership.name, &user.email).await;
-        }
     }
     None
 }
@@ -1557,7 +1629,8 @@ async fn remove_one_membership(user: &DBUser, membership: &UserOrg) -> Option<Re
     {
         return Some(MetaHttpResponse::forbidden("Not Allowed"));
     }
-    if let Err(e) = db::org_users::remove(&membership.name, &user.email).await {
+    let removal = db::org_users::remove(&membership.name, &user.email);
+    if let Err(e) = remove_with_tuples(user, membership, removal).await {
         log::error!(
             "error deleting user {} from {} : {e}",
             user.email,
@@ -1565,28 +1638,91 @@ async fn remove_one_membership(user: &DBUser, membership: &UserOrg) -> Option<Re
         );
         return Some(MetaHttpResponse::internal_error(e.to_string()));
     }
+    None
+}
+
+/// Runs `removal` of `membership` and drops its OpenFGA tuples; inside an SSO sign-in they go in
+/// the removal's transaction, so they never outlive that account into a replacement.
+async fn remove_with_tuples<T>(
+    user: &DBUser,
+    membership: &UserOrg,
+    removal: impl std::future::Future<Output = Result<T, anyhow::Error>>,
+) -> Result<T, anyhow::Error> {
     #[cfg(feature = "enterprise")]
     if get_openfga_config().enabled {
-        let fga_role = fga_member_role(&membership.role);
-        log::debug!("user_fga_role, multi org: {fga_role}");
-        if let Err(e) = o2_openfga::authorizer::authz::delete_user_from_org(
-            &membership.name,
-            &user.email,
-            &fga_role,
-        )
-        .await
-        {
-            log::error!(
-                "error deleting openfga tuples of {} in {} : {e}",
-                user.email,
-                membership.name
-            );
+        use infra::table::sso_write_guard;
+
+        if sso_write_guard::is_held(&user.email) {
+            let revoke = membership_revocation(user, membership, true);
+            return sso_write_guard::revoke_before_commit(
+                Box::new(move || Box::pin(revoke)),
+                removal,
+            )
+            .await;
         }
-        if membership.role.eq(&UserRole::ServiceAccount) {
-            delete_service_account_from_org(&membership.name, &user.email).await;
+        let removed = removal.await;
+        // A removal can fail after its delete committed, in a notification; only a read that
+        // finds the row gone revokes, so an unsure outcome keeps the access the DB may still grant.
+        let gone = match &removed {
+            Ok(_) => true,
+            Err(_) => {
+                match infra::table::org_users::get_optional_primary(&membership.name, &user.email)
+                    .await
+                {
+                    Ok(row) => row.is_none(),
+                    Err(e) => {
+                        log::error!(
+                            "error re-reading {} in {} after a failed removal, keeping its tuples: {e}",
+                            user.email,
+                            membership.name
+                        );
+                        false
+                    }
+                }
+            }
+        };
+        if gone && let Err(e) = membership_revocation(user, membership, false).await {
+            log::error!("{e}");
         }
+        return removed;
     }
-    None
+    #[cfg(not(feature = "enterprise"))]
+    let _ = (user, membership);
+    removal.await
+}
+
+/// Deletes a removed membership's OpenFGA tuples; `retryable` deletes nothing on a failed read,
+/// for a removal that rolls back when it fails.
+#[cfg(feature = "enterprise")]
+fn membership_revocation(
+    user: &DBUser,
+    membership: &UserOrg,
+    retryable: bool,
+) -> impl std::future::Future<Output = Result<(), anyhow::Error>> + Send + 'static {
+    let (org_id, email, role) = (
+        membership.name.clone(),
+        user.email.clone(),
+        membership.role.clone(),
+    );
+    async move {
+        let fga_role = fga_member_role(&role);
+        log::debug!("delete user from org {org_id}, role: {fga_role}");
+        let deleted = if retryable {
+            o2_openfga::authorizer::authz::delete_user_from_org_retryable(
+                &org_id, &email, &fga_role,
+            )
+            .await
+        } else {
+            o2_openfga::authorizer::authz::delete_user_from_org(&org_id, &email, &fga_role).await
+        };
+        let deleted = deleted.map_err(|e| {
+            anyhow::anyhow!("error deleting openfga tuples of {email} in {org_id} : {e}")
+        });
+        if role.eq(&UserRole::ServiceAccount) {
+            delete_service_account_from_org(&org_id, &email).await;
+        }
+        deleted
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -1914,25 +2050,86 @@ mod tests {
     #[tokio::test]
     async fn test_post_user() {
         let _guard = set_up().await;
-
-        let resp = post_user(
-            "dummy",
-            UserRequest {
-                email: "user@zo.dev".to_string(),
-                password: "Pass#1234567890".to_string(),
-                role: common::meta::user::UserOrgRole {
-                    base_role: UserRole::Admin,
-                    custom_role: None,
-                },
-                first_name: "user".to_owned(),
+        for email in ["sso@zo.dev", "sso2@zo.dev"] {
+            infra::table::users::add(infra::table::users::UserRecord {
+                email: email.to_string(),
+                password: String::new(),
+                salt: String::new(),
+                first_name: "sso".to_owned(),
                 last_name: "".to_owned(),
-                is_external: false,
-                token: None,
-            },
-            "admin@zo.dev",
-        )
-        .await;
-        assert!(resp.is_ok());
+                password_ext: None,
+                user_type: UserType::External,
+                is_root: false,
+                created_at: 0,
+                updated_at: 0,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
+            })
+            .await
+            .unwrap();
+        }
+        let role = || common::meta::user::UserOrgRole {
+            base_role: UserRole::Admin,
+            custom_role: None,
+        };
+
+        // (email, added as an existing user, message, existing SSO account, signs in with SSO)
+        for (email, existing, message, existing_sso, sso) in [
+            ("user@zo.dev", false, "User saved successfully", None, false),
+            (
+                "SSO@zo.dev",
+                false,
+                EXISTING_SSO_ACCOUNT_ADDED,
+                Some(true),
+                false,
+            ),
+            (
+                "sso2@zo.dev",
+                true,
+                EXISTING_SSO_ACCOUNT_ADDED,
+                Some(true),
+                false,
+            ),
+            (
+                "new-sso@zo.dev",
+                false,
+                "User saved successfully",
+                None,
+                true,
+            ),
+        ] {
+            let resp = if existing {
+                add_user_to_org("dummy", email, role(), "admin@zo.dev").await
+            } else {
+                let request = UserRequest {
+                    email: email.to_string(),
+                    password: if sso { "" } else { "Pass#1234567890" }.to_string(),
+                    role: role(),
+                    first_name: "user".to_owned(),
+                    last_name: "".to_owned(),
+                    is_external: sso,
+                    token: None,
+                };
+                post_user("dummy", request, "admin@zo.dev").await
+            }
+            .unwrap();
+            assert_eq!(resp.status(), 200, "{email}");
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["message"], message, "{email}");
+            assert_eq!(
+                body["existing_sso_account"].as_bool(),
+                existing_sso,
+                "{email}"
+            );
+            let row = infra::table::users::get(email).await.unwrap();
+            assert_eq!(row.user_type.is_external(), sso || existing_sso.is_some());
+            assert_eq!(row.password.is_empty(), sso || existing_sso.is_some());
+        }
     }
 
     #[tokio::test]
@@ -2030,7 +2227,7 @@ mod tests {
             }],
         };
 
-        let result = create_new_user(db_user).await;
+        let result = create_new_user(db_user, None).await;
         if let Err(e) = &result {
             println!("Error creating user: {e:?}");
         }
@@ -2054,7 +2251,7 @@ mod tests {
             }],
         };
 
-        let result = create_new_user(db_user2).await;
+        let result = create_new_user(db_user2, None).await;
         assert!(result.is_ok());
     }
 
@@ -2093,7 +2290,7 @@ mod tests {
                 role: UserRole::User,
             }],
         };
-        create_new_user(user).await.unwrap();
+        create_new_user(user, None).await.unwrap();
         for org in ["dummy", "other"] {
             infra_table::query_history::record(infra_table::query_history::NewRun {
                 org_id: org,
@@ -2378,7 +2575,7 @@ mod tests {
                 })
                 .collect(),
         };
-        create_new_user(user).await.unwrap();
+        create_new_user(user, None).await.unwrap();
     }
 
     async fn membership_orgs(email: &str) -> Vec<String> {
@@ -2971,22 +3168,25 @@ mod tests {
         organization::check_and_create_org_without_ofga(org)
             .await
             .unwrap();
-        create_new_user(DBUser {
-            email: "joiner@example.com".to_string(),
-            password: String::new(),
-            salt: String::new(),
-            first_name: "Joiner".to_string(),
-            last_name: String::new(),
-            password_ext: None,
-            is_external: false,
-            organizations: vec![UserOrg {
-                name: "dummy".to_string(),
-                org_name: "dummy".to_string(),
-                token: String::new(),
-                rum_token: None,
-                role: UserRole::User,
-            }],
-        })
+        create_new_user(
+            DBUser {
+                email: "joiner@example.com".to_string(),
+                password: String::new(),
+                salt: String::new(),
+                first_name: "Joiner".to_string(),
+                last_name: String::new(),
+                password_ext: None,
+                is_external: false,
+                organizations: vec![UserOrg {
+                    name: "dummy".to_string(),
+                    org_name: "dummy".to_string(),
+                    token: String::new(),
+                    rum_token: None,
+                    role: UserRole::User,
+                }],
+            },
+            None,
+        )
         .await
         .unwrap();
         let mut admin = ORG_USERS.get("dummy/admin@zo.dev").unwrap().clone();

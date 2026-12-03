@@ -45,7 +45,7 @@ use o2_enterprise::enterprise::{
 use o2_openfga::meta::route_permissions::{ResolvedRoute, resolve_permission};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{AuthExtractor, UserEmail, extract_auth_str_from_headers, is_ofga_object_visible},
+    auth::{AuthExtractor, UserEmail, forwardable_auth_from_headers, is_ofga_object_visible},
     autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections},
 };
 use serde::Serialize;
@@ -611,7 +611,7 @@ pub async fn get_capabilities(
     let permissions = evaluate(&org_id, |route| route_allowed(&org_id, &user_id, route)).await;
     // Used only without an internal secret, and only for a member o2-ai should accept.
     let discover_auth = if permissions.chat {
-        Some(extract_auth_str_from_headers(&headers).await)
+        Some(forwardable_auth_from_headers(&headers).await)
     } else {
         None
     };
@@ -687,7 +687,7 @@ pub async fn test_capabilities(
         .retry_after(Some(wait.as_secs().max(1)))
         .into_response();
     }
-    let auth = extract_auth_str_from_headers(&headers).await;
+    let auth = forwardable_auth_from_headers(&headers).await;
     let started = Instant::now();
     let checked = check_agent(&org_id, Some(&auth)).await;
     HEALTH.lock().unwrap().record(Instant::now(), &checked);

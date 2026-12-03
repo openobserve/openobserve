@@ -60,7 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :class="[
             'h-auto! min-h-8 min-w-0 flex-1 justify-start! px-0! py-1.5 ps-3! pe-2! text-start max-md:min-h-11 pointer-coarse:min-h-11',
             'hover:bg-transparent! active:bg-transparent!',
-            actions.length && (canPin ? RESERVE_CLASS.pin : RESERVE_CLASS.menu),
+            actions.length && !showTime && (canPin ? RESERVE_CLASS.pin : RESERVE_CLASS.menu),
           ]"
           data-test="assistant-history-row"
           :aria-disabled="org ? 'true' : undefined"
@@ -160,6 +160,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 aria-hidden="true"
                 data-test="assistant-history-row-pinned"
               />
+              <OText
+                v-if="showTime"
+                variant="meta"
+                as="time"
+                nowrap
+                :datetime="timeIso"
+                :class="[
+                  'shrink-0 text-end tabular-nums',
+                  actions.length && (canPin ? TIME_SLOT_CLASS.pin : TIME_SLOT_CLASS.menu),
+                  actions.length && TRAIL_HIDE_CLASS,
+                ]"
+                data-test="assistant-history-row-time"
+                ><span class="sr-only">, </span>{{ timeText }}</OText
+              >
             </template>
           </span>
         </OButton>
@@ -330,6 +344,8 @@ const RESERVE_CLASS = {
   pin: "md:pointer-fine:group-hover/row:pe-14! md:pointer-fine:group-focus-within/row:pe-14! md:pointer-fine:group-data-[current]/row:pe-14! md:pointer-fine:group-data-[menu-open]/row:pe-14!",
   menu: "md:pointer-fine:group-hover/row:pe-8! md:pointer-fine:group-focus-within/row:pe-8! md:pointer-fine:group-data-[current]/row:pe-8! md:pointer-fine:group-data-[menu-open]/row:pe-8!",
 };
+// The time holds the width the overlaid controls need, so the title never moves when they replace it.
+const TIME_SLOT_CLASS = { pin: "md:pointer-fine:min-w-12", menu: "md:pointer-fine:min-w-6" };
 // The status light and draft tag give way to the actions, which sit over the row's end.
 const TRAIL_HIDE_CLASS =
   "group-hover/row:invisible group-focus-within/row:invisible group-data-[current]/row:invisible group-data-[menu-open]/row:invisible max-md:visible! pointer-coarse:visible!";
@@ -356,6 +372,7 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import ODropdownSub from "@/lib/overlay/Dropdown/ODropdownSub.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { formatOrgListTime } from "@/utils/formatters";
 
 import {
   chatMenuActions,
@@ -427,6 +444,12 @@ const streaming = computed(() => status.value === "answering" && !props.pending)
 const signal = computed<AssistantSignal | null>(() =>
   status.value ? (STATUS_SIGNALS[status.value] ?? null) : null,
 );
+const timeAt = computed(() => props.row.lastTurnEndedAt || props.row.updatedAt);
+const showTime = computed(() => !props.pending && timeAt.value > 0);
+const timeText = computed(() =>
+  formatOrgListTime(timeAt.value, { timeZone: props.timezone, now: props.now }),
+);
+const timeIso = computed(() => (timeAt.value > 0 ? new Date(timeAt.value).toISOString() : ""));
 const pendingText = computed(() =>
   props.pending ? t(`assistant.history.pending.${props.pending}`) : undefined,
 );

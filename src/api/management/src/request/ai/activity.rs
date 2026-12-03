@@ -35,7 +35,7 @@ use infra::table::{
 };
 use o2_enterprise::enterprise::ai::chat::registry;
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::{UserEmail, extract_auth_str_from_headers};
+use openobserve_core::auth::{UserEmail, forwardable_auth_from_headers};
 use openobserve_mcp::{
     approval,
     ledger::{
@@ -339,7 +339,7 @@ pub async fn undo_action(
             return error::history_unavailable("The undo could not start; please retry");
         }
     }
-    let auth = extract_auth_str_from_headers(&headers).await;
+    let auth = forwardable_auth_from_headers(&headers).await;
     // Once claimed, the undo runs to its end even if the caller hangs up.
     detached(async move {
         let target = UndoTarget {

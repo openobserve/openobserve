@@ -96,9 +96,11 @@ pub mod service_identity;
 pub mod service_streams;
 pub mod service_versions;
 pub mod short_url;
+pub mod sign_in_methods;
 pub mod slack;
 pub mod slos;
 pub mod sourcemaps;
+pub mod sso_bindings;
 pub mod starter_packs;
 pub mod status;
 pub mod status_pages;
@@ -119,6 +121,7 @@ use openobserve_api_common::request::{BulkDeleteRequest, BulkDeleteResponse};
 use {
     axum::http::{HeaderMap, StatusCode, header},
     o2_enterprise::enterprise::common::auditor::AuditMessage,
+    openobserve_api_common::auth::sso_identity::{SSO_EMAIL_DOMAIN_NOT_ACCEPTED, SsoRefusal},
 };
 
 #[cfg(feature = "enterprise")]
@@ -177,7 +180,7 @@ impl fmt::Display for OutboundOutcome {
 }
 
 #[cfg(feature = "enterprise")]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LoginFailure {
     InvalidCredentials,
     AccountLocked,
@@ -188,6 +191,10 @@ pub(super) enum LoginFailure {
     TokenExchangeFailed,
     TokenValidationFailed,
     LoginPolicyDenied,
+    SessionStoreFailed,
+    SsoIdentityRefused(SsoRefusal),
+    /// A send limit held back the emailed code this sign-in needed.
+    RateLimited,
 }
 
 #[cfg(feature = "enterprise")]
@@ -208,11 +215,24 @@ impl LoginFailure {
             Self::TokenExchangeFailed => "token_exchange_failed",
             Self::TokenValidationFailed => "token_validation_failed",
             Self::LoginPolicyDenied => "login_policy_denied",
+            Self::SessionStoreFailed => "session_store_failed",
+            Self::RateLimited => "rate_limited",
+            Self::SsoIdentityRefused(refusal) => refusal.audit_reason(),
         };
         message._timestamp = timestamp;
         message.response_meta.http_response_code = status.as_u16();
         message.response_meta.error_msg = Some(reason.to_string());
         message
+    }
+
+    /// The `sso_error` page that names this refused SSO sign-in; `None` keeps the generic page.
+    fn named_page(self) -> Option<&'static str> {
+        match self {
+            // The allowlist is a rule about the domain, so naming it reveals no account.
+            Self::LoginPolicyDenied => Some(SSO_EMAIL_DOMAIN_NOT_ACCEPTED),
+            Self::SsoIdentityRefused(refusal) => refusal.named_page(),
+            _ => None,
+        }
     }
 }
 

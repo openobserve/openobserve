@@ -183,7 +183,7 @@ const BACKGROUND_EXTENDS: u32 = 3;
 const CHECKABLE_STREAM_TYPES: [&str; 3] = ["logs", "metrics", "traces"];
 const DEFAULT_STREAM_TYPE: &str = "logs";
 // Steps that read no stream data; every other step is checked against the streams it names.
-const STREAMLESS_TOOLS: [&str; 18] = [
+const STREAMLESS_TOOLS: [&str; 21] = [
     "StreamList",
     "ListAlerts",
     "ListDashboards",
@@ -202,6 +202,9 @@ const STREAMLESS_TOOLS: [&str; 18] = [
     "ListGroups",
     "testFunction",
     "create_navigation",
+    "DeleteDashboard",
+    "MoveDashboard",
+    "MoveDashboards",
 ];
 // Streamless steps that list nothing; every other one lists objects no stream check covers.
 const UNLISTED_STREAMLESS_TOOLS: [&str; 2] = ["testFunction", "create_navigation"];
@@ -2578,7 +2581,27 @@ fn tool_description(tool: &str) -> String {
     TOOL_DESCRIPTIONS
         .iter()
         .find(|(name, _)| *name == tool)
-        .map_or_else(|| format!("Executing {tool}"), |(_, d)| d.to_string())
+        .map_or_else(
+            || {
+                // A malformed call can carry markup or free text as its name; never show it.
+                if is_plain_tool_name(tool) {
+                    format!("Executing {tool}")
+                } else {
+                    "Running a tool".to_string()
+                }
+            },
+            |(_, d)| d.to_string(),
+        )
+}
+
+// A toolset call is shown as "toolset · tool"; each side must still be a plain name.
+fn is_plain_tool_name(tool: &str) -> bool {
+    tool.split(" · ").all(|part| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    })
 }
 
 fn generated_title(title: &Value) -> Option<String> {
@@ -6676,6 +6699,20 @@ mod tests {
         assert!(!steps.iter().any(|(id, _)| id.starts_with('l')));
     }
 
+    #[test]
+    fn dashboard_deletes_and_moves_are_streamless_but_other_unplaced_reads_stay_so() {
+        let turns = vec![json!({"frames": [
+            {"type": "tool_call", "tool": "DeleteDashboard", "call_id": "d3", "context": {"dashboard_id": "x"}},
+            {"type": "tool_call", "tool": "MoveDashboard", "call_id": "d4"},
+            {"type": "tool_call", "tool": "MoveDashboards", "call_id": "d5"},
+            {"type": "tool_call", "tool": "PrometheusLabelValues", "call_id": "p1", "context": {"match[]": "x"}},
+            {"type": "tool_call", "tool": "DowntimeValues", "call_id": "p2", "context": {"request_body": {}}},
+            {"type": "tool_call", "tool": "GetDashboard", "call_id": "p3"},
+        ]})];
+        let ids: Vec<String> = step_streams(&turns).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, ["p1", "p2", "p3"]);
+    }
+
     /// A stored session's events with `answer` as its last assistant text.
     fn session_answering(answer: &str, agent: &str, error: Value) -> Vec<DurableEvent> {
         let (events, _) = load("findings.json");
@@ -7168,5 +7205,25 @@ mod tests {
             (&result["success"], &result["message"]),
             (&json!(false), &json!(refused))
         );
+    }
+
+    #[test]
+    fn tool_description_never_echoes_a_malformed_tool_name() {
+        for bad in [
+            "style>",
+            "<style>x",
+            "a b",
+            "",
+            "tool\nname",
+            "x;y",
+            "a · ",
+            " · b",
+        ] {
+            let label = tool_description(bad);
+            assert_eq!(label, "Running a tool", "{bad:?}");
+        }
+        for ok in ["GetDestination", "mcp.server-tool_1", "infra · search_logs"] {
+            assert_eq!(tool_description(ok), format!("Executing {ok}"));
+        }
     }
 }

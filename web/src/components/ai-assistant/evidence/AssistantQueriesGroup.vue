@@ -56,6 +56,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OText>
       <ul class="flex min-w-0 flex-col">
         <li v-for="row in rows" :key="row.step.callId" class="min-w-0">
+          <OText
+            v-for="(line, index) in narrationFor(row.step.callId, row.folded)"
+            :key="index"
+            variant="meta"
+            wrap
+            as="p"
+            class="py-1 break-words whitespace-pre-line"
+            data-test="assistant-queries-narration"
+          >
+            {{ line }}
+          </OText>
           <OCollapsible
             v-if="expandable(row.step)"
             :model-value="expanded.includes(row.step.callId)"
@@ -213,6 +224,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import { narrationOf, rowNarration } from "@/composables/assistant/pure";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ChatMessage } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -288,6 +300,7 @@ const chat = computed(() => {
 });
 const steps = computed(() => stepsOf(props.message, props.turn?.org ?? "", chat.value));
 const queries = computed(() => queryCount(steps.value));
+const narration = computed(() => narrationOf(props.message.contentBlocks ?? []).byStep);
 
 // The line counts the rows it opens to; it says queries only when every row is one.
 const lineText = computed<I18nText>(() => {
@@ -383,6 +396,10 @@ function plainRow(step: StepFacts, n: number): StepRow {
         ? t("assistant.steps.rows", { count: formatCount(step.rows) }, step.rows)
         : null,
   };
+}
+
+function narrationFor(callId: string, folded: string[]): I18nText[] {
+  return rowNarration(narration.value, [callId, ...folded]).map((text) => raw(text));
 }
 
 function expandable(step: StepFacts): boolean {

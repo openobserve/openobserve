@@ -1186,8 +1186,6 @@ pub struct SearchQuery {
     pub uses_zo_fn: bool,
     #[prost(string, tag = "13")]
     pub query_fn: ::prost::alloc::string::String,
-    #[prost(bool, tag = "14")]
-    pub skip_wal: bool,
     #[prost(int64, tag = "16")]
     pub histogram_interval: i64,
     #[prost(string, optional, tag = "17")]

@@ -417,6 +417,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :isAggregationEnabled="isAggregationEnabled"
                     :destinations="formData.destinations"
                     :recoveryDestinations="formData.recovery_destinations"
+                    :warningDestinations="formData.warning_destinations"
                     :formattedDestinations="getFormattedDestinations"
                     :destinationObjects="destinations"
                     :workflows="formData.workflows"
@@ -427,6 +428,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @update:promqlCondition="updatePromqlCondition"
                     @update:destinations="updateDestinations"
                     @update:recoveryDestinations="updateRecoveryDestinations"
+                    @update:warningDestinations="updateWarningDestinations"
                     @refresh:destinations="refreshDestinations"
                     @update:workflows="updateWorkflows"
                   />
