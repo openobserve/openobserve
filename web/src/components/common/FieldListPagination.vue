@@ -30,7 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :key="opt.value"
           :value="opt.value"
           size="sm"
-          class="size-6! shrink-0 gap-0! p-0!"
+          class="border-button-outline-border! bg-button-outline-bg! text-button-outline-text! data-[state=off]:hover:bg-button-outline-hover-bg! data-[state=on]:border-border-control! data-[state=on]:bg-selected-bg! size-6! shrink-0 gap-0! border! p-0! data-[state=on]:shadow-none!"
           :aria-label="opt.slot === 'all_fields_slot' ? t('search.allFieldsLabel') : undefined"
           :data-test="
             opt.slot === 'all_fields_slot'
@@ -85,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :key="opt.value"
           :value="opt.value"
           size="xs"
-          class="size-6! shrink-0 gap-0! p-0!"
+          class="border-button-outline-border! bg-button-outline-bg! text-button-outline-text! data-[state=off]:hover:bg-button-outline-hover-bg! data-[state=on]:border-border-control! data-[state=on]:bg-selected-bg! size-6! shrink-0 gap-0! border! p-0! data-[state=on]:shadow-none!"
           :aria-label="opt.slot === 'all_fields_slot' ? t('search.allFieldsLabel') : undefined"
           :data-test="
             opt.slot === 'all_fields_slot'
