@@ -218,6 +218,8 @@ export const defaultAlertValue: any = () => {
     // Off by default: a recovery is a new outbound message class, so it is opted into.
     notify_on_recovery: false,
     recovery_destinations: [],
+    // Empty = warning-level sends use `destinations`, same as every other level.
+    warning_destinations: [],
     // Seconds the condition must stay clear before recovering. 0 = immediately.
     keep_firing_for: 0,
     // Off by default: on, a still-firing alert sends nothing until its state changes.
@@ -1862,6 +1864,10 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     setF("recovery_destinations", destinations);
   };
 
+  const updateWarningDestinations = (destinations: any[]) => {
+    setF("warning_destinations", destinations);
+  };
+
   const updateWorkflows = (workflows: any[]) => {
     setF("workflows", workflows);
   };
@@ -2789,6 +2795,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       // Same guard: the full swap above drops any key the GET omitted, and an undefined list
       // would make the edit-save wipe the override.
       if (!Array.isArray(data.recovery_destinations)) data.recovery_destinations = [];
+      if (!Array.isArray(data.warning_destinations)) data.warning_destinations = [];
       // BE stores seconds; the form field displays minutes (mirrors the
       // frequency field's display unit). Falls back to 0 for any alert type
       // where the field is absent from the GET response (older cached
@@ -3533,6 +3540,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     refreshTemplates,
     updateDestinations,
     updateRecoveryDestinations,
+    updateWarningDestinations,
     updateWorkflows,
     updateTab,
     handleGoToSqlEditor,

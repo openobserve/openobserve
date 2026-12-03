@@ -13775,6 +13775,8 @@
       "notifyOnRecoveryTemplateHint": "复用您模板的目标必须包含 {'{'}alert_status{'}'}，否则恢复消息会看起来像新的告警。",
       "recoveryDestinations": "恢复目标",
       "recoveryDestinationsTooltip": "留空则在告警触发的位置宣告恢复。在此选择目标可将恢复消息发送到其他地方。PagerDuty、Opsgenie 和 ServiceNow 仍会关闭其自身触发所创建的工单。",
+      "warningDestinations": "警告级别目标",
+      "warningDestinationsTooltip": "警告级别通知的发送目标。留空则所有级别均使用告警的主目标。严重级别通知始终使用主目标。",
       "recoveryResolvesIncident": "解决该事件",
       "recoveryClosesAlert": "关闭该告警",
       "recoveryChatMessage": "新的“已恢复”消息",
