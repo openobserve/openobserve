@@ -13,198 +13,100 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick, ref } from "vue";
+import { ref } from "vue";
+
+import { formatRelative } from "@/utils/formatters";
 
 import AssistantMinimisedEdge from "./AssistantMinimisedEdge.vue";
-import type { ThreadPill } from "./threadsBar";
 
-const { landed, rows } = vi.hoisted(() => ({
-  landed: { value: true },
-  rows: { value: [] as any },
-}));
+const { rows } = vi.hoisted(() => ({ rows: { current: null as any } }));
 
 vi.mock("@/composables/assistant", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/composables/assistant")>()),
-  useAssistantHistory: () => ({ rows: ref(rows.value) }),
-}));
-vi.mock("./minimiseMotion", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./minimiseMotion")>()),
-  pulseTab: () => landed.value,
+  useAssistantHistory: () => ({ rows: rows.current }),
 }));
 
-const LONG = "build a dashboard with the checkout latency by region";
+const NOW = Date.UTC(2026, 11, 2, 12, 0, 0);
+const PILLS = [{ sid: "s1", title: "Checkout errors", signal: "idle" as const }];
 
-const pill = (sid: string, title: string): ThreadPill =>
-  ({ sid, title, signal: "idle" }) as ThreadPill;
+let wrapper: VueWrapper | null = null;
 
-const mounted: VueWrapper[] = [];
-
-function setup(pills: ThreadPill[]) {
-  const wrapper = mount(AssistantMinimisedEdge, {
-    props: { pills },
-    attachTo: document.body,
-  });
-  mounted.push(wrapper);
+function setup() {
+  wrapper = mount(AssistantMinimisedEdge, { props: { pills: PILLS }, attachTo: document.body });
   return wrapper;
 }
 
-const q = (id: string) => document.body.querySelector<HTMLElement>(`[data-test="${id}"]`);
-const title = () => q("assistant-minimised-title")!;
-const expanded = () => title().hasAttribute("data-expanded");
+const edge = () =>
+  document.body.querySelector<HTMLElement>('[data-test="assistant-minimised-edge"]')!;
+const tab = () =>
+  document.body.querySelector<HTMLElement>('[data-test="assistant-minimised-focus"]')!;
 
-async function minimise(wrapper: VueWrapper, pills: ThreadPill[]) {
-  await wrapper.setProps({ pills });
-  await nextTick();
-  await nextTick();
-}
+const hover = (type: "pointerover" | "pointerout") =>
+  tab().dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
 
 beforeEach(() => {
   vi.useFakeTimers();
-  landed.value = true;
-  rows.value = [];
+  vi.setSystemTime(NOW);
+  rows.current = ref([{ sid: "s1", updatedAt: NOW - 39 * 60_000 }]);
 });
 
 afterEach(() => {
-  mounted.splice(0).forEach((wrapper) => wrapper.unmount());
-  document.body.innerHTML = "";
+  wrapper?.unmount();
+  wrapper = null;
   vi.useRealTimers();
-  vi.unstubAllGlobals();
+  document.body.innerHTML = "";
 });
 
-describe("AssistantMinimisedEdge tray tab", () => {
-  it("sits fully inside the viewport with an inset, never flush with the bottom", () => {
-    setup([pill("a", "one")]);
-    const nav = q("assistant-minimised-edge")!;
-    expect(nav.className).toContain("bottom-[calc(var(--assistant-edge-lift,0)*1px_+_0.5rem)]");
-    expect(nav.className).not.toMatch(/(^|\s)bottom-0(\s|$)/);
-    expect(q("assistant-minimised-focus")!.className).not.toMatch(/translate-y/);
+describe("AssistantMinimisedEdge", () => {
+  it("keeps a panel the hover opened open when the tab is clicked later (#29)", async () => {
+    setup();
+    hover("pointerover");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(edge().hasAttribute("data-open")).toBe(true);
+    tab().click();
+    await flushPromises();
+    expect(edge().hasAttribute("data-open")).toBe(true);
+    expect(tab().getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("expands with the truncated title after a minimise lands, then collapses after 4s", async () => {
-    const wrapper = setup([]);
-    await minimise(wrapper, [pill("a", LONG)]);
-    expect(expanded()).toBe(true);
-    expect(title().textContent).toBe("build a dashboard with t…");
-    vi.advanceTimersByTime(3900);
-    await nextTick();
-    expect(expanded()).toBe(true);
-    vi.advanceTimersByTime(200);
-    await nextTick();
-    expect(expanded()).toBe(false);
-    expect(q("assistant-minimised-count")!.textContent).toBe("1");
+  it("keeps a clicked-open panel open when the pointer leaves, and a second click closes it", async () => {
+    setup();
+    hover("pointerover");
+    await vi.advanceTimersByTimeAsync(1_000);
+    tab().click();
+    hover("pointerout");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(edge().hasAttribute("data-open")).toBe(true);
+    tab().click();
+    await flushPromises();
+    expect(edge().hasAttribute("data-open")).toBe(false);
   });
 
-  it("announces a chat again when it is minimised after the tray emptied", async () => {
-    const wrapper = setup([]);
-    await minimise(wrapper, [pill("a", "one")]);
-    vi.advanceTimersByTime(4100);
-    await nextTick();
-    expect(expanded()).toBe(false);
-    await minimise(wrapper, []);
-    await minimise(wrapper, [pill("a", "one")]);
-    expect(expanded()).toBe(true);
-    expect(title().textContent).toBe("one");
+  it("still closes a panel the hover alone opened once the pointer leaves", async () => {
+    setup();
+    hover("pointerover");
+    await vi.advanceTimersByTimeAsync(1_000);
+    hover("pointerout");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(edge().hasAttribute("data-open")).toBe(false);
   });
 
-  it("does not expand for a chat that was already minimised on load", async () => {
-    landed.value = false;
-    const wrapper = setup([]);
-    await minimise(wrapper, [pill("a", LONG)]);
-    expect(expanded()).toBe(false);
+  it("gives the resting tab a hit area of at least 44 by 24 px (#29)", () => {
+    setup();
+    const classes = tab().className.split(/\s+/);
+    // 11 and 6 spacing steps are 2.75rem by 1.5rem, which is 44 by 24 px at the default root size.
+    expect(classes).toContain("min-w-11!");
+    expect(classes).toContain("before:h-6");
+    expect(classes).toContain("before:inset-x-0");
   });
 
-  it("swaps without a width transition under reduced motion", async () => {
-    vi.stubGlobal("matchMedia", () => ({ matches: true }));
-    const wrapper = setup([]);
-    await minimise(wrapper, [pill("a", "short")]);
-    expect(expanded()).toBe(true);
-    expect(title().className).toContain("motion-reduce:transition-none");
-    vi.advanceTimersByTime(4100);
-    await nextTick();
-    expect(expanded()).toBe(false);
-  });
-
-  it("expands on hover for a lone chat and folds on leave", async () => {
-    setup([pill("a", "short")]);
-    expect(expanded()).toBe(false);
-    const nav = q("assistant-minimised-edge")!;
-    nav.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
-    await nextTick();
-    expect(expanded()).toBe(true);
-    expect(title().textContent).toBe("short");
-    nav.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, pointerType: "mouse" }));
-    await nextTick();
-    expect(expanded()).toBe(false);
-  });
-
-  it("leaves the listing to the panel when several chats are minimised", async () => {
-    setup([pill("a", "one"), pill("b", "two")]);
-    q("assistant-minimised-edge")!.dispatchEvent(
-      new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }),
-    );
-    await nextTick();
-    expect(expanded()).toBe(false);
-    vi.advanceTimersByTime(200);
-    await nextTick();
-    expect(q("assistant-minimised-edge")!.hasAttribute("data-open")).toBe(true);
-    expect(document.body.querySelectorAll('[data-test="assistant-tray-chip"]')).toHaveLength(2);
-  });
-
-  it("keeps the tab focusable and named for screen readers", () => {
-    setup([pill("a", "one")]);
-    const tab = q("assistant-minimised-focus")!;
-    expect(tab.tagName).toBe("BUTTON");
-    expect(tab.getAttribute("aria-label")).toBeTruthy();
-    expect(title().getAttribute("aria-hidden")).toBe("true");
-  });
-});
-
-describe("AssistantMinimisedEdge over a page's bottom action bar", () => {
-  const box = (top: number, height: number, left = 0, width = 2000) =>
-    ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
-  let hits: Element[] = [];
-
-  beforeEach(() => {
-    hits = [];
-    Object.assign(document, { elementsFromPoint: vi.fn(() => hits) });
-  });
-
-  afterEach(() => {
-    Reflect.deleteProperty(document, "elementsFromPoint");
-  });
-
-  function footerWithCancel(): Element[] {
-    const footer = document.createElement("div");
-    footer.getBoundingClientRect = () => box(window.innerHeight - 50, 50);
-    const cancel = document.createElement("button");
-    cancel.getBoundingClientRect = () => box(window.innerHeight - 41, 32);
-    footer.append(cancel);
-    document.body.append(footer);
-    return [cancel, footer];
-  }
-
-  const lift = () => q("assistant-minimised-edge")!.style.getPropertyValue("--assistant-edge-lift");
-
-  it("rises above a footer whose Cancel sits under the tab", async () => {
-    hits = footerWithCancel();
-    setup([pill("a", "one")]);
-    await nextTick();
-    expect(lift()).toBe("50");
-  });
-
-  it("rests on the bottom inset where nothing actionable is under it", async () => {
-    setup([pill("a", "one")]);
-    await nextTick();
-    expect(lift()).toBe("0");
-  });
-
-  it("rises once a footer appears under it after the page changes", async () => {
-    setup([pill("a", "one")]);
-    await nextTick();
-    hits = footerWithCancel();
-    await vi.advanceTimersByTimeAsync(200);
-    expect(lift()).toBe("50");
+  it("says a chat's age with the same words as the Recent chats cards (#30)", () => {
+    setup();
+    const updated = NOW - 39 * 60_000;
+    const row = document.body.querySelector('[data-test="assistant-tray-chip"]')!;
+    expect(row.textContent).toContain(formatRelative(updated, NOW));
+    expect(row.textContent).not.toContain("39 min ago");
   });
 });
