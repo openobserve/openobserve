@@ -247,9 +247,6 @@ pub struct Query {
     /// Base64-encoded VRL program applied to the result hits.
     #[serde(default)]
     pub query_fn: Option<String>,
-    /// Not read by the search path; skipping the WAL is controlled by `feature_query_skip_wal`.
-    #[serde(default)]
-    pub skip_wal: bool,
     /// Set with `streaming_id` by the streaming search endpoints; other callers leave both unset.
     #[serde(default)]
     pub streaming_output: bool,
@@ -283,7 +280,6 @@ impl Default for Query {
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: None,
-            skip_wal: false,
             streaming_output: false,
             streaming_id: None,
             histogram_interval: 0,
@@ -1045,7 +1041,6 @@ impl TryFrom<Query> for cluster_rpc::SearchQuery {
             track_total_hits: query.track_total_hits,
             uses_zo_fn: query.uses_zo_fn,
             query_fn: query.query_fn.unwrap_or_default(),
-            skip_wal: query.skip_wal,
             histogram_interval: query.histogram_interval,
             timezone: query.timezone,
         })
@@ -1382,8 +1377,6 @@ pub struct MultiStreamRequest {
     pub start_time: i64,
     pub end_time: i64,
     #[serde(default)]
-    pub sort_by: Option<String>,
-    #[serde(default)]
     pub quick_mode: bool,
     #[serde(default)]
     pub track_total_hits: bool,
@@ -1391,8 +1384,6 @@ pub struct MultiStreamRequest {
     pub uses_zo_fn: bool,
     #[serde(default)]
     pub query_fn: Option<String>,
-    #[serde(default)]
-    pub skip_wal: bool,
     /// Set to false to skip the inverted index for every query.
     #[serde(default = "default_use_index")]
     #[schema(default = true)]
@@ -1407,8 +1398,6 @@ pub struct MultiStreamRequest {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_event_context: Option<SearchEventContext>,
-    #[serde(default)]
-    pub index_type: String, // parquet(default) or fst
     #[serde(default)]
     pub per_query_response: bool,
 }
@@ -1476,7 +1465,6 @@ impl MultiStreamRequest {
                     track_total_hits: self.track_total_hits,
                     uses_zo_fn: self.uses_zo_fn,
                     query_fn,
-                    skip_wal: self.skip_wal,
                     ..Default::default()
                 },
                 regions: self.regions.clone(),
@@ -2286,7 +2274,6 @@ mod tests {
         assert!(!query.track_total_hits);
         assert!(!query.uses_zo_fn);
         assert!(query.query_fn.is_none());
-        assert!(!query.skip_wal);
         assert!(!query.streaming_output);
         assert!(query.streaming_id.is_none());
         assert_eq!(query.histogram_interval, 0);
@@ -2741,7 +2728,6 @@ mod tests {
             track_total_hits: true,
             uses_zo_fn: true,
             query_fn: Some("test_fn".to_string()),
-            skip_wal: true,
             histogram_interval: 3600,
             ..Default::default()
         };
@@ -2756,7 +2742,6 @@ mod tests {
         assert!(cluster_query.track_total_hits);
         assert!(cluster_query.uses_zo_fn);
         assert_eq!(cluster_query.query_fn, "test_fn");
-        assert!(cluster_query.skip_wal);
         assert_eq!(cluster_query.histogram_interval, 3600);
     }
 
@@ -2992,18 +2977,15 @@ mod tests {
             size: 25,
             start_time: 50,
             end_time: 250,
-            sort_by: Some("timestamp".to_string()),
             quick_mode: true,
             track_total_hits: true,
             uses_zo_fn: true,
             query_fn: Some("global_fn".to_string()),
-            skip_wal: true,
             use_index: false,
             regions: vec!["region1".to_string()],
             clusters: vec!["cluster1".to_string()],
             search_type: Some(SearchEventType::UI),
             search_event_context: Some(SearchEventContext::default()),
-            index_type: "parquet".to_string(),
             per_query_response: true,
         };
 
@@ -3021,7 +3003,6 @@ mod tests {
         assert!(first_req.query.quick_mode);
         assert!(first_req.query.track_total_hits);
         assert!(first_req.query.uses_zo_fn);
-        assert!(first_req.query.skip_wal);
         assert_eq!(first_req.encoding, RequestEncoding::Base64);
         assert_eq!(first_req.timeout, 30);
         assert_eq!(first_req.regions, vec!["region1".to_string()]);
@@ -3772,11 +3753,15 @@ mod tests {
     }
 
     #[test]
-    fn test_request_ignores_removed_sampling_fields() {
+    fn test_requests_ignore_removed_fields() {
         // Old clients and queued search-job payloads may still carry these.
-        let body = r#"{"query":{"sql":"SELECT * FROM t","start_time":0,"end_time":1,"sampling_ratio":0.5,"sampling_config":{"sampling_ratio":0.5}}}"#;
+        let body = r#"{"query":{"sql":"SELECT * FROM t","start_time":0,"end_time":1,"skip_wal":true,"sampling_ratio":0.5,"sampling_config":{"sampling_ratio":0.5}}}"#;
         let req: Request = serde_json::from_str(body).unwrap();
         assert_eq!(req.query.sql, "SELECT * FROM t");
+
+        let body = r#"{"sql":["SELECT * FROM t"],"start_time":0,"end_time":1,"skip_wal":true,"sort_by":"_timestamp","index_type":"fst"}"#;
+        let req: MultiStreamRequest = serde_json::from_str(body).unwrap();
+        assert_eq!(req.sql.len(), 1);
     }
 
     #[test]

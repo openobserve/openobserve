@@ -70,7 +70,6 @@ const SEARCH_REMOVED_FIELD_PATHS: &[&str] = &[
     "/properties/request_body/properties/query/properties/streaming_id",
     "/properties/request_body/properties/query/properties/streaming_output",
     "/properties/request_body/properties/query/properties/track_total_hits",
-    "/properties/request_body/properties/query/properties/skip_wal",
 ];
 
 const TOOLS_WITH_REMOVED_FIELD_PATHS: &[(&str, &[&str])] = &[
@@ -143,7 +142,7 @@ pub fn simplify_schema(tool_name: &str, mut schema: Value) -> Value {
     // Each path points directly to the field inside a `properties` object, e.g.:
     //   "/properties/is_ui_histogram"
     //   "/properties/request_body/properties/search_event_context"
-    //   "/properties/request_body/properties/query/properties/skip_wal"
+    //   "/properties/request_body/properties/query/properties/track_total_hits"
     if let Some(paths) = TOOLS_WITH_REMOVED_FIELD_PATHS
         .iter()
         .find(|(name, _)| *name == tool_name)
@@ -566,7 +565,7 @@ mod tests {
                             "properties": {
                                 "sql": {"type": "string"},
                                 "start_time": {"type": "integer"},
-                                "skip_wal": {"type": "boolean"},
+                                "track_total_hits": {"type": "boolean"},
                                 "streaming_id": {"type": "string"},
                                 "streaming_output": {"type": "boolean"},
                                 "quick_mode": {"type": "boolean"}
@@ -609,7 +608,12 @@ mod tests {
 
         // Query object fields must be gone
         let q = &simplified["properties"]["request_body"]["properties"]["query"]["properties"];
-        for field in &["skip_wal", "streaming_id", "streaming_output", "quick_mode"] {
+        for field in &[
+            "track_total_hits",
+            "streaming_id",
+            "streaming_output",
+            "quick_mode",
+        ] {
             assert!(
                 q.get(field).is_none(),
                 "{field} should be removed from query"
@@ -636,7 +640,7 @@ mod tests {
                             "type": "object",
                             "properties": {
                                 "sql": {"type": "string"},
-                                "skip_wal": {"type": "boolean"}
+                                "track_total_hits": {"type": "boolean"}
                             }
                         }
                     }
@@ -653,7 +657,7 @@ mod tests {
         );
         assert!(
             simplified["properties"]["request_body"]["properties"]["query"]["properties"]
-                .get("skip_wal")
+                .get("track_total_hits")
                 .is_none()
         );
         assert!(
