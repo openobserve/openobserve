@@ -67,10 +67,30 @@ describe("TracesSqlErrorState", () => {
   });
 
   it("offers Use last 1 hour for an out-of-memory error over a longer range", async () => {
-    const wrapper = mountState({ errorCode: 500, errorMsg: OOM_ERROR, rangeUs: 24 * ONE_HOUR_US });
+    const wrapper = mountState({
+      errorCode: 500,
+      errorMsg: OOM_ERROR,
+      rangeUs: 6 * 24 * ONE_HOUR_US,
+    });
     expect(wrapper.text()).toContain(i18n.global.t("traces.sqlMode.errors.outOfMemoryTitle"));
+    expect(wrapper.text()).toContain(i18n.global.t("traces.sqlMode.errors.outOfMemoryAdvice"));
     await card(wrapper, "last-hour").trigger("click");
     expect(wrapper.emitted("use-last-hour")).toHaveLength(1);
+  });
+
+  it("shows the memory card with its advice and no range action on one hour", () => {
+    const wrapper = mountState({ errorCode: 500, errorMsg: OOM_ERROR, rangeUs: ONE_HOUR_US });
+    expect(wrapper.text()).toContain(i18n.global.t("traces.sqlMode.errors.outOfMemoryTitle"));
+    expect(wrapper.text()).toContain("Select fewer fields, group by fewer columns");
+    expect(card(wrapper, "last-hour").exists()).toBe(false);
+  });
+
+  it("shows the memory card for a 200 function_error with no code", () => {
+    const wrapper = mountState({
+      errorCode: 0,
+      errorMsg: "Resources exhausted: Failed to allocate additional 1 GB",
+    });
+    expect(wrapper.text()).toContain(i18n.global.t("traces.sqlMode.errors.outOfMemoryTitle"));
   });
 
   it("says the stream name is missing for FROM where, with no card", () => {
