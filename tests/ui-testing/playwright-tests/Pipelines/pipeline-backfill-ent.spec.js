@@ -38,7 +38,6 @@ test.describe("Pipeline Backfill Jobs Tests", { tag: ['@all', '@pipelines', '@ba
   // Shared state: pipeline + backfill job created in beforeAll for data-dependent tests
   let testPipelineId = null;
   let testBackfillJobId = null;
-  let backfillDataAvailable = false;
 
   test.beforeAll(async ({ browser }) => {
     const orgId = process.env["ORGNAME"];
@@ -148,8 +147,7 @@ test.describe("Pipeline Backfill Jobs Tests", { tag: ['@all', '@pipelines', '@ba
       }, { orgId, payload: pipelinePayload });
 
       if (!createResult.ok) {
-        testLogger.warn(`Pipeline creation failed: ${createResult.status}`);
-        return;
+        throw new Error(`Pipeline creation failed: ${createResult.status} ${JSON.stringify(createResult.body)}`);
       }
 
       testLogger.info(`Pipeline create response: ${JSON.stringify(createResult.body)}`);
@@ -169,8 +167,7 @@ test.describe("Pipeline Backfill Jobs Tests", { tag: ['@all', '@pipelines', '@ba
       }
 
       if (!testPipelineId) {
-        testLogger.warn(`Could not resolve pipeline ID for "${pipelineName}" — backfill seeding skipped`);
-        return;
+        throw new Error(`Could not resolve pipeline ID for "${pipelineName}"`);
       }
 
       testLogger.info(`Created test pipeline: ${testPipelineId} (name: ${pipelineName})`);
@@ -196,15 +193,11 @@ test.describe("Pipeline Backfill Jobs Tests", { tag: ['@all', '@pipelines', '@ba
       }});
 
       if (!backfillResult.ok) {
-        testLogger.warn(`Backfill job creation failed: ${backfillResult.status} (enterprise-only API)`);
-        return;
+        throw new Error(`Backfill job creation failed: ${backfillResult.status} ${JSON.stringify(backfillResult.data)}`);
       }
 
       testBackfillJobId = backfillResult.data.job_id || backfillResult.data.id;
-      backfillDataAvailable = true;
       testLogger.info(`Created backfill job: ${testBackfillJobId}`);
-    } catch (error) {
-      testLogger.warn(`Backfill data seeding failed: ${error.message}`);
     } finally {
       await setupPage.close();
       await setupContext.close();
@@ -492,12 +485,9 @@ test.describe("Pipeline Backfill Jobs Tests", { tag: ['@all', '@pipelines', '@ba
     const isAnyTableVisible = await pageManager.pipelinesPage.isGenericTableVisible();
     expect(isTableVisible || isAnyTableVisible).toBe(true);
 
-    if (backfillDataAvailable) {
-      // We seeded a backfill job — table must have at least 1 row
-      const rowCount = await pageManager.pipelinesPage.getHistoryRowCount();
-      expect(rowCount).toBeGreaterThan(0);
-      testLogger.info(`Backfill data seeded — ${rowCount} job rows visible`);
-    }
+    const rowCount = await pageManager.pipelinesPage.getHistoryRowCount();
+    expect(rowCount).toBeGreaterThan(0);
+    testLogger.info(`Backfill data seeded — ${rowCount} job rows visible`);
 
     // Check for progress bars (present only on running/waiting jobs)
     const progressBarCount = await pageManager.pipelinesPage.getProgressBarCount();
@@ -532,13 +522,8 @@ test.describe("Pipeline Backfill Jobs Tests", { tag: ['@all', '@pipelines', '@ba
     const totalButtonCount = await pageManager.pipelinesPage.getTableButtonCount();
     const totalActions = actionCounts.pause + actionCounts.resume + actionCounts.cancel + totalButtonCount;
 
-    if (backfillDataAvailable) {
-      // We seeded a job — should have at least some action buttons or table buttons
-      expect(totalActions).toBeGreaterThan(0);
-      testLogger.info(`Backfill data seeded — ${totalActions} action buttons found`);
-    } else {
-      testLogger.info(`No seeded data — found ${totalActions} action buttons`);
-    }
+    expect(totalActions).toBeGreaterThan(0);
+    testLogger.info(`Backfill data seeded — ${totalActions} action buttons found`);
 
     testLogger.info('Test completed: Job action buttons check');
   });
@@ -575,14 +560,9 @@ test.describe("Pipeline Backfill Jobs Tests", { tag: ['@all', '@pipelines', '@ba
       }
     }
 
-    if (backfillDataAvailable) {
-      // We seeded a job — table must have rows with data
-      const rowCount = await pageManager.pipelinesPage.getHistoryRowCount();
-      expect(rowCount).toBeGreaterThan(0);
-      testLogger.info(`Backfill data seeded — ${rowCount} rows, ${totalStatusElements} status elements`);
-    } else {
-      testLogger.info(`No seeded data — found ${totalStatusElements} status elements`);
-    }
+    const rowCount = await pageManager.pipelinesPage.getHistoryRowCount();
+    expect(rowCount).toBeGreaterThan(0);
+    testLogger.info(`Backfill data seeded — ${rowCount} rows, ${totalStatusElements} status elements`);
 
     testLogger.info('Test completed: Job status display');
   });
@@ -604,22 +584,8 @@ test.describe("Pipeline Backfill Jobs Tests", { tag: ['@all', '@pipelines', '@ba
     // Get row count using POM
     const rowCount = await pageManager.pipelinesPage.getHistoryRowCount();
 
-    if (backfillDataAvailable) {
-      // We seeded a backfill job — table must NOT be empty
-      expect(rowCount).toBeGreaterThan(0);
-      testLogger.info(`Backfill data seeded — ${rowCount} rows visible (not empty)`);
-    } else if (rowCount === 0) {
-      // No seeded data and no jobs — verify empty state message
-      const isEmptyStateVisible = await pageManager.pipelinesPage.isEmptyBackfillMessageVisible();
-      expect(isEmptyStateVisible).toBe(true);
-      testLogger.info('Empty state message displayed correctly');
-    } else {
-      // Pre-existing jobs from other sources
-      const isTableVisible = await pageManager.pipelinesPage.isBackfillJobsTableVisible();
-      const isAnyTableVisible = await pageManager.pipelinesPage.isGenericTableVisible();
-      expect(isTableVisible || isAnyTableVisible).toBe(true);
-      testLogger.info(`Pre-existing backfill jobs: ${rowCount} records`);
-    }
+    expect(rowCount).toBeGreaterThan(0);
+    testLogger.info(`Backfill data seeded — ${rowCount} rows visible (not empty)`);
 
     testLogger.info('Test completed: Backfill jobs state check');
   });
@@ -643,11 +609,9 @@ test.describe("Pipeline Backfill Jobs Tests", { tag: ['@all', '@pipelines', '@ba
     const isAnyTableVisible = await pageManager.pipelinesPage.isGenericTableVisible();
     expect(isTableVisible || isAnyTableVisible).toBe(true);
 
-    if (backfillDataAvailable) {
-      const rowCount = await pageManager.pipelinesPage.getHistoryRowCount();
-      expect(rowCount).toBeGreaterThan(0);
-      testLogger.info(`Backfill data seeded — ${rowCount} job rows visible`);
-    }
+    const rowCount = await pageManager.pipelinesPage.getHistoryRowCount();
+    expect(rowCount).toBeGreaterThan(0);
+    testLogger.info(`Backfill data seeded — ${rowCount} job rows visible`);
 
     // Check for error indicator buttons using POM (only present on failed jobs)
     const errorCount = await pageManager.pipelinesPage.getErrorIndicatorCount();
