@@ -643,9 +643,6 @@
     background-position: -30% 0;
   }
 }
-:root:not(.dark) .ai-entry__label {
-  color: color-mix(in srgb, var(--color-assistant-spark-via) 65%, black);
-}
 @media (prefers-reduced-motion: reduce) {
   :root:not(.dark)
     :is([data-entry="ai-entry-header-ask"], [data-test="menu-link-ai-locked"])::after,
@@ -722,6 +719,11 @@
     var(--color-text-secondary) 24%,
     transparent
   );
+}
+/* The range box is a quick-entry field inside a popover, so its focus cue is a neutral edge, not the theme primary. */
+:root:not(.dark) [data-test="date-time-range-bar"] {
+  --color-input-border-focus: var(--color-border-control);
+  --color-input-focus-glow: color-mix(in srgb, var(--color-text-secondary) 18%, transparent);
 }
 /* The row fill stops 10px short of the panel's left edge, as it does on the right; the chevron then lines up with the group heading text. */
 :root .o-field-row {

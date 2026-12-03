@@ -19,9 +19,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div data-test="enrichment-tables-list-page" class="flex h-full min-h-0 flex-col">
     <OPageLayout :title="t('function.enrichmentTables')" icon="dataset" bleed>
-      <template #header-tabs>
-        <PipelineSectionTabs />
-      </template>
       <template #actions>
         <OButton
           data-test="enrichment-tables-add-btn"
@@ -504,7 +501,6 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
-import PipelineSectionTabs from "@/components/pipeline/PipelineSectionTabs.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
@@ -518,7 +514,6 @@ export default defineComponent({
   name: "EnrichmentTableList",
   components: {
     OPageLayout,
-    PipelineSectionTabs,
     AddEnrichmentTable,
     OEmptyState,
     ConfirmDialog,

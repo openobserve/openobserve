@@ -210,7 +210,7 @@ function toggleGroup(name: string) {
 // ── Group flyouts: hover intent, aim triangle and viewport fit shared with the classic rail ──
 const OPEN_DELAY = 120;
 const CLOSE_DELAY = 200;
-const FLYOUT_GAP = 6;
+const FLYOUT_GAP = -1;
 const VIEWPORT_MARGIN = 8;
 const navRef = ref<HTMLElement | null>(null);
 const flyoutRef = ref<HTMLElement | null>(null);
@@ -456,6 +456,7 @@ const headingId = (scope: string, group: string, s: ChildSection) =>
                 :expanded="collapsible ? undefined : expanded.has(row.entry.item.name)"
                 :aria-controls="collapsible ? undefined : `sidebar-children-${row.entry.item.name}`"
                 :flyout="collapsible"
+                :flyout-open="flyoutName === row.entry.item.name"
                 :aria-haspopup="collapsible ? 'menu' : undefined"
                 :data-test="`sidebar-item-${row.entry.item.name}`"
                 @toggle="toggleGroup(row.entry.item.name)"

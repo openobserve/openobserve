@@ -42,8 +42,7 @@ export const GATE_PREDICATES: Record<string, (c: NavGateContext) => boolean> = {
   serviceAccount: (c) => c.serviceAccount,
   rbac: (c) => (c.isEnterprise || c.isCloud) && c.rbac,
   rbacMeta: (c) => (c.isEnterprise || c.isCloud) && c.rbac && c.isMeta,
-  // Pipelines: the Stream Pipelines tab hides when custom_hide_menus lists
-  // "pipelines" — mirrors PipelineSectionTabs.vue exactly.
+  // Pipelines: the Stream Pipelines entry hides when custom_hide_menus lists "pipelines".
   streamPipelines: (c) => !c.hiddenMenus.has("pipelines"),
   // On-call: backend /config flag `oncall_enabled` (enterprise
   // O2_ONCALL_ENABLED). `!== false`, matching oncallRouteGuard, so the flyout

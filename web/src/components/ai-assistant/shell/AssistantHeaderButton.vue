@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :data-state="view.state"
       :aria-label="view.name"
       :class="[
-        'relative w-auto! gap-1.5 px-2! max-md:after:absolute max-md:after:-inset-2 pointer-coarse:after:absolute pointer-coarse:after:-inset-2',
+        'relative max-md:after:absolute max-md:after:-inset-2 pointer-coarse:after:absolute pointer-coarse:after:-inset-2',
         view.state === 'open' ? OPEN_CLASS : '',
       ]"
       @click="onClick"
@@ -67,7 +67,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <OIcon :name="assistantGlyph[view.badge]" size="xs" />
       </span>
-      <span class="ai-entry__label text-compact font-medium max-xl:hidden">{{ product }}</span>
       <!-- A visible container already says the state, and the bubble covered its bar; the name keeps it (D1) -->
       <OTooltip
         side="bottom"

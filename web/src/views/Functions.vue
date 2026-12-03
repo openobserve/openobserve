@@ -42,13 +42,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :back="detailBack"
         class="border-border-default border-b"
       >
-        <!-- Section switcher tabs (Stream Pipelines / Functions / …) next to the
-           title on the list page; hidden on detail sub-pages (editor/history).
-           Always pass the slot so hasTabs tracks showPipelineActions reactively
-           via the slot function call instead of relying on slot presence tracking. -->
-        <template #tabs>
-          <PipelineSectionTabs v-if="showPipelineActions" />
-        </template>
         <!-- Teleport target for the create-page pipeline NAME, which IS the
            title here (the "New pipeline" label moves to the subtitle above, as
            on the panel/alert/function editors). The control itself is owned and
@@ -161,7 +154,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
-import PipelineSectionTabs from "@/components/pipeline/PipelineSectionTabs.vue";
 import OAccessBoundary from "@/components/access/OAccessBoundary.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
@@ -179,7 +171,6 @@ export default defineComponent({
   components: {
     OPageHeader,
     OPageLayout,
-    PipelineSectionTabs,
     OAccessBoundary,
     OButton,
     ODropdown,

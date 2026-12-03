@@ -18,13 +18,6 @@ vi.mock("@/lib/core/PageHeader/OPageHeader.vue", () => ({
   },
 }));
 
-vi.mock("@/components/pipeline/PipelineSectionTabs.vue", () => ({
-  default: {
-    name: "PipelineSectionTabs",
-    template: '<div class="pipeline-section-tabs" />',
-  },
-}));
-
 vi.mock("@/plugins/pipelines/useDnD", () => ({
   pipelineObj: {
     currentSelectedPipeline: { name: "" },
