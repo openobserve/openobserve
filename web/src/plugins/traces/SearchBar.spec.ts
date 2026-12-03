@@ -2520,6 +2520,51 @@ describe("SearchBar", () => {
     });
   });
 
+  describe("updateDateTime over the Max Query Range", () => {
+    const HOUR_US = 3_600_000_000;
+    const endTime = 1_700_000_000_000_000;
+    const pickAbsolute = async (startTime: number) => {
+      const value = {
+        startTime,
+        endTime,
+        relativeTimePeriod: null,
+        valueType: "absolute",
+        userChangedValue: true,
+        selectedDate: { from: "2023/11/14", to: "2023/11/14" },
+        selectedTime: { startTime: "00:00", endTime: "22:13" },
+      };
+      await (wrapper.vm as any).updateDateTime(value);
+      return value;
+    };
+
+    it("keeps the end, moves the start and says so with the Logs toast", async () => {
+      searchObjInstance.data.datetime.queryRangeRestrictionInHour = 1;
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      const value = await pickAbsolute(endTime - 6 * HOUR_US);
+
+      expect(searchObjInstance.data.datetime.startTime).toBe(endTime - HOUR_US);
+      expect(value.selectedDate.from).toMatch(/^\d{4}\/\d{2}\/\d{2}$/);
+      expect(searchObjInstance.data.datetime.endTime).toBe(endTime);
+      expect(toastMock).toHaveBeenCalledWith({
+        variant: "warning",
+        message: "logs.searchBar.rangeExceedsLimit",
+      });
+    });
+
+    it("leaves a pick that fits alone, with no toast", async () => {
+      searchObjInstance.data.datetime.queryRangeRestrictionInHour = 1;
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      await pickAbsolute(endTime - HOUR_US / 2);
+
+      expect(searchObjInstance.data.datetime.startTime).toBe(endTime - HOUR_US / 2);
+      expect(toastMock).not.toHaveBeenCalled();
+    });
+  });
+
   // -------------------------------------------------------------------------
   describe("updateTimezone", () => {
     it("should emit onChangeTimezone when updateTimezone is called", async () => {
