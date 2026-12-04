@@ -299,9 +299,7 @@ function openLabelOf(chip: ContextChip): I18nText | null {
 }
 
 // A mentioned dashboard or alert opens its own page, as an answer's link to it does.
-function objectOf(
-  chip: ContextChip,
-): {
+function objectOf(chip: ContextChip): {
   type: "dashboard" | "alert";
   route: NonNullable<ReturnType<typeof approvalTargetRoute>>;
 } | null {
