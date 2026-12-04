@@ -57,7 +57,7 @@ use crate::{
     self as SearchService,
     cache::{cacher::check_cache, result_utils::extract_timestamp_range},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    sql::{RE_SELECT_FROM, histogram::pin_histogram_timezone},
+    sql::RE_SELECT_FROM,
 };
 
 pub mod cacher;
@@ -111,11 +111,7 @@ pub async fn search(
     };
 
     let mut req = in_req.clone();
-    pin_histogram_timezone(
-        &mut req.query.sql,
-        &mut req.query.timezone,
-        req.query.end_time,
-    )?;
+    crate::Sql::normalize_query(&mut req.query)?;
     // The cache key needs it, and every search below runs with the same set.
     crate::raw_streams::resolve_request(
         trace_id,
