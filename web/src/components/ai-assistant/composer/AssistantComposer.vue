@@ -201,6 +201,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @change="onPicked"
       @rejected="onRejected"
     />
+    <!-- The tray draws a token's card, so it stays mounted while only tokens are staged. -->
+    <div v-if="!stripShown && !replying && inlineIds.size > 0" class="hidden">
+      <slot name="chips" />
+    </div>
   </div>
 </template>
 

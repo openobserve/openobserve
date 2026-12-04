@@ -87,7 +87,11 @@ const NOTICE = '[data-test="assistant-composer-notice"]';
 
 const FOLLOWING = Node.DOCUMENT_POSITION_FOLLOWING;
 
-function setup(props: Partial<AssistantComposerProps> = {}, withSession = true) {
+function setup(
+  props: Partial<AssistantComposerProps> = {},
+  withSession = true,
+  slots: Record<string, string> = {},
+) {
   fake.current = fakeAssistant();
   if (fake.member)
     fake.current.capability.value = { ...fake.current.capability.value, isAdmin: false };
@@ -105,6 +109,7 @@ function setup(props: Partial<AssistantComposerProps> = {}, withSession = true) 
   document.body.appendChild(host);
   const wrapper = mount(AssistantComposer, {
     props: { sid, ...props },
+    slots,
     global: { plugins: [fakeRouter(), fakeVuex()] },
     attachTo: host.lastElementChild as HTMLElement,
   });
@@ -1189,6 +1194,19 @@ describe("inline mention tokens", () => {
 
   describe("the card of a token", () => {
     afterEach(() => vi.useRealTimers());
+
+    it("keeps the tray mounted but unseen while only tokens are staged, since it draws the card", async () => {
+      seedMentionGroups();
+      const ctx = setup({}, true, { chips: '<div data-test="tray-stub">tray</div>' });
+      expect(ctx.wrapper.find('[data-test="tray-stub"]').exists()).toBe(false);
+      field(ctx.textarea()).focus();
+      await type(ctx.textarea(), "what is on @che");
+      await ctx.textarea().trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      expect(ctx.wrapper.find('[data-test="assistant-composer-strip"]').exists()).toBe(false);
+      const tray = ctx.wrapper.get('[data-test="tray-stub"]');
+      expect(tray.element.closest(".hidden")).not.toBeNull();
+    });
 
     it("opens while the pointer is on the token, and closes a moment after it leaves", async () => {
       const { wrapper, textarea, store, sid } = await picked();
