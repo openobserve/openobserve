@@ -1076,15 +1076,15 @@ describe("useSearchQuery › handleMultiStream stream-qualified fields", () => {
   it.each([
     ["foo", "bar"],
     ["bar", "foo"],
-  ])("reads another stream's field as NULL when %s is picked before %s", (first, second) => {
+  ])("drops another stream's condition when %s is picked before %s", (first, second) => {
     mockState.searchObj.data.stream.selectedStream = [first, second];
     mockState.searchObj.data.query = "foo.level='error' or bar.level='error'";
 
     const sql = getSql(buildSearch(false, false));
 
     expect(mockState.searchObj.data.filterErrMsg).toBe("");
-    expect(armFor(sql, "foo")).toContain(`WHERE "foo".level = 'error' OR NULL = 'error'`);
-    expect(armFor(sql, "bar")).toContain(`WHERE NULL = 'error' OR "bar".level = 'error'`);
+    expect(armFor(sql, "foo")).toContain("WHERE foo.level = 'error' or NULL");
+    expect(armFor(sql, "bar")).toContain("WHERE NULL or bar.level = 'error'");
   });
 
   it("checks a qualified field only against its own stream", () => {
@@ -1094,23 +1094,35 @@ describe("useSearchQuery › handleMultiStream stream-qualified fields", () => {
     const sql = getSql(buildSearch(false, false));
 
     expect(mockState.searchObj.data.stream.missingStreamMultiStreamFilter).toEqual([]);
-    expect(armFor(sql, "foo")).toContain(`WHERE "foo".foo_only = 'x' OR NULL = 'y'`);
-    expect(armFor(sql, "bar")).toContain(`WHERE NULL = 'x' OR "bar".bar_only = 'y'`);
+    expect(armFor(sql, "foo")).toContain("WHERE foo.foo_only = 'x' or NULL");
+    expect(armFor(sql, "bar")).toContain("WHERE NULL or bar.bar_only = 'y'");
   });
 
   it.each([
-    ["not bar.bar_only = 'x'"],
-    ["cast(bar.bar_only as int) > 5"],
-    ["case when bar.bar_only = 'x' then 1 else 0 end = 1"],
-  ])("reads another stream's field as NULL inside %s", (filter) => {
+    ["not bar.bar_only = 'x'", "WHERE not NULL"],
+    ["cast(bar.bar_only as int) > 5", "WHERE NULL"],
+    ["case when bar.bar_only = 'x' then 1 else 0 end = 1", "WHERE NULL"],
+    ["extract(hour from bar.bar_only) = 3", "WHERE NULL"],
+    ["bar.bar_only is null", "WHERE NULL"],
+  ])("drops the condition %s from the other stream", (filter, fooWhere) => {
     mockState.searchObj.data.stream.selectedStream = ["foo", "bar"];
     mockState.searchObj.data.query = filter;
+    const whereOf = (arm = "") => arm.slice(arm.indexOf("WHERE")).replace(/ ORDER BY .*$/, "");
 
     const sql = getSql(buildSearch(false, false));
 
-    expect(armFor(sql, "foo")).toContain("NULL");
-    expect(armFor(sql, "foo")).not.toContain("bar_only");
-    expect(armFor(sql, "bar")).toContain(`"bar".bar_only`);
+    expect(whereOf(armFor(sql, "foo"))).toBe(fooWhere);
+    expect(whereOf(armFor(sql, "bar"))).toBe(`WHERE ${filter}`);
+  });
+
+  it("keeps literals as typed", () => {
+    mockState.searchObj.data.stream.selectedStream = ["foo", "bar"];
+    const kept = String.raw`foo.foo_only = 'C:\temp\new' or foo.level is distinct from 'run ${"`"}ls${"`"}'`;
+    mockState.searchObj.data.query = `${kept} or bar.bar_only = 'x'`;
+
+    const sql = getSql(buildSearch(false, false));
+
+    expect(armFor(sql, "foo")).toContain(`WHERE ${kept} or NULL`);
   });
 
   it("skips the stream a qualified field is missing from", () => {
@@ -1121,7 +1133,7 @@ describe("useSearchQuery › handleMultiStream stream-qualified fields", () => {
 
     expect(mockState.searchObj.data.stream.missingStreamMultiStreamFilter).toEqual(["bar"]);
     expect(sql).not.toContain(`from "bar"`);
-    expect(armFor(sql, "foo")).toContain(`WHERE NULL = 'x'`);
+    expect(armFor(sql, "foo")).toContain("WHERE NULL");
   });
 
   it("leaves a qualifier that names no selected stream as typed", () => {

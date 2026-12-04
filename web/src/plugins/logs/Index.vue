@@ -810,6 +810,7 @@ import { isWebSocketEnabled, isStreamingEnabled } from "@/utils/zincutils";
 import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { shouldReloadStreamFieldsForVisualize } from "@/utils/logs/visualizeStreamFields";
 import { pruneInterestingFields } from "@/utils/logs/interestingFields";
+import { scopeFilterToStream } from "@/utils/logs/streamScopedFilter";
 import useAiChat from "@/composables/useAiChat";
 import { logsUtils } from "@/composables/useLogs/logsUtils";
 import { onBeforeAppReload } from "@/utils/beforeAppReload";
@@ -2128,8 +2129,9 @@ export default defineComponent({
                   : " UNION ALL BY NAME ";
               }
               const rewrite = usable?.armRewrites.get(stream);
+              // The text rendering skips the resolver, so its conditions are scoped here.
               const armWhere = textWhere
-                ? `WHERE ${textWhere[index]}`
+                ? `WHERE ${scopeFilterToStream(textWhere[index] ?? "", stream, streams)}`
                 : rewrite
                   ? `WHERE ${rewrite}`
                   : whereClause;

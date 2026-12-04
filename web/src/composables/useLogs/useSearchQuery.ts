@@ -43,6 +43,7 @@ import {
   referencesStreamName,
   replaceStreamNameRefsInWhere,
 } from "@/utils/logs/streamNameColumn";
+import { scopeFilterToStream, streamQualifiedFields } from "@/utils/logs/streamScopedFilter";
 import {
   pruneInterestingFields,
   selectableInterestingFields,
@@ -105,7 +106,8 @@ export interface FilterFieldError {
 
 export interface ResolvedStreamFilters {
   perStream: Map<string, string>;
-  /** The arms whose WHERE differs from the typed filter (a semantic-group field, a _stream_name reference). */
+  /** The arms whose WHERE differs from the typed filter: a semantic-group field, a _stream_name reference,
+   *  or a condition on another stream's field. */
   armRewrites: Map<string, string>;
   excluded: StreamExclusion[];
   errors: FilterFieldError[];
@@ -186,41 +188,9 @@ const columnRefsOf = (expression: any): any[] => {
 const extractFilterColumnsOf = (expression: any): any[] =>
   columnRefsOf(expression).map((ref) => ref.column);
 
-const qualifierStream = (ref: any, streams: string[]): string | null =>
-  typeof ref?.table === "string" && streams.includes(ref.table) ? ref.table : null;
-
-// NOT and casts nest a column under expr, CASE under cond and result.
-const WHERE_CHILD_KEYS = ["left", "right", "expr", "args", "value", "cond", "result"];
-
-// The same walk as nullOtherStreamRefs, so every field it rewrites is also checked.
-const qualifiedRefsOf = (node: any, streams: string[], refs: any[] = []): any[] => {
-  if (Array.isArray(node)) {
-    node.forEach((child) => qualifiedRefsOf(child, streams, refs));
-  } else if (node && typeof node === "object") {
-    if (node.type === "column_ref") {
-      if (qualifierStream(node, streams) !== null) refs.push(node);
-    } else {
-      WHERE_CHILD_KEYS.forEach((key) => qualifiedRefsOf(node[key], streams, refs));
-    }
-  }
-  return refs;
-};
-
-// UNION ALL BY NAME reads a column its stream lacks as NULL, so a field qualified with another stream does too.
-const nullOtherStreamRefs = (node: any, stream: string, streams: string[]): any => {
-  if (Array.isArray(node)) return node.map((child) => nullOtherStreamRefs(child, stream, streams));
-  if (!node || typeof node !== "object") return node;
-  if (node.type === "column_ref") {
-    const owner = qualifierStream(node, streams);
-    return owner !== null && owner !== stream ? { type: "null", value: null } : node;
-  }
-  for (const key of WHERE_CHILD_KEYS) {
-    if (node[key] && typeof node[key] === "object") {
-      node[key] = nullOtherStreamRefs(node[key], stream, streams);
-    }
-  }
-  return node;
-};
+const qualifiesStream = (ref: any, streams: string[]): boolean =>
+  typeof ref?.table === "string" &&
+  streams.some((stream) => stream.toLowerCase() === ref.table.toLowerCase());
 
 const checkFilterFields = (filter: string, streams: string[], fields: MultiStreamFieldContext) => {
   const parsed = fields.parse("select * from stream where " + filter);
@@ -230,21 +200,20 @@ const checkFilterFields = (filter: string, streams: string[], fields: MultiStrea
   const missing = new Set<string>();
   let mapping: Map<string, Record<string, string>> | null = null;
 
-  const qualified = qualifiedRefsOf(parsed?.where, streams);
-  for (const ref of qualified) {
-    const fieldName = columnName(ref.column);
-    const owner = qualifierStream(ref, streams);
-    if (fieldName === null || fieldName === STREAM_NAME_FIELD || owner === null) continue;
-    const inOwner = fields.selectedStreamFields.some(
-      (field) => field.name === fieldName && field.streams?.includes(owner),
+  // A field qualified with a stream is read from that stream alone.
+  const qualified = streamQualifiedFields(filter, streams);
+  for (const { stream, field } of qualified) {
+    if (field === STREAM_NAME_FIELD) continue;
+    const inStream = fields.selectedStreamFields.some(
+      (row) => row.name === field && row.streams?.includes(stream),
     );
-    if (!inOwner) missing.add(owner);
+    if (!inStream) missing.add(stream);
   }
 
   for (const ref of refs) {
     const fieldName = columnName(ref.column);
     if (fieldName === null || fieldName === STREAM_NAME_FIELD) continue;
-    if (qualifierStream(ref, streams) !== null) continue;
+    if (qualifiesStream(ref, streams)) continue;
     const matching = fields.selectedStreamFields.filter((field) => field.name === fieldName);
     if (matching.length > 0) {
       const count = matching[0].streams?.length ?? 0;
@@ -288,7 +257,6 @@ const checkFilterFields = (filter: string, streams: string[], fields: MultiStrea
 const rewriteArmWhere = (
   where: string,
   stream: string,
-  streams: string[],
   mapping: Record<string, string> | undefined,
   fields: MultiStreamFieldContext,
 ): string => {
@@ -296,7 +264,6 @@ const rewriteArmWhere = (
   if (!parsed?.where) return where;
   if (mapping) replaceColumnRefsInWhere(parsed.where, mapping);
   parsed.where = replaceStreamNameRefsInWhere(parsed.where, stream);
-  parsed.where = nullOtherStreamRefs(parsed.where, stream, streams);
   const unparsed = fields.unparse(parsed).replace(/`/g, '"');
   const at = unparsed.search(/\sWHERE\s/i);
   return at < 0 ? where : unparsed.slice(at).replace(/^\sWHERE\s/i, "");
@@ -349,14 +316,16 @@ export function resolveFiltersForStreams(
     for (const stream of streams) {
       const where = renderPlan(plan, ctx.targets[stream] ?? BLOCKED_TARGET, ctx.knownFields);
       if (where === null) result.excluded.push({ stream, reason: "no_fts" });
-      else result.perStream.set(stream, commentFree(where));
+      else result.perStream.set(stream, scopeFilterToStream(commentFree(where), stream, streams));
     }
     return result;
   }
 
   const where = commentFree(renderPlan(plan, BLOCKED_TARGET, ctx.knownFields) ?? "");
   if (where.trim() === "" || !fields) {
-    streams.forEach((stream) => result.perStream.set(stream, where));
+    streams.forEach((stream) =>
+      result.perStream.set(stream, scopeFilterToStream(where, stream, streams)),
+    );
     return result;
   }
 
@@ -370,11 +339,13 @@ export function resolveFiltersForStreams(
       continue;
     }
     const mapping = check.mapping?.get(stream);
-    if (!mapping && !check.scoped && !referencesStreamName(where)) {
-      result.perStream.set(stream, where);
+    const scoped = check.scoped ? scopeFilterToStream(where, stream, streams) : where;
+    if (!mapping && !referencesStreamName(scoped)) {
+      result.perStream.set(stream, scoped);
+      if (scoped !== where) result.armRewrites.set(stream, scoped);
       continue;
     }
-    const rewritten = rewriteArmWhere(where, stream, streams, mapping, fields);
+    const rewritten = rewriteArmWhere(scoped, stream, mapping, fields);
     result.perStream.set(stream, rewritten);
     result.armRewrites.set(stream, rewritten);
   }
