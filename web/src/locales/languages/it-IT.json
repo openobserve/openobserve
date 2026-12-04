@@ -4296,7 +4296,7 @@
       "body": "Abbiamo inviato un codice di 6 cifre a {email}. Inseriscilo per confermare la tua email e completare la registrazione.",
       "footnote": "Nessuna email? Controlla la cartella spam o invia un nuovo codice.",
       "successTitle": "Email confermata",
-      "successBody": "Continua per completare la registrazione."
+      "successBody": "Continua e accedi ancora una volta per completare la registrazione."
     },
     "openObserveLogoAlt": "Logo OpenObserve",
     "getStartedBannerMessage": "Prova OpenObserve oggi per un'osservabilità più efficiente e performante.",
@@ -36355,6 +36355,16 @@
       "noDecision": "Nessuna risposta registrata per questa richiesta",
       "nothingSelected": "Nessuna selezione",
       "open": "Aperto",
+      "refusal": {
+        "expired": "Questa approvazione è scaduta prima di raggiungere OpenObserve. Chiedi di nuovo una nuova scheda.",
+        "forbidden": "Il tuo ruolo non può apportare questa modifica. Chiedi l'accesso a un amministratore.",
+        "grantRevoked": "Questa approvazione non è più valida, quindi non è stato modificato nulla.",
+        "notAttempted": "Non tentato: il batch approvato ha esaurito il tempo. Chiedi di nuovo per il resto.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "Questa modifica potrebbe essere già stata apportata; verifica prima di chiedere di nuovo.",
+        "unknown": "Non è stato possibile apportare questa modifica.",
+        "unverified": "OpenObserve non ha potuto verificare la tua approvazione, quindi non è stato modificato nulla."
+      },
       "reason": {
         "conflict": "Esiste già o è già in quello stato",
         "forbidden": "nessun permesso",
@@ -37134,6 +37144,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Chiedi a un amministratore"
       },
       "session_expired": {
         "action": "Accedi",

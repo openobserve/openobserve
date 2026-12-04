@@ -37,7 +37,7 @@ use config::meta::user::UserRole;
 use db::user::is_root_user;
 use o2_enterprise::enterprise::{
     ai::client::{
-        AgentInfo, AiAgentClient, DiscoverResponse, HealthResponse, SRE_CHAT_AGENT_TYPE,
+        AgentInfo, AiAgentClient, AiCaller, DiscoverResponse, HealthResponse, SRE_CHAT_AGENT_TYPE,
         get_agent_client, is_agent_unreachable, upstream_error_status,
     },
     common::config::get_config as get_o2_config,
@@ -45,7 +45,7 @@ use o2_enterprise::enterprise::{
 use o2_openfga::meta::route_permissions::{ResolvedRoute, resolve_permission};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{AuthExtractor, UserEmail, forwardable_auth_from_headers, is_ofga_object_visible},
+    auth::{AuthExtractor, UserEmail, ai_caller, is_ofga_object_visible},
     autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections},
 };
 use serde::Serialize;
@@ -611,7 +611,7 @@ pub async fn get_capabilities(
     let permissions = evaluate(&org_id, |route| route_allowed(&org_id, &user_id, route)).await;
     // Used only without an internal secret, and only for a member o2-ai should accept.
     let discover_auth = if permissions.chat {
-        Some(forwardable_auth_from_headers(&headers).await)
+        ai_caller(&org_id, &headers).await.ok()
     } else {
         None
     };
@@ -687,9 +687,12 @@ pub async fn test_capabilities(
         .retry_after(Some(wait.as_secs().max(1)))
         .into_response();
     }
-    let auth = forwardable_auth_from_headers(&headers).await;
+    let caller = match ai_caller(&org_id, &headers).await {
+        Ok(caller) => caller,
+        Err(refusal) => return error::caller_refused(refusal),
+    };
     let started = Instant::now();
-    let checked = check_agent(&org_id, Some(&auth)).await;
+    let checked = check_agent(&org_id, Some(&caller)).await;
     HEALTH.lock().unwrap().record(Instant::now(), &checked);
     Json(test_result(&checked, started.elapsed())).into_response()
 }
@@ -824,7 +827,7 @@ async fn route_allowed(org_id: &str, user_id: &str, route: ResolvedRoute) -> boo
 }
 
 /// Never waits on o2-ai once a result exists: an expired one is served while a refresh runs.
-async fn current_health(org_id: &str, discover_auth: Option<String>) -> (Health, AgentFacts) {
+async fn current_health(org_id: &str, discover_auth: Option<AiCaller>) -> (Health, AgentFacts) {
     let (fresh, checked_before) = {
         let cache = HEALTH.lock().unwrap();
         let org_refresh = discover_auth.is_some();
@@ -842,7 +845,7 @@ async fn current_health(org_id: &str, discover_auth: Option<String>) -> (Health,
     let org = org_id.to_string();
     let task = async move {
         let org_refresh = discover_auth.is_some();
-        let checked = check_agent(&org, discover_auth.as_deref()).await;
+        let checked = check_agent(&org, discover_auth.as_ref()).await;
         {
             let mut cache = HEALTH.lock().unwrap();
             let now = Instant::now();
@@ -870,7 +873,7 @@ fn configured_client() -> Option<std::sync::Arc<AiAgentClient>> {
     get_agent_client()
 }
 
-async fn check_agent(org_id: &str, caller_auth: Option<&str>) -> Checked {
+async fn check_agent(org_id: &str, caller_auth: Option<&AiCaller>) -> Checked {
     match configured_client() {
         Some(client) => check_with(&client, org_id, caller_auth).await,
         None => Checked {
@@ -884,9 +887,14 @@ async fn check_agent(org_id: &str, caller_auth: Option<&str>) -> Checked {
 }
 
 /// `health()` then `discover()` as this server; the caller's credential only without a secret.
-async fn check_with(client: &AiAgentClient, org_id: &str, caller_auth: Option<&str>) -> Checked {
+async fn check_with(
+    client: &AiAgentClient,
+    org_id: &str,
+    caller_auth: Option<&AiCaller>,
+) -> Checked {
     let at = Utc::now();
-    let health = match client.health_as_server().await {
+    let server = AiCaller::server(org_id);
+    let health = match client.health_as_server(&server).await {
         Ok(health) if health.is_healthy() => health,
         Ok(_) => return Checked::unreachable(at, NOT_READY),
         Err(e) => {
@@ -896,8 +904,8 @@ async fn check_with(client: &AiAgentClient, org_id: &str, caller_auth: Option<&s
     };
     let as_server = client.has_internal_secret();
     let discovered = match (as_server, caller_auth) {
-        (true, _) => Some(client.discover_as_server().await),
-        (false, Some(auth)) => Some(client.discover(auth).await),
+        (true, _) => Some(client.discover_as_server(&server).await),
+        (false, Some(caller)) => Some(client.discover(caller).await),
         (false, None) => None,
     };
     let (round_trip, error) = match discovered {
@@ -1233,6 +1241,10 @@ mod tests {
 
     fn answered() -> RoundTrip {
         RoundTrip::Answered(sample_health().1)
+    }
+
+    fn basic() -> AiCaller {
+        AiCaller::user(ORG, "u@example.com", "Basic x")
     }
 
     /// Answers one connection per reply, in order, then closes its port.
@@ -1749,12 +1761,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_check_reads_health_then_discover_and_tells_refused_failed_and_unreachable_apart() {
-        let answered = check_with(
-            &agent(vec![HEALTHY, DISCOVERED]).await,
-            ORG,
-            Some("Basic x"),
-        )
-        .await;
+        let answered =
+            check_with(&agent(vec![HEALTHY, DISCOVERED]).await, ORG, Some(&basic())).await;
         let RoundTrip::Answered(facts) = &answered.round_trip else {
             panic!("{answered:?}");
         };
@@ -1765,7 +1773,7 @@ mod tests {
             let refused = check_with(
                 &agent(vec![HEALTHY, (status, "{}")]).await,
                 ORG,
-                Some("Basic x"),
+                Some(&basic()),
             )
             .await;
             assert!(
@@ -1783,7 +1791,7 @@ mod tests {
         let failed = check_with(
             &agent(vec![HEALTHY, ("500 Internal Server Error", "{}")]).await,
             ORG,
-            Some("Basic x"),
+            Some(&basic()),
         )
         .await;
         assert_eq!(failed.round_trip, RoundTrip::Failed);
@@ -1793,7 +1801,7 @@ mod tests {
         );
 
         // The port closes after health, so discover cannot connect: unreachable, not refused.
-        let gone = check_with(&agent(vec![HEALTHY]).await, ORG, Some("Basic x")).await;
+        let gone = check_with(&agent(vec![HEALTHY]).await, ORG, Some(&basic())).await;
         assert_eq!(gone.round_trip, RoundTrip::Failed);
 
         let not_ready = check_with(
@@ -1804,7 +1812,7 @@ mod tests {
         .await;
         assert_eq!(not_ready, Checked::unreachable(not_ready.at, NOT_READY));
 
-        let down = check_with(&agent(vec![]).await, ORG, Some("Basic x")).await;
+        let down = check_with(&agent(vec![]).await, ORG, Some(&basic())).await;
         assert_eq!(down, Checked::unreachable(down.at, UNREACHABLE));
 
         let skipped = check_with(&agent(vec![HEALTHY]).await, ORG, None).await;
@@ -1815,7 +1823,7 @@ mod tests {
     #[tokio::test]
     async fn without_a_secret_a_callers_answer_or_4xx_never_becomes_another_orgs_view() {
         let caller =
-            |replies| async move { check_with(&agent(replies).await, ORG, Some("Basic x")).await };
+            |replies| async move { check_with(&agent(replies).await, ORG, Some(&basic())).await };
         let mut cache = HealthCache::default();
         let now = Instant::now();
         let answered = caller(vec![HEALTHY, DISCOVERED]).await;
@@ -1856,7 +1864,7 @@ mod tests {
         let refused = check_with(
             &server(vec![HEALTHY, ("403 Forbidden", "{}")]).await,
             ORG,
-            Some("Basic x"),
+            Some(&basic()),
         )
         .await;
         assert_eq!(refused.round_trip, RoundTrip::Failed);
@@ -1899,7 +1907,7 @@ mod tests {
         );
         let running = RefreshGuard::begin(&REFRESHING).expect("no refresh runs in tests");
         let started = Instant::now();
-        let (health, facts) = current_health(ORG, Some("Basic x".to_string())).await;
+        let (health, facts) = current_health(ORG, Some(basic())).await;
         assert!(started.elapsed() < Duration::from_millis(500));
         assert_eq!(health.status, HealthStatus::Ok);
         assert_eq!(ids(&facts), ["o2-ai", "sre"]);

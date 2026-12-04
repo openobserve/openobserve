@@ -135,6 +135,18 @@ pub async fn process_token(
             return Err(refusal.into());
         }
     };
+    // A new user's email domain is judged before the binding check, which emails a sign-up code.
+    #[cfg(feature = "cloud")]
+    if sso_user.is_none()
+        && let Err(e) = o2_enterprise::enterprise::cloud::email::check_email(&user_email).await
+    {
+        let refused = e.is::<o2_enterprise::enterprise::cloud::email::DomainNotAllowed>();
+        return Err(crate::auth::sso_identity::email_check_refusal(
+            e,
+            refused,
+            &user_email,
+        ));
+    }
     // Before any user or org write: a refused binding writes nothing.
     let iat = dec_token.claims.get("iat").and_then(Value::as_i64);
     // The id of the row a sign-up creates is fixed here, so its first binding names that row.
@@ -1458,14 +1470,9 @@ pub async fn check_and_add_to_org(
     let mut has_pending_invites = pending_invites
         .iter()
         .any(|invite| invite.status == OrgInviteStatus::Pending && invite.expires_at > now);
+    // A new user's email domain was checked by `process_token` before its binding.
     if db_user.is_none() {
         is_new_user = true;
-        if let Err(e) = o2_enterprise::enterprise::cloud::email::check_email(user_email).await {
-            let refused = e.is::<o2_enterprise::enterprise::cloud::email::DomainNotAllowed>();
-            return Err(crate::auth::sso_identity::email_check_refusal(
-                e, refused, user_email,
-            ));
-        }
         match create_new_user(
             DBUser {
                 email: user_email.to_owned(),
@@ -2521,6 +2528,7 @@ mod tests {
             rows: Default::default(),
             first: false,
             moved_to: None,
+            retired_at: None,
             account_id: infra::table::users::get_id_by_email(&email).await.unwrap(),
             created_at: now,
             updated_at: now,

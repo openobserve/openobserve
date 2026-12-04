@@ -52,7 +52,7 @@ use o2_enterprise::enterprise::{
             batcher::DurableEvent,
             registry::{self, CancelReason, FeedItem, FeedRecv, TurnFeed, TurnRefusal},
         },
-        client::{AUTORESOLVE_AGENT_TYPE, GENERATE_QUERY_AGENT_TYPE, get_agent_client},
+        client::{AUTORESOLVE_AGENT_TYPE, AiCaller, GENERATE_QUERY_AGENT_TYPE, get_agent_client},
     },
     common::config::get_config as get_o2_config,
 };
@@ -1549,7 +1549,9 @@ pub async fn delete(
     forget_content(&org_id, std::slice::from_ref(&session_id)).await;
     let (parts, _) = in_req.into_parts();
     let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
-    tokio::spawn(purge_replicas(org_id, vec![session_id], auth));
+    // The chat's owner was checked above, so the assistant service drops its copy unchecked.
+    let caller = AiCaller::system(&org_id, &user_email, auth);
+    tokio::spawn(purge_replicas(org_id, vec![session_id], caller));
     MetaHttpResponse::json(serde_json::json!({"deleted": true}))
 }
 
@@ -1591,7 +1593,8 @@ pub async fn delete_all(Path(org_id): Path<String>, in_req: axum::extract::Reque
     if !session_ids.is_empty() {
         let (parts, _) = in_req.into_parts();
         let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
-        tokio::spawn(purge_replicas(org_id, session_ids, auth));
+        let caller = AiCaller::system(&org_id, &user_email, auth);
+        tokio::spawn(purge_replicas(org_id, session_ids, caller));
     }
     MetaHttpResponse::json(serde_json::json!({ "deleted": deleted }))
 }
@@ -2183,7 +2186,7 @@ fn decode_cursor(cursor: &str) -> Option<ListCursor> {
 }
 
 /// Best effort; copies not confirmed gone are retried by the retention sweep until they are.
-async fn purge_replicas(org_id: String, session_ids: Vec<String>, auth: String) {
+async fn purge_replicas(org_id: String, session_ids: Vec<String>, caller: AiCaller) {
     use futures::StreamExt;
 
     let Some(client) = get_agent_client() else {
@@ -2191,10 +2194,10 @@ async fn purge_replicas(org_id: String, session_ids: Vec<String>, auth: String) 
     };
     futures::stream::iter(session_ids)
         .for_each_concurrent(4, |session_id| {
-            let (client, org_id, auth) = (client.clone(), org_id.clone(), auth.clone());
+            let (client, org_id, caller) = (client.clone(), org_id.clone(), caller.clone());
             async move {
                 match client
-                    .delete_session_everywhere(&session_id, &org_id, &auth)
+                    .delete_session_everywhere(&session_id, &org_id, &caller)
                     .await
                 {
                     Ok(()) => {

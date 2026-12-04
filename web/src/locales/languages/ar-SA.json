@@ -4296,7 +4296,7 @@
       "body": "أرسلنا رمزًا مكوّنًا من 6 أرقام إلى {email}. أدخله لتأكيد بريدك الإلكتروني وإكمال التسجيل.",
       "footnote": "ألم يصلك بريد؟ تحقق من مجلد البريد العشوائي أو أرسل رمزًا جديدًا.",
       "successTitle": "تم تأكيد البريد الإلكتروني",
-      "successBody": "تابع لإكمال التسجيل."
+      "successBody": "تابع وسجّل الدخول مرة أخرى لإكمال إنشاء الحساب."
     },
     "openObserveLogoAlt": "شعار OpenObserve",
     "getStartedBannerMessage": "جرب OpenObserve اليوم للحصول على ملاحظة أكثر كفاءة وأداء.",
@@ -36355,6 +36355,16 @@
       "noDecision": "لم يتم تسجيل أي إجابة لهذا الطلب",
       "nothingSelected": "لم يتم تحديد أي شيء",
       "open": "فتح",
+      "refusal": {
+        "expired": "انتهت صلاحية هذه الموافقة قبل وصولها إلى OpenObserve. اطلب بطاقة جديدة مرة أخرى.",
+        "forbidden": "لا يمكن لدورك إجراء هذا التغيير. اطلب من المسؤول منحك الوصول.",
+        "grantRevoked": "لم تعد هذه الموافقة صالحة، لذا لم يتم تغيير أي شيء.",
+        "notAttempted": "لم تتم المحاولة: نفد وقت الدفعة الموافق عليها. اطلب الباقي مرة أخرى.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "ربما أُجري هذا التغيير بالفعل؛ تحقق قبل أن تطلب مرة أخرى.",
+        "unknown": "تعذّر إجراء هذا التغيير.",
+        "unverified": "تعذّر على OpenObserve التحقق من موافقتك، لذا لم يتم تغيير أي شيء."
+      },
       "reason": {
         "conflict": "إنه موجود بالفعل أو في تلك الحالة بالفعل",
         "forbidden": "لا توجد صلاحية",
@@ -37134,6 +37144,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "اطلب من المسؤول"
       },
       "session_expired": {
         "action": "تسجيل الدخول",

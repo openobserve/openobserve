@@ -4296,7 +4296,7 @@
       "body": "{email} adresine 6 haneli bir kod gönderdik. E-postanızı onaylayıp kaydı tamamlamak için kodu girin.",
       "footnote": "E-posta gelmedi mi? Spam klasörünüzü kontrol edin veya yeni bir kod gönderin.",
       "successTitle": "E-posta onaylandı",
-      "successBody": "Kaydı tamamlamak için devam edin."
+      "successBody": "Devam edin ve kaydı tamamlamak için bir kez daha oturum açın."
     },
     "openObserveLogoAlt": "OpenObserve Logosu",
     "getStartedBannerMessage": "Daha verimli ve performanslı gözlemlenebilirlik için bugün OpenObserve'i deneyin.",
@@ -36355,6 +36355,16 @@
       "noDecision": "Bu istek için yanıt kaydedilmedi",
       "nothingSelected": "Hiçbir şey seçilmedi",
       "open": "Aç",
+      "refusal": {
+        "expired": "Bu onay OpenObserve'a ulaşmadan süresi doldu. Yeni bir kart için tekrar isteyin.",
+        "forbidden": "Rolünüz bu değişikliği yapamaz. Erişim için bir yöneticiye başvurun.",
+        "grantRevoked": "Bu onay artık geçerli değil, bu nedenle hiçbir şey değiştirilmedi.",
+        "notAttempted": "Denenmedi: onaylanan toplu işlem zaman aşımına uğradı. Kalanlar için tekrar isteyin.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "Bu değişiklik zaten yapılmış olabilir; tekrar istemeden önce kontrol edin.",
+        "unknown": "Bu değişiklik yapılamadı.",
+        "unverified": "OpenObserve onayınızı doğrulayamadı, bu nedenle hiçbir şey değiştirilmedi."
+      },
       "reason": {
         "conflict": "Zaten var veya zaten o durumda",
         "forbidden": "izin yok",
@@ -37134,6 +37144,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Bir yöneticiye başvurun"
       },
       "session_expired": {
         "action": "Oturum aç",
