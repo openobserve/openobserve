@@ -445,12 +445,13 @@ mod tests {
     fn only_mcp_and_its_loopback_calls_relax_the_audience_check() {
         use config::utils::mcp_marker::sign;
 
+        config::cache_stored_grpc_token("instance");
         let now = 1_000;
         let cred = "Bearer dex.a";
         let signed = sign("default", "SearchSQL", "POST", "default/_search", cred, now);
         let other_org = sign("acme", "SearchSQL", "POST", "acme/_search", cred, now);
         let other_cred = sign("default", "SearchSQL", "POST", "default/_search", "x", now);
-        let plain_secret = config::cluster::MCP_LOOPBACK_SECRET.as_str();
+        let grpc_token = config::meta::cluster::get_internal_grpc_token();
         for (path, method, marker, at, want) in [
             (&["default", "mcp"][..], "POST", None, now, true),
             (&["default", "mcp", "_json"], "POST", None, now, false),
@@ -481,7 +482,7 @@ mod tests {
             (
                 &["default", "_search"],
                 "POST",
-                Some(plain_secret),
+                Some(grpc_token.as_str()),
                 now,
                 false,
             ),
@@ -542,6 +543,7 @@ mod tests {
         use infra::table::{org_users::OrgUserRecord, users::UserRecord};
         use o2_dex::meta::auth::CachedJwks;
 
+        config::cache_stored_grpc_token("instance");
         let dex = o2_dex::config::get_config();
         o2_dex::config::JWKS.write().await.insert(
             format!("{}{}", dex.dex_url, dex.dex_keys_ep_suffix),
