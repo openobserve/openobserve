@@ -11780,7 +11780,7 @@
       }
     },
     "dismiss": {
-      "button": "忽略…",
+      "button": "忽略",
       "title": "忽略 {alert} 上的發現項目",
       "alertFallback": "此警示",
       "scopeUntil": "在 {org} 中對所有人隱藏，直到 {date}；若屆時仍失敗，會再次顯示。將記錄您的姓名與原因。可從「已忽略」復原。",
@@ -31422,7 +31422,7 @@
       "neverFired": "從未觸發",
       "lastFired": "上次觸發：{time}",
       "accept": "接受",
-      "dismiss": "略過…",
+      "dismiss": "略過",
       "accepted": "已在此預覽中接受；未傳送任何內容",
       "dismissed": "已在此預覽中略過；未傳送任何內容",
       "loading": "正在載入建議",
@@ -34415,7 +34415,7 @@
     "actions": {
       "openInLogs": "在日誌中開啟",
       "openInCalibration": "在警示校準中開啟",
-      "dismiss": "忽略…"
+      "dismiss": "忽略"
     },
     "note": {
       "reviewQuery": "開啟警示編輯器並定位至查詢。在您儲存前，不會儲存任何內容。",
@@ -34715,7 +34715,7 @@
       "openInCalibration": "在警示校準中開啟",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "詢問管理員",
-      "dismiss": "忽略…",
+      "dismiss": "忽略",
       "markIntendedReport": "標記為預期報表",
       "reviewAndMarkIntendedReports": "檢閱並標記為預期報表",
       "undo": "復原",

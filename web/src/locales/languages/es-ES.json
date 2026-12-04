@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Descartar…",
+      "button": "Descartar",
       "title": "Descartar hallazgo en {alert}",
       "alertFallback": "esta alerta",
       "scopeUntil": "Oculto para todos en {org} hasta {date}; después se mostrará de nuevo si sigue fallando. Se registran tu nombre y el motivo. Deshaz desde Descartados.",
@@ -31427,7 +31427,7 @@
       "neverFired": "Nunca disparada",
       "lastFired": "Se disparó por última vez {time}",
       "accept": "Aceptar",
-      "dismiss": "Descartar…",
+      "dismiss": "Descartar",
       "accepted": "Aceptada en esta vista previa; no se envió nada",
       "dismissed": "Descartada en esta vista previa; no se envió nada",
       "loading": "Cargando sugerencias",
@@ -34420,7 +34420,7 @@
     "actions": {
       "openInLogs": "Abrir en Logs",
       "openInCalibration": "Abrir en Calibración de alertas",
-      "dismiss": "Descartar…"
+      "dismiss": "Descartar"
     },
     "note": {
       "reviewQuery": "Abre el editor de alertas en la consulta. No se guarda nada hasta que guardes.",
@@ -34720,7 +34720,7 @@
       "openInCalibration": "Abrir en Calibración de alertas",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Preguntar a los administradores",
-      "dismiss": "Descartar…",
+      "dismiss": "Descartar",
       "markIntendedReport": "Marcar como informe intencionado",
       "reviewAndMarkIntendedReports": "Revisar y marcar como informes intencionados",
       "undo": "Deshacer",

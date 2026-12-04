@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Negeren…",
+      "button": "Negeren",
       "title": "Bevinding negeren voor {alert}",
       "alertFallback": "dit alarm",
       "scopeUntil": "Verborgen voor iedereen in {org} tot {date}, daarna weer getoond als het nog steeds faalt. Vastgelegd met je naam en reden. Ongedaan maken via Genegeerd.",
@@ -31427,7 +31427,7 @@
       "neverFired": "Nooit afgegaan",
       "lastFired": "Laatst afgegaan {time}",
       "accept": "Accepteren",
-      "dismiss": "Negeren…",
+      "dismiss": "Negeren",
       "accepted": "Geaccepteerd in deze preview; er is niets verzonden",
       "dismissed": "Genegeerd in deze preview; er is niets verzonden",
       "loading": "Suggesties laden",
@@ -34420,7 +34420,7 @@
     "actions": {
       "openInLogs": "Openen in Logs",
       "openInCalibration": "Openen in Alarmkalibratie",
-      "dismiss": "Negeren…"
+      "dismiss": "Negeren"
     },
     "note": {
       "reviewQuery": "Opent de alarmeditor bij de query. Er wordt niets opgeslagen tot je opslaat.",
@@ -34720,7 +34720,7 @@
       "openInCalibration": "Openen in Alarmkalibratie",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Vraag beheerders",
-      "dismiss": "Negeren…",
+      "dismiss": "Negeren",
       "markIntendedReport": "Markeren als bedoeld rapport",
       "reviewAndMarkIntendedReports": "Beoordelen en als bedoelde rapporten markeren",
       "undo": "Ongedaan maken",

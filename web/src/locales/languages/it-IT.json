@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Ignora…",
+      "button": "Ignora",
       "title": "Ignora segnalazione su {alert}",
       "alertFallback": "questo avviso",
       "scopeUntil": "Nascosta per tutti in {org} fino al {date}, poi mostrata di nuovo se continua a non riuscire. Registrata con il tuo nome e il motivo. Annulla da Ignorate.",
@@ -31427,7 +31427,7 @@
       "neverFired": "Mai attivato",
       "lastFired": "Ultima attivazione {time}",
       "accept": "Accetta",
-      "dismiss": "Ignora…",
+      "dismiss": "Ignora",
       "accepted": "Accettato in questa anteprima; non è stato inviato nulla",
       "dismissed": "Ignorato in questa anteprima; non è stato inviato nulla",
       "loading": "Caricamento suggerimenti",
@@ -34420,7 +34420,7 @@
     "actions": {
       "openInLogs": "Apri nei log",
       "openInCalibration": "Apri in Calibrazione avvisi",
-      "dismiss": "Ignora…"
+      "dismiss": "Ignora"
     },
     "note": {
       "reviewQuery": "Apre l'editor dell'avviso sulla query. Nulla viene salvato finché non salvi.",
@@ -34720,7 +34720,7 @@
       "openInCalibration": "Apri in Calibrazione avvisi",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Chiedi agli amministratori",
-      "dismiss": "Ignora…",
+      "dismiss": "Ignora",
       "markIntendedReport": "Contrassegna come report intenzionale",
       "reviewAndMarkIntendedReports": "Rivedi e contrassegna come report intenzionali",
       "undo": "Annulla",

@@ -1149,13 +1149,13 @@ describe("OverviewTab", () => {
       const finding = chips.slice(0, 3);
       expect(finding.map((c) => c.props("keyLabel"))).toEqual([
         "Finding",
-        "Stream Name",
-        "Stream Type",
+        "Stream name",
+        "Stream type",
       ]);
       expect(finding.map((c) => c.props("value"))).toEqual([
         "Stopped sending data",
         "checkout",
-        "logs",
+        "Logs",
       ]);
       expect(finding.map((c) => c.props("tooltip"))).toEqual([false, false, false]);
       expect(finding.map((c) => c.html()).join(" ")).not.toMatch(

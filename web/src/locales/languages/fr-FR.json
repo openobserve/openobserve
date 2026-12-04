@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Ignorer…",
+      "button": "Ignorer",
       "title": "Ignorer le constat sur {alert}",
       "alertFallback": "cette alerte",
       "scopeUntil": "Masqué pour tous les utilisateurs de {org} jusqu'au {date}, puis réaffiché si le problème persiste. Enregistré avec votre nom et votre motif. Annulez depuis Ignorés.",
@@ -31427,7 +31427,7 @@
       "neverFired": "Jamais déclenchée",
       "lastFired": "Dernier déclenchement {time}",
       "accept": "Accepter",
-      "dismiss": "Ignorer…",
+      "dismiss": "Ignorer",
       "accepted": "Accepté dans cet aperçu ; rien n'a été envoyé",
       "dismissed": "Ignoré dans cet aperçu ; rien n'a été envoyé",
       "loading": "Chargement des suggestions",
@@ -34420,7 +34420,7 @@
     "actions": {
       "openInLogs": "Ouvrir dans Logs",
       "openInCalibration": "Ouvrir dans Calibration des alertes",
-      "dismiss": "Ignorer…"
+      "dismiss": "Ignorer"
     },
     "note": {
       "reviewQuery": "Ouvre l'éditeur d'alerte sur la requête. Rien n'est enregistré tant que vous ne cliquez pas sur Enregistrer.",
@@ -34720,7 +34720,7 @@
       "openInCalibration": "Ouvrir dans Calibration des alertes",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Demander aux administrateurs",
-      "dismiss": "Ignorer…",
+      "dismiss": "Ignorer",
       "markIntendedReport": "Marquer comme rapport intentionnel",
       "reviewAndMarkIntendedReports": "Vérifier et marquer comme rapports intentionnels",
       "undo": "Annuler",

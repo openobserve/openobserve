@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Ausblenden…",
+      "button": "Ausblenden",
       "title": "Befund für {alert} ausblenden",
       "alertFallback": "diesen Alarm",
       "scopeUntil": "Für alle in {org} bis {date} ausgeblendet; danach wieder sichtbar, wenn der Alarm weiterhin fehlschlägt. Mit Ihrem Namen und dem Grund aufgezeichnet. Rückgängig über „Ausgeblendet“.",
@@ -31427,7 +31427,7 @@
       "neverFired": "Nie ausgelöst",
       "lastFired": "Zuletzt ausgelöst {time}",
       "accept": "Annehmen",
-      "dismiss": "Verwerfen…",
+      "dismiss": "Verwerfen",
       "accepted": "In dieser Vorschau akzeptiert; es wurde nichts gesendet",
       "dismissed": "In dieser Vorschau verworfen; es wurde nichts gesendet",
       "loading": "Vorschläge werden geladen",
@@ -34420,7 +34420,7 @@
     "actions": {
       "openInLogs": "In Logs öffnen",
       "openInCalibration": "In der Alarmkalibrierung öffnen",
-      "dismiss": "Verwerfen…"
+      "dismiss": "Verwerfen"
     },
     "note": {
       "reviewQuery": "Öffnet den Alarm-Editor bei der Abfrage. Es wird nichts gespeichert, bis Sie speichern.",
@@ -34720,7 +34720,7 @@
       "openInCalibration": "In der Alarmkalibrierung öffnen",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Admins fragen",
-      "dismiss": "Verwerfen…",
+      "dismiss": "Verwerfen",
       "markIntendedReport": "Als beabsichtigten Bericht markieren",
       "reviewAndMarkIntendedReports": "Berichte prüfen und als beabsichtigt markieren",
       "undo": "Rückgängig",

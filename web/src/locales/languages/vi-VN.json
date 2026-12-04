@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Bỏ qua…",
+      "button": "Bỏ qua",
       "title": "Bỏ qua phát hiện trên {alert}",
       "alertFallback": "cảnh báo này",
       "scopeUntil": "Ẩn với mọi người trong {org} cho đến {date}, sau đó hiển thị lại nếu vẫn còn lỗi. Được ghi lại cùng tên và lý do của bạn. Hoàn tác từ mục Đã bỏ qua.",
@@ -31427,7 +31427,7 @@
       "neverFired": "Chưa bao giờ kích hoạt",
       "lastFired": "Kích hoạt lần cuối {time}",
       "accept": "Chấp nhận",
-      "dismiss": "Bỏ qua…",
+      "dismiss": "Bỏ qua",
       "accepted": "Đã chấp nhận trong bản xem trước này; chưa gửi gì cả",
       "dismissed": "Đã bỏ qua trong bản xem trước này; chưa gửi gì cả",
       "loading": "Đang tải gợi ý",
@@ -34420,7 +34420,7 @@
     "actions": {
       "openInLogs": "Mở trong Nhật ký",
       "openInCalibration": "Mở trong Hiệu chỉnh cảnh báo",
-      "dismiss": "Bỏ qua…"
+      "dismiss": "Bỏ qua"
     },
     "note": {
       "reviewQuery": "Mở trình chỉnh sửa cảnh báo tại truy vấn. Không có gì được lưu cho đến khi bạn lưu.",
@@ -34720,7 +34720,7 @@
       "openInCalibration": "Mở trong Hiệu chỉnh cảnh báo",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Hỏi quản trị viên",
-      "dismiss": "Bỏ qua…",
+      "dismiss": "Bỏ qua",
       "markIntendedReport": "Đánh dấu là báo cáo có chủ đích",
       "reviewAndMarkIntendedReports": "Xem lại và đánh dấu là báo cáo có chủ đích",
       "undo": "Hoàn tác",

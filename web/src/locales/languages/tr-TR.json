@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Yoksay…",
+      "button": "Yoksay",
       "title": "{alert} için bulguyu yoksay",
       "alertFallback": "bu uyarı",
       "scopeUntil": "{org} içindeki herkes için {date} tarihine kadar gizlenir, ardından hâlâ başarısız olursa yeniden gösterilir. Adınız ve gerekçenizle kaydedilir. Yoksayılanlar bölümünden geri alabilirsiniz.",
@@ -31427,7 +31427,7 @@
       "neverFired": "Hiç tetiklenmedi",
       "lastFired": "Son tetiklenme: {time}",
       "accept": "Kabul et",
-      "dismiss": "Yoksay…",
+      "dismiss": "Yoksay",
       "accepted": "Bu önizlemede kabul edildi; hiçbir şey gönderilmedi",
       "dismissed": "Bu önizlemede yoksayıldı; hiçbir şey gönderilmedi",
       "loading": "Öneriler yükleniyor",
@@ -34420,7 +34420,7 @@
     "actions": {
       "openInLogs": "Günlükler'de Aç",
       "openInCalibration": "Uyarı Kalibrasyonu'nda Aç",
-      "dismiss": "Yoksay…"
+      "dismiss": "Yoksay"
     },
     "note": {
       "reviewQuery": "Uyarı düzenleyicisini sorguda açar. Kaydedene kadar hiçbir şey kaydedilmez.",
@@ -34720,7 +34720,7 @@
       "openInCalibration": "Uyarı Kalibrasyonu'nda aç",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Yöneticilere sor",
-      "dismiss": "Yoksay…",
+      "dismiss": "Yoksay",
       "markIntendedReport": "Amaçlanan rapor olarak işaretle",
       "reviewAndMarkIntendedReports": "İncele ve amaçlanan raporlar olarak işaretle",
       "undo": "Geri al",

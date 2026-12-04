@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "숨기기…",
+      "button": "숨기기",
       "title": "{alert}의 발견 사항 숨기기",
       "alertFallback": "이 알림",
       "scopeUntil": "{org}의 모든 사용자에게 {date}까지 숨겨지며, 이후에도 계속 실패하면 다시 표시됩니다. 이름과 사유가 기록됩니다. 숨김에서 되돌릴 수 있습니다.",
@@ -31427,7 +31427,7 @@
       "neverFired": "발생한 적 없음",
       "lastFired": "마지막 발생: {time}",
       "accept": "수락",
-      "dismiss": "무시…",
+      "dismiss": "무시",
       "accepted": "이 미리보기에서 수락되었으며 아무것도 전송되지 않았습니다",
       "dismissed": "이 미리보기에서 무시되었으며 아무것도 전송되지 않았습니다",
       "loading": "제안 불러오는 중",
@@ -34420,7 +34420,7 @@
     "actions": {
       "openInLogs": "로그에서 열기",
       "openInCalibration": "알림 캘리브레이션에서 열기",
-      "dismiss": "무시…"
+      "dismiss": "무시"
     },
     "note": {
       "reviewQuery": "쿼리 위치에서 알림 편집기를 엽니다. 저장하기 전까지는 변경 사항이 저장되지 않습니다.",
@@ -34720,7 +34720,7 @@
       "openInCalibration": "알림 캘리브레이션에서 열기",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "관리자에게 문의",
-      "dismiss": "무시…",
+      "dismiss": "무시",
       "markIntendedReport": "의도된 보고서로 표시",
       "reviewAndMarkIntendedReports": "검토 후 의도된 보고서로 표시",
       "undo": "실행 취소",

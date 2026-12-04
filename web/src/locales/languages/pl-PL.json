@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Odrzuć…",
+      "button": "Odrzuć",
       "title": "Odrzuć ustalenie dotyczące {alert}",
       "alertFallback": "ten alert",
       "scopeUntil": "Ukryte dla wszystkich w {org} do {date}, a potem pokazane ponownie, jeśli nadal występuje. Zapisane z Twoim imieniem i powodem. Cofnij w Odrzuconych.",
@@ -31427,7 +31427,7 @@
       "neverFired": "Nigdy nie wyzwolony",
       "lastFired": "Ostatnio wyzwolony {time}",
       "accept": "Akceptuj",
-      "dismiss": "Odrzuć…",
+      "dismiss": "Odrzuć",
       "accepted": "Zaakceptowano w tym podglądzie; nic nie wysłano",
       "dismissed": "Odrzucono w tym podglądzie; nic nie wysłano",
       "loading": "Ładowanie sugestii",
@@ -34420,7 +34420,7 @@
     "actions": {
       "openInLogs": "Otwórz w Logach",
       "openInCalibration": "Otwórz w Kalibracji alertów",
-      "dismiss": "Odrzuć…"
+      "dismiss": "Odrzuć"
     },
     "note": {
       "reviewQuery": "Otwiera edytor alertu w miejscu zapytania. Nic nie zostanie zapisane, dopóki nie zapiszesz.",
@@ -34720,7 +34720,7 @@
       "openInCalibration": "Otwórz w Kalibracji alertów",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Zapytaj administratorów",
-      "dismiss": "Odrzuć…",
+      "dismiss": "Odrzuć",
       "markIntendedReport": "Oznacz jako zamierzony raport",
       "reviewAndMarkIntendedReports": "Przejrzyj i oznacz jako zamierzone raporty",
       "undo": "Cofnij",
