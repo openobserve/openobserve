@@ -320,7 +320,9 @@ describe("AssistantQueryBlock", () => {
     runs.set("b1", { status: "done", startedAt: 1, rows, columns: ["a"], total: 8, tookMs: 1 });
     await flushPromises();
     const results = wrapper.get('[data-test="assistant-query-results"]');
-    expect(results.classes()).toEqual(expect.arrayContaining(["focus-visible:ring-2", "p-2"]));
+    expect(results.classes()).toEqual(
+      expect.arrayContaining(["focus-visible:ring-2", "focus-visible:ring-inset", "px-3", "py-2"]),
+    );
     expect(results.find('[data-test="assistant-query-open-all"]').exists()).toBe(true);
   });
 

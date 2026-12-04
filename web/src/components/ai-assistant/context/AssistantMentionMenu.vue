@@ -107,14 +107,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}</span>
           <OTruncatedText
             v-else
+            truncate="middle"
+            :text="String(item.label)"
+            :focusable="false"
+            :marks="item.chip || item.agent ? terms : []"
+            :mark-class="MATCH_CLASS"
             :class="['min-w-0 flex-1', item.code ? 'font-mono' : '']"
             data-test="assistant-mention-label"
-          >
-            <template v-for="(part, n) in labelParts(item)" :key="n">
-              <mark v-if="part.hit" :class="MATCH_CLASS">{{ part.text }}</mark>
-              <template v-else>{{ part.text }}</template>
-            </template>
-          </OTruncatedText>
+          />
           <OTruncatedText
             v-if="item.secondary && !item.agent"
             :class="[
@@ -200,7 +200,6 @@ import { computed, nextTick, reactive, ref, watch } from "vue";
 import { agentGlyph, chipGlyph } from "@/components/ai-assistant/common/glyphs";
 import { sharedAgentPolicy } from "@/components/ai-assistant/agents/agentClause";
 import { announceComposer } from "@/components/ai-assistant/composer/composerUi";
-import { highlightParts, type TextPart } from "@/components/ai-assistant/history/chatSearch";
 import {
   readRecentMentions,
   shortLabelFor,
@@ -737,15 +736,6 @@ function rowGlyph(item: MentionOption): IconName | undefined {
   if (item.glyph) return item.glyph;
   if (item.action || item.disabled) return undefined;
   return chipGlyph[item.kind];
-}
-
-// Longest term first, so a shorter term never splits a longer one's match; Show all, Retry and No access name nothing.
-function labelParts(item: MentionOption): TextPart[] {
-  let parts: TextPart[] = [{ text: String(item.label), hit: false }];
-  if (!item.chip && !item.agent) return parts;
-  for (const term of [...terms.value].sort((a, b) => b.length - a.length))
-    parts = parts.flatMap((part) => (part.hit ? [part] : highlightParts(part.text, term)));
-  return parts;
 }
 
 // A disabled row's reason is in its tooltip, so the name carries it for screen readers too.
