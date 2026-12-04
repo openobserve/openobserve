@@ -32358,7 +32358,9 @@
       "loadFailed": "Impossible de charger les utilisateurs",
       "noStream": "Aucune trace LLM pour l'instant",
       "noStreamHint": "Envoyez des traces depuis une application LLM vers cette organisation pour voir ses utilisateurs ici.",
-      "sessionsNoTenant": "La page Sessions ne filtre pas par locataire : elle liste toutes les sessions de cet utilisateur."
+      "noLlmSpans": "Aucun span LLM dans {stream} sur cette période",
+      "noLlmSpansHint": "Choisissez une période plus longue ou un autre flux pour voir ses utilisateurs.",
+      "sessionsNoTenant": "La page Sessions ne filtre pas par locataire : elle liste toutes les sessions de cet utilisateur."
     }
   },
   "aiBudgets": {

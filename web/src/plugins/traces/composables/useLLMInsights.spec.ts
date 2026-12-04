@@ -39,12 +39,6 @@ vi.mock("@/utils/zincutils", () => ({
   b64EncodeUnicode: vi.fn((s: string) => `b64(${s})`),
 }));
 
-// The stream stores span parents, so usage reads top-level agents via the agent-parent join.
-const mockHasParentSpan = vi.fn(async (_org: string, _stream: string) => true);
-vi.mock("../llmStreamColumns", () => ({
-  streamHasParentSpan: (org: string, stream: string) => mockHasParentSpan(org, stream),
-}));
-
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -52,7 +46,6 @@ import { flushPromises } from "@vue/test-utils";
 import { isRef } from "vue";
 import { useLLMInsights } from "./useLLMInsights";
 import { traceUsageSum } from "../llmAttribution";
-import { agentParentsJoin } from "../config/llmInsightsPanels";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -222,11 +215,10 @@ describe("useLLMInsights — fetchAll fires 3 parallel queries", () => {
     expect(sql).not.toMatch(/histogram\(_timestamp,/);
   });
 
-  // One shared per-trace rule (LLM-call usage, else top-level agents') in stream and agent mode.
+  // One shared per-trace rule (LLM-call usage, else the agent spans') in stream and agent mode.
   it("totals each trace's usage with the shared rule in stream and agent mode", async () => {
     const { fetchAll } = useLLMInsights();
     fetchAll("default", 100, 200);
-    // Past the schema lookup, so the first load's queries are sent before the second supersedes it.
     await flushPromises();
     fetchAll("default", 100, 200, {
       name: "support-agent",
@@ -246,24 +238,9 @@ describe("useLLMInsights — fetchAll fires 3 parallel queries", () => {
       expect(sql).toContain("SUM(tokens) as total_tokens");
       expect(sql).toContain("SUM(cost) as total_cost");
       expect(sql).not.toMatch(/SUM\(\s*gen_ai_usage_/i);
-      // Top-level agents come from the agent-parent join.
-      expect(sql).toContain(`FROM "default"${agentParentsJoin("default", true)}`);
-    }
-  });
-
-  it("joins no parents on a stream without the parent column", async () => {
-    mockHasParentSpan.mockResolvedValueOnce(false);
-    const { fetchAll } = useLLMInsights();
-    fetchAll("flat", 100, 200);
-    await flushPromises();
-    expect(mockHasParentSpan).toHaveBeenCalledWith("test-org", "flat");
-    const usageSqls = mockFetchQueryDataWithHttpStream.mock.calls
-      .map(([p]: [{ queryReq: { query: { sql: string } } }]) => p.queryReq.query.sql)
-      .filter((sql) => sql.includes("gen_ai_usage_cost"));
-    expect(usageSqls).toHaveLength(2);
-    for (const sql of usageSqls) {
-      expect(sql).toContain(`FROM "flat"${agentParentsJoin("flat", false)}`);
-      expect(sql).not.toContain("reference_parent_span_id");
+      // One aggregate over the stream, no join.
+      expect(sql).toContain(`FROM "default"`);
+      expect(sql).not.toContain(" JOIN ");
     }
   });
 });
@@ -313,14 +290,6 @@ describe("useLLMInsights — a superseded fetchAll never lands", () => {
     expect(p95Loading.value).toBe(false);
     // The settled summary was not written.
     expect(hasLoadedOnce.value).toBe(false);
-  });
-
-  it("a load cancelled during the stream schema lookup starts no queries", async () => {
-    const { fetchAll, cancelAll } = useLLMInsights();
-    const inFlight = fetchAll("stream_a", 100, 200);
-    cancelAll();
-    expect(await inFlight).toBeNull();
-    expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
   });
 
   // A cache restore must not be overwritten by the previous stream's in-flight load.
@@ -931,7 +900,7 @@ describe("useLLMInsights — error rate is always [0%, 100%]", () => {
       .filter((s) => s.includes("GROUP BY ts") || s.includes("GROUP BY trace_id"));
     expect(summarySqls).toHaveLength(2);
     for (const sql of summarySqls) {
-      expect(sql).toMatch(/= agent_parent_span GROUP BY (ts|trace_id)\b/);
+      expect(sql).toMatch(/FROM "default" GROUP BY (ts|trace_id)\b/);
       // The LLM predicate may appear only in aggregate FILTERs; a top-level WHERE drops error spans.
       expect(sql).not.toMatch(/[^(]WHERE gen_ai_operation_name IS NOT NULL/);
     }

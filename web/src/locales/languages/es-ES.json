@@ -32358,6 +32358,8 @@
       "loadFailed": "No se pudieron cargar los usuarios",
       "noStream": "Aún no hay trazas de LLM",
       "noStreamHint": "Envía trazas desde una aplicación de LLM a esta organización para ver aquí sus usuarios.",
+      "noLlmSpans": "No hay spans de LLM en {stream} en este intervalo de tiempo",
+      "noLlmSpansHint": "Elige un intervalo de tiempo más largo u otro stream para ver sus usuarios.",
       "sessionsNoTenant": "Sesiones no tiene filtro de inquilino: muestra todas las sesiones de este usuario."
     }
   },

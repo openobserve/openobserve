@@ -32358,6 +32358,8 @@
       "loadFailed": "无法加载用户",
       "noStream": "暂无 LLM 追踪",
       "noStreamHint": "将 LLM 应用的追踪发送到该组织，即可在此查看其用户。",
+      "noLlmSpans": "该时间范围内 {stream} 中没有 LLM Span",
+      "noLlmSpansHint": "选择更长的时间范围或其他数据流以查看其用户。",
       "sessionsNoTenant": "会话没有租户过滤条件：它会列出该用户的所有会话。"
     }
   },
