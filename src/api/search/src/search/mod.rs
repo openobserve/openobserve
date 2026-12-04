@@ -33,7 +33,7 @@ use config::{
             default_use_cache,
         },
         self_reporting::usage::{RequestStats, USAGE_STREAM, UsageType},
-        sql::{extract_where, resolve_stream_names},
+        sql::{extract_where_with, resolve_stream_names},
         stream::StreamType,
         traces::session::{key_in_predicate, quote_identifier, quote_sql_string},
     },
@@ -49,7 +49,8 @@ use openobserve_core::auth::UserEmail;
 use openobserve_core::organization::is_org_in_free_trial_period;
 use search::{
     datafusion::logical_plan::projections::get_result_schema,
-    sql::visitor::pickup_where::pickup_where, utils::is_permissable_function_error,
+    sql::{rewriter::rewrite_custom_values, visitor::pickup_where::pickup_where},
+    utils::is_permissable_function_error,
 };
 use search_service as SearchService;
 use search_service::query_range::get_settings_max_query_range;
@@ -2157,8 +2158,8 @@ pub async fn result_schema(
         None
     };
 
-    // Single parse → both the full WHERE and the per-stream (join) WHERE.
-    let where_info = extract_where(&req.query.sql);
+    // The WHERE a drilldown shows and edits, so custom values read as the `str_match` they run as.
+    let where_info = extract_where_with(&req.query.sql, rewrite_custom_values);
     Json(ResultSchemaResponse {
         projections: res_schema.projections,
         group_by: res_schema.group_by.into_iter().collect(),
