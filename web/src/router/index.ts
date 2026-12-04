@@ -20,6 +20,7 @@ import { openobserveRum } from "@openobserve/browser-rum";
 import config from "@/aws-exports";
 import { buildDocumentTitle } from "@/utils/orgSwitcherList";
 import { noteLanding } from "@/composables/useOrgSwitcherPrefs";
+import { noteNavigation } from "@/composables/assistant/pure";
 
 import userCloudRoutes from "@/enterprise/composables/router";
 import userRoutes from "@/composables/shared/router";
@@ -155,6 +156,7 @@ export default function (store: any) {
   router.afterEach((to: any, from: any, failure: any) => {
     if (!failure && to.name) openobserveRum.setViewName(String(to.name));
     if (failure) return;
+    noteNavigation(to, from);
     const organizations = store.state.organizations ?? [];
     applyDocumentTitle(to, organizations);
     // Recents come from confirmed landings, so links, reloads and logins count, and declined switches do not.

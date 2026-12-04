@@ -292,6 +292,7 @@ import { setLanguage } from "../utils/cookies";
 import { getLocale, loadSecurityMessages, securityMessagesRevision } from "../locales";
 
 import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
+import { askOrigin } from "@/composables/assistant/pure";
 import MainLayoutOpenSourceMixin from "@/mixins/mainLayout.mixin";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 
@@ -1834,10 +1835,13 @@ export default defineComponent({
     };
 
     // A page's `sendToAiChat` payload goes through the one door as chips and text.
-    const relayToChat = (value: unknown, _append = true, autoSend = false) =>
+    const relayToChat = (value: unknown, _append = true, autoSend = false) => {
+      // Read at the click: the user may leave the page while the assistant chunk loads.
+      const origin = askOrigin(router.currentRoute.value);
       void import("@/composables/assistant").then((m) =>
-        m.openAssistant(m.legacyRelayArgs(value, autoSend)),
+        m.openAssistant(m.legacyRelayArgs(value, autoSend, origin)),
       );
+    };
 
     const mainPanelClasses = computed(() => [
       "min-w-0 flex-1 outline-none",

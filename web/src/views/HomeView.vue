@@ -321,6 +321,7 @@ import {
   ASSISTANT_SURFACES_SELECTOR,
   HOME_TAB_QUERY_KEY,
   THREAD_QUERY_KEY,
+  askOrigin,
   threadParam,
 } from "@/composables/assistant/pure";
 import type { GateCode } from "@/composables/assistant/pure";
@@ -889,8 +890,9 @@ export default defineComponent({
     function onSendToAiChat(handoff: AiChatHandoff) {
       if (aiLocked.value) return;
       activeHomeTab.value = AI_HOME_TAB;
+      const origin = askOrigin(router.currentRoute.value);
       void assistantModule.then((m) =>
-        m.openAssistant({ ...m.legacyRelayArgs(handoff), container: "full" }),
+        m.openAssistant({ ...m.legacyRelayArgs(handoff, false, origin), container: "full" }),
       );
     }
 
