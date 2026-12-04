@@ -610,6 +610,31 @@ describe("the request", () => {
     );
   });
 
+  it("keeps an active alert folder in the page's org and drops it for another alert", () => {
+    const activeFolder = { type: "alerts" as const, id: "payments-folder" };
+    const page = { ...PAGE_CONTEXTS.alerts, activeFolder };
+    const composer = { chips: [], timeOverride: null, removedPageKeys: [] };
+
+    expect(wireContextOf(page, composer, { org: "acme-prod" }).activeFolder).toEqual(activeFolder);
+    expect(wireContextOf(page, composer, { org: "other-org" })).not.toHaveProperty("activeFolder");
+    expect(
+      wireContextOf(page, { ...composer, removedPageKeys: ["activeFolder"] }, { org: "acme-prod" }),
+    ).not.toHaveProperty("activeFolder");
+
+    const otherAlert: ContextChip = {
+      id: "mention-other-alert",
+      kind: "alert",
+      label: raw("Alert · Other"),
+      ref: { type: "alert", id: "other-id", org: "acme-prod" },
+      sizeBytes: 0,
+      provenance: "mention",
+      sent: "whitelist",
+    };
+    const wire = wireContextOf(page, { ...composer, chips: [otherAlert] }, { org: "acme-prod" });
+    expect(wire.alertId).toBe("other-id");
+    expect(wire).not.toHaveProperty("activeFolder");
+  });
+
   it("sends a mention of another stream type under its own type, never mislabelled (F5)", () => {
     const traces: ContextChip = {
       id: "m",

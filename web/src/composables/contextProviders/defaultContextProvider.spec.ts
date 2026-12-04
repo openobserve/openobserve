@@ -13,16 +13,80 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { defineComponent, ref } from "vue";
+
+import { useActiveFolderContext } from "./activeFolder";
 import { createDefaultContextProvider } from "./defaultContextProvider";
+import { contextRegistry } from "./registry";
 
 describe("createDefaultContextProvider", () => {
+  it.each([
+    ["alertList", { folder: "team-1" }, "alerts"],
+    ["reports", { folder: "team-1" }, "reports"],
+    ["workflows", { folder: "team-1" }, "workflows"],
+    ["synthetics", { folder: "team-1", section: "checks" }, "synthetics"],
+    ["downtimes", { folder: "team-1" }, "downtimes"],
+    ["addDowntime", { folder_id: "team-1", folder: "source" }, "downtimes"],
+    ["aiPrompts", { folder: "team-1" }, "prompts"],
+  ])("provides the selected folder for %s", async (name, query, type) => {
+    const router = { currentRoute: { value: { name, query } } };
+    const context = await createDefaultContextProvider(router, {}).getContext();
+    expect(context).toMatchObject({ activeFolder: { type, id: "team-1" } });
+  });
+
+  it.each([
+    ["logs", { folder: "team-1" }],
+    ["synthetics", { folder: "team-1", section: "status-pages" }],
+    ["addDowntime", { folder: "duplicate-source" }],
+    ["reports", { folder: ["ambiguous", "team-1"] }],
+  ])(
+    "omits route %s folder data that cannot identify an active destination",
+    async (name, query) => {
+      const router = { currentRoute: { value: { name, query } } };
+      const context = await createDefaultContextProvider(router, {}).getContext();
+      expect(context).not.toHaveProperty("activeFolder");
+    },
+  );
+
+  it("reads an editor's latest picker value and restores route context on close", async () => {
+    const folder = ref("initial-folder");
+    contextRegistry.register("default", {
+      getContext: () => ({
+        currentPage: "Reports",
+        activeFolder: { type: "reports", id: "route-folder" },
+      }),
+    });
+    const editor = mount(
+      defineComponent({
+        setup() {
+          useActiveFolderContext("reports", () => folder.value);
+          return () => null;
+        },
+      }),
+    );
+    try {
+      folder.value = "chosen-folder";
+      expect(await contextRegistry.getActiveContext()).toMatchObject({
+        currentPage: "Reports",
+        activeFolder: { type: "reports", id: "chosen-folder" },
+      });
+    } finally {
+      editor.unmount();
+    }
+    await expect(contextRegistry.getActiveContext()).resolves.toMatchObject({
+      activeFolder: { type: "reports", id: "route-folder" },
+    });
+  });
+
   beforeEach(() => {
     vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    contextRegistry.cleanup();
   });
 
   it("builds full route and organization context", () => {

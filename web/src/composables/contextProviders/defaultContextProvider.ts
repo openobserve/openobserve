@@ -22,7 +22,46 @@
 import { gt } from "@/types/i18n";
 import { dashboardFolderIdOf } from "@/utils/dashboard/pseudoFolders";
 
-import type { ContextProvider, PageContext } from "./types";
+import { activeFolderOf } from "./activeFolder";
+import type { ActiveFolder, ContextProvider, PageContext } from "./types";
+
+const folderTypesByRoute: Readonly<Partial<Record<string, ActiveFolder["type"]>>> = {
+  alertList: "alerts",
+  alertDetail: "alerts",
+  addAlert: "alerts",
+  editAlert: "alerts",
+  reports: "reports",
+  reportDetail: "reports",
+  createReport: "reports",
+  workflows: "workflows",
+  createWorkflow: "workflows",
+  workflowEditor: "workflows",
+  workflowRuns: "workflows",
+  synthetics: "synthetics",
+  "synthetics-add": "synthetics",
+  "synthetics-edit": "synthetics",
+  "synthetic-monitor-results": "synthetics",
+  "synthetics-run-detail": "synthetics",
+  downtimes: "downtimes",
+  addDowntime: "downtimes",
+  editDowntime: "downtimes",
+  downtimeDetail: "downtimes",
+  aiPrompts: "prompts",
+  aiPromptCreate: "prompts",
+  aiPromptVersionCreate: "prompts",
+};
+
+function activeFolderFromRoute(
+  route: { name?: unknown; query?: Record<string, unknown> } | undefined,
+) {
+  const name = route?.name;
+  if (typeof name !== "string") return undefined;
+  const type = folderTypesByRoute[name];
+  if (!type) return undefined;
+  const query = route?.query;
+  if (name === "synthetics" && query?.section && query.section !== "checks") return undefined;
+  return activeFolderOf(type, name === "addDowntime" ? query?.folder_id : query?.folder);
+}
 
 /**
  * Creates a default context provider that extracts basic application context
@@ -43,6 +82,7 @@ export const createDefaultContextProvider = (router: any, store: any): ContextPr
         currentRoute?.name === "dashboards"
           ? dashboardFolderIdOf(currentRoute.query?.folder)
           : undefined;
+      const activeFolder = activeFolderFromRoute(currentRoute);
 
       return {
         // Resolved text, not the raw `meta.titleKey`: this is the human-readable
@@ -58,6 +98,7 @@ export const createDefaultContextProvider = (router: any, store: any): ContextPr
         routeParams: currentRoute?.params || {},
         routeQuery: currentRoute?.query || {},
         ...(dashboardFolderId && { dashboardFolderId }),
+        ...(activeFolder && { activeFolder }),
 
         // Organization context
         organization_identifier: store?.state?.selectedOrganization?.identifier || "",

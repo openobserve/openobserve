@@ -122,6 +122,7 @@ import {
   type ForecastAlert,
 } from "@/utils/alerts/forecastAlert";
 import { createAlertsContextProvider, contextRegistry } from "@/composables/contextProviders";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { anomalyWhereClause, toDetectionFunctionSql } from "@/utils/alerts/anomalySqlBuilder";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
@@ -890,6 +891,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       (Array.isArray(activeFolderId.value) ? activeFolderId.value[0] : activeFolderId.value) ||
         "default",
     );
+  useActiveFolderContext("alerts", currentFolder);
   /** The org and folder a save writes to, read once when the save starts. */
   const saveTargetNow = (): SaveTarget => ({
     org: store.state.selectedOrganization.identifier,

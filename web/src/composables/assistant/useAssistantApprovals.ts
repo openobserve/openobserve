@@ -19,6 +19,7 @@ import type { Router } from "vue-router";
 import type { ConfirmResponse } from "@/services/assistant";
 import { trackAssistant, type AiEventProps, type ApprovalOp } from "@/services/assistantAnalytics";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
+import type { Explorer } from "@/utils/assistant/explorerRoutes";
 
 import {
   approvalAnnotationKey,
@@ -124,6 +125,7 @@ interface ApprovalTargetRef {
   name?: string;
   folder?: string;
   tab?: string;
+  streamType?: Explorer;
 }
 
 /** What the approvals runtime reads and calls; `runtime.ts` provides it, specs pass fakes. */
@@ -169,6 +171,7 @@ export type BackgroundExtend = "extended" | "spent" | "expired" | "failed";
 /** A card as the chat's record has it: how it ended, else its current expiry and user budget. */
 export interface ServerCard extends Pick<ConfirmResponse, "expires_at" | "user_extends_left"> {
   ending: ApprovalOutcome["state"] | "unknown" | null;
+  resolution?: ConfirmationResolvedFrame;
 }
 
 /** `ApprovalsService` plus the record's own actions (Send again, Ask again, More time, Undo). */
@@ -437,6 +440,7 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
       deps.annotate(sid, approvalAnnotationKey(id), {
         approvalOutcome: { state: ending, at: deps.now() },
       });
+      if (card?.resolution) resolveElsewhere(sid, card.resolution);
     }, delay);
     timers.set(key, timer);
   };
@@ -486,33 +490,38 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
 
   const resolveElsewhere = (sid: Sid, frame: ConfirmationResolvedFrame, fromHint = false) => {
     const session = sessionOf(sid);
-    if (!session || inFlight.has(keyOf(sid, frame.id))) return;
+    if (!session || inFlight.has(keyOf(sid, frame.id))) return false;
     const pending = session.pendingApproval?.id === frame.id;
     const queued = session.queuedApprovals?.some((card) => card.id === frame.id);
-    const previous = approvalOutcomeOf(session, frame.id).outcome;
-    const enrich =
-      !fromHint &&
-      frame.approved &&
-      !!frame.items?.length &&
-      !previous?.decision &&
-      (previous?.state === "approved_elsewhere" ||
-        previous?.state === "done" ||
-        previous?.state === "partial");
-    if (!pending && !queued && !enrich) return;
-
+    const previous = approvalOutcomeOf(session, frame.id);
     const card = approvalCardOf(session, frame.id);
     const at = typeof frame.at === "number" ? frame.at : deps.now();
     const by = typeof frame.by === "string" ? frame.by.slice(0, 200) : undefined;
     const result =
-      frame.approved && card && (frame.outcome === "approved" || frame.outcome === "partial")
+      frame.approved && card && frame.items?.length && frame.outcome
         ? approvalResultOf(card, { items: frame.items }, by ?? "", at)
         : null;
     const ended = frame.approved
       ? result?.status === "done" && frame.outcome === "approved"
         ? "done"
         : endedElsewhere(frame.outcome)
-      : null;
-    if (enrich && (!ended || !result)) return;
+      : frame.expired
+        ? "expired"
+        : frame.withdrawn
+          ? "withdrawn"
+          : null;
+    const enrich =
+      !fromHint &&
+      !!ended &&
+      previous.outcome &&
+      !previous.outcome.decision &&
+      remoteApprovalState(previous.outcome.state) &&
+      (!!result ||
+        previous.outcome.state !== ended ||
+        !previous.result ||
+        !!frame.code ||
+        !!frame.detail);
+    if (!pending && !queued && !enrich) return false;
     if (queued)
       session.queuedApprovals = session.queuedApprovals?.filter((card) => card.id !== frame.id);
     else if (pending) {
@@ -524,14 +533,23 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
         state: ended ?? (frame.approved ? "approved_elsewhere" : "declined_elsewhere"),
         at,
         ...(by !== undefined && { by }),
+        ...(ended === "skipped" &&
+          (frame.code === "changed_since" || frame.code === "recheck_failed") && {
+            skipCode: frame.code,
+          }),
         ...(ended && typeof frame.detail === "string" && { reason: frame.detail.slice(0, 200) }),
       },
-      ...(ended && result && { approvalResult: { ...result, status: ended } }),
+      ...(frame.approved && ended && result
+        ? { approvalResult: result }
+        : ended !== previous.outcome?.state && previous.result
+          ? { approvalResult: undefined }
+          : {}),
     });
     if (pending) {
       deps.engine().approvalDecided?.(sid);
       promote(session);
     }
+    return true;
   };
 
   const offs: (() => void)[] = [
@@ -548,9 +566,10 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
     // The other tab's answer reached the server; this copy of the card is now its record.
     deps.hints.on("approval_resolved", (hint) => {
       if (!hint.callId) return;
-      const card = approvalCardOf(sessionOf(hint.sid), hint.callId);
-      const items = card && hint.items ? deleteHintRows(card, hint.items) : undefined;
-      resolveElsewhere(
+      const session = sessionOf(hint.sid);
+      const card = approvalCardOf(session, hint.callId);
+      const items = card && hint.items ? hintRows(card, hint.items) : undefined;
+      const handled = resolveElsewhere(
         hint.sid,
         {
           type: "confirmation_resolved",
@@ -563,6 +582,28 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
         },
         true,
       );
+      if (
+        handled &&
+        session &&
+        card &&
+        hint.approved &&
+        hint.outcome &&
+        deps.readCard &&
+        (!items || hint.outcome !== "approved" || card.kind === "create")
+      ) {
+        void deps
+          .readCard(
+            session.org,
+            hint.sid,
+            card.turnId ?? session.turnMeta.turnId ?? "",
+            cardRefOf(card),
+            card.kind,
+          )
+          .then((stored) => {
+            if (stored?.resolution) resolveElsewhere(hint.sid, stored.resolution);
+          })
+          .catch(() => undefined);
+      }
     }),
   ];
 
@@ -724,6 +765,7 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
         .catch(() => null);
       if (!card || sessionOf(sid)?.pendingApproval?.id !== pending.id) return;
       if (!card.ending) return void adopt(sid, pending.id, card);
+      if (card.resolution && resolveElsewhere(sid, card.resolution)) return;
       runtime.release(sid, pending.id, card.ending);
       deps.engine().approvalDecided?.(sid);
     },
@@ -869,6 +911,18 @@ export function approvalTargetHref(
 
 /** The route a target's Open pushes, in the chat's org; a dashboard without a folder is in `default`, which its view route requires. */
 export function approvalTargetRoute(org: string, target: ApprovalTargetRef): RouteTarget | null {
+  if (target.type === "pipeline" && target.id)
+    return { name: "pipelineEditor", query: { id: target.id, org_identifier: org } };
+  if (target.type === "stream" && target.id && target.streamType) {
+    return {
+      name: target.streamType,
+      query: {
+        org_identifier: org,
+        [target.streamType === "metrics" ? "metric" : "stream"]: target.id,
+        ...(target.streamType === "logs" && { stream_type: "logs" }),
+      },
+    };
+  }
   const key = ROUTE_ID_KEY[target.type];
   if (target.id && !key) return null;
   const link = buildNavigationRoute(
@@ -880,6 +934,7 @@ export function approvalTargetRoute(org: string, target: ApprovalTargetRef): Rou
             [key]: target.id,
             name: target.name ?? "",
             ...(target.type === "dashboard" && { folder: target.folder || "default" }),
+            ...(target.type === "alert" && target.folder && { folder: target.folder }),
             ...(target.type === "dashboard" && target.tab && { tab: target.tab }),
           }
         : {},
@@ -1088,7 +1143,7 @@ function pendingOf(
   };
 }
 
-function cardRefOf(pending: PendingApproval): CardRef {
+function cardRefOf(pending: Pick<PendingApproval, "id" | "callId">): CardRef {
   return pending.callId ? { id: pending.id, callId: pending.callId } : pending.id;
 }
 
@@ -1243,9 +1298,15 @@ function hintOutcomeOf(
   card: ApprovalBlockData,
 ): ApprovalHintResult {
   const result = detail?.result;
-  if (!result) return {};
+  if (!result) {
+    const state = detail?.outcome?.state;
+    if (state !== "failed" && state !== "skipped" && state !== "partial") return {};
+    const reason = detail?.outcome?.reason?.trim().slice(0, 200);
+    return { outcome: state, ...(reason && { detail: reason }) };
+  }
   const statuses =
-    card.kind === "delete" && (result.status === "done" || result.status === "partial")
+    (result.status === "done" || result.status === "partial") &&
+    result.items.every((item) => item.status !== "skipped")
       ? result.items.flatMap((item) => {
           const targets = item.id
             ? card.targets.filter((target) => target.id === item.id && target.type === item.type)
@@ -1257,14 +1318,13 @@ function hintOutcomeOf(
       : [];
   const items =
     statuses.length > 0 && statuses.length === result.items.length ? statuses : undefined;
-  if (result.status === "done") return items ? { outcome: "approved", items } : {};
+  if (result.status === "done") return { outcome: "approved", ...(items && { items }) };
   const missed = result.items.find((item) => item.status !== "done");
   const reason = (detail?.outcome?.reason ?? missed?.message ?? "").trim().slice(0, 200);
   return { outcome: result.status, ...(reason && { detail: reason }), ...(items && { items }) };
 }
 
-function deleteHintRows(card: ApprovalBlockData, items: NonNullable<ApprovalHintResult["items"]>) {
-  if (card.kind !== "delete") return undefined;
+function hintRows(card: ApprovalBlockData, items: NonNullable<ApprovalHintResult["items"]>) {
   const rows = items.flatMap(({ key, status }) => {
     const targets = card.targets.filter((target) => approvalTargetKey(target) === key);
     if (targets.length !== 1) return [];
@@ -1287,4 +1347,14 @@ function toolResourceOf(tool: string): string | undefined {
 function endedElsewhere(outcome: string | undefined): "failed" | "partial" | "skipped" | null {
   if (outcome === "failed" || outcome === "denied") return "failed";
   return outcome === "partial" || outcome === "skipped" ? outcome : null;
+}
+
+export function remoteApprovalState(state: string): boolean {
+  return (
+    state === "approved_elsewhere" ||
+    state === "done" ||
+    state === "partial" ||
+    state === "failed" ||
+    state === "skipped"
+  );
 }

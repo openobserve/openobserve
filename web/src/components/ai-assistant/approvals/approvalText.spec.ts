@@ -37,6 +37,19 @@ describe("readableCard", () => {
     expect(readableCard(card)).toBe(card);
   });
 
+  it.each([
+    ["DeleteBackfillJob", "backfill_job", "pipeline_id", "job_id"],
+    ["DeleteDatasetItem", "dataset_item", "dataset_id", "item_id"],
+  ])("keeps the actual child in a %s approval", (tool, type, parent, child) => {
+    const id = "123456789012345678";
+    const card = {
+      tool,
+      targets: [{ type, id, name: id }],
+      args: { [parent]: "parent-id", [child]: id },
+    };
+    expect(readableCard(card)).toBe(card);
+  });
+
   it("renames a target named after the tool or another object's id", () => {
     const create = readableCard({
       tool: "CreateDashboard",
