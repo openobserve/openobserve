@@ -1662,17 +1662,10 @@ pub async fn search_partition(
         }
     }
 
-    let search_res = SearchService::search_partition(
-        &trace_id,
-        &org_id,
-        Some(user_id),
-        stream_type,
-        &req,
-        false,
-        true, // allow streamings aggs cache for http search partition handler
-    )
-    .instrument(http_span)
-    .await;
+    let search_res =
+        SearchService::time_partitions(&trace_id, &org_id, Some(user_id), stream_type, &req, false)
+            .instrument(http_span)
+            .await;
 
     // do search
     match search_res {

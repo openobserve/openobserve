@@ -378,7 +378,6 @@ all SaveServiceIdentityConfig
 ent ScorePlaygroundCell
 all SearchAround
 all SearchHistory
-all SearchPartition
 all SearchSQL
 all SearchValues
 all ServiceAccountsList

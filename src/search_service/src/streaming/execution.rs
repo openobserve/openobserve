@@ -987,7 +987,11 @@ pub async fn get_partitions(
         stream_type,
         &search_partition_req,
         false,
-        req.use_cache,
+        if req.use_cache {
+            SearchService::AggsCache::Reuse
+        } else {
+            SearchService::AggsCache::Fresh
+        },
     )
     .instrument(tracing::info_span!(
         "src::service::search::stream_execution::get_partitions"
