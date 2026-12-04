@@ -129,6 +129,8 @@ async fn search_stream_collect(
         None, // audit_ctx: the collecting caller audits at its own layer
         is_multi_stream_search,
         false, // extract_patterns
+        // A background job keeps its whole window; the _search handler already clamped its own.
+        true, // skip_max_query_range
     ));
 
     let mut merged: Option<Response> = None;
