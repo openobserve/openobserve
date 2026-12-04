@@ -23,7 +23,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <p
       v-if="userText"
-      class="bg-assistant-user-bg text-text-body rounded-surface max-w-[80%] min-w-0 px-3.5 py-2 text-sm break-words whitespace-pre-wrap"
+      :class="[
+        'bg-assistant-user-bg text-text-body rounded-surface max-w-[80%] min-w-0 px-3.5 py-2 text-sm break-words whitespace-pre-wrap',
+        inlineIds.size > 0 ? 'leading-6.5' : '',
+      ]"
       data-test="assistant-message-text"
     >
       <AssistantMentionText :text="userText" :chips="message.chips ?? []" />

@@ -17,9 +17,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <span data-test="assistant-mention-text"
     ><template v-for="part in parts" :key="part.start"
-      ><span v-if="part.token" :class="MENTION_TOKEN_CLASS" data-test="assistant-mention-token">{{
-        part.text
-      }}</span
+      ><span
+        v-if="part.token && variant === 'layer'"
+        :class="[MENTION_TOKEN_CLASS, '-mx-0.5 px-0.5']"
+        :data-mention-chip="part.chipId"
+        data-test="assistant-mention-token"
+        ><span class="relative text-transparent"
+          >{{ part.text.slice(0, 1)
+          }}<OIcon
+            :name="part.glyph"
+            size="xs"
+            class="text-assistant-primary absolute inset-0 m-auto"
+            data-test="assistant-mention-token-icon" /></span
+        >{{ part.text.slice(1) }}</span
+      ><span
+        v-else-if="part.token"
+        :class="[
+          MENTION_TOKEN_CLASS,
+          'inline-flex items-center gap-0.5 px-1 py-px align-baseline leading-4.5',
+        ]"
+        :data-mention-chip="part.chipId"
+        data-test="assistant-mention-token"
+        ><OIcon
+          :name="part.glyph"
+          size="xs"
+          class="text-assistant-primary shrink-0"
+          data-test="assistant-mention-token-icon"
+        />{{ part.text.slice(1) }}</span
       ><template v-else>{{ part.text }}</template></template
     ></span
   >
@@ -32,15 +56,26 @@ export interface AssistantMentionTextProps {
   text: string;
   /** The message's chips; each one's token in the text draws tinted. */
   chips: readonly ContextChip[];
+  /** `layer` keeps every character where a textarea above it puts them; `chip` draws a sent message. */
+  variant?: "layer" | "chip";
 }
 </script>
 
 <script setup lang="ts">
 import { computed } from "vue";
 
+import { chipGlyph } from "@/components/ai-assistant/common/glyphs";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+
 import { MENTION_TOKEN_CLASS, mentionParts } from "./mentionTokens";
 
-const props = defineProps<AssistantMentionTextProps>();
+const props = withDefaults(defineProps<AssistantMentionTextProps>(), { variant: "chip" });
 
-const parts = computed(() => mentionParts(props.text, props.chips));
+const parts = computed(() => {
+  const kinds = new Map(props.chips.map((chip) => [chip.id, chip.kind]));
+  return mentionParts(props.text, props.chips).map((part) => ({
+    ...part,
+    glyph: chipGlyph[kinds.get(part.chipId ?? "") ?? "stream"],
+  }));
+});
 </script>

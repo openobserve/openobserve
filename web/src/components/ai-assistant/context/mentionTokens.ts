@@ -22,11 +22,12 @@ export interface MentionRange {
   chipId: string;
 }
 
-/** A run of the text, either plain or one mention token. */
+/** A run of the text, either plain or one mention token, which names its chip. */
 export interface MentionPart {
   text: string;
   token: boolean;
   start: number;
+  chipId?: string;
 }
 
 /** Where each token stands after an edit, and the chips whose token the edit broke. */
@@ -83,7 +84,12 @@ export function mentionParts(text: string, chips: readonly ContextChip[]): Menti
     if (range.start < from) continue;
     if (range.start > from)
       parts.push({ text: text.slice(from, range.start), token: false, start: from });
-    parts.push({ text: text.slice(range.start, range.end), token: true, start: range.start });
+    parts.push({
+      text: text.slice(range.start, range.end),
+      token: true,
+      start: range.start,
+      chipId: range.chipId,
+    });
     from = range.end;
   }
   if (from < text.length || parts.length === 0)
@@ -166,6 +172,16 @@ export function takeLoss(losses: MentionLoss[], text: string): ContextChip[] {
     return loss.chips.filter((chip) => rangeOf(text, chip) !== null);
   }
   return [];
+}
+
+/** The text with each chip's standing token taken out, with the space its pick put after it. */
+export function withoutTokens(text: string, chips: readonly ContextChip[]): string {
+  return mentionRanges(text, chips)
+    .reverse()
+    .reduce(
+      (next, token) => next.slice(0, token.start) + next.slice(token.end + spaceAfter(next, token)),
+      text,
+    );
 }
 
 /** A plain Backspace after a token, or Delete before it, selects the whole token, so the browser's own delete removes it. */

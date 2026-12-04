@@ -343,16 +343,22 @@ describe("AssistantMessage", () => {
       sent: "serialized" as const,
     };
 
-    it("draws each picked token inline in the bubble, the text unchanged", () => {
+    it("draws each picked token as a chip with its kind icon in place of the @", () => {
       const content = "is @Checkout slower than @Checkout (prod) or @Checkout?";
       const chips = [mention("m1", "Checkout", 3), mention("m2", "Checkout (prod)", 25), door];
       const wrapper = mountMessage(user({ content: raw(content), chips }));
       const bubble = wrapper.get('[data-test="assistant-message-text"]');
-      expect(bubble.element.textContent).toBe(content);
       // The last `@Checkout` was typed, not picked, so it stays plain text.
+      expect(bubble.element.textContent).toBe(
+        "is Checkout slower than Checkout (prod) or @Checkout?",
+      );
+      const tokens = bubble.findAll('[data-test="assistant-mention-token"]');
+      expect(tokens.map((token) => token.text())).toEqual(["Checkout", "Checkout (prod)"]);
       expect(
-        bubble.findAll('[data-test="assistant-mention-token"]').map((token) => token.text()),
-      ).toEqual(["@Checkout", "@Checkout (prod)"]);
+        tokens.every((t) => t.find('[data-test="assistant-mention-token-icon"]').exists()),
+      ).toBe(true);
+      // Chips on two lines would touch at the text's own line height.
+      expect(bubble.classes()).toContain("leading-6.5");
       expect(wrapper.get('[data-test="assistant-message-chips"]').text()).toBe("Log row · cart");
     });
 

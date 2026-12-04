@@ -30,6 +30,7 @@ import {
   takeLoss,
   tokenAround,
   tokenToDelete,
+  withoutTokens,
   type MentionLoss,
 } from "./mentionTokens";
 
@@ -113,6 +114,7 @@ describe("mentionParts", () => {
       [".", false],
     ]);
     expect(parts.map((part) => part.text).join("")).toBe(text);
+    expect(parts.filter((part) => part.token).map((part) => part.chipId)).toEqual(["a", "b"]);
   });
 
   it("is one plain run without tokens", () => {
@@ -252,6 +254,16 @@ describe("carryMentions", () => {
       expect(carried.lost.map((c) => c.id)).toEqual(["s1"]);
       expect(Object.fromEntries(carried.at)).toEqual({ s2: 0 });
     });
+  });
+});
+
+describe("withoutTokens", () => {
+  it("takes out each standing token with the space its pick put after it, and nothing else", () => {
+    const text = "on @Checkout now @payments";
+    const chips = [chip("m1", "Checkout", 3), chip("m2", "payments", 17)];
+    expect(withoutTokens(text, [chips[0]])).toBe("on now @payments");
+    expect(withoutTokens(text, chips)).toBe("on now ");
+    expect(withoutTokens("on @Checkouts", [chips[0]])).toBe("on @Checkouts");
   });
 });
 
