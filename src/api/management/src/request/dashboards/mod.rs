@@ -200,9 +200,9 @@ pub async fn update_dashboard(
         ("x-o2-mcp" = json!({
             "enabled": true,
             "readOnlyHint": true,
-            "description": "List all dashboards in organization",
+            "description": "List dashboards in a folder, or search by title across folders. Without a folder or title, lists the Default folder. Use each result's dashboard_id and folder_id for follow-up operations.",
             "category": "dashboards",
-            "summary_fields": ["dashboard_id", "title", "description", "owner", "folder_name"]
+            "summary_fields": ["dashboard_id", "title", "description", "owner", "folder_id", "folder_name"]
         }))
     )
 )]

@@ -389,6 +389,86 @@ describe("useAssistantApprovals", () => {
     });
   });
 
+  it("shows the actual dashboard deleted in a second tab when only one target was approved", async () => {
+    const frame: ConfirmationRequiredFrame = {
+      ...DELETE,
+      kind: "delete",
+      targets: [
+        { key: "turn-1:1:0", type: "dashboard", name: "Keep", id: "dash-keep" },
+        { key: "turn-1:1:1", type: "dashboard", name: "Old", id: "dash-old" },
+      ],
+    };
+    const sender = setup(frame);
+    sender.env.confirm.mockResolvedValueOnce({
+      items: [{ type: "dashboard", id: "dash-old", name: "Old", status: "done" }],
+    });
+    const result = await sender.approvals.decide(
+      sender.sid,
+      { approved: true, scope: "once", items: ["turn-1:1:1"] },
+      sender.block.id,
+    );
+    expect(result.status).toBe("done");
+    const hint = sender.posted.mock.calls[0][1];
+    expect(hint).toMatchObject({
+      outcome: "approved",
+      items: [{ key: "turn-1:1:1", status: "done" }],
+    });
+    expect(Object.keys(hint.items[0]).sort()).toEqual(["key", "status"]);
+    const receiver = setup(frame);
+    receiver.handlers.get("approval_resolved")?.({ ...hint, sid: receiver.sid });
+    const record = approvalOutcomeOf(receiver.session, receiver.block.id);
+    expect(record.outcome?.state).toBe("done");
+    expect(record.result?.items).toEqual([
+      { type: "dashboard", id: "dash-old", name: "Old", status: "done" },
+    ]);
+  });
+
+  it("enriches a decision-only browser hint with the live delete result", () => {
+    const { sid, session, handlers, block, approvals } = setup();
+    const hint = {
+      v: 1,
+      type: "approval_resolved",
+      sid,
+      callId: block.id,
+      approved: true,
+      at: now,
+    } as const;
+    handlers.get("approval_resolved")?.(hint);
+    approvals.onResolved(sid, {
+      type: "confirmation_resolved",
+      id: block.id,
+      approved: true,
+      outcome: "partial",
+      detail: "Delete failed",
+      items: [
+        { type: "alert", id: "a1", name: "First", status: "done" },
+        { type: "alert", id: "a2", name: "Second", status: "failed", message: "Not found" },
+      ],
+    });
+    handlers.get("approval_resolved")?.(hint);
+    const record = approvalOutcomeOf(session, block.id);
+    expect(record.outcome?.state).toBe("partial");
+    expect(record.result?.items[1]).toMatchObject({ name: "Second", message: "Not found" });
+  });
+
+  it("keeps a delete hint decision-only when a result id matches multiple targets", async () => {
+    const { sid, env, approvals, posted, block } = setup({
+      ...DELETE,
+      kind: "delete",
+      targets: [
+        { key: "first", type: "panel", name: "First", id: "shared-id" },
+        { key: "second", type: "panel", name: "Second", id: "shared-id" },
+      ],
+    });
+    env.confirm.mockResolvedValueOnce({
+      items: [{ type: "panel", id: "shared-id", name: "First", status: "done" }],
+    });
+    await approvals.decide(sid, { approved: true, scope: "once", items: ["first"] }, block.id);
+    expect(posted.mock.calls[0][1]).toMatchObject({ approved: true });
+    expect(posted.mock.calls[0][1]).not.toHaveProperty("items");
+    expect(posted.mock.calls[0][1]).not.toHaveProperty("outcome");
+  });
+
   it("tells the other tabs an approve failed, with the server's reason", async () => {
     const { sid, env, approvals, session, posted, block } = setup();
     env.confirm.mockResolvedValueOnce({

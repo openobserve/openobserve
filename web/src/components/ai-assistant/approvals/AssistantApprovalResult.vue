@@ -551,7 +551,10 @@ const meta = computed<I18nText | null>(() => {
   const at = current?.outcome?.at;
   if (!current || !at || !TIMED_STATES.has(current.state)) return null;
   const time = raw(formatOrgTime(at));
-  return BY_YOU_STATES.has(current.state) ? t("assistant.approval.record.youAt", { time }) : time;
+  const own = current.outcome?.decision || resolved.value?.recorded || card.value?.recorded;
+  return own && BY_YOU_STATES.has(current.state)
+    ? t("assistant.approval.record.youAt", { time })
+    : time;
 });
 
 // The name a created record shows after "Created dashboard"; the result's own name wins over the card's.
@@ -1030,7 +1033,12 @@ function resolvedState(
   if (block.approved && (block.outcome === "failed" || block.outcome === "denied")) return "failed";
   if (block.approved && block.outcome === "skipped") return "skipped";
   if (block.approved && block.by === "grant") return "standing";
-  if (block.recorded && block.approved) return block.outcome === "partial" ? "partial" : "done";
+  if (block.approved && block.outcome === "partial") return "partial";
+  const applied =
+    block.outcome === "approved" &&
+    block.items?.length &&
+    block.items.every((item) => item.status === "done");
+  if (block.approved && (block.recorded || applied)) return "done";
   if (block.recorded) return "declined";
   return block.approved ? "approved_elsewhere" : "declined_elsewhere";
 }
@@ -1096,7 +1104,7 @@ function batchEffectLine(
 
 function doneLine(): I18nText {
   const current = card.value;
-  if (!current) return raw("");
+  if (!current) return t("assistant.approval.result.approvedNoTime");
   const effect = approvedLine();
   if (effect) return effect;
   const done =
@@ -1125,7 +1133,7 @@ function doneLine(): I18nText {
 function partialLine(): I18nText {
   const items = view.value?.result?.items ?? [];
   if (!items.length) {
-    const reason = resolved.value?.detail?.trim();
+    const reason = (resolved.value?.detail ?? view.value?.outcome?.reason)?.trim();
     return reason
       ? t("assistant.approval.result.partialUnnamed", { reason: raw(reason) })
       : t("assistant.approval.result.partialUnnamedPlain");

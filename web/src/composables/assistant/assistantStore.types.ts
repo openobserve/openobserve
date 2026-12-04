@@ -842,8 +842,9 @@ export type AssistantHint =
       sid: string;
       callId?: string;
       approved: boolean;
-      /** How an approve ended when it did not fully succeed; absent from older tabs. */
-      outcome?: "partial" | "failed" | "skipped";
+      /** How an approve ended; absent from decision-only hints. */
+      outcome?: "approved" | "partial" | "failed" | "skipped";
+      items?: { key: string; status: ApprovalResultItem["status"] }[];
       detail?: string;
       at: number;
     }

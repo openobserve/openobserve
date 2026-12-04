@@ -591,6 +591,25 @@ describe("the request", () => {
     expect(request.context).not.toHaveProperty("timeRange");
   });
 
+  it("sends the selected dashboard folder unless removed or outside the chat's org", () => {
+    const page = { ...PAGE_CONTEXTS.dashboards, dashboardFolderId: "folder-123" };
+    const composer = { chips: [], timeOverride: null, removedPageKeys: [] };
+
+    expect(wireContextOf(page, composer, { org: "acme-prod" }).dashboardFolderId).toBe(
+      "folder-123",
+    );
+    expect(
+      wireContextOf(
+        page,
+        { ...composer, removedPageKeys: ["dashboardFolderId"] },
+        { org: "acme-prod" },
+      ),
+    ).not.toHaveProperty("dashboardFolderId");
+    expect(wireContextOf(page, composer, { org: "another-org" })).not.toHaveProperty(
+      "dashboardFolderId",
+    );
+  });
+
   it("sends a mention of another stream type under its own type, never mislabelled (F5)", () => {
     const traces: ContextChip = {
       id: "m",
@@ -694,6 +713,13 @@ describe("the request", () => {
       alertId: "a9",
       dashboardId: "d3",
     });
+    const fromAnotherDashboard = wireContextOf(
+      { ...PAGE_CONTEXTS.dashboards, dashboardFolderId: "folder-123" },
+      { chips: mentioned, timeOverride: null, removedPageKeys: [] },
+      { org: "acme-prod" },
+    );
+    expect(fromAnotherDashboard.dashboardId).toBe("d3");
+    expect(fromAnotherDashboard).not.toHaveProperty("dashboardFolderId");
   });
 
   it("sends the alert page's name, state and condition, and drops them all with the alert chip", () => {

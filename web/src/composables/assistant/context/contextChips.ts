@@ -31,6 +31,7 @@ export const WHITELIST_FIELDS = [
   "currentSQLQuery",
   "currentVRLQuery",
   "dashboardId",
+  "dashboardFolderId",
   "panelId",
   "alertId",
   "alertName",
@@ -217,6 +218,12 @@ export const CONTEXT_FIELDS: readonly ContextFieldRow[] = [
     chip: "panel",
     sent: "whitelist",
     labelKey: "assistant.context.field.dashboard",
+  },
+  {
+    fields: ["dashboardFolderId"],
+    chip: null,
+    sent: "whitelist",
+    labelKey: "dashboard.folder",
   },
   {
     fields: ["alertId", "alertName", "alertState", "alertCondition"],

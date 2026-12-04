@@ -695,6 +695,35 @@ describe("AssistantApprovalResult", () => {
     expect(line(wrapper)).toMatch(/^Approved in another tab · /);
   });
 
+  it("shows the result of an approved dashboard deletion on the listening tab", () => {
+    const approval = approvalOf({
+      type: "confirmation_required",
+      tool: "o2_delete",
+      call_id: "c9",
+      args: { items: [{ resource_type: "dashboard", name: "Old", id: "dash-old" }] },
+    });
+    const { wrapper } = mountRecord(null, {
+      live: true,
+      blocks: [
+        { type: "approval", approval },
+        {
+          type: "approval_result",
+          resolved: {
+            id: "c9",
+            approved: true,
+            outcome: "approved",
+            at: 1_760_000_000_000,
+            items: [{ type: "dashboard", id: "dash-old", name: "Old", status: "done" }],
+          },
+        },
+      ],
+    });
+    expect(line(wrapper)).toBe("Deleted 1 dashboard");
+    expect(wrapper.get('[data-test="assistant-approval-result-meta"]').text()).not.toMatch(
+      /^you · /,
+    );
+  });
+
   it("reads a reopened chat's own decision as its normal record, never another tab's", () => {
     const reopened = (resolved: Record<string, unknown>) =>
       mountRecord(null, {

@@ -23,6 +23,7 @@ import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import {
   approvalAnnotationKey,
   approvalCardOf,
+  approvalResultOf,
   approvalTargetKey,
   type ApprovalDetail,
 } from "./actions/appliers/approval";
@@ -372,7 +373,7 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
         sid,
         callId: id,
         approved: sent.wire.approved,
-        ...hintOutcomeOf(result.detail as ApprovalDetail | undefined),
+        ...hintOutcomeOf(result.detail as ApprovalDetail | undefined, card),
         at: deps.now(),
       });
     // A card that outlived its turn settles the chat here, so a summary read before this answer reads as stale.
@@ -483,6 +484,56 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
     return true;
   };
 
+  const resolveElsewhere = (sid: Sid, frame: ConfirmationResolvedFrame, fromHint = false) => {
+    const session = sessionOf(sid);
+    if (!session || inFlight.has(keyOf(sid, frame.id))) return;
+    const pending = session.pendingApproval?.id === frame.id;
+    const queued = session.queuedApprovals?.some((card) => card.id === frame.id);
+    const previous = approvalOutcomeOf(session, frame.id).outcome;
+    const enrich =
+      !fromHint &&
+      frame.approved &&
+      !!frame.items?.length &&
+      !previous?.decision &&
+      (previous?.state === "approved_elsewhere" ||
+        previous?.state === "done" ||
+        previous?.state === "partial");
+    if (!pending && !queued && !enrich) return;
+
+    const card = approvalCardOf(session, frame.id);
+    const at = typeof frame.at === "number" ? frame.at : deps.now();
+    const by = typeof frame.by === "string" ? frame.by.slice(0, 200) : undefined;
+    const result =
+      frame.approved && card && (frame.outcome === "approved" || frame.outcome === "partial")
+        ? approvalResultOf(card, { items: frame.items }, by ?? "", at)
+        : null;
+    const ended = frame.approved
+      ? result?.status === "done" && frame.outcome === "approved"
+        ? "done"
+        : endedElsewhere(frame.outcome)
+      : null;
+    if (enrich && (!ended || !result)) return;
+    if (queued)
+      session.queuedApprovals = session.queuedApprovals?.filter((card) => card.id !== frame.id);
+    else if (pending) {
+      clearTimer(sid, frame.id);
+      session.pendingApproval = null;
+    }
+    deps.annotate(sid, approvalAnnotationKey(frame.id), {
+      approvalOutcome: {
+        state: ended ?? (frame.approved ? "approved_elsewhere" : "declined_elsewhere"),
+        at,
+        ...(by !== undefined && { by }),
+        ...(ended && typeof frame.detail === "string" && { reason: frame.detail.slice(0, 200) }),
+      },
+      ...(ended && result && { approvalResult: { ...result, status: ended } }),
+    });
+    if (pending) {
+      deps.engine().approvalDecided?.(sid);
+      promote(session);
+    }
+  };
+
   const offs: (() => void)[] = [
     // The server's TTL decides what a signed-out tab left pending; nothing is approved or posted on the way out.
     deps.hints.on("signed_out", () => {
@@ -497,14 +548,21 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
     // The other tab's answer reached the server; this copy of the card is now its record.
     deps.hints.on("approval_resolved", (hint) => {
       if (!hint.callId) return;
-      runtime.onResolved(hint.sid, {
-        type: "confirmation_resolved",
-        id: hint.callId,
-        approved: hint.approved,
-        ...(hint.outcome && { outcome: hint.outcome }),
-        ...(hint.detail && { detail: hint.detail }),
-        at: hint.at,
-      });
+      const card = approvalCardOf(sessionOf(hint.sid), hint.callId);
+      const items = card && hint.items ? deleteHintRows(card, hint.items) : undefined;
+      resolveElsewhere(
+        hint.sid,
+        {
+          type: "confirmation_resolved",
+          id: hint.callId,
+          approved: hint.approved,
+          outcome: hint.outcome,
+          detail: hint.detail,
+          items,
+          at: hint.at,
+        },
+        true,
+      );
     }),
   ];
 
@@ -625,31 +683,7 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
         reason === "stopped" ? { approved: false, reason: "deny" } : { approved: false, reason };
       await declineAll(sid, decision, reason === "stopped" ? "stopped" : undefined).all;
     },
-    onResolved(sid: Sid, frame: ConfirmationResolvedFrame) {
-      const session = sessionOf(sid);
-      if (!session) return;
-      const queued = session.queuedApprovals?.some((card) => card.id === frame.id);
-      if (session.pendingApproval?.id !== frame.id && !queued) return;
-      if (inFlight.has(keyOf(sid, frame.id))) return;
-      if (queued)
-        session.queuedApprovals = session.queuedApprovals?.filter((card) => card.id !== frame.id);
-      else {
-        clearTimer(sid, frame.id);
-        session.pendingApproval = null;
-      }
-      const ended = frame.approved ? endedElsewhere(frame.outcome) : null;
-      deps.annotate(sid, approvalAnnotationKey(frame.id), {
-        approvalOutcome: {
-          state: ended ?? (frame.approved ? "approved_elsewhere" : "declined_elsewhere"),
-          at: typeof frame.at === "number" ? frame.at : deps.now(),
-          ...(typeof frame.by === "string" && { by: frame.by.slice(0, 200) }),
-          ...(ended && typeof frame.detail === "string" && { reason: frame.detail.slice(0, 200) }),
-        },
-      });
-      if (queued) return;
-      deps.engine().approvalDecided?.(sid);
-      promote(session);
-    },
+    onResolved: resolveElsewhere,
     async extend(sid) {
       const session = sessionOf(sid);
       const pending = session?.pendingApproval;
@@ -1199,15 +1233,45 @@ function emptyResult(status: ApprovalResult["status"], by: string, at: number): 
   return { status, items: [], resolvedBy: by, resolvedAt: at };
 }
 
-// Other tabs show only the hint, so an approve that did not fully land carries how it ended.
+type ApprovalHintResult = Pick<
+  Extract<AssistantHint, { type: "approval_resolved" }>,
+  "outcome" | "detail" | "items"
+>;
+
 function hintOutcomeOf(
   detail: ApprovalDetail | undefined,
-): Pick<Extract<AssistantHint, { type: "approval_resolved" }>, "outcome" | "detail"> {
-  const status = detail?.result?.status;
-  if (!status || status === "done") return {};
-  const missed = detail.result?.items.find((item) => item.status !== "done");
-  const reason = (detail.outcome?.reason ?? missed?.message ?? "").trim().slice(0, 200);
-  return { outcome: status, ...(reason && { detail: reason }) };
+  card: ApprovalBlockData,
+): ApprovalHintResult {
+  const result = detail?.result;
+  if (!result) return {};
+  const statuses =
+    card.kind === "delete" && (result.status === "done" || result.status === "partial")
+      ? result.items.flatMap((item) => {
+          const targets = item.id
+            ? card.targets.filter((target) => target.id === item.id && target.type === item.type)
+            : [];
+          return targets.length === 1
+            ? [{ key: approvalTargetKey(targets[0]), status: item.status }]
+            : [];
+        })
+      : [];
+  const items =
+    statuses.length > 0 && statuses.length === result.items.length ? statuses : undefined;
+  if (result.status === "done") return items ? { outcome: "approved", items } : {};
+  const missed = result.items.find((item) => item.status !== "done");
+  const reason = (detail?.outcome?.reason ?? missed?.message ?? "").trim().slice(0, 200);
+  return { outcome: result.status, ...(reason && { detail: reason }), ...(items && { items }) };
+}
+
+function deleteHintRows(card: ApprovalBlockData, items: NonNullable<ApprovalHintResult["items"]>) {
+  if (card.kind !== "delete") return undefined;
+  const rows = items.flatMap(({ key, status }) => {
+    const targets = card.targets.filter((target) => approvalTargetKey(target) === key);
+    if (targets.length !== 1) return [];
+    const [target] = targets;
+    return [{ id: target.id, name: target.name, type: target.type, status }];
+  });
+  return rows.length === items.length ? rows : undefined;
 }
 
 function toolResourceOf(tool: string): string | undefined {

@@ -48,6 +48,7 @@ fn init_test_configs() {
                 "title".into(),
                 "description".into(),
                 "owner".into(),
+                "folder_id".into(),
                 "folder_name".into(),
             ],
         );
@@ -245,8 +246,8 @@ fn dashboards_fixture() -> String {
             "owner": "admin@example.com",
             "version": 8,
             "hash": format!("abc{}def{}", i, i * 7),
-            "folder_id": "default",
-            "folder_name": "Default",
+            "folder_id": "team-metrics",
+            "folder_name": "Team Metrics",
             "role": "admin",
             "created": "2024-01-01T00:00:00+00:00",
             "updatedAt": 1704067200000_i64 + i * 86400000,
@@ -576,9 +577,11 @@ fn test_dashboards_token_reduction() {
             "title",
             "description",
             "owner",
+            "folder_id",
             "folder_name",
         ],
     );
+    assert_eq!(parsed["items"][0]["folder_id"], "team-metrics");
     assert_fields_absent(&parsed, &["v8", "v7", "hash", "version"]);
 }
 

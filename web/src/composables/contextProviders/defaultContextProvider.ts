@@ -20,6 +20,7 @@
  */
 
 import { gt } from "@/types/i18n";
+import { dashboardFolderIdOf } from "@/utils/dashboard/pseudoFolders";
 
 import type { ContextProvider, PageContext } from "./types";
 
@@ -38,6 +39,10 @@ export const createDefaultContextProvider = (router: any, store: any): ContextPr
   return {
     getContext(): PageContext {
       const currentRoute = router?.currentRoute?.value;
+      const dashboardFolderId =
+        currentRoute?.name === "dashboards"
+          ? dashboardFolderIdOf(currentRoute.query?.folder)
+          : undefined;
 
       return {
         // Resolved text, not the raw `meta.titleKey`: this is the human-readable
@@ -52,6 +57,7 @@ export const createDefaultContextProvider = (router: any, store: any): ContextPr
         routeFullPath: currentRoute?.fullPath || "/",
         routeParams: currentRoute?.params || {},
         routeQuery: currentRoute?.query || {},
+        ...(dashboardFolderId && { dashboardFolderId }),
 
         // Organization context
         organization_identifier: store?.state?.selectedOrganization?.identifier || "",
