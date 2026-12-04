@@ -793,6 +793,25 @@ describe("ViewDashboard", () => {
       }
     });
 
+    it("says a dashboard that is gone was not found, never the raw status, and goes to the list", async () => {
+      vi.mocked(getDashboard).mockRejectedValueOnce({
+        response: { status: 404 },
+        message: "Request failed with status code 404",
+      });
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(global.mockShowErrorNotification).toHaveBeenCalledWith(
+        "dashboard.viewDashboard.dashboardNotFound",
+      );
+      expect(global.mockShowErrorNotification).not.toHaveBeenCalledWith(
+        "Request failed with status code 404",
+      );
+      expect(global.mockRouterPush).toHaveBeenCalledWith(
+        expect.objectContaining({ path: "/dashboards" }),
+      );
+    });
+
     it("drops a folder lookup that resolves after the view moved to another dashboard", async () => {
       mockRouteFolder.value = undefined;
       vi.mocked(findDashboardFolderId).mockImplementationOnce(async () => {

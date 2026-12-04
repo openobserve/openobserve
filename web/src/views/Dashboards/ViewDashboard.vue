@@ -1406,7 +1406,11 @@ export default defineComponent({
         if (missingReason ? playlistReporters.missing(missingReason) : playlistReporters.error()) {
           return;
         }
-        showErrorNotification(error?.message || t("dashboard.viewDashboard.failedToLoadDashboard"));
+        showErrorNotification(
+          missingReason === "notFound"
+            ? t("dashboard.viewDashboard.dashboardNotFound")
+            : error?.message || t("dashboard.viewDashboard.failedToLoadDashboard"),
+        );
         goBackToDashboardList();
         return;
       }

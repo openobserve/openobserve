@@ -36239,6 +36239,8 @@
       "undoUnconfirmed": "已送出復原，但無法確認結果。",
       "undoing": "正在復原…",
       "undone": "已復原 · {name} 已還原",
+      "undoneCreate": "已復原 · {name} 已刪除",
+      "undoneMark": "已復原",
       "you": "你"
     },
     "activity": {

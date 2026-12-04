@@ -36244,6 +36244,8 @@
       "undoUnconfirmed": "실행 취소가 전송되었지만 결과를 확인하지 못했습니다.",
       "undoing": "실행 취소 중…",
       "undone": "실행 취소됨 · {name} 복원됨",
+      "undoneCreate": "실행 취소됨 · {name} 삭제됨",
+      "undoneMark": "실행 취소됨",
       "you": "나"
     },
     "activity": {

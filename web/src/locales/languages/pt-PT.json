@@ -36244,6 +36244,8 @@
       "undoUnconfirmed": "O pedido de desfazer foi enviado, mas não foi possível confirmar o resultado.",
       "undoing": "A desfazer…",
       "undone": "Desfeito · {name} restaurado",
+      "undoneCreate": "Desfeito · {name} eliminado",
+      "undoneMark": "Desfeito",
       "you": "você"
     },
     "activity": {

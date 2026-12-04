@@ -36244,6 +36244,8 @@
       "undoUnconfirmed": "Ongedaan maken is verzonden, maar het resultaat kon niet worden bevestigd.",
       "undoing": "Ongedaan maken…",
       "undone": "Ongedaan gemaakt · {name} hersteld",
+      "undoneCreate": "Ongedaan gemaakt · {name} verwijderd",
+      "undoneMark": "Ongedaan gemaakt",
       "you": "jij"
     },
     "activity": {

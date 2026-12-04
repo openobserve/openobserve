@@ -36244,6 +36244,8 @@
       "undoUnconfirmed": "Đã gửi hoàn tác, nhưng không thể xác nhận kết quả.",
       "undoing": "Đang hoàn tác…",
       "undone": "Đã hoàn tác · {name} đã được khôi phục",
+      "undoneCreate": "Đã hoàn tác · {name} đã bị xóa",
+      "undoneMark": "Đã hoàn tác",
       "you": "bạn"
     },
     "activity": {

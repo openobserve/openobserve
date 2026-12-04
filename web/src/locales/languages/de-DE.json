@@ -36244,6 +36244,8 @@
       "undoUnconfirmed": "Rückgängig wurde gesendet, aber das Ergebnis konnte nicht bestätigt werden.",
       "undoing": "Wird rückgängig gemacht…",
       "undone": "Rückgängig gemacht · {name} wiederhergestellt",
+      "undoneCreate": "Rückgängig gemacht · {name} gelöscht",
+      "undoneMark": "Rückgängig gemacht",
       "you": "Sie"
     },
     "activity": {

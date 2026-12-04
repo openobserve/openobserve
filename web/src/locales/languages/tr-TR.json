@@ -36244,6 +36244,8 @@
       "undoUnconfirmed": "Geri alma gönderildi ancak sonucu doğrulanamadı.",
       "undoing": "Geri alınıyor…",
       "undone": "Geri alındı · {name} geri yüklendi",
+      "undoneCreate": "Geri alındı · {name} silindi",
+      "undoneMark": "Geri alındı",
       "you": "siz"
     },
     "activity": {

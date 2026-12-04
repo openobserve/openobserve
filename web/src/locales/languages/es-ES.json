@@ -36244,6 +36244,8 @@
       "undoUnconfirmed": "Se envió la acción de deshacer, pero no se pudo confirmar su resultado.",
       "undoing": "Deshaciendo…",
       "undone": "Deshecho · {name} restaurado",
+      "undoneCreate": "Deshecho · {name} eliminado",
+      "undoneMark": "Deshecho",
       "you": "tú"
     },
     "activity": {

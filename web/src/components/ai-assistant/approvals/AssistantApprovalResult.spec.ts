@@ -447,6 +447,65 @@ describe("AssistantApprovalResult", () => {
     expect(wrapper.get("[data-approval-line]").element.contains(actions.element)).toBe(true);
   });
 
+  it("after Undo of a created dashboard says Undone and offers no Open for what is gone", async () => {
+    const create = approvalOf({
+      type: "confirmation_required",
+      id: "c9",
+      tool: "CreateDashboard",
+      kind: "create",
+      targets: [{ type: "dashboard", name: "CreateDashboard" }],
+      args: { request_body: { title: "Home overview" } },
+    });
+    const { wrapper, evidence, host } = mountRecord(
+      {
+        outcome: { state: "done", at: 1 },
+        result: {
+          status: "done",
+          items: [{ id: "d1", type: "dashboard", name: "Home overview", status: "done" }],
+          resolvedBy: "ada@example.com",
+          resolvedAt: 1,
+        },
+      },
+      { blocks: [{ type: "approval", approval: create }] },
+    );
+    const session = evidence.store.state.sessions[evidence.sid]!;
+    session.ledger.push({
+      id: "led-1",
+      approvalId: "c9",
+      turnId: "t1",
+      tool: "CreateDashboard",
+      op: "create" as const,
+      resource: { type: "dashboard", id: "d1", name: "Home overview" },
+      status: "done" as const,
+      undoable: true,
+      at: 1,
+    });
+    vi.mocked(host.undo).mockImplementation(async () => {
+      session.ledger = session.ledger.map((entry) => ({ ...entry, status: "undone" as const }));
+      return { ok: true };
+    });
+    await nextTick();
+    const glyph = () =>
+      wrapper.getComponent('[data-test="assistant-approval-result-glyph"]').props("name");
+    expect(glyph()).toBe("check");
+    expect(wrapper.find('[data-test="assistant-approval-result-open"]').exists()).toBe(true);
+
+    await wrapper.get('[data-test="assistant-approval-result-undo-led-1"]').trigger("click");
+    await flushPromises();
+
+    expect(host.undo).toHaveBeenCalledWith(evidence.sid, "led-1");
+    expect(wrapper.find('[data-test="assistant-approval-result-open"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="assistant-approval-result-undo-restored-led-1"]').text()).toBe(
+      "Undone",
+    );
+    expect(wrapper.text()).not.toContain("Restored");
+    expect(glyph()).toBe("undo");
+    expect(evidence.host.announce).toHaveBeenCalledWith(
+      evidence.sid,
+      "Undone · Home overview deleted",
+    );
+  });
+
   it("opens what a card made in this tab, on its own route with its folder, never in a new one", async () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     const made = (type: string, id: string, args: Record<string, unknown>) => {

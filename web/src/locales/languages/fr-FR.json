@@ -36244,6 +36244,8 @@
       "undoUnconfirmed": "L'annulation a été envoyée, mais son résultat n'a pas pu être confirmé.",
       "undoing": "Annulation…",
       "undone": "Annulé · {name} restauré",
+      "undoneCreate": "Annulé · {name} supprimé",
+      "undoneMark": "Annulé",
       "you": "vous"
     },
     "activity": {

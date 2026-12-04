@@ -36244,6 +36244,8 @@
       "undoUnconfirmed": "Cofnięcie zostało wysłane, ale nie udało się potwierdzić jego wyniku.",
       "undoing": "Cofanie…",
       "undone": "Cofnięto · przywrócono {name}",
+      "undoneCreate": "Cofnięto · usunięto {name}",
+      "undoneMark": "Cofnięto",
       "you": "Ty"
     },
     "activity": {

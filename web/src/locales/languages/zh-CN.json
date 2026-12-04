@@ -36244,6 +36244,8 @@
       "undoUnconfirmed": "撤销已发送，但无法确认其结果。",
       "undoing": "正在撤销…",
       "undone": "已撤销 · {name} 已恢复",
+      "undoneCreate": "已撤销 · {name} 已删除",
+      "undoneMark": "已撤销",
       "you": "你"
     },
     "activity": {

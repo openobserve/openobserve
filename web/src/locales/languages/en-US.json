@@ -36244,6 +36244,8 @@
       "undoUnconfirmed": "Undo was sent, but its result couldn't be confirmed.",
       "undoing": "Undoing…",
       "undone": "Undone · {name} restored",
+      "undoneCreate": "Undone · {name} deleted",
+      "undoneMark": "Undone",
       "you": "you"
     },
     "activity": {

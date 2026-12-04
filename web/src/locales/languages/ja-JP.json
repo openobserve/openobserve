@@ -36244,6 +36244,8 @@
       "undoUnconfirmed": "元に戻す操作は送信されましたが、結果を確認できませんでした。",
       "undoing": "元に戻しています…",
       "undone": "元に戻しました · {name} を復元しました",
+      "undoneCreate": "元に戻しました · {name} を削除しました",
+      "undoneMark": "元に戻しました",
       "you": "あなた"
     },
     "activity": {
