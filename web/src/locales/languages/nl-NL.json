@@ -36577,9 +36577,9 @@
     },
     "claim": {
       "name": "Bewijs {n}, {step}",
-      "notAvailable": "Bewijs niet beschikbaar in deze weergave",
-      "citation": "Citaat {n}, query {n}, {rows}",
-      "range": "Citaten {from} tot {to}"
+      "sourceName": "Bron {n}: {title}",
+      "sourceRange": "Bronnen {from} tot {to}",
+      "sources": "Bronnen"
     },
     "client": {
       "copyManually": "Kopiëren is mislukt. Selecteer de tekst en kopieer deze.",
@@ -37735,7 +37735,17 @@
       "branchTitle": "Vertakking van {title}",
       "branchedFrom": "Vertakt vanaf",
       "branchFailed": "Kon deze chat niet vertakken",
-      "newTag": "Nieuw"
+      "newTag": "Nieuw",
+      "helpful": "Nuttig",
+      "notHelpful": "Niet nuttig",
+      "notHelpfulBecause": "Niet nuttig: {reason}",
+      "whatWentWrong": "Wat ging er mis?",
+      "feedbackReason": {
+        "wrongData": "Verkeerde gegevens",
+        "wrongQuery": "Verkeerde query",
+        "tooSlow": "Te traag",
+        "other": "Anders"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37808,7 +37818,9 @@
       "run": "Uitvoeren",
       "running": "Bezig… · {n} s",
       "stop": "Stoppen",
-      "openAll": "Openen in {explorer} voor alle {count}"
+      "openAll": "Openen in {explorer} voor alle {count}",
+      "openRange": "Openen in {explorer} · {range}",
+      "edit": "Query bewerken"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38322,7 +38334,17 @@
       "streams": "{count} stream | {count} streams",
       "summary": "{count} stap | {count} stappen",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {shown} van {total} rijen weergegeven"
+      "windowShowing": "{from} → {to} · {shown} van {total} rijen weergegeven",
+      "work": {
+        "listed": "streams weergegeven",
+        "schema": "schema van {stream} gelezen",
+        "schemas": "{count} schema gelezen | {count} schema's gelezen",
+        "queries": "{count} query uitgevoerd | {count} query's uitgevoerd",
+        "commands": "{count} opdracht uitgevoerd | {count} opdrachten uitgevoerd",
+        "changes": "{count} wijziging aangebracht | {count} wijzigingen aangebracht",
+        "tools": "{count} tool gebruikt | {count} tools gebruikt",
+        "failed": "{count} stap mislukt | {count} stappen mislukt"
+      }
     },
     "strip": {
       "review": "Beoordelingsverzoek",

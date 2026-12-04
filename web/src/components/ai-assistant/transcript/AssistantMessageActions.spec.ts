@@ -289,6 +289,119 @@ describe("AssistantMessageActions", () => {
     });
   });
 
+  describe("thumbs up and down", () => {
+    // The dropdown's own spec covers opening; here its trigger and reasons render in place.
+    const stubs = {
+      ODropdown: { template: '<div data-test="menu"><slot name="trigger" /><slot /></div>' },
+      ODropdownGroup: {
+        props: ["label"],
+        template: '<div data-test="reasons" :aria-label="label"><slot /></div>',
+      },
+      ODropdownItem: {
+        emits: ["select"],
+        template: '<div role="menuitem" @click="$emit(\'select\')"><slot /></div>',
+      },
+    };
+    const mountRated = (props: Record<string, unknown> = {}) =>
+      mount(AssistantMessageActions, {
+        props: {
+          sid: fake.current.sid,
+          isLast: true,
+          message: answer,
+          turnId: "t1",
+          rateable: true,
+          ...props,
+        },
+        attachTo: document.body,
+        global: { stubs },
+      });
+
+    it("follows Share link on a completed answer only", () => {
+      const ids = (wrapper: ReturnType<typeof mountRated>) =>
+        [
+          ...wrapper
+            .get('[data-test="assistant-msg-actions"]')
+            .element.querySelectorAll("[data-test]"),
+        ]
+          .map((el) => el.getAttribute("data-test"))
+          .filter((id) => id !== "menu" && id !== "reasons");
+      expect(ids(mountRated()).slice(-7)).toEqual([
+        "assistant-msg-share-link",
+        "assistant-msg-helpful",
+        "assistant-msg-not-helpful",
+        "assistant-msg-not-helpful-wrong_data",
+        "assistant-msg-not-helpful-wrong_query",
+        "assistant-msg-not-helpful-too_slow",
+        "assistant-msg-not-helpful-other",
+      ]);
+      expect(ids(mountRated({ rateable: false })).at(-1)).toBe("assistant-msg-share-link");
+    });
+
+    it("records a thumbs up once, through analytics only, and shows it pressed", async () => {
+      const wrapper = mountRated({
+        message: {
+          ...answer,
+          contentBlocks: [
+            ...answer.contentBlocks!,
+            { type: "footer", footer: { traceId: "tr-1" } },
+          ],
+        },
+      });
+      const up = wrapper.get('[data-test="assistant-msg-helpful"]');
+      expect(up.attributes("aria-label")).toBe("Helpful");
+      expect(up.attributes("aria-pressed")).toBe("false");
+      await up.trigger("click");
+      expect(track).toHaveBeenCalledWith(
+        "ai_answer_feedback",
+        { vote: "up" },
+        { sid: fake.current.sid, turnId: "t1", traceId: "tr-1" },
+      );
+      expect(up.attributes("aria-pressed")).toBe("true");
+      await up.trigger("click");
+      expect(track.mock.calls.filter(([name]) => name === "ai_answer_feedback")).toHaveLength(1);
+    });
+
+    it("asks what went wrong on thumbs down and records the reason picked", async () => {
+      const wrapper = mountRated();
+      const down = wrapper.get('[data-test="assistant-msg-not-helpful"]');
+      expect(down.attributes("aria-label")).toBe("Not helpful");
+      expect(wrapper.get('[data-test="reasons"]').attributes("aria-label")).toBe(
+        "What went wrong?",
+      );
+      expect(wrapper.findAll('[role="menuitem"]').map((item) => item.text())).toEqual([
+        "Wrong data",
+        "Wrong query",
+        "Too slow",
+        "Other",
+      ]);
+      await wrapper.get('[data-test="assistant-msg-helpful"]').trigger("click");
+      await wrapper.get('[data-test="assistant-msg-not-helpful-wrong_query"]').trigger("click");
+      expect(track).toHaveBeenLastCalledWith(
+        "ai_answer_feedback",
+        { vote: "down", reason: "wrong_query" },
+        { sid: fake.current.sid, turnId: "t1", traceId: undefined },
+      );
+      expect(down.attributes("aria-label")).toBe("Not helpful: Wrong query");
+      expect(wrapper.get('[data-test="assistant-msg-helpful"]').attributes("aria-pressed")).toBe(
+        "false",
+      );
+    });
+
+    it("keeps a vote when the row mounts again, and rates each answer version on its own", async () => {
+      const first = mountRated({ version: { current: 1, count: 2 } });
+      await first.get('[data-test="assistant-msg-helpful"]').trigger("click");
+      first.unmount();
+      const again = mountRated({ version: { current: 1, count: 2 } });
+      expect(again.get('[data-test="assistant-msg-helpful"]').attributes("aria-pressed")).toBe(
+        "true",
+      );
+      const other = mountRated({ version: { current: 2, count: 2 } });
+      expect(other.get('[data-test="assistant-msg-helpful"]').attributes("aria-pressed")).toBe(
+        "false",
+      );
+    });
+  });
+
   it("gives a sent message Copy and Edit; Edit puts its words back in the composer", async () => {
     const stage = vi.spyOn(fake.current.store, "stage");
     const wrapper = mountActions({ message: prompt, variant: "prompt" });

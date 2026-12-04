@@ -36572,9 +36572,9 @@
     },
     "claim": {
       "name": "證據 {n}，{step}",
-      "notAvailable": "此檢視中無法取得證據",
-      "citation": "引用 {n}，查詢 {n}，{rows}",
-      "range": "引用 {from} 至 {to}"
+      "sourceName": "來源 {n}：{title}",
+      "sourceRange": "來源 {from} 至 {to}",
+      "sources": "來源"
     },
     "client": {
       "copyManually": "無法複製。請選取文字並手動複製。",
@@ -37730,7 +37730,17 @@
       "branchTitle": "{title} 的分支",
       "branchedFrom": "分支自",
       "branchFailed": "無法為此對話建立分支",
-      "newTag": "新"
+      "newTag": "新",
+      "helpful": "有幫助",
+      "notHelpful": "沒有幫助",
+      "notHelpfulBecause": "沒有幫助：{reason}",
+      "whatWentWrong": "哪裡出了問題？",
+      "feedbackReason": {
+        "wrongData": "資料錯誤",
+        "wrongQuery": "查詢錯誤",
+        "tooSlow": "太慢",
+        "other": "其他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37803,7 +37813,9 @@
       "run": "執行",
       "running": "執行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "在 {explorer} 中開啟全部 {count} 項"
+      "openAll": "在 {explorer} 中開啟全部 {count} 項",
+      "openRange": "在 {explorer} 中開啟 · {range}",
+      "edit": "編輯查詢"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38317,7 +38329,17 @@
       "streams": "{count} 個串流 | {count} 個串流",
       "summary": "{count} 個步驟 | {count} 個步驟",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · 顯示 {shown} 列，共 {total} 列"
+      "windowShowing": "{from} → {to} · 顯示 {shown} 列，共 {total} 列",
+      "work": {
+        "listed": "已列出串流",
+        "schema": "已讀取 {stream} 的結構",
+        "schemas": "已讀取 {count} 個結構 | 已讀取 {count} 個結構",
+        "queries": "已執行 {count} 個查詢 | 已執行 {count} 個查詢",
+        "commands": "已執行 {count} 個命令 | 已執行 {count} 個命令",
+        "changes": "已進行 {count} 項變更 | 已進行 {count} 項變更",
+        "tools": "已使用 {count} 個工具 | 已使用 {count} 個工具",
+        "failed": "{count} 個步驟失敗 | {count} 個步驟失敗"
+      }
     },
     "strip": {
       "review": "審查請求",

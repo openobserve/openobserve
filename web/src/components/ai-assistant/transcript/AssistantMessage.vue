@@ -134,6 +134,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <AssistantAgentIdentity v-if="agent !== DEFAULT_AGENT" size="meta" :agent="agent" />
       <slot name="versions" />
     </div>
+    <!-- What the answer checked leads it, so the reader weighs the answer knowing its work -->
+    <AssistantQueriesGroup
+      v-if="!live"
+      :message="message"
+      :readonly="readonly"
+      :turn="turn"
+      :in-pane="inPane"
+    />
     <template v-for="item in rendered" :key="item.key">
       <!-- Inline-size containment keeps a 20k-character line from setting the transcript's width; layout and paint containment keep a filling part's repaint inside its block (Q1) -->
       <div
@@ -200,8 +208,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="item.claims.length && !item.live"
           :claims="item.claims"
           :numbers="claimMap"
-          :available="claimAvailable"
-          :label="claimLabel"
         />
       </div>
       <AssistantPolicyNotice
@@ -267,6 +273,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :turn-id="turn?.turnId"
       :readonly="readonly"
     />
+    <AssistantSources
+      v-if="!live && sources.length"
+      :sources="sources"
+      :readonly="readonly"
+      :turn="turn"
+    />
     <OText
       v-if="liveNarration"
       variant="meta"
@@ -277,53 +289,50 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTruncatedText as="p" :tooltip="false">{{ liveNarration }}</OTruncatedText>
     </OText>
     <slot name="after" />
-    <AssistantQueriesGroup
+    <AssistantAnswerEnd
       v-if="!live"
       :message="message"
       :readonly="readonly"
       :turn="turn"
       :unavailable="unavailableClaims"
-      :in-pane="inPane"
     >
-      <template #line-end>
-        <div
-          :class="[
-            'flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden',
-            $slots.actions &&
-              'md:pointer-fine:[&>[data-test=assistant-msg-actions]:first-child]:-ms-1.5',
-          ]"
-          data-test="assistant-answer-line"
+      <div
+        :class="[
+          'flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden',
+          $slots.actions &&
+            'md:pointer-fine:[&>[data-test=assistant-msg-actions]:first-child]:-ms-1.5',
+        ]"
+        data-test="assistant-answer-line"
+      >
+        <!-- The facts lead and the hover actions follow, so revealing them never moves the facts -->
+        <AssistantAnswerMeta
+          v-if="!hasFindings"
+          :message="message"
+          :turn="turn"
+          :readonly="readonly"
+        />
+        <component
+          :is="footerRenderer"
+          v-if="footerRenderer && turn"
+          :block="FOOTER_BLOCK"
+          :block-id="`${turnId}:footer`"
+          :message="message"
+          :readonly="readonly"
+          :density="density"
+          :turn="turn"
+        />
+        <time
+          v-if="endedAt"
+          :datetime="endedAt.iso"
+          class="text-text-secondary text-xs leading-5 tabular-nums"
+          data-test="assistant-answer-time"
         >
-          <!-- The facts lead and the hover actions follow, so revealing them never moves the facts -->
-          <AssistantAnswerMeta
-            v-if="!hasFindings"
-            :message="message"
-            :turn="turn"
-            :readonly="readonly"
-          />
-          <component
-            :is="footerRenderer"
-            v-if="footerRenderer && turn"
-            :block="FOOTER_BLOCK"
-            :block-id="`${turnId}:footer`"
-            :message="message"
-            :readonly="readonly"
-            :density="density"
-            :turn="turn"
-          />
-          <time
-            v-if="endedAt"
-            :datetime="endedAt.iso"
-            class="text-text-secondary text-xs leading-5 tabular-nums"
-            data-test="assistant-answer-time"
-          >
-            {{ endedAt.short }}
-            <OTooltip :content="endedAt.full" />
-          </time>
-          <slot name="actions" />
-        </div>
-      </template>
-    </AssistantQueriesGroup>
+          {{ endedAt.short }}
+          <OTooltip :content="endedAt.full" />
+        </time>
+        <slot name="actions" />
+      </div>
+    </AssistantAnswerEnd>
   </div>
 </template>
 
@@ -433,7 +442,7 @@ export function resetBlockRenderersForTests(): void {
 </script>
 
 <script setup lang="ts">
-import { computed, inject, provide } from "vue";
+import { computed, inject, provide, useId } from "vue";
 import { useRouter } from "vue-router";
 
 import AssistantAgentIdentity from "@/components/ai-assistant/agents/AssistantAgentIdentity.vue";
@@ -441,6 +450,7 @@ import { chipGlyph } from "@/components/ai-assistant/common/glyphs";
 import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
 import AssistantMentionText from "@/components/ai-assistant/context/AssistantMentionText.vue";
 import { inlineMentionIds } from "@/components/ai-assistant/context/mentionTokens";
+import AssistantAnswerEnd from "@/components/ai-assistant/evidence/AssistantAnswerEnd.vue";
 import AssistantAnswerMeta from "@/components/ai-assistant/evidence/AssistantAnswerMeta.vue";
 import AssistantChartCard from "@/components/ai-assistant/evidence/AssistantChartCard.vue";
 import { chartOf } from "@/components/ai-assistant/evidence/chartSeries";
@@ -450,7 +460,13 @@ import AssistantQueriesGroup from "@/components/ai-assistant/evidence/AssistantQ
 import AssistantQueryBlock, {
   type QueryBlock,
 } from "@/components/ai-assistant/evidence/AssistantQueryBlock.vue";
-import { citationName, claimNumbersKey } from "@/components/ai-assistant/evidence/evidenceText";
+import AssistantSources from "@/components/ai-assistant/evidence/AssistantSources.vue";
+import {
+  claimNumbersKey,
+  claimSourcesKey,
+  sourceTitle,
+  type ClaimSource,
+} from "@/components/ai-assistant/evidence/evidenceText";
 import {
   DEFAULT_AGENT,
   agentName,
@@ -925,18 +941,34 @@ const leadKey = computed(() => {
   return base.slice(text + 1).some((block) => block.type === "tool_call") ? null : first.key;
 });
 
-// A citation's number is its row in the queries list; a claim on a step this view lacks comes after them.
+// Citations number in the order the reader meets them, the findings first as they lead the answer.
 const claimMap = computed(() =>
   claimNumbers([
-    ...steps.value.map((step) => step.callId),
-    ...rendered.value.flatMap((item) => (item.kind === "markdown" ? item.claims : [])),
     ...blocks.value.flatMap((block) =>
-      (block.findings?.evidence ?? []).flatMap((item) => (item.callId ? [item.callId] : [])),
+      (block.findings?.evidence ?? []).flatMap((item) =>
+        item.kind === "verified" && item.callId ? [item.callId] : [],
+      ),
     ),
+    ...rendered.value.flatMap((item) => (item.kind === "markdown" ? item.claims : [])),
   ]),
 );
 
+const sourcesId = useId();
+// Only a step this view shows can be a source; any other citation keeps a plain number.
+const claimSources = computed(() => {
+  const out = new Map<string, ClaimSource>();
+  for (const [callId, n] of claimMap.value) {
+    const step = claimAvailable(callId)
+      ? steps.value.find((candidate) => candidate.callId === callId)
+      : undefined;
+    if (step) out.set(callId, { n, id: `${sourcesId}-${n}`, step, title: sourceTitle(step, t) });
+  }
+  return out;
+});
+const sources = computed(() => [...claimSources.value.values()]);
+
 provide(claimNumbersKey, claimMap);
+provide(claimSourcesKey, claimSources);
 
 const lastQueryId = computed(() => {
   let last: string | null = null;
@@ -1013,13 +1045,6 @@ function heldWithoutStep(callId: string): boolean {
         block.approval?.id === callId,
     )
   );
-}
-
-function claimLabel(callId: string): I18nText {
-  const step = steps.value.find((candidate) => candidate.callId === callId);
-  return step
-    ? citationName(claimMap.value.get(callId) ?? step.n, step, t)
-    : t("assistant.claim.notAvailable");
 }
 
 const unavailableClaims = computed(() => {

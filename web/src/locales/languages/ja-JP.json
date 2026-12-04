@@ -36577,9 +36577,9 @@
     },
     "claim": {
       "name": "根拠 {n}、{step}",
-      "notAvailable": "このビューでは根拠を利用できません",
-      "citation": "引用 {n}、クエリ {n}、{rows}",
-      "range": "引用 {from} から {to}"
+      "sourceName": "出典 {n}: {title}",
+      "sourceRange": "出典 {from}〜{to}",
+      "sources": "出典"
     },
     "client": {
       "copyManually": "コピーできませんでした。テキストを選択してコピーしてください。",
@@ -37735,7 +37735,17 @@
       "branchTitle": "{title} の分岐",
       "branchedFrom": "分岐元",
       "branchFailed": "このチャットを分岐できませんでした",
-      "newTag": "新規"
+      "newTag": "新規",
+      "helpful": "役に立った",
+      "notHelpful": "役に立たなかった",
+      "notHelpfulBecause": "役に立たなかった: {reason}",
+      "whatWentWrong": "何が問題でしたか?",
+      "feedbackReason": {
+        "wrongData": "データが間違っている",
+        "wrongQuery": "クエリが間違っている",
+        "tooSlow": "遅すぎる",
+        "other": "その他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37808,7 +37818,9 @@
       "run": "実行",
       "running": "実行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "{explorer} で {count} 件すべてを開く"
+      "openAll": "{explorer} で {count} 件すべてを開く",
+      "openRange": "{explorer} で開く · {range}",
+      "edit": "クエリを編集"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38322,7 +38334,17 @@
       "streams": "{count} ストリーム | {count} ストリーム",
       "summary": "{count} ステップ | {count} ステップ",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {total} 行中 {shown} 行を表示中"
+      "windowShowing": "{from} → {to} · {total} 行中 {shown} 行を表示中",
+      "work": {
+        "listed": "ストリームを一覧表示",
+        "schema": "{stream} のスキーマを読み取り",
+        "schemas": "{count} 件のスキーマを読み取り | {count} 件のスキーマを読み取り",
+        "queries": "{count} 件のクエリを実行 | {count} 件のクエリを実行",
+        "commands": "{count} 件のコマンドを実行 | {count} 件のコマンドを実行",
+        "changes": "{count} 件の変更を適用 | {count} 件の変更を適用",
+        "tools": "{count} 個のツールを使用 | {count} 個のツールを使用",
+        "failed": "{count} ステップが失敗 | {count} ステップが失敗"
+      }
     },
     "strip": {
       "review": "レビューリクエスト",

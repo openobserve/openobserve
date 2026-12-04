@@ -36577,9 +36577,9 @@
     },
     "claim": {
       "name": "Evidenza {n}, {step}",
-      "notAvailable": "Evidenza non disponibile in questa vista",
-      "citation": "Citazione {n}, query {n}, {rows}",
-      "range": "Citazioni da {from} a {to}"
+      "sourceName": "Fonte {n}: {title}",
+      "sourceRange": "Fonti da {from} a {to}",
+      "sources": "Fonti"
     },
     "client": {
       "copyManually": "Impossibile copiare. Seleziona il testo e copialo.",
@@ -37735,7 +37735,17 @@
       "branchTitle": "Diramazione di {title}",
       "branchedFrom": "Diramato da",
       "branchFailed": "Impossibile creare una diramazione di questa chat",
-      "newTag": "Nuovo"
+      "newTag": "Nuovo",
+      "helpful": "Utile",
+      "notHelpful": "Non utile",
+      "notHelpfulBecause": "Non utile: {reason}",
+      "whatWentWrong": "Cosa non andava?",
+      "feedbackReason": {
+        "wrongData": "Dati errati",
+        "wrongQuery": "Query errata",
+        "tooSlow": "Troppo lento",
+        "other": "Altro"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37808,7 +37818,9 @@
       "run": "Esegui",
       "running": "In esecuzione… · {n} s",
       "stop": "Interrompi",
-      "openAll": "Apri in {explorer} per tutti i {count}"
+      "openAll": "Apri in {explorer} per tutti i {count}",
+      "openRange": "Apri in {explorer} · {range}",
+      "edit": "Modifica query"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38322,7 +38334,17 @@
       "streams": "{count} stream | {count} stream",
       "summary": "{count} passaggio | {count} passaggi",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Visualizzate {shown} di {total} righe"
+      "windowShowing": "{from} → {to} · Visualizzate {shown} di {total} righe",
+      "work": {
+        "listed": "stream elencati",
+        "schema": "letto lo schema di {stream}",
+        "schemas": "letto {count} schema | letti {count} schemi",
+        "queries": "eseguita {count} query | eseguite {count} query",
+        "commands": "eseguito {count} comando | eseguiti {count} comandi",
+        "changes": "apportata {count} modifica | apportate {count} modifiche",
+        "tools": "usato {count} strumento | usati {count} strumenti",
+        "failed": "{count} passaggio non riuscito | {count} passaggi non riusciti"
+      }
     },
     "strip": {
       "review": "Richiesta di revisione",

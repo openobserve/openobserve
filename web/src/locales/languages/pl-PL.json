@@ -36577,9 +36577,9 @@
     },
     "claim": {
       "name": "Dowód {n}, {step}",
-      "notAvailable": "Dowód niedostępny w tym widoku",
-      "citation": "Cytat {n}, zapytanie {n}, {rows}",
-      "range": "Cytaty od {from} do {to}"
+      "sourceName": "Źródło {n}: {title}",
+      "sourceRange": "Źródła od {from} do {to}",
+      "sources": "Źródła"
     },
     "client": {
       "copyManually": "Nie udało się skopiować. Zaznacz tekst i skopiuj go.",
@@ -37735,7 +37735,17 @@
       "branchTitle": "Odgałęzienie od {title}",
       "branchedFrom": "Odgałęziono od",
       "branchFailed": "Nie udało się rozgałęzić tego czatu",
-      "newTag": "Nowe"
+      "newTag": "Nowe",
+      "helpful": "Pomocne",
+      "notHelpful": "Niepomocne",
+      "notHelpfulBecause": "Niepomocne: {reason}",
+      "whatWentWrong": "Co poszło nie tak?",
+      "feedbackReason": {
+        "wrongData": "Błędne dane",
+        "wrongQuery": "Błędne zapytanie",
+        "tooSlow": "Zbyt wolno",
+        "other": "Inne"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37808,7 +37818,9 @@
       "run": "Uruchom",
       "running": "Uruchamianie… · {n} s",
       "stop": "Zatrzymaj",
-      "openAll": "Otwórz w {explorer} wszystkie {count}"
+      "openAll": "Otwórz w {explorer} wszystkie {count}",
+      "openRange": "Otwórz w {explorer} · {range}",
+      "edit": "Edytuj zapytanie"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38322,7 +38334,17 @@
       "streams": "{count} strumień | {count} strumieni",
       "summary": "{count} krok | {count} kroków",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Wyświetlono {shown} z {total} wierszy"
+      "windowShowing": "{from} → {to} · Wyświetlono {shown} z {total} wierszy",
+      "work": {
+        "listed": "wyświetlono strumienie",
+        "schema": "odczytano schemat dla {stream}",
+        "schemas": "odczytano {count} schemat | odczytano {count} schematów",
+        "queries": "uruchomiono {count} zapytanie | uruchomiono {count} zapytań",
+        "commands": "uruchomiono {count} polecenie | uruchomiono {count} poleceń",
+        "changes": "wprowadzono {count} zmianę | wprowadzono {count} zmian",
+        "tools": "użyto {count} narzędzia | użyto {count} narzędzi",
+        "failed": "{count} krok nie powiódł się | {count} kroków nie powiodło się"
+      }
     },
     "strip": {
       "review": "Prośba o przegląd",

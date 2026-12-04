@@ -46,9 +46,9 @@ vi.mock("./AssistantMessageActions.vue", () => ({
   __esModule: true,
   default: {
     name: "ActionsStub",
-    props: ["fresh", "variant"],
+    props: ["fresh", "variant", "rateable"],
     template:
-      '<div data-test="actions-stub-bar" :data-variant="variant"><slot name="versions" /></div>',
+      '<div data-test="actions-stub-bar" :data-variant="variant" :data-rateable="rateable ? \'\' : undefined"><slot name="versions" /></div>',
   },
 }));
 
@@ -526,6 +526,23 @@ describe("AssistantTranscript", () => {
     expect(wrapper.find('[data-test="actions-stub-bar"]').exists()).toBe(false);
   });
 
+  it("offers a thumbs vote on a completed answer, never on a stopped one", async () => {
+    const answerBar = async (session: AssistantSession) => {
+      const { wrapper } = mountLive(session);
+      await flushPromises();
+      return wrapper.get('[data-test="assistant-answer-t1"] [data-test="actions-stub-bar"]');
+    };
+    const done = await answerBar(liveSession([prompt("q", "t1"), reply("a")]));
+    expect(done.attributes("data-rateable")).toBe("");
+    const stopped = await answerBar(
+      liveSession([
+        prompt("q", "t1"),
+        reply("partial", [{ type: "turn_outcome", outcome: { kind: "stopped", steps: 1 } }]),
+      ]),
+    );
+    expect(stopped.attributes("data-rateable")).toBeUndefined();
+  });
+
   it("B-conversation-15: gives a findings-only answer, as the server stores it, its action row", async () => {
     const findings = {
       type: "findings",
@@ -594,7 +611,7 @@ describe("AssistantTranscript", () => {
     );
   });
 
-  it("puts one steps control below each finished answer with steps in the full page, opening the pane", async () => {
+  it("leads each finished answer with steps with one steps control in the full page, opening the pane", async () => {
     const step = {
       type: "tool_call" as const,
       tool: "StreamList",
@@ -623,13 +640,13 @@ describe("AssistantTranscript", () => {
     const answer = wrapper.get('[data-test="assistant-message-assistant"]');
     const text = answer.get('[data-test="assistant-block-text"]').element;
     expect(
-      text.compareDocumentPosition(controls[0].element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      controls[0].element.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     await controls[0].trigger("click");
     expect(walkthrough.turnId.value).toBe("t1");
     expect(walkthrough.entry.value?.message.contentBlocks?.[1]).toMatchObject({ call_id: "c1" });
     expect(controls[0].attributes("aria-expanded")).toBe("true");
-    expect(controls[0].text()).toContain("1 step");
+    expect(controls[0].text()).toContain("Listed streams");
   });
 
   it("carries a running turn's status in its chip instead of a second status line", async () => {

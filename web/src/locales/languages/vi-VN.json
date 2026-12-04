@@ -36577,9 +36577,9 @@
     },
     "claim": {
       "name": "Bằng chứng {n}, {step}",
-      "notAvailable": "Bằng chứng không khả dụng trong chế độ xem này",
-      "citation": "Trích dẫn {n}, truy vấn {n}, {rows}",
-      "range": "Trích dẫn từ {from} đến {to}"
+      "sourceName": "Nguồn {n}: {title}",
+      "sourceRange": "Nguồn {from} đến {to}",
+      "sources": "Nguồn"
     },
     "client": {
       "copyManually": "Không thể sao chép. Hãy chọn văn bản và sao chép.",
@@ -37735,7 +37735,17 @@
       "branchTitle": "Nhánh của {title}",
       "branchedFrom": "Được tạo nhánh từ",
       "branchFailed": "Không thể tạo nhánh cho cuộc trò chuyện này",
-      "newTag": "Mới"
+      "newTag": "Mới",
+      "helpful": "Hữu ích",
+      "notHelpful": "Không hữu ích",
+      "notHelpfulBecause": "Không hữu ích: {reason}",
+      "whatWentWrong": "Có vấn đề gì?",
+      "feedbackReason": {
+        "wrongData": "Dữ liệu sai",
+        "wrongQuery": "Truy vấn sai",
+        "tooSlow": "Quá chậm",
+        "other": "Khác"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37808,7 +37818,9 @@
       "run": "Chạy",
       "running": "Đang chạy… · {n} giây",
       "stop": "Dừng",
-      "openAll": "Mở trong {explorer} cho tất cả {count}"
+      "openAll": "Mở trong {explorer} cho tất cả {count}",
+      "openRange": "Mở trong {explorer} · {range}",
+      "edit": "Chỉnh sửa truy vấn"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38322,7 +38334,17 @@
       "streams": "{count} stream | {count} stream",
       "summary": "{count} bước | {count} bước",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Hiển thị {shown} trong {total} hàng"
+      "windowShowing": "{from} → {to} · Hiển thị {shown} trong {total} hàng",
+      "work": {
+        "listed": "đã liệt kê stream",
+        "schema": "đã đọc schema của {stream}",
+        "schemas": "đã đọc {count} schema | đã đọc {count} schema",
+        "queries": "đã chạy {count} truy vấn | đã chạy {count} truy vấn",
+        "commands": "đã chạy {count} lệnh | đã chạy {count} lệnh",
+        "changes": "đã thực hiện {count} thay đổi | đã thực hiện {count} thay đổi",
+        "tools": "đã dùng {count} công cụ | đã dùng {count} công cụ",
+        "failed": "{count} bước thất bại | {count} bước thất bại"
+      }
     },
     "strip": {
       "review": "Yêu cầu xem xét",

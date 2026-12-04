@@ -78,8 +78,8 @@ describe("AssistantQueryBlock", () => {
     const run = wrapper.get('[data-test="assistant-query-run"]');
     expect(run.text()).toBe("Run");
     const open = wrapper.get('[data-test="assistant-query-open"]');
-    expect(open.text()).toBe("Logs");
-    expect(open.attributes("aria-label")).toBe("Open in Logs");
+    expect(open.text()).toMatch(/^Open in Logs · \d\d:\d\d–\d\d:\d\d$/);
+    expect(open.attributes("aria-label")).toBeUndefined();
     const head = wrapper.get('[data-test="assistant-query-text-chrome"]');
     expect(head.get('[data-test="assistant-query-text-copy"]').attributes("aria-label")).toBe(
       "Copy query",
@@ -95,12 +95,14 @@ describe("AssistantQueryBlock", () => {
 
   it("names a new tab when Open goes to one, and still opens through the applier", async () => {
     const { wrapper } = mountBlock();
-    expect(wrapper.get('[data-test="assistant-query-open"]').attributes("aria-label")).toBe(
-      "Open in Logs",
-    );
+    expect(
+      wrapper.get('[data-test="assistant-query-open"]').attributes("aria-label"),
+    ).toBeUndefined();
     const docked = mountBlock({}, true, true);
     const tab = docked.wrapper.get('[data-test="assistant-query-open"]');
-    expect(tab.attributes("aria-label")).toBe("Open in Logs (opens in a new tab)");
+    expect(tab.attributes("aria-label")).toMatch(
+      /^Open in Logs · \d\d:\d\d–\d\d:\d\d \(opens in a new tab\)$/,
+    );
     await tab.trigger("click");
     expect(docked.host.dispatch).toHaveBeenCalledWith(
       expect.any(String),
@@ -200,6 +202,54 @@ describe("AssistantQueryBlock", () => {
       query: block.query,
       blockId: "b1",
     });
+  });
+
+  it("draws a run's table inside its query's card, with Edit query and Add to dashboard in its foot", async () => {
+    const { wrapper, host, runs } = mountBlock({ turnId: "t7" });
+    const card = () => wrapper.get('[data-test="assistant-query-text-chrome"]');
+    expect(card().find('[data-test="assistant-query-edit"]').exists()).toBe(false);
+    expect(card().find('[data-test="assistant-query-results-dashboard"]').exists()).toBe(false);
+    runs.set("b1", { status: "done", startedAt: 1, rows: [{ a: "1" }], columns: ["a"], total: 1 });
+    await flushPromises();
+    const ids = [
+      "assistant-query-text",
+      "assistant-query-table",
+      "assistant-query-text-foot",
+      "assistant-query-open",
+      "assistant-query-edit",
+      "assistant-query-results-dashboard",
+      "assistant-query-run",
+    ];
+    const order = card()
+      .findAll("[data-test]")
+      .map((el) => el.attributes("data-test"))
+      .filter((id) => ids.includes(id!));
+    expect(order).toEqual(ids);
+    const edit = card().get('[data-test="assistant-query-edit"]');
+    expect(edit.text()).toBe("Edit query");
+    expect(edit.attributes("href")).toBe(
+      card().get('[data-test="assistant-query-open"]').attributes("href"),
+    );
+    await edit.trigger("click");
+    expect(host.dispatch).toHaveBeenLastCalledWith(expect.any(String), {
+      kind: "open_in_explorer",
+      query: block.query,
+      explorer: "logs",
+    });
+    await card().get('[data-test="assistant-query-results-dashboard"]').trigger("click");
+    expect(host.dispatch).toHaveBeenLastCalledWith(expect.any(String), {
+      kind: "add_to_dashboard_draft",
+      query: block.query,
+      turnId: "t7",
+    });
+  });
+
+  it("offers Add to dashboard under a table only to a reader who can create dashboards", async () => {
+    const { wrapper, runs } = mountBlock({ permissions: { dashboardCreate: false } });
+    runs.set("b1", { status: "done", startedAt: 1, rows: [{ a: "1" }], columns: ["a"], total: 1 });
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-query-edit"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="assistant-query-results-dashboard"]').exists()).toBe(false);
   });
 
   it("says no rows, the server's reason or no access, never an empty table", async () => {
@@ -312,20 +362,30 @@ describe("AssistantQueryBlock", () => {
     });
   });
 
+  it("names the block's own range on Open and keeps that range in the link it opens", () => {
+    const { wrapper } = mountBlock();
+    const open = wrapper.get('[data-test="assistant-query-open"]');
+    const params = new URLSearchParams(open.attributes("href")!.split("?")[1]);
+    expect(params.get("from")).toBe(String(FROM * 1000));
+    expect(params.get("to")).toBe(String(TO * 1000));
+    const unknown = mountBlock({
+      block: { ...block, query: { ...block.query, from: undefined, to: undefined } },
+    });
+    expect(unknown.wrapper.get('[data-test="assistant-query-open"]').text()).toBe("Open in Logs");
+  });
+
   it("reads Open in Metrics for PromQL and Open in Traces for a traces stream", () => {
     const promql = mountBlock({
       block: { ...block, query: { ...block.query, language: "promql", streamType: "metrics" } },
     });
     const metricsOpen = promql.wrapper.get('[data-test="assistant-query-open"]');
-    expect(metricsOpen.attributes("aria-label")).toBe("Open in Metrics");
-    expect(metricsOpen.text()).toBe("Metrics");
+    expect(metricsOpen.text()).toMatch(/^Open in Metrics · /);
     expect(promql.wrapper.find('[data-test="assistant-query-run"]').exists()).toBe(false);
     const traces = mountBlock({
       block: { ...block, query: { ...block.query, streamType: "traces" } },
     });
     const tracesOpen = traces.wrapper.get('[data-test="assistant-query-open"]');
-    expect(tracesOpen.attributes("aria-label")).toBe("Open in Traces");
-    expect(tracesOpen.text()).toBe("Traces");
+    expect(tracesOpen.text()).toMatch(/^Open in Traces · /);
   });
 
   it("reads Inserted until the editor's label goes, then offers Insert again", async () => {

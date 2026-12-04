@@ -36577,9 +36577,9 @@
     },
     "claim": {
       "name": "근거 {n}, {step}",
-      "notAvailable": "이 보기에서는 근거를 사용할 수 없습니다",
-      "citation": "인용 {n}, 쿼리 {n}, {rows}",
-      "range": "인용 {from} ~ {to}"
+      "sourceName": "출처 {n}: {title}",
+      "sourceRange": "출처 {from}~{to}",
+      "sources": "출처"
     },
     "client": {
       "copyManually": "복사하지 못했습니다. 텍스트를 선택하여 복사하세요.",
@@ -37735,7 +37735,17 @@
       "branchTitle": "{title}의 분기",
       "branchedFrom": "분기 출처",
       "branchFailed": "이 채팅을 분기할 수 없습니다",
-      "newTag": "신규"
+      "newTag": "신규",
+      "helpful": "도움이 됨",
+      "notHelpful": "도움이 안 됨",
+      "notHelpfulBecause": "도움이 안 됨: {reason}",
+      "whatWentWrong": "무엇이 문제였나요?",
+      "feedbackReason": {
+        "wrongData": "잘못된 데이터",
+        "wrongQuery": "잘못된 쿼리",
+        "tooSlow": "너무 느림",
+        "other": "기타"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37808,7 +37818,9 @@
       "run": "실행",
       "running": "실행 중… · {n}초",
       "stop": "중지",
-      "openAll": "{explorer}에서 {count}개 모두 열기"
+      "openAll": "{explorer}에서 {count}개 모두 열기",
+      "openRange": "{explorer}에서 열기 · {range}",
+      "edit": "쿼리 편집"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38322,7 +38334,17 @@
       "streams": "{count}개 스트림 | {count}개 스트림",
       "summary": "{count}단계 | {count}단계",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · 전체 {total}개 행 중 {shown}개 표시"
+      "windowShowing": "{from} → {to} · 전체 {total}개 행 중 {shown}개 표시",
+      "work": {
+        "listed": "스트림 목록 조회",
+        "schema": "{stream} 스키마 읽음",
+        "schemas": "스키마 {count}개 읽음 | 스키마 {count}개 읽음",
+        "queries": "쿼리 {count}개 실행 | 쿼리 {count}개 실행",
+        "commands": "명령 {count}개 실행 | 명령 {count}개 실행",
+        "changes": "변경 {count}건 적용 | 변경 {count}건 적용",
+        "tools": "도구 {count}개 사용 | 도구 {count}개 사용",
+        "failed": "{count}단계 실패 | {count}단계 실패"
+      }
     },
     "strip": {
       "review": "검토 요청",

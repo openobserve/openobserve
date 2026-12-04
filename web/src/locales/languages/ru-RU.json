@@ -36577,9 +36577,9 @@
     },
     "claim": {
       "name": "Доказательство {n}, {step}",
-      "notAvailable": "Доказательства недоступны в этом представлении",
-      "citation": "Цитата {n}, запрос {n}, {rows}",
-      "range": "Цитаты с {from} по {to}"
+      "sourceName": "Источник {n}: {title}",
+      "sourceRange": "Источники с {from} по {to}",
+      "sources": "Источники"
     },
     "client": {
       "copyManually": "Не удалось скопировать. Выделите текст и скопируйте его.",
@@ -37735,7 +37735,17 @@
       "branchTitle": "Ветка от {title}",
       "branchedFrom": "Ответвлено от",
       "branchFailed": "Не удалось создать ветку этого чата",
-      "newTag": "Новое"
+      "newTag": "Новое",
+      "helpful": "Полезно",
+      "notHelpful": "Бесполезно",
+      "notHelpfulBecause": "Бесполезно: {reason}",
+      "whatWentWrong": "Что пошло не так?",
+      "feedbackReason": {
+        "wrongData": "Неверные данные",
+        "wrongQuery": "Неверный запрос",
+        "tooSlow": "Слишком медленно",
+        "other": "Другое"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37808,7 +37818,9 @@
       "run": "Запустить",
       "running": "Выполняется… · {n} с",
       "stop": "Остановить",
-      "openAll": "Открыть в {explorer} для всех: {count}"
+      "openAll": "Открыть в {explorer} для всех: {count}",
+      "openRange": "Открыть в {explorer} · {range}",
+      "edit": "Изменить запрос"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38322,7 +38334,17 @@
       "streams": "{count} поток | {count} потоков",
       "summary": "{count} шаг | {count} шагов",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Показано {shown} из {total} строк"
+      "windowShowing": "{from} → {to} · Показано {shown} из {total} строк",
+      "work": {
+        "listed": "получен список потоков",
+        "schema": "прочитана схема для {stream}",
+        "schemas": "прочитана {count} схема | прочитано схем: {count}",
+        "queries": "выполнен {count} запрос | выполнено запросов: {count}",
+        "commands": "выполнена {count} команда | выполнено команд: {count}",
+        "changes": "внесено {count} изменение | внесено изменений: {count}",
+        "tools": "использован {count} инструмент | использовано инструментов: {count}",
+        "failed": "{count} шаг с ошибкой | шагов с ошибкой: {count}"
+      }
     },
     "strip": {
       "review": "Запрос на проверку",

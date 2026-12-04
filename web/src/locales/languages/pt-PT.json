@@ -36577,9 +36577,9 @@
     },
     "claim": {
       "name": "Evidência {n}, {step}",
-      "notAvailable": "Evidência não disponível nesta vista",
-      "citation": "Citação {n}, consulta {n}, {rows}",
-      "range": "Citações {from} a {to}"
+      "sourceName": "Fonte {n}: {title}",
+      "sourceRange": "Fontes {from} a {to}",
+      "sources": "Fontes"
     },
     "client": {
       "copyManually": "Não foi possível copiar. Selecione o texto e copie-o.",
@@ -37735,7 +37735,17 @@
       "branchTitle": "Ramificação de {title}",
       "branchedFrom": "Ramificado a partir de",
       "branchFailed": "Não foi possível ramificar esta conversa",
-      "newTag": "Novo"
+      "newTag": "Novo",
+      "helpful": "Útil",
+      "notHelpful": "Não é útil",
+      "notHelpfulBecause": "Não é útil: {reason}",
+      "whatWentWrong": "O que correu mal?",
+      "feedbackReason": {
+        "wrongData": "Dados errados",
+        "wrongQuery": "Consulta errada",
+        "tooSlow": "Demasiado lento",
+        "other": "Outro"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37808,7 +37818,9 @@
       "run": "Executar",
       "running": "Em execução… · {n} s",
       "stop": "Parar",
-      "openAll": "Abrir em {explorer} para todos ({count})"
+      "openAll": "Abrir em {explorer} para todos ({count})",
+      "openRange": "Abrir em {explorer} · {range}",
+      "edit": "Editar consulta"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38322,7 +38334,17 @@
       "streams": "{count} stream | {count} streams",
       "summary": "{count} passo | {count} passos",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · A mostrar {shown} de {total} linhas"
+      "windowShowing": "{from} → {to} · A mostrar {shown} de {total} linhas",
+      "work": {
+        "listed": "listou streams",
+        "schema": "leu o esquema de {stream}",
+        "schemas": "leu {count} esquema | leu {count} esquemas",
+        "queries": "executou {count} consulta | executou {count} consultas",
+        "commands": "executou {count} comando | executou {count} comandos",
+        "changes": "fez {count} alteração | fez {count} alterações",
+        "tools": "usou {count} ferramenta | usou {count} ferramentas",
+        "failed": "{count} passo falhou | {count} passos falharam"
+      }
     },
     "strip": {
       "review": "Pedido de revisão",

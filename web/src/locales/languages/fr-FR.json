@@ -36577,9 +36577,9 @@
     },
     "claim": {
       "name": "Preuve {n}, {step}",
-      "notAvailable": "Preuve non disponible dans cette vue",
-      "citation": "Citation {n}, requête {n}, {rows}",
-      "range": "Citations {from} à {to}"
+      "sourceName": "Source {n} : {title}",
+      "sourceRange": "Sources {from} à {to}",
+      "sources": "Sources"
     },
     "client": {
       "copyManually": "Impossible de copier. Sélectionnez le texte et copiez-le.",
@@ -37735,7 +37735,17 @@
       "branchTitle": "Branche de {title}",
       "branchedFrom": "Dérivé de",
       "branchFailed": "Impossible de créer une branche de cette conversation",
-      "newTag": "Nouveau"
+      "newTag": "Nouveau",
+      "helpful": "Utile",
+      "notHelpful": "Pas utile",
+      "notHelpfulBecause": "Pas utile : {reason}",
+      "whatWentWrong": "Qu'est-ce qui n'allait pas ?",
+      "feedbackReason": {
+        "wrongData": "Données erronées",
+        "wrongQuery": "Requête erronée",
+        "tooSlow": "Trop lent",
+        "other": "Autre"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37808,7 +37818,9 @@
       "run": "Exécuter",
       "running": "Exécution… · {n} s",
       "stop": "Arrêter",
-      "openAll": "Ouvrir dans {explorer} pour les {count}"
+      "openAll": "Ouvrir dans {explorer} pour les {count}",
+      "openRange": "Ouvrir dans {explorer} · {range}",
+      "edit": "Modifier la requête"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38322,7 +38334,17 @@
       "streams": "{count} flux | {count} flux",
       "summary": "{count} étape | {count} étapes",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Affichage de {shown} sur {total} lignes"
+      "windowShowing": "{from} → {to} · Affichage de {shown} sur {total} lignes",
+      "work": {
+        "listed": "flux listés",
+        "schema": "schéma de {stream} lu",
+        "schemas": "{count} schéma lu | {count} schémas lus",
+        "queries": "{count} requête exécutée | {count} requêtes exécutées",
+        "commands": "{count} commande exécutée | {count} commandes exécutées",
+        "changes": "{count} modification effectuée | {count} modifications effectuées",
+        "tools": "{count} outil utilisé | {count} outils utilisés",
+        "failed": "{count} étape en échec | {count} étapes en échec"
+      }
     },
     "strip": {
       "review": "Demande de validation",

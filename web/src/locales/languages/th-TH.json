@@ -36575,9 +36575,9 @@
     },
     "claim": {
       "name": "หลักฐาน {n}, {step}",
-      "notAvailable": "ไม่มีหลักฐานในมุมมองนี้",
-      "citation": "การอ้างอิง {n}, คิวรี {n}, {rows}",
-      "range": "การอ้างอิง {from} ถึง {to}"
+      "sourceName": "แหล่งที่มา {n}: {title}",
+      "sourceRange": "แหล่งที่มา {from} ถึง {to}",
+      "sources": "แหล่งที่มา"
     },
     "client": {
       "copyManually": "คัดลอกไม่ได้ โปรดเลือกข้อความแล้วคัดลอก.",
@@ -37733,7 +37733,17 @@
       "branchTitle": "สาขาของ {title}",
       "branchedFrom": "แตกสาขาจาก",
       "branchFailed": "ไม่สามารถแตกสาขาแชตนี้ได้",
-      "newTag": "ใหม่"
+      "newTag": "ใหม่",
+      "helpful": "มีประโยชน์",
+      "notHelpful": "ไม่มีประโยชน์",
+      "notHelpfulBecause": "ไม่มีประโยชน์: {reason}",
+      "whatWentWrong": "เกิดปัญหาอะไร?",
+      "feedbackReason": {
+        "wrongData": "ข้อมูลผิด",
+        "wrongQuery": "คิวรีผิด",
+        "tooSlow": "ช้าเกินไป",
+        "other": "อื่นๆ"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37806,7 +37816,9 @@
       "run": "เรียกใช้",
       "running": "กำลังเรียกใช้… · {n} วินาที",
       "stop": "หยุด",
-      "openAll": "เปิดใน {explorer} สำหรับทั้งหมด {count}"
+      "openAll": "เปิดใน {explorer} สำหรับทั้งหมด {count}",
+      "openRange": "เปิดใน {explorer} · {range}",
+      "edit": "แก้ไขคิวรี"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38320,7 +38332,17 @@
       "streams": "{count} สตรีม | {count} สตรีม",
       "summary": "{count} ขั้นตอน | {count} ขั้นตอน",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · แสดง {shown} จาก {total} แถว"
+      "windowShowing": "{from} → {to} · แสดง {shown} จาก {total} แถว",
+      "work": {
+        "listed": "แสดงรายการสตรีม",
+        "schema": "อ่านสคีมาของ {stream}",
+        "schemas": "อ่านสคีมา {count} รายการ | อ่านสคีมา {count} รายการ",
+        "queries": "เรียกใช้ {count} คิวรี | เรียกใช้ {count} คิวรี",
+        "commands": "เรียกใช้ {count} คำสั่ง | เรียกใช้ {count} คำสั่ง",
+        "changes": "เปลี่ยนแปลง {count} รายการ | เปลี่ยนแปลง {count} รายการ",
+        "tools": "ใช้ {count} เครื่องมือ | ใช้ {count} เครื่องมือ",
+        "failed": "{count} ขั้นตอนล้มเหลว | {count} ขั้นตอนล้มเหลว"
+      }
     },
     "strip": {
       "review": "คำขอตรวจสอบ",

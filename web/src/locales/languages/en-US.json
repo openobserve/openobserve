@@ -36575,9 +36575,9 @@
     },
     "claim": {
       "name": "Evidence {n}, {step}",
-      "notAvailable": "Evidence not available in this view",
-      "citation": "Citation {n}, query {n}, {rows}",
-      "range": "Citations {from} to {to}"
+      "sourceName": "Source {n}: {title}",
+      "sourceRange": "Sources {from} to {to}",
+      "sources": "Sources"
     },
     "client": {
       "copyManually": "Couldn't copy. Select the text and copy it.",
@@ -37733,7 +37733,17 @@
       "branchTitle": "Branch of {title}",
       "branchedFrom": "Branched from",
       "branchFailed": "Couldn't branch this chat",
-      "newTag": "New"
+      "newTag": "New",
+      "helpful": "Helpful",
+      "notHelpful": "Not helpful",
+      "notHelpfulBecause": "Not helpful: {reason}",
+      "whatWentWrong": "What went wrong?",
+      "feedbackReason": {
+        "wrongData": "Wrong data",
+        "wrongQuery": "Wrong query",
+        "tooSlow": "Too slow",
+        "other": "Other"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37806,7 +37816,9 @@
       "run": "Run",
       "running": "Running… · {n} s",
       "stop": "Stop",
-      "openAll": "Open in {explorer} for all {count}"
+      "openAll": "Open in {explorer} for all {count}",
+      "openRange": "Open in {explorer} · {range}",
+      "edit": "Edit query"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38320,7 +38332,17 @@
       "streams": "{count} stream | {count} streams",
       "summary": "{count} step | {count} steps",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Showing {shown} of {total} rows"
+      "windowShowing": "{from} → {to} · Showing {shown} of {total} rows",
+      "work": {
+        "listed": "listed streams",
+        "schema": "read the {stream} schema",
+        "schemas": "read {count} schema | read {count} schemas",
+        "queries": "ran {count} query | ran {count} queries",
+        "commands": "ran {count} command | ran {count} commands",
+        "changes": "made {count} change | made {count} changes",
+        "tools": "used {count} tool | used {count} tools",
+        "failed": "{count} step failed | {count} steps failed"
+      }
     },
     "strip": {
       "review": "Review request",
