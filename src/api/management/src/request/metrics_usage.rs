@@ -43,7 +43,7 @@ use crate::common::meta::http::HttpResponse as MetaHttpResponse;
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn get_metric_usage(
@@ -82,7 +82,7 @@ pub async fn get_metric_usage(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn get_org_metric_usage(

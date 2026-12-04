@@ -241,7 +241,7 @@ pub struct AlertHistoryResponse {
         (status = 500, description = "Internal Server Error", content_type = "application/json"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"}))
     )
 )]
@@ -1163,7 +1163,7 @@ fn downtime_filters(downtime_id: Option<&str>, status: Option<&str>) -> String {
         (status = 500, description = "Internal Server Error", content_type = "application/json"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Recent detection history for all anomaly detection configs", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Recent detection history for all anomaly detection configs", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "list"}))
     )
 )]

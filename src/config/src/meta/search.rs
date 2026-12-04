@@ -252,8 +252,8 @@ pub struct Query {
     pub streaming_output: bool,
     #[serde(default)]
     pub streaming_id: Option<String>,
-    /// Internal: this slice's output is dropped, so a cache hit reads nothing and only a miss
-    /// runs.
+    /// Internal: the caller drops this slice's output, so a cache hit reads nothing. On a whole
+    /// request it covers every slice but the last, which the partition loop clears.
     #[serde(skip)]
     pub streaming_slice_only: bool,
     /// Seconds; 0 uses the SQL `histogram()` interval, falling back to one from the time range.

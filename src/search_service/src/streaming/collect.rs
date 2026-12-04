@@ -64,6 +64,8 @@ pub async fn search_partition_mode(
     let req_order_by = sql.order_by.first().map(|v| v.1).unwrap_or_default();
 
     let mut stream_req = req.clone();
+    // fold_page keeps only the last streaming aggs event, so earlier slices need not merge.
+    stream_req.query.streaming_slice_only = true;
     let default_limit = config::get_config().limit.query_default_limit;
     let row_cap = apply_partition_limit(&mut stream_req.query.size, sql.limit, default_limit);
 
@@ -127,6 +129,8 @@ async fn search_stream_collect(
         None, // audit_ctx: the collecting caller audits at its own layer
         is_multi_stream_search,
         false, // extract_patterns
+        // A background job keeps its whole window; the _search handler already clamped its own.
+        true, // skip_max_query_range
     ));
 
     let mut merged: Option<Response> = None;

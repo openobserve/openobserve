@@ -35,7 +35,7 @@ use config::{
     ider,
     meta::{
         search::{
-            CardinalityLevel, RawStreams, SearchPartitionRequest,
+            CardinalityLevel, Interval, RawStreams, SearchPartitionRequest,
             generate_aggregation_search_interval,
         },
         sql::resolve_stream_names,
@@ -124,6 +124,18 @@ pub fn check_streaming_redaction(
     _raw_streams: &RawStreams,
 ) -> Result<(), Error> {
     Ok(())
+}
+
+/// A cache-admitted aggregation runs as one uncached piece only when it is cheap and short;
+/// a long range costs file_list lookups the byte estimate misses, so it goes to the cache.
+pub fn run_agg_without_cache(
+    start_time: i64,
+    end_time: i64,
+    total_secs: usize,
+    min_partition_secs: usize,
+) -> bool {
+    total_secs <= min_partition_secs
+        && end_time - start_time <= Interval::TwoDays.get_interval_microseconds()
 }
 
 /// Prepare streaming aggregate execution: discover cache, generate partition strategy,
@@ -320,6 +332,17 @@ mod tests {
     use datafusion::common::TableReference;
 
     use super::*;
+
+    #[test]
+    fn a_cheap_aggregation_skips_the_cache_only_within_two_days() {
+        let two_days = Interval::TwoDays.get_interval_microseconds();
+        let hour = Interval::OneHour.get_interval_microseconds();
+        assert!(run_agg_without_cache(0, hour, 1, 3));
+        assert!(run_agg_without_cache(0, two_days, 3, 3));
+        assert!(!run_agg_without_cache(0, two_days + 1, 1, 3));
+        assert!(!run_agg_without_cache(0, 60 * 24 * hour, 1, 3));
+        assert!(!run_agg_without_cache(0, hour, 4, 3));
+    }
 
     #[cfg(feature = "enterprise")]
     #[test]

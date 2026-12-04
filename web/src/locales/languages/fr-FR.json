@@ -26629,7 +26629,10 @@
     "aiMonitoring": "Surveillance IA",
     "slackLink": "Associer le compte Slack",
     "slackLinkCallback": "Association du compte Slack",
-    "slackConnectCallback": "Connexion avec Slack"
+    "slackConnectCallback": "Connexion avec Slack",
+    "mcpOAuthConsent": "Connecter une application",
+    "mcpOAuthError": "Connecter une application",
+    "connectedApps": "Applications connectées"
   },
   "sqlEditor": {
     "completion": {
@@ -39756,5 +39759,142 @@
     "explainTooltip": "Expliquer ce qui a changé",
     "findingsChip": "Exploration · {name}",
     "whatChanged": "Ce qui a changé"
+  },
+  "mcpOAuth": {
+    "app": {
+      "unverifiedLocal": "Application non vérifiée sur cet ordinateur",
+      "unverified": "Application non vérifiée",
+      "callsItself": "se présente comme {name}",
+      "callsItselfAfterDot": "· se présente comme {name}"
+    },
+    "consent": {
+      "pageTitle": "Connecter une application",
+      "wantsToConnect": "souhaite se connecter à {org}",
+      "signedInAs": "Connecté en tant que {email}",
+      "accessLabel": "Accès",
+      "accessReadLabel": "Lecture seule",
+      "accessReadHint": "Elle peut rechercher et lire, sans jamais rien modifier",
+      "accessRoleLabel": "Ce que votre rôle autorise",
+      "accessRoleHint": "Elle peut aussi effectuer les modifications autorisées par votre rôle dans {org}",
+      "accessRoleReadOnly": "Lecture seule (votre rôle)",
+      "lastsLabel": "Durée",
+      "lasts": "Jusqu'à révocation, ou 90 jours sans utilisation",
+      "returnsToLabel": "Renvoyé à",
+      "redirectLoopback": "Envoie le résultat à une application sur cet ordinateur. Ne collez jamais l'adresse qu'elle ouvre dans une messagerie, un e-mail ou un site web.",
+      "redirectHosted": "Cela connecte votre organisation au compte {client} à l'origine de cette demande. Continuez uniquement si vous avez lancé cette demande ici.",
+      "sharedGrant": "Si vous vous reconnectez sur un autre appareil, il est ajouté à cette connexion.",
+      "remoteMachine": "Un autre ordinateur",
+      "remoteMachineHint": "Terminez la connexion sur un autre ordinateur.",
+      "remoteMachineWarning": "Ne choisissez cette option que si vous avez vous-même lancé la connexion depuis une session SSH ou un Codespace. Toute personne à qui vous envoyez l'adresse obtient l'accès.",
+      "remoteMachineSeen": "La dernière fois, cette application a terminé la connexion sur un autre ordinateur. Si vous êtes dans une session SSH ou un Codespace, choisissez Un autre ordinateur.",
+      "allow": "Autoriser",
+      "pickOrgTitle": "Choisir une organisation",
+      "orgSearch": "Rechercher des organisations",
+      "noOrgMatch": "Aucune organisation ne correspond à votre recherche.",
+      "continue": "Continuer",
+      "framed": "Cette page ne peut pas être ouverte depuis un autre site.",
+      "loading": "Chargement de cette demande…"
+    },
+    "continue": {
+      "as": "Continuer en tant que {email}",
+      "switchAccount": "Ce n'est pas vous ? Changer de compte",
+      "changeAccess": "Modifier"
+    },
+    "error": {
+      "client": "Cette application n'est pas enregistrée.",
+      "redirect": "L'adresse de retour de cette application n'est pas autorisée.",
+      "request": "Cette demande n'est pas valide. Recommencez depuis votre application.",
+      "expired": "Cette demande a expiré. Recommencez depuis votre application.",
+      "session": "Vous vous êtes connecté avec un autre compte. Recommencez depuis votre application.",
+      "notAllowedLocal": "Votre organisation a désactivé les applications sur les ordinateurs des utilisateurs.",
+      "notAllowedWeb": "Votre organisation a désactivé les applications web.",
+      "notAllowedBlocked": "Cette application est bloquée sur ce serveur.",
+      "noMcpAccess": "Vous n'avez pas d'accès MCP dans cette organisation. Demandez à un administrateur de vous accorder l'accès.",
+      "notAllowed": "Vous ne pouvez pas connecter d'applications à cette organisation.",
+      "accountNotAllowed": "Ce compte ne peut pas connecter d'applications. Connectez-vous avec votre propre compte.",
+      "accessChanged": "Votre accès à cette organisation a récemment changé. Réessayez dans {count} minute. | Votre accès à cette organisation a récemment changé. Réessayez dans {count} minutes.",
+      "httpsRequired": "La connexion d'applications nécessite une adresse sécurisée (https).",
+      "unknown": "Une erreur s'est produite avec cette demande. Recommencez depuis votre application.",
+      "tooMany": "Trop de requêtes. Patientez une minute et réessayez.",
+      "unavailable": "La connexion des applications n'est pas disponible pour le moment. Réessayez dans un instant.",
+      "unreadable": "Les détails d'enregistrement de cette application n'ont pas pu être lus. Recommencez depuis votre application."
+    },
+    "appClass": {
+      "local": "Sur un ordinateur",
+      "web": "Application web"
+    },
+    "access": {
+      "read": "Lecture seule",
+      "role": "Votre rôle"
+    },
+    "makeReadOnly": "Passer en lecture seule",
+    "makeReadOnlyFailed": "Impossible de passer la connexion de {app} en lecture seule. Réessayez.",
+    "columns": {
+      "app": "Application",
+      "type": "Type",
+      "connected": "Connecté",
+      "lastUsed": "Dernière utilisation",
+      "access": "Accès",
+      "person": "Personne"
+    },
+    "never": "Jamais",
+    "revoke": "Révoquer",
+    "tryAgain": "Réessayer",
+    "switchAccount": "Changer de compte",
+    "loadMore": "Charger plus",
+    "loadFailed": "Impossible de charger les applications connectées.",
+    "revokeFailed": "Impossible de révoquer la connexion de {app}. Réessayez.",
+    "revokeAll": "Révoquer toutes les connexions",
+    "revokeAllOk": "Tout révoquer",
+    "revokeAllConfirm": "Révoquer toutes les connexions MCP dans {org} ? Les utilisateurs devront reconnecter leurs applications pour continuer à les utiliser. Cela s'applique dans toutes les régions.",
+    "revokeAllHint": "Met fin à toutes les connexions MCP dans {org}, dans toutes les régions.",
+    "revokeAllFailed": "Impossible de révoquer les connexions. Réessayez.",
+    "myApps": {
+      "menuItem": "Applications connectées",
+      "title": "Applications connectées",
+      "subtitle": "Applications que vous avez connectées à {org}",
+      "emptyTitle": "Aucune application connectée",
+      "emptyDetail": "Les applications que vous connectez à {org} via MCP apparaissent ici.",
+      "confirmTitle": "Révoquer la connexion",
+      "confirmMessage": "Révoquer la connexion de {app} à {org} ? L'application cesse de fonctionner jusqu'à ce que vous la reconnectiez.",
+      "alreadyGone": "Cette connexion n'existe plus. Elle a été révoquée ou a expiré.",
+      "notHere": "Cette connexion ne se trouve pas dans {org}. Changez d'organisation dans l'en-tête pour la trouver, ou elle a déjà été révoquée.",
+      "lookupFailed": "Impossible de retrouver la connexion à partir de votre adresse e-mail."
+    },
+    "regionNote": "Affichage des connexions établies dans {region}. Les connexions établies dans {others} y sont répertoriées.",
+    "otherRegions": "{count} autres régions",
+    "otherRegionsLabel": "Autres régions",
+    "admin": {
+      "tabSetup": "Configuration",
+      "tabConnected": "Applications connectées",
+      "tabPolicy": "Politique",
+      "search": "Rechercher des personnes ou des applications",
+      "connections": "{count} connexion | {count} connexions",
+      "showMore": "Afficher {count} de plus",
+      "rowRevokePerson": "Révoquer toutes les connexions de {person}",
+      "confirmOneTitle": "Révoquer la connexion",
+      "confirmOne": "Révoquer la connexion de {app} pour {person} ?",
+      "confirmPerson": "Révoquer toutes les connexions MCP établies par {person} dans {org} ? Cela s'applique dans toutes les régions.",
+      "revokePersonFailed": "Impossible de révoquer les connexions de {person}. Réessayez.",
+      "showingFirst": "Affichage des {count} premières connexions",
+      "emptyTitle": "Aucune application connectée pour l'instant",
+      "emptyDetail": "Lorsque des utilisateurs connectent une application MCP à {org}, elle apparaît ici.",
+      "forbiddenTitle": "Vous n'avez pas accès",
+      "forbiddenDetail": "Demandez à un administrateur de {org} l'accès à ses connexions MCP."
+    },
+    "policy": {
+      "mcpAccess": "Accès MCP",
+      "mcpAccessOff": "Désactivé : toutes les connexions MCP et tous les jetons d'accès de cette organisation cessent de fonctionner.",
+      "mcpAccessIsOff": "MCP est désactivé pour cette organisation.",
+      "localApps": "Applications sur les ordinateurs des utilisateurs",
+      "localAppsOff": "Désactivé : les applications exécutées sur les ordinateurs des utilisateurs, comme les agents de codage, ne peuvent pas se connecter.",
+      "localAppsIsOff": "Les applications sur les ordinateurs des utilisateurs sont désactivées pour cette organisation.",
+      "webApps": "Applications web",
+      "webAppsOff": "Désactivé : les applications hébergées ne peuvent pas se connecter.",
+      "webAppsIsOff": "Les applications web sont désactivées pour cette organisation.",
+      "offTail": "Les connexions existantes sont rétablies si vous réactivez cette option. Pour y mettre fin, utilisez Révoquer toutes les connexions.",
+      "toggleOnFailed": "Impossible d'activer {switch}. Réessayez.",
+      "toggleOffFailed": "Impossible de désactiver {switch}. Réessayez."
+    }
   }
 }

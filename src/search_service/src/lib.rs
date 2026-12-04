@@ -61,8 +61,11 @@ use {
 use crate::{
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition::{
-        aggregate::prepare_streaming_aggregate, cpu_cores::estimated_secs, generate_partitions,
-        settings::calculate_partition_settings, sql_context::PartitionSqlContext,
+        aggregate::{prepare_streaming_aggregate, run_agg_without_cache},
+        cpu_cores::estimated_secs,
+        generate_partitions,
+        settings::calculate_partition_settings,
+        sql_context::PartitionSqlContext,
         stream_files::collect_stream_files,
     },
 };
@@ -671,11 +674,16 @@ pub async fn search_partition(
 
     let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
 
-    if ctx.use_single_partition
-        || (ctx.agg_cache_fields.is_some() && total_secs <= cfg.limit.aggs_min_num_partition_secs)
-    {
+    let small_agg = ctx.agg_cache_fields.is_some()
+        && run_agg_without_cache(
+            req.start_time,
+            req.end_time,
+            total_secs,
+            cfg.limit.aggs_min_num_partition_secs,
+        );
+    if ctx.use_single_partition || small_agg {
         log::info!(
-            "[trace_id {trace_id}] search_partition: return single partition because (using single partition {}) or (total_secs ({total_secs}) <= aggs_min_num_partition_secs ({})) is true",
+            "[trace_id {trace_id}] search_partition: return single partition because (using single partition {}) or (small aggregation {small_agg}: total_secs ({total_secs}) <= aggs_min_num_partition_secs ({}) and range <= 2 days) is true",
             ctx.use_single_partition,
             cfg.limit.aggs_min_num_partition_secs
         );

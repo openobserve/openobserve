@@ -63,7 +63,7 @@ use crate::{
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create alert template", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create alert template", "category": "alerts"}))
     )
 )]
 pub async fn save_template(Path(org_id): Path<String>, Json(tmpl): Json<Template>) -> Response {
@@ -119,7 +119,7 @@ pub async fn save_template(Path(org_id): Path<String>, Json(tmpl): Json<Template
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update alert template", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update alert template", "category": "alerts"}))
     )
 )]
 pub async fn update_template(
@@ -173,7 +173,7 @@ pub async fn update_template(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get template details", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get template details", "category": "alerts"}))
     )
 )]
 pub async fn get_template(Path((org_id, name)): Path<(String, String)>) -> Response {
@@ -255,6 +255,8 @@ impl ListTemplatesQuery {
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all alert templates",
             "category": "alerts",
             "summary_fields": ["name", "type", "isDefault", "title"]
@@ -339,7 +341,7 @@ pub async fn list_templates(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete alert template", "category": "alerts", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete alert template", "category": "alerts", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_template(Path((org_id, name)): Path<(String, String)>) -> Response {
@@ -452,6 +454,8 @@ pub async fn delete_template_bulk(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "Get system prebuilt templates",
             "category": "alerts",
             "summary_fields": ["name", "type", "isDefault", "title"]

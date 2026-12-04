@@ -26629,7 +26629,10 @@
     "aiMonitoring": "KI-Überwachung",
     "slackLink": "Slack-Konto verknüpfen",
     "slackLinkCallback": "Slack-Konto wird verknüpft",
-    "slackConnectCallback": "Anmeldung mit Slack"
+    "slackConnectCallback": "Anmeldung mit Slack",
+    "mcpOAuthConsent": "App verbinden",
+    "mcpOAuthError": "App verbinden",
+    "connectedApps": "Verbundene Apps"
   },
   "sqlEditor": {
     "completion": {
@@ -39756,5 +39759,142 @@
     "explainTooltip": "Erklären, was sich geändert hat",
     "findingsChip": "Drilldown · {name}",
     "whatChanged": "Was hat sich geändert"
+  },
+  "mcpOAuth": {
+    "app": {
+      "unverifiedLocal": "Nicht verifizierte App auf diesem Computer",
+      "unverified": "Nicht verifizierte App",
+      "callsItself": "nennt sich {name}",
+      "callsItselfAfterDot": "· nennt sich {name}"
+    },
+    "consent": {
+      "pageTitle": "App verbinden",
+      "wantsToConnect": "möchte sich mit {org} verbinden",
+      "signedInAs": "Angemeldet als {email}",
+      "accessLabel": "Zugriff",
+      "accessReadLabel": "Nur Lesen",
+      "accessReadHint": "Sie kann suchen und lesen, aber nichts ändern",
+      "accessRoleLabel": "Was Ihre Rolle erlaubt",
+      "accessRoleHint": "Sie kann auch Änderungen vornehmen, die Ihre Rolle in {org} erlaubt",
+      "accessRoleReadOnly": "Nur Lesen (Ihre Rolle)",
+      "lastsLabel": "Gültig",
+      "lasts": "Bis zur Widerrufung oder 90 Tage ohne Nutzung",
+      "returnsToLabel": "Weiterleitung an",
+      "redirectLoopback": "Sendet das Ergebnis an eine App auf diesem Computer. Fügen Sie die Adresse, die sie öffnet, niemals in einen Chat, eine E-Mail oder eine Website ein.",
+      "redirectHosted": "Dies verbindet Ihre Organisation mit dem {client}-Konto, das diese Anfrage gestartet hat. Fahren Sie nur fort, wenn Sie sie hier gestartet haben.",
+      "sharedGrant": "Wenn Sie sich auf einem anderen Gerät erneut anmelden, wird das Gerät dieser Verbindung hinzugefügt.",
+      "remoteMachine": "Ein anderer Rechner",
+      "remoteMachineHint": "Schließen Sie die Anmeldung auf einem anderen Computer ab.",
+      "remoteMachineWarning": "Wählen Sie dies nur, wenn Sie die Anmeldung selbst aus einer SSH-Sitzung oder einem Codespace gestartet haben. Jeder, dem Sie die Adresse senden, erhält Zugriff.",
+      "remoteMachineSeen": "Zuletzt hat diese App die Anmeldung auf einem anderen Rechner abgeschlossen. Wenn Sie sich in einer SSH-Sitzung oder einem Codespace befinden, wählen Sie „Ein anderer Rechner“.",
+      "allow": "Zulassen",
+      "pickOrgTitle": "Organisation auswählen",
+      "orgSearch": "Organisationen suchen",
+      "noOrgMatch": "Keine Organisation entspricht Ihrer Suche.",
+      "continue": "Weiter",
+      "framed": "Diese Seite kann nicht innerhalb einer anderen Website geöffnet werden.",
+      "loading": "Diese Anfrage wird geladen…"
+    },
+    "continue": {
+      "as": "Weiter als {email}",
+      "switchAccount": "Nicht Sie? Konto wechseln",
+      "changeAccess": "Ändern"
+    },
+    "error": {
+      "client": "Diese App ist nicht registriert.",
+      "redirect": "Die Rücksprungadresse dieser App ist nicht zulässig.",
+      "request": "Diese Anfrage ist ungültig. Starten Sie erneut von Ihrer App aus.",
+      "expired": "Diese Anfrage ist abgelaufen. Starten Sie erneut von Ihrer App aus.",
+      "session": "Sie haben sich mit einem anderen Konto angemeldet. Starten Sie erneut von Ihrer App aus.",
+      "notAllowedLocal": "Ihre Organisation hat Apps auf den Rechnern der Benutzer deaktiviert.",
+      "notAllowedWeb": "Ihre Organisation hat Web-Apps deaktiviert.",
+      "notAllowedBlocked": "Diese App ist auf diesem Server blockiert.",
+      "noMcpAccess": "Sie haben keinen MCP-Zugriff in dieser Organisation. Bitten Sie einen Administrator, Ihnen Zugriff zu gewähren.",
+      "notAllowed": "Sie können keine Apps mit dieser Organisation verbinden.",
+      "accountNotAllowed": "Dieses Konto kann keine Apps verbinden. Melden Sie sich mit Ihrem eigenen Konto an.",
+      "accessChanged": "Ihr Zugriff auf diese Organisation hat sich vor Kurzem geändert. Versuchen Sie es in {count} Minute erneut. | Ihr Zugriff auf diese Organisation hat sich vor Kurzem geändert. Versuchen Sie es in {count} Minuten erneut.",
+      "httpsRequired": "Für das Verbinden von Apps ist eine sichere (https) Adresse erforderlich.",
+      "unknown": "Bei dieser Anfrage ist etwas schiefgelaufen. Starten Sie erneut von Ihrer App aus.",
+      "tooMany": "Zu viele Anfragen. Warten Sie eine Minute und versuchen Sie es erneut.",
+      "unavailable": "Das Verbinden von Apps ist derzeit nicht verfügbar. Versuchen Sie es gleich noch einmal.",
+      "unreadable": "Die Registrierungsdaten dieser App konnten nicht gelesen werden. Starten Sie den Vorgang erneut in Ihrer App."
+    },
+    "appClass": {
+      "local": "Auf einem Computer",
+      "web": "Web-App"
+    },
+    "access": {
+      "read": "Nur Lesen",
+      "role": "Ihre Rolle"
+    },
+    "makeReadOnly": "Schreibgeschützt machen",
+    "makeReadOnlyFailed": "Die Verbindung von {app} konnte nicht schreibgeschützt gemacht werden. Versuchen Sie es erneut.",
+    "columns": {
+      "app": "App",
+      "type": "Typ",
+      "connected": "Verbunden",
+      "lastUsed": "Zuletzt verwendet",
+      "access": "Zugriff",
+      "person": "Person"
+    },
+    "never": "Nie",
+    "revoke": "Widerrufen",
+    "tryAgain": "Erneut versuchen",
+    "switchAccount": "Konto wechseln",
+    "loadMore": "Mehr laden",
+    "loadFailed": "Verbundene Apps konnten nicht geladen werden.",
+    "revokeFailed": "Die Verbindung von {app} konnte nicht widerrufen werden. Versuchen Sie es erneut.",
+    "revokeAll": "Alle Verbindungen widerrufen",
+    "revokeAllOk": "Alle widerrufen",
+    "revokeAllConfirm": "Alle MCP-Verbindungen in {org} widerrufen? Personen müssen ihre Apps erneut verbinden, um sie weiter zu nutzen. Dies gilt in allen Regionen.",
+    "revokeAllHint": "Beendet alle MCP-Verbindungen in {org}, in allen Regionen.",
+    "revokeAllFailed": "Die Verbindungen konnten nicht widerrufen werden. Versuchen Sie es erneut.",
+    "myApps": {
+      "menuItem": "Verbundene Apps",
+      "title": "Verbundene Apps",
+      "subtitle": "Apps, die Sie mit {org} verbunden haben",
+      "emptyTitle": "Keine verbundenen Apps",
+      "emptyDetail": "Apps, die Sie über MCP mit {org} verbinden, erscheinen hier.",
+      "confirmTitle": "Verbindung widerrufen",
+      "confirmMessage": "Verbindung von {app} zu {org} widerrufen? Die App funktioniert erst wieder, wenn Sie sie erneut verbinden.",
+      "alreadyGone": "Diese Verbindung existiert nicht mehr. Sie wurde widerrufen oder ist abgelaufen.",
+      "notHere": "Diese Verbindung ist nicht in {org}. Wechseln Sie die Organisation in der Kopfzeile, um sie zu finden, oder sie wurde bereits widerrufen.",
+      "lookupFailed": "Die Verbindung konnte anhand Ihrer E-Mail-Adresse nicht gefunden werden."
+    },
+    "regionNote": "Angezeigt werden Verbindungen aus {region}. In {others} hergestellte Verbindungen werden dort aufgeführt.",
+    "otherRegions": "{count} weitere Regionen",
+    "otherRegionsLabel": "Andere Regionen",
+    "admin": {
+      "tabSetup": "Einrichtung",
+      "tabConnected": "Verbundene Apps",
+      "tabPolicy": "Richtlinie",
+      "search": "Personen oder Apps suchen",
+      "connections": "{count} Verbindung | {count} Verbindungen",
+      "showMore": "{count} weitere anzeigen",
+      "rowRevokePerson": "Alle Verbindungen von {person} widerrufen",
+      "confirmOneTitle": "Verbindung widerrufen",
+      "confirmOne": "Verbindung von {app} für {person} widerrufen?",
+      "confirmPerson": "Alle MCP-Verbindungen widerrufen, die {person} in {org} hergestellt hat? Dies gilt in allen Regionen.",
+      "revokePersonFailed": "Die Verbindungen von {person} konnten nicht widerrufen werden. Versuchen Sie es erneut.",
+      "showingFirst": "Die ersten {count} Verbindungen werden angezeigt",
+      "emptyTitle": "Noch keine verbundenen Apps",
+      "emptyDetail": "Wenn Personen eine MCP-App mit {org} verbinden, erscheint sie hier.",
+      "forbiddenTitle": "Sie haben keinen Zugriff",
+      "forbiddenDetail": "Bitten Sie einen Administrator von {org} um Zugriff auf die MCP-Verbindungen."
+    },
+    "policy": {
+      "mcpAccess": "MCP-Zugriff",
+      "mcpAccessOff": "Aus: Alle MCP-Verbindungen und Zugriffstoken in dieser Organisation werden beendet.",
+      "mcpAccessIsOff": "MCP ist für diese Organisation deaktiviert.",
+      "localApps": "Apps auf den Computern der Personen",
+      "localAppsOff": "Aus: Apps, die auf den Computern der Personen laufen, etwa Coding-Agents, können sich nicht verbinden.",
+      "localAppsIsOff": "Apps auf den Computern der Personen sind für diese Organisation deaktiviert.",
+      "webApps": "Web-Apps",
+      "webAppsOff": "Aus: Gehostete Apps können sich nicht verbinden.",
+      "webAppsIsOff": "Web-Apps sind für diese Organisation deaktiviert.",
+      "offTail": "Bestehende Verbindungen werden wiederhergestellt, wenn Sie dies erneut aktivieren. Um sie zu beenden, verwenden Sie Alle Verbindungen widerrufen.",
+      "toggleOnFailed": "{switch} konnte nicht aktiviert werden. Versuchen Sie es erneut.",
+      "toggleOffFailed": "{switch} konnte nicht deaktiviert werden. Versuchen Sie es erneut."
+    }
   }
 }

@@ -1286,11 +1286,8 @@ mod tests {
         let expected = [
             (Role::Admin, [true, true, true, true, true, true, true]),
             (Role::Editor, [true, true, false, false, true, true, true]),
-            // A Viewer cannot chat but still reads its own chats.
-            (
-                Role::Viewer,
-                [false, false, false, false, true, true, false],
-            ),
+            // A Viewer cannot chat but reads its own chats; `/mcp` lets it call only read tools.
+            (Role::Viewer, [false, false, false, false, true, true, true]),
             // Every member reaches the toolsets list; it holds only the toolsets each may list.
             (Role::User, [false, false, false, false, true, false, false]),
             // Approving needs the tools route too, which this role lacks.

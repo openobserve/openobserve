@@ -229,7 +229,7 @@
     "redaction_applied": false,
     "can_chat": false,
     "can_write": false,
-    "can_use_tools": false,
+    "can_use_tools": true,
     "can_share": false,
     "can_read_shares": false,
     "can_read_history": true,
