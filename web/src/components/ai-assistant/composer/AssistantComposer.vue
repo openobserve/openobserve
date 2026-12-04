@@ -63,6 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @paste="onPaste"
         @focus="refreshPageContext"
         @blur="onBlur"
+        @token-hover="onTokenHover"
       >
         <template v-if="stripShown" #strip>
           <AssistantComposerStrip :notice="notice" :sentence-id="noticeId" @action="onNoticeAction">
@@ -277,6 +278,7 @@ import {
   selectTokenToDelete,
   takeLoss,
   tokenAround,
+  withoutTokens,
   type MentionLoss,
 } from "@/components/ai-assistant/context/mentionTokens";
 import { isCreditsRefusal } from "@/components/ai-assistant/turn/creditsRefusal";
@@ -327,7 +329,7 @@ import AssistantComposerBottomRow, {
   SEND_ACTION_CLASS,
 } from "./AssistantComposerBottomRow.vue";
 import { attachImageFiles, imageTooBigLine, type ImageCap } from "./composerImages";
-import AssistantComposerFrame from "./AssistantComposerFrame.vue";
+import AssistantComposerFrame, { type ComposerTokenHover } from "./AssistantComposerFrame.vue";
 import AssistantComposerQueue from "./AssistantComposerQueue.vue";
 import AssistantComposerPlusMenu, {
   type ComposerPlusAction,
@@ -1083,7 +1085,51 @@ function onCaretKey(event: KeyboardEvent): void {
 }
 
 // Below md the panel sits in the flow, so closing it mid-press would move the control being pressed; it closes after the click.
+// The pointer's token wins over the caret's; a short grace lets the pointer cross onto the card.
+let pointerToken: ComposerTokenHover | null = null;
+let cardTimer: ReturnType<typeof setTimeout> | null = null;
+function showTokenCard(token: ComposerTokenHover | null): void {
+  const id = liveSid.value;
+  if (!id) return;
+  const ui = composerUi(id);
+  if (cardTimer) clearTimeout(cardTimer);
+  cardTimer = null;
+  if (token) {
+    ui.tokenCard = token;
+    return;
+  }
+  cardTimer = setTimeout(() => {
+    if (!ui.tokenCardHovered) ui.tokenCard = null;
+  }, 250);
+}
+
+function onTokenHover(token: ComposerTokenHover | null): void {
+  pointerToken = token;
+  showTokenCard(token ?? caretToken());
+}
+
+function caretToken(): ComposerTokenHover | null {
+  const field = el();
+  if (!field || document.activeElement !== field || field.selectionStart !== field.selectionEnd)
+    return null;
+  const token = tokenAround(text.value, field.selectionStart ?? 0, stagedChips.value);
+  const anchor = token ? textbox.value?.tokenAnchor(token.chipId) : null;
+  return token && anchor ? { chipId: token.chipId, anchor } : null;
+}
+
+// A mention removed outside the text (its card, the hidden-chip list) takes its token with it.
+watch(
+  () => [liveSid.value, stagedChips.value] as const,
+  ([id, now], [before, then]) => {
+    if (!id || id !== before) return;
+    const gone = then.filter((chip) => !now.some((held) => held.id === chip.id));
+    const next = withoutTokens(text.value, gone);
+    if (next !== text.value) writeText(id, next);
+  },
+);
+
 function onBlur(): void {
+  showTokenCard(pointerToken);
   if (mentionAt.value === null) return;
   if (!pointerDown) return closeMention();
   cancelDeferredClose?.();
@@ -1990,6 +2036,7 @@ onMounted(() => {
     if (document.activeElement !== field) return;
     if (mentionAt.value !== null) detectMention();
     voice.noteCaret(field?.selectionStart ?? 0);
+    showTokenCard(pointerToken ?? caretToken());
   };
   document.addEventListener("selectionchange", onSelection);
   const onCompositionStart = () => {
@@ -2066,6 +2113,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   offs.forEach((off) => off());
+  if (cardTimer) clearTimeout(cardTimer);
   if (clockTimer) clearInterval(clockTimer);
   if (clearedTimer) clearTimeout(clearedTimer);
   if (mentionTimer) clearTimeout(mentionTimer);

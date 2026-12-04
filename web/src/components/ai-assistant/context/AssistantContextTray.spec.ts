@@ -77,13 +77,13 @@ async function setup(props: Record<string, unknown> = {}) {
     attachTo: document.body,
   });
   await flushPromises();
+  // An image chip shows its picture, so its accessible name carries its label.
   const labels = () =>
-    wrapper.findAll('[data-test="assistant-context-chip-button"]').map((b) =>
-      b
-        .text()
-        .replace(/\s*·\s*/g, " · ")
-        .trim(),
-    );
+    wrapper
+      .findAll('[data-test="assistant-context-chip-button"]')
+      .map((b) =>
+        (b.text().trim() || b.attributes("aria-label") || "").replace(/\s*·\s*/g, " · ").trim(),
+      );
   return { wrapper, store, sid, labels };
 }
 
@@ -215,7 +215,7 @@ describe("AssistantContextTray", () => {
     store.setDraft(sid, { text: "what is on @Checkout?" });
     await flushPromises();
     // Two chips fit before +N, so a counted mention would push the image behind it.
-    expect(labels()).toEqual(["Payments", "shot.png"]);
+    expect(labels()).toEqual(["Payments", "shot.png, 2 B"]);
     expect(wrapper.find('[data-test="assistant-context-more"]').exists()).toBe(false);
   });
 
@@ -243,11 +243,40 @@ describe("AssistantContextTray", () => {
     expect(kinds()).toEqual(["assistant-context-chip-stream", "assistant-context-chip-panel"]);
   });
 
+  it("draws an inline mention's card on its token without taking focus, and removes it from there", async () => {
+    const { store, sid } = await setup();
+    store.addChip(sid, {
+      id: "m1",
+      kind: "panel",
+      label: raw("Checkout"),
+      sizeBytes: 8,
+      provenance: "mention",
+      sent: "whitelist",
+      tokenAt: 3,
+    });
+    store.setDraft(sid, { text: "on @Checkout now" });
+    const anchor = document.createElement("span");
+    document.body.appendChild(anchor);
+    const field = document.createElement("textarea");
+    document.body.appendChild(field);
+    field.focus();
+    composerUi(sid).tokenCard = { chipId: "m1", anchor };
+    await flushPromises();
+    const card = document.querySelector<HTMLElement>('[data-test="assistant-chip-popover"]');
+    expect(card?.dataset.passive).toBe("");
+    expect(document.activeElement).toBe(field);
+    document.querySelector<HTMLElement>('[data-test="assistant-chip-remove"]')?.click();
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+    anchor.remove();
+    field.remove();
+  });
+
   it("carries images as chips, removed like any other (U1)", async () => {
     const { store, sid, labels, wrapper } = await setup();
     store.addImage(sid, { data: "aGk=", mimeType: "image/png", filename: "shot.png", size: 2 });
     await flushPromises();
-    expect(labels()).toEqual(["shot.png"]);
+    expect(labels()).toEqual(["shot.png, 2 B"]);
     await wrapper.get('[data-test="assistant-context-chip-remove"]').trigger("click");
     await flushPromises();
     expect(store.state.sessions[sid].composer.images).toEqual([]);

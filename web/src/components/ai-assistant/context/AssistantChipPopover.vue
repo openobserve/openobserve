@@ -26,10 +26,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     content-class="flex w-[min(24rem,calc(100vw-1.5rem))] max-h-[min(28rem,70vh)] flex-col overflow-y-auto p-3"
     @pointer-down-outside="focusReturn.onPointerDownOutside"
     @update:open="(value) => (value ? emit('update:open', true) : close())"
+    @open-auto-focus="(event: Event) => passive && event.preventDefault()"
   >
     <div
       ref="body"
       data-test="assistant-chip-popover"
+      :data-passive="passive ? '' : undefined"
+      @pointerenter="emit('card-pointer', true)"
+      @pointerleave="emit('card-pointer', false)"
       data-dd-privacy="mask"
       data-assistant-surface
       class="flex min-w-0 flex-col gap-2"
@@ -160,6 +164,8 @@ export interface AssistantChipPopoverProps {
   imageSrc?: string;
   /** "Open in Logs": shown when the chip names something the explorer can open. */
   openLabel?: I18nText | null;
+  /** Shown while the pointer or caret is on a token: it never takes focus from the field. */
+  passive?: boolean;
 }
 
 export interface AssistantChipPopoverEmits {
@@ -174,6 +180,8 @@ export interface AssistantChipPopoverEmits {
   (e: "open-source"): void;
   /** A Pasted text chip goes back into the message as plain text (D4 §3.9). */
   (e: "paste-inline"): void;
+  /** The pointer entered (`true`) or left the card. */
+  (e: "card-pointer", over: boolean): void;
 }
 </script>
 
@@ -212,6 +220,7 @@ const props = withDefaults(defineProps<AssistantChipPopoverProps>(), {
   readonly: false,
   imageSrc: undefined,
   openLabel: null,
+  passive: false,
 });
 
 const emit = defineEmits<AssistantChipPopoverEmits>();
@@ -222,13 +231,13 @@ const zIndex = usePopoverZIndex();
 const focusReturn = useAnchorFocusReturn(() => props.anchor);
 
 function close(): void {
-  focusReturn.onClose();
+  if (!props.passive) focusReturn.onClose();
   emit("update:open", false);
 }
 
 // The body mounts with the open popover; focus then lands on the first action, not a scroll box.
 watch(body, async (el, _old, onCleanup) => {
-  if (!el) return;
+  if (!el || props.passive) return;
   el.addEventListener("keydown", onTab);
   onCleanup(() => el.removeEventListener("keydown", onTab));
   await nextTick();

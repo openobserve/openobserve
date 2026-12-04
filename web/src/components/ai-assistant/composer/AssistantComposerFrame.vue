@@ -43,10 +43,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           ref="underlay"
           aria-hidden="true"
-          :class="UNDERLAY_CLASS"
+          :class="[UNDERLAY_CLASS, drawsText ? 'text-input-text' : 'text-transparent']"
+          :data-draws-text="drawsText ? '' : undefined"
           data-test="assistant-composer-token-layer"
         >
-          <AssistantMentionText v-if="mentions.length" :text="underlayText" :chips="mentions" />
+          <AssistantMentionText
+            v-if="mentions.length"
+            :text="underlayText"
+            :chips="mentions"
+            variant="layer"
+          />
         </div>
       </template>
       <template #footer>
@@ -75,8 +81,16 @@ export interface AssistantComposerFrameProps {
   mentions?: readonly ContextChip[];
 }
 
+/** A token under the pointer: its chip and the drawn token to anchor a card on. */
+export interface ComposerTokenHover {
+  chipId: string;
+  anchor: Element;
+}
+
 export interface AssistantComposerFrameEmits {
   (e: "update:modelValue", value: string): void;
+  /** The pointer moved onto a drawn token, or off every token (`null`). */
+  (e: "token-hover", token: ComposerTokenHover | null): void;
 }
 
 /** One line at rest, six as it grows, then the field scrolls (K4). */
@@ -97,7 +111,11 @@ const FIELD_CLASS = "px-1.5! py-0! my-1! min-h-6 max-h-36! text-sm leading-6! ba
 
 // Must mirror FIELD_CLASS's box, font and scrolling, or the tokens drift off their text.
 const UNDERLAY_CLASS =
-  "pointer-events-none absolute inset-x-0 inset-y-1 overflow-y-auto px-1.5 py-0 text-sm leading-6 wrap-break-word whitespace-pre-wrap text-transparent";
+  "pointer-events-none absolute inset-x-0 inset-y-1 overflow-y-auto px-1.5 py-0 text-sm leading-6 wrap-break-word whitespace-pre-wrap";
+
+// With a token in the text the layer draws every character, so an icon can stand where the @ is.
+const DRAWN_FIELD_CLASS =
+  "text-transparent! caret-input-text selection:bg-assistant-primary/25 selection:text-transparent";
 </script>
 
 <script setup lang="ts">
@@ -108,6 +126,7 @@ import {
   prefersReducedMotion,
 } from "@/components/ai-assistant/common/assistantMotion";
 import AssistantMentionText from "@/components/ai-assistant/context/AssistantMentionText.vue";
+import { mentionRanges } from "@/components/ai-assistant/context/mentionTokens";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 
 defineOptions({ inheritAttrs: false });
@@ -133,9 +152,13 @@ const sweeping = computed(() => props.opening && !prefersReducedMotion());
 
 const textbox = ref<InstanceType<typeof OTextarea> | null>(null);
 
+const drawsText = computed(() => mentionRanges(props.modelValue, props.mentions).length > 0);
+
 const fieldAttrs = computed(() => ({
   ...props.inputAttrs,
-  class: [FIELD_CLASS, props.inputAttrs.class ?? ""].join(" "),
+  class: [FIELD_CLASS, drawsText.value ? DRAWN_FIELD_CLASS : "", props.inputAttrs.class ?? ""]
+    .filter(Boolean)
+    .join(" "),
 }));
 
 const root = ref<HTMLElement | null>(null);
@@ -153,6 +176,36 @@ function focusFromFrame(event: MouseEvent): void {
   textbox.value?.focus();
 }
 
+function tokenAnchor(chipId: string): Element | null {
+  const tokens = underlay.value?.querySelectorAll<HTMLElement>("[data-mention-chip]") ?? [];
+  return Array.from(tokens).find((token) => token.dataset.mentionChip === chipId) ?? null;
+}
+
+// The textarea covers the layer, so the pointer is matched against each drawn token's boxes.
+let hovered: string | null = null;
+function onPointerMove(event: PointerEvent): void {
+  const tokens = underlay.value?.querySelectorAll<HTMLElement>("[data-mention-chip]") ?? [];
+  const hit = Array.from(tokens).find((token) =>
+    Array.from(token.getClientRects()).some(
+      (box) =>
+        event.clientX >= box.left &&
+        event.clientX <= box.right &&
+        event.clientY >= box.top &&
+        event.clientY <= box.bottom,
+    ),
+  );
+  const chipId = hit?.dataset.mentionChip ?? null;
+  if (chipId === hovered) return;
+  hovered = chipId;
+  emit("token-hover", hit && chipId ? { chipId, anchor: hit } : null);
+}
+
+function onPointerLeave(): void {
+  if (hovered === null) return;
+  hovered = null;
+  emit("token-hover", null);
+}
+
 function followScroll(): void {
   const field = textbox.value?.textarea;
   if (underlay.value && field) underlay.value.scrollTop = field.scrollTop;
@@ -167,15 +220,22 @@ watch(
 
 onMounted(() => {
   root.value?.addEventListener("click", focusFromFrame);
-  textbox.value?.textarea?.addEventListener("scroll", followScroll);
+  const field = textbox.value?.textarea;
+  field?.addEventListener("scroll", followScroll);
+  field?.addEventListener("pointermove", onPointerMove);
+  field?.addEventListener("pointerleave", onPointerLeave);
 });
 onBeforeUnmount(() => {
   root.value?.removeEventListener("click", focusFromFrame);
-  textbox.value?.textarea?.removeEventListener("scroll", followScroll);
+  const field = textbox.value?.textarea;
+  field?.removeEventListener("scroll", followScroll);
+  field?.removeEventListener("pointermove", onPointerMove);
+  field?.removeEventListener("pointerleave", onPointerLeave);
 });
 
 defineExpose({
   focus: (options?: FocusOptions) => textbox.value?.focus(options),
+  tokenAnchor,
   get textarea(): HTMLTextAreaElement | null {
     return textbox.value?.textarea ?? null;
   },

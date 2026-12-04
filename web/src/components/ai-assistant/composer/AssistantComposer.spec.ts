@@ -1053,6 +1053,77 @@ describe("inline mention tokens", () => {
     expect(wrapper.find('[data-test="assistant-composer-strip"]').exists()).toBe(false);
   });
 
+  it("draws the text itself once a token is in it, with the kind's icon over the @", async () => {
+    const { wrapper, textarea } = await picked();
+    const layer = wrapper.get('[data-test="assistant-composer-token-layer"]');
+    expect(layer.attributes("data-draws-text")).toBe("");
+    expect(layer.classes()).toContain("text-input-text");
+    expect(field(textarea()).className).toContain("text-transparent!");
+    const icon = wrapper
+      .findAllComponents(OIcon)
+      .find((c) => c.attributes("data-test") === "assistant-mention-token-icon");
+    expect(icon?.props("name")).toBe("storage");
+    await type(textarea(), "what is on ");
+    expect(layer.attributes("data-draws-text")).toBeUndefined();
+    expect(field(textarea()).className).not.toContain("text-transparent!");
+  });
+
+  describe("the card of a token", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("opens while the pointer is on the token, and closes a moment after it leaves", async () => {
+      const { wrapper, textarea, store, sid } = await picked();
+      vi.useFakeTimers();
+      const token = wrapper.get('[data-test="assistant-composer-token-layer"] [data-mention-chip]');
+      vi.spyOn(token.element, "getClientRects").mockReturnValue([
+        { left: 10, right: 80, top: 0, bottom: 20 },
+      ] as unknown as DOMRectList);
+      field(textarea()).dispatchEvent(new MouseEvent("pointermove", { clientX: 20, clientY: 10 }));
+      const chipId = store.state.sessions[sid].composer.chips[0].id;
+      expect(composerUi(sid).tokenCard).toEqual({ chipId, anchor: token.element });
+      field(textarea()).dispatchEvent(new MouseEvent("pointerleave"));
+      expect(composerUi(sid).tokenCard).not.toBeNull();
+      vi.advanceTimersByTime(300);
+      expect(composerUi(sid).tokenCard).toBeNull();
+    });
+
+    it("stays open while the pointer is on the card itself", async () => {
+      const { wrapper, textarea, sid } = await picked();
+      vi.useFakeTimers();
+      const token = wrapper.get('[data-test="assistant-composer-token-layer"] [data-mention-chip]');
+      vi.spyOn(token.element, "getClientRects").mockReturnValue([
+        { left: 10, right: 80, top: 0, bottom: 20 },
+      ] as unknown as DOMRectList);
+      field(textarea()).dispatchEvent(new MouseEvent("pointermove", { clientX: 20, clientY: 10 }));
+      composerUi(sid).tokenCardHovered = true;
+      field(textarea()).dispatchEvent(new MouseEvent("pointerleave"));
+      vi.advanceTimersByTime(300);
+      expect(composerUi(sid).tokenCard).not.toBeNull();
+    });
+
+    it("opens with the caret on the token, and closes when the caret moves off it", async () => {
+      const { textarea, store, sid } = await picked();
+      vi.useFakeTimers();
+      field(textarea()).setSelectionRange(15, 15);
+      document.dispatchEvent(new Event("selectionchange"));
+      expect(composerUi(sid).tokenCard?.chipId).toBe(
+        store.state.sessions[sid].composer.chips[0].id,
+      );
+      field(textarea()).setSelectionRange(21, 21);
+      document.dispatchEvent(new Event("selectionchange"));
+      vi.advanceTimersByTime(300);
+      expect(composerUi(sid).tokenCard).toBeNull();
+    });
+  });
+
+  it("takes a token out of the text when its chip is removed outside the text", async () => {
+    const { store, sid, textarea } = await picked();
+    await type(textarea(), "what is on @checkout now");
+    store.removeChip(sid, store.state.sessions[sid].composer.chips[0].id);
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.text).toBe("what is on now");
+  });
+
   it("scrolls the token layer with the field past the row cap", async () => {
     const { wrapper, textarea } = await picked();
     const layer = wrapper.get('[data-test="assistant-composer-token-layer"]').element;

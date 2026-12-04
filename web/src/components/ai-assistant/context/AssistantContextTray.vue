@@ -16,6 +16,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <AssistantChipTray ref="tray" :items="shownChips" :hidden="hiddenChips">
+    <template #leading>
+      <AssistantChipPopover
+        v-if="tokenCard"
+        :chip="tokenCard.chip"
+        :open="true"
+        :anchor="tokenCard.anchor"
+        :open-label="openLabelOf(tokenCard.chip)"
+        passive
+        @update:open="(open) => !open && closeTokenCard()"
+        @open-source="openSource(tokenCard.chip)"
+        @remove="remove(tokenCard.chip)"
+        @card-pointer="(over) => sid && (composerUi(sid).tokenCardHovered = over)"
+      />
+    </template>
     <template #chip="{ item }">
       <AssistantContextChip
         :chip="item"
@@ -63,7 +77,11 @@ import { computed, nextTick, ref, shallowRef, type ComponentPublicInstance } fro
 import { useRoute } from "vue-router";
 
 import { imageChipOf } from "@/components/ai-assistant/composer/composerImages";
-import { announceComposer, useComposerLayout } from "@/components/ai-assistant/composer/composerUi";
+import {
+  announceComposer,
+  composerUi,
+  useComposerLayout,
+} from "@/components/ai-assistant/composer/composerUi";
 import { explorerLabel } from "@/components/ai-assistant/evidence/evidenceText";
 import {
   byteSize,
@@ -116,6 +134,19 @@ const allChips = computed(() => [
   ...imageChips.value,
 ]);
 const { shown: shownChips, hidden: hiddenChips } = useChipCollapse(allChips, layout);
+
+// An inline mention has no pill, so its card opens on the token the composer draws.
+const tokenCard = computed(() => {
+  const card = props.sid ? composerUi(props.sid).tokenCard : null;
+  const chip = card ? context.chips.value.find((c) => c.id === card.chipId) : undefined;
+  return card && chip ? { chip, anchor: card.anchor } : null;
+});
+
+function closeTokenCard(): void {
+  if (!props.sid) return;
+  composerUi(props.sid).tokenCard = null;
+  composerUi(props.sid).tokenCardHovered = false;
+}
 
 function changed(
   action: "remove" | "add_back" | "swap_time" | "trim",
