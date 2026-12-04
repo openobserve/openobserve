@@ -71,7 +71,6 @@ fn score_cache_file(
     let interval_weight = file.interval.get_interval_microseconds();
 
     // Calculate usefulness percentage (how much of the file is actually needed)
-    // Similar to ResultCacheSelectionStrategy::Both
     let file_duration = file.end_time - file.start_time;
     let usefulness = if file_duration > 0 {
         (overlap_duration * 100) / file_duration

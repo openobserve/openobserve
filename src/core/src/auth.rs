@@ -549,6 +549,26 @@ where
     }
 }
 
+/// Why a request cannot reach the assistant as its own user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiCallerRefusal {
+    /// An assumed service-account session, which the assistant's callbacks cannot carry back.
+    ServiceAccount,
+    /// The router named no verified user.
+    NoUser,
+}
+
+impl AiCallerRefusal {
+    pub fn message(self) -> &'static str {
+        match self {
+            AiCallerRefusal::ServiceAccount => {
+                "Autobot isn't available while you're acting as a service account."
+            }
+            AiCallerRefusal::NoUser => "Sign in again to use Autobot.",
+        }
+    }
+}
+
 // The separator keeps `("ab", "c")` and `("a", "bc")` from sharing an entry.
 fn password_hash_cache_key(pass: &str, salt: &str) -> String {
     let mut hasher = Sha256::new();
@@ -687,6 +707,35 @@ pub async fn forwardable_auth_from_headers(headers: &HeaderMap) -> String {
         Some((session_id, _)) => format!("Bearer {NATIVE_SESSION_BEARER_PREFIX}{session_id}"),
         None => auth,
     }
+}
+
+/// The verified `user_id` header value and the forwardable credential the assistant acts with.
+pub fn ai_user_credential(
+    user_id: Option<&str>,
+    forwarded: String,
+) -> Result<(String, String), AiCallerRefusal> {
+    // Forwarding rewrites native sessions, so only an assumed service account keeps the marker.
+    if forwarded.starts_with(SESSION_AUTH_MARKER) {
+        return Err(AiCallerRefusal::ServiceAccount);
+    }
+    match user_id.filter(|user| !user.is_empty()) {
+        Some(user) => Ok((user.to_string(), forwarded)),
+        None => Err(AiCallerRefusal::NoUser),
+    }
+}
+
+/// The user an assistant call acts for, signed by its exact `user_id` header, never users.id.
+#[cfg(feature = "enterprise")]
+pub async fn ai_caller(
+    org: &str,
+    headers: &HeaderMap,
+) -> Result<o2_enterprise::enterprise::ai::client::AiCaller, AiCallerRefusal> {
+    let forwarded = forwardable_auth_from_headers(headers).await;
+    let user_id = headers.get("user_id").and_then(|v| v.to_str().ok());
+    let (user, auth) = ai_user_credential(user_id, forwarded)?;
+    Ok(o2_enterprise::enterprise::ai::client::AiCaller::user(
+        org, user, auth,
+    ))
 }
 
 /// The `Basic` credential a pre-session browser cookie still carries, if any.
@@ -1444,6 +1493,7 @@ mod tests {
         for (id, token) in [
             ("fwd-native", "Native fwd@example.com"),
             ("fwd-dex", "eyJdex.jwt.sig"),
+            ("fwd-assumed", "Basic c2E6dG9rZW4="),
         ] {
             crate::db::session::cache_session(id, token, live, config::utils::time::now_micros());
         }
@@ -1483,6 +1533,12 @@ mod tests {
                 None,
             ),
             (header("Bearer o2sess_fwd-dex"), "", "", None),
+            (
+                cookie("fwd-assumed"),
+                "Session::fwd-assumed::Basic c2E6dG9rZW4=",
+                "Session::fwd-assumed::Basic c2E6dG9rZW4=",
+                None,
+            ),
             (header("Bearer o2sess_fwd-gone"), "", "", None),
             (
                 header("Basic dXNlcjpwdw=="),
@@ -1510,6 +1566,38 @@ mod tests {
                 verified_user_email_from_auth_str(&auth).await.as_deref(),
                 user,
                 "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn ai_user_credential_refuses_assumed_accounts_and_unnamed_users() {
+        use AiCallerRefusal::{NoUser, ServiceAccount};
+        let ok = |user: &str, auth: &str| Ok((user.to_string(), auth.to_string()));
+        let cases = [
+            (
+                Some("Ü@x.io"),
+                "Bearer o2sess_s1",
+                ok("Ü@x.io", "Bearer o2sess_s1"),
+            ),
+            (
+                Some("a@x.io"),
+                "Basic dXNlcjpwdw==",
+                ok("a@x.io", "Basic dXNlcjpwdw=="),
+            ),
+            (
+                Some("sa@x.io"),
+                "Session::s2::Basic c2E6dG9rZW4=",
+                Err(ServiceAccount),
+            ),
+            (None, "Basic dXNlcjpwdw==", Err(NoUser)),
+            (Some(""), "Bearer eyJdex", Err(NoUser)),
+        ];
+        for (user_id, forwarded, expected) in cases {
+            assert_eq!(
+                ai_user_credential(user_id, forwarded.to_string()),
+                expected,
+                "{forwarded}"
             );
         }
     }

@@ -4296,7 +4296,7 @@
       "body": "We've sent a 6-digit code to {email}. Enter it to confirm your email and finish signing up.",
       "footnote": "No email? Check your spam folder, or send a new code.",
       "successTitle": "Email confirmed",
-      "successBody": "Continue to finish signing up."
+      "successBody": "Continue and sign in once more to finish signing up."
     },
     "openObserveLogoAlt": "OpenObserve Logo",
     "getStartedBannerMessage": "Try OpenObserve today for more efficient and performant observability.",
@@ -36353,6 +36353,16 @@
       "noDecision": "No answer was recorded for this request",
       "nothingSelected": "Nothing selected",
       "open": "Open",
+      "refusal": {
+        "expired": "This approval expired before it reached OpenObserve. Ask again for a new card.",
+        "forbidden": "Your role can't make this change. Ask an admin for access.",
+        "grantRevoked": "This approval is no longer valid, so nothing was changed.",
+        "notAttempted": "Not attempted: the approved batch ran out of time. Ask again for the rest.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "This change may already have been made; check before asking again.",
+        "unknown": "This change couldn't be made.",
+        "unverified": "OpenObserve couldn't verify your approval, so nothing was changed."
+      },
       "reason": {
         "conflict": "It already exists or is already in that state",
         "forbidden": "no permission",
@@ -37132,6 +37142,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Ask an admin"
       },
       "session_expired": {
         "action": "Sign in",

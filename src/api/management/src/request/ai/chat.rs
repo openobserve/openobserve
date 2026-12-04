@@ -43,10 +43,11 @@ use {
                 OwnerCancel, PersistSettings, TurnCaps, TurnEnd, TurnIdentity, TurnSpec, spawn_turn,
             },
             client::{
-                CLIENT_ID_HEADER, DEFAULT_AGENT_TYPE, GENERATE_QUERY_AGENT_TYPE, ImageAttachment,
-                QueryRequest, RCA_AGENT_TYPE, SESSION_OWNER_UNAVAILABLE, SRE_CHAT_AGENT_TYPE,
-                TurnPolicy, get_agent_client, is_agent_unreachable, is_session_owner_unavailable,
-                upstream_error_code, upstream_error_status, upstream_retry_after,
+                AiCaller, CLIENT_ID_HEADER, DEFAULT_AGENT_TYPE, GENERATE_QUERY_AGENT_TYPE,
+                ImageAttachment, QueryRequest, RCA_AGENT_TYPE, SESSION_OWNER_UNAVAILABLE,
+                SRE_CHAT_AGENT_TYPE, TurnPolicy, get_agent_client, is_agent_unreachable,
+                is_session_owner_unavailable, upstream_error_code, upstream_error_status,
+                upstream_retry_after,
             },
             toolsets::push::{
                 load_agent_tools, load_turn_memory, report_unavailable, unregistered,
@@ -717,7 +718,7 @@ struct StreamTurn {
     /// Without toolsets and memory: they load once the turn can be stopped.
     query: QueryRequest,
     tools: TurnTools,
-    auth: String,
+    caller: AiCaller,
     /// The browser login that sent the turn, so signing it out stops the turn.
     auth_session_id: Option<String>,
     /// The tab that sent the turn.
@@ -1793,6 +1794,10 @@ fn upstream_failure(
             AiErrorCode::TurnBusy,
             "A response is still running in this conversation",
         ),
+        (_, Some(AiErrorCode::CallerInvalid)) => AiErrorEnvelope::new(
+            AiErrorCode::CallerInvalid,
+            "The assistant couldn't confirm who sent this request. An admin can find the reason in its logs.",
+        ),
         // The single-use resume was claimed already, so sending it again can only be refused again.
         (_, Some(AiErrorCode::ResumeRefused)) => AiErrorEnvelope::new(
             AiErrorCode::ResumeRefused,
@@ -2426,7 +2431,7 @@ async fn cancel_turn(
     org_id: String,
     session_id: String,
     turn_id: Option<String>,
-    auth: String,
+    ai_caller: AiCaller,
     caller: String,
     persisted: bool,
 ) -> Response {
@@ -2465,7 +2470,7 @@ async fn cancel_turn(
         StopTarget::Elsewhere => None,
         StopTarget::Nothing => return cancel_body(false, false, turn_id, None),
     };
-    let (accepted, refusal) = upstream_cancel(&org_id, &session_id, auth).await;
+    let (accepted, refusal) = upstream_cancel(&org_id, &session_id, ai_caller).await;
     if accepted == Some(true)
         && persisted
         && let Some(target) = target.clone()
@@ -2512,7 +2517,7 @@ async fn cancel_turn(
 async fn upstream_cancel(
     org_id: &str,
     session_id: &str,
-    auth: String,
+    caller: AiCaller,
 ) -> (Option<bool>, Option<reqwest::Response>) {
     let Some(client) = get_agent_client() else {
         return (None, None);
@@ -2520,7 +2525,7 @@ async fn upstream_cancel(
     let (org, sid) = (org_id.to_string(), session_id.to_string());
     // The caller's own credential only, so o2-ai checks that it started the streaming turn.
     let task =
-        tokio::spawn(async move { client.cancel_session_as_caller(&sid, &org, &auth).await });
+        tokio::spawn(async move { client.cancel_session_as_caller(&sid, &org, &caller).await });
     let resp = match tokio::time::timeout(UPSTREAM_CANCEL_WAIT, task).await {
         Ok(Ok(Ok(resp))) => resp,
         Ok(Ok(Err(e))) => {
@@ -3247,8 +3252,10 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
             None => Err(NOT_STORED_NO_SESSION),
         };
 
-        // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
+        let caller = match openobserve_core::auth::ai_caller(&org_id, &parts.headers).await {
+            Ok(caller) => caller,
+            Err(refusal) => return error::caller_refused(refusal),
+        };
 
         let headers_to_forward = if forward_headers.is_empty() {
             None
@@ -3257,7 +3264,7 @@ pub async fn feedback(Path(org_id): Path<String>, in_req: axum::extract::Request
         };
 
         match client
-            .post_feedback(feedback_body, &auth_str, headers_to_forward.as_ref())
+            .post_feedback(feedback_body, &caller, headers_to_forward.as_ref())
             .await
         {
             Ok(response) => {
@@ -3380,8 +3387,10 @@ pub async fn confirm_action(
             return refusal;
         }
 
-        // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
+        let ai_caller = match openobserve_core::auth::ai_caller(&org_id, &parts.headers).await {
+            Ok(ai_caller) => ai_caller,
+            Err(refusal) => return error::caller_refused(refusal),
+        };
 
         let caller = parts
             .headers
@@ -3409,7 +3418,7 @@ pub async fn confirm_action(
         // The client routes the confirm to the replica holding the paused turn.
         let sent = tokio::time::timeout(
             CONFIRM_RELAY_TIMEOUT,
-            client.confirm_action(&session_id, forward_bytes, &auth_str),
+            client.confirm_action(&session_id, forward_bytes, &ai_caller),
         )
         .await;
         match sent {
@@ -3530,14 +3539,12 @@ pub async fn cancel(
             Ok(persisted) => persisted,
             Err(resp) => return resp,
         };
-        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
-        let caller = parts
-            .headers
-            .get("user_id")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .to_string();
-        cancel_turn(org_id, session_id, turn_id, auth_str, caller, persisted).await
+        let ai_caller = match openobserve_core::auth::ai_caller(&org_id, &parts.headers).await {
+            Ok(ai_caller) => ai_caller,
+            Err(refusal) => return error::caller_refused(refusal),
+        };
+        let caller = ai_caller.user_id().to_string();
+        cancel_turn(org_id, session_id, turn_id, ai_caller, caller, persisted).await
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -3623,9 +3630,12 @@ pub async fn steer(
             // o2-ai refuses it if another turn started before the relay reached it.
             turn_id: Some(turn_id),
         };
-        let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+        let caller = match openobserve_core::auth::ai_caller(&org_id, &parts.headers).await {
+            Ok(caller) => caller,
+            Err(refusal) => return error::caller_refused(refusal),
+        };
         let result = client
-            .steer_session(&session_id, &org_id, &auth, &relay)
+            .steer_session(&session_id, &org_id, &caller, &relay)
             .await;
         steer_response(relay.steer_id, result)
     }
@@ -3702,9 +3712,10 @@ async fn chat_turn(
             return ai_authorization_error_response(error);
         }
 
-        // Extract user auth from headers to pass to the agent
-        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
-        // Auth header is passed directly to agent - no need to extract user_token
+        let caller = match openobserve_core::auth::ai_caller(org_id_str, &parts.headers).await {
+            Ok(caller) => caller,
+            Err(refusal) => return error::caller_refused(refusal),
+        };
 
         // Get global agent client singleton
         let client = match get_agent_client() {
@@ -3867,7 +3878,7 @@ async fn chat_turn(
         };
 
         return match client
-            .query_with_headers(agent_type, query_req, &auth_str, headers_to_forward)
+            .query_with_headers(agent_type, query_req, &caller, headers_to_forward)
             .await
         {
             Ok(response) => {
@@ -4139,8 +4150,15 @@ async fn stream_turn(
             }
         };
 
-        let auth_str = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
-        // Auth header is passed directly to agent - no need to extract user_token
+        let caller = match openobserve_core::auth::ai_caller(&org_id_str, &parts.headers).await {
+            Ok(caller) => caller,
+            Err(refusal) => {
+                audit
+                    .report(StatusCode::FORBIDDEN, Some(refusal.message()))
+                    .await;
+                return error::caller_refused(refusal);
+            }
+        };
         let replaces_turn_id = prompt_body.replaces_turn_id.clone();
 
         // Transform PromptRequest -> QueryRequest
@@ -4240,7 +4258,7 @@ async fn stream_turn(
             agent_type,
             query: query_req,
             tools,
-            auth: auth_str,
+            caller,
             auth_session_id: super::chats::login_key(&parts.headers),
             client_id: turn_client_id(&parts.headers),
             handoff_from: prompt_body.handoff_from,
@@ -4291,7 +4309,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         agent_type,
         query: mut query_req,
         tools,
-        auth,
+        caller,
         auth_session_id,
         client_id,
         handoff_from,
@@ -4413,14 +4431,15 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         Some((session_id.clone(), turn_id.clone())),
     );
     meter.handoff = (agent_chosen && row.agent_type != agent_type).then_some(agent_type);
-    let (stop_org, stop_session, stop_auth) = (org_id.clone(), session_id.clone(), auth.clone());
+    let (stop_org, stop_session, stop_caller) =
+        (org_id.clone(), session_id.clone(), caller.clone());
     let (stop_turn, stop_user) = (Some(turn_id.clone()), user_id.clone());
     let stop = move || {
         tokio::spawn(cancel_turn(
             stop_org,
             stop_session,
             stop_turn,
-            stop_auth,
+            stop_caller,
             stop_user,
             o2_enterprise::enterprise::ai::chat::is_enabled(),
         ));
@@ -4464,7 +4483,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
             toolset_principal: Some(toolset_principal),
             identity,
             request: query_req,
-            auth_header: auth,
+            caller,
             forward_headers,
             client,
             store,
@@ -4570,7 +4589,7 @@ async fn direct_turn(turn: StreamTurn) -> Response {
         agent_type,
         mut query,
         tools,
-        auth,
+        caller,
         auth_session_id,
         forward_headers,
         client,
@@ -4643,7 +4662,7 @@ async fn direct_turn(turn: StreamTurn) -> Response {
     }
     // The upstream accepts before headers or usage go out, so startup errors keep statuses.
     let response = match client
-        .query_stream_with_headers(agent_type, query, &auth, forward_headers.as_ref())
+        .query_stream_with_headers(agent_type, query, &caller, forward_headers.as_ref())
         .await
     {
         Ok(response) => response,
@@ -4725,7 +4744,7 @@ async fn direct_turn(turn: StreamTurn) -> Response {
                 next = agent_stream.next() => Some(next),
             };
             let Some(next) = next else {
-                cancel_signed_out_upstream(&client, &org_id, session.as_deref(), &auth);
+                cancel_signed_out_upstream(&client, &org_id, session.as_deref(), &caller);
                 for chunk in meter.interrupt(signed_out_error().to_sse_frame()).await {
                     yield Ok::<Bytes, std::io::Error>(chunk);
                 }
@@ -4882,16 +4901,16 @@ fn cancel_signed_out_upstream(
     client: &Arc<o2_enterprise::enterprise::ai::client::AiAgentClient>,
     org_id: &str,
     session_id: Option<&str>,
-    auth: &str,
+    caller: &AiCaller,
 ) {
     use o2_enterprise::enterprise::ai::client::CancelBy;
     let Some(session_id) = session_id else {
         return;
     };
     let (client, org_id) = (client.clone(), org_id.to_string());
-    let (session_id, auth) = (session_id.to_string(), auth.to_string());
+    let (session_id, caller) = (session_id.to_string(), caller.clone());
     tokio::spawn(async move {
-        let asked = client.cancel_session(&session_id, &org_id, &auth, CancelBy::SignedOut);
+        let asked = client.cancel_session(&session_id, &org_id, &caller, CancelBy::SignedOut);
         match tokio::time::timeout(UPSTREAM_CANCEL_WAIT, asked).await {
             Ok(Ok(resp)) if resp.status().is_success() => {}
             Ok(Ok(resp)) => log::warn!(
@@ -6444,7 +6463,7 @@ mod tests {
             .query_stream(
                 DEFAULT_AGENT_TYPE,
                 QueryRequest::new("q".to_string(), serde_json::json!({})),
-                "Bearer o2dt.x.y",
+                &AiCaller::user("default", "u@example.com", "Bearer o2dt.x.y"),
             )
             .await
             .unwrap_err();
@@ -6485,9 +6504,18 @@ mod tests {
                 r#"{"code":"internal_secret_required"}"#,
                 "internal_secret_required",
             ),
+            (
+                401,
+                r#"{"detail":{"code":"caller_invalid","message":"did not verify"}}"#,
+                "caller_invalid",
+            ),
         ] {
             let (got, json) = upstream_refusal(&o2ai_refusing(status, body).await).await;
             assert_eq!(json["error_code"], code, "{json}");
+            // A refused signature is a setup fault, never the caller's role.
+            if code == "caller_invalid" {
+                assert_eq!(json["code"], code, "{json}");
+            }
             let want = if code == "session_owner_unavailable" {
                 StatusCode::CONFLICT
             } else {

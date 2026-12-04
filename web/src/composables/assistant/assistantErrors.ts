@@ -80,6 +80,8 @@ export const ASSISTANT_ERROR_CODES = [
   "handoff_failed",
   "prompt_too_large",
   "resume_refused",
+  "service_account",
+  "caller_invalid",
 ] as const satisfies readonly AssistantErrorCode[];
 
 /** `80` §1.3; role-split codes carry the admin action, the member one is `.actionMember`. */
@@ -130,6 +132,8 @@ export const ERROR_LEDGER: Record<AssistantErrorCode, ErrorLedgerRow> = {
   handoff_failed: { phase: "post_admission", retryable: true, action: "retry" },
   prompt_too_large: { phase: "pre_admission", retryable: false, action: "none" },
   resume_refused: { phase: "pre_admission", retryable: false, action: "none" },
+  service_account: { phase: "pre_admission", retryable: false, action: "none" },
+  caller_invalid: { phase: "pre_admission", retryable: false, action: "ask_admin" },
 };
 
 /** The closed `action` vocabulary of the B-01 envelope; the client words every button from the code (WP-17). */

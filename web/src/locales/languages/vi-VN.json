@@ -4296,7 +4296,7 @@
       "body": "Chúng tôi đã gửi mã 6 chữ số đến {email}. Nhập mã để xác nhận email và hoàn tất đăng ký.",
       "footnote": "Không nhận được email? Hãy kiểm tra thư mục spam, hoặc gửi mã mới.",
       "successTitle": "Đã xác nhận email",
-      "successBody": "Tiếp tục để hoàn tất đăng ký."
+      "successBody": "Tiếp tục và đăng nhập lại một lần nữa để hoàn tất đăng ký."
     },
     "openObserveLogoAlt": "Logo OpenObserve",
     "getStartedBannerMessage": "Dùng thử OpenObserve ngay hôm nay để có khả năng quan sát hiệu quả và hiệu suất cao hơn.",
@@ -36355,6 +36355,16 @@
       "noDecision": "Không ghi nhận phản hồi nào cho yêu cầu này",
       "nothingSelected": "Chưa chọn mục nào",
       "open": "Mở",
+      "refusal": {
+        "expired": "Phê duyệt này đã hết hạn trước khi đến được OpenObserve. Hãy yêu cầu lại một thẻ mới.",
+        "forbidden": "Vai trò của bạn không thể thực hiện thay đổi này. Hãy yêu cầu quản trị viên cấp quyền truy cập.",
+        "grantRevoked": "Phê duyệt này không còn hợp lệ, vì vậy không có thay đổi nào được thực hiện.",
+        "notAttempted": "Chưa thực hiện: lô đã được phê duyệt đã hết thời gian. Hãy yêu cầu lại phần còn lại.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "Thay đổi này có thể đã được thực hiện; hãy kiểm tra trước khi yêu cầu lại.",
+        "unknown": "Không thể thực hiện thay đổi này.",
+        "unverified": "OpenObserve không thể xác minh phê duyệt của bạn, nên không có thay đổi nào được thực hiện."
+      },
       "reason": {
         "conflict": "Nó đã tồn tại hoặc đã ở trạng thái đó",
         "forbidden": "không có quyền",
@@ -37134,6 +37144,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Yêu cầu quản trị viên"
       },
       "session_expired": {
         "action": "Đăng nhập",

@@ -44,7 +44,9 @@ use o2_enterprise::enterprise::{
             OnCommit, PersistSettings, TurnCaps, TurnEnd, TurnIdentity, TurnResult, TurnSpec,
             batcher::DurableEvent, spawn_headless_turn,
         },
-        client::{AUTORESOLVE_AGENT_TYPE, QueryRequest, SESSION_ID_HEADER, get_agent_client},
+        client::{
+            AUTORESOLVE_AGENT_TYPE, AiCaller, QueryRequest, SESSION_ID_HEADER, get_agent_client,
+        },
         toolsets::{
             McpEntry,
             push::{autoresolve_entries, autoresolve_toolsets, normalize_tool_name},
@@ -256,7 +258,8 @@ pub(crate) async fn cancel_turn(run: &RunRow) {
             String::new()
         }
     };
-    match cancel_chat_turn(&run.org, &run.session_id, &auth).await {
+    let caller = AiCaller::system(&run.org, &run.turn_identity, auth);
+    match cancel_chat_turn(&run.org, &run.session_id, &caller).await {
         Ok(outcome) => log::info!(
             "[autoresolve] cancel of run {}: cancelled={}, active={}",
             run.id,
@@ -624,7 +627,7 @@ async fn spawn_turn(
         identity,
         request,
         toolset_principal: None,
-        auth_header: token.authorization(),
+        caller: AiCaller::system(&run.org, &run.turn_identity, token.authorization()),
         forward_headers: Some(forward_headers),
         client,
         store,

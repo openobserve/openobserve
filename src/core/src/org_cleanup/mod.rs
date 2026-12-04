@@ -5284,6 +5284,7 @@ mod tests {
             rows: Default::default(),
             first: false,
             moved_to: None,
+            retired_at: None,
             created_at: 1,
             updated_at: 1,
         }
