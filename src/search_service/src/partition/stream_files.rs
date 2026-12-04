@@ -43,7 +43,6 @@ pub async fn collect_stream_files(
 ) -> Result<StreamFiles, Error> {
     let start = std::time::Instant::now();
     let sql = &ctx.sql;
-    let use_single_partition = ctx.mode == PartitionMode::Single;
     let org_id = &sql.org_id;
     let stream_type = sql.stream_type;
     let schemas = &sql.schemas;
@@ -61,7 +60,7 @@ pub async fn collect_stream_files(
         let stats = stats::get_stream_stats(org_id, &stream_name, stream_type);
         let use_stream_stats_for_partition = stream_settings.approx_partition;
 
-        if !use_single_partition && !use_stream_stats_for_partition {
+        if ctx.mode != PartitionMode::Single && !use_stream_stats_for_partition {
             let stream_files = crate::file_list::query_ids(
                 trace_id,
                 org_id,

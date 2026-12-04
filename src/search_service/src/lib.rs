@@ -40,7 +40,10 @@ use config::{
         sql::resolve_stream_names,
         stream::{FileKey, StreamParams, StreamPartition, StreamType},
     },
-    utils::{base64, json, schema::filter_source_by_partition_key, time::now_micros},
+    utils::{
+        base64, json, schema::filter_source_by_partition_key, sql::is_eligible_for_histogram,
+        time::now_micros,
+    },
 };
 use hashbrown::HashMap;
 use infra::errors::{Error, ErrorCodes};
@@ -63,10 +66,9 @@ use crate::{
     partition::{
         aggregate::{prepare_streaming_aggregate, run_agg_without_cache},
         cpu_cores::estimated_secs,
-        generate_partitions,
-        settings::calculate_partition_step,
         sql_context::{PartitionMode, PartitionSqlContext},
         stream_files::collect_stream_files,
+        time_partitions,
     },
 };
 
@@ -669,7 +671,7 @@ pub async fn search_partition(
         streaming_output: false,
         streaming_aggs: false,
         streaming_id: None,
-        is_histogram_eligible: ctx.is_histogram_eligible,
+        is_histogram_eligible: is_eligible_for_histogram(&req.sql, false).unwrap_or(false),
     };
 
     let fields = match &ctx.mode {
@@ -677,22 +679,21 @@ pub async fn search_partition(
             log::info!("[trace_id {trace_id}] search_partition: return single partition");
             return Ok(resp);
         }
-        PartitionMode::ByTime => {
-            let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
-            let step = calculate_partition_step(
-                trace_id,
-                total_secs,
-                &ctx,
-                skip_max_query_range,
-                stream_files.max_query_range,
-            );
-            resp.partitions = generate_partitions(&ctx, step);
-            return Ok(resp);
-        }
-        PartitionMode::AggCache(fields) => fields,
+        PartitionMode::ByTime => None,
+        PartitionMode::AggCache(fields) => Some(fields),
     };
 
     let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
+    let Some(fields) = fields else {
+        let max_query_range = if skip_max_query_range {
+            0
+        } else {
+            stream_files.max_query_range
+        };
+        resp.partitions = time_partitions(trace_id, &ctx, total_secs, max_query_range);
+        return Ok(resp);
+    };
+
     if run_agg_without_cache(
         req.start_time,
         req.end_time,

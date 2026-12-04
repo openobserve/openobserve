@@ -33,12 +33,9 @@ use config::{
     TIMESTAMP_COL_NAME,
     datafusion::request::Request,
     ider,
-    meta::{
-        search::{
-            CardinalityLevel, Interval, RawStreams, SearchPartitionRequest,
-            generate_aggregation_search_interval,
-        },
-        sql::resolve_stream_names,
+    meta::search::{
+        CardinalityLevel, Interval, RawStreams, SearchPartitionRequest,
+        generate_aggregation_search_interval,
     },
     utils::sql::is_explain_query,
 };
@@ -156,16 +153,16 @@ pub async fn prepare_streaming_aggregate(
 ) -> Result<Option<(String, StreamingAggsPartitionStrategy)>, Error> {
     let org_id = &ctx.sql.org_id;
     let stream_type = ctx.sql.stream_type;
-    // TODO: cache don't not support multiple stream names
-    let stream_name = resolve_stream_names(&req.sql)
-        .map_err(|e| Error::Message(e.to_string()))?
-        .swap_remove(0);
+    // Admission plans only single-stream queries (`plan_cache_point`).
+    let Some(stream_name) = ctx.sql.stream_names.first().map(|stream| stream.table()) else {
+        return Ok(None);
+    };
 
     let group_by_fields = cardinality_fields(agg_cache_fields, ctx.sql.histogram_interval);
     let cardinality_map = crate::cardinality::check_cardinality(
         org_id,
         stream_type,
-        &stream_name,
+        stream_name,
         &group_by_fields,
         req.end_time,
     )
@@ -204,7 +201,7 @@ pub async fn prepare_streaming_aggregate(
     let cache_file_path = create_aggregation_cache_file_path(
         org_id,
         &stream_type.to_string(),
-        &stream_name,
+        stream_name,
         hashed_query,
     );
 

@@ -20,7 +20,7 @@ use config::{
     },
     utils::{
         base64,
-        sql::{is_eligible_for_histogram, is_explain_query, is_time_splittable},
+        sql::{is_explain_query, is_time_splittable},
     },
 };
 use infra::errors::Error;
@@ -39,7 +39,6 @@ use crate::{
 pub struct PartitionSqlContext {
     pub sql: Sql,
     pub mode: PartitionMode,
-    pub is_histogram_eligible: bool,
     pub sql_order_by: OrderBy,
 }
 
@@ -68,8 +67,6 @@ impl PartitionSqlContext {
             None => PartitionMode::Single,
         };
 
-        let is_histogram_eligible = is_eligible_for_histogram(&req.sql, false).unwrap_or(false);
-
         let sql_order_by = sql
             .order_by
             .first()
@@ -89,7 +86,6 @@ impl PartitionSqlContext {
         Ok(Self {
             sql,
             mode,
-            is_histogram_eligible,
             sql_order_by,
         })
     }
@@ -116,16 +112,11 @@ fn splits_rows_by_time(req: &SearchPartitionRequest, sql: &Sql, ts_column: Optio
     !sql.is_complex
         && !is_explain_query(&req.sql)
         && is_time_splittable(&req.sql).unwrap_or(false)
-        && ts_column.is_some()
         && !apply_over_hits
-        && !is_ranked_by_non_ts_column(sql, ts_column)
-}
-
-/// Whether the leading ORDER BY is not the time column, so time slices cannot be concatenated.
-fn is_ranked_by_non_ts_column(sql: &Sql, ts_column: Option<&str>) -> bool {
-    ts_column.is_some_and(|ts| {
-        is_ranked_by_non_timestamp(&normalize_ts_order_by(&sql.order_by, ts, &sql.aliases), ts)
-    })
+        // A slice cannot be concatenated unless the leading ORDER BY is the time column.
+        && ts_column.is_some_and(|ts| {
+            !is_ranked_by_non_timestamp(&normalize_ts_order_by(&sql.order_by, ts, &sql.aliases), ts)
+        })
 }
 
 #[cfg(test)]
