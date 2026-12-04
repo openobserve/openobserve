@@ -717,7 +717,9 @@ describe("AssistantLauncher", () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
       );
       const chip = row.get('[data-test="assistant-launcher-image-chip"]');
-      expect(chip.text()).toBe("shot.png");
+      expect(chip.get('[data-test="assistant-context-chip-button"]').attributes("aria-label")).toBe(
+        "shot.png, 10 B",
+      );
       const thumb = chip.get('[data-test="assistant-context-chip-thumb"]');
       expect(thumb.attributes("src")).toBe("data:image/png;base64,AAAAAAAAAAAAAA==");
       expect(thumb.classes()).toContain("rounded-default");
@@ -750,9 +752,13 @@ describe("AssistantLauncher", () => {
       const { wrapper } = setupOn({});
       await flushPromises();
       pick(wrapper, [png("a.png"), png("b.png", 20)]);
-      await vi.waitFor(() =>
-        expect(wrapper.find('[data-test="assistant-launcher-chips"]').text()).toContain("b.png"),
-      );
+      const names = () =>
+        wrapper
+          .findAll(
+            '[data-test="assistant-launcher-chips"] [data-test="assistant-context-chip-button"]',
+          )
+          .map((button) => button.attributes("aria-label"));
+      await vi.waitFor(() => expect(names().join(" ")).toContain("b.png"));
       await input(wrapper).setValue("what is this?");
       await input(wrapper).trigger("keydown", { key: "Enter" });
       expect(open.mock.calls[0][0]).toMatchObject({
