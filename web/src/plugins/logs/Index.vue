@@ -959,8 +959,7 @@ import type {
   DrillDownStreamField,
 } from "@/plugins/logs/drilldown/types";
 import type { HistogramData } from "@/composables/useLogs/searchState";
-import { detectErrorPredicate } from "@/plugins/logs/drilldown/drilldownSql";
-import { selectionOverlaps } from "@/utils/logs/drillDownUrl";
+import { detectErrorPredicate, selectionInRange } from "@/plugins/logs/drilldown/drilldownSql";
 import {
   buildValueSelection,
   type DrillDownValueCustomSelection,
@@ -1202,10 +1201,12 @@ export default defineComponent({
     // Checked against the range a search actually ran over: the picker emits interim ranges while a URL restores.
     const clearSelectionOutside = (range: DrillDownRange) => {
       const selection = searchObj.meta.drillDownSelection;
-      if (!selection || !(range.end > range.start) || selectionOverlaps(selection, range)) return;
-      searchObj.meta.drillDownSelection = null;
+      if (!selection || !(range.end > range.start)) return;
+      const inside = selectionInRange(selection, range);
+      if (inside?.start === selection.start && inside.end === selection.end) return;
+      searchObj.meta.drillDownSelection = inside;
       // The window had replaced any preset, so losing it lands on All events as clearing it does.
-      searchObj.meta.drillDownPreset = null;
+      if (!inside) searchObj.meta.drillDownPreset = null;
       if (searchObj.meta.logsVisualizeToggle === "drilldown") patchUrlViewState();
     };
     let runningSearchFilter = searchObj.data.editorValue;

@@ -47,6 +47,7 @@ import {
   buildSampleSql,
   sampleColumns,
   sampleThreshold,
+  selectionInRange,
   sidePopulations,
   usesSampling,
 } from "./drilldownSql";
@@ -182,13 +183,13 @@ describe("buildSides", () => {
 
   it("brush: splits on the timestamp and keeps the filter common", () => {
     const sides = buildSides(
-      input({ baseFilter: " code = 1 ", selection: { start: 10, end: 20 } }),
+      input({ baseFilter: " code = 1 ", selection: { start: 2000, end: 3000 } }),
     );
     expect(sides).toEqual({
       mode: "brush",
       common: "code = 1",
-      selection: '"_timestamp" >= 10 AND "_timestamp" <= 20',
-      baseline: '"_timestamp" < 10 OR "_timestamp" > 20',
+      selection: '"_timestamp" >= 2000 AND "_timestamp" <= 3000',
+      baseline: '"_timestamp" < 2000 OR "_timestamp" > 3000',
     });
   });
 
@@ -196,7 +197,7 @@ describe("buildSides", () => {
     const sides = buildSides(
       input({
         preset: "errors",
-        selection: { start: 1, end: 2 },
+        selection: { start: 2000, end: 3000 },
         fields: [{ name: "level", type: "Utf8" }],
       }),
     );
@@ -596,7 +597,7 @@ describe("slow preset", () => {
   it("needs a threshold only for the slow preset without a brush", () => {
     expect(needsSlowThreshold(input({ preset: "slow", fields }))).toBe(true);
     expect(
-      needsSlowThreshold(input({ preset: "slow", fields, selection: { start: 1, end: 2 } })),
+      needsSlowThreshold(input({ preset: "slow", fields, selection: { start: 2000, end: 3000 } })),
     ).toBe(false);
     expect(needsSlowThreshold(input({ preset: "slow" }))).toBe(false);
   });
@@ -753,9 +754,9 @@ describe("duration units on candidates", () => {
   });
 
   it("splits a brush into an inclusive window and its exact complement", () => {
-    const sides = buildSides(input({ selection: { start: 10, end: 19 } }));
-    expect(sides.selection).toBe('"_timestamp" >= 10 AND "_timestamp" <= 19');
-    expect(sides.baseline).toBe('"_timestamp" < 10 OR "_timestamp" > 19');
+    const sides = buildSides(input({ selection: { start: 2010, end: 2019 } }));
+    expect(sides.selection).toBe('"_timestamp" >= 2010 AND "_timestamp" <= 2019');
+    expect(sides.baseline).toBe('"_timestamp" < 2010 OR "_timestamp" > 2019');
   });
 });
 
@@ -943,5 +944,83 @@ describe("traces count + sample", () => {
       baselineMode: "before",
     });
     expect(sidePopulations(input, buildSides(input)).baseline).toBeNull();
+  });
+
+  describe("a window partly or wholly outside the range", () => {
+    const range = { start: 10 * hour, end: 20 * hour };
+
+    it("cuts the window to the range, or drops it when nothing is left", () => {
+      expect(selectionInRange({ start: 9 * hour, end: 11 * hour }, range)).toEqual({
+        start: 10 * hour,
+        end: 11 * hour,
+      });
+      expect(selectionInRange({ start: 19 * hour, end: 21 * hour }, range)).toEqual({
+        start: 19 * hour,
+        end: 20 * hour - 1,
+      });
+      expect(selectionInRange({ start: 12 * hour, end: 13 * hour }, range)).toEqual({
+        start: 12 * hour,
+        end: 13 * hour,
+      });
+      expect(selectionInRange({ start: 1 * hour, end: 2 * hour }, range)).toBeNull();
+      expect(selectionInRange({ start: 9 * hour, end: 10 * hour }, range)).toBeNull();
+      expect(selectionInRange(null, range)).toBeNull();
+    });
+
+    it("queries only the part of a straddling window inside the range", () => {
+      const input = base({ range, selection: { start: 9 * hour, end: 11 * hour } });
+      const sides = buildSides(input);
+      expect(sides.selection).toBe(`"_timestamp" >= ${10 * hour} AND "_timestamp" <= ${11 * hour}`);
+      expect(sides.baseline).toBe(`"_timestamp" < ${10 * hour} OR "_timestamp" > ${11 * hour}`);
+      const pops = sidePopulations(input, sides);
+      expect(pops.selection).toMatchObject({ start: 10 * hour, end: 11 * hour + 1 });
+      expect(pops.baseline).toMatchObject({ start: 10 * hour, end: 14 * hour + 1 });
+    });
+
+    it("finds no before window for a window cut at the range start", () => {
+      const input = base({
+        range,
+        selection: { start: 9 * hour, end: 11 * hour },
+        baselineMode: "before",
+      });
+      const sides = buildSides(input);
+      expect(sides).toMatchObject({ baseline: "false", baselineOutOfRange: true });
+      expect(sidePopulations(input, sides).baseline).toBeNull();
+    });
+
+    it("measures the before window from the cut window", () => {
+      const input = base({
+        range,
+        selection: { start: 19 * hour, end: 21 * hour },
+        baselineMode: "before",
+      });
+      const pops = sidePopulations(input, buildSides(input));
+      expect(pops.selection).toMatchObject({ start: 19 * hour, end: 20 * hour });
+      // The cut window is one hour of inclusive µs, so the before window is one hour too.
+      expect(pops.baseline).toMatchObject({ start: 18 * hour + 1, end: 19 * hour });
+    });
+
+    it("analyses as if nothing were selected when the window lies wholly outside", () => {
+      const outside = { start: 1 * hour, end: 2 * hour };
+      expect(buildSides(base({ range, selection: outside })).mode).toBe("none");
+      const errors = base({ range, selection: outside, preset: "errors" });
+      expect(buildSides(errors).mode).toBe("errors");
+      expect(sidePopulations(errors, buildSides(errors)).selection).toMatchObject(range);
+      const slow = base({
+        range,
+        selection: outside,
+        preset: "slow",
+        fields: [{ name: "duration", type: "Int64" }],
+      });
+      expect(needsSlowThreshold(slow)).toBe(true);
+    });
+
+    it("keeps a custom selection without the window when the window lies wholly outside", () => {
+      const box = { sql: '"duration" >= 1000', label: "≥ 1 ms" };
+      const sides = buildSides(
+        base({ range, selection: { start: 1 * hour, end: 2 * hour }, customSelection: box }),
+      );
+      expect(sides).toMatchObject({ mode: "custom", selection: box.sql });
+    });
   });
 });

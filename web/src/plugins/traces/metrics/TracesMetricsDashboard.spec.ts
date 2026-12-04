@@ -1536,6 +1536,47 @@ describe("TracesMetricsDashboard", () => {
       expect(stub().props("state")).toMatchObject({ preset: "slow", baselineMode: "before" });
     });
 
+    it("cuts a kept window to the range a new search runs over, and drops it once outside", async () => {
+      await brush("Rate");
+      await flushPromises();
+      expect(stub().props("state").selection).toEqual({ start: 1_000_000, end: 2_000_000 });
+
+      mockSearchObj.data.datetime = { startTime: 1_500_000, endTime: 3_000_000 };
+      await wrapper.vm.loadDashboard();
+      await flushPromises();
+      expect(stub().props("range")).toEqual({ start: 1_500_000, end: 3_000_000 });
+      expect(stub().props("state").selection).toEqual({ start: 1_500_000, end: 2_000_000 });
+      expect(mockRoute.value.query.drilldown_sel).toBe("1500000-2000000");
+
+      mockSearchObj.data.datetime = { startTime: 3_000_000, endTime: 4_000_000 };
+      await wrapper.vm.loadDashboard();
+      await flushPromises();
+      expect(stub().props("state").selection).toBeNull();
+      expect(mockRoute.value.query.drilldown_sel).toBeUndefined();
+    });
+
+    it.each([
+      [
+        "cuts a linked window to the page range",
+        "1500000-2500000",
+        { start: 1_500_000, end: 2_000_000 },
+        { lo: 100_000, hi: 500_000 },
+      ],
+      ["drops a linked window outside the page range", "3000000-4000000", null, null],
+    ])("%s on mount", async (_title, sel, selection, duration) => {
+      wrapper.unmount();
+      mockRoute.value = {
+        name: "traces",
+        query: { drilldown: "true", drilldown_sel: sel, drilldown_dur: "100000-500000" },
+      };
+      wrapper = mountComponent();
+      await flushPromises();
+      expect(stub().props("state")).toMatchObject({ selection, duration });
+      expect(mockRoute.value.query.drilldown_sel).toBe(
+        selection ? `${selection.start}-${selection.end}` : undefined,
+      );
+    });
+
     it("forwards the analysis state and the stream pick", async () => {
       await open();
       stub().vm.$emit("update:analyzing", true);

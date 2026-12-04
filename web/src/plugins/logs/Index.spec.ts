@@ -2340,7 +2340,7 @@ describe("Logs Index", async () => {
       expect(searchObj.meta.drillDownSelection).toEqual({ start: 2000, end: 3000 });
     });
 
-    it("clears a brushed window once a search runs over a range it falls outside", async () => {
+    it("cuts a brushed window to the range a search runs over, and clears it once it falls outside", async () => {
       await enterDrillDown();
       const { searchObj } = wrapper.vm;
       searchObj.data.datetime.startTime = 1000;
@@ -2349,7 +2349,8 @@ describe("Logs Index", async () => {
       searchObj.meta.drillDownPreset = "errors";
       searchObj.data.datetime.startTime = 2500;
       await settle();
-      expect(searchObj.meta.drillDownSelection).toEqual({ start: 2000, end: 3000 });
+      expect(searchObj.meta.drillDownSelection).toEqual({ start: 2500, end: 3000 });
+      expect(searchObj.meta.drillDownPreset).toBe("errors");
 
       searchObj.data.datetime.startTime = 4000;
       await settle();

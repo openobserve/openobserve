@@ -15,6 +15,7 @@
 
 import { defaultFieldChartKind, type FieldChartKind } from "@/utils/fieldChartKind";
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
+import { selectionOverlaps } from "@/utils/logs/drillDownUrl";
 import type {
   DrillDownAnalysisInput,
   DrillDownRange,
@@ -224,6 +225,19 @@ export const fieldUnit = (field: string, streamType: string): DrillDownUnit | nu
   durationUnit(field, streamType) ??
   (!SCALED_BYTES.test(field) && BYTES_NAME.some((re) => re.test(field)) ? "bytes" : null);
 
+/** The part of a window inside the page range; null when none of it is. */
+export const selectionInRange = (
+  selection: DrillDownRange | null | undefined,
+  range: DrillDownRange,
+): DrillDownRange | null =>
+  selection && selectionOverlaps(selection, range)
+    ? {
+        start: Math.max(selection.start, range.start),
+        // A window end is inclusive while the range end is not.
+        end: Math.min(selection.end, range.end - 1),
+      }
+    : null;
+
 /** Window just before the selection, as long as it, clipped to the page range. */
 export const beforeWindow = (
   selection: DrillDownRange,
@@ -256,7 +270,7 @@ export const detectSlowField = (fields: DrillDownStreamField[]): string | null =
 
 /** The "slow" preset needs its p90 before the sides exist. */
 export const needsSlowThreshold = (input: DrillDownAnalysisInput): boolean =>
-  !input.selection &&
+  !selectionInRange(input.selection, input.range) &&
   !input.customSelection?.sql.trim() &&
   input.preset === "slow" &&
   detectSlowField(input.fields) !== null;
@@ -264,7 +278,7 @@ export const needsSlowThreshold = (input: DrillDownAnalysisInput): boolean =>
 /** Brush and heatmap-box selections, with their rest-of-range or before-window baseline. */
 const windowSides = (input: DrillDownAnalysisInput, baseFilter: string): DrillDownSides | null => {
   const custom = input.customSelection?.sql.trim() ?? "";
-  const brush = input.selection;
+  const brush = selectionInRange(input.selection, input.range);
   if (custom === "" && !brush) return null;
   const ts = quoteIdent(input.timestampColumn || "_timestamp");
   const span = (w: DrillDownRange) =>
@@ -644,7 +658,10 @@ export const sidePopulations = (
     end: r1,
   });
   if (sides.mode === "none") return { selection: full("selection"), baseline: null, capped: false };
-  const brush = sides.mode === "brush" || sides.mode === "custom" ? input.selection : null;
+  const brush =
+    sides.mode === "brush" || sides.mode === "custom"
+      ? selectionInRange(input.selection, input.range)
+      : null;
   if (brush) {
     const a = brush.start;
     const b = brush.end + 1;

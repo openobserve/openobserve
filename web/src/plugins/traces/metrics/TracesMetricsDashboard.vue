@@ -181,7 +181,7 @@ import type {
   DrillDownStreamField,
 } from "@/plugins/logs/drilldown/types";
 import type { PickerStream } from "@/composables/useStreamPickerOptions";
-import { selectionOverlaps } from "@/utils/logs/drillDownUrl";
+import { selectionInRange } from "@/plugins/logs/drilldown/drilldownSql";
 import { tracesPickerStreams } from "@/plugins/traces/tracesPickerStreams";
 import {
   buildLatencyHeatmapSql,
@@ -1049,19 +1049,31 @@ const refreshDrillDown = () => {
   applyDrillDownRefresh();
 };
 
+// A window reaching past the analysed range would count spans the page does not show.
+const windowInRange = (
+  state: TracesDrillDownState,
+  range: DrillDownRange,
+): TracesDrillDownState => {
+  if (state.selection === null) return state;
+  // The stored end is exclusive while the shared clamp works on an inclusive one.
+  const clamped = selectionInRange(
+    { start: state.selection.start, end: state.selection.end - 1 },
+    range,
+  );
+  const inside = clamped ? { start: clamped.start, end: clamped.end + 1 } : null;
+  if (sameWindow(inside, state.selection)) return state;
+  return inside ? { ...state, selection: inside } : { ...state, selection: null, duration: null };
+};
+
 const applyDrillDownRefresh = () => {
   if (!drillDownContext.value) return;
   const context = drillDownContextFor(currentSelectionEntry());
   const state = drillDownState.value;
   const otherStream = chartsStreamName.value !== drillDownStream;
-  const outside = state.selection !== null && !selectionOverlaps(state.selection, context.range);
-  if (otherStream || outside) {
-    drillDownState.value = {
-      ...state,
-      selection: null,
-      duration: null,
-      pinned: otherStream ? [] : state.pinned,
-    };
+  if (otherStream) {
+    drillDownState.value = { ...state, selection: null, duration: null, pinned: [] };
+  } else {
+    drillDownState.value = windowInRange(state, context.range);
   }
   drillDownStream = chartsStreamName.value;
   drillDownSides.value = null;
@@ -1073,10 +1085,11 @@ const applyDrillDownRefresh = () => {
 const restoreDrillDownFromUrl = () => {
   const restored = decodeTracesDrillDown(router.currentRoute.value.query);
   if (!restored || searchObj.meta.sqlMode) return;
+  const context = drillDownContextFor(currentSelectionEntry());
   drillDownStream = chartsStreamName.value;
-  drillDownState.value = restored;
+  drillDownState.value = windowInRange(restored, context.range);
   drillDownSamples.value = spanSamples();
-  drillDownContext.value = drillDownContextFor(currentSelectionEntry());
+  drillDownContext.value = context;
   drillDownActive.value = true;
 };
 
