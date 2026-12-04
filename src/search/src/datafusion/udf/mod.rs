@@ -20,9 +20,11 @@ pub mod array;
 pub mod cipher_udf;
 pub mod fold_native_frames_udf;
 pub mod fulltext;
+pub mod gen_ai_message_udf;
 pub mod ip;
 pub mod regex;
 pub mod spath_udf;
+pub mod str_in_set_udf;
 pub mod time;
 pub mod transform_udf;
 
