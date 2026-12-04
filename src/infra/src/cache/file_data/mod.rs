@@ -478,7 +478,7 @@ pub async fn get_ranges_opts(
 /// v2_17caf18281f2a17c76a803a9cd59a207_1744091424000000_1744091426789749_1744089728661252.pb
 /// log_cache:
 /// results/default/logs/default/16042959487540176184_30_zo_sql_key/
-/// 1744081170000000_1744081170000000_1_0.json
+/// 1744081170000000_1744081170000000_0_0.json
 /// parquet_cache:
 /// files/default/logs/disk/2025/04/08/06/7315292721030106704.parquet
 /// aggregation cache:
@@ -598,7 +598,7 @@ mod tests {
         let time = get_file_time(file);
         assert_eq!(time, Some(2025040806));
 
-        let file = "results/default/logs/default/16042959487540176184_30_zo_sql_key/1744081170000000_1744081170000000_1_0.json";
+        let file = "results/default/logs/default/16042959487540176184_30_zo_sql_key/1744081170000000_1744081170000000_0_0.json";
         let time = get_file_time(file);
         assert_eq!(time, Some(2025040802));
 
