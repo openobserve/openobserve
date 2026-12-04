@@ -78,19 +78,6 @@ pub fn get_redaction_digest(id: &str) -> Option<Option<String>> {
         .map(|item| item.redaction_digest)
 }
 
-/// The histogram offset the id's cache key was built with; its searches must bucket with it.
-pub fn set_histogram_offset(id: &str, offset: Option<i64>) {
-    GLOBAL_CACHE.id_cache.set_histogram_offset(id, offset);
-}
-
-/// `None` when the id is unknown.
-pub fn get_histogram_offset(id: &str) -> Option<Option<i64>> {
-    GLOBAL_CACHE
-        .id_cache
-        .get(id)
-        .map(|item| item.histogram_offset)
-}
-
 /// The user whose partition request registered the id; only that user may search with it.
 pub fn set_owner(id: &str, owner: Option<String>) {
     GLOBAL_CACHE.id_cache.set_owner(id, owner);
@@ -234,10 +221,6 @@ impl StreamingIdCache {
         self.update(k, |item| item.redaction_digest = digest);
     }
 
-    pub fn set_histogram_offset(&self, k: &str, offset: Option<i64>) {
-        self.update(k, |item| item.histogram_offset = offset);
-    }
-
     pub fn set_owner(&self, k: &str, owner: Option<String>) {
         self.update(k, |item| item.owner = owner);
     }
@@ -314,7 +297,6 @@ pub struct StreamingIdItem {
     cache_interval: i64, // Cache interval in minutes
     partition_strategy: Option<StreamingAggsPartitionStrategy>,
     redaction_digest: Option<String>,
-    histogram_offset: Option<i64>,
     owner: Option<String>,
     files: Vec<Arc<String>>,
 }
@@ -335,7 +317,6 @@ impl StreamingIdItem {
             cache_interval,
             partition_strategy: None,
             redaction_digest: None,
-            histogram_offset: None,
             owner: None,
             files: Vec::new(),
         }

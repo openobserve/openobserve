@@ -99,23 +99,6 @@ pub fn check_streaming_owner(
     ))
 }
 
-/// Fails a streaming search whose histogram offset differs from the one its streaming id was
-/// cached with, since its buckets would land under the other offset's key; a retry re-partitions.
-pub fn check_streaming_histogram_offset(
-    streaming_id: Option<&str>,
-    histogram_offset: Option<i64>,
-) -> Result<(), Error> {
-    let Some(recorded) = streaming_id.and_then(registry::get_histogram_offset) else {
-        return Ok(());
-    };
-    if recorded != histogram_offset {
-        return Err(Error::Message(
-            "the histogram time zone offset changed while the query ran; run it again".to_string(),
-        ));
-    }
-    Ok(())
-}
-
 /// Fails a streaming search whose redaction differs from the one its streaming id was cached
 /// with, since its results would land under the other class's key; a retry re-partitions.
 #[cfg(feature = "enterprise")]
@@ -277,7 +260,6 @@ pub async fn prepare_streaming_aggregate(
     // The stream_aggregate optimizer reads the strategy back by streaming id.
     registry::set_partition_strategy(&streaming_id, partition_strategy.clone());
     registry::set_redaction_digest(&streaming_id, digest);
-    registry::set_histogram_offset(&streaming_id, ctx.sql.histogram_offset);
 
     log::info!(
         "[trace_id {trace_id}] [streaming_id: {streaming_id}] init streaming_agg cache: cache_file_path: {cache_file_path}"
@@ -381,21 +363,6 @@ mod tests {
         assert!(check_streaming_owner(Some("sdr-owner-check"), Some("bob@x")).is_err());
         assert!(check_streaming_owner(Some("sdr-owner-check"), None).is_err());
         registry::remove_cache("sdr-owner-check");
-    }
-
-    #[test]
-    fn a_streaming_search_must_match_its_partition_histogram_offset() {
-        let edt = Some(-14_400_000_000);
-        assert!(check_streaming_histogram_offset(None, edt).is_ok());
-        assert!(check_streaming_histogram_offset(Some("offset-unknown"), edt).is_ok());
-
-        registry::init_cache("offset-check", 0, 1, "offset-check", 60);
-        registry::set_histogram_offset("offset-check", edt);
-        assert!(check_streaming_histogram_offset(Some("offset-check"), edt).is_ok());
-        let est = Some(-18_000_000_000);
-        assert!(check_streaming_histogram_offset(Some("offset-check"), est).is_err());
-        assert!(check_streaming_histogram_offset(Some("offset-check"), None).is_err());
-        registry::remove_cache("offset-check");
     }
 
     #[test]

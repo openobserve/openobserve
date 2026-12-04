@@ -247,10 +247,6 @@ pub async fn search_with_usage(
     // Before the query is planned again in spawned tasks (cluster::http).
     request.mark_protected_reader();
     let meta = Sql::new_from_req(&request, &query).await?;
-    partition::aggregate::check_streaming_histogram_offset(
-        request.streaming_id.as_deref(),
-        meta.histogram_offset,
-    )?;
     partition::aggregate::check_streaming_redaction(
         org_id,
         stream_type,
