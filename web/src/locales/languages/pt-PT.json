@@ -36432,6 +36432,7 @@
       "seconds": "{count} segundo | {count} segundos",
       "verb": {
         "create": "Criar {entity}",
+        "delete": "Eliminar {entity}",
         "pause": "Pausar {entity}",
         "resume": "Retomar {entity}",
         "update": "Atualizar {entity}"

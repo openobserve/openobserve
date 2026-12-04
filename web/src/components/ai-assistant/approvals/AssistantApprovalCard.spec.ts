@@ -128,8 +128,10 @@ describe("AssistantApprovalCard", () => {
     await flushPromises();
     const group = wrapper.get('[data-test="assistant-approval-card"]');
     expect(group.attributes("role")).toBe("group");
-    expect(group.attributes("aria-label")).toBe("Needs you: delete 1 alert");
-    expect(wrapper.get('[data-test="assistant-approval-heading"]').text()).toBe("Delete 1 alert");
+    expect(group.attributes("aria-label")).toBe("Needs you: delete alert checkout-latency-old");
+    expect(wrapper.get('[data-test="assistant-approval-heading"]').text()).toBe(
+      "Delete alert checkout-latency-old",
+    );
     const timer = wrapper.get('[data-test="assistant-approval-countdown"]');
     expect(timer.text()).toBe("Expires in 3:42");
     expect(timer.attributes("aria-label")).toBe("Expires in 3:42");
@@ -201,7 +203,7 @@ describe("AssistantApprovalCard", () => {
     expect(document.activeElement).toBe(
       wrapper.get('[data-test="assistant-approval-heading"]').element,
     );
-    expect(wrapper.emitted("announce")?.[0][0]).toContain("Delete 1 alert");
+    expect(wrapper.emitted("announce")?.[0][0]).toContain("Delete alert checkout-latency-old");
   });
 
   it("never takes focus from the composer textbox; the line says how to reach the card", async () => {
@@ -216,7 +218,7 @@ describe("AssistantApprovalCard", () => {
     await flushPromises();
     expect(document.activeElement).toBe(textbox);
     expect(wrapper.emitted("announce")?.[0]?.[0]).toBe(
-      "Waiting for your approval: Delete 1 alert. Press Control I to review it.",
+      "Waiting for your approval: Delete alert checkout-latency-old. Press Control I to review it.",
     );
   });
 
@@ -262,7 +264,20 @@ describe("AssistantApprovalCard", () => {
   });
 
   it.each([
-    ["delete", DELETE_ONE, "Delete 1 alert"],
+    ["delete of one", DELETE_ONE, "Delete alert checkout-latency-old"],
+    [
+      "delete of several",
+      {
+        ...DELETE_ONE,
+        args: {
+          items: [
+            { resource_type: "alert", name: "a", id: "1" },
+            { resource_type: "alert", name: "b", id: "2" },
+          ],
+        },
+      },
+      "Delete 2 alerts",
+    ],
     [
       "update",
       {

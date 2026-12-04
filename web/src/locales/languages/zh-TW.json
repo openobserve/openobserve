@@ -36427,6 +36427,7 @@
       "seconds": "{count} 秒 | {count} 秒",
       "verb": {
         "create": "建立 {entity}",
+        "delete": "刪除 {entity}",
         "pause": "暫停 {entity}",
         "resume": "繼續 {entity}",
         "update": "更新 {entity}"

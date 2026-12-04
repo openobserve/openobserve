@@ -36432,6 +36432,7 @@
       "seconds": "{count} ثانية | {count} ثوانٍ",
       "verb": {
         "create": "إنشاء {entity}",
+        "delete": "حذف {entity}",
         "pause": "إيقاف {entity} مؤقتًا",
         "resume": "استئناف {entity}",
         "update": "تحديث {entity}"

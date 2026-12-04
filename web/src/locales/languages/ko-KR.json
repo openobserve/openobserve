@@ -36432,6 +36432,7 @@
       "seconds": "{count}초 | {count}초",
       "verb": {
         "create": "{entity} 생성",
+        "delete": "{entity} 삭제",
         "pause": "{entity} 일시중지",
         "resume": "{entity} 재개",
         "update": "{entity} 업데이트"

@@ -26,7 +26,7 @@ Mock scenarios: `confirmation`, then `consent`.
 |---|---|---|
 | 1 | Open Logs. Press `Ctrl+I` (`Cmd+I` on macOS). | "the assistant opened." Focus: "Message the assistant, edit, multi line". |
 | 2 | Type `delete stale alerts [confirmation]`, then Enter. | "Sending…" then "Writing the answer". Step lines such as "Listing streams" may be spoken, at most one every 3 seconds. |
-| 3 | Wait for the approval card. Do not move focus. | "Waiting for your approval: Delete 1 alert. Expires in 10 minutes. Press Control I to review it." Focus stays in the message box. |
+| 3 | Wait for the approval card. Do not move focus. | "Waiting for your approval: Delete alert checkout-latency-old. Expires in 10 minutes. Press Control I to review it." Focus stays in the message box. |
 | 4 | `Ctrl+I` | Focus: "Deny, button". |
 | 5 | Tab to Approve, then Enter. | The step line for the delete, then "Done". |
 | 5b | Shift+Tab to **Go to answer**, then Enter. | Focus moves to the latest answer article, named after the prompt. Read it with the virtual cursor. Then `Ctrl+I`: focus returns to the message box. |

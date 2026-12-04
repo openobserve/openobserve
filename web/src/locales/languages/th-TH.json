@@ -36430,6 +36430,7 @@
       "seconds": "{count} วินาที | {count} วินาที",
       "verb": {
         "create": "สร้าง {entity}",
+        "delete": "ลบ {entity}",
         "pause": "หยุดชั่วคราว {entity}",
         "resume": "ดำเนินการต่อ {entity}",
         "update": "อัปเดต {entity}"

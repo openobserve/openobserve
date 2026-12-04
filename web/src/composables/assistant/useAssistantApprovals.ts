@@ -775,6 +775,9 @@ export function approvalHeading(
   const verb = approvalVerb(card);
   const toolset = typeof card.args?.toolset === "string" ? card.args.toolset : card.tool;
   if (verb === "delete") {
+    const one = count === 1 && card.targets.length === 1 ? card.targets[0].name : "";
+    if (one)
+      return t("assistant.approval.named", { verb: approvalVerbText(t, card), name: raw(one) });
     const noun = t(`assistant.entity.${approvalNoun(card)}`, count);
     return t("assistant.approval.heading.delete", { count, entity: noun }, count);
   }

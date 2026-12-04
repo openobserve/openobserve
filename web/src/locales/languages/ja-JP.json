@@ -36432,6 +36432,7 @@
       "seconds": "{count} 秒 | {count} 秒",
       "verb": {
         "create": "{entity} を作成",
+        "delete": "{entity} を削除",
         "pause": "{entity} を一時停止",
         "resume": "{entity} を再開",
         "update": "{entity} を更新"

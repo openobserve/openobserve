@@ -36432,6 +36432,7 @@
       "seconds": "{count} seconde | {count} seconden",
       "verb": {
         "create": "{entity} aanmaken",
+        "delete": "{entity} verwijderen",
         "pause": "{entity} pauzeren",
         "resume": "{entity} hervatten",
         "update": "{entity} bijwerken"

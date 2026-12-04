@@ -36432,6 +36432,7 @@
       "seconds": "{count} секунда | {count} секунд",
       "verb": {
         "create": "Создать {entity}",
+        "delete": "Удалить {entity}",
         "pause": "Приостановить {entity}",
         "resume": "Возобновить {entity}",
         "update": "Обновить {entity}"
