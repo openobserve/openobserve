@@ -20823,7 +20823,8 @@
       "create": {
         "title": "New Dataset",
         "errors": {
-          "name": "Name is required"
+          "name": "Name is required",
+          "nameInUse": "Another dataset already uses this name"
         },
         "nameLabel": "Name",
         "namePlaceholder": "e.g. Support Reply Quality",

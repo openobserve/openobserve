@@ -57,6 +57,31 @@ const cases = [
   ],
   ["categorical", tone, "Tone: poor (healthy: good, great)"],
   ["boolean", grounded, "Grounded: false (healthy: true)"],
+  [
+    "repeating numeric score",
+    issue("Relevance", 2 / 3, { kind: "numeric", direction: "gte", value: 0.7 }),
+    "Relevance 0.67 (healthy ≥ 0.7)",
+  ],
+  [
+    "numeric score far below its healthy threshold",
+    issue("Relevance", 0.123456, { kind: "numeric", direction: "gte", value: 0.7 }),
+    "Relevance 0.12 (healthy ≥ 0.7)",
+  ],
+  [
+    "numeric score just above its healthy maximum",
+    issue("Hallucinations", 2.0000123456, { kind: "numeric", direction: "lte", value: 2 }),
+    "Hallucinations 2.00001 (healthy ≤ 2)",
+  ],
+  [
+    "numeric score a float step below its healthy threshold",
+    issue("Relevance", 0.7 - 2 ** -53, { kind: "numeric", direction: "gte", value: 0.7 }),
+    "Relevance 0.6999999999999998 (healthy ≥ 0.7)",
+  ],
+  [
+    "tiny numeric score",
+    issue("Relevance", 0.000324, { kind: "numeric", direction: "gte", value: 0.001 }),
+    "Relevance 0.00032 (healthy ≥ 0.001)",
+  ],
 ] as const;
 
 describe("DiscoveryQualityCell", () => {

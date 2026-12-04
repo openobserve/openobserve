@@ -191,6 +191,58 @@ describe("DatasetsPage import dataset", () => {
     expect(page().find(DRAWER).exists()).toBe(true);
   });
 
+  it("marks the name as taken instead of a generic toast when the name is already in use", async () => {
+    mockCreate.mockRejectedValue(
+      Object.assign(new Error("conflict"), {
+        response: { status: 409, data: { message: "A Dataset with this name already exists" } },
+      }),
+    );
+    await openDrawer("import");
+
+    await chooseFile(csv("goldens.csv"));
+    await submit();
+
+    expect(page().get('[data-test="ai-datasets-create-name-error"]').text()).toContain(
+      "aiObservability.datasets.create.errors.nameInUse",
+    );
+    expect(mockToast).not.toHaveBeenCalled();
+    expect(mockImportItems).not.toHaveBeenCalled();
+    expect(mockRouterPush).not.toHaveBeenCalled();
+    expect(page().find(DRAWER).exists()).toBe(true);
+  });
+
+  it("refuses Escape and the close button while the import runs", async () => {
+    const imported = Promise.withResolvers<Record<string, unknown>>();
+    mockImportItems.mockReturnValue(imported.promise);
+    await openDrawer("import");
+
+    await chooseFile(csv("goldens.csv"));
+    await submit();
+    expect(mockImportItems).toHaveBeenCalled();
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await page().get(`${DRAWER} [data-test="o-drawer-close-btn"]`).trigger("click");
+    await settle();
+    expect(page().find(DRAWER).exists()).toBe(true);
+
+    imported.resolve({ filename: "goldens.csv", importedCount: 2, skippedCount: 0 });
+    await settle();
+
+    expect(mockRouterPush).toHaveBeenCalledWith(DETAIL_ROUTE);
+    expect(page().find(DRAWER).exists()).toBe(false);
+  });
+
+  it("reads the datasets list once more after an import, not twice", async () => {
+    await openDrawer("import");
+    await chooseFile(csv("goldens.csv"));
+    const readsBefore = mockList.mock.calls.length;
+
+    await submit();
+
+    expect(mockRouterPush).toHaveBeenCalledWith(DETAIL_ROUTE);
+    expect(mockList.mock.calls.length - readsBefore).toBe(1);
+  });
+
   it("asks for a file instead of creating an empty dataset", async () => {
     await openDrawer("import");
 
@@ -208,6 +260,40 @@ describe("DatasetsPage import dataset", () => {
 
     await nameInput().setValue("refund goldens");
     await chooseFile(csv("goldens.csv"));
+
+    expect(nameInput().element.value).toBe("refund goldens");
+  });
+
+  it("keeps a suggested name the user edited when another file is chosen", async () => {
+    await openDrawer("import");
+
+    await chooseFile(csv("goldens.csv"));
+    await nameInput().setValue("goldens v2");
+    await chooseFile(csv("regressions.csv"));
+
+    expect(nameInput().element.value).toBe("goldens v2");
+  });
+
+  it("drops the suggested name when the file is removed or rejected", async () => {
+    await openDrawer("import");
+
+    await chooseFile(csv("goldens.csv"));
+    await page().get('[data-test="o-file-chip-0-remove-btn"]').trigger("click");
+    await settle();
+    expect(nameInput().element.value).toBe("");
+
+    await chooseFile(csv("goldens.csv"));
+    await chooseFile(new File(["notes"], "notes.txt", { type: "text/plain" }));
+    expect(nameInput().element.value).toBe("");
+  });
+
+  it("keeps a typed name when the file is removed", async () => {
+    await openDrawer("import");
+
+    await chooseFile(csv("goldens.csv"));
+    await nameInput().setValue("refund goldens");
+    await page().get('[data-test="o-file-chip-0-remove-btn"]').trigger("click");
+    await settle();
 
     expect(nameInput().element.value).toBe("refund goldens");
   });
