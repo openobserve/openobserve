@@ -37443,7 +37443,7 @@
       "announceFailed": "回答失败：{title}。",
       "announceNeedsYou": "{product} 需要您：{title}。",
       "announceReady": "回答已就绪：{title}。",
-      "announceWorkingElsewhere": "正在另一个标签页中回答：{title}。",
+      "announceWorkingElsewhere": "正在另一个会话中回答：{title}。",
       "answeringName": "{product}，正在回答",
       "answeringNameOpen": "{product}，正在回答，已打开",
       "enterpriseName": "{product}，企业版和云版功能",

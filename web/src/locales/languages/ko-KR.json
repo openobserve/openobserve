@@ -37443,7 +37443,7 @@
       "announceFailed": "답변 실패: {title}.",
       "announceNeedsYou": "{product} 확인 필요: {title}.",
       "announceReady": "답변 준비됨: {title}.",
-      "announceWorkingElsewhere": "다른 탭에서 답변 중: {title}.",
+      "announceWorkingElsewhere": "다른 세션에서 답변 중: {title}.",
       "answeringName": "{product}, 답변 중",
       "answeringNameOpen": "{product}, 답변 중, 열림",
       "enterpriseName": "{product}, Enterprise 및 Cloud 기능",

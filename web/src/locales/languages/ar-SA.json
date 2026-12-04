@@ -37443,7 +37443,7 @@
       "announceFailed": "فشلت الإجابة: {title}.",
       "announceNeedsYou": "{product} بحاجة إليك: {title}.",
       "announceReady": "الإجابة جاهزة: {title}.",
-      "announceWorkingElsewhere": "جارٍ الإجابة في علامة تبويب أخرى: {title}.",
+      "announceWorkingElsewhere": "جارٍ الإجابة في جلسة أخرى: {title}.",
       "answeringName": "{product}، قيد الإجابة",
       "answeringNameOpen": "{product}، قيد الإجابة، مفتوح",
       "enterpriseName": "{product}، ميزة في Enterprise وCloud",

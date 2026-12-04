@@ -37443,7 +37443,7 @@
       "announceFailed": "Antwort fehlgeschlagen: {title}.",
       "announceNeedsYou": "{product} benötigt Sie: {title}.",
       "announceReady": "Antwort bereit: {title}.",
-      "announceWorkingElsewhere": "Antwort in einem anderen Tab: {title}.",
+      "announceWorkingElsewhere": "Antwort in einer anderen Sitzung: {title}.",
       "answeringName": "{product}, antwortet",
       "answeringNameOpen": "{product}, antwortet, geöffnet",
       "enterpriseName": "{product}, Enterprise- und Cloud-Funktion",

@@ -37443,7 +37443,7 @@
       "announceFailed": "Antwoord mislukt: {title}.",
       "announceNeedsYou": "{product} heeft je nodig: {title}.",
       "announceReady": "Antwoord gereed: {title}.",
-      "announceWorkingElsewhere": "Bezig met antwoorden in een ander tabblad: {title}.",
+      "announceWorkingElsewhere": "Bezig met antwoorden in een andere sessie: {title}.",
       "answeringName": "{product}, antwoordt",
       "answeringNameOpen": "{product}, antwoordt, open",
       "enterpriseName": "{product}, Enterprise- en Cloud-functie",

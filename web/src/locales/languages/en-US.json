@@ -37448,7 +37448,7 @@
       "announceFailed": "Answer failed: {title}.",
       "announceNeedsYou": "{product} needs you: {title}.",
       "announceReady": "Answer ready: {title}.",
-      "announceWorkingElsewhere": "Answering in another tab: {title}.",
+      "announceWorkingElsewhere": "Answering in another session: {title}.",
       "answeringName": "{product}, answering",
       "answeringNameOpen": "{product}, answering, open",
       "enterpriseName": "{product}, Enterprise and Cloud feature",

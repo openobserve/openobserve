@@ -37438,7 +37438,7 @@
       "announceFailed": "回答失敗：{title}。",
       "announceNeedsYou": "{product} 需要您：{title}。",
       "announceReady": "回答已就緒：{title}。",
-      "announceWorkingElsewhere": "正在另一個分頁中回答：{title}。",
+      "announceWorkingElsewhere": "正在另一個工作階段中回答：{title}。",
       "answeringName": "{product}，回答中",
       "answeringNameOpen": "{product}，回答中，已開啟",
       "enterpriseName": "{product}，企業版與雲端功能",

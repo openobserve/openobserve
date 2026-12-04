@@ -37443,7 +37443,7 @@
       "announceFailed": "Échec de la réponse : {title}.",
       "announceNeedsYou": "{product} a besoin de vous : {title}.",
       "announceReady": "Réponse prête : {title}.",
-      "announceWorkingElsewhere": "Réponse en cours dans un autre onglet : {title}.",
+      "announceWorkingElsewhere": "Réponse en cours dans une autre session : {title}.",
       "answeringName": "{product}, réponse en cours",
       "answeringNameOpen": "{product}, réponse en cours, ouvert",
       "enterpriseName": "{product}, fonctionnalité Enterprise et Cloud",

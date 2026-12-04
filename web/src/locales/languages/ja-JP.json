@@ -37443,7 +37443,7 @@
       "announceFailed": "回答に失敗しました: {title}。",
       "announceNeedsYou": "{product} が対応を求めています: {title}。",
       "announceReady": "回答の準備ができました: {title}。",
-      "announceWorkingElsewhere": "別のタブで回答中: {title}。",
+      "announceWorkingElsewhere": "別のセッションで回答中: {title}。",
       "answeringName": "{product}、回答中",
       "answeringNameOpen": "{product}、回答中、開いています",
       "enterpriseName": "{product}、Enterprise および Cloud の機能",

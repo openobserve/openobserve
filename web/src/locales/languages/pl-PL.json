@@ -37443,7 +37443,7 @@
       "announceFailed": "Nie udało się udzielić odpowiedzi: {title}.",
       "announceNeedsYou": "{product} wymaga Twojej uwagi: {title}.",
       "announceReady": "Odpowiedź gotowa: {title}.",
-      "announceWorkingElsewhere": "Trwa odpowiadanie w innej karcie: {title}.",
+      "announceWorkingElsewhere": "Trwa odpowiadanie w innej sesji: {title}.",
       "answeringName": "{product}, odpowiada",
       "answeringNameOpen": "{product}, odpowiada, otwarty",
       "enterpriseName": "{product}, funkcja Enterprise i Cloud",

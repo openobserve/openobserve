@@ -37443,7 +37443,7 @@
       "announceFailed": "Yanıt başarısız: {title}.",
       "announceNeedsYou": "{product} size ihtiyaç duyuyor: {title}.",
       "announceReady": "Yanıt hazır: {title}.",
-      "announceWorkingElsewhere": "Başka bir sekmede yanıtlanıyor: {title}.",
+      "announceWorkingElsewhere": "Başka bir oturumda yanıtlanıyor: {title}.",
       "answeringName": "{product}, yanıtlıyor",
       "answeringNameOpen": "{product}, yanıtlıyor, açık",
       "enterpriseName": "{product}, Enterprise ve Cloud özelliği",

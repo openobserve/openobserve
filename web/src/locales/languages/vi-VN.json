@@ -37443,7 +37443,7 @@
       "announceFailed": "Câu trả lời thất bại: {title}.",
       "announceNeedsYou": "{product} cần bạn: {title}.",
       "announceReady": "Câu trả lời đã sẵn sàng: {title}.",
-      "announceWorkingElsewhere": "Đang trả lời trong tab khác: {title}.",
+      "announceWorkingElsewhere": "Đang trả lời trong phiên khác: {title}.",
       "answeringName": "{product}, đang trả lời",
       "answeringNameOpen": "{product}, đang trả lời, mở",
       "enterpriseName": "{product}, tính năng Enterprise và Cloud",

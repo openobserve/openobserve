@@ -37441,7 +37441,7 @@
       "announceFailed": "ตอบไม่สำเร็จ: {title}.",
       "announceNeedsYou": "{product} ต้องการคุณ: {title}.",
       "announceReady": "คำตอบพร้อมแล้ว: {title}.",
-      "announceWorkingElsewhere": "กำลังตอบในแท็บอื่น: {title}.",
+      "announceWorkingElsewhere": "กำลังตอบในเซสชันอื่น: {title}.",
       "answeringName": "{product} กำลังตอบ",
       "answeringNameOpen": "{product} กำลังตอบ, เปิดอยู่",
       "enterpriseName": "{product} ฟีเจอร์ Enterprise และ Cloud",

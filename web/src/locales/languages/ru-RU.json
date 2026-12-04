@@ -37443,7 +37443,7 @@
       "announceFailed": "Не удалось получить ответ: {title}.",
       "announceNeedsYou": "{product} требует вашего внимания: {title}.",
       "announceReady": "Ответ готов: {title}.",
-      "announceWorkingElsewhere": "Ответ формируется в другой вкладке: {title}.",
+      "announceWorkingElsewhere": "Ответ формируется в другом сеансе: {title}.",
       "answeringName": "{product}, отвечает",
       "answeringNameOpen": "{product}, отвечает, открыто",
       "enterpriseName": "{product}, функция Enterprise и Cloud",
