@@ -1740,6 +1740,62 @@ describe("AssistantShell history states", () => {
     expect(store.state.shell.placement.kind).toBe("hidden");
   });
 
+  it("minimises the side panel's chat into the tray from Minimise, between the moves and ×", async () => {
+    const { wrapper, store } = setup();
+    const sid = open(store);
+    const tab = document.body.appendChild(document.createElement("button"));
+    tab.setAttribute("data-test", "assistant-minimised-focus");
+    await flushPromises();
+    const controls = wrapper
+      .get('[data-test="assistant-thread-header"]')
+      .findAll("[data-test]")
+      .map((el) => el.attributes("data-test"))
+      .filter((id) => /^assistant-shell-(place-(full|window)|minimise|close)$/.test(id ?? ""));
+    expect(controls).toEqual([
+      "assistant-shell-place-full",
+      "assistant-shell-place-window",
+      "assistant-shell-minimise",
+      "assistant-shell-close",
+    ]);
+    expect(wrapper.get('[data-test="assistant-shell-minimise"]').attributes("aria-label")).toBe(
+      "Minimize to tray",
+    );
+    await wrapper.get('[data-test="assistant-shell-minimise"]').trigger("click");
+    await flushPromises();
+    expect(store.state.shell.placement.kind).toBe("hidden");
+    expect(store.windowOf(sid)?.state).toBe("minimised");
+    expect(store.state.shell.trayOrder).toEqual([sid]);
+    expect(document.activeElement).toBe(tab);
+  });
+
+  it("offers Minimise in the side panel only once its chat has something to keep, never in the sheet", async () => {
+    const empty = setup();
+    const sid = open(empty.store);
+    empty.store.state.sessions[sid].messages.length = 0;
+    await flushPromises();
+    expect(empty.wrapper.find('[data-test="assistant-shell-minimise"]').exists()).toBe(false);
+    empty.wrapper.unmount();
+    const sheet = setup({ sheet: true });
+    open(sheet.store);
+    await flushPromises();
+    expect(sheet.wrapper.find('[data-test="assistant-shell-minimise"]').exists()).toBe(false);
+  });
+
+  it("still minimises a full-page chat and starts the page over", async () => {
+    const { wrapper, store } = setup({ placement: "full" });
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "full_view" },
+    });
+    store.state.sessions[sid].messages.push({ role: "user", content: raw("q") });
+    store.open({ kind: "full" }, { focus: "none" });
+    await flushPromises();
+    await wrapper.get('[data-test="assistant-shell-minimise"]').trigger("click");
+    await flushPromises();
+    expect(store.state.shell.placement.kind).toBe("full");
+    expect(store.state.shell.activeSid).not.toBe(sid);
+    expect(store.windowOf(sid)?.state).toBe("minimised");
+  });
+
   function mountMenus(props: Partial<AssistantShellProps> = {}) {
     fake.current = fakeAssistant();
     const { store } = fake.current;

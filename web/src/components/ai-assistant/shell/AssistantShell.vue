@@ -58,11 +58,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :dock-host="host?.id"
           />
           <AssistantIconButton
-            v-if="fullMinimisable"
+            v-if="minimisable"
             :label="t('assistant.window.minimise')"
             :icon="assistantGlyph.minimise"
             data-test="assistant-shell-minimise"
-            @click="minimiseFull"
+            @click="minimise"
           />
           <slot name="container-actions" />
           <AssistantIconButton
@@ -809,7 +809,7 @@ import { copyToClipboard } from "@/utils/clipboard";
 import { formatCount, formatOrgIsoDay, formatOrgTime } from "@/utils/formatters";
 
 import AssistantModeButtons from "./AssistantModeButtons.vue";
-import { flyIntoTab } from "./minimiseMotion";
+import { flyIntoTab, MINIMISED_TAB_SELECTOR } from "./minimiseMotion";
 import AssistantStatusRegion from "./AssistantStatusRegion.vue";
 import { closeLockedPanel, useLockedPanel, useOpeningMotion } from "./shellHelpers";
 import { leaveFullThreadRoute } from "./useAssistantPlaces";
@@ -968,10 +968,10 @@ const readingWidth = computed(() =>
 // A phone keeps it at the bottom, in thumb reach.
 const centered = computed(() => props.placement === "full" && state.value === "empty");
 // The full page's log scrolls under its composer, so one scrollbar runs the pane's whole height.
-// A full-page chat minimises into the same rail as a window, once it has something to keep.
-const fullMinimisable = computed(
+// A full-page or side-panel chat minimises into the same rail as a window, once it has something to keep.
+const minimisable = computed(
   () =>
-    props.placement === "full" &&
+    (props.placement === "full" || (props.placement === "sidebar" && !props.sheet)) &&
     lgUp.value &&
     state.value === "conversation" &&
     store.state.shell.windows.length < MAX_FLOATING_CHATS,
@@ -1906,18 +1906,21 @@ function newChat(): void {
   trackAssistant("ai_composer_cleared", { reason: "new_chat", undone: false });
 }
 
-// The chat flies into the tab, then the page starts over and the chat it left becomes a minimised window.
-let minimisingFull = false;
-async function minimiseFull(): Promise<void> {
+// The chat flies into the tab and becomes a minimised window; the full page starts over, the side panel closes.
+let minimising = false;
+async function minimise(): Promise<void> {
   const sid = activeSid.value;
-  if (!sid || minimisingFull) return;
-  minimisingFull = true;
+  if (!sid || minimising) return;
+  minimising = true;
   const flight = paneCovers.value ? await flyIntoTab(paneCovers.value) : null;
-  newChat();
+  if (props.placement === "full") newChat();
   if (store.floatChat(sid, { focus: "none" }).ok) store.minimiseWindow(sid, "button");
   await nextTick();
   flight?.release();
-  minimisingFull = false;
+  minimising = false;
+  // The closed panel took the focused button with it, so focus follows the chat into the tray.
+  if (props.placement === "sidebar")
+    document.querySelector<HTMLElement>(MINIMISED_TAB_SELECTOR)?.focus();
 }
 
 // A window's New opens its own window and minimises this one; the primary container's goes through the store's active chat.
