@@ -17,7 +17,6 @@ use ::search::{MultiCachedQueryResponse, QueryDelta};
 use chrono::{TimeZone, Utc};
 use common::utils::http::get_work_group;
 use config::{
-    TIMESTAMP_COL_NAME,
     cluster::LOCAL_NODE,
     get_config,
     meta::{
@@ -57,7 +56,6 @@ use crate::{
     self as SearchService,
     cache::{cacher::check_cache, result_utils::extract_timestamp_range},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    sql::RE_SELECT_FROM,
 };
 
 pub mod cacher;
@@ -565,22 +563,7 @@ pub async fn prepare_cache_response(
     let mut h = config::utils::hash::gxhash::new();
     let hashed_query = h.sum64(&hash_body.join(","));
 
-    let (mut ts_column, is_descending) =
-        cacher::get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, sql.is_complex).unwrap_or_default();
-
-    // `Sql::new` adds `_timestamp` to a plain projection that lacks it, so those hits carry it.
-    let lacks_timestamp = || {
-        RE_SELECT_FROM
-            .captures(&origin_sql)
-            .and_then(|caps| caps.get(1))
-            .is_some_and(|cap| !cap.as_str().contains(TIMESTAMP_COL_NAME))
-    };
-    if !sql.is_complex
-        && (origin_sql.contains('*')
-            || (sql.group_by.is_empty() && sql.order_by.is_empty() && lacks_timestamp()))
-    {
-        ts_column = TIMESTAMP_COL_NAME.to_string();
-    }
+    let (ts_column, is_descending) = cacher::get_ts_col_order_by(&sql).unwrap_or_default();
 
     // #16175: sort, trim and cache checks compare ORDER BY with the column the hits carry
     if sql.histogram_offset.is_some() {
@@ -1303,6 +1286,7 @@ fn deep_copy_response(res: &config::meta::search::Response) -> config::meta::sea
 #[cfg(test)]
 mod tests {
     use arrow_schema::{DataType, Field, Schema};
+    use config::TIMESTAMP_COL_NAME;
 
     use super::*;
 
