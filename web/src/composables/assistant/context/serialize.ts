@@ -162,8 +162,12 @@ export function wireContextOf(
   delete out.organization_identifier;
   const pageOrg = page?.org_id || page?.organization_identifier;
   out.org_id = opts.org || pageOrg || "";
-  if (pageOrg && pageOrg !== out.org_id) delete out.dashboardFolderId;
-  if (!pageOrg || pageOrg !== out.org_id) delete out.activeFolder;
+  const routeOrg = page?.routeQuery?.org_identifier;
+  const differentOrg =
+    (pageOrg && pageOrg !== out.org_id) ||
+    (typeof routeOrg === "string" && routeOrg !== out.org_id);
+  if (differentOrg) delete out.dashboardFolderId;
+  if (!pageOrg || differentOrg) delete out.activeFolder;
   out.currentPage = page?.routeName || page?.currentPage || "";
   const window = opts.window ?? timeWindowOf(page, composer.timeOverride, now);
   // A page with no range sends none, so the agent picks the window from the question.
