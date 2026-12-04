@@ -21,6 +21,21 @@ pub mod match_all_raw;
 pub mod remove_dashboard_placeholder;
 pub mod track_total_hits;
 
+use std::sync::Arc;
+
+use config::meta::search::SearchEventType;
+use datafusion::common::TableReference;
+use hashbrown::HashMap;
+use infra::schema::{SchemaCache, unwrap_stream_settings};
+use proto::cluster_rpc::SearchQuery;
+use sqlparser::ast::{Statement, VisitMut};
+
+use self::{
+    add_o2_id::AddO2IdVisitor, add_timestamp::AddTimestampVisitor,
+    match_all_raw::MatchAllRawVisitor, remove_dashboard_placeholder::RemoveDashboardAllVisitor,
+    track_total_hits::TrackTotalHitsVisitor,
+};
+
 /// Function names that are valid user-facing SQL but appear in NO registry,
 /// because a rewriter desugars them before planning.
 ///
@@ -35,4 +50,39 @@ pub fn rewriter_alias_target(alias: &str) -> Option<&'static str> {
         "match_all_raw" | "match_all_raw_ignore_case" => Some("match_all"),
         _ => None,
     }
+}
+
+/// Turns the user's query into the one that runs, before analysis reads it.
+pub fn rewrite_query(statement: &mut Statement, query: &SearchQuery) {
+    if query.track_total_hits {
+        let _ = statement.visit(&mut TrackTotalHitsVisitor::new());
+    }
+    let _ = statement.visit(&mut RemoveDashboardAllVisitor::new());
+    let _ = statement.visit(&mut MatchAllRawVisitor::new());
+}
+
+/// Selects the columns execution needs from a plain query; runs after analysis so they never
+/// count as columns the user asked for.
+pub fn add_execution_columns(
+    statement: &mut Statement,
+    schemas: &HashMap<TableReference, Arc<SchemaCache>>,
+    search_event_type: &Option<SearchEventType>,
+) {
+    let _ = statement.visit(&mut AddTimestampVisitor::new());
+    if o2_id_is_needed(schemas, search_event_type) {
+        let _ = statement.visit(&mut AddO2IdVisitor::new());
+    }
+}
+
+fn o2_id_is_needed(
+    schemas: &HashMap<TableReference, Arc<SchemaCache>>,
+    search_event_type: &Option<SearchEventType>,
+) -> bool {
+    // avoid automatically adding _o2_id for pipeline queries
+    !matches!(search_event_type, Some(SearchEventType::DerivedStream))
+        && schemas.values().any(|schema| {
+            let stream_setting = unwrap_stream_settings(schema.schema());
+            stream_setting
+                .is_some_and(|setting| setting.store_original_data || setting.index_original_data)
+        })
 }

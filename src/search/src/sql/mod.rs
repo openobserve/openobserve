@@ -33,7 +33,7 @@ use datafusion::{arrow::datatypes::Schema, common::TableReference};
 use hashbrown::{HashMap, HashSet};
 use infra::{
     errors::{Error, ErrorCodes},
-    schema::{SchemaCache, unwrap_stream_settings},
+    schema::SchemaCache,
 };
 use proto::cluster_rpc::SearchQuery;
 use regex::Regex;
@@ -44,11 +44,6 @@ use sqlparser::{
 };
 
 use crate::sql::{
-    rewriter::{
-        add_o2_id::AddO2IdVisitor, add_timestamp::AddTimestampVisitor,
-        match_all_raw::MatchAllRawVisitor, remove_dashboard_placeholder::RemoveDashboardAllVisitor,
-        track_total_hits::TrackTotalHitsVisitor,
-    },
     schema::{generate_schema_fields, generate_select_star_schema, has_original_column},
     visitor::{
         column::ColumnVisitor,
@@ -121,6 +116,12 @@ impl Sql {
         Self::resolve(query, org_id, stream_type, search_event_type, None).await
     }
 
+    /// The request-level rewrite, run once before the cache key and partitions are made: named
+    /// histogram zones are pinned at the request end, which a single partition does not know.
+    pub fn normalize_query(query: &mut config::meta::search::Query) -> Result<(), Error> {
+        histogram::pin_histogram_timezone(&mut query.sql, &mut query.timezone, query.end_time)
+    }
+
     async fn resolve(
         query: &SearchQuery,
         org_id: &str,
@@ -132,6 +133,7 @@ impl Sql {
         let sql = query.sql.clone();
         let offset = query.from as i64;
         let mut limit = query.size as i64;
+        // The one place dashboard `::_o2_custom` values become `str_match`; callers pass raw SQL.
         let sql = replace_o2_custom_patterns(&sql).unwrap_or(sql);
 
         // 1. get table name
@@ -185,21 +187,7 @@ impl Sql {
         let histogram_offset =
             histogram::histogram_offset(&statement, query.timezone.as_deref(), reference_time)?;
 
-        //********************Change the sql start*********************************//
-        // 2. rewrite track_total_hits
-        if query.track_total_hits {
-            let mut trace_total_hits_visitor = TrackTotalHitsVisitor::new();
-            let _ = statement.visit(&mut trace_total_hits_visitor);
-        }
-
-        // 3. rewrite all filter that include DASHBOARD_ALL with true
-        let mut remove_dashboard_all_visitor = RemoveDashboardAllVisitor::new();
-        let _ = statement.visit(&mut remove_dashboard_all_visitor);
-
-        // 4. rewrite match_all_raw and match_all_raw_ignore_case to match_all
-        let mut match_all_raw_visitor = MatchAllRawVisitor::new();
-        let _ = statement.visit(&mut match_all_raw_visitor);
-        //********************Change the sql end*********************************//
+        rewriter::rewrite_query(&mut statement, query);
 
         // 5. get column name, alias, group by, order by
         let mut column_visitor = ColumnVisitor::new(&total_schemas);
@@ -300,17 +288,9 @@ impl Sql {
             })
             .flatten();
 
-        //********************Change the sql start*********************************//
-        // 11. add _timestamp and _o2_id if need
         if !is_complex {
-            let mut add_timestamp_visitor = AddTimestampVisitor::new();
-            let _ = statement.visit(&mut add_timestamp_visitor);
-            if o2_id_is_needed(&used_schemas, &search_event_type) {
-                let mut add_o2_id_visitor = AddO2IdVisitor::new();
-                let _ = statement.visit(&mut add_o2_id_visitor);
-            }
+            rewriter::add_execution_columns(&mut statement, &used_schemas, &search_event_type);
         }
-        //********************Change the sql end************************************//
 
         // 13. replace the Utf8 to Utf8View type
         let final_schemas = finalize_schemas(&used_schemas);
@@ -410,19 +390,6 @@ fn is_read_only_sql_statement(statement: &Statement) -> bool {
         Statement::Explain { statement, .. } => is_read_only_sql_statement(statement),
         _ => false,
     }
-}
-
-fn o2_id_is_needed(
-    schemas: &HashMap<TableReference, Arc<SchemaCache>>,
-    search_event_type: &Option<SearchEventType>,
-) -> bool {
-    // avoid automatically adding _o2_id for pipeline queries
-    !matches!(search_event_type, Some(SearchEventType::DerivedStream))
-        && schemas.values().any(|schema| {
-            let stream_setting = unwrap_stream_settings(schema.schema());
-            stream_setting
-                .is_some_and(|setting| setting.store_original_data || setting.index_original_data)
-        })
 }
 
 fn finalize_schemas(
@@ -535,6 +502,20 @@ mod tests {
                 "should reject: {sql}"
             );
         }
+    }
+
+    #[test]
+    fn normalize_query_pins_named_histogram_zones_at_the_request_end() {
+        let mut query = config::meta::search::Query {
+            sql: "SELECT histogram(_timestamp, '1 hour', 'Asia/Kolkata') AS ts FROM t GROUP BY ts"
+                .to_string(),
+            timezone: Some("Asia/Kolkata".to_string()),
+            end_time: 1_735_689_600_000_000,
+            ..Default::default()
+        };
+        Sql::normalize_query(&mut query).unwrap();
+        assert!(query.sql.contains("'+05:30'"), "{}", query.sql);
+        assert_eq!(query.timezone.as_deref(), Some("+05:30"));
     }
 
     #[test]
