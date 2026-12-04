@@ -32446,6 +32446,8 @@
       "loadFailed": "사용자를 불러오지 못했습니다",
       "noStream": "아직 LLM 트레이스가 없습니다",
       "noStreamHint": "LLM 앱에서 이 조직으로 트레이스를 보내면 여기에서 해당 사용자를 볼 수 있습니다.",
+      "noLlmSpans": "이 기간에 {stream}에 LLM 스팬이 없습니다",
+      "noLlmSpansHint": "사용자를 보려면 더 긴 기간이나 다른 스트림을 선택하세요.",
       "sessionsNoTenant": "세션에는 테넌트 필터가 없습니다. 이 사용자의 모든 세션을 나열합니다."
     }
   },

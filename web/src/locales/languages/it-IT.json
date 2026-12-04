@@ -32446,6 +32446,8 @@
       "loadFailed": "Impossibile caricare gli utenti",
       "noStream": "Ancora nessuna traccia LLM",
       "noStreamHint": "Invia tracce da un'app LLM a questa organizzazione per visualizzarne qui gli utenti.",
+      "noLlmSpans": "Nessuno span LLM in {stream} in questo intervallo di tempo",
+      "noLlmSpansHint": "Scegli un intervallo di tempo più lungo o un altro stream per visualizzarne gli utenti.",
       "sessionsNoTenant": "La vista Sessioni non ha un filtro tenant: elenca tutte le sessioni di questo utente."
     }
   },
