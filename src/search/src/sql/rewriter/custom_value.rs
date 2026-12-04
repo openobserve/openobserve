@@ -179,6 +179,38 @@ mod tests {
     }
 
     #[test]
+    fn comparisons_nested_in_other_expressions_are_rewritten() {
+        for (sql, expected) in [
+            (
+                "SELECT * FROM t WHERE NOT (a = 'x::_o2_custom')",
+                "SELECT * FROM t WHERE NOT (str_match(a, 'x'))",
+            ),
+            (
+                "SELECT * FROM t WHERE (a = 'x::_o2_custom') BETWEEN false AND true",
+                "SELECT * FROM t WHERE (str_match(a, 'x')) BETWEEN false AND true",
+            ),
+            (
+                "SELECT * FROM t WHERE CASE WHEN a = 'x::_o2_custom' THEN true ELSE false END",
+                "SELECT * FROM t WHERE CASE WHEN str_match(a, 'x') THEN true ELSE false END",
+            ),
+            (
+                "SELECT * FROM t WHERE coalesce(a IN ('x::_o2_custom'), false)",
+                "SELECT * FROM t WHERE coalesce(str_match(a, 'x'), false)",
+            ),
+            (
+                "SELECT * FROM t WHERE CAST(a = 'x::_o2_custom' AS BOOLEAN)",
+                "SELECT * FROM t WHERE CAST(str_match(a, 'x') AS BOOLEAN)",
+            ),
+            (
+                "SELECT * FROM t WHERE (a = 'x::_o2_custom') IS NOT NULL",
+                "SELECT * FROM t WHERE (str_match(a, 'x')) IS NOT NULL",
+            ),
+        ] {
+            assert_eq!(rewrite(sql), expected, "{sql}");
+        }
+    }
+
+    #[test]
     fn other_comparisons_keep_the_literal() {
         for sql in [
             "SELECT * FROM users WHERE username IN ('admin::_o2_custom', 'user::_o2_custom')",
