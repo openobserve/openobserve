@@ -200,6 +200,7 @@ pub async fn extract_patterns(
                 audit_ctx, // audit_ctx - now populated for auditing
                 false,     // is_multi_stream_search
                 true,      // extract_patterns = TRUE
+                false,     // skip_max_query_range
             )
             .await;
         });
