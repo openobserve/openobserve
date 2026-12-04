@@ -4296,7 +4296,9 @@
       "body": "我們已將 6 位數驗證碼寄送至 {email}。請輸入驗證碼以確認您的電子郵件並完成註冊。",
       "footnote": "沒收到電子郵件？請檢查垃圾郵件資料夾，或傳送新的驗證碼。",
       "successTitle": "電子郵件已確認",
-      "successBody": "繼續並再次登入以完成註冊。"
+      "successBody": "繼續並再次登入以完成註冊。",
+      "pausedTitle": "我們無法傳送您的驗證碼",
+      "pausedBody": "我們剛剛無法將註冊驗證碼寄送至 {email}。請在幾分鐘後重新登入以取得驗證碼。"
     },
     "openObserveLogoAlt": "OpenObserve 標誌",
     "getStartedBannerMessage": "立即試用 OpenObserve，獲得更有效率且高效能的可觀測性。",

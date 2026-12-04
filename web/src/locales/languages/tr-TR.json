@@ -4296,7 +4296,9 @@
       "body": "{email} adresine 6 haneli bir kod gönderdik. E-postanızı onaylayıp kaydı tamamlamak için kodu girin.",
       "footnote": "E-posta gelmedi mi? Spam klasörünüzü kontrol edin veya yeni bir kod gönderin.",
       "successTitle": "E-posta onaylandı",
-      "successBody": "Devam edin ve kaydı tamamlamak için bir kez daha oturum açın."
+      "successBody": "Devam edin ve kaydı tamamlamak için bir kez daha oturum açın.",
+      "pausedTitle": "Kodunuzu gönderemedik",
+      "pausedBody": "Şu anda {email} adresine kayıt kodu e-postası gönderemedik. Kod almak için birkaç dakika sonra tekrar oturum açın."
     },
     "openObserveLogoAlt": "OpenObserve Logosu",
     "getStartedBannerMessage": "Daha verimli ve performanslı gözlemlenebilirlik için bugün OpenObserve'i deneyin.",
