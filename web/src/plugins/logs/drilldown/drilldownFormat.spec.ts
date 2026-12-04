@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
-import { formatValue } from "./drilldownFormat";
+import { formatValue, formatSideCount } from "./drilldownFormat";
 
 describe("formatValue", () => {
   it("reads epoch values of every resolution as the same date-time in the given timezone", () => {
@@ -30,5 +30,24 @@ describe("formatValue", () => {
     expect(formatValue(2270, "us")).toBe("2.27ms");
     expect(formatValue(null, "epoch_us")).toBe("—");
     expect(formatValue(1500)).toBe("1.5K");
+  });
+});
+
+describe("formatSideCount", () => {
+  it("gives an exact count as counted", () => {
+    expect(formatSideCount(1976190, 0.714, 2768000, false)).toBe("1,976,190");
+  });
+
+  it("derives an exact count from the share when only the share is known", () => {
+    expect(formatSideCount(null, 0.25, 4000, false)).toBe("1,000");
+  });
+
+  it("gives no count for a sampled share", () => {
+    expect(formatSideCount(158, 0.079, 6852, true)).toBeNull();
+  });
+
+  it("gives no count without a total or a share", () => {
+    expect(formatSideCount(null, 0.5, null, false)).toBeNull();
+    expect(formatSideCount(null, null, 100, true)).toBeNull();
   });
 });

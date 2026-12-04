@@ -15,7 +15,7 @@
 
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { timestampToTimezoneDate } from "@/utils/timezone";
-import { formatBytes, formatTimeWithSuffix } from "@/utils/formatters";
+import { addCommasToNumber, formatBytes, formatTimeWithSuffix } from "@/utils/formatters";
 import type {
   DrillDownCustomSelection,
   DrillDownDurationUnit,
@@ -146,3 +146,15 @@ export const isValueSelection = (
   selection: DrillDownCustomSelection | null | undefined,
 ): selection is DrillDownValueSelection =>
   !!selection && (selection as Partial<DrillDownValueSelection>).kind === "value";
+
+/** A side's exact row count for one bar; null for sampled shares, whose counts would only be guesses. */
+export const formatSideCount = (
+  exact: number | null,
+  share: number | null,
+  total: number | null,
+  estimated: boolean,
+): string | null => {
+  if (estimated) return null;
+  if (exact !== null) return addCommasToNumber(exact);
+  return share === null || total === null ? null : addCommasToNumber(Math.round(share * total));
+};

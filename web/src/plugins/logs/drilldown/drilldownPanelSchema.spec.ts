@@ -37,11 +37,15 @@ type Position = (
   size: { contentSize: [number, number]; viewSize: [number, number] },
 ) => [number, number];
 
-const tooltipOf = (type: "h-bar" | "bar") => {
+const tooltipOf = (
+  type: "h-bar" | "bar",
+  counts?: { baseline: (string | null)[]; selection: (string | null)[] },
+) => {
   const schema = sidesPanelSchema({
     id: "p",
     type,
     comparing: true,
+    counts,
     formatShare: (percent) => `${percent}%`,
     sides: { baseline: "B", selection: "S", baselineColor: "#00f", selectionColor: "#0f0" },
   });
@@ -83,6 +87,22 @@ describe("drill down tooltip", () => {
     expect(tag.getAttribute(TOOLTIP_PANEL_ATTR)).toBe("p");
     expect(tag.getAttribute(TOOLTIP_INDEX_ATTR)).toBe("3");
     expect(tag.textContent).toContain("<a>");
+  });
+
+  it("follows each side's share with that side's count for the hovered category", () => {
+    const html = tooltipOf("h-bar", { baseline: ["10", "20"], selection: ["1", null] }).formatter([
+      { name: "x", seriesName: "B", value: 4, dataIndex: 1, marker: "" },
+      { name: "x", seriesName: "S", value: 2, dataIndex: 1, marker: "" },
+    ]);
+    expect(html).toContain("B: <b>4%</b> (20)");
+    expect(html).toContain("S: <b>2%</b><");
+  });
+
+  it("shows shares alone when no counts are given", () => {
+    const html = tooltipOf("h-bar").formatter([
+      { name: "x", seriesName: "S", value: 2, dataIndex: 0, marker: "" },
+    ]);
+    expect(html).not.toContain("(");
   });
 
   it("labels the axis pointer with the crosshair colour the dashboards use", () => {

@@ -301,6 +301,7 @@ import {
   formatValue,
   pairLabel,
   shareLabel,
+  formatSideCount,
 } from "./drilldownFormat";
 import { PATTERNS_FIELD } from "./drilldownScoring";
 import { BIN_COUNT } from "./drilldownSql";
@@ -329,6 +330,10 @@ const props = defineProps<{
   notes?: I18nText[];
   /** Stopped by Cancel query: a bins request is held, so the panel keeps its placeholder rather than reading as empty. */
   paused?: boolean;
+  /** Each side's row total, so a tooltip can give a share's count. */
+  sideTotals?: { selection: number | null; baseline: number | null };
+  /** Shares come from a thinned sample, so the tooltip shows no count. */
+  estimatedCounts?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -727,6 +732,32 @@ const numericRows = (bins: DrillDownBin[]): SideRow[] => {
   });
 };
 
+interface SideCounts {
+  baseline: (string | null)[];
+  selection: (string | null)[];
+}
+
+// Patterns are counted by the server over its own sample, so like traces they get no count.
+const countText = (exact: number | null, share: number | null, total: number | null) =>
+  formatSideCount(exact, share, total, !!props.estimatedCounts || isPatterns.value);
+
+const sideCounts = computed<SideCounts>(() => {
+  const totals = props.sideTotals ?? { selection: null, baseline: null };
+  const pairs: [number | null, number | null, number | null, number | null][] =
+    props.row.kind === "numeric"
+      ? props.row.bins.map((bin) => [null, bin.selectionShare, null, bin.baselineShare])
+      : visibleValues.value.map((value) => [
+          value.selectionCount,
+          value.selectionShare,
+          value.baselineCount,
+          value.baselineShare,
+        ]);
+  return {
+    selection: pairs.map(([exact, share]) => countText(exact, share, totals.selection)),
+    baseline: pairs.map(([, , exact, share]) => countText(exact, share, totals.baseline)),
+  };
+});
+
 const sideRows = computed<SideRow[]>(() =>
   props.row.kind === "numeric"
     ? numericRows(props.row.bins)
@@ -749,6 +780,7 @@ const panelSchema = computed(() => {
       props.row.kind === "numeric" && props.row.bins.length >= BIN_COUNT ? undefined : HBAR_WIDTH,
     hideTooltip: pointMenuOpen.value,
     labels: sideRows.value.map((row) => row.label),
+    counts: sideCounts.value,
     sides: {
       baseline: t("drillDown.baseline"),
       selection: t("drillDown.selection"),

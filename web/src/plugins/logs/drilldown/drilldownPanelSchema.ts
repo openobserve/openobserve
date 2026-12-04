@@ -63,6 +63,8 @@ interface SchemaOptions {
   formatShare?: (percent: number) => string;
   /** Category labels a horizontal chart writes beside its bars. */
   labels?: string[];
+  /** Each side's row count per category, already formatted; null where it is unknown. */
+  counts?: { baseline: (string | null)[]; selection: (string | null)[] };
 }
 
 /** Widest rendered label: the longest string is not the widest ("UNSET" vs "ERROR"), so each one is measured. */
@@ -89,15 +91,28 @@ interface TooltipParam {
 export const TOOLTIP_PANEL_ATTR = "data-drilldown-tip";
 export const TOOLTIP_INDEX_ATTR = "data-drilldown-tip-index";
 
-// Category in full (an axis label may be cut), then each side's share.
-const shareTooltip = (params: unknown, fmt: (percent: number) => string, id: string): string => {
+const countOf = (options: SchemaOptions, item: TooltipParam): string | null => {
+  const index = item.dataIndex ?? -1;
+  if (item.seriesName === options.sides.selection) return options.counts?.selection[index] ?? null;
+  if (item.seriesName === options.sides.baseline) return options.counts?.baseline[index] ?? null;
+  return null;
+};
+
+// Category in full (an axis label may be cut), then each side's share and its row count.
+const shareTooltip = (
+  params: unknown,
+  fmt: (percent: number) => string,
+  options: SchemaOptions,
+): string => {
+  const id = options.id;
   const list = (Array.isArray(params) ? params : [params]) as TooltipParam[];
   const lines = list
     .filter((item) => typeof item?.value === "number")
-    .map(
-      (item) =>
-        `${item.marker ?? ""} ${escapeHtml(item.seriesName ?? "")}: <b>${fmt(item.value as number)}</b>`,
-    );
+    .map((item) => {
+      const count = countOf(options, item);
+      const suffix = count === null ? "" : ` (${escapeHtml(count)})`;
+      return `${item.marker ?? ""} ${escapeHtml(item.seriesName ?? "")}: <b>${fmt(item.value as number)}</b>${suffix}`;
+    });
   const body = [escapeHtml(list[0]?.name ?? ""), ...lines].join("<br/>");
   const index = list[0]?.dataIndex ?? -1;
   return `<div ${TOOLTIP_PANEL_ATTR}="${escapeHtml(id)}" ${TOOLTIP_INDEX_ATTR}="${index}">${body}</div>`;
@@ -151,7 +166,7 @@ const customChartOptions = (options: SchemaOptions) => {
     const label = (value: unknown) => (typeof value === "number" ? fmt(value) : String(value));
     custom.tooltip = {
       ...custom.tooltip,
-      formatter: (params: unknown) => shareTooltip(params, fmt, options.id),
+      formatter: (params: unknown) => shareTooltip(params, fmt, options),
       position: stickyTooltipPosition(options.type === "h-bar"),
       axisPointer: {
         type: "shadow",
