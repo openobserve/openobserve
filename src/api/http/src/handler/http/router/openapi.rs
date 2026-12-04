@@ -1450,6 +1450,18 @@ pub struct ApiDoc;
     openobserve_api_management::request::ai::capabilities::get_capabilities,
     openobserve_api_management::request::ai::capabilities::test_capabilities,
     openobserve_api_management::request::ai::events::events,
+    crate::handler::http::request::mcp_oauth::admin::list_my_grants,
+    crate::handler::http::request::mcp_oauth::admin::revoke_my_grant,
+    crate::handler::http::request::mcp_oauth::admin::narrow_my_grant,
+    crate::handler::http::request::mcp_oauth::admin::list_grants,
+    crate::handler::http::request::mcp_oauth::admin::revoke_all_grants,
+    crate::handler::http::request::mcp_oauth::admin::revoke_grant,
+    crate::handler::http::request::mcp_oauth::admin::narrow_grant,
+    crate::handler::http::request::mcp_oauth::admin::revoke_user_grants,
+    crate::handler::http::request::mcp_oauth::admin::get_policy,
+    crate::handler::http::request::mcp_oauth::admin::put_policy,
+    crate::handler::http::request::mcp_oauth::admin::get_blocked_domains,
+    crate::handler::http::request::mcp_oauth::admin::put_blocked_domains,
     openobserve_api_management::request::ai::chat::cancel,
     openobserve_api_management::request::ai::chat::steer,
     openobserve_api_management::request::ai::chat::chat,
@@ -2637,7 +2649,7 @@ mod tests {
     }
 
     fn enabled(operation: &serde_json::Value) -> bool {
-        operation["x-o2-mcp"]["enabled"] != false
+        operation["x-o2-mcp"]["enabled"] == true
     }
 
     #[test]
@@ -3442,6 +3454,14 @@ mod tests {
                 );
             }
         }
+        // A POST is not destructive by method; revoking disconnects the token's collectors.
+        let revoke_path = "/api/{org_id}/fleet/tokens/{id}/revoke";
+        let revoke = &spec["paths"][revoke_path]["post"]["x-o2-mcp"];
+        let extension = serde_json::from_value::<McpExtension>(revoke.clone()).ok();
+        assert!(
+            ToolClass::of("post", revoke_path, extension.as_ref()).destructive,
+            "{revoke}"
+        );
         for (path, method) in [
             ("/api/{org_id}/fleet/rollouts", "post"),
             ("/api/{org_id}/fleet/rollouts/{id}", "patch"),

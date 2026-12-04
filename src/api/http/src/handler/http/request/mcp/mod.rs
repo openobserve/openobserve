@@ -20,8 +20,12 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::Response,
 };
+use common::meta::http::HttpResponse as MetaHttpResponse;
 use futures_util::StreamExt;
 use openobserve_api_common::auth::delegation::DelegatedCaller;
+#[cfg(feature = "enterprise")]
+use openobserve_core::mcp_oauth::o2_oauth_on;
+use openobserve_core::mcp_oauth::{ACCESS_READ, McpCaller, ServiceAccountCaller, may_write_tools};
 use openobserve_mcp::{
     MCP_PROTOCOL_VERSION_MODERN, MCP_SUPPORTED_PROTOCOL_VERSIONS, MCPRequest, ToolAccess,
     decode_mcp_header_value, handle_mcp_request, handle_mcp_request_stream,
@@ -45,11 +49,47 @@ const JSONRPC_UNSUPPORTED_PROTOCOL_VERSION: i32 = -32022;
 const JSONRPC_METHOD_NOT_FOUND: i32 = -32601;
 const JSONRPC_INVALID_REQUEST: i32 = -32600;
 
-/// A run token reads only, whatever the agent in front of the server lets through.
-fn tool_access(caller: Option<&Extension<DelegatedCaller>>) -> ToolAccess {
-    match caller {
-        Some(Extension(caller)) if caller.is_autoresolve_run() => ToolAccess::ReadOnly,
-        _ => ToolAccess::Any,
+/// Who calls `/mcp`, before any permission is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Caller {
+    Grant,
+    /// An OAuth grant or token the person made read-only.
+    ReadOnlyGrant,
+    Run,
+    Member,
+}
+
+/// The tools `/mcp` lets this request reach; only a person's permission is read, once.
+async fn tool_access(
+    org_id: &str,
+    headers: &HeaderMap,
+    grant: Option<&Extension<McpCaller>>,
+    run: Option<&Extension<DelegatedCaller>>,
+) -> ToolAccess {
+    let caller = match (grant, run) {
+        (Some(Extension(grant)), _) if grant.access == ACCESS_READ => Caller::ReadOnlyGrant,
+        (Some(_), _) => Caller::Grant,
+        (None, Some(Extension(caller))) if caller.is_autoresolve_run() => Caller::Run,
+        _ => Caller::Member,
+    };
+    let may_write = match caller {
+        Caller::Member | Caller::Grant => {
+            let user_id = headers.get("user_id").and_then(|v| v.to_str().ok());
+            may_write_tools(org_id, user_id.unwrap_or_default()).await
+        }
+        Caller::Run | Caller::ReadOnlyGrant => None,
+    };
+    access_for(caller, may_write)
+}
+
+/// A run token reads only, whatever the agent in front lets through; a person writes only with
+/// MCP `PUT`, through an OAuth grant too, and an unread permission is none.
+fn access_for(caller: Caller, may_write: Option<bool>) -> ToolAccess {
+    match (caller, may_write) {
+        (Caller::Run, _) => ToolAccess::ReadOnly,
+        (Caller::ReadOnlyGrant, _) => ToolAccess::GrantReadOnly,
+        (Caller::Member | Caller::Grant, Some(true)) => ToolAccess::Any,
+        (Caller::Member | Caller::Grant, Some(false) | None) => ToolAccess::RoleReadOnly,
     }
 }
 
@@ -254,6 +294,17 @@ fn validate_mcp_headers(headers: &HeaderMap, request: &MCPRequest) -> Option<Res
     None
 }
 
+/// The 403 for a browser page whose origin CORS doesn't allow, sent before any auth work.
+pub(crate) fn refused_web_origin() -> Response {
+    jsonrpc_error_response(
+        StatusCode::FORBIDDEN,
+        None,
+        JSONRPC_INVALID_REQUEST,
+        "Origin not allowed".to_string(),
+        None,
+    )
+}
+
 /// Handler for MCP POST requests (single request/response)
 ///
 /// Dual-era (MCP 2025-11-25 + 2026-07-28) Streamable HTTP transport:
@@ -290,11 +341,53 @@ fn validate_mcp_headers(headers: &HeaderMap, request: &MCPRequest) -> Option<Res
 )]
 pub async fn handle_mcp_post(
     Path(org_id): Path<String>,
+    caller: Option<Extension<McpCaller>>,
     headers: HeaderMap,
-    caller: Option<Extension<DelegatedCaller>>,
+    run: Option<Extension<DelegatedCaller>>,
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] service_account: Option<
+        Extension<ServiceAccountCaller>,
+    >,
     Json(mcp_request): Json<MCPRequest>,
 ) -> Response {
-    let access = tool_access(caller.as_ref());
+    let access = tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await;
+    #[cfg(feature = "enterprise")]
+    let audited = called_tool(&mcp_request).and_then(|tool| {
+        use openobserve_core::mcp_oauth::audit;
+        match (&caller, &service_account) {
+            (Some(Extension(caller)), _) => Some(audit::tool_call(
+                &tool,
+                &caller.grant_key,
+                &caller.client_id,
+            )),
+            (None, Some(Extension(account))) => {
+                Some(audit::service_account_tool_call(&tool, &account.email))
+            }
+            (None, None) => None,
+        }
+    });
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_mut))]
+    let mut response = answer_mcp_post(&org_id, &headers, mcp_request, access, run.as_ref()).await;
+    #[cfg(feature = "enterprise")]
+    if let Some(target) = audited {
+        response
+            .extensions_mut()
+            .insert(o2_enterprise::enterprise::common::auditor::AuditTarget {
+                fleet_id: None,
+                target,
+            });
+    }
+    response
+}
+
+/// Every answer to a POST, a notification's 202 included, so the caller attaches its audit
+/// target to whichever one it gets.
+async fn answer_mcp_post(
+    org_id: &str,
+    headers: &HeaderMap,
+    mcp_request: MCPRequest,
+    access: ToolAccess,
+    run: Option<&Extension<DelegatedCaller>>,
+) -> Response {
     // Extract auth token from Authorization header
     let auth_token = headers
         .get(header::AUTHORIZATION)
@@ -303,18 +396,16 @@ pub async fn handle_mcp_post(
 
     // Validate protocol version and (for 2026-07-28 requests) the mirrored
     // request metadata headers before doing any work.
-    if let Some(error_response) = validate_mcp_headers(&headers, &mcp_request) {
+    if let Some(error_response) = validate_mcp_headers(headers, &mcp_request) {
         return error_response;
     }
     let modern = mcp_request.is_modern();
     // o2-ai's session header marks the assistant's calls, whose changes go to the action ledger.
-    let origin = match Origin::checked(&headers) {
+    let origin = match Origin::checked(headers) {
         Ok(origin) => origin,
         Err(problem) => return refused_origin(mcp_request.id.as_ref(), problem),
     };
-    if let Some(refusal) =
-        refused_when_off(&org_id, origin.as_ref(), caller.as_ref(), &mcp_request).await
-    {
+    if let Some(refusal) = refused_when_off(org_id, origin.as_ref(), run, &mcp_request).await {
         return refusal;
     }
 
@@ -322,7 +413,7 @@ pub async fn handle_mcp_post(
     // Process the notification but return 202.
     if mcp_request.id.is_none() && mcp_request.method != "initialize" {
         // Fire-and-forget: process notification asynchronously, don't wait
-        let _ = handle_mcp_request(&org_id, mcp_request, auth_token, origin.as_ref(), access).await;
+        let _ = handle_mcp_request(org_id, mcp_request, auth_token, origin.as_ref(), access).await;
         return Response::builder()
             .status(StatusCode::ACCEPTED)
             .body(Body::empty())
@@ -339,16 +430,9 @@ pub async fn handle_mcp_post(
     let wants_sse = accept_header.contains("text/event-stream");
 
     let response =
-        match handle_mcp_request(&org_id, mcp_request, auth_token, origin.as_ref(), access).await {
+        match handle_mcp_request(org_id, mcp_request, auth_token, origin.as_ref(), access).await {
             Ok(r) => r,
-            Err(e) => {
-                log::error!("MCP handle_mcp_request error: {e}");
-                return Response::builder()
-                    .status(StatusCode::INTERNAL_SERVER_ERROR)
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(format!("{{\"error\": \"MCP error: {}\"}}", e)))
-                    .unwrap();
-            }
+            Err(e) => return mcp_failure(e),
         };
 
     // Per 2026-07-28, some JSON-RPC errors carry a non-200 HTTP status so
@@ -379,6 +463,30 @@ pub async fn handle_mcp_post(
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(serde_json::to_string(&response).unwrap()))
             .unwrap()
+    }
+}
+
+/// The cause goes to the log; the caller sees only the app's generic 500 body.
+fn mcp_failure(e: impl std::fmt::Display) -> Response {
+    log::error!("[MCP] request failed: {e}");
+    MetaHttpResponse::internal_error("MCP request failed")
+}
+
+/// The API tool a `tools/call` runs, through `tools_call` or by a pinned tool's own name.
+#[cfg(feature = "enterprise")]
+fn called_tool(request: &MCPRequest) -> Option<String> {
+    if request.method != "tools/call" {
+        return None;
+    }
+    match request.params.get("name")?.as_str()? {
+        "tool_search" => None,
+        "tools_call" => request
+            .params
+            .get("arguments")?
+            .get("tool")?
+            .as_str()
+            .map(str::to_string),
+        name => Some(name.to_string()),
     }
 }
 
@@ -438,10 +546,12 @@ pub async fn handle_mcp_delete(Path(_org_id): Path<String>) -> Response {
 )]
 pub async fn handle_mcp_get(
     Path(org_id): Path<String>,
+    caller: Option<Extension<McpCaller>>,
     headers: HeaderMap,
-    caller: Option<Extension<DelegatedCaller>>,
+    run: Option<Extension<DelegatedCaller>>,
     body: Bytes,
 ) -> Response {
+    let access = tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await;
     // Extract auth token from Authorization header
     let auth_token = headers
         .get(header::AUTHORIZATION)
@@ -497,23 +607,16 @@ pub async fn handle_mcp_get(
         Err(problem) => return refused_origin(mcp_request.id.as_ref(), problem),
     };
     if let Some(refusal) =
-        refused_when_off(&org_id, origin.as_ref(), caller.as_ref(), &mcp_request).await
+        refused_when_off(&org_id, origin.as_ref(), run.as_ref(), &mcp_request).await
     {
         return refusal;
     }
-    let access = tool_access(caller.as_ref());
     let stream =
         match handle_mcp_request_stream(&org_id, mcp_request, auth_token, origin.as_ref(), access)
             .await
         {
             Ok(s) => s,
-            Err(e) => {
-                return Response::builder()
-                    .status(StatusCode::INTERNAL_SERVER_ERROR)
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(format!("{{\"error\": \"MCP error: {}\"}}", e)))
-                    .unwrap();
-            }
+            Err(e) => return mcp_failure(e),
         };
 
     let body_stream = stream.map(|result| result.map_err(|e| std::io::Error::other(e.to_string())));
@@ -551,8 +654,14 @@ pub async fn oauth_authorization_server_metadata() -> Response {
         return oauth_discovery_unavailable();
     }
 
-    let dex_config = o2_dex::config::get_config();
-    let metadata = OAuthServerMetadata::build(&dex_config.dex_url);
+    let metadata = if o2_oauth_on() {
+        match openobserve_core::mcp_oauth::keys::o2_issuer() {
+            Some(issuer) => OAuthServerMetadata::build_o2(&issuer),
+            None => return oauth_discovery_unavailable(),
+        }
+    } else {
+        OAuthServerMetadata::build(&o2_dex::config::get_config().dex_url)
+    };
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")
@@ -594,7 +703,7 @@ pub async fn oauth_authorization_server_metadata() -> Response {
 /// Mirrors the UI's `sso_enabled`, so discovery never advertises OAuth the UI hides.
 #[cfg(feature = "enterprise")]
 async fn oauth_discovery_available() -> bool {
-    oauth_discovery_open(o2_dex::config::get_config().dex_enabled).await
+    oauth_discovery_open(o2_dex::config::get_config().dex_enabled || o2_oauth_on()).await
 }
 
 #[cfg(feature = "enterprise")]
@@ -658,9 +767,18 @@ pub async fn oauth_protected_resource_metadata(Path(resource_path): Path<String>
         return oauth_discovery_unavailable();
     }
 
-    let dex_config = o2_dex::config::get_config();
     let cfg = config::get_config();
-    let o2_base = format!("{}{}", cfg.common.web_url, cfg.common.base_uri);
+    let o2_issuer = if o2_oauth_on() {
+        match openobserve_core::mcp_oauth::keys::o2_issuer() {
+            Some(issuer) => Some(issuer),
+            None => return oauth_discovery_unavailable(),
+        }
+    } else {
+        None
+    };
+    let o2_base = o2_issuer
+        .clone()
+        .unwrap_or_else(|| format!("{}{}", cfg.common.web_url, cfg.common.base_uri));
     let o2_base = o2_base.trim_end_matches('/');
 
     // `resource_path` is the RFC 9728 §3.1 suffix and is fully caller-controlled.
@@ -685,9 +803,12 @@ pub async fn oauth_protected_resource_metadata(Path(resource_path): Path<String>
         }
     };
 
-    let auth_server = dex_config.dex_url.clone();
-
-    let metadata = OAuthProtectedResourceMetadata::build(&resource, &auth_server);
+    let metadata = match &o2_issuer {
+        Some(issuer) => OAuthProtectedResourceMetadata::build_o2(&resource, issuer),
+        None => {
+            OAuthProtectedResourceMetadata::build(&resource, &o2_dex::config::get_config().dex_url)
+        }
+    };
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")
@@ -801,6 +922,15 @@ mod tests {
         );
     }
 
+    /// The tool registry is set once per process, and several tests here need it.
+    fn init_tools() {
+        static INIT: std::sync::Once = std::sync::Once::new();
+        INIT.call_once(|| {
+            let api = crate::handler::http::router::openapi::ApiDoc::openapi();
+            openobserve_mcp::tools::init_mcp_tools(&api).unwrap();
+        });
+    }
+
     fn ping_request() -> MCPRequest {
         MCPRequest {
             jsonrpc: "2.0".to_string(),
@@ -842,7 +972,9 @@ mod tests {
     async fn post_ping_is_available() {
         let response = handle_mcp_post(
             Path("default".to_string()),
+            None,
             HeaderMap::new(),
+            None,
             None,
             Json(ping_request()),
         )
@@ -858,13 +990,23 @@ mod tests {
 
         let response = handle_mcp_post(
             Path("default".to_string()),
+            None,
             headers,
+            None,
             None,
             Json(ping_request()),
         )
         .await;
 
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        // A failure inside MCP answers the app's generic 500; its cause stays in the log.
+        let failed = mcp_failure(anyhow::anyhow!("pool timed out at 10.0.0.7"));
+        assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = axum::body::to_bytes(failed.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body, json!({"code": 500, "message": "MCP request failed"}));
     }
 
     #[tokio::test]
@@ -874,7 +1016,9 @@ mod tests {
 
         let response = handle_mcp_post(
             Path("default".to_string()),
+            None,
             headers,
+            None,
             None,
             Json(ping_request()),
         )
@@ -887,7 +1031,9 @@ mod tests {
     async fn modern_server_discover_is_available() {
         let response = handle_mcp_post(
             Path("default".to_string()),
+            None,
             modern_headers("server/discover", None),
+            None,
             None,
             Json(modern_request("server/discover", None)),
         )
@@ -900,7 +1046,9 @@ mod tests {
     async fn modern_request_without_version_header_is_rejected() {
         let response = handle_mcp_post(
             Path("default".to_string()),
+            None,
             HeaderMap::new(),
+            None,
             None,
             Json(modern_request("server/discover", None)),
         )
@@ -916,7 +1064,9 @@ mod tests {
 
         let response = handle_mcp_post(
             Path("default".to_string()),
+            None,
             headers,
+            None,
             None,
             Json(modern_request("server/discover", None)),
         )
@@ -929,7 +1079,9 @@ mod tests {
     async fn modern_tools_call_with_mismatched_name_header_is_rejected() {
         let response = handle_mcp_post(
             Path("default".to_string()),
+            None,
             modern_headers("tools/call", Some("other_tool")),
+            None,
             None,
             Json(modern_request("tools/call", Some("tool_search"))),
         )
@@ -945,7 +1097,9 @@ mod tests {
 
         let response = handle_mcp_post(
             Path("default".to_string()),
+            None,
             headers,
+            None,
             None,
             Json(modern_request("server/discover", None)),
         )
@@ -958,7 +1112,9 @@ mod tests {
     async fn modern_unknown_method_returns_not_found() {
         let response = handle_mcp_post(
             Path("default".to_string()),
+            None,
             modern_headers("bogus/method", None),
+            None,
             None,
             Json(modern_request("bogus/method", None)),
         )
@@ -976,9 +1132,7 @@ mod tests {
 
     #[tokio::test]
     async fn oss_openapi_initializes_mcp_tools() {
-        let api = crate::handler::http::router::openapi::ApiDoc::openapi();
-
-        openobserve_mcp::tools::init_mcp_tools(&api).unwrap();
+        init_tools();
 
         let tools = openobserve_mcp::tools::get_mcp_tools();
         assert!(!tools.is_empty());
@@ -1074,9 +1228,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_token_cannot_call_a_change_tool() {
-        use openobserve_mcp::tools::{get_tool_metadata, init_mcp_tools, is_read_only};
+        use openobserve_mcp::tools::{get_tool_metadata, is_read_only};
 
-        init_mcp_tools(&crate::handler::http::router::openapi::ApiDoc::openapi()).unwrap();
+        init_tools();
         let read = |name: &str| is_read_only(&get_tool_metadata(name).unwrap());
         let reads = ["SearchSQL", "StreamList", "CreateDashboard"];
         assert_eq!(reads.map(read), [true, true, false]);
@@ -1094,8 +1248,10 @@ mod tests {
             json!({"name": "tools_call", "arguments": {"tool": "CreateDashboard", "args": {}}});
         let response = handle_mcp_post(
             Path("default".to_string()),
+            None,
             HeaderMap::new(),
             Some(Extension(run)),
+            None,
             Json(request),
         )
         .await;
@@ -1107,6 +1263,90 @@ mod tests {
             body["error"]["message"],
             "OpenObserve changes are not available to AutoResolve."
         );
+    }
+
+    #[test]
+    fn mcp_put_decides_write_tools_for_members_and_oauth_callers() {
+        use Caller::{Grant, Member, ReadOnlyGrant, Run};
+        for (case, caller, may_write, access) in [
+            ("run token", Run, Some(true), ToolAccess::ReadOnly),
+            ("member with PUT", Member, Some(true), ToolAccess::Any),
+            ("grant with PUT", Grant, Some(true), ToolAccess::Any),
+            (
+                "member without PUT",
+                Member,
+                Some(false),
+                ToolAccess::RoleReadOnly,
+            ),
+            (
+                "grant without PUT",
+                Grant,
+                Some(false),
+                ToolAccess::RoleReadOnly,
+            ),
+            ("failed lookup", Member, None, ToolAccess::RoleReadOnly),
+            ("grant failed lookup", Grant, None, ToolAccess::RoleReadOnly),
+            (
+                "read-only grant with PUT",
+                ReadOnlyGrant,
+                Some(true),
+                ToolAccess::GrantReadOnly,
+            ),
+        ] {
+            assert_eq!(access_for(caller, may_write), access, "{case}");
+        }
+    }
+
+    /// One JSON-RPC request answered for `access`, as the parsed response body.
+    async fn answer(access: ToolAccess, method: &str, params: Value) -> Value {
+        let request = MCPRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(json!(1)),
+            method: method.to_string(),
+            params,
+        };
+        let response = answer_mcp_post("default", &HeaderMap::new(), request, access, None).await;
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_member_without_mcp_put_lists_and_runs_only_reads() {
+        init_tools();
+        let access = ToolAccess::RoleReadOnly;
+        let writes = |tools: &Value| -> Vec<String> {
+            let names = tools.as_array().unwrap().iter();
+            names
+                .filter_map(|tool| tool["name"].as_str())
+                .filter(|name| !["tool_search", "tools_call"].contains(name))
+                .filter(|name| {
+                    openobserve_mcp::tools::tool_class(name).is_none_or(|c| !c.read_only)
+                })
+                .map(str::to_string)
+                .collect()
+        };
+        let listed = answer(access, "tools/list", json!({})).await;
+        assert!(writes(&listed["result"]["tools"]).is_empty(), "{listed}");
+        let search =
+            json!({"name": "tool_search", "arguments": {"query": "dashboard", "limit": 20}});
+        let found = answer(access, "tools/call", search).await;
+        let text = found["result"]["content"][0]["text"].as_str().unwrap();
+        let found: Value = serde_json::from_str(text).unwrap();
+        assert!(!found["tools"].as_array().unwrap().is_empty(), "{found}");
+        assert!(writes(&found["tools"]).is_empty(), "{found}");
+
+        let call =
+            |tool: &str| json!({"name": "tools_call", "arguments": {"tool": tool, "args": {}}});
+        let write = answer(access, "tools/call", call("CreateDashboard")).await;
+        assert_eq!(
+            write["error"]["message"],
+            "This tool changes data, and your role can only read through MCP.",
+            "{write}"
+        );
+        let read = answer(access, "tools/call", call("StreamList")).await;
+        assert!(read["error"].is_null(), "{read}");
     }
 
     #[test]
@@ -1177,6 +1417,63 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]
+    async fn an_oauth_or_service_account_tool_call_is_audited() {
+        use o2_enterprise::enterprise::common::auditor::AuditTarget;
+
+        init_tools();
+        let caller = McpCaller {
+            org: "default".to_string(),
+            user_id: "u".to_string(),
+            email: "u@example.com".to_string(),
+            grant_key: "g".to_string(),
+            client_id: "c".to_string(),
+            access: openobserve_core::mcp_oauth::ACCESS_ROLE,
+            role: config::meta::user::UserRole::Editor,
+            is_external: false,
+        };
+        let account = ServiceAccountCaller {
+            email: "sa@example.com".to_string(),
+        };
+        for (grant, service_account, audited) in [
+            (
+                Some(caller),
+                None,
+                "mcp_tool_call tool=NoSuchTool grant=g client=c",
+            ),
+            (
+                None,
+                Some(account),
+                "mcp_tool_call tool=NoSuchTool account=sa@example.com",
+            ),
+        ] {
+            for id in [Some(json!(1)), None] {
+                let request = MCPRequest {
+                    jsonrpc: "2.0".to_string(),
+                    id: id.clone(),
+                    method: "tools/call".to_string(),
+                    params: json!({"name": "NoSuchTool", "arguments": {}}),
+                };
+                let response = handle_mcp_post(
+                    Path("default".to_string()),
+                    grant.clone().map(Extension),
+                    HeaderMap::new(),
+                    None,
+                    service_account.clone().map(Extension),
+                    Json(request),
+                )
+                .await;
+                let target = response.extensions().get::<AuditTarget>();
+                assert_eq!(
+                    target.map(|t| t.target.as_str()),
+                    Some(audited),
+                    "{audited} id {id:?}"
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
     async fn report_grace_mcp_oauth_discovery_available_only_during_grace() {
         use o2_enterprise::enterprise::license::{
             TEST_STATICS_LOCK, replace_license_for_tests, set_last_reported_timestamp_for_tests,
@@ -1200,6 +1497,7 @@ mod tests {
             .await;
             seen.push((
                 active,
+                dex_enabled || o2_oauth_on(),
                 oauth_discovery_open(true).await,
                 oauth_discovery_open(false).await,
                 oauth_authorization_server_metadata().await.status(),
@@ -1211,10 +1509,10 @@ mod tests {
         // restored before asserting, so a failure here leaves no state for other tests
         replace_license_for_tests(&held, previous).await;
         set_last_reported_timestamp_for_tests(&held, previous_ts);
-        for (active, with_dex, without_dex, server, resource) in seen {
+        for (active, issuer, with_dex, without_dex, server, resource) in seen {
             assert_eq!(with_dex, active, "grace active: {active}");
             assert!(!without_dex, "grace active: {active}");
-            let expected = if active && dex_enabled {
+            let expected = if active && issuer {
                 StatusCode::OK
             } else {
                 StatusCode::NOT_FOUND

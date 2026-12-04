@@ -322,6 +322,8 @@ pub const COVERAGE: &[Coverage] = &[
         "/ingest_rejection/{org}",
         "delete_org_record",
     ),
+    covered(Kind::KvPrefix, "/mcp_grant/{org}/", DB),
+    covered(Kind::KvPrefix, "/mcp_policy/{org}/", DB),
     covered(Kind::KvPrefix, "/metrics_leader/{org}/", DB),
     covered(Kind::KvPrefix, "/metrics_members/{org}/", DB),
     covered(

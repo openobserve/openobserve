@@ -60,7 +60,7 @@ pub struct SemanticGroupModification {
         (status = 500, description = "Internal server error"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"}))
     )
 )]
@@ -92,7 +92,7 @@ pub async fn get_semantic_groups(Path(org_id): Path<String>) -> Response {
         (status = 403, description = "Forbidden - Enterprise feature"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"}))
     )
 )]

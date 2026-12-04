@@ -95,7 +95,7 @@ use {
 
 use super::request::mcp;
 #[cfg(feature = "enterprise")]
-use super::request::ratelimit;
+use super::request::{mcp_oauth, ratelimit};
 #[cfg(feature = "enterprise")]
 use crate::handler::http::router::middlewares::search_license_middleware;
 use crate::{
@@ -165,6 +165,9 @@ pub fn cors_layer() -> CorsLayer {
             // The public dashboard viewer polls conditionally.
             header::IF_NONE_MATCH,
             header::HeaderName::from_static(status::INVITE_PROOF_HEADER),
+            // MCP OAuth consent and Connected apps calls carry it, and the server refuses them
+            // without.
+            header::HeaderName::from_static("x-o2-csrf"),
         ])
         // Its validator, poll hint and clock source, unreadable cross-origin unless exposed.
         .expose_headers([header::ETAG, header::RETRY_AFTER, header::DATE])
@@ -237,7 +240,8 @@ pub(crate) fn is_origin_allowed(request_origin: &[u8], web_url: &str) -> bool {
 
 /// If `resp` is a 401 for an MCP endpoint, attach the RFC 9728 `WWW-Authenticate`
 /// header so MCP clients start the OAuth flow. No-op for every other route/status.
-fn maybe_add_mcp_www_authenticate(uri: &Uri, resp: Response) -> Response {
+/// `bearer_sent` marks a refused bearer, which RFC 6750 answers with `error="invalid_token"`.
+fn maybe_add_mcp_www_authenticate(uri: &Uri, resp: Response, bearer_sent: bool) -> Response {
     if resp.status() != StatusCode::UNAUTHORIZED {
         return resp;
     }
@@ -271,15 +275,15 @@ fn maybe_add_mcp_www_authenticate(uri: &Uri, resp: Response) -> Response {
 
     // On the OSS build MCP OAuth discovery is a 404 anyway, so there is nothing
     // to advertise — `attach_mcp_www_authenticate` is a no-op there.
-    attach_mcp_www_authenticate(org_id, resp)
+    attach_mcp_www_authenticate(org_id, resp, bearer_sent)
 }
 
 /// Enterprise: attach the RFC 9728 `WWW-Authenticate` header pointing at this
 /// org's protected-resource metadata, unless Dex is disabled.
 #[cfg(feature = "enterprise")]
-fn attach_mcp_www_authenticate(org_id: &str, mut resp: Response) -> Response {
+fn attach_mcp_www_authenticate(org_id: &str, mut resp: Response, bearer_sent: bool) -> Response {
     let dex = o2_dex::config::get_config();
-    if !dex.dex_enabled {
+    if !dex.dex_enabled && !openobserve_core::mcp_oauth::o2_oauth_on() {
         return resp; // no auth server to advertise
     }
     let cfg = config::get_config();
@@ -295,7 +299,11 @@ fn attach_mcp_www_authenticate(org_id: &str, mut resp: Response) -> Response {
         cfg.common.base_uri,
         external_resource_path
     );
-    let value = format!(r#"Bearer resource_metadata="{resource_meta}""#);
+    let value = if bearer_sent {
+        format!(r#"Bearer error="invalid_token", resource_metadata="{resource_meta}""#)
+    } else {
+        format!(r#"Bearer resource_metadata="{resource_meta}""#)
+    };
     if let Ok(hv) = header::HeaderValue::from_str(&value) {
         resp.headers_mut().insert(header::WWW_AUTHENTICATE, hv);
     }
@@ -304,8 +312,36 @@ fn attach_mcp_www_authenticate(org_id: &str, mut resp: Response) -> Response {
 
 /// OSS: no MCP OAuth discovery, so the 401 is returned unchanged.
 #[cfg(not(feature = "enterprise"))]
-fn attach_mcp_www_authenticate(_org_id: &str, resp: Response) -> Response {
+fn attach_mcp_www_authenticate(_org_id: &str, resp: Response, _bearer_sent: bool) -> Response {
     resp
+}
+
+/// Clients outside a browser send no `Origin`; a page's must be one CORS allows, which also turns
+/// away DNS rebinding. Routers and the nodes they proxy to both run it.
+async fn mcp_origin_guard(request: Request, next: Next) -> Response {
+    let cfg = get_config();
+    let refusal = mcp_origin_refusal(
+        request.uri().path(),
+        request.headers(),
+        &cfg.common.web_url,
+        &cfg.common.cors_allowed_origins,
+    );
+    match refusal {
+        Some(response) => response,
+        None => next.run(request).await,
+    }
+}
+
+fn mcp_origin_refusal(
+    path: &str,
+    headers: &header::HeaderMap,
+    web_url: &str,
+    extra_origins: &str,
+) -> Option<Response> {
+    let origin = headers.get(header::ORIGIN)?;
+    (config::router::is_mcp_endpoint(path)
+        && !is_origin_allowed_by_config(origin.as_bytes(), web_url, extra_origins))
+    .then(mcp::refused_web_origin)
 }
 
 /// Rejects missing organizations and disagreements between routing and auth.
@@ -398,9 +434,14 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
     if let Err(error) = validate_routed_org(&mut parts).await {
         return error.into_response();
     }
+    let bearer_sent = req_data
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("Bearer "));
     let auth_info = match AuthExtractor::from_request_parts(&mut parts, &()).await {
         Ok(info) => info,
-        Err(e) => return maybe_add_mcp_www_authenticate(&uri, e.into_response()),
+        Err(e) => return maybe_add_mcp_www_authenticate(&uri, e.into_response(), bearer_sent),
     };
 
     // Validate authentication using extracted data
@@ -419,9 +460,16 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
             return maybe_add_mcp_www_authenticate(
                 &uri,
                 refusal_response(e, denial, &auth_info.o2_type),
+                bearer_sent,
             );
         }
     };
+    // MCP's tool calls send this request's `Authorization` again, so it must be what was checked.
+    if openobserve_core::auth::is_mcp_endpoint(routed_path(uri.path()))
+        && !openobserve_core::auth::header_is_checked(&req_data.headers, &auth_info.auth)
+    {
+        return AuthError::Unauthorized("Unauthorized Access".to_string()).into_response();
+    }
 
     // Outside oo_validator so the license gate holds with OpenFGA off and on bypass routes.
     if let Some(denied) = auth_info.feature.and_then(license_denial) {
@@ -446,6 +494,19 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
     }
 
     if let Some(caller) = result.delegation {
+        parts.extensions.insert(caller);
+    }
+    if result
+        .user_role
+        .as_ref()
+        .is_some_and(config::meta::user::UserRole::is_service_account)
+    {
+        let email = result.user_email.clone();
+        parts
+            .extensions
+            .insert(openobserve_core::mcp_oauth::ServiceAccountCaller { email });
+    }
+    if let Some(caller) = result.mcp {
         parts.extensions.insert(caller);
     }
 
@@ -1410,6 +1471,26 @@ pub fn basic_routes() -> Router {
             get(mcp::oauth_protected_resource_metadata_root),
         );
 
+    // The MCP authorization server, on the operator's flag: while off, `/oauth/*` is unrouted and
+    // answers 401 like any unknown path.
+    #[cfg(feature = "enterprise")]
+    if get_o2_config().mcp_oauth.enabled {
+        router = router.merge(
+            Router::new()
+                .route("/oauth/register", post(mcp_oauth::register))
+                .route("/oauth/authorize", get(mcp_oauth::authorize))
+                .route("/oauth/requests", post(mcp_oauth::requests))
+                .route("/oauth/consent", post(mcp_oauth::consent))
+                .route("/oauth/token", post(mcp_oauth::token))
+                .route("/oauth/revoke", post(mcp_oauth::revoke))
+                .route_layer(middleware::from_fn(|req, next| {
+                    require_features(&[Feature::Mcp], req, next)
+                }))
+                .route_layer(middleware::from_fn(mcp_oauth::require_usable_key))
+                .layer(middleware::from_fn(mcp_oauth::security_headers)),
+        );
+    }
+
     // Auth routes (no authentication required)
     let auth_routes = Router::new()
         .route("/login", post(users::authentication).get(users::get_auth))
@@ -1848,6 +1929,10 @@ fn leading_route_tables() -> Router {
         .merge(slack_routes())
         .merge(search_routes())
         .merge(secrets_stream_suffix_routes());
+    #[cfg(feature = "enterprise")]
+    {
+        router = router.merge(mcp_oauth_routes());
+    }
     router = public_dashboard_admin_routes(router);
     router
 }
@@ -3671,6 +3756,22 @@ fn is_opamp(request: &Request) -> bool {
         .ends_with("/v1/opamp")
 }
 
+/// Connected apps and the MCP OAuth admin APIs; the `grants/me` routes come before `{user_id}`,
+/// and the paths match the ENT `MCP_OAUTH_ROUTE_ROWS`.
+#[cfg(feature = "enterprise")]
+#[rustfmt::skip]
+pub fn mcp_oauth_routes() -> Router {
+    use mcp_oauth::admin as adm;
+    Router::new()
+        .route("/{org_id}/mcp_oauth/grants/me", get(adm::list_my_grants))
+        .route("/{org_id}/mcp_oauth/grants/me/{grant_id}", delete(adm::revoke_my_grant).patch(adm::narrow_my_grant))
+        .route("/{org_id}/mcp_oauth/grants", get(adm::list_grants).delete(adm::revoke_all_grants))
+        .route("/{org_id}/mcp_oauth/grants/{user_id}/{grant_id}", delete(adm::revoke_grant).patch(adm::narrow_grant))
+        .route("/{org_id}/mcp_oauth/users/{user_id}/grants", delete(adm::revoke_user_grants))
+        .route("/{org_id}/mcp_oauth/policy", get(adm::get_policy).put(adm::put_policy))
+        .route("/{org_id}/mcp_oauth/blocked_domains", get(adm::get_blocked_domains).put(adm::put_blocked_domains))
+}
+
 /// Slack install and settings routes (section 7.2); the paths match the ENT `SLACK_ROUTE_ROWS`.
 #[rustfmt::skip]
 pub fn slack_routes() -> Router {
@@ -3870,6 +3971,7 @@ pub fn create_app_router(ui_routes: fn(&str) -> Router) -> Router {
 
     // Set request body size limit (equivalent to actix-web's PayloadConfig)
     app = app
+        .layer(middleware::from_fn(mcp_origin_guard))
         .layer(cors_layer())
         .layer(DefaultBodyLimit::max(cfg.limit.req_payload_limit));
     // Outside every `auth_middleware`, so the route Check is counted with the handler's calls.
@@ -3885,7 +3987,16 @@ pub fn create_app_router(ui_routes: fn(&str) -> Router) -> Router {
         // In axum 0.8, nest("/abc", app) maps the inner "/" route to exactly "/abc",
         // but NOT "/abc/" (trailing slash). Add an explicit redirect for the trailing
         // slash case so both /abc and /abc/ work.
-        let mut outer = Router::new().nest(&cfg.common.base_uri, app);
+        let mut outer = Router::new()
+            .nest(&cfg.common.base_uri, app)
+            // RFC 8414 puts an issuer's path after the well-known segment, at the host root.
+            .route(
+                &format!(
+                    "/.well-known/oauth-authorization-server{}",
+                    cfg.common.base_uri
+                ),
+                get(mcp::oauth_authorization_server_metadata),
+            );
         if cfg.common.ui_enabled {
             let base_uri_slash = format!("{}/", cfg.common.base_uri);
             outer = outer.route(
@@ -6371,7 +6482,7 @@ mod tests {
     // ── is_origin_allowed unit tests ──────────────────────────────────────────
 
     #[tokio::test]
-    async fn public_dashboard_polls_pass_cors_and_read_their_headers() {
+    async fn cross_origin_ui_calls_pass_cors_and_read_their_headers() {
         let app = Router::new()
             .route("/x", get(|| async { "ok" }))
             .layer(cors_layer());
@@ -6380,7 +6491,10 @@ mod tests {
             .uri("/x")
             .header(header::ORIGIN, "http://localhost:5080")
             .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
-            .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "if-none-match")
+            .header(
+                header::ACCESS_CONTROL_REQUEST_HEADERS,
+                "if-none-match,x-o2-csrf",
+            )
             .body(Body::empty())
             .unwrap();
         let get_req = Request::builder()
@@ -6394,7 +6508,9 @@ mod tests {
             .to_str()
             .unwrap()
             .to_lowercase();
-        assert!(allowed.contains("if-none-match"), "{allowed}");
+        for name in ["if-none-match", "x-o2-csrf"] {
+            assert!(allowed.contains(name), "{allowed}");
+        }
         let exposed = get_resp.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS]
             .to_str()
             .unwrap()
@@ -6490,6 +6606,47 @@ mod tests {
                 is_origin_allowed_by_config(allowed.as_bytes(), web_url, extra),
                 "{allowed}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_refuses_browser_origins_cors_does_not_allow() {
+        let (web_url, extra) = ("https://o2.example.com", "https://app.example.com");
+        for (path, origin, refused) in [
+            ("/api/default/mcp", None, false),
+            ("/api/default/mcp", Some("https://o2.example.com"), false),
+            ("/api/default/mcp", Some("https://app.example.com"), false),
+            (
+                "/api/default/mcp",
+                Some("https://elsewhere.example.org"),
+                true,
+            ),
+            ("/api/default/mcp", Some("null"), true),
+            (
+                "/api/default/streams",
+                Some("https://elsewhere.example.org"),
+                false,
+            ),
+        ] {
+            let mut headers = header::HeaderMap::new();
+            if let Some(origin) = origin {
+                headers.insert(header::ORIGIN, header::HeaderValue::from_static(origin));
+            }
+            let refusal = mcp_origin_refusal(path, &headers, web_url, extra);
+            let status = refusal.as_ref().map(|r| r.status());
+            assert_eq!(
+                status,
+                refused.then_some(StatusCode::FORBIDDEN),
+                "{path} {origin:?}"
+            );
+            if let Some(response) = refusal {
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["jsonrpc"], "2.0");
+                assert!(body["id"].is_null() && body["error"]["message"].is_string());
+            }
         }
     }
 
@@ -6596,7 +6753,7 @@ mod tests {
     fn mcp_www_authenticate_skips_non_401() {
         let uri: Uri = "/default/mcp".parse().unwrap();
         let resp = (StatusCode::OK, "ok").into_response();
-        let out = maybe_add_mcp_www_authenticate(&uri, resp);
+        let out = maybe_add_mcp_www_authenticate(&uri, resp, false);
         assert!(!out.headers().contains_key(header::WWW_AUTHENTICATE));
     }
 
@@ -6610,7 +6767,7 @@ mod tests {
         ] {
             let uri: Uri = p.parse().unwrap();
             let resp = (StatusCode::UNAUTHORIZED, "no").into_response();
-            let out = maybe_add_mcp_www_authenticate(&uri, resp);
+            let out = maybe_add_mcp_www_authenticate(&uri, resp, false);
             assert!(
                 !out.headers().contains_key(header::WWW_AUTHENTICATE),
                 "non-mcp path {p} must not carry an MCP WWW-Authenticate challenge"
@@ -6637,7 +6794,7 @@ mod tests {
                 "//mcp".parse().unwrap()
             });
             let resp = (StatusCode::UNAUTHORIZED, "no").into_response();
-            let out = maybe_add_mcp_www_authenticate(&uri, resp);
+            let out = maybe_add_mcp_www_authenticate(&uri, resp, false);
             if let Some(v) = out.headers().get(header::WWW_AUTHENTICATE) {
                 let v = v.to_str().unwrap();
                 assert!(
@@ -6652,7 +6809,7 @@ mod tests {
     fn mcp_www_authenticate_targets_mcp_endpoint() {
         let uri: Uri = "/default/mcp".parse().unwrap();
         let resp = (StatusCode::UNAUTHORIZED, "no").into_response();
-        let out = maybe_add_mcp_www_authenticate(&uri, resp);
+        let out = maybe_add_mcp_www_authenticate(&uri, resp, false);
         // Enterprise adds the RFC 9728 challenge (when dex is enabled); OSS never does.
         // Assert only that the path classification did not panic and that any header
         // present is the expected RFC 9728 shape.

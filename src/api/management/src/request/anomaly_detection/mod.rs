@@ -94,7 +94,7 @@ pub(crate) fn disabled_response() -> Option<Response> {
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "List anomaly detection configs", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List anomaly detection configs", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "list"}))
     )
 )]
@@ -195,7 +195,7 @@ async fn add_active_downtimes(_org_id: &str, _configs: &mut [serde_json::Value])
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Get an anomaly detection config by ID", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get an anomaly detection config by ID", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "get"}))
     )
 )]
@@ -647,7 +647,7 @@ fn resolve_owner(owner: Option<String>, fallback: &str) -> Option<String> {
         content_type = "application/json",
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Create an anomaly detection config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create an anomaly detection config", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "create"}))
     )
 )]
@@ -708,7 +708,7 @@ pub async fn create_config(
         content_type = "application/json",
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Update an anomaly detection config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update an anomaly detection config", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "update"}))
     )
 )]
@@ -762,7 +762,7 @@ pub async fn update_config(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Delete an anomaly detection config by ID", "category": "anomaly_detection", "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete an anomaly detection config by ID", "category": "anomaly_detection", "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "delete"}))
     )
 )]
@@ -809,7 +809,7 @@ pub async fn delete_config(Path((org_id, anomaly_id)): Path<(String, String)>) -
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Start training the model for an anomaly detection config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Start training the model for an anomaly detection config", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "create"}))
     )
 )]
@@ -859,7 +859,7 @@ pub async fn train_model(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Cancel in-progress training for an anomaly detection config", "category": "anomaly_detection", "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Cancel in-progress training for an anomaly detection config", "category": "anomaly_detection", "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "delete"}))
     )
 )]
@@ -901,7 +901,7 @@ pub async fn cancel_training(Path((org_id, anomaly_id)): Path<(String, String)>)
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Run anomaly detection now for a config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Run anomaly detection now for a config", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "create"}))
     )
 )]

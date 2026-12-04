@@ -25,6 +25,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::sso_lock::LockKey;
 
+#[cfg(all(test, feature = "enterprise"))]
+tokio::task_local! {
+    static REPLICATING: bool;
+}
+
 /// Not under a replicated prefix: an entry describes this region's writes only.
 const OUTBOX_PREFIX: &str = "/sso_outbox/";
 const OWNERSHIP_PREFIX: &str = "/org_domain_ownership/";
@@ -67,8 +72,29 @@ struct Pending {
     account_key: Option<String>,
 }
 
+/// An entry the caller writes in its own transaction, so it commits with the write it replicates.
+pub struct Noted {
+    entry: Entry,
+    value: Bytes,
+}
+
+impl Noted {
+    pub fn id(&self) -> &str {
+        &self.entry.id
+    }
+
+    /// The entry as `note_entry` stores it.
+    pub fn value(&self) -> &[u8] {
+        &self.value
+    }
+}
+
 /// Whether SSO writes replicate: Enterprise with the super cluster on.
 pub fn enabled() -> bool {
+    #[cfg(all(test, feature = "enterprise"))]
+    if REPLICATING.try_with(|on| *on).unwrap_or(false) {
+        return true;
+    }
     #[cfg(feature = "enterprise")]
     return o2_enterprise::enterprise::common::config::get_config()
         .super_cluster
@@ -136,6 +162,41 @@ pub async fn delete_if_exists(key: &str) -> anyhow::Result<()> {
     ))
     .await?;
     Ok(())
+}
+
+/// Runs `write`, then sends the key as it stands, for a write merged with the stored value; the
+/// entry noted first makes the sweep resend it when the send fails or never runs.
+pub async fn write_then_send<T, W, WF>(key: &str, write: W) -> anyhow::Result<T>
+where
+    W: FnOnce() -> WF,
+    WF: Future<Output = anyhow::Result<T>>,
+{
+    if !enabled() {
+        return write().await;
+    }
+    Box::pin(write_then_send_with(key, write, send)).await
+}
+
+/// The entry for a write to `key` that commits in the caller's transaction; `None` when writes do
+/// not replicate. Once committed, the sweep finds it like any other entry.
+pub fn note_in_transaction(key: &str) -> anyhow::Result<Option<Noted>> {
+    if !enabled() {
+        return Ok(None);
+    }
+    let entry = new_entry(key);
+    let value = entry_value(&entry, now_micros())?;
+    Ok(Some(Noted { entry, value }))
+}
+
+/// After the commit, best-effort: an entry not delivered stays for the sweep, which sends the key
+/// as it stands.
+pub async fn send_noted(noted: Noted) {
+    let key = noted.entry.key.clone();
+    let keys = [LockKey::Key(&key)];
+    let work = async { deliver_with(noted.entry, current(&key).await, send).await };
+    if let Err(e) = Box::pin(crate::sso_lock::serialized(&keys, work)).await {
+        log::warn!("[SSO] sending {key} after its commit failed; the outbox resends it: {e}");
+    }
 }
 
 /// Writes the org's domain row at a new stamp and sends it as it stands to the other regions; the
@@ -235,6 +296,31 @@ where
     }
     deliver_with(entry, Ok(replica), emit).await?;
     Ok(true)
+}
+
+/// `replicate` with the message read after the write, under the key lock the sweep takes too.
+async fn write_then_send_with<T, W, WF, E, EF>(key: &str, write: W, emit: E) -> anyhow::Result<T>
+where
+    W: FnOnce() -> WF,
+    WF: Future<Output = anyhow::Result<T>>,
+    E: FnOnce(Replica) -> EF,
+    EF: Future<Output = anyhow::Result<()>>,
+{
+    let keys = [LockKey::Key(key)];
+    let work = async {
+        crate::sso_lock::fence().await?;
+        let entry = note_entry(key, now_micros()).await?;
+        let written = match write().await {
+            Ok(written) => written,
+            Err(e) => {
+                repost(&entry).await?;
+                return Err(e);
+            }
+        };
+        deliver_with(entry, current(key).await, emit).await?;
+        Ok(written)
+    };
+    crate::sso_lock::serialized(&keys, work).await
 }
 
 /// Runs after the data write. A sweep that took the lock while this writer's lease was lost may
@@ -432,23 +518,31 @@ async fn current(key: &str) -> anyhow::Result<Replica> {
 }
 
 async fn note_entry(key: &str, at: i64) -> anyhow::Result<Entry> {
-    let entry = Entry {
-        id: format!("{OUTBOX_PREFIX}{}", config::ider::generate()),
-        key: key.to_string(),
-    };
+    let entry = new_entry(key);
     put_entry(&entry, at).await?;
     Ok(entry)
 }
 
+fn new_entry(key: &str) -> Entry {
+    Entry {
+        id: format!("{OUTBOX_PREFIX}{}", config::ider::generate()),
+        key: key.to_string(),
+    }
+}
+
 async fn put_entry(entry: &Entry, at: i64) -> anyhow::Result<()> {
+    let value = entry_value(entry, at)?;
+    get_db().await.put(&entry.id, value, false, None).await?;
+    Ok(())
+}
+
+fn entry_value(entry: &Entry, at: i64) -> anyhow::Result<Bytes> {
     let stored = Stored {
         key: entry.key.clone(),
         at,
         tombstone: None,
     };
-    let value = Bytes::from(serde_json::to_vec(&stored)?);
-    get_db().await.put(&entry.id, value, false, None).await?;
-    Ok(())
+    Ok(Bytes::from(serde_json::to_vec(&stored)?))
 }
 
 /// A new `at` gives a new revision, so a sweep deleting the revision it read leaves this one.
@@ -491,6 +585,12 @@ async fn forget(id: &str) {
     if let Err(e) = get_db().await.delete_if_exists(id, false, false).await {
         log::warn!("[SSO] removing the outbox entry {id} failed: {e}");
     }
+}
+
+/// Runs `work` as if writes replicated, so a test sees the outbox entries a super cluster writes.
+#[cfg(all(test, feature = "enterprise"))]
+pub(crate) async fn replicating<F: Future>(work: F) -> F::Output {
+    REPLICATING.scope(true, work).await
 }
 
 #[cfg(test)]

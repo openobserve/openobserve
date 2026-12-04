@@ -104,11 +104,29 @@ impl FromStr for MCPMethod {
     }
 }
 
-/// Which tools a caller may run; an AutoResolve run's token may only read.
+/// Which tools a caller may list, find and run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolAccess {
     Any,
+    /// An AutoResolve run's token: it may only read.
     ReadOnly,
+    /// A person without `PUT` on the org's MCP permission: only tools whose `x-o2-mcp` states
+    /// `enabled` and `readOnlyHint` true.
+    RoleReadOnly,
+    /// An OAuth connection the person made read-only: the tools `RoleReadOnly` reaches.
+    GrantReadOnly,
+}
+
+impl ToolAccess {
+    /// Whether the caller may list, find and name the tool; a run token is refused at the call.
+    pub fn allows(self, tool: &str) -> bool {
+        match self {
+            Self::Any | Self::ReadOnly => true,
+            Self::RoleReadOnly | Self::GrantReadOnly => {
+                config::utils::mcp_marker::read_only_tool_method(tool).is_some()
+            }
+        }
+    }
 }
 
 // MCP Error Codes with discriminant values

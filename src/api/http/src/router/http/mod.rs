@@ -767,6 +767,8 @@ const SKIP_REQUEST_HEADERS: &[&str] = &[
     "transfer-encoding",
     "host",
     "content-length",
+    // Only MCP on the node that runs the tool may set the loopback marker, never a client.
+    config::utils::mcp_marker::HEADER,
 ];
 
 /// Headers to skip when forwarding responses (streaming).
@@ -999,9 +1001,11 @@ mod tests {
         headers.insert("content-length", "100".parse().unwrap());
         headers.insert("transfer-encoding", "chunked".parse().unwrap());
         headers.insert("authorization", "Bearer token123".parse().unwrap());
+        headers.insert("x-o2-mcp", "v1.default.StreamList.1.mac".parse().unwrap());
 
         let result = build_request_headers(&headers, false);
 
+        assert!(!result.contains_key("x-o2-mcp"));
         assert!(!result.contains_key("connection"));
         assert!(!result.contains_key("host"));
         assert!(!result.contains_key("content-length"));

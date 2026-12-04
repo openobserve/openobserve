@@ -13,19 +13,15 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{
-    future::Future,
-    sync::{
-        Arc, LazyLock,
-        atomic::{AtomicI64, Ordering},
-    },
-    time::Duration,
+use std::sync::{
+    Arc, LazyLock,
+    atomic::{AtomicI64, Ordering},
 };
 
 use bytes::Bytes;
 use common::infra::config::{USER_SESSIONS, USER_SESSIONS_EXPIRY};
 use config::{RwHashMap, utils::time::now_micros};
-use infra::db::{delete_from_db_coordinator, put_into_db_coordinator};
+use infra::db::{delete_from_db_coordinator, put_into_db_coordinator, send_until_delivered};
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 
@@ -462,41 +458,6 @@ async fn super_cluster_delete(session_id: &str) {
 
 #[cfg(not(feature = "enterprise"))]
 async fn super_cluster_delete(_session_id: &str) {}
-
-/// Sends each key, then sends the failed ones again up to `resends` times, backing off between
-/// rounds; the error names how many never went out.
-async fn send_until_delivered<F, Fut>(
-    mut pending: Vec<String>,
-    resends: u32,
-    send: F,
-) -> Result<(), anyhow::Error>
-where
-    F: Fn(String) -> Fut,
-    Fut: Future<Output = Result<(), anyhow::Error>>,
-{
-    let mut last_error = None;
-    for round in 0..=resends {
-        if round > 0 {
-            tokio::time::sleep(Duration::from_millis(50 << round)).await;
-        }
-        let mut failed = Vec::new();
-        for key in pending {
-            if let Err(e) = send(key.clone()).await {
-                last_error = Some(e);
-                failed.push(key);
-            }
-        }
-        pending = failed;
-        if pending.is_empty() {
-            return Ok(());
-        }
-    }
-    Err(anyhow::anyhow!(
-        "{} session eviction event(s) failed: {}",
-        pending.len(),
-        last_error.map(|e| e.to_string()).unwrap_or_default()
-    ))
-}
 
 #[cfg(test)]
 mod tests {

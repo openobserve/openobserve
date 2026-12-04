@@ -290,7 +290,7 @@ pub(crate) fn prompt_error_response(error: PromptError) -> Response {
     responses((status = 200, body = inline(ListPromptsResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "list"}))
     )
 )]
@@ -335,7 +335,7 @@ pub async fn list_prompts(
     responses((status = 200, body = inline(PromptMutationResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "create"}))
     )
 )]
@@ -396,7 +396,7 @@ pub async fn create_prompt(
     responses((status = 200, body = inline(MatchPromptsResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "create"}))
     )
 )]
@@ -466,7 +466,7 @@ pub async fn match_prompts(
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "list"}))
     )
 )]
@@ -548,7 +548,7 @@ pub async fn resolve_prompt(
     responses((status = 200, body = inline(PromptSettingsResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "list"}))
     )
 )]
@@ -658,7 +658,7 @@ pub async fn update_prompt_secret(
     responses((status = 200, body = inline(PromptResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "get"}))
     )
 )]
@@ -676,7 +676,7 @@ pub async fn get_prompt(Path((org_id, entity_id)): Path<(String, String)>) -> Re
     responses((status = 200, body = inline(PromptResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "update"}))
     )
 )]
@@ -734,7 +734,7 @@ pub async fn update_prompt(
     responses((status = 200, body = inline(PromptResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "create"}))
     )
 )]
@@ -754,7 +754,7 @@ pub async fn archive_prompt(
     responses((status = 200, body = inline(ListPromptVersionsResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "list"}))
     )
 )]
@@ -775,7 +775,7 @@ pub async fn list_prompt_versions(Path((org_id, entity_id)): Path<(String, Strin
     responses((status = 200, body = inline(PromptMutationResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "create"}))
     )
 )]
@@ -815,7 +815,7 @@ pub async fn create_prompt_version(
     responses((status = 200, body = inline(PromptVersionResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "get"}))
     )
 )]
@@ -834,7 +834,7 @@ pub async fn get_prompt_version(
     responses((status = 200, body = inline(ListPromptActivityResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "list"}))
     )
 )]
@@ -858,7 +858,7 @@ pub async fn list_prompt_activity(Path((org_id, entity_id)): Path<(String, Strin
     responses((status = 200, body = inline(PromptLabelResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "update"}))
     )
 )]
@@ -892,7 +892,7 @@ pub async fn move_prompt_label(
     responses((status = 200, body = inline(PromptLabelResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "delete"}))
     )
 )]
