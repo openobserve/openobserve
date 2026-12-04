@@ -89,11 +89,16 @@ pub async fn run(id: i64) -> Result<(), anyhow::Error> {
 
     // dropping the search future cancels the job's RPC, and the querier then ends its partitions
     let res = tokio::select! {
-        res = run_job(&job) => res,
+        res = search_job(&job) => res,
         stop = wait_for_stop(&job) => {
             log::warn!("[SEARCH JOB {id}] job_id: {}, stopped: {stop:?}", job.id);
             return stop.map(|_| ());
         }
+    };
+    // outside the select, so a stop seen mid-write cannot orphan the file or cut the sync short
+    let res = match res {
+        Ok(response) => store_result(&job, response).await,
+        Err(e) => Err(e),
     };
     if let Err(e) = res {
         log::error!("[SEARCH JOB {id}] job_id: {}, run error: {e}", job.id);
@@ -109,21 +114,24 @@ pub async fn run(id: i64) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-async fn run_job(job: &Job) -> Result<(), anyhow::Error> {
+async fn search_job(job: &Job) -> Result<Response, anyhow::Error> {
     let mut req = job_request(job)?;
     // The submitter's permission at run time, so a revoke also reaches a queued job.
     req.raw_streams = Some(job_raw_streams(job, &req).await);
     if req.query.size <= 0 {
         req.query.size = config::get_config().limit.query_default_limit;
     }
-    let mut response = grpc_search_job(
+    Ok(grpc_search_job(
         &job.trace_id,
         &job.org_id,
         StreamType::from(job.stream_type.as_str()),
         Some(job.user_id.clone()),
         &req,
     )
-    .await?;
+    .await?)
+}
+
+async fn store_result(job: &Job, mut response: Response) -> Result<(), anyhow::Error> {
     response.set_trace_id(job.trace_id.clone());
     let path = generate_result_path(job.created_at, &job.trace_id, None);
     storage::put("", &path, json::to_vec(&response)?.into()).await?;

@@ -257,7 +257,7 @@ pub async fn update_running_job(job_id: &str) -> Result<(), errors::Error> {
     Ok(())
 }
 
-/// Hands a running job back to the queue; its finished partitions stay for the next claim.
+/// Hands a running job back to the queue; the next claim reruns it from the start.
 pub async fn set_job_pending(job_id: &str) -> Result<(), errors::Error> {
     let operator = SetOperator {
         filter: vec![
