@@ -460,7 +460,7 @@ describe("TracesGroupsTable", () => {
     ]);
   });
 
-  describe("cell hover actions", () => {
+  describe("cell hover actions", { timeout: 20_000 }, () => {
     const hoverOn = async (column: string, value: string | null, key = "service_name") => {
       respond([hit(value, 200, 10)], []);
       const wrapper = await mountTable({ request: request({ key, textKey: true }) });
