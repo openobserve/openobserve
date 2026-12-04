@@ -283,15 +283,9 @@ pub async fn do_partitioned_search(
         )
         .await?;
 
-        let mut total_hits = search_res.total as i64;
-
-        let skip_hits = std::cmp::min(*hits_to_skip, total_hits);
+        let skip_hits = skip_leading_hits(&mut search_res, hits_to_skip, is_streaming_aggs);
+        let total_hits = search_res.total as i64;
         if skip_hits > 0 {
-            search_res.hits = search_res.hits[skip_hits as usize..].to_vec();
-            search_res.total = search_res.hits.len();
-            search_res.size = search_res.total as i64;
-            total_hits = search_res.total as i64;
-            *hits_to_skip -= skip_hits;
             log::info!(
                 "[HTTP2_STREAM trace_id {trace_id}] Skipped {skip_hits} hits, remaining hits to skip: {hits_to_skip}, total hits for partition {idx}: {total_hits}",
             );
@@ -564,6 +558,22 @@ fn apply_range_warning(res: &mut Response, range_error: &str, new_start: i64, ne
     res.function_error.push(range_error.to_string());
     res.new_start_time = Some(new_start);
     res.new_end_time = Some(new_end);
+}
+
+/// Drops the first `hits_to_skip` hits and returns how many it dropped. A cumulative
+/// streaming-aggs response restates every earlier row, so it skips them again and keeps the count.
+fn skip_leading_hits(res: &mut Response, hits_to_skip: &mut i64, cumulative: bool) -> i64 {
+    let skipped = (*hits_to_skip).min(res.hits.len() as i64);
+    if skipped <= 0 {
+        return 0;
+    }
+    res.hits.drain(..skipped as usize);
+    res.total = res.hits.len();
+    res.size = res.total as i64;
+    if !cumulative {
+        *hits_to_skip -= skipped;
+    }
+    skipped
 }
 
 /// Equal time slices covering `window`; a window too narrow to slice stays whole.
@@ -1392,6 +1402,31 @@ mod tests {
             hits: (0..n).map(|i| serde_json::json!({ "i": i })).collect(),
             total: n,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_skip_leading_hits() {
+        // (hits, skip, cumulative) -> (kept first value, kept len, skip left)
+        let cases = [
+            (5, 2, false, Some(2), 3, 0),
+            (1, 3, false, None, 0, 2),
+            (5, 2, true, Some(2), 3, 2),
+            (1, 3, true, None, 0, 3),
+            (4, 0, true, Some(0), 4, 0),
+        ];
+        for (n, skip, cumulative, first, len, left) in cases {
+            let mut res = slice_with(n);
+            let mut to_skip = skip;
+            skip_leading_hits(&mut res, &mut to_skip, cumulative);
+            let case = (n, skip, cumulative);
+            assert_eq!(
+                res.hits.first().map(|h| h["i"].as_i64().unwrap()),
+                first,
+                "{case:?}"
+            );
+            assert_eq!((res.hits.len(), res.total), (len, len), "{case:?}");
+            assert_eq!(to_skip, left, "{case:?}");
         }
     }
 

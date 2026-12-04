@@ -59,6 +59,13 @@ pub async fn collect_stream_files(
         let stream_settings = unwrap_stream_settings(schema.schema()).unwrap_or_default();
         let stats = stats::get_stream_stats(org_id, &stream_name, stream_type);
         let use_stream_stats_for_partition = stream_settings.approx_partition;
+        let settings_max_query_range =
+            get_settings_max_query_range(stream_settings.max_query_range, org_id, user_id).await;
+        max_query_range = max(
+            max_query_range,
+            settings_max_query_range.saturating_mul(3600 * 1_000_000),
+        );
+        max_query_range_in_hour = max(max_query_range_in_hour, settings_max_query_range);
 
         if !use_single_partition && !use_stream_stats_for_partition {
             let stream_files = crate::file_list::query_ids(
@@ -69,14 +76,6 @@ pub async fn collect_stream_files(
                 time_range,
             )
             .await?;
-            let settings_max_query_range =
-                get_settings_max_query_range(stream_settings.max_query_range, org_id, user_id)
-                    .await;
-            max_query_range = max(
-                max_query_range,
-                settings_max_query_range.saturating_mul(3600 * 1_000_000),
-            );
-            max_query_range_in_hour = max(max_query_range_in_hour, settings_max_query_range);
             files.extend(stream_files);
         } else {
             let data_retention = db::organization::stream_retention_days(
@@ -143,4 +142,74 @@ pub async fn collect_stream_files(
         max_query_range,
         max_query_range_in_hour,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use arrow_schema::{DataType, Field, Schema};
+    use config::meta::{search::SearchPartitionRequest, stream::StreamType};
+
+    use super::*;
+
+    async fn files_for(stream: &str, sql: &str, settings: &str) -> StreamFiles {
+        let schema = Schema::new_with_metadata(
+            vec![
+                Field::new("_timestamp", DataType::Int64, false),
+                Field::new("duration", DataType::Int64, true),
+            ],
+            HashMap::from([("settings".to_string(), settings.to_string())]),
+        );
+        infra::db_init().await.unwrap();
+        infra::schema::merge(
+            "range_test",
+            stream,
+            StreamType::Logs,
+            &schema,
+            Some(1_700_000_000_000_000),
+        )
+        .await
+        .unwrap();
+        let req = SearchPartitionRequest {
+            sql: sql.to_string(),
+            start_time: 1_700_000_000_000_000,
+            end_time: 1_700_086_400_000_000,
+            encoding: Default::default(),
+            regions: vec![],
+            clusters: vec![],
+            query_fn: None,
+            streaming_output: true,
+            histogram_interval: 0,
+            search_type: None,
+            timezone: None,
+            raw_streams: None,
+        };
+        let ctx = PartitionSqlContext::new("range_test", &req, "range_test", StreamType::Logs)
+            .await
+            .unwrap();
+        collect_stream_files("range_test", None, &ctx)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_max_query_range_reported_without_file_list() {
+        for (stream, sql, settings) in [
+            (
+                "single_range",
+                r#"SELECT * FROM "single_range" ORDER BY duration DESC"#,
+                r#"{"max_query_range":5}"#,
+            ),
+            (
+                "approx_range",
+                r#"SELECT * FROM "approx_range" ORDER BY _timestamp DESC"#,
+                r#"{"max_query_range":5,"approx_partition":true}"#,
+            ),
+        ] {
+            let files = files_for(stream, sql, settings).await;
+            assert_eq!(files.max_query_range_in_hour, 5, "{stream}");
+            assert_eq!(files.max_query_range, 5 * 3600 * 1_000_000, "{stream}");
+        }
+    }
 }
