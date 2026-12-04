@@ -3110,7 +3110,7 @@ mod tests {
             json!({
                 "markdown": SECOND_REPORT,
                 "verdict": verdict,
-                "timeline": [{"at": 1, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
+                "timeline": [{"at": 1_784_600_004_000_000_i64, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
             }),
             4_000,
         );
