@@ -34,8 +34,10 @@ describe("formatValue", () => {
 });
 
 describe("formatSideCount", () => {
-  it("gives an exact count as counted", () => {
-    expect(formatSideCount(1976190, 0.714, 2768000, false)).toBe("1,976,190");
+  it("shortens an exact count the way the chips shorten their totals", () => {
+    expect(formatSideCount(872996, 0.192, 4500000, false)).toBe("873K");
+    expect(formatSideCount(124476, 0.374, 332800, false)).toBe("124.5K");
+    expect(formatSideCount(98765, 0.5, 197530, false)).toBe("98,765");
   });
 
   it("derives an exact count from the share when only the share is known", () => {
