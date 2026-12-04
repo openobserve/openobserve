@@ -1,5 +1,5 @@
 // Copyright 2026 OpenObserve Inc.
-// Evidence and actions with the flag on: query blocks, the trail, claim chips, the footer, findings and link cards.
+// Evidence and actions with the flag on: query blocks, the trail, citations, the footer, findings and link cards.
 
 import { test, expect } from "@playwright/test";
 
@@ -114,20 +114,24 @@ test.describe("assistant evidence", () => {
     expect(await page.evaluate(() => window.__o2mock.requests.length)).toBe(turns);
   });
 
-  test("EVID-03 a claim chip opens the step it cites, expanded by call_id", { tag: ["@mock"] }, async ({ page }) => {
+  test("EVID-03 a citation is a superscript that leads to its numbered source", { tag: ["@mock"] }, async ({ page }) => {
     await openOnLogs(page);
     await ask(page, "cite");
     const answer = assistant.answer();
     await expect(answer).not.toContainText("[^");
-    // A citation's number is its step's row in the queries list, so [^call_3] reads 3.
-    const chip = answer.locator('[data-test="assistant-claim-3"]').first();
-    await expect(chip).toHaveAttribute("data-call-id", "call_3");
-    await expect(chip).toHaveAttribute("aria-label", /^Citation 3, query 3, 4 rows$/);
-    await chip.click();
-    // The chip opens the queries line and focuses the cited row; the row's own body stays closed.
-    await expect(answer.locator('[data-test="assistant-queries-line"]')).toHaveAttribute("aria-expanded", "true");
-    await expect(answer.locator('[data-test="assistant-queries-row-call_3"] button').first()).toBeFocused();
-    await expect(answer.locator('[data-test="assistant-claim-1"]').first()).toHaveAttribute("data-call-id", "call_1");
+    // Citations number in the order the answer first cites them, so [^call_3] reads 1 and [^call_1] reads 2.
+    const mark = answer.locator('[data-test="assistant-claim-1"]').first();
+    await expect(mark).toHaveAttribute("data-call-id", "call_3");
+    await expect(mark).toHaveAttribute("aria-label", /^Source 1: Queried default · /);
+    await expect(answer.locator('[data-test="assistant-claim-2"]').first()).toHaveAttribute("data-call-id", "call_1");
+    const sources = answer.locator('[data-test="assistant-sources"]');
+    await expect(sources.locator("li")).toHaveCount(2);
+    await mark.click();
+    const source = sources.locator('[data-test="assistant-source-1"]');
+    await expect(source).toBeFocused();
+    await expect(source).toHaveAttribute("data-call-id", "call_3");
+    await expect(source.locator('[data-test="assistant-source-query"]')).toContainText('FROM "default"');
+    await expect(source.locator('[data-test="assistant-source-open-1"]')).toHaveText("Open in Logs");
   });
 
   test("EVID-04 Re-run for now sends the same prompt over a window ending now, the draft untouched", { tag: ["@mock"] }, async ({ page }) => {

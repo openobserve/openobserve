@@ -36566,9 +36566,9 @@
     },
     "claim": {
       "name": "Beleg {n}, {step}",
-      "notAvailable": "Beleg in dieser Ansicht nicht verfügbar",
-      "citation": "Zitat {n}, Abfrage {n}, {rows}",
-      "range": "Zitate {from} bis {to}"
+      "sourceName": "Quelle {n}: {title}",
+      "sourceRange": "Quellen {from} bis {to}",
+      "sources": "Quellen"
     },
     "client": {
       "copyManually": "Kopieren fehlgeschlagen. Wählen Sie den Text aus und kopieren Sie ihn.",

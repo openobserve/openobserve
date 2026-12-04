@@ -36566,9 +36566,9 @@
     },
     "claim": {
       "name": "Kanıt {n}, {step}",
-      "notAvailable": "Kanıt bu görünümde kullanılamıyor",
-      "citation": "Atıf {n}, sorgu {n}, {rows}",
-      "range": "{from} ile {to} arasındaki atıflar"
+      "sourceName": "Kaynak {n}: {title}",
+      "sourceRange": "Kaynaklar {from}–{to}",
+      "sources": "Kaynaklar"
     },
     "client": {
       "copyManually": "Kopyalanamadı. Metni seçip kopyalayın.",

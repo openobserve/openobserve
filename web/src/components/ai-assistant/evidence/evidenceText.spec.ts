@@ -19,7 +19,7 @@ import { stepsOf, trailGroups } from "@/composables/assistant/evidence";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
 import { gt, raw, type TranslateFn } from "@/types/i18n";
 
-import { queryFragments, stepLine, stepVerb, workSummary } from "./evidenceText";
+import { queryFragments, sourceTitle, stepLine, stepVerb, workSummary } from "./evidenceText";
 
 // The trail line as the producer leaves it, from the tool_result shapes the server sends.
 const lineOf = (block: Partial<ContentBlock>) =>
@@ -294,5 +294,40 @@ describe("workSummary", () => {
     expect(summary([schema("s", "checkout")], null, leading)).toBe(
       "checkout için şema okundu · 1 step",
     );
+  });
+});
+
+describe("sourceTitle", () => {
+  const titleOf = (block: Partial<ContentBlock>) =>
+    sourceTitle(
+      stepsOf(
+        {
+          role: "assistant",
+          content: raw(""),
+          contentBlocks: [{ type: "tool_call", stepState: "done", ...block }],
+        },
+        "acme",
+      )[0],
+      gt,
+    );
+  const window = {
+    start_time: Date.UTC(2026, 9, 14, 8, 13) * 1000,
+    end_time: Date.UTC(2026, 9, 14, 9, 13) * 1000,
+  };
+
+  it("says what the step did, its stream only where the verb does not name it, and its window", () => {
+    expect(
+      titleOf({
+        tool: "SearchSQL",
+        callArgs: { stream_name: "checkout", sql: "SELECT 1", ...window },
+      }),
+    ).toMatch(/^Queried checkout · \d\d:\d\d–\d\d:\d\d /);
+    expect(
+      titleOf({
+        tool: "SearchTraces",
+        callArgs: { stream_name: "spans", query: "SELECT 1", ...window },
+      }),
+    ).toMatch(/^Searched traces · spans · /);
+    expect(titleOf({ tool: "StreamList" })).toBe("Listed streams");
   });
 });

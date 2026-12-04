@@ -36561,9 +36561,9 @@
     },
     "claim": {
       "name": "證據 {n}，{step}",
-      "notAvailable": "此檢視中無法取得證據",
-      "citation": "引用 {n}，查詢 {n}，{rows}",
-      "range": "引用 {from} 至 {to}"
+      "sourceName": "來源 {n}：{title}",
+      "sourceRange": "來源 {from} 至 {to}",
+      "sources": "來源"
     },
     "client": {
       "copyManually": "無法複製。請選取文字並手動複製。",

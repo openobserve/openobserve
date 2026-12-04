@@ -205,8 +205,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="item.claims.length && !item.live"
           :claims="item.claims"
           :numbers="claimMap"
-          :available="claimAvailable"
-          :label="claimLabel"
         />
       </div>
       <AssistantPolicyNotice
@@ -271,6 +269,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :sid="turn?.sid ?? null"
       :turn-id="turn?.turnId"
       :readonly="readonly"
+    />
+    <AssistantSources
+      v-if="!live && sources.length"
+      :sources="sources"
+      :readonly="readonly"
+      :turn="turn"
     />
     <OText
       v-if="liveNarration"
@@ -435,7 +439,7 @@ export function resetBlockRenderersForTests(): void {
 </script>
 
 <script setup lang="ts">
-import { computed, inject, provide } from "vue";
+import { computed, inject, provide, useId } from "vue";
 import { useRouter } from "vue-router";
 
 import AssistantAgentIdentity from "@/components/ai-assistant/agents/AssistantAgentIdentity.vue";
@@ -451,7 +455,13 @@ import AssistantQueriesGroup from "@/components/ai-assistant/evidence/AssistantQ
 import AssistantQueryBlock, {
   type QueryBlock,
 } from "@/components/ai-assistant/evidence/AssistantQueryBlock.vue";
-import { citationName, claimNumbersKey } from "@/components/ai-assistant/evidence/evidenceText";
+import AssistantSources from "@/components/ai-assistant/evidence/AssistantSources.vue";
+import {
+  claimNumbersKey,
+  claimSourcesKey,
+  sourceTitle,
+  type ClaimSource,
+} from "@/components/ai-assistant/evidence/evidenceText";
 import {
   DEFAULT_AGENT,
   agentName,
@@ -923,18 +933,34 @@ const leadKey = computed(() => {
   return base.slice(text + 1).some((block) => block.type === "tool_call") ? null : first.key;
 });
 
-// A citation's number is its row in the queries list; a claim on a step this view lacks comes after them.
+// Citations number in the order the reader meets them, the findings first as they lead the answer.
 const claimMap = computed(() =>
   claimNumbers([
-    ...steps.value.map((step) => step.callId),
-    ...rendered.value.flatMap((item) => (item.kind === "markdown" ? item.claims : [])),
     ...blocks.value.flatMap((block) =>
-      (block.findings?.evidence ?? []).flatMap((item) => (item.callId ? [item.callId] : [])),
+      (block.findings?.evidence ?? []).flatMap((item) =>
+        item.kind === "verified" && item.callId ? [item.callId] : [],
+      ),
     ),
+    ...rendered.value.flatMap((item) => (item.kind === "markdown" ? item.claims : [])),
   ]),
 );
 
+const sourcesId = useId();
+// Only a step this view shows can be a source; any other citation keeps a plain number.
+const claimSources = computed(() => {
+  const out = new Map<string, ClaimSource>();
+  for (const [callId, n] of claimMap.value) {
+    const step = claimAvailable(callId)
+      ? steps.value.find((candidate) => candidate.callId === callId)
+      : undefined;
+    if (step) out.set(callId, { n, id: `${sourcesId}-${n}`, step, title: sourceTitle(step, t) });
+  }
+  return out;
+});
+const sources = computed(() => [...claimSources.value.values()]);
+
 provide(claimNumbersKey, claimMap);
+provide(claimSourcesKey, claimSources);
 
 const lastQueryId = computed(() => {
   let last: string | null = null;
@@ -1011,13 +1037,6 @@ function heldWithoutStep(callId: string): boolean {
         block.approval?.id === callId,
     )
   );
-}
-
-function claimLabel(callId: string): I18nText {
-  const step = steps.value.find((candidate) => candidate.callId === callId);
-  return step
-    ? citationName(claimMap.value.get(callId) ?? step.n, step, t)
-    : t("assistant.claim.notAvailable");
 }
 
 const unavailableClaims = computed(() => {

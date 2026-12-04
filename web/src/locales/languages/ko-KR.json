@@ -36566,9 +36566,9 @@
     },
     "claim": {
       "name": "근거 {n}, {step}",
-      "notAvailable": "이 보기에서는 근거를 사용할 수 없습니다",
-      "citation": "인용 {n}, 쿼리 {n}, {rows}",
-      "range": "인용 {from} ~ {to}"
+      "sourceName": "출처 {n}: {title}",
+      "sourceRange": "출처 {from}~{to}",
+      "sources": "출처"
     },
     "client": {
       "copyManually": "복사하지 못했습니다. 텍스트를 선택하여 복사하세요.",

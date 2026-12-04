@@ -36564,9 +36564,9 @@
     },
     "claim": {
       "name": "หลักฐาน {n}, {step}",
-      "notAvailable": "ไม่มีหลักฐานในมุมมองนี้",
-      "citation": "การอ้างอิง {n}, คิวรี {n}, {rows}",
-      "range": "การอ้างอิง {from} ถึง {to}"
+      "sourceName": "แหล่งที่มา {n}: {title}",
+      "sourceRange": "แหล่งที่มา {from} ถึง {to}",
+      "sources": "แหล่งที่มา"
     },
     "client": {
       "copyManually": "คัดลอกไม่ได้ โปรดเลือกข้อความแล้วคัดลอก.",

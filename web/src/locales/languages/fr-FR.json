@@ -36566,9 +36566,9 @@
     },
     "claim": {
       "name": "Preuve {n}, {step}",
-      "notAvailable": "Preuve non disponible dans cette vue",
-      "citation": "Citation {n}, requête {n}, {rows}",
-      "range": "Citations {from} à {to}"
+      "sourceName": "Source {n} : {title}",
+      "sourceRange": "Sources {from} à {to}",
+      "sources": "Sources"
     },
     "client": {
       "copyManually": "Impossible de copier. Sélectionnez le texte et copiez-le.",

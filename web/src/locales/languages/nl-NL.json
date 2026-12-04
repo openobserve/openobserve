@@ -36566,9 +36566,9 @@
     },
     "claim": {
       "name": "Bewijs {n}, {step}",
-      "notAvailable": "Bewijs niet beschikbaar in deze weergave",
-      "citation": "Citaat {n}, query {n}, {rows}",
-      "range": "Citaten {from} tot {to}"
+      "sourceName": "Bron {n}: {title}",
+      "sourceRange": "Bronnen {from} tot {to}",
+      "sources": "Bronnen"
     },
     "client": {
       "copyManually": "Kopiëren is mislukt. Selecteer de tekst en kopieer deze.",

@@ -36566,9 +36566,9 @@
     },
     "claim": {
       "name": "Evidencia {n}, {step}",
-      "notAvailable": "Evidencia no disponible en esta vista",
-      "citation": "Cita {n}, consulta {n}, {rows}",
-      "range": "Citas de {from} a {to}"
+      "sourceName": "Fuente {n}: {title}",
+      "sourceRange": "Fuentes {from} a {to}",
+      "sources": "Fuentes"
     },
     "client": {
       "copyManually": "No se pudo copiar. Selecciona el texto y cópialo.",

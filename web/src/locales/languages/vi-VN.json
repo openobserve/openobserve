@@ -36566,9 +36566,9 @@
     },
     "claim": {
       "name": "Bằng chứng {n}, {step}",
-      "notAvailable": "Bằng chứng không khả dụng trong chế độ xem này",
-      "citation": "Trích dẫn {n}, truy vấn {n}, {rows}",
-      "range": "Trích dẫn từ {from} đến {to}"
+      "sourceName": "Nguồn {n}: {title}",
+      "sourceRange": "Nguồn {from} đến {to}",
+      "sources": "Nguồn"
     },
     "client": {
       "copyManually": "Không thể sao chép. Hãy chọn văn bản và sao chép.",

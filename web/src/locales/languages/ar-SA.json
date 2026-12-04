@@ -36566,9 +36566,9 @@
     },
     "claim": {
       "name": "الدليل {n}، {step}",
-      "notAvailable": "الدليل غير متاح في هذا العرض",
-      "citation": "الاستشهاد {n}، الاستعلام {n}، {rows}",
-      "range": "الاستشهادات من {from} إلى {to}"
+      "sourceName": "المصدر {n}: {title}",
+      "sourceRange": "المصادر من {from} إلى {to}",
+      "sources": "المصادر"
     },
     "client": {
       "copyManually": "تعذّر النسخ. حدّد النص وانسخه.",

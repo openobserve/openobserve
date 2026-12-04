@@ -178,10 +178,8 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { narrationOf, rowNarration } from "@/composables/assistant/pure";
-import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ChatMessage } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { explorerOf, explorerTarget } from "@/utils/assistant/explorerRoutes";
 import { formatCount } from "@/utils/formatters";
 
 import AssistantQueryText from "./AssistantQueryText.vue";
@@ -191,13 +189,13 @@ import {
   OPEN_STEP_EVENT,
   chatStreamOf,
   clockRangeText,
-  explorerLabel,
   queryFragments,
   rangeText,
   schemaLine,
   stepLine,
   workSummary,
 } from "./evidenceText";
+import { useStepOpen } from "./useStepOpen";
 
 // Important: OCollapsible's own px-2 would otherwise indent expandable rows past plain ones.
 const ROW_CLASS = "min-h-7 w-full px-0! py-0! hover:bg-surface-subtle max-md:min-h-11";
@@ -217,6 +215,10 @@ const { t } = useI18nTyped();
 const router = useRouter();
 const evidence = props.readonly ? null : inject(assistantEvidenceHostKey, null);
 const walkthrough = props.inPane ? inject(assistantWalkthroughKey, null) : null;
+const { opensInNewTab, canOpen, hrefOf, openLabel, onOpen } = useStepOpen(
+  () => props.turn,
+  props.readonly,
+);
 const root = ref<HTMLElement | null>(null);
 const open = ref(false);
 const expanded = ref<string[]>([]);
@@ -319,48 +321,6 @@ function toggle(callId: string, value: boolean): void {
   expanded.value = value
     ? [...expanded.value, callId]
     : expanded.value.filter((id) => id !== callId);
-}
-
-function canOpen(step: StepFacts): boolean {
-  const language = step.query?.language;
-  const own = evidence?.currentOrg();
-  return (
-    props.turn?.openable !== false &&
-    (language === "sql" || language === "promql") &&
-    (!own || !step.query?.org || own === step.query.org)
-  );
-}
-
-function hrefOf(step: StepFacts): string | undefined {
-  if (!step.query || !router) return undefined;
-  return router.resolve(explorerTarget(step.query, explorerOf(step.query), String(Date.now())))
-    .href;
-}
-
-function openLabel(step: StepFacts): I18nText {
-  const explorer = explorerLabel(step.query ? explorerOf(step.query) : "logs", t);
-  return t("assistant.query.open", { explorer });
-}
-
-// A live chat opens in this tab like a query card's Open, so the chat stays with the page.
-const opensInNewTab = computed(
-  () => !evidence || !props.turn?.sid || evidence.prefersNewTab() === true,
-);
-
-// Ctrl/⌘, Shift and middle clicks keep the browser's own new-tab behaviour; the applier tracks its own opens.
-function onOpen(event: MouseEvent, step: StepFacts): void {
-  const sid = props.turn?.sid;
-  const modified = event.ctrlKey || event.metaKey || event.shiftKey || event.button === 1;
-  if (opensInNewTab.value || modified || !sid || !evidence || !step.query) {
-    trackAssistant("ai_evidence_action", { action: "open_explorer", block_kind: "query" });
-    return;
-  }
-  event.preventDefault();
-  void evidence.dispatch(sid, {
-    kind: "open_in_explorer",
-    query: step.query,
-    explorer: explorerOf(step.query),
-  });
 }
 
 // Ctrl/⌘, Shift and middle clicks keep the browser's own new-tab behaviour.

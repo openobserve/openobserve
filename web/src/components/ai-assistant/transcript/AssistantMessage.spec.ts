@@ -800,7 +800,7 @@ describe("AssistantMessage", () => {
       ).toBeTruthy();
     });
 
-    it("renders claim markers as numbered chips inside the sentence, never the raw marker", async () => {
+    it("renders claim markers as superscripts numbered in reading order, never the raw marker", async () => {
       const wrapper = mountLive([
         ...steps,
         { type: "text", text: "Reset by peer [^call_3] and [^call_3], see [^call_1]." },
@@ -808,18 +808,102 @@ describe("AssistantMessage", () => {
       await flushPromises();
       const root = wrapper.element as HTMLElement;
       expect(root.textContent).not.toContain("[^");
-      const chips = Array.from(
+      const marks = Array.from(
         root.querySelectorAll<HTMLElement>('[data-test^="assistant-claim-"]'),
       );
-      expect(chips.map((chip) => [chip.dataset.test, chip.dataset.callId])).toEqual([
-        ["assistant-claim-2", "call_3"],
-        ["assistant-claim-2", "call_3"],
-        ["assistant-claim-1", "call_1"],
+      expect(marks.map((mark) => [mark.dataset.test, mark.dataset.callId])).toEqual([
+        ["assistant-claim-1", "call_3"],
+        ["assistant-claim-1", "call_3"],
+        ["assistant-claim-2", "call_1"],
       ]);
-      expect(chips.every((chip) => chip.closest("p span[data-claim]"))).toBe(true);
+      expect(marks.every((mark) => mark.closest("p span[data-claim] sup"))).toBe(true);
       expect(root.querySelector("p")?.textContent?.replace(/\s+/g, " ")).toBe(
-        "Reset by peer2 and2, see1.",
+        "Reset by peer1 and1, see2.",
       );
+    });
+
+    it("lists the cited steps under Sources after the answer, each mark leading to its own", async () => {
+      const from = Date.UTC(2026, 9, 14, 8, 13);
+      const sql = "SELECT count(*) FROM \"checkout\"\n  WHERE level = 'error'";
+      const wrapper = mountLive([
+        { type: "tool_call", tool: "StreamList", call_id: "call_1", stepState: "done" },
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "call_3",
+          stepState: "done",
+          callArgs: {
+            stream_name: "checkout",
+            sql,
+            start_time: from * 1000,
+            end_time: (from + 3_600_000) * 1000,
+          },
+        },
+        { type: "text", text: "646 errors [^call_3] across 3 streams [^call_1] [^call_9]." },
+      ]);
+      await flushPromises();
+      const list = wrapper.get('[data-test="assistant-sources"]');
+      const text = wrapper.get('[data-test="assistant-block-text"]').element;
+      expect(
+        text.compareDocumentPosition(list.element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      const items = list.findAll("li");
+      expect(
+        items.map((item) => [item.attributes("value"), item.attributes("data-call-id")]),
+      ).toEqual([
+        ["1", "call_3"],
+        ["2", "call_1"],
+      ]);
+      expect(items[0].get('[data-test="assistant-source-title"]').text()).toMatch(
+        /^Queried checkout · \d\d:\d\d–\d\d:\d\d /,
+      );
+      expect(items[0].get('[data-test="assistant-source-query"]').text()).toBe(
+        "SELECT count(*) FROM \"checkout\" WHERE level = 'error'",
+      );
+      expect(items[0].get('[data-test="assistant-source-open-1"]').text()).toBe("Open in Logs");
+      expect(items[1].find('[data-test="assistant-source-query"]').exists()).toBe(false);
+      const mark = wrapper.get('[data-test="assistant-claim-1"]');
+      expect(mark.attributes("href")).toBe(`#${items[0].attributes("id")}`);
+      expect(mark.attributes("aria-label")).toBe(
+        `Source 1: ${items[0].get('[data-test="assistant-source-title"]').text()}`,
+      );
+      await mark.trigger("click");
+      expect(document.activeElement).toBe(items[0].element);
+      const missing = wrapper.get('[data-test="assistant-claim-3"]');
+      expect(missing.attributes("aria-hidden")).toBe("true");
+      expect(missing.find("a").exists()).toBe(false);
+    });
+
+    it("numbers the findings' citations first, as the findings lead the answer", async () => {
+      const wrapper = mountLive([
+        ...steps,
+        {
+          type: "findings",
+          findings: {
+            likelyCause: "payments resets connections",
+            confidence: "high",
+            evidence: [{ text: "92% are resets", callId: "call_1", kind: "verified" }],
+            ruledOut: [],
+            unknowns: [],
+            nextSteps: [],
+          },
+        },
+        { type: "text", text: "See [^call_3]." },
+      ]);
+      await flushPromises();
+      expect(
+        wrapper
+          .get('[data-test="assistant-findings-evidence"] [data-test="assistant-claim-1"]')
+          .attributes("data-call-id"),
+      ).toBe("call_1");
+      expect(wrapper.get('[data-test="assistant-claim-2"]').attributes("data-call-id")).toBe(
+        "call_3",
+      );
+      expect(
+        wrapper
+          .findAll('[data-test="assistant-sources"] li')
+          .map((li) => li.attributes("data-call-id")),
+      ).toEqual(["call_1", "call_3"]);
     });
 
     it("never counts a cited write behind its card as a citation an admin must unlock", async () => {

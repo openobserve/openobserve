@@ -28,6 +28,15 @@ import {
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { formatCount, formatElapsed, formatOrgRange, uiIntlLocale } from "@/utils/formatters";
 
+/** One entry of an answer's Sources list, which its superscripts link to. */
+export interface ClaimSource {
+  n: number;
+  /** The list item's element id. */
+  id: string;
+  step: StepFacts;
+  title: I18nText;
+}
+
 /** One kind of work the summary line names, in the order it names them. */
 type WorkKind = "listed" | "schema" | "queries" | "commands" | "changes" | "tools" | "failed";
 
@@ -81,9 +90,13 @@ const AND_AT = /^\sAND\s$/i;
 // The row cap the agent adds to every query tells two rows apart by nothing.
 const LIMIT_TAIL = /\s*\bLIMIT\s+\d+(?:\s+OFFSET\s+\d+)?\s*$/i;
 
-/** One answer's claim numbers by `call_id`, so prose chips and findings chips agree. */
+/** One answer's claim numbers by `call_id`, so prose marks and findings marks agree. */
 export const claimNumbersKey: InjectionKey<ComputedRef<Map<string, number>>> =
   Symbol("claimNumbers");
+
+/** The cited steps an answer lists under Sources, by `call_id`; a claim on any other step has none. */
+export const claimSourcesKey: InjectionKey<ComputedRef<Map<string, ClaimSource>>> =
+  Symbol("claimSources");
 
 /** "13:43–13:58 IST" in the org zone, minute precision. */
 export function rangeText(range: { from: number; to: number }): I18nText {
@@ -251,18 +264,10 @@ export function stepName(step: StepFacts, t: TranslateFn): I18nText {
   return t("assistant.steps.rowName", { step: stepLine(step, t), state });
 }
 
-/** A citation's accessible name: "Citation 1, query 1, 3 rows". */
-export function citationName(n: number, step: StepFacts, t: TranslateFn): I18nText {
-  const rows =
-    step.rows !== null
-      ? t("assistant.steps.rows", { count: formatCount(step.rows) }, step.rows)
-      : stepVerb(step, t);
-  return t("assistant.claim.citation", { n, rows });
-}
-
-/** The verb and window of a step, a footnote's label. */
-export function stepCitation(step: StepFacts, t: TranslateFn): I18nText {
-  return joined([stepVerb(step, t), step.range ? rangeText(step.range) : null]);
+/** A source's title: what the step did, its stream when the verb does not name it, and its window. */
+export function sourceTitle(step: StepFacts, t: TranslateFn): I18nText {
+  const stream = step.kind !== "query" && step.query?.stream ? raw(step.query.stream) : null;
+  return joined([stepVerb(step, t), stream, step.range ? rangeText(step.range) : null]);
 }
 
 /** What sets a finished step apart from a neighbour with the same verb: its counts and the first names it listed. */
@@ -407,7 +412,7 @@ function upperFirst(text: string, locale?: string): string {
   return (locale ? head.toLocaleUpperCase(locale) : head.toUpperCase()) + text.slice(1);
 }
 
-/** How long an opened step keeps its focus ring. */
+/** How long a revealed step or source keeps its focus ring. */
 export const STEP_HIGHLIGHT_MS = 2_000;
 
 /** Fired on the answer so its queries line opens before the row is looked for. */
@@ -430,14 +435,19 @@ export async function revealStep(from: HTMLElement | null, callId: string): Prom
   const header =
     found?.closest("button") ?? found?.closest<HTMLElement>("[data-step-row]") ?? found;
   if (!header) return false;
-  header.scrollIntoView?.({ block: "nearest" });
-  header.focus();
-  header.classList.add(...HIGHLIGHT);
-  const previous = timers.get(header);
+  revealElement(header);
+  return true;
+}
+
+/** Scrolls an element into view, focuses it and rings it for two seconds, so a mouse reader sees where focus went. */
+export function revealElement(el: HTMLElement): void {
+  el.scrollIntoView?.({ block: "nearest" });
+  el.focus();
+  el.classList.add(...HIGHLIGHT);
+  const previous = timers.get(el);
   if (previous) clearTimeout(previous);
   timers.set(
-    header,
-    setTimeout(() => header.classList.remove(...HIGHLIGHT), STEP_HIGHLIGHT_MS),
+    el,
+    setTimeout(() => el.classList.remove(...HIGHLIGHT), STEP_HIGHLIGHT_MS),
   );
-  return true;
 }

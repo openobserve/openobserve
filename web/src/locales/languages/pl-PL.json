@@ -36566,9 +36566,9 @@
     },
     "claim": {
       "name": "Dowód {n}, {step}",
-      "notAvailable": "Dowód niedostępny w tym widoku",
-      "citation": "Cytat {n}, zapytanie {n}, {rows}",
-      "range": "Cytaty od {from} do {to}"
+      "sourceName": "Źródło {n}: {title}",
+      "sourceRange": "Źródła od {from} do {to}",
+      "sources": "Źródła"
     },
     "client": {
       "copyManually": "Nie udało się skopiować. Zaznacz tekst i skopiuj go.",

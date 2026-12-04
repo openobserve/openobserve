@@ -36566,9 +36566,9 @@
     },
     "claim": {
       "name": "证据 {n}，{step}",
-      "notAvailable": "此视图中无证据",
-      "citation": "引用 {n}，查询 {n}，{rows}",
-      "range": "引用 {from} 至 {to}"
+      "sourceName": "来源 {n}：{title}",
+      "sourceRange": "来源 {from} 至 {to}",
+      "sources": "来源"
     },
     "client": {
       "copyManually": "复制失败。请选中文本后复制。",
