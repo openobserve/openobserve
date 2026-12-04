@@ -36672,6 +36672,8 @@
       "followUpAt": "후속 질문하기 · 컨텍스트를 추가하려면 {'@'}",
       "queued": "{count}개 대기 중",
       "promptCap": "메시지 한도에 도달했습니다 · {max}자",
+      "promptCount": "{count} / {max}자",
+      "promptOver": "{over}자 초과했습니다. 줄여서 보내세요. | {over}자 초과했습니다. 줄여서 보내세요.",
       "queuedEdit": "편집",
       "steerPlaceholder": "이 실행 방향 조정",
       "strip": {
@@ -37725,6 +37727,8 @@
       "openImage": "이미지 {name} 열기",
       "previousVersion": "이전 버전",
       "regenerate": "다시 생성",
+      "showLess": "간단히 보기",
+      "showMore": "더 보기",
       "tableName": "테이블",
       "versionName": "버전 {n} / {count}",
       "versionOf": "{n} / {count}",

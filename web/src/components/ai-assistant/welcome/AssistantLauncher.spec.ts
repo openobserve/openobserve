@@ -218,6 +218,22 @@ describe("AssistantLauncher", () => {
     expect(wrapper.text()).toContain("Message limit reached");
   });
 
+  it("counts a draft near the limit and holds Ask past it, saying why (#3955)", async () => {
+    const { wrapper } = setup();
+    const send = () => wrapper.get('[data-test="assistant-launcher-ask"]');
+    await input(wrapper).setValue("x".repeat(190_000));
+    expect(wrapper.text()).toContain("190,000 of 200,000 characters");
+    expect(send().attributes("aria-disabled")).toBeUndefined();
+    (wrapper.vm as unknown as { fill(prompt: string): void }).fill(
+      "x".repeat(MAX_PROMPT_CHARS + 3),
+    );
+    await flushPromises();
+    expect(wrapper.text()).toContain("3 characters too long.");
+    expect(send().attributes("aria-disabled")).toBe("true");
+    const reason = wrapper.get(`[id="${send().attributes("aria-describedby")}"]`);
+    expect(reason.text()).toBe("3 characters too long. Shorten it to send.");
+  });
+
   it("fills the field with an example prompt and focuses it, sending nothing", async () => {
     const { wrapper } = setupOn({});
     await flushPromises();

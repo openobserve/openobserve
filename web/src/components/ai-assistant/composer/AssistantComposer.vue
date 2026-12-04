@@ -359,6 +359,7 @@ import {
   lineCount,
   micHelpUrl,
   pickNotice,
+  promptLengthNotice,
   sentenceNotice,
   type ComposerNotice,
   type NoticeAction,
@@ -603,11 +604,14 @@ const sendLabel = computed(() => {
       : t("assistant.turn.sendLabel");
   return asking.value ? t("assistant.question.sendAnswer") : t("assistant.composer.sendReply");
 });
+const lengthNotice = computed(() => promptLengthNotice(text.value.length, MAX_PROMPT_CHARS, t));
+
 const sendBlockedReason = computed(() => {
   if (props.accessLost) return noAccessLine.value;
   if (busyLeft.value > 0) return errorRow.value ?? undefined;
   if (props.cooldownReason) return props.cooldownReason;
   if (creditsOut.value && hasContent.value) return creditsSentence.value;
+  if (text.value.length > MAX_PROMPT_CHARS) return lengthNotice.value?.sentence;
   return hasContent.value ? undefined : t("assistant.composer.sendEmpty");
 });
 
@@ -898,12 +902,6 @@ const stateNotice = computed<ComposerNotice | null>(() => {
 
 const draftNotice = computed<ComposerNotice | null>(() => {
   if (capLine.value) return sentenceNotice("cap", capLine.value);
-  if (text.value.length >= MAX_PROMPT_CHARS)
-    return sentenceNotice(
-      "cap",
-      t("assistant.composer.promptCap", { max: MAX_PROMPT_CHARS.toLocaleString() }),
-      "info",
-    );
   if (clearedText.value) {
     const notice = cleared.value;
     const links: ComposerNotice["links"] = notice?.from
@@ -965,6 +963,7 @@ const notice = computed(() =>
     refusalNotice.value,
     stateNotice.value,
     draftNotice.value,
+    lengthNotice.value,
     editNotice.value,
     offerNotice.value,
     quietNotice.value,

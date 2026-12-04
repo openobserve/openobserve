@@ -41,6 +41,8 @@ import AssistantTranscript from "./AssistantTranscript.vue";
 import brandLocale from "@/locales/languages/en-US.json";
 
 const brandNames = brandLocale.brand;
+// A stubbed observer is put back alone; unstubAllGlobals would also drop the setup's ResizeObserver.
+const SETUP_INTERSECTION_OBSERVER = globalThis.IntersectionObserver;
 
 vi.mock("./AssistantMessageActions.vue", () => ({
   __esModule: true,
@@ -280,7 +282,7 @@ describe("AssistantTranscript", () => {
       {} as IntersectionObserver,
     );
     expect(wrapper.emitted("status-visible")?.at(-1)).toEqual([true]);
-    vi.unstubAllGlobals();
+    vi.stubGlobal("IntersectionObserver", SETUP_INTERSECTION_OBSERVER);
   });
 
   it("brings the row back below the answered record and reports it visible once a card is answered (A1, A3)", async () => {
@@ -311,7 +313,7 @@ describe("AssistantTranscript", () => {
     expect(wrapper.emitted("status-visible")?.at(-1)).toEqual([true]);
     const answer = wrapper.get('[data-test="assistant-answer-t1"]').element;
     expect(answer.lastElementChild).toBe(row);
-    vi.unstubAllGlobals();
+    vi.stubGlobal("IntersectionObserver", SETUP_INTERSECTION_OBSERVER);
   });
 
   it("leaves a followed turn's status to the shell's elsewhere row", async () => {
@@ -355,7 +357,7 @@ describe("AssistantTranscript", () => {
     expect(wrapper.emitted("answer-visible")?.at(-1)).toEqual([false]);
     callback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
     expect(wrapper.emitted("answer-visible")?.at(-1)).toEqual([true]);
-    vi.unstubAllGlobals();
+    vi.stubGlobal("IntersectionObserver", SETUP_INTERSECTION_OBSERVER);
   });
 
   it("renders a stored outcome after its answer and routes its action to the host", async () => {

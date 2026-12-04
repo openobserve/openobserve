@@ -36672,6 +36672,8 @@
       "followUpAt": "Takip sorusu sorun · bağlam eklemek için {'@'}",
       "queued": "{count} sırada",
       "promptCap": "Mesaj sınırına ulaşıldı · {max} karakter",
+      "promptCount": "{count} / {max} karakter",
+      "promptOver": "{over} karakter fazla. Göndermek için kısaltın. | {over} karakter fazla. Göndermek için kısaltın.",
       "queuedEdit": "Düzenle",
       "steerPlaceholder": "Bu çalıştırmayı yönlendir",
       "strip": {
@@ -37725,6 +37727,8 @@
       "openImage": "{name} görselini aç",
       "previousVersion": "Önceki sürüm",
       "regenerate": "Yeniden oluştur",
+      "showLess": "Daha az göster",
+      "showMore": "Daha fazla göster",
       "tableName": "Tablo",
       "versionName": "Sürüm {n} / {count}",
       "versionOf": "{n} / {count}",

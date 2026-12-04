@@ -14,10 +14,14 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type { VoiceBrand } from "./voiceEngine";
-import { raw, type I18nText } from "@/types/i18n";
+import { getIntlLocale } from "@/locales";
+import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 
 /** The strip's line, title and links together; a title is cut only between sentences (K5). */
 export const STRIP_MAX_CHARS = 44;
+
+/** From this share of the prompt limit the strip counts the draft, so the cap never comes unannounced. */
+export const PROMPT_COUNT_SHARE = 0.9;
 
 /** Between the title and each link. */
 export const STRIP_SEPARATOR = " · ";
@@ -44,6 +48,7 @@ export const NOTICE_PRIORITY = [
   "entry",
   "paste",
   "dropped",
+  "count",
   "answering",
   "pending",
   "thread",
@@ -155,6 +160,26 @@ export function sentenceNotice(
 /** The browser's own help page for allowing the microphone, or null when the brand is unknown. */
 export function micHelpUrl(brand: VoiceBrand): string | null {
   return (brand && MIC_HELP_URLS[brand]) ?? null;
+}
+
+/** The draft's length against the prompt limit: a quiet count near it, the cap at it, a warning past it. */
+export function promptLengthNotice(
+  length: number,
+  max: number,
+  t: TranslateFn,
+): ComposerNotice | null {
+  if (length < max * PROMPT_COUNT_SHARE) return null;
+  const number = (value: number) => value.toLocaleString(getIntlLocale());
+  if (length < max)
+    return sentenceNotice(
+      "count",
+      t("assistant.composer.promptCount", { count: number(length), max: number(max) }),
+      "info",
+    );
+  if (length === max)
+    return sentenceNotice("cap", t("assistant.composer.promptCap", { max: number(max) }), "info");
+  const over = length - max;
+  return sentenceNotice("cap", t("assistant.composer.promptOver", { over: number(over) }, over));
 }
 
 /** Lines in a paste, for the "Pasted N lines" title. */

@@ -36672,6 +36672,8 @@
       "followUpAt": "继续追问 · 使用 {'@'} 添加上下文",
       "queued": "{count} 条已排队",
       "promptCap": "已达到消息上限 · {max} 个字符",
+      "promptCount": "{count} / {max} 个字符",
+      "promptOver": "超出 {over} 个字符。请缩短后再发送。 | 超出 {over} 个字符。请缩短后再发送。",
       "queuedEdit": "编辑",
       "steerPlaceholder": "引导本次运行",
       "strip": {
@@ -37725,6 +37727,8 @@
       "openImage": "打开图片 {name}",
       "previousVersion": "上一个版本",
       "regenerate": "重新生成",
+      "showLess": "收起",
+      "showMore": "显示更多",
       "tableName": "表格",
       "versionName": "版本 {n}，共 {count} 个",
       "versionOf": "{n} / {count}",

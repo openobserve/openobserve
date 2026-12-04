@@ -36672,6 +36672,8 @@
       "followUpAt": "Ask a follow-up · {'@'} to add context",
       "queued": "{count} queued",
       "promptCap": "Message limit reached · {max} characters",
+      "promptCount": "{count} of {max} characters",
+      "promptOver": "{over} character too long. Shorten it to send. | {over} characters too long. Shorten it to send.",
       "queuedEdit": "Edit",
       "steerPlaceholder": "Steer this run",
       "strip": {
@@ -37731,6 +37733,8 @@
       "openImage": "Open image {name}",
       "previousVersion": "Previous version",
       "regenerate": "Regenerate",
+      "showLess": "Show less",
+      "showMore": "Show more",
       "tableName": "Table",
       "versionName": "Version {n} of {count}",
       "versionOf": "{n} of {count}",

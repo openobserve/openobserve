@@ -23,14 +23,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <p
       v-if="userText"
+      :id="userTextId"
+      ref="userBubble"
       :class="[
         'bg-assistant-user-bg text-text-body rounded-surface max-w-[80%] min-w-0 px-3.5 py-2 text-sm break-words whitespace-pre-wrap',
         inlineIds.size > 0 ? 'leading-6.5' : '',
+        !userOpen && 'line-clamp-12',
       ]"
       data-test="assistant-message-text"
     >
       <AssistantMentionText :text="userText" :chips="message.chips ?? []" />
     </p>
+    <OButton
+      v-if="userText && (userOpen || userClamped)"
+      variant="ghost-primary"
+      size="xs"
+      :aria-expanded="userOpen ? 'true' : 'false'"
+      :aria-controls="userTextId"
+      data-test="assistant-message-text-toggle"
+      @click="toggleUserText"
+    >
+      {{ userOpen ? t("assistant.message.showLess") : t("assistant.message.showMore") }}
+    </OButton>
     <div v-if="attachments.length" class="flex w-full min-w-0 flex-col gap-1.5">
       <AssistantAttachmentBlock
         v-for="(block, index) in attachments"
@@ -454,7 +468,7 @@ export function resetBlockRenderersForTests(): void {
 </script>
 
 <script setup lang="ts">
-import { computed, inject, provide, useId } from "vue";
+import { computed, inject, nextTick, provide, ref, useId } from "vue";
 import { useRouter } from "vue-router";
 
 import AssistantAgentIdentity from "@/components/ai-assistant/agents/AssistantAgentIdentity.vue";
@@ -506,6 +520,7 @@ import OText from "@/lib/core/Typography/OText.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import { useIsTruncated } from "@/lib/overlay/Tooltip/useIsTruncated";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ImageAttachment } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -614,6 +629,19 @@ const legacyUser = computed(() =>
 );
 
 const userText = computed(() => legacyUser.value?.text ?? String(props.message.content ?? ""));
+
+const userBubble = ref<HTMLElement | null>(null);
+const userTextId = useId();
+const userOpen = ref(false);
+// The cut depends on the transcript's width, so it is measured, not guessed from the text.
+const { isTruncated: userClamped } = useIsTruncated(userBubble, { clamp: true });
+
+function toggleUserText(): void {
+  userOpen.value = !userOpen.value;
+  // Folding a message read far down would leave the reader below it.
+  if (!userOpen.value)
+    void nextTick(() => userBubble.value?.scrollIntoView?.({ block: "nearest" }));
+}
 
 const attachments = computed<{ name: string; body: string; hidden?: boolean }[]>(() => [
   ...blocks.value

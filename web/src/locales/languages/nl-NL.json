@@ -36672,6 +36672,8 @@
       "followUpAt": "Stel een vervolgvraag · {'@'} om context toe te voegen",
       "queued": "{count} in wachtrij",
       "promptCap": "Berichtlimiet bereikt · {max} tekens",
+      "promptCount": "{count} van {max} tekens",
+      "promptOver": "{over} teken te lang. Maak het korter om te verzenden. | {over} tekens te lang. Maak het korter om te verzenden.",
       "queuedEdit": "Bewerken",
       "steerPlaceholder": "Deze run bijsturen",
       "strip": {
@@ -37725,6 +37727,8 @@
       "openImage": "Afbeelding {name} openen",
       "previousVersion": "Vorige versie",
       "regenerate": "Opnieuw genereren",
+      "showLess": "Minder tonen",
+      "showMore": "Meer tonen",
       "tableName": "Tabel",
       "versionName": "Versie {n} van {count}",
       "versionOf": "{n} van {count}",

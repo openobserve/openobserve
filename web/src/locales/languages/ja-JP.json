@@ -36672,6 +36672,8 @@
       "followUpAt": "追加で質問 · {'@'} でコンテキストを追加",
       "queued": "{count} 件キュー済み",
       "promptCap": "メッセージの上限に達しました · {max} 文字",
+      "promptCount": "{count} / {max} 文字",
+      "promptOver": "{over} 文字超過しています。短くしてから送信してください。 | {over} 文字超過しています。短くしてから送信してください。",
       "queuedEdit": "編集",
       "steerPlaceholder": "この実行を誘導",
       "strip": {
@@ -37725,6 +37727,8 @@
       "openImage": "画像 {name} を開く",
       "previousVersion": "前のバージョン",
       "regenerate": "再生成",
+      "showLess": "表示を減らす",
+      "showMore": "さらに表示",
       "tableName": "テーブル",
       "versionName": "バージョン {n} / {count}",
       "versionOf": "{n} / {count}",

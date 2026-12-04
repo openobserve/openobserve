@@ -406,6 +406,90 @@ describe("AssistantMessage", () => {
     });
   });
 
+  describe("a long message (#3955)", () => {
+    const BUBBLE = '[data-test="assistant-message-text"]';
+    const TOGGLE = '[data-test="assistant-message-text-toggle"]';
+    const content = `look at @Checkout\n${"GET /cart 500 upstream timed out\n".repeat(250)}`;
+    const long = () =>
+      user({
+        content: raw(content),
+        chips: [
+          {
+            id: "m1",
+            kind: "panel",
+            label: raw("Checkout"),
+            sizeBytes: 8,
+            provenance: "mention",
+            sent: "whitelist",
+            tokenAt: 8,
+          },
+        ],
+      });
+    // The cut is measured: a box taller than its clamp is cut, one that fits is not.
+    const measured = (scrollHeight: number) => {
+      Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+        configurable: true,
+        get: () => scrollHeight,
+      });
+      Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+        configurable: true,
+        get: () => 240,
+      });
+    };
+
+    afterEach(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
+      Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    });
+
+    it("folds behind Show more, keeps its mention chips, and opens in full", async () => {
+      measured(8_000);
+      const wrapper = mountMessage(long());
+      await flushPromises();
+      const bubble = wrapper.get(BUBBLE);
+      const toggle = wrapper.get(TOGGLE);
+      expect(bubble.classes()).toContain("line-clamp-12");
+      expect(toggle.element.tagName).toBe("BUTTON");
+      expect(toggle.text()).toBe("Show more");
+      expect(toggle.attributes("aria-expanded")).toBe("false");
+      expect(toggle.attributes("aria-controls")).toBe(bubble.attributes("id"));
+      expect(bubble.get('[data-test="assistant-mention-token"]').text()).toBe("Checkout");
+
+      await toggle.trigger("click");
+      expect(bubble.classes()).not.toContain("line-clamp-12");
+      expect(toggle.text()).toBe("Show less");
+      expect(toggle.attributes("aria-expanded")).toBe("true");
+      expect(bubble.element.textContent).toBe(content.replace("@Checkout", "Checkout"));
+    });
+
+    it("folds again on Show less and brings the message back into view", async () => {
+      measured(8_000);
+      const scrolled = vi.fn();
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+        configurable: true,
+        value: scrolled,
+      });
+      const wrapper = mountMessage(long());
+      await flushPromises();
+      await wrapper.get(TOGGLE).trigger("click");
+      expect(scrolled).not.toHaveBeenCalled();
+      await wrapper.get(TOGGLE).trigger("click");
+      await flushPromises();
+      expect(wrapper.get(BUBBLE).classes()).toContain("line-clamp-12");
+      expect(wrapper.get(TOGGLE).attributes("aria-expanded")).toBe("false");
+      expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+      expect(scrolled.mock.contexts[0]).toBe(wrapper.get(BUBBLE).element);
+    });
+
+    it("has no toggle when the message fits its clamp", async () => {
+      measured(240);
+      const wrapper = mountMessage(long());
+      await flushPromises();
+      expect(wrapper.find(TOGGLE).exists()).toBe(false);
+    });
+  });
+
   it("renders a legacy record's delimiter blocks as attachment blocks, not text (CT-02 AC 9)", () => {
     const legacy: ChatMessage = {
       role: "user",

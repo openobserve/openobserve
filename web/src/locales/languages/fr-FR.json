@@ -36672,6 +36672,8 @@
       "followUpAt": "Posez une question de suivi · {'@'} pour ajouter du contexte",
       "queued": "{count} en file d’attente",
       "promptCap": "Limite de message atteinte · {max} caractères",
+      "promptCount": "{count} sur {max} caractères",
+      "promptOver": "{over} caractère de trop. Raccourcissez-le pour l'envoyer. | {over} caractères de trop. Raccourcissez-le pour l'envoyer.",
       "queuedEdit": "Modifier",
       "steerPlaceholder": "Guider cette exécution",
       "strip": {
@@ -37725,6 +37727,8 @@
       "openImage": "Ouvrir l'image {name}",
       "previousVersion": "Version précédente",
       "regenerate": "Régénérer",
+      "showLess": "Afficher moins",
+      "showMore": "Afficher plus",
       "tableName": "Tableau",
       "versionName": "Version {n} sur {count}",
       "versionOf": "{n} sur {count}",

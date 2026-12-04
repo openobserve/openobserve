@@ -36672,6 +36672,8 @@
       "followUpAt": "اطرح سؤالًا متابعًا · {'@'} لإضافة سياق",
       "queued": "{count} في الانتظار",
       "promptCap": "تم الوصول إلى حد الرسالة · {max} حرف",
+      "promptCount": "{count} من {max} حرف",
+      "promptOver": "أطول بمقدار {over} حرف. اختصرها للإرسال. | أطول بمقدار {over} حرف. اختصرها للإرسال.",
       "queuedEdit": "تعديل",
       "steerPlaceholder": "وجّه هذا التشغيل",
       "strip": {
@@ -37725,6 +37727,8 @@
       "openImage": "فتح الصورة {name}",
       "previousVersion": "الإصدار السابق",
       "regenerate": "إعادة التوليد",
+      "showLess": "عرض أقل",
+      "showMore": "عرض المزيد",
       "tableName": "الجدول",
       "versionName": "الإصدار {n} من {count}",
       "versionOf": "{n} من {count}",

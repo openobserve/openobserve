@@ -36670,6 +36670,8 @@
       "followUpAt": "ถามคำถามต่อเนื่อง · {'@'} เพื่อเพิ่มบริบท",
       "queued": "{count} รายการในคิว",
       "promptCap": "ถึงขีดจำกัดข้อความแล้ว · {max} ตัวอักษร",
+      "promptCount": "{count} จาก {max} ตัวอักษร",
+      "promptOver": "ยาวเกิน {over} ตัวอักษร. ย่อให้สั้นลงเพื่อส่ง | ยาวเกิน {over} ตัวอักษร. ย่อให้สั้นลงเพื่อส่ง",
       "queuedEdit": "แก้ไข",
       "steerPlaceholder": "กำกับการทำงานนี้",
       "strip": {
@@ -37723,6 +37725,8 @@
       "openImage": "เปิดรูปภาพ {name}",
       "previousVersion": "เวอร์ชันก่อนหน้า",
       "regenerate": "สร้างใหม่",
+      "showLess": "แสดงน้อยลง",
+      "showMore": "แสดงเพิ่มเติม",
       "tableName": "ตาราง",
       "versionName": "เวอร์ชัน {n} จาก {count}",
       "versionOf": "{n} จาก {count}",

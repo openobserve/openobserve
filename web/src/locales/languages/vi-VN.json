@@ -36672,6 +36672,8 @@
       "followUpAt": "Hỏi tiếp · {'@'} để thêm ngữ cảnh",
       "queued": "{count} đang chờ",
       "promptCap": "Đã đạt giới hạn tin nhắn · {max} ký tự",
+      "promptCount": "{count} / {max} ký tự",
+      "promptOver": "Dài hơn {over} ký tự. Hãy rút ngắn để gửi. | Dài hơn {over} ký tự. Hãy rút ngắn để gửi.",
       "queuedEdit": "Sửa",
       "steerPlaceholder": "Điều hướng lần chạy này",
       "strip": {
@@ -37725,6 +37727,8 @@
       "openImage": "Mở hình ảnh {name}",
       "previousVersion": "Phiên bản trước",
       "regenerate": "Tạo lại",
+      "showLess": "Thu gọn",
+      "showMore": "Xem thêm",
       "tableName": "Bảng",
       "versionName": "Phiên bản {n} trên {count}",
       "versionOf": "{n} trên {count}",

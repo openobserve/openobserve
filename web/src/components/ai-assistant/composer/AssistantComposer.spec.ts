@@ -193,14 +193,34 @@ describe("names and regions (CT-08)", () => {
 
   it("holds the server's prompt limit and says so quietly once it is reached", async () => {
     const { wrapper, store, sid, textarea } = setup();
+    const send = () => wrapper.get('[data-test="assistant-send"]');
     expect(textarea().attributes("maxlength")).toBe(String(MAX_PROMPT_CHARS));
     store.setDraft(sid, { text: "x".repeat(4_200) });
     await flushPromises();
     expect(wrapper.find('[data-notice="cap"]').exists()).toBe(false);
-    store.setDraft(sid, { text: "x".repeat(MAX_PROMPT_CHARS + 1) });
+    store.setDraft(sid, { text: "x".repeat(MAX_PROMPT_CHARS) });
     await flushPromises();
     expect(wrapper.get('[data-notice="cap"]').text()).toContain("Message limit reached");
-    expect(wrapper.get('[data-test="assistant-send"]').attributes("aria-disabled")).toBe("true");
+    expect(send().attributes("aria-disabled")).toBeUndefined();
+  });
+
+  it("counts a draft near the limit and holds Send past it, saying why (#3955)", async () => {
+    const { wrapper, store, sid } = setup();
+    const send = () => wrapper.get('[data-test="assistant-send"]');
+    store.setDraft(sid, { text: "x".repeat(33_000) });
+    await flushPromises();
+    expect(wrapper.find('[data-notice="count"]').exists()).toBe(false);
+    store.setDraft(sid, { text: "x".repeat(185_000) });
+    await flushPromises();
+    expect(wrapper.get('[data-notice="count"]').text()).toContain("185,000 of 200,000 characters");
+    expect(send().attributes("aria-disabled")).toBeUndefined();
+    // A paste into a full draft is written by script, past the textarea's maxlength.
+    store.setDraft(sid, { text: "x".repeat(MAX_PROMPT_CHARS + 12) });
+    await flushPromises();
+    expect(wrapper.get('[data-notice="cap"]').text()).toContain("12 characters too long.");
+    expect(send().attributes("aria-disabled")).toBe("true");
+    const reason = wrapper.get(`[id="${send().attributes("aria-describedby")}"]`);
+    expect(reason.text()).toBe("12 characters too long. Shorten it to send.");
   });
 
   it("asks anything and teaches @ in an empty chat, with no count (K4)", () => {

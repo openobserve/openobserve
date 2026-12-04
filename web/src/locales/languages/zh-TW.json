@@ -36667,6 +36667,8 @@
       "followUpAt": "提出後續問題 · {'@'} 新增脈絡",
       "queued": "已排隊 {count} 則",
       "promptCap": "已達訊息上限 · {max} 個字元",
+      "promptCount": "{count} / {max} 個字元",
+      "promptOver": "超出 {over} 個字元。請縮短後再傳送。 | 超出 {over} 個字元。請縮短後再傳送。",
       "queuedEdit": "編輯",
       "steerPlaceholder": "引導此次執行",
       "strip": {
@@ -37720,6 +37722,8 @@
       "openImage": "開啟圖片 {name}",
       "previousVersion": "上一個版本",
       "regenerate": "重新生成",
+      "showLess": "顯示較少",
+      "showMore": "顯示更多",
       "tableName": "表格",
       "versionName": "第 {n} 版，共 {count} 版",
       "versionOf": "{n} / {count}",

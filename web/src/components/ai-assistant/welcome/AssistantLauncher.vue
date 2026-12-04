@@ -156,9 +156,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :label="t('assistant.welcome.launcher.ask')"
                 :icon="assistantGlyph.send"
                 :disabled="!canSend"
-                :disabled-reason="
-                  fieldLoading ? undefined : (fixedOff ?? t('assistant.welcome.launcher.askEmpty'))
-                "
+                :disabled-reason="askBlockedReason"
                 :class="SEND_ACTION_CLASS"
                 data-test="assistant-launcher-ask"
                 @click="ask()"
@@ -273,6 +271,7 @@ import AssistantComposerBottomRow, {
 import AssistantComposerStrip from "@/components/ai-assistant/composer/AssistantComposerStrip.vue";
 import {
   micHelpUrl,
+  promptLengthNotice,
   sentenceNotice,
   type ComposerNotice,
   type NoticeAction,
@@ -411,7 +410,13 @@ const voice = useAssistantVoice({
 });
 const shownText = computed(() => voice.shown(text.value));
 const noticeId = `assistant-launcher-notice-${useId()}`;
-const atPromptCap = computed(() => text.value.length >= MAX_PROMPT_CHARS);
+const lengthNotice = computed(() => promptLengthNotice(text.value.length, MAX_PROMPT_CHARS, t));
+const askBlockedReason = computed(() => {
+  if (fieldLoading.value) return undefined;
+  if (fixedOff.value !== null) return fixedOff.value;
+  if (text.value.length > MAX_PROMPT_CHARS) return lengthNotice.value?.sentence;
+  return t("assistant.welcome.launcher.askEmpty");
+});
 
 // The same voice lines the chat composer's strip shows, so dictation reads alike in every host.
 const notice = computed<ComposerNotice | null>(() => {
@@ -427,7 +432,7 @@ const notice = computed<ComposerNotice | null>(() => {
     };
   }
   const line = voice.helperLine.value;
-  if (!line) return atPromptCap.value ? promptCapNotice() : null;
+  if (!line) return lengthNotice.value;
   if (voice.action.value === "how")
     return {
       id: "voice",
@@ -444,14 +449,6 @@ const notice = computed<ComposerNotice | null>(() => {
       : [];
   return sentenceNotice("voice", line, voice.failure.value ? "warning" : "info", links);
 });
-
-function promptCapNotice(): ComposerNotice {
-  return sentenceNotice(
-    "cap",
-    t("assistant.composer.promptCap", { max: MAX_PROMPT_CHARS.toLocaleString() }),
-    "info",
-  );
-}
 
 function onNoticeAction(action: NoticeAction): void {
   if (action === "voiceCancel") voice.stop("other");

@@ -36672,6 +36672,8 @@
       "followUpAt": "Nachfrage stellen · {'@'} zum Hinzufügen von Kontext",
       "queued": "{count} in Warteschlange",
       "promptCap": "Nachrichtenlimit erreicht · {max} Zeichen",
+      "promptCount": "{count} von {max} Zeichen",
+      "promptOver": "{over} Zeichen zu lang. Kürzen Sie die Nachricht, um sie zu senden. | {over} Zeichen zu lang. Kürzen Sie die Nachricht, um sie zu senden.",
       "queuedEdit": "Bearbeiten",
       "steerPlaceholder": "Diesen Lauf steuern",
       "strip": {
@@ -37725,6 +37727,8 @@
       "openImage": "Bild {name} öffnen",
       "previousVersion": "Vorherige Version",
       "regenerate": "Neu generieren",
+      "showLess": "Weniger anzeigen",
+      "showMore": "Mehr anzeigen",
       "tableName": "Tabelle",
       "versionName": "Version {n} von {count}",
       "versionOf": "{n} von {count}",
