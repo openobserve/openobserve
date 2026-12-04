@@ -52,11 +52,12 @@ pub async fn register_and_keep_alive() -> Result<()> {
     };
 
     // check node heartbeat
+    let client = openobserve_tls::apply_internal_tls(
+        reqwest::ClientBuilder::new(),
+        &openobserve_tls::InternalTls::from_config(&cfg),
+    )?
+    .build()?;
     tokio::task::spawn(async move {
-        let client = reqwest::ClientBuilder::new()
-            .danger_accept_invalid_certs(true)
-            .build()
-            .unwrap();
         loop {
             let cfg = get_config();
             let ttl_keep_alive = std::cmp::max(1, (cfg.limit.node_heartbeat_ttl / 2) as u64);

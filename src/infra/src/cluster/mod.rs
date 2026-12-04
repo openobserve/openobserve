@@ -45,6 +45,8 @@ pub use scheduler::select_best_node;
 const CONSISTENT_HASH_PRIME: u32 = 16777619;
 
 pub const NODES_KEY: &str = "/nodes/";
+static CERT_HINT: std::sync::Once = std::sync::Once::new();
+
 static NODES: Lazy<RwAHashMap<String, Node>> = Lazy::new(Default::default);
 pub static QUERIER_INTERACTIVE_CONSISTENT_HASH: Lazy<RwBTreeMap<u64, String>> =
     Lazy::new(Default::default);
@@ -367,9 +369,23 @@ pub async fn check_nodes_status(client: &reqwest::Client) -> Result<()> {
             .timeout(Duration::from_secs(cfg.health_check.timeout))
             .send()
             .await;
-        if resp.is_err() || !resp.unwrap().status().is_success() {
+        let reason = match resp {
+            Ok(r) if r.status().is_success() => None,
+            Ok(r) => Some(format!("HTTP {}", r.status())),
+            Err(e) => {
+                if openobserve_tls::is_certificate_error(&e) {
+                    CERT_HINT.call_once(|| {
+                        log::error!(
+                            "[CLUSTER] a node certificate was rejected; set ZO_HTTP_TLS_CERT_DOMAIN to the name the node certificates cover, or ZO_HTTP_TLS_SKIP_VERIFY=true to skip verification"
+                        )
+                    });
+                }
+                Some(format!("{e:#}"))
+            }
+        };
+        if let Some(reason) = reason {
             log::error!(
-                "[CLUSTER] node {}[{}] health check failed",
+                "[CLUSTER] node {}[{}] health check failed: {reason}",
                 node.name,
                 node.http_addr
             );

@@ -241,6 +241,28 @@ pub fn reqwest_client_tls_config() -> Result<reqwest::Client, anyhow::Error> {
     Ok(client_builder.build()?)
 }
 
+/// True when a rustls certificate error is anywhere in the error chain.
+pub fn is_certificate_error(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = cur {
+        if matches!(
+            e.downcast_ref::<rustls::Error>(),
+            Some(rustls::Error::InvalidCertificate(_))
+        ) {
+            return true;
+        }
+        if let Some(inner) = e
+            .downcast_ref::<std::io::Error>()
+            .and_then(|io| io.get_ref())
+            && is_certificate_error(inner)
+        {
+            return true;
+        }
+        cur = e.source();
+    }
+    false
+}
+
 fn root_store(tls: &InternalTls) -> anyhow::Result<RootCertStore> {
     let mut cert_store = RootCertStore::empty();
     match tls.roots {
@@ -274,6 +296,15 @@ fn root_store(tls: &InternalTls) -> anyhow::Result<RootCertStore> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn certificate_errors_are_found_through_wrappers() {
+        let cert = rustls::Error::InvalidCertificate(rustls::CertificateError::NotValidForName);
+        let wrapped = std::io::Error::other(cert.clone());
+        assert!(is_certificate_error(&cert));
+        assert!(is_certificate_error(&wrapped));
+        assert!(!is_certificate_error(&rustls::Error::HandshakeNotComplete));
+    }
+
     use rustls::{ClientConnection, NamedGroup, ServerConnection, pki_types::PrivateKeyDer};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
