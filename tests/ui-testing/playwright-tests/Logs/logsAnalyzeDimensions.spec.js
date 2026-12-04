@@ -284,8 +284,11 @@ test.describe("Logs Analyze Dimensions testcases", () => {
 
     await searchAndOpenAnalyzeButton(page);
 
-    // Drill down's own queries are held back so its loading placeholders are on screen long enough to assert.
-    const delayed = (url) => url.pathname.startsWith('/api/') && url.pathname.endsWith('/_search');
+    // Drill down's panel queries stream with search_type=insights; holding them keeps its placeholders on screen to assert.
+    const delayed = (url) =>
+      url.pathname.startsWith('/api/') &&
+      url.pathname.endsWith('/_search_stream') &&
+      url.searchParams.get('search_type') === 'insights';
     await page.route(delayed, async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       await route.continue();

@@ -187,6 +187,7 @@ test.describe("Drill down kept fields and empty states (#16952)", () => {
 const SERVICES = ["api", "web", "db", "auth"];
 // The selection side's batch query bounds the brushed window; the baseline side uses `<` ... `OR`.
 const SELECTION_WINDOW = /"_timestamp" >= (\d+) AND "_timestamp" <= (\d+)/;
+const BASELINE_WINDOW = /"_timestamp" < \d+ OR "_timestamp" > \d+/;
 test.describe("Drill down after a brush on its strip (#16987)", () => {
   test.describe.configure({ mode: "serial" });
   const stream = uniqueTraceStream("16987dd");
@@ -219,19 +220,21 @@ test.describe("Drill down after a brush on its strip (#16987)", () => {
       await tr.openDrillDown();
       await tr.waitForDrillDownDashboard();
 
-      const topkOf = (side) => (r) => {
-        const sql = decodedSqlOf(r.request())?.sql || "";
-        if (!sql.includes('approx_topk("service"')) return false;
-        return side === "selection"
-          ? SELECTION_WINDOW.test(sql)
-          : /"_timestamp" < \d+ OR "_timestamp" > \d+/.test(sql);
+      // Comparing, the service panel asks both sides in one streamed UNION ALL query.
+      const serviceCompare = (r) => {
+        if (!/\/_search_stream\b/.test(r.url())) return false;
+        const sql = decodedSqlOf(r)?.sql || "";
+        return (
+          sql.includes('GROUP BY "service"') &&
+          sql.includes(" UNION ALL ") &&
+          SELECTION_WINDOW.test(sql) &&
+          BASELINE_WINDOW.test(sql)
+        );
       };
-      const selectionResponse = page.waitForResponse(topkOf("selection"), {
-        timeout: 60000,
-      });
-      const baselineResponse = page.waitForResponse(topkOf("baseline"), {
-        timeout: 60000,
-      });
+      const compareResponse = page.waitForResponse(
+        (r) => serviceCompare(r.request()),
+        { timeout: 60000 },
+      );
       await pm.logsPage.brushDrillDownStrip(0.3, 0.6);
       await expect
         .poll(() => new URL(page.url()).searchParams.get("drilldown_sel"), {
@@ -239,9 +242,14 @@ test.describe("Drill down after a brush on its strip (#16987)", () => {
         })
         .toMatch(/^\d+-\d+$/);
 
-      const response = await selectionResponse;
-      const sql = decodedSqlOf(response.request()).sql;
-      const [, selStart, selEnd] = sql.match(SELECTION_WINDOW).map(Number);
+      const response = await compareResponse;
+      expect(response.ok(), "the service panel query succeeds").toBe(true);
+      expect(
+        new URL(response.url()).searchParams.get("search_type"),
+        "a logs panel query is an Insights query",
+      ).toBe("insights");
+      const issued = decodedSqlOf(response.request());
+      const [, selStart, selEnd] = issued.sql.match(SELECTION_WINDOW).map(Number);
       const expected = await searchStream(
         page.request,
         `SELECT service, count(*) AS c FROM "${stream}" WHERE status = 500 AND _timestamp >= ${selStart} AND _timestamp <= ${selEnd} GROUP BY service`,
@@ -255,21 +263,38 @@ test.describe("Drill down after a brush on its strip (#16987)", () => {
         "Precondition: the brushed window holds rows of every service",
       ).toEqual([...SERVICES].sort());
 
-      const alias = sql.match(/approx_topk\("service", \d+\) AS (\w+)/)[1];
-      const topk = (hits) =>
+      // The panel's response is an event stream, so the app's own SQL is replayed over the JSON _search API.
+      const replay = await searchStream(page.request, issued.sql, {
+        type: "logs",
+        startUs: issued.start,
+        endUs: issued.end,
+      });
+      expect(replay.status, "the panel's SQL runs").toBe(200);
+      const countsOf = (series) =>
         Object.fromEntries(
-          (hits[0]?.[alias] ?? []).map((e) => [e.value, Number(e.count)]),
+          replay.hits
+            .filter((h) => h.series === series && !h.nv)
+            .map((h) => [h.value, Number(h.c)]),
         );
-      // Drill down queries the plain _search endpoint, so the body is one JSON document.
       expect(
-        topk((await response.json()).hits ?? []),
+        countsOf("selection"),
         "every service keeps its Selection count",
       ).toEqual(expectedSelected);
-      const baseline = topk((await (await baselineResponse).json()).hits ?? []);
       expect(
-        Object.keys(baseline).sort(),
+        Object.keys(countsOf("baseline")).sort(),
         "every service keeps its Baseline count",
       ).toEqual([...SERVICES].sort());
+
+      const card = page.locator(
+        '[data-test="logs-drilldown-card"][data-field="service"]',
+      );
+      await expect(
+        card.locator('[data-test="logs-drilldown-card-plot"]'),
+        "the service panel charts its values",
+      ).toBeVisible({ timeout: 30000 });
+      await expect(
+        card.locator('[data-test="logs-drilldown-card-error"]'),
+      ).toHaveCount(0);
     },
   );
 });
