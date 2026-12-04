@@ -150,6 +150,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-if="memoryShown && showTitle && state !== 'loading'"
         v-model:open="memoryOpen"
         :anchor="chrome"
+        @close-auto-focus="returnMemoryFocus"
       />
     </div>
 
@@ -508,7 +509,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             {{ t("assistant.gate.noPermission.unknownNotice", { product }) }}
           </p>
-          <!-- With B-06 reporting down, the gate replaces the composer -->
+          <!-- With B-06 reporting down, the gate replaces the composer of an empty chat -->
           <AssistantGateState
             v-if="composerLocked"
             reason="unhealthy"
@@ -923,7 +924,14 @@ const notice = computed(() => {
       : ("signed_out" as const);
   return capability.gate.value === "unhealthy" && !b06.value ? ("unhealthy" as const) : null;
 });
-const composerLocked = computed(() => capability.gate.value === "unhealthy" && b06.value);
+// A chat with a conversation of its own says the outage in its turns, Retry included; only an empty one gets the gate.
+const ownConversation = computed(
+  () =>
+    !!session.value && (session.value.messages.length > 0 || session.value.turn.state !== "idle"),
+);
+const composerLocked = computed(
+  () => capability.gate.value === "unhealthy" && b06.value && !ownConversation.value,
+);
 const unknownNotice = computed(() => capability.unknownNotice.value);
 
 const container = computed<Container>(() => {
@@ -2151,14 +2159,14 @@ watch(lower, (el, _was, onCleanup) => {
   });
 });
 
-// Memory opens from a menu item, so its popover has no trigger to hand focus back to.
-watch(memoryOpen, (open) => {
-  if (open) return;
-  setTimeout(() => {
-    const at = document.activeElement;
-    if (!at || at === document.body) threadHeader.value?.focusChats();
-  });
-});
+// Memory opens from a menu item, so its popover has no trigger: focus left in it or dropped goes back to the menu.
+function returnMemoryFocus(event: Event): void {
+  const at = document.activeElement;
+  const content = event.target instanceof Node ? event.target : null;
+  if (at && at !== document.body && !content?.contains(at)) return;
+  event.preventDefault();
+  threadHeader.value?.focusActions();
+}
 
 // The full page's composer runs to the bottom edge, so the minimised chips sit above it instead of on its controls.
 watch(

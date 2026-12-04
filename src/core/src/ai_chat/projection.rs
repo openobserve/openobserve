@@ -1761,6 +1761,24 @@ pub fn step_streams(turns: &[Value]) -> Vec<(String, Option<(String, String)>)> 
     steps
 }
 
+/// What a chat search finds of projected turns: each turn's steers, then its answer.
+pub fn search_text(turns: &[Value]) -> String {
+    let mut parts = Vec::new();
+    for frames in turns
+        .iter()
+        .filter_map(|t| t.get("frames").and_then(Value::as_array))
+    {
+        let steers = frames
+            .iter()
+            .filter(|f| frame_type(f) == "steer")
+            .filter_map(|f| f.get("text").and_then(Value::as_str));
+        parts.extend(steers.map(str::to_string));
+        parts.push(answer_text(frames));
+    }
+    parts.retain(|part| !part.trim().is_empty());
+    parts.join("\n")
+}
+
 /// Inserts a `confirmation_resolved` frame after the request each recorded decision answers.
 pub fn attach_decisions(turn: &mut Value, decisions: &[Value]) {
     let Some(Value::Array(frames)) = turn.get_mut("frames") else {
@@ -2135,13 +2153,18 @@ fn resolved_frame(decision: &Map<String, Value>, asked: Option<&mut Value>, n: u
     Value::Object(frame)
 }
 
-/// The answer's last fenced query, validated only by a successful run of that same text.
-fn query_frame(frames: &[Value]) -> Option<Value> {
-    let answer: String = frames
+/// The answer a turn's frames show: its `message_delta` text, in order.
+fn answer_text(frames: &[Value]) -> String {
+    frames
         .iter()
         .filter(|f| frame_type(f) == "message_delta")
         .filter_map(|f| f.get("content").and_then(Value::as_str))
-        .collect();
+        .collect()
+}
+
+/// The answer's last fenced query, validated only by a successful run of that same text.
+fn query_frame(frames: &[Value]) -> Option<Value> {
+    let answer = answer_text(frames);
     let (language, text) = QUERY_BLOCK
         .captures_iter(&answer)
         .filter_map(|block| {
@@ -5616,6 +5639,57 @@ mod tests {
         assert!(at("message_delta") < at("steer") && at("steer_read") < text_after);
     }
 
+    /// #8: what a finished turn adds to chat search is its steers, then the answer it shows.
+    #[test]
+    fn search_text_holds_each_turn_s_steers_then_its_answer() {
+        use config::meta::alerts::rca_steering::render_chat_steer_message;
+        let record = |seq: i64, message: Value| DurableEvent {
+            id: format!("evt_{seq}"),
+            aggregate_id: "ses_S".into(),
+            seq,
+            event_type: MESSAGE_UPDATED.into(),
+            data: json!({"message": message}),
+        };
+        let steer = render_chat_steer_message(
+            "stg_2NjLm8W3pXyZqR7tVbK9cDfGhJ1",
+            3_000_000,
+            "also check the eu region",
+        );
+        let events = [
+            record(
+                0,
+                json!({"id": "msg_u", "type": "user", "text": "why 502?", "time": {"created": 1_000}}),
+            ),
+            record(
+                1,
+                json!({"id": "msg_a1", "type": "assistant", "time": {"created": 2_000},
+                "content": [{"type": "reasoning", "text": "thinking hard"},
+                    {"type": "text", "text": "Looking at checkout."}]}),
+            ),
+            record(
+                2,
+                json!({"id": "msg_s", "type": "user", "text": steer,
+                "metadata": {"o2_user_text": steer}, "time": {"created": 3_000}}),
+            ),
+            record(
+                3,
+                json!({"id": "msg_a2", "type": "assistant", "time": {"created": 4_000},
+                "content": [{"type": "text", "text": "The payment circuit breaker opened."}]}),
+            ),
+        ];
+        let projected = project(&events, "", &ToolsetNames::default());
+        let text = search_text(projected["turns"].as_array().unwrap());
+        assert!(text.starts_with("also check the eu region\n"), "{text}");
+        assert!(text.contains("Looking at checkout."), "{text}");
+        assert!(text.contains("circuit breaker opened"), "{text}");
+        assert!(
+            !text.contains("why 502?"),
+            "the prompt is indexed at admission"
+        );
+        assert!(!text.contains("thinking hard"), "{text}");
+        assert_eq!(search_text(&[json!({"frames": []}), json!({})]), "");
+    }
+
     #[test]
     fn a_typed_prompt_that_looks_like_a_steer_starts_its_own_turn() {
         use config::meta::alerts::rca_steering::render_chat_steer_message;
@@ -6667,14 +6741,6 @@ mod tests {
         let projected = project(events, "", &Default::default());
         let turns = projected["turns"].as_array().unwrap();
         turns.last().unwrap()["frames"].as_array().unwrap().clone()
-    }
-
-    fn answer_text(frames: &[Value]) -> String {
-        frames
-            .iter()
-            .filter(|f| f["type"] == "message_delta")
-            .filter_map(|f| f["content"].as_str())
-            .collect()
     }
 
     const FINDINGS_BLOCK: &str = r#"{"likely_cause": "pool", "confidence": "low", "evidence": [], "ruled_out": [], "unknowns": [], "next_steps": []}"#;

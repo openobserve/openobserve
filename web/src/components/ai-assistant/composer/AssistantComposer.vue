@@ -67,9 +67,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @token-hover="onTokenHover"
       >
         <template v-if="stripShown" #strip>
-          <AssistantComposerStrip :notice="notice" :sentence-id="noticeId" @action="onNoticeAction">
+          <AssistantComposerStrip
+            :notice="notice"
+            :sentence-id="noticeId"
+            :keep-chips="chipsRow"
+            @action="onNoticeAction"
+          >
             <span
-              v-if="storageBlocked && chipsShown"
+              v-if="storageBlocked && attached"
               class="inline-flex shrink-0 items-center pe-1"
               data-test="assistant-composer-storage-hint"
             >
@@ -140,6 +145,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </template>
             <template #send>
+              <AssistantIconButton
+                v-if="queueShown"
+                :size="BAR_CONTROL_SIZE"
+                :label="t('assistant.composer.queueLabel')"
+                :icon="assistantGlyph.queue"
+                data-test="assistant-queue"
+                @click="byPointer(queueOrHold)"
+              />
               <AssistantIconButton
                 v-if="showStop"
                 variant="primary"
@@ -451,18 +464,16 @@ const images = computed(() => composer.value?.images ?? []);
 const stagedChips = computed(() =>
   (composer.value?.chips ?? []).filter((chip) => chip.provenance !== "page"),
 );
-const attached = computed(() => stagedChips.value.length > 0 || images.value.length > 0);
 const inlineIds = computed(() => inlineMentionIds(text.value, stagedChips.value));
-// The strip holds only what the user added: an image, or a staged chip other than the time or a token in the text.
-const chipsShown = computed(
+// What the user added and the strip shows: an image, or a staged chip other than the time or a token in the text.
+const attached = computed(
   () =>
     images.value.length > 0 ||
     stagedChips.value.some((chip) => chip.kind !== "time" && !inlineIds.value.has(chip.id)),
 );
+const chipsRow = computed(() => !replying.value && (attached.value || props.sendChips.length > 0));
 // An empty box draws no strip: it holds only a notice, or the chips the user added.
-const stripShown = computed(
-  () => !!notice.value || (!replying.value && (chipsShown.value || props.sendChips.length > 0)),
-);
+const stripShown = computed(() => !!notice.value || chipsRow.value);
 // A bare `@` is an unfinished mention, not a question (CT-05).
 const hasContent = computed(() => /[^@\s]/.test(text.value) || attached.value);
 const storageBlocked = computed(() => store.drafts.storageBlocked.value);
@@ -478,6 +489,7 @@ const replying = computed(
   () => composer.value?.mode === "reply" && !!session.value?.pendingApproval,
 );
 const asking = computed(() => session.value?.pendingApproval?.kind === "question");
+const editing = computed(() => composer.value?.editing ?? null);
 // Reply is the one way to type under an approval card; its Enter answers the card.
 const inertKind = computed<"approval" | "asking" | "consent" | null>(() => {
   if (session.value?.pendingApproval && !replying.value)
@@ -523,6 +535,8 @@ const state = computed(() => {
 const showStop = computed(
   () => running.value && !elsewhere.value && !replying.value && !inertKind.value,
 );
+// Enter queues typed text while this tab's answer runs; the button is the same action for a mouse. An edit is never queued.
+const queueShown = computed(() => showStop.value && hasContent.value && !editing.value);
 watch(showStop, (live) => live || disarmEscape());
 
 // After 30 s without a frame the answering line goes quiet; the clock runs only while a turn does.
@@ -753,6 +767,18 @@ const holdNotice = computed<ComposerNotice | null>(() => {
   };
 });
 
+const editNotice = computed<ComposerNotice | null>(() => {
+  const from = editing.value?.from;
+  if (!from) return null;
+  return {
+    id: "edit",
+    tone: "info",
+    title: t("assistant.composer.strip.editing", { n: from }),
+    sentence: t("assistant.composer.editHelper", { n: from }),
+    links: [{ action: "editCancel", label: t("common.cancel") }],
+  };
+});
+
 const voiceNotice = computed<ComposerNotice | null>(() => {
   // The browser's own prompt is up; the first time, one line says where the audio goes (D2).
   if (voice.waiting.value) {
@@ -924,12 +950,12 @@ const quietNotice = computed<ComposerNotice | null>(() => {
 
 // The strip says this only when no chips need the room; with chips, an info mark carries it.
 const storageNotice = computed<ComposerNotice | null>(() =>
-  storageBlocked.value && !chipsShown.value
+  storageBlocked.value && !attached.value
     ? sentenceNotice("storage", t("assistant.client.storageBlocked"), "info")
     : null,
 );
 
-// One line at a time in the strip; the chips come back once nothing needs saying.
+// One notice at a time in the strip; the chips the user added stay on their own row under it.
 const notice = computed(() =>
   pickNotice([
     holdNotice.value,
@@ -939,6 +965,7 @@ const notice = computed(() =>
     refusalNotice.value,
     stateNotice.value,
     draftNotice.value,
+    editNotice.value,
     offerNotice.value,
     quietNotice.value,
     storageNotice.value,
@@ -953,7 +980,7 @@ const textboxAttrs = computed(() => ({
   "aria-describedby":
     [
       notice.value && noticeId,
-      storageBlocked.value && chipsShown.value && !notice.value && storageHintId,
+      storageBlocked.value && attached.value && !notice.value && storageHintId,
     ]
       .filter(Boolean)
       .join(" ") || undefined,
@@ -1344,6 +1371,7 @@ function trySend(): void {
   }
   if (running.value) return queueOrHold();
   if (creditsOut.value && hasContent.value) return say(creditsSentence.value);
+  if (editing.value && hasContent.value) return sendEdit(id, editing.value.from);
   if (!hasContent.value && queue.held.value) return sendHeldQueue();
   if (!hasContent.value) {
     trackAssistant("ai_composer_enter_blocked", { reason: "empty" });
@@ -1365,9 +1393,24 @@ function trySend(): void {
   });
 }
 
-// Enter while this tab's answer streams adds the draft to the queue; a full queue or a long text stays in the field.
+// An edit goes as a new message naming its source; the store gives the set-aside draft back once it is on its way.
+function sendEdit(id: Sid, from: number): void {
+  const draft = composer.value;
+  if (!draft || usedSendIds.has(draft.sendId)) return;
+  const sendId = draft.sendId;
+  usedSendIds.add(sendId);
+  blockedLine.value = null;
+  pasteOffer.value = null;
+  const edit = { text: draft.text, chips: [...draft.chips], images: [...draft.images] };
+  void store
+    .editResend(id, { ...edit, editedFrom: from })
+    .then((result) => onRefused(id, sendId, result));
+}
+
+// Enter while this tab's answer streams adds the draft to the queue; a full queue, a long text or an edit stays in the field.
 function queueOrHold(): void {
-  const result = !elsewhere.value && hasContent.value ? queue.enqueue() : "empty";
+  const queueable = !elsewhere.value && hasContent.value && !editing.value;
+  const result = queueable ? queue.enqueue() : "empty";
   if (result === "queued")
     return say(t("assistant.composer.queued", { count: queue.queued.value.length }));
   trackAssistant("ai_composer_enter_blocked", {
@@ -1521,6 +1564,17 @@ function leaveReply(): void {
     if (target) target.focus();
     else if (!assistantFocusCard()) focusInput("end");
   });
+}
+
+// The control leaves with the text it took, so focus goes back to the field rather than the page.
+function byPointer(action: () => unknown): void {
+  void action();
+  void nextTick(() => focusInput("end"));
+}
+
+function leaveEdit(): void {
+  if (liveSid.value) store.endEdit(liveSid.value);
+  void nextTick(() => focusInput("end"));
 }
 
 function goToRequest(): void {
@@ -1802,6 +1856,7 @@ const NOTICE_HANDLERS: Record<NoticeAction, () => void> = {
   editQueued: () => editQueued(0),
   pasteInline: () => pasteInline(),
   startNew: () => startNew(),
+  editCancel: () => leaveEdit(),
 };
 
 function onNoticeAction(action: NoticeAction): void {
@@ -2104,6 +2159,13 @@ onMounted(() => {
       if (!replying.value || !(event.target instanceof Node) || !root.value?.contains(event.target))
         return false;
       leaveReply();
+      return true;
+    }),
+    // Rung c: Escape while editing a sent message is Cancel, as in Reply mode.
+    registerEscapeRung("c", (event) => {
+      if (!editing.value || !(event.target instanceof Node) || !root.value?.contains(event.target))
+        return false;
+      leaveEdit();
       return true;
     }),
     // Rung c: Escape in the prefill-choice banner is Cancel and returns to the composer (`10` §6.3).

@@ -370,7 +370,7 @@ test.describe("assistant history", () => {
     const menu = (title) => item(title).locator('[data-test="assistant-history-row-menu"]');
     await menu("VRL to parse nginx logs").click();
     const items = page.locator('[role="menu"]').filter({ visible: true }).locator('[role="menuitem"]');
-    await expect(items).toHaveText([/Rename/, /Pin/, /Share/, /Export Markdown/, /Delete chat/]);
+    await expect(items).toHaveText([/Rename/, /Pin/, /Share/, /Download/, /Delete chat/]);
     await page.locator('[data-test="assistant-history-row-rename"]').click();
     const field = assistant.history().locator('[data-test="assistant-history-rename"] input');
     await field.fill("Nginx parser");

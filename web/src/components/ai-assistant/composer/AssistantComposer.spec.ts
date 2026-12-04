@@ -15,6 +15,7 @@
 
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { h } from "vue";
 
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -28,6 +29,7 @@ import assistantService from "@/services/assistant";
 import { raw } from "@/types/i18n";
 
 import { fakeAssistant, fakeRouter, fakeVuex, fakeVoiceEngine } from "../__tests__/fakeAssistant";
+import AssistantContextTray from "../context/AssistantContextTray.vue";
 import { queryClient } from "@/composables/query/queryClient";
 import { alertKeys } from "@/services/alerts.querykeys";
 import { dashboardKeys } from "@/services/dashboards.querykeys";
@@ -3037,5 +3039,159 @@ describe("dictation (WP-48)", () => {
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
     await flushPromises();
     expect(document.activeElement).toBe(ctx.textarea().element);
+  });
+});
+
+describe("issue 17506: hidden chips, edit and resend, queue by mouse", () => {
+  const TIME: ContextChip = {
+    id: "time-1",
+    kind: "time",
+    label: raw("Last 15 minutes"),
+    sizeBytes: 0,
+    provenance: "mention",
+    sent: "whitelist",
+  };
+
+  function withTray() {
+    fake.current = fakeAssistant();
+    const store = fake.current.store;
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+    });
+    const wrapper = mount(AssistantComposer, {
+      props: { sid },
+      slots: { chips: () => h(AssistantContextTray, { sid }) },
+      global: { plugins: [fakeRouter(), fakeVuex()] },
+      attachTo: document.body,
+    });
+    mounted.push(wrapper);
+    return { wrapper, store, sid };
+  }
+
+  it("#1: keeps a door's chip visible and removable under the In: chat notice, and a second click adds nothing", async () => {
+    const { wrapper, store, sid } = withTray();
+    const session = store.state.sessions[sid];
+    session.title = raw("Checkout errors");
+    session.messages.push(
+      { role: "user", content: raw("why?") },
+      { role: "assistant", content: raw("Because") },
+    );
+    session.turnMeta.startedAt = Date.now();
+    store.stage(sid, { chips: [ROW], mode: "append" });
+    store.stage(sid, { chips: [ROW], mode: "append" });
+    await flushPromises();
+    expect(wrapper.get(NOTICE).attributes("data-notice")).toBe("thread");
+    const chips = wrapper.get('[data-test="assistant-composer-strip-chips"]');
+    expect(chips.findAll('[data-test="assistant-context-chip-log_row"]')).toHaveLength(1);
+    expect(
+      wrapper.get(NOTICE).element.compareDocumentPosition(chips.element) & FOLLOWING,
+    ).toBeTruthy();
+    await chips.get('[data-test="assistant-context-chip-remove"]').trigger("click");
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+  });
+
+  it("#18: keeps Send off on an empty box whose only staged chip is the hidden time", async () => {
+    const { wrapper, store, sid } = setup();
+    store.addChip(sid, TIME);
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-composer-strip"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="assistant-send"]').attributes("aria-disabled")).toBe("true");
+    expect(wrapper.get('[data-test="assistant-composer"]').attributes("data-state")).toBe("empty");
+  });
+
+  describe("#2: Edit and resend", () => {
+    async function editing() {
+      const ctx = setup();
+      const { store, sid, textarea } = ctx;
+      store.state.sessions[sid].messages.push(
+        { role: "user", content: raw("why 5xx?") },
+        { role: "assistant", content: raw("Because") },
+      );
+      await type(textarea(), "my draft");
+      store.addChip(sid, ROW);
+      store.startEdit(sid, { text: "why 5xx?", chips: [], images: [], from: 1 });
+      await flushPromises();
+      return ctx;
+    }
+
+    it("says which message is being edited, with a Cancel that brings the draft back", async () => {
+      const { wrapper, store, sid } = await editing();
+      expect(store.state.sessions[sid].composer.text).toBe("why 5xx?");
+      expect(store.state.sessions[sid].composer.chips).toEqual([]);
+      expect(wrapper.get(NOTICE).attributes("data-notice")).toBe("edit");
+      expect(wrapper.get('[data-test="assistant-composer-notice-title"]').text()).toBe(
+        "Editing message 1",
+      );
+      await wrapper.get('[data-test="assistant-composer-notice-editCancel"]').trigger("click");
+      await flushPromises();
+      expect(store.state.sessions[sid].composer.text).toBe("my draft");
+      expect(store.state.sessions[sid].composer.chips.map((chip) => chip.id)).toEqual(["row-1"]);
+      expect(store.state.sessions[sid].composer.editing).toBeUndefined();
+      expect(wrapper.find(NOTICE).exists()).toBe(false);
+    });
+
+    it("sends through editResend with its source, then brings the draft back", async () => {
+      const { wrapper, store, sid, textarea, send } = await editing();
+      const editResend = vi.spyOn(store, "editResend");
+      await type(textarea(), "why 5xx on checkout?");
+      await wrapper.get('[data-test="assistant-send"]').trigger("click");
+      await flushPromises();
+      expect(send).not.toHaveBeenCalled();
+      expect(editResend).toHaveBeenCalledWith(sid, {
+        text: "why 5xx on checkout?",
+        chips: [],
+        images: [],
+        editedFrom: 1,
+      });
+      expect(store.state.sessions[sid].composer.text).toBe("my draft");
+      expect(store.state.sessions[sid].composer.editing).toBeUndefined();
+    });
+
+    it("leaves edit mode on Escape, as Cancel does", async () => {
+      const { store, sid, textarea } = await editing();
+      const escape = new KeyboardEvent("keydown", { key: "Escape" });
+      Object.defineProperty(escape, "target", { value: textarea().element });
+      expect(runEscapeLadder(escape)).toBe(true);
+      await flushPromises();
+      expect(store.state.sessions[sid].composer.text).toBe("my draft");
+    });
+  });
+
+  describe("#6: queue by mouse while an answer runs", () => {
+    const running = (store: ReturnType<typeof setup>["store"], sid: string) => {
+      store.state.sessions[sid].turn = { state: "responding" } as never;
+      store.state.sessions[sid].turnMeta.serverTurnId = "0199e7b2-6f0c-7a3e-a1b2-c3d4e5f60718";
+    };
+
+    it("puts a Queue button beside Stop once the box holds text, and it queues", async () => {
+      const { wrapper, store, sid, textarea, send } = setup();
+      running(store, sid);
+      await flushPromises();
+      expect(wrapper.find('[data-test="assistant-queue"]').exists()).toBe(false);
+      await type(textarea(), "next");
+      const queue = wrapper.get('[data-test="assistant-queue"]');
+      expect(queue.attributes("aria-label")).toBe("Queue message");
+      expect(
+        queue.element.compareDocumentPosition(wrapper.get('[data-test="assistant-stop"]').element) &
+          FOLLOWING,
+      ).toBeTruthy();
+      await queue.trigger("click");
+      await flushPromises();
+      expect(queuedOf(sid).map((item) => item.text)).toEqual(["next"]);
+      expect(send).not.toHaveBeenCalled();
+      expect(wrapper.find('[data-test="assistant-queue"]').exists()).toBe(false);
+      expect(document.activeElement).toBe(textarea().element);
+    });
+
+    it("queues a message with an attachment too, which waits for the answer to end", async () => {
+      const { wrapper, store, sid, textarea } = setup();
+      running(store, sid);
+      store.addChip(sid, ROW);
+      await type(textarea(), "look at this");
+      await wrapper.get('[data-test="assistant-queue"]').trigger("click");
+      await flushPromises();
+      expect(queuedOf(sid).map((item) => item.text)).toEqual(["look at this"]);
+    });
   });
 });

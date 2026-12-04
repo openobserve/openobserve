@@ -39,6 +39,7 @@ export const NOTICE_PRIORITY = [
   "creditsLow",
   "cap",
   "cleared",
+  "edit",
   "queued",
   "entry",
   "paste",
@@ -79,7 +80,8 @@ export type NoticeAction =
   | "bringDraft"
   | "editQueued"
   | "pasteInline"
-  | "startNew";
+  | "startNew"
+  | "editCancel";
 
 export interface NoticeLink {
   action: NoticeAction;

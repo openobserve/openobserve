@@ -746,6 +746,56 @@ describe("AssistantTranscript", () => {
     expect(walkthrough.entry.value?.live).toBe(false);
   });
 
+  it("moves an open pane to an answer live sync adopted when it showed the one before", async () => {
+    const step = (callId: string) => ({
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: callId,
+      stepState: "done" as const,
+    });
+    const session = liveSession([prompt("q", "t1"), reply("a", [step("c1")])]);
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    walkthrough.toggle("t1");
+    mountLive(session, {}, { [assistantWalkthroughKey as symbol]: walkthrough });
+    await flushPromises();
+    session.messages.push(prompt("q2", "t2"), reply("b", [step("c2")]));
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t2");
+    expect(walkthrough.entry.value?.message.contentBlocks?.[1]).toMatchObject({ call_id: "c2" });
+    // A reader of an older answer keeps their place.
+    walkthrough.toggle("t1");
+    session.messages.push(prompt("q3", "t3"), reply("c", [step("c3")]));
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t1");
+  });
+
+  it("keeps the pane on the last answer with steps until a new one takes its first step", async () => {
+    const step = (callId: string) => ({
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: callId,
+      stepState: "done" as const,
+    });
+    const session = liveSession([prompt("q", "t1"), reply("a", [step("c1")])]);
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    walkthrough.toggle("t1");
+    mountLive(session, {}, { [assistantWalkthroughKey as symbol]: walkthrough });
+    await flushPromises();
+    session.messages.push(prompt("q2", "t2"), reply(""));
+    session.turn = { state: "responding.writing" };
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t1");
+    session.turn = { state: "done", saved: "server" };
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t1");
+    session.messages.push(prompt("q3", "t3"), reply(""));
+    session.turn = { state: "responding.writing" };
+    await flushPromises();
+    session.messages[5].contentBlocks!.push(step("c3"));
+    await flushPromises();
+    expect(walkthrough.turnId.value).toBe("t3");
+  });
+
   it("offers Jump to latest only while the reader has scrolled up, and jumps through the scroll model", async () => {
     const session = liveSession([prompt("q", "t1"), reply("a")]);
     const { wrapper, host } = mountLive(session);

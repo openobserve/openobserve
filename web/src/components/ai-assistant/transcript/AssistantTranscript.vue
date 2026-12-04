@@ -1013,13 +1013,18 @@ watch(
   { immediate: true },
 );
 
-// An open pane follows the answer that starts running; a closed one stays closed.
-watch(
-  () => turns.value.find((turn) => turn.live)?.turnId ?? null,
-  (id) => {
-    if (id) walkthrough?.follow(id);
-  },
+// An answer with no step never takes the pane, so the pane waits for a new one's first step.
+const steppedTurnId = computed(
+  () => turns.value.findLast((turn) => stepCountOf(turn) > 0)?.turnId ?? null,
 );
+
+// An open pane moves to the last answer: always while it runs, and for one live sync adopted only
+// when the pane showed the answer before it, so a reader of an older answer keeps their place.
+watch([() => props.sid, steppedTurnId], ([sid, id], [sidBefore, idBefore]) => {
+  const last = turns.value.at(-1);
+  if (!walkthrough || !id || sid !== sidBefore || id === idBefore || last?.turnId !== id) return;
+  if (last.live || walkthrough.turnId.value === idBefore) walkthrough.follow(id);
+});
 
 onMounted(() => {
   observeStatusRow();

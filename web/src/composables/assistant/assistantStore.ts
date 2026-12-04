@@ -282,6 +282,13 @@ export interface AssistantStoreInternal extends AssistantStoreApi {
   startNewChat(init: SessionInit): Sid;
   /** Resends the latest prompt as a new attempt; the composer draft is untouched (EB-09 AC 2). */
   regenerate(sid: Sid): Promise<TurnTerminal>;
+  /** Puts a sent message in the composer to edit; the draft steps aside until the edit is sent or cancelled. */
+  startEdit(
+    sid: Sid,
+    message: { text: string; chips: ContextChip[]; images: ImageAttachment[]; from: number },
+  ): void;
+  /** Leaves Edit and resend without sending; the draft it set aside comes back. */
+  endEdit(sid: Sid): void;
   /** Sends an edited prompt as a new turn captioned "Edited from message {n}" (without B-12, EB-09 AC 4). */
   editResend(
     sid: Sid,
@@ -637,12 +644,14 @@ function createCore(
     persistDraft(session) {
       // A helper or analysis request is never written anywhere, not even as a draft.
       if (!core.writable(session) || session.record.ephemeral) return;
-      const { chips, timeOverride, removedPageKeys, images, mode, replyStash, homeStarter } = toRaw(
-        session.composer,
-      );
+      const box = toRaw(session.composer);
+      const { timeOverride, removedPageKeys, mode, replyStash } = box;
+      // An edit is not a draft: the one kept is the draft it set aside.
+      const { chips, images, homeStarter } = box.editing?.draft ?? box;
       const pendingAgent = session.nextAgentId ?? session.agentId;
-      // A reply is not a draft: the one kept is the text Reply set aside.
-      const text = mode === "reply" ? (replyStash ?? "") : session.composer.text;
+      // A reply is not a draft either: the one kept is the text Reply set aside.
+      const text =
+        box.editing?.draft.text ?? (mode === "reply" ? (replyStash ?? "") : session.composer.text);
       const unsent =
         session.messages.length === 0 &&
         !core.released.has(session.sid) &&
@@ -1137,6 +1146,8 @@ function createComposerSlice(core: StoreCore) {
     | "setTimeOverride"
     | "startReply"
     | "cancelReply"
+    | "startEdit"
+    | "endEdit"
     | "clearDraft"
     | "undoClear"
     | "recall"
@@ -1263,6 +1274,24 @@ function createComposerSlice(core: StoreCore) {
         delete composer.replyApprovalId;
         delete composer.replyStash;
       });
+    },
+    startEdit(sid, message) {
+      edit(sid, (composer) => {
+        // A second Edit swaps the message; the draft set aside stays the one typed before the first.
+        const { text, chips, images, homeStarter, queuedParts } = composer;
+        const draft = composer.editing?.draft ?? { text, chips, images, homeStarter, queuedParts };
+        Object.assign(composer, {
+          editing: { from: message.from, draft },
+          text: message.text,
+          chips: message.chips.map((chip) => ({ ...toRaw(chip) })),
+          images: message.images.map((image) => withImageId(image, deps.uuid)),
+          homeStarter: undefined,
+          queuedParts: undefined,
+        });
+      });
+    },
+    endEdit(sid) {
+      edit(sid, endEditing);
     },
     clearDraft(sid, reason) {
       const session = core.session(sid);
@@ -1451,6 +1480,8 @@ function createTurnSlice(core: StoreCore) {
       if (!session || !core.writable(session)) return Promise.resolve(refusedUnknown());
       const locked = refusedByLock(core.turnLock(sid));
       if (locked) return Promise.resolve(locked);
+      const running = runningOf(sid);
+      if (running) return running;
       const range = toRaw(session.composer.timeOverride);
       const snapshot: ComposerSnapshot = {
         text: edit.text,
@@ -1459,9 +1490,15 @@ function createTurnSlice(core: StoreCore) {
         mentions: [],
         timeOverride: range ? { ...range } : null,
       };
-      return track(sid, null, () =>
+      const run = track(sid, null, () =>
         deps.engine.send(sid, { input: "edit_resend", snapshot, editedFrom: edit.editedFrom }),
       );
+      // The edit is on its way, so an Edit holding the box gives back the draft it set aside.
+      if (session.composer.editing) {
+        endEditing(session.composer);
+        core.persistDraft(session);
+      }
+      return run;
     },
     resend(sid, snapshot, input, opts) {
       const session = core.session(sid);
@@ -1814,6 +1851,14 @@ function sameChip(a: ContextChip, b: ContextChip): boolean {
   if (a.id === b.id) return true;
   if (a.kind !== b.kind || !a.ref?.id || !b.ref?.id) return false;
   return a.ref.type === b.ref.type && a.ref.id === b.ref.id && a.ref.org === b.ref.org;
+}
+
+// Edit and resend ends the same way sent or cancelled: the draft it set aside comes back whole.
+function endEditing(composer: ComposerState): void {
+  const held = composer.editing;
+  if (!held) return;
+  Object.assign(composer, held.draft);
+  delete composer.editing;
 }
 
 function withImageId(image: ImageAttachment, uuid: () => string): ImageAttachment {

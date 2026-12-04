@@ -413,6 +413,31 @@ describe("AssistantShell states", () => {
     expect(wrapper.find('[data-test="ai-memory-panel-btn"]').exists()).toBe(false);
   });
 
+  it("returns focus to the menu's button as memory's popover closes, unless the user moved it (#37)", async () => {
+    const { wrapper } = setup({ placement: "docked" });
+    const button = wrapper.get('[data-test="assistant-thread-more"]');
+    await button.trigger("click");
+    await flushPromises();
+    document.body.querySelector<HTMLElement>('[data-test="assistant-shell-memory"]')!.click();
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve));
+    await flushPromises();
+    const panel = wrapper.findComponent({ name: "AiMemoryPanel" });
+    (document.activeElement as HTMLElement | null)?.blur();
+    const dropped = new Event("focus", { cancelable: true });
+    panel.vm.$emit("close-auto-focus", dropped);
+    expect(dropped.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(button.element);
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    elsewhere.focus();
+    const moved = new Event("focus", { cancelable: true });
+    panel.vm.$emit("close-auto-focus", moved);
+    expect(moved.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+  });
+
   it("renders the transcript slot once messages exist", async () => {
     const { wrapper, store } = setup();
     const sid = store.createSession({
@@ -476,6 +501,40 @@ describe("AssistantShell states", () => {
     expect(wrapper.find('[data-test="assistant-shell-unhealthy-notice"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-composer"]').exists()).toBe(false);
     expect(wrapper.find('[data-gate="unhealthy"][data-size="inline"]').exists()).toBe(true);
+  });
+
+  it("keeps the composer while the chat shows its own failure, so the outage is said once (#43)", async () => {
+    const { wrapper, store } = setup({}, "unhealthy", { source: "capabilities" });
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+    });
+    store.state.sessions[sid].messages.push({ role: "user", content: raw("why?"), turnId: "t1" });
+    store.state.sessions[sid].turn = {
+      state: "failed",
+      error: {
+        code: "agent_unavailable",
+        phase: "post_admission",
+        retryable: true,
+        action: "retry",
+      },
+    };
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-composer"]').exists()).toBe(true);
+    expect(wrapper.find('[data-gate="unhealthy"]').exists()).toBe(false);
+  });
+
+  it("keeps the composer while a Retry is queued or connecting, not only once it failed (#43)", async () => {
+    const { wrapper, store } = setup({}, "unhealthy", { source: "capabilities" });
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+    });
+    store.state.sessions[sid].messages.push({ role: "user", content: raw("why?"), turnId: "t1" });
+    for (const state of ["queued", "connecting", "idle"] as const) {
+      store.state.sessions[sid].turn = { state };
+      await flushPromises();
+      expect(wrapper.find('[data-test="assistant-composer"]').exists(), state).toBe(true);
+      expect(wrapper.find('[data-gate="unhealthy"]').exists(), state).toBe(false);
+    }
   });
 });
 

@@ -116,8 +116,25 @@ describe("AssistantQueriesGroup", () => {
     expect(line.attributes("aria-controls")).toBeUndefined();
     expect(wrapper.find('[data-test="assistant-queries-rows"]').exists()).toBe(false);
     await line.trigger("click");
-    expect(wrapper.get('[data-test="assistant-queries-range"]').text()).toMatch(
-      /^Evaluated \d\d:\d\d–\d\d:\d\d$/,
+    expect(wrapper.get('[data-test="assistant-queries-range"]').text()).toBe(
+      "Evaluated 08:13–08:28 UTC",
+    );
+  });
+
+  it("names the zone once above the rows, and an open row's window only when it differs", async () => {
+    const earlier = query("b", "default");
+    earlier.callArgs = { ...earlier.callArgs, start_time: (FROM - 3_600_000) * 1000 };
+    const { wrapper } = mountGroup([query("a", "default"), earlier]);
+    await wrapper.get('[data-test="assistant-queries-line"]').trigger("click");
+    expect(wrapper.get('[data-test="assistant-queries-range"]').text()).toBe(
+      "Evaluated 07:13–08:28 UTC",
+    );
+    for (const id of ["a", "b"])
+      await wrapper.get(`[data-test="assistant-queries-row-${id}"] button`).trigger("click");
+    expect(wrapper.get('[data-test="assistant-queries-body-a"]').text()).toContain("08:13–08:28");
+    expect(wrapper.get('[data-test="assistant-queries-body-b"]').text()).not.toMatch(/\d\d:\d\d/);
+    expect(wrapper.get('[data-test="assistant-queries-rows"]').text().match(/UTC/g)).toHaveLength(
+      1,
     );
   });
 

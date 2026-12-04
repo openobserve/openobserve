@@ -115,6 +115,7 @@ export {
   NAV_RAIL_REM,
   SIDEBAR_MIN_REM,
   UNDO_WINDOW_MS,
+  headerLightOf,
   isRunning,
   openWindowsOf,
   sessionView,

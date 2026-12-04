@@ -75,6 +75,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <AssistantResultTable
               :rows="previewRows"
               :columns="run.columns"
+              group-counts
               :label="t('assistant.evidence.resultsOf', { name: groupName })"
               data-test="assistant-query-table"
             />

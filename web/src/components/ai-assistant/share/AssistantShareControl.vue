@@ -32,6 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :anchor="quickAnchor"
       side="bottom"
       align="start"
+      :collision-padding="8"
       :z-index="zIndex"
       :aria-label="t('assistant.share.title')"
       :content-class="quickWidth"

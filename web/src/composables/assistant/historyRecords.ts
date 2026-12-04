@@ -331,7 +331,8 @@ export function createHistoryRecords(ctx: HistoryCtx, list: HistoryList) {
       const messages = session?.messages.length
         ? toRaw(session.messages)
         : (record?.messages ?? []);
-      return { title, created, origin, turns, messages };
+      const titleSource = session?.titleSource ?? record?.titleSource;
+      return { title, ...(titleSource && { titleSource }), created, origin, turns, messages };
     },
   };
 

@@ -21,9 +21,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     side="top"
     align="start"
     :collision-padding="8"
+    :collision-boundary="panel"
     :z-index="zIndex"
     :aria-label="chip.label"
-    content-class="flex w-[min(24rem,calc(100vw-1.5rem))] max-h-[min(28rem,70vh)] flex-col overflow-y-auto p-3"
+    content-class="flex w-[min(24rem,calc(100vw-1.5rem))] max-w-(--reka-popper-available-width) max-h-[min(28rem,70vh)] flex-col overflow-y-auto p-3"
     @pointer-down-outside="focusReturn.onPointerDownOutside"
     @update:open="(value) => (value ? emit('update:open', true) : close())"
     @open-auto-focus="(event: Event) => passive && event.preventDefault()"
@@ -229,6 +230,8 @@ const { t } = useI18nTyped();
 const body = ref<HTMLElement | null>(null);
 const zIndex = usePopoverZIndex();
 const focusReturn = useAnchorFocusReturn(() => props.anchor);
+// A side panel or a window is narrower than the page, so the popover stays within the chat it belongs to.
+const panel = computed(() => props.anchor?.closest("[data-assistant-root]") ?? null);
 
 function close(): void {
   if (!props.passive) focusReturn.onClose();

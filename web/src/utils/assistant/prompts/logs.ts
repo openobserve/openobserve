@@ -202,7 +202,7 @@ export interface LogFieldInput {
   streamType?: string;
   field: string;
   value: unknown;
-  /** The row the field belongs to; only its id and time are read. */
+  /** The row the field belongs to; only its time is read. */
   row?: Record<string, unknown>;
   timestampField?: string;
   range: PromptRange;
@@ -230,16 +230,15 @@ export function logFieldChip(
   input: LogFieldInput,
   t: TranslateFn = gt,
 ): PromptBuild["chips"][number] {
-  const rowId = input.row ? String(input.row._o2_id ?? JSON.stringify(input.row)) : "";
+  const at = input.row?.[input.timestampField ?? "_timestamp"] ?? "";
   const value = fieldValueOf(input.field, input.value);
-  const shown = inline(value, LABEL_VALUE_CHARS);
+  const pair = `${inline(input.field, 60)} = ${inline(value, LABEL_VALUE_CHARS)}`;
+  // Only the row's time places the value; the rest of the row is no part of the key, so one cell is one chip.
   return doorChip({
     kind: "field",
-    key: `${input.org}|${input.stream}|${rowId}|${input.field}|${JSON.stringify(value)}`,
-    label: t("assistant.context.chip.field", {
-      name: raw(`${inline(input.field, 60)} = ${shown}`),
-    }),
-    short: raw(inline(input.field, 60)),
+    key: `${input.org}|${input.stream}|${String(at)}|${input.field}|${JSON.stringify(value)}`,
+    label: t("assistant.context.chip.field", { name: raw(pair) }),
+    short: raw(pair),
     ref: {
       type: "log_field",
       org: input.org,

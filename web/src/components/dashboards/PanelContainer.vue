@@ -421,8 +421,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               :aria-label="
                 showDraftDot
-                  ? t('dashboard.panelDraft.panelActionsDot')
-                  : t('dashboard.moreActions')
+                  ? t('dashboard.panelDraft.panelActionsDot', { title: menuTitle })
+                  : t('dashboard.panelContainer.actionsFor', { title: menuTitle })
               "
               variant="ghost"
               size="icon"
@@ -446,7 +446,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             shortcut-id="panelEdit"
           >
             <template #icon-left><OIcon name="edit" size="sm" /></template>
-            {{ t("panel.editPanel") }}
+            {{ t("dashboard.panelContainer.editPanel") }}
             <template v-if="showDraftDot" #icon-right>
               <OTooltip :content="t('dashboard.panelDraft.panelDot')" side="right">
                 <span
@@ -905,6 +905,8 @@ export default defineComponent({
       context: () => ({ tabId: props.tabId, panelId: props.data?.id }),
     });
     const panelFileName = computed(() => toPanelFileName(panelTitle.value));
+    // Every panel has a ⋮, so its name carries the title a screen reader tells them apart by.
+    const menuTitle = computed(() => panelTitle.value.trim() || t("panel.namePlaceholder"));
     // A runtime stamp from embedding pages (the traces Rate unit); stored dashboards never carry it.
     const titleMeta = computed(() => props.data?.config?.title_meta as string | undefined);
     // The header-end info button is hidden in the simplified view, so its description sits by the title.
@@ -1711,6 +1713,7 @@ export default defineComponent({
       titleMeta,
       showInlineDescription,
       panelFileName,
+      menuTitle,
       alertDisabledReason,
       canCreateAlert,
       onEditPanel,

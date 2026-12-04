@@ -78,8 +78,10 @@ vi.mock("@/plugins/logs/logsDoors", async (importOriginal) => ({
 }));
 vi.mock("@/components/common/O2AIContextAddBtn.vue", () => ({
   default: {
+    props: ["label"],
     emits: ["sendToAiChat"],
-    template: '<button data-test="sparkle-stub" @click="$emit(\'sendToAiChat\')" />',
+    template:
+      '<button data-test="sparkle-stub" :aria-label="label" @click="$emit(\'sendToAiChat\')" />',
   },
 }));
 
@@ -116,6 +118,8 @@ const mockTranslations = {
   "correlation.logs.unstableDimension": "Unstable Dimension",
   "correlation.logs.allValues": "All Values",
   "common.apply": "Apply",
+  "assistant.entry.addLogRow": "Add log row to chat",
+  "assistant.entry.addField": "Add field to chat",
 };
 
 const i18n = createI18n({
@@ -218,6 +222,12 @@ describe("CorrelatedLogsTable.vue", () => {
       const field = wrapper.find('[data-test="hover-field1"]');
       expect(ts.findAll('[data-test="sparkle-stub"]')).toHaveLength(1);
       expect(field.findAll('[data-test="sparkle-stub"]')).toHaveLength(1);
+      expect(ts.get('[data-test="sparkle-stub"]').attributes("aria-label")).toBe(
+        "Add log row to chat",
+      );
+      expect(field.get('[data-test="sparkle-stub"]').attributes("aria-label")).toBe(
+        "Add field to chat",
+      );
       expect(wrapper.find('[data-test$="-explain"]').exists()).toBe(false);
       await ts.get('[data-test="sparkle-stub"]').trigger("click");
       expect(assistantEnv.add.mock.lastCall?.[0]).toMatchObject({

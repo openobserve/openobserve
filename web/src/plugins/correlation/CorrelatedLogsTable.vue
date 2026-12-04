@@ -231,6 +231,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template v-if="active && column.id === correlatedTimestampCol">
                 <O2AIContextAddBtn
                   v-if="assistantDoorsShown"
+                  :label="t('assistant.entry.addLogRow')"
                   class="size-6!"
                   :imageHeight="'14'"
                   :imageWidth="'14'"

@@ -18,7 +18,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     class="flex flex-col gap-2"
     :data-test="`overview-${section}-loading`"
   >
-    <OSkeleton v-for="i in 3" :key="i" class="h-4 w-full" />
+    <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
+    <OSkeleton v-for="i in 3" :key="i" class="h-4 w-full" aria-hidden="true" />
   </div>
   <OEmptyState
     v-else-if="view === 'error'"

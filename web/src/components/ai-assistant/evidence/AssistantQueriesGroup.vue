@@ -125,7 +125,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   {{ openLabel(row.step) }}
                 </OButton>
-                <span v-if="row.step.range">{{ rangeText(row.step.range) }}</span>
+                <span v-if="row.step.range && windowBeside(row.step.range, headerWindow)">
+                  {{ windowBeside(row.step.range, headerWindow) }}
+                </span>
               </div>
             </div>
           </OCollapsible>
@@ -168,7 +170,6 @@ import {
   footerOf,
   trailGroups,
   stepsOf,
-  windowsOf,
   type AssistantTurnView,
   type StepFacts,
 } from "@/composables/assistant/pure";
@@ -188,12 +189,13 @@ import { WALKTHROUGH_PANE_ID } from "./AssistantWalkthroughChip.vue";
 import {
   OPEN_STEP_EVENT,
   chatStreamOf,
-  clockRangeText,
+  evaluatedWindow,
   queryFragments,
   rangeText,
   schemaLine,
   stepLine,
   workSummary,
+  windowBeside,
 } from "./evidenceText";
 import { useStepOpen } from "./useStepOpen";
 
@@ -256,16 +258,14 @@ const lineText = computed<I18nText>(() => {
   return workSummary(trailGroups(steps.value), footerOf(props.message)?.durationMs ?? null, t);
 });
 
-// The windows the steps read sit inside the open trail, so the collapsed line names none.
-const evaluated = computed<I18nText | null>(() => {
-  const windows = windowsOf(steps.value);
-  if (!windows.length) return null;
-  const range = clockRangeText({
-    from: Math.min(...windows.map((window) => window.from)),
-    to: Math.max(...windows.map((window) => window.to)),
-  });
-  return t("assistant.footer.evaluated", { range });
-});
+const headerWindow = computed(() => evaluatedWindow(steps.value));
+
+// The windows the steps read sit inside the open trail, so the collapsed line stays a count.
+const evaluated = computed<I18nText | null>(() =>
+  headerWindow.value
+    ? t("assistant.footer.evaluated", { range: rangeText(headerWindow.value) })
+    : null,
+);
 
 const chatStream = computed(() => chatStreamOf(steps.value));
 

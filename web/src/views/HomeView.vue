@@ -46,6 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :name="tab.id"
             :data-test="`home-tab-${tab.id}`"
             :tooltip="tab.id === 'ai' ? tabLockReason(tab.id) : undefined"
+            @click="onTabClick(tab.id)"
           >
             <span class="o-tab__label truncate">{{ tab.label }}</span>
             <template v-if="tabLockReason(tab.id)">
@@ -321,6 +322,7 @@ import {
   ASSISTANT_SURFACES_SELECTOR,
   HOME_TAB_QUERY_KEY,
   THREAD_QUERY_KEY,
+  startOverOnHost,
   threadParam,
 } from "@/composables/assistant/pure";
 import type { GateCode } from "@/composables/assistant/pure";
@@ -606,6 +608,11 @@ export default defineComponent({
     function onTabChange(id: string | number) {
       const tab = String(id).startsWith("dash:") ? "dashboard" : String(id);
       analytics.track("home_tab_switched", { tab });
+    }
+
+    // The tabs report no change for the selected tab, so picking the AI tab again is read from the click.
+    function onTabClick(id: string) {
+      if (id === AI_HOME_TAB && threadId.value !== null) void startOverOnHost(router, route.query);
     }
 
     // The user's saved order, applied again whenever the set of tabs changes.
@@ -976,6 +983,7 @@ export default defineComponent({
       onPinnedUnavailable,
       onCloseTab,
       onTabChange,
+      onTabClick,
       flagOn,
       aiFirstRun,
       isDataTab,

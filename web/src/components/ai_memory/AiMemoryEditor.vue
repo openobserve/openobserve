@@ -27,7 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <span class="flex min-w-0 flex-wrap items-center gap-x-2">
         <span v-if="!embedded" class="text-sm font-medium">{{ title }}</span>
         <span
-          v-if="memory && compact && memory.rev && memory.updated_at"
+          v-if="memory && compact && memory.rev && memory.updated_at && memory.content"
           class="text-text-secondary text-xs"
           data-test="ai-memory-saved-at"
         >
@@ -196,7 +196,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :size="compact ? 'xs' : 'sm'"
             :variant="compact ? 'outline' : 'primary'"
             type="submit"
-            :disabled="overLimit"
+            :disabled="overLimit || !dirty"
             data-test="ai-memory-save"
           >
             {{ saveLabel }}
@@ -294,7 +294,8 @@ const form = useOForm<AiMemoryForm>({
   schema,
   onSubmit: (values) => save(values),
 });
-const draft = form.useStore((s: any) => s.values.content as string);
+const formValues = form.useStore((s: any) => s.values as AiMemoryForm);
+const draft = computed(() => formValues.value.content);
 const mode = form.useStore((s: any) => s.values.agent_memory_writes as string);
 
 const maxKib = form.useStore((s: any) => s.values.max_kib as string);
@@ -381,6 +382,11 @@ const changes = (v: AiMemoryForm, m: Memory): MemoryUpdate => {
   }
   return body;
 };
+
+// Save stays off until the form would send something, as a pristine save is a no-op.
+const dirty = computed(
+  () => !!memory.value && Object.keys(changes(formValues.value, memory.value)).length > 0,
+);
 
 const save = async (values: AiMemoryForm) => {
   if (!memory.value || !canEdit.value || overLimit.value) return;
