@@ -4220,6 +4220,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
 
         use super::super::delegation::validate_mcp_with;
 
+        config::cache_stored_grpc_token("instance");
         let tool = |method: &str, read_only| ToolMethod {
             method: method.to_string(),
             read_only,
