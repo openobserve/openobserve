@@ -65,11 +65,6 @@ pub fn set_partition_strategy(id: &str, strategy: StreamingAggsPartitionStrategy
     log::debug!("[StreamingAggs streaming_id: {id}] set_partition_strategy");
 }
 
-// get partition strategy for the id
-pub fn get_partition_strategy(id: &str) -> Option<StreamingAggsPartitionStrategy> {
-    GLOBAL_CACHE.id_cache.get_partition_strategy(id)
-}
-
 /// The redaction digest the id's cache key was built with; its searches must match it.
 pub fn set_redaction_digest(id: &str, digest: Option<String>) {
     GLOBAL_CACHE.id_cache.set_redaction_digest(id, digest);
@@ -233,14 +228,6 @@ impl StreamingIdCache {
 
     pub fn set_partition_strategy(&self, k: &str, strategy: StreamingAggsPartitionStrategy) {
         self.update(k, |item| item.set_partition_strategy(strategy));
-    }
-
-    pub fn get_partition_strategy(&self, k: &str) -> Option<StreamingAggsPartitionStrategy> {
-        self.data
-            .read()
-            .items
-            .peek(k)
-            .and_then(|v| v.get_partition_strategy())
     }
 
     pub fn set_redaction_digest(&self, k: &str, digest: Option<String>) {

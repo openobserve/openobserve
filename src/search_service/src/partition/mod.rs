@@ -32,9 +32,6 @@ use crate::partition::{
 /// Vector of [start, end] time ranges in microseconds
 pub fn generate_partitions(ctx: &PartitionSqlContext, step: i64) -> Vec<[i64; 2]> {
     let (start_time, end_time) = ctx.sql.time_range;
-    if ctx.sql.is_complex {
-        return vec![[start_time, end_time]];
-    }
     let mini_partition_duration_secs = get_config().limit.search_mini_partition_duration_secs;
     generate_partitions_with_mini_partition(
         start_time,

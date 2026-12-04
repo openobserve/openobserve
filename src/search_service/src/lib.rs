@@ -65,7 +65,7 @@ use crate::{
         cpu_cores::estimated_secs,
         generate_partitions,
         settings::calculate_partition_step,
-        sql_context::PartitionSqlContext,
+        sql_context::{PartitionMode, PartitionSqlContext},
         stream_files::collect_stream_files,
     },
 };
@@ -667,7 +667,7 @@ pub async fn search_partition(
         compressed_size: 0, // there is no compressed size in file list
         max_query_range: stream_files.max_query_range_in_hour,
         histogram_interval: ctx.sql.histogram_interval,
-        partitions: vec![],
+        partitions: vec![[req.start_time, req.end_time]],
         order_by: ctx.sql_order_by,
         limit: ctx.sql.limit,
         streaming_output: false,
@@ -676,57 +676,53 @@ pub async fn search_partition(
         is_histogram_eligible: ctx.is_histogram_eligible,
     };
 
-    let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
+    let fields = match &ctx.mode {
+        PartitionMode::Single => {
+            log::info!("[trace_id {trace_id}] search_partition: return single partition");
+            return Ok(resp);
+        }
+        PartitionMode::ByTime => {
+            let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
+            let step = calculate_partition_step(
+                trace_id,
+                total_secs,
+                &ctx,
+                skip_max_query_range,
+                stream_files.max_query_range,
+            );
+            resp.partitions = generate_partitions(&ctx, step);
+            return Ok(resp);
+        }
+        PartitionMode::AggCache(fields) => fields,
+    };
 
-    let small_agg = ctx.agg_cache_fields.is_some()
-        && run_agg_without_cache(
-            req.start_time,
-            req.end_time,
-            total_secs,
-            cfg.limit.aggs_min_num_partition_secs,
-        );
-    if ctx.use_single_partition || small_agg {
+    let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
+    if run_agg_without_cache(
+        req.start_time,
+        req.end_time,
+        total_secs,
+        cfg.limit.aggs_min_num_partition_secs,
+    ) {
         log::info!(
-            "[trace_id {trace_id}] search_partition: return single partition because (using single partition {}) or (small aggregation {small_agg}: total_secs ({total_secs}) <= aggs_min_num_partition_secs ({}) and range <= 2 days) is true",
-            ctx.use_single_partition,
+            "[trace_id {trace_id}] search_partition: return single partition because the aggregation is small: total_secs ({total_secs}) <= aggs_min_num_partition_secs ({}) and range <= 2 days",
             cfg.limit.aggs_min_num_partition_secs
         );
-        resp.partitions = vec![[req.start_time, req.end_time]];
         return Ok(resp);
     }
 
-    let (streaming_aggs, streaming_id, cache_strategy) =
-        prepare_streaming_aggregate(trace_id, req, &ctx, &raw_streams, use_cache).await?;
-    if let Some(id) = streaming_id.as_deref() {
-        streaming_aggs_exec::registry::set_owner(id, user_id.map(str::to_string));
-    }
-    resp.streaming_output = streaming_aggs;
-    resp.streaming_aggs = streaming_aggs;
-    resp.streaming_id = streaming_id;
-
-    // Without the cache only time-ordered rows split by time.
-    if !streaming_aggs && !ctx.time_splittable_output {
+    let Some((streaming_id, strategy)) =
+        prepare_streaming_aggregate(trace_id, req, &ctx, fields, &raw_streams, use_cache).await?
+    else {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
         );
-        resp.partitions = vec![[req.start_time, req.end_time]];
         return Ok(resp);
-    }
-
-    if let Some(strategy) = cache_strategy {
-        resp.partitions = strategy.to_time_partitions(ctx.sql_order_by);
-        return Ok(resp);
-    }
-
-    let step = calculate_partition_step(
-        trace_id,
-        total_secs,
-        &ctx,
-        skip_max_query_range,
-        stream_files.max_query_range,
-    );
-
-    resp.partitions = generate_partitions(&ctx, step);
+    };
+    streaming_aggs_exec::registry::set_owner(&streaming_id, user_id.map(str::to_string));
+    resp.streaming_output = true;
+    resp.streaming_aggs = true;
+    resp.streaming_id = Some(streaming_id);
+    resp.partitions = strategy.to_time_partitions(ctx.sql_order_by);
     Ok(resp)
 }
 

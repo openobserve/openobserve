@@ -20,7 +20,8 @@ use config::meta::sql::TableReferenceExt;
 use infra::{cache::stats, errors::Error, file_list::FileId, schema::unwrap_stream_settings};
 
 use crate::{
-    partition::sql_context::PartitionSqlContext, query_range::get_settings_max_query_range,
+    partition::sql_context::{PartitionMode, PartitionSqlContext},
+    query_range::get_settings_max_query_range,
 };
 
 /// Result of collecting stream file information across all streams in a query.
@@ -42,7 +43,7 @@ pub async fn collect_stream_files(
 ) -> Result<StreamFiles, Error> {
     let start = std::time::Instant::now();
     let sql = &ctx.sql;
-    let use_single_partition = ctx.use_single_partition;
+    let use_single_partition = ctx.mode == PartitionMode::Single;
     let org_id = &sql.org_id;
     let stream_type = sql.stream_type;
     let schemas = &sql.schemas;
