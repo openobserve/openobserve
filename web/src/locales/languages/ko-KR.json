@@ -15524,7 +15524,7 @@
       "finish": "완료",
       "interrupted": "설정 중단됨 · {total}개 중 {made}개 완료",
       "installError": "설정이 완료되지 않았습니다. 다시 시도하세요.",
-      "comeBack": "{total}개 중 {made}개 생성됨 · 이 창을 닫고 계속 작업할 수 있습니다. 헤더의 스타터 팩에서 다시 찾을 수 있습니다.",
+      "comeBack": "{made} / {total} 생성됨 · 이 대화상자를 닫고 이 탭에서 계속 작업할 수 있습니다. 헤더의 스타터 팩에서 다시 찾을 수 있습니다.",
       "alertsOnTo": "생성 중 · 켜짐, {destination}(으)로 전송",
       "emailMe": "이메일로 받기 ({email})",
       "creatingOn": "생성 중 · 켜짐"
@@ -15647,7 +15647,7 @@
       "emptyText": "OpenObserve가 쿠버네티스, 호스트, Docker, PostgreSQL, AWS 등 알고 있는 소스의 데이터를 확인하면 팩이 표시됩니다. 데이터를 보낸 후 다시 확인하세요.",
       "back": "뒤로",
       "backToPacks": "팩으로 돌아가기",
-      "keepsGoing": "이 창을 닫아도 됩니다. 설정은 계속 진행됩니다."
+      "keepsGoing": "이 대화상자를 닫아도 됩니다. 설정이 끝날 때까지 이 브라우저 탭을 열어 두세요."
     },
     "viewPack": {
       "open": "열기",

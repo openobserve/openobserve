@@ -15519,7 +15519,7 @@
       "finish": "完成",
       "interrupted": "設定中斷 · 已完成 {made}/{total}",
       "installError": "設定未完成。請再試一次。",
-      "comeBack": "已建立 {made}/{total} · 您可以關閉此視窗並繼續工作。可從頁首的入門包再次找到。",
+      "comeBack": "已建立 {made} 個，共 {total} 個 · 您可以關閉此對話框並繼續在此分頁中作業。可從頁首的入門套件再次找到它。",
       "alertsOnTo": "建立中 · 已啟用，傳送至 {destination}",
       "emailMe": "寄電子郵件給我（{email}）",
       "creatingOn": "建立中 · 已啟用"
@@ -15642,7 +15642,7 @@
       "emptyText": "當 OpenObserve 偵測到來自已知來源的資料時，套件就會出現，例如 Kubernetes、主機、Docker、PostgreSQL 或 AWS。請傳送資料，然後再次檢查。",
       "back": "返回",
       "backToPacks": "返回套件",
-      "keepsGoing": "你可以關閉此視窗。設定會繼續進行。"
+      "keepsGoing": "您可以關閉此對話框。在設定完成前，請保持此瀏覽器分頁開啟。"
     },
     "viewPack": {
       "open": "開啟",

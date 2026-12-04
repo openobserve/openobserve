@@ -15524,7 +15524,7 @@
       "finish": "Concluir",
       "interrupted": "Configuração interrompida · {made} de {total} concluídos",
       "installError": "A configuração não terminou. Tente novamente.",
-      "comeBack": "{made} de {total} criados · pode fechar isto e continuar a trabalhar. Volte a encontrá-lo em Pacotes de arranque, no cabeçalho.",
+      "comeBack": "{made} de {total} criados · pode fechar esta caixa de diálogo e continuar a trabalhar neste separador. Encontre-o novamente em Pacotes iniciais no cabeçalho.",
       "alertsOnTo": "A criar · ativo, a enviar para {destination}",
       "emailMe": "Enviar-me um email ({email})",
       "creatingOn": "A criar · ativo"
@@ -15647,7 +15647,7 @@
       "emptyText": "Os pacotes aparecem quando o OpenObserve deteta dados de uma origem que conhece, como Kubernetes, hosts, Docker, PostgreSQL ou AWS. Envie dados e verifique novamente.",
       "back": "Voltar",
       "backToPacks": "Voltar aos pacotes",
-      "keepsGoing": "Pode fechar isto. A configuração continua."
+      "keepsGoing": "Pode fechar esta caixa de diálogo. Mantenha este separador do navegador aberto até a configuração terminar."
     },
     "viewPack": {
       "open": "Abrir",
