@@ -82,6 +82,18 @@ pub fn get_stream_settings_atomic(key: &str) -> Option<Arc<StreamSettings>> {
     STREAM_SETTINGS_ATOMIC.load().get(key).cloned()
 }
 
+/// Lock-free list of one org's `org/type/name` keys in the settings cache snapshot, every
+/// stream type included.
+pub fn list_stream_settings_keys(org_id: &str) -> Vec<String> {
+    let prefix = format!("{org_id}/");
+    STREAM_SETTINGS_ATOMIC
+        .load()
+        .keys()
+        .filter(|key| key.starts_with(&prefix))
+        .cloned()
+        .collect()
+}
+
 /// Republish the atomic snapshot from the locked map. Called with the write
 /// lock held so concurrent mutations cannot publish snapshots out of order;
 /// the clone is shallow (String keys + Arc refcount bumps).
@@ -1256,6 +1268,37 @@ mod tests {
         assert!(get_stream_settings_atomic(&key2).is_some());
         remove_stream_settings(&key2).await;
         assert!(get_stream_settings_atomic(&key2).is_none());
+    }
+
+    #[tokio::test]
+    async fn list_stream_settings_keys_holds_only_one_orgs_keys() {
+        let keys = [
+            "settings_keys_org/logs/a",
+            "settings_keys_org/metrics/b",
+            "settings_keys_org2/logs/c",
+            "settings_keys_orgx/logs/d",
+        ];
+        put_stream_settings_batch(
+            keys.iter()
+                .map(|key| (key.to_string(), Arc::default()))
+                .collect(),
+        )
+        .await;
+        let mut listed = list_stream_settings_keys("settings_keys_org");
+        listed.sort();
+        assert_eq!(
+            listed,
+            ["settings_keys_org/logs/a", "settings_keys_org/metrics/b"]
+        );
+        remove_stream_settings(keys[0]).await;
+        assert_eq!(
+            list_stream_settings_keys("settings_keys_org"),
+            ["settings_keys_org/metrics/b"]
+        );
+        for key in &keys[1..] {
+            remove_stream_settings(key).await;
+        }
+        assert!(list_stream_settings_keys("settings_keys_org").is_empty());
     }
 
     #[test]

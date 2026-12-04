@@ -819,7 +819,9 @@
       "spans": "الامتدادات",
       "traces": "التتبعات",
       "logs": "السجلات",
-      "charts": "المخططات"
+      "charts": "المخططات",
+      "rows": "الصفوف",
+      "groups": "المجموعات"
     },
     "dismiss": "تجاهل",
     "exitFullscreen": "إنهاء ملء الشاشة",
@@ -4294,7 +4296,7 @@
       "body": "أرسلنا رمزًا مكوّنًا من 6 أرقام إلى {email}. أدخله لتأكيد بريدك الإلكتروني وإكمال التسجيل.",
       "footnote": "ألم يصلك بريد؟ تحقق من مجلد البريد العشوائي أو أرسل رمزًا جديدًا.",
       "successTitle": "تم تأكيد البريد الإلكتروني",
-      "successBody": "تابع لإكمال التسجيل."
+      "successBody": "تابع وسجّل الدخول مرة أخرى لإكمال إنشاء الحساب."
     },
     "openObserveLogoAlt": "شعار OpenObserve",
     "getStartedBannerMessage": "جرب OpenObserve اليوم للحصول على ملاحظة أكثر كفاءة وأداء.",
@@ -13591,7 +13593,10 @@
           "percentile": "{percentile} من {field}"
         }
       },
-      "liveQuietSome": "{quiet} من {total} تنبيه هادئ الآن | {quiet} من {total} تنبيهات هادئة الآن"
+      "liveQuietSome": "{quiet} من {total} تنبيه هادئ الآن | {quiet} من {total} تنبيهات هادئة الآن",
+      "linkedCase": "حالة مرتبطة | {n} حالات مرتبطة",
+      "linkedCaseUnavailable": "الحالة غير متاحة",
+      "linkedCaseTip": "تم التصعيد من {n} حالات أمنية"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -18071,7 +18076,7 @@
         "didYouMean": "هل تقصد {field}؟",
         "didYouMeanDesc": "يستبدل {field} في الاستعلام ثم يشغّله",
         "outOfMemoryTitle": "نفدت الذاكرة أثناء تنفيذ هذا الاستعلام",
-        "outOfMemoryDesc": "قد تستهلك الاستعلامات على نطاقات زمنية طويلة ذاكرةً أكثر مما يسمح به الخادم.",
+        "outOfMemoryAdvice": "احتاج الاستعلام إلى ذاكرة أكثر مما يسمح به الخادم. حدد حقولًا أقل، أو جمّع حسب أعمدة أقل، أو ضيّق النطاق الزمني.",
         "useLastHour": "استخدام آخر ساعة واحدة",
         "useLastHourDesc": "يضيّق النطاق الزمني ثم يشغّل الاستعلام",
         "missingStreamTitle": "اسم التدفق مفقود بعد FROM",
@@ -18636,6 +18641,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} تتبع يحتوي على امتداد مطابق | {count} تتبعات تحتوي على امتداد مطابق",
+      "countUnavailable": "إجمالي العدد غير متاح",
       "spansColumnTooltip": "إجمالي الامتدادات في التتبع",
       "fieldValueCountsCaption": "الأعداد تمثل امتدادات تحمل هذه القيمة، في النطاق الحالي",
       "errorColumn": "خطأ",
@@ -18684,6 +18690,24 @@
       "streamNotFound": "التدفق غير موجود"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "التبعيات",
+      "callers": "← {count} مستدعٍ | ← {count} مستدعين",
+      "callees": "{count} مستدعى → | {count} مستدعون →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} مستدعٍ: {names} | {count} مستدعين: {names}",
+      "calleesAria": "{count} مستدعى: {names} | {count} مستدعون: {names}",
+      "peerNamesMore": "{names}، و{count} أخرى",
+      "failedOf": "{arrow} {peer} · فشل {failed} من {total}",
+      "failedTooltip": "{source} → {target}: فشل {failed} من {total} طلب ({rate}) في هذا النطاق الزمني",
+      "pickStream": "{text} · اختر تدفقًا لعرض القائمة الكاملة",
+      "noDependencies": "لا توجد تبعيات في هذا النطاق الزمني",
+      "noDependenciesTitle": "لا توجد تبعيات",
+      "noDependenciesDescription": "لم تُرصد أي استدعاءات إلى {service} أو منه في هذا النطاق الزمني. جرّب نطاقًا زمنيًا أوسع.",
+      "calledBy": "يُستدعى بواسطة · {count}",
+      "calls": "الاستدعاءات · {count}",
+      "service": "الخدمة",
+      "requests": "الطلبات",
       "viewRelated": "عرض ذات صلة",
       "logs": "السجلات",
       "traces": "التتبعات",
@@ -18702,6 +18726,8 @@
       "durationRange": "المدة: {start} – {end}",
       "statusError": "الحالة: خطأ",
       "noCorrelatedStreams": "لم يتم العثور على تدفقات مرتبطة.",
+      "serviceIdentityMissing": "لا يوجد امتداد في النطاق الزمني المحدد ولا يوجد موقع مكتشف لهذه الخدمة، لذلك لا يمكن العثور على بياناتها المرتبطة.",
+      "latestSpanFailed": "تعذّر قراءة أحدث امتداد لهذه الخدمة.",
       "enterpriseFeature": "اكتشاف الخدمة هو ميزة مؤسسية.",
       "failedToLoadStreams": "فشل في تحميل تدفقات الخدمة.",
       "errors": "الأخطاء",
@@ -22887,6 +22913,10 @@
     "openCalibrationDesc": "عرض عمليات التشغيل والنتائج التي يمكنك الوصول إليها",
     "protectedStreamInternal": "لا يمكن البحث عن السجلات الداخلية هنا",
     "protectedStreamInternalDesc": "يحتوي هذا التدفق على سجلات تحتفظ بها OpenObserve لاستخدامها الخاص، لذا يستبعدها البحث.",
+    "protectedStreamAutoResolve": "لا يمكن البحث عن تشغيلات AutoResolve هنا",
+    "protectedStreamAutoResolveDesc": "تظهر في صفحة تشغيلات AutoResolve، لمن لديهم إذن AutoResolve.",
+    "openAutoResolveRuns": "فتح تشغيلات AutoResolve",
+    "openAutoResolveRunsDesc": "اطّلع على التشغيلات وخططها والتغييرات التي أجرتها",
     "generic": "خطأ في الاستعلام",
     "genericDesc": "حدث خطأ أثناء معالجة استعلامك.",
     "configureResource": "تكوين التدفق",
@@ -35756,6 +35786,8 @@
       "connectionsLabel": "MCPs التي يمكن لهذا التشغيل استخدامها"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP هي مجموعة أدوات تربط AutoResolve بنظام، مثل عنقود أو مضيف شيفرة، لتتمكن من قراءته وإجراء تغييرات عليه.",
+      "docs": "كيف تعمل مجموعات الأدوات",
       "chooseOne": "اختر MCP واحدًا على الأقل.",
       "upTo": "بحد أقصى {mcps}",
       "noneYouCanUse": "لا توجد MCPs يمكنك استخدامها. اطلب من مسؤول الوصول في IAM › الأدوار.",
@@ -35851,7 +35883,10 @@
         "endedAt": "انتهى في {time}",
         "error": "أبلغ التشغيل عن خطأ: {reason}",
         "refusedReason": "سبب رفض آخر خطة: {reason}",
-        "causeFound": "السبب الذي وجده الوكيل: {cause}"
+        "causeFound": "السبب الذي وجده الوكيل: {cause}",
+        "unreachableNext": "التالي:",
+        "checkToolsets": "تحقق من MCP في أدوات الذكاء الاصطناعي",
+        "startNew": "بدء تشغيل جديد"
       },
       "timeline": {
         "title": "الخط الزمني",
@@ -35881,7 +35916,9 @@
         "connectionAddedRun": "أضاف {name} {mcp} إلى هذا التشغيل وطلب خطة جديدة",
         "triggerOff": "مُشغِّل التنبيه معطّل حتى يعيد شخص ما الموافقة عليه.",
         "planningAgain": "إعادة التخطيط",
-        "markedFixed": "وضع {name} علامة الإصلاح"
+        "markedFixed": "وضع {name} علامة الإصلاح",
+        "declined": "رفضه {name}",
+        "replanned": "طلب {name} خطة مختلفة"
       },
       "facts": {
         "title": "هذا التشغيل",
@@ -35891,6 +35928,7 @@
         "canApprove": "يمكنه الموافقة",
         "option": "الخيار",
         "approval": "الموافقة",
+        "declinedBy": "رفضه",
         "check": "الفحص",
         "outcome": "النتيجة",
         "notChosen": "لم يتم اختياره بعد",
@@ -35926,7 +35964,9 @@
       "omittedNoReason": "تم استبعاد {count} خيار آخر. | تم استبعاد {count} خيارات أخرى.",
       "missingCapability": "لا يمكن لأي من MCPs الخاصة بهذا التشغيل تنفيذ ذلك: {capability}",
       "inFull": "{title} بالكامل",
-      "changes": "جارٍ الموافقة على تغييرات {mcps}.",
+      "changes": "الموافقة على التشغيلات تُجري {count} تغيير عبر {mcps}. | الموافقة على التشغيلات تُجري {count} تغييرات عبر {mcps}.",
+      "changesProduction": "يغيّر بيئة الإنتاج: {tools} عبر {mcps}",
+      "aiWritten": "مكتوب بواسطة الذكاء الاصطناعي. تحقق من الأدلة والاستدعاء الدقيق قبل الموافقة.",
       "canApprove": "المخوّلون بالموافقة: {names}",
       "lapsesAt": "ينتهي عند {time}",
       "lapsesOn": "ينتهي {time}",
@@ -35956,7 +35996,9 @@
       "declined": "تم رفض هذا الطلب. لم يتم تغيير أي شيء.",
       "correctPlan": "صحّح هذه الخطة",
       "partialFix": "إصلاح جزئي",
-      "partialFixLeaves": "يترك دون إنجاز: {text}"
+      "partialFixLeaves": "يترك دون إنجاز: {text}",
+      "makesWorse": "يزيد الأمور سوءًا",
+      "makesWorseExpected": "متوقع أن يزيد الأمور سوءًا: {text}"
     },
     "step": {
       "runningFor": "قيد التشغيل منذ {elapsed}",
@@ -36313,6 +36355,16 @@
       "noDecision": "لم يتم تسجيل أي إجابة لهذا الطلب",
       "nothingSelected": "لم يتم تحديد أي شيء",
       "open": "فتح",
+      "refusal": {
+        "expired": "انتهت صلاحية هذه الموافقة قبل وصولها إلى OpenObserve. اطلب بطاقة جديدة مرة أخرى.",
+        "forbidden": "لا يمكن لدورك إجراء هذا التغيير. اطلب من المسؤول منحك الوصول.",
+        "grantRevoked": "لم تعد هذه الموافقة صالحة، لذا لم يتم تغيير أي شيء.",
+        "notAttempted": "لم تتم المحاولة: نفد وقت الدفعة الموافق عليها. اطلب الباقي مرة أخرى.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "ربما أُجري هذا التغيير بالفعل؛ تحقق قبل أن تطلب مرة أخرى.",
+        "unknown": "تعذّر إجراء هذا التغيير.",
+        "unverified": "تعذّر على OpenObserve التحقق من موافقتك، لذا لم يتم تغيير أي شيء."
+      },
       "reason": {
         "conflict": "إنه موجود بالفعل أو في تلك الحالة بالفعل",
         "forbidden": "لا توجد صلاحية",
@@ -36628,6 +36680,8 @@
       "queue": {
         "waiting": "في قائمة الانتظار · يُرسل عند انتهاء هذه الإجابة",
         "held": "محتجز · أوقفت الإجابة",
+        "heldRefused": "معلّق · لم تُرسل هذه الرسالة",
+        "heldFailed": "معلّق · لم يكتمل الرد",
         "send": "إرسال {count}",
         "count": "في قائمة الانتظار · {count}",
         "heldCount": "معلّق · {count}",
@@ -37078,7 +37132,7 @@
       },
       "run_limit_member": {
         "action": "عرض المحادثات الجارية",
-        "title": "لديك {n} محادثة قيد التشغيل. لم تُرسل رسالتك."
+        "title": "{n} محادثة قيد التشغيل. لم يتم إرسال رسالتك."
       },
       "run_limit_org": {
         "action": "إعادة المحاولة",
@@ -37087,6 +37141,17 @@
       "restore_required": {
         "action": "إعادة تحميل المحادثة",
         "title": "أُعيد تعيين هذه المحادثة على الخادم. أعد التحميل للمتابعة."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "اطلب من المسؤول"
       },
       "session_expired": {
         "action": "تسجيل الدخول",

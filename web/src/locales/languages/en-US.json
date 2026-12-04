@@ -819,7 +819,9 @@
       "spans": "spans",
       "traces": "traces",
       "logs": "logs",
-      "charts": "charts"
+      "charts": "charts",
+      "rows": "rows",
+      "groups": "groups"
     },
     "dismiss": "Dismiss",
     "exitFullscreen": "Exit full screen",
@@ -4294,7 +4296,7 @@
       "body": "We've sent a 6-digit code to {email}. Enter it to confirm your email and finish signing up.",
       "footnote": "No email? Check your spam folder, or send a new code.",
       "successTitle": "Email confirmed",
-      "successBody": "Continue to finish signing up."
+      "successBody": "Continue and sign in once more to finish signing up."
     },
     "openObserveLogoAlt": "OpenObserve Logo",
     "getStartedBannerMessage": "Try OpenObserve today for more efficient and performant observability.",
@@ -13589,7 +13591,10 @@
           "percentile": "{percentile} of {field}"
         }
       },
-      "liveQuietSome": "{quiet} of {total} alert quiet now | {quiet} of {total} alerts quiet now"
+      "liveQuietSome": "{quiet} of {total} alert quiet now | {quiet} of {total} alerts quiet now",
+      "linkedCase": "Linked case | {n} linked cases",
+      "linkedCaseUnavailable": "Case unavailable",
+      "linkedCaseTip": "Escalated from {n} security cases"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -18069,7 +18074,7 @@
         "didYouMean": "Did you mean {field}?",
         "didYouMeanDesc": "Replaces {field} in the query, then runs it",
         "outOfMemoryTitle": "This query ran out of memory",
-        "outOfMemoryDesc": "Queries over long ranges can use more memory than the server allows.",
+        "outOfMemoryAdvice": "The query needed more memory than the server allows. Select fewer fields, group by fewer columns, or narrow the time range.",
         "useLastHour": "Use last 1 hour",
         "useLastHourDesc": "Narrows the time range, then runs the query",
         "missingStreamTitle": "Stream name missing after FROM",
@@ -18634,6 +18639,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} trace with a matching span | {count} traces with a matching span",
+      "countUnavailable": "Total count unavailable",
       "spansColumnTooltip": "Total spans in trace",
       "fieldValueCountsCaption": "Counts are spans with this value, in the current range",
       "errorColumn": "Error",
@@ -18682,6 +18688,24 @@
       "streamNotFound": "Stream not found"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Dependencies",
+      "callers": "← {count} caller | ← {count} callers",
+      "callees": "{count} callee → | {count} callees →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} caller: {names} | {count} callers: {names}",
+      "calleesAria": "{count} callee: {names} | {count} callees: {names}",
+      "peerNamesMore": "{names}, {count} more",
+      "failedOf": "{arrow} {peer} · {failed} of {total} failed",
+      "failedTooltip": "{source} → {target}: {failed} of {total} requests failed ({rate}) in this time range",
+      "pickStream": "{text} · Pick a stream to see the full list",
+      "noDependencies": "No dependencies in this time range",
+      "noDependenciesTitle": "No dependencies",
+      "noDependenciesDescription": "No calls to or from {service} were seen in this time range. Try a wider time range.",
+      "calledBy": "Called by · {count}",
+      "calls": "Calls · {count}",
+      "service": "Service",
+      "requests": "Requests",
       "viewRelated": "View Related",
       "logs": "Logs",
       "traces": "Traces",
@@ -18700,6 +18724,8 @@
       "durationRange": "Duration: {start} – {end}",
       "statusError": "Status: Error",
       "noCorrelatedStreams": "No correlated streams found.",
+      "serviceIdentityMissing": "No span in the selected time range and no discovered location for this service, so its related data can't be found.",
+      "latestSpanFailed": "Couldn't read this service's latest span.",
       "enterpriseFeature": "Service Discovery is an enterprise feature.",
       "failedToLoadStreams": "Failed to load service streams.",
       "errors": "Errors",
@@ -22885,6 +22911,10 @@
     "openCalibrationDesc": "See the runs and findings you have access to",
     "protectedStreamInternal": "Internal records can't be searched here",
     "protectedStreamInternalDesc": "This stream holds records OpenObserve keeps for its own use, so search leaves it out.",
+    "protectedStreamAutoResolve": "AutoResolve runs can't be searched here",
+    "protectedStreamAutoResolveDesc": "They are shown on the AutoResolve Runs page, to people with the AutoResolve permission.",
+    "openAutoResolveRuns": "Open AutoResolve runs",
+    "openAutoResolveRunsDesc": "See the runs, their plans and the changes they made",
     "generic": "Query error",
     "genericDesc": "An error occurred while processing your query.",
     "configureResource": "Configure stream",
@@ -35891,6 +35921,8 @@
       "connectionsLabel": "MCPs this run can use"
     },
     "connectionPicker": {
+      "whatIsMcp": "An MCP is a toolset that connects AutoResolve to a system, such as a cluster or a code host, so it can read it and make changes.",
+      "docs": "How toolsets work",
       "chooseOne": "Choose at least one MCP.",
       "upTo": "Up to {mcps}",
       "noneYouCanUse": "No MCPs you can use. Ask an admin for access in IAM › Roles.",
@@ -35986,7 +36018,10 @@
         "endedAt": "Ended at {time}",
         "error": "The run reported an error: {reason}",
         "refusedReason": "Why the last plan was refused: {reason}",
-        "causeFound": "Cause the agent found: {cause}"
+        "causeFound": "Cause the agent found: {cause}",
+        "unreachableNext": "Next:",
+        "checkToolsets": "Check the MCP in AI Toolsets",
+        "startNew": "Start a new run"
       },
       "timeline": {
         "title": "Timeline",
@@ -36016,7 +36051,9 @@
         "connectionAddedRun": "{name} added {mcp} to this run and asked for a new plan",
         "triggerOff": "The alert trigger is off until someone re-approves it.",
         "planningAgain": "Planning again",
-        "markedFixed": "Marked fixed by {name}"
+        "markedFixed": "Marked fixed by {name}",
+        "declined": "Declined by {name}",
+        "replanned": "{name} asked for a different plan"
       },
       "facts": {
         "title": "This run",
@@ -36026,6 +36063,7 @@
         "canApprove": "Can approve",
         "option": "Option",
         "approval": "Approval",
+        "declinedBy": "Declined by",
         "check": "Check",
         "outcome": "Outcome",
         "notChosen": "Not chosen yet",
@@ -36061,7 +36099,9 @@
       "omittedNoReason": "{count} other option was left out. | {count} other options were left out.",
       "missingCapability": "None of this run's MCPs can do this: {capability}",
       "inFull": "{title} in full",
-      "changes": "Approving changes {mcps}.",
+      "changes": "Approving runs {count} change through {mcps}. | Approving runs {count} changes through {mcps}.",
+      "changesProduction": "Changes production: {tools} through {mcps}",
+      "aiWritten": "Written by AI. Check the evidence and the exact call before you approve.",
       "canApprove": "Can approve: {names}",
       "lapsesAt": "Lapses at {time}",
       "lapsesOn": "Lapses {time}",
@@ -36091,7 +36131,9 @@
       "declined": "This request was declined. Nothing was changed.",
       "correctPlan": "Correct this plan",
       "partialFix": "Partial fix",
-      "partialFixLeaves": "Leaves undone: {text}"
+      "partialFixLeaves": "Leaves undone: {text}",
+      "makesWorse": "Makes things worse",
+      "makesWorseExpected": "Expected to make things worse: {text}"
     },
     "step": {
       "runningFor": "Running for {elapsed}",
@@ -36448,6 +36490,16 @@
       "noDecision": "No answer was recorded for this request",
       "nothingSelected": "Nothing selected",
       "open": "Open",
+      "refusal": {
+        "expired": "This approval expired before it reached OpenObserve. Ask again for a new card.",
+        "forbidden": "Your role can't make this change. Ask an admin for access.",
+        "grantRevoked": "This approval is no longer valid, so nothing was changed.",
+        "notAttempted": "Not attempted: the approved batch ran out of time. Ask again for the rest.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "This change may already have been made; check before asking again.",
+        "unknown": "This change couldn't be made.",
+        "unverified": "OpenObserve couldn't verify your approval, so nothing was changed."
+      },
       "reason": {
         "conflict": "It already exists or is already in that state",
         "forbidden": "no permission",
@@ -37227,6 +37279,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Ask an admin"
       },
       "session_expired": {
         "action": "Sign in",

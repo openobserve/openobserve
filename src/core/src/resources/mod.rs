@@ -13,23 +13,26 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-mod catalog;
 mod matching;
 mod scan;
+mod sources;
 
-use std::{sync::Arc, time::Instant};
+use std::sync::{Arc, LazyLock};
 
-use catalog::{Catalog, Limits};
 use config::meta::resources::{
     ResourceKind, ResourceSummary, SearchQuery, SearchResponse, SourceReason,
 };
 use matching::PreparedQuery;
 pub use matching::normalize;
-use scan::{SCAN_BUDGET, SearchWork, unavailable};
-use tokio::sync::OnceCell;
+use scan::{SearchWork, unavailable};
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-static CATALOG: OnceCell<Arc<Catalog>> = OnceCell::const_new();
+static SCANS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| {
+    Arc::new(Semaphore::new(scan::scan_permits(
+        config::get_config().limit.cpu_num,
+    )))
+});
 
 pub struct ResourceAccess {
     pub kind: ResourceKind,
@@ -86,40 +89,21 @@ pub async fn search(
             catalog_ms: 0,
         });
     }
-    let catalog = CATALOG
-        .get_or_try_init(|| async {
-            let events = db::resources::subscribe()
-                .await
-                .map_err(|_| SearchError::ServiceUnavailable)?;
-            let limits = Limits {
-                max_bytes: config::get_config().limit.resource_catalog_max_size,
-                ..Limits::default()
-            };
-            let catalog = Catalog::new(catalog::production_reader(), limits);
-            tokio::spawn(catalog::watch(Arc::downgrade(&catalog), events));
-            Ok::<_, SearchError>(catalog)
-        })
-        .await?
-        .clone();
-    catalog.ensure(org, &enabled).await;
-    let permit = catalog
-        .scans
+    let permit = SCANS
         .clone()
         .try_acquire_owned()
         .map_err(|_| SearchError::Overloaded)?;
     let cancelled = CancellationToken::new();
     let _cancel_on_drop = cancelled.clone().drop_guard();
-    let work = SearchWork {
-        snapshots: catalog.read(org, &enabled),
-        query,
-        prepared,
-        access,
-        deadline: Instant::now() + SCAN_BUDGET,
-        cancelled,
-    };
+    let org = org.to_owned();
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        work.execute()
+        let rows = enabled
+            .into_iter()
+            .take_while(|_| !cancelled.is_cancelled())
+            .map(|kind| (kind, sources::load(&org, kind)))
+            .collect();
+        SearchWork::new(query, prepared, access, rows, cancelled).execute()
     })
     .await
     .map_err(|_| SearchError::ServiceUnavailable)
@@ -130,7 +114,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn denied_source_returns_unavailable_without_starting_a_catalog() {
+    async fn denied_source_returns_unavailable_without_reading_a_source() {
         let result = search(
             "org",
             SearchQuery {

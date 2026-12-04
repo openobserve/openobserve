@@ -43,7 +43,7 @@ pub fn calculate_partition_settings(
     let start_time = ctx.sql.time_range.0;
     let end_time = ctx.sql.time_range.1;
     let histogram_interval = ctx.sql.histogram_interval;
-    let is_complex_query = ctx.is_complex_query;
+    let is_complex_query = ctx.sql.is_complex;
     let has_ts_column = ctx.ts_column.is_some();
 
     let mut part_num = max(1, total_secs / query_partition_by_secs);

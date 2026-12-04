@@ -333,32 +333,24 @@ pub async fn process_search_stream_request(
         };
 
         let local_c_resp = c_resp.clone();
-        let cached_resp = local_c_resp.cached_response;
         let mut deltas = local_c_resp.deltas;
         deltas.sort();
         deltas.dedup();
 
-        let cached_hits = cached_resp
-            .iter()
-            .fold(0, |acc, c| acc + c.cached_response.hits.len());
-
-        let c_start_time = cached_resp
-            .first()
-            .map(|c| c.response_start_time)
-            .unwrap_or_default();
-
-        let c_end_time = cached_resp
-            .last()
-            .map(|c| c.response_end_time)
-            .unwrap_or_default();
-
-        log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] found cached files: {}, records: {cached_hits}, cache_time: {c_start_time} - {c_end_time}",
-            cached_resp.len(),
-        );
+        let cached_resp = local_c_resp
+            .cached_response
+            .filter(|c| !c.cached_response.hits.is_empty());
+        if let Some(cached) = &cached_resp {
+            log::info!(
+                "[HTTP2_STREAM trace_id {trace_id}] found cached records: {}, cache_time: {} - {}",
+                cached.cached_response.hits.len(),
+                cached.response_start_time,
+                cached.response_end_time,
+            );
+        }
 
         // handle cache responses and deltas
-        if !cached_resp.is_empty() && cached_hits > 0 {
+        if let Some(cached_resp) = cached_resp {
             // `max_query_range` is used initialize `remaining_query_range`
             // set max_query_range to `end_time - start_time` as hour if it is 0, to ensure
             // unlimited query range for cache only search.

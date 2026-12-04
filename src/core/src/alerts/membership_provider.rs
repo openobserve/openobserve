@@ -17,8 +17,9 @@
 //! semantic groups.
 
 use config::meta::correlation::FieldAlias;
-use o2_enterprise::enterprise::alerts::incident_membership::{
-    MembershipProvider, evidence::GraphEdge,
+use o2_enterprise::enterprise::{
+    ai::client::AiCaller,
+    alerts::incident_membership::{MembershipProvider, evidence::GraphEdge},
 };
 
 use crate::traces::service_graph::v4::read::{
@@ -32,9 +33,10 @@ pub struct ServerProvider;
 
 #[async_trait::async_trait]
 impl MembershipProvider for ServerProvider {
-    async fn agent_auth(&self, org_id: &str) -> anyhow::Result<String> {
+    async fn agent_auth(&self, org_id: &str) -> anyhow::Result<AiCaller> {
         let (email, token) = crate::organization::get_sre_agent_credentials(org_id).await?;
-        Ok(crate::auth::build_basic_auth_header(&email, &token))
+        let auth = crate::auth::build_basic_auth_header(&email, &token);
+        Ok(AiCaller::system(org_id, email, auth))
     }
 
     #[cfg(feature = "cloud")]

@@ -558,6 +558,7 @@
   --color-timeline-dot-primary: var(--color-primary-600);
   --color-timeline-dot-success: var(--color-success-700);
   --color-timeline-dot-destructive: var(--color-error-600);
+  --color-timeline-dot-warning: var(--color-warning-700);
   --color-timeline-dot-info: var(--color-primary-600);
   --color-timeline-dot-muted: var(--color-grey-400);
   --color-timeline-dot-fg: var(--color-white);
@@ -2040,6 +2041,7 @@
   --color-timeline-dot-primary: var(--color-timeline-dot-primary);
   --color-timeline-dot-success: var(--color-timeline-dot-success);
   --color-timeline-dot-destructive: var(--color-timeline-dot-destructive);
+  --color-timeline-dot-warning: var(--color-timeline-dot-warning);
   --color-timeline-dot-info: var(--color-timeline-dot-info);
   --color-timeline-dot-muted: var(--color-timeline-dot-muted);
   --color-timeline-dot-fg: var(--color-timeline-dot-fg);

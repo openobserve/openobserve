@@ -1765,10 +1765,11 @@ async fn refresh_session(cookie: String, mut audit_message: AuditMessage) -> Res
                         let claim = |name| token.as_ref().and_then(|token| token.claims.get(name));
                         let sub = claim("sub").and_then(serde_json::Value::as_str);
                         let iat = claim("iat").and_then(serde_json::Value::as_i64);
+                        let login_at = openobserve_core::session::login_at(&old_session).await;
                         let refusal =
                             match check_sso_account(email, sub, "/config/dex_refresh").await {
                                 Err(refusal) => Some(refusal),
-                                Ok(()) => refresh_binding_refusal(email, sub, iat).await,
+                                Ok(()) => refresh_binding_refusal(email, sub, iat, login_at).await,
                             };
                         audit_message.response_meta.error_msg =
                             refusal.map(|refusal| refusal.audit_reason().to_string());
@@ -2179,8 +2180,15 @@ async fn refresh_binding_refusal(
     email: &str,
     sub: Option<&str>,
     iat: Option<i64>,
+    login_at: Option<i64>,
 ) -> Option<SsoRefusal> {
     let subject = sub.and_then(binding_subject);
+    // The refreshed token is new, so only the sign-in it renews shows a revoke since then.
+    if let Err(refusal) =
+        sso_binding::check_session_start(email, subject.as_ref(), login_at, "/config/dex_refresh")
+    {
+        return Some(refusal);
+    }
     let entry = subject.as_ref().and_then(|s| {
         o2_dex::config::connector_policy()
             .get(&s.connector)

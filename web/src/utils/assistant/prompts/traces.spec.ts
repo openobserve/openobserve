@@ -210,6 +210,22 @@ describe("buildTracingQueryPrompt", () => {
     });
   });
 
+  it.each([
+    [
+      "an error page message with its detail",
+      "Search SQL execute error\nArrow error: Divide by zero",
+    ],
+    [
+      "a function_error banner",
+      "External error: Arrow error: Divide by zero error\nPlease be aware that the response is based on partial data",
+    ],
+  ])("never says a failed query ran successfully for %s", (_, error) => {
+    const build = buildTracingQueryPrompt({ ...base, sqlMode: true, error });
+    expect(build.text).not.toContain("ran successfully but returned no results");
+    expect(build.chips[0]).toMatchObject({ kind: "query_error" });
+    expect(String((build.chips[0] as any).data.error)).toContain("Divide by zero");
+  });
+
   it("names an SQL-mode query as SQL and attaches it as an sql Query block", () => {
     const sql = "SELECT * FROM default WHERE service_name = 'checkout'";
     const build = buildTracingQueryPrompt({ ...base, filter: sql, sqlMode: true, error: "boom" });

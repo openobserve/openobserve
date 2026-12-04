@@ -819,7 +819,9 @@
       "spans": "スパン",
       "traces": "トレース",
       "logs": "ログ",
-      "charts": "チャート"
+      "charts": "チャート",
+      "rows": "行",
+      "groups": "グループ"
     },
     "dismiss": "閉じる",
     "exitFullscreen": "全画面表示を終了",
@@ -4294,7 +4296,7 @@
       "body": "{email} に6桁のコードを送信しました。コードを入力してメールアドレスを確認し、サインアップを完了してください。",
       "footnote": "メールが届かない場合は、迷惑メールフォルダーを確認するか、新しいコードを送信してください。",
       "successTitle": "メールアドレスを確認しました",
-      "successBody": "続行してサインアップを完了してください。"
+      "successBody": "続行して、もう一度サインインするとサインアップが完了します。"
     },
     "openObserveLogoAlt": "OpenObserveロゴ",
     "getStartedBannerMessage": "より効率的で高性能な可観測性を実現するには、今すぐOpenObserveをお試しください。",
@@ -13591,7 +13593,10 @@
           "percentile": "{field} の {percentile}"
         }
       },
-      "liveQuietSome": "{total} 件中 {quiet} 件のアラートが現在静穏です | {total} 件中 {quiet} 件のアラートが現在静穏です"
+      "liveQuietSome": "{total} 件中 {quiet} 件のアラートが現在静穏です | {total} 件中 {quiet} 件のアラートが現在静穏です",
+      "linkedCase": "リンクされたケース | {n} 件のリンクされたケース",
+      "linkedCaseUnavailable": "ケースは利用できません",
+      "linkedCaseTip": "{n} 件のセキュリティケースからエスカレーションされました"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -18071,7 +18076,7 @@
         "didYouMean": "もしかして {field} ですか?",
         "didYouMeanDesc": "クエリ内の {field} を置き換えてから実行します",
         "outOfMemoryTitle": "このクエリはメモリ不足になりました",
-        "outOfMemoryDesc": "長期間のクエリは、サーバーが許容する以上のメモリを使用する可能性があります。",
+        "outOfMemoryAdvice": "クエリにサーバーが許可する以上のメモリが必要でした。選択するフィールドを減らすか、グループ化する列を減らすか、時間範囲を狭めてください。",
         "useLastHour": "直近 1 時間を使用",
         "useLastHourDesc": "時間範囲を絞り込んでからクエリを実行します",
         "missingStreamTitle": "FROM の後にストリーム名がありません",
@@ -18636,6 +18641,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} 件の一致するスパンを含むトレース | {count} 件の一致するスパンを含むトレース",
+      "countUnavailable": "合計件数を取得できません",
       "spansColumnTooltip": "トレース内のスパン総数",
       "fieldValueCountsCaption": "件数は現在の範囲でこの値を持つスパンの数です",
       "errorColumn": "エラー",
@@ -18684,6 +18690,24 @@
       "streamNotFound": "ストリームが見つかりません"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "依存関係",
+      "callers": "{count} 呼び出し元 | ← {count} 呼び出し元",
+      "callees": "{count} 呼び出し先 → | {count} 呼び出し先 →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} 呼び出し元: {names} | {count} 呼び出し元: {names}",
+      "calleesAria": "{count} 呼び出し先: {names} | {count} 呼び出し先: {names}",
+      "peerNamesMore": "{names}、ほか {count} 件",
+      "failedOf": "{arrow} {peer} · {total} 件中 {failed} 件が失敗",
+      "failedTooltip": "{source} → {target}: この時間範囲で {total} 件中 {failed} 件のリクエストが失敗 ({rate})",
+      "pickStream": "{text} · 全リストを表示するにはストリームを選択してください",
+      "noDependencies": "この時間範囲に依存関係はありません",
+      "noDependenciesTitle": "依存関係がありません",
+      "noDependenciesDescription": "No calls to or from {service} were seen in this time range. Try a wider time range.",
+      "calledBy": "呼び出し元 · {count}",
+      "calls": "呼び出し · {count}",
+      "service": "サービス",
+      "requests": "リクエスト",
       "viewRelated": "関連を表示",
       "logs": "ログ",
       "traces": "トレース",
@@ -18702,6 +18726,8 @@
       "durationRange": "期間: {start} – {end}",
       "statusError": "ステータス: エラー",
       "noCorrelatedStreams": "関連するストリームは見つかりませんでした。",
+      "serviceIdentityMissing": "選択した時間範囲にスパンがなく、このサービスの検出されたロケーションもないため、関連データが見つかりません。",
+      "latestSpanFailed": "このサービスの最新スパンを読み取れませんでした。",
       "enterpriseFeature": "サービスディスカバリーはエンタープライズ機能です。",
       "failedToLoadStreams": "サービスストリームの読み込みに失敗しました。",
       "errors": "エラー",
@@ -22887,6 +22913,10 @@
     "openCalibrationDesc": "アクセス可能な実行と検出結果を表示します",
     "protectedStreamInternal": "内部レコードはここでは検索できません",
     "protectedStreamInternalDesc": "このストリームには OpenObserve が独自用途で保持するレコードが含まれるため、検索の対象外となります。",
+    "protectedStreamAutoResolve": "AutoResolve の実行はここでは検索できません",
+    "protectedStreamAutoResolveDesc": "AutoResolve の権限を持つユーザーには、AutoResolve Runs ページに表示されます。",
+    "openAutoResolveRuns": "AutoResolve の実行を開く",
+    "openAutoResolveRunsDesc": "実行、その計画、加えた変更を確認できます",
     "generic": "クエリエラー",
     "genericDesc": "クエリの処理中にエラーが発生しました。",
     "configureResource": "ストリームを設定",
@@ -35756,6 +35786,8 @@
       "connectionsLabel": "この実行で使用できる MCP"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP は、AutoResolve をクラスターやコードホストなどのシステムに接続するツールセットで、そのシステムを読み取ったり変更したりできます。",
+      "docs": "ツールセットの仕組み",
       "chooseOne": "MCP を少なくとも 1 つ選択してください。",
       "upTo": "最大 {mcps}",
       "noneYouCanUse": "使用できる MCP がありません。管理者に IAM › ロール でのアクセスを依頼してください。",
@@ -35851,7 +35883,10 @@
         "endedAt": "{time} に終了",
         "error": "実行がエラーを報告しました: {reason}",
         "refusedReason": "前回のプランが拒否された理由: {reason}",
-        "causeFound": "エージェントが特定した原因: {cause}"
+        "causeFound": "エージェントが特定した原因: {cause}",
+        "unreachableNext": "次:",
+        "checkToolsets": "AI ツールセットで MCP を確認",
+        "startNew": "新しい実行を開始"
       },
       "timeline": {
         "title": "タイムライン",
@@ -35881,7 +35916,9 @@
         "connectionAddedRun": "{name} がこの実行に {mcp} を追加し、新しい計画を要求しました",
         "triggerOff": "アラートトリガーは、誰かが再承認するまでオフです。",
         "planningAgain": "再計画中",
-        "markedFixed": "{name} が修正済みとしてマークしました"
+        "markedFixed": "{name} が修正済みとしてマークしました",
+        "declined": "{name} により却下",
+        "replanned": "{name} が別の計画を求めました"
       },
       "facts": {
         "title": "この実行",
@@ -35891,6 +35928,7 @@
         "canApprove": "承認可能",
         "option": "オプション",
         "approval": "承認",
+        "declinedBy": "却下したユーザー",
         "check": "チェック",
         "outcome": "結果",
         "notChosen": "まだ選択されていません",
@@ -35926,7 +35964,9 @@
       "omittedNoReason": "{count} 個の他のオプションは除外されました。 | {count} 個の他のオプションは除外されました。",
       "missingCapability": "この実行の MCP のいずれも、これを行うことはできません: {capability}",
       "inFull": "{title} 全体",
-      "changes": "{mcps} の変更を承認しています。",
+      "changes": "実行を承認すると、{mcps} 経由で {count} 件の変更が行われます。 | 実行を承認すると、{mcps} 経由で {count} 件の変更が行われます。",
+      "changesProduction": "本番環境を変更: {mcps} 経由で {tools}",
+      "aiWritten": "AI が作成しました。承認する前に、根拠と正確な呼び出し内容を確認してください。",
       "canApprove": "承認可能: {names}",
       "lapsesAt": "{time} に失効",
       "lapsesOn": "{time} に失効",
@@ -35956,7 +35996,9 @@
       "declined": "このリクエストは拒否されました。何も変更されませんでした。",
       "correctPlan": "この計画を修正",
       "partialFix": "部分的な修正",
-      "partialFixLeaves": "未完了: {text}"
+      "partialFixLeaves": "未完了: {text}",
+      "makesWorse": "状況を悪化させる",
+      "makesWorseExpected": "状況を悪化させると予想されます: {text}"
     },
     "step": {
       "runningFor": "{elapsed} 間実行中",
@@ -36313,6 +36355,16 @@
       "noDecision": "このリクエストへの回答は記録されていません",
       "nothingSelected": "何も選択されていません",
       "open": "未処理",
+      "refusal": {
+        "expired": "この承認は OpenObserve に届く前に期限切れになりました。新しいカードを再度リクエストしてください。",
+        "forbidden": "お使いのロールではこの変更を行えません。管理者にアクセス権をリクエストしてください。",
+        "grantRevoked": "この承認は無効になったため、変更は行われていません。",
+        "notAttempted": "未実行: 承認されたバッチは時間切れになりました。残りを再度リクエストしてください。",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "この変更はすでに行われている可能性があります。再度リクエストする前に確認してください。",
+        "unknown": "この変更を行えませんでした。",
+        "unverified": "OpenObserve が承認を検証できなかったため、変更は行われていません。"
+      },
       "reason": {
         "conflict": "すでに存在するか、すでにその状態です",
         "forbidden": "権限がありません",
@@ -36628,6 +36680,8 @@
       "queue": {
         "waiting": "キュー済み · この回答の完了後に送信",
         "held": "保留中 · 回答を停止しました",
+        "heldRefused": "保留 · このメッセージは送信されませんでした",
+        "heldFailed": "保留 · 回答が完了しませんでした",
         "send": "{count} 件を送信",
         "count": "キューに追加済み · {count}",
         "heldCount": "保留中 · {count}",
@@ -37087,6 +37141,17 @@
       "restore_required": {
         "action": "チャットを再読み込み",
         "title": "このチャットはサーバーでリセットされました。続けるには再読み込みしてください。"
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "管理者に問い合わせる"
       },
       "session_expired": {
         "action": "サインイン",

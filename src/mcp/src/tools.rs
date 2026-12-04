@@ -37,7 +37,6 @@ use utoipa::openapi::OpenApi;
 
 use super::{
     schema::simplify_schema,
-    streaming::route_through_streams,
     types::{MCPTool, SummaryFieldsConfig},
 };
 
@@ -63,8 +62,8 @@ const TELEMETRY_SEGMENTS: [&str; 6] = [
 ];
 const TELEMETRY_PREFIXES: [&str; 4] = ["_search", "_around", "_values", "_correlate"];
 
-/// The one POST tool that only reads: SearchSQL runs on this streaming search route.
-const STREAM_SEARCH_PATH: &str = "/api/{org_id}/_search_stream";
+/// The one POST tool that only reads: SearchSQL runs on this search route.
+const SEARCH_PATH: &str = "/api/{org_id}/_search";
 
 /// MCP extension configuration from x-o2-mcp OpenAPI extension
 ///
@@ -525,7 +524,7 @@ pub fn init_mcp_tools(api: &OpenApi) -> Result<()> {
 
     // Only extract metadata - this is fast (~186ms for 209 tools)
     // We skip generate_openapi_tools which creates 200+ HTTP clients (~19.5s)
-    let tools_metadata = route_through_streams(spec.to_tool_metadata(None, false, false, false)?)?;
+    let tools_metadata = spec.to_tool_metadata(None, false, false, false)?;
 
     let mut tools: Vec<Arc<MCPTool>> = Vec::with_capacity(tools_metadata.len());
     let mut metadata_map: HashMap<String, rmcp_openapi::ToolMetadata> =
@@ -749,10 +748,10 @@ pub fn find_tool_metadata(name: &str) -> Option<rmcp_openapi::ToolMetadata> {
     TOOL_METADATA_CACHE.get()?.get(name).cloned()
 }
 
-/// A GET, or a search on its streaming route (SearchSQL runs there).
+/// A GET, or a search on its search route (SearchSQL runs there).
 pub fn is_read_only(metadata: &rmcp_openapi::ToolMetadata) -> bool {
     let method = metadata.method.to_ascii_uppercase();
-    method == "GET" || (method == "POST" && metadata.path == STREAM_SEARCH_PATH)
+    method == "GET" || (method == "POST" && metadata.path == SEARCH_PATH)
 }
 
 /// Get the summary fields config for a tool (if configured via x-o2-mcp extension)

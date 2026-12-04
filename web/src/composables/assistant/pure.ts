@@ -77,6 +77,12 @@ export {
 export type { ProjectRecordOptions, RecordAudience, StoredTurn } from "./record";
 export { approvalResumeOf, isApprovalResumePrompt, type ApprovalResume } from "./approvalResume";
 export {
+  approvalFailureText,
+  readableReason,
+  REFUSAL_TEXT,
+  refusalCodeOf,
+} from "./approvalRefusal";
+export {
   DEFAULT_AGENT,
   agentIdOf,
   agentMatches,
