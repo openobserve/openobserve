@@ -62,14 +62,24 @@ impl Search for Searcher {
         let stream_type = StreamType::from(req.stream_type.as_str());
         // a job's leader runs here, so partition planning and the aggregation cache stay local
         let ret = if request.search_type == Some(search::SearchEventType::SearchJob) {
-            SearchService::streaming::collect::search_job_mode(
-                &req.trace_id,
-                &req.org_id,
-                req.user_id.as_deref().unwrap_or_default(),
-                request,
-                stream_type,
-            )
-            .await
+            match config::meta::sql::resolve_stream_names(&request.query.sql) {
+                Ok(streams) => {
+                    SearchService::streaming::collect::search_partition_mode(
+                        &req.trace_id,
+                        &req.org_id,
+                        req.user_id.as_deref().unwrap_or_default(),
+                        &mut request,
+                        stream_type,
+                        streams,
+                        None,
+                        String::new(),
+                        tracing::Span::current(),
+                        false,
+                    )
+                    .await
+                }
+                Err(e) => Err(infra::errors::Error::Message(e.to_string())),
+            }
         } else {
             SearchService::cache::search(
                 &req.trace_id,
