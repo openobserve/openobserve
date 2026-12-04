@@ -150,7 +150,6 @@ import {
   type AttributionTotals,
 } from "./llmAttribution";
 import { FILTER_COLUMNS, type FilterDim } from "./llmInsightsDrill";
-import { PARENT_SPAN_FIELD } from "./config/llmInsightsPanels";
 
 const props = defineProps<{
   stream: string;
@@ -327,10 +326,7 @@ async function loadSchema() {
 
 async function load() {
   const column = FILTER_COLUMNS[dim.value];
-  const cols = {
-    hasCostStatus: schemaColumns.value.has("gen_ai_usage_cost_status"),
-    hasParentSpan: schemaColumns.value.has(PARENT_SPAN_FIELD),
-  };
+  const cols = { hasCostStatus: schemaColumns.value.has("gen_ai_usage_cost_status") };
   // Bump first, so a query still in flight for the previous dimension cannot land.
   const mine = ++seq;
   if (!props.stream || !schemaColumns.value.has(column)) {

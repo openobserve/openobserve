@@ -32445,6 +32445,8 @@
       "loadFailed": "Could not load users",
       "noStream": "No LLM traces yet",
       "noStreamHint": "Send traces from an LLM app to this organization to see its users here.",
+      "noLlmSpans": "No LLM spans in {stream} for this time range",
+      "noLlmSpansHint": "Pick a longer time range or another stream to see its users.",
       "sessionsNoTenant": "Sessions has no tenant filter: it lists all of this user's sessions."
     }
   },

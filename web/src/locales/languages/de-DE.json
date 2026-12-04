@@ -32445,6 +32445,8 @@
       "loadFailed": "Benutzer konnten nicht geladen werden",
       "noStream": "Noch keine LLM-Traces",
       "noStreamHint": "Senden Sie Traces aus einer LLM-App an diese Organisation, um deren Benutzer hier zu sehen.",
+      "noLlmSpans": "Keine LLM-Spans in {stream} in diesem Zeitraum",
+      "noLlmSpansHint": "Wählen Sie einen längeren Zeitraum oder einen anderen Stream, um dessen Benutzer zu sehen.",
       "sessionsNoTenant": "Sitzungen hat keinen Tenant-Filter: Es werden alle Sitzungen dieses Benutzers aufgelistet."
     }
   },

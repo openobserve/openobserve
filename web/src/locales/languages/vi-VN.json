@@ -32445,6 +32445,8 @@
       "loadFailed": "Không thể tải người dùng",
       "noStream": "Chưa có trace LLM",
       "noStreamHint": "Gửi trace từ ứng dụng LLM tới tổ chức này để xem người dùng của ứng dụng tại đây.",
+      "noLlmSpans": "Không có span LLM nào trong {stream} trong khoảng thời gian này",
+      "noLlmSpansHint": "Chọn khoảng thời gian dài hơn hoặc một stream khác để xem người dùng.",
       "sessionsNoTenant": "Phiên không có bộ lọc tenant: nó liệt kê tất cả phiên của người dùng này."
     }
   },
