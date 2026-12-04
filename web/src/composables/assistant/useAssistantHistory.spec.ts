@@ -1379,6 +1379,8 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
       dispatch: vi.fn(async () => ({ ok: true }) as never),
       extend: vi.fn(),
       extendable: () => false,
+      readCard: async (org, sid, turnId, card, kind, hold) =>
+        serverCardOf(await assistant.getChat(org, sid), turnId, card, kind, hold),
       hints: { on: () => () => undefined },
       now: () => Date.now(),
       lastKeydownAt: () => Number.NEGATIVE_INFINITY,
@@ -1856,6 +1858,38 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
       expect(cardBlock(fake)).toMatchObject({ id });
       expect(cardBlock(fake)?.recorded).toBeUndefined();
       expect(cardBlock(fake)?.noDecision).toBeUndefined();
+    });
+
+    it("reconciles a queued approval on a live update after its turn ended", async () => {
+      const expiresAt = Date.now() + 600_000;
+      const fake = await reopen(endedWaiting(expiresAt));
+      const session = fake.store.state.sessions[sid];
+      expect(session.pendingApproval?.id).toBe(id);
+      expect(fake.history.elsewhere(sid)).toBeNull();
+      vi.mocked(assistant.getChat).mockResolvedValue(
+        endedWaiting(expiresAt, {
+          pending_approval: false,
+          approvals: [
+            {
+              id,
+              status: "approved",
+              resolved: {
+                outcome: "failed",
+                items: [{ type: "alert", name: "payment_errors", status: "failed" }],
+              },
+            },
+          ],
+        }) as never,
+      );
+
+      fake.history.refreshElsewhere(sid);
+      await flushPromises();
+
+      expect(session.pendingApproval).toBeNull();
+      expect(session.annotations[approvalAnnotationKey(id)]).toMatchObject({
+        approvalOutcome: { state: "failed" },
+        approvalResult: { items: [{ name: "payment_errors", status: "failed" }] },
+      });
     });
 
     it("keeps an ask_user question answered in this browser answered after a reload", async () => {
