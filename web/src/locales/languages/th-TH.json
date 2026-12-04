@@ -37793,7 +37793,8 @@
       "run": "เรียกใช้",
       "running": "กำลังเรียกใช้… · {n} วินาที",
       "stop": "หยุด",
-      "openAll": "เปิดใน {explorer} สำหรับทั้งหมด {count}"
+      "openAll": "เปิดใน {explorer} สำหรับทั้งหมด {count}",
+      "openRange": "เปิดใน {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",

@@ -37795,7 +37795,8 @@
       "run": "実行",
       "running": "実行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "{explorer} で {count} 件すべてを開く"
+      "openAll": "{explorer} で {count} 件すべてを開く",
+      "openRange": "{explorer} で開く · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",

@@ -571,9 +571,11 @@ describe("AssistantMessage", () => {
     };
     const open = (blocks: unknown[]) =>
       mountMessage(answer(blocks as never)).get('[data-test="assistant-query-open"]');
-    expect(open([step, { type: "text", text: `\`\`\`sql\n${sql}\n\`\`\`` }]).text()).toBe("Traces");
+    expect(open([step, { type: "text", text: `\`\`\`sql\n${sql}\n\`\`\`` }]).text()).toMatch(
+      /^Open in Traces/,
+    );
     const typed = { language: "sql", text: sql, from: 1, to: 2 };
-    expect(open([step, { type: "query", query: typed }]).text()).toBe("Traces");
+    expect(open([step, { type: "query", query: typed }]).text()).toMatch(/^Open in Traces · /);
   });
 
   it("shows a query once when the server's query frame repeats the fence in the answer", () => {

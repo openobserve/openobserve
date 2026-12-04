@@ -37795,7 +37795,8 @@
       "run": "运行",
       "running": "运行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "在 {explorer} 中打开全部 {count} 个"
+      "openAll": "在 {explorer} 中打开全部 {count} 个",
+      "openRange": "在 {explorer} 中打开 · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",

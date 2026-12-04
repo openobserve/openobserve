@@ -37793,7 +37793,8 @@
       "run": "Run",
       "running": "Running… · {n} s",
       "stop": "Stop",
-      "openAll": "Open in {explorer} for all {count}"
+      "openAll": "Open in {explorer} for all {count}",
+      "openRange": "Open in {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",

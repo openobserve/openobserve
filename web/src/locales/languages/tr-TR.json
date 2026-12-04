@@ -37795,7 +37795,8 @@
       "run": "Çalıştır",
       "running": "Çalışıyor… · {n} sn",
       "stop": "Durdur",
-      "openAll": "Tümü için {explorer} içinde aç: {count}"
+      "openAll": "Tümü için {explorer} içinde aç: {count}",
+      "openRange": "{explorer} içinde aç · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",

@@ -65,14 +65,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :rel="openInNewTab ? 'noopener noreferrer' : undefined"
           :icon-left="assistantGlyph.newTab"
           :aria-label="
-            openInNewTab ? t('assistant.evidence.opensNewTab', { label: openLabel }) : openLabel
+            openInNewTab ? t('assistant.evidence.opensNewTab', { label: openLabel }) : undefined
           "
           :class="FOOT_BUTTON_CLASS"
           data-test="assistant-query-open"
           @click="onOpen"
         >
-          {{ explorerLabel(explorer, t) }}
-          <OTooltip :content="openLabel" />
+          {{ openLabel }}
         </OButton>
         <OButton
           v-if="canRun && run?.status === 'running'"
@@ -239,14 +238,19 @@ import OText from "@/lib/core/Typography/OText.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { explorerOf, explorerTarget } from "@/utils/assistant/explorerRoutes";
 import { formatBytes, formatCount, formatElapsed } from "@/utils/formatters";
 
 import AssistantQueryText from "./AssistantQueryText.vue";
 import AssistantResultTable from "./AssistantResultTable.vue";
-import { explorerLabel, languageLabel, rangeText, revealStep } from "./evidenceText";
+import {
+  clockRangeText,
+  explorerLabel,
+  languageLabel,
+  rangeText,
+  revealStep,
+} from "./evidenceText";
 
 interface MenuItem {
   id: string;
@@ -335,9 +339,16 @@ const openHref = computed(() => {
   return router.resolve(explorerTarget(props.block.query, explorer.value, String(Date.now()))).href;
 });
 
-const openLabel = computed(() =>
-  t("assistant.query.open", { explorer: explorerLabel(explorer.value, t) }),
-);
+const openLabel = computed(() => {
+  const { from, to } = props.block.query;
+  const explorerName = explorerLabel(explorer.value, t);
+  return from && to
+    ? t("assistant.query.openRange", {
+        explorer: explorerName,
+        range: clockRangeText({ from, to }),
+      })
+    : t("assistant.query.open", { explorer: explorerName });
+});
 
 // The card head names where and when; a VRL or regex block runs on no window, so it names neither.
 const metaLine = computed<I18nText | undefined>(() => {

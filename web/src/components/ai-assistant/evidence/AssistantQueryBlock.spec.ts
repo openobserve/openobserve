@@ -78,8 +78,8 @@ describe("AssistantQueryBlock", () => {
     const run = wrapper.get('[data-test="assistant-query-run"]');
     expect(run.text()).toBe("Run");
     const open = wrapper.get('[data-test="assistant-query-open"]');
-    expect(open.text()).toBe("Logs");
-    expect(open.attributes("aria-label")).toBe("Open in Logs");
+    expect(open.text()).toMatch(/^Open in Logs · \d\d:\d\d–\d\d:\d\d$/);
+    expect(open.attributes("aria-label")).toBeUndefined();
     const head = wrapper.get('[data-test="assistant-query-text-chrome"]');
     expect(head.get('[data-test="assistant-query-text-copy"]').attributes("aria-label")).toBe(
       "Copy query",
@@ -95,12 +95,14 @@ describe("AssistantQueryBlock", () => {
 
   it("names a new tab when Open goes to one, and still opens through the applier", async () => {
     const { wrapper } = mountBlock();
-    expect(wrapper.get('[data-test="assistant-query-open"]').attributes("aria-label")).toBe(
-      "Open in Logs",
-    );
+    expect(
+      wrapper.get('[data-test="assistant-query-open"]').attributes("aria-label"),
+    ).toBeUndefined();
     const docked = mountBlock({}, true, true);
     const tab = docked.wrapper.get('[data-test="assistant-query-open"]');
-    expect(tab.attributes("aria-label")).toBe("Open in Logs (opens in a new tab)");
+    expect(tab.attributes("aria-label")).toMatch(
+      /^Open in Logs · \d\d:\d\d–\d\d:\d\d \(opens in a new tab\)$/,
+    );
     await tab.trigger("click");
     expect(docked.host.dispatch).toHaveBeenCalledWith(
       expect.any(String),
@@ -312,20 +314,30 @@ describe("AssistantQueryBlock", () => {
     });
   });
 
+  it("names the block's own range on Open and keeps that range in the link it opens", () => {
+    const { wrapper } = mountBlock();
+    const open = wrapper.get('[data-test="assistant-query-open"]');
+    const params = new URLSearchParams(open.attributes("href")!.split("?")[1]);
+    expect(params.get("from")).toBe(String(FROM * 1000));
+    expect(params.get("to")).toBe(String(TO * 1000));
+    const unknown = mountBlock({
+      block: { ...block, query: { ...block.query, from: undefined, to: undefined } },
+    });
+    expect(unknown.wrapper.get('[data-test="assistant-query-open"]').text()).toBe("Open in Logs");
+  });
+
   it("reads Open in Metrics for PromQL and Open in Traces for a traces stream", () => {
     const promql = mountBlock({
       block: { ...block, query: { ...block.query, language: "promql", streamType: "metrics" } },
     });
     const metricsOpen = promql.wrapper.get('[data-test="assistant-query-open"]');
-    expect(metricsOpen.attributes("aria-label")).toBe("Open in Metrics");
-    expect(metricsOpen.text()).toBe("Metrics");
+    expect(metricsOpen.text()).toMatch(/^Open in Metrics · /);
     expect(promql.wrapper.find('[data-test="assistant-query-run"]').exists()).toBe(false);
     const traces = mountBlock({
       block: { ...block, query: { ...block.query, streamType: "traces" } },
     });
     const tracesOpen = traces.wrapper.get('[data-test="assistant-query-open"]');
-    expect(tracesOpen.attributes("aria-label")).toBe("Open in Traces");
-    expect(tracesOpen.text()).toBe("Traces");
+    expect(tracesOpen.text()).toMatch(/^Open in Traces · /);
   });
 
   it("reads Inserted until the editor's label goes, then offers Insert again", async () => {
