@@ -15,7 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { gt } from "@/types/i18n";
@@ -42,6 +42,9 @@ vi.mock("@/utils/clipboard", () => ({ copyToClipboard: mockCopy }));
 vi.mock("@/composables/useTraces", () => ({
   default: () => ({ searchObj: sharedSearchObj }),
 }));
+
+// Every live table shares `hoveredColumn`, so a leaked one renders CellActions on each later hover.
+enableAutoUnmount(afterEach);
 
 const HOUR_US = 3_600_000_000;
 const START = 1_793_640_000_000_000;

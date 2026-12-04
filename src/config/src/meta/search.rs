@@ -252,6 +252,10 @@ pub struct Query {
     pub streaming_output: bool,
     #[serde(default)]
     pub streaming_id: Option<String>,
+    /// Internal: the caller drops this slice's output, so a cache hit reads nothing. On a whole
+    /// request it covers every slice but the last, which the partition loop clears.
+    #[serde(skip)]
+    pub streaming_slice_only: bool,
     /// Seconds; 0 uses the SQL `histogram()` interval, falling back to one from the time range.
     #[serde(default)]
     pub histogram_interval: i64,
@@ -282,6 +286,7 @@ impl Default for Query {
             query_fn: None,
             streaming_output: false,
             streaming_id: None,
+            streaming_slice_only: false,
             histogram_interval: 0,
             timezone: None,
             analyze_profile: false,
@@ -294,17 +299,7 @@ impl Request {
     pub fn decode(&mut self) -> Result<(), std::io::Error> {
         match self.encoding {
             RequestEncoding::Base64 => {
-                let decoded = base64::decode_url(&self.query.sql)?;
-                self.query.sql =
-                    match crate::utils::query_select_utils::replace_o2_custom_patterns(&decoded) {
-                        Ok(sql) => sql,
-                        Err(e) => {
-                            log::error!(
-                                "Error replacing o2 custom patterns , returning original sql: {e}"
-                            );
-                            decoded
-                        }
-                    };
+                self.query.sql = base64::decode_url(&self.query.sql)?;
             }
             RequestEncoding::Empty => {}
         }
@@ -1447,16 +1442,9 @@ impl MultiStreamRequest {
                     .as_ref()
                     .and_then(|v| base64::decode_url(v).ok())
             };
-            let sql = if let Ok(sql) =
-                crate::utils::query_select_utils::replace_o2_custom_patterns(&query.sql)
-            {
-                sql
-            } else {
-                query.sql.clone()
-            };
             res.push(Request {
                 query: Query {
-                    sql,
+                    sql: query.sql.clone(),
                     from: self.from,
                     size: self.size,
                     start_time: query.start_time.unwrap_or(self.start_time),

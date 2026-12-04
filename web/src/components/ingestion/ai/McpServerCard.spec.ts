@@ -146,12 +146,15 @@ describe("McpServerCard", () => {
   });
 
   describe("auth mode", () => {
-    it("offers OAuth and defaults to it when SSO is enabled", () => {
-      const wrapper = mountCard({ sso_enabled: true });
+    it.each([{ sso_enabled: true }, { mcp_oauth_enabled: true }])(
+      "offers OAuth and defaults to it with %o",
+      (zoConfig) => {
+        const wrapper = mountCard(zoConfig);
 
-      expect(wrapper.find('[data-test="ai-integrations-mcp-auth-oauth"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="ai-integrations-mcp-credential"]').exists()).toBe(false);
-    });
+        expect(wrapper.find('[data-test="ai-integrations-mcp-auth-oauth"]').exists()).toBe(true);
+        expect(wrapper.find('[data-test="ai-integrations-mcp-credential"]').exists()).toBe(false);
+      },
+    );
 
     // OAuth mode carries the same banner weight as token mode, so the pane is not one bare line.
     it("explains OAuth in a banner rather than a lone caption", () => {
@@ -162,7 +165,7 @@ describe("McpServerCard", () => {
       expect(note.text()).toContain("Sign in with your browser");
     });
 
-    // OAuth discovery 404s with Dex off, so offering the tab would strand the user in SSO login.
+    // With neither OAuth server on, discovery 404s, so offering the tab would strand the user.
     it("hides OAuth and forces token mode when SSO is disabled", () => {
       const wrapper = mountCard({ sso_enabled: false });
 

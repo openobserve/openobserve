@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use ::search::{CachedQueryResponse, MultiCachedQueryResponse, QueryDelta};
+use ::search::{MultiCachedQueryResponse, QueryDelta};
 use chrono::{TimeZone, Utc};
 use common::utils::http::get_work_group;
 use config::{
@@ -23,7 +23,6 @@ use config::{
     meta::{
         dashboards::usage_report::DashboardInfo,
         function::RESULT_ARRAY_SKIP_VRL,
-        histogram_origin::histogram_bucket_offset,
         search::{self, PARTIAL_ERROR_RESPONSE_MESSAGE, ResponseTook},
         self_reporting::usage::{RequestStats, UsageType},
         sql::{OrderBy, resolve_stream_names},
@@ -33,8 +32,8 @@ use config::{
         base64,
         hash::Sum64,
         json,
-        sql::{is_complex_query, is_eligible_for_histogram, is_time_splittable},
-        time::{format_duration, now_micros, second_micros},
+        sql::{is_eligible_for_histogram, is_time_splittable},
+        time::{format_duration, second_micros},
     },
 };
 use infra::{
@@ -58,11 +57,10 @@ use crate::{
     self as SearchService,
     cache::{cacher::check_cache, result_utils::extract_timestamp_range},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    sql::{RE_SELECT_FROM, histogram::pin_histogram_timezone},
+    sql::RE_SELECT_FROM,
 };
 
 pub mod cacher;
-pub mod multi;
 pub mod result_utils;
 
 // Define cache version
@@ -113,11 +111,7 @@ pub async fn search(
     };
 
     let mut req = in_req.clone();
-    pin_histogram_timezone(
-        &mut req.query.sql,
-        &mut req.query.timezone,
-        req.query.end_time,
-    )?;
+    crate::Sql::normalize_query(&mut req.query)?;
     // The cache key needs it, and every search below runs with the same set.
     crate::raw_streams::resolve_request(
         trace_id,
@@ -153,7 +147,6 @@ pub async fn search(
 
     // get the modified original sql from req
     let origin_sql = in_req.query.sql.clone();
-    let is_complex_query = is_complex_query(&origin_sql).unwrap_or(true);
     let (stream_name, all_streams) = match resolve_stream_names(&origin_sql) {
         // result cache doesn't support multiple stream names
         Ok(v) => (v[0].clone(), v.join(",")),
@@ -410,14 +403,6 @@ pub async fn search(
     res.set_took(start.elapsed().as_millis() as usize);
     res.set_cache_took(cache_took);
 
-    if is_complex_query
-        && res.histogram_interval.is_none()
-        && !c_resp.ts_column.is_empty()
-        && c_resp.histogram_interval > 0
-    {
-        res.histogram_interval = Some(c_resp.histogram_interval);
-    }
-
     let num_fn = req.query.query_fn.is_some() as u16;
     let req_stats = RequestStats {
         records: res.hits.len() as i64,
@@ -516,7 +501,6 @@ pub async fn search(
             req.query.end_time,
             &res,
             file_path,
-            is_complex_query,
             c_resp.is_descending,
             req.clear_cache,
         )
@@ -541,7 +525,6 @@ pub async fn prepare_cache_response(
     cache_mode: CacheMode,
 ) -> Result<(MultiCachedQueryResponse, bool), Error> {
     let mut origin_sql = req.query.sql.clone();
-    let is_complex_query = is_complex_query(&origin_sql).unwrap_or(true);
     let stream_name = match resolve_stream_names(&origin_sql) {
         // result cache doesn't support multiple stream names
         Ok(v) => {
@@ -582,30 +565,7 @@ pub async fn prepare_cache_response(
         }
     };
 
-    // Normalize histogram interval in SQL before computing hash
-    // This ensures the hash is consistent regardless of when handle_histogram is called
-    if is_complex_query && sql.histogram_interval.is_some() {
-        let mut req_time_range = (req.query.start_time, req.query.end_time);
-        // If end_time is 0, it means "now" (current time)
-        if req_time_range.1 == 0 {
-            req_time_range.1 = now_micros();
-        }
-
-        let meta_time_range_is_empty = sql.time_range == (0, 0);
-        let q_time_range =
-            if meta_time_range_is_empty && (req_time_range.0 > 0 || req_time_range.1 > 0) {
-                req_time_range
-            } else {
-                sql.time_range
-            };
-        crate::sql::histogram::handle_histogram(
-            &mut origin_sql,
-            q_time_range,
-            req.query.histogram_interval,
-        );
-    }
-
-    // calculate hash for the query with version (after normalizing histogram interval)
+    // calculate hash for the query with version
     let mut hash_body = vec![
         CACHE_VERSION.to_string(),
         origin_sql.to_string(),
@@ -635,13 +595,13 @@ pub async fn prepare_cache_response(
     let hashed_query = h.sum64(&hash_body.join(","));
 
     let (mut ts_column, is_descending) =
-        cacher::get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, is_complex_query).unwrap_or_default();
+        cacher::get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, sql.is_complex).unwrap_or_default();
 
     // Refine ts_column for non-complex queries with SELECT * or missing _timestamp
     // Also modify the SQL to add _timestamp to SELECT clause if missing
-    if !is_complex_query && origin_sql.contains('*') {
+    if !sql.is_complex && origin_sql.contains('*') {
         ts_column = TIMESTAMP_COL_NAME.to_string();
-    } else if !is_complex_query
+    } else if !sql.is_complex
         && sql.group_by.is_empty()
         && sql.order_by.is_empty()
         && !origin_sql.contains('*')
@@ -658,18 +618,6 @@ pub async fn prepare_cache_response(
         }
     }
 
-    if cache_mode != CacheMode::ReadWrite && sql.histogram_offset != Some(0) {
-        return Ok((
-            MultiCachedQueryResponse {
-                ts_column,
-                is_descending,
-                order_by: sql.order_by,
-                ..Default::default()
-            },
-            true,
-        ));
-    }
-
     // #16175: sort, trim and cache checks compare ORDER BY with the column the hits carry
     if sql.histogram_offset.is_some() {
         sql.order_by = result_utils::normalize_ts_order_by(&sql.order_by, &ts_column, &sql.aliases);
@@ -677,7 +625,6 @@ pub async fn prepare_cache_response(
 
     let metadata = MultiCachedQueryResponse {
         ts_column,
-        is_aggregate: is_complex_query,
         is_descending,
         order_by: sql.order_by.clone(),
         limit: sql.limit,
@@ -689,17 +636,7 @@ pub async fn prepare_cache_response(
         return Ok((metadata, true));
     }
 
-    let base_file_path = format!("{org_id}/{stream_type}/{stream_name}/{hashed_query}");
-    let file_path = cacher::compute_cache_file_path(
-        &base_file_path,
-        is_complex_query,
-        sql.histogram_interval,
-        &metadata.ts_column,
-    );
-    if is_complex_query && sql.histogram_interval.is_some() {
-        // the query must run the SQL that was normalized and hashed above
-        req.query.sql = origin_sql.clone();
-    }
+    let file_path = format!("{org_id}/{stream_type}/{stream_name}/{hashed_query}");
 
     let mut should_exec_query = true;
     let resp = if cache_mode == CacheMode::ReadWrite {
@@ -708,7 +645,6 @@ pub async fn prepare_cache_response(
             org_id,
             req,
             &file_path,
-            is_complex_query,
             &sql,
             &metadata.ts_column,
             is_descending,
@@ -718,10 +654,6 @@ pub async fn prepare_cache_response(
     } else {
         MultiCachedQueryResponse {
             file_path,
-            histogram_interval: sql
-                .histogram_interval
-                .filter(|_| is_complex_query)
-                .unwrap_or(0),
             ..metadata
         }
     };
@@ -890,46 +822,16 @@ pub fn merge_response(
     }
     let mut fn_error = vec![];
 
-    let mut cache_response = if cached_responses.is_empty() {
-        config::meta::search::Response::default()
-    } else {
-        let mut resp = config::meta::search::Response::default();
-        for res in cached_responses {
-            resp.total += res.total;
-            resp.scan_size += res.scan_size;
-            resp.scan_records += res.scan_records;
-            if res.hits.is_empty() {
-                continue;
-            }
-            resp.hits.extend(res.hits);
-            resp.histogram_interval = res.histogram_interval;
-            fn_error.extend(res.function_error);
-        }
-        resp.took = cache_took;
-        resp
-    };
-
-    if cache_response.hits.is_empty()
-        && !search_responses.is_empty()
-        && search_responses
-            .first()
-            .is_none_or(|res| res.hits.is_empty())
-        && search_responses
-            .last()
-            .is_none_or(|res| res.hits.is_empty())
-    {
-        for res in search_responses {
-            cache_response.total += res.total;
-            cache_response.scan_size += res.scan_size;
-            cache_response.took += res.took;
-            cache_response.histogram_interval = res.histogram_interval;
-            fn_error.extend(res.function_error);
-        }
-        cache_response.function_error = fn_error;
-        cache_response.scan_files = delta_scan_files;
-        cache_response.peak_memory_usage = delta_peak;
-        cache_response.took_detail = delta_took;
-        return cache_response;
+    let mut cache_response = config::meta::search::Response::default();
+    if !cached_responses.is_empty() {
+        cache_response.took = cache_took;
+    }
+    for res in cached_responses {
+        cache_response.total += res.total;
+        cache_response.scan_records += res.scan_records;
+        cache_response.hits.extend(res.hits);
+        cache_response.histogram_interval = res.histogram_interval;
+        fn_error.extend(res.function_error);
     }
     let cached_hits_len = cache_response.hits.len();
 
@@ -958,10 +860,6 @@ pub fn merge_response(
         cache_response.histogram_interval = res.histogram_interval;
 
         search_hits_len += res.total;
-
-        if res.hits.is_empty() {
-            continue;
-        }
         fn_error.extend(res.function_error);
         cache_response.hits.extend(res.hits);
     }
@@ -1122,28 +1020,24 @@ fn sort_response(
 ///
 /// # Caching Strategy
 ///
-/// 1. **Remove incomplete records for histogram**:
-///    - Check the histogram interval, if the time range is not a multiple of the histogram
-///      interval, we need to remove the incomplete records: first & last record.
-///
-/// 2. **Discard Recent Data**:
+/// 1. **Discard Recent Data**:
 ///    - Clamps the cache end time to `now - ZO_CACHE_DELAY_SECS` so records that may still change
 ///      are not cached.
 ///
-/// 3. **Discard Short Time Ranges**:
+/// 2. **Discard Short Time Ranges**:
 ///    - Skips caching if the cacheable time range is smaller than `ZO_CACHE_DELAY_SECS`.
 ///
-/// 4. **Skip Covered Ranges** (unless `clear_cache`):
+/// 3. **Skip Covered Ranges** (unless `clear_cache`):
 ///    - Skips caching when an existing cache entry already fully covers the time range.
 ///
-/// 5. **Skip Caching for Empty Hits**:
+/// 4. **Skip Caching for Empty Hits**:
 ///    - If no hits remain after filtering to the cacheable time range, caching is skipped.
 ///
-/// 6. **Cache to Disk**:
+/// 5. **Cache to Disk**:
 ///    - Saves the filtered response to a file named:
-///      `"<start_time>_<end_time>_<is_aggregate>_<is_descending>.json"`.
+///      `"<start_time>_<end_time>_0_<is_descending>.json"`.
 ///
-/// 7. **Per-Key Entry Limit**:
+/// 6. **Per-Key Entry Limit**:
 ///    - Evicts the entries with the oldest data range beyond the per-key entry limit.
 #[tracing::instrument(name = "service:search:cache:write_results", skip_all)]
 #[allow(clippy::too_many_arguments)]
@@ -1154,7 +1048,6 @@ pub async fn write_results(
     req_query_end_time: i64,
     res: &config::meta::search::Response,
     file_path: String,
-    is_aggregate: bool,
     is_descending: bool,
     clear_cache: bool,
 ) {
@@ -1162,53 +1055,35 @@ pub async fn write_results(
         return;
     }
 
-    // 1. alignment time range for incomplete records for histogram
-    let (accept_start_time, accept_end_time, need_adjust_end_time) = match res.histogram_interval {
-        Some(interval) if is_aggregate && interval > 0 => histogram_cacheable_range(
-            req_query_start_time,
-            req_query_end_time,
-            interval * 1000 * 1000,
-        ),
-        _ => (req_query_start_time, req_query_end_time, false),
-    };
-
-    // 2. check if need to remove records with discard_duration
+    // 1. check if need to remove records with discard_duration
+    let accept_start_time = req_query_start_time;
     let delay_ts = second_micros(get_config().limit.cache_delay_secs);
-    let accept_end_time = std::cmp::min(Utc::now().timestamp_micros() - delay_ts, accept_end_time);
+    let accept_end_time =
+        std::cmp::min(Utc::now().timestamp_micros() - delay_ts, req_query_end_time);
 
-    // 3. check if the time range is less than discard_duration
+    // 2. check if the time range is less than discard_duration
     if (accept_end_time - accept_start_time) < delay_ts {
         log::info!("[trace_id {trace_id}] Time range is too short for caching, skipping caching");
         return;
     }
 
-    // 4. the cached time range, with the end time realigned for histogram
-    let mut cache_end_time = accept_end_time;
-    if need_adjust_end_time
-        && is_aggregate
-        && let Some(interval) = res.histogram_interval
-        && interval > 0
-    {
-        cache_end_time += interval * 1000 * 1000;
-    }
     let meta = ResultCacheMeta {
         start_time: accept_start_time,
-        end_time: cache_end_time,
-        is_aggregate,
+        end_time: accept_end_time,
         is_descending,
     };
 
-    // 5. skip the write when an existing entry already fully covers this range;
+    // 3. skip the write when an existing entry already fully covers this range;
     // checked before the deep copy and serialization below so a covered write costs nothing
     let query_key = file_path.replace('/', "_");
     if !clear_cache && is_range_already_cached(&query_key, &file_path, &meta).await {
         log::debug!(
-            "[trace_id {trace_id}] Result cache already covers {accept_start_time} - {cache_end_time}, skip caching"
+            "[trace_id {trace_id}] Result cache already covers {accept_start_time} - {accept_end_time}, skip caching"
         );
         return;
     }
 
-    // 6. filter the records to the accept time range
+    // 4. filter the records to the accept time range
     let mut res = deep_copy_response(res);
     let (data_start_time, data_end_time) = extract_timestamp_range(&res.hits, ts_column);
     if data_start_time < accept_start_time || data_end_time > accept_end_time {
@@ -1231,7 +1106,7 @@ pub async fn write_results(
         return;
     }
 
-    // 7. cache to disk
+    // 5. cache to disk
     let file_name = disk::result_cache_file_name(&meta);
     let res_cache = json::to_string(&res).unwrap();
     let trace_id = trace_id.to_string();
@@ -1267,8 +1142,7 @@ async fn is_range_already_cached(query_key: &str, file_path: &str, meta: &Result
             metas
                 .iter()
                 .filter(|m| {
-                    m.is_aggregate == meta.is_aggregate
-                        && m.is_descending == meta.is_descending
+                    m.is_descending == meta.is_descending
                         && m.start_time <= meta.start_time
                         && m.end_time >= meta.end_time
                 })
@@ -1288,22 +1162,6 @@ async fn is_range_already_cached(query_key: &str, file_path: &str, meta: &Result
         cacher::remove_stale_cache_meta(file_path, &file_name, query_key, &m).await;
     }
     false
-}
-
-/// Shrinks `[start, end]` to whole `histogram()` buckets; the flag says whether the end moved.
-fn histogram_cacheable_range(start: i64, end: i64, interval: i64) -> (i64, i64, bool) {
-    let start_offset = histogram_bucket_offset(start, interval);
-    let start = if start_offset == 0 {
-        start
-    } else {
-        start - start_offset + interval
-    };
-    let end_offset = histogram_bucket_offset(end, interval);
-    if end_offset == 0 {
-        (start, end, false)
-    } else {
-        (start, end - end_offset - interval, true)
-    }
 }
 
 pub fn apply_vrl_to_response(
@@ -1525,7 +1383,7 @@ mod tests {
                     assert_eq!(prepared.ts_column, "ts");
                     assert!(should_exec_query);
                     assert!(!prepared.has_cached_data);
-                    assert!(prepared.cached_response.is_empty());
+                    assert!(prepared.cached_response.is_none());
                     assert!(prepared.deltas.is_empty());
                     if offset != "+00:00" || mixed_offsets {
                         assert!(!prepared.cache_query_response);
@@ -1741,7 +1599,7 @@ mod tests {
                     eligible && mode == CacheMode::ReadWrite,
                     "{case}"
                 );
-                assert!(prepared.cached_response.is_empty(), "{case}");
+                assert!(prepared.cached_response.is_none(), "{case}");
             }
         }
         STREAM_SCHEMAS_LATEST
@@ -1852,42 +1710,6 @@ mod tests {
                 .write()
                 .await
                 .remove(&format!("{org_id}/{stream_type}/t"));
-        }
-    }
-
-    #[test]
-    fn test_histogram_cacheable_range_snaps_to_histogram_grid() {
-        const HOUR: i64 = 3_600_000_000;
-        const DAY: i64 = 24 * HOUR;
-        // 2025-08-23 is a 30-day edge on the 2001 grid; 2025-09-09 is one on the epoch grid
-        let thirty_day_edge = 1_755_907_200_000_000;
-        let epoch_edge = 1_757_376_000_000_000;
-        let cases = [
-            (
-                epoch_edge,
-                epoch_edge + 60 * DAY,
-                30 * DAY,
-                (thirty_day_edge + 30 * DAY, thirty_day_edge + 30 * DAY, true),
-            ),
-            (
-                thirty_day_edge,
-                thirty_day_edge + 60 * DAY,
-                30 * DAY,
-                (thirty_day_edge, thirty_day_edge + 60 * DAY, false),
-            ),
-            (
-                epoch_edge + HOUR,
-                epoch_edge + 3 * DAY,
-                DAY,
-                (epoch_edge + DAY, epoch_edge + 3 * DAY, false),
-            ),
-        ];
-        for (start, end, interval, expected) in cases {
-            assert_eq!(
-                histogram_cacheable_range(start, end, interval),
-                expected,
-                "start={start}, end={end}, interval={interval}"
-            );
         }
     }
 
@@ -2127,7 +1949,6 @@ mod tests {
         let cached = ResultCacheMeta {
             start_time: 1000,
             end_time: 5000,
-            is_aggregate: false,
             is_descending: true,
         };
         QUERY_RESULT_CACHE

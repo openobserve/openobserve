@@ -1133,6 +1133,7 @@ async fn commit_link(
             rows: Default::default(),
             first: false,
             moved_to: None,
+            retired_at: None,
             // A sign-up's pair names no account: no row exists until the sign-in after the code.
             account_id: (!sign_up).then(|| account.clone()),
             created_at: now,
@@ -1865,6 +1866,7 @@ mod tests {
             sign_up_id: Some("next"),
             sign_up_token: Some("h"),
             smtp_enabled: true,
+            smtp_configured: true,
             domain: &DomainAuthority::Policy,
             password_row: false,
             invite_proven: false,

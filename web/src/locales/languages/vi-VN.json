@@ -4296,7 +4296,9 @@
       "body": "Chúng tôi đã gửi mã 6 chữ số đến {email}. Nhập mã để xác nhận email và hoàn tất đăng ký.",
       "footnote": "Không nhận được email? Hãy kiểm tra thư mục spam, hoặc gửi mã mới.",
       "successTitle": "Đã xác nhận email",
-      "successBody": "Tiếp tục để hoàn tất đăng ký."
+      "successBody": "Tiếp tục và đăng nhập lại một lần nữa để hoàn tất đăng ký.",
+      "pausedTitle": "Chúng tôi không thể gửi mã của bạn",
+      "pausedBody": "Hiện tại chúng tôi không thể gửi email mã đăng ký đến {email}. Vui lòng đăng nhập lại sau vài phút để nhận mã."
     },
     "openObserveLogoAlt": "Logo OpenObserve",
     "getStartedBannerMessage": "Dùng thử OpenObserve ngay hôm nay để có khả năng quan sát hiệu quả và hiệu suất cao hơn.",
@@ -26717,7 +26719,10 @@
     "aiMonitoring": "Giám sát AI",
     "slackLink": "Liên kết tài khoản Slack",
     "slackLinkCallback": "Đang liên kết tài khoản Slack",
-    "slackConnectCallback": "Đang đăng nhập bằng Slack"
+    "slackConnectCallback": "Đang đăng nhập bằng Slack",
+    "mcpOAuthConsent": "Kết nối ứng dụng",
+    "mcpOAuthError": "Kết nối ứng dụng",
+    "connectedApps": "Ứng dụng đã kết nối"
   },
   "sqlEditor": {
     "completion": {
@@ -32441,6 +32446,8 @@
       "loadFailed": "Không thể tải người dùng",
       "noStream": "Chưa có trace LLM",
       "noStreamHint": "Gửi trace từ ứng dụng LLM tới tổ chức này để xem người dùng của ứng dụng tại đây.",
+      "noLlmSpans": "Không có span LLM nào trong {stream} trong khoảng thời gian này",
+      "noLlmSpansHint": "Chọn khoảng thời gian dài hơn hoặc một stream khác để xem người dùng.",
       "sessionsNoTenant": "Phiên không có bộ lọc tenant: nó liệt kê tất cả phiên của người dùng này."
     }
   },
@@ -36355,6 +36362,16 @@
       "noDecision": "Không ghi nhận phản hồi nào cho yêu cầu này",
       "nothingSelected": "Chưa chọn mục nào",
       "open": "Mở",
+      "refusal": {
+        "expired": "Phê duyệt này đã hết hạn trước khi đến được OpenObserve. Hãy yêu cầu lại một thẻ mới.",
+        "forbidden": "Vai trò của bạn không thể thực hiện thay đổi này. Hãy yêu cầu quản trị viên cấp quyền truy cập.",
+        "grantRevoked": "Phê duyệt này không còn hợp lệ, vì vậy không có thay đổi nào được thực hiện.",
+        "notAttempted": "Chưa thực hiện: lô đã được phê duyệt đã hết thời gian. Hãy yêu cầu lại phần còn lại.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "Thay đổi này có thể đã được thực hiện; hãy kiểm tra trước khi yêu cầu lại.",
+        "unknown": "Không thể thực hiện thay đổi này.",
+        "unverified": "OpenObserve không thể xác minh phê duyệt của bạn, nên không có thay đổi nào được thực hiện."
+      },
       "reason": {
         "conflict": "Nó đã tồn tại hoặc đã ở trạng thái đó",
         "forbidden": "không có quyền",
@@ -37134,6 +37151,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Yêu cầu quản trị viên"
       },
       "session_expired": {
         "action": "Đăng nhập",
@@ -39741,6 +39766,143 @@
       "rotateHint": "Token này được tạo trước khi token agent trở thành chỉ dành cho quản trị viên. Hãy xoay vòng nó trong Token agent và cài token mới trên agent.",
       "rotateBanner": "{count} token agent được tạo trước khi token agent trở thành chỉ dành cho quản trị viên. Khi bí mật được bật, các agent sử dụng token liên quan sẽ không thể chạy các lần kiểm tra có bí mật hoặc thông tin xác thực chỉ ghi. Hãy xoay vòng từng token và cập nhật các agent của nó. | {count} token agent được tạo trước khi token agent trở thành chỉ dành cho quản trị viên. Khi bí mật được bật, các agent sử dụng token liên quan sẽ không thể chạy các lần kiểm tra có bí mật hoặc thông tin xác thực chỉ ghi. Hãy xoay vòng từng token và cập nhật các agent của nó.",
       "viewFailed": "Không thể hiển thị token"
+    }
+  },
+  "mcpOAuth": {
+    "app": {
+      "unverifiedLocal": "Ứng dụng chưa xác minh trên máy tính này",
+      "unverified": "Ứng dụng chưa xác minh",
+      "callsItself": "tự gọi mình là {name}",
+      "callsItselfAfterDot": "· tự gọi mình là {name}"
+    },
+    "consent": {
+      "pageTitle": "Kết nối ứng dụng",
+      "wantsToConnect": "muốn kết nối với {org}",
+      "signedInAs": "Đã đăng nhập với {email}",
+      "accessLabel": "Quyền truy cập",
+      "accessReadLabel": "Chỉ đọc",
+      "accessReadHint": "Ứng dụng có thể tìm kiếm và đọc, không bao giờ thay đổi bất cứ thứ gì",
+      "accessRoleLabel": "Những gì vai trò của bạn cho phép",
+      "accessRoleHint": "Ứng dụng cũng có thể thực hiện các thay đổi mà vai trò của bạn cho phép trong {org}",
+      "accessRoleReadOnly": "Chỉ đọc (vai trò của bạn)",
+      "lastsLabel": "Thời hạn",
+      "lasts": "Cho đến khi bạn thu hồi, hoặc 90 ngày không sử dụng",
+      "returnsToLabel": "Trả về",
+      "redirectLoopback": "Gửi kết quả đến một ứng dụng trên máy tính này. Không bao giờ dán địa chỉ mà ứng dụng mở vào cuộc trò chuyện, email hoặc trang web.",
+      "redirectHosted": "Thao tác này kết nối tổ chức của bạn với tài khoản {client} đã bắt đầu yêu cầu này. Chỉ tiếp tục nếu bạn đã bắt đầu yêu cầu tại đây.",
+      "sharedGrant": "Đăng nhập lại trên một thiết bị khác sẽ thêm thiết bị đó vào kết nối này.",
+      "remoteMachine": "Máy khác",
+      "remoteMachineHint": "Hoàn tất đăng nhập trên một máy tính khác.",
+      "remoteMachineWarning": "Chỉ chọn tùy chọn này nếu chính bạn đã bắt đầu đăng nhập từ phiên SSH hoặc Codespace. Bất kỳ ai bạn gửi địa chỉ cho đều sẽ có quyền truy cập.",
+      "remoteMachineSeen": "Lần trước, ứng dụng này đã hoàn tất đăng nhập trên một máy khác. Nếu bạn đang trong phiên SSH hoặc Codespace, hãy chọn Máy khác.",
+      "allow": "Cho phép",
+      "pickOrgTitle": "Chọn tổ chức",
+      "orgSearch": "Tìm kiếm tổ chức",
+      "noOrgMatch": "Không có tổ chức nào khớp với tìm kiếm của bạn.",
+      "continue": "Tiếp tục",
+      "framed": "Không thể mở trang này bên trong một trang web khác.",
+      "loading": "Đang tải yêu cầu này…"
+    },
+    "continue": {
+      "as": "Tiếp tục với {email}",
+      "switchAccount": "Không phải bạn? Chuyển tài khoản",
+      "changeAccess": "Thay đổi"
+    },
+    "error": {
+      "client": "Ứng dụng này chưa được đăng ký.",
+      "redirect": "Địa chỉ trả về của ứng dụng này không được phép.",
+      "request": "Yêu cầu này không hợp lệ. Hãy bắt đầu lại từ ứng dụng của bạn.",
+      "expired": "Yêu cầu này đã hết hạn. Hãy bắt đầu lại từ ứng dụng của bạn.",
+      "session": "Bạn đã đăng nhập bằng một tài khoản khác. Hãy bắt đầu lại từ ứng dụng của bạn.",
+      "notAllowedLocal": "Tổ chức của bạn đã tắt ứng dụng trên máy tính người dùng.",
+      "notAllowedWeb": "Tổ chức của bạn đã tắt ứng dụng web.",
+      "notAllowedBlocked": "Ứng dụng này bị chặn trên máy chủ này.",
+      "noMcpAccess": "Bạn không có quyền truy cập MCP trong tổ chức này. Hãy yêu cầu quản trị viên cấp quyền truy cập cho bạn.",
+      "notAllowed": "Bạn không thể kết nối ứng dụng với tổ chức này.",
+      "accountNotAllowed": "Tài khoản này không thể kết nối ứng dụng. Hãy đăng nhập bằng tài khoản của chính bạn.",
+      "accessChanged": "Quyền truy cập của bạn vào tổ chức này đã thay đổi gần đây. Hãy thử lại sau {count} phút. | Quyền truy cập của bạn vào tổ chức này đã thay đổi gần đây. Hãy thử lại sau {count} phút.",
+      "httpsRequired": "Kết nối ứng dụng cần một địa chỉ bảo mật (https).",
+      "unknown": "Đã xảy ra lỗi với yêu cầu này. Hãy bắt đầu lại từ ứng dụng của bạn.",
+      "tooMany": "Quá nhiều yêu cầu. Hãy đợi một phút rồi thử lại.",
+      "unavailable": "Hiện không thể kết nối ứng dụng. Hãy thử lại sau giây lát.",
+      "unreadable": "Không thể đọc thông tin đăng ký của ứng dụng này. Hãy bắt đầu lại từ ứng dụng của bạn."
+    },
+    "appClass": {
+      "local": "Trên máy tính",
+      "web": "Ứng dụng web"
+    },
+    "access": {
+      "read": "Chỉ đọc",
+      "role": "Vai trò của bạn"
+    },
+    "makeReadOnly": "Chuyển sang chỉ đọc",
+    "makeReadOnlyFailed": "Không thể chuyển kết nối của {app} sang chỉ đọc. Hãy thử lại.",
+    "columns": {
+      "app": "Ứng dụng",
+      "type": "Loại",
+      "connected": "Đã kết nối",
+      "lastUsed": "Dùng lần cuối",
+      "access": "Quyền truy cập",
+      "person": "Người"
+    },
+    "never": "Không bao giờ",
+    "revoke": "Thu hồi",
+    "tryAgain": "Thử lại",
+    "switchAccount": "Chuyển tài khoản",
+    "loadMore": "Tải thêm",
+    "loadFailed": "Không thể tải các ứng dụng đã kết nối.",
+    "revokeFailed": "Không thể thu hồi kết nối của {app}. Hãy thử lại.",
+    "revokeAll": "Thu hồi tất cả kết nối",
+    "revokeAllOk": "Thu hồi tất cả",
+    "revokeAllConfirm": "Thu hồi mọi kết nối MCP trong {org}? Mọi người sẽ cần kết nối lại ứng dụng để tiếp tục sử dụng. Thay đổi này áp dụng ở mọi khu vực.",
+    "revokeAllHint": "Chấm dứt mọi kết nối MCP trong {org}, ở mọi khu vực.",
+    "revokeAllFailed": "Không thể thu hồi các kết nối. Hãy thử lại.",
+    "myApps": {
+      "menuItem": "Ứng dụng đã kết nối",
+      "title": "Ứng dụng đã kết nối",
+      "subtitle": "Các ứng dụng bạn đã kết nối với {org}",
+      "emptyTitle": "Chưa có ứng dụng kết nối",
+      "emptyDetail": "Các ứng dụng bạn kết nối với {org} qua MCP sẽ xuất hiện ở đây.",
+      "confirmTitle": "Thu hồi kết nối",
+      "confirmMessage": "Thu hồi kết nối của {app} với {org}? Ứng dụng sẽ ngừng hoạt động cho đến khi bạn kết nối lại.",
+      "alreadyGone": "Kết nối đó không còn nữa. Kết nối đã bị thu hồi hoặc đã hết hạn.",
+      "notHere": "Kết nối này không thuộc {org}. Hãy chuyển tổ chức trên phần đầu trang để tìm, hoặc kết nối đã bị thu hồi.",
+      "lookupFailed": "Không thể tra cứu kết nối từ email của bạn."
+    },
+    "regionNote": "Đang hiển thị các kết nối được tạo ở {region}. Các kết nối được tạo ở {others} được liệt kê ở đó.",
+    "otherRegions": "{count} khu vực khác",
+    "otherRegionsLabel": "Khu vực khác",
+    "admin": {
+      "tabSetup": "Thiết lập",
+      "tabConnected": "Ứng dụng đã kết nối",
+      "tabPolicy": "Chính sách",
+      "search": "Tìm người hoặc ứng dụng",
+      "connections": "{count} kết nối | {count} kết nối",
+      "showMore": "Hiển thị thêm {count}",
+      "rowRevokePerson": "Thu hồi tất cả kết nối của {person}",
+      "confirmOneTitle": "Thu hồi kết nối",
+      "confirmOne": "Thu hồi kết nối {app} của {person}?",
+      "confirmPerson": "Thu hồi mọi kết nối MCP mà {person} đã tạo trong {org}? Thay đổi này áp dụng ở mọi khu vực.",
+      "revokePersonFailed": "Không thể thu hồi các kết nối của {person}. Hãy thử lại.",
+      "showingFirst": "Đang hiển thị {count} kết nối đầu tiên",
+      "emptyTitle": "Chưa có ứng dụng nào được kết nối",
+      "emptyDetail": "Khi mọi người kết nối ứng dụng MCP với {org}, ứng dụng sẽ xuất hiện ở đây.",
+      "forbiddenTitle": "Bạn không có quyền truy cập",
+      "forbiddenDetail": "Hãy yêu cầu quản trị viên của {org} cấp quyền truy cập các kết nối MCP."
+    },
+    "policy": {
+      "mcpAccess": "Quyền truy cập MCP",
+      "mcpAccessOff": "Tắt: mọi kết nối MCP và token truy cập trong tổ chức này sẽ dừng.",
+      "mcpAccessIsOff": "MCP đã bị tắt cho tổ chức này.",
+      "localApps": "Ứng dụng trên máy tính của người dùng",
+      "localAppsOff": "Tắt: các ứng dụng chạy trên máy tính của người dùng, chẳng hạn như coding agent, không thể kết nối.",
+      "localAppsIsOff": "Ứng dụng trên máy tính của người dùng đã bị tắt cho tổ chức này.",
+      "webApps": "Ứng dụng web",
+      "webAppsOff": "Tắt: các ứng dụng được lưu trữ không thể kết nối.",
+      "webAppsIsOff": "Ứng dụng web đã bị tắt cho tổ chức này.",
+      "offTail": "Các kết nối hiện có sẽ trở lại nếu bạn bật lại tùy chọn này. Để chấm dứt chúng, hãy dùng Thu hồi tất cả kết nối.",
+      "toggleOnFailed": "Không thể bật {switch}. Hãy thử lại.",
+      "toggleOffFailed": "Không thể tắt {switch}. Hãy thử lại."
     }
   }
 }

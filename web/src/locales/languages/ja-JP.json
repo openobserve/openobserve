@@ -4296,7 +4296,9 @@
       "body": "{email} に6桁のコードを送信しました。コードを入力してメールアドレスを確認し、サインアップを完了してください。",
       "footnote": "メールが届かない場合は、迷惑メールフォルダーを確認するか、新しいコードを送信してください。",
       "successTitle": "メールアドレスを確認しました",
-      "successBody": "続行してサインアップを完了してください。"
+      "successBody": "続行して、もう一度サインインするとサインアップが完了します。",
+      "pausedTitle": "コードを送信できませんでした",
+      "pausedBody": "現在 {email} にサインアップコードをメール送信できませんでした。数分後に再度サインインしてコードを受け取ってください。"
     },
     "openObserveLogoAlt": "OpenObserveロゴ",
     "getStartedBannerMessage": "より効率的で高性能な可観測性を実現するには、今すぐOpenObserveをお試しください。",
@@ -26717,7 +26719,10 @@
     "aiMonitoring": "AI モニタリング",
     "slackLink": "Slack アカウントをリンク",
     "slackLinkCallback": "Slack アカウントをリンク中",
-    "slackConnectCallback": "Slack でサインイン中"
+    "slackConnectCallback": "Slack でサインイン中",
+    "mcpOAuthConsent": "アプリを接続",
+    "mcpOAuthError": "アプリを接続",
+    "connectedApps": "接続済みアプリ"
   },
   "sqlEditor": {
     "completion": {
@@ -32441,6 +32446,8 @@
       "loadFailed": "ユーザーを読み込めませんでした",
       "noStream": "LLM トレースはまだありません",
       "noStreamHint": "この組織に LLM アプリからトレースを送信すると、ここにそのユーザーが表示されます。",
+      "noLlmSpans": "この期間の {stream} に LLM スパンはありません",
+      "noLlmSpansHint": "ユーザーを表示するには、期間を広げるか別のストリームを選択してください。",
       "sessionsNoTenant": "セッションにはテナントフィルターがありません。このユーザーのすべてのセッションが一覧表示されます。"
     }
   },
@@ -36355,6 +36362,16 @@
       "noDecision": "このリクエストへの回答は記録されていません",
       "nothingSelected": "何も選択されていません",
       "open": "未処理",
+      "refusal": {
+        "expired": "この承認は OpenObserve に届く前に期限切れになりました。新しいカードを再度リクエストしてください。",
+        "forbidden": "お使いのロールではこの変更を行えません。管理者にアクセス権をリクエストしてください。",
+        "grantRevoked": "この承認は無効になったため、変更は行われていません。",
+        "notAttempted": "未実行: 承認されたバッチは時間切れになりました。残りを再度リクエストしてください。",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "この変更はすでに行われている可能性があります。再度リクエストする前に確認してください。",
+        "unknown": "この変更を行えませんでした。",
+        "unverified": "OpenObserve が承認を検証できなかったため、変更は行われていません。"
+      },
       "reason": {
         "conflict": "すでに存在するか、すでにその状態です",
         "forbidden": "権限がありません",
@@ -37134,6 +37151,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "管理者に問い合わせる"
       },
       "session_expired": {
         "action": "サインイン",
@@ -39741,6 +39766,143 @@
       "rotateHint": "このトークンは、エージェントトークンが管理者専用になる前に作成されました。エージェントトークンでローテーションし、新しいトークンをエージェントにインストールしてください。",
       "rotateBanner": "{count} 個のエージェントトークンが、エージェントトークンが管理者専用になる前に作成されました。シークレットを有効にすると、それを使用するエージェントはシークレットや書き込み専用の認証情報を使用するチェックを実行できません。各トークンをローテーションし、対象のエージェントを更新してください。 | {count} 個のエージェントトークンが、エージェントトークンが管理者専用になる前に作成されました。シークレットを有効にすると、それを使用するエージェントはシークレットや書き込み専用の認証情報を使用するチェックを実行できません。各トークンをローテーションし、対象のエージェントを更新してください。",
       "viewFailed": "トークンを表示できませんでした"
+    }
+  },
+  "mcpOAuth": {
+    "app": {
+      "unverifiedLocal": "このコンピューター上の未検証アプリ",
+      "unverified": "未検証アプリ",
+      "callsItself": "{name}と自称しています",
+      "callsItselfAfterDot": "· {name}と自称しています"
+    },
+    "consent": {
+      "pageTitle": "アプリを接続",
+      "wantsToConnect": "{org}に接続しようとしています",
+      "signedInAs": "{email} でサインインしています",
+      "accessLabel": "アクセス",
+      "accessReadLabel": "読み取り専用",
+      "accessReadHint": "検索と読み取りのみ可能で、変更はできません",
+      "accessRoleLabel": "ロールで許可されている範囲",
+      "accessRoleHint": "{org} でロールが許可する変更も実行できます",
+      "accessRoleReadOnly": "読み取り専用(あなたのロール)",
+      "lastsLabel": "有効期間",
+      "lasts": "取り消すまで、または未使用のまま 90 日間",
+      "returnsToLabel": "戻り先",
+      "redirectLoopback": "結果はこのコンピューター上のアプリに送信されます。開いたアドレスをチャット、メール、ウェブサイトに貼り付けないでください。",
+      "redirectHosted": "これにより、組織がこのリクエストを開始した {client} アカウントに接続されます。ここで開始した場合のみ続行してください。",
+      "sharedGrant": "別のデバイスで再度サインインすると、そのデバイスがこの接続に追加されます。",
+      "remoteMachine": "別のマシン",
+      "remoteMachineHint": "別のコンピューターでサインインを完了します。",
+      "remoteMachineWarning": "自分で SSH セッションまたは Codespace からサインインを開始した場合にのみ選択してください。アドレスを送った相手は誰でもアクセスできます。",
+      "remoteMachineSeen": "前回、このアプリは別のマシンでサインインを完了しました。SSH セッションまたは Codespace を使用している場合は「別のマシン」を選択してください。",
+      "allow": "許可",
+      "pickOrgTitle": "組織を選択",
+      "orgSearch": "組織を検索",
+      "noOrgMatch": "検索に一致する組織はありません。",
+      "continue": "続行",
+      "framed": "このページは他のサイト内では開けません。",
+      "loading": "このリクエストを読み込み中…"
+    },
+    "continue": {
+      "as": "{email} として続行",
+      "switchAccount": "別のアカウントですか?アカウントを切り替え",
+      "changeAccess": "変更"
+    },
+    "error": {
+      "client": "このアプリは登録されていません。",
+      "redirect": "このアプリの戻り先アドレスは許可されていません。",
+      "request": "このリクエストは無効です。アプリからやり直してください。",
+      "expired": "このリクエストは期限切れです。アプリからやり直してください。",
+      "session": "別のアカウントでサインインしました。アプリからやり直してください。",
+      "notAllowedLocal": "組織はユーザーのコンピューター上のアプリを無効にしています。",
+      "notAllowedWeb": "組織はウェブアプリを無効にしています。",
+      "notAllowedBlocked": "このアプリはこのサーバーでブロックされています。",
+      "noMcpAccess": "この組織では MCP へのアクセス権がありません。管理者にアクセス権の付与を依頼してください。",
+      "notAllowed": "この組織にアプリを接続することはできません。",
+      "accountNotAllowed": "このアカウントではアプリを接続できません。自分のアカウントでサインインしてください。",
+      "accessChanged": "この組織へのアクセス権が最近変更されました。{count} 分後に再試行してください。 | この組織へのアクセス権が最近変更されました。{count} 分後に再試行してください。",
+      "httpsRequired": "アプリの接続には安全な (https) アドレスが必要です。",
+      "unknown": "このリクエストで問題が発生しました。アプリからやり直してください。",
+      "tooMany": "リクエストが多すぎます。1分待ってから再試行してください。",
+      "unavailable": "現在、アプリの接続はご利用いただけません。しばらくしてから再試行してください。",
+      "unreadable": "このアプリの登録情報を読み取れませんでした。アプリからやり直してください。"
+    },
+    "appClass": {
+      "local": "コンピューター上",
+      "web": "Web アプリ"
+    },
+    "access": {
+      "read": "読み取り専用",
+      "role": "あなたのロール"
+    },
+    "makeReadOnly": "読み取り専用にする",
+    "makeReadOnlyFailed": "{app} の接続を読み取り専用にできませんでした。再試行してください。",
+    "columns": {
+      "app": "アプリ",
+      "type": "種類",
+      "connected": "接続済み",
+      "lastUsed": "最終使用",
+      "access": "アクセス",
+      "person": "ユーザー"
+    },
+    "never": "なし",
+    "revoke": "取り消す",
+    "tryAgain": "再試行",
+    "switchAccount": "アカウントを切り替え",
+    "loadMore": "さらに読み込む",
+    "loadFailed": "接続済みアプリを読み込めませんでした。",
+    "revokeFailed": "{app} の接続を取り消せませんでした。再試行してください。",
+    "revokeAll": "すべての接続を取り消す",
+    "revokeAllOk": "すべて取り消す",
+    "revokeAllConfirm": "{org} のすべての MCP 接続を取り消しますか？引き続き使用するには、ユーザーがアプリを再度接続する必要があります。これはすべてのリージョンに適用されます。",
+    "revokeAllHint": "{org} のすべての MCP 接続を、すべてのリージョンで終了します。",
+    "revokeAllFailed": "接続を取り消せませんでした。再試行してください。",
+    "myApps": {
+      "menuItem": "接続済みアプリ",
+      "title": "接続済みアプリ",
+      "subtitle": "{org} に接続したアプリ",
+      "emptyTitle": "接続済みアプリはありません",
+      "emptyDetail": "MCP 経由で {org} に接続したアプリがここに表示されます。",
+      "confirmTitle": "接続を取り消す",
+      "confirmMessage": "{app} の {org} への接続を取り消しますか？再度接続するまで、アプリは動作しなくなります。",
+      "alreadyGone": "その接続はすでに存在しません。取り消されたか、期限切れです。",
+      "notHere": "この接続は {org} にありません。ヘッダーで組織を切り替えて探すか、すでに取り消されています。",
+      "lookupFailed": "メールアドレスから接続を検索できませんでした。"
+    },
+    "regionNote": "{region} で行われた接続を表示しています。{others} で行われた接続はそちらに表示されます。",
+    "otherRegions": "他 {count} リージョン",
+    "otherRegionsLabel": "その他のリージョン",
+    "admin": {
+      "tabSetup": "セットアップ",
+      "tabConnected": "接続済みアプリ",
+      "tabPolicy": "ポリシー",
+      "search": "ユーザーまたはアプリを検索",
+      "connections": "{count} 件の接続 | {count} 件の接続",
+      "showMore": "{count} 件をさらに表示",
+      "rowRevokePerson": "{person} のすべての接続を取り消す",
+      "confirmOneTitle": "接続を取り消す",
+      "confirmOne": "{person} の {app} の接続を取り消しますか？",
+      "confirmPerson": "{person} が {org} で行ったすべての MCP 接続を取り消しますか？これはすべてのリージョンに適用されます。",
+      "revokePersonFailed": "{person} の接続を取り消せませんでした。もう一度お試しください。",
+      "showingFirst": "最初の {count} 件の接続を表示しています",
+      "emptyTitle": "接続済みのアプリはまだありません",
+      "emptyDetail": "ユーザーが MCP アプリを {org} に接続すると、ここに表示されます。",
+      "forbiddenTitle": "アクセス権がありません",
+      "forbiddenDetail": "{org} の管理者に MCP 接続へのアクセスを依頼してください。"
+    },
+    "policy": {
+      "mcpAccess": "MCP アクセス",
+      "mcpAccessOff": "オフ: この組織のすべての MCP 接続とアクセストークンが停止します。",
+      "mcpAccessIsOff": "この組織では MCP がオフになっています。",
+      "localApps": "ユーザーのコンピューター上のアプリ",
+      "localAppsOff": "オフ: コーディングエージェントなど、ユーザーのコンピューター上で動作するアプリは接続できません。",
+      "localAppsIsOff": "この組織ではユーザーのコンピューター上のアプリがオフになっています。",
+      "webApps": "Web アプリ",
+      "webAppsOff": "オフ: ホスト型アプリは接続できません。",
+      "webAppsIsOff": "この組織では Web アプリがオフになっています。",
+      "offTail": "再度オンにすると既存の接続は復元されます。接続を終了するには「すべての接続を取り消す」を使用してください。",
+      "toggleOnFailed": "{switch} をオンにできませんでした。もう一度お試しください。",
+      "toggleOffFailed": "{switch} をオフにできませんでした。もう一度お試しください。"
     }
   }
 }

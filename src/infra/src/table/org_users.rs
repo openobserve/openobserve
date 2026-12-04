@@ -292,9 +292,22 @@ pub async fn add_with_flags(
     };
 
     let insert = Entity::insert(record);
+    let added = sso_write_guard::AfterWrite::Added(org_id, user_email);
+    let client = get_orm_client_rw().await;
     let inserted = match held {
-        Some(row) => sso_write_guard::exec_locked(&row, insert.as_query()).await,
-        None => sso_write_guard::exec_any_spelling_locked(user_email, insert.as_query()).await,
+        Some(row) => {
+            sso_write_guard::exec_locked_with(client, &row, insert.as_query(), added, false).await
+        }
+        None => {
+            sso_write_guard::exec_any_spelling_locked_with(
+                client,
+                user_email,
+                insert.as_query(),
+                added,
+                false,
+            )
+            .await
+        }
     };
     match inserted {
         Ok(_) => Ok(()),
@@ -307,10 +320,25 @@ pub async fn add_with_flags(
 
 /// Removes the membership and the user's AI memory in that org in one transaction. [strong]
 pub async fn remove(org_id: &str, email: &str) -> Result<(), errors::Error> {
+    remove_bounding(org_id, email, false).await
+}
+
+/// [`remove`]; with `bounded`, under a user delete's lock and statement timeouts.
+pub async fn remove_bounding(
+    org_id: &str,
+    email: &str,
+    bounded: bool,
+) -> Result<(), errors::Error> {
     let held = sso_write_guard::held_row(email);
-    remove_on(get_orm_client_rw().await, org_id, email, held.as_deref())
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+    remove_on(
+        get_orm_client_rw().await,
+        org_id,
+        email,
+        held.as_deref(),
+        bounded,
+    )
+    .await
+    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
 pub async fn remove_by_user(email: &str) -> Result<(), errors::Error> {
@@ -881,9 +909,11 @@ async fn remove_on<C: TransactionTrait>(
     org_id: &str,
     email: &str,
     held: Option<&str>,
+    bounded: bool,
 ) -> Result<(), sea_orm::DbErr> {
     let removed = async {
         let txn = client.begin().await?;
+        sso_write_guard::bound(&txn, bounded).await?;
         match held {
             Some(row) if !sso_write_guard::lock_external(&txn, row).await? => {
                 txn.rollback().await?;
@@ -981,7 +1011,7 @@ mod tests {
         .await
         .unwrap();
         assert!(
-            remove_on(&db, "org1", "U1@Example.com", None)
+            remove_on(&db, "org1", "U1@Example.com", None, false)
                 .await
                 .is_err()
         );
@@ -990,7 +1020,7 @@ mod tests {
         db.execute_unprepared("DROP TRIGGER memory_delete_fails")
             .await
             .unwrap();
-        remove_on(&db, "org1", "U1@Example.com", None)
+        remove_on(&db, "org1", "U1@Example.com", None, false)
             .await
             .unwrap();
         assert_eq!(left(&db, "org1").await, [0, 0, 0]);
@@ -1014,7 +1044,7 @@ mod tests {
                 .exec(&db)
                 .await
                 .unwrap();
-            remove_on(&db, "org1", "u1@example.com", held)
+            remove_on(&db, "org1", "u1@example.com", held, false)
                 .await
                 .unwrap();
             assert_eq!(left(&db, "org1").await, org1_left, "{held:?}");
@@ -1133,6 +1163,29 @@ mod tests {
         let user = crate::table::users::get(email).await.is_ok();
         let auth = crate::table::user_auth_state::get(email).await.unwrap();
         (user, auth.is_some())
+    }
+
+    #[tokio::test]
+    async fn an_add_cuts_off_older_grants_and_a_repeated_add_keeps_them() {
+        if !crate::table::testing::meta_store().await {
+            return;
+        }
+        let org = crate::table::testing::unique("t_add_cut");
+        crate::table::organizations::add(&org, &org, OrganizationType::Custom)
+            .await
+            .unwrap();
+        let email = format!("{org}_m@example.com");
+        async fn cut_off(org: &str, email: &str) -> i64 {
+            let policy = crate::mcp_oauth::policy::org_policy(org).await.unwrap();
+            policy.cut_off(email)
+        }
+        let adding_at = config::utils::time::now_micros();
+        member_of(&email, &[&org]).await;
+        let added = cut_off(&org, &email).await;
+        assert!(added >= adding_at, "{added} < {adding_at}");
+        // the membership exists, so the insert fails before the cut-off and nothing moves
+        add(&org, &email, UserRole::Admin, "", None).await.unwrap();
+        assert_eq!(cut_off(&org, &email).await, added);
     }
 
     #[tokio::test]

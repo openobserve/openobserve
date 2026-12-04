@@ -232,6 +232,14 @@ async fn run() -> Result<(), anyhow::Error> {
                 panic!("common infra init failed: {e}");
             }
 
+            #[cfg(feature = "enterprise")]
+            if o2_enterprise::enterprise::common::config::get_config()
+                .mcp_oauth
+                .enabled
+            {
+                tokio::spawn(openobserve_core::mcp_oauth::keys::preload());
+            }
+
             // Swagger reads the shared spec from the main thread; build it here on the big stack.
             if get_config().common.swagger_enabled {
                 openapi::api_doc();
@@ -259,7 +267,7 @@ async fn run() -> Result<(), anyhow::Error> {
                 let ai = &o2_enterprise::enterprise::common::config::get_config().ai;
                 if !openobserve_mcp::approval::set_secret(&ai.internal_secret) && ai.enabled {
                     log::warn!(
-                        "[AI] O2_AI_INTERNAL_SECRET is unset: every change the assistant attempts is refused"
+                        "[AI] O2_AI_INTERNAL_SECRET is unset: every change the assistant attempts is refused. Set it to the same value as the assistant service's internal secret, e.g. from `openssl rand -hex 32`"
                     );
                 }
                 openobserve_api_management::request::ai::grants::register_grant_check();

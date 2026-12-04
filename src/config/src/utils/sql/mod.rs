@@ -27,7 +27,7 @@ pub use complex_query::{is_complex_query, is_complex_query_stmt};
 pub use eligible_for_histogram::is_eligible_for_histogram;
 pub use explain_query::is_explain_query;
 pub use group_by_query::{group_by_columns, is_group_by_query};
-pub use time_splittable::{has_limit_clause, is_time_splittable};
+pub use time_splittable::{PER_RUN_FUNCTIONS, has_limit_clause, is_time_splittable};
 pub use timestamp_selected::is_timestamp_selected;
 pub use visitors::TimestampVisitor;
 pub use where_fragment::{validate_optional_where_fragment, validate_where_fragment};

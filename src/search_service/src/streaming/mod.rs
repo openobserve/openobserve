@@ -18,7 +18,7 @@
 //! This module contains all the components for handling streaming search requests,
 //! including caching, execution, sorting, and utility functions.
 
-use std::{collections::HashMap, ops::ControlFlow, time::Instant};
+use std::{collections::HashMap, time::Instant};
 
 use ::search::{AuditContext, SearchResultType};
 #[cfg(feature = "enterprise")]
@@ -28,7 +28,10 @@ use config::{
     meta::{
         dashboards::usage_report::DashboardInfo,
         function::{RESULT_ARRAY, VRLResultResolver},
-        search::{Request, SearchEventType, StreamResponses, TimeOffset, ValuesEventContext},
+        search::{
+            Request, Response, ScanStats, SearchEventType, StreamResponses, TimeOffset,
+            ValuesEventContext,
+        },
         sql::OrderBy,
         stream::StreamType,
     },
@@ -43,11 +46,15 @@ use o2_enterprise::enterprise::{
     },
     log_patterns::{PatternAccumulator, PatternExtractionConfig},
 };
-use sqlparser::ast::VisitMut;
+use sqlparser::{ast::VisitMut, dialect::PostgreSqlDialect, parser::Parser};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 use vector_enrichment::TableRegistry;
 
+use self::{
+    cache::{handle_cache_responses_and_deltas, summarize_results, write_first_page_to_cache},
+    execution::do_partitioned_search,
+};
 // Only used by the enterprise pattern-extraction path (per-pattern volume buckets).
 #[cfg(feature = "enterprise")]
 use crate::sql::visitor::histogram_interval::{
@@ -68,13 +75,37 @@ pub mod execution;
 pub mod sorting;
 pub mod utils;
 
-// Re-export commonly used functions for easier access
-pub use cache::{
-    handle_cache_responses_and_deltas, summarize_results, write_first_page_to_cache,
-    write_results_to_cache,
-};
-pub use execution::do_partitioned_search;
 pub use sorting::order_search_results;
+
+/// Request-wide inputs shared by every delta, partition and cached step of one streaming search.
+pub(crate) struct StreamCtx {
+    pub(crate) trace_id: String,
+    pub(crate) org_id: String,
+    pub(crate) user_id: String,
+    pub(crate) stream_type: StreamType,
+    /// Comma-joined stream names, recorded in usage rows.
+    pub(crate) all_streams: String,
+    pub(crate) sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
+    pub(crate) values_ctx: Option<ValuesEventContext>,
+    pub(crate) fallback_order_by_col: Option<String>,
+    /// A `#ResultArray#` VRL, run on each response's hits instead of inside the search.
+    pub(crate) result_array_vrl: Option<String>,
+    pub(crate) is_multi_stream_search: bool,
+}
+
+impl StreamCtx {
+    pub(crate) fn apply_result_array_vrl(&self, res: &mut Response, trace_id: &str) {
+        if self.result_array_vrl.is_some() {
+            res.hits = search_cache::apply_vrl_to_response(
+                self.result_array_vrl.clone(),
+                res,
+                &self.org_id,
+                &self.all_streams,
+                trace_id,
+            );
+        }
+    }
+}
 
 /// Main function to process search stream requests
 #[allow(clippy::too_many_arguments)]
@@ -94,13 +125,12 @@ pub async fn process_search_stream_request(
     _audit_ctx: Option<AuditContext>,
     is_multi_stream_search: bool,
     extract_patterns: bool,
+    skip_max_query_range: bool,
 ) {
     log::info!(
         "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request for org_id: {org_id}",
     );
 
-    #[cfg(feature = "enterprise")]
-    let audit_enabled = get_o2_config().common.audit_enabled && _audit_ctx.is_some();
     // Initialize pattern accumulator if pattern extraction is requested
     #[cfg(feature = "enterprise")]
     let (pattern_accumulator, pattern_config) = if extract_patterns {
@@ -166,44 +196,14 @@ pub async fn process_search_stream_request(
         );
     }
 
-    // Parse once: apply custom pattern replacement and pre-compute histogram_interval
-    // from the full query time range so all partition clones inherit a consistent value.
-    // Guard both checks to skip the parse entirely for non-histogram / non-custom queries.
-    let has_custom_patterns = req
-        .query
-        .sql
-        .contains(config::utils::query_select_utils::O2_CUSTOM_SUFFIX);
-    let needs_histogram = req.query.histogram_interval == 0
-        && crate::sql::histogram::mentions_histogram(&req.query.sql);
-
-    if has_custom_patterns || needs_histogram {
-        match config::utils::query_select_utils::parse_and_replace_o2_custom_patterns(
-            &req.query.sql,
-        ) {
-            Ok((modified_sql, stmts)) => {
-                req.query.sql = modified_sql;
-                if needs_histogram {
-                    let mut visitor =
-                        HistogramIntervalVisitor::new((req.query.start_time, req.query.end_time));
-                    for mut stmt in stmts {
-                        match stmt.visit(&mut visitor) {
-                            ControlFlow::Continue(()) => {}
-                            ControlFlow::Break(()) => break, // histogram found, stop early
-                        }
-                    }
-                    if let Some(interval) = visitor.interval {
-                        req.query.histogram_interval = validate_and_adjust_histogram_interval(
-                            interval,
-                            (req.query.start_time, req.query.end_time),
-                        );
-                    }
-                }
-            }
-            Err(e) => {
-                log::warn!(
-                    "[HTTP2_STREAM trace_id {trace_id}] failed to parse SQL, histogram_interval will recompute per-partition: {e}"
-                );
-            }
+    // From the full time range, so every partition clone buckets on the same interval.
+    if req.query.histogram_interval == 0 {
+        match full_range_histogram_interval(&req.query) {
+            Ok(Some(interval)) => req.query.histogram_interval = interval,
+            Ok(None) => {}
+            Err(e) => log::warn!(
+                "[HTTP2_STREAM trace_id {trace_id}] failed to parse SQL, histogram_interval will recompute per-partition: {e}"
+            ),
         }
     }
 
@@ -227,416 +227,65 @@ pub async fn process_search_stream_request(
     let end_time = req.query.end_time;
     let all_streams = stream_names.join(",");
 
-    // HACK to avoid writing to results of vrl to cache for values search
-    let mut query_fn =
-        req.query
-            .query_fn
-            .as_ref()
-            .map(|v| match config::utils::base64::decode_url(v) {
-                Ok(v) => v,
-                Err(_) => v.to_string(),
-            });
-    let backup_query_fn = query_fn.clone();
-    let is_result_array_skip_vrl = query_fn
+    // A result-array VRL runs on each response outside the search, so the cache never holds it.
+    let query_fn = req
+        .query
+        .query_fn
         .as_ref()
-        .map(|v| search_cache::is_result_array_skip_vrl(v))
-        .unwrap_or(false);
-    if is_result_array_skip_vrl {
-        query_fn = None;
-    }
-
-    req.query.query_fn = query_fn.clone();
+        .map(|v| config::utils::base64::decode_url(v).unwrap_or_else(|_| v.to_string()));
+    let result_array_vrl = query_fn
+        .clone()
+        .filter(|v| search_cache::is_result_array_skip_vrl(v));
+    req.query.query_fn = if result_array_vrl.is_some() {
+        None
+    } else {
+        query_fn
+    };
     crate::raw_streams::resolve_request(&trace_id, &org_id, stream_type, Some(&user_id), &mut req)
         .await;
 
-    let max_query_range = get_max_query_range(&stream_names, &org_id, &user_id, stream_type).await;
-
-    // HACK: always search from the first partition, this is because to support pagination in http2
-    // streaming we need context of no of hits per partition, which currently is not available.
-    // Hence we start from the first partition everytime and skip the hits. The following is a
-    // global variable to keep track of how many hits to skip across all partitions.
-    // This is a temporary hack and will be removed once we have the context of no of hits per
-    // partition.
-    let mut hits_to_skip = req.query.from;
-
-    let (accumulated_stats, accumulated_records) = if req.query.from == 0
-        && !req.query.track_total_hits
-        && req.query.streaming_id.is_none()
-    {
-        // check cache for the first page
-        let pin_result = crate::sql::histogram::pin_histogram_timezone(
-            &mut req.query.sql,
-            &mut req.query.timezone,
-            req.query.end_time,
-        );
-        let cache_result = match pin_result {
-            Ok(()) => {
-                search_cache::prepare_cache_response(
-                    &trace_id,
-                    &org_id,
-                    stream_type,
-                    &mut req,
-                    cache_mode,
-                )
-                .instrument(search_span.clone())
-                .await
-            }
-            Err(e) => Err(e),
-        };
-        let (c_resp, _should_exec_query) = match cache_result {
-            Ok(v) => v,
-            Err(e) => {
-                log::error!("[HTTP2_STREAM trace_id {trace_id}] Failed to check cache: {e}");
-
-                // send audit response first
-                #[cfg(feature = "enterprise")]
-                {
-                    let resp = e.http_status();
-                    if audit_enabled {
-                        // Using spawn to handle the async call
-                        audit(AuditMessage {
-                            login_ip: None,
-                            user_agent: None,
-                            user_email: user_id,
-                            org_id,
-                            _timestamp: config::utils::time::now_micros(),
-                            protocol: Protocol::Http,
-                            response_meta: ResponseMeta {
-                                http_method: _audit_ctx.as_ref().unwrap().method.to_string(),
-                                http_path: _audit_ctx.as_ref().unwrap().path.to_string(),
-                                http_query_params: _audit_ctx
-                                    .as_ref()
-                                    .unwrap()
-                                    .query_params
-                                    .to_string(),
-                                http_body: _audit_ctx.as_ref().unwrap().body.to_string(),
-                                http_response_code: resp,
-                                error_msg: Some(e.to_string()),
-                                trace_id: Some(trace_id.to_string()),
-                            },
-                            delegated: None,
-                            fleet_id: None,
-                            target: None,
-                        })
-                        .await;
-                    }
-                }
-
-                // send error message to client
-                if sender.send(Err(e)).await.is_err() {
-                    log::warn!(
-                        "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending message to client",
-                    );
-                }
-                return;
-            }
-        };
-
-        let local_c_resp = c_resp.clone();
-        let cached_resp = local_c_resp.cached_response;
-        let mut deltas = local_c_resp.deltas;
-        deltas.sort();
-        deltas.dedup();
-
-        let cached_hits = cached_resp
-            .iter()
-            .fold(0, |acc, c| acc + c.cached_response.hits.len());
-
-        let c_start_time = cached_resp
-            .first()
-            .map(|c| c.response_start_time)
-            .unwrap_or_default();
-
-        let c_end_time = cached_resp
-            .last()
-            .map(|c| c.response_end_time)
-            .unwrap_or_default();
-
-        log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] found cached files: {}, records: {cached_hits}, cache_time: {c_start_time} - {c_end_time}",
-            cached_resp.len(),
-        );
-
-        // handle cache responses and deltas
-        if !cached_resp.is_empty() && cached_hits > 0 {
-            // `max_query_range` is used initialize `remaining_query_range`
-            // set max_query_range to `end_time - start_time` as hour if it is 0, to ensure
-            // unlimited query range for cache only search.
-            // Enrichment tables have no retention and must be searched in full, so treat them as
-            // unlimited too (otherwise old enrichment data is dropped by the range budget).
-            let remaining_query_range =
-                if max_query_range == 0 || stream_type == StreamType::EnrichmentTables {
-                    (req.query.end_time - req.query.start_time) / hour_micros(1) + 1
-                } else {
-                    max_query_range
-                }; // hours
-
-            let size = req.query.size;
-            // Step 1(a): handle cache responses & query the deltas
-            if let Err(e) = handle_cache_responses_and_deltas(
-                &mut req,
-                size,
-                &trace_id,
-                &org_id,
-                stream_type,
-                cached_resp,
-                deltas,
-                &mut accumulated_results,
-                &user_id,
-                max_query_range,
-                remaining_query_range,
-                &req_order_by,
-                fallback_order_by_col,
-                sender.clone(),
-                values_ctx,
-                &all_streams,
-                started_at,
-                is_result_array_skip_vrl,
-                backup_query_fn,
-                is_multi_stream_search,
-            )
-            .instrument(search_span.clone())
-            .await
-            {
-                // send audit response first
-                #[cfg(feature = "enterprise")]
-                {
-                    let resp = e.http_status();
-                    if audit_enabled {
-                        // Using spawn to handle the async call
-                        audit(AuditMessage {
-                            login_ip: None,
-                            user_agent: None,
-                            user_email: user_id,
-                            org_id,
-                            _timestamp: config::utils::time::now_micros(),
-                            protocol: Protocol::Http,
-                            response_meta: ResponseMeta {
-                                http_method: _audit_ctx.as_ref().unwrap().method.to_string(),
-                                http_path: _audit_ctx.as_ref().unwrap().path.to_string(),
-                                http_query_params: _audit_ctx
-                                    .as_ref()
-                                    .unwrap()
-                                    .query_params
-                                    .to_string(),
-                                http_body: _audit_ctx.as_ref().unwrap().body.to_string(),
-                                http_response_code: resp,
-                                error_msg: Some(e.to_string()),
-                                trace_id: Some(trace_id.to_string()),
-                            },
-                            delegated: None,
-                            fleet_id: None,
-                            target: None,
-                        })
-                        .await;
-                    }
-                }
-
-                drop(c_resp);
-                if sender.send(Err(e)).await.is_err() {
-                    log::warn!(
-                        "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending message to client",
-                    );
-                }
-                return;
-            }
-        } else {
-            // Step 2: Search without cache
-            // no caches found process req directly
-            log::debug!(
-                "[HTTP2_STREAM trace_id {trace_id}] No cache found, processing search request",
-            );
-
-            let size = req.query.size;
-            if let Err(e) = do_partitioned_search(
-                &mut req,
-                &trace_id,
-                &org_id,
-                stream_type,
-                size,
-                &user_id,
-                &mut accumulated_results,
-                max_query_range,
-                &req_order_by,
-                sender.clone(),
-                values_ctx,
-                fallback_order_by_col,
-                &mut hits_to_skip,
-                is_result_array_skip_vrl,
-                backup_query_fn,
-                &all_streams,
-                is_multi_stream_search,
-                extract_patterns,
-            )
-            .instrument(search_span.clone())
-            .await
-            {
-                // send audit response first
-                #[cfg(feature = "enterprise")]
-                {
-                    let resp = e.http_status();
-                    if audit_enabled {
-                        // Using spawn to handle the async call
-                        audit(AuditMessage {
-                            login_ip: None,
-                            user_agent: None,
-                            user_email: user_id,
-                            org_id,
-                            _timestamp: config::utils::time::now_micros(),
-                            protocol: Protocol::Http,
-                            response_meta: ResponseMeta {
-                                http_method: _audit_ctx.as_ref().unwrap().method.to_string(),
-                                http_path: _audit_ctx.as_ref().unwrap().path.to_string(),
-                                http_query_params: _audit_ctx
-                                    .as_ref()
-                                    .unwrap()
-                                    .query_params
-                                    .to_string(),
-                                http_body: _audit_ctx.as_ref().unwrap().body.to_string(),
-                                http_response_code: resp,
-                                error_msg: Some(e.to_string()),
-                                trace_id: Some(trace_id.to_string()),
-                            },
-                            delegated: None,
-                            fleet_id: None,
-                            target: None,
-                        })
-                        .await;
-                    }
-                }
-
-                drop(c_resp);
-                if sender.send(Err(e)).await.is_err() {
-                    log::warn!(
-                        "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending message to client",
-                    );
-                }
-                return;
-            }
-        }
-        log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] search is done, took: {} ms",
-            start.elapsed().as_millis()
-        );
-        // Step 3: Write to results cache
-        match write_first_page_to_cache(
-            c_resp,
-            &req,
-            start_time,
-            end_time,
-            &mut accumulated_results,
-            extract_patterns,
-        )
-        .instrument(search_span.clone())
-        .await
-        {
-            Ok(summary) => summary,
-            Err(e) => {
-                log::error!(
-                    "[HTTP2_STREAM trace_id {trace_id}] Error writing results to cache: {e}",
-                );
-                // send audit response first
-                #[cfg(feature = "enterprise")]
-                {
-                    let resp = e.http_status();
-                    if audit_enabled {
-                        // Using spawn to handle the async call
-                        audit(AuditMessage {
-                            login_ip: None,
-                            user_agent: None,
-                            user_email: user_id,
-                            org_id,
-                            _timestamp: config::utils::time::now_micros(),
-                            protocol: Protocol::Http,
-                            response_meta: ResponseMeta {
-                                http_method: _audit_ctx.as_ref().unwrap().method.to_string(),
-                                http_path: _audit_ctx.as_ref().unwrap().path.to_string(),
-                                http_query_params: _audit_ctx
-                                    .as_ref()
-                                    .unwrap()
-                                    .query_params
-                                    .to_string(),
-                                http_body: _audit_ctx.as_ref().unwrap().body.to_string(),
-                                http_response_code: resp,
-                                error_msg: Some(e.to_string()),
-                                trace_id: Some(trace_id.to_string()),
-                            },
-                            delegated: None,
-                            fleet_id: None,
-                            target: None,
-                        })
-                        .await;
-                    }
-                }
-
-                if sender.send(Err(e)).await.is_err() {
-                    log::warn!(
-                        "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending message to client",
-                    );
-                }
-                return;
-            }
-        }
+    // 0 is unlimited: a background job reads its whole window, and an HTTP caller clamped it.
+    let max_query_range = if skip_max_query_range {
+        0
     } else {
-        // Step 4: Search without cache for req with from > 0
-        let size = req.query.size;
-        if let Err(e) = do_partitioned_search(
-            &mut req,
-            &trace_id,
-            &org_id,
-            stream_type,
-            size,
-            &user_id,
-            &mut accumulated_results,
-            max_query_range,
-            &req_order_by,
-            sender.clone(),
-            values_ctx,
-            fallback_order_by_col,
-            &mut hits_to_skip,
-            is_result_array_skip_vrl,
-            backup_query_fn,
-            &all_streams,
-            is_multi_stream_search,
-            extract_patterns,
-        )
-        .instrument(search_span.clone())
-        .await
-        {
-            // send audit response first
-            #[cfg(feature = "enterprise")]
-            {
-                let resp = e.http_status();
-                if audit_enabled {
-                    // Using spawn to handle the async call
-                    audit(AuditMessage {
-                        login_ip: None,
-                        user_agent: None,
-                        user_email: user_id,
-                        org_id,
-                        _timestamp: config::utils::time::now_micros(),
-                        protocol: Protocol::Http,
-                        response_meta: ResponseMeta {
-                            http_method: _audit_ctx.as_ref().unwrap().method.to_string(),
-                            http_path: _audit_ctx.as_ref().unwrap().path.to_string(),
-                            http_query_params: _audit_ctx
-                                .as_ref()
-                                .unwrap()
-                                .query_params
-                                .to_string(),
-                            http_body: _audit_ctx.as_ref().unwrap().body.to_string(),
-                            http_response_code: resp,
-                            error_msg: Some(e.to_string()),
-                            trace_id: Some(trace_id.to_string()),
-                        },
-                        delegated: None,
-                        fleet_id: None,
-                        target: None,
-                    })
-                    .await;
-                }
-            }
+        get_max_query_range(&stream_names, &org_id, &user_id, stream_type).await
+    };
 
+    let ctx = StreamCtx {
+        trace_id: trace_id.clone(),
+        org_id: org_id.clone(),
+        user_id: user_id.clone(),
+        stream_type,
+        all_streams: all_streams.clone(),
+        sender: sender.clone(),
+        values_ctx,
+        fallback_order_by_col,
+        result_array_vrl,
+        is_multi_stream_search,
+    };
+    let searched = run_stream_search(
+        &ctx,
+        &mut req,
+        &req_order_by,
+        cache_mode,
+        max_query_range,
+        started_at,
+        extract_patterns,
+        &mut accumulated_results,
+    )
+    .instrument(search_span.clone())
+    .await;
+    let (accumulated_stats, accumulated_records) = match searched {
+        Ok(v) => v,
+        Err(e) => {
+            #[cfg(feature = "enterprise")]
+            audit_stream(
+                &ctx,
+                _audit_ctx.as_ref(),
+                e.http_status(),
+                Some(e.to_string()),
+            )
+            .await;
             if sender.send(Err(e)).await.is_err() {
                 log::warn!(
                     "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending message to client",
@@ -644,7 +293,6 @@ pub async fn process_search_stream_request(
             }
             return;
         }
-        summarize_results(&accumulated_results)
     };
 
     #[allow(unused_mut)]
@@ -687,34 +335,7 @@ pub async fn process_search_stream_request(
     .await;
 
     #[cfg(feature = "enterprise")]
-    {
-        if get_o2_config().common.audit_enabled
-            && let Some(audit_ctx) = _audit_ctx.as_ref()
-        {
-            // Using spawn to handle the async call
-            audit(AuditMessage {
-                login_ip: None,
-                user_agent: None,
-                user_email: user_id,
-                org_id,
-                _timestamp: config::utils::time::now_micros(),
-                protocol: Protocol::Http,
-                response_meta: ResponseMeta {
-                    http_method: audit_ctx.method.to_string(),
-                    http_path: audit_ctx.path.to_string(),
-                    http_query_params: audit_ctx.query_params.to_string(),
-                    http_body: audit_ctx.body.to_string(),
-                    http_response_code: 200,
-                    error_msg: None,
-                    trace_id: Some(trace_id.to_string()),
-                },
-                delegated: None,
-                fleet_id: None,
-                target: None,
-            })
-            .await;
-        }
-    }
+    audit_stream(&ctx, _audit_ctx.as_ref(), 200, None).await;
 
     // Extract patterns if requested (enterprise feature)
     #[cfg(feature = "enterprise")]
@@ -942,6 +563,7 @@ pub async fn process_search_stream_request_multi(
                 None,  // no audit context for individual queries
                 false, // not multi stream search at individual level
                 false, // no pattern extraction for multi-stream
+                false, // the stream's max_query_range applies
             );
 
             tokio::spawn(search_task);
@@ -1173,6 +795,148 @@ pub fn extraction_size(requested: i64, max_logs: usize, query_default_limit: i64
     } else {
         requested.min(max)
     }
+}
+
+/// Runs the search into `accumulated_results` and returns its scan summary.
+#[allow(clippy::too_many_arguments)]
+async fn run_stream_search(
+    ctx: &StreamCtx,
+    req: &mut Request,
+    req_order_by: &OrderBy,
+    cache_mode: search_cache::CacheMode,
+    max_query_range: i64,
+    started_at: i64,
+    extract_patterns: bool,
+    accumulated_results: &mut Vec<SearchResultType>,
+) -> Result<(ScanStats, usize), infra::errors::Error> {
+    let trace_id = &ctx.trace_id;
+    crate::Sql::normalize_query(&mut req.query).inspect_err(|e| {
+        log::warn!("[HTTP2_STREAM trace_id {trace_id}] Failed to normalize query: {e}")
+    })?;
+    // Only the first page reads and writes the result cache.
+    if req.query.from != 0 || req.query.track_total_hits || req.query.streaming_id.is_some() {
+        do_partitioned_search(
+            ctx,
+            req,
+            max_query_range,
+            req_order_by,
+            extract_patterns,
+            accumulated_results,
+        )
+        .await?;
+        return Ok(summarize_results(accumulated_results));
+    }
+
+    let start = Instant::now();
+    let (start_time, end_time) = (req.query.start_time, req.query.end_time);
+    let checked = search_cache::prepare_cache_response(
+        trace_id,
+        &ctx.org_id,
+        ctx.stream_type,
+        req,
+        cache_mode,
+    )
+    .await;
+    let (c_resp, _) = checked.inspect_err(|e| {
+        log::error!("[HTTP2_STREAM trace_id {trace_id}] Failed to check cache: {e}")
+    })?;
+
+    let mut deltas = c_resp.deltas.clone();
+    deltas.sort();
+    deltas.dedup();
+    let cached_resp = c_resp
+        .cached_response
+        .clone()
+        .filter(|c| !c.cached_response.hits.is_empty());
+
+    if let Some(cached) = cached_resp {
+        log::info!(
+            "[HTTP2_STREAM trace_id {trace_id}] found cached records: {}, cache_time: {} - {}",
+            cached.cached_response.hits.len(),
+            cached.response_start_time,
+            cached.response_end_time,
+        );
+        // Unlimited (0) and enrichment tables get the whole window as their range budget.
+        let remaining_query_range =
+            if max_query_range == 0 || ctx.stream_type == StreamType::EnrichmentTables {
+                (req.query.end_time - req.query.start_time) / hour_micros(1) + 1
+            } else {
+                max_query_range
+            }; // hours
+        handle_cache_responses_and_deltas(
+            ctx,
+            req,
+            cached,
+            deltas,
+            accumulated_results,
+            max_query_range,
+            remaining_query_range,
+            req_order_by,
+            started_at,
+        )
+        .await?;
+    } else {
+        log::debug!("[HTTP2_STREAM trace_id {trace_id}] No cache found, processing search request");
+        do_partitioned_search(
+            ctx,
+            req,
+            max_query_range,
+            req_order_by,
+            extract_patterns,
+            accumulated_results,
+        )
+        .await?;
+    }
+    log::info!(
+        "[HTTP2_STREAM trace_id {trace_id}] search is done, took: {} ms",
+        start.elapsed().as_millis()
+    );
+
+    write_first_page_to_cache(
+        c_resp,
+        req,
+        start_time,
+        end_time,
+        accumulated_results,
+        extract_patterns,
+    )
+    .await
+    .inspect_err(|e| {
+        log::error!("[HTTP2_STREAM trace_id {trace_id}] Error writing results to cache: {e}")
+    })
+}
+
+#[cfg(feature = "enterprise")]
+async fn audit_stream(
+    ctx: &StreamCtx,
+    audit_ctx: Option<&AuditContext>,
+    http_response_code: u16,
+    error_msg: Option<String>,
+) {
+    let Some(audit_ctx) = audit_ctx.filter(|_| get_o2_config().common.audit_enabled) else {
+        return;
+    };
+    audit(AuditMessage {
+        login_ip: None,
+        user_agent: None,
+        user_email: ctx.user_id.clone(),
+        org_id: ctx.org_id.clone(),
+        _timestamp: config::utils::time::now_micros(),
+        protocol: Protocol::Http,
+        response_meta: ResponseMeta {
+            http_method: audit_ctx.method.to_string(),
+            http_path: audit_ctx.path.to_string(),
+            http_query_params: audit_ctx.query_params.to_string(),
+            http_body: audit_ctx.body.to_string(),
+            http_response_code,
+            error_msg,
+            trace_id: Some(ctx.trace_id.clone()),
+        },
+        delegated: None,
+        fleet_id: None,
+        target: None,
+    })
+    .await;
 }
 
 /// Synchronous VRL compilation and execution for multi-stream results.
@@ -1440,6 +1204,25 @@ async fn apply_vrl_to_multi_results(
     }
 }
 
+/// The adjusted interval of the first `histogram()`, read over the query's whole time range.
+fn full_range_histogram_interval(
+    query: &config::meta::search::Query,
+) -> Result<Option<i64>, sqlparser::parser::ParserError> {
+    if !crate::sql::histogram::mentions_histogram(&query.sql) {
+        return Ok(None);
+    }
+    let time_range = (query.start_time, query.end_time);
+    let mut visitor = HistogramIntervalVisitor::new(time_range);
+    for mut stmt in Parser::parse_sql(&PostgreSqlDialect {}, &query.sql)? {
+        if stmt.visit(&mut visitor).is_break() {
+            break;
+        }
+    }
+    Ok(visitor
+        .interval
+        .map(|interval| validate_and_adjust_histogram_interval(interval, time_range)))
+}
+
 /// Orders FTS fields for pattern mining: configured keys first, then `message`/`log`,
 /// then the rest. The miner takes the first field long enough, so order picks the text.
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
@@ -1474,8 +1257,8 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        apply_vrl_to_multi_results, order_fts_fields_for_patterns, process_search_stream_request,
-        process_search_stream_request_multi,
+        apply_vrl_to_multi_results, full_range_histogram_interval, order_fts_fields_for_patterns,
+        process_search_stream_request, process_search_stream_request_multi,
     };
 
     type StreamItem = Result<StreamResponses, infra::errors::Error>;
@@ -1763,6 +1546,7 @@ for_each(result) -> |_idx, query_hits| {
             None,
             false,
             false,
+            false,
         ));
 
         assert!(futures::poll!(fut.as_mut()).is_pending());
@@ -1813,5 +1597,23 @@ for_each(result) -> |_idx, query_hits| {
                 "requested={requested} max_logs={max_logs}"
             );
         }
+    }
+
+    #[test]
+    fn full_range_histogram_interval_reads_the_first_histogram() {
+        let day = 24 * 3600 * 1_000_000;
+        let query = |sql: &str| config::meta::search::Query {
+            sql: sql.to_string(),
+            start_time: 0,
+            end_time: day,
+            ..Default::default()
+        };
+        let interval = |sql: &str| full_range_histogram_interval(&query(sql)).unwrap();
+        assert_eq!(interval("SELECT count(*) FROM t"), None);
+        assert_eq!(
+            interval("SELECT histogram(_timestamp, '10 minute') AS ts FROM t GROUP BY ts"),
+            Some(600)
+        );
+        assert!(full_range_histogram_interval(&query("SELECT histogram( FROM")).is_err());
     }
 }

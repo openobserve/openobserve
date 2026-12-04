@@ -282,7 +282,7 @@ fn lookup_error(e: anyhow::Error) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn save_workflow(
@@ -387,7 +387,7 @@ pub async fn save_workflow(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn list_workflows(
@@ -540,7 +540,7 @@ pub struct MoveWorkflowsRequestBody {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn move_workflows(
@@ -630,7 +630,7 @@ pub async fn move_workflows(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true}))
     )
 )]
 pub async fn delete_workflows(
@@ -745,7 +745,7 @@ pub async fn delete_workflows(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn update_workflows(
@@ -888,7 +888,7 @@ pub async fn update_workflows(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn test_workflow(
@@ -966,7 +966,7 @@ pub async fn test_workflow(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn trigger_workflow(
@@ -1024,7 +1024,7 @@ pub async fn trigger_workflow(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn get_workflow_errors(
@@ -1091,7 +1091,7 @@ pub async fn get_workflow_errors(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn retry_workflow(
@@ -1132,7 +1132,7 @@ pub async fn retry_workflow(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn enable_workflow(
@@ -1178,7 +1178,7 @@ pub async fn enable_workflow(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn get_workflow_history(
@@ -1347,7 +1347,7 @@ pub async fn get_workflow_history(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn promote_draft(

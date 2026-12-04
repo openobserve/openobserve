@@ -24,7 +24,7 @@ use config::{
     meta::{
         search::{
             PARTIAL_ERROR_RESPONSE_MESSAGE, Response, SearchEventType, SearchPartitionRequest,
-            SearchPartitionResponse, StreamResponses, TimeOffset, ValuesEventContext,
+            SearchPartitionResponse, StreamResponses, TimeOffset,
         },
         sql::OrderBy,
         stream::StreamType,
@@ -33,10 +33,10 @@ use config::{
 };
 use futures::StreamExt;
 use log;
-use tokio::sync::mpsc;
 use tracing::Instrument;
 
 use super::{
+    StreamCtx,
     sorting::order_search_results,
     utils::{calculate_progress_percentage, get_top_k_values},
 };
@@ -75,94 +75,32 @@ enum SliceFetch {
     BothEnds { newest: i64, oldest: i64 },
 }
 
-/// The caller's identity shared by every slice search of one extraction run.
-struct SliceSearch<'a> {
-    trace_id: &'a str,
-    org_id: &'a str,
-    stream_type: StreamType,
-    user_id: &'a str,
-    is_multi_stream_search: bool,
-}
-
-impl SliceSearch<'_> {
-    /// Runs `reqs` with a few in flight at once and returns their results in input order.
-    async fn run(
-        &self,
-        label: &str,
-        reqs: Vec<config::meta::search::Request>,
-    ) -> Vec<Result<Response, infra::errors::Error>> {
-        // Each task owns its inputs: borrowing across the spawn breaks the caller's Send bound.
-        let tasks = reqs.into_iter().enumerate().map(|(i, req)| {
-            let trace_id = format!("{}-{label}{i}", self.trace_id);
-            let org_id = self.org_id.to_string();
-            let user_id = self.user_id.to_string();
-            let (stream_type, multi) = (self.stream_type, self.is_multi_stream_search);
-            tokio::spawn(async move {
-                do_search(
-                    &trace_id,
-                    &org_id,
-                    stream_type,
-                    &req,
-                    &user_id,
-                    false,
-                    multi,
-                )
-                .await
-            })
-        });
-        futures::stream::iter(tasks)
-            .buffered(EXTRACTION_FETCH_CONCURRENCY)
-            .map(|joined| {
-                joined.unwrap_or_else(|e| {
-                    Err(infra::errors::Error::Message(format!(
-                        "pattern extraction slice task failed: {e}"
-                    )))
-                })
-            })
-            .collect()
-            .await
-    }
-}
-
-/// Do partitioned search without cache
+/// Do partitioned search without cache; `req.query` must already be `Sql::normalize_query`d.
 #[tracing::instrument(
     name = "service:search:stream_execution:do_partitioned_search",
     skip_all
 )]
-#[allow(clippy::too_many_arguments)]
-pub async fn do_partitioned_search(
+pub(crate) async fn do_partitioned_search(
+    ctx: &StreamCtx,
     req: &mut config::meta::search::Request,
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    req_size: i64,
-    user_id: &str,
-    accumulated_results: &mut Vec<SearchResultType>,
     max_query_range: i64, // hours
     req_order_by: &OrderBy,
-    sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
-    values_ctx: Option<ValuesEventContext>,
-    fallback_order_by_col: Option<String>,
-    hits_to_skip: &mut i64,
-    is_result_array_skip_vrl: bool,
-    backup_query_fn: Option<String>,
-    stream_name: &str,
-    is_multi_stream_search: bool,
     // Routes to `fetch_extraction_sample`, which samples across the whole window
     // instead of returning the newest-first page this function otherwise builds.
     extract_patterns: bool,
+    accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(), infra::errors::Error> {
+    let (org_id, stream_type) = (ctx.org_id.as_str(), ctx.stream_type);
+    let trace_id = ctx.trace_id.as_str();
     // EXPLAIN hits are plan rows, which the requested result size must not cap.
     let req_size = if is_explain_query(&req.query.sql) {
         -1
     } else {
-        req_size
+        req.query.size
     };
-    crate::sql::histogram::pin_histogram_timezone(
-        &mut req.query.sql,
-        &mut req.query.timezone,
-        req.query.end_time,
-    )?;
+    // Pagination restarts from the first partition and skips `from` hits across partitions.
+    let mut hits_to_skip = req.query.from;
+
     // limit the search by max_query_range
     // Enrichment tables have no retention and must be searched in full (the request spans
     // [creation_time .. now]); clamping the range would drop older enrichment data, so skip it.
@@ -183,14 +121,13 @@ pub async fn do_partitioned_search(
             "Query duration is modified due to query range restriction of {max_query_range} hours"
         );
     }
+
     // for new_start_time & new_end_time
     let modified_start_time = req.query.start_time;
     let modified_end_time = req.query.end_time;
 
-    let partition_resp = get_partitions(trace_id, org_id, stream_type, req, user_id).await?;
-
+    let partition_resp = get_partitions(trace_id, org_id, stream_type, req, &ctx.user_id).await?;
     let mut partitions = partition_resp.partitions;
-
     if partitions.is_empty() {
         return Ok(());
     }
@@ -211,15 +148,8 @@ pub async fn do_partitioned_search(
         );
     }
 
-    // The order by for the partitions is the same as the order by in the query
-    // unless the query is a dashboard or histogram
     let mut partition_order_by = req_order_by;
-    // sort partitions in desc by _timestamp for dashboards & histograms
-    // expect if search_type is UI
-    let search_type = req.search_type.expect("populate search_type");
-    if search_type == SearchEventType::Dashboards
-        || (req.query.size == -1 && search_type != SearchEventType::UI)
-    {
+    if partitions_newest_first(req) {
         partitions.sort_by(|a, b| b[0].cmp(&a[0]));
         partition_order_by = &OrderBy::Desc;
     }
@@ -237,32 +167,29 @@ pub async fn do_partitioned_search(
     // the window, not the newest-first page the code below produces.
     if extract_patterns && req_size > 0 {
         return fetch_extraction_sample(
+            ctx,
             req,
-            trace_id,
-            org_id,
-            stream_type,
-            user_id,
             req_size,
             (modified_start_time, modified_end_time),
             &range_error,
             accumulated_results,
-            is_multi_stream_search,
         )
         .await;
     }
 
     let partition_num = partitions.len();
-
     for (idx, &[start_time, end_time]) in partitions.iter().enumerate() {
         let mut req = req.clone();
         req.query.start_time = start_time;
         req.query.end_time = end_time;
+        req.query.streaming_slice_only &= is_streaming_aggs && idx + 1 != partition_num;
 
         if req_size != -1 && !is_streaming_aggs {
             req.query.size -= curr_res_size;
         }
+
         // increase size to fetch hits_to_skip + requested hits; start from partition beginning
-        req.query.size += *hits_to_skip;
+        req.query.size += hits_to_skip;
         req.query.from = 0;
 
         let trace_id = if partition_num == 1 {
@@ -270,27 +197,28 @@ pub async fn do_partitioned_search(
         } else {
             format!("{trace_id}-{idx}")
         };
+
         let start_timer = Instant::now();
         let mut search_res = do_search(
             &trace_id,
             org_id,
             stream_type,
             &req,
-            user_id,
+            &ctx.user_id,
             use_cache,
-            is_multi_stream_search,
+            ctx.is_multi_stream_search,
         )
         .await?;
 
         let mut total_hits = search_res.total as i64;
 
-        let skip_hits = std::cmp::min(*hits_to_skip, total_hits);
+        let skip_hits = std::cmp::min(hits_to_skip, total_hits);
         if skip_hits > 0 {
             search_res.hits = search_res.hits[skip_hits as usize..].to_vec();
             search_res.total = search_res.hits.len();
             search_res.size = search_res.total as i64;
             total_hits = search_res.total as i64;
-            *hits_to_skip -= skip_hits;
+            hits_to_skip -= skip_hits;
             log::info!(
                 "[HTTP2_STREAM trace_id {trace_id}] Skipped {skip_hits} hits, remaining hits to skip: {hits_to_skip}, total hits for partition {idx}: {total_hits}",
             );
@@ -308,7 +236,7 @@ pub async fn do_partitioned_search(
             }
         }
 
-        search_res = order_search_results(search_res, fallback_order_by_col.clone());
+        search_res = order_search_results(search_res, ctx.fallback_order_by_col.clone());
 
         // set took for this partition only (not cumulative)
         search_res.set_took(start_timer.elapsed().as_millis() as usize);
@@ -321,51 +249,16 @@ pub async fn do_partitioned_search(
             modified_end_time,
         );
 
-        // Accumulate the result
-        if is_streaming_aggs {
-            // Only accumulate the results of the last partition
-            if idx == partitions.len() - 1 {
-                accumulated_results.push(SearchResultType::Search(search_res.clone()));
-            }
-        } else {
+        // Streaming aggs: only the last partition carries the merged result.
+        if !is_streaming_aggs || idx == partitions.len() - 1 {
             accumulated_results.push(SearchResultType::Search(search_res.clone()));
         }
 
-        // reformat per-partition GROUP BY results into values API response shape
-        if req.search_type == Some(SearchEventType::Values)
-            && let Some(values_ctx) = values_ctx.as_ref()
-        {
-            let search_stream_span = tracing::info_span!(
-                "src::service::search::stream_execution::do_partitioned_search::get_top_k_values",
-                org_id = %org_id,
-            );
-            let instant = Instant::now();
-            let field = values_ctx.field.clone();
-            let top_k = values_ctx.top_k.unwrap_or(10);
-            let no_count = values_ctx.no_count;
-            let (top_k_values, hit_count) = tokio::task::spawn_blocking(move || {
-                get_top_k_values(&search_res.hits, &field, top_k, no_count)
-            })
-            .instrument(search_stream_span.clone())
-            .await
-            .unwrap()?;
-            search_res.total = hit_count as usize;
-            search_res.hits = top_k_values;
-            let duration = instant.elapsed();
-            log::debug!("Top k values for partition {idx} took {duration:?}");
-        }
-        if is_result_array_skip_vrl {
-            search_res.hits = crate::cache::apply_vrl_to_response(
-                backup_query_fn.clone(),
-                &mut search_res,
-                org_id,
-                stream_name,
-                &trace_id,
-            );
-        }
+        let mut search_res = values_top_k(ctx, &req, search_res, idx).await?;
+        ctx.apply_result_array_vrl(&mut search_res, &trace_id);
 
         let response = StreamResponses::SearchResponse {
-            results: search_res.clone(),
+            results: search_res,
             streaming_aggs: is_streaming_aggs,
             streaming_id: partition_resp.streaming_id.clone(),
             time_offset: TimeOffset {
@@ -374,7 +267,7 @@ pub async fn do_partitioned_search(
             },
         };
 
-        if sender.send(Ok(response)).await.is_err() {
+        if ctx.sender.send(Ok(response)).await.is_err() {
             log::warn!("[trace_id {trace_id}] Sender is closed, stop sending response");
             return Ok(());
         }
@@ -388,7 +281,8 @@ pub async fn do_partitioned_search(
                 modified_end_time,
                 partition_order_by,
             );
-            if sender
+            if ctx
+                .sender
                 .send(Ok(StreamResponses::Progress { percent }))
                 .await
                 .is_err()
@@ -397,6 +291,7 @@ pub async fn do_partitioned_search(
                 return Ok(());
             }
         }
+
         let stop_values_search = req_size != -1
             && req_size != 0
             && req.search_type == Some(SearchEventType::Values)
@@ -407,6 +302,7 @@ pub async fn do_partitioned_search(
             );
             break;
         }
+
         // Stop if reached the requested result size and it is not a streaming aggs query
         if req_size != -1 && req_size != 0 && curr_res_size >= req_size && !is_streaming_aggs {
             log::info!(
@@ -420,35 +316,23 @@ pub async fn do_partitioned_search(
     if is_streaming_aggs && let Some(streaming_id) = &partition_resp.streaming_id {
         streaming_aggs_exec::registry::remove_cache(streaming_id)
     }
-
     Ok(())
 }
 
 /// Fetch the log-pattern sample: one response per time slice, `total` holding its row count.
-#[allow(clippy::too_many_arguments)]
 async fn fetch_extraction_sample(
+    ctx: &StreamCtx,
     req: &config::meta::search::Request,
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: &str,
     req_size: i64,
     window: (i64, i64),
     range_error: &str,
     accumulated_results: &mut Vec<SearchResultType>,
-    is_multi_stream_search: bool,
 ) -> Result<(), infra::errors::Error> {
+    let trace_id = ctx.trace_id.as_str();
     let slices = extraction_slice_ranges(window);
-    let ctx = SliceSearch {
-        trace_id,
-        org_id,
-        stream_type,
-        user_id,
-        is_multi_stream_search,
-    };
 
     let (ranges, rows) = if can_slice_extraction(&req.query.sql) {
-        count_and_split(&ctx, req, slices, req_size).await
+        count_and_split(ctx, req, slices, req_size).await
     } else {
         (vec![[window.0, window.1]], None)
     };
@@ -476,7 +360,7 @@ async fn fetch_extraction_sample(
     let mut failed = vec![false; ranges.len()];
     let mut last_error = None;
     // A slice's newest-first result always precedes its oldest-first one.
-    for (i, result) in slots.into_iter().zip(ctx.run("f", reqs).await) {
+    for (i, result) in slots.into_iter().zip(run_slices(ctx, "f", reqs).await) {
         match result {
             Ok(res) => {
                 slices[i] = Some(match slices[i].take() {
@@ -524,6 +408,44 @@ async fn fetch_extraction_sample(
         ranges.len()
     );
     Ok(())
+}
+
+/// Runs `reqs` with a few in flight at once and returns their results in input order.
+async fn run_slices(
+    ctx: &StreamCtx,
+    label: &str,
+    reqs: Vec<config::meta::search::Request>,
+) -> Vec<Result<Response, infra::errors::Error>> {
+    // Each task owns its inputs: borrowing across the spawn breaks the caller's Send bound.
+    let tasks = reqs.into_iter().enumerate().map(|(i, req)| {
+        let trace_id = format!("{}-{label}{i}", ctx.trace_id);
+        let org_id = ctx.org_id.clone();
+        let user_id = ctx.user_id.clone();
+        let (stream_type, multi) = (ctx.stream_type, ctx.is_multi_stream_search);
+        tokio::spawn(async move {
+            do_search(
+                &trace_id,
+                &org_id,
+                stream_type,
+                &req,
+                &user_id,
+                false,
+                multi,
+            )
+            .await
+        })
+    });
+    futures::stream::iter(tasks)
+        .buffered(EXTRACTION_FETCH_CONCURRENCY)
+        .map(|joined| {
+            joined.unwrap_or_else(|e| {
+                Err(infra::errors::Error::Message(format!(
+                    "pattern extraction slice task failed: {e}"
+                )))
+            })
+        })
+        .collect()
+        .await
 }
 
 /// A LIMIT or a subquery/join/window changes meaning per slice, so such SQL runs once over the
@@ -589,7 +511,7 @@ fn even_ranges([start, end]: [i64; 2], n: usize) -> Vec<[i64; 2]> {
 
 /// The ranges to fetch with their row counts, dense slices split, or the slices uncounted.
 async fn count_and_split(
-    ctx: &SliceSearch<'_>,
+    ctx: &StreamCtx,
     req: &config::meta::search::Request,
     slices: Vec<[i64; 2]>,
     req_size: i64,
@@ -684,7 +606,7 @@ fn fetch_share(req_size: i64, rows: Option<&[usize]>, ranges: usize) -> i64 {
 
 /// Row count of every slice, or `None` when any count fails.
 async fn count_slices(
-    ctx: &SliceSearch<'_>,
+    ctx: &StreamCtx,
     req: &config::meta::search::Request,
     label: &str,
     ranges: &[[i64; 2]],
@@ -701,7 +623,7 @@ async fn count_slices(
         })
         .collect();
     let mut rows = Vec::with_capacity(ranges.len());
-    for result in ctx.run(label, reqs).await {
+    for result in run_slices(ctx, label, reqs).await {
         match result {
             Ok(res) if !res.is_partial => rows.push(res.total),
             Ok(res) => {
@@ -996,6 +918,13 @@ pub async fn get_partitions(
     Ok(res)
 }
 
+/// Dashboards and non-UI searches without a size limit stream the newest partition first.
+pub(super) fn partitions_newest_first(req: &config::meta::search::Request) -> bool {
+    let search_type = req.search_type.expect("populate search_type");
+    search_type == SearchEventType::Dashboards
+        || (req.query.size == -1 && search_type != SearchEventType::UI)
+}
+
 /// Execute search for a specific partition
 #[tracing::instrument(name = "service:search:stream_execution:do_search", skip_all)]
 pub async fn do_search(
@@ -1040,27 +969,20 @@ pub fn handle_partial_response(mut res: Response) -> Response {
 
 /// Process a single delta (time range not covered by cache)
 #[allow(clippy::too_many_arguments)]
-pub async fn process_delta(
+pub(crate) async fn process_delta(
+    ctx: &StreamCtx,
     req: &mut config::meta::search::Request,
     req_no: usize,
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
     delta: &QueryDelta,
     req_size: i64,
     accumulated_results: &mut Vec<SearchResultType>,
     curr_res_size: &mut i64,
-    user_id: &str,
     remaining_query_range: &mut f64,
     cache_req_duration: i64,
     cache_order_by: &OrderBy,
-    sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
-    values_ctx: Option<ValuesEventContext>,
-    is_result_array_skip_vrl: bool,
-    backup_query_fn: Option<String>,
-    stream_name: &str,
-    is_multi_stream_search: bool,
 ) -> Result<(), infra::errors::Error> {
+    let (org_id, stream_type) = (ctx.org_id.as_str(), ctx.stream_type);
+    let trace_id = ctx.trace_id.as_str();
     log::info!("[HTTP2_STREAM]: Processing delta for trace_id: {trace_id}, delta: {delta:?}");
     let mut req = req.clone();
     let original_req_start_time = req.query.start_time;
@@ -1068,9 +990,8 @@ pub async fn process_delta(
     req.query.start_time = delta.delta_start_time;
     req.query.end_time = delta.delta_end_time;
 
-    let partition_resp = get_partitions(trace_id, org_id, stream_type, &req, user_id).await?;
+    let partition_resp = get_partitions(trace_id, org_id, stream_type, &req, &ctx.user_id).await?;
     let mut partitions = partition_resp.partitions;
-
     if partitions.is_empty() {
         return Ok(());
     }
@@ -1089,19 +1010,16 @@ pub async fn process_delta(
         partitions
     );
 
-    // for dashboards & histograms, expect for ui
-    let search_type = req.search_type.expect("populate search_type");
-    if search_type == SearchEventType::Dashboards
-        || (req.query.size == -1 && search_type != SearchEventType::UI)
-    {
-        // sort partitions by timestamp in desc
+    if partitions_newest_first(&req) {
         partitions.sort_by(|a, b| b[0].cmp(&a[0]));
     }
 
+    let partition_num = partitions.len();
     for (idx, &[start_time, end_time]) in partitions.iter().enumerate() {
         let mut req = req.clone();
         req.query.start_time = start_time;
         req.query.end_time = end_time;
+        req.query.streaming_slice_only &= is_streaming_aggs && idx + 1 != partition_num;
 
         if req_size != -1 {
             req.query.size -= *curr_res_size;
@@ -1115,9 +1033,9 @@ pub async fn process_delta(
             org_id,
             stream_type,
             &req,
-            user_id,
+            &ctx.user_id,
             true,
-            is_multi_stream_search,
+            ctx.is_multi_stream_search,
         )
         .await?;
 
@@ -1163,54 +1081,21 @@ pub async fn process_delta(
             }
         }
 
-        // Accumulate the result
-        if is_streaming_aggs {
-            // Only accumulate the results of the last partition
-            if idx == partitions.len() - 1 {
-                accumulated_results.push(SearchResultType::Search(search_res.clone()));
-            }
-        } else {
+        // Streaming aggs: only the last partition carries the merged result.
+        if !is_streaming_aggs || idx == partitions.len() - 1 {
             accumulated_results.push(SearchResultType::Search(search_res.clone()));
         }
 
         // `result_cache_ratio` will be 0 for delta search
         let result_cache_ratio = search_res.result_cache_ratio;
-
-        if let Some(values_ctx) = values_ctx.as_ref()
-            && req
-                .search_type
-                .is_some_and(|search_type| search_type == SearchEventType::Values)
-        {
-            let search_stream_span = tracing::info_span!(
-                "src::service::search::stream_execution::process_delta::get_top_k_values",
-                org_id = %org_id,
-            );
-
-            log::debug!("Getting top k values for partition {idx}");
-            let field = values_ctx.field.clone();
-            let top_k = values_ctx.top_k.unwrap_or(10);
-            let no_count = values_ctx.no_count;
-            let (top_k_values, hit_count) = tokio::task::spawn_blocking(move || {
-                get_top_k_values(&search_res.hits, &field, top_k, no_count)
-            })
-            .instrument(search_stream_span.clone())
-            .await
-            .unwrap()?;
-            search_res.total = hit_count as usize;
-            search_res.hits = top_k_values;
-        }
-        if is_result_array_skip_vrl {
-            search_res.hits = crate::cache::apply_vrl_to_response(
-                backup_query_fn.clone(),
-                &mut search_res,
-                org_id,
-                stream_name,
-                &trace_id,
-            );
-        }
+        let mut search_res = values_top_k(ctx, &req, search_res, idx).await?;
+        ctx.apply_result_array_vrl(&mut search_res, &trace_id);
+        let (order_by, order_by_metadata) =
+            (search_res.order_by, search_res.order_by_metadata.clone());
+        let hits_len = search_res.hits.len();
 
         let response = StreamResponses::SearchResponse {
-            results: search_res.clone(),
+            results: search_res,
             streaming_aggs: is_streaming_aggs,
             streaming_id: partition_resp.streaming_id.clone(),
             time_offset: TimeOffset {
@@ -1219,14 +1104,9 @@ pub async fn process_delta(
             },
         };
         log::debug!(
-            "[HTTP2_STREAM]: Sending search response for trace_id: {}, delta: {:?}, hits len: {}, result_cache_ratio: {}",
-            trace_id,
-            delta,
-            search_res.hits.len(),
-            result_cache_ratio,
+            "[HTTP2_STREAM]: Sending search response for trace_id: {trace_id}, delta: {delta:?}, hits len: {hits_len}, result_cache_ratio: {result_cache_ratio}",
         );
-
-        if sender.send(Ok(response)).await.is_err() {
+        if ctx.sender.send(Ok(response)).await.is_err() {
             log::warn!("[trace_id {trace_id}] Sender is closed, stop sending search response");
             return Ok(());
         }
@@ -1242,19 +1122,14 @@ pub async fn process_delta(
             );
             // pass original start_time and end_time partition end time
             let _ = send_partial_search_resp(
+                ctx,
                 &trace_id,
                 "reached max query range limit",
                 new_start_time,
                 new_end_time,
-                search_res.order_by,
-                search_res.order_by_metadata.clone(),
+                order_by,
+                order_by_metadata,
                 is_streaming_aggs,
-                sender,
-                is_result_array_skip_vrl,
-                backup_query_fn.clone(),
-                org_id,
-                stream_name,
-                stream_type,
             )
             .await;
             break;
@@ -1269,7 +1144,8 @@ pub async fn process_delta(
                 original_req_end_time,
                 cache_order_by,
             );
-            if sender
+            if ctx
+                .sender
                 .send(Ok(StreamResponses::Progress { percent }))
                 .await
                 .is_err()
@@ -1317,6 +1193,7 @@ pub fn calc_queried_range(start_time: i64, end_time: i64, result_cache_ratio: us
 /// Send a partial search response
 #[allow(clippy::too_many_arguments)]
 async fn send_partial_search_resp(
+    ctx: &StreamCtx,
     trace_id: &str,
     error: &str,
     new_start_time: i64,
@@ -1324,12 +1201,6 @@ async fn send_partial_search_resp(
     order_by: Option<OrderBy>,
     order_by_metadata: Vec<(String, OrderBy)>,
     is_streaming_aggs: bool,
-    sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
-    is_result_array_skip_vrl: bool,
-    backup_query_fn: Option<String>,
-    org_id: &str,
-    stream_name: &str,
-    stream_type: StreamType,
 ) -> Result<(), infra::errors::Error> {
     let error = if error.is_empty() {
         PARTIAL_ERROR_RESPONSE_MESSAGE.to_string()
@@ -1346,15 +1217,7 @@ async fn send_partial_search_resp(
         trace_id: trace_id.to_string(),
         ..Default::default()
     };
-    if is_result_array_skip_vrl {
-        s_resp.hits = crate::cache::apply_vrl_to_response(
-            backup_query_fn.clone(),
-            &mut s_resp,
-            org_id,
-            stream_name,
-            trace_id,
-        );
-    }
+    ctx.apply_result_array_vrl(&mut s_resp, trace_id);
 
     let response = StreamResponses::SearchResponse {
         results: s_resp,
@@ -1366,15 +1229,54 @@ async fn send_partial_search_resp(
         },
     };
     log::info!(
-        "[HTTP2_STREAM]: trace_id: {trace_id} Sending partial search response for {stream_name} {stream_type}"
+        "[HTTP2_STREAM]: trace_id: {trace_id} Sending partial search response for {} {}",
+        ctx.all_streams,
+        ctx.stream_type
     );
 
-    if sender.send(Ok(response)).await.is_err() {
+    if ctx.sender.send(Ok(response)).await.is_err() {
         log::warn!("[trace_id {trace_id}] Sender is closed, stop sending partial search response");
         return Ok(());
     }
 
     Ok(())
+}
+
+/// Reshapes a `_values` partition's GROUP BY rows into its top values; other searches pass through.
+async fn values_top_k(
+    ctx: &StreamCtx,
+    req: &config::meta::search::Request,
+    mut res: Response,
+    idx: usize,
+) -> Result<Response, infra::errors::Error> {
+    let Some(values_ctx) = ctx
+        .values_ctx
+        .as_ref()
+        .filter(|_| req.search_type == Some(SearchEventType::Values))
+    else {
+        return Ok(res);
+    };
+    let span = tracing::info_span!(
+        "src::service::search::stream_execution::get_top_k_values",
+        org_id = %ctx.org_id,
+    );
+    let instant = Instant::now();
+    let field = values_ctx.field.clone();
+    let top_k = values_ctx.top_k.unwrap_or(10);
+    let no_count = values_ctx.no_count;
+    let hits = std::mem::take(&mut res.hits);
+    let (top_k_values, hit_count) =
+        tokio::task::spawn_blocking(move || get_top_k_values(&hits, &field, top_k, no_count))
+            .instrument(span)
+            .await
+            .unwrap()?;
+    res.total = hit_count as usize;
+    res.hits = top_k_values;
+    log::debug!(
+        "Top k values for partition {idx} took {:?}",
+        instant.elapsed()
+    );
+    Ok(res)
 }
 
 #[cfg(test)]
@@ -1847,11 +1749,27 @@ mod tests {
         assert_eq!(result.function_error[0], "Custom error");
     }
 
+    fn test_ctx(sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>) -> StreamCtx {
+        StreamCtx {
+            trace_id: "test-123".to_string(),
+            org_id: "test-org".to_string(),
+            user_id: "test-user".to_string(),
+            stream_type: StreamType::Logs,
+            all_streams: "test-stream".to_string(),
+            sender,
+            values_ctx: None,
+            fallback_order_by_col: None,
+            result_array_vrl: None,
+            is_multi_stream_search: false,
+        }
+    }
+
     #[tokio::test]
     async fn test_send_partial_search_resp_success() {
         let (tx, mut rx) = mpsc::channel(10);
 
         let result = send_partial_search_resp(
+            &test_ctx(tx),
             "test-123",
             "Test error",
             1000,
@@ -1859,12 +1777,6 @@ mod tests {
             Some(OrderBy::Desc),
             vec![("field".to_string(), OrderBy::Asc)],
             false,
-            tx,
-            false,
-            None,
-            "test-org",
-            "test-stream",
-            StreamType::Logs,
         )
         .await;
 
@@ -1890,6 +1802,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(10);
 
         let result = send_partial_search_resp(
+            &test_ctx(tx),
             "test-123",
             "",
             1000,
@@ -1897,12 +1810,6 @@ mod tests {
             Some(OrderBy::Desc),
             vec![],
             false,
-            tx,
-            false,
-            None,
-            "test-org",
-            "test-stream",
-            StreamType::Logs,
         )
         .await;
 
@@ -1928,6 +1835,7 @@ mod tests {
         drop(_rx); // Close the receiver
 
         let result = send_partial_search_resp(
+            &test_ctx(tx),
             "test-123",
             "Test error",
             1000,
@@ -1935,12 +1843,6 @@ mod tests {
             None,
             vec![],
             false,
-            tx,
-            false,
-            None,
-            "test-org",
-            "test-stream",
-            StreamType::Logs,
         )
         .await;
 

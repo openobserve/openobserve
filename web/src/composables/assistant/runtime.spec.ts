@@ -260,7 +260,6 @@ describe("assistant runtime", () => {
     const frames = ["status", "title", "tool_call", "tool_result", "message_delta", "complete"].map(
       frame,
     );
-    // The harness stream-shim's wire format: one `data:` line per frame, replayed from the fixtures.
     const body = frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("");
     const fetchMock = vi
       .fn()

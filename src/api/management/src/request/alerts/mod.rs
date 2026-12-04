@@ -395,7 +395,7 @@ fn strip_anomaly_runtime_state(obj: &mut serde_json::Map<String, serde_json::Val
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create a new alert rule with flexible query options. IMPORTANT: Keep a name the user gave exactly as written (it may not contain spaces, /, :, #, ?, &, % or quotes); use snake_case only for a name you pick yourself. Destinations must name existing destinations and may be empty. QueryCondition supports 3 query types: (1) Custom - uses conditions, aggregation, vrl_function, search_event_type, multi_time_range; (2) SQL - uses sql, vrl_function, search_event_type; (3) PromQL - uses promql, promql_condition, multi_time_range", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a new alert rule with flexible query options. IMPORTANT: Keep a name the user gave exactly as written (it may not contain spaces, /, :, #, ?, &, % or quotes); use snake_case only for a name you pick yourself. Destinations must name existing destinations and may be empty. QueryCondition supports 3 query types: (1) Custom - uses conditions, aggregation, vrl_function, search_event_type, multi_time_range; (2) SQL - uses sql, vrl_function, search_event_type; (3) PromQL - uses promql, promql_condition, multi_time_range", "category": "alerts"}))
     )
 )]
 pub async fn create_alert(
@@ -1168,7 +1168,7 @@ fn composite_field_error(
     request_body(content = inline(ValidateCompositeRequestBody), content_type = "application/json"),
     responses((status = 200, body = crate::models::alerts::responses::CompositeValidationResponse)),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"}))
     )
 )]
@@ -1361,7 +1361,7 @@ pub async fn validate_composite_alert(
     ),
     responses((status = 200, body = crate::models::alerts::responses::CompositeReferencesResponse)),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"}))
     )
 )]
@@ -1494,7 +1494,7 @@ const COMPOSITE_TIMELINE_DEFAULT_WINDOW_MICROS: i64 = 14_400_000_000;
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Composite alert per-child status timeline", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Composite alert per-child status timeline", "category": "alerts"}))
     )
 )]
 pub async fn get_composite_timeline(
@@ -2061,7 +2061,7 @@ pub async fn list_alert_group_transitions(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get alert details by ID", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get alert details by ID", "category": "alerts"}))
     )
 )]
 pub async fn get_alert(
@@ -2162,7 +2162,7 @@ pub async fn get_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Export alert as JSON", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Export alert as JSON", "category": "alerts"}))
     )
 )]
 pub async fn export_alert(
@@ -2261,7 +2261,7 @@ pub async fn export_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn clone_alert(
@@ -2543,7 +2543,7 @@ pub async fn clone_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update an existing alert", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update an existing alert", "category": "alerts"}))
     )
 )]
 pub async fn update_alert(
@@ -2770,7 +2770,7 @@ async fn build_and_run_anomaly_update(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete an alert by ID", "category": "alerts", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete an alert by ID", "category": "alerts", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_alert(
@@ -3149,7 +3149,7 @@ pub struct AlertTagCount {
         (status = 403, description = "Forbidden", content_type = "application/json"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"}))
     )
 )]
@@ -3283,6 +3283,8 @@ pub async fn list_alert_tags(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all alerts",
             "category": "alerts",
             "summary_fields": ["name", "stream_name", "stream_type", "enabled", "is_real_time", "folder_id", "folder_name"]
@@ -4125,7 +4127,7 @@ async fn enrich_with_incidents(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Enable or disable an alert", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Enable or disable an alert", "category": "alerts"}))
     )
 )]
 pub async fn enable_alert(
@@ -4436,7 +4438,7 @@ pub async fn enable_alert_bulk(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Manually trigger an alert", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Manually trigger an alert", "category": "alerts"}))
     )
 )]
 pub async fn trigger_alert(
@@ -4594,7 +4596,7 @@ pub async fn trigger_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn retrain_alert(
@@ -4682,7 +4684,7 @@ async fn retrain_anomaly_alert(org_id: &str, alert_id: String, user_id: &str) ->
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Move alerts to another folder", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Move alerts to another folder", "category": "alerts"}))
     )
 )]
 pub async fn move_alerts(
@@ -4885,7 +4887,7 @@ async fn check_anomaly_move(org_id: &str, user_id: &str, id: &str) -> Result<(),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Generate SQL from natural language", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Generate SQL from natural language", "category": "alerts"}))
     )
 )]
 pub async fn generate_sql(
