@@ -590,15 +590,10 @@ impl StreamingAggsRewriter {
             } else {
                 vec![]
             };
-            // A complete hit with no file of its own would have nothing to read, so it executes.
-            match ret.slice_files.as_mut() {
-                Some(files) if !loaded.is_empty() => {
-                    *files = loaded.into_iter().map(Arc::new).collect();
-                    true
-                }
-                Some(_) => false,
-                None => is_cached,
+            if let Some(files) = ret.slice_files.as_mut() {
+                *files = loaded.into_iter().map(Arc::new).collect();
             }
+            is_cached
         } else {
             // No partition strategy available, assume not cached
             false
