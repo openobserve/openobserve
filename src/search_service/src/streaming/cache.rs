@@ -120,11 +120,9 @@ pub async fn write_first_page_to_cache(
     start_time: i64,
     end_time: i64,
     accumulated_results: &mut Vec<SearchResultType>,
-    extract_patterns: bool,
 ) -> Result<(ScanStats, usize), infra::errors::Error> {
     let summary = summarize_results(accumulated_results);
-    // Pattern extraction reads the results afterwards, and its time-spread sample is not a page.
-    if req.query.from == 0 && !extract_patterns {
+    if req.query.from == 0 {
         write_results_to_cache(
             c_resp,
             start_time,
@@ -452,23 +450,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_first_page_cache_write_keeps_results_for_pattern_extraction() {
-        let mut results = vec![search_result(3, 30), search_result(2, 20)];
-        let (_, hits) = write_first_page_to_cache(
-            MultiCachedQueryResponse::default(),
-            &Request::default(),
-            0,
-            1,
-            &mut results,
-            true,
-        )
-        .await
-        .unwrap();
-        assert_eq!(results.len(), 2);
-        assert_eq!(hits, 5);
-    }
-
-    #[tokio::test]
     async fn test_first_page_cache_write_summarizes_results_it_consumes() {
         let mut results = vec![search_result(3, 30), search_result(2, 20)];
         let (stats, hits) = write_first_page_to_cache(
@@ -477,7 +458,6 @@ mod tests {
             0,
             1,
             &mut results,
-            false,
         )
         .await
         .unwrap();
@@ -496,7 +476,6 @@ mod tests {
             0,
             1,
             &mut results,
-            false,
         )
         .await
         .unwrap();

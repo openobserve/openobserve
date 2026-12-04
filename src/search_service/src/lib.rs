@@ -81,6 +81,7 @@ pub mod grpc;
 pub mod grpc_search;
 pub mod grpc_server;
 pub mod partition;
+pub mod patterns;
 pub mod query_range;
 pub mod raw_streams;
 #[cfg(feature = "enterprise")]

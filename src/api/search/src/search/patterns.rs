@@ -13,20 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use axum::{
-    body::Bytes,
-    extract::Path,
-    http::{Method, Uri},
-    response::Response,
-};
+use axum::{body::Bytes, extract::Path, response::Response};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
 use {
     o2_enterprise::enterprise::common::config::get_config as get_o2_config,
     openobserve_core::authz::{StreamPermissionResourceType, check_cipher_key_permissions},
-    search_service::streaming,
-    tokio::sync::mpsc,
+    search_service::patterns,
 };
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -75,8 +69,6 @@ use crate::{
 pub async fn extract_patterns(
     Path((org_id, stream_name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
-    method: Method,
-    uri: Uri,
     // `Bytes` honours the router's DefaultBodyLimit; a raw body read does not.
     body: Bytes,
 ) -> Response {
@@ -106,17 +98,6 @@ pub async fn extract_patterns(
         if let Some(Err(e)) = req.search_type.map(client_search_type) {
             return MetaHttpResponse::bad_request(e);
         }
-
-        // Create audit context
-        let audit_ctx = Some(search::AuditContext {
-            method: method.to_string(),
-            path: uri.path().to_string(),
-            query_params: uri.query().unwrap_or("").to_string(),
-            body: String::from_utf8_lossy(&body).to_string(),
-        });
-
-        // Create a channel to receive search results
-        let (tx, mut rx) = mpsc::channel(100);
 
         // Extract stream names from SQL query (just like _search_stream does)
         let stream_names = match config::meta::sql::resolve_stream_names(&req.query.sql) {
@@ -166,7 +147,7 @@ pub async fn extract_patterns(
         // NOT derived from this sample — the UI fetches an exact, tantivy-indexed
         // histogram per pattern — so this only needs to be a representative sample
         // for cluster discovery, not a time-uniform one.
-        req.query.size = streaming::extraction_size(
+        req.query.size = patterns::extraction_size(
             req.query.size,
             get_o2_config().log_patterns.max_logs_for_extraction,
             config::get_config().limit.query_default_limit,
@@ -182,74 +163,24 @@ pub async fn extract_patterns(
             req.search_type = Some(config::meta::search::SearchEventType::Other);
         }
 
-        // Spawn the search task with pattern extraction enabled
-        let trace_id_clone = trace_id.clone();
-        tokio::spawn(async move {
-            streaming::process_search_stream_request(
-                trace_id_clone,
-                org_id,
-                user_id,
-                req,
-                config::meta::stream::StreamType::Logs,
-                stream_names, // Use resolved stream names from SQL
-                config::meta::sql::OrderBy::default(),
-                tracing::Span::current(),
-                tx,
-                None,      // values_ctx
-                None,      // fallback_order_by_col
-                audit_ctx, // audit_ctx - now populated for auditing
-                false,     // is_multi_stream_search
-                true,      // extract_patterns = TRUE
-                false,     // skip_max_query_range
-            )
-            .await;
-        });
-
-        // Collect only the pattern results
-        let mut patterns_result = None;
-        let mut response_count = 0;
-
-        while let Some(result) = rx.recv().await {
-            response_count += 1;
-            log::debug!("[PATTERNS trace_id {trace_id}] Received response #{response_count}");
-
-            match result {
-                Ok(config::meta::search::StreamResponses::PatternExtractionResult { patterns }) => {
-                    log::info!("[PATTERNS trace_id {trace_id}] Received pattern extraction result",);
-                    patterns_result = Some(patterns);
-                    break; // We only need the patterns
-                }
-                Ok(_) => {
-                    // Ignore other response types (histogram, search results, etc.)
-                    continue;
-                }
-                Err(e) => {
-                    log::error!(
-                        "[PATTERNS trace_id {trace_id}] Error during pattern extraction: {e}",
-                    );
-                    return map_error_to_http_response(&e, Some(trace_id.clone()));
-                }
+        match patterns::extract(&trace_id, &org_id, &user_id, req, &stream_names).await {
+            Ok(Some(patterns)) => MetaHttpResponse::json(patterns),
+            Ok(None) => {
+                log::warn!("[PATTERNS trace_id {trace_id}] No patterns were extracted");
+                MetaHttpResponse::json(serde_json::json!({
+                    "patterns": [],
+                    "statistics": {
+                        "total_logs_analyzed": 0,
+                        "total_patterns_found": 0,
+                        "coverage_percentage": 0.0,
+                        "extraction_time_ms": 0
+                    }
+                }))
             }
-        }
-
-        log::info!(
-            "[PATTERNS trace_id {trace_id}] Channel closed after {response_count} responses"
-        );
-
-        if let Some(patterns) = patterns_result {
-            log::info!("[PATTERNS trace_id {trace_id}] Successfully extracted patterns",);
-            MetaHttpResponse::json(patterns)
-        } else {
-            log::warn!("[PATTERNS trace_id {trace_id}] No patterns were extracted",);
-            MetaHttpResponse::json(serde_json::json!({
-                "patterns": [],
-                "statistics": {
-                    "total_logs_analyzed": 0,
-                    "total_patterns_found": 0,
-                    "coverage_percentage": 0.0,
-                    "extraction_time_ms": 0
-                }
-            }))
+            Err(e) => {
+                log::error!("[PATTERNS trace_id {trace_id}] Error during pattern extraction: {e}");
+                map_error_to_http_response(&e, Some(trace_id))
+            }
         }
     }
 
@@ -257,8 +188,6 @@ pub async fn extract_patterns(
     {
         drop(org_id);
         drop(stream_name);
-        drop(method);
-        drop(uri);
         drop(body);
         drop(user_id);
         MetaHttpResponse::forbidden("Pattern extraction is an enterprise feature")
