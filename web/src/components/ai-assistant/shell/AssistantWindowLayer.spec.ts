@@ -115,6 +115,7 @@ afterEach(() => {
   mounted.splice(0).forEach((wrapper) => wrapper.unmount());
   document.body.innerHTML = "";
   document.body.style.pointerEvents = "";
+  Reflect.deleteProperty(document, "elementsFromPoint");
   vi.unstubAllGlobals();
   track.mockClear();
 });
@@ -130,6 +131,26 @@ describe("AssistantWindowLayer", () => {
     expect(shown.sort()).toEqual([b, c].sort());
     const chips = document.body.querySelectorAll<HTMLElement>('[data-test="assistant-tray-chip"]');
     expect([...chips].map((chip) => chip.dataset.sid)).toEqual([a]);
+  });
+
+  it("moves the minimised chats' tab off a window that is moved over it", async () => {
+    Object.assign(document, { elementsFromPoint: () => [] });
+    const { store } = fake.current;
+    const [a, b] = [newChat(), newChat()];
+    for (const sid of [a, b]) store.floatChat(sid, { focus: "none" });
+    store.minimiseWindow(a, "button");
+    await setup();
+    const [vw, vh] = [window.innerWidth, window.innerHeight];
+    const rect = (left: number, top: number, width: number, height: number) =>
+      ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
+    const edge = tray() as HTMLElement;
+    const moved = () => Number(edge.style.getPropertyValue("--assistant-edge-shift") || 0);
+    edge.getBoundingClientRect = () => rect(vw - 152 - moved(), vh - 32, 56, 24);
+    const win = windows()[0] as HTMLElement;
+    win.getBoundingClientRect = () => rect(vw - 456, vh - 584, 448, 576);
+    store.setWindowGeometry(b, { ...store.windowOf(b)!.geometry, dxRem: 0.5, dyRem: 0.5 });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(edge.style.getPropertyValue("--assistant-edge-shift")).toBe("368");
   });
 
   it("keeps an open window up over the full view, and shows none below lg", async () => {
