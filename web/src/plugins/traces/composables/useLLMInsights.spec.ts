@@ -504,6 +504,7 @@ describe("useLLMInsights — fetchAll resolves and populates KPI on success", ()
     allCallbacks[0].complete();
     allCallbacks[1].complete();
     allCallbacks[2].complete();
+    allCallbacks[3].complete();
     await promise;
 
     expect(kpi.value.requestCount).toBe(12);
