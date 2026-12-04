@@ -487,6 +487,15 @@ describe("AssistantMentionMenu", () => {
     expect(vi.mocked(api.list).mock.calls.at(-1)?.[6]).toBe("");
   });
 
+  it("gives a picked dashboard's chip the folder its row names, which its view route needs", async () => {
+    const { wrapper, options } = await open("slo");
+    options()
+      .find((row) => row.dataset.kind === "panel")!
+      .click();
+    const [[picked]] = wrapper.emitted("select") as [[MentionOption]];
+    expect(picked.chip?.ref).toMatchObject({ type: "dashboard", id: "d2", folder: "f2" });
+  });
+
   it("sends no dashboard search for a mention term longer than any title", async () => {
     queryClient.clear();
     const { default: api } = await import("@/services/dashboards");

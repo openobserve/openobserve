@@ -339,6 +339,7 @@ const dashboardOptions = computed<MentionOption[]>(() =>
     const id = stringOf(row.dashboard_id ?? row.dashboardId);
     const title = stringOf(row.title) ?? id;
     const folder = stringOf(row.folderName ?? row.folder_name);
+    const folderId = stringOf(row.folder_id ?? row.folderId);
     return id && title
       ? [
           option(
@@ -346,7 +347,7 @@ const dashboardOptions = computed<MentionOption[]>(() =>
             id,
             raw(title),
             folder ? raw(folder) : undefined,
-            { id, type: "dashboard" },
+            { id, type: "dashboard", ...(folderId && { folder: folderId }) },
             stringOf(row.title),
           ),
         ]
@@ -604,7 +605,7 @@ function option(
   key: string,
   label: I18nText,
   secondary: I18nText | undefined,
-  ref: { id: string; type?: string; stream?: string; streamType?: string },
+  ref: { id: string; type?: string; stream?: string; streamType?: string; folder?: string },
   name: string | null,
 ): MentionOption {
   const short = shortLabelFor(kind, name);
