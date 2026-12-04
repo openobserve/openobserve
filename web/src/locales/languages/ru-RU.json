@@ -37746,6 +37746,7 @@
       "notHelpful": "Бесполезно",
       "notHelpfulBecause": "Бесполезно: {reason}",
       "whatWentWrong": "Что пошло не так?",
+      "feedbackFailed": "Не удалось сохранить отзыв. Попробуйте ещё раз.",
       "feedbackReason": {
         "wrongData": "Неверные данные",
         "wrongQuery": "Неверный запрос",

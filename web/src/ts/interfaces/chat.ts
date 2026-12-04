@@ -127,7 +127,8 @@ export interface ChatMessage {
   content: I18nText; // Final/complete content for backward compat
   contentBlocks?: ContentBlock[]; // Sequential blocks for interleaved display
   images?: ImageAttachment[]; // Optional images for multimodal messages
-  feedback?: "thumbs_up" | "thumbs_down"; // User feedback vote for assistant messages
+  /** On an answer: the reader's stored thumbs vote, and the reason picked for a down vote. */
+  feedback?: { rating: "up" | "down"; comment?: string };
   /** Epoch ms the user sent the message. */
   sentAt?: number;
   /** Who wrote a user message, when not the reader (Slack-era records). */

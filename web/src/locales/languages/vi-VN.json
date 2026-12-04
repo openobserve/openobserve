@@ -37746,6 +37746,7 @@
       "notHelpful": "Không hữu ích",
       "notHelpfulBecause": "Không hữu ích: {reason}",
       "whatWentWrong": "Có vấn đề gì?",
+      "feedbackFailed": "Không thể lưu phản hồi của bạn. Hãy thử lại.",
       "feedbackReason": {
         "wrongData": "Dữ liệu sai",
         "wrongQuery": "Truy vấn sai",

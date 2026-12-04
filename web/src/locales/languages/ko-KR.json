@@ -37746,6 +37746,7 @@
       "notHelpful": "도움이 안 됨",
       "notHelpfulBecause": "도움이 안 됨: {reason}",
       "whatWentWrong": "무엇이 문제였나요?",
+      "feedbackFailed": "피드백을 저장할 수 없습니다. 다시 시도하세요.",
       "feedbackReason": {
         "wrongData": "잘못된 데이터",
         "wrongQuery": "잘못된 쿼리",

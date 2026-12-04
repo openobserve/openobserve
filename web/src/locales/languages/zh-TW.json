@@ -37741,6 +37741,7 @@
       "notHelpful": "沒有幫助",
       "notHelpfulBecause": "沒有幫助：{reason}",
       "whatWentWrong": "哪裡出了問題？",
+      "feedbackFailed": "無法儲存你的意見回饋，請再試一次。",
       "feedbackReason": {
         "wrongData": "資料錯誤",
         "wrongQuery": "查詢錯誤",

@@ -37746,6 +37746,7 @@
       "notHelpful": "Pas utile",
       "notHelpfulBecause": "Pas utile : {reason}",
       "whatWentWrong": "Qu'est-ce qui n'allait pas ?",
+      "feedbackFailed": "Impossible d'enregistrer votre avis. Réessayez.",
       "feedbackReason": {
         "wrongData": "Données erronées",
         "wrongQuery": "Requête erronée",

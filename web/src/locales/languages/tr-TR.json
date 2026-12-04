@@ -37746,6 +37746,7 @@
       "notHelpful": "Faydalı değil",
       "notHelpfulBecause": "Faydalı değil: {reason}",
       "whatWentWrong": "Sorun neydi?",
+      "feedbackFailed": "Geri bildiriminiz kaydedilemedi. Tekrar deneyin.",
       "feedbackReason": {
         "wrongData": "Yanlış veri",
         "wrongQuery": "Yanlış sorgu",

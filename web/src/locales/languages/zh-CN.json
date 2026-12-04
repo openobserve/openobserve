@@ -37746,6 +37746,7 @@
       "notHelpful": "没有帮助",
       "notHelpfulBecause": "没有帮助：{reason}",
       "whatWentWrong": "哪里出了问题？",
+      "feedbackFailed": "无法保存你的反馈，请重试。",
       "feedbackReason": {
         "wrongData": "数据错误",
         "wrongQuery": "查询错误",

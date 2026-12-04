@@ -37746,6 +37746,7 @@
       "notHelpful": "Não é útil",
       "notHelpfulBecause": "Não é útil: {reason}",
       "whatWentWrong": "O que correu mal?",
+      "feedbackFailed": "Não foi possível guardar o seu feedback. Tente novamente.",
       "feedbackReason": {
         "wrongData": "Dados errados",
         "wrongQuery": "Consulta errada",

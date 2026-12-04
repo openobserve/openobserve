@@ -37746,6 +37746,7 @@
       "notHelpful": "Niet nuttig",
       "notHelpfulBecause": "Niet nuttig: {reason}",
       "whatWentWrong": "Wat ging er mis?",
+      "feedbackFailed": "Kon je feedback niet opslaan. Probeer het opnieuw.",
       "feedbackReason": {
         "wrongData": "Verkeerde gegevens",
         "wrongQuery": "Verkeerde query",

@@ -37752,6 +37752,7 @@
       "notHelpful": "Not helpful",
       "notHelpfulBecause": "Not helpful: {reason}",
       "whatWentWrong": "What went wrong?",
+      "feedbackFailed": "Couldn't save your feedback. Try again.",
       "feedbackReason": {
         "wrongData": "Wrong data",
         "wrongQuery": "Wrong query",

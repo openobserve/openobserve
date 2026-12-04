@@ -22,6 +22,7 @@ import { setRuntimeHandle } from "@/composables/assistant/runtimeHandle";
 import { queryClient } from "@/composables/query/queryClient";
 import { copyConfirm } from "@/lib/feedback/Toast/copyConfirm";
 import { chatSharesQuery } from "@/services/ai_chat_share.queries";
+import assistant from "@/services/assistant";
 import { raw } from "@/types/i18n";
 
 import { fakeAssistant } from "../__tests__/fakeAssistant";
@@ -302,6 +303,14 @@ describe("AssistantMessageActions", () => {
         template: '<div role="menuitem" @click="$emit(\'select\')"><slot /></div>',
       },
     };
+    let sent: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      sent = vi.spyOn(assistant, "answerFeedback").mockResolvedValue({ stored: true });
+      toast.mockReset();
+    });
+    afterEach(() => sent.mockRestore());
+    const feedbackTracked = () =>
+      track.mock.calls.filter(([name]) => name === "ai_answer_feedback");
     const mountRated = (props: Record<string, unknown> = {}) =>
       mount(AssistantMessageActions, {
         props: {
@@ -337,13 +346,15 @@ describe("AssistantMessageActions", () => {
       expect(ids(mountRated({ rateable: false })).at(-1)).toBe("assistant-msg-share-link");
     });
 
-    it("records a thumbs up once, through analytics only, and shows it pressed", async () => {
+    it("sends a thumbs up once to the feedback API with its chat and turn, then tracks it", async () => {
+      // The page keeps votes by chat and turn, so each case rates its own turn.
       const wrapper = mountRated({
+        turnId: "t-up",
         message: {
           ...answer,
           contentBlocks: [
             ...answer.contentBlocks!,
-            { type: "footer", footer: { traceId: "tr-1" } },
+            { type: "footer", footer: { traceId: "tr-1", serverTurnId: "srv-1" } },
           ],
         },
       });
@@ -351,14 +362,57 @@ describe("AssistantMessageActions", () => {
       expect(up.attributes("aria-label")).toBe("Helpful");
       expect(up.attributes("aria-pressed")).toBe("false");
       await up.trigger("click");
+      expect(up.attributes("aria-pressed")).toBe("true");
+      await flushPromises();
+      expect(sent).toHaveBeenCalledWith(expect.any(String), {
+        rating: "up",
+        feedback_type: "thumbs_up",
+        turn_id: "srv-1",
+        session_id: fake.current.sid,
+        trace_id: "tr-1",
+      });
       expect(track).toHaveBeenCalledWith(
         "ai_answer_feedback",
         { vote: "up" },
-        { sid: fake.current.sid, turnId: "t1", traceId: "tr-1" },
+        { sid: fake.current.sid, turnId: "t-up", traceId: "tr-1" },
       );
-      expect(up.attributes("aria-pressed")).toBe("true");
       await up.trigger("click");
-      expect(track.mock.calls.filter(([name]) => name === "ai_answer_feedback")).toHaveLength(1);
+      await flushPromises();
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(feedbackTracked()).toHaveLength(1);
+      expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+    });
+
+    it("takes a vote back and says so when the server did not take it", async () => {
+      sent.mockRejectedValue(Object.assign(new Error("down"), { response: { status: 502 } }));
+      const wrapper = mountRated({ turnId: "t-fail" });
+      const up = wrapper.get('[data-test="assistant-msg-helpful"]');
+      await up.trigger("click");
+      await flushPromises();
+      expect(up.attributes("aria-pressed")).toBe("false");
+      expect(toast).toHaveBeenCalledWith({
+        variant: "error",
+        message: "Couldn't save your feedback. Try again.",
+      });
+      expect(feedbackTracked()).toHaveLength(0);
+    });
+
+    it("shows the vote a reopened chat carries, with the reason picked", () => {
+      const stored = (turnId: string, feedback: ChatMessage["feedback"]) =>
+        mountRated({ turnId, message: { ...answer, feedback } });
+      const down = stored("t-down", { rating: "down", comment: "too_slow" });
+      expect(down.get('[data-test="assistant-msg-not-helpful"]').attributes("aria-label")).toBe(
+        "Not helpful: Too slow",
+      );
+      expect(down.get('[data-test="assistant-msg-helpful"]').attributes("aria-pressed")).toBe(
+        "false",
+      );
+      const up = stored("t-stored-up", { rating: "up" });
+      expect(up.get('[data-test="assistant-msg-helpful"]').attributes("aria-pressed")).toBe("true");
+      const unexplained = stored("t-plain", { rating: "down" });
+      expect(
+        unexplained.get('[data-test="assistant-msg-not-helpful"]').attributes("aria-label"),
+      ).toBe("Not helpful");
     });
 
     it("asks what went wrong on thumbs down and records the reason picked", async () => {
@@ -376,6 +430,14 @@ describe("AssistantMessageActions", () => {
       ]);
       await wrapper.get('[data-test="assistant-msg-helpful"]').trigger("click");
       await wrapper.get('[data-test="assistant-msg-not-helpful-wrong_query"]').trigger("click");
+      await flushPromises();
+      expect(sent).toHaveBeenLastCalledWith(expect.any(String), {
+        rating: "down",
+        feedback_type: "thumbs_down",
+        comment: "wrong_query",
+        turn_id: "t1",
+        session_id: fake.current.sid,
+      });
       expect(track).toHaveBeenLastCalledWith(
         "ai_answer_feedback",
         { vote: "down", reason: "wrong_query" },

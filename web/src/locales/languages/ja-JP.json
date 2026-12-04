@@ -37746,6 +37746,7 @@
       "notHelpful": "役に立たなかった",
       "notHelpfulBecause": "役に立たなかった: {reason}",
       "whatWentWrong": "何が問題でしたか?",
+      "feedbackFailed": "フィードバックを保存できませんでした。もう一度お試しください。",
       "feedbackReason": {
         "wrongData": "データが間違っている",
         "wrongQuery": "クエリが間違っている",

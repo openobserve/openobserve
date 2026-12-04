@@ -37744,6 +37744,7 @@
       "notHelpful": "ไม่มีประโยชน์",
       "notHelpfulBecause": "ไม่มีประโยชน์: {reason}",
       "whatWentWrong": "เกิดปัญหาอะไร?",
+      "feedbackFailed": "ไม่สามารถบันทึกความคิดเห็นของคุณได้ ลองอีกครั้ง",
       "feedbackReason": {
         "wrongData": "ข้อมูลผิด",
         "wrongQuery": "คิวรีผิด",

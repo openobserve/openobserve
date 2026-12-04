@@ -457,7 +457,7 @@ export interface AiEventProps {
   ai_fork: { result: "ok" | "unavailable" | "failed" };
   /** `stop` is the reader's Pause or Stop, never the end of the text. */
   ai_answer_link: { result: "copied" | "failed" };
-  /** A thumbs vote on one answer; there is no feedback API, so this event is the only record. */
+  /** A thumbs vote on one answer, tracked once `/ai/feedback` accepted it. */
   ai_answer_feedback: { vote: "up" } | { vote: "down"; reason: AnswerFeedbackReason };
   /** `status` is the HTTP status of a refused branch (409 while the answer still runs). */
   ai_branch: { result: "created" | "failed"; status?: number };

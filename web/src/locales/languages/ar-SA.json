@@ -37746,6 +37746,7 @@
       "notHelpful": "غير مفيد",
       "notHelpfulBecause": "غير مفيد: {reason}",
       "whatWentWrong": "ما الخطأ؟",
+      "feedbackFailed": "تعذّر حفظ ملاحظاتك. حاول مرة أخرى.",
       "feedbackReason": {
         "wrongData": "بيانات خاطئة",
         "wrongQuery": "استعلام خاطئ",

@@ -129,6 +129,9 @@ import type { I18nKey, I18nText } from "@/types/i18n";
 
 type AnswerVote = { vote: "up" } | { vote: "down"; reason: AnswerFeedbackReason };
 
+/** A down vote read back from the chat names no reason when it was cast without one. */
+type ShownVote = { vote: "up" } | { vote: "down"; reason: AnswerFeedbackReason | null };
+
 export interface AssistantMessageActionsProps {
   sid: string;
   message: ChatMessage;
@@ -168,7 +171,7 @@ const REASON_KEYS = {
   other: "assistant.message.feedbackReason.other",
 } as const satisfies Record<AnswerFeedbackReason, I18nKey>;
 
-// No feedback API stores a vote, so it lasts as long as the page and its only record is analytics.
+// Votes cast on this page; a reopened chat reads its stored votes from the answer instead.
 const votes = reactive(new Map<string, AnswerVote>());
 
 // A narrow window with a mouse keeps the bubble's buttons small; only touch needs the larger target.
@@ -177,6 +180,7 @@ const PROMPT_BUTTON =
 </script>
 
 <script setup lang="ts">
+import { useMutation } from "@tanstack/vue-query";
 import { computed, inject, onBeforeUnmount, ref, toRaw } from "vue";
 
 import AssistantIconButton from "@/components/ai-assistant/common/AssistantIconButton.vue";
@@ -205,6 +209,7 @@ import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import type { ShareView } from "@/services/ai_chat_share";
 import { chatSharesQuery } from "@/services/ai_chat_share.queries";
+import { answerFeedbackMutation } from "@/services/assistant.queries";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
@@ -233,6 +238,7 @@ const turnLock = useTurnLock(() => props.sid);
 const view = useAssistantSession(() => props.sid);
 const org = () => view.session.value?.org ?? "";
 const branching = useBranchChat(org);
+const feedback = useMutation(() => answerFeedbackMutation(org()));
 
 // A role that cannot chat reads its chats only, so nothing here may start a turn.
 const asks = computed(() => capability.value.gate !== "no_permission");
@@ -254,9 +260,9 @@ const copyName = computed(() =>
 
 // Each version of an answer is its own answer to rate.
 const voteKey = computed(() => `${props.sid}:${props.turnId}:${props.version?.current ?? 1}`);
-const vote = computed(() => votes.get(voteKey.value) ?? null);
+const vote = computed<ShownVote | null>(() => votes.get(voteKey.value) ?? storedVote());
 const notHelpfulLabel = computed(() =>
-  vote.value?.vote === "down"
+  vote.value?.vote === "down" && vote.value.reason
     ? t("assistant.message.notHelpfulBecause", { reason: t(REASON_KEYS[vote.value.reason]) })
     : t("assistant.message.notHelpful"),
 );
@@ -332,17 +338,42 @@ function branch(): void {
   });
 }
 
+function storedVote(): ShownVote | null {
+  const stored = props.message.feedback;
+  if (stored?.rating === "up") return { vote: "up" };
+  if (stored?.rating !== "down") return null;
+  const reason = FEEDBACK_REASONS.find((known) => known === stored.comment) ?? null;
+  return { vote: "down", reason };
+}
+
 // Only a changed vote is sent, so a second click on the same thumb or reason records nothing twice.
-function record(next: AnswerVote): void {
+async function record(next: AnswerVote): Promise<void> {
   if (!props.turnId) return;
-  const reasonOf = (entry: AnswerVote | null) => (entry?.vote === "down" ? entry.reason : null);
+  const reasonOf = (entry: ShownVote | null) => (entry?.vote === "down" ? entry.reason : null);
   if (vote.value?.vote === next.vote && reasonOf(vote.value) === reasonOf(next)) return;
-  votes.set(voteKey.value, next);
-  trackAssistant("ai_answer_feedback", next, {
-    sid: props.sid,
-    turnId: props.turnId,
-    traceId: footerOf(props.message)?.traceId,
-  });
+  const key = voteKey.value;
+  const before = toRaw(votes.get(key));
+  votes.set(key, next);
+  const footer = footerOf(props.message);
+  const traceId = footer?.traceId;
+  try {
+    await feedback.mutateAsync({
+      rating: next.vote,
+      feedback_type: next.vote === "up" ? "thumbs_up" : "thumbs_down",
+      ...(next.vote === "down" && { comment: next.reason }),
+      // The answer's own server id names the version shown, as Share link and Branch do.
+      turn_id: footer?.serverTurnId ?? props.turnId,
+      session_id: props.sid,
+      ...(traceId && { trace_id: traceId }),
+    });
+    trackAssistant("ai_answer_feedback", next, { sid: props.sid, turnId: props.turnId, traceId });
+  } catch {
+    // A later vote that replaced this one keeps its own state.
+    if (toRaw(votes.get(key)) !== next) return;
+    if (before) votes.set(key, before);
+    else votes.delete(key);
+    toast({ variant: "error", message: t("assistant.message.feedbackFailed") });
+  }
 }
 
 // The edit is captioned with its message's 1-based place among this chat's prompts.

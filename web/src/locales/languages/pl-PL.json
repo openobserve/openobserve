@@ -37746,6 +37746,7 @@
       "notHelpful": "Niepomocne",
       "notHelpfulBecause": "Niepomocne: {reason}",
       "whatWentWrong": "Co poszło nie tak?",
+      "feedbackFailed": "Nie udało się zapisać opinii. Spróbuj ponownie.",
       "feedbackReason": {
         "wrongData": "Błędne dane",
         "wrongQuery": "Błędne zapytanie",
