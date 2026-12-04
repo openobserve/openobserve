@@ -35666,6 +35666,7 @@
     "offline": "Нет сети. Недавние посещения доступны.",
     "sourceUnavailable": "Этот тип ресурсов недоступен",
     "emptyHelp": "Введите имя или ID ресурса",
+    "askAutobot": "Спросить @:{'brand.autobot'}: {question}",
     "globalShortcut": "Открыть глобальный поиск",
     "trigger": "Поиск или переход…",
     "allTypes": "Все",

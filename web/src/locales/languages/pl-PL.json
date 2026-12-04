@@ -35666,6 +35666,7 @@
     "offline": "Tryb offline. Ostatnie wizyty są nadal dostępne.",
     "sourceUnavailable": "Ten typ zasobu jest niedostępny",
     "emptyHelp": "Wpisz nazwę lub identyfikator",
+    "askAutobot": "Zapytaj @:{'brand.autobot'}: {question}",
     "globalShortcut": "Otwórz wyszukiwanie globalne",
     "trigger": "Szukaj lub przejdź do…",
     "allTypes": "Wszystkie",

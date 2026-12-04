@@ -35666,6 +35666,7 @@
     "offline": "オフラインです。最近のアクセスは表示できます。",
     "sourceUnavailable": "この種類は現在利用できません",
     "emptyHelp": "名前または ID でリソースを検索",
+    "askAutobot": "@:{'brand.autobot'} に質問: {question}",
     "globalShortcut": "グローバル検索を開く",
     "trigger": "検索またはジャンプ…",
     "allTypes": "すべて",

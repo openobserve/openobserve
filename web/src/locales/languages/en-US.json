@@ -35666,6 +35666,7 @@
     "offline": "You are offline. Recent visits are still available.",
     "sourceUnavailable": "This resource type is currently unavailable",
     "emptyHelp": "Enter a name or ID to search resources",
+    "askAutobot": "Ask @:{'brand.autobot'}: {question}",
     "globalShortcut": "Open global search",
     "trigger": "Search or jump to…",
     "allTypes": "All",

@@ -35666,6 +35666,7 @@
     "offline": "Sem ligação. As visitas recentes continuam disponíveis.",
     "sourceUnavailable": "Este tipo de recurso está indisponível",
     "emptyHelp": "Introduza um nome ou ID para pesquisar",
+    "askAutobot": "Perguntar ao @:{'brand.autobot'}: {question}",
     "globalShortcut": "Abrir pesquisa global",
     "trigger": "Pesquisar ou ir para…",
     "allTypes": "Todos",

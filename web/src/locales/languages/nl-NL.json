@@ -35666,6 +35666,7 @@
     "offline": "Offline. Recente bezoeken blijven beschikbaar.",
     "sourceUnavailable": "Dit brontype is niet beschikbaar",
     "emptyHelp": "Voer een naam of ID in",
+    "askAutobot": "Vraag @:{'brand.autobot'}: {question}",
     "globalShortcut": "Globaal zoeken openen",
     "trigger": "Zoeken of ga naar…",
     "allTypes": "Alle",

@@ -35661,6 +35661,7 @@
     "offline": "目前離線，仍可查看最近瀏覽。",
     "sourceUnavailable": "此資源類型目前無法使用",
     "emptyHelp": "輸入名稱或 ID 搜尋資源",
+    "askAutobot": "詢問 @:{'brand.autobot'}：{question}",
     "globalShortcut": "開啟全域搜尋",
     "trigger": "搜尋或跳至…",
     "allTypes": "全部",
