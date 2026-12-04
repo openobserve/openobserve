@@ -125,6 +125,35 @@ pub fn routed_path(uri_path: &str) -> &str {
     uri_path.strip_prefix('/').unwrap_or(uri_path)
 }
 
+/// `{org}/mcp` itself, the one route an MCP token reaches without a loopback marker.
+pub fn is_mcp_endpoint(path: &str) -> bool {
+    let mut columns = path.trim_end_matches('/').split('/');
+    matches!(
+        (columns.next(), columns.next(), columns.next()),
+        (Some(org), Some("mcp"), None) if !org.is_empty()
+    )
+}
+
+/// Whether the `Authorization` header is the credential the auth layer checked as `checked`;
+/// MCP sends it again on each tool's loopback call. No header sends nothing again.
+pub fn header_is_checked(headers: &HeaderMap, checked: &str) -> bool {
+    let Some(sent) = headers.get("Authorization").and_then(|v| v.to_str().ok()) else {
+        return true;
+    };
+    if sent == checked {
+        return true;
+    }
+    // A session reference is checked as its resolved form; the loopback resolves it again.
+    let session = sent.strip_prefix("session ").or_else(|| {
+        sent.strip_prefix("Bearer ")?
+            .strip_prefix(NATIVE_SESSION_BEARER_PREFIX)
+    });
+    let resolved = checked
+        .strip_prefix(SESSION_AUTH_MARKER)
+        .and_then(|rest| rest.split_once("::"));
+    matches!((session, resolved), (Some(sent), Some((id, _))) if sent == id)
+}
+
 /// Resolves the effective permission method for write requests (PUT/DELETE/PATCH).
 ///
 /// Certain endpoints use HTTP methods that don't map 1:1 to their required
@@ -408,6 +437,11 @@ where
         if common::meta::ingestion_routes::is_opamp(path) {
             return opamp_extractor(&parts.headers, &method, &org_id, &folder);
         }
+        if is_mcp_endpoint(path) && crate::mcp_oauth::o2_oauth_on() {
+            let resolved =
+                rp::resolve_permission_without_folder(&path_columns, &method, &org_id, "", None);
+            return mcp_extractor(&parts.headers, resolved).await;
+        }
 
         // Only a matched ingestion route takes the stream-level bypass, never a look-alike path.
         let route = parts
@@ -623,6 +657,54 @@ fn opamp_extractor(
     })
 }
 
+/// §8: on `/{org}/mcp` with MCP OAuth on, only an `Authorization` header counts: Basic, any
+/// bearer, or the assistant's forwarded native session. Cookies and session forms never do.
+#[cfg(feature = "enterprise")]
+async fn mcp_extractor(
+    headers: &HeaderMap,
+    resolved: Option<o2_openfga::meta::route_permissions::ResolvedRoute>,
+) -> Result<AuthExtractor, AuthExtractorRejection> {
+    let header = headers.get("Authorization").and_then(|v| v.to_str().ok());
+    // A browser never attaches this header on its own, so it is no cross-site credential.
+    let auth = match header {
+        Some(v) if v.starts_with("Bearer ") => match forwarded_native_session(v).await {
+            Some(resolved) => Some(resolved).filter(|resolved| !resolved.is_empty()),
+            None => Some(v.to_owned()),
+        },
+        Some(v) if v.starts_with("Basic ") => Some(v.to_owned()),
+        _ => None,
+    };
+    let (Some(auth), Some(resolved)) = (auth, resolved) else {
+        return Err(AuthExtractorRejection::unauthorized("Unauthorized Access"));
+    };
+    Ok(AuthExtractor {
+        auth,
+        method: resolved.method,
+        o2_type: resolved.o2_type,
+        org_id: resolved.org_id,
+        bypass_check: resolved.bypass_check,
+        parent_id: resolved.parent_id,
+        use_all_org: resolved.use_all_org,
+        use_self_context: resolved.use_self_context,
+        use_self_parent: resolved.use_self_parent,
+        feature: resolved.feature,
+    })
+}
+
+/// What a forwarded `Bearer o2sess_<id>` resolves to: its native session, or empty for a Dex,
+/// assumed or ended one; `None` for any other credential.
+async fn forwarded_native_session(auth_str: &str) -> Option<String> {
+    let session_key = auth_str
+        .strip_prefix("Bearer ")?
+        .strip_prefix(NATIVE_SESSION_BEARER_PREFIX)?;
+    let resolved = resolve_session(session_key).await;
+    Some(if native_session(&resolved).is_some() {
+        resolved
+    } else {
+        String::new()
+    })
+}
+
 fn auth_tokens_access_token(cookie: &str) -> String {
     let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
     let auth_tokens: AuthTokens =
@@ -681,17 +763,8 @@ pub async fn extract_auth_str_from_headers(headers: &HeaderMap) -> String {
         };
         if let Some(session_key) = auth_str.strip_prefix("session ") {
             resolve_session(session_key).await
-        } else if let Some(session_key) = auth_str
-            .strip_prefix("Bearer ")
-            .and_then(|token| token.strip_prefix(NATIVE_SESSION_BEARER_PREFIX))
-        {
-            // The forwarded bearer stands for a native session only, never a Dex or assumed one.
-            let resolved = resolve_session(session_key).await;
-            if native_session(&resolved).is_some() {
-                resolved
-            } else {
-                String::new()
-            }
+        } else if let Some(resolved) = forwarded_native_session(auth_str).await {
+            resolved
         } else {
             reject_forged_session_marker(auth_str.to_owned())
         }
@@ -1438,6 +1511,83 @@ mod tests {
     #[cfg(feature = "enterprise")]
     fn basic(credentials: &str) -> String {
         format!("Basic {}", config::utils::base64::encode(credentials))
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn mcp_extractor_takes_the_authorization_header_only() {
+        use o2_openfga::meta::route_permissions::resolve_permission_without_folder;
+
+        let row =
+            || resolve_permission_without_folder(&["default", "mcp"], "POST", "default", "", None);
+        let tokens =
+            r#"{"access_token":"Bearer eyJhbGciOiJSUzI1NiJ9.e30.c2ln","refresh_token":""}"#;
+        let cookie = format!("auth_tokens={}", config::utils::base64::encode(tokens));
+        let service_account = basic("sa@example.com:token");
+        let live = config::utils::time::now_micros() + 3_600_000_000;
+        for (id, token) in [
+            ("mcp-native", "Native mcp@example.com"),
+            ("mcp-dex", "eyJdex.jwt.sig"),
+        ] {
+            crate::db::session::cache_session(id, token, live, config::utils::time::now_micros());
+        }
+        let assistant = "Session::mcp-native::Native mcp@example.com";
+        for (name, value, accepted) in [
+            (
+                "authorization",
+                "Bearer o2dt.e30.bWFj",
+                Some("Bearer o2dt.e30.bWFj"),
+            ),
+            (
+                "authorization",
+                service_account.as_str(),
+                Some(service_account.as_str()),
+            ),
+            (
+                "authorization",
+                "Bearer eyJhbGciOiJSUzI1NiJ9.e30.c2ln",
+                Some("Bearer eyJhbGciOiJSUzI1NiJ9.e30.c2ln"),
+            ),
+            ("authorization", "Bearer o2sess_mcp-native", Some(assistant)),
+            ("authorization", "Bearer o2sess_mcp-dex", None),
+            ("authorization", "Bearer o2sess_abc", None),
+            ("authorization", "session mcp-native", None),
+            ("authorization", "Session::s1::Basic eDp5", None),
+            ("cookie", cookie.as_str(), None),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, value.parse().unwrap());
+            match mcp_extractor(&headers, row()).await {
+                Ok(auth) => {
+                    assert_eq!(Some(auth.auth.as_str()), accepted, "{name}: {value}");
+                    assert_eq!(auth.method, "LIST", "{value}");
+                    assert!(!auth.bypass_check, "{value}");
+                    assert!(header_is_checked(&headers, &auth.auth), "{value}");
+                }
+                Err(_) => assert!(accepted.is_none(), "{name}: {value} must pass"),
+            }
+        }
+        // The header MCP resends on its tool calls must be the credential the auth layer checked.
+        for (sent, checked, same) in [
+            (None, "Bearer o2dt.A", true),
+            (Some("Bearer o2dt.V"), "Bearer o2dt.A", false),
+            (Some("Bearer o2sess_mcp-native"), assistant, true),
+            (Some("Bearer o2sess_other"), assistant, false),
+            (Some("session mcp-native"), assistant, true),
+            (Some("Basic eDp5"), assistant, false),
+        ] {
+            let mut headers = HeaderMap::new();
+            if let Some(sent) = sent {
+                headers.insert("authorization", sent.parse().unwrap());
+            }
+            assert_eq!(
+                header_is_checked(&headers, checked),
+                same,
+                "{sent:?} {checked}"
+            );
+        }
+        assert!(is_mcp_endpoint("default/mcp") && !is_mcp_endpoint("default/mcp/x"));
+        assert!(!is_mcp_endpoint("/mcp") && !is_mcp_endpoint("default/streams"));
     }
 
     #[cfg(feature = "enterprise")]

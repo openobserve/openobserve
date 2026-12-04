@@ -78,14 +78,47 @@ fn user_lookup_org<'a>(path_columns: &[&'a str]) -> &'a str {
     }
 }
 
-/// Foreign-`aud` MCP tokens pass only on /{org}/mcp or our own loopback calls.
+/// Foreign-`aud` MCP tokens pass only on /{org}/mcp or a loopback call MCP signed for this
+/// org, method, path and credential; `now` is Unix seconds.
 #[cfg(any(feature = "enterprise", test))]
-fn relaxes_audience_check(path_columns: &[&str], mcp_marker: Option<&[u8]>) -> bool {
-    let is_mcp_endpoint = path_columns.len() == 2 && path_columns[1] == "mcp";
-    is_mcp_endpoint
-        || mcp_marker.is_some_and(|v| {
-            config::utils::str::constant_time_eq(v, config::cluster::MCP_LOOPBACK_SECRET.as_bytes())
+fn relaxes_audience_check(
+    path_columns: &[&str],
+    method: &str,
+    mcp_marker: Option<&str>,
+    credential: &str,
+    now: i64,
+) -> bool {
+    let path = path_columns.join("/");
+    let org = openobserve_core::auth::org_from_path(path_columns);
+    mcp_endpoint_columns(path_columns)
+        || mcp_marker.is_some_and(|marker| {
+            config::utils::mcp_marker::verify(marker, org, method, &path, credential, now).is_some()
         })
+}
+
+/// The `/{org}/mcp` shape the audience relaxation accepts, so the PUT bar covers the same paths.
+#[cfg(any(feature = "enterprise", test))]
+fn mcp_endpoint_columns(path_columns: &[&str]) -> bool {
+    path_columns.len() == 2 && path_columns[1] == "mcp"
+}
+
+/// A token Dex issued to another client needs `PUT` on GET and POST /{org}/mcp, which both run
+/// JSON-RPC, so `LIST` opens read tools only to O2's own sessions; loopback keeps its own row.
+#[cfg(any(feature = "enterprise", test))]
+fn dex_permission<'a>(
+    path_columns: &[&str],
+    method: &str,
+    row_permission: &'a str,
+    foreign: bool,
+) -> &'a str {
+    let runs_rpc = ["GET", "POST"]
+        .iter()
+        .any(|m| m.eq_ignore_ascii_case(method));
+    if foreign && runs_rpc && mcp_endpoint_columns(path_columns) {
+        "PUT"
+    } else {
+        row_permission
+    }
 }
 
 /// Resolves a verified Dex identity to the O2 user it acts as, then checks its permissions.
@@ -209,6 +242,7 @@ async fn authorize_dex_identity(
                 user_role: None,
                 is_internal_user: false,
                 token_name: None,
+                mcp: None,
                 delegation: None,
             })
         }
@@ -231,6 +265,7 @@ async fn authorize_dex_identity(
                     user_role: Some(user_role),
                     is_internal_user: !is_external,
                     token_name: None,
+                    mcp: None,
                     delegation: None,
                 })
             } else {
@@ -249,6 +284,16 @@ pub async fn token_validator(
     req_data: &RequestData,
     auth_info: &AuthExtractor,
 ) -> Result<AuthValidationResult, AuthError> {
+    let oauth_on = openobserve_core::mcp_oauth::o2_oauth_on();
+    token_validator_with(req_data, auth_info, oauth_on).await
+}
+
+#[cfg(feature = "enterprise")]
+async fn token_validator_with(
+    req_data: &RequestData,
+    auth_info: &AuthExtractor,
+    oauth_on: bool,
+) -> Result<AuthValidationResult, AuthError> {
     let token = auth_info
         .auth
         .strip_prefix("Bearer")
@@ -257,8 +302,22 @@ pub async fn token_validator(
     let exchange_connector = &get_dex_config().token_exchange_connector_id;
     let path = openobserve_core::auth::routed_path(req_data.uri.path());
     let path_columns = path.split('/').collect::<Vec<&str>>();
-    let mcp_marker = req_data.headers.get("x-o2-mcp").map(|v| v.as_bytes());
-    let purpose = if relaxes_audience_check(&path_columns, mcp_marker) {
+    let mcp_marker = req_data
+        .headers
+        .get(config::utils::mcp_marker::HEADER)
+        .and_then(|v| v.to_str().ok());
+    let credential = req_data
+        .headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let now = config::utils::time::now_micros() / 1_000_000;
+    let method = req_data.method.as_str();
+    // With MCP OAuth on, MCP clients hold O2's own tokens, so a Dex token must be issued to O2:
+    // an MCP server accepts only tokens meant for itself.
+    let purpose = if !oauth_on
+        && relaxes_audience_check(&path_columns, method, mcp_marker, credential, now)
+    {
         jwt::TokenPurpose::McpRequest { exchange_connector }
     } else {
         jwt::TokenPurpose::Request { exchange_connector }
@@ -268,7 +327,15 @@ pub async fn token_validator(
             let claim = |name| data.as_ref().and_then(|data| data.claims.get(name));
             let sub = claim("sub").and_then(serde_json::Value::as_str);
             let iat = claim("iat").and_then(serde_json::Value::as_i64);
-            authorize_dex_identity(req_data, auth_info, &res.user_email, sub, iat, token).await
+            let foreign = matches!(purpose, jwt::TokenPurpose::McpRequest { .. })
+                && mcp_endpoint_columns(&path_columns)
+                && !jwt::issued_to_o2(token, exchange_connector).await;
+            let permission = dex_permission(&path_columns, method, &auth_info.method, foreign);
+            let auth_info = AuthExtractor {
+                method: permission.to_string(),
+                ..auth_info.clone()
+            };
+            authorize_dex_identity(req_data, &auth_info, &res.user_email, sub, iat, token).await
         }
         Ok(_) => Err(AuthError::Unauthorized("Unauthorized Access".to_string())),
         Err(err) => {
@@ -376,22 +443,80 @@ mod tests {
 
     #[test]
     fn only_mcp_and_its_loopback_calls_relax_the_audience_check() {
-        let secret = config::cluster::MCP_LOOPBACK_SECRET.as_bytes();
-        let same_length = vec![b'0'; secret.len()];
-        for (path, marker, want) in [
-            (&["default", "mcp"][..], None, true),
-            (&["default", "mcp", "_json"], None, false),
-            (&["default", "mcp", "x"], None, false),
-            (&["default", "_search"], None, false),
-            (&["default", "_search"], Some(secret), true),
-            (&["default", "_search"], Some(&b"true"[..]), false),
-            (&["default", "_search"], Some(b""), false),
-            (&["default", "_search"], Some(&same_length[..]), false),
+        use config::utils::mcp_marker::sign;
+
+        let now = 1_000;
+        let cred = "Bearer dex.a";
+        let signed = sign("default", "SearchSQL", "POST", "default/_search", cred, now);
+        let other_org = sign("acme", "SearchSQL", "POST", "acme/_search", cred, now);
+        let other_cred = sign("default", "SearchSQL", "POST", "default/_search", "x", now);
+        let plain_secret = config::cluster::MCP_LOOPBACK_SECRET.as_str();
+        for (path, method, marker, at, want) in [
+            (&["default", "mcp"][..], "POST", None, now, true),
+            (&["default", "mcp", "_json"], "POST", None, now, false),
+            (&["default", "mcp", "x"], "POST", None, now, false),
+            (&["default", "_search"], "POST", None, now, false),
+            (
+                &["default", "_search"],
+                "POST",
+                Some(signed.as_str()),
+                now,
+                true,
+            ),
+            (&["default", "_search"], "GET", Some(&signed), now, false),
+            (
+                &["default", "_search"],
+                "POST",
+                Some(&signed),
+                now + 31,
+                false,
+            ),
+            (
+                &["default", "_search"],
+                "POST",
+                Some(&other_org),
+                now,
+                false,
+            ),
+            (
+                &["default", "_search"],
+                "POST",
+                Some(plain_secret),
+                now,
+                false,
+            ),
+            (&["default", "_search"], "POST", Some("true"), now, false),
+            (&["default", "_search"], "POST", Some(""), now, false),
+            (
+                &["default", "_search"],
+                "POST",
+                Some(&other_cred),
+                now,
+                false,
+            ),
         ] {
             assert_eq!(
-                relaxes_audience_check(path, marker),
+                relaxes_audience_check(path, method, marker, cred, at),
                 want,
-                "{path:?} {marker:?}"
+                "{path:?} {method} {marker:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_foreign_client_token_keeps_put_on_the_mcp_endpoint() {
+        for (path, method, row, foreign, want) in [
+            (&["default", "mcp"][..], "POST", "LIST", true, "PUT"),
+            (&["default", "mcp"], "POST", "LIST", false, "LIST"),
+            (&["default", "mcp"], "GET", "LIST", true, "PUT"),
+            (&["default", "mcp"], "GET", "LIST", false, "LIST"),
+            (&["default", "mcp"], "DELETE", "DELETE", true, "DELETE"),
+            (&["default", "_search"], "POST", "GET", true, "GET"),
+        ] {
+            assert_eq!(
+                dex_permission(path, method, row, foreign),
+                want,
+                "{path:?} {method} foreign {foreign}"
             );
         }
     }
@@ -437,13 +562,23 @@ mod tests {
         let sub = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, proto);
         for (email, user_type, is_root, allowed) in [
             (
-                format!("native-{run}@x.io"),
+                format!("native-{run}@x.example"),
                 UserType::Internal,
                 false,
                 false,
             ),
-            (format!("root-{run}@x.io"), UserType::Internal, true, false),
-            (format!("sso-{run}@x.io"), UserType::External, false, true),
+            (
+                format!("root-{run}@x.example"),
+                UserType::Internal,
+                true,
+                false,
+            ),
+            (
+                format!("sso-{run}@x.example"),
+                UserType::External,
+                false,
+                true,
+            ),
         ] {
             let record = UserRecord {
                 email: email.clone(),
@@ -512,31 +647,36 @@ mod tests {
                     "exp": now + 3600,
                 }))
             };
-            // An org route resolves the user; declining an invite runs without one. A token issued
-            // to another Dex client passes only on /mcp and MCP's loopback calls.
-            for (uri, method, aud, loopback) in [
-                (
-                    format!("/{org}/streams"),
-                    "GET",
-                    dex.client_id.as_str(),
-                    false,
-                ),
-                (
-                    "/invites/inv-1".to_string(),
-                    "DELETE",
-                    &dex.client_id,
-                    false,
-                ),
-                (format!("/{org}/streams"), "GET", "mcp-client", false),
-                (format!("/{org}/mcp"), "POST", "mcp-client", false),
-                (format!("/{org}/streams"), "GET", "mcp-client", true),
+            // An org route resolves the user; an invite decline runs without one. Another client's
+            // token passes only on /mcp and MCP's loopback calls, and only while MCP OAuth is off.
+            let (o2, other) = (dex.client_id.as_str(), "mcp-client");
+            let (mcp, streams) = (format!("/{org}/mcp"), format!("/{org}/streams"));
+            for (uri, method, aud, loopback, oauth_on) in [
+                (streams.clone(), "GET", o2, false, false),
+                ("/invites/inv-1".to_string(), "DELETE", o2, false, false),
+                (streams.clone(), "GET", other, false, false),
+                (mcp.clone(), "POST", other, false, false),
+                (streams.clone(), "GET", other, true, false),
+                (mcp.clone(), "POST", other, false, true),
+                (mcp.clone(), "POST", o2, false, true),
             ] {
-                let relaxed = uri.ends_with("/mcp") || loopback;
+                let relaxed = !oauth_on && (uri.ends_with("/mcp") || loopback);
                 let allowed = allowed && (aud == dex.client_id || relaxed);
                 let mut headers = HeaderMap::new();
+                let bearer = format!("Bearer {}", token(aud));
                 if loopback {
-                    let secret = config::cluster::MCP_LOOPBACK_SECRET.as_str();
-                    headers.insert("x-o2-mcp", secret.parse().unwrap());
+                    let path = uri.trim_start_matches('/');
+                    let now = chrono::Utc::now().timestamp();
+                    let marker = config::utils::mcp_marker::sign(
+                        org,
+                        "StreamList",
+                        method,
+                        path,
+                        &bearer,
+                        now,
+                    );
+                    headers.insert("x-o2-mcp", marker.parse().unwrap());
+                    headers.insert("authorization", bearer.parse().unwrap());
                 }
                 let req_data = RequestData {
                     uri: uri.parse().unwrap(),
@@ -547,8 +687,8 @@ mod tests {
                 let mut auth_info =
                     AuthExtractor::bypass(format!("Bearer {}", token(aud)), String::new());
                 auth_info.method = method.to_string();
-                match token_validator(&req_data, &auth_info).await {
-                    Ok(_) => assert!(allowed, "{email} {uri} must be refused"),
+                match token_validator_with(&req_data, &auth_info, oauth_on).await {
+                    Ok(_) => assert!(allowed, "{email} {uri} {aud} must be refused"),
                     // One body for every refusal, so it never tells which check refused.
                     Err(AuthError::Unauthorized(body)) => {
                         assert!(!allowed, "{email} {uri} must pass");
@@ -595,7 +735,7 @@ mod tests {
             },
         );
         let org = "sso-recreated";
-        let email = format!("recreated-{}@x.io", config::utils::time::now_micros());
+        let email = format!("recreated-{}@x.example", config::utils::time::now_micros());
         let user = |is_external| DBUser {
             email: email.clone(),
             password: String::new(),

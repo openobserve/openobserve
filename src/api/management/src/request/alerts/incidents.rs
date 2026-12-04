@@ -209,7 +209,7 @@ pub async fn create_incident(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List all incidents", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List all incidents", "category": "alerts"}))
     )
 )]
 pub async fn list_incidents(
@@ -266,7 +266,7 @@ pub async fn list_incidents(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get an incident's details", "category": "alerts", "pinned": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get an incident's details", "category": "alerts", "pinned": true}))
     )
 )]
 pub async fn get_incident(
@@ -319,7 +319,7 @@ pub async fn get_incident(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update an incident's title or severity. Status changes (resolve, acknowledge, reopen) are NOT supported via this tool — they must be performed by a human in the UI.", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update an incident's title or severity. Status changes (resolve, acknowledge, reopen) are NOT supported via this tool — they must be performed by a human in the UI.", "category": "alerts"}))
     )
 )]
 pub async fn update_incident(
@@ -534,7 +534,7 @@ pub async fn get_external_alert_payload(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get incident statistics", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get incident statistics", "category": "alerts"}))
     )
 )]
 pub async fn get_incident_stats(Path(org_id): Path<String>) -> Response {
@@ -1064,7 +1064,7 @@ pub async fn cancel_incident_rca(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "description": "List past incident RCA runs", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List past incident RCA runs", "category": "alerts"}))
     )
 )]
 pub async fn list_incident_rca_runs(
@@ -2171,7 +2171,7 @@ pub async fn trigger_incident_rca(_path: Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List all incidents", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List all incidents", "category": "alerts"}))
     )
 )]
 pub async fn list_incidents(_path: Path<String>, _query: Query<ListIncidentsQuery>) -> Response {
@@ -2202,7 +2202,7 @@ pub async fn list_incidents(_path: Path<String>, _query: Query<ListIncidentsQuer
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get an incident's details", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get an incident's details", "category": "alerts"}))
     )
 )]
 pub async fn get_incident(_path: Path<(String, String)>) -> Response {
@@ -2255,7 +2255,7 @@ pub async fn get_external_alert_payload(_path: Path<(String, String)>) -> Respon
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get incident statistics", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get incident statistics", "category": "alerts"}))
     )
 )]
 pub async fn get_incident_stats(_path: Path<String>) -> Response {
@@ -2283,7 +2283,7 @@ pub async fn get_incident_stats(_path: Path<String>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update an incident's title, severity, or status", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update an incident's title, severity, or status", "category": "alerts"}))
     )
 )]
 pub async fn update_incident(_path: Path<(String, String)>) -> Response {
@@ -2339,7 +2339,7 @@ pub async fn cancel_incident_rca(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "description": "List past incident RCA runs", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List past incident RCA runs", "category": "alerts"}))
     )
 )]
 pub async fn list_incident_rca_runs(_path: Path<(String, String)>) -> Response {

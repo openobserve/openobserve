@@ -26717,7 +26717,10 @@
     "aiMonitoring": "AI İzleme",
     "slackLink": "Slack hesabını bağla",
     "slackLinkCallback": "Slack hesabı bağlanıyor",
-    "slackConnectCallback": "Slack ile oturum açılıyor"
+    "slackConnectCallback": "Slack ile oturum açılıyor",
+    "mcpOAuthConsent": "Uygulama bağla",
+    "mcpOAuthError": "Uygulama bağla",
+    "connectedApps": "Bağlı uygulamalar"
   },
   "sqlEditor": {
     "completion": {
@@ -39759,6 +39762,143 @@
       "rotateHint": "Bu token, ajan token'ları yalnızca yöneticiye özel hale gelmeden önce oluşturuldu. Ajan token'larında döndürün ve yeni token'ı ajana yükleyin.",
       "rotateBanner": "{count} ajan token'ı, ajan token'ları yalnızca yöneticiye özel hale gelmeden önce oluşturuldu. Gizli değerler etkinleştirildiğinde, bunu kullanan ajanlar gizli değerler veya yalnızca yazılabilir kimlik bilgileriyle kontrolleri çalıştıramaz. Döndürün ve ajanlarını güncelleyin. | {count} ajan token'ı, ajan token'ları yalnızca yöneticiye özel hale gelmeden önce oluşturuldu. Gizli değerler etkinleştirildiğinde, bunları kullanan ajanlar gizli değerler veya yalnızca yazılabilir kimlik bilgileriyle kontrolleri çalıştıramaz. Her token'ı döndürün ve ajanlarını güncelleyin.",
       "viewFailed": "Token gösterilemedi"
+    }
+  },
+  "mcpOAuth": {
+    "app": {
+      "unverifiedLocal": "Bu bilgisayardaki doğrulanmamış uygulama",
+      "unverified": "Doğrulanmamış uygulama",
+      "callsItself": "kendini {name} olarak adlandırıyor",
+      "callsItselfAfterDot": "· kendini {name} olarak adlandırıyor"
+    },
+    "consent": {
+      "pageTitle": "Uygulama bağla",
+      "wantsToConnect": "{org} kuruluşuna bağlanmak istiyor",
+      "signedInAs": "{email} olarak oturum açıldı",
+      "accessLabel": "Erişim",
+      "accessReadLabel": "Salt okunur",
+      "accessReadHint": "Arama yapabilir ve okuyabilir, hiçbir şeyi asla değiştiremez",
+      "accessRoleLabel": "Rolünüzün izin verdikleri",
+      "accessRoleHint": "{org} içinde rolünüzün izin verdiği değişiklikleri de yapabilir",
+      "accessRoleReadOnly": "Salt okunur (rolünüz)",
+      "lastsLabel": "Süre",
+      "lasts": "Siz iptal edene kadar veya 90 gün kullanılmadığında geçerlidir",
+      "returnsToLabel": "Döndüğü yer",
+      "redirectLoopback": "Sonucu bu bilgisayardaki bir uygulamaya gönderir. Açtığı adresi sohbet, e-posta veya web sitesine asla yapıştırmayın.",
+      "redirectHosted": "Bu, kuruluşunuzu bu isteği başlatan {client} hesabına bağlar. Yalnızca bu isteği burada siz başlattıysanız devam edin.",
+      "sharedGrant": "Başka bir cihazda tekrar oturum açmak, o cihazı bu bağlantıya ekler.",
+      "remoteMachine": "Başka bir makine",
+      "remoteMachineHint": "Oturum açmayı farklı bir bilgisayarda tamamlayın.",
+      "remoteMachineWarning": "Bunu yalnızca oturum açmayı bir SSH oturumundan veya Codespace'ten kendiniz başlattıysanız seçin. Adresi gönderdiğiniz herkes erişim elde eder.",
+      "remoteMachineSeen": "Geçen sefer bu uygulama oturum açmayı başka bir makinede tamamladı. Bir SSH oturumunda veya Codespace'teyseniz Başka bir makine seçeneğini seçin.",
+      "allow": "İzin ver",
+      "pickOrgTitle": "Bir kuruluş seçin",
+      "orgSearch": "Kuruluşlarda ara",
+      "noOrgMatch": "Aramanızla eşleşen kuruluş yok.",
+      "continue": "Devam et",
+      "framed": "Bu sayfa başka bir site içinde açılamaz.",
+      "loading": "Bu istek yükleniyor…"
+    },
+    "continue": {
+      "as": "{email} olarak devam et",
+      "switchAccount": "Siz değil misiniz? Hesap değiştir",
+      "changeAccess": "Değiştir"
+    },
+    "error": {
+      "client": "Bu uygulama kayıtlı değil.",
+      "redirect": "Bu uygulamanın dönüş adresine izin verilmiyor.",
+      "request": "Bu istek geçerli değil. Uygulamanızdan yeniden başlayın.",
+      "expired": "Bu isteğin süresi doldu. Uygulamanızdan yeniden başlayın.",
+      "session": "Farklı bir hesapla oturum açtınız. Uygulamanızdan yeniden başlayın.",
+      "notAllowedLocal": "Kuruluşunuz kişilerin bilgisayarlarındaki uygulamaları kapattı.",
+      "notAllowedWeb": "Kuruluşunuz web uygulamalarını kapattı.",
+      "notAllowedBlocked": "Bu uygulama bu sunucuda engellenmiş.",
+      "noMcpAccess": "Bu kuruluşta MCP erişiminiz yok. Bir yöneticiden size erişim vermesini isteyin.",
+      "notAllowed": "Bu kuruluşa uygulama bağlayamazsınız.",
+      "accountNotAllowed": "Bu hesap uygulama bağlayamaz. Kendi hesabınızla oturum açın.",
+      "accessChanged": "Bu kuruluşa erişiminiz yakın zamanda değişti. {count} dakika içinde tekrar deneyin. | Bu kuruluşa erişiminiz yakın zamanda değişti. {count} dakika içinde tekrar deneyin.",
+      "httpsRequired": "Uygulama bağlamak için güvenli (https) bir adres gerekir.",
+      "unknown": "Bu istekte bir sorun oluştu. Uygulamanızdan yeniden başlayın.",
+      "tooMany": "Çok fazla istek. Bir dakika bekleyip tekrar deneyin.",
+      "unavailable": "Uygulama bağlama şu anda kullanılamıyor. Birazdan tekrar deneyin.",
+      "unreadable": "Bu uygulamanın kayıt bilgileri okunamadı. Uygulamanızdan yeniden başlayın."
+    },
+    "appClass": {
+      "local": "Bilgisayarda",
+      "web": "Web uygulaması"
+    },
+    "access": {
+      "read": "Salt okunur",
+      "role": "Rolünüz"
+    },
+    "makeReadOnly": "Salt okunur yap",
+    "makeReadOnlyFailed": "{app} bağlantısı salt okunur yapılamadı. Tekrar deneyin.",
+    "columns": {
+      "app": "Uygulama",
+      "type": "Tür",
+      "connected": "Bağlandı",
+      "lastUsed": "Son kullanım",
+      "access": "Erişim",
+      "person": "Kişi"
+    },
+    "never": "Hiçbir zaman",
+    "revoke": "İptal et",
+    "tryAgain": "Tekrar dene",
+    "switchAccount": "Hesap değiştir",
+    "loadMore": "Daha fazla yükle",
+    "loadFailed": "Bağlı uygulamalar yüklenemedi.",
+    "revokeFailed": "{app} bağlantısı iptal edilemedi. Tekrar deneyin.",
+    "revokeAll": "Tüm bağlantıları iptal et",
+    "revokeAllOk": "Tümünü iptal et",
+    "revokeAllConfirm": "{org} içindeki tüm MCP bağlantıları iptal edilsin mi? Kişilerin uygulamalarını kullanmaya devam edebilmesi için yeniden bağlanmaları gerekir. Bu, her bölgede geçerlidir.",
+    "revokeAllHint": "{org} içindeki tüm MCP bağlantılarını her bölgede sonlandırır.",
+    "revokeAllFailed": "Bağlantılar iptal edilemedi. Tekrar deneyin.",
+    "myApps": {
+      "menuItem": "Bağlı uygulamalar",
+      "title": "Bağlı uygulamalar",
+      "subtitle": "{org} ile bağladığınız uygulamalar",
+      "emptyTitle": "Bağlı uygulama yok",
+      "emptyDetail": "{org} ile MCP üzerinden bağladığınız uygulamalar burada görünür.",
+      "confirmTitle": "Bağlantıyı iptal et",
+      "confirmMessage": "{app} uygulamasının {org} ile bağlantısı iptal edilsin mi? Yeniden bağlayana kadar uygulama çalışmayı durdurur.",
+      "alreadyGone": "Bu bağlantı zaten yok. İptal edilmiş veya süresi dolmuş.",
+      "notHere": "Bu bağlantı {org} içinde değil. Bulmak için üst bilgideki kuruluşu değiştirin ya da bağlantı zaten iptal edilmiş.",
+      "lookupFailed": "E-postanızdan bağlantı bulunamadı."
+    },
+    "regionNote": "{region} içinde yapılan bağlantılar gösteriliyor. {others} içinde yapılan bağlantılar orada listelenir.",
+    "otherRegions": "{count} diğer bölge",
+    "otherRegionsLabel": "Diğer bölgeler",
+    "admin": {
+      "tabSetup": "Kurulum",
+      "tabConnected": "Bağlı uygulamalar",
+      "tabPolicy": "İlke",
+      "search": "Kişi veya uygulama ara",
+      "connections": "{count} bağlantı | {count} bağlantı",
+      "showMore": "{count} tane daha göster",
+      "rowRevokePerson": "{person} kişisinin tüm bağlantılarını iptal et",
+      "confirmOneTitle": "Bağlantıyı iptal et",
+      "confirmOne": "{person} için {app} bağlantısı iptal edilsin mi?",
+      "confirmPerson": "{person} kişisinin {org} içinde yaptığı tüm MCP bağlantıları iptal edilsin mi? Bu, her bölgede geçerlidir.",
+      "revokePersonFailed": "{person} kullanıcısının bağlantıları iptal edilemedi. Tekrar deneyin.",
+      "showingFirst": "İlk {count} bağlantı gösteriliyor",
+      "emptyTitle": "Henüz bağlı uygulama yok",
+      "emptyDetail": "Kişiler bir MCP uygulamasını {org} kuruluşuna bağladığında burada görünür.",
+      "forbiddenTitle": "Erişiminiz yok",
+      "forbiddenDetail": "{org} yöneticisinden MCP bağlantılarına erişim isteyin."
+    },
+    "policy": {
+      "mcpAccess": "MCP erişimi",
+      "mcpAccessOff": "Kapalı: bu kuruluştaki tüm MCP bağlantıları ve erişim token'ları durur.",
+      "mcpAccessIsOff": "Bu kuruluş için MCP kapalı.",
+      "localApps": "Kişilerin bilgisayarlarındaki uygulamalar",
+      "localAppsOff": "Kapalı: kişilerin bilgisayarlarında çalışan kodlama ajanları gibi uygulamalar bağlanamaz.",
+      "localAppsIsOff": "Bu kuruluş için kişilerin bilgisayarlarındaki uygulamalar kapalı.",
+      "webApps": "Web uygulamaları",
+      "webAppsOff": "Kapalı: barındırılan uygulamalar bağlanamaz.",
+      "webAppsIsOff": "Bu kuruluş için web uygulamaları kapalı.",
+      "offTail": "Bunu tekrar açarsanız mevcut bağlantılar geri gelir. Sonlandırmak için Tüm bağlantıları iptal et'i kullanın.",
+      "toggleOnFailed": "{switch} açılamadı. Tekrar deneyin.",
+      "toggleOffFailed": "{switch} kapatılamadı. Tekrar deneyin."
     }
   }
 }

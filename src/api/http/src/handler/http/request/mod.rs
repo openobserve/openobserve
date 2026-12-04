@@ -14,4 +14,6 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 pub mod mcp;
+#[cfg(feature = "enterprise")]
+pub mod mcp_oauth;
 pub mod ratelimit;

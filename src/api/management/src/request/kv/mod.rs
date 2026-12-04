@@ -53,7 +53,7 @@ use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Key Values", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get value by key", "category": "kv-store"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get value by key", "category": "kv-store"}))
     )
 )]
 pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
@@ -103,7 +103,7 @@ pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Key Values", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Set key-value pair", "category": "kv-store"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Set key-value pair", "category": "kv-store"}))
     )
 )]
 pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Response {
@@ -156,7 +156,7 @@ pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Re
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Key Values", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete key-value pair", "category": "kv-store", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete key-value pair", "category": "kv-store", "requires_confirmation": true}))
     )
 )]
 pub async fn delete(Path((org_id, key)): Path<(String, String)>) -> Response {
@@ -203,7 +203,7 @@ pub async fn delete(Path((org_id, key)): Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Key Values", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List all keys", "category": "kv-store", "summary_fields": []}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List all keys", "category": "kv-store", "summary_fields": []}))
     )
 )]
 pub async fn list(
