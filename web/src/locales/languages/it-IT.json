@@ -38184,8 +38184,8 @@
       "updated": "Aggiornata con nuovi messaggi"
     },
     "shell": {
-      "answeringElsewhere": "Risposta in un'altra scheda",
-      "answeringElsewherePolling": "Sta ancora rispondendo in un'altra scheda",
+      "answeringElsewhere": "Risposta in un'altra sessione",
+      "answeringElsewherePolling": "Sta ancora rispondendo in un'altra sessione",
       "answeringHerePolling": "Sta ancora rispondendo",
       "approvalElsewhere": "In attesa della tua approvazione in un'altra scheda",
       "approvalNotAnswerableHere": "In attesa della tua approvazione in un'altra scheda",
@@ -38509,7 +38509,7 @@
       "done": "Fatto",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Risposta in un'altra scheda",
+      "elsewhere": "Risposta in un'altra sessione",
       "messageRestored": "Il tuo messaggio è stato ripristinato",
       "moreRunning": "{label} e altri {count}",
       "noResponse": "Nessuna risposta per {n} s",

@@ -38184,8 +38184,8 @@
       "updated": "新しいメッセージで更新されました"
     },
     "shell": {
-      "answeringElsewhere": "別のタブで回答中",
-      "answeringElsewherePolling": "別のタブで引き続き回答中",
+      "answeringElsewhere": "別のセッションで回答中",
+      "answeringElsewherePolling": "別のセッションで引き続き回答中",
       "answeringHerePolling": "引き続き回答中",
       "approvalElsewhere": "別のタブで承認を待っています",
       "approvalNotAnswerableHere": "別のタブで承認を待っています",
@@ -38509,7 +38509,7 @@
       "done": "完了",
       "elapsedMinutes": "{m} 分 {s} 秒",
       "elapsedSeconds": "{n} 秒",
-      "elsewhere": "別のタブで回答中",
+      "elsewhere": "別のセッションで回答中",
       "messageRestored": "メッセージを復元しました",
       "moreRunning": "{label} と他 {count} 件",
       "noResponse": "{n} 秒間応答がありません",

@@ -38184,8 +38184,8 @@
       "updated": "تم التحديث برسائل جديدة"
     },
     "shell": {
-      "answeringElsewhere": "جارٍ الإجابة في علامة تبويب أخرى",
-      "answeringElsewherePolling": "لا تزال الإجابة جارية في علامة تبويب أخرى",
+      "answeringElsewhere": "جارٍ الإجابة في جلسة أخرى",
+      "answeringElsewherePolling": "لا تزال الإجابة جارية في جلسة أخرى",
       "answeringHerePolling": "لا تزال الإجابة جارية",
       "approvalElsewhere": "بانتظار موافقتك في علامة تبويب أخرى",
       "approvalNotAnswerableHere": "بانتظار موافقتك في علامة تبويب أخرى",
@@ -38509,7 +38509,7 @@
       "done": "تم",
       "elapsedMinutes": "{m} د {s} ث",
       "elapsedSeconds": "{n} ث",
-      "elsewhere": "يجري الرد في علامة تبويب أخرى",
+      "elsewhere": "جارٍ الإجابة في جلسة أخرى",
       "messageRestored": "تمت استعادة رسالتك",
       "moreRunning": "{label} و{count} أخرى",
       "noResponse": "لا استجابة لمدة {n} ث",

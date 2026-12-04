@@ -38190,8 +38190,8 @@
       "updated": "Updated with new messages"
     },
     "shell": {
-      "answeringElsewhere": "Answering in another tab",
-      "answeringElsewherePolling": "Still answering in another tab",
+      "answeringElsewhere": "Answering in another session",
+      "answeringElsewherePolling": "Still answering in another session",
       "answeringHerePolling": "Still answering",
       "approvalElsewhere": "Waiting for your approval in another tab",
       "approvalNotAnswerableHere": "Waiting for your approval in another tab",
@@ -38512,7 +38512,7 @@
       "done": "Done",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Answering in another tab",
+      "elsewhere": "Answering in another session",
       "messageRestored": "Your message was restored",
       "moreRunning": "{label} and {count} more",
       "noResponse": "No response for {n} s",

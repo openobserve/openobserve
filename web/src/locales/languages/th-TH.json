@@ -38182,8 +38182,8 @@
       "updated": "อัปเดตด้วยข้อความใหม่แล้ว"
     },
     "shell": {
-      "answeringElsewhere": "กำลังตอบในแท็บอื่น",
-      "answeringElsewherePolling": "ยังคงตอบอยู่ในแท็บอื่น",
+      "answeringElsewhere": "กำลังตอบในเซสชันอื่น",
+      "answeringElsewherePolling": "ยังคงตอบอยู่ในเซสชันอื่น",
       "answeringHerePolling": "ยังคงตอบอยู่",
       "approvalElsewhere": "กำลังรอการอนุมัติจากคุณในแท็บอื่น",
       "approvalNotAnswerableHere": "กำลังรอการอนุมัติจากคุณในแท็บอื่น",
@@ -38507,7 +38507,7 @@
       "done": "เสร็จสิ้น",
       "elapsedMinutes": "{m} นาที {s} วินาที",
       "elapsedSeconds": "{n} วินาที",
-      "elsewhere": "กำลังตอบในแท็บอื่น",
+      "elsewhere": "กำลังตอบในเซสชันอื่น",
       "messageRestored": "ข้อความของคุณถูกกู้คืนแล้ว",
       "moreRunning": "{label} และอีก {count} รายการ",
       "noResponse": "ไม่มีการตอบสนองเป็นเวลา {n} วินาที",

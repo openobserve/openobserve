@@ -38184,8 +38184,8 @@
       "updated": "Mit neuen Nachrichten aktualisiert"
     },
     "shell": {
-      "answeringElsewhere": "Antwortet in einem anderen Tab",
-      "answeringElsewherePolling": "Antwortet weiterhin in einem anderen Tab",
+      "answeringElsewhere": "Antwortet in einer anderen Sitzung",
+      "answeringElsewherePolling": "Antwortet weiterhin in einer anderen Sitzung",
       "answeringHerePolling": "Antwortet weiterhin",
       "approvalElsewhere": "Wartet in einem anderen Tab auf Ihre Genehmigung",
       "approvalNotAnswerableHere": "Wartet in einem anderen Tab auf Ihre Genehmigung",
@@ -38509,7 +38509,7 @@
       "done": "Fertig",
       "elapsedMinutes": "{m} Min. {s} Sek.",
       "elapsedSeconds": "{n} Sek.",
-      "elsewhere": "Antwort erfolgt in einem anderen Tab",
+      "elsewhere": "Antwortet in einer anderen Sitzung",
       "messageRestored": "Ihre Nachricht wurde wiederhergestellt",
       "moreRunning": "{label} und {count} weitere",
       "noResponse": "Keine Antwort seit {n} Sek.",

@@ -38184,8 +38184,8 @@
       "updated": "새 메시지로 업데이트됨"
     },
     "shell": {
-      "answeringElsewhere": "다른 탭에서 답변 중",
-      "answeringElsewherePolling": "다른 탭에서 계속 답변 중",
+      "answeringElsewhere": "다른 세션에서 답변 중",
+      "answeringElsewherePolling": "다른 세션에서 계속 답변 중",
       "answeringHerePolling": "계속 답변 중",
       "approvalElsewhere": "다른 탭에서 승인을 기다리는 중",
       "approvalNotAnswerableHere": "다른 탭에서 승인을 기다리는 중",
@@ -38509,7 +38509,7 @@
       "done": "완료",
       "elapsedMinutes": "{m}분 {s}초",
       "elapsedSeconds": "{n}초",
-      "elsewhere": "다른 탭에서 답변 중",
+      "elsewhere": "다른 세션에서 답변 중",
       "messageRestored": "메시지가 복원되었습니다",
       "moreRunning": "{label} 외 {count}개",
       "noResponse": "{n}초 동안 응답 없음",

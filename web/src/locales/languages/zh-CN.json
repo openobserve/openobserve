@@ -38184,8 +38184,8 @@
       "updated": "已用新消息更新"
     },
     "shell": {
-      "answeringElsewhere": "正在另一个标签页中回答",
-      "answeringElsewherePolling": "仍在另一个标签页中回答",
+      "answeringElsewhere": "正在另一个会话中回答",
+      "answeringElsewherePolling": "仍在另一个会话中回答",
       "answeringHerePolling": "仍在回答",
       "approvalElsewhere": "正在另一个标签页中等待您的批准",
       "approvalNotAnswerableHere": "正在另一个标签页中等待您的批准",
@@ -38509,7 +38509,7 @@
       "done": "已完成",
       "elapsedMinutes": "{m} 分 {s} 秒",
       "elapsedSeconds": "{n} 秒",
-      "elsewhere": "正在其他标签页中回答",
+      "elsewhere": "正在另一个会话中回答",
       "messageRestored": "您的消息已恢复",
       "moreRunning": "{label} 以及另外 {count} 项",
       "noResponse": "{n} 秒无响应",

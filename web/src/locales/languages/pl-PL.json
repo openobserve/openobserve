@@ -38184,8 +38184,8 @@
       "updated": "Zaktualizowano o nowe wiadomości"
     },
     "shell": {
-      "answeringElsewhere": "Odpowiada w innej karcie",
-      "answeringElsewherePolling": "Nadal odpowiada w innej karcie",
+      "answeringElsewhere": "Odpowiada w innej sesji",
+      "answeringElsewherePolling": "Nadal odpowiada w innej sesji",
       "answeringHerePolling": "Nadal odpowiada",
       "approvalElsewhere": "Oczekuje na Twoje zatwierdzenie w innej karcie",
       "approvalNotAnswerableHere": "Oczekuje na Twoje zatwierdzenie w innej karcie",
@@ -38509,7 +38509,7 @@
       "done": "Gotowe",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Odpowiada w innej karcie",
+      "elsewhere": "Odpowiada w innej sesji",
       "messageRestored": "Twoja wiadomość została przywrócona",
       "moreRunning": "{label} i {count} więcej",
       "noResponse": "Brak odpowiedzi przez {n} s",

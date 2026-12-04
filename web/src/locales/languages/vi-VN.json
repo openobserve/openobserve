@@ -38184,8 +38184,8 @@
       "updated": "Đã cập nhật với tin nhắn mới"
     },
     "shell": {
-      "answeringElsewhere": "Đang trả lời trong tab khác",
-      "answeringElsewherePolling": "Vẫn đang trả lời trong tab khác",
+      "answeringElsewhere": "Đang trả lời trong phiên khác",
+      "answeringElsewherePolling": "Vẫn đang trả lời trong phiên khác",
       "answeringHerePolling": "Vẫn đang trả lời",
       "approvalElsewhere": "Đang chờ bạn phê duyệt trong tab khác",
       "approvalNotAnswerableHere": "Đang chờ bạn phê duyệt trong tab khác",
@@ -38509,7 +38509,7 @@
       "done": "Xong",
       "elapsedMinutes": "{m} phút {s} giây",
       "elapsedSeconds": "{n} giây",
-      "elsewhere": "Đang trả lời ở tab khác",
+      "elsewhere": "Đang trả lời trong phiên khác",
       "messageRestored": "Tin nhắn của bạn đã được khôi phục",
       "moreRunning": "{label} và {count} mục khác",
       "noResponse": "Không có phản hồi trong {n} giây",

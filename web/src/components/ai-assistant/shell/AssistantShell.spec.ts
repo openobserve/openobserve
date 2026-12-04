@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { QueryClient } from "@tanstack/vue-query";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computed, defineComponent, inject, ref, shallowRef } from "vue";
@@ -29,6 +30,8 @@ import { CREDIT_NOTICE_PREFIX } from "@/composables/assistant/useAssistantCredit
 import { MAX_CHIP_BYTES } from "@/composables/assistant";
 import type { HistoryDeps } from "@/composables/assistant/useAssistantHistory";
 import { usePaidOverageConsent } from "@/composables/usePaidOverageConsent";
+import assistant from "@/services/assistant";
+import { assistantKeys } from "@/services/assistant.querykeys";
 import { raw } from "@/types/i18n";
 
 import {
@@ -1845,9 +1848,50 @@ describe("AssistantShell history states", () => {
     store.state.sessions[sid].turnMeta.ownedByThisTab = false;
     await flushPromises();
     expect(wrapper.get('[data-test="assistant-shell-elsewhere-status"]').text()).toBe(
-      "Answering in another tab",
+      "Answering in another session",
     );
     expect(wrapper.find('[data-test="assistant-shell-elsewhere-stop"]').exists()).toBe(true);
+  });
+
+  it("says another session answers a chat another login runs, never Reconnecting (#3955)", async () => {
+    const sid = "0190ffff-0000-7000-8000-00000003955a";
+    vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [] });
+    vi.spyOn(assistant, "getChat").mockResolvedValue({
+      session_id: sid,
+      title: "Why 5xx?",
+      created_at: 1,
+      updated_at: 1,
+      last_committed_seq: 1,
+      active_turn: true,
+      active_turn_id: "t9",
+      turns: [{ turn_id: "t9", user: { text: "why 5xx?" }, frames: [], status: "running" }],
+    } as never);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(assistantKeys.activeChats("default"), {
+      chats: [
+        {
+          session_id: sid,
+          title: "Why 5xx?",
+          created_at: 1,
+          updated_at: 1,
+          active_turn: true,
+          active_turn_id: "t9",
+          active_turn_client_id: "other-login",
+        },
+      ],
+    });
+    const { wrapper, store } = setup({}, "available", { persistence: true }, undefined, {
+      queryClient,
+    });
+    await fake.current.history.open({ sid });
+    store.setActive(sid);
+    store.open({ kind: "sidebar" }, { focus: "none" });
+    await flushPromises();
+    expect(store.state.sessions[sid].turnMeta.ownedByThisTab).toBe(false);
+    expect(wrapper.get('[data-test="assistant-shell-elsewhere-status"]').text()).toBe(
+      "Still answering in another session",
+    );
+    fake.current.history.dispose();
   });
 
   it("mounts on a chat another tab is running with no card yet, as right after a reload", async () => {

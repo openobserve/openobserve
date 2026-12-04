@@ -38184,8 +38184,8 @@
       "updated": "Mis à jour avec de nouveaux messages"
     },
     "shell": {
-      "answeringElsewhere": "Réponse dans un autre onglet",
-      "answeringElsewherePolling": "Réponse toujours en cours dans un autre onglet",
+      "answeringElsewhere": "Réponse dans une autre session",
+      "answeringElsewherePolling": "Réponse toujours en cours dans une autre session",
       "answeringHerePolling": "Réponse toujours en cours",
       "approvalElsewhere": "En attente de votre approbation dans un autre onglet",
       "approvalNotAnswerableHere": "En attente de votre approbation dans un autre onglet",
@@ -38509,7 +38509,7 @@
       "done": "Terminé",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Réponse en cours dans un autre onglet",
+      "elsewhere": "Réponse dans une autre session",
       "messageRestored": "Votre message a été restauré",
       "moreRunning": "{label} et {count} de plus",
       "noResponse": "Aucune réponse depuis {n} s",

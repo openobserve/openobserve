@@ -38179,8 +38179,8 @@
       "updated": "已更新，含新訊息"
     },
     "shell": {
-      "answeringElsewhere": "正在另一個分頁中回答",
-      "answeringElsewherePolling": "仍在另一個分頁中回答",
+      "answeringElsewhere": "正在另一個工作階段中回答",
+      "answeringElsewherePolling": "仍在另一個工作階段中回答",
       "answeringHerePolling": "仍在回答",
       "approvalElsewhere": "正在另一個分頁中等待您的核准",
       "approvalNotAnswerableHere": "正在另一個分頁中等待您的核准",
@@ -38504,7 +38504,7 @@
       "done": "完成",
       "elapsedMinutes": "{m} 分 {s} 秒",
       "elapsedSeconds": "{n} 秒",
-      "elsewhere": "正在其他分頁中回答",
+      "elsewhere": "正在另一個工作階段中回答",
       "messageRestored": "您的訊息已還原",
       "moreRunning": "{label} 及其他 {count} 項",
       "noResponse": "已有 {n} 秒沒有回應",

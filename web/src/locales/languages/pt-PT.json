@@ -38184,8 +38184,8 @@
       "updated": "Atualizado com novas mensagens"
     },
     "shell": {
-      "answeringElsewhere": "A responder noutro separador",
-      "answeringElsewherePolling": "Ainda a responder noutro separador",
+      "answeringElsewhere": "A responder noutra sessão",
+      "answeringElsewherePolling": "Ainda a responder noutra sessão",
       "answeringHerePolling": "Ainda a responder",
       "approvalElsewhere": "A aguardar a sua aprovação noutro separador",
       "approvalNotAnswerableHere": "A aguardar a sua aprovação noutro separador",
@@ -38509,7 +38509,7 @@
       "done": "Concluído",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "A responder noutro separador",
+      "elsewhere": "A responder noutra sessão",
       "messageRestored": "A sua mensagem foi restaurada",
       "moreRunning": "{label} e mais {count}",
       "noResponse": "Sem resposta há {n} s",

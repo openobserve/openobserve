@@ -38184,8 +38184,8 @@
       "updated": "Bijgewerkt met nieuwe berichten"
     },
     "shell": {
-      "answeringElsewhere": "Antwoordt in een ander tabblad",
-      "answeringElsewherePolling": "Antwoordt nog in een ander tabblad",
+      "answeringElsewhere": "Antwoordt in een andere sessie",
+      "answeringElsewherePolling": "Antwoordt nog in een andere sessie",
       "answeringHerePolling": "Antwoordt nog",
       "approvalElsewhere": "Wacht op je goedkeuring in een ander tabblad",
       "approvalNotAnswerableHere": "Wacht op je goedkeuring in een ander tabblad",
@@ -38509,7 +38509,7 @@
       "done": "Klaar",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Antwoordt in een ander tabblad",
+      "elsewhere": "Antwoordt in een andere sessie",
       "messageRestored": "Je bericht is hersteld",
       "moreRunning": "{label} en nog {count}",
       "noResponse": "Geen reactie gedurende {n} s",

@@ -38184,8 +38184,8 @@
       "updated": "Обновлено новыми сообщениями"
     },
     "shell": {
-      "answeringElsewhere": "Отвечает в другой вкладке",
-      "answeringElsewherePolling": "Всё ещё отвечает в другой вкладке",
+      "answeringElsewhere": "Отвечает в другом сеансе",
+      "answeringElsewherePolling": "Всё ещё отвечает в другом сеансе",
       "answeringHerePolling": "Всё ещё отвечает",
       "approvalElsewhere": "Ожидает вашего подтверждения в другой вкладке",
       "approvalNotAnswerableHere": "Ожидает вашего подтверждения в другой вкладке",
@@ -38509,7 +38509,7 @@
       "done": "Готово",
       "elapsedMinutes": "{m} мин {s} с",
       "elapsedSeconds": "{n} с",
-      "elsewhere": "Ответ формируется в другой вкладке",
+      "elsewhere": "Отвечает в другом сеансе",
       "messageRestored": "Ваше сообщение восстановлено",
       "moreRunning": "{label} и ещё {count}",
       "noResponse": "Нет ответа уже {n} с",
