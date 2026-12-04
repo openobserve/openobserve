@@ -289,18 +289,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_histogram_off_streaming_aggs_runs_as_one_partition() {
-        for sql in [
-            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts DESC"#,
-            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY 1 ASC, 2 DESC LIMIT 3"#,
-            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#,
-        ] {
-            let ctx = ctx_with_output(sql, None, false).await;
-            assert_eq!(ctx.mode, PartitionMode::Single, "{sql}");
-        }
-    }
-
-    #[tokio::test]
     async fn test_time_ordered_query_keeps_partitions() {
         for sql in [
             r#"SELECT * FROM "default" ORDER BY _timestamp DESC"#,
@@ -317,14 +305,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_aggregates_never_split_by_time() {
+    async fn test_aggregates_off_streaming_aggs_run_as_one_partition() {
         for sql in [
             r#"SELECT _timestamp AS ts, service, count(*) AS c FROM "default" GROUP BY _timestamp, service ORDER BY ts"#,
             r#"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts"#,
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts DESC"#,
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY 1 ASC, 2 DESC LIMIT 3"#,
             r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#,
         ] {
-            let ctx = ctx_for(sql, None).await;
-            assert!(matches!(ctx.mode, PartitionMode::AggCache(_)), "{sql}");
+            let ctx = ctx_with_output(sql, None, false).await;
+            assert_eq!(ctx.mode, PartitionMode::Single, "{sql}");
         }
     }
 

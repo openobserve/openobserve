@@ -157,6 +157,10 @@ pub async fn prepare_streaming_aggregate(
     let Some(stream_name) = ctx.sql.stream_names.first().map(|stream| stream.table()) else {
         return Ok(None);
     };
+    // Admission requires one shared offset, which the cache key must carry.
+    let Some(histogram_offset) = ctx.sql.histogram_offset else {
+        return Ok(None);
+    };
 
     let group_by_fields = cardinality_fields(agg_cache_fields, ctx.sql.histogram_interval);
     let cardinality_map = crate::cardinality::check_cardinality(
@@ -195,7 +199,7 @@ pub async fn prepare_streaming_aggregate(
     let hashed_query = get_aggregation_cache_key_from_request(
         req,
         ctx.sql.histogram_interval,
-        ctx.sql.histogram_offset.unwrap_or_default(),
+        histogram_offset,
         digest.as_deref(),
     );
     let cache_file_path = create_aggregation_cache_file_path(
@@ -264,6 +268,19 @@ pub async fn prepare_streaming_aggregate(
     Ok(Some((streaming_id, partition_strategy)))
 }
 
+/// GROUP BY fields whose distinct counts size the aggregation cache chunks.
+pub(crate) fn cardinality_fields(
+    agg_cache_fields: &[String],
+    histogram_interval: Option<i64>,
+) -> Vec<String> {
+    // A chunk holds a bounded number of histogram buckets, not one per distinct _timestamp.
+    agg_cache_fields
+        .iter()
+        .filter(|field| histogram_interval.is_none() || *field != TIMESTAMP_COL_NAME)
+        .cloned()
+        .collect()
+}
+
 /// Plans `sql` as a search would, to find where the aggregation cache can store slice state.
 async fn plan_cache_point(sql: &Sql) -> Result<Option<CachePoint>, Error> {
     if sql.schemas.len() != 1 {
@@ -292,19 +309,6 @@ fn histogram_zone_is_pinned(req: &SearchPartitionRequest) -> bool {
     pin_histogram_timezone(&mut sql, &mut timezone, req.end_time).is_ok()
         && sql == req.sql
         && timezone == req.timezone
-}
-
-/// GROUP BY fields whose distinct counts size the aggregation cache chunks.
-pub(crate) fn cardinality_fields(
-    agg_cache_fields: &[String],
-    histogram_interval: Option<i64>,
-) -> Vec<String> {
-    // A chunk holds a bounded number of histogram buckets, not one per distinct _timestamp.
-    agg_cache_fields
-        .iter()
-        .filter(|field| histogram_interval.is_none() || *field != TIMESTAMP_COL_NAME)
-        .cloned()
-        .collect()
 }
 
 #[cfg(test)]
