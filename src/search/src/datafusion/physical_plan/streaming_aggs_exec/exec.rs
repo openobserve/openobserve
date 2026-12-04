@@ -69,6 +69,7 @@ impl StreamingAggsExec {
         is_complete_cache_hit: bool,
         aggregate_plan: Arc<AggregateExec>,
         overwrite_cache: bool,
+        slice_only: bool,
     ) -> Self {
         let cached_partition_num = if cached_files.is_empty() { 0 } else { 1 };
         let total_partition_num = if is_complete_cache_hit {
@@ -105,13 +106,8 @@ impl StreamingAggsExec {
                 cached_buf,
             })),
             overwrite_cache,
-            slice_only: false,
+            slice_only,
         }
-    }
-
-    pub fn with_slice_only(mut self, slice_only: bool) -> Self {
-        self.slice_only = slice_only;
-        self
     }
 
     pub fn id(&self) -> &str {
@@ -240,20 +236,18 @@ impl ExecutionPlan for StreamingAggsExec {
         self: Arc<Self>,
         children: Vec<Arc<dyn ExecutionPlan>>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        Ok(Arc::new(
-            StreamingAggsExec::new(
-                self.id.clone(),
-                self.start_time,
-                self.end_time,
-                self.cached_files.clone(),
-                children[0].clone(),
-                self.target_partitions,
-                self.is_complete_cache_hit,
-                self.aggregate_plan.clone(),
-                self.overwrite_cache,
-            )
-            .with_slice_only(self.slice_only),
-        ))
+        Ok(Arc::new(StreamingAggsExec::new(
+            self.id.clone(),
+            self.start_time,
+            self.end_time,
+            self.cached_files.clone(),
+            children[0].clone(),
+            self.target_partitions,
+            self.is_complete_cache_hit,
+            self.aggregate_plan.clone(),
+            self.overwrite_cache,
+            self.slice_only,
+        )))
     }
 
     fn execute(

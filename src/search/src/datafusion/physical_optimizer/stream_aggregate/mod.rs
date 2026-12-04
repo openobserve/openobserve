@@ -635,20 +635,18 @@ impl TreeNodeRewriter for StreamingAggsRewriter {
                 cached_files.len()
             );
 
-            let plan = Arc::new(
-                StreamingAggsExec::new(
-                    self.id.clone(),
-                    self.start_time,
-                    self.end_time,
-                    cached_files,
-                    node,
-                    self.target_partitions,
-                    *self.is_complete_cache_hit.lock(),
-                    Arc::clone(&self.cache_point.final_aggregate),
-                    self.overwrite_cache,
-                )
-                .with_slice_only(self.slice_only),
-            ) as _;
+            let plan = Arc::new(StreamingAggsExec::new(
+                self.id.clone(),
+                self.start_time,
+                self.end_time,
+                cached_files,
+                node,
+                self.target_partitions,
+                *self.is_complete_cache_hit.lock(),
+                Arc::clone(&self.cache_point.final_aggregate),
+                self.overwrite_cache,
+                self.slice_only,
+            )) as _;
 
             return Ok(Transformed::new(plan, true, TreeNodeRecursion::Stop));
         }

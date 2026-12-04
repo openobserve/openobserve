@@ -59,20 +59,18 @@ pub fn try_decode(
         .map(|v| Arc::new(v.clone()))
         .collect();
 
-    Ok(Arc::new(
-        StreamingAggsExec::new(
-            node.id.clone(),
-            node.start_time,
-            node.end_time,
-            cached_files,
-            inputs[0].clone(),
-            node.target_partitions as usize,
-            node.is_complete_cache_hit,
-            aggregate_plan,
-            node.overwrite_cache,
-        )
-        .with_slice_only(node.slice_only),
-    ))
+    Ok(Arc::new(StreamingAggsExec::new(
+        node.id.clone(),
+        node.start_time,
+        node.end_time,
+        cached_files,
+        inputs[0].clone(),
+        node.target_partitions as usize,
+        node.is_complete_cache_hit,
+        aggregate_plan,
+        node.overwrite_cache,
+        node.slice_only,
+    )))
 }
 
 pub fn try_encode(
@@ -177,20 +175,18 @@ mod tests {
         )?;
         let start_time = config::utils::time::now_micros();
         let end_time = start_time + 1000;
-        let plan: Arc<dyn ExecutionPlan> = Arc::new(
-            StreamingAggsExec::new(
-                "123".to_string(),
-                start_time,
-                end_time,
-                vec![],
-                Arc::new(agg_plan.clone()) as Arc<dyn ExecutionPlan>,
-                1,
-                false,
-                Arc::new(agg_plan),
-                false,
-            )
-            .with_slice_only(true),
-        );
+        let plan: Arc<dyn ExecutionPlan> = Arc::new(StreamingAggsExec::new(
+            "123".to_string(),
+            start_time,
+            end_time,
+            vec![],
+            Arc::new(agg_plan.clone()) as Arc<dyn ExecutionPlan>,
+            1,
+            false,
+            Arc::new(agg_plan),
+            false,
+            true,
+        ));
 
         // encode
         let proto = super::super::get_physical_extension_codec();
@@ -275,6 +271,7 @@ mod tests {
             false,
             Arc::new(agg_plan),
             false,
+            false,
         ));
 
         // encode
@@ -342,6 +339,7 @@ mod tests {
             false,
             Arc::new(agg_plan),
             false,
+            false,
         ));
         let codec = super::super::get_physical_extension_codec();
         let bytes = physical_plan_to_bytes_with_extension_codec(plan, &codec)?;
@@ -408,6 +406,7 @@ mod tests {
             1,
             true,
             Arc::new(agg_plan),
+            false,
             false,
         ));
         let codec = super::super::get_physical_extension_codec();
