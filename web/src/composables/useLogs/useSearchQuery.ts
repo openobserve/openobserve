@@ -166,12 +166,12 @@ const columnName = (column: any): string | null => {
     : null;
 };
 
-const extractFilterColumnsOf = (expression: any): any[] => {
-  const columns: any[] = [];
+const columnRefsOf = (expression: any): any[] => {
+  const refs: any[] = [];
   const traverse = (node: any) => {
     if (!node) return;
     if (node.type === "column_ref") {
-      columns.push(node.column);
+      refs.push(node);
     } else if (node.type === "binary_expr") {
       traverse(node.left);
       traverse(node.right);
@@ -180,19 +180,71 @@ const extractFilterColumnsOf = (expression: any): any[] => {
     }
   };
   traverse(expression);
-  return columns;
+  return refs;
+};
+
+const extractFilterColumnsOf = (expression: any): any[] =>
+  columnRefsOf(expression).map((ref) => ref.column);
+
+const qualifierStream = (ref: any, streams: string[]): string | null =>
+  typeof ref?.table === "string" && streams.includes(ref.table) ? ref.table : null;
+
+// NOT and casts nest a column under expr, CASE under cond and result.
+const WHERE_CHILD_KEYS = ["left", "right", "expr", "args", "value", "cond", "result"];
+
+// The same walk as nullOtherStreamRefs, so every field it rewrites is also checked.
+const qualifiedRefsOf = (node: any, streams: string[], refs: any[] = []): any[] => {
+  if (Array.isArray(node)) {
+    node.forEach((child) => qualifiedRefsOf(child, streams, refs));
+  } else if (node && typeof node === "object") {
+    if (node.type === "column_ref") {
+      if (qualifierStream(node, streams) !== null) refs.push(node);
+    } else {
+      WHERE_CHILD_KEYS.forEach((key) => qualifiedRefsOf(node[key], streams, refs));
+    }
+  }
+  return refs;
+};
+
+// UNION ALL BY NAME reads a column its stream lacks as NULL, so a field qualified with another stream does too.
+const nullOtherStreamRefs = (node: any, stream: string, streams: string[]): any => {
+  if (Array.isArray(node)) return node.map((child) => nullOtherStreamRefs(child, stream, streams));
+  if (!node || typeof node !== "object") return node;
+  if (node.type === "column_ref") {
+    const owner = qualifierStream(node, streams);
+    return owner !== null && owner !== stream ? { type: "null", value: null } : node;
+  }
+  for (const key of WHERE_CHILD_KEYS) {
+    if (node[key] && typeof node[key] === "object") {
+      node[key] = nullOtherStreamRefs(node[key], stream, streams);
+    }
+  }
+  return node;
 };
 
 const checkFilterFields = (filter: string, streams: string[], fields: MultiStreamFieldContext) => {
   const parsed = fields.parse("select * from stream where " + filter);
-  const filterColumns = extractFilterColumnsOf(parsed?.where);
+  const refs = columnRefsOf(parsed?.where);
+  const filterColumns = refs.map((ref) => ref.column);
   const errors: FilterFieldError[] = [];
   const missing = new Set<string>();
   let mapping: Map<string, Record<string, string>> | null = null;
 
-  for (const column of filterColumns) {
-    const fieldName = columnName(column);
+  const qualified = qualifiedRefsOf(parsed?.where, streams);
+  for (const ref of qualified) {
+    const fieldName = columnName(ref.column);
+    const owner = qualifierStream(ref, streams);
+    if (fieldName === null || fieldName === STREAM_NAME_FIELD || owner === null) continue;
+    const inOwner = fields.selectedStreamFields.some(
+      (field) => field.name === fieldName && field.streams?.includes(owner),
+    );
+    if (!inOwner) missing.add(owner);
+  }
+
+  for (const ref of refs) {
+    const fieldName = columnName(ref.column);
     if (fieldName === null || fieldName === STREAM_NAME_FIELD) continue;
+    if (qualifierStream(ref, streams) !== null) continue;
     const matching = fields.selectedStreamFields.filter((field) => field.name === fieldName);
     if (matching.length > 0) {
       const count = matching[0].streams?.length ?? 0;
@@ -229,12 +281,14 @@ const checkFilterFields = (filter: string, streams: string[], fields: MultiStrea
     missing,
     mapping: mapping as Map<string, Record<string, string>> | null,
     filterColumns,
+    scoped: qualified.length > 0,
   };
 };
 
 const rewriteArmWhere = (
   where: string,
   stream: string,
+  streams: string[],
   mapping: Record<string, string> | undefined,
   fields: MultiStreamFieldContext,
 ): string => {
@@ -242,6 +296,7 @@ const rewriteArmWhere = (
   if (!parsed?.where) return where;
   if (mapping) replaceColumnRefsInWhere(parsed.where, mapping);
   parsed.where = replaceStreamNameRefsInWhere(parsed.where, stream);
+  parsed.where = nullOtherStreamRefs(parsed.where, stream, streams);
   const unparsed = fields.unparse(parsed).replace(/`/g, '"');
   const at = unparsed.search(/\sWHERE\s/i);
   return at < 0 ? where : unparsed.slice(at).replace(/^\sWHERE\s/i, "");
@@ -315,11 +370,11 @@ export function resolveFiltersForStreams(
       continue;
     }
     const mapping = check.mapping?.get(stream);
-    if (!mapping && !referencesStreamName(where)) {
+    if (!mapping && !check.scoped && !referencesStreamName(where)) {
       result.perStream.set(stream, where);
       continue;
     }
-    const rewritten = rewriteArmWhere(where, stream, mapping, fields);
+    const rewritten = rewriteArmWhere(where, stream, streams, mapping, fields);
     result.perStream.set(stream, rewritten);
     result.armRewrites.set(stream, rewritten);
   }
