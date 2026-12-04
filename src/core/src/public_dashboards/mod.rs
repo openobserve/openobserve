@@ -2392,18 +2392,16 @@ async fn publish_estimate(
                 timezone: None,
                 raw_streams: Some(search::RawStreams::default()),
             };
-            if let Ok(resp) = search_service::search_partition(
+            if let Ok(bytes) = search_service::estimate_scan_size(
                 &ctx.family.child(),
                 &ctx.link.org_id,
                 Some(&ctx.identity),
                 q.fields.stream_type,
                 &req,
-                false,
-                true,
             )
             .await
             {
-                size += resp.original_size;
+                size += bytes;
             }
         }
     }

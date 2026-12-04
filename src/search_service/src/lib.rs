@@ -140,6 +140,16 @@ impl UsageReport {
     }
 }
 
+/// How partition planning may use the aggregation cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AggsCache {
+    /// Only for callers that cannot run partitions through the streaming pipeline.
+    Off,
+    /// Streaming aggregation, without reusing cache files from earlier runs.
+    Fresh,
+    Reuse,
+}
+
 // Please note: `query_fn` which is the vrl needs to be base64::decoded
 // when using this search
 pub async fn search(
@@ -632,26 +642,57 @@ pub async fn search_multi(
     Ok(multi_res)
 }
 
-#[allow(clippy::too_many_arguments)]
-#[tracing::instrument(name = "service:search_partition", skip(req))]
-pub async fn search_partition(
+/// Partitions split by time alone; the aggregation cache is never used, so no `streaming_id`
+/// comes back and each partition can run as a plain search.
+pub async fn time_partitions(
     trace_id: &str,
     org_id: &str,
     user_id: Option<&str>,
     stream_type: StreamType,
     req: &search::SearchPartitionRequest,
     skip_max_query_range: bool,
-    use_cache: bool,
+) -> Result<search::SearchPartitionResponse, Error> {
+    search_partition(
+        trace_id,
+        org_id,
+        user_id,
+        stream_type,
+        req,
+        skip_max_query_range,
+        AggsCache::Off,
+    )
+    .await
+}
+
+/// Uncompressed bytes the query would scan, from the file list or stream stats.
+pub async fn estimate_scan_size(
+    trace_id: &str,
+    org_id: &str,
+    user_id: Option<&str>,
+    stream_type: StreamType,
+    req: &search::SearchPartitionRequest,
+) -> Result<usize, Error> {
+    let ctx = PartitionSqlContext::new(trace_id, req, org_id, stream_type).await?;
+    let stream_files = collect_stream_files(trace_id, user_id, &ctx).await?;
+    Ok(stream_files.original_size as usize)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tracing::instrument(name = "service:search_partition", skip(req))]
+pub(crate) async fn search_partition(
+    trace_id: &str,
+    org_id: &str,
+    user_id: Option<&str>,
+    stream_type: StreamType,
+    req: &search::SearchPartitionRequest,
+    skip_max_query_range: bool,
+    aggs_cache: AggsCache,
 ) -> Result<search::SearchPartitionResponse, Error> {
     let cfg = get_config();
 
     let role_group = req.search_type.map(RoleGroup::from);
 
     let ctx = PartitionSqlContext::new(trace_id, req, org_id, stream_type).await?;
-    let raw_streams = match &req.raw_streams {
-        Some(raw_streams) => raw_streams.clone(),
-        None => crate::raw_streams::resolve(org_id, stream_type, &req.sql, user_id).await,
-    };
 
     let stream_files = collect_stream_files(trace_id, user_id, &ctx).await?;
 
@@ -691,8 +732,16 @@ pub async fn search_partition(
         return Ok(resp);
     }
 
-    let (streaming_aggs, streaming_id, cache_strategy) =
-        prepare_streaming_aggregate(trace_id, req, &ctx, &raw_streams, use_cache).await?;
+    let (streaming_aggs, streaming_id, cache_strategy) = if aggs_cache == AggsCache::Off {
+        (false, None, None)
+    } else {
+        let raw_streams = match &req.raw_streams {
+            Some(raw_streams) => raw_streams.clone(),
+            None => crate::raw_streams::resolve(org_id, stream_type, &req.sql, user_id).await,
+        };
+        let reuse = aggs_cache == AggsCache::Reuse;
+        prepare_streaming_aggregate(trace_id, req, &ctx, &raw_streams, reuse).await?
+    };
     if let Some(id) = streaming_id.as_deref() {
         streaming_aggs_exec::registry::set_owner(id, user_id.map(str::to_string));
     }
@@ -703,7 +752,7 @@ pub async fn search_partition(
     // Without the cache only time-ordered rows and bucket-aligned histograms split by time.
     if !streaming_aggs && !ctx.time_splittable_output {
         log::info!(
-            "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
+            "[trace_id {trace_id}] search_partition: return single partition because the query does not split by time without the aggregation cache"
         );
         resp.partitions = vec![[req.start_time, req.end_time]];
         return Ok(resp);
@@ -1078,7 +1127,7 @@ pub async fn search_partition_multi(
                 raw_streams: None,
             },
             false,
-            false, // disable aggs cache
+            AggsCache::Off,
         )
         .await
         {

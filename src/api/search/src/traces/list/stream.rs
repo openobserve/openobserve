@@ -157,7 +157,6 @@ async fn run(
     let (start_time, end_time) = plan.options.range;
     let from = plan.options.from;
     let size = plan.options.size;
-    let use_cache = plan.options.use_cache;
     let range_error = plan.options.range_error.clone();
     if sender
         .send(Ok(StreamResponses::Progress { percent: 0 }))
@@ -184,14 +183,13 @@ async fn run(
         raw_streams: None,
     };
 
-    let partitions = match SearchService::search_partition(
+    let partitions = match SearchService::time_partitions(
         &trace_id,
         &org_id,
         Some(user_id.as_str()),
         stream_type,
         &partition_req,
         false,
-        use_cache,
     )
     .await
     {
