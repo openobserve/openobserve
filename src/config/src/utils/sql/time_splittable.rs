@@ -26,8 +26,9 @@ use sqlparser::{
 
 use crate::meta::stream::StreamType;
 
-/// Each slice binds these at its own run, so their values differ across slices.
-const PER_RUN_FUNCTIONS: [&str; 9] = [
+/// Builtins bound at each run, so slices and cached partials disagree; the one list for SQL and
+/// DataFusion checks.
+pub const PER_RUN_FUNCTIONS: [&str; 9] = [
     "now",
     "current_timestamp",
     "current_date",
