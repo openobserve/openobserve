@@ -22,7 +22,7 @@ import OFile from "@/lib/forms/File/OFile.vue";
 import { requestOverviewFocus } from "@/composables/goto/goToRequests";
 
 import type { CapabilityAgent, GateCode, Starter } from "@/composables/assistant";
-import { MAX_PROMPT_CHARS } from "@/composables/assistant";
+import { MAX_PROMPT_CHARS, readRecentMentions } from "@/composables/assistant";
 import { raw } from "@/types/i18n";
 
 import { fakeAssistant, fakeRouter, fakeVuex, fakeVoiceEngine } from "../__tests__/fakeAssistant";
@@ -438,6 +438,11 @@ describe("AssistantLauncher", () => {
       expect(wrapper.get('[data-test="assistant-mention-panel"]').attributes("data-query")).toBe(
         "ta_composer_logs",
       );
+    });
+
+    it("keeps the pick for the @ menu's Recent group", async () => {
+      await picked();
+      expect(readRecentMentions("k1")[0]).toEqual(chip);
     });
 
     it("puts the picked name over every word of a query typed with spaces", async () => {

@@ -20,7 +20,8 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 
 import type { ContextChip, PendingApproval } from "@/composables/assistant";
-import { MAX_PROMPT_CHARS } from "@/composables/assistant";
+import { MAX_PROMPT_CHARS, readRecentMentions } from "@/composables/assistant";
+import { contextRegistry } from "@/composables/contextProviders/registry";
 import { registerAssistantFocusTarget, runEscapeLadder } from "@/composables/assistant/shortcuts";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import assistantService from "@/services/assistant";
@@ -1077,6 +1078,35 @@ describe("inline mention tokens", () => {
       bytes: 8,
     });
     expect(wrapper.find('[data-test="assistant-mention-menu"]').exists()).toBe(false);
+  });
+
+  it("lists this page's stream first, and keeps the pick for the Recent group of every chat", async () => {
+    seedMentionGroups();
+    contextRegistry.register("logs", {
+      getContext: () => ({
+        currentPage: "logs",
+        selectedStreams: ["checkout"],
+        streamType: "logs",
+      }),
+    });
+    contextRegistry.setActive("logs");
+    try {
+      const { textarea, store, sid } = setup();
+      await flushPromises();
+      field(textarea()).focus();
+      await type(textarea(), "why @");
+      const first = document.body.querySelector('[role="group"]');
+      expect(first?.getAttribute("data-test")).toBe("assistant-mention-group-page");
+      await textarea().trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      expect(store.state.sessions[sid].composer.text).toBe("why @checkout ");
+      expect(readRecentMentions("k1").map((chip) => chip.id)).toEqual([
+        "mention:stream:logs:checkout",
+      ]);
+    } finally {
+      contextRegistry.cleanup();
+      await flushPromises();
+    }
   });
 
   it("draws the token behind its text and no strip for a mention alone", async () => {

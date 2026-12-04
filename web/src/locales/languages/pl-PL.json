@@ -36320,7 +36320,9 @@
           "dashboards": "Pulpity",
           "pipelines": "Potoki",
           "streams": "Strumienie",
-          "agents": "Agenci"
+          "agents": "Agenci",
+          "page": "Na tej stronie",
+          "recent": "Ostatnie"
         },
         "kind": {
           "alerts": "alerty",

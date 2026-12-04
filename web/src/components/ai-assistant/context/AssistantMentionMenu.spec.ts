@@ -19,10 +19,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeAssistant } from "@/components/ai-assistant/__tests__/fakeAssistant";
 import { composerUi } from "@/components/ai-assistant/composer/composerUi";
 import type { CapabilityAgent, ContextChip } from "@/composables/assistant";
+import { pushRecentMention } from "@/composables/assistant/prefs";
+import type { PageContext } from "@/composables/contextProviders/types";
 import { queryClient } from "@/composables/query/queryClient";
 import { alertKeys } from "@/services/alerts.querykeys";
 import { pipelineKeys } from "@/services/pipelines.querykeys";
 import { streamKeys } from "@/services/stream.querykeys";
+import { raw } from "@/types/i18n";
 
 import AssistantMentionMenu, {
   MENTION_GROUP_LIMIT,
@@ -97,10 +100,15 @@ function seed(dashboardsError = false) {
   dashboardsApi.forbidden = dashboardsError;
 }
 
-async function open(query = "", dashboardsError = false, sid: string | null = null) {
+async function open(
+  query = "",
+  dashboardsError = false,
+  sid: string | null = null,
+  page: Partial<PageContext> | null = null,
+) {
   seed(dashboardsError);
   const wrapper = mount(AssistantMentionMenu, {
-    props: { open: true, query, org: ORG, listboxId: "lb", sid: sid ?? fakeActiveSid() },
+    props: { open: true, query, org: ORG, listboxId: "lb", sid: sid ?? fakeActiveSid(), page },
     attachTo: document.body,
   });
   await flushPromises();
@@ -113,6 +121,7 @@ async function open(query = "", dashboardsError = false, sid: string | null = nu
 beforeEach(() => {
   breakpoint.md = true;
   fake.current = null;
+  localStorage.clear();
 });
 
 const ROSTER: CapabilityAgent[] = [
@@ -133,6 +142,11 @@ function withAgents(roster: CapabilityAgent[] = ROSTER) {
 
 const fakeActiveSid = (): string | null => fake.current?.store.state.shell.activeSid ?? null;
 
+const groupIds = () =>
+  [...document.body.querySelectorAll('[role="group"]')].map((g) =>
+    g.getAttribute("data-test")?.replace("assistant-mention-group-", ""),
+  );
+
 const agentRows = (wrapper: {
   findAll(q: string): { attributes(n: string): string | undefined }[];
 }) =>
@@ -141,12 +155,10 @@ const agentRows = (wrapper: {
     .map((row) => row.attributes("data-agent"));
 
 describe("AssistantMentionMenu: Agents group (MULTI-AGENT-02)", () => {
-  it("leads with Agents, filters by name prefix and id, and highlights the match", async () => {
+  it("ends with Agents, filters by name prefix and id, and highlights the match", async () => {
     withAgents();
     const { wrapper } = await open();
-    expect(wrapper.findAll('[role="group"]')[0].attributes("data-test")).toBe(
-      "assistant-mention-group-agents",
-    );
+    expect(groupIds()).toEqual(["streams", "dashboards", "alerts", "agents"]);
     expect(agentRows(wrapper)).toEqual(["o2-ai", "sre", "generate-query"]);
     for (const query of ["sre", `${brandNames.autobotInvestigate}`]) {
       await wrapper.setProps({ query });
@@ -255,6 +267,59 @@ describe("AssistantMentionMenu: Agents group (MULTI-AGENT-02)", () => {
     expect(wrapper.emitted("select")).toBeUndefined();
     expect(store.state.sessions[sid].agentId).toBeUndefined();
     expect(composerUi(sid).status?.text).toBe("Not available · Ask an admin");
+  });
+});
+
+describe("AssistantMentionMenu: On this page and Recent", () => {
+  const picked = (kind: ContextChip["kind"], key: string, label: string): ContextChip => ({
+    id: `mention:${kind}:${key}`,
+    kind,
+    label: raw(label),
+    ref: { type: kind, org: ORG, id: key },
+    sizeBytes: label.length,
+    provenance: "mention",
+    sent: "whitelist",
+  });
+  const rowsOf = (group: string) =>
+    [
+      ...document.body.querySelectorAll(
+        `[data-test="assistant-mention-group-${group}"] [data-test="assistant-mention-option"]`,
+      ),
+    ].map((row) => row.getAttribute("aria-label"));
+
+  it("leads with this page's streams of its type, as the Streams group's own chips", async () => {
+    const page = { selectedStreams: ["stream-3", "missing"], streamType: "logs" };
+    const { wrapper, options } = await open("", false, null, page);
+    expect(groupIds()).toEqual(["page", "streams", "dashboards", "alerts"]);
+    expect(rowsOf("page")).toEqual(["On this page, stream-3, logs"]);
+    expect(wrapper.vm.current()?.chip?.id).toBe("mention:stream:logs:stream-3");
+    await wrapper.setProps({ query: "stream-3" });
+    const ids = options()
+      .filter((row) => row.dataset.kind === "stream")
+      .map((row) => row.id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    await wrapper.setProps({ query: "checkout" });
+    expect(groupIds()[0]).toBe("streams");
+    await wrapper.setProps({ query: "", page: { ...page, streamType: "traces" } });
+    expect(groupIds()[0]).toBe("streams");
+  });
+
+  it("lists the last picks under Recent only while nothing is typed, a page stream once", async () => {
+    withAgents();
+    pushRecentMention("k1", picked("alert", "a1", "checkout-latency"));
+    pushRecentMention("k1", picked("stream", "logs:stream-3", "stream-3"));
+    pushRecentMention("k1", picked("panel", "d2", "Payments SLOs"));
+    const page = { selectedStreams: ["stream-3"], streamType: "logs" };
+    const { wrapper } = await open("", false, null, page);
+    expect(groupIds()).toEqual(["page", "recent", "streams", "dashboards", "alerts", "agents"]);
+    expect(rowsOf("recent")).toEqual(["Recent, Payments SLOs", "Recent, checkout-latency"]);
+    wrapper.vm.move(1);
+    wrapper.vm.choose(wrapper.vm.current()!);
+    const [chosen] = wrapper.emitted("select")![0] as [MentionOption];
+    expect(chosen.chip?.id).toBe("mention:panel:d2");
+    await wrapper.setProps({ query: "pay" });
+    expect(groupIds()).not.toContain("recent");
   });
 });
 

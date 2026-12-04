@@ -36320,7 +36320,9 @@
           "dashboards": "Bảng điều khiển",
           "pipelines": "Pipeline",
           "streams": "Stream",
-          "agents": "Tác nhân"
+          "agents": "Tác nhân",
+          "page": "Trên trang này",
+          "recent": "Gần đây"
         },
         "kind": {
           "alerts": "cảnh báo",

@@ -36545,7 +36545,9 @@
           "dashboards": "ダッシュボード",
           "pipelines": "パイプライン",
           "streams": "ストリーム",
-          "agents": "エージェント"
+          "agents": "エージェント",
+          "page": "このページ",
+          "recent": "最近"
         },
         "kind": {
           "alerts": "アラート",

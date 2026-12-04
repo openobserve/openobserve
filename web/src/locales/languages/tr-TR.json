@@ -36545,7 +36545,9 @@
           "dashboards": "Gösterge panoları",
           "pipelines": "İşlem hatları",
           "streams": "Akışlar",
-          "agents": "Ajanlar"
+          "agents": "Ajanlar",
+          "page": "Bu sayfada",
+          "recent": "Son kullanılanlar"
         },
         "kind": {
           "alerts": "uyarılar",

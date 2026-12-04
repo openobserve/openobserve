@@ -1178,16 +1178,18 @@ describe("lifecycle seams", () => {
     expect(rebind).toHaveBeenCalledWith("k2");
   });
 
-  it("clears the user's session keys and recall, posts signed_out and resets on sign-out", async () => {
+  it("clears the user's session keys, recall and recent @ picks, posts signed_out and resets on sign-out", async () => {
     const post = vi.fn();
     const { store } = makeStore({ hints: { ...inertAssistantDeps().hints, post } });
     const sid = newSession(store);
     store.setDraft(sid, { text: "secret" });
     await store.send(sid);
+    localStorage.setItem("o2.assistant.mentions:k1", "[]");
     store.open({ kind: "sidebar" }, { focus: "none" });
     await expect(store.onSignOut()).resolves.toBe("proceed");
     expect(Object.keys(sessionStorage).filter((k) => k.includes(":k1"))).toEqual([]);
     expect(localStorage.getItem("o2.assistant.recall:k1")).toBeNull();
+    expect(localStorage.getItem("o2.assistant.mentions:k1")).toBeNull();
     expect(localStorage.getItem("ai-chat-query-history:k1")).toBeNull();
     expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "signed_out" }));
     expect(store.state.sessions).toEqual({});

@@ -250,6 +250,7 @@ import {
   focusWhenReady,
   openAssistant,
   openTabWithoutOpener,
+  pushRecentMention,
   useAssistantCapability,
   useAssistantName,
   useAssistantStore,
@@ -546,6 +547,7 @@ function pickMention(option: MentionOption): void {
   if (at === null || !typed || typed.at !== at) return;
   const chip = option.chip;
   if (!chip || mixedStream(chip)) return;
+  if (assistant.state.userOrgKey) pushRecentMention(assistant.state.userOrgKey, chip);
   const end = typed.end;
   // As in the composer, only a chip this pick stages owns a token; one already held just leaves.
   const fresh = !mentionChips.value.some((held) => held.id === chip.id);

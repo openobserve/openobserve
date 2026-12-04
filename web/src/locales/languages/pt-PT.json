@@ -36545,7 +36545,9 @@
           "dashboards": "Dashboards",
           "pipelines": "Pipelines",
           "streams": "Streams",
-          "agents": "Agentes"
+          "agents": "Agentes",
+          "page": "Nesta página",
+          "recent": "Recentes"
         },
         "kind": {
           "alerts": "alertas",

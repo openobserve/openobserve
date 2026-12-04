@@ -33,6 +33,9 @@ import { MAX_FLOATING_CHATS } from "./windows";
 
 export const RECALL_CAP = 10;
 
+/** How many @ menu picks its Recent group keeps. */
+export const RECENT_MENTIONS_CAP = 3;
+
 /** How often a live tab refreshes its marker, so a copied marker can be told from one a crash left behind. */
 export const TAB_HEARTBEAT_MS = 5_000;
 
@@ -57,6 +60,7 @@ const LEGACY_RECALL = (k: string) => `ai-chat-query-history:${k}`;
 
 const LOCAL_KEYS = {
   recall: (k: string) => `o2.assistant.recall:${k}`,
+  mentions: (k: string) => `o2.assistant.mentions:${k}`,
   sidebar: (k: string) => `o2.assistant.sidebar:${k}`,
   home: (k: string) => `o2.assistant.home:${k}`,
   hints: (k: string) => `o2.assistant.hints:${k}`,
@@ -186,6 +190,29 @@ export function pushRecall(userOrgKey: string, entry: RecallEntry): void {
 export function removeRecall(userOrgKey: string): void {
   removeKey("local", LOCAL_KEYS.recall(userOrgKey));
   removeKey("local", LEGACY_RECALL(userOrgKey));
+}
+
+/** The newest @ menu picks first; anything stored that is not a named chip is dropped. */
+export function readRecentMentions(userOrgKey: string): ContextChip[] {
+  const stored = readJson<unknown>("local", LOCAL_KEYS.mentions(userOrgKey));
+  if (!Array.isArray(stored)) return [];
+  return stored
+    .filter((item): item is ContextChip => isChip(item) && typeof item.label === "string")
+    .slice(0, RECENT_MENTIONS_CAP);
+}
+
+/** Re-reads, puts the pick first once and caps, so two tabs never drop each other's picks. */
+export function pushRecentMention(userOrgKey: string, chip: ContextChip): void {
+  const rest = readRecentMentions(userOrgKey).filter((held) => held.id !== chip.id);
+  writeJson(
+    "local",
+    LOCAL_KEYS.mentions(userOrgKey),
+    [chip, ...rest].slice(0, RECENT_MENTIONS_CAP),
+  );
+}
+
+export function removeRecentMentions(userOrgKey: string): void {
+  removeKey("local", LOCAL_KEYS.mentions(userOrgKey));
 }
 
 /** The kept annotations of one chat; anything stored that is not a vote, an "Opened" time or a window is dropped. */

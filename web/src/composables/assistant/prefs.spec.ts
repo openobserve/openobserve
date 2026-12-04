@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ContextChip } from "./context/types";
 import {
   RECALL_CAP,
+  RECENT_MENTIONS_CAP,
   TAB_HEARTBEAT_MS,
   TAB_STALE_MS,
   dismissImport,
@@ -27,6 +28,7 @@ import {
   migrateHome,
   markedUserOrgKeys,
   pushRecall,
+  pushRecentMention,
   readAnnotations,
   readVoiceOptIn,
   writeVoiceOptIn,
@@ -36,12 +38,14 @@ import {
   readPlacement,
   readWindows,
   readRecall,
+  readRecentMentions,
   readSidebar,
   recallSelection,
   rememberSelection,
   removeAllSessionKeys,
   removeAnnotations,
   removeRecall,
+  removeRecentMentions,
   resetPrefsForTests,
   watchPrefs,
   writeAnnotation,
@@ -137,6 +141,28 @@ describe("prompt recall", () => {
     localStorage.setItem(`o2.assistant.recall:${KEY}`, JSON.stringify(other));
     pushRecall(KEY, { text: "mine again", chips: [], at: 3 });
     expect(readRecall(KEY).map((e) => e.text)).toEqual(["mine again", "theirs", "mine"]);
+  });
+});
+
+describe("recent @ picks", () => {
+  const mention = (id: string): ContextChip => ({ ...chip(id), provenance: "mention" });
+
+  it("keeps the newest picks first, once each, up to the cap, per user+org", () => {
+    for (const id of ["a", "b", "c", "d"]) pushRecentMention(KEY, mention(id));
+    pushRecentMention(KEY, mention("c"));
+    expect(RECENT_MENTIONS_CAP).toBe(3);
+    expect(readRecentMentions(KEY).map((c) => c.id)).toEqual(["c", "d", "b"]);
+    expect(readRecentMentions("other")).toEqual([]);
+  });
+
+  it("drops anything stored that is not a named chip, and removes the key", () => {
+    localStorage.setItem(
+      `o2.assistant.mentions:${KEY}`,
+      JSON.stringify([null, 7, { id: "x" }, { ...mention("n"), label: 3 }, mention("ok")]),
+    );
+    expect(readRecentMentions(KEY)).toEqual([mention("ok")]);
+    removeRecentMentions(KEY);
+    expect(localStorage.length).toBe(0);
   });
 });
 

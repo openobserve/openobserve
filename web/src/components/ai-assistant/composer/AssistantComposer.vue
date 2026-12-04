@@ -40,6 +40,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :org="org"
         :listbox-id="listboxId"
         :sid="liveSid"
+        :page="context.page.value"
         @select="pickMention"
         @close="endMention"
       />
@@ -294,6 +295,7 @@ import {
   isLongPaste,
   isRunning,
   pastedTextChip,
+  pushRecentMention,
   readRecall,
   refreshPageContext,
   registerAssistantFocusTarget,
@@ -1175,6 +1177,7 @@ function pickMention(option: MentionOption): void {
   const fresh = !!chip && !held(chip.id);
   // A chip refused at the cap leaves the typed token in place, so the user loses neither.
   if (!applyOption(id, chip ? { ...option, chip } : option)) return;
+  if (option.chip && store.state.userOrgKey) pushRecentMention(store.state.userOrgKey, option.chip);
   // Only a chip this pick staged owns a token; an agent, or an item already in context, just leaves.
   const next =
     chip && fresh && held(chip.id)

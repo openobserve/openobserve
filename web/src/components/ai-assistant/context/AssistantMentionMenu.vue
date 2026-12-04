@@ -133,6 +133,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import type { AgentId, ChipKind, ContextChip, Sid } from "@/composables/assistant";
+import type { PageContext } from "@/composables/contextProviders/types";
 import type { IconName } from "@/lib/core/Icon/OIcon.types";
 import type { I18nText } from "@/types/i18n";
 
@@ -167,6 +168,8 @@ export interface AssistantMentionMenuProps {
   sid: Sid | null;
   /** Lists context only; Home picks the agent with its own chip. */
   hideAgents?: boolean;
+  /** The page the composer reads; its streams lead the menu. */
+  page?: Pick<PageContext, "selectedStreams" | "streamType"> | null;
 }
 
 /** At most this many options per group before "Show all", with no query typed. */
@@ -187,7 +190,12 @@ import { computed, nextTick, reactive, ref, watch } from "vue";
 import { agentGlyph, chipGlyph } from "@/components/ai-assistant/common/glyphs";
 import { sharedAgentPolicy } from "@/components/ai-assistant/agents/agentClause";
 import { announceComposer } from "@/components/ai-assistant/composer/composerUi";
-import { shortLabelFor, useAssistantCapability, useAssistantStore } from "@/composables/assistant";
+import {
+  readRecentMentions,
+  shortLabelFor,
+  useAssistantCapability,
+  useAssistantStore,
+} from "@/composables/assistant";
 import {
   agentMatches,
   agentName,
@@ -233,6 +241,7 @@ const store = useAssistantStore();
 const capability = useAssistantCapability();
 const active = ref(0);
 const expanded = reactive(new Set<string>());
+const recentChips = ref<ContextChip[]>([]);
 const enabled = computed(() => props.open && !!props.org);
 
 // Existing list queries, fetched only while the menu is open (`40` §5).
@@ -268,6 +277,16 @@ watch(
     active.value = 0;
     if (!props.open) expanded.clear();
   },
+);
+
+// Read on every open, so a pick made in another chat or tab is listed.
+watch(
+  () => props.open,
+  (open) => {
+    const key = store.state.userOrgKey;
+    if (open) recentChips.value = key ? readRecentMentions(key) : [];
+  },
+  { immediate: true },
 );
 
 // Every typed term must occur somewhere in the name, so `digests` and `cart err` find mid-name matches (BUG-015).
@@ -332,6 +351,30 @@ const pipelineOptions = computed<MentionOption[]>(() =>
   }),
 );
 
+// The page's streams as the Streams group lists them, so an internal or unknown name is never offered.
+const pageOptions = computed<MentionOption[]>(() => {
+  const names = new Set(props.page?.selectedStreams ?? []);
+  const type = props.page?.streamType ?? "logs";
+  return streamOptions.value
+    .filter((item) => item.chip?.ref?.streamType === type && names.has(item.chip.ref.stream ?? ""))
+    .map((item) => ({ ...item, id: `page:${item.id}` }));
+});
+
+// A pick listed under On this page shows there only.
+const recentOptions = computed<MentionOption[]>(() => {
+  const onPage = new Set(pageOptions.value.map((item) => item.chip?.id));
+  return recentChips.value
+    .filter((chip) => !onPage.has(chip.id))
+    .map((chip) => ({
+      id: `recent:${chip.id}`,
+      kind: chip.kind,
+      label: chip.label,
+      ...(chip.secondary && { secondary: chip.secondary }),
+      chip,
+      code: monoKind(chip.kind),
+    }));
+});
+
 // The menu's own filter, not `group()`'s: a purpose line must never match (MULTI-AGENT-02 AC 2).
 const agentGroup = computed<Group[]>(() => {
   const roster = capability.value.agents;
@@ -371,7 +414,12 @@ const agentGroup = computed<Group[]>(() => {
 
 const groups = computed<Group[]>(() =>
   [
-    ...agentGroup.value,
+    listGroup("page", t("assistant.composer.mention.group.page"), pageOptions.value),
+    listGroup(
+      "recent",
+      t("assistant.composer.mention.group.recent"),
+      terms.value.length ? [] : recentOptions.value,
+    ),
     group(
       "streams",
       t("assistant.composer.mention.group.streams"),
@@ -404,6 +452,7 @@ const groups = computed<Group[]>(() =>
       pipelineOptions.value,
       () => void pipelines.refetch(),
     ),
+    ...agentGroup.value,
   ].filter(
     (g) =>
       (g.state !== "ready" || g.items.length > 0) && (g.id !== "pipelines" || !!terms.value.length),
@@ -511,6 +560,12 @@ function group(
   return { id, title, kind, state, items, retry, total: state === "ready" ? found.length : 0 };
 }
 
+// On this page and Recent hold a few rows each, so they show whole, never behind Show all.
+function listGroup(id: string, title: I18nText, all: MentionOption[]): Group {
+  const items = all.filter(matches);
+  return { id, title, kind: title, state: "ready", items, total: items.length };
+}
+
 function option(
   kind: ChipKind,
   key: string,
@@ -537,8 +592,12 @@ function option(
     label,
     ...(secondary && { secondary }),
     chip,
-    code: kind === "stream" || kind === "alert",
+    code: monoKind(kind),
   };
+}
+
+function monoKind(kind: ChipKind): boolean {
+  return kind === "stream" || kind === "alert";
 }
 
 function stateOf(

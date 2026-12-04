@@ -36545,7 +36545,9 @@
           "dashboards": "仪表盘",
           "pipelines": "流水线",
           "streams": "数据流",
-          "agents": "智能体"
+          "agents": "智能体",
+          "page": "本页",
+          "recent": "最近"
         },
         "kind": {
           "alerts": "告警",
