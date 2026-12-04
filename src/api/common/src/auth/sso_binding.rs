@@ -246,6 +246,17 @@ struct SignIn<'a> {
     path: &'a str,
 }
 
+/// What a sign-in reads from the email state; a sign-up's invitation proof is read whatever the
+/// SMTP state, so a paused send never drops it.
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EmailFacts {
+    sending: bool,
+    /// SMTP is set up to send codes, even while a failed send pauses them.
+    configured: bool,
+    reads_invite: bool,
+}
+
 /// The writer locks a sign-in's decision runs under.
 #[cfg(feature = "enterprise")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -886,16 +897,13 @@ fn sign_up_proven(facts: &LoginFacts<'_>, now: i64) -> bool {
     facts.invite_proven || redeemed
 }
 
-/// (codes go out now, SMTP is set up, a sign-up's invitation proof is read): the proof is read for
-/// every sign-up whatever the SMTP state, so a paused send never drops it.
 #[cfg(any(feature = "enterprise", test))]
-fn email_facts(
-    blocker: Option<config::meta::sso::EmailLinkBlocker>,
-    has_row: bool,
-) -> (bool, bool, bool) {
-    let sending = blocker.is_none();
-    let configured = blocker.is_none_or(|b| b == config::meta::sso::EmailLinkBlocker::Failing);
-    (sending, configured, !has_row)
+fn email_facts(blocker: Option<config::meta::sso::EmailLinkBlocker>, has_row: bool) -> EmailFacts {
+    EmailFacts {
+        sending: blocker.is_none(),
+        configured: blocker.is_none_or(|b| b == config::meta::sso::EmailLinkBlocker::Failing),
+        reads_invite: !has_row,
+    }
 }
 
 /// A pair a sign-in wrote bound whose history it never recorded: its settle failed or crashed, so
@@ -1511,11 +1519,10 @@ async fn decide_and_bind(sign_in: &SignIn<'_>, locks: Locks) -> anyhow::Result<(
     let created_at = row.as_ref().map(|row| row.created_at);
     let decided = row.as_ref().map(|row| row.id.clone());
     check_token_age(&email, connector, iat, created_at, || false, path)?;
-    let (smtp_enabled, smtp_configured, reads_invite) =
-        email_facts(config::meta::sso::email_links_blocked(), row.is_some());
+    let email_state = email_facts(config::meta::sso::email_links_blocked(), row.is_some());
     let invite = sign_up.and_then(|claim| claim.invite);
     let invite_proven = match invite {
-        Some(carried) if reads_invite => invite_proves(carried, &email).await,
+        Some(carried) if email_state.reads_invite => invite_proves(carried, &email).await,
         _ => false,
     };
     let facts = LoginFacts {
@@ -1528,8 +1535,8 @@ async fn decide_and_bind(sign_in: &SignIn<'_>, locks: Locks) -> anyhow::Result<(
         account_id: row.as_ref().map(|row| row.id.as_str()),
         sign_up_id,
         sign_up_token: sign_up.map(|claim| claim.token_sha256),
-        smtp_enabled,
-        smtp_configured,
+        smtp_enabled: email_state.sending,
+        smtp_configured: email_state.configured,
         domain: &domain,
         password_row,
         invite_proven,
@@ -2591,7 +2598,12 @@ mod tests {
             ("SMTP is not set up", off, false, (false, false, true)),
             ("an existing account reads no invitation", None, true, (true, true, false)),
         ];
-        for (name, blocker, has_row, want) in email_states {
+        for (name, blocker, has_row, (sending, configured, reads_invite)) in email_states {
+            let want = EmailFacts {
+                sending,
+                configured,
+                reads_invite,
+            };
             assert_eq!(email_facts(blocker, has_row), want, "{name}");
         }
         let conflict = LoginFacts {
