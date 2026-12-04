@@ -491,7 +491,28 @@ pub async fn check_request(
         subject.map(|subject| identity_for(subject, policies.get(&subject.connector), email).0);
     let now = config::utils::time::now_micros();
     let trusted = db::sso_binding::cache_serves_requests(now) && !cached.stale;
-    request_verdict(&cached, identity.as_ref(), trusted, now)
+    request_verdict(&cached, identity.as_ref(), trusted, now, iat)
+}
+
+/// Refuses renewing a session whose sign-in at `login_at` (µs) came before a revoke of its
+/// identity or account, so a restore never revives it.
+#[cfg(feature = "enterprise")]
+pub fn check_session_start(
+    email: &str,
+    subject: Option<&DexSubject>,
+    login_at: Option<i64>,
+    path: &str,
+) -> Result<(), SsoRefusal> {
+    let cached = account_bindings(email);
+    let policies = o2_dex::config::connector_policy();
+    let identity =
+        subject.map(|subject| identity_for(subject, policies.get(&subject.connector), email).0);
+    if !cached.began_before_revoke(identity.as_ref(), login_at) {
+        return Ok(());
+    }
+    let connector = subject.map(|s| s.connector.as_str());
+    super::sso_identity::log_refusal(email, connector, path, SsoRefusal::BindingRetired);
+    Err(SsoRefusal::BindingRetired)
 }
 
 /// Refuses a token minted before its existing user's row was created, judged on the users cache
@@ -701,6 +722,7 @@ fn decide_for_row(facts: &LoginFacts<'_>, now: i64) -> LoginAction {
         rows: Default::default(),
         first,
         moved_to: None,
+        retired_at: None,
         created_at: now,
         updated_at: now,
     };
@@ -1057,11 +1079,13 @@ pub fn bound_connector<'a>(connectors: &'a [SsoDomainConnector], domain: &str) -
 }
 
 /// A request passes only on a `bound` pair, and never while the node's cache is not `trusted`.
+/// `iat` is the token's, in whole seconds, so a token from a revoke's own second counts as older.
 pub fn request_verdict(
     cached: &CachedBindings,
     identity: Option<&Identity>,
     trusted: bool,
     now: i64,
+    iat: Option<i64>,
 ) -> Result<(), SsoRefusal> {
     let found = identity.and_then(|id| cached.find(id));
     let state = found.map(|b| b.state);
@@ -1069,13 +1093,14 @@ pub fn request_verdict(
         .account_id
         .as_ref()
         .is_some_and(|row| cached.locked(row));
+    let revoked = cached.began_before_revoke(identity, iat.map(|s| s.saturating_mul(1_000_000)));
     // A first-sighting conflict ends a session won inside the replication lag.
     let conflicted = found
         .zip(cached.account_id.as_deref())
         .is_some_and(|(b, row)| cached.in_conflict(&b.identity, row, now));
     match (state, identity) {
         (Some(BindingState::Retired), _) => Err(SsoRefusal::BindingRetired),
-        _ if locked => Err(SsoRefusal::BindingRetired),
+        _ if locked || revoked => Err(SsoRefusal::BindingRetired),
         _ if !trusted => Err(SsoRefusal::BindingStoreFailed),
         (_, None) => Err(SsoRefusal::NoSubject),
         (Some(BindingState::Bound), _) if !conflicted => Ok(()),
@@ -2163,6 +2188,7 @@ mod tests {
             rows: Default::default(),
             first: false,
             moved_to: None,
+            retired_at: None,
             account_id: Some("acct".into()),
             created_at: 1,
             updated_at: 1,
@@ -3367,26 +3393,55 @@ mod tests {
             account_id: Some("acct".into()),
             ..Default::default()
         };
+        // Revoked at 100.5 s, then restored or lifted; a whole-second `iat` of 100 may predate it.
+        let revoked_at = Some(100_500_000);
+        let restored = || CachedBindings {
+            bindings: vec![Binding {
+                retired_at: revoked_at,
+                ..binding(EMAIL, &id, BindingState::Bound, BindMethod::SignUp)
+            }],
+            ..Default::default()
+        };
+        let lifted = || CachedBindings {
+            retired_all_micros: revoked_at,
+            ..with(BindingState::Bound)
+        };
+        let google = identity("google", "g");
+        let other_revoked = CachedBindings {
+            bindings: vec![
+                binding(EMAIL, &id, BindingState::Bound, BindMethod::SignUp),
+                Binding {
+                    retired_at: revoked_at,
+                    ..binding(EMAIL, &google, BindingState::Bound, BindMethod::SignUp)
+                },
+            ],
+            ..Default::default()
+        };
         #[rustfmt::skip]
         let cases = [
-            ("bound", with(BindingState::Bound), Some(&id), true, Ok(())),
-            ("observed", with(BindingState::Observed), Some(&id), true, mismatch),
-            ("unbound", unbound(), Some(&id), true, mismatch),
-            ("retired pair", with(BindingState::Retired), Some(&id), true, retired),
-            ("undecodable sub, no policy", unbound(), None, true, Err(SsoRefusal::NoSubject)),
-            ("untrusted cache past its 300 s grace, bound pair", with(BindingState::Bound), Some(&id), false, Err(SsoRefusal::BindingStoreFailed)),
-            ("untrusted cache still refuses a retired pair", with(BindingState::Retired), Some(&id), false, retired),
-            ("bound for a deleted row", for_account(with(BindingState::Bound), "gone"), Some(&id), true, mismatch),
-            ("bound for this row", for_account(with(BindingState::Bound), "acct"), Some(&id), true, Ok(())),
-            ("bound with no row id", for_account(no_id(BindingState::Bound), "acct"), Some(&id), true, mismatch),
-            ("bound, but every method of the row retired", locked(), Some(&id), true, retired),
-            ("bound in another region for this account", for_account(elsewhere(false), "acct"), Some(&id), true, Ok(())),
-            ("bound, but the account retired in another region", for_account(elsewhere(true), "acct"), Some(&id), true, retired),
-            ("bound, but a first sighting another region raced", raced, Some(&id), true, mismatch),
+            ("bound", with(BindingState::Bound), Some(&id), true, Some(9), Ok(())),
+            ("observed", with(BindingState::Observed), Some(&id), true, Some(9), mismatch),
+            ("unbound", unbound(), Some(&id), true, Some(9), mismatch),
+            ("retired pair", with(BindingState::Retired), Some(&id), true, Some(9), retired),
+            ("undecodable sub, no policy", unbound(), None, true, Some(9), Err(SsoRefusal::NoSubject)),
+            ("untrusted cache past its 300 s grace, bound pair", with(BindingState::Bound), Some(&id), false, Some(9), Err(SsoRefusal::BindingStoreFailed)),
+            ("untrusted cache still refuses a retired pair", with(BindingState::Retired), Some(&id), false, Some(9), retired),
+            ("bound for a deleted row", for_account(with(BindingState::Bound), "gone"), Some(&id), true, Some(9), mismatch),
+            ("bound for this row", for_account(with(BindingState::Bound), "acct"), Some(&id), true, Some(9), Ok(())),
+            ("bound with no row id", for_account(no_id(BindingState::Bound), "acct"), Some(&id), true, Some(9), mismatch),
+            ("bound, but every method of the row retired", locked(), Some(&id), true, Some(9), retired),
+            ("bound in another region for this account", for_account(elsewhere(false), "acct"), Some(&id), true, Some(9), Ok(())),
+            ("bound, but the account retired in another region", for_account(elsewhere(true), "acct"), Some(&id), true, Some(9), retired),
+            ("bound, but a first sighting another region raced", raced, Some(&id), true, Some(9), mismatch),
+            ("restored pair, token from its revoke's second", restored(), Some(&id), true, Some(100), retired),
+            ("restored pair, token from the next second", restored(), Some(&id), true, Some(101), Ok(())),
+            ("lifted retire-all, token from its second", lifted(), Some(&id), true, Some(100), retired),
+            ("lifted retire-all, token from the next second", lifted(), Some(&id), true, Some(101), Ok(())),
+            ("another method's revoke leaves this one's token", other_revoked, Some(&id), true, Some(100), Ok(())),
         ];
-        for (name, cached, identity, trusted, want) in cases {
+        for (name, cached, identity, trusted, iat, want) in cases {
             assert_eq!(
-                request_verdict(&cached, identity, trusted, 9),
+                request_verdict(&cached, identity, trusted, 9, iat),
                 want,
                 "{name}"
             );

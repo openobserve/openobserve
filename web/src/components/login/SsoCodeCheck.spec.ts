@@ -83,8 +83,29 @@ describe("SsoCodeCheck", () => {
       0, 6,
     ]);
 
+    const verifyButton = wrapper.find('[data-test="sso-code-verify"]');
+    expect(verifyButton.attributes("disabled"), "a wrong code is not sent twice").toBeDefined();
+    await input.trigger("keydown.enter");
+    await typeCode(wrapper, "482913");
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(status(wrapper)).toBe(t("login.ssoCode.wrong"));
+
     await typeCode(wrapper, "4");
     expect(status(wrapper), "typing clears the message").toBe("");
+    await typeCode(wrapper, "482914");
+    expect(verify).toHaveBeenLastCalledWith("482914");
+
+    verify.mockRejectedValueOnce(new Error("Network Error"));
+    await typeCode(wrapper, "550123");
+    expect(verify).toHaveBeenCalledTimes(3);
+    expect(
+      wrapper.find('[data-test="sso-code-verify"]').attributes("disabled"),
+      "a code the server never checked can be sent again",
+    ).toBeUndefined();
+    await input.trigger("keydown.enter");
+    await flushPromises();
+    expect(verify).toHaveBeenCalledTimes(4);
+    expect(verify).toHaveBeenLastCalledWith("550123");
   });
 
   it.each([
@@ -120,9 +141,11 @@ describe("SsoCodeCheck", () => {
     expect(status(wrapper)).toBe(t("login.ssoCode.restart"));
     expect(wrapper.find('[data-test="sso-code-send-new"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="sso-code-resend"]').exists()).toBe(false);
+    await wrapper.find('[data-test="sso-code-back"]').trigger("click");
+    expect(wrapper.emitted("back")).toHaveLength(1);
   });
 
-  it("counts down Resend, and at the send limit says when in amber", async () => {
+  it("counts down Resend, and at the send limit says when in amber and still verifies", async () => {
     vi.useFakeTimers();
     resend.mockResolvedValue({ data: { status: "limited", retry_in: 761 } });
     const wrapper = mountPage();
@@ -138,7 +161,9 @@ describe("SsoCodeCheck", () => {
       "text-status-warning-text",
     );
     expect(row()).toBe(t("login.ssoCode.resendIn", { time: "12:41" }));
-    expect(wrapper.find('[data-test="sso-code-input"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.find('[data-test="sso-code-input"]').attributes("disabled")).toBeUndefined();
+    await typeCode(wrapper, "482913");
+    expect(verify, "a code already sent still verifies").toHaveBeenCalledWith("482913");
   });
 
   it("says the code expired once its lifetime passes, without a try", async () => {

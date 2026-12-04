@@ -251,7 +251,7 @@ async fn run() -> Result<(), anyhow::Error> {
                 let ai = &o2_enterprise::enterprise::common::config::get_config().ai;
                 if !openobserve_mcp::approval::set_secret(&ai.internal_secret) && ai.enabled {
                     log::warn!(
-                        "[AI] O2_AI_INTERNAL_SECRET is unset: every change the assistant attempts is refused"
+                        "[AI] O2_AI_INTERNAL_SECRET is unset: every change the assistant attempts is refused. Set it to the same value as the assistant service's internal secret, e.g. from `openssl rand -hex 32`"
                     );
                 }
                 openobserve_api_management::request::ai::grants::register_grant_check();

@@ -123,6 +123,16 @@ const words = computed(() =>
           }}
         </OButton>
       </template>
+      <template #restart>
+        <button
+          type="button"
+          class="text-accent cursor-pointer hover:underline"
+          data-test="sso-code-back"
+          @click="emit('back')"
+        >
+          {{ t("login.ssoCode.backToLogin") }}
+        </button>
+      </template>
     </SsoCodeFields>
     <p class="text-text-secondary pt-2 text-center text-xs" data-test="sso-code-footnote">
       {{ t(words.footnote) }}

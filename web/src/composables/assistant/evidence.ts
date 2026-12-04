@@ -24,8 +24,10 @@ import {
 
 import { redactText } from "@/utils/assistant/prompts/redact";
 import { maskSignedParams } from "@/utils/assistant/resultPreview";
+import { gt } from "@/types/i18n";
 
 import type { QueryRef } from "./actions/types";
+import { approvalFailureText } from "./approvalRefusal";
 import type { ContextChip } from "./context/types";
 import { isFirstPartyTool } from "./navigationRoutes";
 import { isVendorLabel } from "./vendorTools";
@@ -753,8 +755,12 @@ function withDeleteDecision(
       ? "skipped"
       : (item?.status ?? (resolved.outcome === "failed" ? "failed" : "done"));
   if (status === "done") return { ...step, state: "done" };
-  if (status === "failed")
-    return { ...step, state: "failed", error: redactedText(item?.message ?? resolved.detail) };
+  if (status === "failed") {
+    const message = item?.message ?? resolved.detail;
+    const why =
+      message || item?.code ? approvalFailureText({ code: item?.code, message }, gt) : null;
+    return { ...step, state: "failed", error: redactedText(why) };
+  }
   return { ...step, state: "interrupted" };
 }
 

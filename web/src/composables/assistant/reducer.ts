@@ -37,6 +37,7 @@ import {
 } from "./evidence";
 import { contextUsedKeys } from "./frames";
 import { approvalToolEntity } from "./approvalAnatomy";
+import { refusalCodeOf } from "./approvalRefusal";
 import { vendorToolLabel } from "./vendorTools";
 import type {
   ApprovalKind,
@@ -1254,6 +1255,7 @@ function resolvedItemsOf(raw: unknown): { items?: ApprovalResultItem[] } {
         status,
         ...(typeof item.id === "string" && item.id && { id: item.id.slice(0, 200) }),
         ...(typeof item.message === "string" && { message: item.message.slice(0, MAX_LINE_CHARS) }),
+        ...(status === "failed" && refusalCodeOf(item) && { code: refusalCodeOf(item) }),
         ...(typeof item.ledger_id === "string" && { ledgerId: item.ledger_id.slice(0, 200) }),
         ...(item.undoable === true && { undoable: true }),
         ...skipped,

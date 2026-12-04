@@ -20,6 +20,7 @@ import { CONFIRM_TIMEOUT_MS, type ConfirmBody, type ConfirmResponse } from "@/se
 import type { ChatMessage } from "@/ts/interfaces/chat";
 
 import { approvalName, approvalToolEntity, approvalVerb } from "../../approvalAnatomy";
+import { refusalCodeOf } from "../../approvalRefusal";
 import { approvalResumeOf, type ApprovalResume } from "../../approvalResume";
 import { ERROR_LEDGER } from "../../assistantErrors";
 import type {
@@ -395,7 +396,7 @@ function itemOf(raw: unknown, card: Pick<ApprovalBlockData, "targets">): Approva
     name,
     status: done ? "done" : "failed",
     ...(id && { id }),
-    ...(!done && status !== undefined && { code: String(status) }),
+    ...(!done && { code: status !== undefined ? String(status) : refusalCodeOf(item) }),
     ...(!done &&
       (item.detail ?? item.message) !== undefined && {
         message: text(item.detail ?? item.message).slice(0, MAX_MESSAGE_CHARS),
