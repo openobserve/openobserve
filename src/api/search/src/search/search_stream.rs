@@ -568,6 +568,7 @@ pub async fn search_http2_stream(
         audit_ctx,
         is_multi_stream_search,
         extract_patterns,
+        false,
     ));
 
     // Cancel the running query if the client disconnects before the search
@@ -996,6 +997,7 @@ pub async fn values_http2_stream(
         audit_ctx,
         false,
         extract_patterns,
+        false,
     ));
 
     // Cancel the running query if the client disconnects before the search

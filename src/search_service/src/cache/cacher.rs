@@ -850,7 +850,6 @@ mod tests {
             .insert(file_path.replace('/', "_"), vec![meta.clone()]);
     }
 
-    /// Reads four cached hourly buckets for a request in half hours.
     #[tokio::test]
     async fn test_get_cached_results_drops_raw_hit_at_exclusive_end() {
         let file_path = "clip_org/logs/clip_stream/raw";
