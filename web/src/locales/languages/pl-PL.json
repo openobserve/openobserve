@@ -4296,7 +4296,7 @@
       "body": "Wysłaliśmy 6-cyfrowy kod na adres {email}. Wpisz go, aby potwierdzić adres e-mail i zakończyć rejestrację.",
       "footnote": "Brak wiadomości? Sprawdź folder spam lub wyślij nowy kod.",
       "successTitle": "Adres e-mail potwierdzony",
-      "successBody": "Kontynuuj, aby zakończyć rejestrację."
+      "successBody": "Kontynuuj i zaloguj się ponownie, aby dokończyć rejestrację."
     },
     "openObserveLogoAlt": "Logo OpenObserve",
     "getStartedBannerMessage": "Wypróbuj OpenObserve już dziś, aby uzyskać bardziej wydajną i efektywną obserwowalność.",
@@ -36355,6 +36355,16 @@
       "noDecision": "Nie zapisano odpowiedzi na to żądanie",
       "nothingSelected": "Nic nie wybrano",
       "open": "Otwarte",
+      "refusal": {
+        "expired": "To zatwierdzenie wygasło, zanim dotarło do OpenObserve. Poproś ponownie o nową kartę.",
+        "forbidden": "Twoja rola nie może wprowadzić tej zmiany. Poproś administratora o dostęp.",
+        "grantRevoked": "To zatwierdzenie nie jest już ważne, więc nic nie zostało zmienione.",
+        "notAttempted": "Nie podjęto próby: zatwierdzona partia przekroczyła limit czasu. Poproś ponownie o pozostałe.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "Ta zmiana mogła już zostać wprowadzona; sprawdź, zanim poprosisz ponownie.",
+        "unknown": "Nie udało się wprowadzić tej zmiany.",
+        "unverified": "OpenObserve nie mogło zweryfikować Twojego zatwierdzenia, więc nic nie zostało zmienione."
+      },
       "reason": {
         "conflict": "Już istnieje lub jest już w tym stanie",
         "forbidden": "brak uprawnień",
@@ -37134,6 +37144,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Poproś administratora"
       },
       "session_expired": {
         "action": "Zaloguj się",

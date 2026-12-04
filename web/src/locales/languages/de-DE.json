@@ -4296,7 +4296,7 @@
       "body": "Wir haben einen 6-stelligen Code an {email} gesendet. Geben Sie ihn ein, um Ihre E-Mail-Adresse zu bestätigen und die Registrierung abzuschließen.",
       "footnote": "Keine E-Mail erhalten? Prüfen Sie Ihren Spam-Ordner oder senden Sie einen neuen Code.",
       "successTitle": "E-Mail-Adresse bestätigt",
-      "successBody": "Fahren Sie fort, um die Registrierung abzuschließen."
+      "successBody": "Fahren Sie fort und melden Sie sich erneut an, um die Registrierung abzuschließen."
     },
     "openObserveLogoAlt": "OpenObserve Logo",
     "getStartedBannerMessage": "Probieren Sie OpenObserve noch heute für eine effizientere und leistungsfähigere Observability aus.",
@@ -36355,6 +36355,16 @@
       "noDecision": "Für diese Anfrage wurde keine Antwort erfasst",
       "nothingSelected": "Nichts ausgewählt",
       "open": "Offen",
+      "refusal": {
+        "expired": "Diese Genehmigung ist abgelaufen, bevor sie OpenObserve erreicht hat. Fordern Sie erneut eine neue Karte an.",
+        "forbidden": "Ihre Rolle kann diese Änderung nicht vornehmen. Bitten Sie einen Administrator um Zugriff.",
+        "grantRevoked": "Diese Genehmigung ist nicht mehr gültig, daher wurde nichts geändert.",
+        "notAttempted": "Nicht ausgeführt: Für den genehmigten Stapel ist die Zeit abgelaufen. Fordern Sie den Rest erneut an.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "Diese Änderung wurde möglicherweise bereits vorgenommen; prüfen Sie dies, bevor Sie erneut anfragen.",
+        "unknown": "Diese Änderung konnte nicht vorgenommen werden.",
+        "unverified": "OpenObserve konnte Ihre Genehmigung nicht verifizieren, daher wurde nichts geändert."
+      },
       "reason": {
         "conflict": "Es existiert bereits oder befindet sich bereits in diesem Zustand",
         "forbidden": "keine Berechtigung",
@@ -37134,6 +37144,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Administrator fragen"
       },
       "session_expired": {
         "action": "Anmelden",

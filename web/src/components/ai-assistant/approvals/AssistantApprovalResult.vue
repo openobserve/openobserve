@@ -270,6 +270,7 @@ import {
   approvalCoversTargets,
   approvalEditor,
   approvalEntity,
+  approvalFailureText,
   approvalOutcomeOf,
   approvalHeading,
   approvalName,
@@ -283,6 +284,7 @@ import {
   assistantEvidenceHostKey,
   assistantTranscriptHostKey,
   pushFromThread,
+  readableReason,
   undoLimitsApply,
   type ActionLedgerEntry,
   type ApprovalBlockData,
@@ -319,8 +321,6 @@ import {
   panelTabId,
   pauseUntil,
   readableCard,
-  readableReason,
-  statusReason,
 } from "./approvalText";
 import {
   assistantApprovalsHostKey,
@@ -1174,11 +1174,7 @@ function failedOrDone(item: ApprovalResultItem, name: string): I18nText {
 }
 
 function itemReason(item: ApprovalResultItem): I18nText {
-  const known = item.code ? statusReason(Number(item.code), t) : null;
-  if (known) return known;
-  if (item.message) return readableReason(item.message, t);
-  if (item.code) return t("assistant.approval.reason.status", { code: raw(item.code) });
-  return t("assistant.approval.reason.unknown");
+  return approvalFailureText(item, t);
 }
 
 // The editor is named from the card, so a reload says the same thing.

@@ -479,6 +479,7 @@ mod tests {
                     rows: Default::default(),
                     first: false,
                     moved_to: None,
+                    retired_at: None,
                     account_id: infra::table::users::get_id_by_email(&email).await.unwrap(),
                     created_at: run,
                     updated_at: run,

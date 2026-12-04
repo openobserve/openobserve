@@ -4296,7 +4296,7 @@
       "body": "Мы отправили 6-значный код на {email}. Введите его, чтобы подтвердить почту и завершить регистрацию.",
       "footnote": "Нет письма? Проверьте папку со спамом или отправьте новый код.",
       "successTitle": "Почта подтверждена",
-      "successBody": "Продолжите, чтобы завершить регистрацию."
+      "successBody": "Продолжите и войдите ещё раз, чтобы завершить регистрацию."
     },
     "openObserveLogoAlt": "Логотип OpenObserve",
     "getStartedBannerMessage": "Попробуйте OpenObserve сегодня для более эффективной и производительной наблюдаемости.",
@@ -36355,6 +36355,16 @@
       "noDecision": "Для этого запроса ответ не был записан",
       "nothingSelected": "Ничего не выбрано",
       "open": "Открыть",
+      "refusal": {
+        "expired": "Срок действия этого подтверждения истёк до того, как оно поступило в OpenObserve. Запросите новую карточку.",
+        "forbidden": "Ваша роль не позволяет внести это изменение. Обратитесь к администратору за доступом.",
+        "grantRevoked": "Это подтверждение больше не действительно, поэтому ничего не изменено.",
+        "notAttempted": "Не выполнено: время на одобренный пакет истекло. Запросите оставшееся ещё раз.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "Это изменение, возможно, уже было внесено; проверьте, прежде чем запрашивать снова.",
+        "unknown": "Не удалось внести это изменение.",
+        "unverified": "OpenObserve не удалось проверить ваше подтверждение, поэтому ничего не изменено."
+      },
       "reason": {
         "conflict": "Оно уже существует или уже находится в этом состоянии",
         "forbidden": "нет разрешения",
@@ -37134,6 +37144,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Обратитесь к администратору"
       },
       "session_expired": {
         "action": "Войти",
