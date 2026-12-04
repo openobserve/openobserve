@@ -1282,6 +1282,26 @@ export class StreamsPage {
         await expect(this.page.locator('[data-test="schema-title-text"]')).toHaveText(streamName, { timeout: 15000 });
     }
 
+    async openStreamDetailTab(tabDataTest) {
+        const tab = this.page.locator(`[data-test="schema-drawer"] [data-test="${tabDataTest}"]`);
+        await tab.click();
+        await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 10000 });
+    }
+
+    /** The footer must sit fully inside the viewport, not below the fold of the drawer. */
+    async expectStreamDetailFooterInViewport() {
+        for (const button of ['schema-cancel-button', 'schema-update-settings-button']) {
+            await expect(this.page.locator(`[data-test="schema-drawer"] [data-test="${button}"]`)).toBeInViewport({ ratio: 1 });
+        }
+    }
+
+    async expectStreamDetailFooterInViewportOnEveryTab() {
+        for (const tab of ['schema-settings-tab', 'schema-extended-retention-tab', 'schema-configuration-tab']) {
+            await this.openStreamDetailTab(tab);
+            await this.expectStreamDetailFooterInViewport();
+        }
+    }
+
     async getStreamDetailTimeRange() {
         const range = this.page.locator('[data-test="schema-drawer"] div:has(> span:text-is("→"))').first();
         await expect(range).toBeVisible({ timeout: 15000 });

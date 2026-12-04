@@ -328,9 +328,52 @@ def test_enable_bad_value_rejected():
     """CT-15g — bad enable value should 4xx; currently 200. Track as a backend bug."""
 
 
-@pytest.mark.skip(reason="Alert->workflow link payload field not confirmable from the branch; delete-protection covered in UI CT-12.")
-def test_delete_linked_workflow_blocked():
-    """CT-15h — deleting an alert-linked workflow should 4xx ('workflow is used by alert ...')."""
+def test_delete_linked_workflow_blocked(create_session, base_url, workflow):
+    """CT-15h — deleting an alert-linked workflow is refused with 400, not 500, and the workflow stays."""
+    stream = f"wf_auto_api_alert_{_suffix()}"
+    ingest = create_session.post(f"{base_url}api/{ORG_ID}/{stream}/_json", json=[{"level": "info"}])
+    assert ingest.status_code == 200, ingest.text[:300]
+    name = f"wf_auto_api_alert_{_suffix()}"
+    alert_id = None
+    try:
+        created = create_session.post(f"{base_url}api/v2/{ORG_ID}/alerts?folder=default", json={
+            "name": name,
+            "stream_type": "logs",
+            "stream_name": stream,
+            "is_real_time": False,
+            "context_attributes": {},
+            "query_condition": {
+                "conditions": [
+                    {"column": "level", "operator": "=", "value": "never", "type": None, "id": uuid.uuid4().hex}
+                ],
+                "search_event_type": "ui",
+                "sql": "",
+                "promql": "",
+                "type": "custom",
+                "promql_condition": None,
+                "vrl_function": None,
+                "multi_time_range": [],
+            },
+            "trigger_condition": {
+                "period": 10, "operator": ">=", "frequency": 60, "cron": "", "threshold": 1000, "silence": 10,
+                "frequency_type": "minutes", "timezone": "UTC", "tolerance_in_secs": 0,
+            },
+            "org_id": ORG_ID,
+            "destinations": [],
+            "workflows": [workflow["id"]],
+            "enabled": False,
+        })
+        assert created.status_code == 200, f"alert create failed: {created.status_code} {created.text[:300]}"
+        alert_id = created.json()["id"]
+
+        resp = create_session.delete(f"{base_url}api/{ORG_ID}/workflows/{workflow['id']}")
+        assert resp.status_code == 400, f"expected 400, got {resp.status_code}: {resp.text[:300]}"
+        assert "workflow is still associated with entities" in resp.json().get("message", ""), resp.text[:300]
+        assert _find_in_list(create_session, base_url, workflow["id"]) is not None, "refused delete still removed it"
+    finally:
+        if alert_id is not None:
+            create_session.delete(f"{base_url}api/v2/{ORG_ID}/alerts/{alert_id}")
+        create_session.delete(f"{base_url}api/{ORG_ID}/streams/{stream}")
 
 
 @pytest.mark.skip(reason="Backend gap F-12: create with a blank name returns 200 (no server-side name validation, though the UI blocks it).")
