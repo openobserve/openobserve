@@ -33,7 +33,7 @@ pub struct Request {
     pub search_event_type: Option<String>, // node rule
     pub streaming_output: bool,
     pub streaming_id: Option<String>,
-    /// Streaming aggs merge only this slice's own state; see `Query::streaming_slice_only`.
+    /// Streaming aggs read no cached state for this slice; see `Query::streaming_slice_only`.
     pub streaming_slice_only: bool,
     pub local_mode: Option<bool>,
     pub use_cache: bool,

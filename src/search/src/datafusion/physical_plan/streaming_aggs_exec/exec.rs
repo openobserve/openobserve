@@ -24,8 +24,8 @@ use datafusion::{
     execution::{SendableRecordBatchStream, TaskContext},
     physical_expr::PhysicalExpr,
     physical_plan::{
-        DisplayAs, DisplayFormatType, ExecutionPlan, ExecutionPlanProperties, Partitioning,
-        PlanProperties,
+        DisplayAs, DisplayFormatType, EmptyRecordBatchStream, ExecutionPlan,
+        ExecutionPlanProperties, Partitioning, PlanProperties,
         aggregates::AggregateExec,
         execution_plan::{Boundedness, EmissionType},
     },
@@ -71,7 +71,8 @@ impl StreamingAggsExec {
     ) -> Self {
         let cached_partition_num = if cached_files.is_empty() { 0 } else { 1 };
         let total_partition_num = if is_complete_cache_hit {
-            cached_partition_num
+            // A hit with no file still exposes one empty partition, so the plan above stays valid.
+            1
         } else {
             // Partial or no cache: cached partitions + input partitions
             let input_partitions = input.output_partitioning().partition_count();
@@ -267,6 +268,8 @@ impl ExecutionPlan for StreamingAggsExec {
                     self.cached_files.clone(),
                     self.input.schema(),
                 )));
+            } else if partition == 0 && self.cached_files.is_empty() {
+                return Ok(Box::pin(EmptyRecordBatchStream::new(self.input.schema())));
             } else {
                 // This should never happen with complete cache hit
                 return Err(DataFusionError::Internal(format!(
