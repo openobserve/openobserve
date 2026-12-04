@@ -45,7 +45,17 @@ pub async fn grpc_search(
     let nodes = online_queriers(trace_id, role_group).await?;
     let mut rng = StdRng::seed_from_u64(rand::random());
     let node = nodes.choose(&mut rng).unwrap().clone();
-    search_on_node(trace_id, org_id, stream_type, user_id, in_req, node).await
+    let timeout = in_req.timeout as u64;
+    search_on_node(
+        trace_id,
+        org_id,
+        stream_type,
+        user_id,
+        in_req,
+        node,
+        timeout,
+    )
+    .await
 }
 
 /// Runs a search job on the Background querier its SQL hashes to, so the leader holding the
@@ -60,17 +70,21 @@ pub async fn grpc_search_job(
 ) -> Result<search::Response, Error> {
     let group = Some(RoleGroup::Background);
     let nodes = online_queriers(trace_id, group).await?;
-    let hashed = cluster::get_node_from_consistent_hash(&in_req.query.sql, &Role::Querier, group)
-        .await
-        .and_then(|name| nodes.iter().find(|n| n.name == name).cloned());
-    let node = match hashed {
-        Some(node) => node,
-        None => {
-            let mut rng = StdRng::seed_from_u64(rand::random());
-            nodes.choose(&mut rng).unwrap().clone()
-        }
-    };
-    search_on_node(trace_id, org_id, stream_type, user_id, in_req, node).await
+    let hashed =
+        cluster::get_node_from_consistent_hash(&in_req.query.sql, &Role::Querier, group).await;
+    let node = job_node(&nodes, hashed.as_deref());
+    // `timeout` bounds each partition; the whole job only ends with its retention
+    let timeout = config::get_config().limit.search_job_retention.max(1) as u64 * 24 * 3600;
+    search_on_node(
+        trace_id,
+        org_id,
+        stream_type,
+        user_id,
+        in_req,
+        node,
+        timeout,
+    )
+    .await
 }
 
 #[tracing::instrument(name = "service:search:grpc_search_multi", skip_all)]
@@ -227,6 +241,16 @@ fn raw_streams_of(raw_streams: Option<&search::RawStreams>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The hashed querier keeps a job's aggregation cache on one disk; any online one runs it
+/// otherwise.
+fn job_node(nodes: &[Node], hashed: Option<&str>) -> Node {
+    if let Some(node) = hashed.and_then(|name| nodes.iter().find(|n| n.name == name)) {
+        return node.clone();
+    }
+    let mut rng = StdRng::seed_from_u64(rand::random());
+    nodes.choose(&mut rng).unwrap().clone()
+}
+
 async fn online_queriers(
     trace_id: &str,
     role_group: Option<RoleGroup>,
@@ -251,6 +275,7 @@ async fn search_on_node(
     user_id: Option<String>,
     in_req: &search::Request,
     node: Node,
+    timeout: u64,
 ) -> Result<search::Response, Error> {
     // make cluster request
     let node_addr = node.grpc_addr.clone();
@@ -264,7 +289,6 @@ async fn search_on_node(
     let org_id = org_id.to_string();
     let stream_type = stream_type.as_str();
     let in_req = in_req.clone();
-    let timeout = in_req.timeout as u64;
     // The caller owns the RPC so cancelling a usage check also cancels its search.
     let response = async move {
         let req = bytes::Bytes::from(json::to_string(&in_req)?).to_vec();
@@ -297,4 +321,33 @@ async fn search_on_node(
     let response = json::from_slice::<search::Response>(&response.response)?;
 
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(name: &str) -> Node {
+        Node {
+            name: name.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_job_runs_on_its_hashed_querier_while_it_is_online() {
+        let nodes = vec![node("q1"), node("q2"), node("q3")];
+        for _ in 0..20 {
+            assert_eq!(job_node(&nodes, Some("q2")).name, "q2");
+        }
+    }
+
+    #[test]
+    fn a_job_falls_back_to_an_online_querier_when_its_hashed_one_is_gone() {
+        let nodes = vec![node("q1"), node("q3")];
+        for hashed in [Some("q2"), None] {
+            let picked = job_node(&nodes, hashed).name;
+            assert!(picked == "q1" || picked == "q3", "picked {picked}");
+        }
+    }
 }

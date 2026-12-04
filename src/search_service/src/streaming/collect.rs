@@ -99,6 +99,42 @@ pub async fn search_partition_mode(
     Ok(res)
 }
 
+/// A search job's run: at most the record count the user picked, even under a larger SQL LIMIT,
+/// which `search_partition_mode` would let win.
+pub async fn search_job_mode(
+    trace_id: &str,
+    org_id: &str,
+    user_id: &str,
+    mut req: Request,
+    stream_type: StreamType,
+) -> Result<Response, infra::errors::Error> {
+    let sql = crate::sql::Sql::new(
+        &req.query.clone().try_into()?,
+        org_id,
+        stream_type,
+        req.search_type,
+    )
+    .await?;
+    let req_order_by = sql.order_by.first().map(|v| v.1).unwrap_or_default();
+    req.query.size = job_size(req.query.size, sql.limit);
+    req.query.streaming_slice_only = true;
+    let stream_names = config::meta::sql::resolve_stream_names(&req.query.sql)
+        .map_err(|e| infra::errors::Error::Message(e.to_string()))?;
+    search_stream_collect(
+        org_id,
+        user_id,
+        trace_id,
+        req,
+        stream_type,
+        stream_names,
+        req_order_by,
+        None,
+        tracing::Span::current(),
+        false,
+    )
+    .await
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn search_stream_collect(
     org_id: &str,
@@ -159,6 +195,15 @@ async fn search_stream_collect(
     }
 
     Ok(merged.unwrap_or_default())
+}
+
+/// The pipeline stops at this many rows; `sql_limit` is the SQL LIMIT, or `size` without one.
+fn job_size(size: i64, sql_limit: i64) -> i64 {
+    if sql_limit > 0 {
+        size.min(sql_limit)
+    } else {
+        size
+    }
 }
 
 // Fetch one extra row under the default limit so truncation matches `_search`'s partial marker.
@@ -347,5 +392,13 @@ mod tests {
         assert_eq!(capped.size, 2);
         assert!(capped.is_partial);
         assert_eq!(capped.function_error, vec![CAPPED_RESULTS_MSG]);
+    }
+
+    #[test]
+    fn a_job_returns_at_most_the_rows_the_user_picked() {
+        assert_eq!(super::job_size(10000, 1_000_000), 10000);
+        assert_eq!(super::job_size(10000, 50), 50);
+        assert_eq!(super::job_size(10000, 10000), 10000);
+        assert_eq!(super::job_size(10000, 0), 10000);
     }
 }

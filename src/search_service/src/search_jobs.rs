@@ -87,7 +87,7 @@ pub async fn run(id: i64) -> Result<(), anyhow::Error> {
         }
     });
 
-    // dropping the search future drops the pipeline's receiver, which ends its partition loop
+    // dropping the search future cancels the job's RPC, and the querier then ends its partitions
     let res = tokio::select! {
         res = run_job(&job) => res,
         stop = wait_for_stop(&job) => {
@@ -138,8 +138,11 @@ async fn wait_for_stop(job: &Job) -> Result<Stop, anyhow::Error> {
         .search_job_scheduler_interval
         .max(1) as u64;
     loop {
-        if get(&job.id, &job.org_id).await?.status != 1 {
-            return Ok(Stop::Cancelled);
+        // a failed read says nothing about the job, and giving up would rerun it from the start
+        match get(&job.id, &job.org_id).await {
+            Ok(row) if row.status != 1 => return Ok(Stop::Cancelled),
+            Ok(_) => {}
+            Err(e) => log::warn!("[SEARCH JOB] job_id: {}, status check failed: {e}", job.id),
         }
         if let Some(reason) = job_pause_reason() {
             log::warn!("[SEARCH JOB] job_id: {}, paused: {reason}", job.id);
@@ -194,6 +197,20 @@ fn generate_result_path(
             "final".to_string()
         }
     )
+}
+
+async fn delete_job_data(job: &Job) -> Result<(), anyhow::Error> {
+    let retries = get_job_result(&job.id).await?;
+    let deleted_files = job_result_files(job, &retries);
+    if !deleted_files.is_empty()
+        && let Err(e) = delete_result(deleted_files).await
+    {
+        log::warn!("[SEARCH JOB] delete_jobs failed to delete files error: {e}");
+    }
+    clean_deleted_partition_job(&job.id).await?;
+    clean_deleted_job_result(&job.id).await?;
+    clean_deleted_job(&job.id).await?;
+    Ok(())
 }
 
 /// Every result file of the job and its retries; only jobs run before the pipeline have
@@ -254,19 +271,13 @@ pub async fn delete_org_result_files(org_id: &str) -> Result<(), anyhow::Error> 
     first_err.map_or(Ok(()), Err)
 }
 
+/// Tries every deleted job, so one that fails to clean up does not hold back the rest.
 pub async fn delete_jobs() -> Result<(), anyhow::Error> {
     let jobs = get_deleted_jobs().await?;
     for job in jobs.iter() {
-        let retries = get_job_result(&job.id).await?;
-        let deleted_files = job_result_files(job, &retries);
-        if !deleted_files.is_empty()
-            && let Err(e) = delete_result(deleted_files).await
-        {
-            log::warn!("[SEARCH JOB] delete_jobs failed to delete files error: {e}");
+        if let Err(e) = delete_job_data(job).await {
+            log::warn!("[SEARCH JOB] delete_jobs job_id: {} error: {e}", job.id);
         }
-        clean_deleted_partition_job(&job.id).await?;
-        clean_deleted_job_result(&job.id).await?;
-        clean_deleted_job(&job.id).await?;
     }
     Ok(())
 }

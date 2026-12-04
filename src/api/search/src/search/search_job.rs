@@ -491,6 +491,9 @@ pub async fn get_job_result(
             Ok(res) => res,
             Err(e) => return MetaHttpResponse::bad_request(e),
         };
+        if model.status == 4 {
+            return MetaHttpResponse::not_found(format!("[Job_Id: {job_id}] Search Job not found"));
+        }
 
         // check permissions
         if let Some(res) = check_permissions(&model, &org_id, &user_id).await {
