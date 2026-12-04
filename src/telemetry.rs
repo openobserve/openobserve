@@ -757,10 +757,14 @@ mod tests {
             let row = format!("skip_verify={skip_verify} ca={ca_bundle_path:?}: {res:?}");
             match res {
                 Ok(_) => assert!(accepted, "{row}"),
-                Err(e) => assert!(
-                    !accepted && openobserve_tls::is_certificate_error(&e),
-                    "{row}"
-                ),
+                Err(e) => {
+                    assert!(
+                        !accepted && openobserve_tls::is_certificate_error(&e),
+                        "{row}"
+                    );
+                    let chain = openobserve_tls::error_chain(&e);
+                    assert!(chain.contains("invalid peer certificate"), "{row}: {chain}");
+                }
             }
         }
     }

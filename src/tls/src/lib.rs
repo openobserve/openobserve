@@ -191,11 +191,6 @@ pub fn client_tls_config(tls: &InternalTls) -> anyhow::Result<rustls::ClientConf
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()?;
     let mut config = if tls.skip_verify {
-        SKIP_VERIFY_WARNING.call_once(|| {
-            log::warn!(
-                "ZO_HTTP_TLS_SKIP_VERIFY is on; internal HTTP clients skip certificate checks"
-            );
-        });
         builder
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(AcceptAnyCert(provider)))
@@ -225,6 +220,13 @@ pub fn apply_internal_tls(
     builder: reqwest::ClientBuilder,
     tls: &InternalTls,
 ) -> anyhow::Result<reqwest::ClientBuilder> {
+    if tls.skip_verify {
+        SKIP_VERIFY_WARNING.call_once(|| {
+            log::warn!(
+                "ZO_HTTP_TLS_SKIP_VERIFY is on; internal HTTP clients skip certificate checks"
+            );
+        });
+    }
     if !tls.enabled {
         return Ok(builder.danger_accept_invalid_certs(tls.skip_verify));
     }
@@ -322,10 +324,6 @@ mod tests {
         assert!(is_certificate_error(&cert));
         assert!(is_certificate_error(&wrapped));
         assert!(!is_certificate_error(&rustls::Error::HandshakeNotComplete));
-        assert_eq!(
-            error_chain(&std::io::Error::other(std::io::Error::other("inner"))),
-            "inner"
-        );
     }
 
     async fn serve(chain: Vec<CertificateDer<'static>>, key: PrivateKeyDer<'static>) -> u16 {

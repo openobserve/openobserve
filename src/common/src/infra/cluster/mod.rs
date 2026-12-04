@@ -46,17 +46,18 @@ pub async fn register_and_keep_alive() -> Result<()> {
         return Ok(());
     }
 
-    match cfg.common.cluster_coordinator.as_str().into() {
-        MetaStore::Nats => nats::register_and_keep_alive().await?,
-        _ => nats::register_and_keep_alive().await?,
-    };
-
-    // check node heartbeat
+    // built before registering so a bad TLS setting fails before the node joins
     let client = openobserve_tls::apply_internal_tls(
         reqwest::ClientBuilder::new(),
         &openobserve_tls::InternalTls::from_config(&cfg),
     )?
     .build()?;
+
+    match cfg.common.cluster_coordinator.as_str().into() {
+        MetaStore::Nats => nats::register_and_keep_alive().await?,
+        _ => nats::register_and_keep_alive().await?,
+    };
+
     tokio::task::spawn(async move {
         loop {
             let cfg = get_config();
