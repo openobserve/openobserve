@@ -635,6 +635,27 @@ describe("the request", () => {
     expect(wire).not.toHaveProperty("activeFolder");
   });
 
+  it("drops folder context while the route still points to the previous organization", () => {
+    const context = {
+      organization_identifier: "acme-prod",
+      routeQuery: { org_identifier: "old-org" },
+    };
+    const composer = { chips: [], timeOverride: null, removedPageKeys: [] };
+    const opts = { org: "acme-prod" };
+    const alerts = {
+      ...PAGE_CONTEXTS.alerts,
+      ...context,
+      activeFolder: { type: "alerts" as const, id: "old-alert-folder" },
+    };
+    const dashboards = {
+      ...PAGE_CONTEXTS.dashboards,
+      ...context,
+      dashboardFolderId: "old-dashboard-folder",
+    };
+    expect(wireContextOf(alerts, composer, opts)).not.toHaveProperty("activeFolder");
+    expect(wireContextOf(dashboards, composer, opts)).not.toHaveProperty("dashboardFolderId");
+  });
+
   it("sends a mention of another stream type under its own type, never mislabelled (F5)", () => {
     const traces: ContextChip = {
       id: "m",
