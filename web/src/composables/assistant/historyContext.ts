@@ -57,8 +57,8 @@ export interface HistoryDeps {
   db: HistoryDb;
   queryClient: QueryClient;
   engine: () => Pick<TurnEngine, "turnFrames">;
-  /** Holds a card a reload lost again, and lets it go when the server ended it; absent in specs that never restore one. */
-  approvals?: () => Pick<ApprovalsRuntime, "restore" | "release"> | null;
+  /** Restores, releases and reconciles approval cards against the server's record. */
+  approvals?: () => Pick<ApprovalsRuntime, "restore" | "release" | "reconcile"> | null;
   hints: Pick<HintChannel, "post" | "on">;
   now(): number;
   t: TranslateFn;
