@@ -338,7 +338,8 @@ pub fn get_ts_col_order_by(sql: &Sql) -> Option<(String, bool)> {
     let ts_col = if sql.is_complex {
         alias_of(|e| e == TIMESTAMP_COL_NAME || is_histogram_call(e))?
     } else {
-        // `Sql::new` adds `_timestamp` to every non-complex projection that does not select it
+        // `Sql::new` adds `_timestamp` to a non-complex projection that never mentions it; one that
+        // only wraps it (`f(_timestamp) AS t`) yields hits without it, a known gap.
         alias_of(|e| e == TIMESTAMP_COL_NAME).unwrap_or_else(|| TIMESTAMP_COL_NAME.to_string())
     };
     let is_descending = sql

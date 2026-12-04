@@ -319,9 +319,8 @@ pub(crate) async fn search_window(
             return Ok(());
         }
 
-        if page.is_full()
-            && (!is_streaming_aggs || req.search_type == Some(SearchEventType::Values))
-        {
+        // Never true under streaming aggs, whose rows only count once the last partition merges.
+        if page.is_full() {
             log::info!(
                 "[HTTP2_STREAM trace_id {trace_id}] Reached requested result size ({}), stopping search",
                 page.req_size
