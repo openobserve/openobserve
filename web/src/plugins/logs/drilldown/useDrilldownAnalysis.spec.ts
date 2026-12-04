@@ -568,6 +568,106 @@ describe("useDrilldownAnalysis", () => {
     expect(state.value.runId).toBe(1);
   });
 
+  const isThreshold = (sql: string) => sql.includes("AS p FROM");
+
+  // The first p90 never answers, as if the user cancelled while it was loading.
+  const mockHangingThreshold = (answer: (sql: string) => Record<string, unknown>[]) => {
+    let thresholds = 0;
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      const sql = args.query.query.sql;
+      if (isThreshold(sql) && thresholds++ === 0) return new Promise(() => undefined);
+      if (isThreshold(sql)) return Promise.resolve({ data: { hits: [{ p: 120 }] } });
+      return Promise.resolve({ data: { hits: answer(sql) } });
+    }) as never);
+  };
+
+  it("slow preset: resuming after a cancel during the p90 queries it once and scores the panels", async () => {
+    mockHangingThreshold(respond);
+    const { state, run, cancel, loadMore, setVisibleFields, scoreFields } = useDrilldownAnalysis();
+    run(input({ selection: null, preset: "slow" }));
+    await flushPromises();
+    expect(sqls().filter(isThreshold)).toHaveLength(1);
+    cancel();
+    expect(sqls().some(isFieldQuery)).toBe(false);
+
+    setVisibleFields(ON_SCREEN);
+    scoreFields([]);
+    loadMore();
+    await flushPromises();
+
+    expect(sqls().filter(isThreshold)).toHaveLength(2);
+    expect(state.value.slowThreshold).toBe(120);
+    const scoring = sqls().filter(isFieldQuery);
+    expect(scoring).toHaveLength(2);
+    expect(scoring.every((s) => s.includes('"latency" > 120'))).toBe(true);
+    expect(state.value.rows.map((r) => r.field).sort()).toEqual(["host", "latency"]);
+    expect(state.value.pendingFields).toBe(0);
+  });
+
+  it("slow preset: a run resumed after a cancel during the p90 reports its end", async () => {
+    mockHangingThreshold(respond);
+    const { state, run, cancel, setVisibleFields } = useDrilldownAnalysis();
+    run(input({ selection: null, preset: "slow" }));
+    await flushPromises();
+    cancel();
+    const before = state.value.runId;
+
+    setVisibleFields(ON_SCREEN);
+    await flushPromises();
+
+    expect(state.value.runId).not.toBe(before);
+  });
+
+  it("slow preset: a cancel after the p90 landed resumes without querying it again", async () => {
+    const resolvers: (() => void)[] = [];
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      const sql = args.query.query.sql;
+      if (isThreshold(sql)) return Promise.resolve({ data: { hits: [{ p: 120 }] } });
+      if (!isFieldQuery(sql)) return Promise.resolve({ data: { hits: respond(sql) } });
+      return new Promise((resolve) =>
+        resolvers.push(() => resolve({ data: { hits: respond(sql) } })),
+      );
+    }) as never);
+    const { state, run, cancel, setVisibleFields } = useDrilldownAnalysis();
+    run(input({ selection: null, preset: "slow" }));
+    await flushPromises();
+    expect(sqls().filter(isFieldQuery)).toHaveLength(2);
+    cancel();
+    resolvers.splice(0).forEach((r) => r());
+    searchMock.mockImplementation(((args: SearchArgs) =>
+      Promise.resolve({ data: { hits: respond(args.query.query.sql) } })) as never);
+
+    setVisibleFields(ON_SCREEN);
+    await flushPromises();
+
+    expect(sqls().filter(isThreshold)).toHaveLength(1);
+    expect(sqls().filter(isFieldQuery)).toHaveLength(4);
+    expect(state.value.rows.map((r) => r.field).sort()).toEqual(["host", "latency"]);
+  });
+
+  it("slow preset on traces: Load more after a cancel during the p90 queries it once and scores", async () => {
+    mockHangingThreshold(tracesRespond);
+    const fields = [
+      { name: "service_name", type: "Utf8" },
+      { name: "duration", type: "Int64" },
+    ];
+    const { state, run, cancel, loadMore, scoreFields } = useDrilldownAnalysis();
+    run(input({ streamType: "traces", selection: null, preset: "slow", fields }));
+    await flushPromises();
+    cancel();
+    const before = searchMock.mock.calls.length;
+
+    scoreFields(["service_name"]);
+    loadMore();
+    await flushPromises();
+
+    expect(searchMock.mock.calls.length).toBeGreaterThan(before);
+    expect(sqls().filter(isThreshold)).toHaveLength(2);
+    expect(state.value.slowThreshold).toBe(120);
+    expect(state.value.rows.length).toBeGreaterThan(0);
+    expect(state.value.pendingFields).toBe(0);
+  });
+
   const threeFields = [
     { name: "host", type: "Utf8" },
     { name: "latency", type: "Float64" },

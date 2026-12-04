@@ -58,6 +58,7 @@ import {
   type DrillDownCandidate,
   type DrillDownPopulation,
   type DrillDownSideKey,
+  selectionInRange,
 } from "./drilldownSql";
 import {
   PATTERNS_FIELD,
@@ -163,6 +164,8 @@ interface RunContext {
   lazy: Set<string>;
   /** The sides are final (a slow preset's p90 is known), so woken panels may query. */
   sidesReady: boolean;
+  /** Side preparation was started for this context, so a resume never queries the threshold twice. */
+  sidesStarted: boolean;
   /** Seen together was evaluated for this run. */
   togetherDone: boolean;
   /** Ranked candidates past the first page, in rank order, for loadMore. */
@@ -1061,7 +1064,8 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     return describeRules({
       mode: pendingSlow ? "slow" : sides.mode,
       range: input.range,
-      selection: input.selection,
+      // The chip names the window the queries scan, which stops at the page range.
+      selection: selectionInRange(input.selection, input.range),
       recentMid: recentSplit(input.range).mid,
       baseFilter: input.baseFilter,
       errorText: detectErrorRule(input.fields, input.streamType)?.text ?? null,
@@ -1117,6 +1121,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
   };
 
   const runScoring = async (c: RunContext) => {
+    c.sidesStarted = true;
     if (!(await prepareSides(c)) || isStale(c)) return;
     c.sidesReady = true;
     const prev = lastFinished !== null && lastFinished.scope === scopeKey(c) ? lastFinished : null;
@@ -1324,6 +1329,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     }
     if (!c.scoringDone) {
       fields.forEach((f) => c.deferred.add(f));
+      resumeSides(c);
       return;
     }
     void scoreExtra(c, fields);
@@ -1394,6 +1400,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       emptySides: base ? base.emptySides : new Set(),
       lazy: base ? base.lazy : new Set(),
       sidesReady: base ? base.sidesReady : false,
+      sidesStarted: false,
       togetherDone: base ? base.togetherDone : false,
       candidates,
       rows: base ? base.rows : new Map(),
@@ -1402,7 +1409,8 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       binsRequested: base ? base.binsRequested : new Set(),
       candidateKey: base ? base.candidateKey : candidateIdentity(input),
       cacheKey: base?.cacheKey,
-      scoringDone: base !== undefined,
+      // A cancel before the sides were ready leaves the run unscored, so resuming must score it.
+      scoringDone: base !== undefined && base.sidesReady,
       deferred: new Set(),
       rescore: new Set(),
       stale: base ? base.stale : new Map(),
@@ -1729,9 +1737,23 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     });
   }
 
+  /** Restarts scoring of a run cancelled before its sides were ready; false once the sides are ready. */
+  const resumeSides = (c: RunContext): boolean => {
+    if (c.sidesReady) return false;
+    if (c.sidesStarted) return true;
+    state.value.pendingFields = [...c.candidates.keys()].filter(
+      (f) => !c.lazy.has(f) || visible?.has(f),
+    ).length;
+    // The cancelled run's own completion was dropped as stale, so the resumed one reports its end.
+    void runScoring(c).then(() => {
+      if (!isStale(c)) finish(c);
+    });
+    return true;
+  };
+
   /** Queries panels that scrolled into view, as a dashboard panel loads on view. */
   const wakeLazy = (c: RunContext, fields: string[]) => {
-    if (!c.sidesReady) return;
+    if (resumeSides(c)) return;
     void wakePatterns(c);
     const wake = fields.filter((f) => f !== PATTERNS_FIELD && c.lazy.has(f));
     if (wake.length === 0) return;
@@ -1798,6 +1820,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       return;
     }
     state.value.pendingFields += next.length;
+    if (resumeSides(c)) return;
     next.forEach((f) => void scoreBatch(c, [f], PRIORITY.PREFETCH));
   };
 
