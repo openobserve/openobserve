@@ -30,6 +30,7 @@ import {
   takeLoss,
   tokenAround,
   tokenToDelete,
+  typedMention,
   withoutTokens,
   type MentionLoss,
 } from "./mentionTokens";
@@ -198,6 +199,58 @@ describe("tokenAround", () => {
     expect(tokenAround(text, 5, chips)?.start).toBe(3);
     expect(tokenAround(text, 3, chips)).toBeNull();
     expect(tokenAround(text, 13, chips)).toBeNull();
+  });
+});
+
+describe("typedMention", () => {
+  // The caret sits where `|` is; the bar is not part of the text.
+  const at = (marked: string) => ({ text: marked.replace("|", ""), caret: marked.indexOf("|") });
+
+  it.each([
+    ["one word", "why @che|", { at: 4, query: "che", end: 8 }],
+    ["a bare @", "why @|", { at: 4, query: "", end: 5 }],
+    ["several words", "compare @payments lat|", { at: 8, query: "payments lat", end: 21 }],
+    ["a trailing space", "compare @payments |", { at: 8, query: "payments ", end: 18 }],
+    ["the rest of the word under the caret", "on @pay|ments now", { at: 3, query: "pay", end: 12 }],
+    [
+      "no word after a space before the caret",
+      "on @payments |now",
+      { at: 3, query: "payments ", end: 13 },
+    ],
+    ["an @ at the start of a later line", "hi\n@che|", { at: 3, query: "che", end: 7 }],
+    ["an @ inside a word is part of the query", "@ops@acme|", { at: 0, query: "ops@acme", end: 9 }],
+  ])("reads %s", (_, marked, expected) => {
+    const { text, caret } = at(marked);
+    expect(typedMention(text, caret, [])).toEqual(expected);
+  });
+
+  it.each([
+    ["an @ inside a word", "ops@acme.com|"],
+    ["an @ followed by a space", "a @ b|"],
+    ["an @ on an earlier line", "@che\nnow|"],
+    ["no @ at all", "why|"],
+  ])("finds none for %s", (_, marked) => {
+    const { text, caret } = at(marked);
+    expect(typedMention(text, caret, [])).toBeNull();
+  });
+
+  it("ends at a picked token: on it, after it, or between its @ and the caret", () => {
+    const chips = [chip("m1", "Checkout", 3)];
+    expect(typedMention("on @Checkout", 8, chips)).toBeNull();
+    expect(typedMention("on @Checkout now", 16, chips)).toBeNull();
+    expect(typedMention("on @Checkout and @pay", 21, chips)).toEqual({
+      at: 17,
+      query: "pay",
+      end: 21,
+    });
+  });
+
+  it("stays shut for a query that grows from one that matched nothing, and opens once it no longer does", () => {
+    const ended = { at: 4, query: "che is" };
+    expect(typedMention("why @che is down", 16, [], ended)).toBeNull();
+    expect(typedMention("why @che is", 11, [], ended)).toBeNull();
+    expect(typedMention("why @che i", 10, [], ended)?.query).toBe("che i");
+    expect(typedMention("so why @che is", 14, [], ended)?.query).toBe("che is");
   });
 });
 

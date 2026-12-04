@@ -454,6 +454,19 @@ describe("AssistantMentionMenu", () => {
     expect(vm.current()).not.toBeNull();
   });
 
+  it("keeps a query of several words open while they match, and ends it once they match nothing", async () => {
+    const { wrapper, options } = await open("checkout lat");
+    expect(options().map((row) => row.dataset.kind)).toEqual(["alert"]);
+    expect(wrapper.emitted("close")).toBeUndefined();
+    await wrapper.setProps({ query: "checkout lat zz" });
+    await flushPromises();
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    await wrapper.setProps({ query: "zz" });
+    await flushPromises();
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    expect(document.body.querySelector('[data-test="assistant-mention-empty"]')).not.toBeNull();
+  });
+
   it("says nothing matches and has nothing for Enter (CT-05 AC 5)", async () => {
     const { wrapper } = await open("zzz");
     expect(

@@ -382,6 +382,9 @@ describe("AssistantLauncher", () => {
       await input(wrapper).setValue("count errors in @ta_compXoser_logs ");
       await flushPromises();
       expect(wrapper.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
+      // The broken name is a query again, and the menu ends it once its words match nothing.
+      wrapper.findComponent({ name: "AssistantMentionMenu" }).vm.$emit("close");
+      await flushPromises();
       await input(wrapper).trigger("keydown", { key: "Enter" });
       expect(open.mock.calls[0][0].payload).toMatchObject({
         text: "count errors in @ta_compXoser_logs",
@@ -435,6 +438,31 @@ describe("AssistantLauncher", () => {
       expect(wrapper.get('[data-test="assistant-mention-panel"]').attributes("data-query")).toBe(
         "ta_composer_logs",
       );
+    });
+
+    it("puts the picked name over every word of a query typed with spaces", async () => {
+      const { wrapper } = await picked("count errors in @ta comp");
+      expect(field(wrapper).value).toBe("count errors in @ta_composer_logs ");
+      expect(wrapper.findAll('[data-test="assistant-mention-token"]')).toHaveLength(1);
+    });
+
+    it("keeps a query of several words open until the menu finds nothing, then shut while it grows", async () => {
+      const { wrapper } = setupOn({});
+      await flushPromises();
+      const panel = () => wrapper.find('[data-test="assistant-mention-panel"]');
+      field(wrapper).focus();
+      await input(wrapper).setValue("count errors in @ta comp");
+      await flushPromises();
+      expect(panel().attributes("data-query")).toBe("ta comp");
+      wrapper.findComponent({ name: "AssistantMentionMenu" }).vm.$emit("close");
+      await flushPromises();
+      expect(panel().exists()).toBe(false);
+      await input(wrapper).setValue("count errors in @ta comp today");
+      await flushPromises();
+      expect(panel().exists()).toBe(false);
+      await input(wrapper).setValue("count errors in @ta co");
+      await flushPromises();
+      expect(panel().attributes("data-query")).toBe("ta co");
     });
 
     it("judges an IME composition only at its end, never on an interim string", async () => {

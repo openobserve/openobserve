@@ -41,7 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :listbox-id="listboxId"
         :sid="liveSid"
         @select="pickMention"
-        @close="closeMention"
+        @close="endMention"
       />
       <AssistantComposerFrame
         ref="textbox"
@@ -278,8 +278,10 @@ import {
   selectTokenToDelete,
   takeLoss,
   tokenAround,
+  typedMention,
   withoutTokens,
   type MentionLoss,
+  type TypedMention,
 } from "@/components/ai-assistant/context/mentionTokens";
 import { isCreditsRefusal } from "@/components/ai-assistant/turn/creditsRefusal";
 import {
@@ -404,6 +406,8 @@ let steering = false;
 const droppedImages = ref(0);
 const mentionAt = ref<number | null>(null);
 const mentionQuery = ref("");
+// A query of several words that matched nothing; it stays shut while those words grow.
+let endedMention: Pick<TypedMention, "at" | "query"> | null = null;
 const prefillPending = ref<{ text: string; chips: ContextChip[]; homeStarter?: boolean } | null>(
   null,
 );
@@ -1069,14 +1073,10 @@ function detectMention(): void {
   const target = el();
   if (!target) return closeMention();
   const caret = target.selectionStart ?? 0;
-  // A caret on a picked token is on the mention, not asking for one.
-  if (tokenAround(target.value, caret, stagedChips.value)) return closeMention();
-  const before = target.value.slice(0, caret);
-  const start = Math.max(before.lastIndexOf(" "), before.lastIndexOf("\n")) + 1;
-  const token = before.slice(start);
-  if (!token.startsWith("@") || /\s/.test(token)) return closeMention();
-  mentionAt.value = start;
-  mentionQuery.value = token.slice(1);
+  const typed = typedMention(target.value, caret, stagedChips.value, endedMention);
+  if (!typed) return closeMention();
+  mentionAt.value = typed.at;
+  mentionQuery.value = typed.query;
 }
 
 // A caret moved by a click or a navigation key re-reads the token under it, so the menu follows the caret (V2).
@@ -1146,14 +1146,14 @@ function onBlur(): void {
   };
 }
 
-function tokenEnd(value: string, at: number): number {
-  const rest = value.slice(at).search(/\s/);
-  return rest === -1 ? value.length : at + rest;
-}
-
 function closeMention(): void {
   mentionAt.value = null;
   mentionQuery.value = "";
+}
+
+function endMention(): void {
+  if (mentionAt.value !== null) endedMention = { at: mentionAt.value, query: mentionQuery.value };
+  closeMention();
 }
 
 function pickMention(option: MentionOption): void {
@@ -1165,9 +1165,10 @@ function pickMention(option: MentionOption): void {
   const mixed = mixedStreamType(option);
   if (mixed) return capHit("type", t("assistant.context.mixedStreams", { type: raw(mixed) }));
   const caret = target?.selectionStart ?? text.value.length;
-  const end = tokenEnd(text.value, at);
-  // Only a caret inside the `@` token may edit; the pick replaces the whole token, never leaving its tail (V2, W1).
-  if (text.value[at] !== "@" || caret <= at || caret > end) return;
+  // Only a caret still in this `@` query may edit; the pick replaces all of it, never leaving a tail (V2, W1).
+  const typed = typedMention(text.value, caret, stagedChips.value);
+  if (!typed || typed.at !== at) return;
+  const end = typed.end;
   const chip = option.chip && { ...option.chip, tokenAt: at };
   const held = (chipId: string) =>
     !!store.state.sessions[id]?.composer.chips.some((staged) => staged.id === chipId);
@@ -1284,9 +1285,14 @@ function mentionKey(event: KeyboardEvent): boolean {
     return true;
   }
   if (event.key === "Enter" || event.key === "Tab") {
-    // A caret moved by a key or touch this menu never saw (Ctrl+E, Cmd+→, a drag) leaves the token; the key then does its own job (W1).
+    // A caret moved by a key or touch this menu never saw (Ctrl+E, Cmd+→, a drag) leaves the query it listed; the key then does its own job (W1).
+    const listed = `${mentionAt.value}:${mentionQuery.value}`;
     detectMention();
     if (mentionAt.value === null) return false;
+    if (`${mentionAt.value}:${mentionQuery.value}` !== listed) {
+      closeMention();
+      return false;
+    }
     const option = mention.value?.current();
     if (!option) {
       if (event.key !== "Enter") return false;

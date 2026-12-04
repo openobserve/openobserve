@@ -419,6 +419,15 @@ const results = computed(
 );
 const empty = computed(() => groups.value.every((g) => g.state === "ready") && results.value === 0);
 
+// A space no longer ends a mention, so words that match nothing end it here; one word says "Nothing matches".
+watch(
+  () => props.open && /\s/.test(props.query) && empty.value,
+  (unmatched) => {
+    if (unmatched) emit("close");
+  },
+  { immediate: true },
+);
+
 // Show all and Retry act in place; an option is handed to the composer.
 function choose(item: MentionOption): void {
   if (item.action === "agent") return chooseAgent(item);
