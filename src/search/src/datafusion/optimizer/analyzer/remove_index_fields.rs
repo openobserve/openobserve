@@ -149,7 +149,7 @@ impl TreeNodeRewriter for RemoveIndexFields {
                     }
 
                     // An ancestor that names these columns (UNION BY NAME, a derived table, a join)
-                    // would be left with a dangling reference, so the plan's output drops them instead.
+                    // would be left with a dangling reference, so the output drops them instead.
                     if self.naming_ancestors > 0 {
                         self.deferred = true;
                         return Ok(Transformed::no(node));
