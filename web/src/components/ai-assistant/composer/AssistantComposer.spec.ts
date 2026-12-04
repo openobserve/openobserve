@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { h } from "vue";
 
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -408,6 +408,12 @@ describe("refused sends (§1)", () => {
     session.turn = { state: "refused", error } as never;
     session.turnMeta.endedAt = Date.now();
   };
+  // An `offline` refusal is only ever made while the browser says it is offline.
+  const goOffline = () => {
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    onTestFinished(() => onLine.mockRestore());
+    return onLine;
+  };
 
   afterEach(() => {
     vi.useRealTimers();
@@ -495,6 +501,7 @@ describe("refused sends (§1)", () => {
   });
 
   it("puts offline and an unsent message above the low-credit warning", async () => {
+    goOffline();
     const usage = { mode: "free" as const, credits_used: 95, credits_limit: 100 };
     const { wrapper, store, sid } = setup({ lowCredits: { threshold: 90, usage } });
     store.setDraft(sid, { text: "why?" });
@@ -507,11 +514,35 @@ describe("refused sends (§1)", () => {
   });
 
   it("says the browser is offline, not that the agent is unreachable, when an offline send bounced", async () => {
+    goOffline();
     const { wrapper, store, sid } = setup();
     store.setDraft(sid, { text: "why?" });
     refuse(store, sid, { code: "offline" });
     await flushPromises();
     expect(wrapper.get(NOTICE).attributes("title")).toBe("You're offline. Draft kept.");
+  });
+
+  it("drops the offline strip once the browser is back online, keeping the draft (#3955)", async () => {
+    const onLine = goOffline();
+    const { wrapper, store, sid } = setup();
+    store.setDraft(sid, { text: "why?" });
+    refuse(store, sid, { code: "offline" });
+    await flushPromises();
+    expect(wrapper.get(NOTICE).attributes("data-notice")).toBe("offline");
+    onLine.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await flushPromises();
+    expect(wrapper.find(NOTICE).exists()).toBe(false);
+    expect(store.state.sessions[sid].composer.text).toBe("why?");
+    expect(wrapper.get('[data-test="assistant-send"]').attributes("aria-disabled")).toBeUndefined();
+  });
+
+  it("opens with no offline strip when the connection came back while it was closed", async () => {
+    const { wrapper, store, sid } = setup();
+    store.setDraft(sid, { text: "why?" });
+    refuse(store, sid, { code: "offline" });
+    await flushPromises();
+    expect(wrapper.find(NOTICE).exists()).toBe(false);
   });
 
   it("keeps the first chip in the strip with no saved-with-chat note (B-composer-6)", async () => {

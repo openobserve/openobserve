@@ -560,7 +560,12 @@ const stalled = computed(() => {
   return running.value && last !== null && clock.value - last >= STALL_MS;
 });
 
-const refusal = computed(() => (turn.value ? composerRowOf(turn.value) : null));
+// An `offline` refusal states the browser's connection, so it ends when the browser is back online.
+const browserOnline = ref(typeof navigator === "undefined" || navigator.onLine !== false);
+const refusal = computed(() => {
+  const error = turn.value ? composerRowOf(turn.value) : null;
+  return error?.code === "offline" && browserOnline.value ? null : error;
+});
 const refusedCode = computed(() => (turn.value?.state === "refused" ? turn.value.error : null));
 const busyLeft = ref(0);
 let busyTimer: ReturnType<typeof setInterval> | null = null;
@@ -2119,6 +2124,9 @@ onMounted(() => {
   field?.addEventListener("compositionend", onCompositionEnd);
   const press = () => (pointerDown = true);
   const release = () => (pointerDown = false);
+  const onConnectivity = () => (browserOnline.value = navigator.onLine !== false);
+  window.addEventListener("online", onConnectivity);
+  window.addEventListener("offline", onConnectivity);
   document.addEventListener("pointerdown", press, true);
   document.addEventListener("pointerup", release, true);
   document.addEventListener("pointercancel", release, true);
@@ -2131,6 +2139,8 @@ onMounted(() => {
     document.removeEventListener("pointerdown", press, true);
     document.removeEventListener("pointerup", release, true);
     document.removeEventListener("pointercancel", release, true);
+    window.removeEventListener("online", onConnectivity);
+    window.removeEventListener("offline", onConnectivity);
     shell?.removeEventListener("dragover", onDragOver);
     shell?.removeEventListener("dragleave", onDragLeave);
     shell?.removeEventListener("drop", onDrop);
