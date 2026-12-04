@@ -15522,7 +15522,7 @@
       "finish": "Finish",
       "interrupted": "Setup interrupted · {made} of {total} done",
       "installError": "Setup didn't finish. Try again.",
-      "comeBack": "{made} of {total} created · you can close this and keep working. Find it again from Starter packs in the header.",
+      "comeBack": "{made} of {total} created · you can close this dialog and keep working in this tab. Find it again from Starter packs in the header.",
       "alertsOnTo": "Creating · on, sending to {destination}",
       "emailMe": "Email me ({email})",
       "creatingOn": "Creating · on"
@@ -15645,7 +15645,7 @@
       "emptyText": "Packs appear when OpenObserve sees data from a source it knows, such as Kubernetes, hosts, Docker, PostgreSQL or AWS. Send data, then check again.",
       "back": "Back",
       "backToPacks": "Back to Packs",
-      "keepsGoing": "You can close this. Setup keeps going."
+      "keepsGoing": "You can close this dialog. Keep this browser tab open until setup ends."
     },
     "viewPack": {
       "open": "Open",
