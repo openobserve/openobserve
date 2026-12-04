@@ -4296,7 +4296,9 @@
       "body": "We've sent a 6-digit code to {email}. Enter it to confirm your email and finish signing up.",
       "footnote": "No email? Check your spam folder, or send a new code.",
       "successTitle": "Email confirmed",
-      "successBody": "Continue and sign in once more to finish signing up."
+      "successBody": "Continue and sign in once more to finish signing up.",
+      "pausedTitle": "We couldn't send your code",
+      "pausedBody": "We couldn't email a sign-up code to {email} just now. Sign in again in a few minutes to get one."
     },
     "openObserveLogoAlt": "OpenObserve Logo",
     "getStartedBannerMessage": "Try OpenObserve today for more efficient and performant observability.",
@@ -26715,7 +26717,10 @@
     "aiMonitoring": "AI Monitoring",
     "slackLink": "Link Slack account",
     "slackLinkCallback": "Linking Slack account",
-    "slackConnectCallback": "Signing in with Slack"
+    "slackConnectCallback": "Signing in with Slack",
+    "mcpOAuthConsent": "Connect an app",
+    "mcpOAuthError": "Connect an app",
+    "connectedApps": "Connected apps"
   },
   "sqlEditor": {
     "completion": {
@@ -39764,6 +39769,143 @@
       "rotateHint": "This token was created before agent tokens became admin-only. Rotate it in Agent tokens and install the new token on the agent.",
       "rotateBanner": "{count} agent token was created before agent tokens became admin-only. Once secrets are turned on, agents that use it can't run checks with secrets or write-only credentials. Rotate it and update its agents. | {count} agent tokens were created before agent tokens became admin-only. Once secrets are turned on, agents that use them can't run checks with secrets or write-only credentials. Rotate each token and update its agents.",
       "viewFailed": "Could not show the token"
+    }
+  },
+  "mcpOAuth": {
+    "app": {
+      "unverifiedLocal": "Unverified app on this computer",
+      "unverified": "Unverified app",
+      "callsItself": "calls itself {name}",
+      "callsItselfAfterDot": "· calls itself {name}"
+    },
+    "consent": {
+      "pageTitle": "Connect an app",
+      "wantsToConnect": "wants to connect to {org}",
+      "signedInAs": "Signed in as {email}",
+      "accessLabel": "Access",
+      "accessReadLabel": "Read only",
+      "accessReadHint": "It can search and read, never change anything",
+      "accessRoleLabel": "What your role allows",
+      "accessRoleHint": "It can also make changes your role permits in {org}",
+      "accessRoleReadOnly": "Read only (your role)",
+      "lastsLabel": "Lasts",
+      "lasts": "Until you revoke it, or 90 days without use",
+      "returnsToLabel": "Returns to",
+      "redirectLoopback": "Sends the result to an app on this computer. Never paste the address it opens into a chat, email or website.",
+      "redirectHosted": "This connects your org to the {client} account that started this request. Continue only if you started it here.",
+      "sharedGrant": "Signing in again on another device adds it to this connection.",
+      "remoteMachine": "Another machine",
+      "remoteMachineHint": "Finish signing in on a different computer.",
+      "remoteMachineWarning": "Only choose this if you started the sign-in from an SSH session or Codespace yourself. Anyone you send the address to gets access.",
+      "remoteMachineSeen": "Last time, this app finished signing in on another machine. If you're in an SSH session or Codespace, choose Another machine.",
+      "allow": "Allow",
+      "pickOrgTitle": "Choose an organization",
+      "orgSearch": "Search organizations",
+      "noOrgMatch": "No organization matches your search.",
+      "continue": "Continue",
+      "framed": "This page can't be opened inside another site.",
+      "loading": "Loading this request…"
+    },
+    "continue": {
+      "as": "Continue as {email}",
+      "switchAccount": "Not you? Switch account",
+      "changeAccess": "Change"
+    },
+    "error": {
+      "client": "This app isn't registered.",
+      "redirect": "This app's return address isn't allowed.",
+      "request": "This request isn't valid. Start again from your app.",
+      "expired": "This request expired. Start again from your app.",
+      "session": "You signed in with a different account. Start again from your app.",
+      "notAllowedLocal": "Your organization has turned off apps on people's computers.",
+      "notAllowedWeb": "Your organization has turned off web apps.",
+      "notAllowedBlocked": "This app is blocked on this server.",
+      "noMcpAccess": "You don't have MCP access in this organization. Ask an admin to give you access.",
+      "notAllowed": "You can't connect apps to this organization.",
+      "accountNotAllowed": "This account can't connect apps. Sign in with your own account.",
+      "accessChanged": "Your access to this organization changed recently. Try again in {count} minute. | Your access to this organization changed recently. Try again in {count} minutes.",
+      "httpsRequired": "Connecting apps needs a secure (https) address.",
+      "unknown": "Something went wrong with this request. Start again from your app.",
+      "tooMany": "Too many requests. Wait a minute and try again.",
+      "unavailable": "Connecting apps isn't available right now. Try again in a moment.",
+      "unreadable": "This app's registration details couldn't be read. Start again from your app."
+    },
+    "appClass": {
+      "local": "On a computer",
+      "web": "Web app"
+    },
+    "access": {
+      "read": "Read only",
+      "role": "Your role"
+    },
+    "makeReadOnly": "Make read-only",
+    "makeReadOnlyFailed": "Couldn't make {app}'s connection read-only. Try again.",
+    "columns": {
+      "app": "App",
+      "type": "Type",
+      "connected": "Connected",
+      "lastUsed": "Last used",
+      "access": "Access",
+      "person": "Person"
+    },
+    "never": "Never",
+    "revoke": "Revoke",
+    "tryAgain": "Try again",
+    "switchAccount": "Switch account",
+    "loadMore": "Load more",
+    "loadFailed": "Couldn't load connected apps.",
+    "revokeFailed": "Couldn't revoke {app}'s connection. Try again.",
+    "revokeAll": "Revoke all connections",
+    "revokeAllOk": "Revoke all",
+    "revokeAllConfirm": "Revoke every MCP connection in {org}? People connect their apps again to keep using them. This applies in every region.",
+    "revokeAllHint": "Ends every MCP connection in {org}, in every region.",
+    "revokeAllFailed": "Couldn't revoke the connections. Try again.",
+    "myApps": {
+      "menuItem": "Connected apps",
+      "title": "Connected apps",
+      "subtitle": "Apps you connected to {org}",
+      "emptyTitle": "No connected apps",
+      "emptyDetail": "Apps you connect to {org} over MCP show up here.",
+      "confirmTitle": "Revoke connection",
+      "confirmMessage": "Revoke {app}'s connection to {org}? The app stops working until you connect it again.",
+      "alreadyGone": "That connection is already gone. It was revoked or it expired.",
+      "notHere": "This connection isn't in {org}. Switch organization in the header to find it, or it was already revoked.",
+      "lookupFailed": "Couldn't look up the connection from your email."
+    },
+    "regionNote": "Showing connections made in {region}. Connections made in {others} are listed there.",
+    "otherRegions": "{count} other regions",
+    "otherRegionsLabel": "Other regions",
+    "admin": {
+      "tabSetup": "Setup",
+      "tabConnected": "Connected apps",
+      "tabPolicy": "Policy",
+      "search": "Search people or apps",
+      "connections": "{count} connection | {count} connections",
+      "showMore": "Show {count} more",
+      "rowRevokePerson": "Revoke all of {person}'s connections",
+      "confirmOneTitle": "Revoke connection",
+      "confirmOne": "Revoke {app}'s connection for {person}?",
+      "confirmPerson": "Revoke every MCP connection {person} made in {org}? This applies in every region.",
+      "revokePersonFailed": "Couldn't revoke {person}'s connections. Try again.",
+      "showingFirst": "Showing the first {count} connections",
+      "emptyTitle": "No connected apps yet",
+      "emptyDetail": "When people connect an MCP app to {org}, it shows up here.",
+      "forbiddenTitle": "You don't have access",
+      "forbiddenDetail": "Ask an admin of {org} for access to its MCP connections."
+    },
+    "policy": {
+      "mcpAccess": "MCP access",
+      "mcpAccessOff": "Off: every MCP connection and access token in this organization stops.",
+      "mcpAccessIsOff": "MCP is turned off for this organization.",
+      "localApps": "Apps on people's computers",
+      "localAppsOff": "Off: apps running on people's computers, such as coding agents, can't connect.",
+      "localAppsIsOff": "Apps on people's computers are turned off for this organization.",
+      "webApps": "Web apps",
+      "webAppsOff": "Off: hosted apps can't connect.",
+      "webAppsIsOff": "Web apps are turned off for this organization.",
+      "offTail": "Existing connections come back if you turn this on again. To end them, use Revoke all connections.",
+      "toggleOnFailed": "Couldn't turn {switch} on. Try again.",
+      "toggleOffFailed": "Couldn't turn {switch} off. Try again."
     }
   }
 }

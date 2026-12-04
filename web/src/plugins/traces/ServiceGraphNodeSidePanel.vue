@@ -66,7 +66,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OIcon name="arrow-drop-down" size="sm" />
             </OButton>
           </template>
+          <!-- An inferred dependency's (database, queue, external, rpc) logs lookup
+               finds nothing by name alone, so it offers Traces only. -->
           <ODropdownItem
+            v-if="!isInferred || isGenAiNode"
             :disabled="logsLocked || correlationLocked"
             :focusable-unavailable="logsLocked || correlationLocked"
             :icon-left="logsLocked || correlationLocked ? 'lock' : undefined"
@@ -3720,6 +3723,7 @@ export default defineComponent({
       serviceHealth,
       isAllStreamsSelected,
       isInferred,
+      isGenAiNode,
       isAgentBehaviorContext,
       behaviorLocked,
       aiObsLocked,

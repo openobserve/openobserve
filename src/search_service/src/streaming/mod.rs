@@ -94,6 +94,7 @@ pub async fn process_search_stream_request(
     _audit_ctx: Option<AuditContext>,
     is_multi_stream_search: bool,
     extract_patterns: bool,
+    skip_max_query_range: bool,
 ) {
     log::info!(
         "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request for org_id: {org_id}",
@@ -249,7 +250,12 @@ pub async fn process_search_stream_request(
     crate::raw_streams::resolve_request(&trace_id, &org_id, stream_type, Some(&user_id), &mut req)
         .await;
 
-    let max_query_range = get_max_query_range(&stream_names, &org_id, &user_id, stream_type).await;
+    // 0 is unlimited: a background job reads its whole window, and an HTTP caller clamped it.
+    let max_query_range = if skip_max_query_range {
+        0
+    } else {
+        get_max_query_range(&stream_names, &org_id, &user_id, stream_type).await
+    };
 
     // HACK: always search from the first partition, this is because to support pagination in http2
     // streaming we need context of no of hits per partition, which currently is not available.
@@ -934,6 +940,7 @@ pub async fn process_search_stream_request_multi(
                 None,  // no audit context for individual queries
                 false, // not multi stream search at individual level
                 false, // no pattern extraction for multi-stream
+                false, // the stream's max_query_range applies
             );
 
             tokio::spawn(search_task);
@@ -1753,6 +1760,7 @@ for_each(result) -> |_idx, query_hits| {
             None,
             None,
             None,
+            false,
             false,
             false,
         ));

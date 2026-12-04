@@ -4296,7 +4296,9 @@
       "body": "我們已將 6 位數驗證碼寄送至 {email}。請輸入驗證碼以確認您的電子郵件並完成註冊。",
       "footnote": "沒收到電子郵件？請檢查垃圾郵件資料夾，或傳送新的驗證碼。",
       "successTitle": "電子郵件已確認",
-      "successBody": "繼續並再次登入以完成註冊。"
+      "successBody": "繼續並再次登入以完成註冊。",
+      "pausedTitle": "我們無法傳送您的驗證碼",
+      "pausedBody": "我們剛剛無法將註冊驗證碼寄送至 {email}。請在幾分鐘後重新登入以取得驗證碼。"
     },
     "openObserveLogoAlt": "OpenObserve 標誌",
     "getStartedBannerMessage": "立即試用 OpenObserve，獲得更有效率且高效能的可觀測性。",
@@ -26712,7 +26714,10 @@
     "aiMonitoring": "AI 監控",
     "slackLink": "連結 Slack 帳戶",
     "slackLinkCallback": "正在連結 Slack 帳戶",
-    "slackConnectCallback": "正在使用 Slack 登入"
+    "slackConnectCallback": "正在使用 Slack 登入",
+    "mcpOAuthConsent": "連接應用程式",
+    "mcpOAuthError": "連接應用程式",
+    "connectedApps": "已連接的應用程式"
   },
   "sqlEditor": {
     "completion": {
@@ -39756,6 +39761,143 @@
       "rotateHint": "此權杖是在代理程式權杖改為僅限管理員之前建立的。請在「代理程式權杖」中輪換它，並將新權杖安裝到代理程式上。",
       "rotateBanner": "{count} 個代理程式權杖是在代理程式權杖改為僅限管理員之前建立的。一旦開啟密鑰，使用它的代理程式就無法執行含密鑰或僅寫入憑證的檢查。請輪換它並更新其代理程式。 | {count} 個代理程式權杖是在代理程式權杖改為僅限管理員之前建立的。一旦開啟密鑰，使用它們的代理程式就無法執行含密鑰或僅寫入憑證的檢查。請輪換每個權杖並更新其代理程式。",
       "viewFailed": "無法顯示權杖"
+    }
+  },
+  "mcpOAuth": {
+    "app": {
+      "unverifiedLocal": "此電腦上的未驗證應用程式",
+      "unverified": "未驗證應用程式",
+      "callsItself": "自稱為 {name}",
+      "callsItselfAfterDot": "· 自稱為 {name}"
+    },
+    "consent": {
+      "pageTitle": "連接應用程式",
+      "wantsToConnect": "想要連接到 {org}",
+      "signedInAs": "已登入為 {email}",
+      "accessLabel": "存取權",
+      "accessReadLabel": "唯讀",
+      "accessReadHint": "它可以搜尋和讀取，但絕不會變更任何內容",
+      "accessRoleLabel": "您的角色允許的權限",
+      "accessRoleHint": "它也可以在 {org} 中進行您的角色允許的變更",
+      "accessRoleReadOnly": "唯讀（您的角色）",
+      "lastsLabel": "有效期限",
+      "lasts": "直到您撤銷，或 90 天未使用為止",
+      "returnsToLabel": "返回至",
+      "redirectLoopback": "將結果傳送至此電腦上的應用程式。請勿將其開啟的地址貼到聊天、電子郵件或網站中。",
+      "redirectHosted": "這會將您的組織連接到發起此請求的 {client} 帳戶。只有在您於此處發起時才繼續。",
+      "sharedGrant": "在其他裝置上再次登入會將其加入此連線。",
+      "remoteMachine": "另一台機器",
+      "remoteMachineHint": "請在其他電腦上完成登入。",
+      "remoteMachineWarning": "只有在您自己從 SSH 工作階段或 Codespace 發起登入時，才選擇此項。您將地址傳送給的任何人都會取得存取權。",
+      "remoteMachineSeen": "上次，此應用程式是在另一台機器上完成登入。如果您處於 SSH 工作階段或 Codespace，請選擇「另一台機器」。",
+      "allow": "允許",
+      "pickOrgTitle": "選擇組織",
+      "orgSearch": "搜尋組織",
+      "noOrgMatch": "沒有組織符合您的搜尋。",
+      "continue": "繼續",
+      "framed": "此頁面無法在其他網站內開啟。",
+      "loading": "正在載入此請求…"
+    },
+    "continue": {
+      "as": "以 {email} 身分繼續",
+      "switchAccount": "不是您嗎？切換帳戶",
+      "changeAccess": "變更"
+    },
+    "error": {
+      "client": "此應用程式未註冊。",
+      "redirect": "不允許此應用程式的返回地址。",
+      "request": "此請求無效。請從您的應用程式重新開始。",
+      "expired": "此請求已過期。請從您的應用程式重新開始。",
+      "session": "您已使用不同的帳戶登入。請從您的應用程式重新開始。",
+      "notAllowedLocal": "您的組織已停用使用者電腦上的應用程式。",
+      "notAllowedWeb": "您的組織已停用網頁應用程式。",
+      "notAllowedBlocked": "此應用程式在此伺服器上遭到封鎖。",
+      "noMcpAccess": "您在此組織中沒有 MCP 存取權。請要求管理員授予您存取權。",
+      "notAllowed": "您無法將應用程式連接到此組織。",
+      "accountNotAllowed": "此帳戶無法連接應用程式。請使用您自己的帳戶登入。",
+      "accessChanged": "您對此組織的存取權最近已變更。請在 {count} 分鐘後再試。 | 您對此組織的存取權最近已變更。請在 {count} 分鐘後再試。",
+      "httpsRequired": "連接應用程式需要安全的 (https) 位址。",
+      "unknown": "此請求發生錯誤。請從您的應用程式重新開始。",
+      "tooMany": "請求過多。請稍候一分鐘後再試。",
+      "unavailable": "目前無法連接應用程式。請稍後再試。",
+      "unreadable": "無法讀取此應用程式的註冊詳細資訊。請從您的應用程式重新操作。"
+    },
+    "appClass": {
+      "local": "在電腦上",
+      "web": "Web 應用程式"
+    },
+    "access": {
+      "read": "唯讀",
+      "role": "您的角色"
+    },
+    "makeReadOnly": "設為唯讀",
+    "makeReadOnlyFailed": "無法將 {app} 的連線設為唯讀。請再試一次。",
+    "columns": {
+      "app": "應用程式",
+      "type": "類型",
+      "connected": "已連接",
+      "lastUsed": "上次使用",
+      "access": "存取",
+      "person": "人員"
+    },
+    "never": "從未",
+    "revoke": "撤銷",
+    "tryAgain": "再試一次",
+    "switchAccount": "切換帳戶",
+    "loadMore": "載入更多",
+    "loadFailed": "無法載入已連接的應用程式。",
+    "revokeFailed": "無法撤銷 {app} 的連線。請再試一次。",
+    "revokeAll": "撤銷所有連線",
+    "revokeAllOk": "全部撤銷",
+    "revokeAllConfirm": "要撤銷 {org} 中的所有 MCP 連線嗎？使用者需重新連接其應用程式才能繼續使用。此操作適用於所有區域。",
+    "revokeAllHint": "終止 {org} 中的所有 MCP 連線，涵蓋所有區域。",
+    "revokeAllFailed": "無法撤銷這些連線。請再試一次。",
+    "myApps": {
+      "menuItem": "已連接的應用程式",
+      "title": "已連接的應用程式",
+      "subtitle": "您連接到 {org} 的應用程式",
+      "emptyTitle": "沒有已連接的應用程式",
+      "emptyDetail": "您透過 MCP 連接到 {org} 的應用程式會顯示在這裡。",
+      "confirmTitle": "撤銷連線",
+      "confirmMessage": "要撤銷 {app} 對 {org} 的連線嗎？在您重新連接之前，該應用程式將無法運作。",
+      "alreadyGone": "該連線已不存在。它已被撤銷或已過期。",
+      "notHere": "此連線不在 {org} 中。請在頁首切換組織以尋找，或者它已被撤銷。",
+      "lookupFailed": "無法透過您的電子郵件查詢此連線。"
+    },
+    "regionNote": "顯示在 {region} 建立的連線。在 {others} 建立的連線會列於該處。",
+    "otherRegions": "{count} 個其他區域",
+    "otherRegionsLabel": "其他區域",
+    "admin": {
+      "tabSetup": "設定",
+      "tabConnected": "已連接的應用程式",
+      "tabPolicy": "政策",
+      "search": "搜尋人員或應用程式",
+      "connections": "{count} 個連線 | {count} 個連線",
+      "showMore": "顯示另外 {count} 個",
+      "rowRevokePerson": "撤銷 {person} 的所有連線",
+      "confirmOneTitle": "撤銷連線",
+      "confirmOne": "要撤銷 {person} 的 {app} 連線嗎？",
+      "confirmPerson": "要撤銷 {person} 在 {org} 中建立的所有 MCP 連線嗎？此操作適用於所有區域。",
+      "revokePersonFailed": "無法撤銷 {person} 的連線。請再試一次。",
+      "showingFirst": "顯示前 {count} 個連線",
+      "emptyTitle": "尚無已連結的應用程式",
+      "emptyDetail": "當有人將 MCP 應用程式連線至 {org} 時，就會顯示在這裡。",
+      "forbiddenTitle": "您沒有存取權",
+      "forbiddenDetail": "請向 {org} 的管理員要求其 MCP 連線的存取權。"
+    },
+    "policy": {
+      "mcpAccess": "MCP 存取權",
+      "mcpAccessOff": "關閉：此組織中的所有 MCP 連線與存取權杖都會停止運作。",
+      "mcpAccessIsOff": "此組織已關閉 MCP。",
+      "localApps": "使用者電腦上的應用程式",
+      "localAppsOff": "關閉：在使用者電腦上執行的應用程式（例如程式碼代理）無法連線。",
+      "localAppsIsOff": "此組織已關閉使用者電腦上的應用程式。",
+      "webApps": "網頁應用程式",
+      "webAppsOff": "關閉：託管的應用程式無法連線。",
+      "webAppsIsOff": "此組織已關閉網頁應用程式。",
+      "offTail": "若再次開啟，現有連線會恢復。若要終止這些連線，請使用「撤銷所有連線」。",
+      "toggleOnFailed": "無法開啟 {switch}。請再試一次。",
+      "toggleOffFailed": "無法關閉 {switch}。請再試一次。"
     }
   }
 }

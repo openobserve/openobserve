@@ -372,6 +372,24 @@ const useRoutes = () => {
         titleKey: "routeTitles.slackConnectCallback",
       },
     },
+    // Signed out, the guard saves the consent URL and returns to it after login.
+    {
+      path: "/oauth/consent",
+      name: "mcpOAuthConsent",
+      component: () => import("@/views/McpOAuthConsent.vue"),
+      meta: {
+        titleKey: "routeTitles.mcpOAuthConsent",
+      },
+    },
+    {
+      path: "/oauth/error",
+      name: "mcpOAuthError",
+      component: () => import("@/views/McpOAuthError.vue"),
+      meta: {
+        public: true,
+        titleKey: "routeTitles.mcpOAuthError",
+      },
+    },
     {
       path: "/public/dashboards/:slug",
       name: "publicDashboard",
@@ -750,6 +768,23 @@ const useRoutes = () => {
         titleKey: "menu.about",
       },
     },
+    // The account menu's Connected apps entry shows in the same builds.
+    ...(config.isEnterprise === "true" || config.isCloud === "true"
+      ? [
+          {
+            path: "connected-apps",
+            name: "connectedApps",
+            component: () => import("@/views/ConnectedApps.vue"),
+            meta: {
+              titleKey: "routeTitles.connectedApps",
+              allowOnEmptyData: true,
+            },
+            beforeEnter(to: any, from: any, next: any) {
+              routeGuard(to, from, next);
+            },
+          },
+        ]
+      : []),
     {
       // Every build: locked nav entries land here, including on OSS where the feature has no route.
       path: "feature-locked/:feature",

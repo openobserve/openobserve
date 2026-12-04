@@ -4296,7 +4296,9 @@
       "body": "Enviámos um código de 6 dígitos para {email}. Introduza-o para confirmar o seu email e concluir o registo.",
       "footnote": "Não recebeu o email? Verifique a pasta de spam ou envie um novo código.",
       "successTitle": "Email confirmado",
-      "successBody": "Continue e inicie sessão mais uma vez para concluir o registo."
+      "successBody": "Continue e inicie sessão mais uma vez para concluir o registo.",
+      "pausedTitle": "Não foi possível enviar o seu código",
+      "pausedBody": "Não foi possível enviar agora um código de registo por email para {email}. Volte a iniciar sessão dentro de alguns minutos para receber um."
     },
     "openObserveLogoAlt": "Logotipo do OpenObserve",
     "getStartedBannerMessage": "Experimente o OpenObserve hoje para uma observabilidade mais eficiente e com melhor desempenho.",
@@ -26717,7 +26719,10 @@
     "aiMonitoring": "Monitorização de IA",
     "slackLink": "Associar conta Slack",
     "slackLinkCallback": "A associar conta Slack",
-    "slackConnectCallback": "A iniciar sessão com o Slack"
+    "slackConnectCallback": "A iniciar sessão com o Slack",
+    "mcpOAuthConsent": "Ligar uma aplicação",
+    "mcpOAuthError": "Ligar uma aplicação",
+    "connectedApps": "Aplicações ligadas"
   },
   "sqlEditor": {
     "completion": {
@@ -39761,6 +39766,143 @@
       "rotateHint": "Este token foi criado antes de os tokens de agente passarem a ser exclusivos de administradores. Proceda à rotação do token em Tokens de agente e instale o novo token no agente.",
       "rotateBanner": "{count} token de agente foi criado antes de os tokens de agente passarem a ser exclusivos de administradores. Assim que os segredos forem ativados, os agentes que o utilizem não conseguem executar verificações com segredos ou credenciais apenas de escrita. Proceda à rotação do token e atualize os respetivos agentes. | {count} tokens de agente foram criados antes de os tokens de agente passarem a ser exclusivos de administradores. Assim que os segredos forem ativados, os agentes que os utilizem não conseguem executar verificações com segredos ou credenciais apenas de escrita. Proceda à rotação de cada token e atualize os respetivos agentes.",
       "viewFailed": "Não foi possível mostrar o token"
+    }
+  },
+  "mcpOAuth": {
+    "app": {
+      "unverifiedLocal": "Aplicação não verificada neste computador",
+      "unverified": "Aplicação não verificada",
+      "callsItself": "chama-se {name}",
+      "callsItselfAfterDot": "· chama-se {name}"
+    },
+    "consent": {
+      "pageTitle": "Ligar uma aplicação",
+      "wantsToConnect": "pretende ligar-se a {org}",
+      "signedInAs": "Sessão iniciada como {email}",
+      "accessLabel": "Acesso",
+      "accessReadLabel": "Apenas leitura",
+      "accessReadHint": "Pode pesquisar e ler, nunca alterar nada",
+      "accessRoleLabel": "O que a sua função permite",
+      "accessRoleHint": "Também pode fazer alterações que a sua função permite em {org}",
+      "accessRoleReadOnly": "Apenas leitura (a sua função)",
+      "lastsLabel": "Duração",
+      "lasts": "Até revogar, ou 90 dias sem utilização",
+      "returnsToLabel": "Regressa a",
+      "redirectLoopback": "Envia o resultado para uma aplicação neste computador. Nunca cole o endereço que é aberto num chat, e-mail ou site.",
+      "redirectHosted": "Isto liga a sua organização à conta {client} que iniciou este pedido. Continue apenas se foi o próprio a iniciá-lo aqui.",
+      "sharedGrant": "Iniciar sessão novamente noutro dispositivo adiciona-o a esta ligação.",
+      "remoteMachine": "Outro computador",
+      "remoteMachineHint": "Conclua a sessão noutro computador.",
+      "remoteMachineWarning": "Escolha esta opção apenas se foi o próprio a iniciar a sessão a partir de uma sessão SSH ou Codespace. Qualquer pessoa a quem enviar o endereço obtém acesso.",
+      "remoteMachineSeen": "Da última vez, esta aplicação concluiu a sessão noutro computador. Se estiver numa sessão SSH ou Codespace, escolha Outro computador.",
+      "allow": "Permitir",
+      "pickOrgTitle": "Escolha uma organização",
+      "orgSearch": "Pesquisar organizações",
+      "noOrgMatch": "Nenhuma organização corresponde à sua pesquisa.",
+      "continue": "Continuar",
+      "framed": "Esta página não pode ser aberta dentro de outro site.",
+      "loading": "A carregar este pedido…"
+    },
+    "continue": {
+      "as": "Continuar como {email}",
+      "switchAccount": "Não é você? Mudar de conta",
+      "changeAccess": "Alterar"
+    },
+    "error": {
+      "client": "Esta aplicação não está registada.",
+      "redirect": "O endereço de regresso desta aplicação não é permitido.",
+      "request": "Este pedido não é válido. Comece novamente a partir da sua aplicação.",
+      "expired": "Este pedido expirou. Comece novamente a partir da sua aplicação.",
+      "session": "Iniciou sessão com uma conta diferente. Comece novamente a partir da sua aplicação.",
+      "notAllowedLocal": "A sua organização desativou as aplicações nos computadores das pessoas.",
+      "notAllowedWeb": "A sua organização desativou as aplicações web.",
+      "notAllowedBlocked": "Esta aplicação está bloqueada neste servidor.",
+      "noMcpAccess": "Não tem acesso MCP nesta organização. Peça a um administrador que lhe dê acesso.",
+      "notAllowed": "Não pode ligar aplicações a esta organização.",
+      "accountNotAllowed": "Esta conta não pode ligar aplicações. Inicie sessão com a sua própria conta.",
+      "accessChanged": "O seu acesso a esta organização mudou recentemente. Tente novamente dentro de {count} minuto. | O seu acesso a esta organização mudou recentemente. Tente novamente dentro de {count} minutos.",
+      "httpsRequired": "Ligar aplicações requer um endereço seguro (https).",
+      "unknown": "Ocorreu um erro neste pedido. Comece novamente a partir da sua aplicação.",
+      "tooMany": "Demasiados pedidos. Aguarde um minuto e tente novamente.",
+      "unavailable": "A ligação de aplicações não está disponível neste momento. Tente novamente dentro de momentos.",
+      "unreadable": "Não foi possível ler os detalhes de registo desta aplicação. Comece novamente a partir da sua aplicação."
+    },
+    "appClass": {
+      "local": "Num computador",
+      "web": "Aplicação Web"
+    },
+    "access": {
+      "read": "Apenas leitura",
+      "role": "A sua função"
+    },
+    "makeReadOnly": "Tornar apenas leitura",
+    "makeReadOnlyFailed": "Não foi possível tornar a ligação de {app} apenas de leitura. Tente novamente.",
+    "columns": {
+      "app": "Aplicação",
+      "type": "Tipo",
+      "connected": "Ligada",
+      "lastUsed": "Última utilização",
+      "access": "Acesso",
+      "person": "Pessoa"
+    },
+    "never": "Nunca",
+    "revoke": "Revogar",
+    "tryAgain": "Tentar novamente",
+    "switchAccount": "Mudar de conta",
+    "loadMore": "Carregar mais",
+    "loadFailed": "Não foi possível carregar as aplicações ligadas.",
+    "revokeFailed": "Não foi possível revogar a ligação de {app}. Tente novamente.",
+    "revokeAll": "Revogar todas as ligações",
+    "revokeAllOk": "Revogar todas",
+    "revokeAllConfirm": "Revogar todas as ligações MCP em {org}? As pessoas terão de voltar a ligar as suas aplicações para continuarem a utilizá-las. Isto aplica-se a todas as regiões.",
+    "revokeAllHint": "Termina todas as ligações MCP em {org}, em todas as regiões.",
+    "revokeAllFailed": "Não foi possível revogar as ligações. Tente novamente.",
+    "myApps": {
+      "menuItem": "Aplicações ligadas",
+      "title": "Aplicações ligadas",
+      "subtitle": "Aplicações que ligou a {org}",
+      "emptyTitle": "Sem aplicações ligadas",
+      "emptyDetail": "As aplicações que ligar a {org} através de MCP aparecem aqui.",
+      "confirmTitle": "Revogar ligação",
+      "confirmMessage": "Revogar a ligação de {app} a {org}? A aplicação deixa de funcionar até a ligar novamente.",
+      "alreadyGone": "Essa ligação já não existe. Foi revogada ou expirou.",
+      "notHere": "Esta ligação não está em {org}. Mude de organização no cabeçalho para a encontrar, ou já foi revogada.",
+      "lookupFailed": "Não foi possível procurar a ligação a partir do seu email."
+    },
+    "regionNote": "A mostrar as ligações efetuadas em {region}. As ligações efetuadas em {others} estão listadas aí.",
+    "otherRegions": "{count} outras regiões",
+    "otherRegionsLabel": "Outras regiões",
+    "admin": {
+      "tabSetup": "Configuração",
+      "tabConnected": "Aplicações ligadas",
+      "tabPolicy": "Política",
+      "search": "Pesquisar pessoas ou aplicações",
+      "connections": "{count} ligação | {count} ligações",
+      "showMore": "Mostrar mais {count}",
+      "rowRevokePerson": "Revogar todas as ligações de {person}",
+      "confirmOneTitle": "Revogar ligação",
+      "confirmOne": "Revogar a ligação de {app} para {person}?",
+      "confirmPerson": "Revogar todas as ligações MCP que {person} efetuou em {org}? Isto aplica-se a todas as regiões.",
+      "revokePersonFailed": "Não foi possível revogar as ligações de {person}. Tente novamente.",
+      "showingFirst": "A mostrar as primeiras {count} ligações",
+      "emptyTitle": "Ainda não existem aplicações ligadas",
+      "emptyDetail": "Quando alguém liga uma aplicação MCP a {org}, esta aparece aqui.",
+      "forbiddenTitle": "Não tem acesso",
+      "forbiddenDetail": "Peça a um administrador de {org} acesso às respetivas ligações MCP."
+    },
+    "policy": {
+      "mcpAccess": "Acesso MCP",
+      "mcpAccessOff": "Desativado: todas as ligações MCP e tokens de acesso desta organização ficam parados.",
+      "mcpAccessIsOff": "O MCP está desativado para esta organização.",
+      "localApps": "Aplicações nos computadores das pessoas",
+      "localAppsOff": "Desativado: as aplicações em execução nos computadores das pessoas, como os agentes de programação, não conseguem ligar-se.",
+      "localAppsIsOff": "As aplicações nos computadores das pessoas estão desativadas para esta organização.",
+      "webApps": "Aplicações Web",
+      "webAppsOff": "Desativado: as aplicações alojadas não conseguem ligar-se.",
+      "webAppsIsOff": "As aplicações Web estão desativadas para esta organização.",
+      "offTail": "As ligações existentes voltam se ativar isto novamente. Para as terminar, utilize Revogar todas as ligações.",
+      "toggleOnFailed": "Não foi possível ativar {switch}. Tente novamente.",
+      "toggleOffFailed": "Não foi possível desativar {switch}. Tente novamente."
     }
   }
 }

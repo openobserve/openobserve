@@ -68,7 +68,7 @@ use crate::{
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Extract log patterns", "category": "patterns", "readOnlyHint": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "Extract log patterns", "category": "patterns", "readOnlyHint": true}))
     )
 )]
 #[axum::debug_handler]
@@ -200,6 +200,7 @@ pub async fn extract_patterns(
                 audit_ctx, // audit_ctx - now populated for auditing
                 false,     // is_multi_stream_search
                 true,      // extract_patterns = TRUE
+                false,     // skip_max_query_range
             )
             .await;
         });

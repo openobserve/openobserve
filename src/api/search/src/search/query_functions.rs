@@ -47,7 +47,7 @@ pub struct QueryFunctionsResponse {
          body = QueryFunctionsResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "list"}))
     )
 )]
