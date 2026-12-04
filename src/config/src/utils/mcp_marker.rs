@@ -13,20 +13,21 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The `x-o2-mcp` marker MCP puts on each of its loopback tool calls, binding the call's org,
-//! tool, method, path and credential, and the tools it may name.
+//! The `x-o2-mcp` marker on MCP's loopback tool calls, binding org, tool, method, path and
+//! credential under a key every node of the cluster derives; also the tools it may name.
 
 use std::{collections::HashMap, sync::OnceLock};
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
-use crate::{cluster::MCP_LOOPBACK_SECRET, utils::str::constant_time_eq};
+use crate::{meta::cluster::get_internal_grpc_token, utils::str::constant_time_eq};
 
 pub const HEADER: &str = "x-o2-mcp";
 const VERSION_PREFIX: &str = "v1.";
 const MAC_DOMAIN: &[u8] = b"o2mcp.v1\0";
+const KEY_LABEL: &[u8] = b"o2-mcp-loopback-v1";
 /// A marker older or newer than this, in seconds, is refused.
 const MAX_AGE_SECS: i64 = 30;
 
@@ -44,15 +45,15 @@ pub struct ToolMethod {
 /// `credential` the `Authorization` value the call carries.
 pub fn sign(org: &str, tool: &str, method: &str, path: &str, credential: &str, ts: i64) -> String {
     let fields = [org, tool, method, path, credential];
-    let mac = mac(MCP_LOOPBACK_SECRET.as_bytes(), fields, ts);
+    let mac = mac(&cluster_key(), fields, ts);
     format!(
         "{VERSION_PREFIX}{org}.{tool}.{ts}.{}",
         BASE64_URL_SAFE_NO_PAD.encode(mac)
     )
 }
 
-/// The tool a marker names when it was signed by this process for exactly `org`, `method`, `path`
-/// and `credential`, within 30 s of `now` (Unix seconds).
+/// The tool a marker names when any node of this cluster signed it for exactly `org`, `method`,
+/// `path` and `credential`, within 30 s of `now` (Unix seconds).
 pub fn verify(
     value: &str,
     org: &str,
@@ -70,7 +71,7 @@ pub fn verify(
     }
     let given = BASE64_URL_SAFE_NO_PAD.decode(mac_b64).ok()?;
     let fields = [org, tool, method, path, credential];
-    let expected = mac(MCP_LOOPBACK_SECRET.as_bytes(), fields, ts);
+    let expected = mac(&cluster_key(), fields, ts);
     constant_time_eq(&expected, &given).then(|| tool.to_string())
 }
 
@@ -88,6 +89,19 @@ pub fn tool_method(tool: &str) -> Option<&'static str> {
 pub fn read_only_tool_method(tool: &str) -> Option<&'static str> {
     let tool = TOOLS.get()?.get(tool).filter(|tool| tool.read_only)?;
     Some(tool.method.as_str())
+}
+
+/// Derived on every call so it follows the stored gRPC token whenever bootstrap caches it.
+fn cluster_key() -> [u8; 32] {
+    derive_key(&get_internal_grpc_token())
+}
+
+fn derive_key(grpc_token: &str) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(KEY_LABEL)
+        .chain_update(grpc_token)
+        .finalize()
+        .into()
 }
 
 fn mac(key: &[u8], fields: [&str; 5], ts: i64) -> Vec<u8> {
@@ -108,11 +122,13 @@ mod tests {
 
     #[test]
     fn marker_outcomes() {
+        crate::cache_stored_grpc_token("instance");
         let (org, tool, method, path, now) =
             ("acme", "ListDashboards", "GET", "acme/dashboards", 1_000);
         let good = sign(org, tool, method, path, CREDENTIAL, now);
         let forged_mac = format!("{}.{}", good.rsplit_once('.').unwrap().0, "AAAA");
-        let plain_secret = MCP_LOOPBACK_SECRET.as_str();
+        let grpc_token = get_internal_grpc_token();
+        let key_hex = hex::encode(cluster_key());
         let (cred, other) = (CREDENTIAL, "Bearer o2dt.b");
         for (value, org, method, path, cred, now, want) in [
             (good.as_str(), org, method, path, cred, now, Some(tool)),
@@ -125,7 +141,8 @@ mod tests {
             (&good, org, method, path, other, now, None),
             (&good, org, method, path, "", now, None),
             (&forged_mac, org, method, path, cred, now, None),
-            (plain_secret, org, method, path, cred, now, None),
+            (grpc_token.as_str(), org, method, path, cred, now, None),
+            (&key_hex, org, method, path, cred, now, None),
             ("true", org, method, path, cred, now, None),
             (
                 "v1.acme.ListDashboards.x.AAAA",
@@ -153,5 +170,33 @@ mod tests {
             verify(&dotted, "a.b", method, "a.b/streams", cred, now).as_deref(),
             Some(tool)
         );
+    }
+
+    #[test]
+    fn a_marker_signed_with_another_clusters_key_does_not_verify() {
+        crate::cache_stored_grpc_token("instance");
+        let (org, tool, method, path, now) = ("acme", "ListDashboards", "GET", "acme/x", 1_000);
+        let fields = [org, tool, method, path, CREDENTIAL];
+        let signed_with = |key: &[u8]| {
+            let mac = BASE64_URL_SAFE_NO_PAD.encode(mac(key, fields, now));
+            format!("{VERSION_PREFIX}{org}.{tool}.{now}.{mac}")
+        };
+        let token = get_internal_grpc_token();
+        let own = signed_with(&derive_key(&token));
+        assert_eq!(own, sign(org, tool, method, path, CREDENTIAL, now));
+        assert_eq!(
+            verify(&own, org, method, path, CREDENTIAL, now).as_deref(),
+            Some(tool)
+        );
+        let other_token = format!("other-{token}");
+        let raw_token = token.as_bytes();
+        for key in [
+            &derive_key(&other_token)[..],
+            &derive_key("")[..],
+            raw_token,
+        ] {
+            let foreign = signed_with(key);
+            assert_eq!(verify(&foreign, org, method, path, CREDENTIAL, now), None);
+        }
     }
 }

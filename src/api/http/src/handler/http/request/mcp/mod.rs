@@ -1315,6 +1315,7 @@ mod tests {
     #[tokio::test]
     async fn a_member_without_mcp_put_lists_and_runs_only_reads() {
         init_tools();
+        config::cache_stored_grpc_token("instance");
         let access = ToolAccess::RoleReadOnly;
         let writes = |tools: &Value| -> Vec<String> {
             let names = tools.as_array().unwrap().iter();
