@@ -10819,8 +10819,7 @@
       "openAlert": "Uyarıyı aç",
       "creditsUsedUp": "Yapay zeka kredileri tükendi, bu nedenle hiçbir şey gönderilmedi",
       "firstRun": {
-        "title": "Henüz veri yok · ilk günlüklerinizi, metriklerinizi veya izlerinizi gönderin",
-        "note": "Ana Sayfa, bir hizmet veri gönderdiğinde kendiliğinden dolar: Şimdi ve uyarı olmayan Sorunlar. Bunu oluşturmak yapay zeka gerektirmez."
+        "title": "Henüz veri yok · ilk günlüklerinizi, metriklerinizi veya izlerinizi gönderin"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },

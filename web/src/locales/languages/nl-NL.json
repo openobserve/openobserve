@@ -10819,8 +10819,7 @@
       "openAlert": "Alarm openen",
       "creditsUsedUp": "AI-credits zijn op, dus er is niets verzonden",
       "firstRun": {
-        "title": "Nog geen gegevens · verstuur je eerste logs, metrieken of traces",
-        "note": "Home vult zich vanzelf aan zodra een service gegevens verstuurt: Nu en Problemen zonder alarm. Het opbouwen ervan gebruikt geen AI."
+        "title": "Nog geen gegevens · verstuur je eerste logs, metrieken of traces"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },

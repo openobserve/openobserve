@@ -10819,8 +10819,7 @@
       "openAlert": "Apri avviso",
       "creditsUsedUp": "I crediti AI sono esauriti, quindi non è stato inviato nulla",
       "firstRun": {
-        "title": "Ancora nessun dato · invia i tuoi primi log, metriche o tracce",
-        "note": "Home si popola da sola quando un servizio invia dati: Adesso e Problemi senza alcun avviso. La sua creazione non usa AI."
+        "title": "Ancora nessun dato · invia i tuoi primi log, metriche o tracce"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },

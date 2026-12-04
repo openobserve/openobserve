@@ -10819,8 +10819,7 @@
       "openAlert": "Alarm öffnen",
       "creditsUsedUp": "KI-Credits sind aufgebraucht, daher wurde nichts gesendet",
       "firstRun": {
-        "title": "Noch keine Daten · senden Sie Ihre ersten Logs, Metriken oder Traces",
-        "note": "Die Startseite füllt sich von selbst, sobald ein Service Daten sendet: Jetzt und Probleme ohne Alarm. Der Aufbau verbraucht keine KI."
+        "title": "Noch keine Daten · senden Sie Ihre ersten Logs, Metriken oder Traces"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },

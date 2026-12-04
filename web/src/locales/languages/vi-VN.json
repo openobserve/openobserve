@@ -10819,8 +10819,7 @@
       "openAlert": "Mở cảnh báo",
       "creditsUsedUp": "Tín dụng AI đã hết, nên không có gì được gửi",
       "firstRun": {
-        "title": "Chưa có dữ liệu · hãy gửi nhật ký, chỉ số hoặc trace đầu tiên của bạn",
-        "note": "Trang chủ tự điền khi một dịch vụ gửi dữ liệu: Hiện tại và Vấn đề mà không cần cảnh báo. Việc xây dựng nó không dùng AI."
+        "title": "Chưa có dữ liệu · hãy gửi nhật ký, chỉ số hoặc trace đầu tiên của bạn"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },

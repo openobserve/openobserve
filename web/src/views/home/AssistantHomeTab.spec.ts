@@ -123,7 +123,8 @@ vi.mock("./HomeChatsRail.vue", () => ({
   },
 }));
 
-const mountTab = () => mount(AssistantHomeTab, { global: { plugins: [i18n, store] } });
+const mountTab = (props: { noData?: boolean } = {}) =>
+  mount(AssistantHomeTab, { props, global: { plugins: [i18n, store] } });
 
 const set = (target: { value: unknown }, value: unknown) => (reactive(target).value = value);
 
@@ -165,6 +166,33 @@ describe("AssistantHomeTab", () => {
     ]) {
       expect(wrapper.find(`[data-test="${gone}"]`).exists()).toBe(false);
     }
+  });
+
+  it("in an org with no data, keeps the whole home and adds one note under the Ask box that opens the data sources", async () => {
+    const wrapper = mountTab({ noData: true });
+    await flushPromises();
+    const note = wrapper.get('[data-test="agent-home-no-data-note"]');
+    expect(wrapper.get('[data-test="launcher-stub"]').element.nextElementSibling).toBe(
+      note.element,
+    );
+    expect(note.element.nextElementSibling).toBe(
+      wrapper.get('[data-test="assistant-capability-cards"]').element,
+    );
+    expect(note.classes()).toEqual(expect.arrayContaining(["mx-auto", "w-full", "max-w-174"]));
+    expect(note.text()).toContain("No data yet");
+    expect(wrapper.findComponent({ name: "AssistantNewChatBelow" }).exists()).toBe(true);
+    expect(wrapper.find('[data-test="assistant-home-chats"]').exists()).toBe(true);
+    await note.get('[data-test="agent-home-no-data-sources"]').trigger("click");
+    expect(mocks.push).toHaveBeenCalledWith({
+      name: "recommended",
+      query: { org_identifier: store.state.selectedOrganization.identifier },
+    });
+  });
+
+  it("draws no data note for an org with data", async () => {
+    const wrapper = mountTab();
+    await flushPromises();
+    expect(wrapper.find('[data-test="agent-home-no-data-note"]').exists()).toBe(false);
   });
 
   it("hands the Ask box no range of its own, so it asks over the window its chip shows", async () => {

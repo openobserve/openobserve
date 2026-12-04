@@ -10819,8 +10819,7 @@
       "openAlert": "Open alert",
       "creditsUsedUp": "AI credits are used up, so nothing was sent",
       "firstRun": {
-        "title": "No data yet · send your first logs, metrics or traces",
-        "note": "Home fills in by itself once a service sends data: Now and Problems with no alert. Building it uses no AI."
+        "title": "No data yet · send your first logs, metrics or traces"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },

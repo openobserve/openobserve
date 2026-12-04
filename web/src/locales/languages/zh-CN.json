@@ -10819,8 +10819,7 @@
       "openAlert": "打开告警",
       "creditsUsedUp": "AI 额度已用完，因此未发送任何内容",
       "firstRun": {
-        "title": "暂无数据 · 发送您的第一批日志、指标或追踪",
-        "note": "服务一旦发送数据，主页便会自动填充：Now 和 Problems 无需告警即可显示。构建主页不消耗 AI。"
+        "title": "暂无数据 · 发送您的第一批日志、指标或追踪"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },

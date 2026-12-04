@@ -10819,8 +10819,7 @@
       "openAlert": "Abrir alerta",
       "creditsUsedUp": "Los créditos de IA se han agotado, así que no se envió nada",
       "firstRun": {
-        "title": "Aún no hay datos · envía tus primeros logs, métricas o trazas",
-        "note": "Inicio se completa solo en cuanto un servicio envía datos: Ahora y Problemas sin alerta. Construirlo no usa IA."
+        "title": "Aún no hay datos · envía tus primeros logs, métricas o trazas"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },

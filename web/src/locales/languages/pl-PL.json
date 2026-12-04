@@ -10819,8 +10819,7 @@
       "openAlert": "Otwórz alert",
       "creditsUsedUp": "Kredyty AI zostały wyczerpane, więc nic nie wysłano",
       "firstRun": {
-        "title": "Brak danych · wyślij pierwsze logi, metryki lub trace",
-        "note": "Strona główna wypełnia się sama, gdy jakaś usługa wyśle dane: Teraz i Problemy bez alertu. Jej tworzenie nie zużywa AI."
+        "title": "Brak danych · wyślij pierwsze logi, metryki lub trace"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },

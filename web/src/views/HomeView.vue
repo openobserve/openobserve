@@ -144,23 +144,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             ]"
           />
         </div>
-        <div v-else-if="aiFirstRun" class="-mx-2.5 -mb-2.5 flex min-h-0 flex-1 overflow-hidden">
-          <aside
-            v-if="threadRail"
-            :aria-label="t('assistant.history.title')"
-            :class="HOME_RAIL_CLASS"
-            data-test="assistant-home-chats"
-          >
-            <HomeChatsRail />
-          </aside>
-          <div
-            class="min-h-0 min-w-0 flex-1 overflow-y-auto px-2.5 pt-2.5 pb-2.5"
-            data-test="home-ai-first-run"
-          >
-            <HomeNoDataContext />
-            <AgentHomeFirstRun class="mb-4" />
-          </div>
-        </div>
         <FirstDataPanel
           v-else-if="flagOn && isDataTab"
           v-slot="{ layout, statusLine }"
@@ -188,27 +171,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="block"
               data-test="home-no-access-empty-state"
             />
-            <template v-else>
-              <template v-if="activeHomeTab === 'ai'">
-                <HomeNoDataContext />
-                <AgentHomeFirstRun class="mb-4" />
+            <HomeNoDataState
+              v-else
+              :tab="activeHomeTab === 'usage' ? 'usage' : 'overview'"
+              :alternatives-only="layout === 'card'"
+            >
+              <template v-if="layout === 'status'" #status>
+                <component :is="statusLine" />
               </template>
-              <HomeNoDataState
-                :tab="activeHomeTab === 'usage' ? 'usage' : 'overview'"
-                :alternatives-only="layout === 'card'"
-              >
-                <template v-if="layout === 'status'" #status>
-                  <component :is="statusLine" />
-                </template>
-              </HomeNoDataState>
-            </template>
-          </div>
-          <div
-            v-else-if="aiHome"
-            class="-mx-2.5 -mb-2.5 min-h-0 flex-1 overflow-hidden"
-            data-test="home-ai-panel"
-          >
-            <AssistantHomeTab />
+            </HomeNoDataState>
           </div>
           <!-- Overview pads itself like the Kubernetes overview, so it cancels the body inset to run edge to edge -->
           <div
@@ -230,7 +201,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="-mx-2.5 -mb-2.5 min-h-0 flex-1 overflow-hidden"
             data-test="home-ai-panel"
           >
-            <AssistantHomeTab />
+            <HomeNoDataContext v-if="orgNoData" />
+            <AssistantHomeTab :no-data="orgNoData" />
           </div>
           <!-- Overview tab (no inner card-container — the outer section panel
                already provides the border; avoids a double-bordered card). -->
@@ -934,16 +906,11 @@ export default defineComponent({
 
     // the first-data takeover replaces Overview and Usage only behind the empty-data flag; flag off is BASE Home
     const flagOn = computed(() => store.state.zoConfig?.restricted_routes_on_empty_data === true);
+    // The AI tab is not a data view: an empty org keeps the Autobot home, with a note to add data.
     const isDataTab = computed(
-      () =>
-        activeHomeTab.value === "overview" ||
-        activeHomeTab.value === "usage" ||
-        (aiHome.value && threadId.value === null),
+      () => activeHomeTab.value === "overview" || activeHomeTab.value === "usage",
     );
-    // Without the takeover flag nothing else notices an empty org, so the AI tab reads the stream lists itself.
-    const aiFirstRun = computed(
-      () => !flagOn.value && aiHome.value && threadId.value === null && hasUserData.value === false,
-    );
+    const orgNoData = computed(() => hasUserData.value === false);
     const arrived = ref<FirstEventResult>();
     const openArrived = () => {
       const r = arrived.value;
@@ -985,7 +952,7 @@ export default defineComponent({
       onTabChange,
       onTabClick,
       flagOn,
-      aiFirstRun,
+      orgNoData,
       isDataTab,
       arrived,
       openArrived,
@@ -998,7 +965,6 @@ export default defineComponent({
     HomeThreadContext,
     AssistantView: defineAsyncComponent(() => import("@/views/AssistantView.vue")),
     HomeChatsRail: defineAsyncComponent(() => import("@/views/home/HomeChatsRail.vue")),
-    AgentHomeFirstRun: defineAsyncComponent(() => import("@/views/home/AgentHomeFirstRun.vue")),
     AssistantHomeTab: defineAsyncComponent(() => import("@/views/home/AssistantHomeTab.vue")),
     StarterPackCatalogGate,
     StarterPackHomeSection,
