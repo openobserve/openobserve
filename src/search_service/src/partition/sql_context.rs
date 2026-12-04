@@ -289,6 +289,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_time_dependent_query_runs_as_one_partition() {
+        for sql in [
+            r#"SELECT histogram(_timestamp, '5 minute') AS ts, count(*) AS c FROM "default" WHERE _timestamp > to_unixtime(now()) GROUP BY ts ORDER BY ts"#,
+            r#"SELECT _timestamp, service FROM "default" WHERE _timestamp > to_unixtime(current_timestamp) ORDER BY _timestamp DESC"#,
+        ] {
+            let ctx = ctx_for(sql, None).await;
+            assert!(!ctx.time_splittable_output, "{sql}");
+            assert!(ctx.use_single_partition, "{sql}");
+        }
+    }
+
+    #[tokio::test]
     async fn test_histogram_off_streaming_aggs_splits_on_bucket_grid() {
         for (sql, splits) in [
             (

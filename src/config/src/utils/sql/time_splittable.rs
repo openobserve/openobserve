@@ -26,7 +26,20 @@ use sqlparser::{
 
 use crate::meta::stream::StreamType;
 
-/// Finds a nested query or a window function anywhere in a statement.
+/// Each slice binds these at its own run, so their values differ across slices.
+const PER_RUN_FUNCTIONS: [&str; 9] = [
+    "now",
+    "current_timestamp",
+    "current_date",
+    "current_time",
+    "today",
+    "localtime",
+    "localtimestamp",
+    "random",
+    "uuid",
+];
+
+/// Finds a nested query, a window function or a per-run function anywhere in a statement.
 #[derive(Default)]
 struct CrossSliceVisitor {
     queries: usize,
@@ -46,7 +59,9 @@ impl Visitor for CrossSliceVisitor {
 
     fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<Self::Break> {
         match expr {
-            Expr::Function(func) if func.over.is_some() => ControlFlow::Break(()),
+            Expr::Function(func) if func.over.is_some() || is_per_run(&func.name) => {
+                ControlFlow::Break(())
+            }
             _ => ControlFlow::Continue(()),
         }
     }
@@ -100,6 +115,13 @@ fn is_splittable_body(body: &SetExpr) -> bool {
         }
         _ => false,
     }
+}
+
+fn is_per_run(name: &ObjectName) -> bool {
+    name.0
+        .last()
+        .and_then(|part| part.as_ident())
+        .is_some_and(|ident| PER_RUN_FUNCTIONS.contains(&ident.value.to_ascii_lowercase().as_str()))
 }
 
 fn is_enrichment_table(name: &ObjectName) -> bool {
@@ -177,6 +199,10 @@ mod tests {
             "SELECT * FROM t ORDER BY _timestamp DESC LIMIT 10 OFFSET 5",
             "SELECT * FROM t ORDER BY _timestamp DESC LIMIT 5, 10",
             "SELECT * FROM t; SELECT * FROM t2",
+            "SELECT histogram(_timestamp) AS ts, count(*) FILTER (WHERE _timestamp > now() - INTERVAL '1 hour') AS c FROM t GROUP BY ts",
+            "SELECT histogram(_timestamp) AS ts, count(*) * extract(epoch from NOW()) AS c FROM t GROUP BY ts",
+            "SELECT _timestamp, k FROM t WHERE _timestamp > CURRENT_TIMESTAMP - INTERVAL '5 minutes' ORDER BY _timestamp",
+            "SELECT _timestamp, random() AS r FROM t ORDER BY _timestamp",
         ] {
             assert_eq!(is_time_splittable(sql), Ok(false), "{sql}");
         }
