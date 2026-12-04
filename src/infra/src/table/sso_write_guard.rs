@@ -56,6 +56,37 @@ pub enum GuardBroken {
     WriteFailed,
 }
 
+/// What a locked membership write also does in its transaction, after its statement.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum AfterWrite<'a> {
+    Nothing,
+    /// The member (org, email) was added: see [`cut_off_added`].
+    Added(&'a str, &'a str),
+}
+
+impl AfterWrite<'_> {
+    async fn run<C: ConnectionTrait>(self, txn: &C) -> Result<(), DbErr> {
+        match self {
+            Self::Nothing => Ok(()),
+            Self::Added(org, email) => cut_off_added(txn, org, email).await,
+        }
+    }
+
+    /// Run once the transaction commits, as other nodes must not re-read the cut-off before.
+    async fn committed(self) {
+        let Self::Added(org, email) = self else {
+            return;
+        };
+        let evicted = match crate::mcp_oauth::policy::not_before_key(org, email) {
+            Ok(key) => crate::mcp_oauth::cache::forget_everywhere(&[key]).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = evicted {
+            log::error!("[MCP_OAUTH] {email} added to {org}, but its cut-off stays cached: {e}");
+        }
+    }
+}
+
 /// The users rows whose email equals a sign-in's email ignoring case, read once per sign-in.
 #[derive(Clone, Debug, Default)]
 pub struct CaseVariants {
@@ -248,11 +279,27 @@ pub(crate) fn held_row(email: &str) -> Option<String> {
 /// Runs `stmt`, a write to the held users row `row` only, in one transaction after
 /// [`lock_external`]; a failure before the write marks the scope lost.
 pub(crate) async fn exec_locked<S: StatementBuilder>(row: &str, stmt: &S) -> Result<u64, DbErr> {
-    let txn = get_orm_client_rw()
-        .await
-        .begin()
-        .await
-        .inspect_err(|_| mark_lost())?;
+    exec_locked_with(
+        get_orm_client_rw().await,
+        row,
+        stmt,
+        AfterWrite::Nothing,
+        false,
+    )
+    .await
+}
+
+/// [`exec_locked`], doing `after` in its transaction after a successful `stmt`, and with
+/// `bounded` under a user delete's timeouts (see [`bound`]).
+pub(crate) async fn exec_locked_with<C: TransactionTrait, S: StatementBuilder>(
+    client: &C,
+    row: &str,
+    stmt: &S,
+    after: AfterWrite<'_>,
+    bounded: bool,
+) -> Result<u64, DbErr> {
+    let txn = client.begin().await.inspect_err(|_| mark_lost())?;
+    bound(&txn, bounded).await.inspect_err(|_| mark_lost())?;
     if !lock_external(&txn, row).await? {
         txn.rollback().await?;
         return Err(lost(row));
@@ -260,13 +307,18 @@ pub(crate) async fn exec_locked<S: StatementBuilder>(row: &str, stmt: &S) -> Res
     let backend = txn.get_database_backend();
     match txn.execute(backend.build(stmt)).await {
         Ok(result) => {
-            if let Err(e) = run_revocation().await {
+            let ready = match after.run(&txn).await {
+                Ok(()) => run_revocation().await,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = ready {
                 let _ = txn.rollback().await;
                 note_failure(&e);
                 return Err(e);
             }
             // A failed commit may or may not have landed, so the scope cannot stand.
             txn.commit().await.inspect_err(note_failure)?;
+            after.committed().await;
             Ok(result.rows_affected())
         }
         Err(e) => {
@@ -310,12 +362,59 @@ pub(crate) async fn exec_any_spelling_locked<S: StatementBuilder>(
     email: &str,
     stmt: &S,
 ) -> Result<u64, DbErr> {
-    let txn = get_orm_client_rw().await.begin().await?;
+    exec_any_spelling_locked_with(
+        get_orm_client_rw().await,
+        email,
+        stmt,
+        AfterWrite::Nothing,
+        false,
+    )
+    .await
+}
+
+/// [`exec_any_spelling_locked`], doing `after` in its transaction after `stmt`, and with
+/// `bounded` under a user delete's timeouts (see [`bound`]).
+pub(crate) async fn exec_any_spelling_locked_with<C: TransactionTrait, S: StatementBuilder>(
+    client: &C,
+    email: &str,
+    stmt: &S,
+    after: AfterWrite<'_>,
+    bounded: bool,
+) -> Result<u64, DbErr> {
+    let txn = client.begin().await?;
+    bound(&txn, bounded).await?;
     lock_any_spelling(&txn, &[email.to_string()]).await?;
     let backend = txn.get_database_backend();
     let result = txn.execute(backend.build(stmt)).await?;
+    if let Err(e) = after.run(&txn).await {
+        txn.rollback().await?;
+        return Err(e);
+    }
     txn.commit().await?;
+    after.committed().await;
     Ok(result.rows_affected())
+}
+
+/// The org's MCP cut-off for a member added to it, in `txn`; a duplicate insert fails before
+/// it, so an existing member's grants keep working.
+async fn cut_off_added<C: ConnectionTrait>(txn: &C, org: &str, email: &str) -> Result<(), DbErr> {
+    crate::mcp_oauth::policy::cut_off_on_add(txn, org, email)
+        .await
+        .map_err(|e| {
+            log::error!("[MCP_OAUTH] cutting off older grants of {email} in {org} failed: {e}");
+            DbErr::Custom(crate::mcp_oauth::policy::MEMBER_ADD_CUT_OFF_FAILED.to_string())
+        })
+}
+
+/// With `bounded`, the lock and statement timeouts of a user delete, set before `txn` takes any
+/// lock, so a stalled write fails for retry instead of hanging.
+pub(crate) async fn bound<C: ConnectionTrait>(txn: &C, bounded: bool) -> Result<(), DbErr> {
+    if !bounded {
+        return Ok(());
+    }
+    crate::mcp_oauth::policy::bound_delete_on(txn)
+        .await
+        .map_err(|e| DbErr::Custom(e.to_string()))
 }
 
 /// Locks, in `txn`, the users row of each of `emails`: its exact or lowercase spelling, else any

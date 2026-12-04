@@ -385,7 +385,7 @@ pub async fn all_organizations(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Summary", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get organization summary", "category": "organizations"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get organization summary", "category": "organizations"}))
     )
 )]
 pub async fn org_summary(Path(org_id): Path<String>) -> impl IntoResponse {
@@ -1062,7 +1062,7 @@ where
         (status = 503, description = "Billing or quota state unavailable"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "list"}))
     )
 )]
@@ -1104,7 +1104,7 @@ pub async fn get_paid_overage_status(
         (status = 503, description = "Billing or quota state unavailable"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "destructiveHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"}))
     )
 )]

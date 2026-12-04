@@ -196,8 +196,17 @@ pub async fn update(
 }
 
 pub async fn remove(org_id: &str, user_email: &str) -> Result<(), anyhow::Error> {
+    remove_bounding(org_id, user_email, false).await
+}
+
+/// [`remove`]; with `bounded`, a stalled delete times out and fails for retry (see infra's).
+pub async fn remove_bounding(
+    org_id: &str,
+    user_email: &str,
+    bounded: bool,
+) -> Result<(), anyhow::Error> {
     let key = format!("{ORG_USERS_KEY_PREFIX}single/{org_id}/{user_email}");
-    org_users::remove(org_id, user_email)
+    org_users::remove_bounding(org_id, user_email, bounded)
         .await
         .map_err(|e| anyhow::anyhow!("Failed to remove user from org: {e}"))?;
     forget_grants(Some(org_id), user_email).await;

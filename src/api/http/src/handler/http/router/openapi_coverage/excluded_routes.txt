@@ -84,6 +84,12 @@ GET /node/refresh_nodes_list | internal node management
 GET /node/refresh_user_sessions | internal node management
 GET /node/reload | internal node management
 GET /node/status | internal node management
+GET /oauth/authorize | MCP OAuth agent protocol, browser redirect to the consent page
+POST /oauth/consent | browser-only form post of the MCP OAuth consent page
+POST /oauth/register | MCP OAuth agent protocol client registration
+POST /oauth/requests | backend of the browser-only MCP OAuth consent page
+POST /oauth/revoke | MCP OAuth agent protocol token revocation
+POST /oauth/token | MCP OAuth agent protocol token exchange
 GET /proxy/{org_id}/{*target_url} | internal proxy used by the browser UI
 GET /schedulez | internal scheduler probe for orchestration
 ANY /services/collector | HEC agent protocol
