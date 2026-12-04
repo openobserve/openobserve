@@ -894,6 +894,7 @@ mod tests {
             end_time: 1,
             is_complete_cache_hit: Arc::new(parking_lot::Mutex::new(false)),
             overwrite_cache: false,
+            slice_only: false,
         });
         let req = Request {
             use_index,

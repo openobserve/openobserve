@@ -215,6 +215,7 @@ pub async fn search_with_usage(
     );
     if in_req.query.streaming_output && !in_req.query.track_total_hits {
         request.set_streaming_output(true, in_req.query.streaming_id.clone());
+        request.streaming_slice_only = in_req.query.streaming_slice_only;
     }
     if let Some(v) = in_req.local_mode {
         request.set_local_mode(Some(v));

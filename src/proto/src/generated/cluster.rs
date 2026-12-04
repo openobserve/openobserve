@@ -3550,6 +3550,8 @@ pub struct StreamingAggsExecNode {
     >,
     #[prost(bool, tag = "8")]
     pub overwrite_cache: bool,
+    #[prost(bool, tag = "9")]
+    pub slice_only: bool,
 }
 /// Search request
 #[derive(Clone, PartialEq, ::prost::Message)]
