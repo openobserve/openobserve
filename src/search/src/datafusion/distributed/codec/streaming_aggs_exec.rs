@@ -59,17 +59,20 @@ pub fn try_decode(
         .map(|v| Arc::new(v.clone()))
         .collect();
 
-    Ok(Arc::new(StreamingAggsExec::new(
-        node.id.clone(),
-        node.start_time,
-        node.end_time,
-        cached_files,
-        inputs[0].clone(),
-        node.target_partitions as usize,
-        node.is_complete_cache_hit,
-        aggregate_plan,
-        node.overwrite_cache,
-    )))
+    Ok(Arc::new(
+        StreamingAggsExec::new(
+            node.id.clone(),
+            node.start_time,
+            node.end_time,
+            cached_files,
+            inputs[0].clone(),
+            node.target_partitions as usize,
+            node.is_complete_cache_hit,
+            aggregate_plan,
+            node.overwrite_cache,
+        )
+        .with_slice_only(node.slice_only),
+    ))
 }
 
 pub fn try_encode(
@@ -101,6 +104,7 @@ pub fn try_encode(
             .collect(),
         aggregate_plan: Some(aggregate_plan),
         overwrite_cache: node.overwrite_cache(),
+        slice_only: node.slice_only(),
     };
     let proto = cluster_rpc::PhysicalPlanNode {
         plan: Some(cluster_rpc::physical_plan_node::Plan::StreamingAggs(
@@ -173,17 +177,20 @@ mod tests {
         )?;
         let start_time = config::utils::time::now_micros();
         let end_time = start_time + 1000;
-        let plan: Arc<dyn ExecutionPlan> = Arc::new(StreamingAggsExec::new(
-            "123".to_string(),
-            start_time,
-            end_time,
-            vec![],
-            Arc::new(agg_plan.clone()) as Arc<dyn ExecutionPlan>,
-            1,
-            false,
-            Arc::new(agg_plan),
-            false,
-        ));
+        let plan: Arc<dyn ExecutionPlan> = Arc::new(
+            StreamingAggsExec::new(
+                "123".to_string(),
+                start_time,
+                end_time,
+                vec![],
+                Arc::new(agg_plan.clone()) as Arc<dyn ExecutionPlan>,
+                1,
+                false,
+                Arc::new(agg_plan),
+                false,
+            )
+            .with_slice_only(true),
+        );
 
         // encode
         let proto = super::super::get_physical_extension_codec();
@@ -203,6 +210,7 @@ mod tests {
         assert_eq!(plan.target_partitions(), plan2.target_partitions());
         assert_eq!(plan.is_complete_cache_hit(), plan2.is_complete_cache_hit());
         assert_eq!(plan.cached_files(), plan2.cached_files());
+        assert!(plan2.slice_only());
 
         Ok(())
     }

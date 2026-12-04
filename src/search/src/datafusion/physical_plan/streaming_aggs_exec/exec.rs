@@ -53,6 +53,7 @@ pub struct StreamingAggsExec {
     aggregate_plan: Arc<AggregateExec>,
     cache_buf: Arc<Mutex<CacheBuf>>,
     overwrite_cache: bool,
+    slice_only: bool,
 }
 
 impl StreamingAggsExec {
@@ -104,7 +105,13 @@ impl StreamingAggsExec {
                 cached_buf,
             })),
             overwrite_cache,
+            slice_only: false,
         }
+    }
+
+    pub fn with_slice_only(mut self, slice_only: bool) -> Self {
+        self.slice_only = slice_only;
+        self
     }
 
     pub fn id(&self) -> &str {
@@ -137,6 +144,10 @@ impl StreamingAggsExec {
 
     pub fn overwrite_cache(&self) -> bool {
         self.overwrite_cache
+    }
+
+    pub fn slice_only(&self) -> bool {
+        self.slice_only
     }
 
     pub(crate) fn output_partitioning_helper(n_partitions: usize) -> Partitioning {
@@ -176,8 +187,9 @@ impl DisplayAs for StreamingAggsExec {
                 };
                 write!(
                     f,
-                    "StreamingAggsExec: streaming_id={}, cache_strategy={strategy}, cached_partitions={}, total_partitions={}",
+                    "StreamingAggsExec: streaming_id={}, cache_strategy={strategy}, slice_only={}, cached_partitions={}, total_partitions={}",
                     self.id,
+                    self.slice_only,
                     self.cached_partition_num,
                     self.properties().output_partitioning().partition_count()
                 )
@@ -190,6 +202,7 @@ impl DisplayAs for StreamingAggsExec {
                 };
                 _ = writeln!(f, "streaming_id={}", self.id);
                 _ = writeln!(f, "cache_strategy={strategy}",);
+                _ = writeln!(f, "slice_only={}", self.slice_only);
                 _ = writeln!(f, "cached_partitions={}", self.cached_partition_num);
                 _ = writeln!(
                     f,
@@ -227,17 +240,20 @@ impl ExecutionPlan for StreamingAggsExec {
         self: Arc<Self>,
         children: Vec<Arc<dyn ExecutionPlan>>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
-        Ok(Arc::new(StreamingAggsExec::new(
-            self.id.clone(),
-            self.start_time,
-            self.end_time,
-            self.cached_files.clone(),
-            children[0].clone(),
-            self.target_partitions,
-            self.is_complete_cache_hit,
-            self.aggregate_plan.clone(),
-            self.overwrite_cache,
-        )))
+        Ok(Arc::new(
+            StreamingAggsExec::new(
+                self.id.clone(),
+                self.start_time,
+                self.end_time,
+                self.cached_files.clone(),
+                children[0].clone(),
+                self.target_partitions,
+                self.is_complete_cache_hit,
+                self.aggregate_plan.clone(),
+                self.overwrite_cache,
+            )
+            .with_slice_only(self.slice_only),
+        ))
     }
 
     fn execute(
