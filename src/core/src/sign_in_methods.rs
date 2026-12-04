@@ -370,17 +370,26 @@ impl Context {
             .await?
             .into_iter()
             .collect();
-        Ok(Self {
+        let mut ctx = Self {
             org: org.to_string(),
             caller: normalize_email(caller),
-            bound: bound_methods(&links).await?,
+            bound: HashMap::new(),
             known: known_connectors(),
             accounts: sso_accounts(&bindings).await?,
             members: org_members(org).await?,
             scope,
             links,
             bindings,
-        })
+        };
+        // An instance admin links no domain; each listed one takes its verifying org's binding.
+        let owners = if ctx.scope == Scope::All {
+            let people = people_in(&ctx.directory(), &ctx.scope);
+            instance_owners(ctx.domains(&people).into_iter().map(|(domain, ..)| domain)).await
+        } else {
+            link_owners(&ctx.links)
+        };
+        ctx.bound = bound_methods(&owners).await?;
+        Ok(ctx)
     }
 
     pub fn directory(&self) -> Directory<'_> {
@@ -1173,30 +1182,57 @@ pub async fn linked_domains(org: &str) -> anyhow::Result<Vec<LinkedDomain>> {
     }
 }
 
-/// The connector each covered domain is bound to, from its verifying org's settings.
-pub async fn bound_methods(links: &[LinkedDomain]) -> anyhow::Result<HashMap<String, String>> {
+/// The connector each `(domain, verifying org)` is bound to, from that org's settings.
+pub async fn bound_methods(owners: &[(String, String)]) -> anyhow::Result<HashMap<String, String>> {
     #[cfg(feature = "cloud")]
     {
         let mut bound = HashMap::new();
-        for link in links.iter().filter(|l| l.state == LinkState::Verified) {
-            let Some(org) = &link.verified_org else {
-                continue;
-            };
+        for (domain, org) in owners {
             let settings = db::organization::get_org_setting(org).await?;
             if let Some(found) = settings
                 .sso_domain_connectors
                 .into_iter()
-                .find(|b| b.domain.eq_ignore_ascii_case(&link.domain))
+                .find(|b| b.domain.eq_ignore_ascii_case(domain))
             {
-                bound.insert(link.domain.clone(), found.connector_id);
+                bound.insert(domain.clone(), found.connector_id);
             }
         }
         Ok(bound)
     }
     #[cfg(not(feature = "cloud"))]
     {
-        let _ = links;
+        let _ = owners;
         Ok(HashMap::new())
+    }
+}
+
+/// The verified links of the caller's org, each with the org that verified it.
+pub fn link_owners(links: &[LinkedDomain]) -> Vec<(String, String)> {
+    links
+        .iter()
+        .filter(|l| l.state == LinkState::Verified)
+        .filter_map(|l| Some((l.domain.clone(), l.verified_org.clone()?)))
+        .collect()
+}
+
+/// The org that verified each domain, from the node's ownership cache alone, so a domain nobody
+/// verified, such as a mail provider's, costs no query.
+pub async fn instance_owners(domains: impl IntoIterator<Item = String>) -> Vec<(String, String)> {
+    #[cfg(feature = "cloud")]
+    {
+        let mut owners = Vec::new();
+        for domain in domains {
+            if let Some(org) = crate::org_domain_ownership::get_cached_org_for_domain(&domain).await
+            {
+                owners.push((domain, org));
+            }
+        }
+        owners
+    }
+    #[cfg(not(feature = "cloud"))]
+    {
+        let _ = domains;
+        Vec::new()
     }
 }
 
@@ -1442,6 +1478,7 @@ async fn allow_held(ctx: &Context, record: &RefusedSignIn, fix: Fix) -> Result<(
         rows: Default::default(),
         first: false,
         moved_to: None,
+        retired_at: None,
         account_id: Some(account_id),
         created_at: now,
         updated_at: now,
@@ -1512,6 +1549,7 @@ async fn allow_identity_held(
         rows: Default::default(),
         first: false,
         moved_to: None,
+        retired_at: None,
         account_id: Some(account_id),
         created_at: now,
         updated_at: now,
@@ -1654,6 +1692,7 @@ mod tests {
             rows: Default::default(),
             first: false,
             moved_to: None,
+            retired_at: None,
             account_id: Some(format!("id-{email}")),
             created_at: 10,
             updated_at: 10,

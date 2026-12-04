@@ -264,6 +264,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :turn-id="turn?.turnId"
       :readonly="readonly"
     />
+    <OText
+      v-if="liveNarration"
+      variant="meta"
+      as="div"
+      class="min-w-0"
+      data-test="assistant-message-narration"
+    >
+      <OTruncatedText as="p" :tooltip="false">{{ liveNarration }}</OTruncatedText>
+    </OText>
     <slot name="after" />
     <AssistantQueriesGroup
       v-if="!live"
@@ -447,6 +456,8 @@ import {
   footerOf,
   rebuildMarkdownTarget,
   buildNavigationRoute,
+  approvalOutcomeOf,
+  approvalTotal,
   parseAttachmentBlocks,
   promptRange,
   windowsOf,
@@ -459,6 +470,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { trackAssistant } from "@/services/assistantAnalytics";
@@ -467,6 +479,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatElapsed, formatOrgRange, formatOrgTime } from "@/utils/formatters";
 
 import { decisionsAfterProposal } from "@/components/ai-assistant/approvals/approvalText";
+import { narrationLine, narrationOf } from "@/composables/assistant/pure";
 
 import AssistantAttachmentBlock from "./AssistantAttachmentBlock.vue";
 import AssistantSteerNote from "./AssistantSteerNote.vue";
@@ -541,8 +554,15 @@ const baseBlocks = computed<ContentBlock[]>(() =>
     : unfencedBlocks.value,
 );
 
+// Text that leads into a step narrates the work, so it lives in the steps trail, not the answer.
+const narration = computed(() => narrationOf(baseBlocks.value));
+const liveNarration = computed(() => {
+  const latest = props.live ? narration.value.latest : null;
+  return latest ? raw(narrationLine(latest)) : null;
+});
+
 // The decision follows the "I proposed …" text it answers; the model's words stay as written.
-const placed = computed(() => steersAtParagraphEnd(decisionsAfterProposal(baseBlocks.value)));
+const placed = computed(() => steersAtParagraphEnd(decisionsAfterProposal(narration.value.body)));
 const shownBlocks = computed<ContentBlock[]>(() => placed.value.blocks);
 
 // A record from before the v2 composer has its blocks in the text; a v2 message keeps typed text and chips apart.
@@ -691,7 +711,7 @@ const rendered = computed<Rendered[]>(() => {
       copyText: null,
     });
   });
-  return withoutCardedLinks(withoutRepeatedQueries(out));
+  return withoutApprovedLinks(withoutCardedLinks(withoutRepeatedQueries(out)));
 });
 
 // The server's query frame repeats the fence the answer already shows; one query is one card, in the prose when it is there.
@@ -708,6 +728,40 @@ function withoutRepeatedQueries(items: Rendered[]): Rendered[] {
     shown.add(key);
     return true;
   });
+}
+
+// The objects an approved write in this turn already offers Open for, as `type:id`.
+const approvedOpens = computed(() => {
+  const keys = new Set<string>();
+  const sid = props.turn?.sid;
+  if (props.readonly || !sid) return keys;
+  const session = evidence?.session(sid);
+  for (const block of blocks.value) {
+    const card = block.approval;
+    if (!card || card.kind === "delete") continue;
+    const resolved = blocks.value.find((other) => other.resolved?.id === card.id)?.resolved;
+    const result = approvalOutcomeOf(session, card.id).result;
+    // Only this browser's own whole success shows an Open; another tab's or a partial one does not.
+    const own = result
+      ? result.status === "done"
+      : !!resolved?.recorded && resolved.approved && resolved.outcome !== "partial";
+    // A batch's result opens only the list, so its objects keep their own links.
+    if (!own || approvalTotal(card) > 1) continue;
+    const done = (result?.items ?? resolved?.items ?? []).filter((item) => item.status === "done");
+    if (done.length === 1 && done[0].id) keys.add(`${done[0].type.toLowerCase()}:${done[0].id}`);
+  }
+  return keys;
+});
+
+// A link to an object the approval result already opens would be a second Open for it.
+function withoutApprovedLinks(items: Rendered[]): Rendered[] {
+  if (!approvedOpens.value.size) return items;
+  return items.filter(
+    (item) =>
+      item.kind !== "link" ||
+      !item.link?.id ||
+      !approvedOpens.value.has(`${item.link.kind}:${item.link.id}`),
+  );
 }
 
 // A navigation link to a query the answer also shows as a card would be a second Open for the same query.

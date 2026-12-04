@@ -17,9 +17,10 @@ import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 
-const { queries, chatError } = vi.hoisted(() => ({
+const { queries, chatError, chatData } = vi.hoisted(() => ({
   queries: [] as Array<() => Record<string, any>>,
   chatError: { value: null as unknown },
+  chatData: { value: undefined as unknown },
 }));
 
 vi.mock("@tanstack/vue-query", async (importOriginal) => {
@@ -30,7 +31,7 @@ vi.mock("@tanstack/vue-query", async (importOriginal) => {
       queries.push(options);
       const first = queries.length === 1;
       return {
-        data: vueRef(undefined),
+        data: vueRef(first ? chatData.value : undefined),
         error: vueRef(first ? chatError.value : null),
         errorUpdatedAt: vueRef(0),
         refetch: vi.fn(async () => ({ data: undefined, error: null })),
@@ -62,14 +63,17 @@ import SharedChatPage from "./SharedChatPage.vue";
 
 const stub = defineComponent({ setup: () => () => h("div") });
 
-function page(status: number) {
+function page(status: number | null, data?: unknown) {
   queries.length = 0;
-  chatError.value = { response: { status } };
+  chatError.value = status === null ? null : { response: { status } };
+  chatData.value = data;
   return mount(SharedChatPage, {
     props: { token: "tok", isPublic: true },
     global: {
       stubs: {
-        AssistantTranscript: stub,
+        AssistantTranscript: defineComponent({
+          setup: () => () => h("div", { "data-test": "transcript" }),
+        }),
         AssistantStatusRegion: stub,
         SharedChatHeader: stub,
         SharedChatNotices: stub,
@@ -92,6 +96,37 @@ describe("SharedChatPage", () => {
     const retry = queries[0]().retry as (count: number, error: unknown) => boolean;
     expect(retry(0, { response: { status: 401 } })).toBe(false);
     expect(retry(0, { response: { status: 500 } })).toBe(true);
+  });
+
+  it("scrolls once: the loaded page never scrolls around the transcript's own scroller", () => {
+    const wrapper = page(null, {
+      title: "t",
+      mode: "snapshot",
+      seq: 1,
+      created_at: 1,
+      shared_at: 1,
+      not_modified: false,
+      turns: [],
+    });
+    const root = wrapper.find('[data-test="assistant-shared-page"]');
+    expect(root.classes()).toContain("overflow-hidden");
+    expect(root.classes()).not.toContain("overflow-y-auto");
+    const transcript = wrapper.find('[data-test="transcript"]').element;
+    expect(transcript.parentElement?.parentElement).toBe(root.element);
+  });
+
+  it("caps the header and notices so a short window still shows the transcript", () => {
+    const wrapper = page(null, {
+      title: "t",
+      mode: "snapshot",
+      seq: 1,
+      created_at: 1,
+      shared_at: 1,
+      not_modified: false,
+      turns: [],
+    });
+    const head = wrapper.find('[data-test="assistant-shared-head"]');
+    expect(head.classes()).toEqual(expect.arrayContaining(["max-h-[50vh]", "overflow-y-auto"]));
   });
 
   it("keeps other failures on the error state", () => {

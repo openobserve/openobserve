@@ -201,6 +201,8 @@ const defaultObject = {
     errorMsg: "",
     errorCode: 0,
     errorDetail: "",
+    // A 200 answer's function_error for the last settled run, shown as the Logs warning banner.
+    functionError: "",
     // Server-error highlight ranges forwarded to the query editor (mirrors Logs).
     sqlSyntaxErrorRanges: [] as Array<{
       startLine: number;
@@ -339,6 +341,7 @@ const useTraces = () => {
     // delete searchObj.data;
     searchObj.data.errorMsg = "";
     searchObj.data.errorDetail = "";
+    searchObj.data.functionError = "";
     searchObj.data.sqlSyntaxErrorRanges = [];
     searchObj.data.stream.streamLists = [];
     searchObj.data.stream.selectedStream = { label: "", value: "" };

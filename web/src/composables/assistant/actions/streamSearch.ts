@@ -15,6 +15,7 @@
 
 import type useHttpStreaming from "@/composables/useStreamingSearch";
 import { b64EncodeUnicode } from "@/utils/zincutils";
+import { createStreamingHits } from "@/utils/traces/streamingHits";
 
 import type { SearchRequest } from "./registry";
 
@@ -48,9 +49,9 @@ export function streamSearch(
     if (request.signal.aborted) return aborted();
     const hits: Record<string, unknown>[] = [];
     const cap = request.size > 0 ? request.size : Infinity;
+    const hitsStep = createStreamingHits();
     // A partitioned stream sends metadata per partition; Logs sums them the same way.
     const totals = { total: 0, took: 0, scan_size: 0, seen: false };
-    let streamingAggs = false;
     let histogramInterval: number | null = null;
     let settled = false;
     const finish = (settle: () => void) => {
@@ -87,19 +88,17 @@ export function streamSearch(
         data: (_request: unknown, frame: StreamFrame) => {
           const results = frame.content?.results;
           if (settled || !isRecord(results) || !frame.type?.startsWith("search_response")) return;
+          // Under streaming_aggs each batch and each total is the whole answer so far, as in Logs.
+          if (hitsStep(frame) === "replace") hits.length = 0;
           if (frame.type === "search_response_metadata") {
             totals.seen = true;
-            totals.total += numberOr(results.total, 0);
+            const total = numberOr(results.total, 0);
+            totals.total = frame.content?.streaming_aggs ? total : totals.total + total;
             totals.took += numberOr(results.took, 0);
             totals.scan_size += numberOr(results.scan_size, 0);
-            streamingAggs ||= Boolean(results.streaming_aggs ?? frame.content?.streaming_aggs);
             histogramInterval ??= numberOr(results.histogram_interval, NaN) || null;
           }
           if (!Array.isArray(results.hits)) return;
-          // A streaming aggregate resends its whole result with every chunk, so the last non-empty one replaces the rest.
-          if (streamingAggs && frame.type === "search_response_hits" && results.hits.length > 0) {
-            hits.length = 0;
-          }
           if (hits.length < cap)
             hits.push(...results.hits.filter(isRecord).slice(0, cap - hits.length));
         },

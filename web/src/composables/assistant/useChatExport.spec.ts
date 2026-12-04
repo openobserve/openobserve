@@ -324,3 +324,45 @@ describe("fileStem", () => {
     );
   });
 });
+
+describe("a resumed turn's marker in an export", () => {
+  const MARKER = "[o2-approval-result apr_8322fe27c073007f4499]";
+  const resumed = (): StoredTurn[] =>
+    [
+      {
+        turn_id: "t1",
+        user: { text: "Build a checkout dashboard" },
+        frames: [{ type: "message_delta", content: "I will create it." }, { type: "complete" }],
+      },
+      {
+        turn_id: "t2",
+        user: { text: MARKER },
+        frames: [{ type: "message_delta", content: "Added the panels." }, { type: "complete" }],
+      },
+    ] as StoredTurn[];
+
+  it("leaves the marker out of the Markdown, from turns and from live messages", () => {
+    const md = chatMarkdown(source(resumed()), ctx);
+    expect(md).not.toContain("o2-approval-result");
+    expect(md).toContain("Added the panels.");
+    const live = chatMarkdown(
+      source([], {
+        messages: [
+          { role: "user", content: raw("Build a checkout dashboard") },
+          { role: "assistant", content: raw("I will create it.") },
+          { role: "user", content: raw(MARKER) },
+          { role: "assistant", content: raw("Added the panels.") },
+        ],
+      }),
+      ctx,
+    );
+    expect(live).not.toContain("o2-approval-result");
+    expect(live.match(/\*\*You\*\*/g)?.length ?? 0).toBeLessThanOrEqual(1);
+  });
+
+  it("drops the marker prompt from the JSON turns and keeps the answer", () => {
+    const json = JSON.stringify(chatJson(source(resumed()), ctx));
+    expect(json).not.toContain("o2-approval-result");
+    expect(json).toContain("Added the panels.");
+  });
+});

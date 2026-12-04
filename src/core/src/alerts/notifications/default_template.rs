@@ -20,7 +20,7 @@
 //! A field whose variables are blank for a kind hides, so each kind shows only its own facts.
 
 use config::{
-    DEFAULT_ORG,
+    META_ORG_ID,
     meta::{
         alerts::{
             content_spec::{ChartSpec, ContentField, ContentLink, ContentSpec, RowsSpec},
@@ -166,12 +166,10 @@ pub fn compiled_default_content() -> ContentSpec {
 
 /// The `prebuilt_*` family, `prebuilt_default`, `o2_default` and its prefix, and the retired names.
 pub fn is_reserved_template_name(name: &str) -> bool {
-    config::prebuilt_loader::is_prebuilt_template_name(name)
-        || infra::table::templates::is_reserved_default_name(name)
-        || infra::table::templates::RETIRED_DEFAULT_NAMES.contains(&name)
+    infra::table::templates::is_system_template_name(name)
 }
 
-/// Seed the read only DEFAULT_ORG copy of the compiled default under `should_apply_prebuilt`.
+/// Seed the read only `_meta` copy of the compiled default under `should_apply_prebuilt`.
 pub(crate) async fn ensure_default_content_template(
     shipped_rev: u32,
     applied_rev: u32,
@@ -194,7 +192,7 @@ async fn ensure_compiled_row(
     let body = serde_json::to_string(spec)?;
     let mut template = Template {
         id: None,
-        org_id: DEFAULT_ORG.to_string(),
+        org_id: META_ORG_ID.to_string(),
         name: name.to_string(),
         is_default: false,
         template_type: TemplateType::Http,
@@ -203,7 +201,7 @@ async fn ensure_compiled_row(
         applies_to: Vec::new(),
     };
 
-    match db::alerts::templates::get(DEFAULT_ORG, name).await {
+    match db::alerts::templates::get(META_ORG_ID, name).await {
         Ok(existing) => {
             let drifted = existing.body != body || existing.template_type != TemplateType::Http;
             if super::super::templates::should_apply_prebuilt(shipped_rev, applied_rev, drifted)
@@ -211,16 +209,16 @@ async fn ensure_compiled_row(
             {
                 template.id = existing.id;
                 db::alerts::templates::set(template).await?;
-                log::info!("[TEMPLATES] Updated system template '{name}' in {DEFAULT_ORG}");
+                log::info!("[TEMPLATES] Updated system template '{name}' in {META_ORG_ID}");
             }
         }
         Err(TemplateError::NotFound) => {
             db::alerts::templates::set(template).await?;
-            log::info!("[TEMPLATES] Created system template '{name}' in {DEFAULT_ORG}");
+            log::info!("[TEMPLATES] Created system template '{name}' in {META_ORG_ID}");
         }
         Err(e) => {
             log::error!(
-                "[TEMPLATES] Error checking system template '{name}' in {DEFAULT_ORG}: {e}"
+                "[TEMPLATES] Error checking system template '{name}' in {META_ORG_ID}: {e}"
             );
         }
     }

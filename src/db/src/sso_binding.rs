@@ -183,6 +183,9 @@ pub struct Binding {
     /// The pair id a subject-form move replaced this one with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<String>,
+    /// When an admin last retired it (µs); a restore keeps it, so sessions from before stay ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -306,6 +309,10 @@ struct EmailRecord {
     retired_all_at: Option<Version>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lifted_at: Option<Version>,
+    /// When the latest retire-all was set (µs); a lift keeps it, so sessions from before stay
+    /// ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retired_all_micros: Option<i64>,
     /// Users rows deleted at this address: another region's writes for them never apply again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     deleted_accounts: Vec<String>,
@@ -377,6 +384,7 @@ impl EmailRecord {
             stale: false,
             account_key,
             retired_all_key: self.retired_all_key,
+            retired_all_micros: self.retired_all_micros,
             bound_key: self.bound_key,
             region: crate::sso_outbox::local_region(),
         }
@@ -406,6 +414,8 @@ pub struct CachedBindings {
     pub account_key: Option<String>,
     /// The account key an admin retired every method of.
     pub retired_all_key: Option<String>,
+    /// When an admin last retired every method of the email's account (µs), kept after a lift.
+    pub retired_all_micros: Option<i64>,
     /// The account key that once held a pair here.
     pub bound_key: Option<String>,
     /// This node's region: a pair it made counts only for a row it made it for.
@@ -477,6 +487,16 @@ impl CachedBindings {
         self.conflict(row, now)
             .iter()
             .any(|b| b.identity == *identity)
+    }
+
+    /// Whether a session through `identity` that began at `began` (µs, unknown counts as before)
+    /// predates its pair's retirement or the account's retire-all, even one restored since.
+    pub fn began_before_revoke(&self, identity: Option<&Identity>, began: Option<i64>) -> bool {
+        let pair = identity
+            .and_then(|id| self.find(id))
+            .and_then(|b| b.retired_at);
+        pair.max(self.retired_all_micros)
+            .is_some_and(|revoked| began.is_none_or(|at| at <= revoked))
     }
 
     pub fn find(&self, identity: &Identity) -> Option<&Binding> {
@@ -1793,9 +1813,11 @@ async fn retire_listed(
             Some((binding, revision)) => (binding, Some(revision)),
             None => (placeholder(identity, email, account), None),
         };
+        let now = now_micros();
         let retired = Binding {
             state: BindingState::Retired,
-            updated_at: now_micros(),
+            retired_at: Some(now),
+            updated_at: now,
             ..binding
         };
         if put_pair(&retired, revision).await? {
@@ -1821,6 +1843,7 @@ fn placeholder(identity: &Identity, email: &str, account: Option<&str>) -> Bindi
         rows: Default::default(),
         first: false,
         moved_to: None,
+        retired_at: Some(now),
         created_at: now,
         updated_at: now,
     }
@@ -1835,7 +1858,10 @@ fn mark_retired_all(record: &mut EmailRecord, email: &str, account_id: Option<&s
     let instance_lock = same && !record.retired_all_by_org;
     let set = record.retired_all_for.is_some() || record.retired_all_key.is_some();
     match (&account_id, set) {
-        (Some(_), _) => record.retired_all_at = Some(record.next_version()),
+        (Some(_), _) => {
+            record.retired_all_at = Some(record.next_version());
+            record.retired_all_micros = Some(now_micros());
+        }
         (None, true) => record.lifted_at = Some(record.next_version()),
         (None, false) => {}
     }
@@ -1931,6 +1957,9 @@ async fn put_pair(binding: &Binding, revision: Option<u64>) -> anyhow::Result<bo
         Some((value, _)) => serde_json::from_slice::<StoredPair>(&value).ok(),
         None => None,
     };
+    if let Some(prior) = &prior {
+        binding.retired_at = binding.retired_at.max(prior.binding.retired_at);
+    }
     // A sign-up racing another one for the same account keeps the row ids that one recorded.
     if let Some(prior) = prior
         .as_ref()
@@ -1975,6 +2004,7 @@ fn merged_pair(stored: Option<StoredPair>, incoming: StoredPair) -> StoredPair {
     if same_account(&kept.binding, &other.binding) {
         kept.binding.rows.union(&other.binding.rows);
     }
+    kept.binding.retired_at = kept.binding.retired_at.max(other.binding.retired_at);
     kept
 }
 
@@ -2003,6 +2033,7 @@ fn merged(local: EmailRecord, incoming: EmailRecord) -> EmailRecord {
     kept.deleted_keys.dedup();
     kept.deleted_at = kept.deleted_at.clone().max(other.deleted_at.clone());
     kept.deleted_micros = kept.deleted_micros.max(other.deleted_micros);
+    kept.retired_all_micros = kept.retired_all_micros.max(other.retired_all_micros);
     kept.account_key = merged_key(&kept, &other);
     let (rows, keys) = (kept.deleted_accounts.clone(), kept.deleted_keys.clone());
     let gone = |row: &Option<String>, key: &Option<String>| {
@@ -2205,6 +2236,7 @@ mod tests {
             rows: Default::default(),
             first: false,
             moved_to: None,
+            retired_at: None,
             account_id: None,
             created_at: 1,
             updated_at: 1,
@@ -2277,6 +2309,10 @@ mod tests {
         assert!(lift_retired_all(&email, now).await.unwrap());
         let lifted = load(&email).await.unwrap();
         assert!(!lifted.all_retired("acct") && !lifted.retired_all_by_org);
+        assert!(
+            lifted.retired_all_micros.is_some(),
+            "a lift keeps the retire-all's time"
+        );
         set_retired_all(&email, Some("acct"), false).await.unwrap();
         set_retired_all(&email, Some("acct"), true).await.unwrap();
         let kept = load(&email).await.unwrap();
@@ -2527,6 +2563,22 @@ mod tests {
         let outcome = commit(&second, None, EmailGuard::Seen(seen)).await;
         assert_eq!(outcome.unwrap(), WriteOutcome::Changed, "retired meanwhile");
         assert!(get_pair(&second.identity).await.unwrap().is_none());
+        let (retired, revision) = get_pair(&first.identity).await.unwrap().unwrap();
+        assert!(retired.retired_at.is_some(), "a retirement is timed");
+        let restore = Binding {
+            state: BindingState::Bound,
+            retired_at: None,
+            ..retired.clone()
+        };
+        assert_eq!(
+            commit(&restore, Some(revision), latest).await.unwrap(),
+            WriteOutcome::Written
+        );
+        let restored = get_pair(&first.identity).await.unwrap().unwrap().0;
+        assert_eq!(
+            restored.retired_at, retired.retired_at,
+            "a restore keeps it"
+        );
 
         // A link listed after the account's last method was retired refuses on the re-read.
         let linked = format!("rt-{}@x.io", now_micros());
@@ -2777,14 +2829,21 @@ mod tests {
                 WriteOutcome::Written
             );
             let key = binding.identity.key();
-            let stored = pair(&binding, from, at, restored);
+            // Each copy's retirement time is its generation, so the newest is the larger one.
+            let newest = Some(i64::try_from(at.generation.max(incoming_at.generation)).unwrap());
+            let mut stored = pair(&binding, from, at.clone(), restored);
+            stored.binding.retired_at = Some(i64::try_from(at.generation).unwrap());
             get_db()
                 .await
                 .put(&key, raw(&stored), false, None)
                 .await
                 .unwrap();
-            let incoming = pair(&binding, to, incoming_at, incoming_restored);
+            let mut incoming = pair(&binding, to, incoming_at.clone(), incoming_restored);
+            incoming.binding.retired_at = Some(i64::try_from(incoming_at.generation).unwrap());
             apply_replica(&key, Some(raw(&incoming))).await.unwrap();
+            let stamp = load(&email).await.unwrap();
+            let stamp = stamp.find(&binding.identity).and_then(|b| b.retired_at);
+            assert_eq!(stamp, newest, "{name}: the newest retirement time");
             let state = |c: Option<CachedBindings>| {
                 c.and_then(|c| c.find(&binding.identity).map(|b| b.state))
             };
@@ -2818,6 +2877,7 @@ mod tests {
             pairs: vec![remote.identity.id()],
             retired_all_for: None,
             retired_all_at: None,
+            retired_all_micros: None,
             generation: record.generation + 5,
             region: "b".into(),
             ..record.clone()
@@ -2834,6 +2894,10 @@ mod tests {
             now.retired_all_for.as_deref(),
             Some("acct"),
             "a retire-all holds"
+        );
+        assert_eq!(
+            now.retired_all_micros, record.retired_all_micros,
+            "so does its time"
         );
         let org_lock = EmailRecord {
             retired_all_for: Some("acct".into()),
@@ -2858,6 +2922,10 @@ mod tests {
         apply_replica(&key, Some(value)).await.unwrap();
         let (lifted, _) = get_email_record(&email).await.unwrap().unwrap();
         assert_eq!(lifted.retired_all_for, None, "a newer explicit lift");
+        assert!(
+            lifted.retired_all_micros.is_some(),
+            "keeps the time it lifts"
+        );
 
         // The history marker of a remapped account survives another region's newer record.
         #[rustfmt::skip]

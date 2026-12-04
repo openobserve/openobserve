@@ -44,7 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   │  20006 Data unavailable → Try wider range card                          │
   │  20007 Type mismatch    → Fix query card  + Ask AI                      │
   │  20008 Execute error    → Fix query card  + Ask AI                      │
-  │  20014 Protected stream → Open Alert Calibration card                   │
+  │  20014 Protected stream → Alert Calibration or AutoResolve Runs card    │
   │  10001 Server error     → (informational)                               │
   │  0 / other              → (informational)                          │
   └─────────────────────────────────────────────────────────────────────────┘
@@ -157,12 +157,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @click="emit('widen-range')"
           />
           <EmptyStateActionCard
-            v-else-if="errorCode === 20014 && calibrationEnabled"
+            v-else-if="protectedCard === 'calibration'"
             icon="open-in-new"
             :label="t('queryError.openCalibration')"
             :sublabel="t('queryError.openCalibrationDesc')"
             data-test="query-error-open-calibration-card"
             @click="openCalibration"
+          />
+          <EmptyStateActionCard
+            v-else-if="protectedCard === 'autoresolve'"
+            icon="open-in-new"
+            :label="t('queryError.openAutoResolveRuns')"
+            :sublabel="t('queryError.openAutoResolveRunsDesc')"
+            data-test="query-error-open-autoresolve-runs-card"
+            @click="openAutoResolveRuns"
           />
         </slot>
       </template>
@@ -377,7 +385,7 @@ const {
   explanation,
   illustration: codeIllustration,
   tone,
-  calibrationEnabled,
+  protectedCard,
   showDetail,
   copyErrorDetails,
 } = useQueryError({
@@ -413,6 +421,8 @@ const router = useRouter();
 const orgId = useOrgId();
 const openCalibration = () =>
   router.push({ name: "alertCalibrationRuns", query: { org_identifier: orgId.value } });
+const openAutoResolveRuns = () =>
+  router.push({ name: "autoresolve", query: { org_identifier: orgId.value, tab: "runs" } });
 
 // ── Copy feedback — show "Copied!" for 2 s after the user clicks ───────────
 

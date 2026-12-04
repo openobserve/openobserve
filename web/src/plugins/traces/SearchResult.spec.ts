@@ -105,6 +105,7 @@ const mockSearchObj = reactive({
       selectedSpanId: null,
     },
     errorMsg: "",
+    functionError: "",
     editorValue: "",
   },
   meta: {
@@ -168,7 +169,15 @@ const globalOptions = {
     TracesSearchResultList: {
       name: "TracesSearchResultList",
       template: '<div data-test="traces-search-result-list" class="search-list w-full"></div>',
-      props: ["hits", "loading", "searchPerformed", "showHeader", "wrap", "showPagination"],
+      props: [
+        "hits",
+        "loading",
+        "searchPerformed",
+        "showHeader",
+        "wrap",
+        "showPagination",
+        "pageCount",
+      ],
       emits: ["row-click", "load-more"],
     },
     TracesGroupsTable: {
@@ -452,6 +461,42 @@ describe("SearchResult", () => {
       expect(wrapper.emitted("update:groupBy")).toEqual([["http_method"], [""]]);
     });
 
+    it("announces the Groups table's count as groups", async () => {
+      (mockSearchObj.data as any).groupsRequest = { key: "service_name", runId: 1 };
+      await flushPromises();
+      wrapper.findComponent({ name: "TracesGroupsTable" }).vm.$emit("update:count", 7);
+      await flushPromises();
+      expect(wrapper.vm.regionNoun).toBe("groups");
+      expect(wrapper.vm.regionCount).toBe(7);
+      (mockSearchObj.data as any).groupsRequest = null;
+      await flushPromises();
+      expect(wrapper.vm.regionNoun).toBe("spans");
+    });
+
+    it("announces the groups found only once the Groups table has its count", async () => {
+      const spoken = () =>
+        document.querySelector('[data-test="region-announcer"]')?.textContent ?? "";
+      const groups = () => wrapper.findComponent({ name: "TracesGroupsTable" });
+      const results = mockSearchObj.data.queryResults as any;
+      results.countPending = true;
+      (mockSearchObj.data as any).groupsRequest = { key: "service_name", runId: 1 };
+      await flushPromises();
+      groups().vm.$emit("update:loading", true);
+      results.countPending = false;
+      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(spoken()).not.toContain("groups found");
+
+      groups().vm.$emit("update:count", 5);
+      groups().vm.$emit("update:loading", false);
+      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(spoken()).toBe("5 groups found");
+      (mockSearchObj.data as any).groupsRequest = null;
+      delete results.countPending;
+      clearAnnouncements();
+    });
+
     it("pass the Groups table's count to the chip while the groups are shown", async () => {
       (mockSearchObj.meta as any).groupBy = "service_name";
       (mockSearchObj.data as any).groupsRequest = { key: "service_name", runId: 1 };
@@ -487,15 +532,6 @@ describe("SearchResult", () => {
       (mockSearchObj.meta as any).searchMode = "spans";
       await flushPromises();
       expect(countText()).toContain("Spans Found");
-    });
-
-    it("shows no number, not the page size, when the count failed with none kept", async () => {
-      (mockSearchObj.meta as any).searchMode = "spans";
-      mockSearchObj.data.queryResults.total = null;
-      (mockSearchObj.data.queryResults as any).countFailed = true;
-      await flushPromises();
-      expect(countText()).toBe("— Spans Found");
-      delete (mockSearchObj.data.queryResults as any).countFailed;
     });
   });
 
@@ -911,6 +947,73 @@ describe("SearchResult count chip", () => {
   });
 });
 
+describe("SearchResult when the count failed", () => {
+  let wrapper: any;
+  const note = () => wrapper.find('[data-test="traces-count-unavailable-note"]');
+  const pager = () => wrapper.findComponent({ name: "OPagination" });
+  const list = () => wrapper.findComponent({ name: "TracesSearchResultList" });
+  const fullPage = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ trace_id: `t${i}`, span_id: `s${i}` }));
+  const savedHits = mockSearchObj.data.queryResults.hits;
+
+  const mountFailed = async (hits: any[], page = 0) => {
+    Object.assign(mockSearchObj.data.queryResults, {
+      hits,
+      total: null,
+      countPending: false,
+      countFailed: true,
+    });
+    mockSearchObj.data.resultGrid.currentPage = page;
+    mockSearchObj.meta.resultGrid.rowsPerPage = 10;
+    (mockSearchObj.meta.resultGrid as any).showPagination = false;
+    wrapper = mount(SearchResult, { global: globalOptions });
+    await flushPromises();
+  };
+
+  afterEach(() => {
+    wrapper?.unmount();
+    Object.assign(mockSearchObj.data.queryResults, { hits: savedHits, total: 2 });
+    delete (mockSearchObj.data.queryResults as any).countFailed;
+    delete (mockSearchObj.data.queryResults as any).countPending;
+    mockSearchObj.data.resultGrid.currentPage = 1;
+  });
+
+  it("shows the count note in place of the chip", async () => {
+    await mountFailed(fullPage(10));
+    expect(note().exists()).toBe(true);
+    expect(note().text()).toBe(i18n.global.t("traces.results.countUnavailable"));
+    expect(note().attributes("role")).toBe("status");
+    expect(wrapper.find('[data-test="traces-count-badge"]').exists()).toBe(false);
+  });
+
+  it("keeps the pager, one page past a full page, and hands the list the same count", async () => {
+    await mountFailed(fullPage(10), 1);
+    expect(wrapper.find('[data-test="traces-search-result-pagination"]').exists()).toBe(true);
+    expect(pager().props("max")).toBe(3);
+    expect(list().props("showPagination")).toBe(true);
+    expect(list().props("pageCount")).toBe(3);
+  });
+
+  it("stops the pager at the current page once a page comes back short", async () => {
+    await mountFailed(fullPage(4), 1);
+    expect(pager().props("max")).toBe(2);
+  });
+
+  it("hides the pager when the first page comes back short", async () => {
+    await mountFailed(fullPage(4), 0);
+    expect(wrapper.find('[data-test="traces-search-result-pagination"]').exists()).toBe(false);
+    expect(list().props("showPagination")).toBe(false);
+  });
+
+  it("shows the chip again while a new count runs", async () => {
+    await mountFailed(fullPage(10));
+    mockSearchObj.data.queryResults.countPending = true;
+    await flushPromises();
+    expect(note().exists()).toBe(false);
+    expect(wrapper.find('[data-test="traces-count-badge"]').exists()).toBe(true);
+  });
+});
+
 describe("SearchResult toolbar controls while a query runs", () => {
   let wrapper: any;
 
@@ -1042,6 +1145,24 @@ describe("SearchResult in a kept-alive page", () => {
           .map((c: any) => c.id),
       ).toEqual(["service_name", "n"]);
       expect(sqlTable().props("offerAddTraceId")).toBe(false);
+    });
+
+    it("announces a GROUP BY result as rows counted from its hits", async () => {
+      await showResults(
+        `SELECT service_name, count(*) AS n FROM "default" GROUP BY service_name`,
+        Array.from({ length: 5 }, (_, i) => ({ service_name: `s${i}`, n: i })),
+        { total: 812 },
+      );
+      expect(wrapper.vm.regionNoun).toBe("rows");
+      expect(wrapper.vm.regionCount).toBe(5);
+    });
+
+    it("keeps the spans noun and total for a span-row SELECT", async () => {
+      await showResults(`SELECT * FROM "default"`, [{ trace_id: "t", span_id: "s" }], {
+        total: 40,
+      });
+      expect(wrapper.vm.regionNoun).toBe("spans");
+      expect(wrapper.vm.regionCount).toBe(40);
     });
 
     it("does not mark a count aliased duration as a time column", async () => {
@@ -1342,9 +1463,18 @@ describe("SearchResult in a kept-alive page", () => {
         { span_id: "a", n: 1 },
       ]);
       expect(wrapper.find('[data-test="traces-sql-partial-icon"]').exists()).toBe(false);
-      mockSearchObj.data.queryResults.is_partial = true;
+      mockSearchObj.data.queryResults.rowLimitCut = true;
       await flushPromises();
       expect(wrapper.find('[data-test="traces-sql-partial-icon"]').exists()).toBe(true);
+    });
+
+    it("shows no row-limit icon for a partial answer that is not a row-limit cut", async () => {
+      await showResults(
+        `SELECT span_id, count(*) AS n FROM "default" GROUP BY span_id`,
+        [{ span_id: "a", n: 1 }],
+        { is_partial: true, rowLimitCut: false },
+      );
+      expect(wrapper.find('[data-test="traces-sql-partial-icon"]').exists()).toBe(false);
     });
 
     it("offers str_match after a match_all query returns no rows, and runs the rewrite", async () => {
@@ -1831,5 +1961,62 @@ describe("SearchResult header holds still as the first data lands", () => {
     await flushPromises();
     expect(wrapper.find('[data-test="traces-search-result-progress"]').exists()).toBe(false);
     expect(wrapper.findComponent({ name: "LoadingProgress" }).exists()).toBe(false);
+  });
+});
+
+describe("SearchResult query execution warning strip", () => {
+  let wrapper: any;
+  const strip = () => wrapper.find('[data-test="traces-search-result-function-error"]');
+
+  beforeEach(async () => {
+    wrapper = mount(SearchResult, { global: globalOptions });
+    await flushPromises();
+  });
+
+  afterEach(() => {
+    mockSearchObj.data.functionError = "";
+    wrapper?.unmount();
+  });
+
+  it("sits collapsed above the rows and keeps the header and charts", async () => {
+    mockSearchObj.data.functionError = "Arrow error: Divide by zero error";
+    await flushPromises();
+    expect(strip().exists()).toBe(true);
+    expect(strip().attributes("role")).toBe("alert");
+    expect(strip().text()).toContain(i18n.global.t("search.functionErrorLabel"));
+    expect(strip().text()).not.toContain("Divide by zero");
+    expect(wrapper.find('[data-test="traces-section-header"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="traces-metrics-dashboard"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="traces-search-result-list"]').exists()).toBe(true);
+  });
+
+  it("shows the full text after one click on the toggle", async () => {
+    mockSearchObj.data.functionError = "Arrow error: Divide by zero error";
+    await flushPromises();
+    await wrapper.find('[data-test="traces-function-error-toggle"] button').trigger("click");
+    await flushPromises();
+    expect(strip().text()).toContain("Divide by zero");
+  });
+
+  it("keeps the strip and the pager on a later page that answered no rows", async () => {
+    const hits = mockSearchObj.data.queryResults.hits;
+    const showPagination = mockSearchObj.meta.resultGrid.showPagination;
+    mockSearchObj.data.queryResults.hits = [];
+    mockSearchObj.meta.resultGrid.showPagination = true;
+    mockSearchObj.data.functionError = "Arrow error: Divide by zero error";
+    await flushPromises();
+    expect(strip().exists()).toBe(true);
+    expect(wrapper.find('[data-test="traces-search-result-pager-group"]').exists()).toBe(true);
+    mockSearchObj.data.queryResults.hits = hits;
+    mockSearchObj.meta.resultGrid.showPagination = showPagination;
+  });
+
+  it("shows no strip without a function error or while loading", async () => {
+    expect(strip().exists()).toBe(false);
+    mockSearchObj.data.functionError = "x";
+    mockSearchObj.loading = true;
+    await flushPromises();
+    expect(strip().exists()).toBe(false);
+    mockSearchObj.loading = false;
   });
 });

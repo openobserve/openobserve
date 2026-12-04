@@ -1451,13 +1451,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
               <!-- Query editor placeholder overlay — shown when editor is empty and unfocused -->
               <div
-                v-if="
-                  searchObj.data.editorValue == '' &&
-                  searchObj.meta.queryEditorPlaceholderFlag &&
-                  !searchObj.meta.nlpMode &&
-                  !showFilterBuilder &&
-                  !recentFocusOpen
-                "
+                v-if="showEditorPlaceholder"
+                data-test="logs-search-bar-query-placeholder"
                 class="query-editor-placeholder-overlay pointer-events-none absolute top-0 right-0 bottom-0 left-0 z-1 flex items-start [padding:0.1875rem_0.5rem_0_2.15rem] select-none"
               >
                 <span class="query-editor-placeholder-typewriter">{{ editorPlaceholder }}</span>
@@ -5388,13 +5383,21 @@ export default defineComponent({
     const _fieldValues = computed(() => props.fieldValues ?? {});
     const _sqlMode = computed(() => searchObj.meta.sqlMode);
     const _noStream = computed(() => !searchObj.data.stream.selectedStream.length);
+    const showEditorPlaceholder = computed(
+      () =>
+        searchObj.data.editorValue == "" &&
+        searchObj.meta.queryEditorPlaceholderFlag &&
+        !searchObj.meta.nlpMode &&
+        !showFilterBuilder.value &&
+        !recentFocusOpen.value,
+    );
     const { placeholder: editorPlaceholder } = useQueryPlaceholder(
       _streamFields,
       _fieldValues,
       _sqlMode,
       _noStream,
       t,
-      { freeText: true },
+      { freeText: true, enabled: showEditorPlaceholder },
     );
     // [END] query editor placeholder overlay
 
@@ -5670,6 +5673,7 @@ export default defineComponent({
       toggleLiveMode,
       aiQueryPlaceholder,
       editorPlaceholder,
+      showEditorPlaceholder,
       vrlPlaceholder,
       patternsState,
       cancelPatterns,

@@ -15,18 +15,46 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div v-if="notices.length" class="flex flex-col gap-2" data-test="assistant-shared-notices">
+  <div
+    v-if="reasons.length || status"
+    class="flex flex-col items-start gap-2"
+    data-test="assistant-shared-notices"
+  >
+    <OPopover v-if="reasons.length" align="start" :aria-label="t('assistant.shared.hiddenSummary')">
+      <template #trigger>
+        <OButton
+          variant="ghost-muted"
+          size="xs"
+          :icon-left="assistantGlyph.info"
+          data-test="assistant-shared-hidden-summary"
+          >{{ t("assistant.shared.hiddenSummary") }}</OButton
+        >
+      </template>
+      <ul
+        class="text-text-secondary m-0 flex max-w-80 list-disc flex-col gap-1 py-2 ps-7 pe-3 text-xs"
+        data-test="assistant-shared-hidden-reasons"
+      >
+        <li
+          v-for="reason in reasons"
+          :key="reason.kind"
+          data-test="assistant-shared-notice"
+          :data-kind="reason.kind"
+        >
+          {{ reason.text }}
+        </li>
+      </ul>
+    </OPopover>
     <OBanner
-      v-for="notice in notices"
-      :key="notice.kind"
-      :variant="notice.kind === 'offline' ? 'warning' : 'info'"
+      v-if="status"
+      :variant="status.kind === 'offline' ? 'warning' : 'info'"
       dense
       inline-actions
-      :content="notice.text"
+      class="w-full"
+      :content="status.text"
       data-test="assistant-shared-notice"
-      :data-kind="notice.kind"
+      :data-kind="status.kind"
     >
-      <template v-if="notice.kind === 'offline'" #actions>
+      <template v-if="status.kind === 'offline'" #actions>
         <OButton
           variant="outline"
           size="sm"
@@ -59,10 +87,14 @@ export interface SharedChatNoticesProps {
 <script setup lang="ts">
 import { computed } from "vue";
 
+import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatOrgTime } from "@/utils/formatters";
+
+type Notice = { kind: SharedNoticeKind; text: I18nText };
 
 const props = defineProps<SharedChatNoticesProps>();
 
@@ -70,31 +102,36 @@ const emit = defineEmits<{ retry: [] }>();
 
 const { t } = useI18nTyped();
 
-const notices = computed<{ kind: SharedNoticeKind; text: I18nText }[]>(() => {
+const reasons = computed<Notice[]>(() => {
   const chat = props.chat;
-  const list: { kind: SharedNoticeKind; text: I18nText }[] = [];
+  const list: Notice[] = [];
   if (chat.redact_tools) list.push({ kind: "redacted", text: t("assistant.shared.redacted") });
   if (chat.hide_attachments) {
     list.push({ kind: "attachments", text: t("assistant.shared.attachmentsHidden") });
   }
   if (chat.truncated) list.push({ kind: "truncated", text: t("assistant.shared.truncated") });
+  // Only the server knows what this reader may read, so its `hidden` map is the sole signal.
   if (chat.hidden && Object.keys(chat.hidden).length) {
     list.push({ kind: "streamHidden", text: t("assistant.shared.streamHidden") });
   }
+  return list;
+});
+
+const status = computed<Notice | null>(() => {
   const polling = props.polling;
   if (polling.status === "offline" && polling.loadedAt) {
     const time = formatOrgTime(polling.loadedAt, {
       timeZone: props.timezone || undefined,
       showZone: true,
     });
-    list.push({ kind: "offline", text: t("assistant.shared.offline", { time }) });
+    return { kind: "offline", text: t("assistant.shared.offline", { time }) };
   }
   if (polling.status === "rateLimited") {
-    list.push({
+    return {
       kind: "rateLimited",
       text: t("assistant.shared.rateLimited", { seconds: polling.retryInSecs ?? 60 }),
-    });
+    };
   }
-  return list;
+  return null;
 });
 </script>

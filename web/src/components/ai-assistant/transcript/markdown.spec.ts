@@ -60,10 +60,10 @@ import {
   plainResult,
   riskOf,
   stripClaimMarkers,
-  stripProseClaimMarkers,
   type ParseRequest,
   type ParseResult,
 } from "./markdownCore";
+import { stripProseClaimMarkers } from "./claimMarkers";
 
 const PARSING_KEY = "o2.assistant.markdownParsing";
 

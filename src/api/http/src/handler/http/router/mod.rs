@@ -117,6 +117,8 @@ use crate::{
 const FLEET_RETRY_AFTER_SECS: &str = "60";
 #[cfg(feature = "enterprise")]
 const LICENSE_DENIAL_AUDIT_MSG: &str = "The license does not entitle this feature";
+/// A refused role on an AutoResolve route learns which permission it lacks and who grants it.
+const AUTORESOLVE_REFUSAL: &str = "AutoResolve needs the AutoResolve permission; ask an org admin.";
 /// Stream routes a `/{org_id}/secrets/{secret_id}/..` route would otherwise shadow for a stream
 /// named `secrets`.
 const SECRETS_STREAM_SUFFIXES: [&str; 5] =
@@ -175,24 +177,28 @@ pub fn cors_layer() -> CorsLayer {
         // like https://app.example.com.evil.com when the allowed URL is https://app.example.com.
         .allow_origin(AllowOrigin::predicate(|origin, _parts| {
             let cfg = config::get_config();
-            let web_url = cfg.common.web_url.trim_end_matches('/');
-            if is_origin_allowed(origin.as_bytes(), web_url) {
-                return true;
-            }
-            // Also check any extra origins in ZO_CORS_ALLOWED_ORIGINS.
-            let extra = cfg.common.cors_allowed_origins.trim();
-            if !extra.is_empty() {
-                for url in extra.split(',') {
-                    let url = url.trim().trim_end_matches('/');
-                    if is_origin_allowed(origin.as_bytes(), url) {
-                        return true;
-                    }
-                }
-            }
-            false
+            is_origin_allowed_by_config(
+                origin.as_bytes(),
+                &cfg.common.web_url,
+                &cfg.common.cors_allowed_origins,
+            )
         }))
         .allow_credentials(true)
         .max_age(Duration::from_secs(3600))
+}
+
+/// Blank entries are skipped: `is_origin_allowed` treats an empty URL as "allow all".
+pub(crate) fn is_origin_allowed_by_config(
+    request_origin: &[u8],
+    web_url: &str,
+    extra_origins: &str,
+) -> bool {
+    is_origin_allowed(request_origin, web_url.trim_end_matches('/'))
+        || extra_origins
+            .split(',')
+            .map(|url| url.trim().trim_end_matches('/'))
+            .filter(|url| !url.is_empty())
+            .any(|url| is_origin_allowed(request_origin, url))
 }
 
 /// Returns `true` if `request_origin` should be permitted for CORS.
@@ -349,9 +355,12 @@ fn license_denial(_required: &[Feature]) -> Option<Response> {
 }
 
 /// Only a refused role learns what is locked; a failed credential must not read the license state.
-fn refusal_response(error: AuthError, denial: Option<Response>) -> Response {
+fn refusal_response(error: AuthError, denial: Option<Response>, o2_type: &str) -> Response {
     match (error, denial) {
         (AuthError::RoleRefused { .. }, Some(denied)) => denied,
+        (AuthError::RoleRefused { .. }, None) if o2_type.starts_with("autoresolve:") => {
+            (StatusCode::FORBIDDEN, AUTORESOLVE_REFUSAL).into_response()
+        }
         (error, _) => error.into_response(),
     }
 }
@@ -407,7 +416,10 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
                 audit_refusal(&parts, user_email, message).await;
             }
             let denial = auth_info.feature.and_then(license_denial);
-            return maybe_add_mcp_www_authenticate(&uri, refusal_response(e, denial));
+            return maybe_add_mcp_www_authenticate(
+                &uri,
+                refusal_response(e, denial, &auth_info.o2_type),
+            );
         }
     };
 
@@ -1156,14 +1168,14 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
     response
 }
 
-/// The chat, confirm, cancel and steer routes drive the assistant itself; `/{org}/mcp` checks each
-/// tool, and `agent_edits` checks the internal secret and the running turn.
+/// The chat, confirm, cancel, steer and feedback routes drive the assistant itself; `/{org}/mcp`
+/// checks each tool, and `agent_edits` checks the internal secret and the running turn.
 fn assistant_approval_exempt(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     matches!(
         segments.as_slice(),
         [_org, "mcp"]
-            | [_org, "ai", "chat" | "chat_stream"]
+            | [_org, "ai", "chat" | "chat_stream" | "feedback"]
             | [_org, "ai", "confirm", _]
             | [_org, "ai", "chats", _, "cancel" | "steer"]
             | ["v2", _org, "ai", "memory", "agent_edits"]
@@ -2164,21 +2176,7 @@ fn service_route_table() -> Router {
 
     #[cfg(feature = "enterprise")]
     {
-        router = router
-            .route("/{org_id}/security/cases", post(security::cases::promote_to_case))
-            .route("/{org_id}/security/cases/by_alert", get(security::cases::lookup_cases))
-            .route("/{org_id}/security/cases/settings", get(security::cases::get_case_settings).put(security::cases::update_case_settings))
-            // Queue work across every page: search is a read, bulk and merge are triage
-            .route("/{org_id}/security/cases/search", get(security::triage::search_cases))
-            .route("/{org_id}/security/cases/bulk", post(security::triage::bulk_update))
-            .route("/{org_id}/security/cases/merge", post(security::triage::merge_cases))
-            // Tuning applied when detections run: reads GET, writes author POST, removals admin DELETE
-            .route("/{org_id}/security/detections/{alert_id}/exceptions", get(security::tuning::list_exceptions).post(security::tuning::create_exception))
-            .route("/{org_id}/security/detections/{alert_id}/exceptions/{exception_id}", put(security::tuning::update_exception).delete(security::tuning::delete_exception))
-            .route("/{org_id}/security/allowlists", get(security::tuning::list_allowlists))
-            .route("/{org_id}/security/allowlists/{list_id}", put(security::tuning::put_allowlist).delete(security::tuning::delete_allowlist))
-            .route("/{org_id}/security/suppressions", get(security::tuning::list_suppressions).post(security::tuning::create_suppression))
-            .route("/{org_id}/security/suppressions/{suppression_id}", delete(security::tuning::delete_suppression));
+        router = router.merge(security_case_routes());
     }
 
     #[cfg(feature = "enterprise")]
@@ -3127,6 +3125,28 @@ fn ai_factory_settings_routes() -> Router {
             get(ai_factory::settings::get_ai_factory_settings).put(ai_factory::settings::put_ai_factory_settings),
         )
         .route("/{org_id}/ai_factory/dashboards/{name}", get(ai_factory::dashboards::get_ai_factory_dashboard))
+}
+
+/// Security case, triage and detection tuning routes.
+#[cfg(feature = "enterprise")]
+#[rustfmt::skip]
+fn security_case_routes() -> Router {
+    Router::new()
+        .route("/{org_id}/security/cases", post(security::cases::promote_to_case))
+        .route("/{org_id}/security/cases/by_alert", get(security::cases::lookup_cases))
+        .route("/{org_id}/security/cases/settings", get(security::cases::get_case_settings).put(security::cases::update_case_settings))
+        .route("/{org_id}/security/cases/{case_id}/escalate", post(security::cases::escalate_case))
+        // Queue work across every page: search is a read, bulk and merge are triage
+        .route("/{org_id}/security/cases/search", get(security::triage::search_cases))
+        .route("/{org_id}/security/cases/bulk", post(security::triage::bulk_update))
+        .route("/{org_id}/security/cases/merge", post(security::triage::merge_cases))
+        // Tuning applied when detections run: reads GET, writes author POST, removals admin DELETE
+        .route("/{org_id}/security/detections/{alert_id}/exceptions", get(security::tuning::list_exceptions).post(security::tuning::create_exception))
+        .route("/{org_id}/security/detections/{alert_id}/exceptions/{exception_id}", put(security::tuning::update_exception).delete(security::tuning::delete_exception))
+        .route("/{org_id}/security/allowlists", get(security::tuning::list_allowlists))
+        .route("/{org_id}/security/allowlists/{list_id}", put(security::tuning::put_allowlist).delete(security::tuning::delete_allowlist))
+        .route("/{org_id}/security/suppressions", get(security::tuning::list_suppressions).post(security::tuning::create_suppression))
+        .route("/{org_id}/security/suppressions/{suppression_id}", delete(security::tuning::delete_suppression))
 }
 
 /// Routes that read customer data through search; the licence gate answers 429 while search is blocked.
@@ -6452,6 +6472,28 @@ mod tests {
     }
 
     #[test]
+    fn test_cors_blank_extra_origin_entries_do_not_allow_all() {
+        let web_url = "https://app.example.com";
+        for extra in ["https://b.example.com,", " , ", "/"] {
+            assert!(
+                !is_origin_allowed_by_config(b"https://evil.example.org", web_url, extra),
+                "{extra:?}"
+            );
+        }
+        let extra = " https://b.example.com/ , ,https://c.example.com,";
+        for allowed in [
+            "https://app.example.com",
+            "https://b.example.com",
+            "https://c.example.com",
+        ] {
+            assert!(
+                is_origin_allowed_by_config(allowed.as_bytes(), web_url, extra),
+                "{allowed}"
+            );
+        }
+    }
+
+    #[test]
     fn test_cors_empty_web_url_allows_all() {
         // Empty web_url is permissive (dev mode)
         assert!(is_origin_allowed(b"https://any.origin.com", ""));
@@ -6513,6 +6555,7 @@ mod tests {
             "/ai/mcp",
             "/v2/ai/chat",
             "/v2/default/ai/memory/agent_edits",
+            "/default/ai/feedback",
         ] {
             assert!(assistant_approval_exempt(path), "{path} should be exempt");
         }
@@ -6534,6 +6577,8 @@ mod tests {
             "/default/ai/toolsets/t1",
             "/default/ai/grants/g1",
             "/default/ai/chats/s1/shares",
+            "/default/ai/feedback/x",
+            "/v2/default/ai/feedback",
             "/default/ai/activity/a1/undo",
             "/default/ai/memory/agent_edits",
             "/v2/default/ai/memory/org",
@@ -6905,6 +6950,14 @@ mod tests {
     }
 
     async fn refusal_parts(error: AuthError, denied: bool) -> (StatusCode, String) {
+        refusal_parts_on(error, denied, "workflows:default").await
+    }
+
+    async fn refusal_parts_on(
+        error: AuthError,
+        denied: bool,
+        o2_type: &str,
+    ) -> (StatusCode, String) {
         let denial = denied.then(|| {
             let err = infra::errors::ErrorCodes::LicenseFeatureNotEntitled("workflows".into());
             (
@@ -6913,7 +6966,7 @@ mod tests {
             )
                 .into_response()
         });
-        let response = refusal_response(error, denial);
+        let response = refusal_response(error, denial, o2_type);
         let status = response.status();
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
@@ -6944,6 +6997,34 @@ mod tests {
             refusal_parts(AuthError::Forbidden("Not allowed".to_string()), true).await,
             (StatusCode::FORBIDDEN, "Not allowed".to_string())
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_role_on_autoresolve_is_told_which_permission_it_lacks() {
+        let role = || AuthError::RoleRefused {
+            user_email: "editor@example.com".to_string(),
+            message: "Unauthorized Access".to_string(),
+        };
+        let refused = (StatusCode::FORBIDDEN, AUTORESOLVE_REFUSAL.to_string());
+        let bare = (StatusCode::FORBIDDEN, "Unauthorized Access".to_string());
+        #[rustfmt::skip]
+        let cases: [(&str, AuthError, &str, (StatusCode, String)); 5] = [
+            ("autoresolve_org", role(), "autoresolve:myorg", refused.clone()),
+            ("autoresolve_all_org", role(), "autoresolve:_all_myorg", refused),
+            ("other_resource", role(), "workflows:myorg", bare.clone()),
+            ("prefix_lookalike", role(), "autoresolve_x:myorg", bare),
+            ("failed_credential", AuthError::Unauthorized("no".to_string()), "autoresolve:myorg", (StatusCode::UNAUTHORIZED, "no".to_string())),
+        ];
+        for (case, error, o2_type, expected) in cases {
+            assert_eq!(
+                refusal_parts_on(error, false, o2_type).await,
+                expected,
+                "{case}"
+            );
+        }
+        // An unlicensed AutoResolve still answers with the license denial.
+        let (_, body) = refusal_parts_on(role(), true, "autoresolve:myorg").await;
+        assert!(body.contains("40001"), "{body}");
     }
 
     /// Paths of the `.route(` calls in `source` that no `require_features` covers.

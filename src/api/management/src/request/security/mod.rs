@@ -123,6 +123,28 @@ pub async fn guard_siem_case(
     guard_security(org_id, user_id, method, is_case, case_refusal(method)).await
 }
 
+/// True when the user holds `method` on the org's incidents; a test grant spells it
+/// `incidents:PUT`.
+#[cfg(feature = "enterprise")]
+pub async fn incidents_allowed(org_id: &str, user_id: &str, method: &str) -> bool {
+    #[cfg(test)]
+    if let Some(allowed) = tests::granted(user_id, &format!("incidents:{method}")) {
+        return allowed;
+    }
+    openobserve_core::auth::check_permissions(
+        org_id,
+        org_id,
+        user_id,
+        "incidents",
+        method,
+        None,
+        true,
+        false,
+        false,
+    )
+    .await
+}
+
 /// Names the Security grant a case request lacks, as the role editor names it.
 pub fn case_refusal(method: &str) -> &'static str {
     match method {

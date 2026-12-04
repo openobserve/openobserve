@@ -819,7 +819,9 @@
       "spans": "스팬",
       "traces": "트레이스",
       "logs": "로그",
-      "charts": "차트"
+      "charts": "차트",
+      "rows": "행",
+      "groups": "그룹"
     },
     "dismiss": "닫기",
     "exitFullscreen": "전체 화면 종료",
@@ -4295,7 +4297,7 @@
       "body": "{email}로 6자리 코드를 보냈습니다. 코드를 입력하여 이메일을 확인하고 가입을 완료하세요.",
       "footnote": "이메일이 없으신가요? 스팸 폴더를 확인하거나 새 코드를 보내세요.",
       "successTitle": "이메일이 확인되었습니다",
-      "successBody": "계속하여 가입을 완료하세요."
+      "successBody": "계속해서 다시 한 번 로그인하여 가입을 완료하세요."
     },
     "openObserveLogoAlt": "OpenObserve 로고",
     "getStartedBannerMessage": "더 효율적이고 성능이 뛰어난 옵저버빌리티를 위해 지금 OpenObserve를 사용해 보세요.",
@@ -13563,7 +13565,10 @@
           "percentile": "{field}의 {percentile}"
         }
       },
-      "liveQuietSome": "{total}개 알림 중 {quiet}개가 현재 조용함 | {total}개 알림 중 {quiet}개가 현재 조용함"
+      "liveQuietSome": "{total}개 알림 중 {quiet}개가 현재 조용함 | {total}개 알림 중 {quiet}개가 현재 조용함",
+      "linkedCase": "연결된 케이스 | 연결된 케이스 {n}개",
+      "linkedCaseUnavailable": "케이스 사용 불가",
+      "linkedCaseTip": "보안 케이스 {n}개에서 에스컬레이션됨"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -18042,7 +18047,7 @@
         "didYouMean": "혹시 {field}인가요?",
         "didYouMeanDesc": "쿼리에서 {field}을 교체한 후 실행합니다",
         "outOfMemoryTitle": "이 쿼리의 메모리가 부족합니다",
-        "outOfMemoryDesc": "긴 범위의 쿼리는 서버가 허용하는 것보다 많은 메모리를 사용할 수 있습니다.",
+        "outOfMemoryAdvice": "쿼리에 서버가 허용하는 것보다 더 많은 메모리가 필요했습니다. 필드를 줄이거나, 그룹화할 열 수를 줄이거나, 시간 범위를 좁히세요.",
         "useLastHour": "최근 1시간 사용",
         "useLastHourDesc": "시간 범위를 좁힌 후 쿼리를 실행합니다",
         "missingStreamTitle": "FROM 뒤에 스트림 이름이 없습니다",
@@ -18547,6 +18552,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "일치하는 스팬이 있는 트레이스 {count}개 | 일치하는 스팬이 있는 트레이스 {count}개",
+      "countUnavailable": "총 개수를 사용할 수 없음",
       "spansColumnTooltip": "트레이스의 총 스팬 수",
       "fieldValueCountsCaption": "개수는 현재 범위에서 이 값을 가진 스팬 수입니다",
       "errorColumn": "오류",
@@ -18595,6 +18601,24 @@
       "streamNotFound": "스트림을 찾을 수 없음"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "종속성",
+      "callers": "← 호출자 {count}개 | ← 호출자 {count}개",
+      "callees": "피호출자 {count}개 → | 피호출자 {count}개 →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "호출자 {count}개: {names} | 호출자 {count}개: {names}",
+      "calleesAria": "피호출자 {count}개: {names} | 피호출자 {count}개: {names}",
+      "peerNamesMore": "{names}, {count}개 더",
+      "failedOf": "{arrow} {peer} · {total}개 중 {failed}개 실패",
+      "failedTooltip": "{source} → {target}: 이 시간 범위에서 {total}개 요청 중 {failed}개 실패 ({rate})",
+      "pickStream": "{text} · 전체 목록을 보려면 스트림을 선택하세요",
+      "noDependencies": "이 시간 범위에 종속성이 없습니다",
+      "noDependenciesTitle": "종속성 없음",
+      "noDependenciesDescription": "이 시간 범위에서 {service}와 주고받은 호출이 없습니다. 더 넓은 시간 범위를 시도해 보세요.",
+      "calledBy": "호출한 서비스 · {count}",
+      "calls": "호출 · {count}",
+      "service": "서비스",
+      "requests": "요청",
       "viewRelated": "관련 항목 보기",
       "logs": "로그",
       "traces": "트레이스",
@@ -18613,6 +18637,8 @@
       "durationRange": "기간: {start} – {end}",
       "statusError": "상태: 오류",
       "noCorrelatedStreams": "연관된 스트림을 찾을 수 없습니다.",
+      "serviceIdentityMissing": "선택한 시간 범위에 스팬이 없고 이 서비스의 검색된 위치도 없어서 관련 데이터를 찾을 수 없습니다.",
+      "latestSpanFailed": "이 서비스의 최신 스팬을 읽을 수 없습니다.",
       "enterpriseFeature": "서비스 검색은 엔터프라이즈 기능입니다.",
       "failedToLoadStreams": "서비스 스트림을 불러오지 못했습니다.",
       "errors": "오류",
@@ -22799,6 +22825,10 @@
     "openCalibrationDesc": "접근 권한이 있는 실행과 결과를 확인하세요",
     "protectedStreamInternal": "내부 기록은 여기에서 검색할 수 없습니다",
     "protectedStreamInternalDesc": "이 스트림에는 OpenObserve가 자체적으로 사용하기 위해 보관하는 기록이 있으므로 검색에서 제외됩니다.",
+    "protectedStreamAutoResolve": "AutoResolve 실행은 여기에서 검색할 수 없습니다",
+    "protectedStreamAutoResolveDesc": "AutoResolve 실행 페이지에서 AutoResolve 권한이 있는 사용자에게 표시됩니다.",
+    "openAutoResolveRuns": "AutoResolve 실행 열기",
+    "openAutoResolveRunsDesc": "실행, 계획 및 실행에서 수행한 변경 사항을 확인하세요",
     "generic": "쿼리 오류",
     "genericDesc": "쿼리를 처리하는 동안 오류가 발생했습니다.",
     "configureResource": "스트림 구성",
@@ -35668,6 +35698,8 @@
       "connectionsLabel": "이 실행에서 사용할 수 있는 MCP"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP는 AutoResolve를 클러스터나 코드 호스트 같은 시스템에 연결하는 도구 세트로, AutoResolve가 해당 시스템을 읽고 변경할 수 있게 합니다.",
+      "docs": "도구 세트 작동 방식",
       "chooseOne": "MCP를 하나 이상 선택하세요.",
       "upTo": "최대 {mcps}",
       "noneYouCanUse": "사용할 수 있는 MCP가 없습니다. IAM › 역할에서 관리자에게 액세스를 요청하세요.",
@@ -35763,7 +35795,10 @@
         "endedAt": "{time}에 종료됨",
         "error": "실행에서 오류가 보고되었습니다: {reason}",
         "refusedReason": "마지막 계획이 거부된 이유: {reason}",
-        "causeFound": "에이전트가 찾은 원인: {cause}"
+        "causeFound": "에이전트가 찾은 원인: {cause}",
+        "unreachableNext": "다음:",
+        "checkToolsets": "AI 도구 세트에서 MCP 확인",
+        "startNew": "새 실행 시작"
       },
       "timeline": {
         "title": "타임라인",
@@ -35793,7 +35828,9 @@
         "connectionAddedRun": "{name}님이 이 실행에 {mcp}을 추가하고 새 계획을 요청했습니다",
         "triggerOff": "알림 트리거는 누군가 다시 승인할 때까지 꺼져 있습니다.",
         "planningAgain": "계획 다시 수립 중",
-        "markedFixed": "{name}님이 해결됨으로 표시했습니다"
+        "markedFixed": "{name}님이 해결됨으로 표시했습니다",
+        "declined": "{name}님이 거절함",
+        "replanned": "{name}님이 다른 계획을 요청함"
       },
       "facts": {
         "title": "이 실행",
@@ -35803,6 +35840,7 @@
         "canApprove": "승인 가능",
         "option": "옵션",
         "approval": "승인",
+        "declinedBy": "거절한 사람",
         "check": "검사",
         "outcome": "결과",
         "notChosen": "아직 선택되지 않음",
@@ -35838,7 +35876,9 @@
       "omittedNoReason": "다른 옵션 {count}개가 제외되었습니다. | 다른 옵션 {count}개가 제외되었습니다.",
       "missingCapability": "이 실행의 MCP 중 이 작업을 수행할 수 있는 것은 없습니다: {capability}",
       "inFull": "{title} 전체",
-      "changes": "{mcps}의 변경 사항을 승인합니다.",
+      "changes": "실행을 승인하면 {mcps}를 통해 {count}건이 변경됩니다. | 실행을 승인하면 {mcps}를 통해 {count}건이 변경됩니다.",
+      "changesProduction": "프로덕션 변경: {tools}, {mcps}를 통해",
+      "aiWritten": "AI가 작성했습니다. 승인하기 전에 근거와 정확한 호출을 확인하세요.",
       "canApprove": "승인 가능: {names}",
       "lapsesAt": "{time}에 만료",
       "lapsesOn": "{time}에 만료",
@@ -35868,7 +35908,9 @@
       "declined": "이 요청은 거절되었습니다. 아무것도 변경되지 않았습니다.",
       "correctPlan": "이 계획 수정",
       "partialFix": "부분 수정",
-      "partialFixLeaves": "미완료 항목: {text}"
+      "partialFixLeaves": "미완료 항목: {text}",
+      "makesWorse": "상황을 악화시킴",
+      "makesWorseExpected": "상황을 악화시킬 것으로 예상됨: {text}"
     },
     "step": {
       "runningFor": "{elapsed} 동안 실행 중",
@@ -36225,6 +36267,16 @@
       "noDecision": "이 요청에 대한 응답이 기록되지 않았습니다",
       "nothingSelected": "선택한 항목 없음",
       "open": "열기",
+      "refusal": {
+        "expired": "이 승인은 OpenObserve에 도달하기 전에 만료되었습니다. 새 카드를 다시 요청하세요.",
+        "forbidden": "현재 역할로는 이 변경을 수행할 수 없습니다. 관리자에게 액세스를 요청하세요.",
+        "grantRevoked": "이 승인은 더 이상 유효하지 않아 아무것도 변경되지 않았습니다.",
+        "notAttempted": "시도되지 않음: 승인된 배치의 시간이 초과되었습니다. 나머지를 다시 요청하세요.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "이 변경은 이미 수행되었을 수 있습니다. 다시 요청하기 전에 확인하세요.",
+        "unknown": "이 변경을 수행할 수 없습니다.",
+        "unverified": "OpenObserve가 승인을 확인할 수 없어 아무것도 변경되지 않았습니다."
+      },
       "reason": {
         "conflict": "이미 존재하거나 이미 해당 상태입니다",
         "forbidden": "권한 없음",
@@ -36260,6 +36312,7 @@
         "failedCredits": "이 조직의 AI 크레딧이 모두 소진되었습니다.",
         "failedForbidden": "이 변경을 수행할 권한이 없습니다.",
         "failedItem": "{name} 실패: {reason}",
+        "failedRows": "변경된 내용이 없습니다.",
         "itemsName": "각 항목의 결과",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "{name} 열기 (새 탭에서 열림)",
@@ -36539,6 +36592,8 @@
       "queue": {
         "waiting": "대기 중 · 이 답변이 끝나면 전송",
         "held": "보류됨 · 답변을 중지했습니다",
+        "heldRefused": "보류됨 · 이 메시지는 전송되지 않았습니다",
+        "heldFailed": "보류됨 · 응답이 완료되지 않았습니다",
         "send": "{count}개 보내기",
         "count": "대기열에 추가됨 · {count}",
         "heldCount": "보류됨 · {count}",
@@ -36999,6 +37054,17 @@
         "action": "채팅 새로고침",
         "title": "서버에서 이 채팅이 초기화되었습니다. 계속하려면 새로고침하세요."
       },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "관리자에게 요청"
+      },
       "session_expired": {
         "action": "로그인",
         "body": "로그인하면 새 탭이 열립니다. 메시지를 보내려면 이곳으로 돌아오세요.",
@@ -37279,7 +37345,6 @@
       "needsYouCountNameOpen": "{product}, 확인 필요, {count}개 대기 중, 열림",
       "needsYouName": "{product}, 확인 필요",
       "needsYouNameOpen": "{product}, 확인 필요, 열림",
-      "offName": "{product}, 설정되지 않음",
       "open": "열림",
       "readyName": "{product}, 답변 준비됨",
       "stateDone": "답변 준비됨: {title}",
@@ -37965,6 +38030,7 @@
       "copyMarkdown": "Markdown으로 복사",
       "goToApp": "OpenObserve로 이동",
       "goToChats": "내 채팅으로 이동",
+      "hiddenSummary": "일부 콘텐츠가 숨겨져 있습니다",
       "live": "실시간 · 마지막 변경 {time}",
       "loadFailed": "이 공유 채팅을 불러오지 못했습니다",
       "markdownYou": "나",
@@ -38196,6 +38262,9 @@
       "titleName": "{title}, 채팅 및 채팅 작업",
       "titleNameNeeds": "{title}, 채팅 및 채팅 작업, {count}개의 다른 채팅에서 응답이 필요합니다 | {title}, 채팅 및 채팅 작업, {count}개의 다른 채팅에서 응답이 필요합니다",
       "titleNameAnswering": "{title}, 채팅 및 채팅 작업, {count}개의 다른 채팅이 답변 중입니다 | {title}, 채팅 및 채팅 작업, {count}개의 다른 채팅이 답변 중입니다",
+      "titleChats": "{title}, 채팅",
+      "titleChatsNeeds": "{title}, 채팅, {count}개의 다른 채팅에서 응답이 필요합니다 | {title}, 채팅, {count}개의 다른 채팅에서 응답이 필요합니다",
+      "titleChatsAnswering": "{title}, 채팅, {count}개의 다른 채팅이 답변 중입니다 | {title}, 채팅, {count}개의 다른 채팅이 답변 중입니다",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "추가 작업",

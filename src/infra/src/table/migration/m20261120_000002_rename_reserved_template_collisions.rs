@@ -28,7 +28,9 @@ impl MigrationTrait for Migration {
         };
         let db = manager.get_connection();
         // The override columns arrive in 138 to 140, after this migration.
-        let renames = rename_reserved_collisions(db, &MIGRATION_SEEDS, false).await?;
+        // The seeds still live in the default org until the `_meta` move migration.
+        let renames =
+            rename_reserved_collisions(db, config::DEFAULT_ORG, &MIGRATION_SEEDS, false).await?;
         // The ownership tuples live outside the meta store, so boot moves them.
         record_pending_renames(db, &renames).await?;
         for r in renames {

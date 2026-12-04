@@ -654,10 +654,12 @@ fn revised_plan(run: &RunRow, rows: &[NewStep]) -> Result<PlanInput, AutoResolve
         .map(step_input)
         .collect::<Result<Vec<_>, serde_json::Error>>()
         .map_err(anyhow::Error::from)?;
+    // A held option expected to make things worse stays unrecommended, as at intake.
+    let recommended = chosen.makes_worse.is_none();
     Ok(PlanInput {
         // The held call was never classified, so the option is shown as changing production.
         options: vec![OptionInput {
-            recommended: true,
+            recommended,
             changes_production_directly: true,
             tradeoffs: HELD_TRADEOFFS.to_string(),
             steps,
@@ -1055,6 +1057,7 @@ mod tests {
                     steps,
                     partial_fix: None,
                     confidence: None,
+                    makes_worse: None,
                 }],
                 omitted_count: 0,
                 omitted_reason: None,
@@ -1952,6 +1955,29 @@ mod tests {
             h.states(1).await,
             vec![state("failed", Some(message)), state("not_run", None)]
         );
+    }
+
+    #[tokio::test]
+    async fn a_held_option_expected_to_make_things_worse_is_not_recommended() {
+        let h = Harness::new(head_then_tag(), github(FP)).await;
+        let run = h.run().await;
+        let stored: PlanInput = serde_json::from_str(run.plan.as_deref().unwrap()).unwrap();
+        let rebuilt = |makes_worse: Option<&str>| {
+            let mut plan = stored.clone();
+            plan.options[0].makes_worse = makes_worse.map(String::from);
+            let run = RunRow {
+                plan: Some(serde_json::to_string(&plan).unwrap()),
+                ..run.clone()
+            };
+            revised_plan(&run, &[]).unwrap().options.remove(0)
+        };
+        let flagged = rebuilt(Some("peak 310 MB, limit 128 MB"));
+        assert!(!flagged.recommended);
+        assert_eq!(
+            flagged.makes_worse.as_deref(),
+            Some("peak 310 MB, limit 128 MB")
+        );
+        assert!(rebuilt(None).recommended);
     }
 
     #[test]

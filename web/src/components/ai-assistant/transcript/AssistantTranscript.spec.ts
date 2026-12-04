@@ -603,7 +603,7 @@ describe("AssistantTranscript", () => {
     };
     const session = liveSession([
       prompt("q", "t1"),
-      reply("a", [step]),
+      reply("a", [step, { type: "text", text: "Found 3 streams." }]),
       prompt("q2", "t2"),
       reply("b"),
     ]);

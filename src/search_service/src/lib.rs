@@ -215,6 +215,7 @@ pub async fn search_with_usage(
     );
     if in_req.query.streaming_output && !in_req.query.track_total_hits {
         request.set_streaming_output(true, in_req.query.streaming_id.clone());
+        request.streaming_slice_only = in_req.query.streaming_slice_only;
     }
     if let Some(v) = in_req.local_mode {
         request.set_local_mode(Some(v));
@@ -691,8 +692,8 @@ pub async fn search_partition(
     resp.streaming_aggs = streaming_aggs;
     resp.streaming_id = streaming_id;
 
-    // Partitioning assumed merged agg state; a declined cache would concatenate the slices.
-    if ctx.agg_cache_fields.is_some() && !streaming_aggs {
+    // Without the cache only time-ordered rows and bucket-aligned histograms split by time.
+    if !streaming_aggs && !ctx.time_splittable_output {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
         );
