@@ -68,6 +68,7 @@ const LOCAL_KEYS = {
   keptOnSignOut: (userHash: string) => `o2.assistant.keptOnSignOut:${userHash}`,
   historyKeys: (userHash: string) => `o2.assistant.historyKeys:${userHash}`,
   annotations: (k: string) => `o2.assistant.annotations:${k}`,
+  approvalDetails: (k: string) => `o2.assistant.approvalDetails:${k}`,
 };
 
 // The chats whose votes, "Opened" lines, asked windows and approval records a browser keeps; the oldest go first.
@@ -306,6 +307,15 @@ export function readVoiceOptIn(userOrgKey: string): boolean {
 
 export function writeVoiceOptIn(userOrgKey: string, on: boolean): void {
   writeJson("local", LOCAL_KEYS.voice(userOrgKey), on);
+}
+
+/** Whether approval cards open Details: the reader's last choice, closed until they first open it. */
+export function readApprovalDetailsOpen(userOrgKey: string): boolean {
+  return readJson<boolean>("local", LOCAL_KEYS.approvalDetails(userOrgKey)) === true;
+}
+
+export function writeApprovalDetailsOpen(userOrgKey: string, open: boolean): void {
+  writeJson("local", LOCAL_KEYS.approvalDetails(userOrgKey), open);
 }
 
 export function isImportDismissed(userOrgKey: string): boolean {

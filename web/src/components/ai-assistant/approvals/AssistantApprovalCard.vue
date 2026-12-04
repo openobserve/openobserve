@@ -235,7 +235,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :aria-expanded="detailsOpen"
           :aria-controls="detailsId"
           data-test="assistant-approval-details"
-          @click="detailsOpen = !detailsOpen"
+          @click="toggleDetails"
         >
           {{ t("assistant.approval.details") }}
         </OButton>
@@ -373,6 +373,8 @@ import { stripClaimMarkers } from "@/components/ai-assistant/transcript/markdown
 import {
   registerAssistantFocusTarget,
   assistantKeydownAt,
+  readApprovalDetailsOpen,
+  writeApprovalDetailsOpen,
   registerEscapeRung,
   useAssistantIdleFocus,
   useAssistantName,
@@ -496,7 +498,6 @@ let unmounted = false;
 // Decided when the card mounts, so a server upgrade never changes a card under the reader (`30` §7.3).
 const gated = props.gated;
 const detailsId = `assistant-approval-details-${useId()}`;
-const detailsOpen = ref(gated);
 let timer: ReturnType<typeof setInterval> | null = null;
 const offs: (() => void)[] = [];
 
@@ -602,6 +603,12 @@ const summary = computed(() =>
 
 // The summary's After row states the impact, so Details never repeats it.
 const detailsImpact = computed(() => (summary.value ? [] : impact.value));
+
+// A command's face shows the whole request; anything else the rows cannot say opens Details.
+const unexplained = !question.value && !props.card.command && !summary.value?.complete;
+
+// Decided at mount, like the gate, so Details never opens or closes under the reader.
+const detailsOpen = ref(gated || unexplained || readDetailsPref());
 
 const diff = computed(() => approvalDiffRows(t, props.card));
 
@@ -756,6 +763,17 @@ function dashboardName(id: string): string | null {
     .flat()
     .find((dashboard) => dashboard?.dashboardId === id);
   return found?.title?.trim() || null;
+}
+
+function readDetailsPref(): boolean {
+  const key = store?.state?.userOrgKey;
+  return !!key && readApprovalDetailsOpen(key);
+}
+
+function toggleDetails(): void {
+  detailsOpen.value = !detailsOpen.value;
+  const key = store?.state?.userOrgKey;
+  if (key) writeApprovalDetailsOpen(key, detailsOpen.value);
 }
 
 function initialLeft(): number {

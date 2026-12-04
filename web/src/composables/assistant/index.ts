@@ -152,6 +152,8 @@ export {
   writeHome,
   readVoiceOptIn,
   writeVoiceOptIn,
+  readApprovalDetailsOpen,
+  writeApprovalDetailsOpen,
   watchPrefs,
   isLauncherDismissed,
   launcherDismissalVersion,

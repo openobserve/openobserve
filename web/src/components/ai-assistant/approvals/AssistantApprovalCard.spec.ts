@@ -918,11 +918,73 @@ describe("AssistantApprovalCard", () => {
           impact: ["Reads the prod cluster"],
         }),
       );
-      await openDetails(wrapper);
+      await flushPromises();
       expect(wrapper.find('[data-test="assistant-approval-summary"]').exists()).toBe(false);
       expect(wrapper.get('[data-test="assistant-approval-impact"]').text()).toBe(
         "Reads the prod cluster",
       );
+    });
+  });
+
+  describe("Details", () => {
+    const store = () => createStore({ state: { userOrgKey: "u1:default" } });
+    const mountFor = (card: ApprovalCardView, vuex = store()) =>
+      mount(AssistantApprovalCard, {
+        props: { card, org: "default" },
+        attachTo: document.body,
+        global: { plugins: [fakeRouter(routes), vuex], stubs: dropdownStubs },
+      });
+    const isOpen = (wrapper: ReturnType<typeof mountFor>) =>
+      wrapper.get('[data-test="assistant-approval-details"]').attributes("aria-expanded");
+
+    afterEach(() => localStorage.clear());
+
+    it("starts closed, and once opened stays open on the next approval, until closed again", async () => {
+      const vuex = store();
+      const first = mountFor(cardOf(DELETE_ONE), vuex);
+      await flushPromises();
+      expect(isOpen(first)).toBe("false");
+      await openDetails(first);
+      first.unmount();
+      const next = mountFor(cardOf(DELETE_ONE, { id: "t1:2" }), vuex);
+      await flushPromises();
+      expect(isOpen(next)).toBe("true");
+      expect(next.find('[data-test="assistant-approval-args"]').exists()).toBe(true);
+      await openDetails(next);
+      next.unmount();
+      const last = mountFor(cardOf(DELETE_ONE, { id: "t1:3" }), vuex);
+      await flushPromises();
+      expect(isOpen(last)).toBe("false");
+    });
+
+    it.each([
+      [
+        "a request it cannot describe",
+        { type: "confirmation_required", tool: "shell", args: { detail: "kubectl get pods" } },
+      ],
+      [
+        "items it cannot express",
+        {
+          ...DELETE_ONE,
+          args: { items: [{ resource_type: "stream", name: "app", id: "s1", params: { x: 1 } }] },
+        },
+      ],
+    ])(
+      "opens on its own for %s, and remembers nothing until the reader acts",
+      async (_c, frame) => {
+        const wrapper = mountFor(cardOf(frame));
+        await flushPromises();
+        expect(isOpen(wrapper)).toBe("true");
+        expect(localStorage.length).toBe(0);
+      },
+    );
+
+    it("stays closed on a command, which its face already shows in full", async () => {
+      const wrapper = mountFor(
+        cardOf({ type: "confirmation_required", tool: "acme", args: { command: "ls" } }),
+      );
+      await flushPromises();
+      expect(isOpen(wrapper)).toBe("false");
     });
   });
 

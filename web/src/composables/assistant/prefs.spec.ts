@@ -28,7 +28,9 @@ import {
   markedUserOrgKeys,
   pushRecall,
   readAnnotations,
+  readApprovalDetailsOpen,
   readVoiceOptIn,
+  writeApprovalDetailsOpen,
   writeVoiceOptIn,
   readHints,
   readHistoryFilter,
@@ -399,6 +401,17 @@ describe("voice opt-in", () => {
     window.dispatchEvent(new StorageEvent("storage", { key: `o2.assistant.voice:${KEY}` }));
     off();
     expect(onChange).toHaveBeenCalledWith("voice");
+  });
+});
+
+describe("approval Details", () => {
+  it("stays closed until the reader opens it, then keeps their last choice, per user+org", () => {
+    expect(readApprovalDetailsOpen(KEY)).toBe(false);
+    writeApprovalDetailsOpen(KEY, true);
+    expect(readApprovalDetailsOpen(KEY)).toBe(true);
+    expect(readApprovalDetailsOpen(`${KEY}:other`)).toBe(false);
+    writeApprovalDetailsOpen(KEY, false);
+    expect(readApprovalDetailsOpen(KEY)).toBe(false);
   });
 });
 

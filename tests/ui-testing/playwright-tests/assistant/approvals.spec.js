@@ -71,8 +71,8 @@ test.describe("assistant approval cards", () => {
     await expect(assistant.composer()).toBeFocused();
     await assistant.composer().press("Enter");
     expect(await confirmations(page)).toHaveLength(0);
-    // One target is named in the card's Details, which stay closed until asked for.
-    await card.locator('[data-test="assistant-approval-details"] button').first().click();
+    // The request's arguments sit in the card's Details, which stay closed until asked for.
+    await card.locator('[data-test="assistant-approval-details"]').click();
     await expect(card.locator('[data-test="assistant-approval-args"]')).toContainText('"name": "checkout-latency-old"');
     await page.keyboard.press("Control+i");
     await expect(heading()).toBeFocused();
