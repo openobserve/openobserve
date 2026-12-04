@@ -2016,7 +2016,7 @@ export default defineComponent({
         if (sqlMode) {
           searchObj.data.freeTextBlocked = null;
           let selectFields = "";
-          let whereClause = "";
+          let whereFilter = "";
           let currentQuery = searchObj.data.query;
 
           const hasSelect =
@@ -2079,7 +2079,7 @@ export default defineComponent({
                   }
                 }
 
-                whereClause = "WHERE " + parsedFilterQuery.join(" ");
+                whereFilter = parsedFilterQuery.join(" ");
               }
             }
 
@@ -2117,12 +2117,12 @@ export default defineComponent({
                   : " UNION ALL BY NAME ";
               }
               const rewrite = usable?.armRewrites.get(stream);
-              // The text rendering skips the resolver, so its conditions are scoped here.
-              const armWhere = textWhere
-                ? `WHERE ${scopeFilterToStream(textWhere[index] ?? "", stream, streams)}`
-                : rewrite
-                  ? `WHERE ${rewrite}`
-                  : whereClause;
+              // The text rendering and a filter the resolver rejected never pass through it, so
+              // every arm is scoped here; scoping the resolver's rewrite again changes nothing.
+              const armFilter = textWhere ? (textWhere[index] ?? "") : rewrite || whereFilter;
+              const armWhere = armFilter
+                ? `WHERE ${scopeFilterToStream(armFilter, stream, streams)}`
+                : "";
               const fieldList = armSelectList(quickFields, armFields(stream));
               searchObj.data.query += `SELECT ${fieldList}${selectFields} FROM "${stream}" ${armWhere}`;
             });

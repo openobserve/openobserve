@@ -517,6 +517,22 @@ describe("Logs Index", async () => {
       );
     });
 
+    it("SQL toggle drops another stream's condition from a filter the resolver rejects", async () => {
+      select(stream("fts_a", true), stream("fts_d", true));
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+        { name: "body", streams: ["fts_a", "fts_d"] },
+        { name: "level", streams: ["fts_a", "fts_d"] },
+      ];
+      wrapper.vm.searchObj.data.query = "nope = 1 AND fts_d.level = 'x'";
+
+      await wrapper.vm.setQuery(true);
+
+      expect(wrapper.vm.searchObj.data.query).toBe(
+        `SELECT * FROM "fts_a" WHERE nope = 1 AND NULL UNION ALL BY NAME ` +
+          `SELECT * FROM "fts_d" WHERE nope = 1 AND fts_d.level = 'x'`,
+      );
+    });
+
     it("SQL toggle is refused while a stream cannot search text (AC6.3)", async () => {
       select(stream("fts_a", true), stream("nofts_b", false));
       wrapper.vm.searchObj.meta.sqlMode = true;
