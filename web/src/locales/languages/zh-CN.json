@@ -38074,6 +38074,7 @@
       "managerTitle": "共享链接",
       "never": "永不",
       "noStoredMessages": "此对话还没有已保存的消息，因此无法共享。",
+      "turnedOffForOrg": "你的组织已关闭此类链接。",
       "notSavedBlocked": "此对话的最新回答尚未保存，因此暂时无法共享。",
       "nothingToShare": "请先发送消息",
       "offline": "您已离线",

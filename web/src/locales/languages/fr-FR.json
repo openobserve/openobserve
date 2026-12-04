@@ -38074,6 +38074,7 @@
       "managerTitle": "Liens partagés",
       "never": "Jamais",
       "noStoredMessages": "Cette conversation n'a pas encore de messages enregistrés, elle ne peut donc pas être partagée.",
+      "turnedOffForOrg": "Votre organisation a désactivé ce type de lien.",
       "notSavedBlocked": "La dernière réponse de cette conversation n'est pas enregistrée, elle ne peut donc pas encore être partagée.",
       "nothingToShare": "Envoyez d'abord un message",
       "offline": "Vous êtes hors ligne",

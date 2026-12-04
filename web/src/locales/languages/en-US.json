@@ -38080,6 +38080,7 @@
       "managerTitle": "Shared links",
       "never": "Never",
       "noStoredMessages": "This chat has no saved messages yet, so it can't be shared.",
+      "turnedOffForOrg": "Your organization has turned off this kind of link.",
       "notSavedBlocked": "This chat's latest answer isn't saved, so it can't be shared yet.",
       "nothingToShare": "Send a message first",
       "offline": "You're offline",

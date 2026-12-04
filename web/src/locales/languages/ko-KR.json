@@ -38074,6 +38074,7 @@
       "managerTitle": "공유 링크",
       "never": "안 함",
       "noStoredMessages": "이 채팅에는 아직 저장된 메시지가 없어 공유할 수 없습니다.",
+      "turnedOffForOrg": "조직에서 이 유형의 링크를 사용 중지했습니다.",
       "notSavedBlocked": "이 채팅의 최신 답변이 저장되지 않아 아직 공유할 수 없습니다.",
       "nothingToShare": "먼저 메시지를 보내세요",
       "offline": "오프라인 상태입니다",

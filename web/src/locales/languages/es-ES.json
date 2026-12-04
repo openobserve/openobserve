@@ -38074,6 +38074,7 @@
       "managerTitle": "Enlaces compartidos",
       "never": "Nunca",
       "noStoredMessages": "Este chat aún no tiene mensajes guardados, así que no se puede compartir.",
+      "turnedOffForOrg": "Tu organización ha desactivado este tipo de enlace.",
       "notSavedBlocked": "La última respuesta de este chat no está guardada, así que aún no se puede compartir.",
       "nothingToShare": "Envía un mensaje primero",
       "offline": "No tienes conexión",

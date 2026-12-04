@@ -38074,6 +38074,7 @@
       "managerTitle": "共有リンク",
       "never": "なし",
       "noStoredMessages": "このチャットには保存されたメッセージがないため、共有できません。",
+      "turnedOffForOrg": "組織でこの種類のリンクがオフになっています。",
       "notSavedBlocked": "このチャットの最新の回答が保存されていないため、まだ共有できません。",
       "nothingToShare": "先にメッセージを送信してください",
       "offline": "オフラインです",

@@ -31,8 +31,9 @@ import AssistantShareSettings from "./AssistantShareSettings.vue";
 import { resetAttachmentChecks } from "./chatAttachments";
 import { isShareDenied, resetShareDenials } from "./useQuickShare";
 
-const { fake, api, copy, toast } = vi.hoisted(() => ({
+const { fake, api, copy, toast, policy } = vi.hoisted(() => ({
   fake: { current: null as any },
+  policy: { get: vi.fn() },
   api: {
     create: vi.fn(),
     listForChat: vi.fn(),
@@ -54,6 +55,10 @@ vi.mock("@/composables/assistant", async (importOriginal) => {
   };
 });
 vi.mock("@/services/ai_chat_share", () => ({ default: api }));
+vi.mock("@/services/assistant_settings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/assistant_settings")>()),
+  default: policy,
+}));
 vi.mock("@/utils/clipboard", () => ({ copyToClipboard: copy }));
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast }));
 vi.mock("@/services/assistantAnalytics", () => ({ trackAssistant: vi.fn() }));
@@ -129,6 +134,7 @@ beforeEach(() => {
   api.update.mockResolvedValue({ data: share() });
   api.revoke.mockResolvedValue({ data: { revoked: true } });
   copy.mockResolvedValue(true);
+  policy.get.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -292,6 +298,42 @@ describe("AssistantShareControl quick popover", () => {
       variant: "error",
       message: "This chat has no saved messages yet, so it can't be shared.",
     });
+  });
+
+  it("offers no public link when an admin's org policy turned public sharing off", async () => {
+    policy.get.mockResolvedValue({
+      enabled: true,
+      permission_tier: "act_with_approval",
+      org_sharing: true,
+      public_sharing: false,
+      data_sharing_level: "raw",
+    });
+    await quick([], { publicLinks: true, publicMaxExpiryDays: 30 });
+    await flushPromises();
+    expect(policy.get).toHaveBeenCalledWith("default");
+    expect(q("org")).not.toBeNull();
+    expect(q("public")).toBeNull();
+  });
+
+  it("keeps the public option for a member, who cannot read the org policy", async () => {
+    await quick([], { publicLinks: true, publicMaxExpiryDays: 30 });
+    await flushPromises();
+    expect(q("public")).not.toBeNull();
+  });
+
+  it("names the org's sharing policy when the server refuses for it, with no Retry", async () => {
+    await quick([], { publicLinks: true, publicMaxExpiryDays: 30 });
+    const message = "Sharing chats this way is turned off for this organization";
+    api.create.mockRejectedValue({
+      response: { status: 403, data: { code: "permission_denied", message, error: message } },
+    });
+    q("create")?.click();
+    await flushPromises();
+    expect(toast).toHaveBeenCalledWith({
+      variant: "error",
+      message: "Your organization has turned off this kind of link.",
+    });
+    expect(isShareDenied("default")).toBe(false);
   });
 
   it("keeps Retry for a failure the server calls retryable", async () => {
