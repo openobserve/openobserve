@@ -133,7 +133,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
             </ODropdown>
             <span
-              v-if="selectedRule"
+              v-if="selectedRule && !awaitingWindow"
               ref="selectedChipRef"
               data-test="logs-drilldown-selected-chip"
               class="border-drilldown-selection/50 bg-drilldown-selection/15 text-text-heading rounded-default flex h-6 min-w-0 items-center gap-1.5 overflow-hidden border px-2 text-xs font-medium whitespace-nowrap"
@@ -185,7 +185,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OButton>
             </span>
             <span
-              v-if="baselineRule"
+              v-if="baselineRule && !awaitingWindow"
               ref="baselineChipRef"
               data-test="logs-drilldown-baseline-chip"
               class="border-drilldown-baseline/50 bg-drilldown-baseline/15 text-text-heading rounded-default flex h-6 max-w-96 min-w-0 items-center gap-1.5 overflow-hidden border px-2 text-xs font-medium whitespace-nowrap"
@@ -213,7 +213,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
             </span>
             <span class="flex-1" />
-            <slot name="header-end" />
+            <slot v-if="!awaitingWindow" name="header-end" />
           </div>
 
           <!-- The strip scrolls away with the panels, as the Logs histogram does with its results. -->
@@ -239,7 +239,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
 
               <DrilldownTogetherCard
-                v-if="!sideEmpty && state.comparing && state.together && togetherStrong"
+                v-if="
+                  !awaitingWindow &&
+                  !sideEmpty &&
+                  state.comparing &&
+                  state.together &&
+                  togetherStrong
+                "
                 class="mx-page-edge mb-3"
                 :together="state.together"
                 :value-labels="fieldValueLabels"
@@ -274,6 +280,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   />
                 </template>
               </QueryErrorState>
+
+              <OEmptyState
+                v-else-if="awaitingWindow"
+                data-test="logs-drilldown-awaiting-window"
+                class="min-h-0 flex-1"
+                size="hero"
+                illustration="wave-bars"
+                :title="t('drillDown.dragToSelect')"
+              />
 
               <OEmptyState
                 v-else-if="sideEmpty"
@@ -344,6 +359,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       "
                       :error="state.fieldErrors?.[slot.field] ?? null"
                       :notes="sampleNotes"
+                      :side-totals="sideTotals"
+                      :estimated-counts="!!state.sample?.estimated"
                       :paused="cancelled"
                       @action="emit('action', $event)"
                       @retry="analysis.rescoreField?.($event)"
@@ -414,6 +431,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OContent from "@/lib/core/Content/OContent.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import { toast, type DismissFn } from "@/lib/feedback/Toast/useToast";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
@@ -1004,7 +1022,7 @@ const compareOptions = computed<CompareOption[]>(() => {
           value: WINDOW_OPTION,
           label: t("drillDown.compareWindow"),
           info: t("drillDown.compareWindowInfo"),
-          // Listed before any drag so the window comparison is discoverable; it needs buckets to start from.
+          // Listed before any drag so the window comparison is discoverable; dragging needs buckets to drag on.
           disabled: !props.selection && currentBuckets.value.length === 0,
         },
       ];
@@ -1059,9 +1077,40 @@ const selectedSpan = computed<DrillDownRange | null>(() =>
     : null,
 );
 
+// Window picked before any drag: the view waits for the user's own window instead of guessing one.
+const awaitingWindow = ref(false);
+let dismissWindowToast: DismissFn | null = null;
+watch(awaitingWindow, (awaiting) => {
+  dismissWindowToast?.();
+  dismissWindowToast = awaiting
+    ? toast({ variant: "info", message: t("drillDown.dragToSelect") })
+    : null;
+});
+watch(
+  () => [props.selection, props.customSelection],
+  () => {
+    if (props.selection || props.customSelection) awaitingWindow.value = false;
+  },
+);
+// Another stream or a comparison set from outside (a link, a restore) replaces the pending pick.
+watch(
+  () => [props.streamName, props.streamType, props.preset],
+  () => {
+    awaitingWindow.value = false;
+  },
+);
+// Without buckets there is nothing to drag on, so the prompt would hide the real empty state.
+watch(
+  () => currentBuckets.value.length === 0 && !state.value.histogramLoading,
+  (nothingToDrag) => {
+    if (nothingToDrag) awaitingWindow.value = false;
+  },
+);
+onBeforeUnmount(() => dismissWindowToast?.());
+
 const activeCompare = computed<CompareValue>(() => {
   if (props.customSelection) return CUSTOM_OPTION;
-  if (props.selection) return WINDOW_OPTION;
+  if (props.selection || awaitingWindow.value) return WINDOW_OPTION;
   return props.preset ?? NONE_OPTION;
 });
 
@@ -1186,6 +1235,11 @@ const measureChips = () => {
 };
 
 // Only a sampled (traces) run sets state.sample; chip counts stay exact, panel shares are the sample's.
+const sideTotals = computed(() => ({
+  selection: state.value.selectionTotal,
+  baseline: state.value.baselineTotal,
+}));
+
 const sampleNotes = computed<I18nText[]>(() => {
   const sample = state.value.sample;
   if (!sample) return [];
@@ -1206,35 +1260,6 @@ const sampleNotes = computed<I18nText[]>(() => {
 });
 const baselineCount = computed(() => rowCount(state.value.baselineTotal));
 
-// Share of the buckets the starting window spans when Window is picked before any drag.
-const STARTING_WINDOW_SHARE = 0.1;
-
-// The busiest stretch is where a spike usually is, so it makes the most useful starting window.
-const busiestWindow = (): DrillDownRange | null => {
-  const buckets = currentBuckets.value;
-  if (buckets.length === 0) return null;
-  const size = Math.max(1, Math.round(buckets.length * STARTING_WINDOW_SHARE));
-  const step =
-    state.value.histogramInterval ??
-    (buckets.length > 1 ? buckets[1].ts - buckets[0].ts : props.range.end - props.range.start);
-  let sum = 0;
-  let best = -1;
-  let bestStart = 0;
-  for (let i = 0; i < buckets.length; i++) {
-    sum += buckets[i].count;
-    if (i >= size) sum -= buckets[i - size].count;
-    if (i >= size - 1 && sum > best) {
-      best = sum;
-      bestStart = i - size + 1;
-    }
-  }
-  const last = buckets[Math.min(buckets.length - 1, bestStart + size - 1)];
-  return {
-    start: Math.max(props.range.start, buckets[bestStart].ts),
-    end: Math.min(props.range.end, last.ts + step - 1),
-  };
-};
-
 const isPreset = (value: CompareValue): value is DrillDownPreset =>
   value !== WINDOW_OPTION && value !== CUSTOM_OPTION && value !== NONE_OPTION;
 
@@ -1251,19 +1276,14 @@ watch(hasManualSelection, (manual, was) => {
 
 const onPresetChange = (value: CompareValue) => {
   comparePicked.value = true;
+  awaitingWindow.value = value === WINDOW_OPTION && !props.selection;
   if (value === NONE_OPTION) {
     presetAfterClear = null;
     if (hasManualSelection.value) clearManualSelection();
     else if (props.preset !== null) emit("update:preset", null);
     return;
   }
-  if (value === WINDOW_OPTION) {
-    if (!props.selection) {
-      const window = busiestWindow();
-      if (window) emit("update:selection", window);
-    }
-    return;
-  }
+  if (value === WINDOW_OPTION) return;
   if (!isPreset(value)) return;
   // A brush or custom selection wins over a preset, so picking one drops it to let the preset apply.
   if (hasManualSelection.value) {
@@ -1477,8 +1497,9 @@ const isEditable = (target: EventTarget | null): boolean =>
 
 // Esc inside the header's stream picker belongs to the picker, not to the selection.
 const onEscape = (event: KeyboardEvent) => {
-  if (event.defaultPrevented || !hasManualSelection.value || isEditable(event.target)) return;
-  clearManualSelection();
+  if (event.defaultPrevented || isEditable(event.target)) return;
+  if (awaitingWindow.value) awaitingWindow.value = false;
+  else if (hasManualSelection.value) clearManualSelection();
 };
 
 const ARROW_STEPS: Record<string, "row" | -1 | 1> = {

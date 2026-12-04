@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { dismissAll, toastRecords } from "@/lib/feedback/Toast/useToast";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { ref, type Ref } from "vue";
@@ -279,6 +280,7 @@ describe("LogsDrillDown", () => {
   });
 
   afterEach(() => {
+    dismissAll();
     wrapper?.unmount();
     wrapper = null;
     vi.unstubAllGlobals();
@@ -583,7 +585,7 @@ describe("LogsDrillDown", () => {
     ]);
   });
 
-  it("lists Window before any drag and starts it on the busiest stretch of the histogram", async () => {
+  it("lists Window before any drag and waits for the user's window", async () => {
     mocks.state!.value.histogramInterval = STEP;
     mocks.state!.value.histogram = Array.from({ length: 10 }, (_, i) => ({
       ts: RANGE_START + i * STEP,
@@ -593,10 +595,94 @@ describe("LogsDrillDown", () => {
     await flushPromises();
 
     await wrapper!.find('[data-test="logs-drilldown-preset-window"]').trigger("click");
+    await flushPromises();
 
-    expect(wrapper!.emitted("update:selection")?.[0]).toEqual([
-      { start: RANGE_START + 4 * STEP, end: RANGE_START + 5 * STEP - 1 },
-    ]);
+    expect(wrapper!.emitted("update:selection")).toBeUndefined();
+    expect(wrapper!.find('[data-test="logs-drilldown-awaiting-window"]').exists()).toBe(true);
+    expect(
+      toastRecords.some((r) => r.open && r.message === "Drag on the histogram to select a window"),
+    ).toBe(true);
+    expect(wrapper!.find('[data-test="logs-drilldown-rows"]').exists()).toBe(false);
+    expect(wrapper!.find('[data-test="logs-drilldown-selected-chip"]').exists()).toBe(false);
+    expect(wrapper!.find('[data-test="logs-drilldown-preset"]').text()).toContain(
+      "Window vs the rest",
+    );
+
+    await wrapper!.setProps({
+      selection: { start: RANGE_START + 4 * STEP, end: RANGE_START + 5 * STEP },
+    });
+    await flushPromises();
+    expect(wrapper!.find('[data-test="logs-drilldown-awaiting-window"]').exists()).toBe(false);
+    expect(
+      toastRecords.some((r) => r.open && r.message === "Drag on the histogram to select a window"),
+    ).toBe(false);
+  });
+
+  const pickWindow = async () => {
+    await wrapper!.find('[data-test="logs-drilldown-preset-window"]').trigger("click");
+    await flushPromises();
+  };
+  const awaiting = () => wrapper!.find('[data-test="logs-drilldown-awaiting-window"]').exists();
+  const windowToastOpen = () =>
+    toastRecords.some((r) => r.open && r.message === "Drag on the histogram to select a window");
+
+  it("leaves the window prompt and its toast on Escape", async () => {
+    mountDrillDown();
+    await flushPromises();
+    await pickWindow();
+    await wrapper!.find('[data-test="logs-drilldown"]').trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(awaiting()).toBe(false);
+    expect(windowToastOpen()).toBe(false);
+  });
+
+  it("drops the window prompt when the stream changes", async () => {
+    mountDrillDown();
+    await flushPromises();
+    await pickWindow();
+    await wrapper!.setProps({ streamName: "other" });
+    await flushPromises();
+    expect(awaiting()).toBe(false);
+  });
+
+  it("drops the window prompt when a comparison arrives from outside, like a link", async () => {
+    mountDrillDown();
+    await flushPromises();
+    await pickWindow();
+    await wrapper!.setProps({ preset: "recent" });
+    await flushPromises();
+    expect(awaiting()).toBe(false);
+  });
+
+  it("drops the window prompt when the histogram comes back empty, leaving nothing to drag on", async () => {
+    mocks.state!.value.histogram = [{ ts: RANGE_START, count: 1 }];
+    mountDrillDown();
+    await flushPromises();
+    await pickWindow();
+    mocks.state!.value.histogram = [];
+    await flushPromises();
+    expect(awaiting()).toBe(false);
+  });
+
+  it("closes the window toast on unmount", async () => {
+    mountDrillDown();
+    await flushPromises();
+    await pickWindow();
+    wrapper!.unmount();
+    wrapper = null;
+    expect(windowToastOpen()).toBe(false);
+  });
+
+  it("leaves the window prompt when another comparison is picked", async () => {
+    mountDrillDown();
+    await flushPromises();
+    await wrapper!.find('[data-test="logs-drilldown-preset-window"]').trigger("click");
+    await flushPromises();
+    await wrapper!.find('[data-test="logs-drilldown-preset-recent"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-awaiting-window"]').exists()).toBe(false);
+    expect(wrapper!.emitted("update:preset")?.[0]).toEqual(["recent"]);
   });
 
   it("bands the recent half of the range on the histogram for Recent vs earlier", async () => {
