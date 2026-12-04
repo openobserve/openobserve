@@ -22,6 +22,13 @@ import { runEscapeLadder } from "@/composables/assistant";
 import { fakeAssistant, fakeRouter, fakeVuex } from "../__tests__/fakeAssistant";
 import AssistantWindowLayer from "./AssistantWindowLayer.vue";
 
+// The setup stubs ResizeObserver, so unstubAllGlobals drops it; messages measure with it.
+const SETUP_RESIZE_OBSERVER = globalThis.ResizeObserver;
+function unstubGlobals(): void {
+  vi.unstubAllGlobals();
+  globalThis.ResizeObserver = SETUP_RESIZE_OBSERVER;
+}
+
 // setupTests stubs the shell for the layout specs; this spec renders the real one.
 delete config.global.stubs.AssistantWindowLayer;
 
@@ -116,7 +123,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   document.body.style.pointerEvents = "";
   Reflect.deleteProperty(document, "elementsFromPoint");
-  vi.unstubAllGlobals();
+  unstubGlobals();
   track.mockClear();
 });
 

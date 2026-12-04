@@ -65,6 +65,13 @@ import {
   resetDigestDismissalsForTests,
 } from "@/components/ai-assistant/welcome/starterWelcome";
 
+// The setup stubs ResizeObserver, so unstubAllGlobals drops it; messages measure with it.
+const SETUP_RESIZE_OBSERVER = globalThis.ResizeObserver;
+function unstubGlobals(): void {
+  vi.unstubAllGlobals();
+  globalThis.ResizeObserver = SETUP_RESIZE_OBSERVER;
+}
+
 const brandNames = brandLocale.brand;
 
 const STARTER: Starter = {
@@ -689,7 +696,7 @@ describe("AssistantShell chrome and focus", () => {
     );
     wrapper.unmount();
     expect(document.documentElement.style.getPropertyValue("--o-tray-lift")).toBe("");
-    vi.unstubAllGlobals();
+    unstubGlobals();
   });
 
   it("leaves the full page by navigating, so it has no ×", () => {
@@ -1191,7 +1198,7 @@ describe("WP-06 conversation wiring", () => {
       await flushPromises();
       expect(store.state.shell.sheetSnap).toBe("half");
     } finally {
-      vi.unstubAllGlobals();
+      unstubGlobals();
     }
   });
 
@@ -1551,7 +1558,7 @@ describe("AssistantShell decision cards", () => {
     card.seen(true);
     await flushPromises();
     expect(wrapper.find('[data-test="assistant-strip-review"]').exists()).toBe(false);
-    vi.unstubAllGlobals();
+    unstubGlobals();
   });
 
   it("leads back from a request reached from another chat, under its record alone", async () => {
