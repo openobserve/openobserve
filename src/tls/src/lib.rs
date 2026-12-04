@@ -226,7 +226,7 @@ pub fn apply_internal_tls(
     tls: &InternalTls,
 ) -> anyhow::Result<reqwest::ClientBuilder> {
     if !tls.enabled {
-        return Ok(builder);
+        return Ok(builder.danger_accept_invalid_certs(tls.skip_verify));
     }
     Ok(builder.use_preconfigured_tls(client_tls_config(tls)?))
 }
@@ -383,19 +383,21 @@ mod tests {
         )
         .await;
         let leaf_port = serve(vec![leaf.der().clone()], der(&leaf_key)).await;
-        for (row, (port, cert_path, skip_verify, cert_domain, accepted)) in [
-            (unrelated_port, "", false, "", false),
-            (unrelated_port, "", true, "", true),
-            (unrelated_port, "", false, "node.internal", false),
-            (leaf_port, ca_path, false, "", false),
-            (leaf_port, ca_path, true, "", true),
-            (leaf_port, ca_path, false, "node.internal", true),
+        for (row, (enabled, port, cert_path, skip_verify, cert_domain, accepted)) in [
+            (true, unrelated_port, "", false, "", false),
+            (true, unrelated_port, "", true, "", true),
+            (true, unrelated_port, "", false, "node.internal", false),
+            (true, leaf_port, ca_path, false, "", false),
+            (true, leaf_port, ca_path, true, "", true),
+            (true, leaf_port, ca_path, false, "node.internal", true),
+            (false, unrelated_port, "", false, "", false),
+            (false, unrelated_port, "", true, "", true),
         ]
         .into_iter()
         .enumerate()
         {
             let tls = InternalTls {
-                enabled: true,
+                enabled,
                 skip_verify,
                 cert_domain: cert_domain.to_string(),
                 roots: config::TlsRootCertificates::Webpki,
