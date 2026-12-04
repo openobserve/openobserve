@@ -819,7 +819,9 @@
       "spans": "spans",
       "traces": "traces",
       "logs": "logs",
-      "charts": "graphiques"
+      "charts": "graphiques",
+      "rows": "lignes",
+      "groups": "groupes"
     },
     "dismiss": "Ignorer",
     "exitFullscreen": "Quitter le plein écran",
@@ -4294,7 +4296,7 @@
       "body": "Nous avons envoyé un code à 6 chiffres à {email}. Saisissez-le pour confirmer votre e-mail et terminer l'inscription.",
       "footnote": "Pas d'e-mail ? Vérifiez votre dossier de spam ou envoyez un nouveau code.",
       "successTitle": "E-mail confirmé",
-      "successBody": "Continuez pour terminer l'inscription."
+      "successBody": "Continuez et connectez-vous à nouveau pour terminer l'inscription."
     },
     "openObserveLogoAlt": "Logo OpenObserve",
     "getStartedBannerMessage": "Essayez OpenObserve dès aujourd'hui pour une observabilité plus efficace et performante.",
@@ -13591,7 +13593,10 @@
           "percentile": "{percentile} de {field}"
         }
       },
-      "liveQuietSome": "{quiet} sur {total} alerte inactive actuellement | {quiet} sur {total} alertes inactives actuellement"
+      "liveQuietSome": "{quiet} sur {total} alerte inactive actuellement | {quiet} sur {total} alertes inactives actuellement",
+      "linkedCase": "Cas lié | {n} cas liés",
+      "linkedCaseUnavailable": "Cas indisponible",
+      "linkedCaseTip": "Escaladé depuis {n} cas de sécurité"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -18071,7 +18076,7 @@
         "didYouMean": "Vouliez-vous dire {field} ?",
         "didYouMeanDesc": "Remplace {field} dans la requête, puis l'exécute",
         "outOfMemoryTitle": "Cette requête a manqué de mémoire",
-        "outOfMemoryDesc": "Les requêtes sur de longues périodes peuvent utiliser plus de mémoire que le serveur ne l'autorise.",
+        "outOfMemoryAdvice": "La requête a nécessité plus de mémoire que le serveur ne l’autorise. Sélectionnez moins de champs, regroupez par moins de colonnes ou réduisez la plage temporelle.",
         "useLastHour": "Utiliser la dernière heure",
         "useLastHourDesc": "Réduit la plage temporelle, puis exécute la requête",
         "missingStreamTitle": "Nom du flux manquant après FROM",
@@ -18636,6 +18641,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} trace avec un span correspondant | {count} traces avec un span correspondant",
+      "countUnavailable": "Nombre total indisponible",
       "spansColumnTooltip": "Total des spans dans la trace",
       "fieldValueCountsCaption": "Les décomptes correspondent aux spans ayant cette valeur, dans la plage actuelle",
       "errorColumn": "Erreur",
@@ -18684,6 +18690,24 @@
       "streamNotFound": "Flux introuvable"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Dépendances",
+      "callers": "← {count} appelant | ← {count} appelants",
+      "callees": "{count} appelé → | {count} appelés →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} appelant : {names} | {count} appelants : {names}",
+      "calleesAria": "{count} appelé : {names} | {count} appelés : {names}",
+      "peerNamesMore": "{names}, {count} de plus",
+      "failedOf": "{arrow} {peer} · {failed} sur {total} en échec",
+      "failedTooltip": "{source} → {target} : {failed} requêtes sur {total} ont échoué ({rate}) sur cette plage temporelle",
+      "pickStream": "{text} · Sélectionnez un flux pour voir la liste complète",
+      "noDependencies": "Aucune dépendance sur cette plage temporelle",
+      "noDependenciesTitle": "Aucune dépendance",
+      "noDependenciesDescription": "Aucun appel vers ou depuis {service} n’a été observé sur cette plage temporelle. Essayez une plage temporelle plus large.",
+      "calledBy": "Appelé par · {count}",
+      "calls": "Appels · {count}",
+      "service": "Service",
+      "requests": "Requêtes",
       "viewRelated": "Afficher les éléments associés",
       "logs": "Logs",
       "traces": "Traces",
@@ -18702,6 +18726,8 @@
       "durationRange": "Durée : {start} – {end}",
       "statusError": "Statut : Erreur",
       "noCorrelatedStreams": "Aucun flux corrélé trouvé.",
+      "serviceIdentityMissing": "Aucun span dans la plage temporelle sélectionnée et aucun emplacement découvert pour ce service : impossible de trouver ses données associées.",
+      "latestSpanFailed": "Impossible de lire le dernier span de ce service.",
       "enterpriseFeature": "La découverte de services est réservée à l'édition Enterprise.",
       "failedToLoadStreams": "Échec du chargement des flux de service.",
       "errors": "Erreurs",
@@ -22887,6 +22913,10 @@
     "openCalibrationDesc": "Voir les exécutions et les constats auxquels vous avez accès",
     "protectedStreamInternal": "Les enregistrements internes ne peuvent pas être recherchés ici",
     "protectedStreamInternalDesc": "Ce flux contient des enregistrements qu'OpenObserve conserve pour son propre usage ; la recherche l'exclut donc.",
+    "protectedStreamAutoResolve": "Les exécutions AutoResolve ne peuvent pas être recherchées ici",
+    "protectedStreamAutoResolveDesc": "Elles sont affichées sur la page Exécutions AutoResolve, pour les personnes disposant de la permission AutoResolve.",
+    "openAutoResolveRuns": "Ouvrir les exécutions AutoResolve",
+    "openAutoResolveRunsDesc": "Consultez les exécutions, leurs plans et les modifications qu'elles ont apportées",
     "generic": "Erreur de requête",
     "genericDesc": "Une erreur s'est produite lors du traitement de votre requête.",
     "configureResource": "Configurer le flux",
@@ -35756,6 +35786,8 @@
       "connectionsLabel": "MCP que cette exécution peut utiliser"
     },
     "connectionPicker": {
+      "whatIsMcp": "Un MCP est un ensemble d'outils qui connecte AutoResolve à un système, comme un cluster ou un hôte de code, afin qu'il puisse le lire et y apporter des modifications.",
+      "docs": "Fonctionnement des ensembles d'outils",
       "chooseOne": "Choisissez au moins un MCP.",
       "upTo": "Jusqu'à {mcps}",
       "noneYouCanUse": "Aucun MCP que vous pouvez utiliser. Demandez l'accès à un administrateur dans IAM › Rôles.",
@@ -35851,7 +35883,10 @@
         "endedAt": "Terminé à {time}",
         "error": "L'exécution a signalé une erreur : {reason}",
         "refusedReason": "Pourquoi le dernier plan a été refusé : {reason}",
-        "causeFound": "Cause identifiée par l'agent : {cause}"
+        "causeFound": "Cause identifiée par l'agent : {cause}",
+        "unreachableNext": "Suivant :",
+        "checkToolsets": "Vérifiez le MCP dans Ensembles d'outils IA",
+        "startNew": "Démarrer une nouvelle exécution"
       },
       "timeline": {
         "title": "Chronologie",
@@ -35881,7 +35916,9 @@
         "connectionAddedRun": "{name} a ajouté {mcp} à cette exécution et a demandé un nouveau plan",
         "triggerOff": "Le déclencheur de l'alerte est désactivé jusqu'à ce que quelqu'un l'approuve à nouveau.",
         "planningAgain": "Nouvelle planification",
-        "markedFixed": "Marqué comme résolu par {name}"
+        "markedFixed": "Marqué comme résolu par {name}",
+        "declined": "Refusé par {name}",
+        "replanned": "{name} a demandé un autre plan"
       },
       "facts": {
         "title": "Cette exécution",
@@ -35891,6 +35928,7 @@
         "canApprove": "Peut approuver",
         "option": "Option",
         "approval": "Approbation",
+        "declinedBy": "Refusé par",
         "check": "Vérification",
         "outcome": "Résultat",
         "notChosen": "Pas encore choisi",
@@ -35926,7 +35964,9 @@
       "omittedNoReason": "{count} autre option a été omise. | {count} autres options ont été omises.",
       "missingCapability": "Aucun MCP de cette exécution ne peut faire cela : {capability}",
       "inFull": "{title} en entier",
-      "changes": "Approbation des modifications {mcps}.",
+      "changes": "L'approbation des exécutions modifie {count} élément via {mcps}. | L'approbation des exécutions modifie {count} éléments via {mcps}.",
+      "changesProduction": "Modifie la production : {tools} via {mcps}",
+      "aiWritten": "Rédigé par l'IA. Vérifiez les preuves et l'appel exact avant d'approuver.",
       "canApprove": "Peuvent approuver : {names}",
       "lapsesAt": "Expire à {time}",
       "lapsesOn": "Expire le {time}",
@@ -35956,7 +35996,9 @@
       "declined": "Cette demande a été refusée. Rien n'a été modifié.",
       "correctPlan": "Corriger ce plan",
       "partialFix": "Correction partielle",
-      "partialFixLeaves": "Reste à faire : {text}"
+      "partialFixLeaves": "Reste à faire : {text}",
+      "makesWorse": "Aggrave la situation",
+      "makesWorseExpected": "Devrait aggraver la situation : {text}"
     },
     "step": {
       "runningFor": "En cours depuis {elapsed}",
@@ -36313,6 +36355,16 @@
       "noDecision": "Aucune réponse n'a été enregistrée pour cette demande",
       "nothingSelected": "Aucune sélection",
       "open": "Ouvrir",
+      "refusal": {
+        "expired": "Cette approbation a expiré avant d'atteindre OpenObserve. Redemandez une nouvelle carte.",
+        "forbidden": "Votre rôle ne permet pas d'effectuer cette modification. Demandez à un administrateur de vous accorder l'accès.",
+        "grantRevoked": "Cette approbation n'est plus valide, donc rien n'a été modifié.",
+        "notAttempted": "Non tenté : le lot approuvé a dépassé le temps imparti. Redemandez le reste.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "Cette modification a peut-être déjà été effectuée ; vérifiez avant de redemander.",
+        "unknown": "Cette modification n'a pas pu être effectuée.",
+        "unverified": "OpenObserve n'a pas pu vérifier votre approbation, donc rien n'a été modifié."
+      },
       "reason": {
         "conflict": "Il existe déjà ou se trouve déjà dans cet état",
         "forbidden": "pas d'autorisation",
@@ -36378,8 +36430,19 @@
         "tool": "Toujours pour {tool}"
       },
       "seconds": "{count} seconde | {count} secondes",
+      "summary": {
+        "after": "Après",
+        "disabled": "Désactivé",
+        "enabled": "Activé",
+        "gone": "Supprimé pour tout le monde dans {org} ; action irréversible",
+        "goneNoOrg": "Supprimé pour tout le monde ; action irréversible",
+        "now": "Maintenant",
+        "object": "{entity} {name}",
+        "what": "Quoi"
+      },
       "verb": {
         "create": "Créer {entity}",
+        "delete": "Supprimer {entity}",
         "pause": "Mettre en pause {entity}",
         "resume": "Reprendre {entity}",
         "update": "Mettre à jour {entity}"
@@ -36628,6 +36691,8 @@
       "queue": {
         "waiting": "En file d’attente · envoyé à la fin de cette réponse",
         "held": "En attente · vous avez arrêté la réponse",
+        "heldRefused": "En attente · ce message n'a pas été envoyé",
+        "heldFailed": "En attente · la réponse ne s'est pas terminée",
         "send": "Envoyer {count}",
         "count": "En file d'attente · {count}",
         "heldCount": "En attente · {count}",
@@ -37087,6 +37152,17 @@
       "restore_required": {
         "action": "Recharger la conversation",
         "title": "Cette conversation a été réinitialisée sur le serveur. Rechargez pour continuer."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Demander à un administrateur"
       },
       "session_expired": {
         "action": "Se connecter",

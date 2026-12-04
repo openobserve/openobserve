@@ -621,6 +621,7 @@ mod tests {
             false,
             aggregate_plan.clone(),
             false,
+            false,
         );
 
         // Test ExecutionPlan trait methods
@@ -669,6 +670,7 @@ mod tests {
             4,
             false,
             aggregate_plan.clone(),
+            false,
             false,
         ));
 
@@ -720,6 +722,7 @@ mod tests {
             true, // complete cache hit
             aggregate_plan.clone(),
             false,
+            false,
         );
 
         // Test DisplayAs::fmt_as with Debug format (since Display is not implemented)
@@ -737,6 +740,7 @@ mod tests {
             4,
             false, // cache miss
             aggregate_plan.clone(),
+            false,
             false,
         );
 
@@ -820,6 +824,7 @@ mod tests {
             true, // complete cache hit
             aggregate_plan.clone(),
             false,
+            false,
         );
 
         // Verify properties
@@ -840,6 +845,7 @@ mod tests {
             4,
             false, // partial cache
             aggregate_plan.clone(),
+            false,
             false,
         );
 
@@ -879,6 +885,7 @@ mod tests {
             4,
             false,
             aggregate_plan.clone(),
+            false,
             false,
         );
 
@@ -920,6 +927,7 @@ mod tests {
             4,
             true, // complete cache hit
             aggregate_plan.clone(),
+            false,
             false,
         );
 
@@ -1054,6 +1062,7 @@ mod tests {
             false,
             aggregate_plan.clone(),
             false,
+            false,
         );
 
         // Test aggregate_plan getter
@@ -1097,6 +1106,7 @@ mod tests {
             4,
             false,
             aggregate_plan.clone(),
+            false,
             false,
         ));
 

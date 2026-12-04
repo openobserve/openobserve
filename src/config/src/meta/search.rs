@@ -252,6 +252,10 @@ pub struct Query {
     pub streaming_output: bool,
     #[serde(default)]
     pub streaming_id: Option<String>,
+    /// Internal: this slice's output is dropped, so a cache hit reads nothing and only a miss
+    /// runs.
+    #[serde(skip)]
+    pub streaming_slice_only: bool,
     /// Seconds; 0 uses the SQL `histogram()` interval, falling back to one from the time range.
     #[serde(default)]
     pub histogram_interval: i64,
@@ -282,6 +286,7 @@ impl Default for Query {
             query_fn: None,
             streaming_output: false,
             streaming_id: None,
+            streaming_slice_only: false,
             histogram_interval: 0,
             timezone: None,
             analyze_profile: false,
@@ -1917,15 +1922,6 @@ pub enum StreamResponses {
         code: u16,
         message: String,
         error_detail: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hint: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        suggestions: Option<Vec<String>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        trace_id: Option<String>,
-        /// The application error code; `code` is the HTTP status.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        error_code: Option<u16>,
     },
     PatternExtractionResult {
         patterns: json::Value,
@@ -1955,16 +1951,12 @@ impl Iterator for StreamResponseChunks {
 }
 
 impl StreamResponses {
-    /// An `error` event with no hint, suggestions or trace id.
+    /// Construct a stream `error` event.
     pub fn error(code: u16, message: String, error_detail: Option<String>) -> Self {
         StreamResponses::Error {
             code,
             message,
             error_detail,
-            hint: None,
-            suggestions: None,
-            trace_id: None,
-            error_code: None,
         }
     }
 

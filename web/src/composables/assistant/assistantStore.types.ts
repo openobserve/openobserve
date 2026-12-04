@@ -433,7 +433,7 @@ export interface ApprovalResultItem {
   type: string;
   name: string;
   status: "done" | "failed" | "skipped";
-  /** An HTTP status for a failed item; an `ApprovalSkipCode` for a skipped one. */
+  /** An HTTP status or approval refusal for a failed item; an `ApprovalSkipCode` for a skipped one. */
   code?: string;
   message?: string;
   link?: string;
@@ -682,7 +682,9 @@ export type AssistantErrorCode =
   | "agent_unreachable"
   | "handoff_failed"
   | "prompt_too_large"
-  | "resume_refused";
+  | "resume_refused"
+  | "service_account"
+  | "caller_invalid";
 
 /** The one action a terminal block offers (`80` §1.3); `none` renders Details only. */
 export type AssistantErrorAction =

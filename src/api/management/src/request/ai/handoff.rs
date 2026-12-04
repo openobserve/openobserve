@@ -27,7 +27,7 @@ use common::meta::organization::OrgAiSettings;
 use config::utils::redact::redact_secrets;
 use infra::table::ai_chat_turns;
 use o2_enterprise::enterprise::{
-    ai::client::{HANDOFF_AGENT_TYPE, QueryRequest, get_agent_client},
+    ai::client::{AiCaller, HANDOFF_AGENT_TYPE, QueryRequest, get_agent_client},
     common::config::get_config as get_o2_config,
 };
 use openobserve_core::ai_chat::{
@@ -79,7 +79,7 @@ struct Summary<'a> {
     org_id: &'a str,
     session_id: &'a str,
     user_email: &'a str,
-    auth: &'a str,
+    caller: &'a AiCaller,
 }
 
 impl Summary<'_> {
@@ -102,7 +102,7 @@ impl Summary<'_> {
         let request = summary_request(transcript, self.org_id);
         let headers = trace_headers(&trace_id);
         let call =
-            client.query_with_headers(HANDOFF_AGENT_TYPE, request, self.auth, Some(&headers));
+            client.query_with_headers(HANDOFF_AGENT_TYPE, request, self.caller, Some(&headers));
         let reply = match tokio::time::timeout(SUMMARY_TIMEOUT, call).await {
             Ok(Ok(reply)) => reply,
             Ok(Err(e)) => {
@@ -185,7 +185,10 @@ pub async fn handoff_summary(
         Ok(owner) => owner,
         Err(e) => return admit_error_response(e),
     };
-    let auth = openobserve_core::auth::extract_auth_str_from_headers(in_req.headers()).await;
+    let caller = match openobserve_core::auth::ai_caller(&org_id, in_req.headers()).await {
+        Ok(caller) => caller,
+        Err(refusal) => return error::caller_refused(refusal),
+    };
     let req = match read_request(in_req).await {
         Ok(req) => req,
         Err(resp) => return resp,
@@ -233,7 +236,7 @@ pub async fn handoff_summary(
         org_id: &org_id,
         session_id: &row.session_id,
         user_email: &user_email,
-        auth: &auth,
+        caller: &caller,
     };
     match summary.ask(transcript.text).await {
         Ok(text) => Json(HandoffSummaryResponse {

@@ -24,6 +24,9 @@ use crate::{
     table::entity::incident_events,
 };
 
+/// The author of the comments the system writes, such as a resolve while muted.
+pub const SYSTEM_COMMENTER: &str = "system";
+
 /// Encode events for storage, surfacing failures instead of writing a null column.
 ///
 /// `unwrap_or_default()` here would persist JSON `null`, erasing the timeline on a write
@@ -216,7 +219,10 @@ fn build_reconstructed_events(
             timestamp: resolved_at,
             // The acting user is not recorded on the incident row; `None` reads as
             // system-resolved, which is the truthful choice over guessing an identity.
-            event_type: IncidentEventType::Resolved { user_id: None },
+            event_type: IncidentEventType::Resolved {
+                user_id: None,
+                reason: None,
+            },
         });
     }
 
@@ -355,6 +361,118 @@ pub async fn ensure_resolved(
     txn.commit().await
 }
 
+/// Appends the event `decide` builds from the timeline under its row lock; `None` appends nothing.
+pub async fn append_if(
+    org_id: &str,
+    incident_id: &str,
+    decide: impl FnOnce(&[IncidentEvent]) -> Option<IncidentEvent>,
+) -> Result<Option<IncidentEvent>, sea_orm::DbErr> {
+    edit(org_id, incident_id, |events| {
+        let event = decide(events)?;
+        events.push(event.clone());
+        Some(event)
+    })
+    .await
+}
+
+/// Rewrites the timeline under its row lock; `edit` returning `None` leaves it unchanged.
+pub async fn edit<T>(
+    org_id: &str,
+    incident_id: &str,
+    edit: impl FnOnce(&mut Vec<IncidentEvent>) -> Option<T>,
+) -> Result<Option<T>, sea_orm::DbErr> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    let Some(edited) = edit_in(&txn, org_id, incident_id, edit).await? else {
+        txn.rollback().await?;
+        return Ok(None);
+    };
+    txn.commit().await?;
+    Ok(Some(edited))
+}
+
+pub async fn edit_in<T>(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    incident_id: &str,
+    edit: impl FnOnce(&mut Vec<IncidentEvent>) -> Option<T>,
+) -> Result<Option<T>, sea_orm::DbErr> {
+    let row = locked_row(txn, org_id, incident_id).one(txn).await?;
+    let mut events = row
+        .as_ref()
+        .map(|model| decode_events(org_id, incident_id, &model.events))
+        .unwrap_or_default();
+    let Some(edited) = edit(&mut events) else {
+        return Ok(None);
+    };
+    let encoded = encode_events(&events)?;
+    match row {
+        Some(model) => {
+            let mut active: incident_events::ActiveModel = model.into();
+            active.events = Set(encoded);
+            active.update(txn).await?;
+        }
+        None => {
+            incident_events::ActiveModel {
+                org_id: Set(org_id.to_string()),
+                incident_id: Set(incident_id.to_string()),
+                events: Set(encoded),
+            }
+            .insert(txn)
+            .await?;
+        }
+    }
+    Ok(Some(edited))
+}
+
+/// The incidents among `ids` a person commented on; the system's own notes do not count.
+pub async fn commented_with<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+    ids: &[String],
+) -> Result<std::collections::HashSet<String>, sea_orm::DbErr> {
+    Ok(timelines_with(db, org_id, ids)
+        .await?
+        .into_iter()
+        .filter(|(_, events)| has_person_comment(events))
+        .map(|(id, _)| id)
+        .collect())
+}
+
+/// Whether a person commented on the incident, read under its timeline's row lock.
+pub async fn commented_in(
+    txn: &DatabaseTransaction,
+    org_id: &str,
+    incident_id: &str,
+) -> Result<bool, sea_orm::DbErr> {
+    Ok(locked_row(txn, org_id, incident_id)
+        .one(txn)
+        .await?
+        .is_some_and(|row| has_person_comment(&decode_events(org_id, incident_id, &row.events))))
+}
+
+/// The timelines of the incidents among `ids` that have one.
+pub async fn timelines_with<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+    ids: &[String],
+) -> Result<Vec<(String, Vec<IncidentEvent>)>, sea_orm::DbErr> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = incident_events::Entity::find()
+        .filter(incident_events::Column::OrgId.eq(org_id))
+        .filter(incident_events::Column::IncidentId.is_in(ids.iter().cloned()))
+        .all(db)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let events = decode_events(org_id, &row.incident_id, &row.events);
+            (row.incident_id, events)
+        })
+        .collect())
+}
+
 /// [append] on a given connection, in its own transaction (a savepoint when `db` is one).
 pub async fn append_with<C: TransactionTrait>(
     db: &C,
@@ -455,6 +573,16 @@ async fn append_once_in(
     Ok(())
 }
 
+fn has_person_comment(events: &[IncidentEvent]) -> bool {
+    events.iter().any(|e| {
+        matches!(
+            &e.event_type,
+            config::meta::alerts::incidents::IncidentEventType::Comment { user_id, .. }
+                if user_id != SYSTEM_COMMENTER
+        )
+    })
+}
+
 fn has_resolution(events: &[IncidentEvent], resolved_at: i64) -> bool {
     events.iter().any(|event| {
         event.timestamp >= resolved_at
@@ -466,8 +594,8 @@ fn has_resolution(events: &[IncidentEvent], resolved_at: i64) -> bool {
 }
 
 /// Row lock so concurrent rewrites cannot drop each other's event; SQLite has no `FOR UPDATE`.
-fn locked_row(
-    txn: &DatabaseTransaction,
+fn locked_row<C: ConnectionTrait>(
+    txn: &C,
     org_id: &str,
     incident_id: &str,
 ) -> Select<incident_events::Entity> {
@@ -478,6 +606,44 @@ fn locked_row(
         query
     } else {
         query.lock(LockType::Update)
+    }
+}
+
+/// Adds the firing to the locked timeline `row`; `true` when a manual reopen awaited it.
+async fn push_alert_row<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    incident_id: &str,
+    row: Option<incident_events::Model>,
+    (alert_id, alert_name, triggered_at): (&str, &str, i64),
+) -> Result<bool, sea_orm::DbErr> {
+    match row {
+        Some(model) => {
+            let mut events = decode_events(org_id, incident_id, &model.events);
+            let waited = config::meta::alerts::incidents::manual_reopen_awaits_firing(&events);
+            config::meta::alerts::incidents::push_alert_event(
+                &mut events,
+                alert_id,
+                alert_name,
+                triggered_at,
+            );
+            let events_json = encode_events(&events)?;
+
+            let mut active: incident_events::ActiveModel = model.into();
+            active.events = Set(events_json);
+            active.update(conn).await?;
+            Ok(waited)
+        }
+        None => {
+            let events = vec![IncidentEvent::alert(alert_id, alert_name, triggered_at)];
+            let model = incident_events::ActiveModel {
+                org_id: Set(org_id.to_string()),
+                incident_id: Set(incident_id.to_string()),
+                events: Set(encode_events(&events)?),
+            };
+            model.insert(conn).await?;
+            Ok(false)
+        }
     }
 }
 
@@ -498,39 +664,24 @@ pub async fn record_alert(
         txn.rollback().await?;
         return Ok(None);
     }
-
-    let waited = match row {
-        Some(model) => {
-            let mut events = decode_events(org_id, incident_id, &model.events);
-            let waited = config::meta::alerts::incidents::manual_reopen_awaits_firing(&events);
-            config::meta::alerts::incidents::push_alert_event(
-                &mut events,
-                alert_id,
-                alert_name,
-                triggered_at,
-            );
-            let events_json = encode_events(&events)?;
-
-            let mut active: incident_events::ActiveModel = model.into();
-            active.events = Set(events_json);
-            active.update(&txn).await?;
-            waited
-        }
-        None => {
-            // Row doesn't exist yet
-            let events = vec![IncidentEvent::alert(alert_id, alert_name, triggered_at)];
-            let model = incident_events::ActiveModel {
-                org_id: Set(org_id.to_string()),
-                incident_id: Set(incident_id.to_string()),
-                events: Set(encode_events(&events)?),
-            };
-            model.insert(&txn).await?;
-            false
-        }
-    };
-
+    let firing = (alert_id, alert_name, triggered_at);
+    let waited = push_alert_row(&txn, org_id, incident_id, row, firing).await?;
     txn.commit().await?;
     Ok(Some(waited))
+}
+
+/// [record_alert] for a firing the caller's transaction just linked, so both commit together.
+pub async fn record_alert_in<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    incident_id: &str,
+    alert_id: &str,
+    alert_name: &str,
+    triggered_at: i64,
+) -> Result<bool, sea_orm::DbErr> {
+    let row = locked_row(conn, org_id, incident_id).one(conn).await?;
+    let firing = (alert_id, alert_name, triggered_at);
+    push_alert_row(conn, org_id, incident_id, row, firing).await
 }
 
 /// Deletes all incident event entries belonging to the given org.
@@ -771,7 +922,7 @@ mod tests {
         assert!(matches!(events[0].event_type, IncidentEventType::Created));
         assert!(matches!(
             events[3].event_type,
-            IncidentEventType::Resolved { user_id: None }
+            IncidentEventType::Resolved { user_id: None, .. }
         ));
 
         match &events[1].event_type {

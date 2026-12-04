@@ -29,10 +29,11 @@ import {
   mergeChatDetail,
 } from "@/services/assistant.queries";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
-import { raw } from "@/types/i18n";
+import { gt, raw } from "@/types/i18n";
 
 import { approvalAnnotationKey, MAX_LEDGER } from "./actions/appliers/approval";
 import { approvalVerb } from "./approvalAnatomy";
+import { approvalFailureText } from "./approvalRefusal";
 import { toAssistantError } from "./assistantErrors";
 import { periodMs } from "./context/contextChips";
 import { turnAnnotationKey } from "./evidence";
@@ -975,7 +976,10 @@ function ledgerEntryOf(
     status,
     undoable: status === "done" && row.undo.available,
     at: Math.floor(row.at / 1000),
-    ...(status === "failed" && row.result.message && { reason: row.result.message }),
+    ...(status === "failed" &&
+      row.result.message && {
+        reason: approvalFailureText({ message: row.result.message }, gt),
+      }),
   };
 }
 

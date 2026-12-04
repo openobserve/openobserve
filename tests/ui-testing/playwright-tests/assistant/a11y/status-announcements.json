@@ -18,7 +18,7 @@
       "turn": [
         "Sending…",
         "Writing the answer",
-        "Waiting for your approval: Delete 1 alert. Expires in 10 minutes. Press Control I to review it."
+        "Waiting for your approval: Delete alert checkout-latency-old. Expires in 10 minutes. Press Control I to review it."
       ]
     },
     "consent": { "turn": ["Sending…"] },

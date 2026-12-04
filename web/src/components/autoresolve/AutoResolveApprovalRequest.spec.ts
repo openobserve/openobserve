@@ -62,6 +62,7 @@ const OPTION_A = autoresolveOption({
   id: "A",
   title: "Revert",
   recommended: true,
+  steps: [autoresolveStep({ id: "step-a1", connection: { id: "pg", name: "postgres" } })],
   changes: [{ name: "postgres", short_description: "shop primary" }],
 });
 const OPTION_B = autoresolveOption({
@@ -132,16 +133,105 @@ describe("AutoResolveApprovalRequest", () => {
     expect(w.emitted("approve")).toEqual([["A"]]);
   });
 
-  it("names the MCPs the picked option changes", async () => {
-    const w = mountRequest(withOptions(OPTION_A, OPTION_B));
+  it("counts the changes approving runs and names the MCPs they go through", async () => {
+    const names = ["nats", "redis", "k8s", "git", "deploy"];
+    const many = {
+      ...OPTION_B,
+      steps: [
+        ...names.map((name) =>
+          autoresolveStep({ id: `b-${name}`, connection: { id: name, name } }),
+        ),
+        autoresolveStep({ id: "b-dry", kind: "dry_run" }),
+      ],
+    };
+    const w = mountRequest(withOptions(OPTION_A, many));
 
     expect(w.findAll(CHANGES)).toHaveLength(1);
-    expect(w.find(CHANGES).text()).toBe("Approving changes the postgres MCP (shop primary).");
+    expect(w.find(CHANGES).text()).toBe(
+      "Approving runs 1 change through the postgres MCP (shop primary).",
+    );
 
     await w.find(option("B")).trigger("click");
     expect(w.findAll(CHANGES)).toHaveLength(1);
     expect(w.find(CHANGES).text()).toBe(
-      "Approving changes the nats, redis (cache), k8s, and 2 more MCPs.",
+      "Approving runs 5 changes through the nats, redis (cache), k8s, and 2 more MCPs.",
+    );
+  });
+
+  it("counts and names only the changes approval will run", () => {
+    const git = { id: "git", name: "git" };
+    const k8s = { id: "k8s", name: "k8s" };
+    const held = autoresolveOption({
+      id: "A",
+      steps: [
+        autoresolveStep({ id: "s1", kind: "dry_run", connection: git }),
+        autoresolveStep({
+          id: "s2",
+          kind: "change",
+          state: "done",
+          connection: { id: "pg", name: "postgres" },
+        }),
+        autoresolveStep({ id: "s3", kind: "change", connection: k8s }),
+      ],
+      changes: ["git", "postgres", "k8s"].map((name) => ({ name, short_description: null })),
+    });
+    const w = mountRequest(withOptions(held));
+
+    expect(w.find(CHANGES).text()).toBe("Approving runs 1 change through the k8s MCP.");
+  });
+
+  it("names the MCPs of an option made only of dry runs, with no change counted", () => {
+    const dry = autoresolveOption({
+      id: "A",
+      steps: [
+        autoresolveStep({ id: "d1", kind: "dry_run", connection: { id: "git", name: "git" } }),
+        autoresolveStep({ id: "d2", kind: "dry_run", connection: { id: "k8s", name: "k8s" } }),
+      ],
+      changes: ["git", "k8s"].map((name) => ({ name, short_description: null })),
+    });
+    const w = mountRequest(withOptions(dry));
+
+    expect(w.find(CHANGES).text()).toBe("Approving runs 0 changes through the git and k8s MCPs.");
+  });
+
+  it("marks the recommended option even with one option and a confidence band", () => {
+    const w = mountRequest(withOptions({ ...OPTION_A, band: "high" }));
+
+    expect(w.find('[data-test="autoresolve-approval-option-band"]').exists()).toBe(true);
+    expect(w.find(RECOMMENDED).text()).toBe("Recommended");
+  });
+
+  it("says plainly what an option changes in production", () => {
+    const direct = autoresolveOption({
+      id: "B",
+      recommended: false,
+      changes_production_directly: true,
+      steps: [
+        autoresolveStep({
+          id: "b1",
+          tool: "set_memory_limit",
+          connection: { id: "k", name: "k8s" },
+        }),
+        autoresolveStep({
+          id: "b2",
+          kind: "dry_run",
+          tool: "diff",
+          connection: { id: "k", name: "k8s" },
+        }),
+      ],
+    });
+    const w = mountRequest(withOptions(OPTION_A, direct));
+
+    const lines = w.findAll('[data-test="autoresolve-approval-changes-production"]');
+    expect(lines).toHaveLength(1);
+    expect(lines[0].text()).toBe("Changes production: set_memory_limit through the k8s MCP");
+  });
+
+  it("says by Approve that the plan is written by AI", () => {
+    const w = mountRequest(withOptions(OPTION_A));
+
+    expect(w.find('[data-test="autoresolve-approval-actions"]').text()).toContain(
+      "Written by AI. Check the evidence and the exact call before you approve.",
     );
   });
 
@@ -201,14 +291,14 @@ describe("AutoResolveApprovalRequest", () => {
     expect(w.find('[data-test="rca-evidence-list"]').exists()).toBe(false);
   });
 
-  it("an option's band takes the Recommended tag's place; a plan without bands keeps the tag", () => {
+  it("an option's band sits beside the Recommended tag; a plan without bands keeps the tag", () => {
     const partial = { ...OPTION_B, band: "low" as const, partial_fix: "leaves the cache cold" };
     const w = mountRequest(withOptions({ ...OPTION_A, band: "high" }, partial));
     const bands = w
       .findAll('[data-test="autoresolve-approval-option-band"]')
       .map((b) => b.find('[data-test="rca-verdict-band"]').attributes("data-band"));
     expect(bands).toEqual(["high", "low"]);
-    expect(w.find(RECOMMENDED).exists()).toBe(false);
+    expect(w.findAll(RECOMMENDED)).toHaveLength(1);
     expect(w.find('[data-test="autoresolve-approval-partial-fix"]').exists()).toBe(true);
     wrapper?.unmount();
 
@@ -229,6 +319,25 @@ describe("AutoResolveApprovalRequest", () => {
     expect(w.find('[data-test="autoresolve-approval-partial-fix-text"]').text()).toContain(
       "restarts the whole database",
     );
+  });
+
+  it("an option expected to make things worse shows the warning and never the Recommended tag", () => {
+    const worse = autoresolveOption({
+      recommended: true,
+      makes_worse: "peak 310 MB, limit 128 MB",
+    });
+    const w = mountRequest(withOptions(worse));
+
+    expect(w.find(RECOMMENDED).exists()).toBe(false);
+    expect(w.find('[data-test="autoresolve-approval-makes-worse"]').exists()).toBe(true);
+    expect(w.find('[data-test="autoresolve-approval-makes-worse-text"]').text()).toBe(
+      "Expected to make things worse: peak 310 MB, limit 128 MB",
+    );
+
+    wrapper?.unmount();
+    const plain = mountRequest(withOptions(autoresolveOption({ recommended: true })));
+    expect(plain.find(RECOMMENDED).exists()).toBe(true);
+    expect(plain.find('[data-test="autoresolve-approval-makes-worse"]').exists()).toBe(false);
   });
 
   // The panel takes the footer's place; an untouched draft names the option the person looked at.

@@ -47,28 +47,19 @@ use infra::errors::Error;
 
 #[cfg(feature = "enterprise")]
 use crate::datafusion::physical_optimizer::sdr_redact::redaction_digest;
-use crate::{
-    cache::result_utils::{is_ranked_by_non_timestamp, normalize_ts_order_by},
-    partition::sql_context::PartitionSqlContext,
-    sql::Sql,
-};
+use crate::{partition::sql_context::PartitionSqlContext, sql::Sql};
 
 /// GROUP BY fields of the query's cache point when the aggregation cache serves this request.
 pub async fn agg_cache_group_by_fields(
     trace_id: &str,
     req: &SearchPartitionRequest,
     sql: &Sql,
-    ts_column: Option<&str>,
-    time_splittable: bool,
 ) -> Option<Vec<String>> {
-    // Time-ordered splittable output stays with the result cache: the plan analyzer cannot yet
-    // cut final rows per slice (o2-enterprise#3810).
-    let prefers_agg_cache =
-        ts_column.is_none() || is_ranked_histogram(sql, ts_column) || !time_splittable;
-    // Non-UTC slices cannot share merged state.
+    // Only UTC: an unpinned named zone shifts its buckets across DST under one key (#17576).
+    // A query that is not complex has no aggregate, so planning it finds no cache point.
     if !req.streaming_output
         || !config::get_config().search.feature_query_streaming_aggs
-        || !prefers_agg_cache
+        || !sql.is_complex
         || sql.histogram_offset != Some(0)
         || is_explain_query(&req.sql)
     {
@@ -83,19 +74,6 @@ pub async fn agg_cache_group_by_fields(
             None
         }
     }
-}
-
-/// Whether the leading ORDER BY is not the time column, so time slices cannot be concatenated.
-pub fn is_ranked_by_non_ts_column(sql: &Sql, ts_column: Option<&str>) -> bool {
-    ts_column.is_some_and(|ts| {
-        is_ranked_by_non_timestamp(&normalize_ts_order_by(&sql.order_by, ts, &sql.aliases), ts)
-    })
-}
-
-/// A histogram whose leading ORDER BY is not its time column: its top-N is only right after
-/// every slice is merged, which the aggregation cache does and the result cache cannot.
-pub fn is_ranked_histogram(sql: &Sql, ts_column: Option<&str>) -> bool {
-    sql.histogram_interval.is_some() && is_ranked_by_non_ts_column(sql, ts_column)
 }
 
 /// A streaming id reads and writes the cache its partition registered without checking the SQL,

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { stripProseClaimMarkers } from "@/components/ai-assistant/transcript/markdownCore";
+import { stripProseClaimMarkers } from "@/components/ai-assistant/transcript/claimMarkers";
 import aiChatHandoff, { type HandoffSummaryResponse } from "@/services/ai_chat_handoff";
 import { redactText } from "@/utils/assistant/prompts/redact";
 

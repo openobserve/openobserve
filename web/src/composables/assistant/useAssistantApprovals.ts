@@ -775,12 +775,16 @@ export function approvalHeading(
   const verb = approvalVerb(card);
   const toolset = typeof card.args?.toolset === "string" ? card.args.toolset : card.tool;
   if (verb === "delete") {
+    const one = count === 1 && card.targets.length === 1 ? card.targets[0].name : "";
+    if (one)
+      return t("assistant.approval.named", { verb: approvalVerbText(t, card), name: raw(one) });
     const noun = t(`assistant.entity.${approvalNoun(card)}`, count);
     return t("assistant.approval.heading.delete", { count, entity: noun }, count);
   }
   if (verb) {
     const text = approvalVerbText(t, card);
-    const name = card.targets.length > 1 ? targetNames(t, card.targets) : approvalTargetName(card);
+    const name =
+      card.targets.length > 1 ? approvalTargetNames(t, card.targets) : approvalTargetName(card);
     return name ? t("assistant.approval.named", { verb: text, name: raw(name) }) : text;
   }
   if (card.kind === "run_command")
@@ -816,6 +820,20 @@ export function approvalTargetName(
     body && typeof body === "object" ? (body as Record<string, unknown>).title : undefined;
   const title = fromBody ?? card.args?.title;
   return typeof title === "string" && title.trim() ? title.slice(0, 200) : null;
+}
+
+/** "a, b and 3 more": the first targets by name, never by id, and how many more of `total` there are. */
+export function approvalTargetNames(
+  t: TranslateFn,
+  targets: readonly { name: string }[],
+  total = targets.length,
+): string {
+  const shown = targets.slice(0, MAX_HEADING_NAMES).map((target) => target.name);
+  const rest = total - shown.length;
+  const names = shown.join(", ");
+  return rest > 0
+    ? `${names} ${String(t("assistant.approval.moreTargets", { count: rest }))}`
+    : names;
 }
 
 /** The in-app href of a target with an id, or of its type's list without one; `null` when this build has no such route. */
@@ -1132,18 +1150,6 @@ function decisionKind(
 function opOf(kind: ApprovalBlockData["kind"]): ApprovalOp {
   if (kind === "delete" || kind === "update" || kind === "create") return kind;
   return "run";
-}
-
-// "a, b and 3 more": a heading names the first targets of a gathered card, never ids.
-function targetNames(t: TranslateFn, targets: readonly { name: string }[]): string {
-  const shown = targets
-    .slice(0, MAX_HEADING_NAMES)
-    .map((target) => target.name)
-    .join(", ");
-  const rest = targets.length - MAX_HEADING_NAMES;
-  return rest > 0
-    ? `${shown} ${String(t("assistant.approval.moreTargets", { count: rest }))}`
-    : shown;
 }
 
 function namesOf(card: ApprovalBlockData, ids: string[]): string {

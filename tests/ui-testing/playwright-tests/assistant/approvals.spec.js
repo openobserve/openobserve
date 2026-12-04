@@ -62,17 +62,17 @@ test.describe("assistant approval cards", () => {
     await ask(page, "confirmation");
     const card = assistant.approval();
     await expect(card).toHaveAttribute("role", "group");
-    await expect(card.locator('[data-test="assistant-approval-heading"]')).toHaveText("Delete 1 alert");
+    await expect(card.locator('[data-test="assistant-approval-heading"]')).toHaveText("Delete alert checkout-latency-old");
     const countdown = card.locator('[data-test="assistant-approval-countdown"]');
     await expect(countdown).toHaveText(/^Expires in \d+:\d\d$/);
     await expect(countdown).toHaveAttribute("aria-label", /^Expires in \d+:\d\d$/);
-    await expect(approve()).toHaveText("Delete 1 alert");
+    await expect(approve()).toHaveText("Delete alert");
     await expect(card.locator('[data-test="assistant-approval-edit"]')).toHaveCount(0);
     await expect(assistant.composer()).toBeFocused();
     await assistant.composer().press("Enter");
     expect(await confirmations(page)).toHaveLength(0);
-    // One target is named in the card's Details, which stay closed until asked for.
-    await card.locator('[data-test="assistant-approval-details"] button').first().click();
+    // The request's arguments sit in the card's Details, which stay closed until asked for.
+    await card.locator('[data-test="assistant-approval-details"]').click();
     await expect(card.locator('[data-test="assistant-approval-args"]')).toContainText('"name": "checkout-latency-old"');
     await page.keyboard.press("Control+i");
     await expect(heading()).toBeFocused();
@@ -80,7 +80,7 @@ test.describe("assistant approval cards", () => {
     expect(await confirmations(page)).toHaveLength(0);
     await tabTo(page, deny());
     await page.keyboard.press("Enter");
-    await expect(assistant.approvalResult()).toContainText("Denied: delete 1 alert");
+    await expect(assistant.approvalResult()).toContainText("Denied: delete alert checkout-latency-old");
     const sent = await confirmations(page);
     expect(sent).toHaveLength(1);
     expect(sent[0].approved).toBe(false);
@@ -118,7 +118,7 @@ test.describe("assistant approval cards", () => {
     await expect(result).toContainText("Couldn't send your decision. The alert hasn't changed.");
     await harness.setKnobs(page, { confirmStatus: 200 });
     await result.locator('[data-test="assistant-approval-result-send-again"]').click();
-    await expect(assistant.approvalResult()).toContainText("Denied: delete 1 alert");
+    await expect(assistant.approvalResult()).toContainText("Denied: delete alert checkout-latency-old");
     expect((await confirmations(page)).map((c) => c.approved)).toEqual([false, false]);
     await expect(assistant.composerState()).toHaveAttribute("data-state", "empty", { timeout: 30_000 });
     await assistant.send("delete it after all", "confirmation");

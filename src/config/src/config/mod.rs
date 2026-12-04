@@ -200,7 +200,10 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 186: create ai_factory_jobs.
 // 187: drop secret_backends.ttl_secs and stale_max_secs.
 // 188: add alerts.warning_destinations.
-pub const DB_SCHEMA_VERSION: u64 = 188;
+// 189: add autoresolve_runs.declined_by.
+// 190: create security_entity_evaluations, the week of SIEM detection evaluations per entity.
+// 191: move the system templates from the default org to _meta.
+pub const DB_SCHEMA_VERSION: u64 = 191;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -2830,18 +2833,6 @@ pub struct Common {
         help = "Enable result cache for query results"
     )]
     pub result_cache_enabled: bool,
-    #[env_config(
-        name = "ZO_USE_MULTIPLE_RESULT_CACHE",
-        default = false,
-        help = "Enable to use mulple result caches for query results"
-    )]
-    pub use_multi_result_cache: bool,
-    #[env_config(
-        name = "ZO_RESULT_CACHE_SELECTION_STRATEGY",
-        default = "overlap",
-        help = "Strategy to use for result cache, default is both, possible value - both, overlap, duration"
-    )]
-    pub result_cache_selection_strategy: String,
     #[env_config(name = "ZO_SWAGGER_ENABLED", default = true)]
     pub swagger_enabled: bool,
     #[env_config(

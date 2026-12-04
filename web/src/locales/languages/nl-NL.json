@@ -819,7 +819,9 @@
       "spans": "spans",
       "traces": "traces",
       "logs": "logs",
-      "charts": "grafieken"
+      "charts": "grafieken",
+      "rows": "rijen",
+      "groups": "groepen"
     },
     "dismiss": "Sluiten",
     "exitFullscreen": "Volledig scherm sluiten",
@@ -4294,7 +4296,7 @@
       "body": "We hebben een 6-cijferige code naar {email} gestuurd. Voer die in om je e-mail te bevestigen en de registratie af te ronden.",
       "footnote": "Geen e-mail? Controleer je spammap of stuur een nieuwe code.",
       "successTitle": "E-mail bevestigd",
-      "successBody": "Ga verder om de registratie af te ronden."
+      "successBody": "Ga verder en log nog één keer in om je registratie te voltooien."
     },
     "openObserveLogoAlt": "OpenObserve-logo",
     "getStartedBannerMessage": "Probeer OpenObserve vandaag nog voor efficiëntere en performantere observability.",
@@ -13591,7 +13593,10 @@
           "percentile": "{percentile} van {field}"
         }
       },
-      "liveQuietSome": "{quiet} van {total} alarm nu stil | {quiet} van {total} alarmen nu stil"
+      "liveQuietSome": "{quiet} van {total} alarm nu stil | {quiet} van {total} alarmen nu stil",
+      "linkedCase": "Gekoppelde case | {n} gekoppelde cases",
+      "linkedCaseUnavailable": "Case niet beschikbaar",
+      "linkedCaseTip": "Geëscaleerd vanuit {n} beveiligingscases"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -18071,7 +18076,7 @@
         "didYouMean": "Bedoelde je {field}?",
         "didYouMeanDesc": "Vervangt {field} in de query en voert deze vervolgens uit",
         "outOfMemoryTitle": "Deze query had onvoldoende geheugen",
-        "outOfMemoryDesc": "Query's over lange perioden kunnen meer geheugen gebruiken dan de server toestaat.",
+        "outOfMemoryAdvice": "De query had meer geheugen nodig dan de server toestaat. Selecteer minder velden, groepeer op minder kolommen of beperk het tijdsbereik.",
         "useLastHour": "Laatste 1 uur gebruiken",
         "useLastHourDesc": "Beperkt het tijdsbereik en voert de query vervolgens uit",
         "missingStreamTitle": "Streamnaam ontbreekt na FROM",
@@ -18636,6 +18641,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} trace met een overeenkomende span | {count} traces met een overeenkomende span",
+      "countUnavailable": "Totaal aantal niet beschikbaar",
       "spansColumnTooltip": "Totaal aantal spans in trace",
       "fieldValueCountsCaption": "Aantallen zijn spans met deze waarde, in het huidige bereik",
       "errorColumn": "Fout",
@@ -18684,6 +18690,24 @@
       "streamNotFound": "Stream niet gevonden"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Afhankelijkheden",
+      "callers": "← {count} aanroeper | ← {count} aanroepers",
+      "callees": "{count} aangeroepene → | {count} aangeroepenen →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} aanroeper: {names} | {count} aanroepers: {names}",
+      "calleesAria": "{count} aangeroepene: {names} | {count} aangeroepenen: {names}",
+      "peerNamesMore": "{names}, nog {count} meer",
+      "failedOf": "{arrow} {peer} · {failed} van {total} mislukt",
+      "failedTooltip": "{source} → {target}: {failed} van {total} aanvragen mislukt ({rate}) in dit tijdsbereik",
+      "pickStream": "{text} · Kies een stream om de volledige lijst te zien",
+      "noDependencies": "Geen afhankelijkheden in dit tijdsbereik",
+      "noDependenciesTitle": "Geen afhankelijkheden",
+      "noDependenciesDescription": "Er zijn in dit tijdsbereik geen aanroepen van of naar {service} gezien. Probeer een breder tijdsbereik.",
+      "calledBy": "Aangeroepen door · {count}",
+      "calls": "Aanroepen · {count}",
+      "service": "Service",
+      "requests": "Aanvragen",
       "viewRelated": "Gerelateerd bekijken",
       "logs": "Logs",
       "traces": "Traces",
@@ -18702,6 +18726,8 @@
       "durationRange": "Duur: {start} – {end}",
       "statusError": "Status: Fout",
       "noCorrelatedStreams": "Geen gecorreleerde streams gevonden.",
+      "serviceIdentityMissing": "Geen span in het geselecteerde tijdsbereik en geen ontdekte locatie voor deze service, dus de gerelateerde gegevens kunnen niet worden gevonden.",
+      "latestSpanFailed": "Kan de nieuwste span van deze service niet lezen.",
       "enterpriseFeature": "Servicedetectie is een enterprise-functie.",
       "failedToLoadStreams": "Kan servicestreams niet laden.",
       "errors": "Fouten",
@@ -22887,6 +22913,10 @@
     "openCalibrationDesc": "Bekijk de runs en bevindingen waartoe je toegang hebt",
     "protectedStreamInternal": "Interne records kunnen hier niet worden doorzocht",
     "protectedStreamInternalDesc": "Deze stream bevat records die OpenObserve voor eigen gebruik bewaart, dus zoeken slaat hem over.",
+    "protectedStreamAutoResolve": "AutoResolve-uitvoeringen kunnen hier niet worden doorzocht",
+    "protectedStreamAutoResolveDesc": "Ze worden op de pagina AutoResolve-uitvoeringen getoond aan mensen met de AutoResolve-machtiging.",
+    "openAutoResolveRuns": "AutoResolve-uitvoeringen openen",
+    "openAutoResolveRunsDesc": "Bekijk de uitvoeringen, hun plannen en de wijzigingen die ze hebben aangebracht",
     "generic": "Fout bij de zoekopdracht",
     "genericDesc": "Er is een fout opgetreden tijdens het verwerken van uw vraag.",
     "configureResource": "Stream configureren",
@@ -35756,6 +35786,8 @@
       "connectionsLabel": "MCP's die deze uitvoering kan gebruiken"
     },
     "connectionPicker": {
+      "whatIsMcp": "Een MCP is een toolset die AutoResolve verbindt met een systeem, zoals een cluster of een codehost, zodat AutoResolve het kan lezen en er wijzigingen in kan aanbrengen.",
+      "docs": "Hoe toolsets werken",
       "chooseOne": "Kies ten minste één MCP.",
       "upTo": "Maximaal {mcps}",
       "noneYouCanUse": "Geen MCP's die je kunt gebruiken. Vraag een beheerder om toegang in IAM › Rollen.",
@@ -35851,7 +35883,10 @@
         "endedAt": "Beëindigd op {time}",
         "error": "De uitvoering meldde een fout: {reason}",
         "refusedReason": "Waarom het laatste plan is geweigerd: {reason}",
-        "causeFound": "Door de agent gevonden oorzaak: {cause}"
+        "causeFound": "Door de agent gevonden oorzaak: {cause}",
+        "unreachableNext": "Volgende:",
+        "checkToolsets": "Controleer de MCP in AI Toolsets",
+        "startNew": "Start een nieuwe uitvoering"
       },
       "timeline": {
         "title": "Tijdlijn",
@@ -35881,7 +35916,9 @@
         "connectionAddedRun": "{name} heeft {mcp} aan deze uitvoering toegevoegd en om een nieuw plan gevraagd",
         "triggerOff": "De alarmtrigger staat uit totdat iemand deze opnieuw goedkeurt.",
         "planningAgain": "Opnieuw aan het plannen",
-        "markedFixed": "Gemarkeerd als opgelost door {name}"
+        "markedFixed": "Gemarkeerd als opgelost door {name}",
+        "declined": "Afgewezen door {name}",
+        "replanned": "{name} heeft om een ander plan gevraagd"
       },
       "facts": {
         "title": "Deze uitvoering",
@@ -35891,6 +35928,7 @@
         "canApprove": "Kan goedkeuren",
         "option": "Optie",
         "approval": "Goedkeuring",
+        "declinedBy": "Afgewezen door",
         "check": "Controle",
         "outcome": "Resultaat",
         "notChosen": "Nog niet gekozen",
@@ -35926,7 +35964,9 @@
       "omittedNoReason": "{count} andere optie is weggelaten. | {count} andere opties zijn weggelaten.",
       "missingCapability": "Geen van de MCP's van deze uitvoering kan dit: {capability}",
       "inFull": "{title} volledig",
-      "changes": "Wijzigingen aan {mcps} goedkeuren.",
+      "changes": "Bij het goedkeuren van uitvoeringen wordt {count} wijziging via {mcps} doorgevoerd. | Bij het goedkeuren van uitvoeringen worden {count} wijzigingen via {mcps} doorgevoerd.",
+      "changesProduction": "Wijzigt productie: {tools} via {mcps}",
+      "aiWritten": "Geschreven door AI. Controleer het bewijs en de exacte aanroep voordat je goedkeurt.",
       "canApprove": "Kan goedkeuren: {names}",
       "lapsesAt": "Vervalt om {time}",
       "lapsesOn": "Vervalt op {time}",
@@ -35956,7 +35996,9 @@
       "declined": "Deze aanvraag is afgewezen. Er is niets gewijzigd.",
       "correctPlan": "Dit plan corrigeren",
       "partialFix": "Gedeeltelijke oplossing",
-      "partialFixLeaves": "Blijft ongedaan: {text}"
+      "partialFixLeaves": "Blijft ongedaan: {text}",
+      "makesWorse": "Maakt het erger",
+      "makesWorseExpected": "Naar verwachting maakt dit het erger: {text}"
     },
     "step": {
       "runningFor": "Loopt al {elapsed}",
@@ -36313,6 +36355,16 @@
       "noDecision": "Er is geen antwoord geregistreerd voor dit verzoek",
       "nothingSelected": "Niets geselecteerd",
       "open": "Openen",
+      "refusal": {
+        "expired": "Deze goedkeuring is verlopen voordat deze OpenObserve bereikte. Vraag opnieuw om een nieuwe kaart.",
+        "forbidden": "Je rol kan deze wijziging niet doorvoeren. Vraag een beheerder om toegang.",
+        "grantRevoked": "Deze goedkeuring is niet meer geldig, dus er is niets gewijzigd.",
+        "notAttempted": "Niet uitgevoerd: de tijd voor de goedgekeurde batch is verstreken. Vraag opnieuw voor de rest.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "Deze wijziging is mogelijk al doorgevoerd; controleer dit voordat je opnieuw vraagt.",
+        "unknown": "Deze wijziging kon niet worden doorgevoerd.",
+        "unverified": "OpenObserve kon je goedkeuring niet verifiëren, dus er is niets gewijzigd."
+      },
       "reason": {
         "conflict": "Het bestaat al of verkeert al in die status",
         "forbidden": "geen toestemming",
@@ -36378,8 +36430,19 @@
         "tool": "Altijd voor {tool}"
       },
       "seconds": "{count} seconde | {count} seconden",
+      "summary": {
+        "after": "Daarna",
+        "disabled": "Uitgeschakeld",
+        "enabled": "Ingeschakeld",
+        "gone": "Weg voor iedereen in {org}; kan niet ongedaan worden gemaakt",
+        "goneNoOrg": "Weg voor iedereen; kan niet ongedaan worden gemaakt",
+        "now": "Nu",
+        "object": "{entity} {name}",
+        "what": "Wat"
+      },
       "verb": {
         "create": "{entity} aanmaken",
+        "delete": "{entity} verwijderen",
         "pause": "{entity} pauzeren",
         "resume": "{entity} hervatten",
         "update": "{entity} bijwerken"
@@ -36628,6 +36691,8 @@
       "queue": {
         "waiting": "In de wachtrij · verstuurd als dit antwoord klaar is",
         "held": "Vastgehouden · je hebt het antwoord gestopt",
+        "heldRefused": "Vastgehouden · dit bericht is niet verzonden",
+        "heldFailed": "Vastgehouden · het antwoord is niet voltooid",
         "send": "{count} versturen",
         "count": "In wachtrij · {count}",
         "heldCount": "Vastgehouden · {count}",
@@ -37078,7 +37143,7 @@
       },
       "run_limit_member": {
         "action": "Lopende chats tonen",
-        "title": "Er lopen {n} chats. Je bericht is niet verzonden."
+        "title": "{n} chats zijn actief. Je bericht is niet verzonden."
       },
       "run_limit_org": {
         "action": "Opnieuw proberen",
@@ -37087,6 +37152,17 @@
       "restore_required": {
         "action": "Chat herladen",
         "title": "Deze chat is op de server gereset. Herlaad om door te gaan."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Vraag een beheerder"
       },
       "session_expired": {
         "action": "Inloggen",

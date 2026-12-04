@@ -81,6 +81,7 @@ import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi
 import {
   approvalVerb,
   entityKeyOf,
+  readableReason,
   undoLimitsApply,
   type ActionLedgerEntry,
   type PolicyBlockData,
@@ -94,7 +95,6 @@ import type { IconName } from "@/lib/core/Icon/OIcon.types";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatOrgTime } from "@/utils/formatters";
 
-import { readableReason } from "./approvalText";
 import AssistantUndoControl from "./AssistantUndoControl.vue";
 
 const props = withDefaults(

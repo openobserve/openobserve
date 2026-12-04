@@ -1234,9 +1234,17 @@ describe("useAssistantApprovals", () => {
 
   it("names the heading by kind and entity, never by a tool-name prefix", () => {
     expect(approvalEntity(approvalOf(DELETE))).toBe("alert");
-    expect(approvalHeading(t, approvalOf(DELETE), 1)).toContain(
-      "assistant.approval.heading.delete",
-    );
+    expect(approvalHeading(t, approvalOf(DELETE), 1)).toContain("assistant.approval.named");
+    const two = {
+      ...DELETE,
+      args: {
+        items: [
+          { resource_type: "alert", name: "a", id: "a1" },
+          { resource_type: "alert", name: "b", id: "b1" },
+        ],
+      },
+    };
+    expect(approvalHeading(t, approvalOf(two), 2)).toContain("assistant.approval.heading.delete");
     expect(approvalHeading(t, approvalOf({ ...PERMISSION, tool: "DeleteStream" }), 1)).toContain(
       "assistant.approval.heading.permission",
     );

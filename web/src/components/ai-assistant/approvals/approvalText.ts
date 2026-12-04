@@ -18,20 +18,22 @@ import {
   approvalDuration,
   approvalNotifies,
   approvalNoun,
+  approvalTargetName,
+  approvalTargetNames,
   approvalUntil,
   approvalVerb,
   type ApprovalBlockData,
+  type ApprovalVerb,
 } from "@/composables/assistant/pure";
 import type { ContentBlock } from "@/ts/interfaces/chat";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { formatOrgTime } from "@/utils/formatters";
 
-import type { ApprovalDiffRow } from "./approvals.types";
+import type { ApprovalDiffRow, ApprovalSummary } from "./approvals.types";
 
 type NamedCard = Pick<ApprovalBlockData, "tool" | "targets" | "args">;
 
-// o2-ai words a refused call as "Error {status}: {body}".
-const HTTP_ERROR = /^\s*Error (\d{3}):\s*([\s\S]*)$/;
+type SummaryCard = Pick<ApprovalBlockData, "kind" | "tool" | "targets" | "args" | "before">;
 
 // A nested setting reads as its own rows down to this depth; deeper values stay as JSON.
 const MAX_FLAT_DEPTH = 3;
@@ -48,6 +50,9 @@ const PAUSE_TIME_FIELDS = new Set(["minutes", "ends_at"]);
 const NAME_KEYS = ["title", "name", "label"];
 
 const DECISION_TYPES: ReadonlySet<ContentBlock["type"]> = new Set(["approval", "approval_result"]);
+
+// Their diff never draws an old side, so the object's state now is said once, in its own row.
+const STATE_VERBS: ReadonlySet<ApprovalVerb> = new Set(["delete", "pause", "resume"]);
 
 interface LeafChange {
   path: string[];
@@ -90,49 +95,6 @@ export function panelTabId(card: NamedCard): string | null {
   return typeof id === "string" && id ? id : null;
 }
 
-/** A refusal's reason in words: a known HTTP status gets short copy, anything else the server's own detail. */
-export function readableReason(text: string, t: TranslateFn): I18nText {
-  const match = HTTP_ERROR.exec(text);
-  if (!match) return raw(text);
-  const words = serverWords(match[2]);
-  return (
-    statusReason(Number(match[1]), t) ??
-    (words ? raw(words) : t("assistant.approval.reason.status", { code: raw(match[1]) }))
-  );
-}
-
-/** Short copy for an HTTP status the reader can act on; `null` for the rest. */
-export function statusReason(code: number, t: TranslateFn): I18nText | null {
-  if (code === 403) return t("assistant.approval.reason.forbidden");
-  if (code === 404) return t("assistant.approval.reason.notFound");
-  if (code === 409) return t("assistant.approval.reason.conflict");
-  if (code === 429) return t("assistant.approval.reason.rateLimited");
-  return code >= 500 && code < 600 ? t("assistant.approval.reason.server") : null;
-}
-
-// The `detail` or `message` of a JSON error body; plain text stays as it is.
-function serverWords(body: string): string {
-  const trimmed = body.trim();
-  if (!/^[[{]/.test(trimmed)) return trimmed;
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    return wordsOf(parsed);
-  } catch {
-    return "";
-  }
-}
-
-function wordsOf(value: unknown): string {
-  if (typeof value === "string") return value.trim();
-  if (!value || typeof value !== "object") return "";
-  const record = value as Record<string, unknown>;
-  for (const key of ["detail", "message", "error"]) {
-    const words = wordsOf(record[key]);
-    if (words) return words;
-  }
-  return "";
-}
-
 // A name equal to the target's own id is still its name (a stream's id is its name); only the tool or another object's id is a stand-in.
 function placeholderName(card: NamedCard, target: { type: string; name: string }): boolean {
   const name = compact(target.name);
@@ -162,6 +124,38 @@ function recordOf(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+function upperFirst(text: string): string {
+  return text.charAt(0).toLocaleUpperCase() + text.slice(1);
+}
+
+function stateNow(
+  t: TranslateFn,
+  card: SummaryCard,
+  picked: readonly ApprovalBlockData["targets"][number][],
+  count: number,
+): I18nText | null {
+  const verb = approvalVerb(card);
+  if (!verb || !STATE_VERBS.has(verb) || count > 1) return null;
+  const enabled = (recordOf(picked[0]?.before) ?? recordOf(card.before))?.enabled;
+  if (typeof enabled !== "boolean") return null;
+  return t(enabled ? "assistant.approval.summary.enabled" : "assistant.approval.summary.disabled");
+}
+
+// A delete reads in full only when every item it acts on is listed and carries no params.
+function itemsRead(card: SummaryCard, count: number): boolean {
+  if (count > card.targets.length) return false;
+  const items = card.args?.items;
+  if (!Array.isArray(items)) return true;
+  return items.every((item) => {
+    const params = recordOf(item)?.params;
+    return params === undefined || params === null || isEmptyValue(params);
+  });
+}
+
+function isEmptyValue(value: unknown): boolean {
+  return typeof value === "object" && value !== null && Object.keys(value).length === 0;
 }
 
 function valueText(value: unknown, t: TranslateFn): string {
@@ -355,6 +349,32 @@ export function approvalActionPhrase(
   if (!verb) return raw(card.tool);
   const entity = t(`assistant.entity.${approvalNoun(card)}`, 2);
   return t(`assistant.approval.actionPhrase.${verb}`, { entity });
+}
+
+/** What a change acts on and the object's state now; `null` when it names no known object, so only Details can say. */
+export function approvalSummary(
+  t: TranslateFn,
+  card: SummaryCard,
+  picked: readonly ApprovalBlockData["targets"][number][],
+  count: number,
+): ApprovalSummary | null {
+  const verb = approvalVerb(card);
+  const noun = approvalNoun(card);
+  // A card that acts on targets but has none picked names nothing.
+  const unpicked = picked.length === 0 && (card.targets.length > 0 || count > 1);
+  if (!verb || noun === "object" || unpicked) return null;
+  const name =
+    count > 1
+      ? approvalTargetNames(t, picked, count)
+      : (picked[0]?.name ?? approvalTargetName(card));
+  if (!name) return null;
+  const entity = t(`assistant.entity.${noun}`, Math.max(count, 1));
+  const what = t("assistant.approval.summary.object", { entity, name: raw(name) });
+  return {
+    what: raw(upperFirst(String(what))),
+    now: stateNow(t, card, picked, count),
+    complete: verb !== "delete" || itemsRead(card, count),
+  };
 }
 
 /** A decision record follows the prose that proposed it; the model's words stay as written, only the record moves below them. */

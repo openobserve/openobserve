@@ -24,8 +24,8 @@ use datafusion::{
     execution::{SendableRecordBatchStream, TaskContext},
     physical_expr::PhysicalExpr,
     physical_plan::{
-        DisplayAs, DisplayFormatType, ExecutionPlan, ExecutionPlanProperties, Partitioning,
-        PlanProperties,
+        DisplayAs, DisplayFormatType, EmptyRecordBatchStream, ExecutionPlan,
+        ExecutionPlanProperties, Partitioning, PlanProperties,
         aggregates::AggregateExec,
         execution_plan::{Boundedness, EmissionType},
     },
@@ -53,6 +53,7 @@ pub struct StreamingAggsExec {
     aggregate_plan: Arc<AggregateExec>,
     cache_buf: Arc<Mutex<CacheBuf>>,
     overwrite_cache: bool,
+    slice_only: bool,
 }
 
 impl StreamingAggsExec {
@@ -68,10 +69,12 @@ impl StreamingAggsExec {
         is_complete_cache_hit: bool,
         aggregate_plan: Arc<AggregateExec>,
         overwrite_cache: bool,
+        slice_only: bool,
     ) -> Self {
         let cached_partition_num = if cached_files.is_empty() { 0 } else { 1 };
         let total_partition_num = if is_complete_cache_hit {
-            cached_partition_num
+            // A hit with no file still exposes one empty partition, so the plan above stays valid.
+            1
         } else {
             // Partial or no cache: cached partitions + input partitions
             let input_partitions = input.output_partitioning().partition_count();
@@ -103,6 +106,7 @@ impl StreamingAggsExec {
                 cached_buf,
             })),
             overwrite_cache,
+            slice_only,
         }
     }
 
@@ -136,6 +140,10 @@ impl StreamingAggsExec {
 
     pub fn overwrite_cache(&self) -> bool {
         self.overwrite_cache
+    }
+
+    pub fn slice_only(&self) -> bool {
+        self.slice_only
     }
 
     pub(crate) fn output_partitioning_helper(n_partitions: usize) -> Partitioning {
@@ -175,8 +183,9 @@ impl DisplayAs for StreamingAggsExec {
                 };
                 write!(
                     f,
-                    "StreamingAggsExec: streaming_id={}, cache_strategy={strategy}, cached_partitions={}, total_partitions={}",
+                    "StreamingAggsExec: streaming_id={}, cache_strategy={strategy}, slice_only={}, cached_partitions={}, total_partitions={}",
                     self.id,
+                    self.slice_only,
                     self.cached_partition_num,
                     self.properties().output_partitioning().partition_count()
                 )
@@ -189,6 +198,7 @@ impl DisplayAs for StreamingAggsExec {
                 };
                 _ = writeln!(f, "streaming_id={}", self.id);
                 _ = writeln!(f, "cache_strategy={strategy}",);
+                _ = writeln!(f, "slice_only={}", self.slice_only);
                 _ = writeln!(f, "cached_partitions={}", self.cached_partition_num);
                 _ = writeln!(
                     f,
@@ -236,6 +246,7 @@ impl ExecutionPlan for StreamingAggsExec {
             self.is_complete_cache_hit,
             self.aggregate_plan.clone(),
             self.overwrite_cache,
+            self.slice_only,
         )))
     }
 
@@ -267,6 +278,8 @@ impl ExecutionPlan for StreamingAggsExec {
                     self.cached_files.clone(),
                     self.input.schema(),
                 )));
+            } else if partition == 0 && self.cached_files.is_empty() {
+                return Ok(Box::pin(EmptyRecordBatchStream::new(self.input.schema())));
             } else {
                 // This should never happen with complete cache hit
                 return Err(DataFusionError::Internal(format!(

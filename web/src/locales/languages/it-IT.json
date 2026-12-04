@@ -819,7 +819,9 @@
       "spans": "span",
       "traces": "tracce",
       "logs": "log",
-      "charts": "grafici"
+      "charts": "grafici",
+      "rows": "righe",
+      "groups": "gruppi"
     },
     "dismiss": "Ignora",
     "exitFullscreen": "Esci da schermo intero",
@@ -4294,7 +4296,7 @@
       "body": "Abbiamo inviato un codice di 6 cifre a {email}. Inseriscilo per confermare la tua email e completare la registrazione.",
       "footnote": "Nessuna email? Controlla la cartella spam o invia un nuovo codice.",
       "successTitle": "Email confermata",
-      "successBody": "Continua per completare la registrazione."
+      "successBody": "Continua e accedi ancora una volta per completare la registrazione."
     },
     "openObserveLogoAlt": "Logo OpenObserve",
     "getStartedBannerMessage": "Prova OpenObserve oggi per un'osservabilità più efficiente e performante.",
@@ -13591,7 +13593,10 @@
           "percentile": "{percentile} di {field}"
         }
       },
-      "liveQuietSome": "{quiet} avviso su {total} in quiete ora | {quiet} avvisi su {total} in quiete ora"
+      "liveQuietSome": "{quiet} avviso su {total} in quiete ora | {quiet} avvisi su {total} in quiete ora",
+      "linkedCase": "Caso collegato | {n} casi collegati",
+      "linkedCaseUnavailable": "Caso non disponibile",
+      "linkedCaseTip": "Escalato da {n} casi di sicurezza"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -18071,7 +18076,7 @@
         "didYouMean": "Intendevi {field}?",
         "didYouMeanDesc": "Sostituisce {field} nella query, poi la esegue",
         "outOfMemoryTitle": "Questa query ha esaurito la memoria",
-        "outOfMemoryDesc": "Le query su intervalli lunghi possono usare più memoria di quella consentita dal server.",
+        "outOfMemoryAdvice": "La query ha richiesto più memoria di quella consentita dal server. Seleziona meno campi, raggruppa per meno colonne o restringi l'intervallo di tempo.",
         "useLastHour": "Usa l'ultima ora",
         "useLastHourDesc": "Restringe l'intervallo di tempo, poi esegue la query",
         "missingStreamTitle": "Nome dello stream mancante dopo FROM",
@@ -18636,6 +18641,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} traccia con uno span corrispondente | {count} tracce con uno span corrispondente",
+      "countUnavailable": "Conteggio totale non disponibile",
       "spansColumnTooltip": "Span totali nella traccia",
       "fieldValueCountsCaption": "I conteggi indicano gli span con questo valore, nell'intervallo corrente",
       "errorColumn": "Errore",
@@ -18684,6 +18690,24 @@
       "streamNotFound": "Stream non trovato"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Dipendenze",
+      "callers": "← {count} chiamante | ← {count} chiamanti",
+      "callees": "{count} chiamato → | {count} chiamati →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} chiamante: {names} | {count} chiamanti: {names}",
+      "calleesAria": "{count} chiamato: {names} | {count} chiamati: {names}",
+      "peerNamesMore": "{names}, altri {count}",
+      "failedOf": "{arrow} {peer} · {failed} di {total} non riusciti",
+      "failedTooltip": "{source} → {target}: {failed} di {total} richieste non riuscite ({rate}) in questo intervallo di tempo",
+      "pickStream": "{text} · Seleziona uno stream per vedere l'elenco completo",
+      "noDependencies": "Nessuna dipendenza in questo intervallo di tempo",
+      "noDependenciesTitle": "Nessuna dipendenza",
+      "noDependenciesDescription": "Nessuna chiamata da o verso {service} è stata rilevata in questo intervallo di tempo. Prova un intervallo più ampio.",
+      "calledBy": "Chiamato da · {count}",
+      "calls": "Chiamate · {count}",
+      "service": "Servizio",
+      "requests": "Richieste",
       "viewRelated": "Visualizza correlati",
       "logs": "Log",
       "traces": "Tracce",
@@ -18702,6 +18726,8 @@
       "durationRange": "Durata: {start} – {end}",
       "statusError": "Stato: Errore",
       "noCorrelatedStreams": "Nessuno stream correlato trovato.",
+      "serviceIdentityMissing": "Nessuno span nell'intervallo di tempo selezionato e nessuna posizione rilevata per questo servizio, quindi non è possibile trovare i relativi dati.",
+      "latestSpanFailed": "Impossibile leggere l'ultimo span di questo servizio.",
       "enterpriseFeature": "Service Discovery è una funzionalità enterprise.",
       "failedToLoadStreams": "Impossibile caricare gli stream del servizio.",
       "errors": "Errori",
@@ -22887,6 +22913,10 @@
     "openCalibrationDesc": "Visualizza le esecuzioni e i risultati a cui hai accesso",
     "protectedStreamInternal": "I record interni non possono essere cercati qui",
     "protectedStreamInternalDesc": "Questo stream contiene record che OpenObserve conserva per uso interno, quindi la ricerca lo esclude.",
+    "protectedStreamAutoResolve": "Le esecuzioni di AutoResolve non sono ricercabili qui",
+    "protectedStreamAutoResolveDesc": "Sono mostrate nella pagina Esecuzioni di AutoResolve, a chi ha l'autorizzazione AutoResolve.",
+    "openAutoResolveRuns": "Apri le esecuzioni di AutoResolve",
+    "openAutoResolveRunsDesc": "Visualizza le esecuzioni, i relativi piani e le modifiche apportate",
     "generic": "Errore di query",
     "genericDesc": "Si è verificato un errore durante l'elaborazione della richiesta.",
     "configureResource": "Configura lo stream",
@@ -35756,6 +35786,8 @@
       "connectionsLabel": "MCP che questa esecuzione può usare"
     },
     "connectionPicker": {
+      "whatIsMcp": "Un MCP è un set di strumenti che collega AutoResolve a un sistema, come un cluster o un host di codice, così che possa leggerlo e apportare modifiche.",
+      "docs": "Come funzionano i set di strumenti",
       "chooseOne": "Scegli almeno un MCP.",
       "upTo": "Fino a {mcps}",
       "noneYouCanUse": "Nessun MCP utilizzabile. Chiedi a un amministratore l'accesso in IAM › Ruoli.",
@@ -35851,7 +35883,10 @@
         "endedAt": "Terminato alle {time}",
         "error": "L'esecuzione ha segnalato un errore: {reason}",
         "refusedReason": "Perché l'ultimo piano è stato rifiutato: {reason}",
-        "causeFound": "Causa trovata dall'agente: {cause}"
+        "causeFound": "Causa trovata dall'agente: {cause}",
+        "unreachableNext": "Poi:",
+        "checkToolsets": "Controlla l'MCP in AI Toolsets",
+        "startNew": "Avvia una nuova esecuzione"
       },
       "timeline": {
         "title": "Cronologia",
@@ -35881,7 +35916,9 @@
         "connectionAddedRun": "{name} ha aggiunto {mcp} a questa esecuzione e ha chiesto un nuovo piano",
         "triggerOff": "Il trigger dell'avviso è disattivato finché qualcuno non lo approva di nuovo.",
         "planningAgain": "Nuova pianificazione in corso",
-        "markedFixed": "Contrassegnato come risolto da {name}"
+        "markedFixed": "Contrassegnato come risolto da {name}",
+        "declined": "Rifiutato da {name}",
+        "replanned": "{name} ha chiesto un piano diverso"
       },
       "facts": {
         "title": "Questa esecuzione",
@@ -35891,6 +35928,7 @@
         "canApprove": "Può approvare",
         "option": "Opzione",
         "approval": "Approvazione",
+        "declinedBy": "Rifiutato da",
         "check": "Verifica",
         "outcome": "Esito",
         "notChosen": "Non ancora scelto",
@@ -35926,7 +35964,9 @@
       "omittedNoReason": "{count} altra opzione è stata omessa. | {count} altre opzioni sono state omesse.",
       "missingCapability": "Nessuno degli MCP di questa esecuzione può farlo: {capability}",
       "inFull": "{title} per intero",
-      "changes": "Approvazione delle modifiche a {mcps}.",
+      "changes": "Approvare le esecuzioni comporta {count} modifica tramite {mcps}. | Approvare le esecuzioni comporta {count} modifiche tramite {mcps}.",
+      "changesProduction": "Modifica la produzione: {tools} tramite {mcps}",
+      "aiWritten": "Scritto dall'AI. Controlla le prove e la chiamata esatta prima di approvare.",
       "canApprove": "Possono approvare: {names}",
       "lapsesAt": "Scade alle {time}",
       "lapsesOn": "Scade il {time}",
@@ -35956,7 +35996,9 @@
       "declined": "Questa richiesta è stata rifiutata. Non è stato modificato nulla.",
       "correctPlan": "Correggi questo piano",
       "partialFix": "Correzione parziale",
-      "partialFixLeaves": "Lascia da fare: {text}"
+      "partialFixLeaves": "Lascia da fare: {text}",
+      "makesWorse": "Peggiora la situazione",
+      "makesWorseExpected": "Previsto un peggioramento: {text}"
     },
     "step": {
       "runningFor": "In esecuzione da {elapsed}",
@@ -36313,6 +36355,16 @@
       "noDecision": "Nessuna risposta registrata per questa richiesta",
       "nothingSelected": "Nessuna selezione",
       "open": "Aperto",
+      "refusal": {
+        "expired": "Questa approvazione è scaduta prima di raggiungere OpenObserve. Chiedi di nuovo una nuova scheda.",
+        "forbidden": "Il tuo ruolo non può apportare questa modifica. Chiedi l'accesso a un amministratore.",
+        "grantRevoked": "Questa approvazione non è più valida, quindi non è stato modificato nulla.",
+        "notAttempted": "Non tentato: il batch approvato ha esaurito il tempo. Chiedi di nuovo per il resto.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "Questa modifica potrebbe essere già stata apportata; verifica prima di chiedere di nuovo.",
+        "unknown": "Non è stato possibile apportare questa modifica.",
+        "unverified": "OpenObserve non ha potuto verificare la tua approvazione, quindi non è stato modificato nulla."
+      },
       "reason": {
         "conflict": "Esiste già o è già in quello stato",
         "forbidden": "nessun permesso",
@@ -36378,8 +36430,19 @@
         "tool": "Sempre per {tool}"
       },
       "seconds": "{count} secondo | {count} secondi",
+      "summary": {
+        "after": "Dopo",
+        "disabled": "Disattivato",
+        "enabled": "Attivato",
+        "gone": "Eliminato per tutti in {org}; non può essere annullato",
+        "goneNoOrg": "Eliminato per tutti; non può essere annullato",
+        "now": "Ora",
+        "object": "{entity} {name}",
+        "what": "Cosa"
+      },
       "verb": {
         "create": "Crea {entity}",
+        "delete": "Elimina {entity}",
         "pause": "Metti in pausa {entity}",
         "resume": "Riprendi {entity}",
         "update": "Aggiorna {entity}"
@@ -36628,6 +36691,8 @@
       "queue": {
         "waiting": "In coda · inviato al termine di questa risposta",
         "held": "In attesa · hai fermato la risposta",
+        "heldRefused": "In sospeso · questo messaggio non è stato inviato",
+        "heldFailed": "In sospeso · la risposta non è stata completata",
         "send": "Invia {count}",
         "count": "In coda · {count}",
         "heldCount": "In attesa · {count}",
@@ -37087,6 +37152,17 @@
       "restore_required": {
         "action": "Ricarica chat",
         "title": "Questa chat è stata reimpostata sul server. Ricarica per continuare."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Chiedi a un amministratore"
       },
       "session_expired": {
         "action": "Accedi",
@@ -38471,7 +38547,7 @@
       "stopTooltip": "Interrompi dettatura",
       "stopped": "Dettatura interrotta. {count} parola aggiunta. | Dettatura interrotta. {count} parole aggiunte.",
       "stoppedEnter": "Dettatura interrotta. {count} parola aggiunta. Premi Invio per inviare. | Dettatura interrotta. {count} parole aggiunte. Premi Invio per inviare.",
-      "tooltip": "Dettatura · {keys}",
+      "tooltip": "Dettare · {keys}",
       "tryAgain": "Riprova",
       "waitingPermission": "In attesa di autorizzazione",
       "waitingShort": "In attesa",

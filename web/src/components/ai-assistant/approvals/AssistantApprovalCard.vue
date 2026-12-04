@@ -95,6 +95,40 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ metaLine }}
       </OText>
+      <dl
+        v-if="summary"
+        class="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1"
+        data-test="assistant-approval-summary"
+      >
+        <dt class="text-text-secondary text-xs">{{ t("assistant.approval.summary.what") }}</dt>
+        <dd
+          class="text-text-body m-0 min-w-0 text-xs break-words"
+          data-test="assistant-approval-summary-what"
+        >
+          {{ summary.what }}
+        </dd>
+        <template v-if="summary.now">
+          <dt class="text-text-secondary text-xs">{{ t("assistant.approval.summary.now") }}</dt>
+          <dd
+            class="text-text-body m-0 min-w-0 text-xs break-words"
+            data-test="assistant-approval-summary-now"
+          >
+            {{ summary.now }}
+          </dd>
+        </template>
+        <template v-if="impact.length">
+          <dt class="text-text-secondary text-xs">{{ t("assistant.approval.summary.after") }}</dt>
+          <dd
+            :class="[
+              'm-0 flex min-w-0 flex-col text-xs break-words',
+              card.destructive ? 'text-status-error-text' : 'text-text-body',
+            ]"
+            data-test="assistant-approval-summary-after"
+          >
+            <span v-for="(line, index) in impact" :key="index">{{ line }}</span>
+          </dd>
+        </template>
+      </dl>
       <p
         v-if="card.question && !question && !isApprovalChange(card)"
         class="text-text-body text-sm break-words whitespace-pre-wrap"
@@ -201,7 +235,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :aria-expanded="detailsOpen"
           :aria-controls="detailsId"
           data-test="assistant-approval-details"
-          @click="detailsOpen = !detailsOpen"
+          @click="toggleDetails"
         >
           {{ t("assistant.approval.details") }}
         </OButton>
@@ -264,8 +298,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
         <OButton
           v-else-if="!replying && !gated"
-          :variant="card.destructive ? 'destructive' : 'primary'"
+          :variant="card.destructive ? 'outline-destructive' : 'primary'"
           size="xs"
+          :icon-left="approveVerb === 'delete' ? assistantGlyph.remove : undefined"
           :disabled="sending || nothingSelected"
           :loading="sending && pressed === 'approve'"
           focusable-unavailable
@@ -303,11 +338,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </li>
         </ul>
         <ul
-          v-if="impact.length"
+          v-if="detailsImpact.length"
           class="text-text-body flex min-w-0 list-disc flex-col gap-0.5 ps-4 text-xs"
           data-test="assistant-approval-impact"
         >
-          <li v-for="(line, index) in impact" :key="index" class="break-words">{{ line }}</li>
+          <li v-for="(line, index) in detailsImpact" :key="index" class="break-words">
+            {{ line }}
+          </li>
         </ul>
         <OCodeBlock
           v-if="argsShown"
@@ -336,6 +373,8 @@ import { stripClaimMarkers } from "@/components/ai-assistant/transcript/markdown
 import {
   registerAssistantFocusTarget,
   assistantKeydownAt,
+  readApprovalDetailsOpen,
+  writeApprovalDetailsOpen,
   registerEscapeRung,
   useAssistantIdleFocus,
   useAssistantName,
@@ -377,6 +416,7 @@ import AssistantPlanBlock from "./AssistantPlanBlock.vue";
 import {
   approvalActionPhrase,
   approvalDiffRows,
+  approvalSummary,
   lowerFirst,
   panelDashboardId,
   pauseUntil,
@@ -458,7 +498,6 @@ let unmounted = false;
 // Decided when the card mounts, so a server upgrade never changes a card under the reader (`30` §7.3).
 const gated = props.gated;
 const detailsId = `assistant-approval-details-${useId()}`;
-const detailsOpen = ref(gated);
 let timer: ReturnType<typeof setInterval> | null = null;
 const offs: (() => void)[] = [];
 
@@ -528,6 +567,14 @@ const moreTargets = computed(() => Math.max(0, allTargets.value.length - FIRST_T
 
 const entity = computed(() => approvalEntity(props.card));
 
+// A delete says what is left after it; any other irreversible change says only that.
+const irreversibleLine = computed(() => {
+  if (approvalVerb(props.card) !== "delete") return t("assistant.approval.cannotUndo");
+  return props.orgName
+    ? t("assistant.approval.summary.gone", { org: raw(props.orgName) })
+    : t("assistant.approval.summary.goneNoOrg");
+});
+
 const impact = computed(() => {
   const lines = (props.card.impact ?? []).map((line) => raw(line));
   if (planned.value && total.value > LARGE_BATCH)
@@ -538,9 +585,30 @@ const impact = computed(() => {
       }),
     );
   return props.card.destructive && !props.card.impact?.length
-    ? [...lines, t("assistant.approval.cannotUndo")]
+    ? [...lines, irreversibleLine.value]
     : lines;
 });
+
+const picked = computed(() => {
+  const targets = shown.value.targets;
+  if (!planned.value || !props.card.editable) return targets;
+  return targets.filter((target) =>
+    selected.value.includes(target.key ?? target.id ?? target.name),
+  );
+});
+
+const summary = computed(() =>
+  question.value ? null : approvalSummary(t, shown.value, picked.value, count.value),
+);
+
+// The summary's After row states the impact, so Details never repeats it.
+const detailsImpact = computed(() => (summary.value ? [] : impact.value));
+
+// A command's face shows the whole request; anything else the rows cannot say opens Details.
+const unexplained = !question.value && !props.card.command && !summary.value?.complete;
+
+// Decided at mount, like the gate, so Details never opens or closes under the reader.
+const detailsOpen = ref(gated || unexplained || readDetailsPref());
 
 const diff = computed(() => approvalDiffRows(t, props.card));
 
@@ -626,7 +694,9 @@ const argsShown = computed(
 const hasDetails = computed(
   () =>
     !question.value &&
-    (impact.value.length > 0 || argsShown.value || (!planned.value && allTargets.value.length > 1)),
+    (detailsImpact.value.length > 0 ||
+      argsShown.value ||
+      (!planned.value && allTargets.value.length > 1)),
 );
 
 // Reply, Edit, More time and Finish in the editor: the secondary ways forward, in ⋯.
@@ -664,15 +734,17 @@ const menuItems = computed(() => {
   return items;
 });
 
+const approveVerb = computed(() => approvalVerb(props.card));
+
+// A batch says how many it deletes, so the label follows the ticked items.
 const approveLabel = computed(() => {
-  const verb = approvalVerb(props.card);
-  if (!props.card.destructive)
-    return verb && verb !== "delete"
-      ? approvalVerbText(t, shown.value)
-      : t("assistant.approval.approve");
-  if (props.card.kind !== "delete") return plainHeading.value;
-  const noun = t(`assistant.entity.${entity.value}`, count.value);
-  return t("assistant.approval.approveDelete", { count: count.value, entity: noun });
+  const verb = approveVerb.value;
+  if (verb === "delete" && (planned.value || count.value !== 1)) {
+    const noun = t(`assistant.entity.${entity.value}`, count.value);
+    return t("assistant.approval.approveDelete", { count: count.value, entity: noun });
+  }
+  if (verb) return approvalVerbText(t, shown.value);
+  return props.card.destructive ? plainHeading.value : t("assistant.approval.approve");
 });
 
 const narrowedNote = computed(() =>
@@ -691,6 +763,17 @@ function dashboardName(id: string): string | null {
     .flat()
     .find((dashboard) => dashboard?.dashboardId === id);
   return found?.title?.trim() || null;
+}
+
+function readDetailsPref(): boolean {
+  const key = store?.state?.userOrgKey;
+  return !!key && readApprovalDetailsOpen(key);
+}
+
+function toggleDetails(): void {
+  detailsOpen.value = !detailsOpen.value;
+  const key = store?.state?.userOrgKey;
+  if (key) writeApprovalDetailsOpen(key, detailsOpen.value);
 }
 
 function initialLeft(): number {
