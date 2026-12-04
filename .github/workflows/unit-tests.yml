@@ -142,6 +142,19 @@ jobs:
       - name: Check code formatting
         run: cargo fmt --all -- --check
 
+      - name: TLS provider guard
+        run: |
+          set -euo pipefail
+          if git grep -nE 'ring::default_provider|crypto::ring::' -- src; then
+            echo "::error::code selects the ring TLS provider; use aws-lc-rs"
+            exit 1
+          fi
+          tree=$(cargo tree -e features -i sqlx-core)
+          if grep -n '_tls-rustls-ring' <<<"$tree"; then
+            echo "::error::sqlx enables a ring TLS feature; use tls-rustls-aws-lc-rs"
+            exit 1
+          fi
+
       - name: Run clippy
         run: cargo --config net.git-fetch-with-cli=true clippy --workspace --all-targets -- -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::excessive_nesting -D warnings
 
