@@ -7999,6 +7999,7 @@ dependencies = [
  "utoipa-swagger-ui",
  "wal",
  "web",
+ "webpki-root-certs",
  "webpki-roots 1.0.11",
  "zip 9.1.3",
  "zstd 0.13.3",

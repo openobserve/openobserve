@@ -615,19 +615,25 @@ pub fn enable_tracing() -> Result<opentelemetry_sdk::trace::SdkTracerProvider, a
     Ok(tracer)
 }
 
-/// Client for the OTLP HTTP exporters; extra trusted roots come from the PEM bundle.
+/// Client for the OTLP HTTP exporters; trusts the webpki roots plus the PEM bundle.
 fn otlp_http_client(skip_verify: bool, ca_bundle_path: &str) -> anyhow::Result<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
+    let bundle = read_ca_bundle(ca_bundle_path)?;
+    let mut roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .map(|cert| reqwest::Certificate::from_der(cert))
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(pem) = bundle {
+        roots.extend(reqwest::Certificate::from_pem_bundle(&pem)?);
+    }
+    // Only these roots, never the OS store, so hosts without one still start.
+    Ok(reqwest::Client::builder()
+        .tls_certs_only(roots)
         .danger_accept_invalid_certs(skip_verify)
         .timeout(Duration::from_secs(10))
         .connect_timeout(Duration::from_secs(5))
         .pool_idle_timeout(Duration::from_secs(60))
-        .pool_max_idle_per_host(10);
-    if !ca_bundle_path.is_empty() {
-        let certs = reqwest::Certificate::from_pem_bundle(&read_ca_bundle(ca_bundle_path)?)?;
-        builder = builder.tls_certs_merge(certs);
-    }
-    Ok(builder.build()?)
+        .pool_max_idle_per_host(10)
+        .build()?)
 }
 
 /// Lazy channel for the OTLP gRPC exporters; TLS applies only to `https` endpoints.
@@ -636,6 +642,7 @@ fn otlp_grpc_channel(
     skip_verify: bool,
     ca_bundle_path: &str,
 ) -> anyhow::Result<Channel> {
+    let bundle = read_ca_bundle(ca_bundle_path)?;
     // A custom channel bypasses the exporter's own timeout, so its 10s default is set here.
     let mut channel = Endpoint::from_shared(endpoint.to_string())?.timeout(Duration::from_secs(10));
     if channel.uri().scheme_str() == Some("https") {
@@ -647,8 +654,8 @@ fn otlp_grpc_channel(
         } else {
             // Webpki roots rather than the OS store, so hosts without one still start.
             let mut tls = ClientTlsConfig::new().with_webpki_roots();
-            if !ca_bundle_path.is_empty() {
-                tls = tls.ca_certificate(Certificate::from_pem(read_ca_bundle(ca_bundle_path)?));
+            if let Some(pem) = bundle {
+                tls = tls.ca_certificate(Certificate::from_pem(pem));
             }
             channel.tls_config(tls)?
         };
@@ -656,7 +663,12 @@ fn otlp_grpc_channel(
     Ok(channel.connect_lazy())
 }
 
-fn read_ca_bundle(path: &str) -> anyhow::Result<Vec<u8>> {
+/// The bundle's PEM, or `None` when no path is set; read before any skip so a bad path always
+/// fails.
+fn read_ca_bundle(path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+    if path.is_empty() {
+        return Ok(None);
+    }
     let pem = std::fs::read(path)
         .map_err(|e| anyhow::anyhow!("Failed to read ZO_TRACING_TLS_CA_BUNDLE_PATH {path}: {e}"))?;
     let certs = CertificateDer::pem_slice_iter(&pem)
@@ -665,21 +677,21 @@ fn read_ca_bundle(path: &str) -> anyhow::Result<Vec<u8>> {
     if certs.is_empty() {
         anyhow::bail!("ZO_TRACING_TLS_CA_BUNDLE_PATH {path} holds no PEM certificate");
     }
-    Ok(pem)
+    Ok(Some(pem))
 }
 
 fn log_otlp_tls_mode(skip_verify: bool, ca_bundle_path: &str) {
     if skip_verify {
         log::warn!(
-            "ZO_TRACING_TLS_SKIP_VERIFY is on; OTLP trace exporters skip certificate checks"
+            "ZO_TRACING_TLS_SKIP_VERIFY is on; OTLP trace export over https skips certificate checks"
         );
     } else if ca_bundle_path.is_empty() {
         log::info!(
-            "OTLP trace exporters verify server certificates; set ZO_TRACING_TLS_CA_BUNDLE_PATH to trust a private CA"
+            "OTLP trace export over https verifies server certificates; set ZO_TRACING_TLS_CA_BUNDLE_PATH to trust a private CA"
         );
     } else {
         log::info!(
-            "OTLP trace exporters verify server certificates and also trust {ca_bundle_path}"
+            "OTLP trace export over https verifies server certificates and also trusts {ca_bundle_path}"
         );
     }
 }
@@ -713,7 +725,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
-            for tcp in listener.incoming().flatten() {
+            for tcp in listener.incoming().take(3).flatten() {
                 let conn = rustls::ServerConnection::new(server_cfg.clone()).unwrap();
                 let mut tls = rustls::StreamOwned::new(conn, tcp);
                 if tls.read(&mut [0u8; 1024]).is_ok() {
@@ -764,12 +776,7 @@ mod tests {
             ("https://127.0.0.1:4317", false, "", true),
             ("https://127.0.0.1:4317", true, "", true),
             ("https://127.0.0.1:4317", false, bundle, true),
-            (
-                "https://127.0.0.1:4317",
-                false,
-                "/nonexistent/ca.pem",
-                false,
-            ),
+            ("https://127.0.0.1:4317", true, "/nonexistent/ca.pem", false),
             ("http://127.0.0.1:4317", false, "", true),
         ] {
             let res = otlp_grpc_channel(endpoint, skip_verify, ca_bundle_path);
