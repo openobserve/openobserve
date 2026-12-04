@@ -96,7 +96,7 @@ pub struct TriggerReportResponse {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create a scheduled report", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a scheduled report", "category": "dashboards"}))
     )
 )]
 pub async fn create_report(
@@ -159,7 +159,7 @@ pub async fn create_report(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update a report", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update a report", "category": "dashboards"}))
     )
 )]
 pub async fn update_report(
@@ -214,6 +214,8 @@ pub async fn update_report(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all reports",
             "category": "dashboards",
             "summary_fields": ["name", "description", "enabled", "folder_name"]
@@ -322,7 +324,7 @@ pub async fn list_reports(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get report details", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get report details", "category": "dashboards"}))
     )
 )]
 pub async fn get_report(Path((org_id, name)): Path<(String, String)>) -> Response {
@@ -358,7 +360,7 @@ pub async fn get_report(Path((org_id, name)): Path<(String, String)>) -> Respons
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a report", "category": "dashboards", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a report", "category": "dashboards", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_report(Path((org_id, name)): Path<(String, String)>) -> Response {
@@ -478,7 +480,7 @@ pub async fn delete_report_bulk(
         (status = 500, description = "Failure",  content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "update"}))
     )
 )]
@@ -592,7 +594,7 @@ pub async fn trigger_report(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn create_report_v2(
@@ -646,7 +648,7 @@ pub async fn create_report_v2(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn list_reports_v2(
@@ -740,7 +742,7 @@ pub async fn list_reports_v2(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn get_report_v2(Path((org_id, report_id)): Path<(String, String)>) -> Response {
@@ -789,7 +791,7 @@ pub async fn get_report_v2(Path((org_id, report_id)): Path<(String, String)>) ->
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn update_report_v2(
@@ -865,7 +867,7 @@ pub async fn update_report_v2(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true}))
     )
 )]
 pub async fn delete_report_v2(Path((org_id, report_id)): Path<(String, String)>) -> Response {
@@ -967,7 +969,7 @@ pub async fn delete_report_bulk_v2(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn enable_report_v2(
@@ -1069,7 +1071,7 @@ pub async fn trigger_report_v2(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn move_reports(

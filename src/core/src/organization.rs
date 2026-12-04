@@ -1816,6 +1816,9 @@ pub async fn ensure_sys_rca_agent(org_id: &str) -> Result<(), anyhow::Error> {
                         .await
                         .is_ok_and(|user| user.email != email)
                     {
+                        let now = config::utils::time::now_micros();
+                        // fail closed: the row stays until its user-wide MCP cut-off is written
+                        db::mcp_policy::revoke_user_everywhere(&email, now).await?;
                         db::user::delete(&email).await?.notified?;
                     }
                     create_service_account_if_not_exists(&email).await?;

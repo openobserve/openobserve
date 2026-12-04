@@ -227,6 +227,14 @@ async fn run() -> Result<(), anyhow::Error> {
                 panic!("common infra init failed: {e}");
             }
 
+            #[cfg(feature = "enterprise")]
+            if o2_enterprise::enterprise::common::config::get_config()
+                .mcp_oauth
+                .enabled
+            {
+                tokio::spawn(openobserve_core::mcp_oauth::keys::preload());
+            }
+
             // Initialize MCP tools from the OpenAPI spec for all editions.
             // Deriving the registry materialises the whole OpenAPI spec plus a
             // tool (with its JSON schema) per operation, all retained for the

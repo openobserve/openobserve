@@ -74,11 +74,11 @@ const { locked: mcpLocked, lockedReason: mcpLockedReason } = useLicenseLock("mcp
 
 const endpoint = computed(() => `${props.subs.url}/api/${props.subs.org}/mcp`);
 
-// OAuth discovery 404s on OSS builds and whenever SSO (Dex) is off, so it needs both.
+// OAuth discovery 404s on OSS builds and unless O2's own MCP OAuth server or SSO (Dex) is on.
 const oauthAvailable = computed(
   () =>
     (config.isEnterprise == "true" || config.isCloud == "true") &&
-    !!store.state.zoConfig?.sso_enabled,
+    (!!store.state.zoConfig?.mcp_oauth_enabled || !!store.state.zoConfig?.sso_enabled),
 );
 
 // "oauth" (default, recommended where available) | "token".

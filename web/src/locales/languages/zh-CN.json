@@ -26717,7 +26717,10 @@
     "aiMonitoring": "AI 监控",
     "slackLink": "关联 Slack 账户",
     "slackLinkCallback": "正在关联 Slack 账户",
-    "slackConnectCallback": "正在使用 Slack 登录"
+    "slackConnectCallback": "正在使用 Slack 登录",
+    "mcpOAuthConsent": "连接应用",
+    "mcpOAuthError": "连接应用",
+    "connectedApps": "已连接的应用"
   },
   "sqlEditor": {
     "completion": {
@@ -39759,6 +39762,143 @@
       "rotateHint": "此令牌创建于 Agent 令牌变为仅管理员可用之前。请在 Agent 令牌中轮换它，并在 Agent 上安装新令牌。",
       "rotateBanner": "{count} 个 Agent 令牌创建于 Agent 令牌变为仅管理员可用之前。开启密钥后，使用该令牌的 Agent 将无法运行使用密钥或只写凭据的检查。请轮换该令牌并更新其 Agent。 | {count} 个 Agent 令牌创建于 Agent 令牌变为仅管理员可用之前。开启密钥后，使用这些令牌的 Agent 将无法运行使用密钥或只写凭据的检查。请轮换每个令牌并更新其 Agent。",
       "viewFailed": "无法显示令牌"
+    }
+  },
+  "mcpOAuth": {
+    "app": {
+      "unverifiedLocal": "此计算机上未经验证的应用",
+      "unverified": "未经验证的应用",
+      "callsItself": "自称为 {name}",
+      "callsItselfAfterDot": "· 自称为 {name}"
+    },
+    "consent": {
+      "pageTitle": "连接应用",
+      "wantsToConnect": "想要连接到 {org}",
+      "signedInAs": "已登录为 {email}",
+      "accessLabel": "访问权限",
+      "accessReadLabel": "只读",
+      "accessReadHint": "它可以搜索和读取，但绝不能更改任何内容",
+      "accessRoleLabel": "您的角色所允许的权限",
+      "accessRoleHint": "它还可以进行您的角色在 {org} 中允许的更改",
+      "accessRoleReadOnly": "只读（您的角色）",
+      "lastsLabel": "有效期",
+      "lasts": "直到您撤销，或 90 天未使用",
+      "returnsToLabel": "返回至",
+      "redirectLoopback": "将结果发送到这台计算机上的应用。切勿将其打开的地址粘贴到聊天、电子邮件或网站中。",
+      "redirectHosted": "这会将您的组织连接到发起此请求的 {client} 账户。仅在您于此处发起请求时才继续。",
+      "sharedGrant": "在其他设备上再次登录会将其添加到此连接中。",
+      "remoteMachine": "另一台机器",
+      "remoteMachineHint": "在其他计算机上完成登录。",
+      "remoteMachineWarning": "仅当您自己从 SSH 会话或 Codespace 发起登录时才选择此项。您将地址发送给的任何人都将获得访问权限。",
+      "remoteMachineSeen": "上次，此应用是在另一台机器上完成登录的。如果您处于 SSH 会话或 Codespace 中，请选择“另一台机器”。",
+      "allow": "允许",
+      "pickOrgTitle": "选择组织",
+      "orgSearch": "搜索组织",
+      "noOrgMatch": "没有与您的搜索匹配的组织。",
+      "continue": "继续",
+      "framed": "此页面无法在其他网站中打开。",
+      "loading": "正在加载此请求…"
+    },
+    "continue": {
+      "as": "以 {email} 身份继续",
+      "switchAccount": "不是您？切换账户",
+      "changeAccess": "更改"
+    },
+    "error": {
+      "client": "此应用未注册。",
+      "redirect": "不允许使用此应用的返回地址。",
+      "request": "此请求无效。请从您的应用重新开始。",
+      "expired": "此请求已过期。请从您的应用重新开始。",
+      "session": "您使用了其他账户登录。请从您的应用重新开始。",
+      "notAllowedLocal": "您的组织已关闭用户计算机上的应用。",
+      "notAllowedWeb": "您的组织已关闭 Web 应用。",
+      "notAllowedBlocked": "此应用在此服务器上已被阻止。",
+      "noMcpAccess": "您在此组织中没有 MCP 访问权限。请联系管理员为您授予访问权限。",
+      "notAllowed": "您无法将应用连接到此组织。",
+      "accountNotAllowed": "此账户无法连接应用。请使用您自己的账户登录。",
+      "accessChanged": "您对此组织的访问权限最近发生了变化。请在 {count} 分钟后重试。 | 您对此组织的访问权限最近发生了变化。请在 {count} 分钟后重试。",
+      "httpsRequired": "连接应用需要安全（https）地址。",
+      "unknown": "此请求出现了问题。请从您的应用重新开始。",
+      "tooMany": "请求过多。请稍等一分钟后重试。",
+      "unavailable": "目前无法连接应用。请稍后重试。",
+      "unreadable": "无法读取此应用的注册信息。请从您的应用重新开始。"
+    },
+    "appClass": {
+      "local": "在电脑上",
+      "web": "Web 应用"
+    },
+    "access": {
+      "read": "只读",
+      "role": "您的角色"
+    },
+    "makeReadOnly": "设为只读",
+    "makeReadOnlyFailed": "无法将 {app} 的连接设为只读。请重试。",
+    "columns": {
+      "app": "应用",
+      "type": "类型",
+      "connected": "已连接",
+      "lastUsed": "上次使用",
+      "access": "访问权限",
+      "person": "人员"
+    },
+    "never": "从未",
+    "revoke": "撤销",
+    "tryAgain": "重试",
+    "switchAccount": "切换账户",
+    "loadMore": "加载更多",
+    "loadFailed": "无法加载已连接的应用。",
+    "revokeFailed": "无法撤销 {app} 的连接。请重试。",
+    "revokeAll": "撤销所有连接",
+    "revokeAllOk": "全部撤销",
+    "revokeAllConfirm": "要撤销 {org} 中的所有 MCP 连接吗？用户需要重新连接其应用才能继续使用。此操作适用于所有区域。",
+    "revokeAllHint": "终止 {org} 中所有区域的所有 MCP 连接。",
+    "revokeAllFailed": "无法撤销这些连接。请重试。",
+    "myApps": {
+      "menuItem": "已连接的应用",
+      "title": "已连接的应用",
+      "subtitle": "您连接到 {org} 的应用",
+      "emptyTitle": "没有已连接的应用",
+      "emptyDetail": "您通过 MCP 连接到 {org} 的应用会显示在这里。",
+      "confirmTitle": "撤销连接",
+      "confirmMessage": "要撤销 {app} 与 {org} 的连接吗？该应用将停止工作，直到您重新连接它。",
+      "alreadyGone": "该连接已不存在。它已被撤销或已过期。",
+      "notHere": "此连接不在 {org} 中。请在顶部切换组织以查找，或者它已被撤销。",
+      "lookupFailed": "无法根据您的电子邮件查找该连接。"
+    },
+    "regionNote": "显示在 {region} 中建立的连接。在 {others} 中建立的连接会在那里列出。",
+    "otherRegions": "{count} 个其他区域",
+    "otherRegionsLabel": "其他区域",
+    "admin": {
+      "tabSetup": "配置",
+      "tabConnected": "已连接的应用",
+      "tabPolicy": "策略",
+      "search": "搜索人员或应用",
+      "connections": "{count} 个连接 | {count} 个连接",
+      "showMore": "再显示 {count} 个",
+      "rowRevokePerson": "撤销 {person} 的所有连接",
+      "confirmOneTitle": "撤销连接",
+      "confirmOne": "要撤销 {person} 的 {app} 连接吗？",
+      "confirmPerson": "要撤销 {person} 在 {org} 中建立的所有 MCP 连接吗？此操作适用于所有区域。",
+      "revokePersonFailed": "无法撤销 {person} 的连接。请重试。",
+      "showingFirst": "显示前 {count} 个连接",
+      "emptyTitle": "还没有已连接的应用",
+      "emptyDetail": "当有人将 MCP 应用连接到 {org} 后，它会显示在这里。",
+      "forbiddenTitle": "您没有访问权限",
+      "forbiddenDetail": "请联系 {org} 的管理员，申请访问其 MCP 连接。"
+    },
+    "policy": {
+      "mcpAccess": "MCP 访问",
+      "mcpAccessOff": "关闭：此组织中所有 MCP 连接和访问令牌都将停止工作。",
+      "mcpAccessIsOff": "此组织已关闭 MCP。",
+      "localApps": "用户电脑上的应用",
+      "localAppsOff": "关闭：运行在用户电脑上的应用（例如编码代理）将无法连接。",
+      "localAppsIsOff": "此组织已关闭用户电脑上的应用。",
+      "webApps": "Web 应用",
+      "webAppsOff": "关闭：托管应用将无法连接。",
+      "webAppsIsOff": "此组织已关闭 Web 应用。",
+      "offTail": "如果再次开启，现有连接将会恢复。如需终止连接，请使用“撤销所有连接”。",
+      "toggleOnFailed": "无法开启 {switch}。请重试。",
+      "toggleOffFailed": "无法关闭 {switch}。请重试。"
     }
   }
 }
