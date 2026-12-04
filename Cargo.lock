@@ -8636,6 +8636,9 @@ dependencies = [
  "reqwest 0.13.4",
  "rustls",
  "rustls-native-certs",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
  "webpki-roots 1.0.11",
 ]
 

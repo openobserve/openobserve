@@ -2071,6 +2071,12 @@ pub struct Http {
     #[env_config(name = "ZO_HTTP_TLS_KEY_PATH", default = "")]
     pub tls_key_path: String,
     #[env_config(
+        name = "ZO_HTTP_TLS_CERT_DOMAIN",
+        default = "",
+        help = "Optional name internal HTTP clients verify peer certificates against instead of the peer address. Leave empty to verify the address."
+    )]
+    pub tls_cert_domain: String,
+    #[env_config(
         name = "ZO_HTTP_TLS_ROOT_CERTIFICATES",
         parse,
         default = "webpki",

@@ -15,13 +15,139 @@
 
 //! TLS configuration and certificate utilities.
 
-use std::{io::BufReader, sync::Arc};
+use std::{
+    io::BufReader,
+    sync::{Arc, Once},
+};
 
 use itertools::Itertools;
 use rustls::{
-    crypto::{CryptoProvider, aws_lc_rs},
-    pki_types::{CertificateDer, pem::PemObject},
+    DigitallySignedStruct, RootCertStore, SignatureScheme,
+    client::{
+        WebPkiServerVerifier,
+        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+    },
+    crypto::{CryptoProvider, aws_lc_rs, verify_tls12_signature, verify_tls13_signature},
+    pki_types::{CertificateDer, ServerName, UnixTime, pem::PemObject},
 };
+
+static SKIP_VERIFY_WARNING: Once = Once::new();
+
+/// TLS settings shared by the node's internal HTTP clients (router proxy, heartbeat).
+#[derive(Debug, Clone)]
+pub struct InternalTls {
+    pub enabled: bool,
+    pub skip_verify: bool,
+    pub cert_domain: String,
+    pub roots: config::TlsRootCertificates,
+    pub cert_path: String,
+    pub post_quantum: bool,
+}
+
+impl InternalTls {
+    pub fn from_config(cfg: &config::Config) -> Self {
+        Self {
+            enabled: cfg.http.tls_enabled,
+            skip_verify: cfg.http.tls_skip_verify,
+            cert_domain: cfg.http.tls_cert_domain.clone(),
+            roots: cfg.http.tls_root_certificates,
+            cert_path: cfg.http.tls_cert_path.clone(),
+            post_quantum: cfg.common.tls_post_quantum_enabled,
+        }
+    }
+}
+
+/// Accepts any certificate chain and name, but still checks handshake signatures.
+#[derive(Debug)]
+struct AcceptAnyCert(Arc<CryptoProvider>);
+
+impl ServerCertVerifier for AcceptAnyCert {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// Full webpki validation against a fixed name instead of the dialled host.
+#[derive(Debug)]
+struct FixedNameVerifier {
+    inner: Arc<WebPkiServerVerifier>,
+    name: ServerName<'static>,
+}
+
+impl ServerCertVerifier for FixedNameVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        self.inner
+            .verify_server_cert(end_entity, intermediates, &self.name, ocsp_response, now)
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.inner.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.inner.supported_verify_schemes()
+    }
+}
 
 /// Builds the aws-lc-rs provider; `post_quantum = false` drops the hybrid group.
 pub fn crypto_provider(post_quantum: bool) -> Arc<CryptoProvider> {
@@ -60,11 +186,65 @@ pub fn install_default_provider(post_quantum: bool) -> anyhow::Result<()> {
     }
 }
 
-pub fn client_tls_config() -> Result<rustls::ClientConfig, anyhow::Error> {
+pub fn client_tls_config(tls: &InternalTls) -> anyhow::Result<rustls::ClientConfig> {
+    let provider = crypto_provider(tls.post_quantum);
+    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()?;
+    let mut config = if tls.skip_verify {
+        SKIP_VERIFY_WARNING.call_once(|| {
+            log::warn!(
+                "ZO_HTTP_TLS_SKIP_VERIFY is on; internal HTTP clients skip certificate checks"
+            );
+        });
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AcceptAnyCert(provider)))
+            .with_no_client_auth()
+    } else if !tls.cert_domain.is_empty() {
+        let name = ServerName::try_from(tls.cert_domain.clone()).map_err(|e| {
+            anyhow::anyhow!("Invalid ZO_HTTP_TLS_CERT_DOMAIN {}: {}", tls.cert_domain, e)
+        })?;
+        let inner =
+            WebPkiServerVerifier::builder_with_provider(Arc::new(root_store(tls)?), provider)
+                .build()?;
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(FixedNameVerifier { inner, name }))
+            .with_no_client_auth()
+    } else {
+        builder
+            .with_root_certificates(root_store(tls)?)
+            .with_no_client_auth()
+    };
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(config)
+}
+
+/// Applies the internal TLS settings only; timeouts, pools and redirects stay with the caller.
+pub fn apply_internal_tls(
+    builder: reqwest::ClientBuilder,
+    tls: &InternalTls,
+) -> anyhow::Result<reqwest::ClientBuilder> {
+    if !tls.enabled {
+        return Ok(builder);
+    }
+    Ok(builder.use_preconfigured_tls(client_tls_config(tls)?))
+}
+
+pub fn reqwest_client_tls_config() -> Result<reqwest::Client, anyhow::Error> {
     let cfg = config::get_config();
-    let cert_store = match cfg.http.tls_root_certificates {
+    let client_builder = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(cfg.route.timeout))
+        .pool_max_idle_per_host(cfg.route.max_connections)
+        .redirect(reqwest::redirect::Policy::none());
+    let client_builder = apply_internal_tls(client_builder, &InternalTls::from_config(&cfg))?;
+    Ok(client_builder.build()?)
+}
+
+fn root_store(tls: &InternalTls) -> anyhow::Result<RootCertStore> {
+    let mut cert_store = RootCertStore::empty();
+    match tls.roots {
         config::TlsRootCertificates::Native => {
-            let mut cert_store = rustls::RootCertStore::empty();
             let native_certs = rustls_native_certs::load_native_certs();
             for cert in native_certs.certs {
                 cert_store.add(cert)?;
@@ -72,61 +252,56 @@ pub fn client_tls_config() -> Result<rustls::ClientConfig, anyhow::Error> {
             if let Some(err) = native_certs.errors.first() {
                 log::warn!("Failed to load some native certificates: {}", err);
             }
-            cert_store
         }
         config::TlsRootCertificates::Webpki => {
-            let mut cert_store = rustls::RootCertStore::empty();
             cert_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            if !cfg.http.tls_cert_path.is_empty() {
-                let cert_file = &mut BufReader::new(
-                    std::fs::File::open(&cfg.http.tls_cert_path).map_err(|e| {
+            if !tls.cert_path.is_empty() {
+                let cert_file =
+                    &mut BufReader::new(std::fs::File::open(&tls.cert_path).map_err(|e| {
                         anyhow::anyhow!(
                             "Failed to open TLS certificate file {}: {}",
-                            cfg.http.tls_cert_path,
+                            tls.cert_path,
                             e
                         )
-                    })?,
-                );
+                    })?);
                 let cert_chain = CertificateDer::pem_reader_iter(cert_file);
                 cert_store.add_parsable_certificates(cert_chain.try_collect::<_, Vec<_>, _>()?);
             }
-            cert_store
         }
-    };
-
-    let mut config = rustls::ClientConfig::builder()
-        .with_root_certificates(cert_store)
-        .with_no_client_auth();
-
-    let protos = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    config.alpn_protocols = protos;
-
-    Ok(config)
-}
-
-pub fn reqwest_client_tls_config() -> Result<reqwest::Client, anyhow::Error> {
-    let cfg = config::get_config();
-    let mut client_builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(cfg.route.timeout))
-        .pool_max_idle_per_host(cfg.route.max_connections)
-        .redirect(reqwest::redirect::Policy::none());
-
-    if cfg.http.tls_enabled {
-        let tls_config = client_tls_config()?;
-        client_builder = client_builder.use_preconfigured_tls(tls_config);
     }
-    if cfg.http.tls_skip_verify {
-        client_builder = client_builder.danger_accept_invalid_certs(true);
-    }
-
-    Ok(client_builder.build()?)
+    Ok(cert_store)
 }
 
 #[cfg(test)]
 mod tests {
     use rustls::{ClientConnection, NamedGroup, ServerConnection, pki_types::PrivateKeyDer};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
+
+    async fn serve(chain: Vec<CertificateDer<'static>>, key: PrivateKeyDer<'static>) -> u16 {
+        let server_cfg = rustls::ServerConfig::builder_with_provider(crypto_provider(true))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_cfg));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let Ok(mut tls) = acceptor.accept(tcp).await else {
+                    continue;
+                };
+                let _ = tls.read(&mut [0u8; 1024]).await;
+                let ok = b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+                let _ = tls.write_all(ok).await;
+                let _ = tls.shutdown().await;
+            }
+        });
+        port
+    }
 
     fn pump(from: &mut rustls::Connection, to: &mut rustls::Connection) {
         let mut buf = Vec::new();
@@ -169,7 +344,10 @@ mod tests {
                     .into();
             let mut server: rustls::Connection =
                 ServerConnection::new(Arc::new(server_cfg)).unwrap().into();
+            let mut rounds = 0;
             while client.is_handshaking() || server.is_handshaking() {
+                rounds += 1;
+                assert!(rounds <= 10, "handshake did not finish in 10 rounds");
                 pump(&mut client, &mut server);
                 pump(&mut server, &mut client);
             }
@@ -178,6 +356,62 @@ mod tests {
                 _ => unreachable!(),
             };
             assert_eq!(group.unwrap().name(), expected, "post_quantum={mode}");
+        }
+    }
+
+    #[tokio::test]
+    async fn internal_client_verification() {
+        let _ = CryptoProvider::install_default(crypto_provider(true).as_ref().clone());
+        let der = |k: &rcgen::KeyPair| PrivateKeyDer::try_from(k.serialize_der()).unwrap();
+        let unrelated = rcgen::generate_simple_self_signed(["node.internal".to_string()]).unwrap();
+        let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca =
+            rcgen::CertifiedIssuer::self_signed(ca_params, rcgen::KeyPair::generate().unwrap())
+                .unwrap();
+        let leaf_key = rcgen::KeyPair::generate().unwrap();
+        let leaf = rcgen::CertificateParams::new(vec!["node.internal".to_string()])
+            .unwrap()
+            .signed_by(&leaf_key, &ca)
+            .unwrap();
+        let ca_file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(ca_file.path(), ca.pem()).unwrap();
+        let ca_path = ca_file.path().to_str().unwrap();
+        let unrelated_port = serve(
+            vec![unrelated.cert.der().clone()],
+            der(&unrelated.signing_key),
+        )
+        .await;
+        let leaf_port = serve(vec![leaf.der().clone()], der(&leaf_key)).await;
+        for (row, (port, cert_path, skip_verify, cert_domain, accepted)) in [
+            (unrelated_port, "", false, "", false),
+            (unrelated_port, "", true, "", true),
+            (unrelated_port, "", false, "node.internal", false),
+            (leaf_port, ca_path, false, "", false),
+            (leaf_port, ca_path, true, "", true),
+            (leaf_port, ca_path, false, "node.internal", true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let tls = InternalTls {
+                enabled: true,
+                skip_verify,
+                cert_domain: cert_domain.to_string(),
+                roots: config::TlsRootCertificates::Webpki,
+                cert_path: cert_path.to_string(),
+                post_quantum: true,
+            };
+            let client = apply_internal_tls(reqwest::Client::builder().no_proxy(), &tls)
+                .unwrap()
+                .build()
+                .unwrap();
+            let res = client
+                .get(format!("https://127.0.0.1:{port}/healthz"))
+                .send()
+                .await;
+            let status = res.map(|r| r.status().as_u16()).ok();
+            assert_eq!(status, accepted.then_some(200), "row {row}");
         }
     }
 

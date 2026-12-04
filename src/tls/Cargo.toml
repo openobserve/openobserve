@@ -20,3 +20,6 @@ webpki-roots.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "net", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
