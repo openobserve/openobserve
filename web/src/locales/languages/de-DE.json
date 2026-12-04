@@ -4296,7 +4296,9 @@
       "body": "Wir haben einen 6-stelligen Code an {email} gesendet. Geben Sie ihn ein, um Ihre E-Mail-Adresse zu bestätigen und die Registrierung abzuschließen.",
       "footnote": "Keine E-Mail erhalten? Prüfen Sie Ihren Spam-Ordner oder senden Sie einen neuen Code.",
       "successTitle": "E-Mail-Adresse bestätigt",
-      "successBody": "Fahren Sie fort und melden Sie sich erneut an, um die Registrierung abzuschließen."
+      "successBody": "Fahren Sie fort und melden Sie sich erneut an, um die Registrierung abzuschließen.",
+      "pausedTitle": "Wir konnten Ihren Code nicht senden",
+      "pausedBody": "Wir konnten gerade keinen Registrierungscode an {email} senden. Melden Sie sich in einigen Minuten erneut an, um einen zu erhalten."
     },
     "openObserveLogoAlt": "OpenObserve Logo",
     "getStartedBannerMessage": "Probieren Sie OpenObserve noch heute für eine effizientere und leistungsfähigere Observability aus.",

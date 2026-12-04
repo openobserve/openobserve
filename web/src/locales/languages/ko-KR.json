@@ -4296,7 +4296,9 @@
       "body": "{email}로 6자리 코드를 보냈습니다. 코드를 입력하여 이메일을 확인하고 가입을 완료하세요.",
       "footnote": "이메일이 없으신가요? 스팸 폴더를 확인하거나 새 코드를 보내세요.",
       "successTitle": "이메일이 확인되었습니다",
-      "successBody": "계속해서 다시 한 번 로그인하여 가입을 완료하세요."
+      "successBody": "계속해서 다시 한 번 로그인하여 가입을 완료하세요.",
+      "pausedTitle": "인증 코드를 보내지 못했습니다",
+      "pausedBody": "{email}(으)로 가입 코드를 이메일로 보내지 못했습니다. 몇 분 후에 다시 로그인하여 코드를 받아 주세요."
     },
     "openObserveLogoAlt": "OpenObserve 로고",
     "getStartedBannerMessage": "더 효율적이고 성능이 뛰어난 옵저버빌리티를 위해 지금 OpenObserve를 사용해 보세요.",

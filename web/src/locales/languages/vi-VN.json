@@ -4296,7 +4296,9 @@
       "body": "Chúng tôi đã gửi mã 6 chữ số đến {email}. Nhập mã để xác nhận email và hoàn tất đăng ký.",
       "footnote": "Không nhận được email? Hãy kiểm tra thư mục spam, hoặc gửi mã mới.",
       "successTitle": "Đã xác nhận email",
-      "successBody": "Tiếp tục và đăng nhập lại một lần nữa để hoàn tất đăng ký."
+      "successBody": "Tiếp tục và đăng nhập lại một lần nữa để hoàn tất đăng ký.",
+      "pausedTitle": "Chúng tôi không thể gửi mã của bạn",
+      "pausedBody": "Hiện tại chúng tôi không thể gửi email mã đăng ký đến {email}. Vui lòng đăng nhập lại sau vài phút để nhận mã."
     },
     "openObserveLogoAlt": "Logo OpenObserve",
     "getStartedBannerMessage": "Dùng thử OpenObserve ngay hôm nay để có khả năng quan sát hiệu quả và hiệu suất cao hơn.",

@@ -118,7 +118,7 @@
               icon-left="search"
               class="max-md:hidden"
               :title="t('search_scheduler_job.explore')"
-              :disabled="row.status_code == 0 || row.status_code == 3"
+              :disabled="row.status_code !== 2"
               @click="fetchSearchResults(row)"
             />
             <ODropdown side="bottom" align="end">
@@ -163,7 +163,7 @@
               <ODropdownItem
                 icon-left="search"
                 class="md:hidden"
-                :disabled="row.status_code == 0 || row.status_code == 3"
+                :disabled="row.status_code !== 2"
                 data-test="search-scheduler-explore-btn-menu"
                 @select="fetchSearchResults(row)"
               >
@@ -207,7 +207,7 @@
                     variant="outline"
                     size="chip"
                     data-test="search-scheduler-go-to-logs-btn"
-                    :disabled="row.status_code == 0 || row.status_code == 3"
+                    :disabled="row.status_code !== 2"
                     @click.stop="fetchSearchResults(row)"
                     icon-left="search"
                   >

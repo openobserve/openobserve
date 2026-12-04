@@ -4296,7 +4296,9 @@
       "body": "我们已向 {email} 发送 6 位验证码。输入验证码以确认邮箱并完成注册。",
       "footnote": "未收到邮件？请检查垃圾邮件文件夹，或发送新验证码。",
       "successTitle": "邮箱已确认",
-      "successBody": "继续并再次登录以完成注册。"
+      "successBody": "继续并再次登录以完成注册。",
+      "pausedTitle": "无法发送您的验证码",
+      "pausedBody": "我们刚才无法将注册验证码发送至 {email}。请稍等几分钟后重新登录以获取验证码。"
     },
     "openObserveLogoAlt": "OpenObserve 徽标",
     "getStartedBannerMessage": "立即试用 OpenObserve，获得更高效、更高性能的可观测性。",

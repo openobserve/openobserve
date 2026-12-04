@@ -4296,7 +4296,9 @@
       "body": "Hemos enviado un código de 6 dígitos a {email}. Introdúcelo para confirmar tu correo y finalizar el registro.",
       "footnote": "¿No tienes correo? Revisa tu carpeta de spam o envía un código nuevo.",
       "successTitle": "Correo confirmado",
-      "successBody": "Continúa e inicia sesión una vez más para completar el registro."
+      "successBody": "Continúa e inicia sesión una vez más para completar el registro.",
+      "pausedTitle": "No hemos podido enviarte el código",
+      "pausedBody": "No hemos podido enviar por correo electrónico un código de registro a {email} ahora mismo. Vuelve a iniciar sesión dentro de unos minutos para obtener uno."
     },
     "openObserveLogoAlt": "Logo de OpenObserve",
     "getStartedBannerMessage": "Prueba OpenObserve hoy para una observabilidad más eficiente y de alto rendimiento.",
