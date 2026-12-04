@@ -226,6 +226,7 @@ search_service.workspace = true
 super_cluster_queue = { workspace = true, optional = true }
 usage_reporting.workspace = true
 openobserve-jobs.workspace = true
+openobserve-tls.workspace = true
 openobserve-mcp.workspace = true
 
 [dev-dependencies]
