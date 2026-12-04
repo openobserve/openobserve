@@ -36,12 +36,10 @@ const SUBQUERY = /\(\s*SELECT\b/i;
 /** The table right after a FROM: a quoted identifier (group 1, `""` escaped) or a bare name (group 2). */
 const FROM_TABLE = /\s*(?:"((?:[^"]|"")*)"|([^\s,;()]+))/;
 
-/**
- * The projection of a `SELECT ... FROM` pair. Applied globally, because a
- * multi-stream search is a UNION of one SELECT per stream and each needs the
- * field list; anything nested has already been excluded by [[SUBQUERY]].
- */
-const SELECT_FROM = /SELECT\s+.*?\s+FROM/i;
+/** Every top-level SELECT: a multi-stream search has one per stream, and nesting was excluded by [[SUBQUERY]]. */
+const SELECT_WORD = /\bSELECT\b/gi;
+
+const FROM_WORD = /\bFROM\b/iy;
 
 /**
  * Blank out string literals, line comments and block comments, replacing each
@@ -110,6 +108,22 @@ const maskLiteralsAndComments = (sql: string): string => {
 export const hasSubquery = (query: string): boolean =>
   SUBQUERY.test(maskLiteralsAndComments(query));
 
+// The FROM that closes a projection; one inside parentheses, as in extract(hour FROM ts), does not.
+const projectionEnd = (masked: string, at: number): number => {
+  let depth = 0;
+  for (let i = at; i < masked.length; i++) {
+    if (masked[i] === "(") {
+      depth++;
+    } else if (masked[i] === ")") {
+      depth--;
+    } else if (depth === 0) {
+      FROM_WORD.lastIndex = i;
+      if (FROM_WORD.test(masked)) return i;
+    }
+  }
+  return -1;
+};
+
 // Read from the original query: the mask blanks a quoted table name.
 const tableAfter = (query: string, at: number): string => {
   const table = new RegExp(FROM_TABLE.source, "y");
@@ -132,17 +146,17 @@ export const replaceSelectFieldList = (
 
   // Matched against the mask but spliced into the original, so a projection is
   // replaced with the real text around it left byte-for-byte intact.
-  const pattern = new RegExp(SELECT_FROM.source, "gi");
   let rewritten = "";
   let cursor = 0;
-  let match: RegExpExecArray | null = pattern.exec(masked);
-
-  while (match !== null) {
-    const end = match.index + match[0].length;
+  for (const select of masked.matchAll(SELECT_WORD)) {
+    const start = select.index ?? 0;
+    if (start < cursor) continue;
+    const from = projectionEnd(masked, start + select[0].length);
+    if (from < 0) continue;
+    const end = from + "FROM".length;
     const list = typeof fieldList === "string" ? fieldList : fieldList(tableAfter(query, end));
-    rewritten += query.slice(cursor, match.index) + `SELECT ${list} FROM`;
+    rewritten += query.slice(cursor, start) + `SELECT ${list} FROM`;
     cursor = end;
-    match = pattern.exec(masked);
   }
 
   return rewritten + query.slice(cursor);

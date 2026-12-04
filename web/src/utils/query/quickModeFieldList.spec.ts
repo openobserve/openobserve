@@ -114,6 +114,19 @@ limit 10`;
       );
     });
 
+    it.each([
+      ['SELECT extract(hour from _timestamp) AS h, count(*) FROM "foo" GROUP BY h'],
+      ["select substring(msg from 2) as s,\n  trim(leading 'a' from msg) from \"foo\""],
+    ])("passes over a FROM inside parentheses in %s", (sql) => {
+      const tables: string[] = [];
+      const out = replaceSelectFieldList(sql, (table) => {
+        tables.push(table);
+        return "x,y";
+      });
+      expect(out).toMatch(/^SELECT x,y FROM "foo"/);
+      expect(tables).toEqual(["foo"]);
+    });
+
     it("rewrites every stream of a multi-stream UNION", () => {
       // A multi-stream search is one SELECT per stream joined by UNION, so all
       // of them must take the field list — none of them is nested.
