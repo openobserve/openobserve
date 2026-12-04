@@ -27,7 +27,8 @@
       "logs-16952-stream-type.spec.js",
       "logs-16941-editor-field-list.spec.js",
       "logs-16976-include-visualize.spec.js",
-      "logs-16952-drilldown.spec.js"
+      "logs-16952-drilldown.spec.js",
+      "logs-query-placeholder-typewriter.spec.js"
     ],
     "disabled": []
   },
