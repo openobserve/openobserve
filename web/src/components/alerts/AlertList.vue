@@ -258,6 +258,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </template>
                     </OInput>
                   </div>
+                  <OSelect
+                    v-if="availableTags.length"
+                    v-model="tagFilter"
+                    multiple
+                    searchable
+                    :options="availableTags"
+                    :placeholder="t('alerts.tagFilter')"
+                    data-test="alert-list-tag-filter"
+                    class="min-w-0 md:w-52"
+                  />
                   <OStatStrip
                     :items="summaryStats"
                     :loading="loading"
@@ -1051,6 +1061,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       ((filterQuery = ''),
                       (searchQuery = ''),
                       (stateFilters = []),
+                      (tagFilter = []),
                       (levelFilter = null))
                   "
                 >
@@ -2205,6 +2216,9 @@ export default defineComponent({
     const levelFilter = ref<AlertLevelFilter | null>(
       parseQueryChoice(urlQuery.level, ALERT_LEVEL_FILTERS),
     );
+    // Client-side tag narrowing of the loaded scope (PT-6). Selecting several
+    // tags ANDs them, matching the server's `?tags=` semantics.
+    const tagFilter = ref<string[]>([]);
     const matchesStateFilter = (r: any, f: AlertStateKey): boolean => {
       if (f === "firing") return isFiringListRow(r);
       if (f === "error") return showRunOutcome(r) && isErrorOutcome(r.last_outcome);
@@ -2241,20 +2255,33 @@ export default defineComponent({
               leftFilterIds.value.has(String(r.alert_id)),
           )
         : rows;
-      return level ? byState.filter((r: any) => r.level === level) : byState;
+      const byLevel = level ? byState.filter((r: any) => r.level === level) : byState;
+      const tags = tagFilter.value;
+      return tags.length
+        ? byLevel.filter((r: any) => tags.every((tag) => (r.tags || []).includes(tag)))
+        : byLevel;
+    });
+    // Tag options offered by the filter: every tag present in the loaded scope.
+    const availableTags = computed<string[]>(() => {
+      const set = new Set<string>();
+      (filteredResults.value || []).forEach((r: any) =>
+        (r.tags || []).forEach((tag: string) => set.add(tag)),
+      );
+      return Array.from(set).sort();
     });
     // Only the state tiles emptied the table: the scope still holds alerts, so the copy names the tile, not a search.
     const stateFilterEmptied = computed(
       () =>
         stateFilters.value.length > 0 &&
-        !(filterQuery.value || searchQuery.value || levelFilter.value) &&
+        !(filterQuery.value || searchQuery.value || levelFilter.value || tagFilter.value.length) &&
         displayedAlerts.value.length === 0 &&
         (filteredResults.value?.length ?? 0) > 0,
     );
     // A tile over a folder with no alerts at all still reads as first run.
     const listFiltered = computed(
       () =>
-        !!(filterQuery.value || searchQuery.value || levelFilter.value) || stateFilterEmptied.value,
+        !!(filterQuery.value || searchQuery.value || levelFilter.value || tagFilter.value.length) ||
+        stateFilterEmptied.value,
     );
     // The live tiles read "—" while run state is unknown, so a table they emptied is a failure, not "nothing firing".
     const statusErrorEmpty = computed(
@@ -2670,6 +2697,7 @@ export default defineComponent({
         }
         searchQuery.value = "";
         filterQuery.value = "";
+        tagFilter.value = [];
         dropListLink();
       },
     );
@@ -3696,6 +3724,7 @@ export default defineComponent({
       stateFilters.value = [];
       levelFilter.value = null;
       filterQuery.value = "";
+      tagFilter.value = [];
       searchAcrossFolders.value = false;
       searchQuery.value = "";
       await getAlertsFn(store, folderId, "", true, "", true);
@@ -5097,6 +5126,8 @@ export default defineComponent({
       levelFilter,
       levelFilterLabel,
       clearLevelFilter,
+      tagFilter,
+      availableTags,
       displayedAlerts,
       leftFilterIds,
       onStatSelect,
