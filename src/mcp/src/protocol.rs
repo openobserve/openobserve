@@ -808,13 +808,14 @@ async fn execute_tool(
         return error_result(format!("Tool execution failed: {e}"));
     }
     let table = apply_search_defaults(&metadata.name, &mut arguments);
-    let client = signed_client(client, auth_token, org_id, metadata, &arguments);
 
     let before = match &ledger_plan {
         Some(plan) => plan.before(auth_token).await,
         None => None,
     };
 
+    // Signed only now, so the ledger pre-read does not age the marker toward its 30 s window.
+    let client = signed_client(client, auth_token, org_id, metadata, &arguments);
     let http_response = match client.execute_tool_call(metadata, &arguments).await {
         Ok(response) => response,
         Err(ToolCallError::Validation(e)) => {
@@ -1035,6 +1036,7 @@ mod tests {
     async fn loopback_request_line(dashboard_id: &str) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+        config::cache_stored_grpc_token("instance");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = url::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
         let server = tokio::spawn(async move {
@@ -1653,6 +1655,7 @@ mod tests {
     }
 
     async fn run(client: &rmcp_openapi::HttpClient, arguments: Value) -> ToolsCallResult {
+        config::cache_stored_grpc_token("instance");
         execute_tool(
             client,
             "acme",
@@ -1991,6 +1994,7 @@ mod tests {
         use config::meta::{agent_format::apply_output_format, search::Response};
 
         const HITS: &str = r#"{"took":1,"hits":[{"passcode":"huntertwo","msg":"ok"}],"total":1,"from":0,"size":10,"cached_ratio":0,"scan_size":0,"idx_scan_size":0,"scan_records":0}"#;
+        config::cache_stored_grpc_token("instance");
         let tool = operation("SearchSQL", "POST", "/api/{org_id}/_search");
         assert!(is_read_only(&tool));
         let query = json!({"sql": "SELECT * FROM t", "start_time": 1, "end_time": 2, "size": 10});
@@ -2068,6 +2072,73 @@ mod tests {
         assert!(assistant.data.unwrap_or_default().contains("huntertwo"));
     }
 
+    /// The header lines `execute_tool` sends for a call with `auth_token`, names lowercased.
+    async fn headers_sent_with(
+        auth_token: Option<&str>,
+    ) -> std::collections::HashMap<String, String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        config::cache_stored_grpc_token("instance");
+        let (listener, base) = loopback_listener().await;
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (mut request, mut chunk) = (Vec::new(), [0u8; 4096]);
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..n]);
+            }
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
+                .await;
+            String::from_utf8_lossy(&request).to_string()
+        });
+        let client = rmcp_openapi::HttpClient::new().with_base_url(base).unwrap();
+        let arguments = json!({"org_id": "acme", "dashboard_id": "d1"});
+        let result = execute_tool(
+            &client,
+            "acme",
+            &dashboard_tool(),
+            arguments,
+            &DetailLevel::Summary,
+            auth_token,
+            None,
+        )
+        .await;
+        assert_eq!(result.is_error, None, "{}", text_of(&result));
+        let request = server.await.unwrap();
+        request
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_string()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_tool_call_carries_a_marker_bound_to_the_callers_credential() {
+        let (path, now) = (
+            "acme/dashboards/d1",
+            config::utils::time::now_micros() / 1_000_000,
+        );
+        let auth = "Bearer caller-token";
+        let sent = headers_sent_with(Some(auth)).await;
+        assert_eq!(sent.get("authorization").map(String::as_str), Some(auth));
+        let marker = sent.get("x-o2-mcp").expect("a marker");
+        let verify = |cred| mcp_marker::verify(marker, "acme", "GET", path, cred, now);
+        assert_eq!(verify(auth).as_deref(), Some("GetDashboard"));
+        assert_eq!(verify("Bearer another-token"), None);
+
+        let sent = headers_sent_with(None).await;
+        assert!(!sent.contains_key("authorization"), "{sent:?}");
+        let marker = sent.get("x-o2-mcp").expect("a marker");
+        let verify = |cred| mcp_marker::verify(marker, "acme", "GET", path, cred, now);
+        assert_eq!(verify("").as_deref(), Some("GetDashboard"));
+        assert_eq!(verify(auth), None);
+    }
+
     #[test]
     fn apply_search_defaults_ignores_other_tools() {
         let mut args = json!({"request_body": {"query": {"sql": "SELECT 1"}}});
@@ -2078,6 +2149,7 @@ mod tests {
 
     #[tokio::test]
     async fn webhook_urls_and_bearer_tokens_never_reach_the_model() {
+        config::cache_stored_grpc_token("instance");
         let (hook, bearer) = (
             "https://hooks.slack.com/services/T0/B0/hookpath",
             "Bearer Zx81kQ",

@@ -191,9 +191,14 @@ describe("SsoCodeCheck", () => {
     expect(wrapper.emitted("continue")).toHaveLength(1);
   });
 
-  it("asks for the administrator, with no code boxes, while email is off", async () => {
-    const wrapper = mountPage("admin");
-    expect(wrapper.text()).toContain(t("login.ssoCode.askAdminTitle"));
+  it.each([
+    ["asks for the administrator", false, "login.ssoCode.askAdmin"],
+    ["tells a first sign-up to retry", true, "login.ssoSignUpCode.paused"],
+  ] as const)("%s, with no code boxes, while email is off", async (_name, signUp, set) => {
+    const wrapper = mountPage("admin", signUp);
+    expect(wrapper.text()).toContain(t(`${set}Title`));
+    expect(wrapper.text()).toContain(t(`${set}Body`, { email: "a•••e@acme.io" }));
+    expect(wrapper.text().includes(t("login.ssoCode.askAdminTitle"))).toBe(!signUp);
     expect(wrapper.find('[data-test="sso-code-input"]').exists()).toBe(false);
     await wrapper.find('[data-test="sso-ask-admin-back"]').trigger("click");
     expect(wrapper.emitted("back")).toHaveLength(1);
@@ -202,7 +207,8 @@ describe("SsoCodeCheck", () => {
   it("names no sign-in method and leaves no placeholder on any of its pages", async () => {
     verify.mockResolvedValue({ data: { status: "ok" } });
     const [code, signUp] = [mountPage(), mountPage("code", true)];
-    const pages = [code.text(), signUp.text(), mountPage("admin").text()];
+    const admin = [mountPage("admin").text(), mountPage("admin", true).text()];
+    const pages = [code.text(), signUp.text(), ...admin];
     await typeCode(code, "482913");
     pages.push(code.text());
     await typeCode(signUp, "482913");

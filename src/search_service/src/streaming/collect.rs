@@ -17,8 +17,8 @@
 //! into one `Response` (agent `mode: partition`). Same executor as the SSE endpoint —
 //! per-partition early termination and streaming-aggs caching included — only
 //! the transport differs: events are folded here instead of pushed to a
-//! client. Dropping the receiver stops the partition loop, so a cancelled
-//! request (client disconnect) does not keep scanning.
+//! client. Dropping the collecting future aborts the pipeline, so a cancelled
+//! request does not keep scanning its current partition.
 
 use config::meta::{
     search::{CAPPED_RESULTS_MSG, Request, Response, SearchEventType, StreamResponses},
@@ -32,6 +32,15 @@ use super::process_search_stream_request;
 /// Channel depth: the pipeline produces one `SearchResponse` + one `Progress`
 /// event per partition; the consumer only folds, so a small buffer suffices.
 const EVENT_CHANNEL_SIZE: usize = 100;
+
+/// Aborts the pipeline task when the collecting future is dropped mid-run.
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 /// Entry point for `agent_options.mode = partition`: run the partitioned
 /// streaming pipeline and return the folded single response.
@@ -114,7 +123,7 @@ async fn search_stream_collect(
 ) -> Result<Response, infra::errors::Error> {
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
 
-    tokio::spawn(process_search_stream_request(
+    let pipeline = tokio::spawn(process_search_stream_request(
         trace_id.to_string(),
         org_id.to_string(),
         user_id.to_string(),
@@ -132,6 +141,8 @@ async fn search_stream_collect(
         // A background job keeps its whole window; the _search handler already clamped its own.
         true, // skip_max_query_range
     ));
+    // the pipeline otherwise finds a dropped caller only when its current partition returns
+    let _abort = AbortOnDrop(pipeline.abort_handle());
 
     let mut merged: Option<Response> = None;
     while let Some(event) = rx.recv().await {
@@ -347,5 +358,13 @@ mod tests {
         assert_eq!(capped.size, 2);
         assert!(capped.is_partial);
         assert_eq!(capped.function_error, vec![CAPPED_RESULTS_MSG]);
+    }
+
+    #[tokio::test]
+    async fn dropping_the_collector_aborts_the_pipeline() {
+        let pipeline = tokio::spawn(std::future::pending::<()>());
+        let guard = AbortOnDrop(pipeline.abort_handle());
+        drop(guard);
+        assert!(pipeline.await.unwrap_err().is_cancelled());
     }
 }
