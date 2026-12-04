@@ -38248,6 +38248,7 @@
       "close": "Close {title}",
       "label": "Minimized chats",
       "toggle": "{count} minimized chat | {count} minimized chats",
+      "updated": "{time} ago",
       "heading": "Minimized chats ({count})"
     },
     "window": {
