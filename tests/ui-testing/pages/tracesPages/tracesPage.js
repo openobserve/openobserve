@@ -8,6 +8,7 @@ const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
 const { isCloudEnvironment } = require('../cloudPages/cloud-env.js');
 const { ingestTraces } = require('../../playwright-tests/utils/trace-ingestion.js');
+const { orgId } = require('../../playwright-tests/utils/traces-api.js');
 
 // Rate and Errors come from web/src/plugins/traces/metrics/metrics.json; Duration is the latency heatmap.
 const TRACES_METRICS_PANELS = ['Rate', 'Errors', 'Duration'];
@@ -4279,6 +4280,34 @@ export class TracesPage {
   // Starts a run without waiting, so a test can hold or watch the routed answer.
   async clickRunQuery() {
     await this.page.locator(this.refreshButton).click();
+  }
+
+  // A direct link skips the nav rail, whose hover flyout can cover the stream picker.
+  async openSpansTab(streamName, period = '15m') {
+    await this.page.goto(
+      `${process.env.ZO_BASE_URL}/web/traces?org_identifier=${orgId()}&stream=${encodeURIComponent(streamName)}&period=${period}&tab=spans`,
+    );
+    // A cold dev server can take longer than the 10 s toggle check to mount the page.
+    await expect(this.page.locator(this.queryEditor)).toBeVisible({ timeout: 30000 });
+    await this.expectSpansModeActive();
+    await expect(this.page.locator('[data-test="log-search-index-list-select-stream-trigger"]')).toHaveAttribute(
+      'data-test-selected-value',
+      streamName,
+      { timeout: 20000 },
+    );
+    this.sqlModeOn = false;
+  }
+
+  // A null range keeps the picker as it is.
+  async runSqlQuery(sql, range = '1h') {
+    if (!this.sqlModeOn) {
+      await this.toggleSqlModeFromToolbar();
+      await this.expectSqlMode(true);
+      this.sqlModeOn = true;
+    }
+    await this.setQueryEditorValue(sql);
+    if (range) await this.setTimeRange(range);
+    await this.clickRunQuery();
   }
 
   getDateTimeButton() {

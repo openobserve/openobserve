@@ -8104,6 +8104,40 @@ export class LogsPage {
         return sharedUrl;
     }
 
+    /** Opens `stream` in grid mode over the last 15 minutes, runs it and waits for the first page of rows. */
+    async runStreamInGrid(org, stream) {
+        await this.page.goto(
+            `${process.env.ZO_BASE_URL}/web/logs?org_identifier=${org}&stream=${stream}&stream_type=logs&period=15m&refresh=0` +
+            '&sql_mode=false&quick_mode=false&show_histogram=false',
+        );
+        await this.page.locator(`${this.queryEditor} .monaco-editor`).first().waitFor({ timeout: 60000 });
+        await this.page.locator(this.searchBarRefreshButton).click();
+        await expect(this.page.locator('[data-test="logs-search-result-logs-table"] [data-test="o2-table-row-0"]')).toBeAttached({ timeout: 60000 });
+        await expect(this.page.locator(`${this.resultsProgressBar} [role="progressbar"]`)).toHaveCount(0, { timeout: 60000 });
+    }
+
+    /** Replaces the query with `query`, runs it and waits for a 200 from `/patterns/extract`. */
+    async runPatternsQuery(query) {
+        const extracted = this.page.waitForResponse((r) => /patterns\/extract/.test(r.url()) && r.status() === 200, { timeout: 60000 });
+        await this.page.locator(`${this.queryEditor} .monaco-editor`).first().click();
+        await this.page.keyboard.press('ControlOrMeta+a');
+        await this.typeInQueryEditor(query);
+        await this.page.locator(this.searchBarRefreshButton).click();
+        await extracted;
+    }
+
+    /** Resolves a /short/<id> share link through the API and returns the long URL's query params. */
+    async sharedLinkParams(request, org, url) {
+        const match = /\/short\/([^/?#]+)/.exec(url);
+        if (!match) return this.parseUrlParams(url);
+        const response = await request.get(`${process.env.ZO_BASE_URL}/api/${org}/short/${match[1]}?type=ui`, {
+            headers: getAuthHeaders(),
+        });
+        expect(response.ok(), await response.text()).toBe(true);
+        // The API may answer with a path, so resolve it against the server.
+        return this.parseUrlParams(new URL(JSON.parse(await response.text()), process.env.ZO_BASE_URL).href);
+    }
+
     /**
      * Extract URL query parameters as an object
      * @param {string} url - The URL to parse
