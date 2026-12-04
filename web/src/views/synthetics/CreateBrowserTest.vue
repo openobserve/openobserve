@@ -36,7 +36,28 @@ import type {
   AgentSetup,
   BlockedReason,
   ReplayResponse,
+  BrowserScript,
+  SyntheticsScriptsInfo,
 } from "@/types/synthetics";
+import config from "@/aws-exports";
+import {
+  emptyScript,
+  isScriptCheck,
+  nextSignatureBaseline,
+  recordedBrowserLocations,
+  RUNTIME_PLAYWRIGHT_TEST,
+  scriptEligibleLocations,
+  signatureIsStale,
+  validateScriptForSave,
+  withoutStaleSignature,
+  type SignatureBaseline,
+} from "@/utils/synthetics/playwrightScript";
+import ScriptModeChoice, {
+  type CheckMode,
+} from "@/components/synthetics/script/ScriptModeChoice.vue";
+import ScriptEditorStep from "@/components/synthetics/script/ScriptEditorStep.vue";
+import ScriptVariablesPanel from "@/components/synthetics/script/ScriptVariablesPanel.vue";
+import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import useSyntheticsRecorder from "@/composables/useSyntheticsRecorder";
 import { journeyToWireSteps } from "@/utils/synthetics/mapRecordedStep";
 import { fetchChildJourney } from "@/utils/synthetics/fetchChildJourney";
@@ -69,6 +90,7 @@ import {
 import {
   browserMaxSteps,
   computeRunBudget,
+  computeScriptRunBudget,
   formatBudgetDuration,
   JOB_LEASE_MS,
 } from "@/utils/synthetics/runBudget";
@@ -221,7 +243,7 @@ const folderName = computed(() => {
   if (!fid || fid === "default") return "";
   return folders.value.find((f) => f.folderId === fid)?.name ?? "";
 });
-const { isMobile } = useBreakpoint();
+const { isMobile, isDesktop } = useBreakpoint();
 /** A phone has no room for the header's Used by button, so the count joins the subtitle. */
 const headerSubtitle = computed(() => {
   const count = referencedByCount.value;
@@ -262,12 +284,26 @@ const validationErrors = ref<Record<string, string>>({});
  * the lease the server holds for it. Recomputed live so the Configure step can
  * show the number before the author hits Save.
  */
+// The server's configured ceiling, so the form blocks only what the server would refuse.
+const leaseLimitMs = computed(() => {
+  const secs = scriptsInfo.value?.job_lease_max_secs;
+  return typeof secs === "number" && secs > 0 ? secs * 1000 : JOB_LEASE_MS;
+});
 const runBudget = computed(() =>
-  computeRunBudget({
-    combos: check.value.browserDevices?.length ?? 1,
-    retries: check.value.retries ?? 0,
-    waitBeforeRetrySecs: check.value.waitBeforeRetrySecs ?? 0,
-  }),
+  isScriptCheck(check.value)
+    ? computeScriptRunBudget({
+        combos: check.value.browserDevices?.length ?? 1,
+        retries: check.value.retries ?? 0,
+        waitBeforeRetrySecs: check.value.waitBeforeRetrySecs ?? 0,
+        journeyBudgetMs: check.value.browserConfigExtras?.journey_budget_ms,
+        leaseLimitMs: leaseLimitMs.value,
+      })
+    : computeRunBudget({
+        combos: check.value.browserDevices?.length ?? 1,
+        retries: check.value.retries ?? 0,
+        waitBeforeRetrySecs: check.value.waitBeforeRetrySecs ?? 0,
+        leaseLimitMs: leaseLimitMs.value,
+      }),
 );
 
 const gateSchema = computed(() => makeBrowserCheckGateSchema(t));
@@ -364,8 +400,12 @@ watch(incognitoAllowed, (val, old) => {
 });
 
 // Server-driven lists fetched once here and threaded down to CheckConfigure.
-const locations = ref<SyntheticsLocation[]>([]);
+/** Every enabled location; each mode filters it for what it can run. */
+const allLocations = ref<SyntheticsLocation[]>([]);
+const locations = computed(() => recordedBrowserLocations(allLocations.value));
 const locationsLoading = ref(false);
+/** The `scripts` block of GET /locations: server flag, Q1 permission, probe release. */
+const scriptsInfo = ref<SyntheticsScriptsInfo | null>(null);
 const browsers = ref<string[]>([]);
 const devices = ref<SyntheticsDevice[]>([]);
 const destinations = ref<string[]>([]);
@@ -420,7 +460,7 @@ const agentSetupLocationName = ref<string | null>(null);
 async function openAgentSetup(locationId?: string) {
   agentSetupLocationId.value = locationId ?? null;
   agentSetupLocationName.value = locationId
-    ? (locations.value.find((l) => l.id === locationId)?.label ?? null)
+    ? (allLocations.value.find((l) => l.id === locationId)?.label ?? null)
     : null;
   showAgentSetup.value = true;
   if (agentSetup.value) return;
@@ -437,20 +477,19 @@ async function fetchLocations() {
   try {
     const res = await syntheticsService.getLocations(orgIdForWrites.value);
     const data = res.data ?? {};
-    // Public browser locations (Lambda) plus private locations whose agents
-    // advertise `browser` (self-hosted browser agent). A protocol-only private
-    // location is excluded — it can't run browser checks.
-    locations.value = ((data.locations ?? []) as SyntheticsLocation[]).filter(
-      (l) => l.enabled !== false && (l.kind !== "private" || (l.types ?? []).includes("browser")),
+    allLocations.value = ((data.locations ?? []) as SyntheticsLocation[]).filter(
+      (l) => l.enabled !== false,
     );
+    scriptsInfo.value = (data.scripts ?? null) as SyntheticsScriptsInfo | null;
     browsers.value = (data.browsers ?? []) as string[];
     devices.value = (data.devices ?? []) as SyntheticsDevice[];
   } catch (err: any) {
     // A 403 means the endpoint isn't available on this build; fall back to
     // empty silently for those, and only surface real failures.
-    locations.value = [];
+    allLocations.value = [];
     browsers.value = [];
     devices.value = [];
+    scriptsInfo.value = null;
     if (err?.response?.status !== 403) {
       toast({ variant: "error", message: t("synthetics.locations.fetchFailed") });
     }
@@ -653,6 +692,103 @@ const check = ref<BrowserCheck>({
   variables: [],
 });
 
+// ── Playwright script mode ──────────────────────────────────────────────────
+/** The Cloud build has no script mode at all: the server refuses it there. */
+const isCloudBuild = config.isCloud === "true";
+const scriptsEnabled = computed(
+  () =>
+    !isCloudBuild &&
+    Boolean(store.state.zoConfig?.synthetics_scripts_enabled) &&
+    scriptsInfo.value?.enabled !== false,
+);
+const canAuthorScripts = computed(() => !!scriptsInfo.value?.can_author);
+/** The check's own script is the source of truth, so a draft or a load restores the mode. */
+const isScriptMode = computed(() => isScriptCheck(check.value));
+const checkMode = computed<CheckMode>({
+  get: () => (isScriptMode.value ? "script" : "record"),
+  set: (mode: CheckMode) => setCheckMode(mode),
+});
+/** A saved script check opens read-only for a user without the Q1 permission. */
+const scriptReadOnly = computed(
+  () => isScriptMode.value && (!canAuthorScripts.value || !scriptsEnabled.value),
+);
+const scriptRelease = computed(() => scriptsInfo.value?.runner_version ?? "");
+const scriptLocations = computed(() => scriptEligibleLocations(allLocations.value));
+const chosenScriptLocations = computed(() =>
+  scriptLocations.value.filter((l) => check.value.locations.includes(l.id)),
+);
+const scriptErrors = ref<{ filename?: string; source?: string; grep?: string }>({});
+const signatureBaseline = ref<SignatureBaseline | null>(null);
+watch(
+  () => check.value.script?.signature ?? null,
+  () => {
+    signatureBaseline.value = nextSignatureBaseline(signatureBaseline.value, check.value);
+  },
+  { immediate: true },
+);
+const signatureStale = computed(() => signatureIsStale(signatureBaseline.value, check.value));
+
+function setCheckMode(mode: CheckMode) {
+  if (props.editId) return;
+  const { script: _script, ...rest } = check.value;
+  const extras = { ...(check.value.browserConfigExtras ?? {}) };
+  if (mode === "script") {
+    check.value = {
+      ...rest,
+      journey: [],
+      script: check.value.script ?? emptyScript(),
+      browserConfigExtras: { ...extras, runtime: RUNTIME_PLAYWRIGHT_TEST },
+      // A trace can hold session cookies; a script check stores none unless asked.
+      capture: { ...(check.value.capture ?? { screenshot: "on-fail" }), trace: "off" },
+      // Public locations cannot run a script.
+      locations: check.value.locations.filter((id) =>
+        scriptLocations.value.some((l) => l.id === id),
+      ),
+    };
+  } else {
+    delete extras.runtime;
+    check.value = { ...rest, browserConfigExtras: extras };
+  }
+}
+
+function onScriptUpdate(script: BrowserScript) {
+  onConfigureUpdate({ ...check.value, script });
+  scriptErrors.value = {};
+}
+
+function onScriptEnvUpdate(env: string[]) {
+  if (!check.value.script) return;
+  onScriptUpdate({ ...check.value.script, env });
+}
+
+/** Every variable and secret name a script can pick, with its secret flag. */
+const scriptEnvOptions = computed(() => {
+  const out = new Map<string, boolean>();
+  for (const s of variableSuggestions.value ?? []) out.set(s.name.trim(), s.secret);
+  for (const v of check.value.variables ?? []) out.set(v.name.trim(), !!v.secure);
+  for (const v of check.value.secrets ?? []) out.set(v.name.trim(), true);
+  return [...out.entries()].map(([name, secret]) => ({ name, secret }));
+});
+
+/** "Add variable" swaps the script panel for the check variables form, prefilled. */
+const scriptPanelView = ref<"env" | "variables">("env");
+const checkVariablesPanelRef = ref<InstanceType<typeof CheckVariablesPanel> | null>(null);
+function onScriptAddVariable(name: string) {
+  scriptPanelView.value = "variables";
+  variablesPanelOpen.value = true;
+  nextTick(() => checkVariablesPanelRef.value?.openAdd(name));
+}
+function closeScriptVariablesForm() {
+  scriptPanelView.value = "env";
+}
+
+function continueWithScript() {
+  if (!validateGateUrl()) return;
+  commitGate();
+  autoRecord.value = false;
+  phase.value = "editor";
+}
+
 // A template refusal is about the stored pick; a new pick clears it.
 watch(
   () => check.value.template,
@@ -830,6 +966,8 @@ const hasUnsavedChanges = computed(() => {
 });
 
 function onConfigureUpdate(val: BrowserCheck) {
+  // A reader without Q1 sees a script check read-only; the server would refuse any change.
+  if (scriptReadOnly.value) return;
   check.value = val;
   isDirty.value = true;
 }
@@ -876,7 +1014,8 @@ const browserDraft = useEditorDraft<BrowserTestDraft>({
   base: () => serverCheck,
   // The base is the check alone, not the draft's wrapper, so the draft's own redaction cannot run on it.
   redactBase: (base) => redactCheckDraftSecrets(base as BrowserCheck).data,
-  hasChanges: () => hasUnsavedChanges.value,
+  // Read-only: nothing to keep, so the leave dialog never offers a Save the server refuses.
+  hasChanges: () => !scriptReadOnly.value && hasUnsavedChanges.value,
   save: saveFromLeaveDialog,
   redact: (data) => {
     const redacted = redactCheckDraftSecrets(data.check, "/check");
@@ -1073,6 +1212,38 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
     return false;
   }
   secretRefusal.value = null;
+  if (isScriptMode.value && check.value.script) {
+    const scriptIssues = validateScriptForSave(check.value.script, check.value.url);
+    if (scriptIssues.targetName) {
+      validationErrors.value = {
+        url: t("synthetics.script.target.notInEnv", { name: scriptIssues.targetName }),
+      };
+      currentStep.value = 2;
+      toast({ variant: "error", message: t("synthetics.validation.fixHighlightedFields") });
+      return false;
+    }
+    const messages = {
+      filename: scriptIssues.filename && t("synthetics.script.editor.filenameInvalid"),
+      source:
+        scriptIssues.source === "empty"
+          ? t("synthetics.script.editor.emptySource")
+          : scriptIssues.source === "tooLarge"
+            ? t("synthetics.script.editor.tooLarge")
+            : undefined,
+      grep: scriptIssues.grep && t("synthetics.script.grep.tooLong"),
+    };
+    scriptErrors.value = {
+      ...(messages.filename && { filename: messages.filename }),
+      ...(messages.source && { source: messages.source }),
+      ...(messages.grep && { grep: messages.grep }),
+    };
+    if (Object.keys(scriptErrors.value).length) {
+      currentStep.value = scriptErrors.value.grep && !scriptErrors.value.filename ? 2 : 1;
+      if (scriptErrors.value.source) currentStep.value = 1;
+      toast({ variant: "error", message: t("synthetics.validation.fixHighlightedFields") });
+      return false;
+    }
+  }
   const toValidate = {
     name: check.value.name,
     url: check.value.url,
@@ -1120,14 +1291,14 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
   if (runBudget.value.exceedsLease) {
     const message = t("synthetics.validation.runBudgetExceeded", {
       worstCase: formatBudgetDuration(runBudget.value.worstCaseMs),
-      limit: formatBudgetDuration(JOB_LEASE_MS),
+      limit: formatBudgetDuration(leaseLimitMs.value),
       combos: runBudget.value.combos,
       attempts: runBudget.value.attempts,
       perAttempt: formatBudgetDuration(runBudget.value.perAttemptMs),
     });
     validationErrors.value = {
       retries: t("synthetics.validation.runBudgetRetriesHint", {
-        limit: formatBudgetDuration(JOB_LEASE_MS),
+        limit: formatBudgetDuration(leaseLimitMs.value),
       }),
       browserDevices: message,
     };
@@ -1161,6 +1332,8 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
   const submittedTemplate = check.value.template ?? null;
   // The payload drops the template without a destination; read now, the user can edit during the save.
   const sentNullTemplate = !check.value.notifications?.destinations?.length;
+  // The agent refuses every run of a broken signature, so the check does not keep it.
+  check.value = withoutStaleSignature(check.value, signatureBaseline.value);
   try {
     const payload = {
       ...apiPayload.value,
@@ -2103,7 +2276,7 @@ function onClearResults() {
           :selected-ids="check.environments ?? []"
           :check-variables="check.variables ?? []"
           :globals="sharedGlobals"
-          :disabled="startControlsLocked"
+          :disabled="startControlsLocked || scriptReadOnly"
           @update:url="onConfigureUpdate({ ...check, url: $event })"
           @update:selected-ids="onConfigureUpdate({ ...check, environments: $event })"
         />
@@ -2130,6 +2303,14 @@ function onClearResults() {
         <p class="mb-4 pb-4">
           {{ t("synthetics.createBrowserTest.gateDescription") }}
         </p>
+
+        <ScriptModeChoice
+          v-if="!isCloudBuild"
+          v-model="checkMode"
+          :scripts-enabled="scriptsEnabled"
+          :can-author="canAuthorScripts"
+          class="mb-6"
+        />
 
         <div class="mb-6">
           <label for="synthetics-start-url" class="mb-1 block">
@@ -2172,7 +2353,20 @@ function onClearResults() {
           <small class="mt-1 block">{{ t("synthetics.createBrowserTest.nameHint") }}</small>
         </div>
 
-        <div class="mb-6 flex gap-3">
+        <div v-if="isScriptMode" class="mb-6 flex gap-3">
+          <OButton
+            variant="primary"
+            :disabled="!isGateUrlValid"
+            data-test="synthetics-create-script-continue-btn"
+            @click="continueWithScript"
+          >
+            <template #icon-left>
+              <OIcon name="code" size="sm" />
+            </template>
+            {{ t("synthetics.script.mode.writeScript") }}
+          </OButton>
+        </div>
+        <div v-else class="mb-6 flex gap-3">
           <OButton
             variant="primary"
             :disabled="!isGateUrlValid"
@@ -2198,7 +2392,7 @@ function onClearResults() {
           </OButton>
         </div>
 
-        <small class="flex items-center gap-1">
+        <small v-if="!isScriptMode" class="flex items-center gap-1">
           <OIcon name="bolt" size="sm" aria-hidden="true" />
           {{ t("synthetics.createBrowserTest.gateFooter") }}
         </small>
@@ -2278,6 +2472,109 @@ function onClearResults() {
           class="my-2 h-full min-h-0 flex-1 overflow-y-auto"
         >
           <OStep
+            v-if="isScriptMode && check.script"
+            :name="1"
+            :title="t('synthetics.script.editor.stepTitle')"
+            icon="code"
+            :done="journeyStepDone"
+            class="h-full!"
+          >
+            <OSplitter
+              v-model="journeySplitter"
+              :limits="journeySplitterLimits"
+              :disable="!variablesPanelOpen || !isDesktop"
+              :separator="variablesPanelOpen && isDesktop"
+              class="h-full min-h-0"
+            >
+              <template #before>
+                <div class="border-border-default flex h-full min-h-0 flex-col border-t">
+                  <div v-if="props.editId" class="px-3 pt-3">
+                    <ScriptModeChoice
+                      v-model="checkMode"
+                      :scripts-enabled="scriptsEnabled"
+                      :can-author="canAuthorScripts"
+                      locked
+                    />
+                  </div>
+                  <ScriptEditorStep
+                    :script="check.script"
+                    :read-only="scriptReadOnly"
+                    :chosen-locations="chosenScriptLocations"
+                    :release-version="scriptRelease"
+                    :signature-stale="signatureStale"
+                    :filename-error="scriptErrors.filename"
+                    :source-error="scriptErrors.source"
+                    class="min-h-0 flex-1"
+                    @update:script="onScriptUpdate"
+                  />
+                </div>
+              </template>
+              <template #separator>
+                <div
+                  class="hover:bg-table-resize-handle h-full w-1 border-t bg-transparent transition-colors duration-300"
+                />
+              </template>
+              <template #after>
+                <template v-if="variablesPanelOpen && isDesktop">
+                  <CheckVariablesPanel
+                    v-if="scriptPanelView === 'variables'"
+                    ref="checkVariablesPanelRef"
+                    :check="check"
+                    :check-id="check.id"
+                    :saved="savedCheck"
+                    class="border-border-default border-t"
+                    @update:check="onConfigureUpdate"
+                    @promoted="onVariablePromoted"
+                    @close="closeScriptVariablesForm"
+                  />
+                  <ScriptVariablesPanel
+                    v-else
+                    :source="check.script.source"
+                    :env="check.script.env"
+                    :options="scriptEnvOptions"
+                    :read-only="scriptReadOnly"
+                    class="border-border-default border-t"
+                    @update:env="onScriptEnvUpdate"
+                    @add-variable="onScriptAddVariable"
+                    @close="closeVariablesPanel"
+                  />
+                </template>
+              </template>
+            </OSplitter>
+            <!-- Phones and tablets: the same panel as a drawer from the variables button. -->
+            <ODrawer
+              v-if="!isDesktop"
+              :open="variablesPanelOpen"
+              :title="t('synthetics.script.env.title')"
+              size="md"
+              @update:open="
+                (open: boolean) => (open ? (variablesPanelOpen = true) : closeVariablesPanel())
+              "
+            >
+              <CheckVariablesPanel
+                v-if="scriptPanelView === 'variables'"
+                ref="checkVariablesPanelRef"
+                :check="check"
+                :check-id="check.id"
+                :saved="savedCheck"
+                @update:check="onConfigureUpdate"
+                @promoted="onVariablePromoted"
+                @close="closeScriptVariablesForm"
+              />
+              <ScriptVariablesPanel
+                v-else
+                :source="check.script.source"
+                :env="check.script.env"
+                :options="scriptEnvOptions"
+                :read-only="scriptReadOnly"
+                @update:env="onScriptEnvUpdate"
+                @add-variable="onScriptAddVariable"
+                @close="closeVariablesPanel"
+              />
+            </ODrawer>
+          </OStep>
+          <OStep
+            v-else
             :name="1"
             :title="t('synthetics.createBrowserTest.stepJourney')"
             icon="stacked-line-chart"
@@ -2304,6 +2601,15 @@ function onClearResults() {
             >
               <template #before>
                 <div class="border-border-default h-full min-h-0 overflow-y-auto border-t">
+                  <!-- A saved recorded check shows its mode locked too (AC 62). -->
+                  <div v-if="props.editId && !isCloudBuild && scriptsEnabled" class="px-3 pt-3">
+                    <ScriptModeChoice
+                      v-model="checkMode"
+                      :scripts-enabled="scriptsEnabled"
+                      :can-author="canAuthorScripts"
+                      locked
+                    />
+                  </div>
                   <BrowserJourney
                     ref="journeyRef"
                     v-model="check.journey"
@@ -2398,8 +2704,11 @@ function onClearResults() {
             <CheckConfigure
               :check="check"
               check-type="browser"
-              :locations="locations"
+              :locations="isScriptMode ? scriptLocations : locations"
               :loading-locations="locationsLoading"
+              :script-mode="isScriptMode"
+              :script-read-only="scriptReadOnly"
+              :script-grep-error="scriptErrors.grep"
               :browsers="browsers"
               :devices="devices"
               :destinations="destinations"
@@ -2528,7 +2837,7 @@ function onClearResults() {
             </OButton>
             <!-- Create mode: nothing to save yet — Configure holds the required fields -->
             <OButton
-              v-if="!props.editId"
+              v-if="!props.editId || scriptReadOnly"
               variant="outline"
               size="sm"
               data-test="synthetics-create-continue-btn"
@@ -2586,6 +2895,7 @@ function onClearResults() {
               {{ t("common.goBack") }}
             </OButton>
             <OButton
+              v-if="!scriptReadOnly"
               variant="primary"
               size="sm"
               :loading="isSaving"

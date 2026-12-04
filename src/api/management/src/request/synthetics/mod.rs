@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 mod last_check;
+mod scripts;
 mod variables;
 #[cfg(test)]
 mod variables_store_tests;
@@ -40,6 +41,7 @@ use openobserve_synthetics::{
     job_api::{AttemptError, JobCaller, LeasePrincipal, PresentedLease},
     service::{CheckSaveActor, CheckSecretRefusal, bound_check_secret_ids},
 };
+pub use scripts::*;
 use serde::Deserialize;
 use utoipa::ToSchema;
 pub use variables::*;
@@ -180,6 +182,7 @@ impl StrictAuthz {
             user_id,
             role,
             authz: self,
+            automated: false,
         }
     }
 }
@@ -757,22 +760,59 @@ async fn stream_artifact(org_id: &str, synthetics_id: &str, key: &str) -> Respon
     if !key.starts_with(&prefix) || key.contains("..") {
         return MetaHttpResponse::bad_request("invalid artifact key").into_response();
     }
-    let content_type = if key.ends_with(".png") {
-        "image/png"
-    } else {
-        "application/zip"
-    };
     match infra::storage::get_bytes("default", key).await {
-        Ok(bytes) => (
-            StatusCode::OK,
-            [(axum::http::header::CONTENT_TYPE, content_type)],
-            bytes,
-        )
-            .into_response(),
+        Ok(bytes) => {
+            use axum::http::header;
+            let Some(content_type) = artifact_content_type(key, &bytes) else {
+                tracing::warn!(
+                    org_id,
+                    synthetics_id,
+                    key,
+                    "[synthetics] artifact refused: its bytes do not match its type"
+                );
+                return MetaHttpResponse::error(
+                    StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
+                    "the artifact is not the type its name says",
+                )
+                .into_response();
+            };
+            let name = key
+                .rsplit('/')
+                .next()
+                .unwrap_or("artifact")
+                .replace('"', "");
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, content_type.to_string()),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+                    (
+                        header::CONTENT_DISPOSITION,
+                        format!("attachment; filename=\"{name}\""),
+                    ),
+                ],
+                bytes,
+            )
+                .into_response()
+        }
         Err(e) => {
             MetaHttpResponse::error(StatusCode::INTERNAL_SERVER_ERROR.as_u16(), e.to_string())
                 .into_response()
         }
+    }
+}
+
+/// The served type follows the bytes: a PNG or ZIP key whose bytes are not that type is `None`,
+/// and the proxy refuses it (design section 9).
+fn artifact_content_type(key: &str, bytes: &[u8]) -> Option<&'static str> {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    const ZIP: &[u8] = b"PK\x03\x04";
+    if key.ends_with(".png") {
+        bytes.starts_with(PNG).then_some("image/png")
+    } else if key.ends_with(".zip") {
+        bytes.starts_with(ZIP).then_some("application/zip")
+    } else {
+        Some("application/octet-stream")
     }
 }
 
@@ -792,6 +832,7 @@ async fn stream_artifact(org_id: &str, synthetics_id: &str, key: &str) -> Respon
     ),
     responses(
         (status = 200, description = "PNG screenshot for a `.png` key, a ZIP trace for any other key", content((inline(ArtifactBytes) = "image/png"), (inline(ArtifactBytes) = "application/zip"))),
+        (status = 422, description = "A `.png` or `.zip` key whose bytes are not that type"),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "get"})),
@@ -916,8 +957,13 @@ pub async fn job_upload(
         Ok(token) => token.map(|value| PresentedLease::new(value.to_owned())),
         Err(_) => return MetaHttpResponse::bad_request("invalid lease token header"),
     };
-    if let Err(error) =
-        openobserve_synthetics::job_api::authorize_upload(&caller, presented.as_ref(), &key).await
+    if let Err(error) = openobserve_synthetics::job_api::authorize_upload(
+        &caller,
+        presented.as_ref(),
+        &key,
+        params.get("claimed_by").map(String::as_str),
+    )
+    .await
     {
         return attempt_error_response(&error);
     }
@@ -1541,7 +1587,7 @@ async fn checked_template(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "create"}))
     )
 )]
@@ -1549,6 +1595,7 @@ pub async fn create_synthetic(
     Path(org_id): Path<String>,
     Query(folder_query): Query<FolderQuery>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(SyntheticCreate {
         check: mut body,
         secret_binds,
@@ -1572,6 +1619,11 @@ pub async fn create_synthetic(
     }
 
     if let Err(response) = checked_template(&org_id, &mut body).await {
+        return response;
+    }
+    if let Err(response) =
+        scripts::guard_script_save(&org_id, &user_email.user_id, &headers, &body, None).await
+    {
         return response;
     }
     let created_by = user_email.user_id.as_str();
@@ -1698,7 +1750,7 @@ where
         (status = 500, description = "Error",     content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "update"}))
     )
 )]
@@ -1706,6 +1758,7 @@ pub async fn update_synthetic(
     Path((org_id, id)): Path<(String, String)>,
     Query(folder_query): Query<FolderQuery>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(mut update): Json<SyntheticUpdate>,
 ) -> Response {
     // The stored override is read only after the permission checks pass.
@@ -1738,6 +1791,19 @@ pub async fn update_synthetic(
     };
     // A kept override is checked again, because its template can change after it was set.
     if let Err(response) = checked_template(&org_id, &mut body).await {
+        return response;
+    }
+    let stored_is_script =
+        match openobserve_synthetics::service::is_script_check(&org_id, &id).await {
+            Ok(stored) => stored,
+            Err(e) => {
+                tracing::error!("[synthetics] update_synthetic: stored mode: {e}");
+                return MetaHttpResponse::internal_error("check lookup failed");
+            }
+        };
+    if let Err(response) =
+        scripts::guard_script_save(&org_id, user_id, &headers, &body, Some(stored_is_script)).await
+    {
         return response;
     }
     let authz = caller_role(&org_id, user_id)
@@ -2045,7 +2111,8 @@ pub async fn move_synthetics(
 )]
 pub async fn set_synthetic_enabled(
     Path((org_id, id)): Path<(String, String)>,
-    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+    Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
@@ -2068,6 +2135,12 @@ pub async fn set_synthetic_enabled(
         Some(v) => v,
         None => return MetaHttpResponse::bad_request("missing boolean field 'enabled'"),
     };
+    if enabled
+        && let Err(response) =
+            scripts::guard_script_start(&org_id, &user_email.user_id, &headers, &id).await
+    {
+        return response;
+    }
     match openobserve_synthetics::service::set_synthetic_enabled(&org_id, &id, enabled).await {
         Ok(true) => MetaHttpResponse::ok(if enabled {
             "check enabled"
@@ -2075,6 +2148,9 @@ pub async fn set_synthetic_enabled(
             "check paused"
         }),
         Ok(false) => MetaHttpResponse::not_found("check not found"),
+        Err(e) if e.to_string().starts_with("validation: ") => {
+            MetaHttpResponse::bad_request(e.to_string())
+        }
         Err(e) => {
             tracing::error!("[synthetics] set_synthetic_enabled: {e}");
             MetaHttpResponse::error(StatusCode::INTERNAL_SERVER_ERROR.as_u16(), e.to_string())
@@ -2109,6 +2185,7 @@ pub async fn set_synthetic_enabled(
 pub async fn run_synthetic_now(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     #[cfg(feature = "enterprise")]
     if !check_permissions(
@@ -2136,6 +2213,11 @@ pub async fn run_synthetic_now(
             return response;
         }
     }
+    if let Err(response) =
+        scripts::guard_script_start(&org_id, &user_email.user_id, &headers, &id).await
+    {
+        return response;
+    }
     let authorized = match authorize_run_now_secrets(&org_id, &user_email.user_id, &id).await {
         Ok(ids) => ids,
         Err(response) => return response,
@@ -2159,6 +2241,9 @@ pub async fn run_synthetic_now(
                 return check_secret_refusal_response(refusal);
             }
             let msg = e.to_string();
+            if msg.starts_with("validation: ") {
+                return MetaHttpResponse::bad_request(msg);
+            }
             if msg.contains("not found") {
                 return MetaHttpResponse::not_found(msg);
             }
@@ -2265,6 +2350,7 @@ pub async fn job_resolve(
     };
     let req_job_id = req.job_id.clone();
     let presented = req.lease_token.clone();
+    let agent_id = req.agent_id.clone();
     match openobserve_synthetics::job_api::resolve(req, &caller).await {
         Ok(mut resp) => match resp.agent_audit.take() {
             Some(audit) => audited(MetaHttpResponse::json(resp), audit.target()),
@@ -2278,6 +2364,7 @@ pub async fn job_resolve(
                     &req_job_id,
                     &caller,
                     presented.as_ref(),
+                    agent_id,
                     cfg_err,
                 )
                 .await;
@@ -2304,12 +2391,13 @@ async fn settle_config_error(
     job_id: &str,
     caller: &JobCaller,
     presented: Option<&PresentedLease>,
+    agent_id: Option<String>,
     err: &openobserve_synthetics::job_api::ConfigError,
 ) -> Response {
     let ack = openobserve_synthetics::job_api::AckRequest {
         job_id: job_id.to_owned(),
         lease_token: presented.cloned(),
-        claimed_by: None,
+        claimed_by: agent_id,
         status: "error".to_owned(),
         response_time_ms: 0.0,
         error: Some(err.message.clone()),
@@ -2489,9 +2577,7 @@ pub async fn job_ack(
                     }));
                 }
                 Err(e) => {
-                    if matches!(caller, JobCaller::Lease(_))
-                        && let Some(response) = as_attempt_error_response(&e)
-                    {
+                    if let Some(response) = batch_ack_refusal(&caller, &e) {
                         report_step_usage(usage);
                         return response;
                     }
@@ -2536,6 +2622,14 @@ pub async fn job_ack(
     }
 }
 
+/// An item error that answers the whole batch: any attempt error of a lease token, and a script
+/// job the agent does not hold, which the contract answers with 403 and the lease kept.
+fn batch_ack_refusal(caller: &JobCaller, e: &anyhow::Error) -> Option<Response> {
+    let attempt = e.downcast_ref::<AttemptError>()?;
+    (matches!(caller, JobCaller::Lease(_)) || matches!(attempt, AttemptError::NotHolder(_)))
+        .then(|| attempt_error_response(attempt))
+}
+
 fn as_attempt_error_response(e: &anyhow::Error) -> Option<Response> {
     e.downcast_ref::<AttemptError>().map(attempt_error_response)
 }
@@ -2543,7 +2637,7 @@ fn as_attempt_error_response(e: &anyhow::Error) -> Option<Response> {
 fn attempt_error_response(error: &AttemptError) -> Response {
     match error {
         AttemptError::NotFound => MetaHttpResponse::not_found(error),
-        AttemptError::WrongOrg | AttemptError::KeyOutsideAttempt => {
+        AttemptError::WrongOrg | AttemptError::KeyOutsideAttempt | AttemptError::NotHolder(_) => {
             MetaHttpResponse::forbidden(error)
         }
         AttemptError::Unavailable => MetaHttpResponse::internal_error(error),
@@ -3024,6 +3118,9 @@ pub struct CreateAgentTokenRequest {
     /// Operator-chosen name (e.g. per region/site). Required; must be unique in
     /// the org and not "default".
     pub name: String,
+    /// `probe` (default) or `script_agent`. A `script_agent` token can run Playwright scripts.
+    #[serde(default)]
+    pub kind: String,
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
@@ -3066,7 +3163,10 @@ pub async fn list_agent_tokens(
         return resp;
     }
     match openobserve_synthetics::service::list_agent_tokens(&org_id).await {
-        Ok(tokens) => MetaHttpResponse::json(serde_json::json!({ "tokens": tokens })),
+        Ok(tokens) => MetaHttpResponse::json(serde_json::json!({
+            "tokens": tokens,
+            "can_create_script_agent": scripts::scripts_available(),
+        })),
         Err(e) => {
             tracing::error!("[synthetics] list_agent_tokens: {e}");
             MetaHttpResponse::error(StatusCode::INTERNAL_SERVER_ERROR.as_u16(), e.to_string())
@@ -3107,15 +3207,25 @@ pub async fn create_agent_token(
         &org_id,
         &body.name,
         &user_email.user_id,
+        &body.kind,
     )
     .await
     {
-        Ok(secret) => token_secret_response("synthetics.agent_token.create", secret),
+        Ok(secret) => token_secret_response(
+            if body.kind == config::meta::synthetics_script::TOKEN_KIND_SCRIPT_AGENT {
+                "synthetics.agent_token.create_script_agent"
+            } else {
+                "synthetics.agent_token.create"
+            },
+            secret,
+        ),
         Err(e) => {
             let msg = e.to_string();
             if msg.contains("already exists")
                 || msg.contains("reserved")
                 || msg.contains("required")
+                || msg.contains("token kind")
+                || msg.contains("Playwright scripts")
             {
                 return MetaHttpResponse::bad_request(msg);
             }
@@ -3300,6 +3410,10 @@ pub async fn get_location(
             if !can_deploy_agents(&org_id, &user_email.user_id).await {
                 detail.install = None;
             }
+            detail.can_approve_scripts = scripts::scripts_available()
+                && require_org_admin(&org_id, &user_email.user_id)
+                    .await
+                    .is_ok();
             tokenless_json(detail)
         }
         Err(e) => {
@@ -3409,7 +3523,7 @@ pub async fn delete_location(
 )]
 pub async fn list_locations(
     Path(org_id): Path<String>,
-    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+    Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
     // A direct grant on one check opens its editor, which needs every location to pick from.
@@ -3421,7 +3535,11 @@ pub async fn list_locations(
     #[cfg(not(feature = "enterprise"))]
     let listable = None;
     match openobserve_synthetics::service::list_locations_for_org(&org_id, listable).await {
-        Ok(capabilities) => tokenless_json(capabilities),
+        Ok(mut capabilities) => {
+            capabilities.scripts.can_author = capabilities.scripts.enabled
+                && can_deploy_agents(&org_id, &user_email.user_id).await;
+            tokenless_json(capabilities)
+        }
         Err(e) => {
             tracing::error!("[synthetics] list_locations: {e}");
             MetaHttpResponse::error(StatusCode::INTERNAL_SERVER_ERROR.as_u16(), e.to_string())
@@ -4254,8 +4372,45 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_ack_of_a_script_job_not_held_is_a_403() {
+        let probe = super::JobCaller::Probe {
+            org: "o".into(),
+            token_id: Some("t".into()),
+        };
+        let not_held = anyhow::Error::new(super::AttemptError::NotHolder("revoked"));
+        let resp = super::batch_ack_refusal(&probe, &not_held).unwrap();
+        assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
+        let other = anyhow::Error::new(super::AttemptError::NotFound);
+        assert!(super::batch_ack_refusal(&probe, &other).is_none());
+        assert!(super::batch_ack_refusal(&probe, &anyhow::anyhow!("db")).is_none());
+    }
+
+    #[test]
     fn secret_bearing_artifacts_are_a_conflict() {
         let resp = super::attempt_error_response(&super::AttemptError::CaptureOff);
         assert_eq!(resp.status(), axum::http::StatusCode::CONFLICT);
+    }
+}
+
+#[cfg(test)]
+mod script_artifact_tests {
+    // Design section 9: the served type follows the bytes.
+    #[test]
+    fn artifact_type_follows_magic_bytes() {
+        let png = b"\x89PNG\r\n\x1a\nrest";
+        assert_eq!(
+            super::artifact_content_type("a/s.png", png),
+            Some("image/png")
+        );
+        assert_eq!(super::artifact_content_type("a/s.png", b"<html>"), None);
+        assert_eq!(
+            super::artifact_content_type("a/t.zip", b"PK\x03\x04x"),
+            Some("application/zip")
+        );
+        assert_eq!(super::artifact_content_type("a/t.zip", png), None);
+        assert_eq!(
+            super::artifact_content_type("a/evidence.json", b"{}"),
+            Some("application/octet-stream")
+        );
     }
 }

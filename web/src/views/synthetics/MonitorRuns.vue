@@ -65,7 +65,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @click="handleJumpToLatestData"
             />
             <EmptyStateActionCard
-              v-else
+              v-else-if="canTrigger"
               icon="play-arrow"
               :label="t('synthetics.results.triggerRunNow')"
               :sublabel="t('synthetics.results.triggerRunNowDesc')"
@@ -855,6 +855,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       >
                         <template #actions>
                           <EmptyStateActionCard
+                            v-if="canTrigger"
                             icon="play-arrow"
                             :label="t('synthetics.results.triggerRunNow')"
                             :sublabel="t('synthetics.results.triggerRunNowDesc')"
@@ -1248,6 +1249,8 @@ interface Props {
   environments?: string[];
   /** Environment name every query is scoped to; '' = all. */
   environmentScope?: string;
+  /** False for a script check when the user lacks the Q1 permission: no Run now. */
+  canTrigger?: boolean;
 }
 const props = withDefaults(defineProps<Props>(), {
   monitorStatus: "healthy",
@@ -1256,6 +1259,7 @@ const props = withDefaults(defineProps<Props>(), {
   retries: 0,
   environments: () => [],
   environmentScope: "",
+  canTrigger: true,
 });
 
 const envAware = computed(() => (props.environments?.length ?? 0) >= 2);

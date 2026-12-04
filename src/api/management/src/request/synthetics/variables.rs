@@ -87,10 +87,11 @@ struct VariableWriter {
     authz: Option<StrictAuthz>,
     role: String,
     user_id: String,
+    automated: bool,
 }
 
 impl VariableWriter {
-    async fn of(org_id: &str, user_id: &str) -> Self {
+    async fn of(org_id: &str, user_id: &str, headers: &axum::http::HeaderMap) -> Self {
         let authz = super::caller_role(org_id, user_id)
             .await
             .map(|role| StrictAuthz { role });
@@ -102,13 +103,26 @@ impl VariableWriter {
             authz,
             role,
             user_id: user_id.to_owned(),
+            automated: super::scripts::is_automated(headers),
         }
     }
 
     fn actor(&self) -> Option<CheckSaveActor<'_>> {
-        self.authz
-            .as_ref()
-            .map(|authz| authz.actor(&self.user_id, &self.role))
+        self.authz.as_ref().map(|authz| CheckSaveActor {
+            automated: self.automated,
+            ..authz.actor(&self.user_id, &self.role)
+        })
+    }
+}
+
+/// The caller of an environment delete or copy, for the script-input guard under the org lock.
+fn environment_writer<'a>(
+    user_id: &'a str,
+    headers: &axum::http::HeaderMap,
+) -> openobserve_synthetics::service::EnvironmentWriter<'a> {
+    openobserve_synthetics::service::EnvironmentWriter {
+        user_id: Some(user_id),
+        automated: super::scripts::is_automated(headers),
     }
 }
 
@@ -178,14 +192,26 @@ pub async fn list_synthetics_variables(
 pub async fn create_synthetics_variable(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<SyntheticsVariableRequest>,
 ) -> Response {
+    if let Err(response) = super::scripts::guard_variable_write(
+        &org_id,
+        &user_email.user_id,
+        &headers,
+        Some(body.name.as_str()),
+        None,
+    )
+    .await
+    {
+        return response;
+    }
     // OSS has no per-request identity to attribute a write to.
     #[cfg(feature = "enterprise")]
     let created_by = user_email.user_id.clone();
     #[cfg(not(feature = "enterprise"))]
     let created_by = String::new();
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::create_variable_with_actor(
         &org_id,
         None,
@@ -228,9 +254,21 @@ pub async fn update_synthetics_variable(
     Path((org_id, id)): Path<(String, String)>,
     Query(q): Query<ForceQuery>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<SyntheticsVariableRequest>,
 ) -> Response {
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    if let Err(response) = super::scripts::guard_variable_write(
+        &org_id,
+        &user_email.user_id,
+        &headers,
+        Some(body.name.as_str()),
+        Some(id.as_str()),
+    )
+    .await
+    {
+        return response;
+    }
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::update_variable_with_actor(
         &org_id,
         None,
@@ -273,8 +311,20 @@ pub async fn delete_synthetics_variable(
     Path((org_id, id)): Path<(String, String)>,
     Query(q): Query<ForceQuery>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    if let Err(response) = super::scripts::guard_variable_write(
+        &org_id,
+        &user_email.user_id,
+        &headers,
+        None,
+        Some(id.as_str()),
+    )
+    .await
+    {
+        return response;
+    }
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::delete_variable_with_actor(
         &org_id,
         None,
@@ -432,8 +482,12 @@ pub async fn update_synthetics_environment(
 pub async fn delete_synthetics_environment(
     Path((org_id, env)): Path<(String, String)>,
     Query(q): Query<ForceQuery>,
+    Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
-    match openobserve_synthetics::service::delete_environment(&org_id, &env, q.force).await {
+    let writer = environment_writer(&user_email.user_id, &headers);
+    match openobserve_synthetics::service::delete_environment(&org_id, &env, q.force, writer).await
+    {
         Ok(true) => MetaHttpResponse::ok("environment deleted"),
         Ok(false) => MetaHttpResponse::not_found("environment not found"),
         Err(e) => MetaHttpResponse::conflict(e),
@@ -508,8 +562,20 @@ pub async fn list_synthetics_environment_variables(
 pub async fn create_synthetics_environment_variable(
     Path((org_id, env)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<SyntheticsVariableRequest>,
 ) -> Response {
+    if let Err(response) = super::scripts::guard_variable_write(
+        &org_id,
+        &user_email.user_id,
+        &headers,
+        Some(body.name.as_str()),
+        None,
+    )
+    .await
+    {
+        return response;
+    }
     // OSS has no per-request identity to attribute a write to.
     #[cfg(feature = "enterprise")]
     let created_by = user_email.user_id.clone();
@@ -520,7 +586,7 @@ pub async fn create_synthetics_environment_variable(
         Ok(None) => return MetaHttpResponse::not_found("environment not found"),
         Err(response) => return response,
     };
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::create_variable_with_actor(
         &org_id,
         Some(&record),
@@ -564,14 +630,26 @@ pub async fn update_synthetics_environment_variable(
     Path((org_id, env, id)): Path<(String, String, String)>,
     Query(q): Query<ForceQuery>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<SyntheticsVariableRequest>,
 ) -> Response {
+    if let Err(response) = super::scripts::guard_variable_write(
+        &org_id,
+        &user_email.user_id,
+        &headers,
+        Some(body.name.as_str()),
+        Some(id.as_str()),
+    )
+    .await
+    {
+        return response;
+    }
     let record = match resolve_environment(&org_id, &env).await {
         Ok(Some(record)) => record,
         Ok(None) => return MetaHttpResponse::not_found("environment not found"),
         Err(response) => return response,
     };
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::update_variable_with_actor(
         &org_id,
         Some(&record),
@@ -615,13 +693,25 @@ pub async fn delete_synthetics_environment_variable(
     Path((org_id, env, id)): Path<(String, String, String)>,
     Query(q): Query<ForceQuery>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
+    if let Err(response) = super::scripts::guard_variable_write(
+        &org_id,
+        &user_email.user_id,
+        &headers,
+        None,
+        Some(id.as_str()),
+    )
+    .await
+    {
+        return response;
+    }
     let record = match resolve_environment(&org_id, &env).await {
         Ok(Some(record)) => record,
         Ok(None) => return MetaHttpResponse::not_found("environment not found"),
         Err(response) => return response,
     };
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::delete_variable_with_actor(
         &org_id,
         Some(&record),
@@ -823,8 +913,20 @@ pub async fn get_synthetic_resolved_variables(
 pub async fn promote_synthetic_variable(
     Path((org_id, id, name)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<PromoteVariableRequest>,
 ) -> Response {
+    if let Err(response) = super::scripts::guard_variable_write(
+        &org_id,
+        &user_email.user_id,
+        &headers,
+        Some(name.as_str()),
+        None,
+    )
+    .await
+    {
+        return response;
+    }
     // OSS has no per-request identity to attribute a write to.
     #[cfg(feature = "enterprise")]
     let created_by = user_email.user_id.clone();
@@ -847,7 +949,7 @@ pub async fn promote_synthetic_variable(
         return response;
     }
 
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::promote_check_variable_with_actor(
         &org_id,
         &id,
@@ -889,7 +991,19 @@ pub async fn promote_synthetic_variable(
 pub async fn promote_environment_variable(
     Path((org_id, env, id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
+    if let Err(response) = super::scripts::guard_variable_write(
+        &org_id,
+        &user_email.user_id,
+        &headers,
+        None,
+        Some(id.as_str()),
+    )
+    .await
+    {
+        return response;
+    }
     let record = match resolve_environment(&org_id, &env).await {
         Ok(Some(record)) => record,
         Ok(None) => return MetaHttpResponse::not_found("environment not found"),
@@ -907,7 +1021,7 @@ pub async fn promote_environment_variable(
         }
     }
 
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::promote_to_global_with_actor(
         &org_id,
         &record,
@@ -948,8 +1062,20 @@ pub async fn promote_environment_variable(
 pub async fn split_synthetics_variable(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<SplitVariableRequest>,
 ) -> Response {
+    if let Err(response) = super::scripts::guard_variable_write(
+        &org_id,
+        &user_email.user_id,
+        &headers,
+        None,
+        Some(id.as_str()),
+    )
+    .await
+    {
+        return response;
+    }
     #[cfg(feature = "enterprise")]
     let created_by = user_email.user_id.clone();
     #[cfg(not(feature = "enterprise"))]
@@ -970,7 +1096,7 @@ pub async fn split_synthetics_variable(
         }
     }
 
-    let writer = VariableWriter::of(&org_id, &user_email.user_id).await;
+    let writer = VariableWriter::of(&org_id, &user_email.user_id, &headers).await;
     match openobserve_synthetics::service::split_to_environments_with_actor(
         &org_id,
         &id,
@@ -1043,7 +1169,8 @@ pub struct DuplicateEnvironmentBody {
 )]
 pub async fn duplicate_synthetics_environment(
     Path((org_id, env)): Path<(String, String)>,
-    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+    Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<DuplicateEnvironmentBody>,
 ) -> Response {
     // OSS has no per-request identity to attribute a write to.
@@ -1075,6 +1202,7 @@ pub async fn duplicate_synthetics_environment(
         &env,
         &body.name,
         &created_by,
+        environment_writer(&user_email.user_id, &headers),
     )
     .await
     {

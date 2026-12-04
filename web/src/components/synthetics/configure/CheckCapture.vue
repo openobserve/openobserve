@@ -22,7 +22,11 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import { carriesWriteOnly } from "@/utils/synthetics/writeOnly";
 
-const props = defineProps<{ check: BrowserCheck }>();
+const props = defineProps<{
+  check: BrowserCheck;
+  /** A Playwright script check also picks its trace, which is off by default. */
+  scriptMode?: boolean;
+}>();
 // Traces and screenshots record typed values, so the server turns capture off for these checks.
 const captureOff = computed(() => carriesWriteOnly(props.check));
 const emit = defineEmits<{ "update:check": [value: BrowserCheck] }>();
@@ -41,6 +45,15 @@ const screenshot = computed({
     emit("update:check", {
       ...props.check,
       capture: { ...props.check.capture, screenshot: v },
+    }),
+});
+
+const trace = computed({
+  get: () => props.check.capture.trace ?? "off",
+  set: (v: BrowserCheck["capture"]["trace"]) =>
+    emit("update:check", {
+      ...props.check,
+      capture: { ...props.check.capture, trace: v },
     }),
 });
 
@@ -86,6 +99,26 @@ const screenshotDescription = computed(() => {
           {{ screenshotDescription }}
         </p>
       </div>
+      <template v-if="scriptMode">
+        <div class="flex items-center gap-4">
+          <label class="text-text-body w-24 shrink-0 text-sm font-medium">{{
+            t("synthetics.script.trace.label")
+          }}</label>
+          <OSelect
+            v-model="trace"
+            :options="captureOptions"
+            class="w-40!"
+            data-test="synthetics-check-capture-trace"
+          />
+        </div>
+        <OBanner
+          v-if="trace !== 'off'"
+          variant="warning"
+          dense
+          :content="t('synthetics.script.trace.warning')"
+          data-test="synthetics-check-capture-trace-warning"
+        />
+      </template>
     </div>
   </div>
 </template>

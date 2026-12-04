@@ -16,6 +16,7 @@
 import { describe, it, expect } from "vitest";
 import {
   computeRunBudget,
+  computeScriptRunBudget,
   formatBudgetDuration,
   DEFAULT_JOURNEY_BUDGET_MS,
   JOB_LEASE_MS,
@@ -103,5 +104,40 @@ describe("formatBudgetDuration", () => {
     expect(formatBudgetDuration(300_000)).toBe("5m");
     expect(formatBudgetDuration(1_210_000)).toBe("20m10s");
     expect(formatBudgetDuration(900_000)).toBe("15m");
+  });
+});
+
+describe("computeScriptRunBudget", () => {
+  it("mirrors the server script lease: 60 s, 2 devices, 1 retry, 5 s wait needs 470 s", () => {
+    const b = computeScriptRunBudget({
+      combos: 2,
+      retries: 1,
+      waitBeforeRetrySecs: 5,
+      journeyBudgetMs: 60_000,
+    });
+    expect(b.worstCaseMs).toBe(470_000);
+    expect(b.exceedsLease).toBe(false);
+  });
+
+  it("refuses a lease over the limit, as save does", () => {
+    const b = computeScriptRunBudget({ combos: 1, retries: 2, waitBeforeRetrySecs: 5 });
+    expect(b.worstCaseMs).toBe(3 * 340_000 + 10_000 + 60_000);
+    expect(b.exceedsLease).toBe(true);
+  });
+});
+
+describe("the server's lease ceiling", () => {
+  const input = { combos: 2, retries: 1, waitBeforeRetrySecs: 5, journeyBudgetMs: 300_000 };
+
+  it("passes a script that fits a raised ceiling and blocks it at the default", () => {
+    expect(computeScriptRunBudget(input).worstCaseMs).toBe(1_430_000);
+    expect(computeScriptRunBudget(input).exceedsLease).toBe(true);
+    expect(computeScriptRunBudget({ ...input, leaseLimitMs: 1_800_000 }).exceedsLease).toBe(false);
+  });
+
+  it("applies the same ceiling to a recorded check", () => {
+    const recorded = { combos: 4, retries: 2, waitBeforeRetrySecs: 0, journeyBudgetMs: 120_000 };
+    expect(computeRunBudget(recorded).exceedsLease).toBe(true);
+    expect(computeRunBudget({ ...recorded, leaseLimitMs: 1_800_000 }).exceedsLease).toBe(false);
   });
 });

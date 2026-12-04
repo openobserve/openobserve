@@ -36,7 +36,7 @@ fn card_text(s: &str) -> String {
 
 /// A raw value in markdown-capable card text: `](` is broken so it cannot form a link, plain
 /// brackets stay.
-fn card_raw(s: &str) -> String {
+pub(crate) fn card_raw(s: &str) -> String {
     s.replace("](", "]\\(")
 }
 

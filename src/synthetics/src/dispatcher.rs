@@ -528,7 +528,9 @@ async fn report_to_stream(
 
 /// Invokes the browser probe Lambda for a leased check row.
 async fn invoke_probe(lease: synthetics_jobs::Lease, stop: crate::StopToken) {
-    let synthetics_jobs::Lease { row, lease_token } = lease;
+    let synthetics_jobs::Lease {
+        row, lease_token, ..
+    } = lease;
     let lease_sha256 = lease_token.as_ref().map(|token| token.sha256());
     // Leased just before ownership moved: do not start the probe here. The
     // lease expires and the new owner's reaper re-queues the row.
@@ -889,6 +891,7 @@ mod lease_batch_tests {
     #[test]
     fn a_step_two_payload_carries_the_lease_and_no_probe_token() {
         let row = synthetics_jobs::LeasedRow {
+            runtime: None,
             id: "job".into(),
             synthetics_id: "check".into(),
             synthetics_name: "name".into(),

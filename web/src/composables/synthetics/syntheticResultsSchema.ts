@@ -209,6 +209,28 @@ export interface SyntheticRunDetail extends SyntheticRun {
   network: NetworkStats | null;
   webVitals: WebVitals | null;
   traceKey: string | null;
+  /** Present only on a Playwright script run (`check_runtime = "playwright-test"`). */
+  script: ScriptRunInfo | null;
+}
+
+/** The script fields of one execution of a Playwright script check (contract section 8). */
+export interface ScriptRunInfo {
+  runnerVersion: string;
+  /** Hex sha256 of the source that ran; compared with the current one before marking a line. */
+  sha256: string;
+  updatedAt: number;
+  stdout: string;
+  stderr: string;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+  /**
+   * Why the trace and screenshots were not stored, one text per withheld reason, or null
+   * when they were stored. An empty list means withheld with no reason given.
+   */
+  artifactsWithheld: string[] | null;
+  statusReason: string;
+  /** `file:line:col` of the deciding error; a syntax or import error has it with no rows. */
+  errorLocation: string;
 }
 
 /** One timing phase of a protocol run (dns/connect/tls/ttfb), for waterfall display. */
@@ -1408,6 +1430,35 @@ export function foldStepDefs(
 const STEP_TABLE = `"${SYNTHETIC_STEP_RESULTS_STREAM}"`;
 
 /**
+ * Whether the step stream holds Playwright script rows. Their `outcome` column
+ * exists only once a script result was ingested, and naming an absent column
+ * fails the whole query, so the script expressions are opt-in.
+ */
+export interface StepStreamShape {
+  hasOutcome?: boolean;
+}
+
+/**
+ * A step failure. A script row fails only on `outcome = 'unexpected'`: a skipped
+ * test and an expected `test.fail` failure are not failures, and a passed
+ * `test.fail` test is one. A recorded row has no outcome and keeps its status rule.
+ */
+function stepFailureExpr(shape: StepStreamShape): string {
+  if (!shape.hasOutcome) return "CASE WHEN status <> 'passed' THEN 1 ELSE 0 END";
+  return "CASE WHEN outcome IS NOT NULL AND outcome <> '' THEN (CASE WHEN outcome = 'unexpected' THEN 1 ELSE 0 END) WHEN status <> 'passed' THEN 1 ELSE 0 END";
+}
+
+function stepFlakyExpr(shape: StepStreamShape): string {
+  if (!shape.hasOutcome) return "CASE WHEN failed_in_prior_attempt THEN 1 ELSE 0 END";
+  return "CASE WHEN outcome = 'flaky' OR failed_in_prior_attempt THEN 1 ELSE 0 END";
+}
+
+/** Script runs add test rows next to their step rows; a recorded run has only steps. */
+function stepKindPredicate(shape: StepStreamShape): string {
+  return shape.hasOutcome ? "kind IN ('step', 'test')" : "kind = 'step'";
+}
+
+/**
  * Per-step scalars — the Fail Rate / Flaky Rate / Avg / p95 / Max columns.
  *
  * Grouped by `step_id` ALONE, deliberately. Counts and sums compose across
@@ -1420,20 +1471,24 @@ const STEP_TABLE = `"${SYNTHETIC_STEP_RESULTS_STREAM}"`;
  * execution rows, so every number on the tab was computed from the newest ~28%
  * of a "7 days" window.
  */
-export function buildStepAggregateSql(monitorId: string, environment?: string): string {
+export function buildStepAggregateSql(
+  monitorId: string,
+  environment?: string,
+  shape: StepStreamShape = {},
+): string {
   const id = escapeSqlLiteral(monitorId);
   return `SELECT step_id,
        min(step_index) AS step_index,
        count(*) AS executions,
        min(${F.timestamp}) AS first_ts,
        max(${F.timestamp}) AS last_ts,
-       sum(CASE WHEN status <> 'passed' THEN 1 ELSE 0 END) AS failures,
-       sum(CASE WHEN failed_in_prior_attempt THEN 1 ELSE 0 END) AS flaky,
+       sum(${stepFailureExpr(shape)}) AS failures,
+       sum(${stepFlakyExpr(shape)}) AS flaky,
        avg(duration_ms) AS avg_duration_ms,
        approx_percentile_cont(duration_ms, 0.95) AS p95_duration_ms,
        max(duration_ms) AS max_duration_ms
 FROM ${STEP_TABLE}
-WHERE synthetics_id = '${id}' AND kind = 'step'${environmentPredicate(environment)}
+WHERE synthetics_id = '${id}' AND ${stepKindPredicate(shape)}${environmentPredicate(environment)}
 GROUP BY step_id`;
 }
 
@@ -1444,14 +1499,18 @@ GROUP BY step_id`;
  * `locationStats` by folding the same rows twice. Result size is
  * steps × engines × locations, which is tens of rows, not thousands.
  */
-export function buildStepDimensionSql(monitorId: string, environment?: string): string {
+export function buildStepDimensionSql(
+  monitorId: string,
+  environment?: string,
+  shape: StepStreamShape = {},
+): string {
   const id = escapeSqlLiteral(monitorId);
   return `SELECT step_id, engine, location,
        count(*) AS total,
-       sum(CASE WHEN status <> 'passed' THEN 1 ELSE 0 END) AS failures,
-       sum(CASE WHEN failed_in_prior_attempt THEN 1 ELSE 0 END) AS flaky
+       sum(${stepFailureExpr(shape)}) AS failures,
+       sum(${stepFlakyExpr(shape)}) AS flaky
 FROM ${STEP_TABLE}
-WHERE synthetics_id = '${id}' AND kind = 'step'${environmentPredicate(environment)}
+WHERE synthetics_id = '${id}' AND ${stepKindPredicate(shape)}${environmentPredicate(environment)}
 GROUP BY step_id, engine, location`;
 }
 
@@ -1466,11 +1525,13 @@ export function buildStepSparklineSql(
   monitorId: string,
   limit = 2000,
   environment?: string,
+  shape: StepStreamShape = {},
 ): string {
   const id = escapeSqlLiteral(monitorId);
-  return `SELECT step_id, status, failed_in_prior_attempt, _timestamp
+  const outcome = shape.hasOutcome ? ", outcome" : "";
+  return `SELECT step_id, status${outcome}, failed_in_prior_attempt, _timestamp
 FROM ${STEP_TABLE}
-WHERE synthetics_id = '${id}' AND kind = 'step'${environmentPredicate(environment)}
+WHERE synthetics_id = '${id}' AND ${stepKindPredicate(shape)}${environmentPredicate(environment)}
 ORDER BY _timestamp DESC
 LIMIT ${limit}`;
 }
@@ -1593,10 +1654,12 @@ export function foldStepStream(
   for (const hit of sparklineHits) {
     const stepId = str(hit.step_id);
     if (!stepId) continue;
-    const failed = str(hit.status) !== "passed";
+    // A script row carries `outcome`; only `unexpected` is a failure there.
+    const outcome = str(hit.outcome);
+    const failed = outcome ? outcome === "unexpected" : str(hit.status) !== "passed";
     // Native boolean, not a string — confirmed against a live store, where the
     // column round-trips as `true`/`false` and is null when absent.
-    const flaky = hit.failed_in_prior_attempt === true;
+    const flaky = hit.failed_in_prior_attempt === true || outcome === "flaky";
     const list = spark.get(stepId) ?? [];
     list.push(failed || flaky ? 1 : 0);
     spark.set(stepId, list);
@@ -1721,6 +1784,18 @@ const RUN_DETAIL_COLUMNS: { field: string; alias: string; fallback: string }[] =
   { field: "last_attempt_steps", alias: "last_attempt_steps", fallback: "''" },
   { field: "recorded_steps", alias: "recorded_steps", fallback: "''" },
   { field: "start_load", alias: "start_load", fallback: "''" },
+  // Playwright script runs only (contract section 8). Absent on a stream that has
+  // never held a script result, so each falls back to a literal.
+  { field: "check_runtime", alias: "check_runtime", fallback: "''" },
+  { field: "runner_version", alias: "runner_version", fallback: "''" },
+  { field: "script_sha256", alias: "script_sha256", fallback: "''" },
+  { field: "script_updated_at", alias: "script_updated_at", fallback: "0" },
+  { field: "stdout", alias: "stdout", fallback: "''" },
+  { field: "stderr", alias: "stderr", fallback: "''" },
+  { field: "stdout_truncated", alias: "stdout_truncated", fallback: "false" },
+  { field: "stderr_truncated", alias: "stderr_truncated", fallback: "false" },
+  { field: "artifacts_withheld", alias: "artifacts_withheld", fallback: "''" },
+  { field: "error_location", alias: "error_location", fallback: "''" },
 ];
 
 /** run/execution WHERE clauses restricted to fields that exist in the schema.
@@ -2284,7 +2359,67 @@ export function mapRunDetail(rawHit: Record<string, unknown>): SyntheticRunDetai
     network: null,
     webVitals: null,
     traceKey: rawHit.trace_key ? str(rawHit.trace_key) : null,
+    script: mapScriptRunInfo(rawHit, rawStepsArr),
   };
+}
+
+const SCRIPT_RUNTIME = "playwright-test";
+
+/** A run is a script run when it says so, or when its rows are test and step rows. */
+function mapScriptRunInfo(rawHit: Record<string, unknown>, rows: any[]): ScriptRunInfo | null {
+  // `runtime` stays "agent" on a script row; the probe marks the script in `check_runtime`.
+  const isScript =
+    str(rawHit.check_runtime) === SCRIPT_RUNTIME ||
+    rows.some((r) => r?.kind === "test" || r?.kind === "step");
+  if (!isScript) return null;
+  const withheld = rawHit.artifacts_withheld;
+  return {
+    runnerVersion: str(rawHit.runner_version),
+    sha256: str(rawHit.script_sha256),
+    updatedAt: num(rawHit.script_updated_at),
+    stdout: str(rawHit.stdout),
+    stderr: str(rawHit.stderr),
+    stdoutTruncated: bool(rawHit.stdout_truncated),
+    stderrTruncated: bool(rawHit.stderr_truncated),
+    artifactsWithheld: parseArtifactsWithheld(withheld),
+    statusReason: str(rawHit.status_reason),
+    errorLocation: str(rawHit.error_location),
+  };
+}
+
+/**
+ * The probe sends `artifacts_withheld` as an array of `{kind, reason, detail}` objects. The
+ * stream may hold it as a JSON string. A plain string or `true` is still read, for older probes.
+ */
+export function parseArtifactsWithheld(v: unknown): string[] | null {
+  if (v === true || v === "true") return [];
+  if (v == null || v === false || v === "" || v === "false") return null;
+  let value: unknown = v;
+  if (typeof v === "string") {
+    const trimmed = v.trim();
+    if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) return [trimmed];
+    try {
+      value = JSON.parse(trimmed);
+    } catch {
+      return [trimmed];
+    }
+  }
+  const items = Array.isArray(value) ? value : [value];
+  if (!items.length) return null;
+  return items
+    .map((item) => {
+      if (typeof item === "string") return item;
+      if (item && typeof item === "object") {
+        const o = item as Record<string, unknown>;
+        return str(o.detail) || str(o.reason) || str(o.kind);
+      }
+      return "";
+    })
+    .filter((text) => text);
+}
+
+function bool(v: unknown): boolean {
+  return v === true || v === "true" || v === 1;
 }
 
 export function mapProtocolRunDetail(rawHit: Record<string, unknown>): ProtocolRunDetail | null {

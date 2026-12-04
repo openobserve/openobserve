@@ -831,6 +831,9 @@ pub struct SyntheticListItem {
     pub last_response_ms: Option<f64>,
     /// Executed (expanded) steps, browser only: what bills and draws down the pool (§5.11).
     pub steps: Option<i32>,
+    /// Browser checks only: `steps` (recorded) or `script` (Playwright script).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_mode: Option<String>,
     /// How many checks embed this one as a subtest.
     pub referenced_by: i32,
     /// Subtest steps this browser check holds; None for protocol checks.
@@ -1170,6 +1173,14 @@ pub struct BrowserConfig {
     /// Recorded per check rather than per org so a journey that was recorded
     /// against one application keeps working when another is added.
     pub test_id_attr: Option<String>,
+    /// The user's `@playwright/test` spec; present only when `runtime` is
+    /// [`super::synthetics_script::RUNTIME_PLAYWRIGHT_TEST`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<super::synthetics_script::BrowserScript>,
+    /// Server-set: who last changed the script. A request body cannot set it;
+    /// create and update overwrite it from the signed-in user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_revision: Option<super::synthetics_script::ScriptRevision>,
 }
 
 /// A recorder-captured secret form value (e.g. a password typed during a login
@@ -2167,6 +2178,44 @@ impl Synthetic {
                             mode.detail(format_args!(": {e}"))
                         )
                     })?;
+                if (cfg.script.is_some()
+                    || cfg.runtime.as_deref()
+                        == Some(super::synthetics_script::RUNTIME_PLAYWRIGHT_TEST))
+                    && (self.auth.is_some() || !self.cookies.is_empty())
+                {
+                    return Err(
+                        "auth: a Playwright script check signs in itself with variables and \
+                         secrets; remove auth and cookies"
+                            .to_string(),
+                    );
+                }
+                // A signature covers the devices as stored, so a serde default would not match.
+                if cfg.runtime.as_deref() == Some(super::synthetics_script::RUNTIME_PLAYWRIGHT_TEST)
+                    && self
+                        .config
+                        .get("browser_devices")
+                        .and_then(|v| v.as_array())
+                        .is_none_or(|v| v.is_empty())
+                {
+                    return Err(
+                        "config.browser_devices: a Playwright script check lists its \
+                         browser and device combos explicitly"
+                            .to_string(),
+                    );
+                }
+                // Design section 4.2: a signing probe refuses a target name the script did not
+                // list.
+                if let Some(script) = cfg.script.as_ref() {
+                    let missing = super::synthetics_script::target_names_missing_from_env(
+                        &self.target,
+                        script,
+                    );
+                    if let Some(name) = missing.first() {
+                        return Err(format!(
+                            "target: {{{{{name}}}}} must also be listed in config.script.env"
+                        ));
+                    }
+                }
                 validate_browser_config(
                     &cfg,
                     &self.frequency,
@@ -2629,6 +2678,22 @@ fn validate_browser_config(
     wait_before_retry_secs: i32,
     mode: ValidationMode,
 ) -> Result<(), String> {
+    if cfg.runtime.as_deref() == Some(super::synthetics_script::RUNTIME_PLAYWRIGHT_TEST) {
+        return validate_script_browser_config(
+            cfg,
+            frequency,
+            allowed_browsers,
+            allowed_devices,
+            retries,
+            wait_before_retry_secs,
+            mode,
+        );
+    }
+    if cfg.script.is_some() {
+        return Err(
+            "config.script: allowed only when config.runtime is \"playwright-test\"".to_string(),
+        );
+    }
     // ── journey budget vs. job lease ───────────────────────────────────────
     // A browser job holds a lease while it runs (o2-enterprise dispatcher,
     // LEASE_SECS). If a run outlives its lease the reaper requeues it and the
@@ -2740,6 +2805,65 @@ fn validate_browser_config(
     }
 
     validate_v2_steps(&cfg.steps, mode)?;
+    validate_browser_devices_and_schedule(cfg, frequency, allowed_browsers, allowed_devices, mode)
+}
+
+/// Save rules of a Playwright script check (design section 6).
+fn validate_script_browser_config(
+    cfg: &BrowserConfig,
+    frequency: &SyntheticFrequency,
+    allowed_browsers: &[String],
+    allowed_devices: &[String],
+    retries: i32,
+    wait_before_retry_secs: i32,
+    mode: ValidationMode,
+) -> Result<(), String> {
+    use super::synthetics_script as script;
+    let Some(s) = cfg.script.as_ref() else {
+        return Err("config.script: required when config.runtime is \"playwright-test\"".into());
+    };
+    if !cfg.steps.is_empty() {
+        return Err("config.steps: must be empty for a Playwright script check".to_string());
+    }
+    if !cfg.secrets.is_empty() {
+        return Err(
+            "config.secrets: a Playwright script check gets secrets only through config.script.env"
+                .to_string(),
+        );
+    }
+    script::validate_script(s)?;
+    for bd in &cfg.browser_devices {
+        if !matches!(bd.browser.as_str(), "chromium" | "firefox" | "edge") {
+            return Err(format!(
+                "config.browser_devices: a script check runs on chromium, firefox or edge{}",
+                mode.detail(format_args!(", not '{}'", bd.browser))
+            ));
+        }
+    }
+    let budget_ms = cfg.journey_budget_ms.unwrap_or(DEFAULT_JOURNEY_BUDGET_MS);
+    if !(MIN_JOURNEY_BUDGET_MS..=MAX_JOURNEY_BUDGET_MS).contains(&budget_ms) {
+        return Err(format!(
+            "config.journey_budget_ms: must be {MIN_JOURNEY_BUDGET_MS}..={MAX_JOURNEY_BUDGET_MS}, got {budget_ms}"
+        ));
+    }
+    let whole_ms = script::whole_job_budget_ms(
+        cfg.browser_devices.len(),
+        retries,
+        wait_before_retry_secs,
+        budget_ms,
+    );
+    let max_lease = crate::get_config().synthetics.job_lease_max_secs;
+    if script::script_lease_secs(whole_ms) > max_lease {
+        return Err(format!(
+            "config: this script check needs up to {} per run plus {}s to report, which is over \
+             the {} lease limit. Lower retries, drop a browser/device combo or shorten \
+             config.journey_budget_ms (currently {}).",
+            human_ms(whole_ms),
+            script::SCRIPT_REPORT_SECS,
+            human_ms(max_lease * 1_000),
+            human_ms(i64::from(budget_ms)),
+        ));
+    }
     validate_browser_devices_and_schedule(cfg, frequency, allowed_browsers, allowed_devices, mode)
 }
 
@@ -3312,6 +3436,133 @@ mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    fn valid_script_synthetic() -> Synthetic {
+        let mut s = valid_browser_synthetic();
+        s.config = serde_json::json!({
+            "runtime": "playwright-test",
+            "steps": [],
+            "browser_devices": [ { "browser": "chromium", "device": "desktop" } ],
+            "timeout_ms": 30000,
+            "journey_budget_ms": 120000,
+            "script": {
+                "filename": "checkout.spec.ts",
+                "source": "import { test } from '@playwright/test';",
+                "env": ["SHOP_URL"]
+            }
+        });
+        s
+    }
+
+    fn validate_script(s: &Synthetic) -> Result<(), String> {
+        let (l, b, d) = allowed();
+        s.validate(&l, &b, &d, false)
+    }
+
+    #[test]
+    fn script_check_passes_validation() {
+        validate_script(&valid_script_synthetic()).unwrap();
+    }
+
+    #[test]
+    fn script_check_needs_empty_steps_and_a_script() {
+        let mut s = valid_script_synthetic();
+        s.config["steps"] =
+            serde_json::json!([{ "id": "s1", "action": "navigate", "url": "https://x.test" }]);
+        assert!(validate_script(&s).unwrap_err().contains("must be empty"));
+        let mut s = valid_script_synthetic();
+        s.config.as_object_mut().unwrap().remove("script");
+        assert!(validate_script(&s).unwrap_err().contains("config.script"));
+        // A recorded check cannot carry a script.
+        let mut s = valid_browser_synthetic();
+        s.config["script"] = valid_script_synthetic().config["script"].clone();
+        assert!(validate_script(&s).unwrap_err().contains("config.script"));
+    }
+
+    // A script gets secrets only through `script.env`, where save classifies and sizes them.
+    #[test]
+    fn script_check_rejects_legacy_browser_secrets() {
+        let mut s = valid_script_synthetic();
+        s.config["secrets"] = serde_json::json!([{ "name": "BIG", "value": "x".repeat(5000) }]);
+        assert!(
+            validate_script(&s)
+                .unwrap_err()
+                .starts_with("config.secrets")
+        );
+    }
+
+    #[test]
+    fn script_check_needs_explicit_browser_devices() {
+        for devices in [None, Some(serde_json::json!([]))] {
+            let mut s = valid_script_synthetic();
+            let cfg = s.config.as_object_mut().unwrap();
+            match devices {
+                None => cfg.remove("browser_devices"),
+                Some(v) => cfg.insert("browser_devices".into(), v),
+            };
+            assert!(
+                validate_script(&s)
+                    .unwrap_err()
+                    .starts_with("config.browser_devices"),
+            );
+        }
+    }
+
+    #[test]
+    fn script_check_needs_target_placeholders_in_env() {
+        let mut s = valid_script_synthetic();
+        s.target = "https://{{SHOP_HOST}}/".into();
+        s.config["script"]["env"] = serde_json::json!([]);
+        assert_eq!(
+            validate_script(&s).unwrap_err(),
+            "target: {{SHOP_HOST}} must also be listed in config.script.env"
+        );
+        s.config["script"]["env"] = serde_json::json!(["SHOP_HOST"]);
+        assert!(validate_script(&s).is_ok());
+    }
+
+    // AC 39 / 52: reserved names in env give a 400.
+    #[test]
+    fn script_check_rejects_reserved_env() {
+        for name in ["NODE_OPTIONS", "LD_PRELOAD", "O2_X", "BASH_ENV"] {
+            let mut s = valid_script_synthetic();
+            s.config["script"]["env"] = serde_json::json!([name]);
+            assert!(validate_script(&s).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn script_check_rejects_auth_and_cookies() {
+        let mut s = valid_script_synthetic();
+        s.cookies = vec![SyntheticCookie {
+            name: "sid".into(),
+            value: "v".into(),
+            domain: "example.com".into(),
+            path: "/".into(),
+            ..Default::default()
+        }];
+        assert!(validate_script(&s).unwrap_err().starts_with("auth:"));
+    }
+
+    // AC 82 save part: a whole job budget over the lease limit cannot be saved.
+    #[test]
+    fn script_check_whole_job_budget_over_lease_is_refused() {
+        let mut s = valid_script_synthetic();
+        s.retries = 2;
+        s.config["journey_budget_ms"] = serde_json::json!(300000);
+        assert!(validate_script(&s).unwrap_err().contains("lease limit"));
+        s.retries = 0;
+        s.config["journey_budget_ms"] = serde_json::json!(120000);
+        validate_script(&s).unwrap();
+    }
+
+    #[test]
+    fn script_check_engine_rule() {
+        let mut s = valid_script_synthetic();
+        s.config["browser_devices"] =
+            serde_json::json!([{ "browser": "webkit", "device": "desktop" }]);
+        assert!(validate_script(&s).is_err());
     }
 
     fn allowed() -> (Vec<String>, Vec<String>, Vec<String>) {
@@ -5222,6 +5473,7 @@ mod tests {
             last_check_at: None,
             last_response_ms: None,
             steps: Some(1),
+            browser_mode: None,
             referenced_by: 0,
             references: Some(0),
             reference_state: None,

@@ -122,6 +122,11 @@ pub(crate) async fn validate_for_save<C: ConnectionTrait>(
             .map_err(|e| CompositionError::Invalid(e.to_string()))?
             && child.check_type == SyntheticType::Browser
         {
+            if config::meta::synthetics_script::is_script_config(&child.config) {
+                return Err(CompositionError::Invalid(format!(
+                    "subtest '{child_id}': a Playwright script check cannot be a subtest"
+                )));
+            }
             let cfg: BrowserConfig = serde_json::from_value(child.config).map_err(|e| {
                 CompositionError::Invalid(format!("subtest '{child_id}': unreadable journey: {e}"))
             })?;

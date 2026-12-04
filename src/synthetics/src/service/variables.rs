@@ -389,6 +389,7 @@ pub async fn duplicate_environment(
     source: &str,
     new_name: &str,
     created_by: &str,
+    writer: EnvironmentWriter<'_>,
 ) -> anyhow::Result<SyntheticsEnvironmentView> {
     let request = SyntheticsEnvironmentRequest {
         name: new_name.trim().to_string(),
@@ -397,6 +398,63 @@ pub async fn duplicate_environment(
     validate_environment_request(&request).map_err(|e| anyhow::anyhow!(e))?;
 
     let conn = get_orm_client_rw().await;
+    let guard = SaveCompositionGuard::acquire(org_id, environment_write_locked()).await?;
+    let outcome =
+        duplicate_environment_under_lock(conn, org_id, source, &request.name, created_by, writer)
+            .await;
+    guard.release().await;
+    let (target, copies) = outcome?;
+    synthetics_variables::invalidate_and_publish(org_id).await;
+    publish_batch(org_id, &[&target], &copies, &[]).await;
+    grant_new_environment(org_id, &target.name).await;
+    Ok(environment_view(target))
+}
+
+/// Who deletes or copies an environment; its variable names pass the script-input guard.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EnvironmentWriter<'a> {
+    pub user_id: Option<&'a str>,
+    pub automated: bool,
+}
+
+/// The script-save org lock, taken as a variable write takes it.
+fn environment_write_locked() -> bool {
+    write_needs_lock(
+        false,
+        checks::store_latched(),
+        infra::table::synthetics_jobs::scripts_available(),
+    )
+}
+
+/// Refuses when `names` include a script input the writer may not change (design section 6).
+async fn refuse_environment_inputs<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    names: &[&str],
+    writer: EnvironmentWriter<'_>,
+) -> anyhow::Result<()> {
+    let refusal = crate::scripts::script_input_write_refusal(
+        conn,
+        org_id,
+        names,
+        writer.user_id,
+        writer.automated,
+    )
+    .await?;
+    match refusal {
+        Some(refusal) => anyhow::bail!(refusal),
+        None => Ok(()),
+    }
+}
+
+async fn duplicate_environment_under_lock<C: ConnectionTrait + TransactionTrait>(
+    conn: &C,
+    org_id: &str,
+    source: &str,
+    new_name: &str,
+    created_by: &str,
+    writer: EnvironmentWriter<'_>,
+) -> anyhow::Result<(SyntheticsEnvironmentRecord, Vec<SyntheticsVariableRecord>)> {
     let source = synthetics_environments::get_by_name(conn, org_id, source)
         .await
         .map_err(infra_message)?
@@ -408,9 +466,11 @@ pub async fn duplicate_environment(
         .into_iter()
         .filter(|v| v.env == source.id)
         .collect();
+    let names: Vec<&str> = rows.iter().map(|v| v.name.as_str()).collect();
+    refuse_environment_inputs(conn, org_id, &names, writer).await?;
 
     let now = config::utils::time::now_micros();
-    let mut target = duplicate_target(&source, &request.name, created_by, now);
+    let mut target = duplicate_target(&source, new_name, created_by, now);
 
     let txn = conn.begin().await?;
     synthetics_environments::add(&txn, &mut target)
@@ -442,10 +502,7 @@ pub async fn duplicate_environment(
         copies.push(copy);
     }
     txn.commit().await?;
-    synthetics_variables::invalidate_and_publish(org_id).await;
-    publish_batch(org_id, &[&target], &copies, &[]).await;
-    grant_new_environment(org_id, &target.name).await;
-    Ok(environment_view(target))
+    Ok((target, copies))
 }
 
 pub async fn update_environment(
@@ -483,13 +540,44 @@ pub async fn update_environment(
 }
 
 /// Deletes an environment and every plain variable scoped to it.
-pub async fn delete_environment(org_id: &str, name: &str, force: bool) -> anyhow::Result<bool> {
+pub async fn delete_environment(
+    org_id: &str,
+    name: &str,
+    force: bool,
+    writer: EnvironmentWriter<'_>,
+) -> anyhow::Result<bool> {
     let conn = get_orm_client_rw().await;
+    // A script save holds this lock, so the usage count and the input check below stay true.
+    let guard = SaveCompositionGuard::acquire(org_id, environment_write_locked()).await?;
+    let outcome = delete_environment_under_lock(conn, org_id, name, force, writer).await;
+    guard.release().await;
+    let Some(record) = outcome? else {
+        return Ok(false);
+    };
+    synthetics_variables::invalidate_and_publish(org_id).await;
+    publish_environment_delete(&record).await;
+    if ofga_enabled() {
+        let object = environment_object(&record.name);
+        remove_ownership(org_id, &object, "", "").await;
+        // A later environment of the same name must not inherit this one's grants.
+        remove_object_grants(org_id, &object).await;
+    }
+    Ok(true)
+}
+
+/// The deleted environment, or None when there was none to delete.
+async fn delete_environment_under_lock<C: ConnectionTrait + TransactionTrait>(
+    conn: &C,
+    org_id: &str,
+    name: &str,
+    force: bool,
+    writer: EnvironmentWriter<'_>,
+) -> anyhow::Result<Option<SyntheticsEnvironmentRecord>> {
     let Some(record) = synthetics_environments::get_by_name(conn, org_id, name)
         .await
         .map_err(infra_message)?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let counts = synthetics_checks::count_by_environment(conn, org_id)
         .await
@@ -508,21 +596,13 @@ pub async fn delete_environment(org_id: &str, name: &str, force: bool) -> anyhow
     ) {
         anyhow::bail!(refusal);
     }
+    let names: Vec<&str> = scoped.iter().map(|v| v.name.as_str()).collect();
+    refuse_environment_inputs(conn, org_id, &names, writer).await?;
 
     let deleted = synthetics_environments::delete(conn, org_id, &record.id)
         .await
         .map_err(infra_message)?;
-    if deleted {
-        synthetics_variables::invalidate_and_publish(org_id).await;
-        publish_environment_delete(&record).await;
-        if ofga_enabled() {
-            let object = environment_object(&record.name);
-            remove_ownership(org_id, &object, "", "").await;
-            // A later environment of the same name must not inherit this one's grants.
-            remove_object_grants(org_id, &object).await;
-        }
-    }
-    Ok(deleted)
+    Ok(deleted.then_some(record))
 }
 
 /// The global environment's variables; open to every reader, so they carry no owner.
@@ -1405,6 +1485,7 @@ where
     C: ConnectionTrait + TransactionTrait,
     W: for<'t> Fn(&'t DatabaseTransaction, &'t &'a ()) -> WriteFuture<'t, T> + Sync,
 {
+    let scripts_on = infra::table::synthetics_jobs::scripts_available();
     for _ in 0..2 {
         let ids = variable_consumer_ids(conn, consumers).await?;
         let required = required_variable_uses(conn, consumers.org, &ids).await?;
@@ -1418,11 +1499,14 @@ where
                 synthetics_dek(consumers.org).await?,
             ))
         };
-        let guard = SaveCompositionGuard::acquire(
-            consumers.org,
-            !ids.is_empty() || checks::store_latched(),
-        )
-        .await?;
+        let locked = write_needs_lock(!ids.is_empty(), checks::store_latched(), scripts_on);
+        let guard = SaveCompositionGuard::acquire(consumers.org, locked).await?;
+        // A script save holds the same lock, so it cannot add these names as inputs until this
+        // write commits; the check runs under the lock for that reason.
+        if let Err(e) = refuse_script_input_write(conn, consumers, actor).await {
+            guard.release().await;
+            return Err(e);
+        }
         let attempt =
             variable_write_attempt(conn, consumers, &checked, keys.as_ref(), actor, &write).await;
         guard.release().await;
@@ -1431,6 +1515,30 @@ where
         }
     }
     Err(variable_feeds_secret_consumer())
+}
+
+/// The org lock a variable write takes: for its consumers, a latched store, or script checks.
+fn write_needs_lock(has_consumers: bool, latched: bool, scripts_on: bool) -> bool {
+    has_consumers || latched || scripts_on
+}
+
+async fn refuse_script_input_write<C: ConnectionTrait>(
+    conn: &C,
+    consumers: &VariableConsumers<'_>,
+    actor: Option<CheckSaveActor<'_>>,
+) -> anyhow::Result<()> {
+    let refusal = crate::scripts::script_input_write_refusal(
+        conn,
+        consumers.org,
+        consumers.names,
+        actor.map(|a| a.user_id),
+        actor.is_some_and(|a| a.automated),
+    )
+    .await?;
+    match refusal {
+        Some(refusal) => anyhow::bail!(refusal),
+        None => Ok(()),
+    }
 }
 
 async fn variable_write_attempt<'a, C, T, W>(
@@ -2432,7 +2540,12 @@ fn rehydrate_all(checks: &mut [Synthetic], dek: &[u8]) {
 }
 
 /// The text a check's placeholders are read from, the same fields the probe substitutes.
+/// A script check reads only its target and `script.env`, never the source (design section 4.2).
 pub(crate) fn check_placeholder_text(check: &Synthetic) -> String {
+    if let Some(script) = config::meta::synthetics_script::script_of(&check.config) {
+        let env: Vec<String> = script.env.iter().map(|n| format!("{{{{{n}}}}}")).collect();
+        return format!("{} {}", check.target, env.join(" "));
+    }
     format!("{} {}", check.target, check.config)
 }
 
@@ -3877,6 +3990,60 @@ mod tests {
             .unwrap()
     }
 
+    // A script save holds the org lock, so an environment delete or copy authorizes its names.
+    #[tokio::test]
+    async fn an_environment_with_a_script_input_needs_a_human_author() {
+        let db = variables_db().await;
+        let org = "o";
+        let staging = stored_env(&db, org, "staging").await;
+        stored_var(&db, &staging, "SHOP_URL", "plain", "https://staging.test").await;
+        let script = Synthetic {
+            check_type: config::meta::synthetics::SyntheticType::Browser,
+            target: "https://shop.test".into(),
+            config: serde_json::json!({"runtime": "playwright-test", "steps": [],
+                "script": {"filename": "a.spec.ts", "source": "x", "env": ["SHOP_URL"]}}),
+            ..Default::default()
+        };
+        stored_check(&db, org, "c1", script).await;
+
+        let bot = EnvironmentWriter {
+            user_id: Some("a@x"),
+            automated: true,
+        };
+        let refused = delete_environment_under_lock(&db, org, "staging", true, bot)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            config::meta::synthetics_script::ERR_HUMAN_ONLY
+        );
+        let refused = duplicate_environment_under_lock(&db, org, "staging", "copy", "a@x", bot)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            config::meta::synthetics_script::ERR_HUMAN_ONLY
+        );
+        let nobody = EnvironmentWriter::default();
+        assert!(
+            delete_environment_under_lock(&db, org, "staging", true, nobody)
+                .await
+                .is_err()
+        );
+        assert!(
+            synthetics_environments::get_by_name(&db, org, "staging")
+                .await
+                .unwrap()
+                .is_some()
+        );
+        // Names no script reads need no author.
+        assert!(
+            refuse_environment_inputs(&db, org, &["UNUSED"], bot)
+                .await
+                .is_ok()
+        );
+    }
+
     #[tokio::test]
     async fn a_job_receives_only_the_shared_rows_its_check_references() {
         let db = variables_db().await;
@@ -4221,5 +4388,35 @@ mod tests {
             GLOBAL.to_string(),
         );
         assert!(scan.users(&global_url).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+
+    // A script save takes the org lock, so with scripts on every variable write takes it too and
+    // rechecks script inputs under it.
+    #[test]
+    fn variable_writes_share_the_script_save_lock() {
+        assert!(write_needs_lock(false, false, true));
+        assert!(write_needs_lock(true, false, false));
+        assert!(write_needs_lock(false, true, false));
+        assert!(!write_needs_lock(false, false, false));
+    }
+
+    // Design section 4.2: a script check references only its target and `script.env`.
+    #[test]
+    fn a_script_references_only_target_and_env() {
+        let check = Synthetic {
+            target: "https://{{HOST}}/".to_string(),
+            config: serde_json::json!({"runtime": "playwright-test", "steps": [],
+                "script": {"filename": "a.spec.ts", "source": "'{{IN_SOURCE}}'", "env": ["SHOP_PASS"]}}),
+            ..Default::default()
+        };
+        let names = placeholder_names(&check_placeholder_text(&check));
+        assert!(names.contains("HOST"));
+        assert!(names.contains("SHOP_PASS"));
+        assert!(!names.contains("IN_SOURCE"));
     }
 }

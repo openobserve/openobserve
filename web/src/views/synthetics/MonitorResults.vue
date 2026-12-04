@@ -56,6 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @on:date-change="onDateChange"
       />
       <OButton
+        v-if="canTrigger"
         variant="outline"
         size="sm"
         icon-left="play-arrow"
@@ -98,6 +99,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :last-triggered-at="lastTriggeredAt"
         :check-type="checkType"
         :retries="retries"
+        :can-trigger="canTrigger"
         :environments="envNames"
         :environment-scope="envScope === ENV_SCOPE_ALL ? '' : envScope"
         @edit="editMonitor"
@@ -192,6 +194,7 @@ import { getConsumableRelativeTime } from "@/utils/date";
 import { getFoldersListByType } from "@/utils/commons";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import syntheticsService from "@/services/synthetics";
+import { RUNTIME_PLAYWRIGHT_TEST } from "@/utils/synthetics/playwrightScript";
 import {
   syntheticsEditRoute,
   syntheticsFolderName,
@@ -213,6 +216,10 @@ const checkType = ref("browser");
 /** The check's configured retry count. 0 means nothing can ever be observed as
  *  flaky, so the flakiness tiles have no answer to give rather than a zero. */
 const retries = ref(0);
+/** A script check runs only for a user with the Q1 permission; others see no Run now. */
+const isScriptCheck = ref(false);
+const scriptsCanAuthor = ref(false);
+const canTrigger = computed(() => !isScriptCheck.value || scriptsCanAuthor.value);
 /** The check's location ids; the old-runner banner reads the agents of its private ones. */
 const locationIds = ref<string[]>([]);
 // True once fetchCheck() resolves — the drawer can auto-open from a run/exec
@@ -544,6 +551,8 @@ watch(
     checkTypeReady.value = false;
     lastTriggeredAt.value = 0;
     retries.value = 0;
+    isScriptCheck.value = false;
+    scriptsCanAuthor.value = false;
     envNames.value = [];
     clearDrawerDetails();
     if (!readFromUrl()) applyRelative(DEFAULT_RELATIVE);
@@ -564,6 +573,17 @@ watch(
   },
   { immediate: true },
 );
+
+/** The Q1 permission comes with the locations list (contract section 12). */
+async function loadScriptPermission(request: ReturnType<typeof captureCheckRequest>) {
+  try {
+    const res = await syntheticsService.getLocations(request.org);
+    if (!isCurrentCheckRequest(request)) return;
+    scriptsCanAuthor.value = !!(res.data as any)?.scripts?.can_author;
+  } catch {
+    if (isCurrentCheckRequest(request)) scriptsCanAuthor.value = false;
+  }
+}
 
 async function fetchCheck() {
   const request = captureCheckRequest();
@@ -591,6 +611,11 @@ async function fetchCheck() {
       // The flaky tiles are only answerable when the check is allowed to retry.
       retries.value = Number(res.data.retries ?? res.data.settings?.retries ?? 0) || 0;
       locationIds.value = Array.isArray(res.data.locations) ? res.data.locations.map(String) : [];
+      isScriptCheck.value =
+        res.data.browser_mode === "script" ||
+        res.data.config?.runtime === RUNTIME_PLAYWRIGHT_TEST ||
+        !!res.data.config?.script;
+      if (isScriptCheck.value) void loadScriptPermission(request);
       await resolveEnvironmentNames((res.data.environments ?? []) as string[], request);
     }
   } catch (err: any) {

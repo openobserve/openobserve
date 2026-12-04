@@ -31,6 +31,15 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import SkeletonBox from "@/components/shared/SkeletonBox.vue";
 import { formatTimeAgoUs } from "@/utils/synthetics/format";
 import { locationLiveStatus as liveStatus } from "@/utils/synthetics/locationLiveStatus";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OPopover from "@/lib/overlay/Popover/OPopover.vue";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
+import OText from "@/lib/core/Typography/OText.vue";
+import {
+  locationRequiresSignature,
+  locationScriptState,
+} from "@/utils/synthetics/playwrightScript";
 import SuggestedChip from "../prefill/SuggestedChip.vue";
 import { useSyntheticPrefillView } from "../prefill/useSyntheticPrefill";
 
@@ -43,6 +52,8 @@ const props = defineProps<{
   validationErrors?: Record<string, string>;
   /** When true, shows skeleton placeholder rows instead of the location list. */
   loadingLocations?: boolean;
+  /** A Playwright script check: private rows only, with script and signing badges. */
+  scriptMode?: boolean;
 }>();
 const emit = defineEmits<{
   "update:check": [value: BrowserCheck];
@@ -334,6 +345,27 @@ const allNoMatches = computed(
     filteredPrivateLocations.value.length === 0,
 );
 
+// ── Script mode ─────────────────────────────────────────────────────────────
+
+const scriptAboutOpen = ref(false);
+
+/** Agent runner versions for the row caption, e.g. "Playwright 1.62.1, 1.60.0". */
+function scriptVersions(location: SyntheticsLocation): string {
+  return (location.playwright_versions ?? [])
+    .map((v) => v.version)
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** Ticked locations where no approved live agent runs scripts; unknown status stays quiet. */
+const noScriptAgentChosen = computed(() =>
+  props.scriptMode
+    ? privateLocations.value.filter(
+        (l) => props.check.locations.includes(l.id) && locationScriptState(l) === "no-script-agent",
+      )
+    : [],
+);
+
 const selectedLocations = computed({
   get: () => props.check.locations,
   set: (v: (string | number)[]) =>
@@ -464,14 +496,59 @@ const selectedLocations = computed({
                   <OIcon name="info" size="xs" class="text-text-secondary cursor-help" />
                 </OTooltip>
               </p>
+              <OPopover
+                v-if="scriptMode"
+                v-model:open="scriptAboutOpen"
+                side="bottom"
+                align="start"
+                :aria-label="t('synthetics.script.locations.about')"
+              >
+                <template #trigger>
+                  <OButton
+                    variant="ghost"
+                    size="xs"
+                    icon-left="info-outline"
+                    class="ms-1 me-auto"
+                    data-test="synthetics-check-locations-script-about-btn"
+                  >
+                    <span class="max-md:sr-only">{{ t("synthetics.script.locations.about") }}</span>
+                  </OButton>
+                </template>
+                <p class="w-96 max-w-[calc(100vw-1.5rem)] p-3 leading-5">
+                  <OText variant="meta">{{ t("synthetics.script.locations.aboutBody") }}</OText>
+                </p>
+              </OPopover>
+              <!-- On a phone, "New location" moves into the overflow menu. -->
               <OButton
                 variant="primary"
                 size="xs"
+                class="max-md:hidden"
                 data-test="synthetics-check-locations-new-location-btn"
                 @click="emit('new-location')"
               >
                 {{ t("synthetics.locations.newLocation") }}
               </OButton>
+              <ODropdown side="bottom" align="end">
+                <template #trigger>
+                  <OButton
+                    :aria-label="t('common.more')"
+                    variant="ghost"
+                    size="icon-xs-sq"
+                    icon-left="more-vert"
+                    class="md:hidden"
+                    data-test="synthetics-check-locations-overflow-btn"
+                  />
+                </template>
+                <ODropdownItem
+                  data-test="synthetics-check-locations-new-location-item"
+                  @select="emit('new-location')"
+                >
+                  <template #icon-left>
+                    <OIcon name="add" size="sm" />
+                  </template>
+                  {{ t("synthetics.locations.newLocation") }}
+                </ODropdownItem>
+              </ODropdown>
             </div>
 
             <!-- ── Private location rows ─────────────────────────────────── -->
@@ -490,7 +567,7 @@ const selectedLocations = computed({
                     <span class="flex flex-col gap-0.5">
                       <span
                         class="flex items-center gap-1.5"
-                        :class="prefillView ? 'flex-wrap' : undefined"
+                        :class="prefillView || scriptMode ? 'flex-wrap' : undefined"
                       >
                         <OIcon
                           :name="status.icon"
@@ -510,6 +587,41 @@ const selectedLocations = computed({
                           v-if="isSuggestedLocation(location.id)"
                           :data-test="`synthetics-prefill-location-chip-${location.id}`"
                         />
+                        <template v-if="scriptMode && locationScriptState(location) !== 'unknown'">
+                          <OBadge
+                            :variant="
+                              locationScriptState(location) === 'scripts-on'
+                                ? 'success-outline'
+                                : 'warning-outline'
+                            "
+                            size="xs"
+                            :data-test="`synthetics-check-locations-script-badge-${location.id}`"
+                          >
+                            {{
+                              locationScriptState(location) === "scripts-on"
+                                ? t("synthetics.script.locations.scriptsOn")
+                                : t("synthetics.script.locations.noScriptAgent")
+                            }}
+                          </OBadge>
+                          <OBadge
+                            v-if="locationRequiresSignature(location)"
+                            variant="default-outline"
+                            size="xs"
+                            :data-test="`synthetics-check-locations-signed-badge-${location.id}`"
+                          >
+                            {{ t("synthetics.script.locations.signedOnly") }}
+                          </OBadge>
+                        </template>
+                      </span>
+                      <span
+                        v-if="scriptMode && scriptVersions(location)"
+                        class="text-text-secondary text-xs"
+                      >
+                        {{
+                          t("synthetics.script.locations.versions", {
+                            versions: scriptVersions(location),
+                          })
+                        }}
                       </span>
                       <span class="text-text-label text-xs">
                         {{ agents.statusText
@@ -619,6 +731,28 @@ const selectedLocations = computed({
             <span class="font-medium">{{ note.label }}</span> · {{ note.text }}
           </p>
         </div>
+
+        <!-- ── Script mode: a ticked location where no agent runs scripts ────── -->
+        <OBanner
+          v-for="location in noScriptAgentChosen"
+          :key="`no-script-${location.id}`"
+          variant="warning"
+          dense
+          :data-test="`synthetics-check-locations-no-script-agent-${location.id}`"
+        >
+          <span class="font-medium">{{ locationDisplayName(location) }}</span>
+          · {{ t("synthetics.script.locations.noScriptAgentBanner") }}
+          <template #actions>
+            <OButton
+              variant="outline"
+              size="xs"
+              :data-test="`synthetics-check-locations-no-script-agent-setup-${location.id}`"
+              @click="emit('add-agent', location.id)"
+            >
+              {{ t("synthetics.script.locations.agentSetup") }}
+            </OButton>
+          </template>
+        </OBanner>
 
         <!-- ── Validation error ──────────────────────────────────────────────── -->
         <p

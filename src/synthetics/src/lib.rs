@@ -67,6 +67,7 @@ pub mod origins_backfill;
 pub mod pool;
 pub mod reaper;
 pub mod scheduler;
+pub mod scripts;
 pub mod service;
 pub mod status_pages;
 #[cfg(test)]

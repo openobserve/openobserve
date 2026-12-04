@@ -149,6 +149,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </OTag>
               </div>
             </template>
+            <template #cell-scripts="{ row }">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <OSwitch
+                  v-if="detail.can_approve_scripts && agentCanBeApproved(row as any)"
+                  :model-value="!!(row as any).scripts_approved"
+                  :aria-label="t('synthetics.script.agents.approve')"
+                  :disabled="approving.has((row as any).id)"
+                  size="sm"
+                  :data-test="`synthetics-location-agent-scripts-approve-${(row as any).id}`"
+                  @update:model-value="(v: unknown) => setScriptsApproval(row as any, !!v)"
+                />
+                <OBadge
+                  :variant="agentScriptsBadge(row as any).variant"
+                  size="xs"
+                  :data-test="`synthetics-location-agent-scripts-state-${(row as any).id}`"
+                >
+                  {{ agentScriptsBadge(row as any).label }}
+                </OBadge>
+                <OTooltip
+                  v-if="detail.can_approve_scripts && !agentCanBeApproved(row as any)"
+                  :content="
+                    (row as any).token_kind === 'probe'
+                      ? t('synthetics.script.agents.probeToken')
+                      : t('synthetics.script.agents.sharedToken')
+                  "
+                >
+                  <OIcon name="info" size="xs" class="text-text-secondary" />
+                </OTooltip>
+              </div>
+            </template>
             <template #cell-lastSeen="{ row }">
               {{ formatTimeAgoUs((row as any).last_seen_at) }}
             </template>
@@ -262,6 +292,14 @@ import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import { toast } from "@/lib/feedback/Toast/useToast";
+import {
+  agentCanBeApproved,
+  agentScriptsState,
+  type AgentScriptsState,
+} from "@/utils/synthetics/playwrightScript";
 import { resolveBadge, resolveBadgeLabel } from "@/lib/core/Badge/badgeGroups";
 import AgentSetupDrawer from "@/components/synthetic-monitoring/AgentSetupDrawer.vue";
 import syntheticsService from "@/services/synthetics";
@@ -356,6 +394,61 @@ const openMonitor = (row: { id: string; name: string }) => {
   router.push(syntheticsResultsRoute(navContext.value, row.id, { name: row.name }));
 };
 
+// ── Playwright script approval (org admin only) ─────────────────────────────
+const approving = ref<Set<string>>(new Set());
+
+const SCRIPTS_BADGE: Record<
+  AgentScriptsState,
+  "success-outline" | "warning-outline" | "default-outline"
+> = {
+  approved: "success-outline",
+  waiting: "warning-outline",
+  notApproved: "default-outline",
+};
+function agentScriptsBadge(agent: {
+  scripts_approved?: boolean;
+  capabilities?: { types?: string[] };
+}) {
+  const state = agentScriptsState(agent);
+  const label =
+    state === "approved"
+      ? t("synthetics.script.agents.approved")
+      : state === "waiting"
+        ? t("synthetics.script.agents.waiting")
+        : t("synthetics.script.agents.notApproved");
+  return { variant: SCRIPTS_BADGE[state], label };
+}
+
+async function setScriptsApproval(
+  agent: { id: string; scripts_approved?: boolean },
+  approved: boolean,
+) {
+  const id = agent.id;
+  approving.value = new Set(approving.value).add(id);
+  try {
+    await syntheticsService.setAgentScriptsApproval(
+      orgIdentifier.value,
+      String(route.params.id),
+      id,
+      approved,
+    );
+    toast({
+      variant: "success",
+      message: approved
+        ? t("synthetics.script.agents.approvedToast")
+        : t("synthetics.script.agents.revokedToast"),
+    });
+    await load();
+  } catch (err) {
+    console.error("[synthetics] scripts approval failed", err);
+    toast({ variant: "error", message: t("synthetics.script.agents.approveError") });
+  } finally {
+    const next = new Set(approving.value);
+    next.delete(id);
+    approving.value = next;
+  }
+}
+
 const agentColumns = computed<OTableColumnDef[]>(() => [
   {
     id: "live",
@@ -388,6 +481,14 @@ const agentColumns = computed<OTableColumnDef[]>(() => [
     accessorKey: "capabilities",
     size: 200,
     minSize: 120,
+    sortable: false,
+  },
+  {
+    id: "scripts",
+    header: t("synthetics.script.agents.column"),
+    accessorKey: "scripts_approved",
+    size: 200,
+    minSize: 140,
     sortable: false,
   },
   {

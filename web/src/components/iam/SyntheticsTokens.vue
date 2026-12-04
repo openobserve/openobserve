@@ -124,6 +124,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ t("synthetics.tokens.default") }}
               </OTag>
               <OTag
+                v-if="row.kind === 'script_agent'"
+                variant="purple-soft"
+                size="xs"
+                shape="rounded"
+                :data-test="`synthetics-token-${row.name}-kind-script-agent`"
+              >
+                {{ t("synthetics.script.tokens.kindScriptAgent") }}
+              </OTag>
+              <OTag
                 v-if="row.pre_cutover"
                 variant="warning-soft"
                 size="xs"
@@ -136,7 +145,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
 
           <template #cell-token="{ row }">
-            <div class="flex min-w-0 items-center gap-1">
+            <span
+              v-if="row.kind === 'script_agent'"
+              class="text-text-secondary text-xs"
+              :data-test="`synthetics-token-${row.name}-hidden`"
+              >{{ t("synthetics.script.tokens.hidden") }}</span
+            >
+            <div v-else class="flex min-w-0 items-center gap-1">
               <span class="text-text-secondary truncate font-mono text-xs">{{ row.token }}</span>
               <OButton
                 variant="ghost"
@@ -188,6 +203,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <p class="text-text-muted mt-2 text-xs">
           {{ t("synthetics.tokens.tokenNameHint") }}
         </p>
+        <template v-if="canCreateScriptAgent">
+          <OSelect
+            v-model="createKind"
+            :label="t('synthetics.script.tokens.kind')"
+            :options="kindOptions"
+            class="mt-3"
+            data-test="synthetics-token-kind-select"
+          />
+          <p v-if="createKind === 'script_agent'" class="text-text-muted mt-2 text-xs">
+            {{ t("synthetics.script.tokens.scriptAgentHint") }}
+          </p>
+        </template>
       </OForm>
     </ODialog>
 
@@ -208,6 +235,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <code class="font-mono text-sm break-all">{{ revealedToken?.token }}</code>
       </div>
+      <p
+        v-if="revealedToken?.once"
+        class="text-status-warning-text mb-3 text-xs"
+        data-test="synthetics-token-shown-once"
+      >
+        {{ t("synthetics.script.tokens.valueOnce") }}
+      </p>
 
       <!-- Ready-to-run install command with the named token baked in. -->
       <template v-if="installCommand">
@@ -290,6 +324,7 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
 import {
   makeCreateTokenSchema,
   createTokenDefaults,
@@ -314,6 +349,8 @@ interface AgentToken {
   created_at: number;
   /** Created before agent tokens became admin-only; holders may no longer be allowed to see it. */
   pre_cutover?: boolean;
+  /** `script_agent` tokens run Playwright scripts; their value is shown once, never in the list. */
+  kind?: "probe" | "script_agent";
 }
 
 export default defineComponent({
@@ -334,6 +371,7 @@ export default defineComponent({
     OTag,
     OUserCell,
     OBanner,
+    OSelect,
   },
   setup() {
     const store = useStore();
@@ -363,8 +401,20 @@ export default defineComponent({
     const lastUpdatedAt = tokensList.dataUpdatedAt;
     const filterQuery = ref("");
     const showCreateForm = ref(false);
+    /** Org admins may create a `script_agent` token; the list says so. */
+    const canCreateScriptAgent = computed(
+      () => !!(tokensList.data.value as any)?.can_create_script_agent,
+    );
+    const createKind = ref<"probe" | "script_agent">("probe");
+    const kindOptions = computed(() => [
+      { label: t("synthetics.script.tokens.kindProbe"), value: "probe" },
+      { label: t("synthetics.script.tokens.kindScriptAgent"), value: "script_agent" },
+    ]);
+    watch(showCreateForm, (open) => {
+      if (open) createKind.value = "probe";
+    });
     const showRevealedDialog = ref(false);
-    const revealedToken = ref<{ name: string; token: string } | null>(null);
+    const revealedToken = ref<{ name: string; token: string; once?: boolean } | null>(null);
     // Install-command ingredients (script/o2 url, org) — fetched once so a
     // freshly revealed token can ship as a ready-to-run command, not just a raw
     // string the operator has to splice into a setup flow themselves.
@@ -482,18 +532,19 @@ export default defineComponent({
     // in `force`, and without it the button is a no-op while the entry is fresh.
     const refreshTokens = () => fetchTokens(true);
 
-    const reveal = (name: string, token: string) => {
-      revealedToken.value = { name, token };
+    const reveal = (name: string, token: string, once = false) => {
+      revealedToken.value = { name, token, once };
       showRevealedDialog.value = true;
     };
 
     const createToken = async (value: CreateTokenForm) => {
       loading.value = true;
       try {
-        const res = await createAgentToken.mutateAsync(value.name.trim());
+        const kind = canCreateScriptAgent.value ? createKind.value : "probe";
+        const res = await createAgentToken.mutateAsync({ name: value.name.trim(), kind });
         analytics.track("synthetics_token_created");
         showCreateForm.value = false;
-        reveal(res.data.name, res.data.token);
+        reveal(res.data.name, res.data.token, kind === "script_agent");
         await fetchTokens();
         toast({ variant: "success", message: t("synthetics.tokens.createSuccess"), timeout: 4000 });
       } catch (e: any) {
@@ -608,6 +659,9 @@ export default defineComponent({
     ]);
 
     return {
+      canCreateScriptAgent,
+      createKind,
+      kindOptions,
       preCutoverCount,
       t,
       tokens,

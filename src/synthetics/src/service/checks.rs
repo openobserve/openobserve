@@ -63,6 +63,8 @@ pub struct CheckSaveActor<'a> {
     pub user_id: &'a str,
     pub role: &'a str,
     pub authz: &'a dyn SecretStoreAuthz,
+    /// An MCP or assistant request, which the handler sees from its headers.
+    pub automated: bool,
 }
 
 #[derive(Debug, Serialize, thiserror::Error)]
@@ -271,6 +273,17 @@ pub async fn create_synthetic_with_binds(
     // Normalise locations — ensure aws- prefix (UI may send "us-east-1" instead of "aws-us-east-1")
     body.locations = body.locations.into_iter().map(normalize_location).collect();
 
+    // Playwright scripts: flag, Cloud block and location gate, then the server-set
+    // `script_revision` (a body value is dropped).
+    crate::scripts::check_save(org_id, &body.config, &body.locations, None)
+        .await
+        .map_err(|e| anyhow::anyhow!("validation: {e}"))?;
+    crate::scripts::stamp_revision(
+        &mut body.config,
+        created_by,
+        config::utils::time::now_micros(),
+    );
+
     // Validate the payload (field bounds, type-specific config shape, and
     // membership against this deployment's capabilities). Runs after location
     // normalisation so membership checks see canonical ids.
@@ -427,11 +440,26 @@ pub async fn update_synthetic_with_binds(
     let keep = find_keep(&body);
     require_keep_gate(keep.as_deref(), store_latched())?;
     let conn = get_orm_client_rw().await;
+    let stored_is_script = synthetics_checks::get(conn, org_id, id)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?
+        .map(|stored| config::meta::synthetics_script::is_script_config(&stored.config));
     let stored_type = keep_stored_type(conn, org_id, id, &mut body).await?;
 
     // Normalise locations exactly like create — a bare region stored on update
     // would never dispatch (region is derived from the "aws-" prefix).
     body.locations = body.locations.into_iter().map(normalize_location).collect();
+
+    // Playwright scripts: mode lock, flag, Cloud block and location gate, then the
+    // server-set `script_revision` (a body value is dropped).
+    crate::scripts::check_save(org_id, &body.config, &body.locations, stored_is_script)
+        .await
+        .map_err(|e| anyhow::anyhow!("validation: {e}"))?;
+    crate::scripts::stamp_revision(
+        &mut body.config,
+        updated_by,
+        config::utils::time::now_micros(),
+    );
 
     // Validate before touching anything — same rules as create, except the
     // `start` freshness check (edits round-trip the original start date).
@@ -537,6 +565,7 @@ pub async fn update_synthetic_with_binds(
 
 pub async fn delete_synthetic(org_id: &str, id: &str) -> anyhow::Result<bool> {
     let conn = get_orm_client_rw().await;
+    let was_script = is_script_check(org_id, id).await.unwrap_or(false);
 
     let locked = holds_browser_check(conn, org_id, std::slice::from_ref(&id.to_owned())).await?;
     let (org, check_id) = (org_id.to_owned(), id.to_owned());
@@ -556,6 +585,11 @@ pub async fn delete_synthetic(org_id: &str, id: &str) -> anyhow::Result<bool> {
     if deleted && ofga_enabled() {
         let obj = format!("{}:{}", get_ofga_type("synthetics"), id);
         remove_ownership(org_id, &obj, "", "").await;
+    }
+    // Script artifacts are agent-written: they go with the check (design section 9).
+    if deleted && was_script {
+        let (org, check_id) = (org_id.to_owned(), id.to_owned());
+        tokio::spawn(async move { crate::scripts::purge_artifacts(&org, &check_id).await });
     }
     Ok(deleted)
 }
@@ -663,6 +697,13 @@ pub async fn list_synthetics(
             &children,
             &used_by,
         );
+        let browser_mode = (m.check_type == SyntheticType::Browser).then(|| {
+            if config::meta::synthetics_script::is_script_config(&m.config) {
+                "script".to_string()
+            } else {
+                "steps".to_string()
+            }
+        });
         items.push(SyntheticListItem {
             id: m.id,
             org_id: m.org_id,
@@ -684,6 +725,7 @@ pub async fn list_synthetics(
             last_check_at: (m.last_triggered_at > 0).then_some(m.last_triggered_at),
             last_response_ms: None,
             steps,
+            browser_mode,
             referenced_by,
             references,
             reference_state,
@@ -702,6 +744,11 @@ pub async fn list_synthetics(
 /// scheduler fires immediately on the next tick.
 pub async fn set_synthetic_enabled(org_id: &str, id: &str, enabled: bool) -> anyhow::Result<bool> {
     let conn = get_orm_client_rw().await;
+    // Enable starts a run at once, so a script check passes the save gate again; with the
+    // flag off no script check can be enabled (design section 7, rule 12).
+    if enabled {
+        refuse_script_start(conn, org_id, id).await?;
+    }
     let changed = synthetics_checks::set_enabled(conn, org_id, id, enabled)
         .await
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -745,12 +792,28 @@ pub async fn delete_synthetics_bulk(
     _folder_id: Option<&str>,
 ) -> anyhow::Result<()> {
     let conn = get_orm_client_rw().await;
+    let mut script_ids = HashSet::new();
+    for id in ids {
+        if is_script_check(org_id, id).await.unwrap_or(false) {
+            script_ids.insert(id.clone());
+        }
+    }
     let locked = holds_browser_check(conn, org_id, ids).await?;
     let (org, batch) = (org_id.to_owned(), ids.to_vec());
     let (deleted, outcome) = run_composition_mutation(org_id, locked, async move {
         Ok(delete_synthetics_bulk_under_lock(conn, &org, &batch).await)
     })
     .await?;
+    // Before replication can return early: a partial batch still purges what it deleted.
+    let purge = deleted_script_ids(&deleted, &script_ids);
+    if !purge.is_empty() {
+        let org = org_id.to_owned();
+        tokio::spawn(async move {
+            for check_id in purge {
+                crate::scripts::purge_artifacts(&org, &check_id).await;
+            }
+        });
+    }
 
     // Hoisted so the loop does not re-read the config per id.
     #[cfg(feature = "enterprise")]
@@ -891,6 +954,7 @@ pub async fn run_synthetic_now_with_secret_ids(
     authorized: &BTreeSet<String>,
 ) -> anyhow::Result<()> {
     let conn = get_orm_client_rw().await;
+    refuse_script_start(conn, org_id, id).await?;
     let txn = conn.begin().await?;
     let check = locked_check(&txn, org_id, id).await?;
     let current = bound_secret_ids(check_secret_refs(&txn, org_id, id).await?);
@@ -900,6 +964,73 @@ pub async fn run_synthetic_now_with_secret_ids(
     synthetics_checks::advance_schedule(&txn, id, check.last_triggered_at, 0).await?;
     txn.commit().await?;
     Ok(())
+}
+
+/// `true` when the stored check is a Playwright script check.
+pub async fn is_script_check(org_id: &str, id: &str) -> anyhow::Result<bool> {
+    let conn = get_orm_client_ro().await;
+    Ok(synthetics_checks::get(conn, org_id, id)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?
+        .is_some_and(|c| config::meta::synthetics_script::is_script_config(&c.config)))
+}
+
+/// What the rollback command changed.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct DisableAllScriptsSummary {
+    pub checks_disabled: usize,
+    pub tokens_revoked: usize,
+    pub approvals_cleared: usize,
+}
+
+/// Before a rollback (design section 7, rule 12): disable every script check, revoke every
+/// `script_agent` token and clear every agent approval. Check and token changes replicate; agent
+/// rows are region-local, so the command runs once in each region.
+pub async fn disable_all_scripts() -> anyhow::Result<DisableAllScriptsSummary> {
+    let mut summary = DisableAllScriptsSummary::default();
+    let checks = synthetics_checks::list_script_checks(get_orm_client_ro().await)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    for (org, id, enabled) in checks {
+        if enabled && set_synthetic_enabled(&org, &id, false).await? {
+            summary.checks_disabled += 1;
+        }
+    }
+    let tokens = infra::table::synthetics_probe_tokens::list_script_agent_tokens().await?;
+    for token in tokens.into_iter().filter(|t| t.enabled) {
+        super::set_agent_token_enabled(&token.org_id, &token.name, false).await?;
+        summary.tokens_revoked += 1;
+    }
+    summary.approvals_cleared = infra::table::synthetics_agents::clear_all_script_approvals()
+        .await?
+        .len();
+    tracing::warn!(
+        checks = summary.checks_disabled,
+        tokens = summary.tokens_revoked,
+        approvals = summary.approvals_cleared,
+        "[synthetics] script rollback command ran"
+    );
+    Ok(summary)
+}
+
+/// Enable and run now of a script check: flag, Cloud block and location gate.
+async fn refuse_script_start(
+    conn: &DatabaseConnection,
+    org_id: &str,
+    id: &str,
+) -> anyhow::Result<()> {
+    let Some(stored) = synthetics_checks::get(conn, org_id, id)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?
+    else {
+        return Ok(());
+    };
+    if !config::meta::synthetics_script::is_script_config(&stored.config) {
+        return Ok(());
+    }
+    crate::scripts::check_save(org_id, &stored.config, &stored.locations, Some(true))
+        .await
+        .map_err(|e| anyhow::anyhow!("validation: {e}"))
 }
 
 /// synthetics_checks.folder_id stores the folder PK (folders.id), so public folder ids resolve to
@@ -1214,7 +1345,13 @@ fn scan_snapshot(
 ) -> Result<(), SecretErrorCode> {
     match value {
         Value::Object(object) => {
+            // Script text is the customer's code, so `{{secrets.X}}` in it is literal (design §6).
+            let opaque_script = pointer == "/config/script"
+                && config::meta::synthetics_script::is_script_config(&snapshot.config);
             for (key, value) in object {
+                if opaque_script && key != "env" {
+                    continue;
+                }
                 if grammar::has_secret_ref(key) {
                     return Err(SecretErrorCode::RefNotAllowedInField);
                 }
@@ -2552,6 +2689,15 @@ async fn delete_synthetic_under_lock(
 }
 
 /// Returns the ids the bulk delete removed, plus the error that stopped it part-way, if any.
+/// The deleted checks whose script artifacts must go with them (design section 9).
+fn deleted_script_ids(deleted: &[String], script_ids: &HashSet<String>) -> Vec<String> {
+    deleted
+        .iter()
+        .filter(|id| script_ids.contains(*id))
+        .cloned()
+        .collect()
+}
+
 async fn delete_synthetics_bulk_under_lock(
     conn: &DatabaseConnection,
     org_id: &str,
@@ -2643,8 +2789,9 @@ mod tests {
 
     use super::{
         CheckSaver, ChildFacts, composition_fields, create_synthetic_under_lock,
-        delete_synthetic_under_lock, delete_synthetics_bulk_under_lock, holds_browser_check,
-        keep_stored_settings, keep_stored_type, needs_composition_lock, run_composition_mutation,
+        delete_synthetic_under_lock, delete_synthetics_bulk_under_lock, deleted_script_ids,
+        holds_browser_check, keep_stored_settings, keep_stored_type, needs_composition_lock,
+        run_composition_mutation,
     };
     use crate::service::{
         composition::{CompositionError, tests::db_with_synthetics_defaults, validate_for_save},
@@ -2845,6 +2992,33 @@ mod tests {
             TemplatedAuthorityRefused
         );
         check.cookies[0].domain = "{{secrets.HOST}}".into();
+        assert_eq!(
+            super::inspect_check_refs(&check).unwrap_err().code,
+            RefNotAllowedInField
+        );
+    }
+
+    // The source of a script check is opaque to the reference scan, at save and at resolve.
+    #[test]
+    fn script_source_is_not_scanned_for_secret_refs() {
+        use config::meta::secret_store::SecretErrorCode::RefNotAllowedInField;
+        use serde_json::json;
+
+        let script = json!({
+            "filename": "a.spec.ts",
+            "source": "await page.fill('#p', '{{secrets.PASS}}');",
+            "grep": "{{secrets.PASS}}",
+            "env": ["SHOP_URL"],
+        });
+        let mut check = Synthetic {
+            check_type: SyntheticType::Browser,
+            target: "https://example.test".into(),
+            config: json!({"runtime": "playwright-test", "script": script}),
+            ..Default::default()
+        };
+        let slots = super::inspect_check_refs(&check).unwrap();
+        assert!(slots.refs.is_empty());
+        check.config = json!({"script": script});
         assert_eq!(
             super::inspect_check_refs(&check).unwrap_err().code,
             RefNotAllowedInField
@@ -3585,5 +3759,15 @@ mod tests {
             }
             (saved, deleted) => panic!("no serial order ends here: {saved:?} / {deleted:?}"),
         }
+    }
+
+    #[test]
+    fn a_partial_bulk_delete_purges_each_deleted_script() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let scripts: HashSet<String> = ids(&["s1", "s2", "s3"]).into_iter().collect();
+        // s3 failed to delete; b1 is a recorded check.
+        let deleted = ids(&["s1", "b1", "s2"]);
+        assert_eq!(deleted_script_ids(&deleted, &scripts), ids(&["s1", "s2"]));
+        assert!(deleted_script_ids(&[], &scripts).is_empty());
     }
 }

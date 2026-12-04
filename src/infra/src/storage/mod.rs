@@ -137,6 +137,15 @@ pub async fn list(account: &str, prefix: &str) -> Result<Vec<String>> {
     Ok(files)
 }
 
+/// Every object under `prefix` with its size in bytes.
+pub async fn list_with_size(account: &str, prefix: &str) -> Result<Vec<(String, u64)>> {
+    MULTI_ACCOUNTS
+        .list(account, Some(&prefix.into()))
+        .map_ok(|meta| (meta.location.to_string(), meta.size))
+        .try_collect::<Vec<_>>()
+        .await
+}
+
 /// List the immediate child "directories" (common prefixes) under `prefix`
 /// using a `/` delimiter, without recursing into them. This is cheap compared
 /// to [`list`] for large prefixes because it only returns directory names, not

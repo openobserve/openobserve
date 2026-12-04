@@ -34,6 +34,13 @@ pub struct Model {
     pub last_seen_at: i64,
     pub created_at: i64,
     pub last_tokenless_credential_resolve_at: Option<i64>,
+    /// Org admin approved this agent for Playwright script jobs. Bound to
+    /// `scripts_approved_token_id`; a register with another token clears it.
+    pub scripts_approved: bool,
+    pub scripts_approved_by: Option<String>,
+    /// UTC microseconds.
+    pub scripts_approved_at: Option<i64>,
+    pub scripts_approved_token_id: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

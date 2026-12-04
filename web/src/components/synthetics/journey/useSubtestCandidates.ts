@@ -44,6 +44,8 @@ interface ListRow {
   id: string;
   name: string;
   type: string;
+  /** `steps` or `script` for a browser check; absent on servers before script mode. */
+  browser_mode?: "steps" | "script";
   folder_id?: string;
   steps?: number | null;
   referenced_by?: number;
@@ -117,7 +119,8 @@ export function useSubtestCandidates(
 
   const rows = computed(() =>
     ((list.data.value ?? []) as ListRow[]).filter(
-      (r) => r.type === "browser" && r.id !== ownCheckId(),
+      // A Playwright script check has no steps to reuse, so it is never a subtest.
+      (r) => r.type === "browser" && r.browser_mode !== "script" && r.id !== ownCheckId(),
     ),
   );
   // Nesting is one level deep, so a check that already holds a reference is shown but not pickable.

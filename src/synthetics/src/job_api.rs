@@ -550,6 +550,9 @@ pub struct ResolveRequest {
     pub job_id: String,
     #[serde(default)]
     pub lease_token: Option<PresentedLease>,
+    /// The server id of the calling agent. Required for a script job.
+    #[serde(default)]
+    pub agent_id: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -630,6 +633,8 @@ pub enum AttemptError {
     Superseded,
     LeaseRequired,
     KeyOutsideAttempt,
+    /// A script job asked by a caller that does not hold it (design section 7, rule 15).
+    NotHolder(&'static str),
     Unavailable,
     CaptureOff,
     ProbeUpgradeRequired,
@@ -645,6 +650,7 @@ impl fmt::Display for AttemptError {
             Self::Superseded => "lease_superseded",
             Self::LeaseRequired => "forbidden: lease_required",
             Self::KeyOutsideAttempt => "forbidden: artifact key is outside this attempt",
+            Self::NotHolder(reason) => return write!(f, "forbidden: {reason}"),
             Self::Unavailable => "job lookup failed",
             Self::CaptureOff => "capture_off_for_secret_bearing",
             Self::ProbeUpgradeRequired => SecretErrorCode::ProbeUpgradeRequired.as_str(),
@@ -731,6 +737,21 @@ pub struct ResolveResponse {
     /// that carries store refs, whose `follow_redirects` is then forced off.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub allowed_hosts: Vec<String>,
+    /// Names in `env_inject` whose value came from a secret.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub secret_names: Vec<String>,
+    /// `playwright-test` for a script job; absent for a recorded job.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    /// Script jobs: the raw target with its `{{NAME}}` placeholders, not substituted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_template: Option<String>,
+    /// Script jobs: lease end in UTC microseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadline_at: Option<i64>,
+    /// Script jobs: who saved the script last, when, and the hash of its source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script_revision: Option<config::meta::synthetics_script::ScriptRevision>,
     /// Set when this response hands a write-only value to an agent; never on the wire.
     #[serde(skip)]
     pub agent_audit: Option<AgentResolveAudit>,
@@ -896,6 +917,9 @@ pub struct ArtifactUrlsRequest {
     /// Keeps a retry from overwriting the artifacts of the attempt before it.
     #[serde(default)]
     pub attempt: u32,
+    /// The agent id; required for a script job.
+    #[serde(default)]
+    pub claimed_by: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1026,6 +1050,9 @@ pub async fn artifact_urls(
     )
     .await?;
     let check = &bound.row;
+    if check.runtime.as_deref() == Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST) {
+        require_script_upload(&bound, caller, &req).await?;
+    }
     // An attempt that was handed values stays capture-off even if the check loses them.
     if stamped_delivery_marker(check).is_some()
         || secret_bearing_in(conn, &check.org_id, &check.synthetics_id).await?
@@ -1155,18 +1182,27 @@ pub async fn authorize_upload(
     caller: &JobCaller,
     presented: Option<&PresentedLease>,
     key: &str,
+    agent_id: Option<&str>,
 ) -> Result<(), AttemptError> {
     let conn = get_orm_client_rw().await;
-    authorize_upload_in(
-        conn,
-        caller,
-        presented,
-        key,
-        config::utils::time::now_micros(),
-    )
-    .await
+    let now = config::utils::time::now_micros();
+    let (row, leased) = upload_row_in(conn, caller, presented, key, now).await?;
+    if row.runtime.as_deref() == Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST) {
+        // A script upload needs the lease, so the key prefix of this attempt is enforced too.
+        if !leased {
+            return Err(AttemptError::LeaseRequired);
+        }
+        let refusal = crate::scripts::holder_refusal(&row, caller, agent_id, now)
+            .await
+            .map_err(|_| AttemptError::Unavailable)?;
+        if let Some(reason) = refusal {
+            return Err(AttemptError::NotHolder(reason));
+        }
+    }
+    Ok(())
 }
 
+#[cfg(test)]
 pub(crate) async fn authorize_upload_in<C: ConnectionTrait>(
     conn: &C,
     caller: &JobCaller,
@@ -1174,6 +1210,19 @@ pub(crate) async fn authorize_upload_in<C: ConnectionTrait>(
     key: &str,
     now_us: i64,
 ) -> Result<(), AttemptError> {
+    upload_row_in(conn, caller, presented, key, now_us)
+        .await
+        .map(|_| ())
+}
+
+/// The job row an upload key belongs to, and whether the caller holds its lease.
+async fn upload_row_in<C: ConnectionTrait>(
+    conn: &C,
+    caller: &JobCaller,
+    presented: Option<&PresentedLease>,
+    key: &str,
+    now_us: i64,
+) -> Result<(job_entity::Model, bool), AttemptError> {
     use job_entity::Column;
 
     let invalid_key = || AttemptError::BadRequest("invalid artifact key".into());
@@ -1222,7 +1271,8 @@ pub(crate) async fn authorize_upload_in<C: ConnectionTrait>(
         {
             return Err(AttemptError::CaptureOff);
         }
-        if bound.lease_sha256.is_some() {
+        let leased = bound.lease_sha256.is_some();
+        if leased {
             let prefix =
                 artifact_prefix(org, sid, bound.row.scheduled_ts, run, leaf, bound.attempt);
             if !key
@@ -1232,7 +1282,7 @@ pub(crate) async fn authorize_upload_in<C: ConnectionTrait>(
                 return Err(AttemptError::KeyOutsideAttempt);
             }
         }
-        return Ok(());
+        return Ok((bound.row, leased));
     }
     Err(AttemptError::NotFound)
 }
@@ -1813,7 +1863,9 @@ pub async fn presign_artifacts(
         }
     }
 
-    if config::is_local_disk_storage() {
+    // Script artifacts are agent-written bytes: they go through the proxy, which checks them.
+    let script_check = crate::service::is_script_check(org_id, synthetics_id).await?;
+    if script_check || config::is_local_disk_storage() {
         let urls = req
             .keys
             .into_iter()
@@ -1957,6 +2009,8 @@ pub const REASON_CONFIG_VARIABLE_UNDEFINED: &str = "config_variable_undefined";
 /// A shared secret row the check references exists but holds no value; retrying cannot fix it.
 pub const REASON_CONFIG_SECRET_UNSET: &str = "config_secret_unset";
 pub const REASON_CONFIG_VARIABLE_LIMIT: &str = "config_variable_limit";
+/// A server rule refused a script job at resolve: flag, gate, editor permission or secret.
+pub const REASON_CONFIG_SCRIPT_REFUSED: &str = "config_script_refused";
 /// A write-only value would reach an origin it was not typed for.
 pub const REASON_SLOT_ORIGIN_CHANGED: &str = "secret_error:slot_origin_changed";
 /// Job `metadata` key holding the delivery fingerprint; stripped before the runner sees it.
@@ -2136,6 +2190,14 @@ pub(crate) async fn resolve_at(
     )
     .await
     .map_err(anyhow::Error::new)?;
+    let is_script = bound_holder_check(
+        &bound.row,
+        caller,
+        req.agent_id.as_deref(),
+        bound.lease_sha256.is_some(),
+        now,
+    )
+    .await?;
     let check = synthetics_jobs::get_by_id(conn, &bound.row.id)
         .await
         .map_err(|e| anyhow::anyhow!(e.to_string()))?
@@ -2157,6 +2219,28 @@ pub(crate) async fn resolve_at(
         check.env.as_deref(),
     )
     .await?;
+    let script_revision = if is_script {
+        let rev = script_policy(&synthetic, &bound.row.location).await?;
+        limit_script_env(&synthetic, &mut env_inject);
+        let refusal = crate::scripts::delivered_secret_refusal(
+            &synthetic.org_id,
+            &rev.updated_by,
+            shared_rows.as_deref().unwrap_or_default(),
+            &env_inject,
+            check.env.as_deref(),
+        )
+        .await?;
+        if let Some(message) = refusal {
+            return Err(anyhow::Error::new(ConfigError {
+                status_reason: REASON_CONFIG_SCRIPT_REFUSED,
+                message,
+                guard_failure: false,
+            }));
+        }
+        Some(rev)
+    } else {
+        None
+    };
     // Before the store splice rewrites env_inject: the marker holds the values as delivered.
     let legacy_delivered = legacy_values(&legacy_secrets, &env_inject);
     let inline_delivered = Zeroizing::new(
@@ -2242,14 +2326,21 @@ pub(crate) async fn resolve_at(
             attempt: bound.attempt,
             secret_ids,
             inline_slots,
-            secret_variables: legacy_secrets,
+            secret_variables: legacy_secrets.clone(),
         });
 
     inject_journey_secrets(&synthetic, &mut env_inject);
-    synthetic.target = resolved_target(
-        &synthetic.check_type,
-        &substitute_placeholders(&synthetic.target, &env_inject),
-    )?;
+    let secret_names = secret_names_of(&synthetic, &legacy_secrets, &env_inject);
+    let target_template = if is_script {
+        script_secret_size(&secret_names, &env_inject)?;
+        Some(synthetic.target.clone())
+    } else {
+        synthetic.target = resolved_target(
+            &synthetic.check_type,
+            &substitute_placeholders(&synthetic.target, &env_inject),
+        )?;
+        None
+    };
     // Deferred to here: env_inject is the whole set of names the probe can substitute.
     if let Some(composed) = composed {
         let defined: HashSet<String> = env_inject.keys().cloned().collect();
@@ -2350,8 +2441,252 @@ pub(crate) async fn resolve_at(
         ssrf_policy,
         ingest,
         allowed_hosts,
+        secret_names,
+        runtime: is_script.then(|| config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST.into()),
+        target_template,
+        deadline_at: if is_script {
+            bound.row.lease_expires_at
+        } else {
+            None
+        },
+        script_revision,
         agent_audit,
     })
+}
+
+/// Holder rules of a script job, and the `agent_id` rule of a recorded one; true for a script job.
+async fn bound_holder_check(
+    row: &job_entity::Model,
+    caller: &JobCaller,
+    agent_id: Option<&str>,
+    leased: bool,
+    now: i64,
+) -> anyhow::Result<bool> {
+    if row.runtime.as_deref() == Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST) {
+        // Flag off: the queued job is left to the reaper (design section 7, rule 12).
+        if cfg!(feature = "cloud") || !synthetics_jobs::scripts_available() {
+            return Err(
+                AttemptError::NotHolder("Playwright scripts are off on this server").into(),
+            );
+        }
+        let refusal = crate::scripts::holder_refusal(row, caller, agent_id, now)
+            .await
+            .map_err(|e| anyhow::anyhow!("agent lookup failed: {e}"))?;
+        if let Some(reason) = refusal {
+            return Err(AttemptError::NotHolder(reason).into());
+        }
+        return Ok(true);
+    }
+    let agent_leased = row.lease_issuer.as_deref() != Some(LeaseIssuer::Dispatcher.as_str())
+        && matches!(caller, JobCaller::Probe { .. });
+    let Some(id) = agent_id.filter(|_| agent_leased) else {
+        if agent_id.is_none() && agent_leased && row.claimed_by.is_some() {
+            log::warn!(
+                "[synthetics] resolve of job {} without agent_id is deprecated; update the agent",
+                row.id
+            );
+        }
+        return Ok(false);
+    };
+    // A tokenless (legacy) lease has no per-job token, so the registered agent's token binds it.
+    let agent = if row.lease_token_sha256.is_none() {
+        synthetics_agents::get_cached(id)
+            .await
+            .map_err(|e| anyhow::anyhow!("agent lookup failed: {e}"))?
+    } else {
+        None
+    };
+    match recorded_holder_refusal(row, caller, id, leased, agent.as_ref(), now) {
+        Some(reason) => Err(AttemptError::NotHolder(reason).into()),
+        None => Ok(false),
+    }
+}
+
+/// Why `agent_id` may not resolve this agent-leased recorded job, or None. A lease that
+/// negotiated a per-job token needs it (checked equal at bind); a tokenless one needs the
+/// caller to use the registered agent's token at the job's org and location.
+fn recorded_holder_refusal(
+    row: &job_entity::Model,
+    caller: &JobCaller,
+    agent_id: &str,
+    leased: bool,
+    agent: Option<&synthetics_agents::SyntheticsAgentRecord>,
+    now: i64,
+) -> Option<&'static str> {
+    const NOT_HOLDER: &str = "the agent does not hold this job";
+    if row.claimed_by.as_deref() != Some(agent_id)
+        || row.status != 1
+        || row.lease_expires_at.is_none_or(|t| t <= now)
+    {
+        return Some(NOT_HOLDER);
+    }
+    if row.lease_token_sha256.is_some() {
+        return (!leased).then_some(NOT_HOLDER);
+    }
+    let JobCaller::Probe { token_id, .. } = caller else {
+        return Some(NOT_HOLDER);
+    };
+    match agent {
+        Some(agent)
+            if agent.org_id == row.org_id
+                && agent.location_id == row.location
+                && agent.token_id.is_some()
+                && agent.token_id.as_deref() == token_id.as_deref() =>
+        {
+            None
+        }
+        _ => Some(NOT_HOLDER),
+    }
+}
+
+/// A script run's error text is at most 4 KiB, cut on a character boundary (design section 9).
+fn cap_script_error(error: &mut String) {
+    const MAX: usize = 4096;
+    if error.len() <= MAX {
+        return;
+    }
+    let mut end = MAX;
+    while !error.is_char_boundary(end) {
+        end -= 1;
+    }
+    error.truncate(end);
+}
+
+/// Upload URLs of a script job: its leased holder only, and step ids of the agent's pattern.
+async fn require_script_upload(
+    bound: &BoundAttempt,
+    caller: &JobCaller,
+    req: &ArtifactUrlsRequest,
+) -> anyhow::Result<()> {
+    if bound.lease_sha256.is_none() {
+        return Err(AttemptError::LeaseRequired.into());
+    }
+    let now = config::utils::time::now_micros();
+    if let Some(reason) =
+        crate::scripts::holder_refusal(&bound.row, caller, req.claimed_by.as_deref(), now)
+            .await
+            .map_err(|e| anyhow::anyhow!("agent lookup failed: {e}"))?
+    {
+        return Err(AttemptError::NotHolder(reason).into());
+    }
+    if !req
+        .screenshots
+        .iter()
+        .all(|id| config::meta::synthetics_script::is_valid_step_id(id))
+    {
+        return Err(AttemptError::BadRequest("invalid screenshot step_id".into()).into());
+    }
+    Ok(())
+}
+
+/// The ack and artifact writes of a script job come only from its holder with its token.
+pub(crate) async fn require_script_holder<C: ConnectionTrait>(
+    conn: &C,
+    job_id: &str,
+    caller: &JobCaller,
+    agent_id: Option<&str>,
+) -> anyhow::Result<()> {
+    let row = job_entity::Entity::find_by_id(job_id)
+        .one(conn)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?
+        .ok_or(AttemptError::NotFound)?;
+    let now = config::utils::time::now_micros();
+    if let Some(reason) = crate::scripts::holder_refusal(&row, caller, agent_id, now)
+        .await
+        .map_err(|e| anyhow::anyhow!("agent lookup failed: {e}"))?
+    {
+        return Err(AttemptError::NotHolder(reason).into());
+    }
+    Ok(())
+}
+
+/// Server rules a script job meets again at resolve: flag, location gate, the last editor's Q1
+/// permission and secret reads. Each refusal settles the run as a config error.
+async fn script_policy(
+    synthetic: &Synthetic,
+    location: &str,
+) -> anyhow::Result<config::meta::synthetics_script::ScriptRevision> {
+    use config::meta::synthetics_script as script;
+    let refuse = |message: String| {
+        anyhow::Error::new(ConfigError {
+            status_reason: REASON_CONFIG_SCRIPT_REFUSED,
+            message,
+            guard_failure: false,
+        })
+    };
+    let rev: Option<script::ScriptRevision> = synthetic
+        .config
+        .get("script_revision")
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    let updated_by = rev.as_ref().map(|r| r.updated_by.as_str()).unwrap_or("");
+    if let Some(e) = crate::scripts::enqueue_refusal(
+        &synthetic.org_id,
+        std::slice::from_ref(&location.to_string()),
+        updated_by,
+    )
+    .await
+    {
+        return Err(refuse(e));
+    }
+    let source = script::script_of(&synthetic.config).unwrap_or_default();
+    Ok(rev.unwrap_or_else(|| script::ScriptRevision {
+        updated_by: String::new(),
+        updated_at: 0,
+        sha256: script::source_sha256(&source.source),
+    }))
+}
+
+/// A script gets only the names in `script.env` and in target placeholders (design section 4.2).
+fn limit_script_env(synthetic: &Synthetic, env_inject: &mut HashMap<String, String>) {
+    let Some(source) = config::meta::synthetics_script::script_of(&synthetic.config) else {
+        env_inject.clear();
+        return;
+    };
+    let allowed = config::meta::synthetics_script::script_input_names(&synthetic.target, &source);
+    env_inject.retain(|name, _| allowed.contains(name));
+}
+
+/// Injected names whose value is a secret: shared `kind=secret` variables and secure check
+/// variables, after overrides.
+fn secret_names_of(
+    synthetic: &Synthetic,
+    legacy_secrets: &[String],
+    env_inject: &HashMap<String, String>,
+) -> Vec<String> {
+    let mut names: std::collections::BTreeSet<String> = legacy_secrets
+        .iter()
+        .filter(|n| env_inject.contains_key(*n))
+        .cloned()
+        .collect();
+    names.extend(
+        synthetic
+            .variables
+            .iter()
+            .filter(|v| v.secure && env_inject.contains_key(&v.name))
+            .map(|v| v.name.clone()),
+    );
+    names.into_iter().collect()
+}
+
+/// A secret that reaches a script is at most 4 KiB (design section 9).
+fn script_secret_size(
+    names: &[String],
+    env_inject: &HashMap<String, String>,
+) -> anyhow::Result<()> {
+    use config::meta::synthetics_script as script;
+    if names
+        .iter()
+        .filter_map(|n| env_inject.get(n))
+        .any(|v| v.len() > script::MAX_SCRIPT_SECRET_BYTES)
+    {
+        return Err(anyhow::Error::new(ConfigError {
+            status_reason: REASON_CONFIG_SCRIPT_REFUSED,
+            message: script::ERR_SECRET_TOO_LONG.to_string(),
+            guard_failure: false,
+        }));
+    }
+    Ok(())
 }
 
 /// The check as the runner gets it before store refs: decrypted, rehydrated, children spliced in,
@@ -2372,7 +2707,17 @@ async fn prepare_delivery(
 
     // Decrypt credentials and variables; build env_inject for the probe.
     let has_encrypted_config = crate::service::has_encrypted_config(&mut synthetic);
-    let mut shared_rows = fresh_rows_for_store_refs(conn, org_id, &synthetic, None).await?;
+    // A script's secret authorization reads these same rows, so delivery and check agree.
+    let script_rows = if config::meta::synthetics_script::is_script_config(&synthetic.config) {
+        Some(
+            variable_table::list(conn, org_id)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?,
+        )
+    } else {
+        None
+    };
+    let mut shared_rows = fresh_rows_for_store_refs(conn, org_id, &synthetic, script_rows).await?;
     let has_shared_variables = match &shared_rows {
         Some(rows) => !rows.is_empty(),
         None => crate::service::org_has_shared_variables(org_id).await,
@@ -2606,7 +2951,7 @@ async fn deliver_store_refs(
     // Ref text that reached no slot above must never travel to the runner as a literal.
     let leftover = env_inject.values().any(|v| has_secret_ref(v))
         || has_secret_ref(&synthetic.target)
-        || has_secret_ref(&synthetic.config.to_string());
+        || has_secret_ref(&ref_scanned_config(&synthetic.config));
     if leftover {
         return Err(refused(SecretErrorCode::SecretUnbound));
     }
@@ -2615,6 +2960,18 @@ async fn deliver_store_refs(
         secret_ids,
         values,
     })
+}
+
+/// The config text the leftover-ref check reads: a script's own text is literal, as at save.
+fn ref_scanned_config(config: &serde_json::Value) -> String {
+    if !config::meta::synthetics_script::is_script_config(config) {
+        return config.to_string();
+    }
+    let mut config = config.clone();
+    if let Some(script) = config.get_mut("script").and_then(|s| s.as_object_mut()) {
+        script.retain(|key, _| key == "env");
+    }
+    config.to_string()
 }
 
 /// Runs the resolver over the signed save form; the outer error is infrastructure, the inner one
@@ -3060,7 +3417,10 @@ fn inject_journey_secrets(
     synthetic: &config::meta::synthetics::Synthetic,
     env_inject: &mut HashMap<String, String>,
 ) {
-    if synthetic.check_type == SyntheticType::Browser {
+    // A script gets secrets only through `script.env`; save refuses `config.secrets` on one.
+    if synthetic.check_type == SyntheticType::Browser
+        && !config::meta::synthetics_script::is_script_config(&synthetic.config)
+    {
         inject_browser_secrets(&synthetic.config, env_inject);
     }
 }
@@ -3793,7 +4153,7 @@ pub async fn ack(req: AckRequest, caller: &JobCaller) -> anyhow::Result<AckRespo
 }
 
 /// Like [`ack`], and says whether the completion changed a row: settlement publishes only then.
-pub async fn ack_attempt(req: AckRequest, caller: &JobCaller) -> anyhow::Result<AckOutcome> {
+pub async fn ack_attempt(mut req: AckRequest, caller: &JobCaller) -> anyhow::Result<AckOutcome> {
     caller.check_job_id(&req.job_id)?;
     let conn = get_orm_client_rw().await;
 
@@ -3806,6 +4166,12 @@ pub async fn ack_attempt(req: AckRequest, caller: &JobCaller) -> anyhow::Result<
     // Tenant boundary — same as resolve.
     if check.org_id != caller.org() {
         return Err(AttemptError::WrongOrg.into());
+    }
+    if check.is_script() {
+        require_script_holder(conn, &req.job_id, caller, req.claimed_by.as_deref()).await?;
+        if let Some(error) = req.error.as_mut() {
+            cap_script_error(error);
+        }
     }
 
     // Convert probe status string to SyntheticStatus DB integer.
@@ -6614,5 +6980,231 @@ mod tests {
                 Ok(false)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+
+    fn job_row(runtime: Option<&str>, claimed_by: &str) -> job_entity::Model {
+        job_entity::Model {
+            id: "j1".into(),
+            synthetics_id: "c1".into(),
+            synthetics_name: "c".into(),
+            org_id: "o".into(),
+            location: "loc".into(),
+            env: None,
+            pool: "default".into(),
+            scheduled_ts: 0,
+            valid_until: i64::MAX,
+            status: 1,
+            claimed_by: Some(claimed_by.into()),
+            claimed_at: Some(0),
+            lease_expires_at: Some(i64::MAX),
+            dispatch_attempts: 0,
+            run_id: "r1".into(),
+            browser_devices: None,
+            steps_configured: 1,
+            metadata: "{}".into(),
+            result: None,
+            started_at: None,
+            completed_at: None,
+            lease_token_sha256: None,
+            lease_issuer: None,
+            env_incarnation: None,
+            runtime: runtime.map(str::to_string),
+        }
+    }
+
+    // AC 22 / 81 / 84: one test because the scripts override is a process-wide flag.
+    #[tokio::test]
+    async fn holder_and_enqueue_refusals() {
+        let probe = JobCaller::Probe {
+            org: "o".into(),
+            token_id: Some("t1".into()),
+        };
+        // 81: a recorded job refuses an agent that does not hold the lease. Without agent_id an
+        // old agent still resolves, and no agent lookup runs.
+        let recorded = job_row(None, "agent-a");
+        assert!(
+            bound_holder_check(&recorded, &probe, None, false, 0)
+                .await
+                .is_ok()
+        );
+        let agent = synthetics_agents::SyntheticsAgentRecord::new_registration(
+            "agent-a".into(),
+            "o".into(),
+            "loc".into(),
+            "a".into(),
+            None,
+            None,
+            Some("t1".into()),
+            0,
+        );
+        let refused = |row: &job_entity::Model, caller: &JobCaller, id: &str, leased, now| {
+            recorded_holder_refusal(row, caller, id, leased, Some(&agent), now).is_some()
+        };
+        // A released probe: agent_id, no lease token, on a tokenless lease. Its holder passes.
+        assert!(!refused(&recorded, &probe, "agent-a", false, 0));
+        // Another token of the org naming the holder is refused, as is another agent id.
+        let other = JobCaller::Probe {
+            org: "o".into(),
+            token_id: Some("t2".into()),
+        };
+        assert!(refused(&recorded, &other, "agent-a", false, 0));
+        assert!(refused(&recorded, &probe, "agent-b", false, 0));
+        assert!(recorded_holder_refusal(&recorded, &probe, "agent-a", false, None, 0).is_some());
+        let moved = synthetics_agents::SyntheticsAgentRecord {
+            location_id: "elsewhere".into(),
+            ..agent.clone()
+        };
+        assert!(
+            recorded_holder_refusal(&recorded, &probe, "agent-a", false, Some(&moved), 0).is_some()
+        );
+        // A lapsed lease or a job no longer running is refused.
+        let lapsed = job_entity::Model {
+            lease_expires_at: Some(10),
+            ..recorded.clone()
+        };
+        assert!(refused(&lapsed, &probe, "agent-a", false, 10));
+        let done = job_entity::Model {
+            status: 2,
+            ..recorded.clone()
+        };
+        assert!(refused(&done, &probe, "agent-a", false, 0));
+        // A lease that negotiated a per-job token needs it; the agent token alone is not enough.
+        let tokened = job_entity::Model {
+            lease_token_sha256: Some("h".into()),
+            ..recorded.clone()
+        };
+        assert!(refused(&tokened, &probe, "agent-a", false, 0));
+        assert!(!refused(&tokened, &other, "agent-a", true, 0));
+        // 22: with the flag off, a queued script job is never handed out.
+        let script = job_row(
+            Some(config::meta::synthetics_script::RUNTIME_PLAYWRIGHT_TEST),
+            "a",
+        );
+        let err = bound_holder_check(&script, &probe, Some("a"), true, 0)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<AttemptError>(),
+            Some(AttemptError::NotHolder(_))
+        ));
+        assert_eq!(
+            crate::scripts::enqueue_refusal("o", &[], "alice@x")
+                .await
+                .as_deref(),
+            Some(config::meta::synthetics_script::ERR_DISABLED)
+        );
+        // 84: an editor with no recorded author cannot get the job queued.
+        synthetics_jobs::SCRIPTS_TEST_OVERRIDE.store(true, std::sync::atomic::Ordering::Relaxed);
+        let refusal = crate::scripts::enqueue_refusal("o", &[], "").await;
+        synthetics_jobs::SCRIPTS_TEST_OVERRIDE.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(
+            refusal.as_deref(),
+            Some(config::meta::synthetics_script::ERR_EDITOR_LOST_PERMISSION)
+        );
+    }
+
+    // AC 87: a script error is cut to 4 KiB on a character boundary.
+    #[test]
+    fn a_script_error_is_capped() {
+        let mut short = "boom".to_string();
+        cap_script_error(&mut short);
+        assert_eq!(short, "boom");
+        let mut long = format!("{}é", "a".repeat(4095));
+        cap_script_error(&mut long);
+        assert_eq!(long.len(), 4095);
+    }
+
+    fn script_check(target: &str, env: &[&str]) -> Synthetic {
+        let mut check = Synthetic {
+            target: target.to_string(),
+            config: serde_json::json!({"runtime": "playwright-test", "steps": [],
+                "script": {"filename": "a.spec.ts", "source": "x", "env": env}}),
+            ..Default::default()
+        };
+        check.variables = vec![SyntheticVariable {
+            name: "LOCAL_SECRET".into(),
+            value: String::new(),
+            secure: true,
+            example: String::new(),
+        }];
+        check
+    }
+
+    // AC 4.2 / 36: a script gets only `script.env` names and target placeholders.
+    #[test]
+    fn a_script_gets_only_its_env_and_target_names() {
+        let check = script_check("https://{{HOST}}/x", &["SHOP_PASS"]);
+        let mut env: HashMap<String, String> = ["HOST", "SHOP_PASS", "OTHER", "_AUTH_TOKEN"]
+            .into_iter()
+            .map(|k| (k.to_string(), "v".to_string()))
+            .collect();
+        limit_script_env(&check, &mut env);
+        let mut keys: Vec<_> = env.keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, vec!["HOST", "SHOP_PASS"]);
+    }
+
+    // AC 85: a secret over 4 KiB that reaches a script settles the run as a config error.
+    #[test]
+    fn a_secret_over_4_kib_refuses_the_script_job() {
+        let names = vec!["SHOP_PASS".to_string()];
+        let mut env = HashMap::new();
+        env.insert("SHOP_PASS".to_string(), "x".repeat(4096));
+        assert!(script_secret_size(&names, &env).is_ok());
+        env.insert("SHOP_PASS".to_string(), "x".repeat(4097));
+        let err = script_secret_size(&names, &env).unwrap_err();
+        let cfg = err.downcast_ref::<ConfigError>().unwrap();
+        assert_eq!(cfg.status_reason, REASON_CONFIG_SCRIPT_REFUSED);
+        assert_eq!(
+            cfg.message,
+            config::meta::synthetics_script::ERR_SECRET_TOO_LONG
+        );
+        env.insert("PLAIN".to_string(), "x".repeat(9000));
+        env.insert("SHOP_PASS".to_string(), "x".into());
+        assert!(script_secret_size(&names, &env).is_ok());
+    }
+
+    // AC 47 server part: `secret_names` lists shared and check-local secrets that were injected.
+    #[test]
+    fn secret_names_list_shared_and_local_secrets() {
+        let check = script_check("https://x", &["SHOP_PASS"]);
+        let env: HashMap<String, String> = ["SHOP_PASS", "LOCAL_SECRET", "PLAIN"]
+            .into_iter()
+            .map(|k| (k.to_string(), "v".to_string()))
+            .collect();
+        let names = secret_names_of(&check, &["SHOP_PASS".into(), "GONE".into()], &env);
+        assert_eq!(names, vec!["LOCAL_SECRET", "SHOP_PASS"]);
+    }
+
+    // A legacy `config.secrets` entry never reaches a script, which save also refuses.
+    #[test]
+    fn a_script_gets_no_legacy_browser_secrets() {
+        let mut check = script_check("https://x", &["BIG"]);
+        check.check_type = SyntheticType::Browser;
+        check.config["secrets"] = serde_json::json!([{"name": "BIG", "value": "x"}]);
+        let mut env = HashMap::new();
+        inject_journey_secrets(&check, &mut env);
+        assert!(env.is_empty());
+        check.config.as_object_mut().unwrap().remove("runtime");
+        inject_journey_secrets(&check, &mut env);
+        assert_eq!(env.get("BIG").map(String::as_str), Some("x"));
+    }
+
+    // Resolve reads script text as literal, as save does: only `env` stays in the ref check.
+    #[test]
+    fn the_leftover_ref_check_skips_script_text() {
+        let script = serde_json::json!({"filename": "a.spec.ts", "env": ["SHOP_URL"],
+            "source": "fill('{{secrets.PASS}}')", "grep": "{{secrets.PASS}}"});
+        let cfg = serde_json::json!({"runtime": "playwright-test", "script": script});
+        let text = ref_scanned_config(&cfg);
+        assert!(!has_secret_ref(&text));
+        assert!(text.contains("SHOP_URL"));
+        let recorded = serde_json::json!({"script": script});
+        assert!(has_secret_ref(&ref_scanned_config(&recorded)));
     }
 }

@@ -167,6 +167,7 @@ vi.mock("@/composables/useSyntheticResults", () => ({
 // control the timing of its resolution.
 const mockGetSynthetics = vi.fn().mockResolvedValue({ data: { type: "browser" } });
 const mockGetLocations = vi.fn().mockResolvedValue({ data: { locations: [] } });
+const mockRun = vi.fn().mockResolvedValue({ data: {} });
 
 vi.mock("@/services/synthetics", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
@@ -174,6 +175,7 @@ vi.mock("@/services/synthetics", async (importOriginal) => {
     default: {
       get: (...args: any[]) => mockGetSynthetics(...args),
       getLocations: (...args: any[]) => mockGetLocations(...args),
+      run: (...args: any[]) => mockRun(...args),
       presignArtifacts: vi.fn().mockResolvedValue({ data: { urls: [] } }),
       artifactUrl: vi.fn(() => ""),
       // useSyntheticEvidence asks this before fetching, to decide whether the URL
@@ -927,6 +929,105 @@ describe("RunDetail — skipped / unknown steps and locators", () => {
     await flushPromises();
     expect(w.find('[data-test="synthetics-run-detail-step-skip-reason"]').text()).toContain(
       "banner not present",
+    );
+    w.unmount();
+  });
+});
+
+// ── Phone overflow menu on a script run (design 10.1 item 3) ───────────────
+describe("RunDetail — script run header overflow", () => {
+  const scriptStubs = {
+    ...stubs,
+    OButton: {
+      template: '<button v-bind="$attrs" @click="$emit(\'click\')"><slot /></button>',
+      props: ["disabled", "iconLeft"],
+    },
+    ODropdown: { template: '<div><slot name="trigger" /><slot /></div>' },
+    ODropdownItem: {
+      emits: ["select"],
+      template: '<button v-bind="$attrs" @click="$emit(\'select\')"><slot /></button>',
+    },
+    ScriptRunDetail: { template: '<div data-test="script-run-detail-stub" />' },
+    ScriptRunOutput: { template: "<div />" },
+  };
+
+  beforeEach(() => {
+    mockRunDetailRef.value = {
+      ...mockRunDetail,
+      traceKey: "synthetics/org/mon/RUN/EXEC/trace.zip",
+      script: {
+        runnerVersion: "1.62.1",
+        sha256: "",
+        updatedAt: 0,
+        stdout: "",
+        stderr: "",
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        artifactsWithheld: null,
+        statusReason: "",
+        errorLocation: "",
+      },
+    } as any;
+    mockGetLocations.mockResolvedValue({ data: { locations: [], scripts: { can_author: true } } });
+    mockRun.mockClear();
+  });
+  afterEach(() => {
+    mockRunDetailRef.value = { ...mockRunDetail };
+  });
+
+  it("hides Download trace and Re-run below md and offers them in the overflow menu", async () => {
+    const w = mount(RunDetail, { global: { stubs: scriptStubs } });
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-run-detail-rerun-btn"]').classes()).toContain(
+      "max-md:hidden",
+    );
+    expect(w.find('[data-test="synthetics-run-detail-overflow-btn"]').classes()).toContain(
+      "md:hidden",
+    );
+    expect(w.find('[data-test="synthetics-run-detail-rerun-item"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("opens the script detail for a zero-row error that names a source line", async () => {
+    const base = mockRunDetailRef.value as any;
+    mockRunDetailRef.value = {
+      ...base,
+      status: "error",
+      lastAttemptSteps: [],
+      script: { ...base.script, errorLocation: "checkout.spec.ts:3:9" },
+    } as any;
+    const w = mount(RunDetail, { global: { stubs: scriptStubs } });
+    await flushPromises();
+    expect(w.find('[data-test="script-run-detail-stub"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("re-runs the check from the phone menu item", async () => {
+    const w = mount(RunDetail, { global: { stubs: scriptStubs } });
+    await flushPromises();
+    await w.find('[data-test="synthetics-run-detail-rerun-item"]').trigger("click");
+    await flushPromises();
+    expect(mockRun).toHaveBeenCalledTimes(1);
+    expect(mockRun.mock.calls[0][2]).toEqual({});
+    w.unmount();
+  });
+
+  it("offers no script re-run to a reader without the author permission", async () => {
+    mockGetLocations.mockResolvedValue({ data: { locations: [], scripts: { can_author: false } } });
+    const w = mount(RunDetail, { global: { stubs: scriptStubs } });
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-run-detail-rerun-item"]').exists()).toBe(false);
+    expect(w.find('[data-test="synthetics-run-detail-rerun-btn"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("keeps the recorded run header as it is", async () => {
+    mockRunDetailRef.value = { ...mockRunDetail };
+    const w = mount(RunDetail, { global: { stubs: scriptStubs } });
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-run-detail-overflow-btn"]').exists()).toBe(false);
+    expect(w.find('[data-test="synthetics-run-detail-rerun-btn"]').classes()).not.toContain(
+      "max-md:hidden",
     );
     w.unmount();
   });

@@ -109,12 +109,14 @@ const mockSyntheticsServiceGet = vi.fn().mockResolvedValue({
   data: { name: "Test Monitor", status: "healthy", last_triggered_at: 0 },
 });
 const mockListEnvironments = vi.fn().mockResolvedValue({ data: [] });
+const mockGetLocations = vi.fn().mockResolvedValue({ data: { locations: [] } });
 vi.mock("@/services/synthetics", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock(await importOriginal(), {
     default: {
       get: (...args: any[]) => mockSyntheticsServiceGet(...args),
       listEnvironments: (...args: any[]) => mockListEnvironments(...args),
+      getLocations: (...args: any[]) => mockGetLocations(...args),
       run: vi.fn().mockResolvedValue({}),
     },
   });
@@ -684,5 +686,48 @@ describe("MonitorResults", () => {
       // Should not throw — refresh is called
       expect(wrapper.find('[data-test="synthetic-monitor-results-page"]').exists()).toBe(true);
     });
+  });
+});
+
+describe("MonitorResults Run now on a script check", () => {
+  let wrapper: VueWrapper;
+  const scriptCheck = {
+    data: { name: "Script", type: "browser", config: { runtime: "playwright-test" } },
+  };
+  const triggerBtn = '[data-test="synthetic-monitor-results-trigger-run-btn"]';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    routeParams.id = "mon-1";
+    routeQuery.value = { name: "Script", status: "healthy" };
+  });
+  afterEach(() => {
+    wrapper?.unmount();
+    mockSyntheticsServiceGet.mockResolvedValue({
+      data: { name: "Test Monitor", status: "healthy", last_triggered_at: 0 },
+    });
+  });
+
+  it("hides Run now without the Q1 permission", async () => {
+    mockSyntheticsServiceGet.mockResolvedValue(scriptCheck);
+    mockGetLocations.mockResolvedValueOnce({ data: { scripts: { can_author: false } } });
+    wrapper = makeWrapper();
+    await flushPromises();
+    expect(wrapper.find(triggerBtn).exists()).toBe(false);
+  });
+
+  it("shows Run now with the Q1 permission", async () => {
+    mockSyntheticsServiceGet.mockResolvedValue(scriptCheck);
+    mockGetLocations.mockResolvedValueOnce({ data: { scripts: { can_author: true } } });
+    wrapper = makeWrapper();
+    await flushPromises();
+    expect(wrapper.find(triggerBtn).exists()).toBe(true);
+  });
+
+  it("keeps Run now on a recorded check without asking for the permission", async () => {
+    wrapper = makeWrapper();
+    await flushPromises();
+    expect(wrapper.find(triggerBtn).exists()).toBe(true);
+    expect(mockGetLocations).not.toHaveBeenCalled();
   });
 });

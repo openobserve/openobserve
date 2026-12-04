@@ -470,6 +470,7 @@ pub fn synthetics_notification_context(
         render_hints: RenderHints {
             fallback_subject: Some(check_title(n)),
             escape_email_attributes: true,
+            display_attributes: vec!["check_error"],
             ..Default::default()
         },
         ..Default::default()
@@ -729,7 +730,12 @@ fn build_slack_json(n: &CheckNotification) -> String {
         lines.push(format!("*Environments:* {envs}"));
     }
     if let Some(e) = n.error.as_deref().filter(|e| !e.is_empty()) {
-        lines.push(format!("*Error:* ```{e}```"));
+        // A script error is page text: it must not close the fence or add a mention or link.
+        let shown = crate::alerts::notifications::format::display_escape(
+            crate::alerts::notifications::ChannelFormat::Slack,
+            e,
+        );
+        lines.push(format!("*Error:* ```{shown}```"));
     }
     let checked_human = checked_at_utc(n.checked_at);
     lines.push(format!(
@@ -804,6 +810,72 @@ pub fn downtime_mute_check(
             config::utils::time::now_micros(),
         )
         .map(|downtime| downtime.id)
+    })
+}
+
+/// The Q1 permission of a Playwright script author (PUT on the default synthetics folder, the
+/// same rule as deploying agents), for `register_script_author_check`. Re-checked at enqueue
+/// and at resolve for the last editor of the script.
+pub fn script_author_allowed(
+    org: &str,
+    user: &str,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'static>> {
+    let (org, user) = (org.to_owned(), user.to_owned());
+    Box::pin(async move {
+        #[cfg(feature = "enterprise")]
+        {
+            crate::auth::check_permissions(
+                config::meta::folder::DEFAULT_FOLDER,
+                &org,
+                &user,
+                "synthetic_folder",
+                "PUT",
+                None,
+                false,
+                false,
+                true,
+            )
+            .await
+        }
+        #[cfg(not(feature = "enterprise"))]
+        {
+            // Without enterprise no agent can lease a job, so the rule has nothing to guard.
+            let _ = (org, user);
+            true
+        }
+    })
+}
+
+/// The first environment (by name) `user` may not GET, for `register_script_secret_check`.
+/// A script may receive a secret only from an environment its editor can read.
+pub fn script_secret_denied(
+    org: &str,
+    user: &str,
+    environments: Vec<String>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'static>> {
+    let (org, user) = (org.to_owned(), user.to_owned());
+    Box::pin(async move {
+        #[cfg(feature = "enterprise")]
+        for name in environments {
+            if !crate::auth::check_permissions(
+                &name,
+                &org,
+                &user,
+                "synthetic_environment",
+                "GET",
+                None,
+                false,
+                false,
+                true,
+            )
+            .await
+            {
+                return Some(name);
+            }
+        }
+        #[cfg(not(feature = "enterprise"))]
+        let _ = (org, user, environments);
+        None
     })
 }
 
@@ -1168,6 +1240,71 @@ mod tests {
             content.fields.iter().any(|(_, v)| v.contains("timed out")),
             "the Error field carries the error"
         );
+    }
+
+    const HOSTILE: &str = "boom```\n<!channel> <https://evil.example|click> & done";
+
+    #[test]
+    fn a_script_error_stays_inside_the_legacy_fence() {
+        let n = CheckNotification {
+            error: Some(HOSTILE.into()),
+            ..firing()
+        };
+        let body: serde_json::Value = serde_json::from_str(&build_slack_json(&n)).unwrap();
+        let text = body["text"].as_str().unwrap();
+        assert_eq!(text.matches("```").count(), 2, "{text}");
+        assert!(
+            !text.contains("<!channel>") && !text.contains("<https://evil"),
+            "{text}"
+        );
+        assert!(
+            text.contains("&lt;!channel&gt;") && text.contains("&amp; done"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_custom_body_escapes_the_script_error_for_its_channel() {
+        use crate::alerts::notifications::{
+            ChannelFormat, apply_custom_template, send::displayed_for_tests,
+        };
+        let n = CheckNotification {
+            error: Some(HOSTILE.into()),
+            ..firing()
+        };
+        let ctx = synthetics_notification_context(&n);
+        let tpl = r#"{"text": "*Error:* ```{check_error}``` on {check_name}"}"#;
+        let slack = displayed_for_tests(&ctx, ChannelFormat::Slack);
+        let body: serde_json::Value =
+            serde_json::from_str(&apply_custom_template(tpl, &slack, false)).unwrap();
+        let text = body["text"].as_str().unwrap();
+        assert_eq!(text.matches("```").count(), 2, "{text}");
+        assert!(
+            !text.contains("<!channel>") && !text.contains("<https://"),
+            "{text}"
+        );
+        // A plain webhook keeps the error as written, still valid JSON.
+        let plain = displayed_for_tests(&ctx, ChannelFormat::Webhook);
+        let body: serde_json::Value =
+            serde_json::from_str(&apply_custom_template(tpl, &plain, false)).unwrap();
+        assert!(body["text"].as_str().unwrap().contains("<!channel>"));
+        // A Custom Teams card gets the Teams renderer's link break.
+        let n = CheckNotification {
+            error: Some("see [review](https://evil.example)".into()),
+            ..firing()
+        };
+        let ctx = synthetics_notification_context(&n);
+        let card = r#"{"type": "TextBlock", "text": "{check_error}"}"#;
+        for format in [
+            ChannelFormat::TeamsAdaptiveCard,
+            ChannelFormat::TeamsMessageCard,
+        ] {
+            let shown = displayed_for_tests(&ctx, format);
+            let body: serde_json::Value =
+                serde_json::from_str(&apply_custom_template(card, &shown, false)).unwrap();
+            let text = body["text"].as_str().unwrap();
+            assert!(text.contains("review") && !text.contains("]("), "{text}");
+        }
     }
 
     #[test]

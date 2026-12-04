@@ -284,3 +284,105 @@ describe("browser config extras (UI-04)", () => {
     expect(config.capture.video).toBe("on");
   });
 });
+
+describe("playwright script round-trip (AC 63, 75)", () => {
+  const script = {
+    filename: "checkout.spec.ts",
+    source: "test('pays', async () => { process.env.SHOP_URL; });",
+    grep: "  ",
+    env: ["SHOP_URL"],
+    signature: null,
+    signed_revision: null,
+  };
+
+  it("sends the script, no steps, the script runtime and no auth panel fields", () => {
+    const payload = buildCreateBrowserTestPayload(
+      check({
+        script,
+        capture: { screenshot: "on-fail" } as any,
+        auth: { type: "basic", username: "u", password: "p" } as any,
+        cookies: [{ name: "c", value: "v", domain: "x" }] as any,
+        scriptRevision: { updated_by: "me", updated_at: 1, sha256: "abc" },
+        ...({ script_revision: { sha256: "forged" }, browser_mode: "script" } as any),
+      }),
+    );
+    const config = payload.config as Record<string, any>;
+    expect(config.steps).toEqual([]);
+    expect(config.runtime).toBe("playwright-test");
+    expect(config.script).toEqual(script);
+    expect(config.capture.trace).toBe("off");
+    expect("auth" in payload).toBe(false);
+    expect("cookies" in payload).toBe(false);
+    expect("script_revision" in payload).toBe(false);
+    expect("scriptRevision" in payload).toBe(false);
+    expect("browser_mode" in payload).toBe(false);
+  });
+
+  it("reads the script and its revision back, and saves it unchanged", () => {
+    const sent = buildCreateBrowserTestPayload(check({ script: { ...script, grep: "@smoke" } }));
+    const loaded = mapResponseToBrowserCheck({
+      ...sent,
+      script_revision: { updated_by: "me", updated_at: 5, sha256: "abc" },
+      browser_mode: "script",
+    });
+    expect(loaded.script).toEqual({ ...script, grep: "@smoke" });
+    expect(loaded.scriptRevision).toEqual({ updated_by: "me", updated_at: 5, sha256: "abc" });
+    const again = buildCreateBrowserTestPayload(loaded).config as Record<string, any>;
+    expect(again.script).toEqual({ ...script, grep: "@smoke" });
+    expect(again.runtime).toBe("playwright-test");
+  });
+
+  it("keeps an empty or blank filter exactly, as a signature covers it", () => {
+    for (const grep of ["", " ", null]) {
+      const signed = { ...script, grep, signature: "sig", signed_revision: 2 };
+      const sent = buildCreateBrowserTestPayload(check({ script: signed }));
+      const again = buildCreateBrowserTestPayload(mapResponseToBrowserCheck(sent));
+      expect((again.config as any).script).toEqual(signed);
+    }
+  });
+
+  it("keeps every signed field of an API-created check as stored", () => {
+    const stored = {
+      name: "api",
+      type: "browser",
+      target: "https://{{HOST}}/",
+      folder_id: "default",
+      retries: 1,
+      wait_before_retry_secs: 7,
+      frequency: { type: "minutes", interval: 5 },
+      locations: ["loc"],
+      destinations: [],
+      config: {
+        runtime: "playwright-test",
+        steps: [],
+        browser_devices: [{ browser: "firefox", device: "mobile" }],
+        script: { ...script, env: ["HOST"], grep: "", signature: "sig", signed_revision: 3 },
+      },
+    };
+    const sent = buildCreateBrowserTestPayload({
+      ...mapResponseToBrowserCheck(stored),
+      description: "edited",
+    } as any);
+    const cfg = sent.config as Record<string, any>;
+    expect("timeout_ms" in cfg).toBe(false);
+    expect("journey_budget_ms" in cfg).toBe(false);
+    expect(cfg.browser_devices).toEqual(stored.config.browser_devices);
+    expect(cfg.script).toEqual(stored.config.script);
+    expect(sent.target).toBe(stored.target);
+    expect(sent.retries).toBe(1);
+    expect(sent.wait_before_retry_secs).toBe(7);
+    // A recorded check still gets the create default.
+    expect((buildCreateBrowserTestPayload(check()).config as any).timeout_ms).toBe(30000);
+  });
+
+  it("a draft copy of the check keeps the script", () => {
+    const draft = JSON.parse(JSON.stringify(check({ script })));
+    expect(buildCreateBrowserTestPayload(draft).config).toHaveProperty("script.env", ["SHOP_URL"]);
+  });
+
+  it("leaves a recorded check without a script key", () => {
+    const config = buildCreateBrowserTestPayload(check()).config as Record<string, any>;
+    expect("script" in config).toBe(false);
+    expect(config.steps.length).toBe(2);
+  });
+});

@@ -906,6 +906,58 @@ describe("CreateBrowserTest", () => {
       );
     });
 
+    it("keeps the header URL and environments read-only on a script without Q1", async () => {
+      wrapper = await mountValidEdit();
+      const vm = wrapper.vm as any;
+      vm.check.script = {
+        filename: "a.spec.ts",
+        source: "test()",
+        grep: null,
+        env: [],
+        signature: null,
+        signed_revision: null,
+      };
+      vm.savedCheck = JSON.parse(JSON.stringify(vm.check));
+      await flushPromises();
+      expect(vm.scriptReadOnly).toBe(true);
+
+      const pill = wrapper.findComponent({ name: "JourneyStartPill" });
+      expect(pill.props("disabled")).toBe(true);
+      const url = vm.check.url;
+      pill.vm.$emit("update:url", "https://elsewhere.test");
+      pill.vm.$emit("update:selected-ids", ["env-x"]);
+      await flushPromises();
+      expect(vm.check.url).toBe(url);
+      expect(vm.check.environments ?? []).not.toContain("env-x");
+      expect(vm.hasUnsavedChanges).toBe(false);
+    });
+
+    it("puts a target placeholder missing from the script env under the URL", async () => {
+      wrapper = await mountValidEdit();
+      const vm = wrapper.vm as any;
+      vm.check.url = "https://{{SHOP_HOST}}/";
+      vm.check.journey = [];
+      vm.check.script = {
+        filename: "a.spec.ts",
+        source: "test()",
+        grep: null,
+        env: [],
+        signature: null,
+        signed_revision: null,
+      };
+      await flushPromises();
+
+      // Script authoring is off in this harness, so the footer is read-only; save directly.
+      expect(await vm.persist("stay")).toBe(false);
+      await flushPromises();
+
+      expect(mockServiceUpdate).not.toHaveBeenCalled();
+      const configure = wrapper.findComponent('[data-test="synthetics-check-configure"]');
+      expect((configure.props("validationErrors") as Record<string, string>).url).toContain(
+        "SHOP_HOST",
+      );
+    });
+
     it("should not navigate when validation fails", async () => {
       mockServiceGet.mockResolvedValue({
         data: { name: "", url: "https://example.com", journey: [] },
@@ -3879,5 +3931,68 @@ describe("CreateBrowserTest", () => {
       expect(vm.recorder.stopReplayAndForget).toHaveBeenCalledTimes(1);
       mockRecorderReplayPhase.value = "idle";
     });
+  });
+});
+
+// ── Playwright script mode (AC 62, 73, 74) ──────────────────────────────────
+
+describe("CreateBrowserTest script mode", () => {
+  let savedFlag: unknown;
+  beforeEach(async () => {
+    savedFlag = store.state.zoConfig?.synthetics_scripts_enabled;
+    store.state.zoConfig = { ...(store.state.zoConfig ?? {}), synthetics_scripts_enabled: true };
+    mockServiceGetLocations.mockResolvedValue({
+      data: {
+        locations: [],
+        browsers: [],
+        devices: [],
+        scripts: { enabled: true, can_author: true, runner_version: "1.62.1" },
+      },
+    });
+  });
+  afterEach(async () => {
+    store.state.zoConfig = {
+      ...(store.state.zoConfig ?? {}),
+      synthetics_scripts_enabled: savedFlag,
+    };
+    const config = (await import("@/aws-exports")).default as Record<string, unknown>;
+    config.isCloud = "false";
+  });
+
+  it("offers the mode choice, and Write script replaces Record in script mode", async () => {
+    const w = mountPage();
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-create-mode-toggle"]').exists()).toBe(true);
+    expect(w.find('[data-test="synthetics-create-record-btn"]').exists()).toBe(true);
+    await w.find('[data-test="synthetics-create-mode-script"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-create-script-continue-btn"]').exists()).toBe(true);
+    expect(w.find('[data-test="synthetics-create-record-btn"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("shows the scripts-off copy when the server flag is off", async () => {
+    store.state.zoConfig = { ...(store.state.zoConfig ?? {}), synthetics_scripts_enabled: false };
+    const w = mountPage();
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-create-scripts-off"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("shows no script mode on the Cloud build", async () => {
+    const config = (await import("@/aws-exports")).default as Record<string, unknown>;
+    config.isCloud = "true";
+    const w = mountPage();
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-create-mode-toggle"]').exists()).toBe(false);
+    expect(w.find('[data-test="synthetics-create-mode-script"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("shows the mode locked on a saved recorded check too (AC 62)", async () => {
+    const w = await mountValidEdit();
+    await flushPromises();
+    expect(w.find('[data-test="synthetics-create-mode-locked"]').exists()).toBe(true);
+    w.unmount();
   });
 });

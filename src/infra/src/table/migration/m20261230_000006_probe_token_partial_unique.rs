@@ -188,6 +188,16 @@ mod tests {
             db.execute_unprepared(sql).await.unwrap();
         }
         secret_columns::Migration.up(&manager).await.unwrap();
+        add_kind_column(db).await;
+    }
+
+    // A later migration adds `kind`; the entity reads it, so the fixture has it too.
+    async fn add_kind_column(db: &DatabaseConnection) {
+        db.execute_unprepared(
+            "ALTER TABLE synthetics_probe_tokens ADD COLUMN kind TEXT NOT NULL DEFAULT 'probe'",
+        )
+        .await
+        .unwrap();
     }
 
     async fn postgres_producer_db() -> Option<(DatabaseConnection, String, DatabaseConnection)> {
@@ -363,6 +373,14 @@ mod tests {
             .await
             .unwrap();
         Migration.up(&manager).await.unwrap();
+        // The rebuild keeps this migration's columns; `kind` comes back with its own migration.
+        if !manager
+            .has_column("synthetics_probe_tokens", "kind")
+            .await
+            .unwrap()
+        {
+            add_kind_column(&db).await;
+        }
 
         for name in [
             "idx_synthetics_probe_tokens_org_id",

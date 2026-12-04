@@ -22996,6 +22996,143 @@
     "refreshWithAge": "Refresh, last refreshed {age}"
   },
   "synthetics": {
+    "script": {
+      "advanced": "Advanced",
+      "mode": {
+        "label": "Mode",
+        "record": "Record steps",
+        "script": "Playwright script",
+        "about": "About modes",
+        "aboutBody": "Record steps captures clicks in your browser and replays them. Playwright script runs a .spec.ts file that you write, on your private locations only.",
+        "locked": "The mode cannot change after the check is saved.",
+        "writeScript": "Write script"
+      },
+      "blocked": {
+        "scriptsOff": "Playwright scripts are off on this server. A server admin can turn them on with ZO_SYNTHETICS_SCRIPTS_ENABLED.",
+        "noPermission": "You need permission to manage synthetics agents to create or edit a Playwright script check."
+      },
+      "editor": {
+        "stepTitle": "Script",
+        "filename": "File name",
+        "filenameHint": "Ends with .spec.ts, .test.ts, .spec.js or .spec.mjs",
+        "upload": "Upload .spec.ts",
+        "size": "{size} KiB of {max} KiB · {lines} lines",
+        "empty": "Write a Playwright test or upload a .spec.ts file.",
+        "uploadErrorFilename": "The file name must end with .spec.ts, .test.ts, .spec.js, .test.js, .spec.mjs or .test.mjs.",
+        "uploadErrorTooLarge": "The script can be at most 256 KiB.",
+        "emptySource": "The script is empty.",
+        "tooLarge": "The script can be at most 256 KiB.",
+        "filenameInvalid": "Enter a file name that ends with .spec.ts, .test.ts, .spec.js, .test.js, .spec.mjs or .test.mjs.",
+        "readOnly": "You can read this script, but you need permission to manage synthetics agents to change it.",
+        "runnerVersion": "Playwright {version}",
+        "versionMismatch": "Runner versions differ",
+        "versionMismatchBody": "The agents at the chosen locations run different Playwright versions. Results can differ between locations.",
+        "versionAt": "Playwright {version}: {locations}",
+        "signatureSigned": "Signed",
+        "signatureUnsigned": "Not signed",
+        "signatureStale": "Signature out of date",
+        "aboutSigning": "About signing",
+        "aboutSigningBody": "An agent with O2_SYNTHETICS_SCRIPT_PUBKEY runs only scripts that your CI signed with the matching key. Sign the script in CI and send the signature with the API. Set a signing key on every agent that runs scripts, unless only trusted users can edit script checks.",
+        "signatureRequired": "A change here needs a new signature from your CI. Unsigned runs fail on this location."
+      },
+      "env": {
+        "title": "Script variables",
+        "hint": "The script reads a ticked name as process.env.NAME.",
+        "search": "Search variables",
+        "empty": "No variables or secrets in this org.",
+        "found": "Found in the script",
+        "notDefined": "Not defined",
+        "addVariable": "Add variable",
+        "secret": "Secret",
+        "variable": "Variable",
+        "secretWarning": "A secret turns off the trace and the screenshots for this check, so that the secret is not stored in them.",
+        "undefinedCount": "{count} name not defined | {count} names not defined"
+      },
+      "target": {
+        "notInEnv": "The URL uses the variable {name}. Add {name} to the script variables, because a script check gets only the names it lists."
+      },
+      "grep": {
+        "label": "Test filter",
+        "placeholder": "For example: @smoke",
+        "about": "About the test filter",
+        "aboutBody": "A JavaScript regular expression. Playwright runs only the tests whose titles match it. Leave it empty to run every test.",
+        "tooLong": "The test filter can be at most 200 characters."
+      },
+      "trace": {
+        "label": "Trace",
+        "off": "Off",
+        "onFailure": "On failure",
+        "always": "Always",
+        "warning": "A trace can hold session cookies and personal data from the pages that the script opens."
+      },
+      "locations": {
+        "about": "About script locations",
+        "aboutBody": "Playwright scripts run only on private locations. A location runs scripts when a live agent there sets O2_SYNTHETICS_ALLOW_SCRIPTS=true and an org admin approved it.",
+        "scriptsOn": "Scripts on",
+        "noScriptAgent": "No agent runs scripts",
+        "signedOnly": "Signed scripts only",
+        "versions": "Playwright {versions}",
+        "noScriptAgentBanner": "No agent at this location runs scripts. Set O2_SYNTHETICS_ALLOW_SCRIPTS=true on the agent.",
+        "agentSetup": "Agent setup",
+        "privateOnly": "Playwright scripts run only on private locations."
+      },
+      "row": {
+        "passed": "Passed",
+        "failed": "Failed",
+        "failedAsExpected": "Failed as expected",
+        "timedOut": "Timed out",
+        "skipped": "Skipped",
+        "interrupted": "Interrupted",
+        "flaky": "Flaky",
+        "unknown": "Unknown"
+      },
+      "run": {
+        "tree": "Tests and steps",
+        "colTitle": "Test or step",
+        "colStatus": "Status",
+        "colDuration": "Duration",
+        "colStart": "Start",
+        "test": "Test",
+        "step": "Step",
+        "noRows": "The run reported no tests.",
+        "errorLocation": "Error at {location}",
+        "source": "Script source",
+        "scriptChanged": "The script changed after this run.",
+        "artifactsWithheld": "No trace or screenshots for this run: {reason}",
+        "artifactsWithheldGeneric": "No trace or screenshots for this run.",
+        "forbiddenTitle": "You cannot read this script",
+        "forbiddenBody": "You need read permission on this check to see its script.",
+        "stdout": "stdout",
+        "stderr": "stderr",
+        "noOutput": "No output.",
+        "outputTruncated": "Output truncated at 64 KiB.",
+        "runnerVersion": "Playwright {version}",
+        "selectRow": "Select a test or step to see its details.",
+        "screenshot": "Screenshot",
+        "downloadScreenshot": "Download screenshot",
+        "moreActions": "More actions"
+      },
+      "agents": {
+        "column": "Scripts",
+        "approve": "Approve for scripts",
+        "approved": "Approved",
+        "notApproved": "Not approved",
+        "waiting": "Waiting for admin approval",
+        "sharedToken": "Shares a token. Give this agent its own script agent token.",
+        "probeToken": "Uses a probe token. Script agents need a script agent token.",
+        "approvedToast": "Agent approved for scripts",
+        "revokedToast": "Script approval removed",
+        "approveError": "Could not change the script approval"
+      },
+      "tokens": {
+        "kind": "Kind",
+        "kindProbe": "Probe",
+        "kindScriptAgent": "Script agent",
+        "scriptAgentHint": "A script agent token lets one agent run Playwright scripts after an org admin approves it.",
+        "valueOnce": "Copy this token now. It is not shown again.",
+        "hidden": "Hidden"
+      }
+    },
     "variables": {
       "newButton": "New Variable",
       "createTitle": "Add Variable",

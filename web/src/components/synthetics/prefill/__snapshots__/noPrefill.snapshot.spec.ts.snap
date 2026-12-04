@@ -54,7 +54,10 @@ exports[`synthetic check form without an AutoObserve prefill > renders the confi
             <o-icon-stub name="info" size="xs" class="text-text-secondary cursor-help"></o-icon-stub>
           </o-tooltip-stub>
         </p>
-        <o-button-stub variant="primary" size="xs" disabled="false" focusableunavailable="false" loading="false" spinner="true" active="false" type="button" block="false" aschild="false" as="button" data-test="synthetics-check-locations-new-location-btn">synthetics.locations.newLocation</o-button-stub>
+        <o-button-stub variant="primary" size="xs" disabled="false" focusableunavailable="false" loading="false" spinner="true" active="false" type="button" block="false" aschild="false" as="button" class="max-md:hidden" data-test="synthetics-check-locations-new-location-btn">synthetics.locations.newLocation</o-button-stub>
+        <o-dropdown-stub open="false" modal="false" side="bottom" align="end" sideoffset="4" persistent="false">
+          <o-dropdown-item-stub variant="default" disabled="false" focusableunavailable="false" as="div" data-test="synthetics-check-locations-new-location-item"> synthetics.locations.newLocation</o-dropdown-item-stub>
+        </o-dropdown-stub>
       </div>
       <div class="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         <div class="flex min-w-0 items-start gap-2 pb-2">
