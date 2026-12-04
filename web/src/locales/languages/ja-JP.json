@@ -38311,7 +38311,17 @@
       "streams": "{count} ストリーム | {count} ストリーム",
       "summary": "{count} ステップ | {count} ステップ",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {total} 行中 {shown} 行を表示中"
+      "windowShowing": "{from} → {to} · {total} 行中 {shown} 行を表示中",
+      "work": {
+        "listed": "ストリームを一覧表示",
+        "schema": "{stream} のスキーマを読み取り",
+        "schemas": "{count} 件のスキーマを読み取り | {count} 件のスキーマを読み取り",
+        "queries": "{count} 件のクエリを実行 | {count} 件のクエリを実行",
+        "commands": "{count} 件のコマンドを実行 | {count} 件のコマンドを実行",
+        "changes": "{count} 件の変更を適用 | {count} 件の変更を適用",
+        "tools": "{count} 個のツールを使用 | {count} 個のツールを使用",
+        "failed": "{count} ステップが失敗 | {count} ステップが失敗"
+      }
     },
     "strip": {
       "review": "レビューリクエスト",

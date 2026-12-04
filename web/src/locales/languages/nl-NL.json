@@ -38311,7 +38311,17 @@
       "streams": "{count} stream | {count} streams",
       "summary": "{count} stap | {count} stappen",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {shown} van {total} rijen weergegeven"
+      "windowShowing": "{from} → {to} · {shown} van {total} rijen weergegeven",
+      "work": {
+        "listed": "streams weergegeven",
+        "schema": "schema van {stream} gelezen",
+        "schemas": "{count} schema gelezen | {count} schema's gelezen",
+        "queries": "{count} query uitgevoerd | {count} query's uitgevoerd",
+        "commands": "{count} opdracht uitgevoerd | {count} opdrachten uitgevoerd",
+        "changes": "{count} wijziging aangebracht | {count} wijzigingen aangebracht",
+        "tools": "{count} tool gebruikt | {count} tools gebruikt",
+        "failed": "{count} stap mislukt | {count} stappen mislukt"
+      }
     },
     "strip": {
       "review": "Beoordelingsverzoek",

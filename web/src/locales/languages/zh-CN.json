@@ -38311,7 +38311,17 @@
       "streams": "{count} 个数据流 | {count} 个数据流",
       "summary": "{count} 个步骤 | {count} 个步骤",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · 显示 {shown}/{total} 行"
+      "windowShowing": "{from} → {to} · 显示 {shown}/{total} 行",
+      "work": {
+        "listed": "已列出数据流",
+        "schema": "已读取 {stream} 的 schema",
+        "schemas": "已读取 {count} 个 schema | 已读取 {count} 个 schema",
+        "queries": "已运行 {count} 条查询 | 已运行 {count} 条查询",
+        "commands": "已运行 {count} 条命令 | 已运行 {count} 条命令",
+        "changes": "已进行 {count} 项更改 | 已进行 {count} 项更改",
+        "tools": "已使用 {count} 个工具 | 已使用 {count} 个工具",
+        "failed": "{count} 个步骤失败 | {count} 个步骤失败"
+      }
     },
     "strip": {
       "review": "审阅请求",

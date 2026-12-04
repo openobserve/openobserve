@@ -38311,7 +38311,17 @@
       "streams": "{count} stream | {count} stream",
       "summary": "{count} bước | {count} bước",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Hiển thị {shown} trong {total} hàng"
+      "windowShowing": "{from} → {to} · Hiển thị {shown} trong {total} hàng",
+      "work": {
+        "listed": "đã liệt kê stream",
+        "schema": "đã đọc schema của {stream}",
+        "schemas": "đã đọc {count} schema | đã đọc {count} schema",
+        "queries": "đã chạy {count} truy vấn | đã chạy {count} truy vấn",
+        "commands": "đã chạy {count} lệnh | đã chạy {count} lệnh",
+        "changes": "đã thực hiện {count} thay đổi | đã thực hiện {count} thay đổi",
+        "tools": "đã dùng {count} công cụ | đã dùng {count} công cụ",
+        "failed": "{count} bước thất bại | {count} bước thất bại"
+      }
     },
     "strip": {
       "review": "Yêu cầu xem xét",

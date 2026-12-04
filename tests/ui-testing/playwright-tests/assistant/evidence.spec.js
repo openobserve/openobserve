@@ -162,7 +162,7 @@ test.describe("assistant evidence", () => {
     await openOnLogs(page);
     await ask(page, "complete");
     const toggle = assistant.answer().locator('[data-test="assistant-queries-line"]');
-    await expect(toggle).toHaveText("3 steps");
+    await expect(toggle).toHaveText(/^Listed streams, read the default schema, and ran 1 query · 3 steps( · .+)?$/);
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await toggle.click();
     await expect(assistant.answer().locator('[data-test="assistant-queries-range"]')).toHaveText(/^Evaluated \d\d:\d\d–\d\d:\d\d$/);
@@ -177,7 +177,7 @@ test.describe("assistant evidence", () => {
     // The turn's outcome says it failed; the trail keeps the failed step, in the error tone, one click away.
     await expect(assistant.outcome()).toHaveAttribute("data-kind", "failed");
     const toggle = assistant.answer().locator('[data-test="assistant-queries-line"]');
-    await expect(toggle).toHaveText("1 step");
+    await expect(toggle).toHaveText(/^1 step failed( · .+)?$/);
     await toggle.click();
     const row = assistant.answer().locator('[data-test="assistant-queries-row-call_e1"]');
     await expect(row.locator(".text-status-error-text")).toHaveCount(1);

@@ -38306,7 +38306,17 @@
       "streams": "{count} 個串流 | {count} 個串流",
       "summary": "{count} 個步驟 | {count} 個步驟",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · 顯示 {shown} 列，共 {total} 列"
+      "windowShowing": "{from} → {to} · 顯示 {shown} 列，共 {total} 列",
+      "work": {
+        "listed": "已列出串流",
+        "schema": "已讀取 {stream} 的結構",
+        "schemas": "已讀取 {count} 個結構 | 已讀取 {count} 個結構",
+        "queries": "已執行 {count} 個查詢 | 已執行 {count} 個查詢",
+        "commands": "已執行 {count} 個命令 | 已執行 {count} 個命令",
+        "changes": "已進行 {count} 項變更 | 已進行 {count} 項變更",
+        "tools": "已使用 {count} 個工具 | 已使用 {count} 個工具",
+        "failed": "{count} 個步驟失敗 | {count} 個步驟失敗"
+      }
     },
     "strip": {
       "review": "審查請求",

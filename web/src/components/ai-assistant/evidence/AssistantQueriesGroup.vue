@@ -15,14 +15,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <section
-    v-if="steps.length || $slots['line-end']"
+    v-if="trailShown"
     ref="root"
-    :role="trailShown ? 'group' : undefined"
-    :aria-label="trailShown ? lineText : undefined"
+    role="group"
+    :aria-label="lineText"
     class="flex min-w-0 flex-col gap-1"
     data-test="assistant-queries-group"
   >
-    <div v-if="trailShown" class="flex min-w-0 items-center">
+    <div class="flex min-w-0 items-center">
       <OText v-if="hidden" variant="meta" as="p" data-test="assistant-trail-hidden">
         {{ lineText }}
       </OText>
@@ -42,7 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data-open="expandedState ? '' : undefined"
         @click="onToggle"
       >
-        {{ lineText }}
+        <OTruncatedText class="min-w-0">{{ lineText }}</OTruncatedText>
         <OIcon :name="toggleGlyph" size="xs" class="shrink-0" aria-hidden="true" />
       </OButton>
     </div>
@@ -153,68 +153,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </li>
       </ul>
     </div>
-    <div
-      v-if="widerOffer || $slots['line-end']"
-      class="text-text-secondary flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5"
-    >
-      <OButton
-        v-if="widerOffer"
-        variant="ghost-primary"
-        size="chip"
-        :disabled="!!blocked"
-        :focusable-unavailable="!!blocked"
-        :class="TOUCH_TARGET_CLASS"
-        data-test="assistant-rerun-wider"
-        @click="rerunWider"
-      >
-        {{ t("assistant.footer.tryWider", { duration: widerDuration }) }}
-        <template v-if="blocked" #unavailable-reason>{{ blocked }}</template>
-      </OButton>
-      <slot name="line-end" />
-    </div>
-    <div
-      v-if="unavailable > 0"
-      class="text-text-secondary flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-5"
-      data-test="assistant-queries-no-access"
-    >
-      <span>{{ noAccessLine }}</span>
-      <template v-if="!readonly && !isAdmin">
-        <span aria-hidden="true">·</span>
-        <AssistantAskAdminPopover kind="access" :org="turn?.org ?? ''">
-          <template #trigger>
-            <OButton
-              variant="ghost-primary"
-              size="chip"
-              :class="TOUCH_TARGET_CLASS"
-              data-test="assistant-queries-ask-admin"
-            >
-              {{ t("assistant.evidence.askAdmin") }}
-            </OButton>
-          </template>
-        </AssistantAskAdminPopover>
-      </template>
-    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, ref, watch } from "vue";
+import { computed, inject, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
 import {
-  widerPeriodText,
-  answerQueriesAllEmpty,
   assistantEvidenceHostKey,
   assistantWalkthroughKey,
-  isTerminal,
-  queryCount,
+  footerOf,
   trailGroups,
   stepsOf,
-  turnAnnotationKey,
-  turnLockKey,
-  useTurnLock,
   windowsOf,
   type AssistantTurnView,
   type StepFacts,
@@ -223,6 +176,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { narrationOf, rowNarration } from "@/composables/assistant/pure";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ChatMessage } from "@/ts/interfaces/chat";
@@ -235,33 +189,28 @@ import AssistantStepRowHead, { type StepRow } from "./AssistantStepRowHead.vue";
 import { WALKTHROUGH_PANE_ID } from "./AssistantWalkthroughChip.vue";
 import {
   OPEN_STEP_EVENT,
+  chatStreamOf,
   clockRangeText,
   explorerLabel,
   queryFragments,
   rangeText,
   schemaLine,
   stepLine,
+  workSummary,
 } from "./evidenceText";
 
 // Important: OCollapsible's own px-2 would otherwise indent expandable rows past plain ones.
 const ROW_CLASS = "min-h-7 w-full px-0! py-0! hover:bg-surface-subtle max-md:min-h-11";
-
-// The request flow reads the org's members, so it loads only when the line offers Ask an admin.
-const AssistantAskAdminPopover = defineAsyncComponent(
-  () => import("@/components/ai-assistant/gate/AssistantAskAdminPopover.vue"),
-);
 
 const props = withDefaults(
   defineProps<{
     message: ChatMessage;
     readonly?: boolean;
     turn?: AssistantTurnView | null;
-    /** Citations the reader may not open; the line says why. */
-    unavailable?: number;
     /** The full page lists the steps in the walkthrough pane, so the control opens the pane instead. */
     inPane?: boolean;
   }>(),
-  { readonly: false, turn: null, unavailable: 0, inPane: false },
+  { readonly: false, turn: null, inPane: false },
 );
 
 const { t } = useI18nTyped();
@@ -297,20 +246,15 @@ const chat = computed(() => {
   return session ? { messages: session.messages, live: props.turn?.outcome === "live" } : undefined;
 });
 const steps = computed(() => stepsOf(props.message, props.turn?.org ?? "", chat.value));
-const queries = computed(() => queryCount(steps.value));
 const narration = computed(() => narrationOf(props.message.contentBlocks ?? []).byStep);
 
-// The line counts the rows it opens to; it says queries only when every row is one.
 const lineText = computed<I18nText>(() => {
-  const count = rows.value.length;
   if (hidden.value)
     return t("assistant.steps.hiddenByOwner", { count: steps.value.length }, steps.value.length);
-  return queries.value && queries.value === count
-    ? t("assistant.footer.queries", { count }, count)
-    : t("assistant.steps.summary", { count }, count);
+  return workSummary(trailGroups(steps.value), footerOf(props.message)?.durationMs ?? null, t);
 });
 
-// The windows the steps read sit inside the open trail, so the collapsed line stays a count.
+// The windows the steps read sit inside the open trail, so the collapsed line names none.
 const evaluated = computed<I18nText | null>(() => {
   const windows = windowsOf(steps.value);
   if (!windows.length) return null;
@@ -321,12 +265,7 @@ const evaluated = computed<I18nText | null>(() => {
   return t("assistant.footer.evaluated", { range });
 });
 
-const chatStream = computed(() => {
-  const seen = new Map<string, number>();
-  for (const step of steps.value)
-    if (step.query?.stream) seen.set(step.query.stream, (seen.get(step.query.stream) ?? 0) + 1);
-  return [...seen].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-});
+const chatStream = computed(() => chatStreamOf(steps.value));
 
 const fragments = computed(() => {
   const sql = steps.value.filter((step) => step.query?.language === "sql");
@@ -344,36 +283,6 @@ const rows = computed<StepRow[]>(() =>
     return { ...plainRow(step, n), folded: foldedIds };
   }),
 );
-
-const lock = useTurnLock(() => props.turn?.sid ?? null);
-const blocked = computed<I18nText | null>(() => {
-  if (lock.value) return t(turnLockKey(lock.value));
-  return evidence?.capability().creditMode === "exhausted"
-    ? t("assistant.message.creditsUsedUp")
-    : null;
-});
-
-// Only the click sends; the default range is never widened by itself (PO A26).
-const widerOffer = computed(() => {
-  const turn = props.turn;
-  if (!evidence || props.readonly || !turn?.sid || !turn.isLast || turn.outcome !== "done")
-    return false;
-  const session = evidence.session(turn.sid);
-  const idle = !session?.turn || session.turn.state === "idle" || isTerminal(session.turn);
-  const sent = session?.annotations[turnAnnotationKey(turn.turnId, "window")];
-  return !!sent?.homeDefaultWindow && idle && answerQueriesAllEmpty(props.message, turn.org);
-});
-const widerDuration = computed(() => widerPeriodText());
-
-// An admin is who the reader would ask, so the ask is never offered to one.
-const isAdmin = computed(() => !!evidence?.capability().isAdmin);
-const noAccessLine = computed<I18nText>(() => {
-  const n = props.unavailable;
-  const stream = chatStream.value;
-  return stream
-    ? t("assistant.evidence.noAccess", { n, stream: raw(stream) }, n)
-    : t("assistant.evidence.noAccessPlain", { n }, n);
-});
 
 // The region name keeps the distinguishing fragment, as two regions of one name are one landmark.
 function regionLabel(row: StepRow): I18nText {
@@ -465,12 +374,6 @@ function openMemoryPage(event: MouseEvent): void {
 function onToggle(): void {
   if (paneMode.value) walkthrough!.toggle(props.turn!.turnId);
   else open.value = !open.value;
-}
-
-function rerunWider(): void {
-  const sid = props.turn?.sid;
-  if (!sid || !evidence || blocked.value || !props.turn) return;
-  void evidence.dispatch(sid, { kind: "rerun_wider", turnId: props.turn.turnId });
 }
 
 // A citation opens the line so its row exists; the row itself stays closed until the reader opens it.

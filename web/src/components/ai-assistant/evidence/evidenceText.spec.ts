@@ -15,11 +15,11 @@
 
 import { describe, expect, it } from "vitest";
 
-import { stepsOf } from "@/composables/assistant/evidence";
+import { stepsOf, trailGroups } from "@/composables/assistant/evidence";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
-import { gt, raw } from "@/types/i18n";
+import { gt, raw, type TranslateFn } from "@/types/i18n";
 
-import { queryFragments, stepLine, stepVerb } from "./evidenceText";
+import { queryFragments, stepLine, stepVerb, workSummary } from "./evidenceText";
 
 // The trail line as the producer leaves it, from the tool_result shapes the server sends.
 const lineOf = (block: Partial<ContentBlock>) =>
@@ -219,5 +219,80 @@ describe("queryFragments", () => {
     expect(queryFragments(["rate(http_requests_total[5m])"])).toEqual([
       "rate(http_requests_total[5m])",
     ]);
+  });
+});
+
+describe("workSummary", () => {
+  const step = (tool: string, callId: string, over: Partial<ContentBlock> = {}): ContentBlock => ({
+    type: "tool_call",
+    tool,
+    call_id: callId,
+    stepState: "done",
+    ...over,
+  });
+  const schema = (callId: string, stream: string) =>
+    step("StreamSchema", callId, { context: { stream_name: stream } });
+  const query = (callId: string, over: Partial<ContentBlock> = {}) =>
+    step("SearchSQL", callId, { callArgs: { stream_name: "default", sql: "SELECT 1" }, ...over });
+  const summary = (blocks: ContentBlock[], durationMs: number | null = null, t = gt) =>
+    workSummary(
+      trailGroups(stepsOf({ role: "assistant", content: raw(""), contentBlocks: blocks }, "acme")),
+      durationMs,
+      t,
+    );
+
+  it.each([
+    [
+      "names each kind of work in order, then the steps and the time",
+      [step("StreamList", "l"), schema("s", "checkout"), query("a"), query("b")],
+      4_200,
+      "Listed streams, read the checkout schema, and ran 2 queries · 4 steps · 4 s",
+    ],
+    [
+      "says the queries once when every row is one",
+      [query("a"), query("b")],
+      null,
+      "Ran 2 queries",
+    ],
+    [
+      "counts the schemas folded into one row",
+      [schema("s1", "default"), schema("s2", "other"), query("a")],
+      null,
+      "Read 2 schemas and ran 1 query · 2 steps",
+    ],
+    [
+      "names commands, changes and other tools",
+      [
+        step("kubectl", "c", { context: { command: "get pods" } }),
+        step("o2_UpdateAlert", "u"),
+        step("ListAlerts", "t"),
+      ],
+      null,
+      "Ran 1 command, made 1 change, and used 1 tool · 3 steps",
+    ],
+    [
+      "says a failed step last",
+      [query("f", { stepState: "failed" }), query("a")],
+      null,
+      "Ran 1 query and 1 step failed · 2 steps",
+    ],
+    [
+      "counts a step that stopped short without naming work it did not do",
+      [query("a", { stepState: "interrupted" })],
+      2_000,
+      "1 step · 2 s",
+    ],
+  ])("%s", (_name, blocks, durationMs, expected) => {
+    expect(summary(blocks as ContentBlock[], durationMs as number | null)).toBe(expected);
+  });
+
+  it("keeps the case of a stream name that opens the sentence", () => {
+    const leading = ((key: string, ...rest: unknown[]) =>
+      key === "assistant.steps.work.schema"
+        ? `${(rest[0] as { stream: string }).stream} için şema okundu`
+        : (gt as (...args: unknown[]) => string)(key, ...rest)) as unknown as TranslateFn;
+    expect(summary([schema("s", "checkout")], null, leading)).toBe(
+      "checkout için şema okundu · 1 step",
+    );
   });
 });

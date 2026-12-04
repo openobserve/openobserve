@@ -38309,7 +38309,17 @@
       "streams": "{count} สตรีม | {count} สตรีม",
       "summary": "{count} ขั้นตอน | {count} ขั้นตอน",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · แสดง {shown} จาก {total} แถว"
+      "windowShowing": "{from} → {to} · แสดง {shown} จาก {total} แถว",
+      "work": {
+        "listed": "แสดงรายการสตรีม",
+        "schema": "อ่านสคีมาของ {stream}",
+        "schemas": "อ่านสคีมา {count} รายการ | อ่านสคีมา {count} รายการ",
+        "queries": "เรียกใช้ {count} คิวรี | เรียกใช้ {count} คิวรี",
+        "commands": "เรียกใช้ {count} คำสั่ง | เรียกใช้ {count} คำสั่ง",
+        "changes": "เปลี่ยนแปลง {count} รายการ | เปลี่ยนแปลง {count} รายการ",
+        "tools": "ใช้ {count} เครื่องมือ | ใช้ {count} เครื่องมือ",
+        "failed": "{count} ขั้นตอนล้มเหลว | {count} ขั้นตอนล้มเหลว"
+      }
     },
     "strip": {
       "review": "คำขอตรวจสอบ",

@@ -778,7 +778,7 @@ describe("AssistantMessage", () => {
       expect(block.query).toMatchObject({ from, to });
     });
 
-    it("runs no trail: the steps are rows of the queries line, below the text", () => {
+    it("leads the answer with what its steps did, and closes it with the facts line", () => {
       const wrapper = mountLive([
         { type: "text", text: "before" },
         ...steps,
@@ -789,7 +789,14 @@ describe("AssistantMessage", () => {
       const texts = wrapper.findAll('[data-test="assistant-block-text"]');
       expect(texts.map((text) => text.text())).toEqual(["after"]);
       expect(
-        texts[0].element.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING,
+        group.compareDocumentPosition(texts[0].element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(wrapper.get('[data-test="assistant-queries-line"]').text()).toBe(
+        "Listed streams and ran 1 query · 2 steps",
+      );
+      const end = wrapper.get('[data-test="assistant-answer-end"]').element;
+      expect(
+        texts[0].element.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     });
 

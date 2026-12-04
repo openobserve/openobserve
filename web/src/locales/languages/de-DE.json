@@ -38311,7 +38311,17 @@
       "streams": "{count} Stream | {count} Streams",
       "summary": "{count} Schritt | {count} Schritte",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {shown} von {total} Zeilen angezeigt"
+      "windowShowing": "{from} → {to} · {shown} von {total} Zeilen angezeigt",
+      "work": {
+        "listed": "Streams aufgelistet",
+        "schema": "Schema für {stream} gelesen",
+        "schemas": "{count} Schema gelesen | {count} Schemas gelesen",
+        "queries": "{count} Abfrage ausgeführt | {count} Abfragen ausgeführt",
+        "commands": "{count} Befehl ausgeführt | {count} Befehle ausgeführt",
+        "changes": "{count} Änderung vorgenommen | {count} Änderungen vorgenommen",
+        "tools": "{count} Tool verwendet | {count} Tools verwendet",
+        "failed": "{count} Schritt fehlgeschlagen | {count} Schritte fehlgeschlagen"
+      }
     },
     "strip": {
       "review": "Überprüfungsanfrage",

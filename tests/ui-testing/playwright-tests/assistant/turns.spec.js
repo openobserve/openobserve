@@ -64,9 +64,9 @@ test.describe("assistant honest turns", () => {
     await expect(assistant.answer().locator("h2")).toHaveText("Checkout 5xx spike — what happened");
     await expect(assistant.status()).toHaveCount(0);
     await expect(assistant.transcript()).not.toHaveAttribute("aria-busy", "true");
-    // A done answer closes on its trail line, which opens to the window it evaluated.
+    // A done answer leads with its trail line, which opens to the window it evaluated.
     const trail = assistant.answer().locator('[data-test="assistant-queries-line"]');
-    await expect(trail).toHaveText("3 steps");
+    await expect(trail).toHaveText(/^Listed streams, read the default schema, and ran 1 query · 3 steps( · .+)?$/);
     await trail.click();
     await expect(assistant.answer().locator('[data-test="assistant-queries-range"]')).toHaveText(/^Evaluated \d\d:\d\d–\d\d:\d\d$/);
     const ended = (await events(page)).filter((e) => e.name === "ai_turn_ended");

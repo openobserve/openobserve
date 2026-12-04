@@ -38311,7 +38311,17 @@
       "streams": "{count} flux | {count} flux",
       "summary": "{count} étape | {count} étapes",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Affichage de {shown} sur {total} lignes"
+      "windowShowing": "{from} → {to} · Affichage de {shown} sur {total} lignes",
+      "work": {
+        "listed": "flux listés",
+        "schema": "schéma de {stream} lu",
+        "schemas": "{count} schéma lu | {count} schémas lus",
+        "queries": "{count} requête exécutée | {count} requêtes exécutées",
+        "commands": "{count} commande exécutée | {count} commandes exécutées",
+        "changes": "{count} modification effectuée | {count} modifications effectuées",
+        "tools": "{count} outil utilisé | {count} outils utilisés",
+        "failed": "{count} étape en échec | {count} étapes en échec"
+      }
     },
     "strip": {
       "review": "Demande de validation",

@@ -594,7 +594,7 @@ describe("AssistantTranscript", () => {
     );
   });
 
-  it("puts one steps control below each finished answer with steps in the full page, opening the pane", async () => {
+  it("leads each finished answer with steps with one steps control in the full page, opening the pane", async () => {
     const step = {
       type: "tool_call" as const,
       tool: "StreamList",
@@ -623,13 +623,13 @@ describe("AssistantTranscript", () => {
     const answer = wrapper.get('[data-test="assistant-message-assistant"]');
     const text = answer.get('[data-test="assistant-block-text"]').element;
     expect(
-      text.compareDocumentPosition(controls[0].element) & Node.DOCUMENT_POSITION_FOLLOWING,
+      controls[0].element.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     await controls[0].trigger("click");
     expect(walkthrough.turnId.value).toBe("t1");
     expect(walkthrough.entry.value?.message.contentBlocks?.[1]).toMatchObject({ call_id: "c1" });
     expect(controls[0].attributes("aria-expanded")).toBe("true");
-    expect(controls[0].text()).toContain("1 step");
+    expect(controls[0].text()).toContain("Listed streams");
   });
 
   it("carries a running turn's status in its chip instead of a second status line", async () => {

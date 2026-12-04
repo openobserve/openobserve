@@ -38311,7 +38311,17 @@
       "streams": "{count} stream | {count} streams",
       "summary": "{count} paso | {count} pasos",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Mostrando {shown} de {total} filas"
+      "windowShowing": "{from} → {to} · Mostrando {shown} de {total} filas",
+      "work": {
+        "listed": "se listaron los streams",
+        "schema": "se leyó el esquema de {stream}",
+        "schemas": "se leyó {count} esquema | se leyeron {count} esquemas",
+        "queries": "se ejecutó {count} consulta | se ejecutaron {count} consultas",
+        "commands": "se ejecutó {count} comando | se ejecutaron {count} comandos",
+        "changes": "se hizo {count} cambio | se hicieron {count} cambios",
+        "tools": "se usó {count} herramienta | se usaron {count} herramientas",
+        "failed": "falló {count} paso | fallaron {count} pasos"
+      }
     },
     "strip": {
       "review": "Solicitud de revisión",

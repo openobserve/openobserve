@@ -23,9 +23,13 @@ import {
   isVendorLabel,
   type QueryRef,
   type StepFacts,
+  type TrailGroup,
 } from "@/composables/assistant/pure";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
-import { formatCount, formatElapsed, formatOrgRange } from "@/utils/formatters";
+import { formatCount, formatElapsed, formatOrgRange, uiIntlLocale } from "@/utils/formatters";
+
+/** One kind of work the summary line names, in the order it names them. */
+type WorkKind = "listed" | "schema" | "queries" | "commands" | "changes" | "tools" | "failed";
 
 const LANGUAGE_LABELS: Record<QueryRef["language"], string> = {
   sql: "SQL",
@@ -35,6 +39,32 @@ const LANGUAGE_LABELS: Record<QueryRef["language"], string> = {
 };
 
 const QUERY_KINDS: ReadonlySet<StepFacts["kind"]> = new Set(["query", "promql", "traces"]);
+
+const CHANGE_KINDS: ReadonlySet<StepFacts["kind"]> = new Set([
+  "create",
+  "update",
+  "delete",
+  "delete_request",
+]);
+
+const WORK_ORDER: readonly WorkKind[] = [
+  "listed",
+  "schema",
+  "queries",
+  "commands",
+  "changes",
+  "tools",
+  "failed",
+];
+
+// The kinds whose phrase states how many rows it covers.
+const COUNTED_WORK: ReadonlySet<WorkKind> = new Set([
+  "queries",
+  "commands",
+  "changes",
+  "tools",
+  "failed",
+]);
 
 const HOUR_MS = 3_600_000;
 
@@ -109,6 +139,48 @@ export function queryFragments(queries: string[]): string[] {
 export function schemaLine(schemas: StepFacts[], t: TranslateFn): I18nText {
   const streams = schemas.map((step) => step.target ?? step.query?.stream ?? "").filter(Boolean);
   return t("assistant.steps.step.schema", { stream: raw([...new Set(streams)].join(", ")) });
+}
+
+/** What the trail did, as one line: "Read the checkout schema and ran 2 queries · 3 steps · 4 s". */
+export function workSummary(
+  groups: TrailGroup[],
+  durationMs: number | null,
+  t: TranslateFn,
+): I18nText {
+  const byKind = new Map<WorkKind, TrailGroup[]>();
+  for (const group of groups) {
+    const kind = workKindOf(group.step);
+    if (kind) byKind.set(kind, [...(byKind.get(kind) ?? []), group]);
+  }
+  const streams = schemaStreams(byKind.get("schema") ?? []);
+  const phrases = WORK_ORDER.flatMap((kind) => {
+    const rows = byKind.get(kind);
+    if (!rows) return [];
+    return kind === "schema" ? [schemaPhrase(streams, t)] : [workPhrase(kind, rows.length, t)];
+  });
+  const locale = uiIntlLocale();
+  const sentence = new Intl.ListFormat(locale, { type: "conjunction" }).format(phrases);
+  // A stream name that opens the sentence keeps its own case.
+  const leadsWithName = streams.length === 1 && !!streams[0] && sentence.startsWith(streams[0]);
+  const done = sentence && !leadsWithName ? upperFirst(sentence, locale) : sentence;
+  // "Ran 2 queries" already counts every row, so the step count would say it twice.
+  const [only] = byKind.keys();
+  const counted =
+    byKind.size === 1 && COUNTED_WORK.has(only) && byKind.get(only)!.length === groups.length;
+  const count = groups.length;
+  return joined([
+    done ? raw(done) : null,
+    counted ? null : t("assistant.steps.summary", { count }, count),
+    durationMs !== null ? raw(formatElapsed(durationMs)) : null,
+  ]);
+}
+
+/** The stream most of the steps read, which a row names only when it read another. */
+export function chatStreamOf(steps: StepFacts[]): string | null {
+  const seen = new Map<string, number>();
+  for (const step of steps)
+    if (step.query?.stream) seen.set(step.query.stream, (seen.get(step.query.stream) ?? 0) + 1);
+  return [...seen].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
 
 /** A trail row: what the step did, then its facts, composed from structured fields. */
@@ -241,6 +313,48 @@ function stepFactsText(step: StepFacts, t: TranslateFn): (I18nText | null)[] {
   ];
 }
 
+// A step still running or stopped short did no work the line can name; it still counts as a step.
+function workKindOf(step: StepFacts): WorkKind | null {
+  if (step.state === "failed") return "failed";
+  if (step.state !== "done") return null;
+  if (QUERY_KINDS.has(step.kind)) return "queries";
+  if (CHANGE_KINDS.has(step.kind)) return "changes";
+  if (step.kind === "stream_list") return "listed";
+  if (step.kind === "schema") return "schema";
+  return step.kind === "cli" ? "commands" : "tools";
+}
+
+// The schema phrase names its streams, so it is built apart from these.
+function workPhrase(kind: Exclude<WorkKind, "schema">, count: number, t: TranslateFn): I18nText {
+  switch (kind) {
+    case "listed":
+      return t("assistant.steps.work.listed");
+    case "queries":
+      return t("assistant.steps.work.queries", { count }, count);
+    case "commands":
+      return t("assistant.steps.work.commands", { count }, count);
+    case "changes":
+      return t("assistant.steps.work.changes", { count }, count);
+    case "tools":
+      return t("assistant.steps.work.tools", { count }, count);
+    case "failed":
+      return t("assistant.steps.work.failed", { count }, count);
+  }
+}
+
+// Every schema read folds into one trail row, so the streams come from the row and its folded steps.
+function schemaStreams(rows: TrailGroup[]): string[] {
+  const schemas = rows.flatMap((row) => [row.step, ...row.folded]);
+  return [...new Set(schemas.map((step) => step.target ?? step.query?.stream ?? ""))];
+}
+
+function schemaPhrase(streams: string[], t: TranslateFn): I18nText {
+  if (streams.length === 1 && streams[0])
+    return t("assistant.steps.work.schema", { stream: raw(streams[0]) });
+  const count = Math.max(streams.length, 1);
+  return t("assistant.steps.work.schemas", { count }, count);
+}
+
 function deleteRequestVerb(step: StepFacts, target: I18nText, t: TranslateFn): I18nText {
   if (step.state === "done") return t("assistant.steps.step.deleted", { resource: target });
   if (step.state === "interrupted")
@@ -287,8 +401,10 @@ function toolDone(tool: string, t: TranslateFn): I18nText {
   return t(label.key, { ...label.params, tool: raw(String(label.params.tool ?? "")) });
 }
 
-function upperFirst(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
+// A tool's own English words keep plain upper-casing; a translated sentence takes its locale's.
+function upperFirst(text: string, locale?: string): string {
+  const head = text.charAt(0);
+  return (locale ? head.toLocaleUpperCase(locale) : head.toUpperCase()) + text.slice(1);
 }
 
 /** How long an opened step keeps its focus ring. */

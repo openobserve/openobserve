@@ -38311,7 +38311,17 @@
       "streams": "{count} поток | {count} потоков",
       "summary": "{count} шаг | {count} шагов",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Показано {shown} из {total} строк"
+      "windowShowing": "{from} → {to} · Показано {shown} из {total} строк",
+      "work": {
+        "listed": "получен список потоков",
+        "schema": "прочитана схема для {stream}",
+        "schemas": "прочитана {count} схема | прочитано схем: {count}",
+        "queries": "выполнен {count} запрос | выполнено запросов: {count}",
+        "commands": "выполнена {count} команда | выполнено команд: {count}",
+        "changes": "внесено {count} изменение | внесено изменений: {count}",
+        "tools": "использован {count} инструмент | использовано инструментов: {count}",
+        "failed": "{count} шаг с ошибкой | шагов с ошибкой: {count}"
+      }
     },
     "strip": {
       "review": "Запрос на проверку",

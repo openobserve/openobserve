@@ -38309,7 +38309,17 @@
       "streams": "{count} stream | {count} streams",
       "summary": "{count} step | {count} steps",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Showing {shown} of {total} rows"
+      "windowShowing": "{from} → {to} · Showing {shown} of {total} rows",
+      "work": {
+        "listed": "listed streams",
+        "schema": "read the {stream} schema",
+        "schemas": "read {count} schema | read {count} schemas",
+        "queries": "ran {count} query | ran {count} queries",
+        "commands": "ran {count} command | ran {count} commands",
+        "changes": "made {count} change | made {count} changes",
+        "tools": "used {count} tool | used {count} tools",
+        "failed": "{count} step failed | {count} steps failed"
+      }
     },
     "strip": {
       "review": "Review request",

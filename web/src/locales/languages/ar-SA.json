@@ -38311,7 +38311,17 @@
       "streams": "{count} تدفق | {count} تدفقات",
       "summary": "{count} خطوة | {count} خطوات",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · عرض {shown} من {total} صف"
+      "windowShowing": "{from} → {to} · عرض {shown} من {total} صف",
+      "work": {
+        "listed": "تم عرض التدفقات",
+        "schema": "تمت قراءة مخطط {stream}",
+        "schemas": "تمت قراءة {count} مخطط | تمت قراءة {count} مخططات",
+        "queries": "تم تشغيل {count} استعلام | تم تشغيل {count} استعلامات",
+        "commands": "تم تشغيل {count} أمر | تم تشغيل {count} أوامر",
+        "changes": "تم إجراء {count} تغيير | تم إجراء {count} تغييرات",
+        "tools": "تم استخدام {count} أداة | تم استخدام {count} أدوات",
+        "failed": "فشلت {count} خطوة | فشلت {count} خطوات"
+      }
     },
     "strip": {
       "review": "طلب المراجعة",

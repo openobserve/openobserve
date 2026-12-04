@@ -131,6 +131,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <AssistantAgentIdentity v-if="agent !== DEFAULT_AGENT" size="meta" :agent="agent" />
       <slot name="versions" />
     </div>
+    <!-- What the answer checked leads it, so the reader weighs the answer knowing its work -->
+    <AssistantQueriesGroup
+      v-if="!live"
+      :message="message"
+      :readonly="readonly"
+      :turn="turn"
+      :in-pane="inPane"
+    />
     <template v-for="item in rendered" :key="item.key">
       <!-- Inline-size containment keeps a 20k-character line from setting the transcript's width; layout and paint containment keep a filling part's repaint inside its block (Q1) -->
       <div
@@ -274,53 +282,50 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTruncatedText as="p" :tooltip="false">{{ liveNarration }}</OTruncatedText>
     </OText>
     <slot name="after" />
-    <AssistantQueriesGroup
+    <AssistantAnswerEnd
       v-if="!live"
       :message="message"
       :readonly="readonly"
       :turn="turn"
       :unavailable="unavailableClaims"
-      :in-pane="inPane"
     >
-      <template #line-end>
-        <div
-          :class="[
-            'flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden',
-            $slots.actions &&
-              'md:pointer-fine:[&>[data-test=assistant-msg-actions]:first-child]:-ms-1.5',
-          ]"
-          data-test="assistant-answer-line"
+      <div
+        :class="[
+          'flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden',
+          $slots.actions &&
+            'md:pointer-fine:[&>[data-test=assistant-msg-actions]:first-child]:-ms-1.5',
+        ]"
+        data-test="assistant-answer-line"
+      >
+        <!-- The facts lead and the hover actions follow, so revealing them never moves the facts -->
+        <AssistantAnswerMeta
+          v-if="!hasFindings"
+          :message="message"
+          :turn="turn"
+          :readonly="readonly"
+        />
+        <component
+          :is="footerRenderer"
+          v-if="footerRenderer && turn"
+          :block="FOOTER_BLOCK"
+          :block-id="`${turnId}:footer`"
+          :message="message"
+          :readonly="readonly"
+          :density="density"
+          :turn="turn"
+        />
+        <time
+          v-if="endedAt"
+          :datetime="endedAt.iso"
+          class="text-text-secondary text-xs leading-5 tabular-nums"
+          data-test="assistant-answer-time"
         >
-          <!-- The facts lead and the hover actions follow, so revealing them never moves the facts -->
-          <AssistantAnswerMeta
-            v-if="!hasFindings"
-            :message="message"
-            :turn="turn"
-            :readonly="readonly"
-          />
-          <component
-            :is="footerRenderer"
-            v-if="footerRenderer && turn"
-            :block="FOOTER_BLOCK"
-            :block-id="`${turnId}:footer`"
-            :message="message"
-            :readonly="readonly"
-            :density="density"
-            :turn="turn"
-          />
-          <time
-            v-if="endedAt"
-            :datetime="endedAt.iso"
-            class="text-text-secondary text-xs leading-5 tabular-nums"
-            data-test="assistant-answer-time"
-          >
-            {{ endedAt.short }}
-            <OTooltip :content="endedAt.full" />
-          </time>
-          <slot name="actions" />
-        </div>
-      </template>
-    </AssistantQueriesGroup>
+          {{ endedAt.short }}
+          <OTooltip :content="endedAt.full" />
+        </time>
+        <slot name="actions" />
+      </div>
+    </AssistantAnswerEnd>
   </div>
 </template>
 
@@ -436,6 +441,7 @@ import { useRouter } from "vue-router";
 import AssistantAgentIdentity from "@/components/ai-assistant/agents/AssistantAgentIdentity.vue";
 import { chipGlyph } from "@/components/ai-assistant/common/glyphs";
 import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
+import AssistantAnswerEnd from "@/components/ai-assistant/evidence/AssistantAnswerEnd.vue";
 import AssistantAnswerMeta from "@/components/ai-assistant/evidence/AssistantAnswerMeta.vue";
 import AssistantChartCard from "@/components/ai-assistant/evidence/AssistantChartCard.vue";
 import { chartOf } from "@/components/ai-assistant/evidence/chartSeries";

@@ -38311,7 +38311,17 @@
       "streams": "{count} strumień | {count} strumieni",
       "summary": "{count} krok | {count} kroków",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Wyświetlono {shown} z {total} wierszy"
+      "windowShowing": "{from} → {to} · Wyświetlono {shown} z {total} wierszy",
+      "work": {
+        "listed": "wyświetlono strumienie",
+        "schema": "odczytano schemat dla {stream}",
+        "schemas": "odczytano {count} schemat | odczytano {count} schematów",
+        "queries": "uruchomiono {count} zapytanie | uruchomiono {count} zapytań",
+        "commands": "uruchomiono {count} polecenie | uruchomiono {count} poleceń",
+        "changes": "wprowadzono {count} zmianę | wprowadzono {count} zmian",
+        "tools": "użyto {count} narzędzia | użyto {count} narzędzi",
+        "failed": "{count} krok nie powiódł się | {count} kroków nie powiodło się"
+      }
     },
     "strip": {
       "review": "Prośba o przegląd",
