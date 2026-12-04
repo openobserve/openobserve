@@ -62,7 +62,8 @@ impl Search for Searcher {
         let stream_type = StreamType::from(req.stream_type.as_str());
         // a job's leader runs here, so partition planning and the aggregation cache stay local
         let ret = if request.search_type == Some(search::SearchEventType::SearchJob) {
-            match config::meta::sql::resolve_stream_names(&request.query.sql) {
+            let job_size = request.query.size;
+            let res = match config::meta::sql::resolve_stream_names(&request.query.sql) {
                 Ok(streams) => {
                     SearchService::streaming::collect::search_partition_mode(
                         &req.trace_id,
@@ -79,7 +80,12 @@ impl Search for Searcher {
                     .await
                 }
                 Err(e) => Err(infra::errors::Error::Message(e.to_string())),
-            }
+            };
+            // a larger SQL LIMIT wins inside the pipeline; cut before the rows cross gRPC
+            res.map(|mut res| {
+                truncate_job_rows(&mut res, job_size);
+                res
+            })
         } else {
             SearchService::cache::search(
                 &req.trace_id,
@@ -523,6 +529,18 @@ fn search_error_status(e: &infra::errors::Error, context: &str) -> Status {
         .unwrap_or_else(|| Status::internal(format!("{context}: {e}")))
 }
 
+/// A job keeps the records the user picked; the cut is not a partial result.
+fn truncate_job_rows(res: &mut search::Response, size: i64) {
+    let Ok(size) = usize::try_from(size) else {
+        return;
+    };
+    if size > 0 && res.hits.len() > size {
+        res.hits.truncate(size);
+        res.total = size;
+        res.size = size as i64;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use infra::errors::{Error, ErrorCodes};
@@ -766,5 +784,24 @@ mod tests {
         let res = searcher.delete_result(req).await;
 
         assert!(res.is_ok(), "result path was rejected: {res:?}");
+    }
+
+    #[test]
+    fn a_job_keeps_the_first_rows_up_to_its_size_without_a_partial_mark() {
+        let hits: Vec<_> = (0..5).map(|i| json::json!({ "n": i })).collect();
+        let mut res = search::Response {
+            total: hits.len(),
+            size: 5,
+            hits,
+            ..Default::default()
+        };
+        truncate_job_rows(&mut res, 3);
+        let kept: Vec<_> = (0..3).map(|i| json::json!({ "n": i })).collect();
+        assert_eq!(res.hits, kept);
+        assert_eq!((res.total, res.size), (3, 3));
+        assert!(!res.is_partial);
+
+        truncate_job_rows(&mut res, 10);
+        assert_eq!((res.hits.len(), res.total), (3, 3));
     }
 }

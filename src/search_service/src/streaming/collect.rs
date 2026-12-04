@@ -77,12 +77,6 @@ pub async fn search_partition_mode(
     stream_req.query.streaming_slice_only = true;
     let default_limit = config::get_config().limit.query_default_limit;
     let row_cap = apply_partition_limit(&mut stream_req.query.size, sql.limit, default_limit);
-    // a job returns at most the records the user picked, even under a larger SQL LIMIT
-    let job_size = (req.search_type == Some(SearchEventType::SearchJob) && req.query.size > 0)
-        .then_some(req.query.size);
-    if let Some(size) = job_size {
-        stream_req.query.size = stream_req.query.size.min(size);
-    }
 
     let mut res = search_stream_collect(
         org_id,
@@ -100,10 +94,6 @@ pub async fn search_partition_mode(
 
     if let Some(cap) = row_cap {
         apply_row_cap(&mut res, cap);
-    }
-    // streaming aggregation skips the executor's truncation, so the merged result is cut here
-    if let Some(size) = job_size {
-        truncate_hits(&mut res, size as usize);
     }
 
     // attach the range-clamp note the same way the cache path does
@@ -193,15 +183,6 @@ fn apply_partition_limit(req_size: &mut i64, sql_limit: i64, default_limit: i64)
     } else {
         None
     }
-}
-
-/// A cut to the size the caller asked for, so the result is not marked partial.
-fn truncate_hits(res: &mut Response, size: usize) {
-    if res.hits.len() > size {
-        res.hits.truncate(size);
-        res.total = size;
-    }
-    res.size = res.size.min(size as i64);
 }
 
 fn apply_row_cap(res: &mut Response, cap: usize) {
@@ -377,23 +358,6 @@ mod tests {
         assert_eq!(capped.size, 2);
         assert!(capped.is_partial);
         assert_eq!(capped.function_error, vec![CAPPED_RESULTS_MSG]);
-    }
-
-    #[test]
-    fn a_job_keeps_the_first_rows_up_to_its_size_without_a_partial_mark() {
-        let mut res = page((0..5).map(|i| json!({ "n": i })).collect(), 0);
-        res.total = 5;
-        res.size = 5;
-        truncate_hits(&mut res, 3);
-        assert_eq!(
-            res.hits,
-            vec![json!({"n": 0}), json!({"n": 1}), json!({"n": 2})]
-        );
-        assert_eq!((res.total, res.size), (3, 3));
-        assert!(!res.is_partial);
-
-        truncate_hits(&mut res, 10);
-        assert_eq!((res.hits.len(), res.total, res.size), (3, 3, 3));
     }
 
     #[tokio::test]
