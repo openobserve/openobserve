@@ -13,6 +13,7 @@ const {
   uniqueTraceStream,
   ingestSpansAndWait,
   deleteTraceStream,
+  corsHeaders,
 } = require('../../pages/tracesPages/tracesFixtures.js');
 
 const HOUR_US = 3600 * 1e6;
@@ -78,12 +79,6 @@ function sseBody(q, { hits = [], function_error, is_partial = false, ...extra } 
     'event: progress\ndata: {"percent":100}\n\n' +
     'data: [[DONE]]\n\n'
   );
-}
-
-// In CI the UI and API share one origin; locally the dev server calls the API cross-origin.
-function corsHeaders(request) {
-  const origin = request.headers()['origin'];
-  return origin ? { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' } : {};
 }
 
 const streamed = (patch) => async (route, q) =>
@@ -171,7 +166,6 @@ test.describe('Traces query failure display', () => {
   const CAST_FILTER = 'CAST(operation_name AS BIGINT) > 1';
   const TYPO = `SELECT servce_name FROM "${stream}"`;
   let pm;
-  let sqlOn = false;
 
   test.beforeAll(async ({ playwright }) => {
     test.setTimeout(180000);
@@ -201,33 +195,9 @@ test.describe('Traces query failure display', () => {
     testLogger.testEnd(testInfo.title, testInfo.status);
   });
 
-  // A direct link skips the nav rail, whose hover flyout can cover the stream picker.
   async function openSpans(page, streamName = stream, period = '15m') {
     await navigateToBase(page);
-    await page.goto(
-      `${process.env.ZO_BASE_URL}/web/traces?org_identifier=${orgId()}&stream=${encodeURIComponent(streamName)}&period=${period}&tab=spans`,
-    );
-    // A cold dev server can take longer than the 10 s toggle check to mount the page.
-    await expect(page.locator(pm.tracesPage.queryEditor)).toBeVisible({ timeout: 30000 });
-    await pm.tracesPage.expectSpansModeActive();
-    await expect(page.locator('[data-test="log-search-index-list-select-stream-trigger"]')).toHaveAttribute(
-      'data-test-selected-value',
-      streamName,
-      { timeout: 20000 },
-    );
-    sqlOn = false;
-  }
-
-  // A null range keeps the picker as it is.
-  async function runSql(sql, range = '1h') {
-    if (!sqlOn) {
-      await pm.tracesPage.toggleSqlModeFromToolbar();
-      await pm.tracesPage.expectSqlMode(true);
-      sqlOn = true;
-    }
-    await pm.tracesPage.setQueryEditorValue(sql);
-    if (range) await pm.tracesPage.setTimeRange(range);
-    await pm.tracesPage.clickRunQuery();
+    await pm.tracesPage.openSpansTab(streamName, period);
   }
 
   async function runFilter(filter, range = '1h') {
@@ -241,7 +211,7 @@ test.describe('Traces query failure display', () => {
   }, async ({ page }) => {
     await routeSearch(page, (q) => q.sql === DIVIDE, streamed({ function_error: DIVIDE_BY_ZERO, is_partial: true }));
     await openSpans(page);
-    await runSql(DIVIDE);
+    await pm.tracesPage.runSqlQuery(DIVIDE);
 
     const banner = pm.tracesPage.getNoEventsQueryError();
     await expect(banner).toBeVisible({ timeout: 20000 });
@@ -258,7 +228,7 @@ test.describe('Traces query failure display', () => {
   }, async ({ page }) => {
     await routeSearch(page, (q) => q.sql === GROUPED, withRealHits({ function_error: DIVIDE_BY_ZERO, is_partial: true }));
     await openSpans(page);
-    await runSql(GROUPED);
+    await pm.tracesPage.runSqlQuery(GROUPED);
 
     const strip = pm.tracesPage.getFunctionErrorStrip();
     await expect(strip).toBeVisible({ timeout: 20000 });
@@ -285,7 +255,7 @@ test.describe('Traces query failure display', () => {
     await expect(banner).toBeVisible({ timeout: 20000 });
     await expect(banner).toContainText("Cannot cast string 'POST /reserve' to value of Int64 type");
 
-    await runSql(CAST_SQL);
+    await pm.tracesPage.runSqlQuery(CAST_SQL);
     await expect(banner).toBeVisible({ timeout: 20000 });
     await expect(banner).toContainText("Cannot cast string 'POST /reserve' to value of Int64 type");
     await expect(pm.tracesPage.getSqlPartialIcon()).toHaveCount(0);
@@ -310,7 +280,7 @@ test.describe('Traces query failure display', () => {
       const isRows = (q) => (c.mode === 'sql' ? q.sql === GROUPED : /^SELECT \* FROM/.test(q.sql) && q.sql.includes(filter));
       await routeSearch(page, isRows, c.answer);
       await openSpans(page);
-      if (c.mode === 'sql') await runSql(GROUPED, c.range);
+      if (c.mode === 'sql') await pm.tracesPage.runSqlQuery(GROUPED, c.range);
       else await runFilter(filter, c.range);
 
       await expect(pm.tracesPage.getSqlErrorState()).toBeVisible({ timeout: 20000 });
@@ -324,7 +294,7 @@ test.describe('Traces query failure display', () => {
     tag: ['@tracesQueryFailure', '@traces', '@P1', '@all'],
   }, async ({ page }) => {
     await openSpans(page);
-    await runSql(GROUPED, '1h');
+    await pm.tracesPage.runSqlQuery(GROUPED, '1h');
     await expect(pm.tracesPage.getSqlResultTable()).toContainText('svc-cart', { timeout: 20000 });
 
     await routeSearch(page, (q) => q.sql === GROUPED && q.end - q.start > 2 * HOUR_US, failsWith(500, OUT_OF_MEMORY));
@@ -353,7 +323,7 @@ test.describe('Traces query failure display', () => {
 
       const sent = recordSearches(page);
       const rowsSql = `SELECT service_name, count(*) AS n FROM "${limited}" GROUP BY service_name`;
-      if (mode === 'sql') await runSql(rowsSql, null);
+      if (mode === 'sql') await pm.tracesPage.runSqlQuery(rowsSql, null);
       else await pm.tracesPage.clickRunQuery();
 
       const isRows = (q) => (mode === 'sql' ? q.sql === rowsSql : /^SELECT \* FROM/.test(q.sql));
@@ -391,7 +361,7 @@ test.describe('Traces query failure display', () => {
     }));
     await openSpans(page);
     const sent = recordSearches(page);
-    await runSql(GROUPED, '6h');
+    await pm.tracesPage.runSqlQuery(GROUPED, '6h');
 
     const strip = pm.tracesPage.getFunctionErrorStrip();
     await expect(strip).toBeVisible({ timeout: 20000 });
@@ -440,7 +410,7 @@ test.describe('Traces query failure display', () => {
       await streamError(400, `Search field not found: Schema error: No field named servce_name.`)(route, q);
     });
     await openSpans(page);
-    await runSql(GROUPED);
+    await pm.tracesPage.runSqlQuery(GROUPED);
     await requestArrived;
     const edited = `${GROUPED} ORDER BY n DESC`;
     await pm.tracesPage.setQueryEditorValue(edited);
@@ -457,7 +427,7 @@ test.describe('Traces query failure display', () => {
   }, async ({ page }) => {
     await openSpans(page);
     await page.setViewportSize({ width: 720, height: 450 });
-    await runSql(TYPO);
+    await pm.tracesPage.runSqlQuery(TYPO);
     await expect(pm.tracesPage.getSqlErrorState()).toBeVisible({ timeout: 20000 });
 
     await expect(pm.tracesPage.getQueryErrorTitle()).toBeInViewport();
@@ -469,20 +439,20 @@ test.describe('Traces query failure display', () => {
     tag: ['@tracesQueryFailure', '@traces', '@P1', '@all'],
   }, async ({ page }) => {
     await openSpans(page);
-    await runSql(GROUPED);
+    await pm.tracesPage.runSqlQuery(GROUPED);
     await expect(pm.tracesPage.getSqlResultTable()).toContainText('svc-cart', { timeout: 20000 });
     await expect(pm.tracesPage.getRedMetricsDashboard()).toBeVisible();
     await expect(pm.tracesPage.getSectionHeader()).toBeVisible();
     await expect.poll(() => pm.tracesPage.getRegionAnnouncer().textContent(), { timeout: 10000 }).toContain(`${SERVICES.length} rows found`);
 
-    await runSql(TYPO);
+    await pm.tracesPage.runSqlQuery(TYPO);
     await expect(pm.tracesPage.getSearchErrorMessage()).toBeVisible({ timeout: 20000 });
     await expect(pm.tracesPage.getSearchErrorAlert()).toHaveAttribute('role', 'alert');
     await expect(pm.tracesPage.getSearchErrorAlert()).toContainText('servce_name');
     await expect(pm.tracesPage.getRedMetricsDashboard()).toHaveCount(0);
     await expect(pm.tracesPage.getSectionHeader()).toHaveCount(0);
 
-    await runSql(GROUPED);
+    await pm.tracesPage.runSqlQuery(GROUPED);
     await expect(pm.tracesPage.getSqlResultTable()).toContainText('svc-cart', { timeout: 20000 });
     await expect(pm.tracesPage.getRedMetricsDashboard()).toBeVisible();
     await expect(pm.tracesPage.getSectionHeader()).toBeVisible();
@@ -497,28 +467,6 @@ test.describe('Traces query failure display', () => {
     await pm.tracesPage.pickGroupBy('service_name');
     await expect(pm.tracesPage.getGroupsTable()).toContainText('svc-cart', { timeout: 20000 });
     await expect.poll(() => pm.tracesPage.getRegionAnnouncer().textContent(), { timeout: 10000 }).toContain(`${SERVICES.length} groups found`);
-  });
-
-  test('P2: AC-14 Troubleshoot this query sends the error and its detail to the assistant', {
-    tag: ['@tracesQueryFailure', '@traces', '@P2', '@all'],
-  }, async ({ page, request }) => {
-    const config = await (await request.get(`${apiBase()}/config`, { headers: getAuthHeaders() })).json();
-    test.skip(config.ai_enabled !== true, 'The AI assistant is not enabled on this server (OSS); vitest covers the door payloads.');
-
-    const SUM_SQL = `SELECT service_name, sum(operation_name) AS n FROM "${stream}" GROUP BY service_name`;
-    let aiBody = null;
-    await page.route(/\/ai\/chat_stream/, async (route) => {
-      aiBody = route.request().postData() ?? '';
-      await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', ...corsHeaders(route.request()) }, body: 'data: [[DONE]]\n\n' });
-    });
-    await openSpans(page);
-    await runSql(SUM_SQL);
-    await expect(pm.tracesPage.getSqlErrorState()).toBeVisible({ timeout: 20000 });
-    await pm.tracesPage.getQueryErrorTroubleshootDoor().click();
-
-    await expect.poll(() => aiBody, { timeout: 20000 }).not.toBeNull();
-    expect(aiBody).toContain('sum(operation_name)');
-    expect(aiBody).not.toContain('ran successfully but returned no results');
   });
 
   test('P2: AC-15 Logs still shows its own Query execution warning for a function_error', {

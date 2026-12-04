@@ -2,7 +2,7 @@
 
 const crypto = require('crypto');
 const testLogger = require('./test-logger.js');
-const { rumTestContext } = require('./rum-env.js');
+const { rumTestContext, basicAuthHeader } = require('./rum-env.js');
 const { ingestBase } = require('./ingest-url.js');
 
 const HOUR_MS = 3600 * 1000;
@@ -485,8 +485,37 @@ async function waitForRows(page, appId, expected, nowMs, { orgId = null } = {}) 
   throw new Error(`Seeded rows for ${appId} were not searchable within 90s`);
 }
 
+/** Basic-auth API client for one user and RUM app; methods return the raw response for status assertions. */
+async function rumAnalyticsApiAs(playwright, email, password, appId) {
+  const { orgId, baseUrl } = rumTestContext();
+  // page.request carries the global login's root cookie, which the server prefers over a Basic header.
+  const api = await playwright.request.newContext({
+    extraHTTPHeaders: { Authorization: basicAuthHeader(email, password) },
+    storageState: { cookies: [], origins: [] },
+  });
+  const org = `${baseUrl}/api/${orgId}`;
+  const app = `app=${encodeURIComponent(appId)}`;
+  return {
+    createUser: (data) => api.post(`${org}/users`, { data }),
+    deleteUser: (user) => api.delete(`${org}/users/${encodeURIComponent(user)}`),
+    rolePermissions: (role) => api.get(`${org}/roles/${role}/permissions`),
+    updateRole: (role, data) => api.put(`${org}/roles/${role}`, { data }),
+    deleteRole: (role) => api.delete(`${org}/roles/${role}`),
+    searchRum: (query) => api.post(`${org}/_search?type=logs&search_type=RUM`, { data: { query } }),
+    listNamedEvents: () => api.get(`${org}/rum/analytics/named_events?${app}`),
+    createNamedEvent: (data) => api.post(`${org}/rum/analytics/named_events?${app}`, { data }),
+    updateNamedEvent: (id, data) => api.put(`${org}/rum/analytics/named_events/${id}?${app}`, { data }),
+    deleteNamedEvent: (id, { force = false } = {}) =>
+      api.delete(`${org}/rum/analytics/named_events/${id}?${app}${force ? '&force=true' : ''}`),
+    createFunnel: (data) => api.post(`${org}/rum/analytics/funnels?${app}`, { data }),
+    deleteFunnel: (id) => api.delete(`${org}/rum/analytics/funnels/${id}?${app}`),
+    dispose: () => api.dispose(),
+  };
+}
+
 module.exports = {
   apiContext,
+  rumAnalyticsApiAs,
   ensureRumStateOrg,
   rumSchemaFields,
   seedBuilt,
