@@ -18,7 +18,7 @@ import { useStore } from "vuex";
 
 import { menuState } from "@/utils/featureGate";
 
-/** Whether the user can start an Autobot chat by the header button's rule: license and gate. */
+/** Whether the user can start an assistant chat by the header button's rule: license and gate. */
 export function useAutobotAvailable(): ComputedRef<boolean> {
   const store = useStore();
   const canChat = shallowRef<(() => boolean) | null>(null);

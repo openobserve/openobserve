@@ -3303,7 +3303,7 @@ describe("PanelContainer", () => {
       expect(wrapper.find('[data-test="panel-explore-create-alert"]').exists()).toBe(false);
     });
 
-    it("holds the Autobot items in its one menu, so the card shows no second ⋮ (#3955)", async () => {
+    it("holds the assistant items in its one menu, so the card shows no second ⋮ (#3955)", async () => {
       // The door is a stub: the real one hides itself until the assistant gate loads.
       const door = {
         AiEntryButton: {
@@ -3332,7 +3332,7 @@ describe("PanelContainer", () => {
       expect(explain.getAttribute("data-appearance")).toBe("menu-item");
     });
 
-    it("keeps the Autobot-only menu on a view-only panel with no explore menu", async () => {
+    it("keeps the assistant-only menu on a view-only panel with no explore menu", async () => {
       wrapper = createWrapper({ viewOnly: true }, menuStubs);
       await flushPromises();
       expect(wrapper.find('[data-test$="-ai-menu"]').exists()).toBe(true);

@@ -9,9 +9,10 @@ import { raw } from "@/types/i18n";
 import resources from "@/services/resources";
 import type { ResourceSearchResponse } from "@/ts/interfaces/resources";
 import CommandPalette from "./CommandPalette.vue";
+import enUS from "@/locales/languages/en-US.json";
 
 vi.mock("@/services/resources", () => ({ default: { search: vi.fn() } }));
-// Whether the user has Autobot; the composable's own rule is pinned in its spec.
+// Whether the user has the assistant; the composable's own rule is pinned in its spec.
 const autobot = vi.hoisted(() => ({ available: true, open: vi.fn() }));
 vi.mock("@/composables/useAutobotAvailable", async () => {
   const { computed, reactive } = await import("vue");
@@ -509,11 +510,11 @@ describe("Command K palette", () => {
     const askRow = () =>
       document.querySelector<HTMLElement>('[data-test="command-entry-ask-autobot"]');
 
-    it("offers to ask Autobot with the typed text, and Enter opens a new chat with it staged once the palette has closed", async () => {
+    it("offers to ask the assistant with the typed text, and Enter opens a new chat with it staged once the palette has closed", async () => {
       vi.mocked(resources.search).mockResolvedValue(noHits);
       const { wrapper } = await setup();
       const input = await search("why is checkout slow");
-      expect(askRow()?.textContent?.trim()).toBe("Ask Autobot: why is checkout slow");
+      expect(askRow()?.textContent?.trim()).toBe(`Ask ${enUS.brand.autobot}: why is checkout slow`);
       expect(activeOption()).toBe(askRow());
       expect(document.body.textContent).toContain("No matches");
       key(input, "Enter");
@@ -544,7 +545,7 @@ describe("Command K palette", () => {
       );
     });
 
-    it("offers no Ask row to a user without Autobot", async () => {
+    it("offers no Ask row to a user without the assistant", async () => {
       autobot.available = false;
       vi.mocked(resources.search).mockResolvedValue(noHits);
       await setup();

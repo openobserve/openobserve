@@ -1249,7 +1249,7 @@ describe("HomeView", () => {
       });
 
       it.each([true, false])(
-        "with the takeover flag %s, keeps the Autobot home in an empty org's AI tab with a no-data note, and tells the assistant",
+        "with the takeover flag %s, keeps the assistant home in an empty org's AI tab with a no-data note, and tells the assistant",
         async (flag) => {
           panel.layout = "status";
           await openEmptyAiTab(flag);

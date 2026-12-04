@@ -906,7 +906,7 @@ export default defineComponent({
 
     // the first-data takeover replaces Overview and Usage only behind the empty-data flag; flag off is BASE Home
     const flagOn = computed(() => store.state.zoConfig?.restricted_routes_on_empty_data === true);
-    // The AI tab is not a data view: an empty org keeps the Autobot home, with a note to add data.
+    // The AI tab is not a data view: an empty org keeps the assistant home, with a note to add data.
     const isDataTab = computed(
       () => activeHomeTab.value === "overview" || activeHomeTab.value === "usage",
     );

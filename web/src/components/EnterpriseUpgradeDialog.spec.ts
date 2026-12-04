@@ -54,7 +54,7 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ push: mockRouterPush }),
 }));
 
-// Whether the user has Autobot; the composable's own rule is pinned in its spec.
+// Whether the user has the assistant; the composable's own rule is pinned in its spec.
 const autobot = vi.hoisted(() => ({ available: false }));
 vi.mock("@/composables/useAutobotAvailable", async () => {
   const { computed, reactive } = await import("vue");
@@ -70,6 +70,7 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
 
 import config from "@/aws-exports";
 import EnterpriseUpgradeDialog from "@/components/EnterpriseUpgradeDialog.vue";
+import enUS from "@/locales/languages/en-US.json";
 
 // ── Shared store fixture ──────────────────────────────────────────────────────
 
@@ -531,10 +532,13 @@ describe("EnterpriseUpgradeDialog", () => {
       wrapper
         .findAll('[data-test="enterprise-upgrade-feature-item"]')
         .find((item) =>
-          item.get('[data-test="enterprise-upgrade-feature-name"]').text().startsWith("Autobot"),
+          item
+            .get('[data-test="enterprise-upgrade-feature-name"]')
+            .text()
+            .startsWith(enUS.brand.autobot),
         )!;
 
-    it("opens Home's Autobot tab in the app from the Autobot card when the user has Autobot", async () => {
+    it("opens Home's assistant tab in the app from the assistant card when the user has it", async () => {
       (config as any).isEnterprise = "true";
       mockStore = buildStore({
         zoConfig: { license_expiry: 1893456000 },
@@ -556,7 +560,7 @@ describe("EnterpriseUpgradeDialog", () => {
       expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([false]);
     });
 
-    it("keeps the Autobot card on its docs link when the user does not have Autobot", async () => {
+    it("keeps the assistant card on its docs link when the user does not have the assistant", async () => {
       const wrapper = createWrapper();
       const card = autobotCard(wrapper);
       expect(card.find('[data-test="enterprise-upgrade-feature-external-link"]').exists()).toBe(

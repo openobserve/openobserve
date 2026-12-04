@@ -378,7 +378,7 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
       requiresHA: true,
       beta: true,
       category: "ai",
-      // The docs have no Autobot page yet, so a user who has Autobot opens it on Home instead.
+      // The docs have no assistant page yet, so a user who has the assistant opens it on Home instead.
       get link() {
         return autobotAvailable.value
           ? undefined
