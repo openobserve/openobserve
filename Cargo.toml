@@ -509,6 +509,7 @@ opentelemetry-otlp = { version = "0.32", features = [
     "trace",
     "reqwest-client",
     "grpc-tonic",
+    "tls-provider-agnostic",
 ] }
 opentelemetry-proto = { version = "0.32", features = [
     "gen-tonic",

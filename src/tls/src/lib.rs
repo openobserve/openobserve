@@ -59,7 +59,7 @@ impl InternalTls {
 
 /// Accepts any certificate chain and name, but still checks handshake signatures.
 #[derive(Debug)]
-struct AcceptAnyCert(Arc<CryptoProvider>);
+pub struct AcceptAnyCert(pub Arc<CryptoProvider>);
 
 impl ServerCertVerifier for AcceptAnyCert {
     fn verify_server_cert(

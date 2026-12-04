@@ -2642,6 +2642,18 @@ pub struct Common {
         help = "Comma-separated list of environment variable names to include as resource attributes in traces."
     )]
     pub tracing_extra_envs: String,
+    #[env_config(
+        name = "ZO_TRACING_TLS_SKIP_VERIFY",
+        default = false,
+        help = "Skip certificate verification when exporting traces to an https OTLP endpoint. For testing only."
+    )]
+    pub tracing_tls_skip_verify: bool,
+    #[env_config(
+        name = "ZO_TRACING_TLS_CA_BUNDLE_PATH",
+        default = "",
+        help = "Path to a PEM file of extra CA certificates trusted when exporting traces to an https OTLP endpoint."
+    )]
+    pub tracing_tls_ca_bundle_path: String,
     #[env_config(name = "ZO_TELEMETRY", default = true)]
     pub telemetry_enabled: bool,
     #[env_config(name = "ZO_TELEMETRY_URL", default = "https://e1.zinclabs.dev")]
