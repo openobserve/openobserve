@@ -33,7 +33,23 @@ const mocks = vi.hoisted(() => ({
   rescoreField: vi.fn(),
   setVisibleFields: vi.fn(),
   loadMore: vi.fn(),
+  isMobile: null as Ref<boolean> | null,
 }));
+
+vi.mock("@/composables/useBreakpoint", async () => {
+  const { computed, ref } = await import("vue");
+  mocks.isMobile = ref(false);
+  const isMobile = mocks.isMobile;
+  return {
+    default: () => ({
+      isMobile: computed(() => isMobile.value),
+      isTablet: computed(() => false),
+      isDesktop: computed(() => !isMobile.value),
+      mdUp: computed(() => !isMobile.value),
+      lgUp: computed(() => !isMobile.value),
+    }),
+  };
+});
 
 type ObserverCallback = (entries: { isIntersecting: boolean }[]) => void;
 
@@ -286,6 +302,7 @@ describe("LogsDrillDown", () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     store.state.timezone = "UTC";
+    if (mocks.isMobile) mocks.isMobile.value = false;
   });
 
   it("tells each panel's info tooltip that a traces run is estimated from a capped sample", async () => {
@@ -970,6 +987,26 @@ describe("LogsDrillDown", () => {
 
     expect(wrapper!.find('[data-test="logs-drilldown-cancelled-notice"]').exists()).toBe(true);
     expect(wrapper!.findAll('[data-test="logs-drilldown-card"]')).toHaveLength(2);
+  });
+
+  it("resumes the held-back work when a field is ticked after a cancel", async () => {
+    mountDrillDown();
+    await flushPromises();
+    await wrapper!.setProps({
+      fields: [{ name: "status" }, { name: "service" }, { name: "zone" }],
+    });
+    mocks.state!.value.runId = 1;
+    await flushPromises();
+    (wrapper!.vm as unknown as { cancel: () => void }).cancel();
+    await flushPromises();
+    mocks.setVisibleFields.mockClear();
+
+    await wrapper!.find('[data-test="logs-drilldown-dimension-checkbox-zone"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper!.find('[data-test="logs-drilldown-cancelled-notice"]').exists()).toBe(false);
+    expect(mocks.setVisibleFields).toHaveBeenCalled();
+    expect(mocks.scoreFields).toHaveBeenCalledWith(["zone"]);
   });
 
   it("shows a failing field's error in its own panel and retries only that field", async () => {
@@ -1821,6 +1858,50 @@ describe("LogsDrillDown", () => {
 
     await wrapper!.find('[data-test="logs-drilldown-dimensions-toggle"]').trigger("click");
     expect(wrapper!.find('[data-test="logs-drilldown-dimensions"]').exists()).toBe(false);
+  });
+
+  describe("dimension rail on a phone", () => {
+    const drawerList = () =>
+      document.querySelector(
+        '[data-test="logs-drilldown-dimensions-drawer"] [data-test="logs-drilldown-dimensions"]',
+      );
+
+    it("gives the rail no splitter width and opens the list in a drawer from the toggle", async () => {
+      mocks.isMobile!.value = true;
+      mountDrillDown(
+        null,
+        { sidebarWidth: 30 },
+        { "sidebar-top": '<div data-test="stream-slot" />' },
+      );
+      await flushPromises();
+
+      const splitter = wrapper!.findComponent({ name: "OSplitter" });
+      expect(splitter.props("modelValue")).toBe(0);
+      expect(splitter.props("limits")).toEqual([0, 0]);
+      expect(splitter.find('[data-test="logs-drilldown-dimensions"]').exists()).toBe(false);
+      expect(drawerList()).toBeNull();
+
+      await wrapper!.find('[data-test="logs-drilldown-dimensions-toggle"]').trigger("click");
+      await flushPromises();
+      expect(drawerList()).not.toBeNull();
+      expect(drawerList()!.querySelector('[data-test="stream-slot"]')).not.toBeNull();
+      expect(wrapper!.emitted("update:sidebarWidth")).toBeUndefined();
+
+      await wrapper!.find('[data-test="logs-drilldown-dimensions-toggle"]').trigger("click");
+      await flushPromises();
+      expect(wrapper!.findComponent({ name: "ODrawer" }).props("open")).toBe(false);
+    });
+
+    it("keeps the desktop rail inside the splitter at the host width", async () => {
+      mountDrillDown(null, { sidebarWidth: 30 });
+      await flushPromises();
+
+      const splitter = wrapper!.findComponent({ name: "OSplitter" });
+      expect(splitter.props("modelValue")).toBe(30);
+      expect(splitter.props("limits")).toEqual([15, 40]);
+      expect(splitter.find('[data-test="logs-drilldown-dimensions"]').exists()).toBe(true);
+      expect(wrapper!.findComponent({ name: "ODrawer" }).exists()).toBe(false);
+    });
   });
 
   it("hides a card closed with its remove button", async () => {

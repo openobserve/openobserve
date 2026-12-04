@@ -16,14 +16,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
+    ref="rootRef"
     data-test="logs-drilldown"
     class="flex h-full min-h-0 overflow-hidden"
     @keydown.esc="onEscape"
   >
     <OSplitter
-      :model-value="sidebarOpen ? sidebarWidthModel : 0"
-      :limits="sidebarOpen ? SPLITTER_LIMITS : [0, 0]"
-      :disable="!sidebarOpen"
+      :model-value="railInSplitter ? sidebarWidthModel : 0"
+      :limits="railInSplitter ? SPLITTER_LIMITS : [0, 0]"
+      :disable="!railInSplitter"
       class="h-full min-w-0 flex-1"
       separator-class="field-list-separator"
       :separator-style="SEPARATOR_STYLE"
@@ -31,7 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <template #before>
         <DrilldownDimensionList
-          v-if="sidebarOpen"
+          v-if="railInSplitter"
           :items="dimensionItems"
           :selected-count="pinned.length"
           :comparing="state.comparing"
@@ -51,17 +52,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="icon-chip"
               class="ms-1.5 shrink-0"
               data-test="logs-drilldown-dimensions-toggle"
-              :aria-label="
-                sidebarOpen ? t('drillDown.collapseFields') : t('drillDown.expandFields')
-              "
-              @click="sidebarOpen = !sidebarOpen"
+              :aria-label="railOpen ? t('drillDown.collapseFields') : t('drillDown.expandFields')"
+              @click="toggleRail"
             >
               <OIcon
-                :name="sidebarOpen ? 'keyboard-double-arrow-left' : 'keyboard-double-arrow-right'"
+                :name="railOpen ? 'keyboard-double-arrow-left' : 'keyboard-double-arrow-right'"
                 size="sm"
               />
               <OTooltip
-                :content="sidebarOpen ? t('drillDown.collapseFields') : t('drillDown.expandFields')"
+                :content="railOpen ? t('drillDown.collapseFields') : t('drillDown.expandFields')"
                 side="bottom"
               />
             </OButton>
@@ -420,6 +419,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </template>
     </OSplitter>
+    <ODrawer
+      v-if="isMobile"
+      v-model:open="mobileRailOpen"
+      side="left"
+      size="sm"
+      bleed
+      seamless
+      :anchor="rootRef"
+      data-test="logs-drilldown-dimensions-drawer"
+    >
+      <DrilldownDimensionList
+        :items="dimensionItems"
+        :selected-count="pinned.length"
+        :comparing="state.comparing"
+        class="h-full"
+        @toggle="onToggleDimension"
+        @clear="clearFilters"
+      >
+        <template #top><slot name="sidebar-top" /></template>
+      </DrilldownDimensionList>
+    </ODrawer>
   </div>
 </template>
 
@@ -447,6 +467,8 @@ import DrilldownFieldCard from "./DrilldownFieldCard.vue";
 import DrilldownPanelShell from "./DrilldownPanelShell.vue";
 import DrilldownDimensionList, { type DrilldownDimensionItem } from "./DrilldownDimensionList.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
+import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { PATTERNS_FIELD } from "./drilldownScoring";
 import { quoteIdent, quoteLiteral, recentSplit, sampledFields, usesSampling } from "./drilldownSql";
 import { isValueSelection, type DrillDownValueSelection } from "./drilldownFormat";
@@ -845,7 +867,19 @@ const sidebarOpen = ref(true);
 const splitterModel = ref(22);
 // The host's field-list width, when given, so switching between its tabs never moves the sidebar edge.
 const sidebarWidthModel = computed(() => props.sidebarWidth ?? splitterModel.value);
+// A phone has no room beside the panels, so the rail moves into a drawer that starts closed.
+const { isMobile } = useBreakpoint();
+const rootRef = ref<HTMLElement | null>(null);
+const mobileRailOpen = ref(false);
+const railInSplitter = computed(() => sidebarOpen.value && !isMobile.value);
+const railOpen = computed(() => (isMobile.value ? mobileRailOpen.value : sidebarOpen.value));
+const toggleRail = () => {
+  if (isMobile.value) mobileRailOpen.value = !mobileRailOpen.value;
+  else sidebarOpen.value = !sidebarOpen.value;
+};
 const onSidebarWidth = (width: number) => {
+  // The collapsed phone splitter must not overwrite the host's desktop width.
+  if (isMobile.value) return;
   splitterModel.value = width;
   emit("update:sidebarWidth", width);
 };
@@ -910,6 +944,8 @@ const onToggleDimension = (field: string) => {
     );
     return;
   }
+  // Asking for a field after a cancel is asking to continue, so the held-back work resumes with it.
+  if (cancelled.value) resumeLoading();
   // Filtering never re-runs the analysis; an unscored field is scored on its own and appended.
   if (!state.value.rows.some((row) => row.field === field)) analysis.scoreFields?.([field]);
   emit("update:pinned", [...props.pinned, field]);
