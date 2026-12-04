@@ -41,6 +41,10 @@ const SELECT_WORD = /\bSELECT\b/gi;
 
 const FROM_WORD = /\bFROM\b/iy;
 
+const SELECT_AT = /\bSELECT\b/iy;
+
+const ENDS_WITH_DISTINCT = /\bDISTINCT\s+$/i;
+
 /**
  * Blank out string literals, line comments and block comments, replacing each
  * character with a space and keeping newlines. The result is the same length as
@@ -108,7 +112,8 @@ const maskLiteralsAndComments = (sql: string): string => {
 export const hasSubquery = (query: string): boolean =>
   SUBQUERY.test(maskLiteralsAndComments(query));
 
-// The FROM that closes a projection; one inside parentheses, as in extract(hour FROM ts), does not.
+// The FROM that closes a projection: not one in parentheses, as in extract(hour FROM ts), nor
+// that of IS DISTINCT FROM. A projection meeting the next arm's SELECT first has no FROM.
 const projectionEnd = (masked: string, at: number): number => {
   let depth = 0;
   for (let i = at; i < masked.length; i++) {
@@ -118,7 +123,9 @@ const projectionEnd = (masked: string, at: number): number => {
       depth--;
     } else if (depth === 0) {
       FROM_WORD.lastIndex = i;
-      if (FROM_WORD.test(masked)) return i;
+      if (FROM_WORD.test(masked) && !ENDS_WITH_DISTINCT.test(masked.slice(at, i))) return i;
+      SELECT_AT.lastIndex = i;
+      if (SELECT_AT.test(masked)) return -1;
     }
   }
   return -1;

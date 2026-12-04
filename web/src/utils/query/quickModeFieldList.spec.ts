@@ -127,6 +127,22 @@ limit 10`;
       expect(tables).toEqual(["foo"]);
     });
 
+    it.each([
+      ['SELECT a IS DISTINCT FROM b AS d FROM "foo"', 'SELECT x,y FROM "foo"'],
+      [
+        'select a is not distinct /* c */ from b from "foo" where a = 1',
+        'SELECT x,y FROM "foo" where a = 1',
+      ],
+    ])("passes over the FROM of IS DISTINCT FROM in %s", (sql, expected) => {
+      expect(replaceSelectFieldList(sql, "x,y")).toBe(expected);
+    });
+
+    it("leaves a SELECT without FROM alone and rewrites the next one", () => {
+      expect(replaceSelectFieldList('SELECT 1 UNION ALL SELECT a FROM "foo"', "x,y")).toBe(
+        'SELECT 1 UNION ALL SELECT x,y FROM "foo"',
+      );
+    });
+
     it("rewrites every stream of a multi-stream UNION", () => {
       // A multi-stream search is one SELECT per stream joined by UNION, so all
       // of them must take the field list — none of them is nested.
