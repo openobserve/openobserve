@@ -2312,18 +2312,6 @@ export default defineComponent({
             if (skipped.length) showInfoNotification(searchObj.data.missingStreamMessage);
             let arms = 0;
 
-            if (
-              !searchObj.data.stream?.selectedStreamFields?.length &&
-              searchObj.data?.stream?.selectedStream?.[0]
-            ) {
-              const streamData: any = getStream(
-                searchObj.data.stream.selectedStream[0],
-                searchObj.data.stream.streamType || "logs",
-                true,
-              );
-              if (streamData.schema) searchObj.data.stream.selectedStreamFields = streamData.schema;
-            }
-
             const fieldRows = searchObj.data.stream?.selectedStreamFields ?? [];
             if (fieldRows.length > 0) {
               pruneInterestingFields(searchObj.data.stream.interestingFieldList, fieldRows);
