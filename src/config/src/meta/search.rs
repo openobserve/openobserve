@@ -252,6 +252,10 @@ pub struct Query {
     pub streaming_output: bool,
     #[serde(default)]
     pub streaming_id: Option<String>,
+    /// Internal: this slice's output is dropped, so it merges no earlier slice of the streaming
+    /// id.
+    #[serde(skip)]
+    pub streaming_slice_only: bool,
     /// Seconds; 0 uses the SQL `histogram()` interval, falling back to one from the time range.
     #[serde(default)]
     pub histogram_interval: i64,
@@ -282,6 +286,7 @@ impl Default for Query {
             query_fn: None,
             streaming_output: false,
             streaming_id: None,
+            streaming_slice_only: false,
             histogram_interval: 0,
             timezone: None,
             analyze_profile: false,

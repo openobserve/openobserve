@@ -366,7 +366,7 @@ fn load_cache_files_from_strategy(
     strategy: &StreamingAggsPartitionStrategy,
     start_time: i64,
     end_time: i64,
-) {
+) -> Vec<String> {
     let cache_files: Vec<String> = match strategy {
         StreamingAggsPartitionStrategy::FullyCached { cache_files } => {
             // For fully cached queries, determine target interval from the cache files
@@ -455,7 +455,7 @@ fn load_cache_files_from_strategy(
         );
     }
 
-    for file_path in cache_files {
+    for file_path in &cache_files {
         GLOBAL_CACHE.insert(streaming_id.to_string(), file_path.clone());
         log::debug!(
             "[streaming_id: {streaming_id}] Loaded cache file into GLOBAL_CACHE: {file_path}"
@@ -465,6 +465,7 @@ fn load_cache_files_from_strategy(
     log::info!(
         "[streaming_id: {streaming_id}] Loaded {num_files} cache files from partition strategy for time_range=[{start_time}, {end_time}]",
     );
+    cache_files
 }
 
 #[derive(Debug)]
@@ -474,6 +475,7 @@ pub struct StreamingAggsRule {
     end_time: i64,
     is_complete_cache_hit: Arc<Mutex<bool>>,
     overwrite_cache: bool,
+    slice_only: bool,
 }
 
 impl StreamingAggsRule {
@@ -483,6 +485,7 @@ impl StreamingAggsRule {
         end_time: i64,
         is_complete_cache_hit: Arc<Mutex<bool>>,
         overwrite_cache: bool,
+        slice_only: bool,
     ) -> Self {
         Self {
             id,
@@ -490,6 +493,7 @@ impl StreamingAggsRule {
             end_time,
             is_complete_cache_hit,
             overwrite_cache,
+            slice_only,
         }
     }
 }
@@ -516,6 +520,7 @@ impl PhysicalOptimizerRule for StreamingAggsRule {
             cache_point,
             Arc::clone(&self.is_complete_cache_hit),
             self.overwrite_cache,
+            self.slice_only,
         )?;
         let plan = plan.rewrite(&mut rewriter)?.data;
 
@@ -539,9 +544,12 @@ pub(crate) struct StreamingAggsRewriter {
     pub is_complete_cache_hit: Arc<Mutex<bool>>,
     cache_point: CachePoint,
     overwrite_cache: bool,
+    /// Set for a slice that merges only its own state: the files this slice loaded.
+    slice_files: Option<Vec<Arc<String>>>,
 }
 
 impl StreamingAggsRewriter {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         id: String,
         start_time: i64,
@@ -550,8 +558,9 @@ impl StreamingAggsRewriter {
         cache_point: CachePoint,
         is_complete_cache_hit: Arc<Mutex<bool>>,
         overwrite_cache: bool,
+        slice_only: bool,
     ) -> Result<Self> {
-        let ret = Self {
+        let mut ret = Self {
             id: id.clone(),
             start_time,
             end_time,
@@ -559,6 +568,7 @@ impl StreamingAggsRewriter {
             is_complete_cache_hit,
             cache_point,
             overwrite_cache,
+            slice_files: slice_only.then(Vec::new),
         };
 
         // Check if this partition is fully cached using partition strategy
@@ -575,11 +585,20 @@ impl StreamingAggsRewriter {
             let is_cached = check_partition_cached_from_strategy(&strategy, start_time, end_time);
 
             // If cached, load the cache file paths into GLOBAL_CACHE for later retrieval
-            if is_cached {
-                load_cache_files_from_strategy(&id, &strategy, start_time, end_time);
+            let loaded = if is_cached {
+                load_cache_files_from_strategy(&id, &strategy, start_time, end_time)
+            } else {
+                vec![]
+            };
+            // A complete hit with no file of its own would have nothing to read, so it executes.
+            match ret.slice_files.as_mut() {
+                Some(files) if !loaded.is_empty() => {
+                    *files = loaded.into_iter().map(Arc::new).collect();
+                    true
+                }
+                Some(_) => false,
+                None => is_cached,
             }
-
-            is_cached
         } else {
             // No partition strategy available, assume not cached
             false
@@ -609,7 +628,10 @@ impl TreeNodeRewriter for StreamingAggsRewriter {
     fn f_up(&mut self, node: Arc<dyn ExecutionPlan>) -> Result<Transformed<Self::Node>> {
         if Arc::ptr_eq(&node, &self.cache_point.node) {
             // get all cached files for the streaming_id(first partition -> current partition)
-            let cached_files = GLOBAL_CACHE.get(&self.id).unwrap_or_default();
+            let cached_files = match &self.slice_files {
+                Some(files) => files.clone(),
+                None => GLOBAL_CACHE.get(&self.id).unwrap_or_default(),
+            };
 
             log::info!(
                 "[streaming_id {}] StreamingAggsRewriter: cache_strategy={}, cached_batches={}",
@@ -979,6 +1001,7 @@ mod tests {
             1,
             Arc::new(Mutex::new(false)),
             false,
+            false,
         );
         let err = rule.optimize(plan, &ConfigOptions::default()).unwrap_err();
         assert!(err.to_string().contains("no cache point"), "{err}");
@@ -1012,6 +1035,7 @@ mod tests {
             1,
             Arc::new(Mutex::new(false)),
             false,
+            false,
         );
         let plan = rule.optimize(plan, &config).unwrap();
         let mut wrapped = vec![];
@@ -1026,5 +1050,43 @@ mod tests {
             "wraps_remote_scan",
         );
         assert_eq!(wrapped, vec!["RemoteScanExec"]);
+    }
+
+    #[tokio::test]
+    async fn test_slice_only_rule_reads_no_earlier_slice() {
+        use crate::datafusion::physical_plan::streaming_aggs_exec::{
+            exec::StreamingAggsExec, registry,
+        };
+
+        let ctx = admission_ctx().await;
+        let plan = physical_plan(&ctx, "SELECT x, count(*) FROM t GROUP BY x").await;
+        let id = "slice_only_rule";
+        registry::init_cache(id, 0, 2, id, 60);
+        registry::GLOBAL_CACHE.insert(id.to_string(), "earlier_slice.arrow".to_string());
+        let cached_files = |slice_only| {
+            let rule = StreamingAggsRule::new(
+                id.to_string(),
+                1,
+                2,
+                Arc::new(Mutex::new(false)),
+                false,
+                slice_only,
+            );
+            let plan = rule
+                .optimize(plan.clone(), &ConfigOptions::default())
+                .unwrap();
+            let mut files = None;
+            plan.apply(|node| {
+                if let Some(exec) = node.downcast_ref::<StreamingAggsExec>() {
+                    files = Some(exec.cached_files().len());
+                }
+                Ok(TreeNodeRecursion::Continue)
+            })
+            .unwrap();
+            files.unwrap()
+        };
+        let (merged, own) = (cached_files(false), cached_files(true));
+        registry::remove_cache(id);
+        assert_eq!((merged, own), (1, 0));
     }
 }
