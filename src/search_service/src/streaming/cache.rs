@@ -19,21 +19,17 @@ use ::search::{CachedQueryResponse, MultiCachedQueryResponse, QueryDelta, Search
 use config::{
     cluster::LOCAL_NODE,
     meta::{
-        search::{
-            Request, ScanStats, SearchEventType, StreamResponses, TimeOffset, ValuesEventContext,
-        },
+        search::{Request, ScanStats, StreamResponses, TimeOffset},
         self_reporting::usage::{RequestStats, UsageType},
         sql::OrderBy,
-        stream::StreamType,
     },
 };
 use log;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
-use tokio::sync::mpsc;
 use usage_reporting::report_request_usage_stats;
 
-use super::sorting::order_search_results;
+use super::{StreamCtx, execution::partitions_newest_first, sorting::order_search_results};
 use crate::{
     cache,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
@@ -152,34 +148,20 @@ pub fn summarize_results(results: &[SearchResultType]) -> (ScanStats, usize) {
     skip_all
 )]
 #[allow(clippy::too_many_arguments)]
-pub async fn handle_cache_responses_and_deltas(
+pub(crate) async fn handle_cache_responses_and_deltas(
+    ctx: &StreamCtx,
     req: &mut config::meta::search::Request,
-    req_size: i64,
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
     cached: CachedQueryResponse,
     mut deltas: Vec<QueryDelta>,
     accumulated_results: &mut Vec<SearchResultType>,
-    user_id: &str,
     max_query_range: i64,
     remaining_query_range: i64,
     req_order_by: &OrderBy,
-    fallback_order_by_col: Option<String>,
-    sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
-    values_ctx: Option<ValuesEventContext>,
-    all_streams: &str,
     started_at: i64,
-    is_result_array_skip_vrl: bool,
-    backup_query_fn: Option<String>,
-    is_multi_stream_search: bool,
 ) -> Result<(), infra::errors::Error> {
-    // Force set order_by to desc for dashboards & histogram
-    // so that deltas are processed in the reverse order
-    let search_type = req.search_type.expect("search_type is required");
-    let cache_order_by = if search_type == SearchEventType::Dashboards
-        || (req.query.size == -1 && search_type != SearchEventType::UI)
-    {
+    let trace_id = ctx.trace_id.as_str();
+    let req_size = req.query.size;
+    let cache_order_by = if partitions_newest_first(req) {
         &OrderBy::Desc
     } else {
         req_order_by
@@ -212,45 +194,28 @@ pub async fn handle_cache_responses_and_deltas(
         let req_no = i + 1;
         if let Some(delta) = step {
             super::execution::process_delta(
+                ctx,
                 req,
                 req_no,
-                trace_id,
-                org_id,
-                stream_type,
                 delta,
                 req_size,
                 accumulated_results,
                 &mut curr_res_size,
-                user_id,
                 &mut remaining_query_range,
                 cached_search_duration,
                 cache_order_by,
-                sender.clone(),
-                values_ctx.clone(),
-                is_result_array_skip_vrl,
-                backup_query_fn.clone(),
-                all_streams,
-                is_multi_stream_search,
             )
             .await?;
         } else {
             send_cached_responses(
+                ctx,
                 req,
-                trace_id,
                 req_size,
                 &cached,
                 &mut curr_res_size,
                 accumulated_results,
-                fallback_order_by_col.clone(),
                 cache_order_by,
-                sender.clone(),
-                user_id,
-                org_id,
-                all_streams,
-                stream_type,
                 started_at,
-                is_result_array_skip_vrl,
-                backup_query_fn.clone(),
             )
             .await?;
         }
@@ -268,23 +233,16 @@ pub async fn handle_cache_responses_and_deltas(
 /// Send cached responses to the client
 #[allow(clippy::too_many_arguments)]
 async fn send_cached_responses(
+    ctx: &StreamCtx,
     req: &mut config::meta::search::Request,
-    trace_id: &str,
     req_size: i64,
     cached: &CachedQueryResponse,
     curr_res_size: &mut i64,
     accumulated_results: &mut Vec<SearchResultType>,
-    fallback_order_by_col: Option<String>,
     cache_order_by: &OrderBy,
-    sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
-    user_id: &str,
-    org_id: &str,
-    all_streams: &str,
-    stream_type: StreamType,
     started_at: i64,
-    is_result_array_skip_vrl: bool,
-    backup_query_fn: Option<String>,
 ) -> Result<(), infra::errors::Error> {
+    let (trace_id, fallback_order_by_col) = (ctx.trace_id.as_str(), &ctx.fallback_order_by_col);
     let start_timer = Instant::now();
     log::info!(
         "[HTTP2_STREAM]: Processing cached response for trace_id: {trace_id}, cache_order_by: {cache_order_by:?}, fallback_order_by_col: {fallback_order_by_col:?}"
@@ -310,7 +268,8 @@ async fn send_cached_responses(
         }
     }
 
-    cached.cached_response = order_search_results(cached.cached_response, fallback_order_by_col);
+    cached.cached_response =
+        order_search_results(cached.cached_response, fallback_order_by_col.clone());
 
     accumulated_results.push(SearchResultType::Cached(cached.cached_response.clone()));
 
@@ -333,15 +292,7 @@ async fn send_cached_responses(
         cached.cached_response.result_cache_ratio,
     );
 
-    if is_result_array_skip_vrl {
-        cached.cached_response.hits = crate::cache::apply_vrl_to_response(
-            backup_query_fn.clone(),
-            &mut cached.cached_response,
-            org_id,
-            all_streams,
-            trace_id,
-        );
-    }
+    ctx.apply_result_array_vrl(&mut cached.cached_response, trace_id);
 
     let response = StreamResponses::SearchResponse {
         results: cached.cached_response.clone(),
@@ -353,7 +304,7 @@ async fn send_cached_responses(
         },
     };
 
-    if sender.send(Ok(response)).await.is_err() {
+    if ctx.sender.send(Ok(response)).await.is_err() {
         log::warn!("[trace_id {trace_id}] Sender is closed, stop sending cached search response");
         return Ok(());
     }
@@ -366,7 +317,8 @@ async fn send_cached_responses(
             req.query.end_time,
             cache_order_by,
         );
-        if sender
+        if ctx
+            .sender
             .send(Ok(StreamResponses::Progress { percent }))
             .await
             .is_err()
@@ -384,7 +336,7 @@ async fn send_cached_responses(
         size: cached.cached_response.scan_size as f64,
         request_body: Some(req.query.sql.clone()),
         function: req.query.query_fn.clone(),
-        user_email: Some(user_id.to_string()),
+        user_email: Some(ctx.user_id.clone()),
         min_ts: Some(req.query.start_time),
         max_ts: Some(req.query.end_time),
         cached_ratio: Some(cached.cached_response.cached_ratio),
@@ -399,9 +351,9 @@ async fn send_cached_responses(
     };
     report_request_usage_stats(
         req_stats,
-        org_id,
-        all_streams,
-        stream_type,
+        &ctx.org_id,
+        &ctx.all_streams,
+        ctx.stream_type,
         UsageType::Search,
         num_fn,
         started_at,
