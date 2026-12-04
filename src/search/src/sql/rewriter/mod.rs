@@ -17,6 +17,7 @@ pub mod add_new_filter;
 pub mod add_o2_id;
 pub mod add_ordering_term;
 pub mod add_timestamp;
+pub mod custom_value;
 pub mod match_all_raw;
 pub mod remove_dashboard_placeholder;
 pub mod track_total_hits;
@@ -32,7 +33,8 @@ use sqlparser::ast::{Statement, VisitMut};
 
 use self::{
     add_o2_id::AddO2IdVisitor, add_timestamp::AddTimestampVisitor,
-    match_all_raw::MatchAllRawVisitor, remove_dashboard_placeholder::RemoveDashboardAllVisitor,
+    custom_value::CustomValueVisitor, match_all_raw::MatchAllRawVisitor,
+    remove_dashboard_placeholder::RemoveDashboardAllVisitor,
     track_total_hits::TrackTotalHitsVisitor,
 };
 
@@ -54,6 +56,7 @@ pub fn rewriter_alias_target(alias: &str) -> Option<&'static str> {
 
 /// Turns the user's query into the one that runs, before analysis reads it.
 pub fn rewrite_query(statement: &mut Statement, query: &SearchQuery) {
+    let _ = statement.visit(&mut CustomValueVisitor::new());
     if query.track_total_hits {
         let _ = statement.visit(&mut TrackTotalHitsVisitor::new());
     }
