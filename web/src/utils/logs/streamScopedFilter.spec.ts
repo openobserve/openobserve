@@ -18,34 +18,52 @@ import { scopeFilterToStream, streamQualifiedFields } from "./streamScopedFilter
 
 const STREAMS = ["foo", "bar"];
 
+const CASES: [string, string, string][] = [
+  ["foo.level='error' or bar.level='error'", "foo", "foo.level='error' or NULL"],
+  ["foo.level='error' or bar.level='error'", "bar", "NULL or bar.level='error'"],
+  ["not bar.level = 'x'", "foo", "not NULL"],
+  ["bar.level between 1 and 5 or foo.a = 1", "foo", "NULL or foo.a = 1"],
+  ["case when bar.x = 'a' and foo.y = 1 then 1 else 0 end = 1", "foo", "NULL"],
+  ["foo.a = 1 and (bar.b = 2 or foo.c = 3)", "foo", "foo.a = 1 and (NULL or foo.c = 3)"],
+  ["(foo.a + 1) > 2 or bar.b = 2", "foo", "(foo.a + 1) > 2 or NULL"],
+  ["extract(hour from bar.ts) = 3 and foo.a = 1", "foo", "NULL and foo.a = 1"],
+  [
+    String.raw`foo.p = 'C:\temp\new' or bar.x = 'run ${"`"}ls${"`"}'`,
+    "foo",
+    String.raw`foo.p = 'C:\temp\new' or NULL`,
+  ],
+  [
+    "foo.msg = 'see bar.level' or foo.n = 'it''s bar.x'",
+    "foo",
+    "foo.msg = 'see bar.level' or foo.n = 'it''s bar.x'",
+  ],
+  [`"bar".level = 1 or Bar.level = 2 or foo.a = 3`, "foo", "NULL or NULL or foo.a = 3"],
+  ["bar.x is null", "foo", "NULL"],
+  ["foo.level is distinct from 'x'", "foo", "foo.level is distinct from 'x'"],
+  ["baz.level = 1", "foo", "baz.level = 1"],
+  ["(bar.a = 1", "foo", "NULL"],
+  ["bar.a = 'x", "foo", "bar.a = 'x"],
+];
+
 describe("scopeFilterToStream", () => {
-  it.each([
-    ["foo.level='error' or bar.level='error'", "foo", "foo.level='error' or NULL"],
-    ["foo.level='error' or bar.level='error'", "bar", "NULL or bar.level='error'"],
-    ["not bar.level = 'x'", "foo", "not NULL"],
-    ["bar.level between 1 and 5 or foo.a = 1", "foo", "NULL or foo.a = 1"],
-    ["case when bar.x = 'a' and foo.y = 1 then 1 else 0 end = 1", "foo", "NULL"],
-    ["foo.a = 1 and (bar.b = 2 or foo.c = 3)", "foo", "foo.a = 1 and (NULL or foo.c = 3)"],
-    ["(foo.a + 1) > 2 or bar.b = 2", "foo", "(foo.a + 1) > 2 or NULL"],
-    ["extract(hour from bar.ts) = 3 and foo.a = 1", "foo", "NULL and foo.a = 1"],
-    [
-      String.raw`foo.p = 'C:\temp\new' or bar.x = 'run ${"`"}ls${"`"}'`,
-      "foo",
-      String.raw`foo.p = 'C:\temp\new' or NULL`,
-    ],
-    [
-      "foo.msg = 'see bar.level' or foo.n = 'it''s bar.x'",
-      "foo",
-      "foo.msg = 'see bar.level' or foo.n = 'it''s bar.x'",
-    ],
-    [`"bar".level = 1 or Bar.level = 2 or foo.a = 3`, "foo", "NULL or NULL or foo.a = 3"],
-    ["bar.x is null", "foo", "NULL"],
-    ["foo.level is distinct from 'x'", "foo", "foo.level is distinct from 'x'"],
-    ["baz.level = 1", "foo", "baz.level = 1"],
-    ["(bar.a = 1", "foo", "NULL"],
-    ["bar.a = 'x", "foo", "bar.a = 'x"],
-  ])("scopes %s to %s", (filter, stream, expected) => {
+  it.each(CASES)("scopes %s to %s", (filter, stream, expected) => {
     expect(scopeFilterToStream(filter, stream, STREAMS)).toBe(expected);
+  });
+
+  it.each([
+    ...new Set(CASES.map(([filter]) => filter)),
+    "not (bar.a = 1 or foo.b = 2)",
+    "foo.a not between bar.lo and 5 or foo.b = 1",
+    "bar.a in (1, 2) and foo.b in ('x', bar.c)",
+    "(bar.a + 1) > 2 and foo.b = 1",
+    "foo.a = 1 or (bar.b)",
+    "coalesce(bar.a, foo.b) = 1 and bar /* note */ . level = 'x'",
+  ])("leaves no other stream's field in %s", (filter) => {
+    for (const stream of STREAMS) {
+      const scoped = scopeFilterToStream(filter, stream, STREAMS);
+      const others = streamQualifiedFields(scoped, STREAMS).filter((f) => f.stream !== stream);
+      expect(others).toEqual([]);
+    }
   });
 });
 
