@@ -47,7 +47,13 @@ use infra::errors::Error;
 
 #[cfg(feature = "enterprise")]
 use crate::datafusion::physical_optimizer::sdr_redact::redaction_digest;
-use crate::{partition::sql_context::PartitionSqlContext, sql::Sql};
+use crate::{
+    partition::sql_context::PartitionSqlContext,
+    sql::{
+        Sql,
+        histogram::{mentions_histogram, pin_histogram_timezone},
+    },
+};
 
 /// GROUP BY fields of the query's cache point when the aggregation cache serves this request.
 pub async fn agg_cache_group_by_fields(
@@ -55,12 +61,12 @@ pub async fn agg_cache_group_by_fields(
     req: &SearchPartitionRequest,
     sql: &Sql,
 ) -> Option<Vec<String>> {
-    // Only UTC: an unpinned named zone shifts its buckets across DST under one key (#17576).
     // A query that is not complex has no aggregate, so planning it finds no cache point.
     if !req.streaming_output
         || !config::get_config().search.feature_query_streaming_aggs
         || !sql.is_complex
-        || sql.histogram_offset != Some(0)
+        || sql.histogram_offset.is_none()
+        || !histogram_zone_is_pinned(req)
         || is_explain_query(&req.sql)
     {
         return None;
@@ -91,6 +97,23 @@ pub fn check_streaming_owner(
     Err(Error::Message(
         "the streaming id belongs to another user".to_string(),
     ))
+}
+
+/// Fails a streaming search whose histogram offset differs from the one its streaming id was
+/// cached with, since its buckets would land under the other offset's key; a retry re-partitions.
+pub fn check_streaming_histogram_offset(
+    streaming_id: Option<&str>,
+    histogram_offset: Option<i64>,
+) -> Result<(), Error> {
+    let Some(recorded) = streaming_id.and_then(registry::get_histogram_offset) else {
+        return Ok(());
+    };
+    if recorded != histogram_offset {
+        return Err(Error::Message(
+            "the histogram time zone offset changed while the query ran; run it again".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Fails a streaming search whose redaction differs from the one its streaming id was cached
@@ -194,6 +217,7 @@ pub async fn prepare_streaming_aggregate(
             let hashed_query = get_aggregation_cache_key_from_request(
                 req,
                 ctx.sql.histogram_interval,
+                ctx.sql.histogram_offset.unwrap_or_default(),
                 digest.as_deref(),
             );
             let cache_file_path = create_aggregation_cache_file_path(
@@ -259,6 +283,7 @@ pub async fn prepare_streaming_aggregate(
             // Store partition strategy for use in do_partitioned_search
             registry::set_partition_strategy(&streaming_id, partition_strategy);
             registry::set_redaction_digest(&streaming_id, digest);
+            registry::set_histogram_offset(&streaming_id, ctx.sql.histogram_offset);
 
             log::info!(
                 "[trace_id {trace_id}] [streaming_id: {streaming_id}] init streaming_agg cache: cache_file_path: {cache_file_path}"
@@ -314,6 +339,18 @@ async fn plan_cache_point(sql: &Sql) -> Result<Option<CachePoint>, Error> {
     }
     let physical_plan = ctx.state().create_physical_plan(&plan).await?;
     Ok(find_cache_point(&physical_plan))
+}
+
+/// Each partition pins a named zone at its own end, so across DST its buckets would land under
+/// the key of the offset at the request end.
+fn histogram_zone_is_pinned(req: &SearchPartitionRequest) -> bool {
+    if !mentions_histogram(&req.sql) {
+        return true;
+    }
+    let (mut sql, mut timezone) = (req.sql.clone(), req.timezone.clone());
+    pin_histogram_timezone(&mut sql, &mut timezone, req.end_time).is_ok()
+        && sql == req.sql
+        && timezone == req.timezone
 }
 
 /// GROUP BY fields whose distinct counts size the aggregation cache chunks.
@@ -379,6 +416,21 @@ mod tests {
         assert!(check_streaming_owner(Some("sdr-owner-check"), Some("bob@x")).is_err());
         assert!(check_streaming_owner(Some("sdr-owner-check"), None).is_err());
         registry::remove_cache("sdr-owner-check");
+    }
+
+    #[test]
+    fn a_streaming_search_must_match_its_partition_histogram_offset() {
+        let edt = Some(-14_400_000_000);
+        assert!(check_streaming_histogram_offset(None, edt).is_ok());
+        assert!(check_streaming_histogram_offset(Some("offset-unknown"), edt).is_ok());
+
+        registry::init_cache("offset-check", 0, 1, "offset-check", 60);
+        registry::set_histogram_offset("offset-check", edt);
+        assert!(check_streaming_histogram_offset(Some("offset-check"), edt).is_ok());
+        let est = Some(-18_000_000_000);
+        assert!(check_streaming_histogram_offset(Some("offset-check"), est).is_err());
+        assert!(check_streaming_histogram_offset(Some("offset-check"), None).is_err());
+        registry::remove_cache("offset-check");
     }
 
     #[test]

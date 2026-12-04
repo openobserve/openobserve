@@ -81,10 +81,8 @@ impl PartitionSqlContext {
         });
 
         // Agg cache slices merge state; any other split concatenates final rows, which only
-        // time-ordered rows and histograms cut on their bucket grid survive.
-        let rows_or_aligned_buckets =
-            !sql.is_complex || (sql.histogram_interval.is_some() && sql.histogram_offset.is_some());
-        let time_splittable_output = rows_or_aligned_buckets
+        // time-ordered rows survive.
+        let time_splittable_output = !sql.is_complex
             && time_splittable
             && ts_column.is_some()
             && !apply_over_hits
@@ -301,29 +299,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_histogram_off_streaming_aggs_splits_on_bucket_grid() {
-        for (sql, splits) in [
-            (
-                r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts DESC"#,
-                true,
-            ),
-            (
-                r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY 1 ASC, 2 DESC LIMIT 3"#,
-                true,
-            ),
-            (
-                r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#,
-                false,
-            ),
-            (
-                r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY 2 DESC LIMIT 3"#,
-                false,
-            ),
+    async fn test_histogram_off_streaming_aggs_runs_as_one_partition() {
+        for sql in [
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts DESC"#,
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY 1 ASC, 2 DESC LIMIT 3"#,
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#,
         ] {
             let ctx = ctx_with_output(sql, None, false).await;
             assert!(ctx.agg_cache_fields.is_none(), "{sql}");
-            assert_eq!(ctx.time_splittable_output, splits, "{sql}");
-            assert_eq!(ctx.use_single_partition, !splits, "{sql}");
+            assert!(!ctx.time_splittable_output, "{sql}");
+            assert!(ctx.use_single_partition, "{sql}");
         }
     }
 
@@ -347,24 +332,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_only_time_ordered_histograms_split_aggregates() {
-        for (sql, splittable) in [
-            (
-                r#"SELECT _timestamp AS ts, service, count(*) AS c FROM "default" GROUP BY _timestamp, service ORDER BY ts"#,
-                false,
-            ),
-            (
-                r#"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts"#,
-                true,
-            ),
-            (
-                r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#,
-                false,
-            ),
+    async fn test_aggregates_never_split_by_time() {
+        for sql in [
+            r#"SELECT _timestamp AS ts, service, count(*) AS c FROM "default" GROUP BY _timestamp, service ORDER BY ts"#,
+            r#"SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts"#,
+            r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#,
         ] {
             let ctx = ctx_for(sql, None).await;
             assert!(ctx.agg_cache_fields.is_some(), "{sql}");
-            assert_eq!(ctx.time_splittable_output, splittable, "{sql}");
+            assert!(!ctx.time_splittable_output, "{sql}");
         }
     }
 
@@ -386,35 +362,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_non_utc_histogram_skips_streaming_aggs() {
-        for (sql, timezone, splits) in [
+    async fn test_only_pinned_histogram_zones_use_streaming_aggs() {
+        let hist = r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts"#;
+        for (sql, timezone, offset, admitted) in [
+            (hist, Some("+05:30"), Some(19_800_000_000), true),
             (
-                r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts"#,
-                Some("Asia/Kolkata"),
-                true,
-            ),
-            (
-                r#"SELECT histogram(_timestamp, '1 day', '+05:30') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts"#,
+                r#"SELECT histogram(_timestamp, '1 day', '-05:00') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts"#,
                 None,
+                Some(-18_000_000_000),
+                true,
+            ),
+            (hist, Some("Asia/Kolkata"), Some(19_800_000_000), false),
+            (
+                r#"SELECT histogram(_timestamp, '1 day', 'America/New_York') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY ts"#,
+                None,
+                Some(-18_000_000_000),
+                false,
+            ),
+            (
+                r#"SELECT service, count(*) AS c FROM "default" GROUP BY service"#,
+                Some("America/New_York"),
+                Some(0),
                 true,
             ),
             (
-                r#"SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM "default" GROUP BY ts ORDER BY c DESC LIMIT 3"#,
-                Some("Asia/Kolkata"),
+                r#"SELECT histogram(_timestamp, '1 hour', '+05:30') AS a, histogram(_timestamp, '1 hour', '+00:00') AS b, count(*) AS c FROM "default" GROUP BY a, b ORDER BY a"#,
+                None,
+                None,
                 false,
             ),
         ] {
             let ctx = ctx_for(sql, timezone).await;
-            assert_eq!(ctx.sql.histogram_offset, Some(19_800_000_000), "{sql}");
-            assert!(ctx.agg_cache_fields.is_none(), "{sql}");
-            assert_eq!(ctx.time_splittable_output, splits, "{sql}");
-            assert_eq!(ctx.use_single_partition, !splits, "{sql}");
+            assert_eq!(ctx.sql.histogram_offset, offset, "{sql}");
+            assert_eq!(ctx.agg_cache_fields.is_some(), admitted, "{sql}");
+            assert_eq!(ctx.use_single_partition, !admitted, "{sql}");
         }
-
-        let mixed = r#"SELECT histogram(_timestamp, '1 hour', '+05:30') AS a, histogram(_timestamp, '1 hour', '+00:00') AS b, count(*) AS c FROM "default" GROUP BY a, b ORDER BY a"#;
-        let ctx = ctx_for(mixed, None).await;
-        assert_eq!(ctx.sql.histogram_offset, None);
-        assert!(ctx.agg_cache_fields.is_none());
-        assert!(ctx.use_single_partition);
     }
 }

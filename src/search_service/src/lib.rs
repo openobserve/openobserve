@@ -64,7 +64,7 @@ use crate::{
         aggregate::{prepare_streaming_aggregate, run_agg_without_cache},
         cpu_cores::estimated_secs,
         generate_partitions,
-        settings::calculate_partition_settings,
+        settings::calculate_partition_step,
         sql_context::PartitionSqlContext,
         stream_files::collect_stream_files,
     },
@@ -247,6 +247,10 @@ pub async fn search_with_usage(
     // Before the query is planned again in spawned tasks (cluster::http).
     request.mark_protected_reader();
     let meta = Sql::new_from_req(&request, &query).await?;
+    partition::aggregate::check_streaming_histogram_offset(
+        request.streaming_id.as_deref(),
+        meta.histogram_offset,
+    )?;
     partition::aggregate::check_streaming_redaction(
         org_id,
         stream_type,
@@ -700,7 +704,7 @@ pub async fn search_partition(
     resp.streaming_aggs = streaming_aggs;
     resp.streaming_id = streaming_id;
 
-    // Without the cache only time-ordered rows and bucket-aligned histograms split by time.
+    // Without the cache only time-ordered rows split by time.
     if !streaming_aggs && !ctx.time_splittable_output {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
@@ -714,7 +718,7 @@ pub async fn search_partition(
         return Ok(resp);
     }
 
-    let partition_settings = calculate_partition_settings(
+    let step = calculate_partition_step(
         trace_id,
         total_secs,
         &ctx,
@@ -722,7 +726,7 @@ pub async fn search_partition(
         stream_files.max_query_range,
     );
 
-    resp.partitions = generate_partitions(&ctx, &partition_settings);
+    resp.partitions = generate_partitions(&ctx, step);
     Ok(resp)
 }
 
