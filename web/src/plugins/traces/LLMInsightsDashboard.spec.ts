@@ -76,6 +76,13 @@ const mockHasLoadedOnce = ref(false);
 const mockAvailableStreams = ref<string[]>([]);
 const mockStreamsLoaded = ref(false);
 const mockHealth = ref<DataHealthResponse | null>(null);
+// The panels' own queries (failing tools, cost attribution) and their unmount cancel.
+const mockPanelQuery = vi.fn(async (): Promise<unknown[]> => []);
+const mockPanelCancelAll = vi.fn();
+const mockCompareLoadingA = ref(false);
+const mockCompareCancel = vi.fn(() => {
+  mockCompareLoadingA.value = false;
+});
 
 vi.mock("./composables/useLLMInsights", () => ({
   useLLMInsights: () => ({
@@ -104,6 +111,33 @@ vi.mock("./composables/useLLMDataHealth", () => ({
     fetchHealth: vi.fn(),
     fetchSamples: vi.fn(),
     reset: vi.fn(),
+  }),
+}));
+
+vi.mock("./composables/useLLMStreamQuery", () => ({
+  useLLMStreamQuery: () => ({
+    executeQuery: mockPanelQuery,
+    executeQueryOnce: mockPanelQuery,
+    cancelAll: mockPanelCancelAll,
+  }),
+}));
+
+vi.mock("./composables/useVersionCompare", () => ({
+  useVersionCompare: () => ({
+    loadingA: mockCompareLoadingA,
+    loadingB: ref(false),
+    cancel: mockCompareCancel,
+    windows: ref(null),
+    result: ref(null),
+    errorDiff: ref(null),
+    sparklinesA: ref(null),
+    sparklinesB: ref(null),
+    sampledNote: ref(null),
+    align: ref("sinceRollout"),
+    errorA: ref(null),
+    errorB: ref(null),
+    setPair: vi.fn(),
+    run: vi.fn(),
   }),
 }));
 
@@ -221,6 +255,8 @@ beforeEach(() => {
   kpiCache.clear();
   queryClient.clear();
   mockP95Unavailable.value = false;
+  mockPanelQuery.mockImplementation(async () => []);
+  mockCompareLoadingA.value = false;
   panelMounts = [];
   for (const k of Object.keys(mockRouteQuery)) delete mockRouteQuery[k];
   mockRouteQuery.type = "stream";
@@ -576,6 +612,7 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     refresh: () => Promise<void>;
     cancel: () => void;
     lastRunAt: number | null;
+    loading: boolean;
     compareMode: boolean;
   };
 
@@ -635,27 +672,49 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(true);
   });
 
-  it("keeps the dashboard and reads P95 as unavailable when only the P95 query was still out", async () => {
-    // A window with requests, so the tiles render rather than the empty state.
-    mockKpi.value = {
-      ...mockKpi.value,
-      requestCount: 10,
-      traceCount: 5,
-      p95DurationMicros: 2_000_000,
-    };
+  it("shows the cancelled state when only P95 was still out, stopping the panels' queries so none fills in", async () => {
+    mockKpi.value = { ...mockKpi.value, requestCount: 10, traceCount: 5 };
     mockHasLoadedOnce.value = true;
+    const toolsQuery = Promise.withResolvers<unknown[]>();
+    mockPanelQuery.mockImplementation(() => toolsQuery.promise);
     const { wrapper, cancel } = await mountMidLoad(false);
-    const p95Value = "[data-test='llm-insights-kpi-p95'] [data-test='llm-insights-kpi-value']";
-    // Still out: the tile is a skeleton, with no value.
-    expect(wrapper.find(p95Value).exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-failing-tools"]').exists()).toBe(true);
+    expect(mockPanelQuery).toHaveBeenCalled();
 
     await cancel();
 
-    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(false);
-    expect(wrapper.find(p95Value).text()).toBe("—");
-    // Mounted once: a remount would have cancelled the panels' own queries.
-    expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(true);
-    expect(panelMounts).toEqual(["default"]);
+    expect(mockPanelCancelAll).toHaveBeenCalled();
+    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(true);
+    toolsQuery.resolve([{ tool: "search", calls: 4, failures: 2 }]);
+    await flushPromises();
+    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="llm-failing-tools"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="llm-insights-kpi-value"]').exists()).toBe(false);
+  });
+
+  it("shows the cancelled state, not the previous window's totals, on leaving a compare whose main load was cancelled", async () => {
+    mockKpi.value = { ...mockKpi.value, requestCount: 10, traceCount: 5 };
+    mockHasLoadedOnce.value = true;
+    const wrapper = mountDashboard();
+    const vm = wrapper.vm as unknown as ExposedVm;
+    await vm.refresh();
+    await flushPromises();
+    vm.compareMode = true;
+    const kpiFetch = Promise.withResolvers<null>();
+    mockFetchAll.mockImplementationOnce(() => {
+      mockLoading.value = true;
+      return kpiFetch.promise as never;
+    });
+    const pending = vm.refresh(1_700_002_000_000_000, 1_700_003_000_000_000);
+    await flushPromises();
+
+    vm.cancel();
+    kpiFetch.resolve(null);
+    await pending;
+    await wrapper.find('[data-test="llm-insights-compare-exit"]').trigger("click");
+
+    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="llm-insights-kpi-value"]').exists()).toBe(false);
   });
 
   it("shows the dashboard, not a cancelled state, on leaving a compare that was cancelled", async () => {
@@ -674,7 +733,7 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(true);
   });
 
-  it("loads again from the cancelled state's own Refresh", async () => {
+  it("hands the cancelled state's Refresh to the page, which re-anchors the window, instead of reloading the old one", async () => {
     const { wrapper, cancel } = await mountMidLoad(true);
     await cancel();
     mockFetchAll.mockClear();
@@ -682,9 +741,40 @@ describe("LLMInsightsDashboard — cancel (the header's Cancel)", () => {
     await wrapper.find('[data-test="o2-empty-state-action-refresh"]').trigger("click");
     await flushPromises();
 
-    expect(mockFetchAll).toHaveBeenCalledTimes(1);
-    expect(wrapper.find('[data-test="llm-insights-cancelled"]').exists()).toBe(false);
-    expect(wrapper.find('[data-test="llm-top-errors"]').exists()).toBe(true);
+    expect(wrapper.emitted("refresh")).toHaveLength(1);
+    expect(mockFetchAll).not.toHaveBeenCalled();
+  });
+
+  it("reads as loading through P95 and a compare run after the summary lands, stamping the run when the summary settles", async () => {
+    const kpiFetch = Promise.withResolvers<null>();
+    mockFetchAll.mockImplementationOnce(() => {
+      mockLoading.value = true;
+      mockP95Loading.value = true;
+      return kpiFetch.promise as never;
+    });
+    const wrapper = mountDashboard();
+    const vm = wrapper.vm as unknown as ExposedVm;
+    const pending = vm.refresh();
+    await flushPromises();
+    expect(vm.loading).toBe(true);
+
+    mockLoading.value = false;
+    const stamp = vm.lastRunAt;
+    expect(stamp).not.toBeNull();
+    expect(vm.loading).toBe(true);
+
+    mockP95Loading.value = false;
+    kpiFetch.resolve(null);
+    await pending;
+    expect(vm.loading).toBe(false);
+    expect(vm.lastRunAt).toBe(stamp);
+
+    vm.compareMode = true;
+    mockCompareLoadingA.value = true;
+    expect(vm.loading).toBe(true);
+    vm.cancel();
+    expect(mockCompareCancel).toHaveBeenCalled();
+    expect(vm.loading).toBe(false);
   });
 
   it("starts no query when cancelled while the agents list is still loading", async () => {

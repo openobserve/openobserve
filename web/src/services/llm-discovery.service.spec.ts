@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockGet, mockPost } = vi.hoisted(() => ({
   mockGet: vi.fn(),
@@ -37,6 +37,10 @@ beforeEach(() => {
   mockPost.mockReset();
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 function response(item: Record<string, unknown>) {
   return {
     data: {
@@ -49,6 +53,17 @@ function response(item: Record<string, unknown>) {
     },
   };
 }
+
+const relevanceIssue = {
+  scoreConfigId: "cfg-entity-1",
+  scoreConfigName: "Relevance",
+  scoreConfigVersion: "3",
+  value: 0.2,
+  healthy: { kind: "numeric", direction: "gte", value: 0.7 },
+  sourceType: "llm_judge",
+  evaluatorTraceId: "judge-1",
+  timestamp: 1_760_000_000_000_000,
+};
 
 describe("llmDiscoveryService.search", () => {
   it("sends the documented query params and caps size at the API ceiling", async () => {
@@ -136,31 +151,63 @@ describe("llmDiscoveryService.search", () => {
   });
 
   it("maps the failing score and its live healthy rule without exposing extra fields", async () => {
-    const issue = {
-      scoreConfigId: "cfg-entity-1",
-      scoreConfigName: "Relevance",
-      scoreConfigVersion: "3",
-      value: 0.2,
-      healthy: { kind: "numeric", direction: "gte", value: 0.7 },
-      sourceType: "llm_judge",
-      evaluatorTraceId: "judge-1",
-      timestamp: 1_760_000_000_000_000,
-    };
     mockGet.mockResolvedValue(
-      response({ issues: [{ ...issue, reasoning: "not part of the row" }] }),
+      response({ issues: [{ ...relevanceIssue, reasoning: "not part of the row" }] }),
     );
 
     const [item] = (
       await llmDiscoveryService.search("acme", { scope: "trace", startTime: 1, endTime: 2 })
     ).items;
 
-    expect(item.issues).toEqual([issue]);
+    expect(item.issues).toEqual([relevanceIssue]);
+  });
+
+  it("keeps the valid issues and warns once about the malformed ones", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const tone = {
+      ...relevanceIssue,
+      scoreConfigId: "cfg-tone",
+      scoreConfigName: "Tone",
+      value: "poor",
+      healthy: { kind: "categorical", categories: ["good"] },
+    };
+    mockGet.mockResolvedValue(
+      response({
+        targetId: "trace-1",
+        issues: [
+          relevanceIssue,
+          { ...relevanceIssue, sourceType: "human" },
+          { ...relevanceIssue, healthy: { kind: "numeric", direction: "gte", value: null } },
+          tone,
+        ],
+      }),
+    );
+
+    const [item] = (
+      await llmDiscoveryService.search("acme", { scope: "trace", startTime: 1, endTime: 2 })
+    ).items;
+
+    expect(item.issues).toEqual([relevanceIssue, tone]);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0][0]).toContain("Dropped 2");
+    expect(warn.mock.calls[0][0]).toContain("trace-1");
+  });
+
+  it("falls back to no issue details, with a warning, when every issue is malformed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockGet.mockResolvedValue(response({ issues: [null, { value: 0.2 }] }));
+
+    const [item] = (
+      await llmDiscoveryService.search("acme", { scope: "trace", startTime: 1, endTime: 2 })
+    ).items;
+
+    expect(item.issues).toEqual([]);
+    expect(warn).toHaveBeenCalledOnce();
   });
 
   it.each([
     { label: "missing", issues: undefined },
     { label: "not an array", issues: { kind: "numeric" } },
-    { label: "invalid entries", issues: [null, { value: 0.2 }] },
   ])("falls back to no issue details if the list is $label", async ({ issues }) => {
     mockGet.mockResolvedValue(response(issues === undefined ? {} : { issues }));
 

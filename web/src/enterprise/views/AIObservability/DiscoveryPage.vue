@@ -290,7 +290,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-model:open="traceDrawerOpen"
       v-model:view="traceDrawerView"
       :trace="drawerTrace"
-      :evaluator="tracesLock.locked.value ? null : drawerEvaluator"
+      :evaluator="drawerEvaluator"
     >
       <template v-if="drawerIssues.length" #footer>
         <section
@@ -313,8 +313,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-if="issue.evaluatorTraceId"
                 variant="outline"
                 size="xs"
-                :disabled="tracesLock.locked.value"
-                focusable-unavailable
                 :aria-label="
                   t('aiObservability.discovery.quality.openNamedEvaluator', {
                     name: raw(issue.scoreConfigName),
@@ -323,14 +321,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :data-test="`ai-discovery-drawer-evaluator-${issue.scoreConfigId}`"
                 @click="openEvaluator(issue)"
               >
-                <template v-if="tracesLock.locked.value" #icon-left>
-                  <OIcon name="lock" class="text-icon-locked" size="sm" />
-                </template>
-                <template v-if="tracesLock.locked.value" #unavailable-reason>
-                  {{ tracesLock.lockedReason.value }}
-                </template>
                 {{ t("aiObservability.discovery.quality.openEvaluator") }}
-                <OTooltip v-if="tracesLock.locked.value" :content="tracesLock.lockedReason.value" />
               </OButton>
             </li>
           </ul>
@@ -818,7 +809,6 @@ const drawerIssuesTitleId = useId();
 const traceDrawerView = ref<"trace" | "evaluator">("trace");
 
 function openEvaluator(issue: LlmDiscoveryIssue) {
-  if (tracesLock.locked.value) return;
   const evaluator = evaluatorDrawerTrace(issue);
   if (!evaluator) return;
   drawerEvaluator.value = evaluator;

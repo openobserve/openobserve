@@ -53,12 +53,13 @@ vi.mock("@/enterprise/components/AIObservability/AiPageShell.vue", () => ({
 
 // What the page drives on the dashboard. A load never settles here, so it is in flight until cancelled.
 const dashboard = {
-  refresh: vi.fn(() => new Promise<void>(() => {})),
+  refresh: vi.fn((_start?: number, _end?: number) => new Promise<void>(() => {})),
   cancel: vi.fn(),
 };
 vi.mock("@/plugins/traces/LLMInsightsDashboard.vue", () => ({
   default: defineComponent({
     name: "LLMInsightsDashboard",
+    emits: ["refresh"],
     setup(_, { expose }) {
       expose(dashboard);
     },
@@ -129,5 +130,29 @@ describe("LLMInsightsPage header Cancel", () => {
     await flushPromises();
     expect(dashboard.cancel).toHaveBeenCalledTimes(1);
     expect(shell.props("isLoading")).toBe(false);
+  });
+});
+
+describe("LLMInsightsPage cancelled state's Refresh", () => {
+  it("re-anchors a relative window to now, like the header Refresh", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-04T10:00:00Z"));
+      const wrapper = await mountPage({ period: "15m" });
+      await flushPromises();
+      const [, mountEnd] = dashboard.refresh.mock.calls.at(-1)!;
+      vi.setSystemTime(new Date("2026-12-04T10:10:00Z"));
+      dashboard.refresh.mockClear();
+
+      wrapper.findComponent({ name: "LLMInsightsDashboard" }).vm.$emit("refresh");
+      await flushPromises();
+
+      expect(dashboard.refresh).toHaveBeenCalledTimes(1);
+      const [start, end] = dashboard.refresh.mock.calls[0];
+      expect(end! - mountEnd!).toBe(10 * 60 * 1_000_000);
+      expect(end! - start!).toBe(15 * 60 * 1_000_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

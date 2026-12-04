@@ -36,6 +36,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :start-time="timeRange.startTime"
       :end-time="timeRange.endTime"
       class="min-h-0 flex-1"
+      @refresh="refresh"
     />
   </AiPageShell>
 </template>

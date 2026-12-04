@@ -73,26 +73,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { raw, type TranslateFn } from "@/types/i18n";
 import {
   formatExact,
-  formatScoreValue,
+  formatFailingScore,
 } from "@/enterprise/components/onlineEvals/utils/qualityFormat";
 import type { LlmDiscoveryIssue } from "@/services/llm-discovery.service";
 
 export function formatDiscoveryIssue(issue: LlmDiscoveryIssue, t: TranslateFn) {
   const { healthy } = issue;
   const name = raw(issue.scoreConfigName);
-  const value = raw(
-    typeof issue.value === "number"
-      ? formatExact(issue.value, 2)
-      : formatScoreValue(issue.value, healthy.kind),
-  );
   if (healthy.kind === "numeric") {
     return t("aiObservability.discovery.quality.numericIssue", {
       name,
-      value,
+      value: raw(
+        typeof issue.value === "number"
+          ? formatFailingScore(issue.value, healthy)
+          : String(issue.value),
+      ),
       operator: raw(healthy.direction === "gte" ? "≥" : "≤"),
       threshold: raw(formatExact(healthy.value)),
     });
   }
+  const value = raw(String(issue.value));
   const rule =
     healthy.kind === "boolean"
       ? raw(String(healthy.value))
