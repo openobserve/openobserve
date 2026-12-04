@@ -55,6 +55,8 @@ export interface ContextChip {
     org: string;
     stream?: string;
     streamType?: string;
+    /** A dashboard's folder; its view route needs it. */
+    folder?: string;
     from?: number;
     to?: number;
     route?: RouteTarget;
