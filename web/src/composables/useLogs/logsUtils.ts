@@ -662,7 +662,10 @@ export const logsUtils = () => {
       if (searchObj.meta.drillDownSelection) {
         query["drilldown_sel"] = formatDrillDownSelection(searchObj.meta.drillDownSelection);
       }
-      if (searchObj.meta.drillDownPreset)
+      // A window or box replaces the preset, so a link must not reopen the preset once the window drops out of range.
+      const manualSelection =
+        !!searchObj.meta.drillDownSelection || !!searchObj.meta.drillDownCustomSelection;
+      if (searchObj.meta.drillDownPreset && !manualSelection)
         query["drilldown_preset"] = searchObj.meta.drillDownPreset;
       if (searchObj.meta.drillDownCustomSelection)
         query["drilldown_custom"] = formatDrillDownCustom(searchObj.meta.drillDownCustomSelection);

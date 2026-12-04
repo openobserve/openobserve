@@ -419,7 +419,10 @@ describe("logsUtils URL registry (4c C7, C7b)", () => {
       searchObj.meta.drillDownPreset = "errors";
       const query = utils.generateURLQuery();
       expect(query.drilldown_sel).toBe("1000-2000");
-      expect(query.drilldown_preset).toBe("errors");
+      // The window replaces the preset, so a link reopened after the window leaves the range is not the preset.
+      expect(query).not.toHaveProperty("drilldown_preset");
+      searchObj.meta.drillDownSelection = null;
+      expect(utils.generateURLQuery().drilldown_preset).toBe("errors");
       searchObj.meta.drillDownPreset = "slow";
       expect(utils.generateURLQuery().drilldown_preset).toBe("slow");
       searchObj.meta.drillDownPreset = "recent";

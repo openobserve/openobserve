@@ -111,7 +111,8 @@ export function encodeTracesDrillDown(state: TracesDrillDownState): Record<strin
       query.drilldown_dur = `${state.duration.lo ?? ""}-${state.duration.hi ?? ""}`;
     }
   }
-  if (state.preset) query.drilldown_preset = state.preset;
+  // A window or box replaces the preset, so a link must not reopen the preset once the window drops out of range.
+  if (state.preset && !state.selection) query.drilldown_preset = state.preset;
   const baseline = formatDrillDownBaseline(state.baselineMode, state.selection);
   if (baseline) query.drilldown_baseline = baseline;
   if (state.pinned.length > 0) {

@@ -129,11 +129,11 @@ describe("tracesDrillDownState", () => {
         drilldown: "true",
         drilldown_sel: `${T}-${T + 40 * S}`,
         drilldown_dur: "-500000",
-        drilldown_preset: "errors",
         drilldown_baseline: "before",
         drilldown_dims: "http.method,a%2Cb",
       });
-      expect(decodeTracesDrillDown(query)).toEqual(state);
+      // The window replaces the preset, so only the window goes into the link.
+      expect(decodeTracesDrillDown(query)).toEqual({ ...state, preset: null });
       expect(encodeTracesDrillDown(emptyTracesDrillDownState())).toEqual({ drilldown: "true" });
     });
 

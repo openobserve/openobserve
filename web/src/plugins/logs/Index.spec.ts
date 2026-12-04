@@ -2346,6 +2346,7 @@ describe("Logs Index", async () => {
       searchObj.data.datetime.startTime = 1000;
       searchObj.data.datetime.endTime = 5000;
       searchObj.meta.drillDownSelection = { start: 2000, end: 3000 };
+      searchObj.meta.drillDownPreset = "errors";
       searchObj.data.datetime.startTime = 2500;
       await settle();
       expect(searchObj.meta.drillDownSelection).toEqual({ start: 2000, end: 3000 });
@@ -2353,6 +2354,7 @@ describe("Logs Index", async () => {
       searchObj.data.datetime.startTime = 4000;
       await settle();
       expect(searchObj.meta.drillDownSelection).toBeNull();
+      expect(searchObj.meta.drillDownPreset).toBeNull();
     });
 
     it("shows a SQL-mode message instead of the dashboard in SQL mode", async () => {

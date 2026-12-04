@@ -1204,6 +1204,8 @@ export default defineComponent({
       const selection = searchObj.meta.drillDownSelection;
       if (!selection || !(range.end > range.start) || selectionOverlaps(selection, range)) return;
       searchObj.meta.drillDownSelection = null;
+      // The window had replaced any preset, so losing it lands on All events as clearing it does.
+      searchObj.meta.drillDownPreset = null;
       if (searchObj.meta.logsVisualizeToggle === "drilldown") patchUrlViewState();
     };
     let runningSearchFilter = searchObj.data.editorValue;
