@@ -2030,6 +2030,75 @@ describe("Logs Index", async () => {
 
         expect(dashboard().exists()).toBe(false);
       });
+
+      it("analyses the first selected stream that can run the filter when an earlier one cannot", async () => {
+        await enterDrillDown({ selectedStream: ["nofts_logs", "fts_logs"] });
+        const { searchObj } = wrapper.vm;
+        const mixed = [
+          { _timestamp: 1, _stream_name: "fts_logs", body: "timeout" },
+          { _timestamp: 2, _stream_name: "fts_logs", body: "timeout again" },
+        ];
+        searchObj.data.streamResults = {
+          list: [
+            {
+              name: "nofts_logs",
+              schema: [{ name: "msg_text", type: "Utf8" }],
+              settings: {},
+            },
+            {
+              name: "fts_logs",
+              schema: [{ name: "body", type: "Utf8" }],
+              settings: { full_text_search_keys: ["body"] },
+            },
+          ],
+        };
+        searchObj.data.editorValue = "timeout";
+        searchObj.loading = true;
+        await flushPromises();
+        searchObj.data.queryResults = { hits: mixed };
+        searchObj.loading = false;
+        await flushPromises();
+
+        expect(wrapper.find('[data-test="logs-drill-down-no-events-found-text"]').exists()).toBe(
+          false,
+        );
+        expect(dashboard().props("streamName")).toBe("fts_logs");
+        expect(dashboard().props("baseFilter")).toContain("match_all('timeout')");
+        expect(dashboard().props("samples")).toEqual(mixed);
+        expect(
+          dashboard()
+            .find('[data-test="logs-drilldown-stream-select-trigger"]')
+            .attributes("data-test-selected-value"),
+        ).toBe("fts_logs");
+      });
+
+      it("drops a value pick made on a stream that is no longer the analysed one", async () => {
+        await enterDrillDown({ selectedStream: ["nofts_logs", "fts_logs"] });
+        const { searchObj } = wrapper.vm;
+        searchObj.data.streamResults = {
+          list: [
+            { name: "nofts_logs", schema: [{ name: "msg_text", type: "Utf8" }], settings: {} },
+            {
+              name: "fts_logs",
+              schema: [{ name: "body", type: "Utf8" }],
+              settings: { full_text_search_keys: ["body"] },
+            },
+          ],
+        };
+        searchObj.meta.drillDownCustomSelection = {
+          field: "msg_text",
+          value: "x",
+          stream: "nofts_logs",
+        };
+        searchObj.data.editorValue = "timeout";
+        searchObj.loading = true;
+        await flushPromises();
+        searchObj.data.queryResults = { hits: [{ _timestamp: 1, _stream_name: "fts_logs" }] };
+        searchObj.loading = false;
+        await flushPromises();
+
+        expect(searchObj.meta.drillDownCustomSelection).toBeNull();
+      });
     });
 
     it.each(["traces", "metrics"])(

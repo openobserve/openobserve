@@ -520,7 +520,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <LogsDrillDownStreamSelect
                 ref="drillDownStreamSelectRef"
                 :streams="drillDownPickerStreams"
-                :model-value="searchObj.data.stream.selectedStream[0] ?? null"
+                :model-value="drillDownStream || null"
                 @update:model-value="onDrillDownStreamChange"
               />
             </DrilldownStreamRow>
@@ -628,7 +628,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <LogsDrillDownStreamSelect
                       ref="drillDownStreamSelectRef"
                       :streams="drillDownPickerStreams"
-                      :model-value="searchObj.data.stream.selectedStream[0] ?? null"
+                      :model-value="drillDownStream || null"
                       @update:model-value="onDrillDownStreamChange"
                     />
                   </div>
@@ -1172,9 +1172,20 @@ export default defineComponent({
       start: Number(searchObj.data.datetime.startTime) || 0,
       end: Number(searchObj.data.datetime.endTime) || 0,
     });
+    // A multi-stream search skips streams that cannot run its filter, so Drill down analyses one that can.
+    const runnableDrillDownStream = (raw: string): string => {
+      const selected: string[] = searchObj.data.stream.selectedStream;
+      if (searchObj.meta.sqlMode || selected.length < 2) return selected[0] ?? "";
+      const filter = String(raw ?? "");
+      return (
+        selected.find((stream) => resolveWhereForStream(filter, stream) !== null) ?? selected[0]
+      );
+    };
+    // The stream the last finished search was analysed for.
+    const drillDownSearchStream = ref<string>(runnableDrillDownStream(searchObj.data.editorValue));
     // The search's own WHERE for the analysed stream (free text rendered, comments stripped); null when it cannot run there.
     const resolveDrillDownFilter = (raw: string): string | null => {
-      const stream = searchObj.data.stream.selectedStream[0];
+      const stream = drillDownSearchStream.value;
       if (!stream || searchObj.meta.sqlMode) return "";
       return resolveWhereForStream(String(raw ?? ""), stream);
     };
@@ -1215,6 +1226,12 @@ export default defineComponent({
     let drillDownOutOfDate = false;
     const syncDrillDownToSearch = () => {
       drillDownOutOfDate = false;
+      drillDownSearchStream.value = runnableDrillDownStream(runningSearchFilter);
+      // A value pick belongs to the stream it was made on; once another is analysed it must not come back later.
+      const custom = searchObj.meta.drillDownCustomSelection;
+      if (custom && custom.stream !== drillDownSearchStream.value) {
+        searchObj.meta.drillDownCustomSelection = null;
+      }
       drillDownBaseFilter.value = resolveDrillDownFilter(runningSearchFilter);
       drillDownPageFilter.value = resolveDrillDownFilter(runningSearchQuery);
       drillDownHistogramKey.value = histogramQueryKey();
@@ -1251,9 +1268,9 @@ export default defineComponent({
       () => {
         drillDownSamples.value = [];
         const custom = searchObj.meta.drillDownCustomSelection;
-        const stream = searchObj.data.stream.selectedStream[0];
-        // An empty pick is a transient while a link restores; a different stream invalidates the predicate.
-        if (custom && stream && custom.stream !== stream) {
+        const selected: string[] = searchObj.data.stream.selectedStream;
+        // An empty pick is a transient while a link restores; dropping its stream invalidates the predicate.
+        if (custom && selected.length > 0 && !selected.includes(custom.stream)) {
           searchObj.meta.drillDownCustomSelection = null;
           if (searchObj.meta.logsVisualizeToggle === "drilldown") patchUrlViewState();
         }
@@ -2390,8 +2407,13 @@ export default defineComponent({
       );
     });
 
-    // Drill down compares within one stream; with several selected it reads the first, as its stream select shows.
-    const drillDownStream = computed<string>(() => searchObj.data.stream.selectedStream[0] ?? "");
+    // Drill down compares within one stream; until a search runs on a new pick it reads the first selected.
+    const drillDownStream = computed<string>(() => {
+      const selected: string[] = searchObj.data.stream.selectedStream;
+      return selected.includes(drillDownSearchStream.value)
+        ? drillDownSearchStream.value
+        : (selected[0] ?? "");
+    });
     const drillDownMultiStream = computed(() => searchObj.data.stream.selectedStream.length > 1);
 
     // The fields sidebar keeps the schema type as `dataType`; stream schemas use `type`.
