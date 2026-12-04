@@ -15,7 +15,7 @@
 
 import { ref, computed } from "vue";
 import { useStore } from "vuex";
-import { useRouter } from "vue-router";
+import { useRouter, type RouteLocationRaw } from "vue-router";
 import { useTheme } from "@/composables/useTheme";
 import { licenseQuery } from "@/services/license_server.queries";
 import { queryClient } from "@/composables/query/queryClient";
@@ -23,6 +23,7 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import config from "@/aws-exports";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { effectiveLimitGb } from "@/utils/featureGate";
+import { useAutobotAvailable } from "@/composables/useAutobotAvailable";
 
 // Feature documentation links configuration
 const FEATURE_DOCS_BASE_URL = "https://o2.ws/";
@@ -81,6 +82,7 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
   const isLoadingLicense = ref(false);
 
   const { isDark } = useTheme();
+  const autobotAvailable = useAutobotAvailable();
 
   const fetchLicenseData = async () => {
     const isEnterprise = config.isEnterprise === "true";
@@ -287,6 +289,8 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
     note: string;
     icon: string;
     link?: string;
+    /** An in-app page the feature opens instead of its docs. */
+    to?: RouteLocationRaw;
     requiresHA?: boolean;
     beta?: boolean;
     cloudOnly?: boolean;
@@ -374,7 +378,23 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
       requiresHA: true,
       beta: true,
       category: "ai",
-      link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.ai_assistant,
+      // The docs have no Autobot page yet, so a user who has Autobot opens it on Home instead.
+      get link() {
+        return autobotAvailable.value
+          ? undefined
+          : FEATURE_DOCS_BASE_URL + FEATURE_LINKS.ai_assistant;
+      },
+      get to() {
+        return autobotAvailable.value
+          ? {
+              name: "home",
+              query: {
+                org_identifier: store.state.selectedOrganization?.identifier,
+                home_tab: "ai",
+              },
+            }
+          : undefined;
+      },
     },
     {
       name: t("about.enterprise_offer.enterprise_features.anomaly_detection.name"),
@@ -469,6 +489,15 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
     window.open(url, "_blank");
   };
 
+  const openFeature = (feature: { link?: string; to?: RouteLocationRaw }) => {
+    if (feature.to) {
+      options?.onBeforeNavigateAway?.();
+      router.push(feature.to);
+    } else if (feature.link) {
+      openFeatureLink(feature.link);
+    }
+  };
+
   const navigateToLicense = () => {
     // Get meta org identifier; "_meta" fallback covers the window before the
     // authenticated full config (which carries meta_org) has loaded.
@@ -545,6 +574,7 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
     openDocsLink,
     contactSales,
     openFeatureLink,
+    openFeature,
     navigateToLicense,
     handlePrimaryButtonClick,
   };
