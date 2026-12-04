@@ -108,6 +108,7 @@ export interface PageContext {
   pageTitle?: string;
   /** The router's route name, set by the default provider (B-13). */
   routeName?: string;
+  routeQuery?: Record<string, unknown>;
   selectedStreams?: string[];
   streamType?: string | null;
   timeRange?: PageTimeRange;
