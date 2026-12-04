@@ -211,30 +211,6 @@ mod tests {
     }
 
     #[test]
-    fn extracted_where_shows_custom_values_as_str_match() {
-        use config::meta::sql::extract_where_with;
-
-        use crate::sql::rewriter::rewrite_custom_values;
-
-        let single = "SELECT count(*) FROM logs WHERE service = 'api::_o2_custom' AND level = 'e'";
-        assert_eq!(
-            extract_where_with(single, rewrite_custom_values).where_clause,
-            "str_match(service, 'api') AND level = 'e'"
-        );
-        let join = "SELECT a.x FROM a JOIN b ON a.id = b.id \
-                    WHERE a.service = 'api::_o2_custom' AND b.level = 'e'";
-        let info = extract_where_with(join, rewrite_custom_values);
-        assert_eq!(
-            info.where_by_stream.get("a").map(String::as_str),
-            Some("str_match(service, 'api')")
-        );
-        assert_eq!(
-            info.where_by_stream.get("b").map(String::as_str),
-            Some("level = 'e'")
-        );
-    }
-
-    #[test]
     fn other_comparisons_keep_the_literal() {
         for sql in [
             "SELECT * FROM users WHERE username IN ('admin::_o2_custom', 'user::_o2_custom')",

@@ -56,17 +56,12 @@ pub fn rewriter_alias_target(alias: &str) -> Option<&'static str> {
 
 /// Turns the user's query into the one that runs, before analysis reads it.
 pub fn rewrite_query(statement: &mut Statement, query: &SearchQuery) {
-    rewrite_custom_values(statement);
+    let _ = statement.visit(&mut CustomValueVisitor::new());
     if query.track_total_hits {
         let _ = statement.visit(&mut TrackTotalHitsVisitor::new());
     }
     let _ = statement.visit(&mut RemoveDashboardAllVisitor::new());
     let _ = statement.visit(&mut MatchAllRawVisitor::new());
-}
-
-/// Turns the dashboard's typed-in `::_o2_custom` values into the `str_match` they run as.
-pub fn rewrite_custom_values(statement: &mut Statement) {
-    let _ = statement.visit(&mut CustomValueVisitor::new());
 }
 
 /// Selects the columns execution needs from a plain query; runs after analysis so they never

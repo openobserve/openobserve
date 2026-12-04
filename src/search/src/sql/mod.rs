@@ -623,4 +623,30 @@ mod tests {
         let code = refused_as(as_chat_history_reader(resolve_sql(DIGEST_SQL)).await);
         assert!(is_digest_refusal(&code), "{code:?}");
     }
+
+    #[tokio::test]
+    async fn resolved_where_runs_custom_values_and_the_all_placeholder() {
+        let schema = Schema::new(vec![
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new("service", DataType::Utf8, true),
+            Field::new("level", DataType::Utf8, true),
+        ]);
+        infra::db_init().await.unwrap();
+        infra::schema::merge("rewrite_test", "logs", StreamType::Logs, &schema, Some(1))
+            .await
+            .unwrap();
+        let query = SearchQuery {
+            sql: "SELECT count(*) FROM logs \
+                  WHERE service = 'api::_o2_custom' AND level IN ('_o2_all_')"
+                .to_string(),
+            ..Default::default()
+        };
+        let sql = Sql::new(&query, "rewrite_test", StreamType::Logs, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            config::meta::sql::extract_where(&sql.sql).where_clause,
+            "str_match(service, 'api') AND true"
+        );
+    }
 }

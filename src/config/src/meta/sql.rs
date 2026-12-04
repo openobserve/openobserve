@@ -146,11 +146,6 @@ pub struct SingleStream {
 /// Parse `sql` once and return both the full outer WHERE (single-stream base filter)
 /// and the per-stream join WHERE. "" / empty for no-WHERE / unparseable.
 pub fn extract_where(sql: &str) -> WhereInfo {
-    extract_where_with(sql, |_| {})
-}
-
-/// `extract_where` of `sql` after `rewrite` has changed each parsed statement.
-pub fn extract_where_with(sql: &str, mut rewrite: impl FnMut(&mut Statement)) -> WhereInfo {
     let mut info = WhereInfo::default();
     // Reject pathologically large input before any recursive traversal (parse, Display, visitors).
     if sql.len() > MAX_WHERE_SQL_BYTES {
@@ -160,8 +155,7 @@ pub fn extract_where_with(sql: &str, mut rewrite: impl FnMut(&mut Statement)) ->
     let Ok(statements) = Parser::parse_sql(&dialect, sql) else {
         return info;
     };
-    for mut statement in statements {
-        rewrite(&mut statement);
+    for statement in statements {
         if let Statement::Query(query) = statement {
             // Full outer WHERE, verbatim (single-stream panels use this directly).
             if let Some(w) = where_from_set_expr(query.body.as_ref()) {
