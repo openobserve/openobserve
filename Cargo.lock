@@ -2689,6 +2689,7 @@ dependencies = [
  "rand 0.10.4",
  "regex",
  "reqwest 0.13.4",
+ "rustls",
  "ryu",
  "sea-orm",
  "serde",

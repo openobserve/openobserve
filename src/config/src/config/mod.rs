@@ -4954,6 +4954,14 @@ fn check_http_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
              and ZO_HTTP_TLS_KEY_PATH must be set."
         ));
     }
+    if !cfg.http.tls_cert_domain.is_empty()
+        && rustls::pki_types::ServerName::try_from(cfg.http.tls_cert_domain.as_str()).is_err()
+    {
+        return Err(anyhow::anyhow!(
+            "ZO_HTTP_TLS_CERT_DOMAIN must be a valid DNS name or IP address, got {}",
+            cfg.http.tls_cert_domain
+        ));
+    }
     Ok(())
 }
 
@@ -6654,6 +6662,10 @@ mod tests {
         cfg.http.tls_cert_path = "/certs/server.crt".to_string();
         cfg.http.tls_key_path = "/certs/server.key".to_string();
         assert!(check_http_config(&mut cfg).is_ok());
+        for (domain, ok) in [("node.internal", true), ("not a domain!", false)] {
+            cfg.http.tls_cert_domain = domain.to_string();
+            assert_eq!(check_http_config(&mut cfg).is_ok(), ok, "{domain}");
+        }
     }
 
     #[test]
