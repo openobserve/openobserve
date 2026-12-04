@@ -30,6 +30,14 @@ export const syntheticsMonitorsQuery = (org: string, folderId?: string) =>
     staleTime: LIVE_STALE_TIME,
   });
 
+/** One check with its config, auth and notification settings, which the list leaves out. */
+export const syntheticDetailQuery = (org: string, id: string, folderId?: string) =>
+  queryOptions({
+    queryKey: syntheticsKeys.detail(org, id),
+    queryFn: async () => (await syntheticsService.get(org, id, folderId)).data,
+    staleTime: LIVE_STALE_TIME,
+  });
+
 /** An IAM token list, so it takes the IAM tier rather than the monitors' live one. */
 export const agentTokensQuery = (org: string) =>
   queryOptions({

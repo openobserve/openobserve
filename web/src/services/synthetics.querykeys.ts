@@ -28,6 +28,7 @@ export const syntheticsKeys = {
   monitorsAll: (org: string) => orgKey(org, "synthetics", "monitors"),
   monitors: (org: string, folderId?: string) =>
     orgKey(org, "synthetics", "monitors", folderId ?? "all"),
+  detail: (org: string, id: string) => orgKey(org, "synthetics", "detail", id),
   agentTokensAll: (org: string) => orgKey(org, "synthetics", "agentTokens"),
   agentTokens: (org: string) => orgKey(org, "synthetics", "agentTokens"),
   locations: (org: string) => orgKey(org, "synthetics", "locations"),

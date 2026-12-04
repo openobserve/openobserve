@@ -86,6 +86,7 @@ import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { orgDisplayName } from "@/composables/assistant/pure";
 import { PAGE_ACTIONS_SLOT_ID } from "./pageActionsSlot";
 import { SAVE_BAR_SLOT_ID } from "./saveBarSlot";
+import terraformLogo from "@/assets/images/common/terraform.svg";
 
 export default defineComponent({
   name: "AppSettings",
@@ -119,6 +120,7 @@ export default defineComponent({
       cipherKeys: "cipher-keys",
       secrets: "secrets",
       secretStoreStatus: "secret_store_status",
+      terraformExport: "terraform_export",
       aiToolsets: "assistant",
       aiMemory: "assistant",
       license: "license",
@@ -291,6 +293,15 @@ export default defineComponent({
           icon: "business",
           to: `/settings/organization?org_identifier=${org}`,
           dataTest: "organization-settings-tab",
+          group: "General",
+        },
+        {
+          key: "terraform_export",
+          label: t("settings.terraformExport"),
+          description: t("settings.terraformExportDesc"),
+          icon: `img:${terraformLogo}`,
+          to: { name: "terraformExport", query: { org_identifier: org } },
+          dataTest: "terraform-export-tab",
           group: "General",
         },
         {

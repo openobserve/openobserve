@@ -299,6 +299,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OTooltip side="top" align="center" :content="raw('Slack')" />
           </OButton>
 
+          <OButton
+            v-if="terraformExportShown"
+            variant="ghost"
+            size="icon-toolbar"
+            class="max-md:hidden"
+            data-test="header-terraform-export"
+            :aria-label="t('terraformExport.headerButton')"
+            @click="openTerraformExport"
+          >
+            <OIcon :name="`img:${terraformLogo}`" size="sm" class="size-5!" />
+            <OTooltip side="top" align="center" :content="t('terraformExport.headerButton')" />
+          </OButton>
+
           <!-- HELP MENU: Contains links to docs, API, and about page -->
           <ODropdown side="bottom" align="end">
             <template #trigger>
@@ -539,6 +552,7 @@ import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 
 import { getImageURL } from "@/utils/zincutils";
+import terraformLogo from "@/assets/images/common/terraform.svg";
 import { featureLockedPath, menuState } from "@/utils/featureGate";
 import { useFeatureNames } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
@@ -781,6 +795,21 @@ export default defineComponent({
     );
     const showLinkedAccounts = ref(false);
 
+    // Shown wherever the Settings rail item is: a deployment can hide Settings through custom_hide_menus.
+    const terraformExportShown = computed(() => {
+      const hidden: Set<string> | string[] | undefined = props.store.state.hiddenMenus;
+      const settingsHidden = Array.isArray(hidden)
+        ? hidden.includes("settings")
+        : Boolean(hidden?.has("settings"));
+      return !focusMode.value && !settingsHidden;
+    });
+    const openTerraformExport = () => {
+      router.push({
+        name: "terraformExport",
+        query: { org_identifier: props.store.state.selectedOrganization?.identifier },
+      });
+    };
+
     // Computed property for enterprise button text based on deployment type
     const enterpriseButtonText = computed(() => {
       const isEnterprise = props.config.isEnterprise === "true";
@@ -897,6 +926,9 @@ export default defineComponent({
       aiAssistantShown,
       linkedAccountsVisible,
       showLinkedAccounts,
+      terraformExportShown,
+      openTerraformExport,
+      terraformLogo,
       openSlack,
       navigateToOpenAPI,
       navigateToDocs,

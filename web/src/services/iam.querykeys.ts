@@ -27,6 +27,8 @@ export const iamKeys = {
   groups: (org: string) => orgKey(org, "iam", "groups"),
   rolesAll: (org: string) => orgKey(org, "iam", "roles"),
   roles: (org: string) => orgKey(org, "iam", "roles"),
+  roleDetail: (org: string, role: string) => orgKey(org, "iam", "roles", "detail", role),
+  groupDetail: (org: string, group: string) => orgKey(org, "iam", "groups", "detail", group),
   resourcesAll: (org: string) => orgKey(org, "iam", "resources"),
   resources: (org: string) => orgKey(org, "iam", "resources"),
 };

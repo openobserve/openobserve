@@ -16799,6 +16799,8 @@
     "orgSubtitle": "Field names, data retention and automatic features for {org}.",
     "passwordPolicySubtitle": "Rules for native email and password accounts.",
     "cipherKeysDesc": "Encryption keys for sensitive fields",
+    "terraformExport": "Infrastructure as Code",
+    "terraformExportDesc": "Export this organization as a Terraform or OpenTofu project",
     "aiToolsetsDesc": "MCP servers and skills @:{'brand.autobot'} can use",
     "regexPatternsDesc": "Reusable regex patterns for redaction",
     "domainManagementDesc": "SSO claim parsing and sign-in restrictions by domain",
@@ -17735,6 +17737,128 @@
       "sectionDesc": "See who signs in with SSO and how, revoke the methods of users who left, and fix failed sign-ins.",
       "droppedAttempts": "{count} older attempt is not shown (limit {limit}) | {count} older attempts are not shown (limit {limit})",
       "verifiedByDns": "Verified by DNS record"
+    }
+  },
+  "terraformExport": {
+    "title": "Infrastructure as Code",
+    "subtitle": "Export {org} as a {terraform} or {opentofu} project that adopts the existing objects with no changes. Credentials become variables.",
+    "headerButton": "Export as code",
+    "download": "Download project",
+    "downloadFailed": "Could not build the zip file",
+    "downloadFile": "Download file",
+    "refresh": "Reload counts",
+    "search": "Search resource types",
+    "noMatch": "No resource types match “{query}”",
+    "selectAll": "All",
+    "selectNone": "None",
+    "selectedFooter": "No resources selected | {count} resource selected | {count} resources selected",
+    "objectCount": "No objects | {count} object | {count} objects",
+    "loadingRows": "Counting… {count} so far",
+    "preparing": "Reading {done} of {total}",
+    "skipped": "{count} could not be read and were left out",
+    "retry": "Retry",
+    "loadFailed": "Could not load: {message}",
+    "fileContents": "Contents of {file}",
+    "fileTree": "Project files",
+    "objects": {
+      "toggle": "Show the {type} objects",
+      "search": "Search objects",
+      "noMatch": "No objects match",
+      "inFolder": "Folder {folder}",
+      "dependency": "Dependency",
+      "dependencyCount": "No dependencies | +{count} dependency | +{count} dependencies",
+      "includeDependencies": "Include dependencies"
+    },
+    "steps": {
+      "label": "Export steps",
+      "select": "Select resources",
+      "selectHint": "Nothing selected | {count} type selected | {count} types selected",
+      "review": "Review files",
+      "reviewHint": "No files yet | {count} file | {count} files",
+      "run": "Run",
+      "runHint": "init, plan, apply"
+    },
+    "tabs": {
+      "files": "Files",
+      "run": "Run instructions"
+    },
+    "summary": {
+      "resources": "No resources | {count} resource | {count} resources",
+      "types": "{count} type | {count} type | {count} types",
+      "files": "{count} file | {count} file | {count} files",
+      "zip": "{size} zip",
+      "zipPending": "Sizing zip…",
+      "preparing": "Reading objects…"
+    },
+    "empty": {
+      "title": "Pick what to export",
+      "body": "Select resource types on the left. Their configuration, import blocks and data files appear here."
+    },
+    "stranded": "{reason}. Its picked objects can't be exported: retry, or remove them.",
+    "dropPicks": "Remove the picked {type}",
+    "blocked": {
+      "short": "Some picked types could not be read",
+      "title": "The project would be incomplete",
+      "body": "{types} could not be read, so their picked objects would be missing from the download. Retry them in the list on the left."
+    },
+    "loadingFiles": "Reading the selected objects…",
+    "noneAvailable": {
+      "title": "Nothing you can export",
+      "body": "Your role cannot list any of the supported resource types in this organization."
+    },
+    "run": {
+      "intro": "Unzip the project, then run these from its directory.",
+      "credentials": "Set credentials",
+      "credentialsBody": "Use a user who can read and change these objects. Each sensitive variable stands in for a secret that was not exported.",
+      "init": "Install the provider",
+      "initBody": "Downloads the {provider} provider.",
+      "plan": "Check the plan",
+      "planBody": "Expect {count} to import and nothing to add, change or destroy.",
+      "apply": "Adopt the objects",
+      "applyBody": "Writes the imports to state. The import blocks can be deleted afterwards.",
+      "review": "Alert template bodies and other free-form documents are exported as stored. Check them for keys before committing.",
+      "reviewFlagged": "{address}: {reason}"
+    },
+    "reasons": {
+      "noAccess": "No permission to list these",
+      "notLicensed": "Not included in your license",
+      "notAvailable": "Not available on this edition"
+    },
+    "areas": {
+      "alerting": "Alerting",
+      "dashboards": "Dashboards",
+      "pipelines": "Pipelines & functions",
+      "oncall": "On-call",
+      "access": "Access",
+      "data": "Data"
+    },
+    "types": {
+      "orgSettings": "Organization settings",
+      "alertCalibrationConfig": "Alert calibration config",
+      "alert": "Alerts",
+      "anomalyAlert": "Anomaly alerts",
+      "compositeAlert": "Composite alerts",
+      "alertDestination": "Alert destinations",
+      "alertTemplate": "Alert templates",
+      "folder": "Folders",
+      "dashboard": "Dashboards",
+      "function": "Functions",
+      "pipeline": "Pipelines",
+      "pipelineDestination": "Pipeline destinations",
+      "savedView": "Saved views",
+      "report": "Reports",
+      "slo": "SLOs",
+      "synthetic": "Synthetic checks",
+      "downtime": "Downtimes",
+      "regexPattern": "Regex patterns",
+      "stream": "Streams",
+      "role": "Roles",
+      "group": "Groups",
+      "oncallTeam": "On-call teams",
+      "oncallSchedule": "On-call schedules",
+      "oncallEscalationPolicy": "Escalation policies",
+      "incidentIntegration": "Incident integrations",
+      "statusPage": "Status pages"
     }
   },
   "reports": {
@@ -26669,6 +26793,7 @@
     }
   },
   "routeTitles": {
+    "terraformExport": "Infrastructure as Code",
     "onboarding": "Get started",
     "reportDetail": "Report",
     "sharedChat": "Shared chat",
