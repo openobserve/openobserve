@@ -178,7 +178,7 @@ pub const SECRET_ROUTE_GATES: &[(&str, &str, Option<GateState>)] = &[
     ),
     extensions(
         ("x-o2-mcp" = json!(if cfg!(feature = "enterprise") {
-            serde_json::json!({"enabled": true, "category": "secrets"})
+            serde_json::json!({"enabled": true, "readOnlyHint": true, "category": "secrets"})
         } else {
             serde_json::json!({"enabled": false})
         })),
@@ -468,7 +468,7 @@ pub async fn put_create_grants(
     ),
     extensions(
         ("x-o2-mcp" = json!(if cfg!(feature = "enterprise") {
-            serde_json::json!({"enabled": true, "category": "secrets"})
+            serde_json::json!({"enabled": true, "readOnlyHint": true, "category": "secrets"})
         } else {
             serde_json::json!({"enabled": false})
         })),

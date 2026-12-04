@@ -26717,7 +26717,10 @@
     "aiMonitoring": "AI-bewaking",
     "slackLink": "Slack-account koppelen",
     "slackLinkCallback": "Bezig met koppelen van Slack-account",
-    "slackConnectCallback": "Bezig met aanmelden met Slack"
+    "slackConnectCallback": "Bezig met aanmelden met Slack",
+    "mcpOAuthConsent": "Een app verbinden",
+    "mcpOAuthError": "Een app verbinden",
+    "connectedApps": "Verbonden apps"
   },
   "sqlEditor": {
     "completion": {
@@ -39794,6 +39797,143 @@
       "rotateHint": "Dit token is aangemaakt voordat agenttokens alleen voor beheerders waren. Roteer het in Agenttokens en installeer het nieuwe token op de agent.",
       "rotateBanner": "{count} agenttoken is aangemaakt voordat agenttokens alleen voor beheerders waren. Zodra geheimen zijn ingeschakeld, kunnen agents die het gebruiken geen checks uitvoeren met geheimen of alleen-schrijfreferenties. Roteer het en werk de bijbehorende agents bij. | {count} agenttokens zijn aangemaakt voordat agenttokens alleen voor beheerders waren. Zodra geheimen zijn ingeschakeld, kunnen agents die ze gebruiken geen checks uitvoeren met geheimen of alleen-schrijfreferenties. Roteer elk token en werk de bijbehorende agents bij.",
       "viewFailed": "Kan het token niet weergeven"
+    }
+  },
+  "mcpOAuth": {
+    "app": {
+      "unverifiedLocal": "Niet-geverifieerde app op deze computer",
+      "unverified": "Niet-geverifieerde app",
+      "callsItself": "noemt zichzelf {name}",
+      "callsItselfAfterDot": "· noemt zichzelf {name}"
+    },
+    "consent": {
+      "pageTitle": "Een app verbinden",
+      "wantsToConnect": "wil verbinding maken met {org}",
+      "signedInAs": "Aangemeld als {email}",
+      "accessLabel": "Toegang",
+      "accessReadLabel": "Alleen lezen",
+      "accessReadHint": "Het kan zoeken en lezen, maar niets wijzigen",
+      "accessRoleLabel": "Wat je rol toestaat",
+      "accessRoleHint": "Het kan ook wijzigingen aanbrengen die je rol toestaat in {org}",
+      "accessRoleReadOnly": "Alleen lezen (je rol)",
+      "lastsLabel": "Duurt",
+      "lasts": "Tot je het intrekt, of 90 dagen zonder gebruik",
+      "returnsToLabel": "Keert terug naar",
+      "redirectLoopback": "Stuurt het resultaat naar een app op deze computer. Plak het adres dat het opent nooit in een chat, e-mail of website.",
+      "redirectHosted": "Dit verbindt je organisatie met het {client}-account dat dit verzoek heeft gestart. Ga alleen verder als je het hier zelf hebt gestart.",
+      "sharedGrant": "Als je je op een ander apparaat opnieuw aanmeldt, wordt dat aan deze verbinding toegevoegd.",
+      "remoteMachine": "Een andere machine",
+      "remoteMachineHint": "Rond de aanmelding af op een andere computer.",
+      "remoteMachineWarning": "Kies dit alleen als je de aanmelding zelf bent gestart vanuit een SSH-sessie of Codespace. Iedereen aan wie je het adres stuurt, krijgt toegang.",
+      "remoteMachineSeen": "De vorige keer rondde deze app de aanmelding af op een andere machine. Als je in een SSH-sessie of Codespace zit, kies dan 'Een andere machine'.",
+      "allow": "Toestaan",
+      "pickOrgTitle": "Kies een organisatie",
+      "orgSearch": "Organisaties zoeken",
+      "noOrgMatch": "Geen enkele organisatie komt overeen met je zoekopdracht.",
+      "continue": "Doorgaan",
+      "framed": "Deze pagina kan niet binnen een andere site worden geopend.",
+      "loading": "Dit verzoek wordt geladen…"
+    },
+    "continue": {
+      "as": "Doorgaan als {email}",
+      "switchAccount": "Jij niet? Wissel van account",
+      "changeAccess": "Wijzigen"
+    },
+    "error": {
+      "client": "Deze app is niet geregistreerd.",
+      "redirect": "Het retourneringsadres van deze app is niet toegestaan.",
+      "request": "Dit verzoek is ongeldig. Begin opnieuw vanuit je app.",
+      "expired": "Dit verzoek is verlopen. Begin opnieuw vanuit je app.",
+      "session": "Je bent met een ander account aangemeld. Begin opnieuw vanuit je app.",
+      "notAllowedLocal": "Je organisatie heeft apps op computers van gebruikers uitgeschakeld.",
+      "notAllowedWeb": "Je organisatie heeft webapps uitgeschakeld.",
+      "notAllowedBlocked": "Deze app is geblokkeerd op deze server.",
+      "noMcpAccess": "Je hebt geen MCP-toegang in deze organisatie. Vraag een beheerder om je toegang te geven.",
+      "notAllowed": "Je kunt geen apps met deze organisatie verbinden.",
+      "accountNotAllowed": "Dit account kan geen apps verbinden. Meld je aan met je eigen account.",
+      "accessChanged": "Je toegang tot deze organisatie is onlangs gewijzigd. Probeer het over {count} minuut opnieuw. | Je toegang tot deze organisatie is onlangs gewijzigd. Probeer het over {count} minuten opnieuw.",
+      "httpsRequired": "Voor het verbinden van apps is een beveiligd (https) adres nodig.",
+      "unknown": "Er is iets misgegaan met dit verzoek. Begin opnieuw vanuit je app.",
+      "tooMany": "Te veel verzoeken. Wacht een minuut en probeer het opnieuw.",
+      "unavailable": "Apps verbinden is momenteel niet beschikbaar. Probeer het zo opnieuw.",
+      "unreadable": "De registratiegegevens van deze app konden niet worden gelezen. Begin opnieuw vanuit je app."
+    },
+    "appClass": {
+      "local": "Op een computer",
+      "web": "Webapp"
+    },
+    "access": {
+      "read": "Alleen lezen",
+      "role": "Je rol"
+    },
+    "makeReadOnly": "Alleen-lezen maken",
+    "makeReadOnlyFailed": "Kon de verbinding van {app} niet alleen-lezen maken. Probeer het opnieuw.",
+    "columns": {
+      "app": "App",
+      "type": "Type",
+      "connected": "Verbonden",
+      "lastUsed": "Laatst gebruikt",
+      "access": "Toegang",
+      "person": "Persoon"
+    },
+    "never": "Nooit",
+    "revoke": "Intrekken",
+    "tryAgain": "Opnieuw proberen",
+    "switchAccount": "Van account wisselen",
+    "loadMore": "Meer laden",
+    "loadFailed": "Kon verbonden apps niet laden.",
+    "revokeFailed": "Kon de verbinding van {app} niet intrekken. Probeer het opnieuw.",
+    "revokeAll": "Alle verbindingen intrekken",
+    "revokeAllOk": "Alles intrekken",
+    "revokeAllConfirm": "Alle MCP-verbindingen in {org} intrekken? Mensen verbinden hun apps opnieuw om ze te blijven gebruiken. Dit geldt in elke regio.",
+    "revokeAllHint": "Beëindigt alle MCP-verbindingen in {org}, in elke regio.",
+    "revokeAllFailed": "Kon de verbindingen niet intrekken. Probeer het opnieuw.",
+    "myApps": {
+      "menuItem": "Verbonden apps",
+      "title": "Verbonden apps",
+      "subtitle": "Apps die je met {org} hebt verbonden",
+      "emptyTitle": "Geen verbonden apps",
+      "emptyDetail": "Apps die je via MCP met {org} verbindt, verschijnen hier.",
+      "confirmTitle": "Verbinding intrekken",
+      "confirmMessage": "Verbinding van {app} met {org} intrekken? De app werkt niet meer totdat je deze opnieuw verbindt.",
+      "alreadyGone": "Die verbinding is al verdwenen. Ze is ingetrokken of verlopen.",
+      "notHere": "Deze verbinding is niet in {org}. Wissel in de bovenbalk van organisatie om haar te vinden, of ze was al ingetrokken.",
+      "lookupFailed": "Kon de verbinding niet opzoeken op basis van je e-mailadres."
+    },
+    "regionNote": "Toont verbindingen die in {region} zijn gemaakt. Verbindingen die in {others} zijn gemaakt, worden daar vermeld.",
+    "otherRegions": "{count} andere regio's",
+    "otherRegionsLabel": "Andere regio's",
+    "admin": {
+      "tabSetup": "Instellen",
+      "tabConnected": "Verbonden apps",
+      "tabPolicy": "Beleid",
+      "search": "Zoek personen of apps",
+      "connections": "{count} verbinding | {count} verbindingen",
+      "showMore": "Toon er nog {count}",
+      "rowRevokePerson": "Alle verbindingen van {person} intrekken",
+      "confirmOneTitle": "Verbinding intrekken",
+      "confirmOne": "Verbinding van {app} voor {person} intrekken?",
+      "confirmPerson": "Elke MCP-verbinding die {person} in {org} heeft gemaakt intrekken? Dit geldt in elke regio.",
+      "revokePersonFailed": "Kan de verbindingen van {person} niet intrekken. Probeer het opnieuw.",
+      "showingFirst": "Eerste {count} verbindingen worden weergegeven",
+      "emptyTitle": "Nog geen gekoppelde apps",
+      "emptyDetail": "Wanneer mensen een MCP-app aan {org} koppelen, verschijnt die hier.",
+      "forbiddenTitle": "Je hebt geen toegang",
+      "forbiddenDetail": "Vraag een beheerder van {org} om toegang tot de MCP-verbindingen."
+    },
+    "policy": {
+      "mcpAccess": "MCP-toegang",
+      "mcpAccessOff": "Uit: elke MCP-verbinding en elk toegangstoken in deze organisatie stopt.",
+      "mcpAccessIsOff": "MCP is uitgeschakeld voor deze organisatie.",
+      "localApps": "Apps op de computers van gebruikers",
+      "localAppsOff": "Uit: apps die op de computers van gebruikers draaien, zoals coding agents, kunnen geen verbinding maken.",
+      "localAppsIsOff": "Apps op de computers van gebruikers zijn uitgeschakeld voor deze organisatie.",
+      "webApps": "Webapps",
+      "webAppsOff": "Uit: gehoste apps kunnen geen verbinding maken.",
+      "webAppsIsOff": "Webapps zijn uitgeschakeld voor deze organisatie.",
+      "offTail": "Bestaande verbindingen komen terug als je dit weer inschakelt. Gebruik Alle verbindingen intrekken om ze te beëindigen.",
+      "toggleOnFailed": "Kan {switch} niet inschakelen. Probeer het opnieuw.",
+      "toggleOffFailed": "Kan {switch} niet uitschakelen. Probeer het opnieuw."
     }
   }
 }

@@ -252,6 +252,14 @@ pub async fn verify_dex_token(
     }
 }
 
+/// Whether Dex issued `token` to O2's own client: the audience and authorized-party checks every
+/// `Request` Bearer passes.
+#[cfg(feature = "enterprise")]
+pub async fn issued_to_o2(token: &str, exchange_connector: &str) -> bool {
+    let purpose = TokenPurpose::Request { exchange_connector };
+    verify_dex_token(token, purpose, false).await.is_ok()
+}
+
 #[cfg(feature = "enterprise")]
 pub async fn get_user_name_from_token(auth_str: &str) -> Option<String> {
     let exchange_connector = &o2_dex::config::get_config().token_exchange_connector_id;

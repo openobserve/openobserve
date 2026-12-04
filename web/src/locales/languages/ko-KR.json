@@ -26717,7 +26717,10 @@
     "aiMonitoring": "AI 모니터링",
     "slackLink": "Slack 계정 연결",
     "slackLinkCallback": "Slack 계정 연결 중",
-    "slackConnectCallback": "Slack으로 로그인 중"
+    "slackConnectCallback": "Slack으로 로그인 중",
+    "mcpOAuthConsent": "앱 연결하기",
+    "mcpOAuthError": "앱 연결하기",
+    "connectedApps": "연결된 앱"
   },
   "sqlEditor": {
     "completion": {
@@ -39794,6 +39797,143 @@
       "rotateHint": "이 토큰은 에이전트 토큰이 관리자 전용이 되기 전에 생성되었습니다. 에이전트 토큰에서 교체하고 새 토큰을 에이전트에 설치하세요.",
       "rotateBanner": "{count}개의 에이전트 토큰이 에이전트 토큰이 관리자 전용이 되기 전에 생성되었습니다. 시크릿이 켜지면 이를 사용하는 에이전트는 시크릿이나 쓰기 전용 자격 증명을 사용하는 체크를 실행할 수 없습니다. 토큰을 교체하고 해당 에이전트를 업데이트하세요. | {count}개의 에이전트 토큰이 에이전트 토큰이 관리자 전용이 되기 전에 생성되었습니다. 시크릿이 켜지면 이를 사용하는 에이전트는 시크릿이나 쓰기 전용 자격 증명을 사용하는 체크를 실행할 수 없습니다. 토큰을 교체하고 해당 에이전트를 업데이트하세요.",
       "viewFailed": "토큰을 표시할 수 없습니다"
+    }
+  },
+  "mcpOAuth": {
+    "app": {
+      "unverifiedLocal": "이 컴퓨터의 미확인 앱",
+      "unverified": "미확인 앱",
+      "callsItself": "스스로를 {name}(이)라고 표시",
+      "callsItselfAfterDot": "· 스스로를 {name}(이)라고 표시"
+    },
+    "consent": {
+      "pageTitle": "앱 연결하기",
+      "wantsToConnect": "{org}에 연결하려고 합니다",
+      "signedInAs": "{email}(으)로 로그인됨",
+      "accessLabel": "액세스",
+      "accessReadLabel": "읽기 전용",
+      "accessReadHint": "검색 및 읽기만 가능하며, 어떤 것도 변경할 수 없습니다",
+      "accessRoleLabel": "내 역할이 허용하는 범위",
+      "accessRoleHint": "{org}에서 내 역할이 허용하는 변경 작업도 수행할 수 있습니다",
+      "accessRoleReadOnly": "읽기 전용(내 역할)",
+      "lastsLabel": "유지 기간",
+      "lasts": "해지할 때까지, 또는 90일 동안 사용하지 않을 때까지",
+      "returnsToLabel": "반환 위치",
+      "redirectLoopback": "결과를 이 컴퓨터의 앱으로 전송합니다. 앱이 여는 주소를 채팅, 이메일 또는 웹사이트에 붙여넣지 마세요.",
+      "redirectHosted": "이 작업은 이 요청을 시작한 {client} 계정에 조직을 연결합니다. 여기에서 직접 시작한 경우에만 계속하세요.",
+      "sharedGrant": "다른 기기에서 다시 로그인하면 이 연결에 추가됩니다.",
+      "remoteMachine": "다른 컴퓨터",
+      "remoteMachineHint": "다른 컴퓨터에서 로그인을 완료하세요.",
+      "remoteMachineWarning": "SSH 세션이나 Codespace에서 직접 로그인을 시작한 경우에만 선택하세요. 주소를 받은 사람은 누구나 액세스할 수 있습니다.",
+      "remoteMachineSeen": "지난번에는 이 앱이 다른 컴퓨터에서 로그인을 완료했습니다. SSH 세션이나 Codespace에 있다면 '다른 컴퓨터'를 선택하세요.",
+      "allow": "허용",
+      "pickOrgTitle": "조직 선택",
+      "orgSearch": "조직 검색",
+      "noOrgMatch": "검색과 일치하는 조직이 없습니다.",
+      "continue": "계속",
+      "framed": "이 페이지는 다른 사이트 안에서 열 수 없습니다.",
+      "loading": "이 요청을 불러오는 중…"
+    },
+    "continue": {
+      "as": "{email} 계정으로 계속",
+      "switchAccount": "본인이 아닌가요? 계정 전환",
+      "changeAccess": "변경"
+    },
+    "error": {
+      "client": "이 앱은 등록되지 않았습니다.",
+      "redirect": "이 앱의 반환 주소가 허용되지 않습니다.",
+      "request": "이 요청은 유효하지 않습니다. 앱에서 다시 시작하세요.",
+      "expired": "이 요청이 만료되었습니다. 앱에서 다시 시작하세요.",
+      "session": "다른 계정으로 로그인했습니다. 앱에서 다시 시작하세요.",
+      "notAllowedLocal": "조직에서 사용자 컴퓨터의 앱을 비활성화했습니다.",
+      "notAllowedWeb": "조직에서 웹 앱을 비활성화했습니다.",
+      "notAllowedBlocked": "이 서버에서 이 앱이 차단되었습니다.",
+      "noMcpAccess": "이 조직에서 MCP 액세스 권한이 없습니다. 관리자에게 액세스 권한을 요청하세요.",
+      "notAllowed": "이 조직에는 앱을 연결할 수 없습니다.",
+      "accountNotAllowed": "이 계정으로는 앱을 연결할 수 없습니다. 본인 계정으로 로그인하세요.",
+      "accessChanged": "최근 이 조직에 대한 액세스 권한이 변경되었습니다. {count}분 후에 다시 시도하세요. | 최근 이 조직에 대한 액세스 권한이 변경되었습니다. {count}분 후에 다시 시도하세요.",
+      "httpsRequired": "앱 연결에는 보안(https) 주소가 필요합니다.",
+      "unknown": "이 요청에 문제가 발생했습니다. 앱에서 다시 시작하세요.",
+      "tooMany": "요청이 너무 많습니다. 1분 후 다시 시도하세요.",
+      "unavailable": "지금은 앱 연결을 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
+      "unreadable": "이 앱의 등록 정보를 읽을 수 없습니다. 앱에서 다시 시작하세요."
+    },
+    "appClass": {
+      "local": "컴퓨터",
+      "web": "웹 앱"
+    },
+    "access": {
+      "read": "읽기 전용",
+      "role": "내 역할"
+    },
+    "makeReadOnly": "읽기 전용으로 설정",
+    "makeReadOnlyFailed": "{app} 연결을 읽기 전용으로 설정하지 못했습니다. 다시 시도하세요.",
+    "columns": {
+      "app": "앱",
+      "type": "유형",
+      "connected": "연결됨",
+      "lastUsed": "마지막 사용",
+      "access": "액세스",
+      "person": "사용자"
+    },
+    "never": "사용한 적 없음",
+    "revoke": "해지",
+    "tryAgain": "다시 시도",
+    "switchAccount": "계정 전환",
+    "loadMore": "더 보기",
+    "loadFailed": "연결된 앱을 불러오지 못했습니다.",
+    "revokeFailed": "{app} 연결을 해지하지 못했습니다. 다시 시도하세요.",
+    "revokeAll": "모든 연결 해지",
+    "revokeAllOk": "모두 해지",
+    "revokeAllConfirm": "{org}의 모든 MCP 연결을 해지할까요? 계속 사용하려면 사용자가 앱을 다시 연결해야 합니다. 모든 지역에 적용됩니다.",
+    "revokeAllHint": "모든 지역에서 {org}의 모든 MCP 연결을 종료합니다.",
+    "revokeAllFailed": "연결을 해지하지 못했습니다. 다시 시도하세요.",
+    "myApps": {
+      "menuItem": "연결된 앱",
+      "title": "연결된 앱",
+      "subtitle": "{org}에 연결한 앱",
+      "emptyTitle": "연결된 앱 없음",
+      "emptyDetail": "MCP를 통해 {org}에 연결한 앱이 여기에 표시됩니다.",
+      "confirmTitle": "연결 해지",
+      "confirmMessage": "{org}에 대한 {app} 연결을 해지할까요? 다시 연결할 때까지 앱이 작동하지 않습니다.",
+      "alreadyGone": "해당 연결은 이미 없습니다. 해지되었거나 만료되었습니다.",
+      "notHere": "이 연결은 {org}에 없습니다. 헤더에서 조직을 전환해 찾아보거나, 이미 해지되었을 수 있습니다.",
+      "lookupFailed": "이메일로 연결을 조회하지 못했습니다."
+    },
+    "regionNote": "{region}에서 만든 연결을 표시하고 있습니다. {others}에서 만든 연결은 해당 지역에 표시됩니다.",
+    "otherRegions": "기타 지역 {count}개",
+    "otherRegionsLabel": "기타 지역",
+    "admin": {
+      "tabSetup": "설정",
+      "tabConnected": "연결된 앱",
+      "tabPolicy": "정책",
+      "search": "사용자 또는 앱 검색",
+      "connections": "{count}개 연결 | {count}개 연결",
+      "showMore": "{count}개 더 보기",
+      "rowRevokePerson": "{person}님의 모든 연결 해지",
+      "confirmOneTitle": "연결 해지",
+      "confirmOne": "{person}님의 {app} 연결을 해지할까요?",
+      "confirmPerson": "{person}님이 {org}에서 만든 모든 MCP 연결을 해지할까요? 모든 지역에 적용됩니다.",
+      "revokePersonFailed": "{person}님의 연결을 취소하지 못했습니다. 다시 시도하세요.",
+      "showingFirst": "처음 {count}개의 연결을 표시합니다",
+      "emptyTitle": "아직 연결된 앱이 없습니다",
+      "emptyDetail": "사용자가 MCP 앱을 {org}에 연결하면 여기에 표시됩니다.",
+      "forbiddenTitle": "액세스 권한이 없습니다",
+      "forbiddenDetail": "{org}의 관리자에게 MCP 연결 액세스 권한을 요청하세요."
+    },
+    "policy": {
+      "mcpAccess": "MCP 액세스",
+      "mcpAccessOff": "꺼짐: 이 조직의 모든 MCP 연결과 액세스 토큰이 중지됩니다.",
+      "mcpAccessIsOff": "이 조직에서는 MCP가 꺼져 있습니다.",
+      "localApps": "사용자 컴퓨터의 앱",
+      "localAppsOff": "꺼짐: 코딩 에이전트처럼 사용자 컴퓨터에서 실행되는 앱은 연결할 수 없습니다.",
+      "localAppsIsOff": "이 조직에서는 사용자 컴퓨터의 앱이 꺼져 있습니다.",
+      "webApps": "웹 앱",
+      "webAppsOff": "꺼짐: 호스팅된 앱은 연결할 수 없습니다.",
+      "webAppsIsOff": "이 조직에서는 웹 앱이 꺼져 있습니다.",
+      "offTail": "다시 켜면 기존 연결이 복원됩니다. 연결을 종료하려면 '모든 연결 취소'를 사용하세요.",
+      "toggleOnFailed": "{switch}을(를) 켜지 못했습니다. 다시 시도하세요.",
+      "toggleOffFailed": "{switch}을(를) 끄지 못했습니다. 다시 시도하세요."
     }
   }
 }

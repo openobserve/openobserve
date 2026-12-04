@@ -80,7 +80,7 @@ use crate::{
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "List recent LLM users from a trace stream: user_id, event count, token usage, cost.", "category": "traces"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List recent LLM users from a trace stream: user_id, event count, token usage, cost.", "category": "traces"})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]

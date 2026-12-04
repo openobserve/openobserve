@@ -113,6 +113,8 @@ config::any_of_schema!(SaveUserAnswer, SaveUserVariants);
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all users",
             "category": "users",
             "summary_fields": ["email", "role", "first_name", "last_name"]
@@ -193,7 +195,7 @@ pub async fn list(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get a user's details and lockout state", "category": "users"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get a user's details and lockout state", "category": "users"}))
     )
 )]
 pub async fn get(

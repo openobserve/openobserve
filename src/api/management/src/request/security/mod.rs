@@ -580,7 +580,7 @@ pub async fn get_security_access(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn list_ocsf_packs() -> Json<OcsfPacksResponse> {
