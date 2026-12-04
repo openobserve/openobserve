@@ -99,44 +99,6 @@ pub async fn search_partition_mode(
     Ok(res)
 }
 
-/// A search job's run: up to `req.query.size` rows from `req.query.from`, folded into one page.
-pub async fn search_job_mode(
-    trace_id: &str,
-    org_id: &str,
-    user_id: &str,
-    mut req: Request,
-    stream_type: StreamType,
-) -> Result<Response, infra::errors::Error> {
-    let sql = crate::sql::Sql::new(
-        &req.query.clone().try_into()?,
-        org_id,
-        stream_type,
-        req.search_type,
-    )
-    .await?;
-    let req_order_by = sql.order_by.first().map(|v| v.1).unwrap_or_default();
-    // the pipeline stops at `size` rows, so a smaller SQL LIMIT must stop it first
-    if sql.limit > 0 {
-        req.query.size = req.query.size.min(sql.limit);
-    }
-    req.query.streaming_slice_only = true;
-    let stream_names = config::meta::sql::resolve_stream_names(&req.query.sql)
-        .map_err(|e| infra::errors::Error::Message(e.to_string()))?;
-    search_stream_collect(
-        org_id,
-        user_id,
-        trace_id,
-        req,
-        stream_type,
-        stream_names,
-        req_order_by,
-        None,
-        tracing::Span::current(),
-        false,
-    )
-    .await
-}
-
 #[allow(clippy::too_many_arguments)]
 async fn search_stream_collect(
     org_id: &str,
