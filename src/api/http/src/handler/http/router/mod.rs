@@ -31,7 +31,9 @@ use std::time::Duration;
 
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, FromRequestParts, MatchedPath, Path, RawPathParams, Request},
+    extract::{
+        DefaultBodyLimit, FromRequestParts, MatchedPath, Path, RawPathParams, Request, State,
+    },
     http::{Method, StatusCode, Uri, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
@@ -125,8 +127,9 @@ const SECRETS_STREAM_SUFFIXES: [&str; 5] =
     ["_multi", "_json", "_around", "_values", "traces/values/dag"];
 const SECRETS_SEARCH_SUFFIXES: [&str; 2] = ["_around_multi", "traces/values/details"];
 
+/// A rerouted request's original extensions, restored under the inner router's params and route.
 #[derive(Clone)]
-struct StreamAliasExtensions(axum::http::Extensions);
+struct ReroutedExtensions(axum::http::Extensions);
 
 /// Create CORS layer for axum
 pub fn cors_layer() -> CorsLayer {
@@ -1876,13 +1879,13 @@ fn sso_routes(router: Router) -> Router {
 fn with_secrets_stream_aliases(mut router: Router, suffixes: &[&str]) -> Router {
     let target = router
         .clone()
-        .route_layer(middleware::from_fn(restore_stream_alias_extensions));
+        .route_layer(middleware::from_fn(restore_rerouted_extensions));
     let service = tower::service_fn(move |mut request: Request| {
         // Rerouting must replace the outer org capture, or tuple Path extractors see it twice.
         let extensions = std::mem::take(request.extensions_mut());
         request
             .extensions_mut()
-            .insert(StreamAliasExtensions(extensions));
+            .insert(ReroutedExtensions(extensions));
         tower::ServiceExt::oneshot(target.clone(), request)
     });
     for suffix in suffixes {
@@ -1892,9 +1895,9 @@ fn with_secrets_stream_aliases(mut router: Router, suffixes: &[&str]) -> Router 
     router
 }
 
-async fn restore_stream_alias_extensions(mut request: Request, next: Next) -> Response {
-    if let Some(StreamAliasExtensions(mut extensions)) =
-        request.extensions_mut().remove::<StreamAliasExtensions>()
+async fn restore_rerouted_extensions(mut request: Request, next: Next) -> Response {
+    if let Some(ReroutedExtensions(mut extensions)) =
+        request.extensions_mut().remove::<ReroutedExtensions>()
     {
         if extensions.get::<axum::extract::OriginalUri>().is_some() {
             request
@@ -2370,8 +2373,7 @@ fn service_route_table() -> Router {
         .route("/{org_id}/service_accounts/bulk", delete(service_accounts::delete_bulk))
         .route("/{org_id}/service_accounts/{email_id}", put(service_accounts::update).delete(service_accounts::delete))
 
-        // MCP
-        .route("/{org_id}/mcp", get(mcp::handle_mcp_get).post(mcp::handle_mcp_post).delete(mcp::handle_mcp_delete))
+        .merge(mcp_routes())
 
         // sourcemaps
         .route("/{org_id}/sourcemaps",get(sourcemaps::list).post(sourcemaps::upload_maps).delete(sourcemaps::delete))
@@ -3157,6 +3159,16 @@ fn with_service_layers(router: Router) -> Router {
         }))
 }
 
+/// Mounted on router nodes as well, so MCP's loopback tool calls go through the router's routing.
+fn mcp_routes() -> Router {
+    Router::new().route(
+        "/{org_id}/mcp",
+        get(mcp::handle_mcp_get)
+            .post(mcp::handle_mcp_post)
+            .delete(mcp::handle_mcp_delete),
+    )
+}
+
 /// The assistant's toolset and memory routes.
 #[cfg(feature = "enterprise")]
 #[rustfmt::skip]
@@ -3922,33 +3934,7 @@ pub fn create_app_router(ui_routes: fn(&str) -> Router) -> Router {
     let cfg = get_config();
 
     let mut app = if config::cluster::LOCAL_NODE.is_router() {
-        // Router node: use proxy routes that dispatch to backend nodes
-        // All routes under base_uri will be proxied to backend nodes
-
-        let mut router_routes = Router::new();
-        router_routes = router_routes
-            .merge(crate::router::http::create_router_routes())
-            .nest("/config", config_routes())
-            .merge(proxy_routes(true));
-
-        // Add rate limiting middleware for router nodes (enterprise feature)
-        #[cfg(feature = "enterprise")]
-        {
-            router_routes = router_routes.layer(
-                o2_ratelimit::middleware::RateLimitLayer::new_with_extractor(Some(
-                    crate::router::ratelimit::resource_extractor::default_extractor,
-                )),
-            );
-        }
-
-        // basic_routes are at root level (not under base_uri)
-        Router::new()
-            .merge(basic_routes())
-            // Exactly one shape may claim the collector path: merging a proxy
-            // route and a local route onto it gives axum two fallbacks and
-            // panics at startup.
-            .merge(crate::router::http::create_splunk_collector_proxy_routes())
-            .merge(router_routes)
+        router_node_routes()
     } else {
         local_routes()
     };
@@ -4020,6 +4006,58 @@ pub fn create_app_router(ui_routes: fn(&str) -> Router) -> Router {
         ));
     }
     outer
+}
+
+/// Every route of a router node, without the UI: MCP runs here, other API calls are dispatched.
+fn router_node_routes() -> Router {
+    let local_mcp = Router::new().nest("/api", with_service_layers(mcp_routes()));
+    let router_routes = Router::new()
+        .merge(serving_mcp_locally(
+            crate::router::http::create_router_routes(),
+            local_mcp,
+        ))
+        .nest("/config", config_routes())
+        .merge(proxy_routes(true));
+    #[cfg(feature = "enterprise")]
+    let router_routes = router_routes.layer(
+        o2_ratelimit::middleware::RateLimitLayer::new_with_extractor(Some(
+            crate::router::ratelimit::resource_extractor::default_extractor,
+        )),
+    );
+
+    // basic_routes are at root level (not under base_uri)
+    Router::new()
+        .merge(basic_routes())
+        // Only one shape may claim the collector path: a proxy and a local route on it give axum
+        // two fallbacks, which panics at startup.
+        .merge(crate::router::http::create_splunk_collector_proxy_routes())
+        .merge(router_routes)
+}
+
+/// `dispatch_routes`, except that `local_mcp` serves `/api/{org}/mcp`, which axum cannot route
+/// beside their `/api/{*path}`.
+fn serving_mcp_locally(dispatch_routes: Router, local_mcp: Router) -> Router {
+    let local_mcp = local_mcp.route_layer(middleware::from_fn(restore_rerouted_extensions));
+    dispatch_routes.route_layer(middleware::from_fn_with_state(local_mcp, serve_mcp_locally))
+}
+
+async fn serve_mcp_locally(
+    State(local_mcp): State<Router>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let segments: Vec<&str> = request.uri().path().split('/').collect();
+    if !matches!(segments.as_slice(), ["", "api", org, "mcp"] if !org.is_empty()) {
+        return next.run(request).await;
+    }
+    // Moved aside so the dispatch route's params and template do not stack under the MCP route's.
+    let extensions = std::mem::take(request.extensions_mut());
+    request
+        .extensions_mut()
+        .insert(ReroutedExtensions(extensions));
+    tower::ServiceExt::oneshot(local_mcp, request)
+        .await
+        .unwrap_or_else(|never| match never {})
 }
 
 /// Every route a non-router node serves itself, without the UI.
@@ -6823,6 +6861,81 @@ mod tests {
                 v.contains("/.well-known/oauth-protected-resource/api/default/mcp"),
                 "unexpected challenge: {v}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_router_node_serves_mcp_itself_and_dispatches_other_api_calls() {
+        let app = router_node_routes();
+        for (method, uri, served_locally) in [
+            (Method::POST, "/api/default/mcp", true),
+            (Method::GET, "/api/default/mcp", true),
+            (Method::DELETE, "/api/default/mcp", true),
+            (Method::POST, "/api/default/_search", false),
+            (Method::GET, "/api/default/streams", false),
+        ] {
+            let req = Request::builder()
+                .method(method.clone())
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(req).await.unwrap();
+            // Only `with_service_layers` stamps `x-api-node`; `dispatch` answers 503 with no nodes,
+            // or 502 when other tests have cached nodes that do not listen.
+            let stamped = response.headers().contains_key("x-api-node");
+            assert_eq!(stamped, served_locally, "{method} {uri}");
+            let status = response.status();
+            if served_locally {
+                assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}");
+            } else {
+                assert!(
+                    matches!(
+                        status,
+                        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE
+                    ),
+                    "{method} {uri}: {status}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rerouted_mcp_call_sees_only_its_own_params_and_route_and_keeps_the_rest() {
+        #[derive(Clone)]
+        struct Outer;
+        let probe = |Path(org): Path<String>,
+                     route: MatchedPath,
+                     outer: Option<axum::Extension<Outer>>,
+                     original: axum::extract::OriginalUri| async move {
+            format!(
+                "{org} {} {} {}",
+                route.as_str(),
+                outer.is_some(),
+                original.0.path()
+            )
+        };
+        let dispatch_routes = Router::new().route("/api/{*path}", any(|| async { "dispatch" }));
+        let local_mcp =
+            Router::new().nest("/api", Router::new().route("/{org_id}/mcp", any(probe)));
+        let app = Router::new()
+            .nest("/base", serving_mcp_locally(dispatch_routes, local_mcp))
+            .layer(axum::Extension(Outer));
+        for (uri, want) in [
+            (
+                "/base/api/acme/mcp",
+                "acme /api/{org_id}/mcp true /base/api/acme/mcp",
+            ),
+            ("/base/api/acme/_search", "dispatch"),
+            ("/base/api/acme/mcp/", "dispatch"),
+            ("/base/api/acme/streams/mcp", "dispatch"),
+            ("/base/api/mcp", "dispatch"),
+        ] {
+            let req = Request::builder().uri(uri).body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(req).await.unwrap();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&body), want, "{uri}");
         }
     }
 
