@@ -272,6 +272,38 @@ describe("AssistantContextTray", () => {
     field.remove();
   });
 
+  it("opens a mentioned dashboard's own page from its card, in its folder", async () => {
+    const { store, sid } = await setup();
+    store.addChip(sid, {
+      id: "m1",
+      kind: "panel",
+      label: raw("Checkout health"),
+      ref: { type: "dashboard", id: "d1", org: "default", folder: "f9" },
+      sizeBytes: 8,
+      provenance: "mention",
+      sent: "whitelist",
+      tokenAt: 3,
+    });
+    store.setDraft(sid, { text: "on @Checkout health now" });
+    const anchor = document.createElement("span");
+    document.body.appendChild(anchor);
+    composerUi(sid).tokenCard = { chipId: "m1", anchor };
+    await flushPromises();
+    const dispatch = vi.spyOn(store, "dispatch").mockResolvedValue({ ok: true });
+    const open = document.querySelector<HTMLElement>('[data-test="assistant-chip-open-source"]');
+    expect(open?.textContent?.trim()).toBe("Open dashboard");
+    open?.click();
+    await flushPromises();
+    const action = dispatch.mock.calls[0]?.[1] as {
+      kind: string;
+      target: { query?: Record<string, string> };
+    };
+    expect(action.kind).toBe("navigate");
+    expect(action.target.query).toMatchObject({ dashboard: "d1", folder: "f9" });
+    expect(composerUi(sid).tokenCard).toBeNull();
+    anchor.remove();
+  });
+
   it("carries images as chips, removed like any other (U1)", async () => {
     const { store, sid, labels, wrapper } = await setup();
     store.addImage(sid, { data: "aGk=", mimeType: "image/png", filename: "shot.png", size: 2 });

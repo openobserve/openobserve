@@ -84,6 +84,7 @@ import {
 } from "@/components/ai-assistant/composer/composerUi";
 import { explorerLabel } from "@/components/ai-assistant/evidence/evidenceText";
 import {
+  approvalTargetRoute,
   byteSize,
   useAssistantContext,
   useAssistantStore,
@@ -291,8 +292,31 @@ function incidentRouteOf(chip: ContextChip) {
 function openLabelOf(chip: ContextChip): I18nText | null {
   if (incidentRouteOf(chip)) return t("assistant.rca.runAnalysis");
   const query = openQueryOf(chip);
-  if (!query) return null;
-  return t("assistant.context.openSource", { page: explorerLabel(explorerOf(query), t) });
+  if (query)
+    return t("assistant.context.openSource", { page: explorerLabel(explorerOf(query), t) });
+  const object = objectOf(chip);
+  return object ? t(`assistant.link.openUnnamed.${object.type}`) : null;
+}
+
+// A mentioned dashboard or alert opens its own page, as an answer's link to it does.
+function objectOf(
+  chip: ContextChip,
+): {
+  type: "dashboard" | "alert";
+  route: NonNullable<ReturnType<typeof approvalTargetRoute>>;
+} | null {
+  const org = props.sid ? store.state.sessions[props.sid]?.org : null;
+  const id = chip.ref?.id;
+  const type =
+    chip.kind === "alert" ? "alert" : chip.ref?.type === "dashboard" ? "dashboard" : null;
+  if (!org || !id || !type) return null;
+  const route = approvalTargetRoute(org, {
+    type,
+    id,
+    name: String(chip.label),
+    folder: chip.ref?.folder,
+  });
+  return route ? { type, route } : null;
 }
 
 // Through the explorer applier, so a docked container opens a new tab and nothing runs.
@@ -301,6 +325,13 @@ async function openSource(chip: ContextChip): Promise<void> {
   if (incident) return runAnalysis(chip, incident);
   const query = openQueryOf(chip);
   const sid = props.sid;
+  const object = query ? null : objectOf(chip);
+  if (sid && object) {
+    openId.value = null;
+    closeTokenCard();
+    void store.dispatch(sid, { kind: "navigate", target: object.route, label: chip.label });
+    return;
+  }
   if (!sid || !query) return;
   openId.value = null;
   const result = await store.dispatch(sid, {
