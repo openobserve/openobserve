@@ -15,10 +15,50 @@
 
 //! TLS configuration and certificate utilities.
 
-use std::io::BufReader;
+use std::{io::BufReader, sync::Arc};
 
 use itertools::Itertools;
-use rustls::pki_types::{CertificateDer, pem::PemObject};
+use rustls::{
+    crypto::{CryptoProvider, aws_lc_rs},
+    pki_types::{CertificateDer, pem::PemObject},
+};
+
+/// Builds the aws-lc-rs provider; `post_quantum = false` drops the hybrid group.
+pub fn crypto_provider(post_quantum: bool) -> Arc<CryptoProvider> {
+    let mut provider = aws_lc_rs::default_provider();
+    if !post_quantum {
+        provider.kx_groups = vec![
+            aws_lc_rs::kx_group::X25519,
+            aws_lc_rs::kx_group::SECP256R1,
+            aws_lc_rs::kx_group::SECP384R1,
+        ];
+    }
+    Arc::new(provider)
+}
+
+/// True when the provider offers the same key exchange groups, in order, as `post_quantum` mode.
+pub fn kx_matches(provider: &CryptoProvider, post_quantum: bool) -> bool {
+    let want = crypto_provider(post_quantum);
+    provider.kx_groups.len() == want.kx_groups.len()
+        && provider
+            .kx_groups
+            .iter()
+            .zip(want.kx_groups.iter())
+            .all(|(a, b)| a.name() == b.name())
+}
+
+/// Installs the process default; an already installed provider must offer the same groups.
+pub fn install_default_provider(post_quantum: bool) -> anyhow::Result<()> {
+    if CryptoProvider::install_default(crypto_provider(post_quantum).as_ref().clone()).is_ok() {
+        return Ok(());
+    }
+    match CryptoProvider::get_default() {
+        Some(installed) if kx_matches(installed, post_quantum) => Ok(()),
+        _ => Err(anyhow::anyhow!(
+            "a different TLS crypto provider is already installed"
+        )),
+    }
+}
 
 pub fn client_tls_config() -> Result<rustls::ClientConfig, anyhow::Error> {
     let cfg = config::get_config();
@@ -80,4 +120,71 @@ pub fn reqwest_client_tls_config() -> Result<reqwest::Client, anyhow::Error> {
     }
 
     Ok(client_builder.build()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use rustls::{ClientConnection, NamedGroup, ServerConnection, pki_types::PrivateKeyDer};
+
+    use super::*;
+
+    fn pump(from: &mut rustls::Connection, to: &mut rustls::Connection) {
+        let mut buf = Vec::new();
+        while from.wants_write() {
+            from.write_tls(&mut buf).unwrap();
+        }
+        let mut rd = &buf[..];
+        while !rd.is_empty() {
+            to.read_tls(&mut rd).unwrap();
+            to.process_new_packets().unwrap();
+        }
+    }
+
+    #[test]
+    fn negotiated_group_follows_mode() {
+        for (mode, expected) in [
+            (true, NamedGroup::X25519MLKEM768),
+            (false, NamedGroup::X25519),
+        ] {
+            let provider = crypto_provider(mode);
+            let key = rcgen::generate_simple_self_signed(["localhost".to_string()]).unwrap();
+            let cert = key.cert.der().clone();
+            let der = PrivateKeyDer::try_from(key.signing_key.serialize_der()).unwrap();
+            let server_cfg = rustls::ServerConfig::builder_with_provider(provider.clone())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![cert.clone()], der)
+                .unwrap();
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add(cert).unwrap();
+            let client_cfg = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            let mut client: rustls::Connection =
+                ClientConnection::new(Arc::new(client_cfg), "localhost".try_into().unwrap())
+                    .unwrap()
+                    .into();
+            let mut server: rustls::Connection =
+                ServerConnection::new(Arc::new(server_cfg)).unwrap().into();
+            while client.is_handshaking() || server.is_handshaking() {
+                pump(&mut client, &mut server);
+                pump(&mut server, &mut client);
+            }
+            let group = match &client {
+                rustls::Connection::Client(c) => c.negotiated_key_exchange_group(),
+                _ => unreachable!(),
+            };
+            assert_eq!(group.unwrap().name(), expected, "post_quantum={mode}");
+        }
+    }
+
+    #[test]
+    fn kx_matches_detects_mode() {
+        for (a, b) in [(true, true), (true, false), (false, true), (false, false)] {
+            assert_eq!(kx_matches(&crypto_provider(a), b), a == b);
+        }
+    }
 }

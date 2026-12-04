@@ -17,3 +17,6 @@ reqwest.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
 webpki-roots.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true

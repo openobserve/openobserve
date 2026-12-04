@@ -2585,6 +2585,12 @@ pub struct Common {
         help = "Enable dedicated runtime with CPU binding for WAL writer threads"
     )]
     pub wal_dedicated_runtime_enabled: bool,
+    #[env_config(
+        name = "ZO_TLS_POST_QUANTUM_ENABLED",
+        default = true,
+        help = "Offer hybrid post-quantum key exchange in TLS; false keeps classical groups only. Takes effect on restart only."
+    )]
+    pub tls_post_quantum_enabled: bool,
     #[env_config(name = "ZO_TRACING_ENABLED", default = false)]
     pub tracing_enabled: bool,
     #[env_config(name = "ZO_TRACING_SEARCH_ENABLED", default = false)]
