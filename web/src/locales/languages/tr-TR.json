@@ -15524,7 +15524,7 @@
       "finish": "Bitir",
       "interrupted": "Kurulum kesintiye uğradı · {total} öğeden {made} tanesi tamamlandı",
       "installError": "Kurulum tamamlanmadı. Tekrar deneyin.",
-      "comeBack": "{total} öğeden {made} tanesi oluşturuldu · bunu kapatıp çalışmaya devam edebilirsiniz. Üst çubuktaki Başlangıç paketleri bölümünden yeniden bulabilirsiniz.",
+      "comeBack": "{made} / {total} oluşturuldu · bu iletişim kutusunu kapatıp bu sekmede çalışmaya devam edebilirsiniz. Üst çubuktaki Başlangıç paketleri bölümünden tekrar bulabilirsiniz.",
       "alertsOnTo": "Oluşturuluyor · açık, {destination} adresine gönderiliyor",
       "emailMe": "Bana e-posta gönder ({email})",
       "creatingOn": "Oluşturuluyor · açık"
@@ -15647,7 +15647,7 @@
       "emptyText": "Paketler, OpenObserve tanıdığı bir kaynaktan (Kubernetes, ana bilgisayarlar, Docker, PostgreSQL veya AWS gibi) veri gördüğünde görünür. Veri gönderin, ardından tekrar kontrol edin.",
       "back": "Geri",
       "backToPacks": "Paketlere Dön",
-      "keepsGoing": "Bunu kapatabilirsiniz. Kurulum devam eder."
+      "keepsGoing": "Bu iletişim kutusunu kapatabilirsiniz. Kurulum bitene kadar bu tarayıcı sekmesini açık tutun."
     },
     "viewPack": {
       "open": "Aç",

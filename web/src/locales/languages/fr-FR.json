@@ -15524,7 +15524,7 @@
       "finish": "Terminer",
       "interrupted": "Configuration interrompue · {made} sur {total} effectués",
       "installError": "La configuration n'a pas abouti. Réessayez.",
-      "comeBack": "{made} sur {total} créés · vous pouvez fermer ceci et continuer à travailler. Retrouvez-le dans Packs de démarrage dans l'en-tête.",
+      "comeBack": "{made} sur {total} créés · vous pouvez fermer cette boîte de dialogue et continuer à travailler dans cet onglet. Retrouvez-la depuis Packs de démarrage dans l'en-tête.",
       "alertsOnTo": "Création · activée, envoi vers {destination}",
       "emailMe": "M'envoyer un e-mail ({email})",
       "creatingOn": "Création · activée"
@@ -15647,7 +15647,7 @@
       "emptyText": "Les packs apparaissent lorsque OpenObserve détecte des données provenant d'une source qu'il connaît, comme Kubernetes, les hôtes, Docker, PostgreSQL ou AWS. Envoyez des données, puis vérifiez à nouveau.",
       "back": "Retour",
       "backToPacks": "Retour aux packs",
-      "keepsGoing": "Vous pouvez fermer cette fenêtre. La configuration continue."
+      "keepsGoing": "Vous pouvez fermer cette boîte de dialogue. Gardez cet onglet du navigateur ouvert jusqu'à la fin de la configuration."
     },
     "viewPack": {
       "open": "Ouvrir",

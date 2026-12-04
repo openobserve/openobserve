@@ -15524,7 +15524,7 @@
       "finish": "Voltooien",
       "interrupted": "Instellen onderbroken · {made} van {total} gedaan",
       "installError": "Het instellen is niet voltooid. Probeer het opnieuw.",
-      "comeBack": "{made} van {total} aangemaakt · je kunt dit sluiten en verder werken. Je vindt het terug via Starter packs bovenaan.",
+      "comeBack": "{made} van {total} aangemaakt · je kunt dit dialoogvenster sluiten en in dit tabblad blijven werken. Je vindt het terug via Starterpakketten in de header.",
       "alertsOnTo": "Bezig met aanmaken · aan, verzenden naar {destination}",
       "emailMe": "E-mail mij ({email})",
       "creatingOn": "Bezig met aanmaken · aan"
@@ -15647,7 +15647,7 @@
       "emptyText": "Pakketten verschijnen wanneer OpenObserve gegevens ziet van een bron die het kent, zoals Kubernetes, hosts, Docker, PostgreSQL of AWS. Stuur gegevens en controleer opnieuw.",
       "back": "Terug",
       "backToPacks": "Terug naar pakketten",
-      "keepsGoing": "Je kunt dit sluiten. De installatie gaat door."
+      "keepsGoing": "Je kunt dit dialoogvenster sluiten. Houd dit browsertabblad open tot de configuratie is voltooid."
     },
     "viewPack": {
       "open": "Openen",

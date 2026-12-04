@@ -15524,7 +15524,7 @@
       "finish": "Hoàn tất",
       "interrupted": "Thiết lập bị gián đoạn · đã xong {made}/{total}",
       "installError": "Thiết lập chưa hoàn tất. Hãy thử lại.",
-      "comeBack": "Đã tạo {made}/{total} · bạn có thể đóng cửa sổ này và tiếp tục làm việc. Tìm lại từ Gói khởi đầu trên thanh tiêu đề.",
+      "comeBack": "{made} trong số {total} đã được tạo · bạn có thể đóng hộp thoại này và tiếp tục làm việc trong tab này. Tìm lại mục Gói khởi đầu ở phần đầu trang.",
       "alertsOnTo": "Đang tạo · bật, gửi đến {destination}",
       "emailMe": "Gửi email cho tôi ({email})",
       "creatingOn": "Đang tạo · bật"
@@ -15647,7 +15647,7 @@
       "emptyText": "Các gói sẽ xuất hiện khi OpenObserve nhận thấy dữ liệu từ một nguồn mà nó biết, chẳng hạn như Kubernetes, máy chủ, Docker, PostgreSQL hoặc AWS. Hãy gửi dữ liệu, rồi kiểm tra lại.",
       "back": "Quay lại",
       "backToPacks": "Quay lại các gói",
-      "keepsGoing": "Bạn có thể đóng mục này. Quá trình thiết lập vẫn tiếp tục."
+      "keepsGoing": "Bạn có thể đóng hộp thoại này. Giữ tab trình duyệt này mở cho đến khi quá trình thiết lập kết thúc."
     },
     "viewPack": {
       "open": "Mở",
