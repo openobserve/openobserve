@@ -21,10 +21,8 @@ import { fakeAssistant } from "@/components/ai-assistant/__tests__/fakeAssistant
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import BillingService from "@/services/billings";
-import { getResourcePermission, getRoles } from "@/services/iam";
 
 import AssistantAllowanceFloor from "./AssistantAllowanceFloor.vue";
-import AssistantRoleChatAccess from "./AssistantRoleChatAccess.vue";
 import { settingsHarness } from "./assistantSettings.test-helpers";
 
 const { fake } = vi.hoisted(() => ({
@@ -38,11 +36,6 @@ const { fake } = vi.hoisted(() => ({
 vi.mock("@/composables/assistant", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/composables/assistant")>()),
   useAssistantCapability: () => fake.current!.handle,
-}));
-vi.mock("@/services/iam", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/services/iam")>()),
-  getRoles: vi.fn(),
-  getResourcePermission: vi.fn(),
 }));
 vi.mock("@/services/billings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/services/billings")>();
@@ -60,66 +53,6 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.clearAllMocks());
-
-describe("AssistantRoleChatAccess", () => {
-  it("lists roles with chat access and links Grant chat to the focused editor", async () => {
-    vi.mocked(getRoles).mockResolvedValue({ data: ["analyst", "oncall"] } as never);
-    vi.mocked(getResourcePermission).mockImplementation(
-      ({ role_name }) =>
-        Promise.resolve({
-          data:
-            role_name === "oncall" ? [{ object: "ai:_all_default", permission: "AllowPut" }] : [],
-        }) as never,
-    );
-    const harness = settingsHarness();
-    const w = mount(AssistantRoleChatAccess, { global: { plugins: harness.plugins } });
-    await settle();
-    await vi.waitFor(() =>
-      expect(w.find('[data-test="settings-assistant-role-oncall-access"]').text()).toBe("Can chat"),
-    );
-    expect(w.find('[data-test="settings-assistant-grant-chat-oncall"]').exists()).toBe(false);
-    const grant = w.find('[data-test="settings-assistant-grant-chat-analyst"]');
-    expect(grant.attributes("href")).toBe(
-      "/iam/roles/edit/analyst?org_identifier=acme&module=assistant&focus=ai",
-    );
-    expect(grant.attributes("aria-label")).toBe("Grant chat to analyst");
-  });
-
-  it("says how many roles it left out and links to all of them", async () => {
-    const roles = Array.from({ length: 53 }, (_, i) => `role-${i}`);
-    vi.mocked(getRoles).mockResolvedValue({ data: roles } as never);
-    let inFlight = 0;
-    let peak = 0;
-    vi.mocked(getResourcePermission).mockImplementation(async () => {
-      peak = Math.max(peak, ++inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 1));
-      inFlight--;
-      return { data: [] } as never;
-    });
-    const harness = settingsHarness();
-    const w = mount(AssistantRoleChatAccess, { global: { plugins: harness.plugins } });
-    await vi.waitFor(() =>
-      expect(w.find('[data-test="settings-assistant-role-access-capped"]').exists()).toBe(true),
-    );
-    expect(w.find('[data-test="settings-assistant-role-access-capped"]').text()).toBe(
-      "Showing 50 of 53 roles. See all roles in IAM › Roles.",
-    );
-    expect(w.find('[data-test="settings-assistant-role-access-all"]').attributes("href")).toBe(
-      "/iam/roles?org_identifier=acme",
-    );
-    expect(getResourcePermission).toHaveBeenCalledTimes(50);
-    expect(peak).toBeLessThanOrEqual(6);
-  });
-
-  it("renders nothing for a member", async () => {
-    fake.current = fakeAssistant("available", { isAdmin: false });
-    const harness = settingsHarness();
-    const w = mount(AssistantRoleChatAccess, { global: { plugins: harness.plugins } });
-    await settle();
-    expect(w.find('[data-test="settings-assistant-role-access"]').exists()).toBe(false);
-    expect(getRoles).not.toHaveBeenCalled();
-  });
-});
 
 describe("AssistantAllowanceFloor", () => {
   const Host = defineComponent({

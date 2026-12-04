@@ -172,20 +172,12 @@ describe("AssistantGateState", () => {
     gateLearnOpen.value = false;
   });
 
-  it("sends an admin of a turned-off org to the Access tab, a member to Ask an admin", async () => {
+  it("offers an admin of a turned-off org no action, a member Ask an admin", () => {
     const admin = mountGate({ reason: "off_for_org", size: "popover", isAdmin: true });
-    const router = admin.vm.$router;
-    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
-    await admin.get('[data-test="assistant-gate-open-settings"]').trigger("click");
-    expect(push).toHaveBeenCalledWith({
-      name: "assistantSettings",
-      params: { tab: "access" },
-      query: { org_identifier: "acme" },
-    });
     expect(admin.find('[data-test="assistant-gate-ask-admin"]').exists()).toBe(false);
+    expect(admin.find('[data-test="assistant-gate-open-settings"]').exists()).toBe(false);
     const member = mountGate({ reason: "off_for_org", size: "popover" });
     expect(member.find('[data-test="assistant-gate-ask-admin"]').exists()).toBe(true);
-    expect(member.find('[data-test="assistant-gate-open-settings"]').exists()).toBe(false);
   });
 
   it("reports ai_gate_blocked once per session per reason", () => {

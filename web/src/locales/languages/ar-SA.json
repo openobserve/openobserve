@@ -36243,44 +36243,8 @@
       "you": "أنت"
     },
     "activity": {
-      "actor": "تصفية حسب الشخص",
-      "approved": "تمت الموافقة",
-      "approvedBy": "تمت الموافقة بواسطة {user}",
-      "columns": {
-        "action": "الإجراء",
-        "actions": "الإجراءات",
-        "actor": "بالنيابة عن",
-        "approval": "الموافقة",
-        "result": "النتيجة",
-        "target": "الهدف",
-        "when": "الوقت"
-      },
-      "done": "تم",
-      "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "وسّع النطاق الزمني أو امسح الفلاتر لعرض إجراءات أقدم.",
-      "failed": "فشل: {cause}",
-      "failedPlain": "فشل",
-      "loadFailed": "تعذّر تحميل النشاط.",
       "next": "التالي",
-      "noApproval": "لا حاجة إلى موافقة",
-      "openAudit": "افتح تدفق التدقيق في السجلات",
-      "openChat": "افتح المحادثة",
-      "previous": "السابق",
-      "rangeLabel": "النطاق الزمني",
-      "ranges": {
-        "day": "آخر 24 ساعة",
-        "month": "آخر 30 يومًا",
-        "week": "آخر 7 أيام"
-      },
-      "search": "بحث في النشاط",
-      "standing": "موافقة دائمة",
-      "undo": "تراجع",
-      "undoDone": "تم التراجع عن: {action}",
-      "undoMessage": "تراجع عن \"{action}\" على {target} من النسخة المحفوظة. لا يمكن التراجع عن الإشعارات المرسلة بالفعل.",
-      "undoNamed": "تراجع عن {action}",
-      "undoTitle": "هل تريد التراجع عن هذا الإجراء؟",
-      "undoneState": "تم التراجع",
-      "unsupported": "يتطلب سجل النشاط إصدارًا أحدث من الخادم."
+      "previous": "السابق"
     },
     "announce": {
       "approval": "بانتظار موافقتك: {title}.",
@@ -36468,7 +36432,7 @@
       "changedSince": "تغيّر منذ الطلب",
       "recheckFailed": "تعذّر التحقق من التغييرات، لذا لم يُكتب أي شيء",
       "more": "المزيد من الإجراءات",
-      "revokeFailed": "تعذّر الإبطال. حاول مرة أخرى من الإعدادات.",
+      "revokeFailed": "تعذّر الإبطال. حاول مرة أخرى.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "إنشاء {entity}",
@@ -36490,11 +36454,11 @@
         "access": "مرحبًا، هل يمكنك أن تمنحني صلاحية الوصول إلى {product} في OpenObserve ({whereToGrant}، المحادثة) لمؤسسة {org}؟",
         "consent": "هل يمكنك تفعيل استخدام الذكاء الاصطناعي المدفوع لمؤسسة {org}؟ الفوترة › الاستخدام المدفوع: {link}",
         "credits": "هل يمكنك تفعيل استخدام الذكاء الاصطناعي المدفوع لمؤسسة {org}؟ الفوترة › الاستخدام المدفوع: {link}",
-        "enable": "Could you turn {product} on for {org}? Settings › @:{'brand.autobot'} › Access: {link}",
-        "settings": "Could you change the {product} settings for {org} in Settings › @:{'brand.autobot'}?",
+        "enable": "هل يمكنك تفعيل {product} لـ {org}؟",
         "share_read": "هل يمكنك أن تمنحني صلاحية مشاركة المحادثة ({whereToGrant}، مشاركة المحادثة) في {org}؟",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'} in Settings › @:{'brand.autobot'} › Permissions?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}? Settings › @:{'brand.autobot'} › Agents: {link}"
+        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "agent_access": "هل يمكنك السماح لي باستخدام {agent} في {product} لـ {org}؟",
+        "settings": "هل يمكنك تغيير إعدادات {product} لـ {org}؟"
       },
       "messageLabel": "الرسالة",
       "subject": {
@@ -36502,10 +36466,10 @@
         "consent": "استخدام الذكاء الاصطناعي المدفوع لمؤسسة {org}",
         "credits": "استخدام الذكاء الاصطناعي المدفوع لمؤسسة {org}",
         "enable": "تفعيل {product} لمؤسسة {org}",
-        "settings": "إعدادات {product} لمؤسسة {org}",
         "share_read": "صلاحية مشاركة المحادثة لمؤسسة {org}",
         "tool_policy": "صلاحيات {product} لمؤسسة {org}",
-        "agent_access": "الوصول إلى {agent} لمؤسسة {org}"
+        "agent_access": "الوصول إلى {agent} لمؤسسة {org}",
+        "settings": "{product} settings for {org}"
       },
       "title": "اسأل مسؤولًا",
       "withPrompt": "{message} يبدأ سؤالي بـ: \"{prompt}\""
@@ -36622,9 +36586,7 @@
       "attachImage": "صورة",
       "plus": "إضافة إلى الرسالة",
       "connectors": {
-        "label": "الموصّلات",
         "on": "{count} مفعّل",
-        "heading": "الموصّلات",
         "empty": "لا توجد مجموعات أدوات مفعّلة لهذه المؤسسة.",
         "failed": "تعذّر تحميل مجموعات الأدوات.",
         "add": "إضافة مجموعة أدوات",
@@ -37221,7 +37183,7 @@
       },
       "agent_not_permitted": {
         "title": "لا يمكن لدورك استخدام {agent}. لم يتم إرسال رسالتك.",
-        "body": "An admin can grant it in Settings › @:{'brand.autobot'} › Agents.",
+        "body": "يمكن للمسؤول منحه.",
         "action": "اطلب من المسؤول"
       },
       "agent_unreachable": {
@@ -37382,10 +37344,9 @@
         "tooltip": "{product} جزء من OpenObserve Enterprise وCloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable. An admin can turn it on in Settings › @:{'brand.autobot'}.",
+        "body": "تبقى المحادثات السابقة قابلة للقراءة.",
         "title": "تم إيقاف {product} لهذه المؤسسة"
       },
-      "openAccessSettings": "فتح إعدادات الوصول",
       "tryAgain": "إعادة المحاولة",
       "unhealthy": {
         "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
@@ -37396,27 +37357,8 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "always": "دائمًا",
-      "browserEmpty": "لا يحتفظ هذا المتصفح بأي موافقات دائمة.",
-      "columns": {
-        "actions": "الإجراءات",
-        "grantedAt": "مُنح",
-        "grantedBy": "مُنح بواسطة",
-        "scope": "النطاق",
-        "tool": "الأداة أو العملية"
-      },
-      "empty": "لا توجد موافقات محفوظة",
-      "emptyDescription": "تظهر هنا الأدوات التي توافق عليها بـ \"دائمًا لـ …\" في الدردشة. أما الحذف والفوترة وIAM والاحتفاظ فتُسأل دائمًا.",
-      "loadFailed": "تعذّر تحميل الموافقات الدائمة.",
-      "openChat": "فتح الدردشة",
       "revoke": "سحب",
-      "revokeNamed": "سحب السماح الدائم لـ {tool}",
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time.",
-      "thisChat": "هذه الدردشة",
-      "title": "الموافقات الدائمة",
-      "unsupported": "تحتاج الموافقات على مستوى المؤسسة إلى إصدار خادم أحدث.",
-      "yours": "موافقاتك",
-      "yoursInBrowser": "موافقاتك في هذا المتصفح"
+      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
     },
     "header": {
       "announceFailed": "فشلت الإجابة: {title}.",
@@ -37680,7 +37622,7 @@
       "parityLine": "يحصل وكيلك على الأدوات والأذونات نفسها المتاحة لـ {product}. يتم إعداد الأدوات التي يمكن لـ {product} نفسه استخدامها في {link}.",
       "replaceToken": "استبدل {token} بالرمز الذي تنشئه أعلاه، أو بترميز Base64 للقيمة email:token الخاصة بحساب الخدمة.",
       "skillsHint": "يعلّم وكيلك كيفية الاستعلام وإعداد التنبيهات وبناء لوحات المعلومات في {brand}.",
-      "toolsetsPath": "Settings › @:{'brand.autobot'} › Toolsets"
+      "toolsetsPath": "Settings › @:{'aiToolset.header'}"
     },
     "message": {
       "actionsName": "إجراءات الرسالة",
@@ -37775,7 +37717,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "محظور بواسطة السياسة: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it in Settings › @:{'brand.autobot'} › Permissions.",
+      "deniedAdmin": "يمكن للمسؤول السماح بذلك.",
       "deniedPlain": "محظور بواسطة السياسة: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "عرض ما تغيّر",
@@ -37807,185 +37749,13 @@
       "jumpToLatestName": "الانتقال إلى الأحدث، {count} جديد"
     },
     "settings": {
-      "access": {
-        "builtInAdmin": "الدردشة والمشاركة ومجموعات الأدوات",
-        "builtInEditor": "الدردشة ومجموعات الأدوات",
-        "builtInViewer": "لا يوجد وصول",
-        "cancel": "إلغاء",
-        "enabled": "@:{'brand.autobot'} enabled for this organization",
-        "enabledLine": "يحتفظ الأعضاء بمحادثاتهم السابقة.",
-        "grantedPerRole": "يُمنح الوصول حسب الدور في {whereToGrant}",
-        "noRole": "المستخدمون المسجّلون دون دور (الإعداد الافتراضي لـ SSO) لا يملكون وصولًا.",
-        "notice": "تتطلب عناصر التحكم الخاصة بكل مؤسسة إصدارًا أحدث من الخادم.",
-        "orgSharing": "يمكن للأعضاء الذين لديهم إذن المشاركة مشاركة المحادثات في هذه المؤسسة",
-        "publicOff": {
-          "confirm": "إيقاف الروابط العامة",
-          "message": "{count} رابط موجود يتوقف عن العمل. | {count} روابط موجودة تتوقف عن العمل.",
-          "title": "هل تريد إيقاف الروابط العامة؟"
-        },
-        "publicSharing": "السماح بالروابط العامة",
-        "publicSharingDeploymentOff": "الروابط العامة معطّلة في هذا النشر (ZO_PUBLIC_AI_CHAT_ENABLED).",
-        "publicSharingLine": "تختفي خيارات الروابط العامة من مربع حوار المشاركة.",
-        "rbacOff": "Role-based access is off, so every user can use @:{'brand.autobot'}.",
-        "roles": {
-          "allRoles": "IAM › الأدوار",
-          "capped": "يتم عرض {shown} من أصل {total} دورًا. عرض جميع الأدوار في {link}.",
-          "chat": "يمكنه المحادثة",
-          "grant": "منح المحادثة",
-          "grantNamed": "منح المحادثة إلى {role}",
-          "loadFailed": "تعذّر تحميل الأدوار.",
-          "noChat": "لا محادثة",
-          "title": "الأدوار في هذه المؤسسة",
-          "unknown": "غير معروف"
-        },
-        "save": "حفظ",
-        "saved": "@:{'brand.autobot'} settings saved",
-        "sharing": "المشاركة",
-        "tier": "مستوى الأذونات الافتراضي",
-        "tierAct": "التنفيذ بموافقة",
-        "tierActLine": "يوافق الأعضاء على الأدوات لكل محادثة أو دائمًا. تطلب عمليات الحذف الموافقة دائمًا.",
-        "tierNeedsAgent": "يتطلب إصدار وكيل أحدث لتطبيقه",
-        "tierPropose": "اقتراح التغييرات",
-        "tierProposeLine": "يتطلب كل تغيير موافقة أحد الأعضاء.",
-        "tierRead": "القراءة والاستعلام",
-        "tierReadLine": "يشغّل الاستعلامات فقط. لا يغيّر أي شيء أبدًا.",
-        "tierStored": "المستوى المحفوظ: {tier}. يُطبّق بمجرد أن يتمكن الوكيل من فرضه.",
-        "offInOrg": "معطّل في هذه المؤسسة",
-        "onInOrg": "مفعّل في هذه المؤسسة",
-        "turnOff": {
-          "confirm": "إيقاف",
-          "done": "تم إيقاف {product} في {org}",
-          "message": "هل تريد إيقاف {product} في {org}؟ ستتوقف الإجابات الجارية. يحتفظ الأعضاء بسجل محادثاتهم.",
-          "pending": "يتم الإيقاف عند التأكيد",
-          "title": "هل تريد إيقاف {product}؟"
-        },
-        "valueOff": "معطّل",
-        "valueOn": "مفعّل",
-        "whoCanUse": "من يمكنه استخدامه",
-        "you": "أنت: {access}",
-        "youChat": "محادثة",
-        "youChatShare": "محادثة، مشاركة",
-        "youNone": "لا يوجد وصول",
-        "youUnknown": "غير معروف بعد"
-      },
-      "adminOnly": "يمكن لمسؤولي المؤسسة فقط تغيير هذه الإعدادات.",
       "data": {
-        "about": "حول مشاركة البيانات",
-        "aboutProvider": "يتم إنشاء الإجابات بواسطة {provider}.",
-        "aboutRedaction": "تُطبّق قواعد حجب البيانات الحساسة أولًا.",
         "level": "البيانات المشاركة مع النموذج",
         "levelAggregates": "المخطط والتجميعات",
-        "levelAggregatesLine": "الأعداد والمئينات والمدرجات التكرارية؛ دون صفوف فردية.",
         "levelRaw": "المخطط والتجميعات والصفوف الخام",
-        "levelRawLine": "يمكن إرسال صفوف السجلات وسمات الامتدادات وقيم العينات.",
-        "levelSchema": "المخطط فقط",
-        "levelSchemaLine": "أسماء التدفقات والحقول فقط؛ بدون قيم.",
-        "notice": "تتطلب مستويات مشاركة البيانات إصدارًا أحدث من الخادم والوكيل."
+        "levelSchema": "المخطط فقط"
       },
-      "env": {
-        "help": "يُضبط بواسطة النشر",
-        "notReported": "غير مُبلّغ عنه في إصدار الخادم هذا",
-        "setBy": "يُضبط بواسطة {env}"
-      },
-      "forbidden": "ليس لديك صلاحية الوصول إلى هذا الإعداد.",
-      "history": {
-        "browserBody": "لا تتم المشاركة بين الأجهزة. حتى 100 محادثة لكل عضو، وتُمسح مع بيانات المتصفح.",
-        "browserTitle": "محفوظة في متصفح كل عضو فقط",
-        "deleteLine": "حذف المحادثة يزيلها من كل مكان ويُبطل روابطها.",
-        "off": "إيقاف",
-        "on": "تشغيل",
-        "persistence": "سجل الخادم",
-        "persistenceHelp": "فعّل هذا في النشر للاحتفاظ بالمحادثات على الخادم.",
-        "publicLinks": "الروابط العامة",
-        "publicLinksOff": "معطّلة",
-        "publicLinksOn": "مفعّلة، حتى {days} يوم | مفعّلة، حتى {days} يومًا",
-        "retention": "الاحتفاظ",
-        "retentionDays": "{days} يوم | {days} يومًا",
-        "retentionForever": "حتى الحذف",
-        "serverTitle": "محفوظة على الخادم"
-      },
-      "leaveName": "the @:{'brand.autobot'} settings of {org}",
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "pageTitle": "@:{'brand.autobot'}",
-      "railDesc": "الحالة والوصول والبيانات والسجل والاستخدام ومجموعات الأدوات والأذونات والنشاط",
-      "subtitle": "الوصول والبيانات والأدوات والذاكرة",
-      "status": {
-        "agentEnabled": "@:{'brand.autobot'} enabled",
-        "agentHa": "التوافر العالي",
-        "agentUrl": "عنوان الوكيل",
-        "agentVersion": "إصدار الوكيل",
-        "approvals": "Changes by @:{'brand.autobot'}",
-        "approvalsNotEnforced": "مرفوض: لم يتم تعيين O2_AI_INTERNAL_SECRET، لذا لا يمكن تطبيق أي تغيير معتمد.",
-        "checked": "تم الفحص",
-        "clientError": "لم يستجب الوكيل · آخر ظهور في هذا المتصفح",
-        "configured": "مُهيأ",
-        "dataShared": "البيانات المشاركة",
-        "healthUnsupported": "يتطلب فحص الحالة إصدارًا أحدث من الخادم.",
-        "lastError": "آخر خطأ",
-        "lastErrorNone": "لا يوجد",
-        "model": "النموذج",
-        "notSetUp": "لم يتم الإعداد",
-        "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
-        "offBody": "تم إيقافه بواسطة {actor} في {date}. لا يزال بإمكان الأعضاء فتح محادثاتهم السابقة.",
-        "offBodyUnknown": "تم إيقافه لهذه المؤسسة. لا يزال بإمكان الأعضاء فتح محادثاتهم السابقة.",
-        "offForOrg": "متوقف لهذه المؤسسة",
-        "openAccess": "فتح إعدادات الوصول",
-        "reachable": "يمكن الوصول إليه",
-        "unreachable": "تعذر الوصول إليه",
-        "unreachableBody": "Members see @:{'brand.autobot'} as unavailable.",
-        "notEntitled": "غير مشمول في ترخيصك",
-        "notEntitledBody": "Your license doesn't include @:{'brand.autobot'}. Contact your account team."
-      },
-      "tabs": {
-        "access": "الوصول",
-        "activity": "النشاط",
-        "data": "البيانات",
-        "history": "السجل",
-        "memory": "ذاكرة الذكاء الاصطناعي",
-        "permissions": "الأذونات",
-        "status": "الحالة",
-        "toolsets": "مجموعات الأدوات",
-        "usage": "الاستخدام"
-      },
-      "test": {
-        "button": "اختبار",
-        "failed": "فشل الاختبار: {cause}",
-        "failedRow": "فشل · {cause} · {when}",
-        "lastTest": "آخر اختبار",
-        "passed": "نجح الاختبار خلال {duration}",
-        "passedRow": "نجح {duration} · {when}",
-        "running": "جارٍ الاختبار…",
-        "unknownCause": "لم يُذكر سبب"
-      },
-      "title": "@:{'brand.autobot'}",
-      "usage": {
-        "allowance": "الحد المسموح من الرصيد",
-        "answered": "تمت الإجابة",
-        "caps": "الحدود القصوى",
-        "capsLine": "تُحظر الإجابات الإضافية ولا تُحتسب رسومها.",
-        "consentLine": "لم يتم تمكين الاستخدام المدفوع. يُطلب من الأعضاء الموافقة عند إجابتهم التالية.",
-        "exhaustedLine": "يرى الأعضاء 'نفدت أرصدة الذكاء الاصطناعي لـ {org}.'",
-        "failed": "فشل",
-        "longest": "أطول إجابة",
-        "managePaid": "إدارة الاستخدام المدفوع",
-        "notMetered": "هذا النشر غير خاضع للقياس.",
-        "perMember": "الإجابات النشطة لكل عضو",
-        "perNode": "الإجابات النشطة لكل عقدة",
-        "perOrg": "الإجابات النشطة لكل مؤسسة",
-        "period": "فترة الفوترة هذه",
-        "stopped": "متوقف",
-        "turns": "الجولات"
-      },
-      "voice": {
-        "browser": "في المتصفح",
-        "browserHelp": "ترسل معظم المتصفحات الصوت إلى خدمة التعرف على الكلام الخاصة بمورّدها.",
-        "help": "يمكن للأعضاء الإملاء وتحرير النص قبل الإرسال.",
-        "localOnly": "محفوظ في هذا المتصفح لك وحدك.",
-        "off": "متوقف",
-        "offHelp": "لا يمكن لأحد الإملاء في هذا المتصفح.",
-        "readOnly": "يتطلب تحويل الكلام إلى نص على الخادم إصدارًا أحدث من الخادم.",
-        "title": "الإملاء الصوتي"
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {
@@ -38412,7 +38182,6 @@
         "skill": "مهارة"
       },
       "loadFailed": "تعذّر تحميل مجموعات الأدوات.",
-      "notSetUp": "Toolsets take effect once @:{'brand.autobot'} is set up.",
       "search": "البحث في مجموعات الأدوات",
       "secret": {
         "hide": "إخفاء القيمة",

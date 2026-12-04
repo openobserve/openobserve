@@ -13,19 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, type ComputedRef } from "vue";
-import { onBeforeRouteUpdate } from "vue-router";
+import { computed, inject, ref, type ComputedRef, type InjectionKey, type Ref } from "vue";
 import { useStore } from "vuex";
 
-import {
-  askLeaveGuard,
-  useAssistantCapability,
-  useAssistantLeaveGuard,
-  type AssistantCapability,
-} from "@/composables/assistant";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { useAssistantCapability, type AssistantCapability } from "@/composables/assistant";
 
-/** What every Settings › Assistant tab reads from the session; the org is the one selected now. */
+/** What the AI Toolsets page reads from the session; the org is the one selected now. */
 export interface AssistantSettingsPage {
   org: ComputedRef<string>;
   orgName: ComputedRef<string>;
@@ -39,6 +32,13 @@ export interface AssistantSettingsPage {
   isCloud: ComputedRef<boolean>;
   isMetaOrg: ComputedRef<boolean>;
 }
+
+export interface AssistantSettingsSlots {
+  actions: Readonly<Ref<boolean>>;
+}
+
+export const SETTINGS_SLOTS_KEY: InjectionKey<AssistantSettingsSlots> =
+  Symbol("assistantSettingsSlots");
 
 export function useAssistantSettingsPage(): AssistantSettingsPage {
   const store = useStore();
@@ -61,16 +61,9 @@ export function useAssistantSettingsPage(): AssistantSettingsPage {
   };
 }
 
-/** Guards an unsaved settings form on route leave, org switch and sign-out; a tab switch asks about this form only. */
-export function useSettingsLeaveGuard(page: AssistantSettingsPage, isDirty: () => boolean): void {
-  const { t } = useI18nTyped();
-  const guard = {
-    host: "settings" as const,
-    isDirty,
-    name: () => t("assistant.settings.leaveName", { org: raw(page.orgName.value) }),
-  };
-  useAssistantLeaveGuard(guard);
-  onBeforeRouteUpdate((to, from) => to.params.tab === from.params.tab || askLeaveGuard(guard));
+/** Which page slots the AI Toolsets page renders; the list mounted alone keeps its controls inline. */
+export function useSettingsSlots(): AssistantSettingsSlots {
+  return inject(SETTINGS_SLOTS_KEY, { actions: ref(false) });
 }
 
 export type SettingsReadState = "loading" | "error" | "forbidden" | "ready";

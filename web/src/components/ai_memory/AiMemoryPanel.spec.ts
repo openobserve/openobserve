@@ -13,18 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import config from "@/aws-exports";
 import AiMemoryPanel from "./AiMemoryPanel.vue";
-
-const gate = vi.hoisted(() => ({ allowed: true }));
-
-vi.mock("@/utils/enterpriseFeatures", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/utils/enterpriseFeatures")>()),
-  checkFeatureAccess: () => ({ allowed: gate.allowed, visible: true }),
-}));
 
 const mountPanel = () =>
   mount(AiMemoryPanel, {
@@ -37,8 +31,12 @@ const mountPanel = () =>
 
 describe("AiMemoryPanel", () => {
   const features = store.state.zoConfig.features;
+  const edition = config.isEnterprise;
+  beforeEach(() => {
+    config.isEnterprise = "true";
+  });
   afterEach(() => {
-    gate.allowed = true;
+    config.isEnterprise = edition;
     store.state.zoConfig.features = features;
   });
 
@@ -48,7 +46,7 @@ describe("AiMemoryPanel", () => {
   });
 
   it("renders nothing in an edition without toolsets", () => {
-    gate.allowed = false;
+    config.isEnterprise = "false";
     expect(mountPanel().find('[data-test="ai-memory-panel-btn"]').exists()).toBe(false);
   });
 

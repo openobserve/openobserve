@@ -60,8 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, getCurrentInstance } from "vue";
 import { useStore } from "vuex";
-import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
-import { featureState } from "@/utils/featureGate";
+import { aiToolsetsState } from "@/utils/enterpriseFeatures";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -85,12 +84,8 @@ const open = defineModel<boolean>("open", { default: false });
 const { t } = useI18nTyped();
 const store = useStore();
 const org = computed(() => store.state.selectedOrganization?.identifier);
-// Memory and its settings tab ship with toolsets: the same edition gate and `ai_toolsets` license.
-const available = computed(
-  () =>
-    checkFeatureAccess("aiToolsets", buildFeatureGateContext(store.state.zoConfig)).allowed &&
-    featureState(store.state.zoConfig?.features, "ai_toolsets") === "enabled",
-);
+// Memory and its settings page ship with toolsets: the same edition gate and `ai_toolsets` license.
+const available = computed(() => aiToolsetsState(store.state.zoConfig) === "enabled");
 const router = getCurrentInstance()?.proxy?.$router;
 
 function openPage() {

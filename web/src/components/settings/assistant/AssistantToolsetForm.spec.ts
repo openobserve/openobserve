@@ -137,7 +137,7 @@ async function mountForm(
   query: Record<string, string> = {},
 ) {
   const h = settingsHarness(zoConfig);
-  await h.router.push({ path: "/settings/assistant/toolsets", query });
+  await h.router.push({ path: "/settings/ai_toolsets", query });
   const w = mount(AssistantToolsetForm, {
     props: { existing: [], mergeSecrets: true, ...props },
     global: {
@@ -217,7 +217,7 @@ function expectSavedDatadog(w: ReturnType<typeof mount>) {
 /** Mounts as the tab does: the route already says edit, and transitions really run. */
 async function mountEdit(h = settingsHarness()) {
   await h.router.push({
-    path: "/settings/assistant/toolsets",
+    path: "/settings/ai_toolsets",
     query: { action: "edit", id: SAVED_DATADOG.id },
   });
   const w = mount(AssistantToolsetForm, {

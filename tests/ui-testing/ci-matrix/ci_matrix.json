@@ -871,7 +871,6 @@
       "credits.spec.js",
       "xtab.spec.js",
       "rca.spec.js",
-      "admin.spec.js",
       "admin-tools.spec.js",
       "billing.spec.js",
       "a11y.spec.js",

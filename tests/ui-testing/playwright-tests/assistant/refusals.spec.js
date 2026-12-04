@@ -105,14 +105,12 @@ test.describe("assistant refusals and recovery", () => {
     await expect(notice("access")).toContainText("Needs AI access");
   });
 
-  test("ERR-04 an org with the assistant off says so with the admin action", { tag: ["@mock"] }, async ({ page }) => {
+  test("ERR-04 an org with the assistant off says so without a settings action for the admin", { tag: ["@mock"] }, async ({ page }) => {
     await openOnLogs(page);
     await refuse(page, "not_enabled_400");
     await expect(assistant.outcome()).toContainText(`${BRAND.autobot} is turned off for`);
-    // The admin action opens Settings › Assistant › Access in a new tab, so the chat stays open.
-    await expect(assistant.outcomeAction()).toHaveText("Open access settings (opens in a new tab)");
-    await expect(assistant.outcomeAction()).toHaveAttribute("target", "_blank");
-    await expect(assistant.outcomeAction()).toHaveAttribute("href", /\/settings\/assistant\/access/);
+    // No settings page turns it back on, so an admin is offered no dead action.
+    await expect(assistant.outcomeAction()).toHaveCount(0);
   });
 
   test("ERR-05 a busy chat restores the prompt and Stop it cancels the running turn", { tag: ["@mock", "@stack-ee"] }, async ({ page }) => {

@@ -82,7 +82,6 @@ import {
 } from "@/utils/enterpriseFeatures";
 import { featureState, menuState } from "@/utils/featureGate";
 import { isSlackSettingsVisible, readSlackOrgConfig } from "@/utils/slackSettings";
-import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { orgDisplayName } from "@/composables/assistant/pure";
 import { PAGE_ACTIONS_SLOT_ID } from "./pageActionsSlot";
 import { SAVE_BAR_SLOT_ID } from "./saveBarSlot";
@@ -119,8 +118,8 @@ export default defineComponent({
       cipherKeys: "cipher-keys",
       secrets: "secrets",
       secretStoreStatus: "secret_store_status",
-      aiToolsets: "assistant",
-      aiMemory: "assistant",
+      aiToolsets: "ai_toolsets",
+      aiMemory: "ai_memory",
       license: "license",
       orgnizationManagement: "organization_management",
       userManagement: "user_management",
@@ -128,7 +127,6 @@ export default defineComponent({
       syntheticsLocations: "synthetics_locations",
       correlationSettings: "correlation_settings",
       slack: "slack",
-      assistantSettings: "assistant",
     };
 
     const settingsTab = ref(
@@ -255,7 +253,6 @@ export default defineComponent({
       const queryManagementAccess = checkFeatureAccess("queryManagement", featureGateCtx);
       const nodesAccess = checkFeatureAccess("nodes", featureGateCtx);
       const licenseAccess = checkFeatureAccess("license", featureGateCtx);
-      const assistantAccess = checkFeatureAccess("aiAssistant", featureGateCtx);
       // A locked license keeps the entry even where its runtime flag is off, so the lock stays discoverable.
       const syntheticsLicense = menuState(
         z?.features,
@@ -270,6 +267,13 @@ export default defineComponent({
       const queryManagementLicense = featureState(z?.features, "query_management");
       const aiToolsetsLicense = featureState(z?.features, "ai_toolsets");
       const aiAssistantLicense = featureState(z?.features, "ai_assistant");
+      // Toolsets and memory run inside the assistant, so either license closes both pages.
+      const aiToolsetsVisible =
+        aiToolsetsLicense !== "hidden" &&
+        aiAssistantLicense !== "hidden" &&
+        aiToolsetsAccess.visible;
+      const aiToolsetsLicenseLocked =
+        aiToolsetsLicense === "locked" || aiAssistantLicense === "locked";
       const byobLicense = featureState(z?.features, "byob");
       const oncallLicense = menuState(z?.features, "oncall", z?.oncall_enabled !== false);
       const alertsLocked = featureState(z?.features, "alerts") === "locked";
@@ -516,20 +520,29 @@ export default defineComponent({
           group: "Account",
         },
         {
-          key: "assistant",
-          label: t("assistant.settings.title"),
-          description: t("assistant.settings.railDesc"),
-          icon: assistantGlyph.assistant,
-          to: {
-            name: "assistantSettings",
-            params: { tab: "status" },
-            query: { org_identifier: org },
-          },
-          visible: aiAssistantLicense !== "hidden" && assistantAccess.visible,
-          locked: !assistantAccess.allowed,
-          lockedMessage: assistantAccess.message,
-          licenseLocked: aiAssistantLicense === "locked",
-          dataTest: "settings-assistant-tab",
+          key: "ai_toolsets",
+          label: t("aiToolset.header"),
+          description: t("settings.aiToolsetsDesc"),
+          icon: "build",
+          to: { name: "aiToolsets", query: { org_identifier: org } },
+          visible: aiToolsetsVisible,
+          locked: !aiToolsetsAccess.allowed,
+          lockedMessage: aiToolsetsAccess.message,
+          licenseLocked: aiToolsetsLicenseLocked,
+          dataTest: "ai-toolsets-tab",
+          group: "Assistant",
+        },
+        {
+          key: "ai_memory",
+          label: t("aiMemory.header"),
+          description: t("aiMemory.subtitle"),
+          icon: "psychology",
+          to: { name: "aiMemory", query: { org_identifier: org } },
+          visible: aiToolsetsVisible,
+          locked: !aiToolsetsAccess.allowed,
+          lockedMessage: aiToolsetsAccess.message,
+          licenseLocked: aiToolsetsLicenseLocked,
+          dataTest: "ai-memory-tab",
           group: "Assistant",
         },
         {

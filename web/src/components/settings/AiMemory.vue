@@ -16,19 +16,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div class="flex h-full flex-col p-0">
-    <!-- Embedded as an assistant settings tab, the tab strip is the header. -->
-    <component
-      :is="embedded ? 'div' : OPageLayout"
-      v-bind="
-        embedded
-          ? { class: 'flex min-h-0 flex-1 flex-col' }
-          : {
-              title: t('aiMemory.header'),
-              icon: 'psychology',
-              subtitle: t('aiMemory.subtitle'),
-              bleed: true,
-            }
-      "
+    <OPageLayout
+      :title="t('aiMemory.header')"
+      icon="psychology"
+      :subtitle="t('aiMemory.subtitle')"
+      bleed
       data-test="ai-memory-page"
     >
       <template #actions>
@@ -91,25 +83,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="ai-memory-refresh"
               @click="refresh"
             />
-            <OButton
-              v-if="embedded && (groups.length || pendingLoading || pendingError)"
-              variant="outline"
-              size="sm"
-              data-test="ai-memory-review-pending-btn"
-              @click="openPending()"
-            >
-              <span class="inline-flex items-center gap-2">
-                {{ t("aiMemory.reviewPending") }}
-                <OBadge
-                  v-if="groups.length"
-                  variant="warning-soft"
-                  size="sm"
-                  data-test="ai-memory-pending-count"
-                >
-                  {{ groups.length }}
-                </OBadge>
-              </span>
-            </OButton>
           </template>
           <template #empty>
             <OEmptyState
@@ -126,8 +99,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-else
               size="hero"
               illustration="box"
-              :title="t('aiMemory.noMemories')"
-              :description="t('aiMemory.noMemoriesHint')"
+              :title="notesFilter ? undefined : t('aiMemory.noMemories')"
+              :description="notesFilter ? undefined : t('aiMemory.noMemoriesHint')"
+              :filtered="!!notesFilter"
+              :hide-action="!notesFilter"
+              data-test="ai-memory-empty"
+              @action="notesFilter = ''"
             />
           </template>
           <template #cell-name="{ row }">
@@ -158,7 +135,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
         </OTable>
       </div>
-    </component>
+    </OPageLayout>
   </div>
 
   <ODrawer
@@ -510,8 +487,6 @@ import {
   groupPending,
   type PendingGroup,
 } from "@/components/ai_memory/memory";
-
-const { embedded = false } = defineProps<{ embedded?: boolean }>();
 
 // The editor puts this id on its form, so the drawer's primary button submits it.
 const EDITOR_FORM_ID = "ai-memory-drawer-form";

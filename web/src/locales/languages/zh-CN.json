@@ -36243,44 +36243,8 @@
       "you": "你"
     },
     "activity": {
-      "actor": "按人员筛选",
-      "approved": "已批准",
-      "approvedBy": "由 {user} 批准",
-      "columns": {
-        "action": "操作",
-        "actions": "操作",
-        "actor": "代表",
-        "approval": "已批准",
-        "result": "结果",
-        "target": "目标",
-        "when": "时间"
-      },
-      "done": "已完成",
-      "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "扩大时间范围或清除过滤器以查看更早的操作。",
-      "failed": "失败：{cause}",
-      "failedPlain": "失败",
-      "loadFailed": "无法加载活动记录。",
       "next": "下一页",
-      "noApproval": "无需批准",
-      "openAudit": "在日志中打开审计数据流",
-      "openChat": "打开对话",
-      "previous": "上一页",
-      "rangeLabel": "时间范围",
-      "ranges": {
-        "day": "最近 24 小时",
-        "month": "最近 30 天",
-        "week": "最近 7 天"
-      },
-      "search": "搜索活动",
-      "standing": "常设审批",
-      "undo": "撤销",
-      "undoDone": "已撤销：{action}",
-      "undoMessage": "从已保存的副本中撤销对 {target} 的“{action}”。已发送的通知无法撤销。",
-      "undoNamed": "撤销 {action}",
-      "undoTitle": "撤销此操作？",
-      "undoneState": "已撤销",
-      "unsupported": "活动历史记录需要更新版本的服务器。"
+      "previous": "上一页"
     },
     "announce": {
       "approval": "等待您的审批：{title}。",
@@ -36468,7 +36432,7 @@
       "changedSince": "自询问后已更改",
       "recheckFailed": "无法检查变更，因此未写入任何内容",
       "more": "更多操作",
-      "revokeFailed": "无法撤销。请从设置中重试。",
+      "revokeFailed": "无法撤销。请重试。",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "创建 {entity}",
@@ -36490,11 +36454,11 @@
         "access": "您好，能否为 {org} 组织授予我在 OpenObserve（{whereToGrant}，聊天）中的 {product} 访问权限？",
         "consent": "能否为 {org} 启用付费 AI 用量？账单 › 付费使用：{link}",
         "credits": "能否为 {org} 启用付费 AI 用量？账单 › 付费使用：{link}",
-        "enable": "Could you turn {product} on for {org}? Settings › @:{'brand.autobot'} › Access: {link}",
-        "settings": "Could you change the {product} settings for {org} in Settings › @:{'brand.autobot'}?",
+        "enable": "能否为 {org} 开启 {product}？",
         "share_read": "能否在 {org} 中授予我聊天共享访问权限（{whereToGrant}，聊天共享）？",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'} in Settings › @:{'brand.autobot'} › Permissions?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}? Settings › @:{'brand.autobot'} › Agents: {link}"
+        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "agent_access": "能否允许我在 {org} 的 {product} 中使用 {agent}？",
+        "settings": "能否修改 {org} 的 {product} 设置？"
       },
       "messageLabel": "消息",
       "subject": {
@@ -36502,10 +36466,10 @@
         "consent": "{org} 的付费 AI 用量",
         "credits": "{org} 的付费 AI 用量",
         "enable": "为 {org} 开启 {product}",
-        "settings": "{org} 的 {product} 设置",
         "share_read": "{org} 的聊天共享访问权限",
         "tool_policy": "{org} 的 {product} 权限",
-        "agent_access": "{org} 的 {agent} 访问权限"
+        "agent_access": "{org} 的 {agent} 访问权限",
+        "settings": "{product} settings for {org}"
       },
       "title": "询问管理员",
       "withPrompt": "{message} 我的问题开头是：\"{prompt}\""
@@ -36622,9 +36586,7 @@
       "attachImage": "照片",
       "plus": "添加到消息",
       "connectors": {
-        "label": "连接器",
         "on": "已开启 {count} 个",
-        "heading": "连接器",
         "empty": "此组织未启用任何工具集。",
         "failed": "无法加载工具集。",
         "add": "添加工具集",
@@ -37221,7 +37183,7 @@
       },
       "agent_not_permitted": {
         "title": "您的角色无法使用 {agent}。您的消息未发送。",
-        "body": "An admin can grant it in Settings › @:{'brand.autobot'} › Agents.",
+        "body": "管理员可以授予该权限。",
         "action": "联系管理员"
       },
       "agent_unreachable": {
@@ -37382,10 +37344,9 @@
         "tooltip": "{product} 是 OpenObserve 企业版和云版的一部分"
       },
       "offForOrg": {
-        "body": "Past chats stay readable. An admin can turn it on in Settings › @:{'brand.autobot'}.",
+        "body": "历史对话仍可查看。",
         "title": "{product} 已对此组织关闭"
       },
-      "openAccessSettings": "打开访问设置",
       "tryAgain": "重试",
       "unhealthy": {
         "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
@@ -37396,27 +37357,8 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "always": "始终",
-      "browserEmpty": "此浏览器不保留长期授权。",
-      "columns": {
-        "actions": "操作",
-        "grantedAt": "授予时间",
-        "grantedBy": "授予者",
-        "scope": "范围",
-        "tool": "工具或操作"
-      },
-      "empty": "没有已保存的批准",
-      "emptyDescription": "你在聊天中选择“始终允许 …”批准的工具会显示在这里。删除、账单、IAM 和保留策略始终会询问。",
-      "loadFailed": "无法加载长期授权。",
-      "openChat": "打开聊天",
       "revoke": "撤销",
-      "revokeNamed": "撤销对 {tool} 的始终允许",
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time.",
-      "thisChat": "此聊天",
-      "title": "长期授权",
-      "unsupported": "组织级授权需要较新的服务器版本。",
-      "yours": "您的授权",
-      "yoursInBrowser": "您在此浏览器中的授权"
+      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
     },
     "header": {
       "announceFailed": "回答失败：{title}。",
@@ -37680,7 +37622,7 @@
       "parityLine": "您的智能体拥有与 {product} 相同的工具和权限。{product} 自身可使用的工具在 {link} 中设置。",
       "replaceToken": "将 {token} 替换为您在上方生成的令牌，或替换为服务账户 email:token 的 Base64。",
       "skillsHint": "教您的智能体如何在 {brand} 中查询、告警和构建仪表盘。",
-      "toolsetsPath": "Settings › @:{'brand.autobot'} › Toolsets"
+      "toolsetsPath": "Settings › @:{'aiToolset.header'}"
     },
     "message": {
       "actionsName": "消息操作",
@@ -37775,7 +37717,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "被策略阻止：{tool}。{detail}",
-      "deniedAdmin": "An admin can allow it in Settings › @:{'brand.autobot'} › Permissions.",
+      "deniedAdmin": "管理员可以允许此操作。",
       "deniedPlain": "被策略阻止：{tool}。",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "查看更改内容",
@@ -37807,185 +37749,13 @@
       "jumpToLatestName": "跳到最新，{count} 条新消息"
     },
     "settings": {
-      "access": {
-        "builtInAdmin": "聊天、共享、工具集",
-        "builtInEditor": "聊天、工具集",
-        "builtInViewer": "无访问权限",
-        "cancel": "取消",
-        "enabled": "@:{'brand.autobot'} enabled for this organization",
-        "enabledLine": "成员保留过往聊天记录。",
-        "grantedPerRole": "在 {whereToGrant} 中按角色授予访问权限",
-        "noRole": "已登录但无角色的用户（SSO 默认）没有访问权限。",
-        "notice": "按组织控制需要较新的服务器版本。",
-        "orgSharing": "拥有共享访问权限的成员可在此组织中共享聊天",
-        "publicOff": {
-          "confirm": "关闭公开链接",
-          "message": "{count} 个现有链接将失效。 | {count} 个现有链接将失效。",
-          "title": "关闭公开链接？"
-        },
-        "publicSharing": "允许公开链接",
-        "publicSharingDeploymentOff": "此部署已关闭公开链接（ZO_PUBLIC_AI_CHAT_ENABLED）。",
-        "publicSharingLine": "共享对话框中将不再显示公开链接选项。",
-        "rbacOff": "Role-based access is off, so every user can use @:{'brand.autobot'}.",
-        "roles": {
-          "allRoles": "IAM › 角色",
-          "capped": "显示 {total} 个角色中的 {shown} 个。在 {link} 中查看所有角色。",
-          "chat": "可聊天",
-          "grant": "授予聊天权限",
-          "grantNamed": "向 {role} 授予聊天权限",
-          "loadFailed": "无法加载角色。",
-          "noChat": "无聊天权限",
-          "title": "此组织中的角色",
-          "unknown": "未知"
-        },
-        "save": "保存",
-        "saved": "@:{'brand.autobot'} settings saved",
-        "sharing": "共享",
-        "tier": "默认权限层级",
-        "tierAct": "经批准后操作",
-        "tierActLine": "成员可按聊天批准工具，也可始终批准。删除操作始终会询问。",
-        "tierNeedsAgent": "需要较新的 agent 版本才能强制执行",
-        "tierPropose": "提出更改",
-        "tierProposeLine": "每项更改都需要成员批准。",
-        "tierRead": "读取和查询",
-        "tierReadLine": "仅运行查询，绝不更改任何内容。",
-        "tierStored": "已保存层级：{tier}。待 agent 能够强制执行后生效。",
-        "offInOrg": "在此组织中已关闭",
-        "onInOrg": "在此组织中已开启",
-        "turnOff": {
-          "confirm": "关闭",
-          "done": "{product} 已为 {org} 关闭",
-          "message": "为 {org} 关闭 {product}？正在生成的回答将停止。成员将保留其聊天记录。",
-          "pending": "确认后关闭",
-          "title": "关闭 {product}？"
-        },
-        "valueOff": "关闭",
-        "valueOn": "开启",
-        "whoCanUse": "谁可以使用",
-        "you": "你：{access}",
-        "youChat": "聊天",
-        "youChatShare": "聊天、共享",
-        "youNone": "无访问权限",
-        "youUnknown": "尚不清楚"
-      },
-      "adminOnly": "只有组织管理员可以更改这些设置。",
       "data": {
-        "about": "关于数据共享",
-        "aboutProvider": "答案由 {provider} 生成。",
-        "aboutRedaction": "敏感数据脱敏规则会优先应用。",
         "level": "与模型共享的数据",
         "levelAggregates": "Schema 和聚合数据",
-        "levelAggregatesLine": "计数、百分位数和直方图；不包含单独的行。",
         "levelRaw": "Schema、聚合数据和原始行",
-        "levelRawLine": "可发送日志行、Span 属性和样本值。",
-        "levelSchema": "仅 Schema",
-        "levelSchemaLine": "仅数据流和字段名称；不含值。",
-        "notice": "数据共享级别需要较新版本的服务器和 Agent。"
+        "levelSchema": "仅 Schema"
       },
-      "env": {
-        "help": "由部署环境设置",
-        "notReported": "此服务器版本未报告",
-        "setBy": "由 {env} 设置"
-      },
-      "forbidden": "您无权访问此设置。",
-      "history": {
-        "browserBody": "不在设备间共享。每位成员最多 100 条聊天记录，清除浏览器数据时一并清除。",
-        "browserTitle": "仅保存在每位成员的浏览器中",
-        "deleteLine": "删除聊天后，它会从所有位置移除，其链接也会被撤销。",
-        "off": "关闭",
-        "on": "开启",
-        "persistence": "服务器历史记录",
-        "persistenceHelp": "在部署中开启后，聊天记录将保存在服务器上。",
-        "publicLinks": "公开链接",
-        "publicLinksOff": "关闭",
-        "publicLinksOn": "开启，最多 {days} 天 | 开启，最多 {days} 天",
-        "retention": "保留期",
-        "retentionDays": "{days} 天 | {days} 天",
-        "retentionForever": "直到删除",
-        "serverTitle": "保存在服务器上"
-      },
-      "leaveName": "the @:{'brand.autobot'} settings of {org}",
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "pageTitle": "@:{'brand.autobot'}",
-      "railDesc": "状态、访问、数据、历史记录、用量、工具集、权限和活动",
-      "subtitle": "访问权限、数据、工具和记忆",
-      "status": {
-        "agentEnabled": "@:{'brand.autobot'} enabled",
-        "agentHa": "高可用性",
-        "agentUrl": "Agent 地址",
-        "agentVersion": "Agent 版本",
-        "approvals": "Changes by @:{'brand.autobot'}",
-        "approvalsNotEnforced": "已拒绝：未设置 O2_AI_INTERNAL_SECRET，因此无法应用任何已批准的更改。",
-        "checked": "已检查",
-        "clientError": "Agent 未响应 · 上次在此浏览器中出现",
-        "configured": "已配置",
-        "dataShared": "数据共享",
-        "healthUnsupported": "健康检查需要较新版本的服务器。",
-        "lastError": "上次错误",
-        "lastErrorNone": "无",
-        "model": "模型",
-        "notSetUp": "未设置",
-        "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
-        "offBody": "由 {actor} 于 {date} 关闭。成员仍可打开过去的对话。",
-        "offBodyUnknown": "已为此组织关闭。成员仍可打开过去的对话。",
-        "offForOrg": "此组织已关闭",
-        "openAccess": "打开访问设置",
-        "reachable": "可访问",
-        "unreachable": "无法访问",
-        "unreachableBody": "Members see @:{'brand.autobot'} as unavailable.",
-        "notEntitled": "不在您的许可证中",
-        "notEntitledBody": "Your license doesn't include @:{'brand.autobot'}. Contact your account team."
-      },
-      "tabs": {
-        "access": "访问",
-        "activity": "活动",
-        "data": "数据",
-        "history": "历史",
-        "memory": "AI 记忆",
-        "permissions": "权限",
-        "status": "状态",
-        "toolsets": "工具集",
-        "usage": "用量"
-      },
-      "test": {
-        "button": "测试",
-        "failed": "测试失败：{cause}",
-        "failedRow": "失败 · {cause} · {when}",
-        "lastTest": "上次测试",
-        "passed": "测试通过，耗时 {duration}",
-        "passedRow": "已通过，耗时 {duration} · {when}",
-        "running": "测试中…",
-        "unknownCause": "未给出原因"
-      },
-      "title": "@:{'brand.autobot'}",
-      "usage": {
-        "allowance": "积分额度",
-        "answered": "已回答",
-        "caps": "上限",
-        "capsLine": "额外的回答会被阻止且不计费。",
-        "consentLine": "尚未启用付费用量。成员将在下次回答时被征求同意。",
-        "exhaustedLine": "成员会看到“{org} 的 AI 积分已用完”。",
-        "failed": "失败",
-        "longest": "最长回答",
-        "managePaid": "管理付费用量",
-        "notMetered": "此部署不计量。",
-        "perMember": "每位成员的活跃回答数",
-        "perNode": "每个节点的活跃回答数",
-        "perOrg": "每个组织的活跃回答数",
-        "period": "本计费周期",
-        "stopped": "已停止",
-        "turns": "轮次"
-      },
-      "voice": {
-        "browser": "在浏览器中",
-        "browserHelp": "大多数浏览器会将音频发送给其厂商的语音服务。",
-        "help": "成员可以口述并在发送前编辑文本。",
-        "localOnly": "仅保存在此浏览器中，仅供您使用。",
-        "off": "关闭",
-        "offHelp": "在此浏览器中任何人都无法口述。",
-        "readOnly": "服务器语音转文字功能需要更新版本的服务器。",
-        "title": "语音听写"
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {
@@ -38412,7 +38182,6 @@
         "skill": "技能"
       },
       "loadFailed": "无法加载工具集。",
-      "notSetUp": "Toolsets take effect once @:{'brand.autobot'} is set up.",
       "search": "搜索工具集",
       "secret": {
         "hide": "隐藏值",

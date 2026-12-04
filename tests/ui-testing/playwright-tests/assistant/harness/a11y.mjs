@@ -15,7 +15,7 @@ export const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
 export const AXE_SCOPE = [
   "[data-assistant-root]",
   '[data-test="menu-link-ai-item"]',
-  '[data-test^="settings-assistant-panel-"]',
+  '[data-test="ai-toolsets-page"]',
   '[role="dialog"]',
   '[role="menu"]',
   '[role="listbox"]',
@@ -37,7 +37,7 @@ export const AXE_ALLOW = [
 ];
 
 /** The assistant's own surfaces: their results are fixed at the owner and never allow-listed. */
-export const AXE_OWNED = '[data-assistant-root], [data-test="menu-link-ai-item"], [data-test^="settings-assistant-panel-"]';
+export const AXE_OWNED = '[data-assistant-root], [data-test="menu-link-ai-item"], [data-test="ai-toolsets-page"]';
 
 /** Runs axe over the scope, writes `out/axe/<flow>.json` and returns the serious/critical nodes the allow-list does not cover. */
 export async function axeScan(page, flow, { scope = AXE_SCOPE } = {}) {
