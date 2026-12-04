@@ -37796,7 +37796,8 @@
       "running": "실행 중… · {n}초",
       "stop": "중지",
       "openAll": "{explorer}에서 {count}개 모두 열기",
-      "openRange": "{explorer}에서 열기 · {range}"
+      "openRange": "{explorer}에서 열기 · {range}",
+      "edit": "쿼리 편집"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",

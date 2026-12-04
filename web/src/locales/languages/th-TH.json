@@ -37794,7 +37794,8 @@
       "running": "กำลังเรียกใช้… · {n} วินาที",
       "stop": "หยุด",
       "openAll": "เปิดใน {explorer} สำหรับทั้งหมด {count}",
-      "openRange": "เปิดใน {explorer} · {range}"
+      "openRange": "เปิดใน {explorer} · {range}",
+      "edit": "แก้ไขคิวรี"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",

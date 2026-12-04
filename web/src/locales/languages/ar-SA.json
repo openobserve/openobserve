@@ -37796,7 +37796,8 @@
       "running": "جارٍ التشغيل… · {n} ث",
       "stop": "إيقاف",
       "openAll": "فتح الكل ({count}) في {explorer}",
-      "openRange": "فتح في {explorer} · {range}"
+      "openRange": "فتح في {explorer} · {range}",
+      "edit": "تعديل الاستعلام"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",

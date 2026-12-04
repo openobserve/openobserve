@@ -37796,7 +37796,8 @@
       "running": "Bezig… · {n} s",
       "stop": "Stoppen",
       "openAll": "Openen in {explorer} voor alle {count}",
-      "openRange": "Openen in {explorer} · {range}"
+      "openRange": "Openen in {explorer} · {range}",
+      "edit": "Query bewerken"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",

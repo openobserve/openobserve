@@ -204,6 +204,54 @@ describe("AssistantQueryBlock", () => {
     });
   });
 
+  it("draws a run's table inside its query's card, with Edit query and Add to dashboard in its foot", async () => {
+    const { wrapper, host, runs } = mountBlock({ turnId: "t7" });
+    const card = () => wrapper.get('[data-test="assistant-query-text-chrome"]');
+    expect(card().find('[data-test="assistant-query-edit"]').exists()).toBe(false);
+    expect(card().find('[data-test="assistant-query-results-dashboard"]').exists()).toBe(false);
+    runs.set("b1", { status: "done", startedAt: 1, rows: [{ a: "1" }], columns: ["a"], total: 1 });
+    await flushPromises();
+    const ids = [
+      "assistant-query-text",
+      "assistant-query-table",
+      "assistant-query-text-foot",
+      "assistant-query-open",
+      "assistant-query-edit",
+      "assistant-query-results-dashboard",
+      "assistant-query-run",
+    ];
+    const order = card()
+      .findAll("[data-test]")
+      .map((el) => el.attributes("data-test"))
+      .filter((id) => ids.includes(id!));
+    expect(order).toEqual(ids);
+    const edit = card().get('[data-test="assistant-query-edit"]');
+    expect(edit.text()).toBe("Edit query");
+    expect(edit.attributes("href")).toBe(
+      card().get('[data-test="assistant-query-open"]').attributes("href"),
+    );
+    await edit.trigger("click");
+    expect(host.dispatch).toHaveBeenLastCalledWith(expect.any(String), {
+      kind: "open_in_explorer",
+      query: block.query,
+      explorer: "logs",
+    });
+    await card().get('[data-test="assistant-query-results-dashboard"]').trigger("click");
+    expect(host.dispatch).toHaveBeenLastCalledWith(expect.any(String), {
+      kind: "add_to_dashboard_draft",
+      query: block.query,
+      turnId: "t7",
+    });
+  });
+
+  it("offers Add to dashboard under a table only to a reader who can create dashboards", async () => {
+    const { wrapper, runs } = mountBlock({ permissions: { dashboardCreate: false } });
+    runs.set("b1", { status: "done", startedAt: 1, rows: [{ a: "1" }], columns: ["a"], total: 1 });
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-query-edit"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="assistant-query-results-dashboard"]').exists()).toBe(false);
+  });
+
   it("says no rows, the server's reason or no access, never an empty table", async () => {
     const { wrapper, runs } = mountBlock();
     runs.set("b1", { status: "empty", startedAt: 1, rows: [] });

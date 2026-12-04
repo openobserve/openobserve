@@ -54,6 +54,70 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </ODropdownItem>
         </ODropdown>
       </template>
+      <template v-if="run" #results>
+        <div
+          ref="results"
+          role="group"
+          tabindex="-1"
+          :aria-label="t('assistant.evidence.resultsOf', { name: groupName })"
+          class="border-border-subtle bg-surface-base focus-visible:ring-border-strong flex min-w-0 flex-col gap-2 border-t px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset"
+          :data-state="run.status"
+          data-test="assistant-query-results"
+        >
+          <div v-if="run.status === 'running'" class="flex flex-wrap items-center gap-2">
+            <OSpinner variant="dots" size="xs" class="motion-reduce:hidden" />
+            <OText variant="meta" data-test="assistant-query-running">
+              {{ t("assistant.query.running", { n: elapsedSeconds }) }}
+            </OText>
+          </div>
+          <template v-else-if="run.status === 'done'">
+            <OText variant="meta" data-test="assistant-query-summary">{{ summaryLine }}</OText>
+            <AssistantResultTable
+              :rows="previewRows"
+              :columns="run.columns"
+              :label="t('assistant.evidence.resultsOf', { name: groupName })"
+              data-test="assistant-query-table"
+            />
+            <OButton
+              v-if="canOpen && hiddenRows > 0"
+              variant="ghost-primary"
+              size="chip"
+              as="a"
+              :href="openHref"
+              :icon-left="assistantGlyph.newTab"
+              :class="['-ms-2 self-start', TOUCH_TARGET_CLASS]"
+              data-test="assistant-query-open-all"
+              @click="onOpen"
+            >
+              {{ openAllLabel }}
+            </OButton>
+          </template>
+          <OText
+            v-else-if="run.status === 'forbidden'"
+            variant="meta"
+            wrap
+            as="p"
+            class="break-words"
+            data-test="assistant-query-outcome"
+          >
+            <i18n-t keypath="assistant.evidence.noStreamAccess" tag="span">
+              <template #stream>
+                <OCode>{{ raw(block.query.stream ?? "") }}</OCode>
+              </template>
+            </i18n-t>
+          </OText>
+          <OText
+            v-else
+            variant="meta"
+            wrap
+            as="p"
+            class="break-words"
+            data-test="assistant-query-outcome"
+          >
+            {{ outcomeLine }}
+          </OText>
+        </div>
+      </template>
       <template v-if="canRun || canOpen" #foot>
         <OButton
           v-if="canOpen"
@@ -72,6 +136,38 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @click="onOpen"
         >
           {{ openLabel }}
+        </OButton>
+        <!-- A run's table shares its query's card, so its follow-ups sit in the same foot -->
+        <OButton
+          v-if="canOpen && run?.status === 'done'"
+          variant="ghost"
+          size="sm"
+          as="a"
+          :href="openHref"
+          :target="openInNewTab ? '_blank' : undefined"
+          :rel="openInNewTab ? 'noopener noreferrer' : undefined"
+          :icon-left="assistantGlyph.edit"
+          :aria-label="
+            openInNewTab
+              ? t('assistant.evidence.opensNewTab', { label: t('assistant.query.edit') })
+              : undefined
+          "
+          :class="FOOT_BUTTON_CLASS"
+          data-test="assistant-query-edit"
+          @click="onOpen"
+        >
+          {{ t("assistant.query.edit") }}
+        </OButton>
+        <OButton
+          v-if="canDraftDashboard && run?.status === 'done'"
+          variant="ghost"
+          size="sm"
+          :icon-left="assistantGlyph.chipPanel"
+          :class="FOOT_BUTTON_CLASS"
+          data-test="assistant-query-results-dashboard"
+          @click="addToDashboard"
+        >
+          {{ t("assistant.query.dashboard") }}
         </OButton>
         <OButton
           v-if="canRun && run?.status === 'running'"
@@ -119,70 +215,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       {{ insertNote }}
     </OText>
-
-    <div
-      v-if="run"
-      ref="results"
-      role="group"
-      tabindex="-1"
-      :aria-label="t('assistant.evidence.resultsOf', { name: groupName })"
-      class="focus-visible:ring-border-strong rounded-default flex min-w-0 flex-col gap-2 outline-none focus-visible:ring-2"
-      :data-state="run.status"
-      data-test="assistant-query-results"
-    >
-      <div v-if="run.status === 'running'" class="flex flex-wrap items-center gap-2">
-        <OSpinner variant="dots" size="xs" class="motion-reduce:hidden" />
-        <OText variant="meta" data-test="assistant-query-running">
-          {{ t("assistant.query.running", { n: elapsedSeconds }) }}
-        </OText>
-      </div>
-      <template v-else-if="run.status === 'done'">
-        <OText variant="meta" data-test="assistant-query-summary">{{ summaryLine }}</OText>
-        <AssistantResultTable
-          :rows="previewRows"
-          :columns="run.columns"
-          :label="t('assistant.evidence.resultsOf', { name: groupName })"
-          data-test="assistant-query-table"
-        />
-        <OButton
-          v-if="canOpen && hiddenRows > 0"
-          variant="outline"
-          size="sm"
-          as="a"
-          :href="openHref"
-          :icon-left="assistantGlyph.newTab"
-          :class="['self-start', TOUCH_TARGET_CLASS]"
-          data-test="assistant-query-open-all"
-          @click="onOpen"
-        >
-          {{ openAllLabel }}
-        </OButton>
-      </template>
-      <OText
-        v-else-if="run.status === 'forbidden'"
-        variant="meta"
-        wrap
-        as="p"
-        class="break-words"
-        data-test="assistant-query-outcome"
-      >
-        <i18n-t keypath="assistant.evidence.noStreamAccess" tag="span">
-          <template #stream>
-            <OCode>{{ raw(block.query.stream ?? "") }}</OCode>
-          </template>
-        </i18n-t>
-      </OText>
-      <OText
-        v-else
-        variant="meta"
-        wrap
-        as="p"
-        class="break-words"
-        data-test="assistant-query-outcome"
-      >
-        {{ outcomeLine }}
-      </OText>
-    </div>
   </div>
 </template>
 
@@ -307,6 +339,10 @@ const canRun = computed(
 // A VRL or regex block has no explorer or draft that can run it.
 const runnable = computed(() => ["sql", "promql"].includes(props.block.query.language));
 const canOpen = computed(() => runnable.value && !otherOrg.value && props.openable);
+const canDraftDashboard = computed(
+  () =>
+    live.value && runnable.value && props.permissions.dashboardCreate !== false && !otherOrg.value,
+);
 const editorHost = computed(() => props.host ?? evidence?.host?.() ?? null);
 const canInsert = computed(
   () =>
@@ -451,8 +487,8 @@ const menuItems = computed<MenuItem[]>(() => {
       "add-dashboard",
       "assistant.query.dashboard",
       assistantGlyph.chipPanel,
-      runnable.value && props.permissions.dashboardCreate !== false && !otherOrg.value,
-      () => void act({ kind: "add_to_dashboard_draft", query, ...turnId }),
+      canDraftDashboard.value,
+      addToDashboard,
     ),
     item(
       "create-alert",
@@ -488,6 +524,11 @@ function item(
     shown,
     run: onSelect,
   };
+}
+
+function addToDashboard(): void {
+  const turnId = props.turnId ? { turnId: props.turnId } : {};
+  void act({ kind: "add_to_dashboard_draft", query: props.block.query, ...turnId });
 }
 
 function dispatch(action: AssistantAction) {
