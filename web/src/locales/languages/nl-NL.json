@@ -36608,7 +36608,9 @@
           "dashboards": "Dashboards",
           "pipelines": "Pipelines",
           "streams": "Streams",
-          "agents": "Agents"
+          "agents": "Agents",
+          "page": "Op deze pagina",
+          "recent": "Recent"
         },
         "kind": {
           "alerts": "alarmen",

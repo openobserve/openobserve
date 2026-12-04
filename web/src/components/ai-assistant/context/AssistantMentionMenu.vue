@@ -105,16 +105,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span v-if="item.action === 'more' || item.action === 'retry'" class="shrink-0">{{
             item.label
           }}</span>
-          <OTruncatedText v-else :class="['min-w-0 flex-1', item.code ? 'font-mono' : '']">{{
-            item.label
-          }}</OTruncatedText>
+          <OTruncatedText
+            v-else
+            :class="['min-w-0 flex-1', item.code ? 'font-mono' : '']"
+            data-test="assistant-mention-label"
+          >
+            <template v-for="(part, n) in labelParts(item)" :key="n">
+              <mark v-if="part.hit" :class="MATCH_CLASS">{{ part.text }}</mark>
+              <template v-else>{{ part.text }}</template>
+            </template>
+          </OTruncatedText>
           <OTruncatedText
             v-if="item.secondary && !item.agent"
             :class="[
               'text-xs',
-              item.action ? 'min-w-0 flex-1 text-end' : 'shrink-0',
+              item.action ? 'min-w-0 flex-1 text-end' : 'max-w-1/2 shrink-0',
               item.id === activeOptionId ? '' : 'text-text-secondary',
             ]"
+            data-test="assistant-mention-secondary"
             >{{ item.secondary }}</OTruncatedText
           >
           <OTooltip v-if="item.disabled && item.secondary" :content="item.secondary" side="right" />
@@ -133,6 +141,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import type { AgentId, ChipKind, ContextChip, Sid } from "@/composables/assistant";
+import type { PageContext } from "@/composables/contextProviders/types";
 import type { IconName } from "@/lib/core/Icon/OIcon.types";
 import type { I18nText } from "@/types/i18n";
 
@@ -167,6 +176,8 @@ export interface AssistantMentionMenuProps {
   sid: Sid | null;
   /** Lists context only; Home picks the agent with its own chip. */
   hideAgents?: boolean;
+  /** The page the composer reads; its streams lead the menu. */
+  page?: Pick<PageContext, "selectedStreams" | "streamType"> | null;
 }
 
 /** At most this many options per group before "Show all", with no query typed. */
@@ -176,6 +187,8 @@ export const MENTION_GROUP_LIMIT = 2;
 export const MENTION_SEARCH_LIMIT = 8;
 
 export const MAX_MENTION_TERM = 100;
+
+const MATCH_CLASS = "text-text-heading bg-transparent font-semibold";
 
 const STREAM_TYPES = ["logs", "metrics", "traces"] as const;
 </script>
@@ -187,7 +200,13 @@ import { computed, nextTick, reactive, ref, watch } from "vue";
 import { agentGlyph, chipGlyph } from "@/components/ai-assistant/common/glyphs";
 import { sharedAgentPolicy } from "@/components/ai-assistant/agents/agentClause";
 import { announceComposer } from "@/components/ai-assistant/composer/composerUi";
-import { shortLabelFor, useAssistantCapability, useAssistantStore } from "@/composables/assistant";
+import { highlightParts, type TextPart } from "@/components/ai-assistant/history/chatSearch";
+import {
+  readRecentMentions,
+  shortLabelFor,
+  useAssistantCapability,
+  useAssistantStore,
+} from "@/composables/assistant";
 import {
   agentMatches,
   agentName,
@@ -233,6 +252,7 @@ const store = useAssistantStore();
 const capability = useAssistantCapability();
 const active = ref(0);
 const expanded = reactive(new Set<string>());
+const recentChips = ref<ContextChip[]>([]);
 const enabled = computed(() => props.open && !!props.org);
 
 // Existing list queries, fetched only while the menu is open (`40` §5).
@@ -270,6 +290,16 @@ watch(
   },
 );
 
+// Read on every open, so a pick made in another chat or tab is listed.
+watch(
+  () => props.open,
+  (open) => {
+    const key = store.state.userOrgKey;
+    if (open) recentChips.value = key ? readRecentMentions(key) : [];
+  },
+  { immediate: true },
+);
+
 // Every typed term must occur somewhere in the name, so `digests` and `cart err` find mid-name matches (BUG-015).
 const terms = computed(() =>
   props.query
@@ -278,8 +308,10 @@ const terms = computed(() =>
     .split(/[\s_.-]+/)
     .filter(Boolean),
 );
+// A stream's type is part of its name; a dashboard's folder or an alert's stream beside a name never matches.
 const matches = (option: MentionOption) => {
-  const hay = `${option.label} ${option.secondary ?? ""}`.toLowerCase();
+  const hay =
+    `${option.label} ${option.kind === "stream" ? (option.secondary ?? "") : ""}`.toLowerCase();
   return terms.value.every((term) => hay.includes(term));
 };
 
@@ -306,8 +338,19 @@ const dashboardOptions = computed<MentionOption[]>(() =>
   listOf(dashboards.data.value).flatMap((row) => {
     const id = stringOf(row.dashboard_id ?? row.dashboardId);
     const title = stringOf(row.title) ?? id;
+    const folder = stringOf(row.folderName ?? row.folder_name);
+    const folderId = stringOf(row.folder_id ?? row.folderId);
     return id && title
-      ? [option("panel", id, raw(title), undefined, { id, type: "dashboard" }, stringOf(row.title))]
+      ? [
+          option(
+            "panel",
+            id,
+            raw(title),
+            folder ? raw(folder) : undefined,
+            { id, type: "dashboard", ...(folderId && { folder: folderId }) },
+            stringOf(row.title),
+          ),
+        ]
       : [];
   }),
 );
@@ -316,8 +359,18 @@ const alertOptions = computed<MentionOption[]>(() =>
   listOf(alerts.data.value).flatMap((row) => {
     const id = stringOf(row.alert_id ?? row.id);
     const name = stringOf(row.name) ?? id;
+    const stream = stringOf(row.stream_name);
     return id && name
-      ? [option("alert", id, raw(name), undefined, { id }, stringOf(row.name))]
+      ? [
+          option(
+            "alert",
+            id,
+            raw(name),
+            stream ? raw(stream) : undefined,
+            { id },
+            stringOf(row.name),
+          ),
+        ]
       : [];
   }),
 );
@@ -331,6 +384,30 @@ const pipelineOptions = computed<MentionOption[]>(() =>
       : [];
   }),
 );
+
+// The page's streams as the Streams group lists them, so an internal or unknown name is never offered.
+const pageOptions = computed<MentionOption[]>(() => {
+  const names = new Set(props.page?.selectedStreams ?? []);
+  const type = props.page?.streamType ?? "logs";
+  return streamOptions.value
+    .filter((item) => item.chip?.ref?.streamType === type && names.has(item.chip.ref.stream ?? ""))
+    .map((item) => ({ ...item, id: `page:${item.id}` }));
+});
+
+// A pick listed under On this page shows there only.
+const recentOptions = computed<MentionOption[]>(() => {
+  const onPage = new Set(pageOptions.value.map((item) => item.chip?.id));
+  return recentChips.value
+    .filter((chip) => !onPage.has(chip.id))
+    .map((chip) => ({
+      id: `recent:${chip.id}`,
+      kind: chip.kind,
+      label: chip.label,
+      ...(chip.secondary && { secondary: chip.secondary }),
+      chip,
+      code: chip.kind === "stream",
+    }));
+});
 
 // The menu's own filter, not `group()`'s: a purpose line must never match (MULTI-AGENT-02 AC 2).
 const agentGroup = computed<Group[]>(() => {
@@ -371,7 +448,12 @@ const agentGroup = computed<Group[]>(() => {
 
 const groups = computed<Group[]>(() =>
   [
-    ...agentGroup.value,
+    listGroup("page", t("assistant.composer.mention.group.page"), pageOptions.value),
+    listGroup(
+      "recent",
+      t("assistant.composer.mention.group.recent"),
+      terms.value.length ? [] : recentOptions.value,
+    ),
     group(
       "streams",
       t("assistant.composer.mention.group.streams"),
@@ -404,6 +486,7 @@ const groups = computed<Group[]>(() =>
       pipelineOptions.value,
       () => void pipelines.refetch(),
     ),
+    ...agentGroup.value,
   ].filter(
     (g) =>
       (g.state !== "ready" || g.items.length > 0) && (g.id !== "pipelines" || !!terms.value.length),
@@ -418,6 +501,15 @@ const results = computed(
   () => flat.value.filter((item) => !item.action || item.action === "agent").length,
 );
 const empty = computed(() => groups.value.every((g) => g.state === "ready") && results.value === 0);
+
+// A space no longer ends a mention, so words that match nothing end it here; one word says "Nothing matches".
+watch(
+  () => props.open && /\s/.test(props.query) && empty.value,
+  (unmatched) => {
+    if (unmatched) emit("close");
+  },
+  { immediate: true },
+);
 
 // Show all and Retry act in place; an option is handed to the composer.
 function choose(item: MentionOption): void {
@@ -502,12 +594,18 @@ function group(
   return { id, title, kind, state, items, retry, total: state === "ready" ? found.length : 0 };
 }
 
+// On this page and Recent hold a few rows each, so they show whole, never behind Show all.
+function listGroup(id: string, title: I18nText, all: MentionOption[]): Group {
+  const items = all.filter(matches);
+  return { id, title, kind: title, state: "ready", items, total: items.length };
+}
+
 function option(
   kind: ChipKind,
   key: string,
   label: I18nText,
   secondary: I18nText | undefined,
-  ref: { id: string; type?: string; stream?: string; streamType?: string },
+  ref: { id: string; type?: string; stream?: string; streamType?: string; folder?: string },
   name: string | null,
 ): MentionOption {
   const short = shortLabelFor(kind, name);
@@ -528,7 +626,7 @@ function option(
     label,
     ...(secondary && { secondary }),
     chip,
-    code: kind === "stream" || kind === "alert",
+    code: kind === "stream",
   };
 }
 
@@ -589,6 +687,15 @@ function rowGlyph(item: MentionOption): IconName | undefined {
   if (item.glyph) return item.glyph;
   if (item.action || item.disabled) return undefined;
   return chipGlyph[item.kind];
+}
+
+// Longest term first, so a shorter term never splits a longer one's match; Show all, Retry and No access name nothing.
+function labelParts(item: MentionOption): TextPart[] {
+  let parts: TextPart[] = [{ text: String(item.label), hit: false }];
+  if (!item.chip && !item.agent) return parts;
+  for (const term of [...terms.value].sort((a, b) => b.length - a.length))
+    parts = parts.flatMap((part) => (part.hit ? [part] : highlightParts(part.text, term)));
+  return parts;
 }
 
 // A disabled row's reason is in its tooltip, so the name carries it for screen readers too.

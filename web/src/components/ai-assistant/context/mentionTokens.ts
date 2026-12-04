@@ -42,6 +42,13 @@ export interface MentionLoss {
   chips: ContextChip[];
 }
 
+/** The `@query` the caret is typing; a pick replaces `[at, end)`, so the word under the caret goes too. */
+export interface TypedMention {
+  at: number;
+  query: string;
+  end: number;
+}
+
 /** The token look shared by the composer's underlay and the sent bubble. */
 export const MENTION_TOKEN_CLASS = "rounded-default bg-assistant-primary/15";
 
@@ -119,6 +126,28 @@ export function tokenAround(
   chips: readonly ContextChip[],
 ): MentionRange | null {
   return mentionRanges(text, chips).find((r) => r.start < caret && caret <= r.end) ?? null;
+}
+
+/** The `@query` before the caret, spaces and all; `ended` matched nothing, so a query grown from it stays shut. */
+export function typedMention(
+  text: string,
+  caret: number,
+  chips: readonly ContextChip[],
+  ended?: Pick<TypedMention, "at" | "query"> | null,
+): TypedMention | null {
+  if (tokenAround(text, caret, chips)) return null;
+  const before = text.slice(0, caret);
+  const at = mentionStart(before);
+  if (at === null) return null;
+  const query = before.slice(at + 1);
+  // `@ ` starts no mention, and a picked token after the `@` ends the one it started.
+  if (/^\s/.test(query)) return null;
+  if (mentionRanges(text, chips).some((range) => range.start >= at && range.start < caret))
+    return null;
+  // Every term must match, so words added to a query that matched nothing never match.
+  if (ended?.at === at && query.startsWith(ended.query)) return null;
+  const tail = /\s$/.test(before) ? 0 : text.slice(caret).search(/\s|$/);
+  return { at, query, end: caret + tail };
 }
 
 /** Moves each token standing in `before` with the text around it; a token the edit touched is lost.
@@ -221,6 +250,14 @@ function editSpan(before: string, after: string, caret?: number): { from: number
   while (tail < tailCap && before[before.length - 1 - tail] === after[after.length - 1 - tail])
     tail += 1;
   return { from, to: before.length - tail };
+}
+
+// The last `@` on the caret's line that starts a word, so `ops@acme.com` holds none.
+function mentionStart(before: string): number | null {
+  const line = before.lastIndexOf("\n") + 1;
+  for (let at = before.lastIndexOf("@"); at >= line; at = before.lastIndexOf("@", at - 1))
+    if (at === line || /\s/.test(before[at - 1])) return at;
+  return null;
 }
 
 // The space a pick put after a token goes with it when the token starts a word run, so no double space is left.

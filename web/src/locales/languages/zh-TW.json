@@ -36603,7 +36603,9 @@
           "dashboards": "儀表板",
           "pipelines": "管線",
           "streams": "串流",
-          "agents": "代理"
+          "agents": "代理",
+          "page": "本頁",
+          "recent": "最近"
         },
         "kind": {
           "alerts": "警示",

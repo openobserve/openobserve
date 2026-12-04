@@ -85,6 +85,7 @@ import {
   removeAllSessionKeys,
   removeAnnotations,
   removeRecall,
+  removeRecentMentions,
   watchPrefs,
   writeAnnotation,
   writePlacement,
@@ -1615,6 +1616,7 @@ function createLifecycleSlice(core: StoreCore, openSession: AssistantStoreApi["o
         core.drafts.clearAllForUser(userOrgKey);
         removeAllSessionKeys(userOrgKey);
         removeRecall(userOrgKey);
+        removeRecentMentions(userOrgKey);
         removeAnnotations(userOrgKey);
       }
       core.identities.clear();

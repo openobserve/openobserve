@@ -36608,7 +36608,9 @@
           "dashboards": "Tableaux de bord",
           "pipelines": "Pipelines",
           "streams": "Flux",
-          "agents": "Agents"
+          "agents": "Agents",
+          "page": "Sur cette page",
+          "recent": "Récents"
         },
         "kind": {
           "alerts": "alertes",

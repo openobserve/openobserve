@@ -36608,7 +36608,9 @@
           "dashboards": "대시보드",
           "pipelines": "파이프라인",
           "streams": "스트림",
-          "agents": "에이전트"
+          "agents": "에이전트",
+          "page": "이 페이지",
+          "recent": "최근"
         },
         "kind": {
           "alerts": "알림",

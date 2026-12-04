@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         hide-agents
         :class="['md:z-30', mentionBelow && 'md:top-full! md:bottom-auto! md:mt-1! md:mb-0!']"
         @select="pickMention"
-        @close="closeMention"
+        @close="endMention"
       />
       <AssistantComposerFrame
         ref="input"
@@ -239,7 +239,9 @@ import {
   selectTokenToDelete,
   takeLoss,
   tokenAround,
+  typedMention,
   type MentionLoss,
+  type TypedMention,
 } from "@/components/ai-assistant/context/mentionTokens";
 import {
   MAX_FLOATING_CHATS,
@@ -248,6 +250,7 @@ import {
   focusWhenReady,
   openAssistant,
   openTabWithoutOpener,
+  pushRecentMention,
   useAssistantCapability,
   useAssistantName,
   useAssistantStore,
@@ -324,6 +327,8 @@ const mention = ref<InstanceType<typeof AssistantMentionMenu> | null>(null);
 const mentionAt = ref<number | null>(null);
 const mentionQuery = ref("");
 const mentionBelow = ref(false);
+// As in the composer, a query of several words that matched nothing stays shut while those words grow.
+let endedMention: Pick<TypedMention, "at" | "query"> | null = null;
 // The line as an IME composition began; its interim strings only move tokens, its end may unstage one.
 let composeBase: { text: string; chips: ContextChip[] } | null = null;
 // The edits that unstaged a mention, so an undo back to that text stages it again.
@@ -514,16 +519,13 @@ function detectMention(): void {
   const target = input.value?.textarea;
   if (!target || !mentionsOn.value) return closeMention();
   const caret = target.selectionStart ?? 0;
-  if (tokenAround(target.value, caret, mentionChips.value)) return closeMention();
-  const before = target.value.slice(0, caret);
-  const start = Math.max(before.lastIndexOf(" "), before.lastIndexOf("\n")) + 1;
-  const token = before.slice(start);
-  if (!token.startsWith("@") || /\s/.test(token)) return closeMention();
+  const typed = typedMention(target.value, caret, mentionChips.value, endedMention);
+  if (!typed) return closeMention();
   // The menu opens above as in the composer, unless the field sits too near the top to hold it.
   if (mentionAt.value === null)
     mentionBelow.value = target.getBoundingClientRect().top < MENTION_ROOM_PX;
-  mentionAt.value = start;
-  mentionQuery.value = token.slice(1);
+  mentionAt.value = typed.at;
+  mentionQuery.value = typed.query;
 }
 
 function closeMention(): void {
@@ -531,14 +533,22 @@ function closeMention(): void {
   mentionQuery.value = "";
 }
 
+function endMention(): void {
+  if (mentionAt.value !== null) endedMention = { at: mentionAt.value, query: mentionQuery.value };
+  closeMention();
+}
+
 function pickMention(option: MentionOption): void {
   const at = mentionAt.value;
   closeMention();
-  if (at === null || text.value[at] !== "@") return;
+  const caret = input.value?.textarea?.selectionStart ?? text.value.length;
+  // As in the composer, the pick replaces the whole `@` query the caret is still in.
+  const typed = typedMention(text.value, caret, mentionChips.value);
+  if (at === null || !typed || typed.at !== at) return;
   const chip = option.chip;
   if (!chip || mixedStream(chip)) return;
-  const rest = text.value.slice(at).search(/\s/);
-  const end = rest === -1 ? text.value.length : at + rest;
+  if (assistant.state.userOrgKey) pushRecentMention(assistant.state.userOrgKey, chip);
+  const end = typed.end;
   // As in the composer, only a chip this pick stages owns a token; one already held just leaves.
   const fresh = !mentionChips.value.some((held) => held.id === chip.id);
   const next = fresh

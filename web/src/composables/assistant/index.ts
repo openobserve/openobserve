@@ -145,6 +145,8 @@ export {
 export type { DropTarget, PageArea, ResizeEdge, WindowRect } from "./windows";
 export {
   readRecall,
+  readRecentMentions,
+  pushRecentMention,
   readHints,
   readSidebar,
   markHintSeen,
