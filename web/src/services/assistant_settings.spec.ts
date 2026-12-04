@@ -89,6 +89,17 @@ describe("assistant settings service", () => {
     expect(({} as any).polluted).toBeUndefined();
   });
 
+  it("puts only the five writable keys", async () => {
+    await assistantSettings.update("acme", { ...SETTINGS, extra: "x" } as any);
+    expect(api.put).toHaveBeenCalledWith("/api/acme/ai/settings", {
+      enabled: true,
+      permission_tier: "propose",
+      org_sharing: true,
+      public_sharing: false,
+      data_sharing_level: "aggregates",
+    });
+  });
+
   it("patches a toolset's enabled flag and tests it", async () => {
     await assistantSettings.setToolsetEnabled("acme", "pager duty", false);
     expect(api.patch).toHaveBeenCalledWith("/api/acme/ai/toolsets/pager%20duty", {

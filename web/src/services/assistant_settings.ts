@@ -34,6 +34,11 @@ export interface OrgAiSettings {
   public_link_count?: number;
 }
 
+export type OrgAiSettingsUpdate = Pick<
+  OrgAiSettings,
+  "enabled" | "permission_tier" | "org_sharing" | "public_sharing" | "data_sharing_level"
+>;
+
 export interface ToolsetTestResult {
   ok: boolean;
   duration_ms?: number;
@@ -184,6 +189,19 @@ const assistantSettings = {
       if (statusOf(err) === 404) return null;
       throw err;
     }
+  },
+
+  /** Sends only the five writable keys, never the read-only metadata. */
+  update: async (org: string, body: OrgAiSettingsUpdate): Promise<OrgAiSettings | null> => {
+    const payload: OrgAiSettingsUpdate = {
+      enabled: body.enabled,
+      permission_tier: body.permission_tier,
+      org_sharing: body.org_sharing,
+      public_sharing: body.public_sharing,
+      data_sharing_level: body.data_sharing_level,
+    };
+    const res = await http().put<unknown>(`/api/${enc(org)}/ai/settings`, payload);
+    return parseOrgAiSettings(res.data);
   },
 
   setToolsetEnabled: async (org: string, id: string, enabled: boolean): Promise<void> => {

@@ -312,7 +312,33 @@ describe("SettingsIndex", () => {
         },
       );
 
-      it.each(["ai_toolsets", "ai_memory"])(
+      it("places Autobot first in the assistant group, locked or hidden with the assistant license", () => {
+        mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: true } as any;
+        const items = getAllItems(createWrapper());
+        const assistantKeys = items
+          .filter((i: any) => i.group === "Assistant")
+          .map((i: any) => i.key);
+        expect(assistantKeys).toEqual(["autobot", "ai_toolsets", "ai_memory"]);
+        expect(byKeyUnder({ is_org_admin: true })("autobot")).toMatchObject({
+          visible: true,
+          locked: false,
+          licenseLocked: false,
+          to: { name: "assistantSettings" },
+        });
+        expect(
+          byKeyUnder({ is_org_admin: true, features: { ai_assistant: "locked" } })("autobot"),
+        ).toMatchObject({ visible: true, licenseLocked: true });
+        expect(
+          byKeyUnder({ is_org_admin: true, features: { ai_assistant: "hidden" } })("autobot")
+            ?.visible,
+        ).toBe(false);
+        expect(
+          byKeyUnder({ is_org_admin: true, features: { ai_toolsets: "hidden" } })("autobot")
+            ?.visible,
+        ).toBe(true);
+      });
+
+      it.each(["autobot", "ai_toolsets", "ai_memory"])(
         "shows %s to org admins only, and hides it while the role is unknown",
         (key) => {
           expect(byKeyUnder({ is_org_admin: true })(key)?.visible).toBe(true);
@@ -640,22 +666,25 @@ describe("SettingsIndex", () => {
       }
     };
 
-    it.each(["aiToolsets", "aiMemory"])("sends a member who opens %s to general", async (name) => {
-      mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: false } as any;
-      onRoute(name, () => {
-        createWrapper();
-        expect(mockRouterPush).toHaveBeenCalledWith(
-          expect.objectContaining({ path: "/settings/general" }),
-        );
-      });
-    });
+    it.each(["assistantSettings", "aiToolsets", "aiMemory"])(
+      "sends a member who opens %s to general",
+      async (name) => {
+        mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: false } as any;
+        onRoute(name, () => {
+          createWrapper();
+          expect(mockRouterPush).toHaveBeenCalledWith(
+            expect.objectContaining({ path: "/settings/general" }),
+          );
+        });
+      },
+    );
 
     it.each([
       ["an org admin", { is_org_admin: true }],
       ["a user whose role is not loaded yet", {}],
     ])("keeps %s on the AI settings pages", async (_who, flag) => {
       mockStore.state.zoConfig = { service_streams_enabled: true, ...flag } as any;
-      for (const name of ["aiToolsets", "aiMemory"]) {
+      for (const name of ["assistantSettings", "aiToolsets", "aiMemory"]) {
         onRoute(name, () => {
           createWrapper();
           expect(mockRouterPush).not.toHaveBeenCalledWith(

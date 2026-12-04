@@ -98,13 +98,21 @@ const useManagementRoutes = () => {
     },
   ];
 
-  // The removed assistant settings page: old bookmarks land on the page their tab became.
-  // Pure Cloud never registers the toolset and memory pages, so every tab lands on General there.
+  routes[0].children.push(
+    withLicenseFeature("ai_assistant", {
+      path: "assistant",
+      name: "assistantSettings",
+      component: () => import("@/components/settings/AutobotSettings.vue"),
+      meta: { titleKey: "brand.autobot" },
+      beforeEnter: withFeatureGate("aiAssistant", routeGuard),
+    }),
+  );
+  // Old tab links: toolsets and memory have their own pages; pure Cloud registers neither.
   const selfHosted = config.isEnterprise == "true" || config.isCloud != "true";
   routes[0].children.push({
-    path: "assistant/:tab?",
+    path: "assistant/:tab",
     redirect: (to: any) => ({
-      name: (selfHosted && ASSISTANT_TAB_PAGES.get(to.params.tab)) || "general",
+      name: (selfHosted && ASSISTANT_TAB_PAGES.get(to.params.tab)) || "assistantSettings",
       params: {},
       query: to.query,
     }),

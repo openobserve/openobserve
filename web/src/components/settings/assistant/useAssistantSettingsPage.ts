@@ -18,7 +18,7 @@ import { useStore } from "vuex";
 
 import { useAssistantCapability, type AssistantCapability } from "@/composables/assistant";
 
-/** What the AI Toolsets page reads from the session; the org is the one selected now. */
+/** What the assistant settings pages read from the session; the org is the one selected now. */
 export interface AssistantSettingsPage {
   org: ComputedRef<string>;
   orgName: ComputedRef<string>;

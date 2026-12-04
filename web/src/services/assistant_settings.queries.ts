@@ -18,10 +18,10 @@ import { mutationOptions, queryOptions } from "@tanstack/vue-query";
 import { LIVE_STALE_TIME, MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 import { orgKey } from "@/composables/query/keys";
 
-import { assistantSettingsKeys } from "./assistant.querykeys";
+import { assistantKeys, assistantSettingsKeys } from "./assistant.querykeys";
 import aiToolsets, { type ToolsetCreateRequest, type ToolsetUpdateRequest } from "./ai_toolsets";
 import { aiToolsetKeys } from "./ai_toolsets.querykeys";
-import assistantSettings from "./assistant_settings";
+import assistantSettings, { type OrgAiSettingsUpdate } from "./assistant_settings";
 import BillingService, { type AiUsage } from "./billings";
 
 /** Org policy; `null` is the degraded path where every control shows the deployment value. */
@@ -41,6 +41,20 @@ export const assistantGrantsQuery = (org: string) =>
     staleTime: LIVE_STALE_TIME,
     retry: false,
     enabled: !!org,
+  });
+
+/** The PUT takes the whole policy, so the edited keys go on top of a fresh read, never a cached one. */
+export const updateAssistantSettingsMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (changes: Partial<OrgAiSettingsUpdate>) => {
+      const fresh = await assistantSettings.get(org);
+      if (!fresh) throw new Error("Organization settings are not available on this server.");
+      return assistantSettings.update(org, { ...fresh, ...changes });
+    },
+    // The gate reads the policy too, so a save also refetches capabilities.
+    meta: {
+      invalidates: [assistantSettingsKeys.org(org), assistantKeys.capabilities(org)],
+    },
   });
 
 export const setToolsetEnabledMutation = (org: string) =>
