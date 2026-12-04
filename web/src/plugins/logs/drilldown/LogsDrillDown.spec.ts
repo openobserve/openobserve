@@ -1211,6 +1211,36 @@ describe("LogsDrillDown", () => {
     expect(wrapper!.find('[data-test="logs-drilldown-baseline-mode-before"]').exists()).toBe(false);
   });
 
+  it("drops a before baseline once a value selection replaces the brushed window", async () => {
+    const window = { start: RANGE_START + STEP, end: RANGE_START + 2 * STEP };
+    mountDrillDown(window, { baselineMode: "before" });
+    await flushPromises();
+    expect(mocks.run.mock.calls.at(-1)?.[0]).toMatchObject({ baselineMode: "before" });
+
+    vi.useFakeTimers();
+    await wrapper!.setProps({
+      selection: null,
+      customSelection: { sql: `"level" = 'error'`, label: "level = error" },
+    });
+    vi.advanceTimersByTime(200);
+    await flushPromises();
+
+    expect(wrapper!.emitted("update:baselineMode")).toEqual([["rest"]]);
+    expect(mocks.run.mock.calls.at(-1)?.[0]).toMatchObject({ baselineMode: "rest" });
+  });
+
+  it("keeps a before baseline for a box that has a time window", async () => {
+    const window = { start: RANGE_START + STEP, end: RANGE_START + 2 * STEP };
+    mountDrillDown(window, {
+      customSelection: { sql: "duration > 1000", label: "Heatmap box" },
+      baselineMode: "before",
+    });
+    await flushPromises();
+
+    expect(wrapper!.emitted("update:baselineMode")).toBeUndefined();
+    expect(mocks.run.mock.calls.at(-1)?.[0]).toMatchObject({ baselineMode: "before" });
+  });
+
   it("hides the baseline choice without a brush or custom selection", async () => {
     mountDrillDown();
     await flushPromises();
@@ -1778,15 +1808,68 @@ describe("LogsDrillDown", () => {
         .findAll('[data-test="logs-drilldown-rows"] > [data-field]')
         .map((panel) => panel.attributes("data-field"));
 
-    it("leaves a field absent from the loaded rows out of the default grid, listed and shown once ticked", async () => {
-      autoIntersect = false;
+    const absentSamples = [{ status: "500", service: "api", zone: null }];
+    const skeleton = (field: string) =>
+      wrapper!.find(`[data-test="logs-drilldown-card-skeleton"][data-field="${field}"]`);
+
+    it("keeps a field absent from the loaded rows out of the grid and unqueried while scrolling", async () => {
+      vi.useFakeTimers();
       mocks.state!.value = { ...makeState(), candidateFields: ["status", "service", "zone"] };
-      mountDrillDown(null, { fields, samples: [{ status: "500", service: "api", zone: null }] });
+      mountDrillDown(null, { fields, samples: absentSamples });
       await flushPromises();
+      await reachEnd();
+      await reachEnd();
+      vi.advanceTimersByTime(VISIBLE_DEBOUNCE_MS);
 
       expect(shown()).toEqual(["status", "service"]);
-      expect(wrapper!.find('[data-test="logs-drilldown-dimension-zone"]').exists()).toBe(true);
+      expect(skeleton("zone").exists()).toBe(false);
+      expect(mocks.setVisibleFields.mock.calls.flat(2)).not.toContain("zone");
+      expect(mocks.scoreFields).not.toHaveBeenCalled();
+      expect(wrapper!.find('[data-test="logs-drilldown-load-more"]').exists()).toBe(true);
+    });
 
+    it("lays out absent fields on Load more, queries them on screen and hides the empty ones", async () => {
+      vi.useFakeTimers();
+      mocks.state!.value = {
+        ...makeState(),
+        candidateFields: ["status", "service", "zone", "region"],
+      };
+      mountDrillDown(null, {
+        fields: [...fields, { name: "region" }],
+        samples: absentSamples,
+      });
+      await flushPromises();
+
+      await wrapper!.find('[data-test="logs-drilldown-load-more"]').trigger("click");
+      expect(shown()).toEqual(["status", "service", "zone", "region"]);
+      expect(wrapper!.find('[data-test="logs-drilldown-load-more"]').exists()).toBe(false);
+
+      for (const field of ["zone", "region"]) {
+        observers
+          .find((entry) => entry.target?.getAttribute("data-field") === field)
+          ?.callback([{ isIntersecting: true }]);
+      }
+      vi.advanceTimersByTime(VISIBLE_DEBOUNCE_MS);
+      expect(mocks.setVisibleFields).toHaveBeenLastCalledWith(
+        expect.arrayContaining(["zone", "region"]),
+      );
+
+      mocks.state!.value.rows = [
+        ...mocks.state!.value.rows,
+        { ...categoricalRow("zone", 0), selectionCoverage: 0, baselineCoverage: 0 },
+        categoricalRow("region", 0.4),
+      ];
+      await flushPromises();
+      expect(shown()).toEqual(["status", "service", "region"]);
+    });
+
+    it("shows and queries an absent field once it is ticked", async () => {
+      mocks.state!.value = { ...makeState(), candidateFields: ["status", "service", "zone"] };
+      mountDrillDown(null, { fields, samples: absentSamples });
+      await flushPromises();
+
+      await wrapper!.find('[data-test="logs-drilldown-dimension-checkbox-zone"]').trigger("click");
+      expect(mocks.scoreFields).toHaveBeenCalledWith(["zone"]);
       await wrapper!.setProps({ pinned: ["zone"] });
       expect(shown()).toEqual(["zone"]);
     });

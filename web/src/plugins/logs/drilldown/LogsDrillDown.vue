@@ -391,13 +391,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   class="flex justify-center py-2"
                   data-test="logs-drilldown-show-more"
                 >
-                  <!-- After Cancel query nothing loads on its own; the user asks for more. -->
+                  <!-- After Cancel query, and for fields the loaded rows lacked, nothing loads on its own; the user asks. -->
                   <OButton
-                    v-if="cancelled"
+                    v-if="cancelled || offerAbsent"
                     variant="outline"
                     size="sm"
                     data-test="logs-drilldown-load-more"
-                    @click="resumeLoading"
+                    @click="onLoadMoreClick"
                   >
                     {{ t("drillDown.loadMore") }}
                   </OButton>
@@ -702,21 +702,19 @@ const fieldsWithValues = computed(() =>
   usesSampling(props.streamType) ? null : sampledFields(props.samples, props.fields),
 );
 
-// A field with no value here would only add a "No data" panel up front; ticking it still shows it.
-const hasNoData = (field: string, row: DrillDownRow | null): boolean => {
-  if (field === PATTERNS_FIELD) return false;
-  if (fieldsWithValues.value) return !fieldsWithValues.value.has(field);
-  // Logs panels query once on screen, so only a sampled run knows a field's coverage before it is shown.
-  return (
-    usesSampling(props.streamType) &&
-    row !== null &&
-    row.selectionCoverage === 0 &&
-    (row.baselineCoverage ?? 0) === 0
-  );
+// Mostly empty, so they cost a query only once the user asks: a tick, or Load more after the other fields.
+const absentFromRows = (field: string): boolean =>
+  field !== PATTERNS_FIELD && fieldsWithValues.value?.has(field) === false;
+
+// A logs field the loaded rows held ends as a "No data" panel instead of vanishing from under the reader.
+const hasNoData = (row: DrillDownRow): boolean => {
+  if (row.field === PATTERNS_FIELD || state.value.fieldErrors?.[row.field]) return false;
+  if (row.selectionCoverage !== 0 || (row.baselineCoverage ?? 0) !== 0) return false;
+  return usesSampling(props.streamType) || absentFromRows(row.field);
 };
 
 const defaultCandidates = computed(() =>
-  filteredRows.value.filter((row) => !isIdLike(row) && !hasNoData(row.field, row)),
+  filteredRows.value.filter((row) => !isIdLike(row) && !hasNoData(row)),
 );
 
 interface GridSlot {
@@ -733,13 +731,35 @@ const waitingFields = computed(() => {
   );
 });
 
-const defaultWaiting = computed(() =>
-  waitingFields.value.filter((field) => !hasNoData(field, null)),
-);
-
 const byRank = (a: GridSlot, b: GridSlot) =>
   (rankIndex.value.get(a.field) ?? Number.MAX_SAFE_INTEGER) -
   (rankIndex.value.get(b.field) ?? Number.MAX_SAFE_INTEGER);
+
+const presentSlots = computed<GridSlot[]>(() =>
+  [
+    ...defaultCandidates.value
+      .filter((row) => !absentFromRows(row.field))
+      .map((row) => ({ field: row.field, row })),
+    ...waitingFields.value
+      .filter((field) => !absentFromRows(field))
+      .map((field) => ({ field, row: null })),
+  ].sort(byRank),
+);
+
+// Empty ones keep their place in the count, so hiding one never pulls in (and queries) the next.
+const absentSlots = computed<GridSlot[]>(() =>
+  [
+    ...filteredRows.value
+      .filter((row) => absentFromRows(row.field) && !isIdLike(row))
+      .map((row) => ({ field: row.field, row })),
+    ...waitingFields.value
+      .filter((field) => absentFromRows(field))
+      .map((field) => ({ field, row: null })),
+  ].sort(byRank),
+);
+
+// How many absent fields the user's Load more clicks have laid out this run.
+const absentShown = ref(0);
 
 const slots = computed<GridSlot[]>(() => {
   if (filtering.value) {
@@ -751,21 +771,25 @@ const slots = computed<GridSlot[]>(() => {
         .map((field) => ({ field, row: null })),
     ].sort(byRank);
   }
-  const scored = defaultCandidates.value.map((row) => ({ field: row.field, row }));
-  const waiting = defaultWaiting.value.map((field) => ({ field, row: null }));
-  return [...scored, ...waiting].sort(byRank).slice(0, visibleCount.value);
+  const absent = absentSlots.value
+    .slice(0, absentShown.value)
+    .filter((slot) => slot.row === null || !hasNoData(slot.row));
+  return [...presentSlots.value.slice(0, visibleCount.value), ...absent];
 });
 
-const hasMore = computed(
-  () =>
-    !filtering.value &&
-    (defaultCandidates.value.length + defaultWaiting.value.length > visibleCount.value ||
-      (state.value.remainingFields ?? 0) > 0),
+const presentMore = computed(
+  () => presentSlots.value.length > visibleCount.value || (state.value.remainingFields ?? 0) > 0,
 );
+
+const offerAbsent = computed(
+  () => !presentMore.value && absentSlots.value.length > absentShown.value,
+);
+
+const hasMore = computed(() => !filtering.value && (presentMore.value || offerAbsent.value));
 
 // One page at a time: shows scored fields first, then asks the engine for more once nothing is pending.
 const loadMore = () => {
-  if (defaultCandidates.value.length + defaultWaiting.value.length > visibleCount.value) {
+  if (presentSlots.value.length > visibleCount.value) {
     visibleCount.value += PAGE_SIZE;
     return;
   }
@@ -773,6 +797,11 @@ const loadMore = () => {
     visibleCount.value += PAGE_SIZE;
     analysis.loadMore?.();
   }
+};
+
+const onLoadMoreClick = () => {
+  if (cancelled.value) resumeLoading();
+  else absentShown.value += PAGE_SIZE;
 };
 
 const visibleFields = new Set<string>();
@@ -1021,7 +1050,7 @@ const showEmpty = computed(
     (filtering.value
       ? filteredRows.value.length === 0 && waitingFields.value.length === 0
       : defaultCandidates.value.length === 0 &&
-        defaultWaiting.value.length === 0 &&
+        waitingFields.value.length === 0 &&
         (state.value.remainingFields ?? 0) === 0),
 );
 
@@ -1160,7 +1189,19 @@ const compareAccent = computed(() => !comparePicked.value && activeCompare.value
 // The baseline choice only applies to a brush or custom selection; presets keep their own.
 const hasManualSelection = computed(() => !!props.selection || !!props.customSelection);
 
-const baselineModeValue = computed<DrillDownBaselineMode>(() => props.baselineMode ?? "rest");
+// "Before" is the window ahead of the brushed one, so without a window there is nothing before to compare with.
+const baselineModeValue = computed<DrillDownBaselineMode>(() =>
+  props.selection ? (props.baselineMode ?? "rest") : "rest",
+);
+
+// A value pick drops the brush and hides the baseline menu, so the host must not keep a "before" it cannot undo.
+watch(
+  () => !props.selection && !!props.customSelection && props.baselineMode === "before",
+  (stuck) => {
+    if (stuck) emit("update:baselineMode", "rest");
+  },
+  { immediate: true },
+);
 
 const BASELINE_MODES: DrillDownBaselineMode[] = ["rest", "before"];
 
@@ -1447,6 +1488,7 @@ const runNow = () => {
   if (!props.streamName) return;
   started.value = true;
   visibleCount.value = PAGE_SIZE;
+  absentShown.value = 0;
   dismissed.value = new Set();
   cancelled.value = false;
   markStale();
