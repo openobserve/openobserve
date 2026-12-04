@@ -119,7 +119,7 @@ class EnrichmentPage {
         // that still use the file-upload VRL flow. Refactoring those is out of
         // scope for the enrichment-table-url.spec.js pass.
         // ────────────────────────────────────────────────────────────────────
-        this.fileInput = 'input[type="file"]';
+        this.fileInput = '[data-test="add-enrichment-table-file-field"]';
         this.fileNameInput = '[data-test="add-enrichment-table-name-field"]';
         this.saveButton = 'Save';
         this.searchEnrichmentTable = 'Search Enrichment Table';

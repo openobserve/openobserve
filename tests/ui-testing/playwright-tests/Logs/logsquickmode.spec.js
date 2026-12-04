@@ -215,7 +215,10 @@ test.describe("Logs Quickmode testcases", () => {
     // settles and times out. expectQueryEditorContainsText below already waits for the
     // Monaco editor to mount and hydrate its model value, so it is the real readiness gate.
     await pm.logsPage.page.waitForLoadState('domcontentloaded');
-    await pm.logsPage.expectQueryEditorContainsText('SELECT _timestamp,kubernetes_pod_id FROM "e2e_automate"');
+    // Streams that hold the default quick-mode fields add them to the select list, so check the parts, not the exact prefix.
+    await pm.logsPage.expectQueryEditorContainsText('kubernetes_pod_id');
+    await pm.logsPage.expectQueryEditorContainsText('FROM "e2e_automate"');
+    await pm.logsPage.expectQueryEditorContainsText('ORDER BY _timestamp DESC');
     
     testLogger.info('SQL mode order by persistence test completed');
   });

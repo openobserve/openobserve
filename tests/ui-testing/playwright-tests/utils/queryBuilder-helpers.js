@@ -2,6 +2,7 @@ const testLogger = require('./test-logger.js');
 const logsdata = require('../../../test-data/logs_data.json');
 const { getOrgIdentifier, getAuthHeaders } = require('./cloud-auth.js');
 const { ingestBase } = require('./ingest-url.js');
+const { ingestWithRetry } = require('./ingest-retry.js');
 
 /**
  * Ingest test data via Playwright request fixture (for beforeAll).
@@ -14,10 +15,10 @@ async function ingestForQueryBuilderTest(request, streamName = "e2e_automate") {
         ? process.env.INGESTION_URL.slice(0, -1)
         : process.env.INGESTION_URL;
 
-    const response = await request.post(`${ingestBase(baseUrl)}/api/${orgId}/${streamName}/_json`, {
+    const response = await ingestWithRetry(() => request.post(`${ingestBase(baseUrl)}/api/${orgId}/${streamName}/_json`, {
         headers: headers,
         data: logsdata
-    });
+    }), { label: `query builder ingest ${streamName}` });
     if (!response.ok()) throw new Error(`Ingestion failed: ${response.status()} ${await response.text()}`);
     const responseData = await response.json();
     testLogger.debug('Test data ingestion response', { response: responseData, streamName });

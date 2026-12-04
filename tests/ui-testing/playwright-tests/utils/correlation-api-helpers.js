@@ -28,6 +28,7 @@ const {
   authedRequest,
 } = require("./cloud-auth.js");
 const { ingestBase } = require("./ingest-url.js");
+const { ingestWithRetry } = require("./ingest-retry.js");
 
 const BASE = process.env.ZO_BASE_URL || "http://localhost:5080";
 
@@ -149,10 +150,11 @@ async function deleteOrg(page, org) {
 async function ingestLogs(page, org, stream, records) {
   const ts = nowMicros();
   const data = records.map((r) => ({ _timestamp: ts, ...r }));
-  const res = await page.request.post(`${ingestBase(BASE)}/api/${org}/${stream}/_json`, {
-    headers: await ingestHeaders(page, org),
+  const headers = await ingestHeaders(page, org);
+  const res = await ingestWithRetry(() => page.request.post(`${ingestBase(BASE)}/api/${org}/${stream}/_json`, {
+    headers,
     data,
-  });
+  }), { label: `correlation logs ${stream}` });
   const body = await res.json().catch(() => ({}));
   if (!res.ok() || body.code !== 200) {
     throw new Error(
@@ -190,10 +192,11 @@ async function ingestMetrics(page, org, records) {
     value: 1,
     ...r,
   }));
-  const res = await page.request.post(
+  const headers = await ingestHeaders(page, org);
+  const res = await ingestWithRetry(() => page.request.post(
     `${ingestBase(BASE)}/api/${org}/ingest/metrics/_json`,
-    { headers: await ingestHeaders(page, org), data },
-  );
+    { headers, data },
+  ), { label: 'correlation metrics' });
   const body = await res.json().catch(() => ({}));
   if (!res.ok() || body.code !== 200) {
     throw new Error(`ingestMetrics failed: ${res.status()} ${JSON.stringify(body)}`);
@@ -249,10 +252,11 @@ async function ingestTraces(page, org, serviceName, attrs, childCount = 1) {
       },
     ],
   };
-  const res = await page.request.post(`${ingestBase(BASE)}/api/${org}/v1/traces`, {
-    headers: await ingestHeaders(page, org),
+  const headers = await ingestHeaders(page, org);
+  const res = await ingestWithRetry(() => page.request.post(`${ingestBase(BASE)}/api/${org}/v1/traces`, {
+    headers,
     data,
-  });
+  }), { label: 'correlation traces' });
   if (!res.ok()) {
     throw new Error(`ingestTraces failed: ${res.status()} ${await res.text()}`);
   }

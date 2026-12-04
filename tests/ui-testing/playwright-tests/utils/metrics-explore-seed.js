@@ -2,6 +2,7 @@
 const { expect } = require('@playwright/test');
 const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
 const { ingestBase } = require('./ingest-url.js');
+const { ingestWithRetry } = require('./ingest-retry.js');
 
 const org = () => getOrgIdentifier() || process.env.ORGNAME || 'default';
 const baseUrl = () => (process.env.INGESTION_URL || process.env.ZO_BASE_URL).replace(/\/$/, '');
@@ -15,10 +16,10 @@ const RELATED_METRIC = 'e2e_mef_http_errors_total';
 const RELATED_GAUGE = 'e2e_mef_http_inflight';
 
 async function postRows(request, rows) {
-  const res = await request.post(`${ingestBase(baseUrl())}/api/${org()}/ingest/metrics/_json`, {
+  const res = await ingestWithRetry(() => request.post(`${ingestBase(baseUrl())}/api/${org()}/ingest/metrics/_json`, {
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     data: rows,
-  });
+  }), { label: 'metrics explore seed' });
   const body = await res.json().catch(() => ({}));
   if (!res.ok() || body.code !== 200) {
     throw new Error(`metrics _json ingest failed: ${res.status()} ${JSON.stringify(body)}`);

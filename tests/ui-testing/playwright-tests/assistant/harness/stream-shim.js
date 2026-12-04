@@ -50,6 +50,8 @@
     return { status, body: { approved: true, deleted: count === results.length, count, total: results.length, results } };
   };
   const origFetch = window.fetch.bind(window);
+  // A fetch wrapper (the browser RUM tracer) may hand headers on as [key, value] pairs or a Headers object.
+  const headersOf = (input, init) => Object.fromEntries(new Headers(init.headers || (input instanceof Request ? input.headers : undefined)));
 
   const pickScenario = (bodyText, stack) => {
     if (mock.next) {
@@ -170,13 +172,14 @@
     if (/\/api\/[^/]+\/ai\/chat_stream(\?|$)/.test(url)) {
       const bodyText = typeof init.body === "string" ? init.body : "";
       const name = pickScenario(bodyText, new Error().stack);
-      mock.requests.push({ url, scenario: name, body: bodyText, headers: init.headers, stack: new Error().stack, at: Date.now() });
+      const hdrs = headersOf(input, init);
+      mock.requests.push({ url, scenario: name, body: bodyText, headers: hdrs, stack: new Error().stack, at: Date.now() });
       const httpErr = HTTP_SCENARIOS[name];
       // Tell the Node-side mock which scenario an admitted turn ran; a refused turn never creates or runs a chat.
       try {
-        const sid = (init.headers || {})["x-o2-assistant-session-id"];
+        const sid = hdrs["x-o2-assistant-session-id"];
         const last = (JSON.parse(bodyText || "{}").messages || []).slice(-1)[0];
-        if (sid && !httpErr) origFetch(new URL("/__o2mock/turn", url).href, { method: "POST", body: JSON.stringify({ session_id: sid, turn_id: (init.headers || {})["x-o2-assistant-turn-id"], scenario: name, text: String(last?.content || "") }) }).catch(() => {});
+        if (sid && !httpErr) origFetch(new URL("/__o2mock/turn", url).href, { method: "POST", body: JSON.stringify({ session_id: sid, turn_id: hdrs["x-o2-assistant-turn-id"], scenario: name, text: String(last?.content || "") }) }).catch(() => {});
       } catch (_) {}
       if (httpErr) {
         await sleep(150);
@@ -193,12 +196,12 @@
         });
       }
       const scenario = SCENARIOS[name] || SCENARIOS.complete;
-      const turnId = (init.headers || {})["x-o2-assistant-turn-id"];
+      const turnId = hdrs["x-o2-assistant-turn-id"];
       mock.lastTurn = { name, turnId, seq: 0 };
       try {
         localStorage.setItem("o2mock.lastTurn", name);
       } catch (_) {}
-      const sid = (init.headers || {})["x-o2-assistant-session-id"];
+      const sid = hdrs["x-o2-assistant-session-id"];
       const onEnd = () => sid && origFetch(new URL("/__o2mock/turn_end", url).href, { method: "POST", body: JSON.stringify({ session_id: sid }) }).catch(() => {});
       return new Response(sseStream({ ...scenario, frames: withLifecycle(scenario.frames, turnId) }, init.signal, 1, { sid, onEnd }), {
         status: 200,
@@ -207,7 +210,7 @@
     }
     // The incident analysis streams its report on its own route, not through chat_stream.
     if (/\/api\/v2\/[^/]+\/alerts\/incidents\/[^/]+\/rca\?(.*&)?stream=true/.test(url) && (init.method || "GET").toUpperCase() === "POST") {
-      mock.rcaRequests = (mock.rcaRequests || []).concat([{ url, headers: init.headers }]);
+      mock.rcaRequests = (mock.rcaRequests || []).concat([{ url, headers: headersOf(input, init) }]);
       // A re-analysis answers 202 and runs in the background until the server streams it (knob `rcaReanalysisStreams`).
       if (/[?&]reanalysis=true/.test(url) && !mock.knobs.rcaReanalysisStreams) {
         await sleep(150);

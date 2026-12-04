@@ -210,11 +210,16 @@ async function loginAs(browser, { email, password = SEED_USER_PASSWORD }) {
   // redirected to the sign-in screen from here; `/web/login` is not a route.
   await page.goto(`${baseUrl()}?org_identifier=${orgId()}`);
   await page.waitForLoadState('domcontentloaded');
-  const internal = page.locator('[data-test="login-as-internal-user"]');
-  if (await internal.count()) {
-    await internal.first().click().catch(() => {});
-  }
-  await page.locator('[data-test="login-user-id-field"]').waitFor({ state: 'visible', timeout: 30000 });
+  const internal = page.locator('[data-test="login-as-internal-user"]').first();
+  const userField = page.locator('[data-test="login-user-id-field"]');
+  await internal.or(userField).first().waitFor({ state: 'visible', timeout: 30000 });
+  // With SSO on, the chooser replaces the native form only once /config lands, so the choice waits for the page's requests to settle.
+  const chooser = await Promise.race([
+    internal.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false),
+    page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {}).then(() => internal.isVisible()),
+  ]);
+  if (chooser) await internal.click();
+  await userField.waitFor({ state: 'visible', timeout: 30000 });
   await page.locator('[data-test="login-user-id-field"]').fill(email);
   await page.locator('[data-test="login-password-field"]').fill(password);
   await page.locator('[data-test="login-sign-in"]').click();

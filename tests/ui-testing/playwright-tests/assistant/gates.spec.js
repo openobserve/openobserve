@@ -15,10 +15,12 @@ test.describe("assistant gates", () => {
 
   const url = (path) =>
     `${harness.ENV.appUrl}${path}?org_identifier=${harness.ENV.org}`;
-  const probes = () =>
+  // Counted in the test org: on a shared server the post-login landing org probes once on its own.
+  const probes = (org = harness.ENV.org.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) =>
     state.log.filter((line) =>
-      /^POST \/api\/[^/]+\/ai\/chats\/[^/]+\/cancel/.test(line),
+      new RegExp(`^POST /api/${org}/ai/chats/[^/]+/cancel`).test(line),
     );
+  const anyOrgProbes = () => probes("[^/]+");
 
   // The suite signs in as root; a member needs the org-admin flag off as well as a non-admin role.
   const member = (overrides) => ({
@@ -282,7 +284,7 @@ test.describe("assistant gates", () => {
     });
     await assistant.open("header");
     await expect(assistant.welcome).toBeVisible();
-    expect(probes()).toEqual([]);
+    expect(anyOrgProbes()).toEqual([]);
   });
 
   test("GATE-13 a probe that cannot settle keeps the composer live with the notice", { tag: ["@mock"] }, async ({
@@ -339,6 +341,6 @@ test.describe("assistant gates", () => {
     await expect(
       page.locator('[data-test="assistant-gate-unknown-notice"]'),
     ).toHaveCount(0);
-    expect(probes()).toEqual([]);
+    expect(anyOrgProbes()).toEqual([]);
   });
 });

@@ -3,6 +3,7 @@ const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const { getAuthHeaders, getOrgIdentifier } = require('../utils/cloud-auth.js');
 const { ingestBase } = require('../utils/ingest-url.js');
+const { ingestWithRetry, INGEST_RETRY_BUDGET_MS } = require('../utils/ingest-retry.js');
 
 // Helper function to ingest a SINGLE log entry with retry logic
 async function ingestSingleLog(page, streamName, fieldName, fieldValue, maxRetries = 5) {
@@ -24,8 +25,9 @@ async function ingestSingleLog(page, streamName, fieldName, fieldValue, maxRetri
   testLogger.info(`Ingesting single log with ${fieldName}: ${fieldValue}`);
 
   //Retry ingestion with exponential backoff for "stream being deleted" errors
+  const retryDeadline = Date.now() + INGEST_RETRY_BUDGET_MS;
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    const response = await page.evaluate(async ({ url, headers, orgId, streamName, logData }) => {
+    const response = await ingestWithRetry(() => page.evaluate(async ({ url, headers, orgId, streamName, logData }) => {
       const fetchResponse = await fetch(`${url}/api/${orgId}/${streamName}/_json`, {
         method: 'POST',
         headers: headers,
@@ -43,7 +45,7 @@ async function ingestSingleLog(page, streamName, fieldName, fieldValue, maxRetri
       orgId: orgId,
       streamName: streamName,
       logData: logEntry
-    });
+    }).then((result) => ({ ...result, text: async () => JSON.stringify(result.body) })), { label: `ingest ${streamName}`, deadline: retryDeadline });
 
     testLogger.info(`Ingestion API response (attempt ${attempt}/${maxRetries}) - Status: ${response.status}, Body:`, response.body);
 
@@ -119,17 +121,17 @@ test.describe("Multiple Patterns on One Field", { tag: '@enterprise' }, () => {
     testLogger.info('Import POC test setup completed');
   });
 
-  // Setup: Create patterns via browser-context API (sends cookies for cloud auth)
-  test('setup: create patterns', {
-    tag: ['@sdr', '@setup', '@sdrMultiPattern']
-  }, async ({ page }) => {
-    testLogger.info(`=== SETUP: Creating 4 patterns via page.request, testRunId: ${testRunId} ===`);
-    const baseUrl = (process.env.INGESTION_URL || process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/$/, '');
+  const allPatterns = [...queryTimePatterns, ...ingestionTimePatterns];
+  const apiBaseUrl = () => (process.env.INGESTION_URL || process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/$/, '');
+
+  // Created inside the test so a --last-failed or -g rerun of it alone still has its patterns.
+  async function createTestPatterns(page) {
+    testLogger.info(`Creating 4 patterns via page.request, testRunId: ${testRunId}`);
+    const baseUrl = apiBaseUrl();
     const org = getOrgIdentifier();
     const headers = getAuthHeaders();
-    const allPatternsToCreate = [...queryTimePatterns, ...ingestionTimePatterns];
 
-    for (const patternDef of allPatternsToCreate) {
+    for (const patternDef of allPatterns) {
       const res = await requestWithRetry(
         page,
         () => page.request.post(`${baseUrl}/api/${org}/re_patterns`, {
@@ -153,12 +155,45 @@ test.describe("Multiple Patterns on One Field", { tag: '@enterprise' }, () => {
     );
     const listData = await listRes.json();
     const existingNames = new Set((listData.patterns || []).map(p => p.name));
-    for (const p of allPatternsToCreate) {
+    for (const p of allPatterns) {
       if (!existingNames.has(p.name)) {
         throw new Error(`Pattern ${p.name} not found after creation`);
       }
     }
-    testLogger.info('=== SETUP COMPLETE: All 4 patterns created via API ===');
+    testLogger.info('All 4 patterns created via API');
+  }
+
+  // A pattern still linked to a stream refuses deletion, so the stream goes first.
+  async function cleanupTestPatterns(page) {
+    const baseUrl = apiBaseUrl();
+    const org = getOrgIdentifier();
+    const headers = getAuthHeaders();
+    try {
+      const streamRes = await page.request.delete(`${baseUrl}/api/${org}/streams/${testStreamName}?type=logs`, { headers });
+      if (!streamRes.ok() && streamRes.status() !== 404) {
+        testLogger.warn(`Cleanup: delete stream ${testStreamName} returned ${streamRes.status()}`);
+      }
+      const listRes = await page.request.get(`${baseUrl}/api/${org}/re_patterns`, { headers });
+      if (!listRes.ok()) {
+        testLogger.warn(`Cleanup: list patterns returned ${listRes.status()}`);
+        return;
+      }
+      const names = new Set(allPatterns.map(p => p.name));
+      const ours = ((await listRes.json()).patterns || []).filter(p => names.has(p.name));
+      for (const pattern of ours) {
+        const delRes = await page.request.delete(`${baseUrl}/api/${org}/re_patterns/${pattern.id}`, { headers });
+        if (!delRes.ok()) {
+          testLogger.warn(`Cleanup: delete pattern ${pattern.name} returned ${delRes.status()} ${await delRes.text()}`);
+        }
+      }
+      testLogger.info(`Cleanup: tried stream ${testStreamName} and ${ours.length} pattern(s)`);
+    } catch (err) {
+      testLogger.warn(`Cleanup of patterns for ${testRunId} failed: ${err.message}`);
+    }
+  }
+
+  test.afterEach(async ({ page }) => {
+    await cleanupTestPatterns(page);
   });
 
   // Multiple patterns on ONE field (SEQUENTIAL FLOW)
@@ -168,6 +203,7 @@ test.describe("Multiple Patterns on One Field", { tag: '@enterprise' }, () => {
   }, async ({ page }, testInfo) => {
     // Extend timeout to 7 minutes - 10 sequential steps with navigation + CI overhead
     test.setTimeout(420000);
+    await createTestPatterns(page);
     testLogger.info('=== Testing multiple patterns on ONE field - SEQUENTIAL FLOW ===');
     testLogger.info(`Field: ${fieldName}`);
     testLogger.info('Strategy: Ingest one log → verify → ingest next → verify (repeating pattern)');

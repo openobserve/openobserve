@@ -2,6 +2,7 @@ const testLogger = require('./test-logger.js');
 const logsdata = require("../../../test-data/logs_data.json");
 const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
 const { ingestBase } = require('./ingest-url.js');
+const { ingestWithRetry } = require('./ingest-retry.js');
 
 // Rows are stamped at ingest, so a 5-min refresh keeps them inside every 15-min test window.
 const SHARED_STREAM = 'e2e_automate';
@@ -109,10 +110,10 @@ async function ingestCustomData(page, streamName, data) {
 
   try {
     // Use Playwright's request API to keep credentials in Node.js context
-    const response = await page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/${streamName}/_json`, {
+    const response = await ingestWithRetry(() => page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/${streamName}/_json`, {
       headers: headers,
       data: data
-    });
+    }), { label: `custom ingest ${streamName}` });
 
     let responseData = null;
     try {

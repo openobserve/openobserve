@@ -17,6 +17,7 @@
 const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
 const { ingestBase } = require('./ingest-url.js');
 const testLogger = require('./test-logger.js');
+const { ingestWithRetry, INGEST_RETRY_BUDGET_MS } = require('./ingest-retry.js');
 
 const BASE = (process.env.INGESTION_URL || process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/$/, '');
 const ORG = () => getOrgIdentifier() || process.env.ORGNAME || 'default';
@@ -68,12 +69,12 @@ async function api(method, path, body) {
   return { status: res.status, ok: res.ok, data };
 }
 
-async function ingestPost(path, body) {
-  const res = await fetch(`${ingestBase(BASE)}/api/${ORG()}${path}`, {
+async function ingestPost(path, body, deadline = Date.now() + INGEST_RETRY_BUDGET_MS) {
+  const res = await ingestWithRetry(() => fetch(`${ingestBase(BASE)}/api/${ORG()}${path}`, {
     method: 'POST',
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
+  }), { label: `ingest ${path}`, deadline });
   if (!res.ok) throw new Error(`ingest ${path} -> ${res.status}: ${await res.text()}`);
 }
 
@@ -113,7 +114,9 @@ async function ingestQueryVariableData() {
     query: { sql: `SELECT count(*) AS c FROM "${LOGS_STREAM}"`, start_time: now - 3_600_000_000, end_time: now + 60_000_000, size: 1 },
   }).catch(() => ({})));
   const logs = LOG_ROWS.map((row, i) => ({ _timestamp: now - (i + 1) * 1_000_000, ...row }));
-  await ingestPost(`/${LOGS_STREAM}/_json`, logs);
+  // One retry budget for both POSTs keeps this beforeAll, with the two waits below, inside the 5 minute CI test timeout.
+  const retryDeadline = Date.now() + INGEST_RETRY_BUDGET_MS;
+  await ingestPost(`/${LOGS_STREAM}/_json`, logs, retryDeadline);
   const metrics = [];
   for (let minute = 0; minute < 10; minute++) {
     const ts = now - minute * 60_000_000;
@@ -122,7 +125,7 @@ async function ingestQueryVariableData() {
       metrics.push({ __name__: METRIC_INFO, __type__: 'gauge', ...labels, _timestamp: ts, value: 1 });
     }
   }
-  await ingestPost('/ingest/metrics/_json', metrics);
+  await ingestPost('/ingest/metrics/_json', metrics, retryDeadline);
   await waitForLogs(before + LOG_ROWS.length);
   await waitForMetrics();
   testLogger.info('Query variable fixtures ingested', { logs: logs.length, metrics: metrics.length });

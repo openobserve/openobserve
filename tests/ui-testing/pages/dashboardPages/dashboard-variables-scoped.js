@@ -5,6 +5,7 @@
 import { expect } from "@playwright/test";
 import { waitForValuesStreamComplete } from "../../playwright-tests/utils/streaming-helpers.js";
 import testLogger from "../../playwright-tests/utils/test-logger.js";
+import { recordValuesResponses, describeValuesResponses } from "../../playwright-tests/utils/variable-helpers.js";
 import { FilterBuilderDriver } from "../generalPages/filterBuilderPage.js";
 import {
   SELECTORS,
@@ -29,6 +30,7 @@ export default class DashboardVariablesScoped {
   constructor(page) {
     this.page = page;
     this.variableFilterBuilder = new FilterBuilderDriver(page, "dashboard-variable-filter-builder");
+    recordValuesResponses(page);
   }
 
   // ==========================================
@@ -193,7 +195,10 @@ export default class DashboardVariablesScoped {
       await this.waitForMenuHidden({ timeout: 3000 });
       await varTrigger.click();
       await this.page.locator(popoverSelector).waitFor({ state: "visible", timeout });
-      await targetOption.waitFor({ state: "visible", timeout: optionTimeout });
+      // A failed values load renders as "No Data Found", so name the API outcome instead of a bare locator timeout.
+      await targetOption.waitFor({ state: "visible", timeout: optionTimeout }).catch(async (error) => {
+        throw new Error(`Variable ${variableName} never showed option ${optionText ?? optionIndex}; ${await describeValuesResponses(this.page)}\n${error.message}`);
+      });
     }
 
     // Capture selected value text if needed
