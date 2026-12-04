@@ -61,7 +61,6 @@ const LOCALE_ALLOWLIST = new Set([
 // Files that may keep an old name, with why.
 const FILE_ALLOWLIST = [
   "web/src/lib/", // shared library comments; that folder is edited only with owner approval
-  "tests/ui-testing/playwright-tests/assistant/harness/mocks.mjs", // backend error text (D10)
   "tests/ui-testing/pages/iamPages/iamPage.js", // backend service-account label (D10)
 ];
 
