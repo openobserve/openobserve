@@ -257,8 +257,7 @@ pub async fn do_partitioned_search(
         let mut req = req.clone();
         req.query.start_time = start_time;
         req.query.end_time = end_time;
-        req.query.streaming_slice_only =
-            is_streaming_aggs && req.query.streaming_keep_last_only && idx + 1 != partition_num;
+        req.query.streaming_slice_only &= is_streaming_aggs && idx + 1 != partition_num;
 
         if req_size != -1 && !is_streaming_aggs {
             req.query.size -= curr_res_size;
@@ -1100,10 +1099,12 @@ pub async fn process_delta(
         partitions.sort_by(|a, b| b[0].cmp(&a[0]));
     }
 
+    let partition_num = partitions.len();
     for (idx, &[start_time, end_time]) in partitions.iter().enumerate() {
         let mut req = req.clone();
         req.query.start_time = start_time;
         req.query.end_time = end_time;
+        req.query.streaming_slice_only &= is_streaming_aggs && idx + 1 != partition_num;
 
         if req_size != -1 {
             req.query.size -= *curr_res_size;
