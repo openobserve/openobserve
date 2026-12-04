@@ -403,7 +403,20 @@ http-body-util = "0.1"
 anyhow = "1.0"
 arc-swap = "1.8"
 argon2 = { version = "0.5", features = ["alloc", "password-hash"] }
-async-nats = "0.47"
+async-nats = { version = "0.47", default-features = false, features = [
+    "server_2_10",
+    "server_2_11",
+    "server_2_12",
+    "service",
+    "aws-lc-rs",
+    "jetstream",
+    "nkeys",
+    "crypto",
+    "object-store",
+    "kv",
+    "websockets",
+    "nuid",
+] }
 async-stream = "0.3"
 async-trait = "0.1"
 async-recursion = "1.0"
@@ -473,8 +486,9 @@ lettre = { version = "0.11", default-features = false, features = [
     "smtp-transport",
     "pool",
     "tokio1",
-    "tokio1-rustls-tls",
+    "tokio1-rustls",
     "aws-lc-rs",
+    "webpki-roots",
 ] }
 log = "0.4"
 md5 = "0.8.0"
@@ -546,13 +560,13 @@ webpki-roots = "1.0"
 sea-orm = { version = "1.1.20", features = [
     "sqlx-postgres",
     "sqlx-sqlite",
-    "runtime-tokio-rustls",
+    "runtime-tokio",
     "macros",
 ] }
 sea-orm-migration = { version = "1.1.20", features = [
     "sqlx-postgres",
     "sqlx-sqlite",
-    "runtime-tokio-rustls",
+    "runtime-tokio",
 ] }
 segment = "~0.2.4"
 serde = { version = "1", features = ["derive"] }
@@ -563,7 +577,8 @@ sha256 = "1.6"
 snafu = "0.9"
 snap = "1"
 sqlx = { version = "0.8.6", features = [
-    "runtime-tokio-rustls",
+    "runtime-tokio",
+    "tls-rustls-aws-lc-rs",
     "postgres",
     "sqlite",
     "chrono",
