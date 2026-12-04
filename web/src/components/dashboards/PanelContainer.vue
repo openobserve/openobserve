@@ -357,8 +357,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <OTooltip :content="refreshTooltip" />
         </OButton>
+        <!-- With the explore menu shown its items carry these too, so a card has one ⋮ -->
         <ODropdown
-          v-if="(viewOnly || simplifiedPanelView) && aiMenuShown"
+          v-if="(viewOnly || simplifiedPanelView) && aiMenuShown && !(viewOnly && exploreActions)"
           side="bottom"
           align="end"
         >
@@ -400,6 +401,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OIcon name="more-vert" size="sm" />
             </OButton>
           </template>
+          <AiEntryButton v-bind="panelDoor('explain')" appearance="menu-item" />
+          <AiEntryButton v-bind="panelDoor('add_to_chat')" appearance="menu-item" />
           <ODropdownItem
             data-test="panel-explore-create-alert"
             icon-left="shield-alert-outline"

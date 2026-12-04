@@ -3303,6 +3303,42 @@ describe("PanelContainer", () => {
       expect(wrapper.find('[data-test="panel-explore-create-alert"]').exists()).toBe(false);
     });
 
+    it("holds the Autobot items in its one menu, so the card shows no second ⋮ (#3955)", async () => {
+      // The door is a stub: the real one hides itself until the assistant gate loads.
+      const door = {
+        AiEntryButton: {
+          name: "AiEntryButton",
+          props: ["dataTest", "label", "appearance"],
+          template: '<div :data-test="dataTest" :data-appearance="appearance">{{ label }}</div>',
+        },
+      };
+      wrapper = createWrapper({ viewOnly: true, exploreActions: true }, { ...menuStubs, ...door });
+      await flushPromises();
+      expect(wrapper.find('[data-test$="-ai-menu"]').exists()).toBe(false);
+      const menu = wrapper.get(trigger).element.closest(".o-dropdown-stub")!;
+      const items = Array.from(
+        menu.querySelectorAll('[data-test^="ai-entry-panel-"], [data-test^="panel-explore-"]'),
+      )
+        .map((item) => item.getAttribute("data-test"))
+        .filter((id) => id !== "panel-explore-actions-btn");
+      expect(items).toEqual([
+        "ai-entry-panel-explain",
+        "ai-entry-panel-add",
+        "panel-explore-create-alert",
+        "panel-explore-add-to-dashboard",
+      ]);
+      const explain = menu.querySelector('[data-test="ai-entry-panel-explain"]')!;
+      expect(explain.textContent).toBe("Explain this panel");
+      expect(explain.getAttribute("data-appearance")).toBe("menu-item");
+    });
+
+    it("keeps the Autobot-only menu on a view-only panel with no explore menu", async () => {
+      wrapper = createWrapper({ viewOnly: true }, menuStubs);
+      await flushPromises();
+      expect(wrapper.find('[data-test$="-ai-menu"]').exists()).toBe(true);
+      expect(wrapper.find(trigger).exists()).toBe(false);
+    });
+
     it("never shows next to the panel's own menu", () => {
       wrapper = createWrapper({ viewOnly: false, exploreActions: true }, menuStubs);
       expect(wrapper.find('[data-test="dashboard-edit-panel"]').exists()).toBe(true);
