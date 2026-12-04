@@ -20,16 +20,46 @@ import i18n from "@/locales";
 
 import AssistantCapabilityCards from "./AssistantCapabilityCards.vue";
 
-// A card is 10.5 rem wide at 1440 px (the 43.5 rem column in four), leaving about 24 characters of xs text a line.
-const TWO_LINES = 42;
+const LOCALES = import.meta.glob<{ aiAssistant: { capabilities: Record<string, Card> } }>(
+  "@/locales/languages/*.json",
+  { eager: true, import: "default" },
+);
+
+type Card = { description: string };
+
+// At 1024 px a card's text is about 8 rem wide, near 21 characters of xs text a line;
+// three lines, less what word wrap leaves at line ends.
+const THREE_LINES = 54;
+
+// A CJK character is about two Latin ones wide; a combining mark takes no width.
+const WIDE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
+
+function textWidth(text: string): number {
+  let width = 0;
+  for (const char of text) {
+    if (/\p{M}/u.test(char)) continue;
+    width += WIDE.test(char) ? 2 : 1;
+  }
+  return width;
+}
 
 describe("AssistantCapabilityCards", () => {
-  it("keeps every description within the two lines a card shows at 1440 px (#35)", () => {
+  it("shows each description on up to three lines, so a narrow card does not cut it", () => {
     const wrapper = mount(AssistantCapabilityCards, { global: { plugins: [i18n] } });
-    const descriptions = wrapper
-      .findAll('[data-test="assistant-capability-description"]')
-      .map((node) => node.text());
+    const descriptions = wrapper.findAll('[data-test="assistant-capability-description"]');
     expect(descriptions).toHaveLength(4);
-    for (const text of descriptions) expect(text.length, text).toBeLessThanOrEqual(TWO_LINES);
+    for (const node of descriptions) expect(node.classes()).toContain("line-clamp-3");
   });
+
+  it.each(Object.entries(LOCALES).map(([path, messages]) => [path.split("/").pop(), messages]))(
+    "keeps every %s description within three lines of a 1024 px card",
+    (_file, messages) => {
+      const cards = messages.aiAssistant.capabilities;
+      for (const id of ["query", "incident", "dashboard", "alert"]) {
+        const text = cards[id].description;
+        expect(textWidth(text), text).toBeLessThanOrEqual(THREE_LINES);
+      }
+    },
+  );
 });

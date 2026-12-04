@@ -11081,22 +11081,22 @@
     "capabilities": {
       "query": {
         "title": "เขียนคิวรี",
-        "description": "SQL for logs, traces, RUM, or PromQL for metrics.",
+        "description": "SQL หรือ PromQL สำหรับล็อก เทรซ หรือเมทริกซ์",
         "prompt": "Help me write a query"
       },
       "incident": {
         "title": "ตรวจสอบปัญหา",
-        "description": "Root-cause across logs, traces, alerts — e.g. \"Why did gateway-5xx fire?\"",
+        "description": "หาสาเหตุของการแจ้งเตือนจากล็อกและเทรซ",
         "prompt": "Help me investigate an incident"
       },
       "dashboard": {
         "title": "สร้างแดชบอร์ด",
-        "description": "From a topic — e.g. \"K8s node health: CPU, memory, restarts\". Also creates panels.",
+        "description": "แดชบอร์ดและพาเนลจากหัวข้อที่กำหนด",
         "prompt": "Help me build a dashboard or panel"
       },
       "alert": {
         "title": "สร้างการแจ้งเตือน",
-        "description": "Threshold or scheduled alerts, and ingest-time VRL pipelines.",
+        "description": "การแจ้งเตือนและไปป์ไลน์ VRL ขณะนำเข้าข้อมูล",
         "prompt": "Help me create an alert or pipeline"
       }
     },

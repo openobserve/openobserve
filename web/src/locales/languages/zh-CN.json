@@ -11083,22 +11083,22 @@
     "capabilities": {
       "query": {
         "title": "编写查询",
-        "description": "用于日志、追踪和 RUM 的 SQL，或用于指标的 PromQL。",
+        "description": "用于日志、追踪或指标的 SQL 或 PromQL。",
         "prompt": "帮我写一个查询"
       },
       "incident": {
         "title": "排查问题",
-        "description": "跨日志、追踪和告警进行根因分析 — 例如：\"为什么 gateway-5xx 会触发？\"",
+        "description": "跨日志和追踪分析告警根因。",
         "prompt": "帮我调查一个事件"
       },
       "dashboard": {
         "title": "构建仪表盘",
-        "description": "来自一个主题，例如 “K8s 节点运行状况：CPU、内存、重启”。还会创建面板。",
+        "description": "根据主题生成仪表盘和面板。",
         "prompt": "帮我构建一个仪表板或面板"
       },
       "alert": {
         "title": "创建告警",
-        "description": "阈值或定时告警，以及摄取时的 VRL 流水线。",
+        "description": "告警以及摄取时的 VRL 流水线。",
         "prompt": "帮我创建告警或流水线"
       }
     },

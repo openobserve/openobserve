@@ -11083,22 +11083,22 @@
     "capabilities": {
       "query": {
         "title": "쿼리 작성하기",
-        "description": "로그, 트레이스, RUM용 SQL 또는 메트릭용 PromQL.",
+        "description": "로그, 트레이스, 메트릭용 SQL 또는 PromQL.",
         "prompt": "쿼리 작성을 도와주세요"
       },
       "incident": {
         "title": "문제 조사하기",
-        "description": "로그, 트레이스, 알림 전반의 근본 원인 분석 — 예: \"gateway-5xx가 왜 발생했나?\"",
+        "description": "로그와 트레이스에서 알림의 근본 원인 분석.",
         "prompt": "인시던트 조사를 도와주세요"
       },
       "dashboard": {
         "title": "대시보드 만들기",
-        "description": "주제 (예: “K8s 노드 상태: CPU, 메모리, 재시작”)또한 패널을 생성합니다.",
+        "description": "주제에서 대시보드와 패널 생성.",
         "prompt": "대시보드 또는 패널 구축을 도와주세요"
       },
       "alert": {
         "title": "알림 만들기",
-        "description": "임계값 또는 예약된 알림, 수집 시점 VRL 파이프라인.",
+        "description": "알림과 수집 시점 VRL 파이프라인.",
         "prompt": "알림 또는 파이프라인 생성을 도와주세요"
       }
     },

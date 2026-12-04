@@ -11083,22 +11083,22 @@
     "capabilities": {
       "query": {
         "title": "Écrire une requête",
-        "description": "SQL pour les logs, les traces, le RUM, ou PromQL pour les métriques.",
+        "description": "SQL ou PromQL pour les logs, traces ou métriques.",
         "prompt": "Aidez-moi à rédiger une requête"
       },
       "incident": {
         "title": "Analyser les incidents",
-        "description": "Analyse des causes racines dans les logs, traces et alertes, par ex. « Pourquoi l'alerte gateway-5xx s'est-elle déclenchée ? »",
+        "description": "Cause racine des alertes dans les logs et traces.",
         "prompt": "Aidez-moi à analyser un incident"
       },
       "dashboard": {
         "title": "Créer un tableau de bord",
-        "description": "À partir d'un sujet, par exemple « Santé des nœuds K8s : CPU, mémoire, redémarrages ». Crée également des panneaux.",
+        "description": "Tableaux de bord et panneaux à partir d'un sujet.",
         "prompt": "Aidez-moi à créer un tableau de bord ou un panneau"
       },
       "alert": {
         "title": "Créer une alerte",
-        "description": "Alertes à seuil ou planifiées et pipelines VRL appliqués à l'ingestion.",
+        "description": "Alertes et pipelines VRL à l'ingestion.",
         "prompt": "Aidez-moi à créer une alerte ou un pipeline"
       }
     },

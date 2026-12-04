@@ -11083,22 +11083,22 @@
     "capabilities": {
       "query": {
         "title": "クエリを作成",
-        "description": "ログ、トレース、RUM向けのSQL、またはメトリクス向けのPromQL。",
+        "description": "ログ、トレース、メトリクス向けのSQLまたはPromQL。",
         "prompt": "クエリの作成を手伝ってください"
       },
       "incident": {
         "title": "問題を調査",
-        "description": "ログ、トレース、アラートにわたる根本原因分析 — 例: 「gateway-5xx が発火したのはなぜ?」",
+        "description": "ログとトレースからアラートの根本原因を分析。",
         "prompt": "インシデントの調査を手伝ってください"
       },
       "dashboard": {
         "title": "ダッシュボードを作成",
-        "description": "トピックから — 例:「K8s ノードの状態:CPU、メモリ、再起動」パネルも作成します。",
+        "description": "トピックからダッシュボードとパネルを作成。",
         "prompt": "ダッシュボードまたはパネルの作成を手伝ってください"
       },
       "alert": {
         "title": "アラートを作成",
-        "description": "しきい値またはスケジュールされたアラート、および取り込み時間の VRL パイプライン。",
+        "description": "アラートと取り込み時のVRLパイプライン。",
         "prompt": "アラートまたはパイプラインの作成を手伝ってください"
       }
     },

@@ -11083,22 +11083,22 @@
     "capabilities": {
       "query": {
         "title": "Sorgu yaz",
-        "description": "Günlükler, izler, RUM için SQL veya metrikler için PromQL.",
+        "description": "Günlükler, izler veya metrikler için SQL ya da PromQL.",
         "prompt": "Bir sorgu yazmama yardım et"
       },
       "incident": {
         "title": "Sorunları araştır",
-        "description": "Günlükler, izler ve uyarılar arasında kök neden analizi — ör. \"gateway-5xx neden tetiklendi?\"",
+        "description": "Günlük ve izlerde uyarıların kök nedeni.",
         "prompt": "Bir vakayı araştırmama yardım et"
       },
       "dashboard": {
         "title": "Gösterge panosu oluştur",
-        "description": "Bir konudan — örn. “K8s düğüm durumu: CPU, bellek, yeniden başlatmalar”. Ayrıca paneller oluşturur.",
+        "description": "Bir konudan gösterge panoları ve paneller.",
         "prompt": "Bir gösterge panosu veya panel oluşturmama yardım et"
       },
       "alert": {
         "title": "Uyarı oluştur",
-        "description": "Eşik veya zamanlanmış uyarılar ve alım zamanı VRL işlem hatları.",
+        "description": "Uyarılar ve alım zamanı VRL işlem hatları.",
         "prompt": "Uyarı veya işlem hattı oluşturmama yardım et"
       }
     },

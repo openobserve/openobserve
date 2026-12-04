@@ -11083,22 +11083,22 @@
     "capabilities": {
       "query": {
         "title": "Escribir una consulta",
-        "description": "SQL para logs, trazas, RUM o PromQL para métricas.",
+        "description": "SQL o PromQL para logs, trazas o métricas.",
         "prompt": "Ayúdame a escribir una consulta"
       },
       "incident": {
         "title": "Investigar problemas",
-        "description": "Causa raíz en logs, trazas y alertas — p. ej., \"¿Por qué se disparó gateway-5xx?\"",
+        "description": "Causa raíz de alertas en logs y trazas.",
         "prompt": "Ayúdame a investigar los incidentes"
       },
       "dashboard": {
         "title": "Crear un dashboard",
-        "description": "De un tema, por ejemplo, «Estado del nodo K8: CPU, memoria, reinicios». También crea paneles.",
+        "description": "Dashboards y paneles a partir de un tema.",
         "prompt": "Ayúdame a crear un Dashboard o panel"
       },
       "alert": {
         "title": "Crear una alerta",
-        "description": "Alertas de umbral o programadas y pipelines VRL en tiempo de ingesta.",
+        "description": "Alertas y pipelines VRL en la ingesta.",
         "prompt": "Ayúdame a crear una alerta"
       }
     },

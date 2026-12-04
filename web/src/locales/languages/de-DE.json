@@ -11083,22 +11083,22 @@
     "capabilities": {
       "query": {
         "title": "Abfrage schreiben",
-        "description": "SQL für Logs, Traces, RUM oder PromQL für Metriken.",
+        "description": "SQL oder PromQL für Logs, Traces oder Metriken.",
         "prompt": "Hilf mir, eine Anfrage zu schreiben"
       },
       "incident": {
         "title": "Probleme untersuchen",
-        "description": "Ursachenanalyse über Logs, Traces und Alarme – z. B. \"Warum wurde gateway-5xx ausgelöst?\"",
+        "description": "Ursachen von Alarmen in Logs und Traces.",
         "prompt": "Hilf mir, einen Vorfall zu untersuchen"
       },
       "dashboard": {
         "title": "Dashboard erstellen",
-        "description": "Aus einem Thema — z. B. „Zustand des K8s-Knotens: CPU, Speicher, Neustarts“. Erstellt auch Panels.",
+        "description": "Dashboards und Panels zu einem Thema.",
         "prompt": "Hilf mir, ein Dashboard zu erstellen"
       },
       "alert": {
         "title": "Alarm erstellen",
-        "description": "Schwellenwert- oder geplante Alarme und VRL-Pipelines zum Zeitpunkt der Aufnahme.",
+        "description": "Alarme und VRL-Pipelines bei der Aufnahme.",
         "prompt": "Hilf mir, einen Alarm oder eine Pipeline zu erstellen"
       }
     },

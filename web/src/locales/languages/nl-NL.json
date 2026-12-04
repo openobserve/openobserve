@@ -11083,22 +11083,22 @@
     "capabilities": {
       "query": {
         "title": "Schrijf een query",
-        "description": "SQL voor logs, traces, RUM, of PromQL voor metrieken.",
+        "description": "SQL of PromQL voor logs, traces of metrieken.",
         "prompt": "Help me een vraag te schrijven"
       },
       "incident": {
         "title": "Onderzoek problemen",
-        "description": "Bepaal de hoofdoorzaak via logs, traces en alarmen — bijv. \"Waarom ging gateway-5xx af?\"",
+        "description": "Hoofdoorzaak van alarmen in logs en traces.",
         "prompt": "Help me incidenten te onderzoeken"
       },
       "dashboard": {
         "title": "Bouw een dashboard",
-        "description": "Uit een onderwerp — bijvoorbeeld „K8s node health: CPU, memory, herstarts”. Creëert ook panelen.",
+        "description": "Dashboards en panelen vanuit een onderwerp.",
         "prompt": "Help me een dashboard of paneel te bouwen"
       },
       "alert": {
         "title": "Maak een alarm",
-        "description": "Drempel- of geplande alarmen en VRL-pipelines die tijdens de ingestie worden uitgevoerd.",
+        "description": "Alarmen en VRL-pipelines tijdens ingestie.",
         "prompt": "Help me een alarm of pipeline aan te maken"
       }
     },

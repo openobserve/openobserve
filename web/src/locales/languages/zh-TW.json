@@ -11078,22 +11078,22 @@
     "capabilities": {
       "query": {
         "title": "撰寫查詢",
-        "description": "用於日誌、追蹤、RUM 的 SQL，或用於指標的 PromQL。",
+        "description": "用於日誌、追蹤或指標的 SQL 或 PromQL。",
         "prompt": "協助我撰寫查詢"
       },
       "incident": {
         "title": "調查問題",
-        "description": "跨日誌、追蹤、警示進行根因分析 — 例如：「為什麼 gateway-5xx 會觸發？」",
+        "description": "跨日誌與追蹤分析警示根因。",
         "prompt": "協助我調查事件"
       },
       "dashboard": {
         "title": "建立儀表板",
-        "description": "從一個主題開始 — 例如「K8s 節點健康狀態：CPU、記憶體、重新啟動次數」。也會建立面板。",
+        "description": "依主題建立儀表板與面板。",
         "prompt": "協助我建立儀表板或面板"
       },
       "alert": {
         "title": "建立警示",
-        "description": "閾值或排程警示，以及擷取階段的 VRL 管線。",
+        "description": "警示以及擷取階段的 VRL 管線。",
         "prompt": "幫我建立警示或管線"
       }
     },

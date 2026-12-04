@@ -11083,22 +11083,22 @@
     "capabilities": {
       "query": {
         "title": "Viết truy vấn",
-        "description": "SQL cho nhật ký, trace, RUM, hoặc PromQL cho chỉ số.",
+        "description": "SQL hoặc PromQL cho nhật ký, trace hoặc chỉ số.",
         "prompt": "Giúp tôi viết một truy vấn"
       },
       "incident": {
         "title": "Điều tra sự cố",
-        "description": "Truy nguyên nguyên nhân gốc trên nhật ký, trace, cảnh báo — ví dụ: \"Tại sao gateway-5xx kích hoạt?\"",
+        "description": "Nguyên nhân gốc của cảnh báo trên nhật ký và trace.",
         "prompt": "Giúp tôi điều tra một sự cố"
       },
       "dashboard": {
         "title": "Tạo bảng điều khiển",
-        "description": "Từ một chủ đề — ví dụ: \"Sức khỏe node K8s: CPU, bộ nhớ, khởi động lại\". Cũng tạo các panel.",
+        "description": "Bảng điều khiển và panel từ một chủ đề.",
         "prompt": "Giúp tôi xây dựng bảng điều khiển hoặc panel"
       },
       "alert": {
         "title": "Tạo cảnh báo",
-        "description": "Cảnh báo ngưỡng hoặc theo lịch, và pipeline VRL tại thời điểm thu thập.",
+        "description": "Cảnh báo và pipeline VRL tại thời điểm thu thập.",
         "prompt": "Giúp tôi tạo cảnh báo hoặc pipeline"
       }
     },
