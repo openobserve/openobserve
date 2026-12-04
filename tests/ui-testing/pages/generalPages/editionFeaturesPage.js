@@ -249,4 +249,49 @@ export class EditionFeaturesPage {
   async captureFeatureLinkUrl(name, cloudLayout = false) {
     return this.clickAndCapturePopupUrl(this.getFeatureItem(name, cloudLayout));
   }
+
+  // Soft link assertions, so one broken link reports alongside the rest.
+  async validateEditionDialog({ buttonLabel, features, cloudLayout = false, featuresTitle, hero, heroLinkButtons }) {
+    testLogger.step(`Verifying header button label: ${buttonLabel}`);
+    await this.expectEditionButtonLabel(buttonLabel);
+
+    testLogger.step('Opening enterprise features dialog');
+    await this.openDialog();
+    if (cloudLayout) {
+      await this.expectCloudLayout(featuresTitle);
+    } else {
+      await this.expectHero(hero);
+    }
+
+    testLogger.step(`Validating ${features.length} feature cards`);
+    await this.expectVisibleFeatureCount(features.length);
+    for (const feature of features) {
+      await this.expectFeatureCard(feature, cloudLayout);
+    }
+    await this.expectCloudOnlyFeatureVisibility(cloudLayout);
+
+    testLogger.step('Verifying documentation link navigation for every feature');
+    for (const feature of features) {
+      const finalUrl = await this.captureFeatureLinkUrl(feature.name, cloudLayout);
+      testLogger.info(`Feature link resolved`, { feature: feature.name, slug: feature.slug, finalUrl });
+      expect
+        .soft(finalUrl, `"${feature.name}" (o2.ws/${feature.slug}) should land on openobserve.ai`)
+        .toContain('openobserve.ai');
+      expect
+        .soft(finalUrl, `"${feature.name}" (o2.ws/${feature.slug}) should land on ${feature.expectedPath}`)
+        .toContain(feature.expectedPath);
+    }
+
+    for (const heroLink of heroLinkButtons) {
+      testLogger.step(`Verifying hero button link: ${heroLink.label}`);
+      const finalUrl = await this.clickAndCapturePopupUrl(heroLink.locator(this));
+      testLogger.info('Hero button link resolved', { button: heroLink.label, finalUrl });
+      expect
+        .soft(finalUrl, `"${heroLink.label}" should land on openobserve.ai`)
+        .toContain('openobserve.ai');
+      expect
+        .soft(finalUrl, `"${heroLink.label}" should land on ${heroLink.expectedPath}`)
+        .toContain(heroLink.expectedPath);
+    }
+  }
 }
