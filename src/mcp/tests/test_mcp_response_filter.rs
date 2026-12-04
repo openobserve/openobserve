@@ -55,6 +55,7 @@ fn init_test_configs() {
         configs.insert(
             "ListAlerts".into(),
             vec![
+                "alert_id".into(),
                 "name".into(),
                 "stream_name".into(),
                 "stream_type".into(),
@@ -597,6 +598,7 @@ fn test_alerts_token_reduction() {
     assert_fields_present(
         &parsed,
         &[
+            "alert_id",
             "name",
             "stream_name",
             "stream_type",

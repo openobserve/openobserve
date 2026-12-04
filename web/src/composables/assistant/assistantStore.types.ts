@@ -486,6 +486,7 @@ export interface ApprovalOutcome {
   by?: string;
   /** Why a decision came to nothing, in the server's words from `detail`. */
   reason?: string;
+  skipCode?: ApprovalSkipCode;
   /** The server refused or failed to store the grant an approve asked for. */
   grant?: { stored: false; reason?: string };
 }

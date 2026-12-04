@@ -491,7 +491,7 @@ function idsOf(target: Record<string, unknown>): Record<string, string> {
       record.dashboardId,
       record.dashboard,
     ),
-    folder: pick(target.folder, record.folder),
+    folder: pick(target.folder, target.folder_id, target.folderId, record.folder),
     tab: pick(target.tab, record.tab, tabOfView(target.view)),
     alert_id: pick(target.alert_id, target.alertId, record.alert_id),
     id: pick(target.incident_id, target.id, record.id),

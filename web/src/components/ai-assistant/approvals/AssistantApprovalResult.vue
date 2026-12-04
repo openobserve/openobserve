@@ -277,7 +277,9 @@ import {
   approvalNoun,
   approvalObjectId,
   approvalFolderId,
+  approvalStream,
   approvalTargetRoute,
+  remoteApprovalState,
   approvalToolEntity,
   approvalTotal,
   approvalVerb,
@@ -288,6 +290,7 @@ import {
   undoLimitsApply,
   type ActionLedgerEntry,
   type ApprovalBlockData,
+  type ApprovalOutcome,
   type ApprovalResult,
   type ApprovalResultItem,
   type AssistantTurnView,
@@ -444,7 +447,7 @@ const view = computed<ApprovalResultView | null>(() => {
   if (props.state) return { state: props.state, outcome, result };
   if (resolved.value) {
     // A decision made in this tab already has its own record above; one refused while another was deciding ends here.
-    if (outcome && outcome.state !== "deciding") return null;
+    if (!prefersResolution(resolved.value, outcome)) return null;
     const state = resolvedState(resolved.value);
     const at = resolved.value.at ?? Date.now();
     const { by, detail } = resolved.value;
@@ -457,14 +460,15 @@ const view = computed<ApprovalResultView | null>(() => {
         ...(by && { by }),
         ...(state === "failed" && detail && { reason: detail }),
       },
-      result,
+      result: resolvedResult.value ?? (outcome?.state === state ? result : null),
     };
   }
   if (!card.value) return null;
   if (sid.value && host?.pendingId(sid.value) === card.value.id) return null;
   if (session.value?.queuedApprovals?.some((queued) => queued.id === card.value?.id)) return null;
   // A decision made here keeps its own record even when its `confirmation_resolved` follows.
-  if ((!outcome || outcome.state === "deciding") && laterResolution(card.value.id)) return null;
+  const later = laterResolution(card.value.id);
+  if (later && prefersResolution(later, outcome)) return null;
   if (outcome)
     return outcome.state === "expired" && expiredOutcome()
       ? null
@@ -600,7 +604,8 @@ const replyText = computed(() =>
 function skippedCode(): string | undefined {
   return (
     view.value?.result?.items.find((item) => item.status === "skipped")?.code ??
-    resolved.value?.code
+    resolved.value?.code ??
+    view.value?.outcome?.skipCode
   );
 }
 
@@ -612,7 +617,8 @@ const skippedItem = computed(() =>
 
 const skippedMessage = computed<I18nText | null>(() => {
   if (view.value?.state !== "skipped") return null;
-  const message = skippedItem.value?.message ?? resolved.value?.detail;
+  const message =
+    skippedItem.value?.message ?? resolved.value?.detail ?? view.value.outcome?.reason;
   return message ? raw(message) : null;
 });
 
@@ -927,6 +933,12 @@ function targetTo(): RouteLocationRaw | null {
     });
   const id = approvalObjectId(facts);
   const type = facts.targets[0]?.type ?? approvalToolEntity(facts);
+  if (type === "stream") {
+    const stream = approvalStream(facts);
+    return stream
+      ? approvalTargetRoute(org.value, { type, id: stream.name, streamType: stream.type })
+      : null;
+  }
   if (!id || !type) return null;
   return approvalTargetRoute(org.value, { type, id, name: targetName(), folder });
 }
@@ -1052,8 +1064,19 @@ function recordedView(current: ApprovalBlockData): ApprovalResultView | null {
 }
 
 // A `confirmation_resolved` for this card renders its own line, so the card's block stays quiet.
-function laterResolution(id: string): boolean {
-  return !!props.message?.contentBlocks?.some((block) => block.resolved?.id === id);
+function laterResolution(id: string): ResolvedBlockData | undefined {
+  return props.message?.contentBlocks?.findLast((block) => block.resolved?.id === id)?.resolved;
+}
+
+function prefersResolution(block: ResolvedBlockData, outcome: ApprovalOutcome | null): boolean {
+  if (!outcome || outcome.state === "deciding") return true;
+  if (outcome.decision || !remoteApprovalState(outcome.state)) return false;
+  const state = resolvedState(block);
+  return (
+    remoteApprovalState(state) &&
+    state !== "approved_elsewhere" &&
+    (state !== outcome.state || !!block.items?.length || !!block.detail || !!block.code)
+  );
 }
 
 // The turn's own expired outcome already says it, with Ask again.

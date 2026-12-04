@@ -1541,7 +1541,7 @@ async fn checked_template(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a synthetic check. Set the top-level folder argument to the destination synthetics folder ID. Placement uses this argument."})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "create"}))
     )
 )]

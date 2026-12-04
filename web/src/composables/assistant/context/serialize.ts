@@ -163,6 +163,7 @@ export function wireContextOf(
   const pageOrg = page?.org_id || page?.organization_identifier;
   out.org_id = opts.org || pageOrg || "";
   if (pageOrg && pageOrg !== out.org_id) delete out.dashboardFolderId;
+  if (!pageOrg || pageOrg !== out.org_id) delete out.activeFolder;
   out.currentPage = page?.routeName || page?.currentPage || "";
   const window = opts.window ?? timeWindowOf(page, composer.timeOverride, now);
   // A page with no range sends none, so the agent picks the window from the question.
@@ -170,8 +171,10 @@ export function wireContextOf(
   out.request_timestamp = Math.round(now * 1000);
   delete out.user_timezone;
   const pageDashboard = out.dashboardId;
+  const pageAlert = out.alertId;
   applyMentions(out, composer.chips);
   if (out.dashboardId !== pageDashboard) delete out.dashboardFolderId;
+  if (page?.activeFolder?.type === "alerts" && out.alertId !== pageAlert) delete out.activeFolder;
   if (!Array.isArray(out.selectedStreams)) delete out.streamType;
   if (!out.org_id) delete out.org_id;
   if (!out.currentPage) delete out.currentPage;

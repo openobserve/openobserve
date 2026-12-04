@@ -133,6 +133,7 @@ pub async fn get_views(Path(path): Path<String>) -> Response {
             "view_id": "view_id",
         }])),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 404, description = "Saved view not found", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -143,10 +144,11 @@ pub async fn get_views(Path(path): Path<String>) -> Response {
 pub async fn delete_view(Path(path): Path<(String, String)>) -> Response {
     let (org_id, view_id) = path;
     match saved_view::delete_view(&org_id, &view_id).await {
-        Ok(_) => {
+        Ok(true) => {
             remove_ownership(&org_id, "savedviews", Authz::new(&view_id)).await;
             MetaHttpResponse::json(DeleteViewResponse { org_id, view_id })
         }
+        Ok(false) => MetaHttpResponse::not_found("Saved view not found"),
         Err(e) => MetaHttpResponse::bad_request(e),
     }
 }
@@ -263,7 +265,7 @@ mod tests {
             .route("/{org_id}/savedviews", post(create_view).get(get_views))
             .route(
                 "/{org_id}/savedviews/{view_id}",
-                put(update_view).get(get_view),
+                put(update_view).get(get_view).delete(delete_view),
             )
     }
 
@@ -380,6 +382,27 @@ mod tests {
             create(&org, "dup", Some("logs")).await.0,
             StatusCode::BAD_REQUEST
         );
+    }
+
+    #[tokio::test]
+    async fn test_delete_requires_an_existing_view_id() {
+        infra::db::create_table().await.unwrap();
+        let org = new_org();
+        let (status, created) = create(&org, "checkout", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let view_id = created["view_id"].as_str().unwrap();
+        let path = format!("/{org}/savedviews/{view_id}");
+
+        assert_eq!(
+            call("DELETE", &format!("/{org}/savedviews/checkout"), None)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(list(&org).await[0]["view_id"], view_id);
+        assert_eq!(call("DELETE", &path, None).await.0, StatusCode::OK);
+        assert_eq!(call("DELETE", &path, None).await.0, StatusCode::NOT_FOUND);
+        assert!(list(&org).await.is_empty());
     }
 
     #[tokio::test]

@@ -519,6 +519,7 @@ import {
 } from "@/utils/alerts/sloAlertRouting";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { contextRegistry } from "@/composables/contextProviders/registry";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import {
   ALERT_DETAIL_CONTEXT_KEY,
   createAlertDetailContextProvider,
@@ -811,6 +812,7 @@ const listRow = computed<AlertListRow | null>(
 );
 
 const folderId = computed(() => routeFolderId.value || listRow.value?.folder_id || "");
+useActiveFolderContext("alerts", () => folderId.value);
 // The notice is rewritten by each run, so the summary's scheduled refresh re-reads it here.
 const noticeQuery = useQuery(() =>
   Object.assign(anomalyConfigQuery(orgId.value, alertId.value), {

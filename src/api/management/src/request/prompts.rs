@@ -335,7 +335,7 @@ pub async fn list_prompts(
     responses((status = 200, body = inline(PromptMutationResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a prompt. Pass its destination folder ID as both the top-level folder argument and request_body.folderId."})),
         ("x-o2-ratelimit" = json!({"module": "Prompts", "operation": "create"}))
     )
 )]

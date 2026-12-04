@@ -52,6 +52,7 @@ const AGENT_READS = [
   "currentVRLQuery",
   "dashboardId",
   "dashboardFolderId",
+  "activeFolder",
   "panelId",
   "alertId",
   "alertName",

@@ -132,6 +132,7 @@ const PAGE_CONTEXT_FIELDS = [
   "currentQuery",
   "dashboardId",
   "dashboardFolderId",
+  "activeFolder",
   "panelId",
   "alertId",
   "alertName",
