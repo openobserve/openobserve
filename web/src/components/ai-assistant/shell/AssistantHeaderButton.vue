@@ -50,11 +50,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span
           v-if="view.signal"
           data-test="assistant-header-status-anchor"
-          class="absolute start-4 -top-1 inline-flex"
+          class="absolute start-4 -top-1 inline-flex md:start-3 md:-top-2"
         >
           <AssistantStatusDot
             :state="view.signal"
             :count="view.count"
+            ring
             data-test="assistant-header-status-light"
           />
         </span>

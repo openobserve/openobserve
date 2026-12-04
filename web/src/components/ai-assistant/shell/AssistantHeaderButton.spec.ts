@@ -463,8 +463,17 @@ describe("AssistantHeaderButton light", () => {
       wrapper.find('[data-test="assistant-header-status-light"]').attributes("data-shape"),
     ).toBe("dot-count");
     const anchor = wrapper.get('[data-test="assistant-header-status-anchor"]').classes();
-    expect(anchor).toContain("start-4");
+    expect(anchor).toEqual(expect.arrayContaining(["start-4", "md:start-3", "md:-top-2"]));
     expect(anchor.some((c) => c.startsWith("-end-") || c.startsWith("end-"))).toBe(false);
+    // The count is a filled, ringed badge on the button's corner, never bare text beside it.
+    const count = wrapper.get('[data-test="assistant-header-status-light"] .tabular-nums');
+    expect(count.classes()).toEqual(
+      expect.arrayContaining([
+        "bg-assistant-signal-attention",
+        "rounded-full",
+        "ring-surface-base",
+      ]),
+    );
   });
 
   it("names the visible needs-you count so the label matches the content", async () => {

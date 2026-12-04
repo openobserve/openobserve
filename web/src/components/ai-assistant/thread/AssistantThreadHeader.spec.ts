@@ -704,6 +704,7 @@ describe("AssistantThreadHeader", () => {
     await nextTick();
     expect(mark().attributes("data-state")).toBe("attention");
     expect(mark().text()).toBe("1");
+    expect(mark().get(".bg-assistant-signal-attention.rounded-full.tabular-nums").text()).toBe("1");
     expect(wrapper.get(title).attributes("aria-label")).toBe(
       "Checkout 5xx spike, chats, 1 other chat needs you",
     );

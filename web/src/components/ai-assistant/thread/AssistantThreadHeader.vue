@@ -160,8 +160,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :data-state="mark.signal"
                   data-test="assistant-title-mark"
                 >
-                  <AssistantStatusDot :state="mark.signal" />
-                  <span>{{ mark.count }}</span>
+                  <AssistantStatusDot
+                    :state="mark.signal"
+                    :count="mark.signal === 'attention' ? mark.count : undefined"
+                  />
+                  <span v-if="mark.signal !== 'attention'">{{ mark.count }}</span>
                 </span>
                 <OSpinner v-if="renamePending" size="xs" />
               </OButton>
