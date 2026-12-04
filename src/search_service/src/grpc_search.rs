@@ -58,8 +58,8 @@ pub async fn grpc_search(
     .await
 }
 
-/// Runs a search job on the Background querier its SQL hashes to, so the leader holding the
-/// aggregation cache on its disk stays the same across runs.
+/// Runs a search job on the Background querier its org and SQL hash to, so the leader holding
+/// the aggregation cache on its disk stays the same across runs.
 #[tracing::instrument(name = "service:search:grpc_search_job", skip_all)]
 pub async fn grpc_search_job(
     trace_id: &str,
@@ -70,8 +70,9 @@ pub async fn grpc_search_job(
 ) -> Result<search::Response, Error> {
     let group = Some(RoleGroup::Background);
     let nodes = online_queriers(trace_id, group).await?;
-    let hashed =
-        cluster::get_node_from_consistent_hash(&in_req.query.sql, &Role::Querier, group).await;
+    // the aggregation cache is per org, so the org spreads shared SQL across queriers
+    let key = format!("{org_id}/{}", in_req.query.sql);
+    let hashed = cluster::get_node_from_consistent_hash(&key, &Role::Querier, group).await;
     let node = job_node(&nodes, hashed.as_deref());
     // `timeout` bounds each partition; the whole job only ends with its retention
     let timeout = config::get_config().limit.search_job_retention.max(1) as u64 * 24 * 3600;
