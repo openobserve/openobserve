@@ -195,19 +195,7 @@ pub async fn search(
         )
     } else {
         // run the searches
-        if let Some(vrl_function) = &query_fn
-            && !vrl_function.trim().ends_with('.')
-        {
-            query_fn = Some(format!("{vrl_function} \n ."));
-        }
-        req.query.query_fn = query_fn;
-
-        for fn_name in get_all_transform_keys(org_id).await {
-            if req.query.sql.contains(&format!("{fn_name}(")) {
-                req.query.uses_zo_fn = true;
-                break;
-            }
-        }
+        set_search_fn(org_id, &mut req, query_fn).await;
 
         c_resp.deltas.sort();
         c_resp.deltas.dedup();
@@ -440,25 +428,8 @@ pub async fn search(
     )
     .await;
 
-    if res.is_partial {
-        let partial_err = PARTIAL_ERROR_RESPONSE_MESSAGE;
-        res.function_error = if res.function_error.is_empty() {
-            vec![partial_err.to_string()]
-        } else {
-            // check if the error is about the stream not found
-            let mut skip_warning = false;
-            for err in &res.function_error {
-                if err.starts_with("Stream not found") {
-                    skip_warning = true;
-                    break;
-                }
-            }
-            if !skip_warning {
-                res.function_error.push(partial_err.to_string());
-            }
-            res.function_error
-        }
-    }
+    add_partial_error_message(&mut res);
+
     if !range_error.is_empty() {
         res.is_partial = true;
         let range_error_str = range_error.clone();
@@ -524,7 +495,7 @@ pub async fn prepare_cache_response(
     req: &mut search::Request,
     cache_mode: CacheMode,
 ) -> Result<(MultiCachedQueryResponse, bool), Error> {
-    let mut origin_sql = req.query.sql.clone();
+    let origin_sql = req.query.sql.clone();
     let stream_name = match resolve_stream_names(&origin_sql) {
         // result cache doesn't support multiple stream names
         Ok(v) => {
@@ -597,25 +568,18 @@ pub async fn prepare_cache_response(
     let (mut ts_column, is_descending) =
         cacher::get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, sql.is_complex).unwrap_or_default();
 
-    // Refine ts_column for non-complex queries with SELECT * or missing _timestamp
-    // Also modify the SQL to add _timestamp to SELECT clause if missing
-    if !sql.is_complex && origin_sql.contains('*') {
-        ts_column = TIMESTAMP_COL_NAME.to_string();
-    } else if !sql.is_complex
-        && sql.group_by.is_empty()
-        && sql.order_by.is_empty()
-        && !origin_sql.contains('*')
-        && let Some(caps) = RE_SELECT_FROM.captures(&origin_sql)
-        && let Some(cap) = caps.get(1)
+    // `Sql::new` adds `_timestamp` to a plain projection that lacks it, so those hits carry it.
+    let lacks_timestamp = || {
+        RE_SELECT_FROM
+            .captures(&origin_sql)
+            .and_then(|caps| caps.get(1))
+            .is_some_and(|cap| !cap.as_str().contains(TIMESTAMP_COL_NAME))
+    };
+    if !sql.is_complex
+        && (origin_sql.contains('*')
+            || (sql.group_by.is_empty() && sql.order_by.is_empty() && lacks_timestamp()))
     {
-        let cap_str = cap.as_str();
-        if !cap_str.contains(TIMESTAMP_COL_NAME) {
-            // Add _timestamp to SELECT clause
-            origin_sql =
-                origin_sql.replacen(cap_str, &format!("{TIMESTAMP_COL_NAME},{cap_str}"), 1);
-            req.query.sql = origin_sql.clone();
-            ts_column = TIMESTAMP_COL_NAME.to_string();
-        }
+        ts_column = TIMESTAMP_COL_NAME.to_string();
     }
 
     // #16175: sort, trim and cache checks compare ORDER BY with the column the hits carry
@@ -658,6 +622,40 @@ pub async fn prepare_cache_response(
         }
     };
     Ok((resp, should_exec_query))
+}
+
+/// Sets the VRL a search runs, with the trailing `.` it needs, and flags SQL calling a transform.
+pub(crate) async fn set_search_fn(
+    org_id: &str,
+    req: &mut search::Request,
+    query_fn: Option<String>,
+) {
+    req.query.query_fn = query_fn.map(|f| {
+        if f.trim().ends_with('.') {
+            f
+        } else {
+            format!("{f} \n .")
+        }
+    });
+    for fn_name in get_all_transform_keys(org_id).await {
+        if req.query.sql.contains(&format!("{fn_name}(")) {
+            req.query.uses_zo_fn = true;
+            break;
+        }
+    }
+}
+
+/// Adds the partial-result notice, unless a missing stream already explains the gap.
+pub(crate) fn add_partial_error_message(res: &mut search::Response) {
+    if res.is_partial
+        && !res
+            .function_error
+            .iter()
+            .any(|err| err.starts_with("Stream not found"))
+    {
+        res.function_error
+            .push(PARTIAL_ERROR_RESPONSE_MESSAGE.to_string());
+    }
 }
 
 /// The one eligibility rule for reading, writing and refreshing a result-cache entry.
@@ -2248,5 +2246,32 @@ mod tests {
         // write_results() takes the time range from the first and last hit
         let (start, end) = result_utils::extract_timestamp_range(&merged.hits, "ts");
         assert_eq!((start, end), (10, 40));
+    }
+
+    #[test]
+    fn partial_notice_is_added_unless_a_missing_stream_explains_it() {
+        let partial = |errors: &[&str]| search::Response {
+            is_partial: true,
+            function_error: errors.iter().map(|e| e.to_string()).collect(),
+            ..Default::default()
+        };
+        let mut res = partial(&[]);
+        add_partial_error_message(&mut res);
+        assert_eq!(res.function_error, vec![PARTIAL_ERROR_RESPONSE_MESSAGE]);
+
+        let mut res = partial(&["vrl failed"]);
+        add_partial_error_message(&mut res);
+        assert_eq!(
+            res.function_error,
+            vec!["vrl failed", PARTIAL_ERROR_RESPONSE_MESSAGE]
+        );
+
+        let mut res = partial(&["Stream not found: logs"]);
+        add_partial_error_message(&mut res);
+        assert_eq!(res.function_error, vec!["Stream not found: logs"]);
+
+        let mut res = search::Response::default();
+        add_partial_error_message(&mut res);
+        assert!(res.function_error.is_empty());
     }
 }
