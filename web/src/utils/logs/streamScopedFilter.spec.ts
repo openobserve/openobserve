@@ -43,6 +43,8 @@ const CASES: [string, string, string][] = [
   ["baz.level = 1", "foo", "baz.level = 1"],
   ["(bar.a = 1", "foo", "NULL"],
   ["bar.a = 'x", "foo", "bar.a = 'x"],
+  ["bar.level='x'or foo.a=1", "foo", "NULL or foo.a=1"],
+  [`foo.a=1 or"bar".x=1`, "foo", "foo.a=1 or NULL"],
 ];
 
 describe("scopeFilterToStream", () => {
@@ -64,6 +66,19 @@ describe("scopeFilterToStream", () => {
       const others = streamQualifiedFields(scoped, STREAMS).filter((f) => f.stream !== stream);
       expect(others).toEqual([]);
     }
+  });
+});
+
+describe("scopeFilterToStream with a stream named in upper case", () => {
+  it("quotes the qualifiers the engine would fold to lower case", () => {
+    const streams = ["MyApp", "other"];
+    const filter = `MyApp.level='error' or other.level='error' or myapp.code=1 or "MyApp".x=2`;
+    expect(scopeFilterToStream(filter, "MyApp", streams)).toBe(
+      `"MyApp".level='error' or NULL or "MyApp".code=1 or "MyApp".x=2`,
+    );
+    expect(scopeFilterToStream(filter, "other", streams)).toBe(
+      "NULL or other.level='error' or NULL or NULL",
+    );
   });
 });
 

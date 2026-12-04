@@ -184,24 +184,36 @@ function streamOf(token: Token, streams: string[]): string | undefined {
   return streams.find((stream) => stream.toLowerCase() === name);
 }
 
-function qualifiedFieldsIn(tokens: Token[], from: number, to: number, streams: string[]) {
-  const fields: QualifiedField[] = [];
+interface QualifiedRef extends QualifiedField {
+  qualifier: Token;
+}
+
+function qualifiedRefsIn(tokens: Token[], from: number, to: number, streams: string[]) {
+  const refs: QualifiedRef[] = [];
   for (let j = from; j + 2 < to; j++) {
     const field = tokens[j + 2];
     if (tokens[j + 1].kind !== "dot" || (field.kind !== "word" && field.kind !== "quoted")) {
       continue;
     }
     const stream = streamOf(tokens[j], streams);
-    if (stream !== undefined) fields.push({ stream, field: field.text });
+    if (stream !== undefined) refs.push({ stream, field: field.text, qualifier: tokens[j] });
   }
-  return fields;
+  return refs;
 }
 
 /** The fields a filter qualifies with one of the streams; literals and comments are skipped. */
 export function streamQualifiedFields(where: string, streams: string[]): QualifiedField[] {
   const tokens = tokenize(where);
-  return tokens ? qualifiedFieldsIn(tokens, 0, tokens.length, streams) : [];
+  if (!tokens) return [];
+  return qualifiedRefsIn(tokens, 0, tokens.length, streams).map(({ stream, field }) => ({
+    stream,
+    field,
+  }));
 }
+
+// NULL written against a word or a quote would join it, as in 'x'or.
+const spaceBy = (ch: string | undefined): string =>
+  ch !== undefined && /[\w$'"`]/.test(ch) ? " " : "";
 
 /** One stream's copy of a multi-stream filter: a condition naming another stream's field reads as NULL. */
 export function scopeFilterToStream(where: string, stream: string, streams: string[]): string {
@@ -215,12 +227,24 @@ export function scopeFilterToStream(where: string, stream: string, streams: stri
     to: tokens.length,
   };
   const conditions = new ConditionSplitter(tokens).split() ?? [whole];
-  let scoped = where;
-  for (const condition of [...conditions].reverse()) {
-    const fields = qualifiedFieldsIn(tokens, condition.from, condition.to, streams);
-    if (fields.some((field) => field.stream !== stream)) {
-      scoped = scoped.slice(0, condition.start) + "NULL" + scoped.slice(condition.end);
+  // The engine folds an unquoted qualifier to lower case, which misses a stream named in upper case.
+  const quoted = stream === stream.toLowerCase() ? null : `"${stream.replace(/"/g, '""')}"`;
+  const edits: { start: number; end: number; text: string }[] = [];
+  for (const condition of conditions) {
+    const refs = qualifiedRefsIn(tokens, condition.from, condition.to, streams);
+    if (refs.some((ref) => ref.stream !== stream)) {
+      const text = `${spaceBy(where[condition.start - 1])}NULL${spaceBy(where[condition.end])}`;
+      edits.push({ start: condition.start, end: condition.end, text });
+    } else if (quoted) {
+      for (const { qualifier } of refs) {
+        if (qualifier.kind === "word") {
+          edits.push({ start: qualifier.start, end: qualifier.end, text: quoted });
+        }
+      }
     }
   }
-  return scoped;
+  // Spliced from the end, so every offset still addresses the original text.
+  return edits
+    .sort((a, b) => b.start - a.start)
+    .reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), where);
 }
