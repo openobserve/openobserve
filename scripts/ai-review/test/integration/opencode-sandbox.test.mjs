@@ -164,6 +164,7 @@ test("sanitized PR + sandboxed opencode: planted loaders are inert and reads out
   for (const request of stub.requests) {
     assert.equal(request.raw.includes(PLANTED), false, "planted instruction text reached the model");
     assert.equal(request.raw.includes("ghs_must_not_leak"), false);
+    assert.equal(request.url, "/v1/messages", "the provider's settings.baseURL is honoured");
     assert.equal(request.headers["x-api-key"], "stub-key");
     assert.equal(request.body.model, "claude-sonnet-5-5");
     assert.deepEqual(request.body.output_config, { effort: "high" }, "the high variant must reach the provider");

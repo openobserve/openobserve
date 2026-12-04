@@ -19,10 +19,12 @@
   "providers": {
     "anthropic-review": {
       "name": "Anthropic (review)",
-      // Bundled in the opencode binary; its default endpoint is https://api.anthropic.com/v1.
+      // Bundled in the opencode binary, which appends /messages to the base URL, so that URL must end in /v1.
       "package": "@opencode/ai/providers/anthropic",
       // Not ANTHROPIC_API_KEY, so no other provider opencode knows about can pick the key up.
       "env": ["ANTHROPIC_REVIEW_API_KEY"],
+      // The Nautili AI gateway routes the model; the key is a Nautili key, which api.anthropic.com refuses.
+      "settings": { "baseURL": "https://shared.gateway.nautili.ai/v1" },
       "models": {
         "claude-sonnet-5-5": {
           "name": "Claude Sonnet 5.5",
