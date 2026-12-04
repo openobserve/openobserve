@@ -36430,6 +36430,16 @@
         "tool": "Всегда для {tool}"
       },
       "seconds": "{count} секунда | {count} секунд",
+      "summary": {
+        "after": "После",
+        "disabled": "Отключено",
+        "enabled": "Включено",
+        "gone": "Исчезнет для всех в {org}; нельзя отменить",
+        "goneNoOrg": "Исчезнет для всех; нельзя отменить",
+        "now": "Сейчас",
+        "object": "{entity} {name}",
+        "what": "Что"
+      },
       "verb": {
         "create": "Создать {entity}",
         "delete": "Удалить {entity}",

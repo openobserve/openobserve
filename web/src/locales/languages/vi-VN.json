@@ -36430,6 +36430,16 @@
         "tool": "Luôn luôn cho {tool}"
       },
       "seconds": "{count} giây | {count} giây",
+      "summary": {
+        "after": "Sau đó",
+        "disabled": "Đã tắt",
+        "enabled": "Đã bật",
+        "gone": "Biến mất với mọi người trong {org}; không thể hoàn tác",
+        "goneNoOrg": "Biến mất với mọi người; không thể hoàn tác",
+        "now": "Hiện tại",
+        "object": "{entity} {name}",
+        "what": "Cái gì"
+      },
       "verb": {
         "create": "Tạo {entity}",
         "delete": "Xóa {entity}",

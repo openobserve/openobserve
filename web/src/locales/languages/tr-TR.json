@@ -36430,6 +36430,16 @@
         "tool": "{tool} için her zaman"
       },
       "seconds": "{count} saniye | {count} saniye",
+      "summary": {
+        "after": "Sonra",
+        "disabled": "Devre dışı",
+        "enabled": "Etkin",
+        "gone": "{org} içindeki herkes için silinir; geri alınamaz",
+        "goneNoOrg": "Herkes için silinir; geri alınamaz",
+        "now": "Şimdi",
+        "object": "{entity} {name}",
+        "what": "Ne"
+      },
       "verb": {
         "create": "{entity} oluştur",
         "delete": "{entity} öğesini sil",

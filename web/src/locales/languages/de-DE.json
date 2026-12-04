@@ -36430,6 +36430,16 @@
         "tool": "Immer für {tool}"
       },
       "seconds": "{count} Sekunde | {count} Sekunden",
+      "summary": {
+        "after": "Danach",
+        "disabled": "Deaktiviert",
+        "enabled": "Aktiviert",
+        "gone": "Für alle in {org} weg; kann nicht rückgängig gemacht werden",
+        "goneNoOrg": "Für alle weg; kann nicht rückgängig gemacht werden",
+        "now": "Jetzt",
+        "object": "{entity} {name}",
+        "what": "Was"
+      },
       "verb": {
         "create": "{entity} erstellen",
         "delete": "{entity} löschen",

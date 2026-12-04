@@ -36430,6 +36430,16 @@
         "tool": "دائمًا لـ {tool}"
       },
       "seconds": "{count} ثانية | {count} ثوانٍ",
+      "summary": {
+        "after": "بعد ذلك",
+        "disabled": "معطّل",
+        "enabled": "مفعّل",
+        "gone": "يُحذف للجميع في {org}؛ لا يمكن التراجع عنه",
+        "goneNoOrg": "يُحذف للجميع؛ لا يمكن التراجع عنه",
+        "now": "الآن",
+        "object": "{entity} {name}",
+        "what": "ماذا"
+      },
       "verb": {
         "create": "إنشاء {entity}",
         "delete": "حذف {entity}",

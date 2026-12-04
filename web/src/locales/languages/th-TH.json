@@ -36428,6 +36428,16 @@
         "tool": "เสมอสำหรับ {tool}"
       },
       "seconds": "{count} วินาที | {count} วินาที",
+      "summary": {
+        "after": "หลังจากนั้น",
+        "disabled": "ปิดใช้งาน",
+        "enabled": "เปิดใช้งาน",
+        "gone": "หายไปสำหรับทุกคนใน {org}; ไม่สามารถย้อนกลับได้",
+        "goneNoOrg": "หายไปสำหรับทุกคน; ไม่สามารถย้อนกลับได้",
+        "now": "ตอนนี้",
+        "object": "{entity} {name}",
+        "what": "อะไร"
+      },
       "verb": {
         "create": "สร้าง {entity}",
         "delete": "ลบ {entity}",

@@ -95,6 +95,40 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ metaLine }}
       </OText>
+      <dl
+        v-if="summary"
+        class="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1"
+        data-test="assistant-approval-summary"
+      >
+        <dt class="text-text-secondary text-xs">{{ t("assistant.approval.summary.what") }}</dt>
+        <dd
+          class="text-text-body m-0 min-w-0 text-xs break-words"
+          data-test="assistant-approval-summary-what"
+        >
+          {{ summary.what }}
+        </dd>
+        <template v-if="summary.now">
+          <dt class="text-text-secondary text-xs">{{ t("assistant.approval.summary.now") }}</dt>
+          <dd
+            class="text-text-body m-0 min-w-0 text-xs break-words"
+            data-test="assistant-approval-summary-now"
+          >
+            {{ summary.now }}
+          </dd>
+        </template>
+        <template v-if="impact.length">
+          <dt class="text-text-secondary text-xs">{{ t("assistant.approval.summary.after") }}</dt>
+          <dd
+            :class="[
+              'm-0 flex min-w-0 flex-col text-xs break-words',
+              card.destructive ? 'text-status-error-text' : 'text-text-body',
+            ]"
+            data-test="assistant-approval-summary-after"
+          >
+            <span v-for="(line, index) in impact" :key="index">{{ line }}</span>
+          </dd>
+        </template>
+      </dl>
       <p
         v-if="card.question && !question && !isApprovalChange(card)"
         class="text-text-body text-sm break-words whitespace-pre-wrap"
@@ -304,11 +338,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </li>
         </ul>
         <ul
-          v-if="impact.length"
+          v-if="detailsImpact.length"
           class="text-text-body flex min-w-0 list-disc flex-col gap-0.5 ps-4 text-xs"
           data-test="assistant-approval-impact"
         >
-          <li v-for="(line, index) in impact" :key="index" class="break-words">{{ line }}</li>
+          <li v-for="(line, index) in detailsImpact" :key="index" class="break-words">
+            {{ line }}
+          </li>
         </ul>
         <OCodeBlock
           v-if="argsShown"
@@ -378,6 +414,7 @@ import AssistantPlanBlock from "./AssistantPlanBlock.vue";
 import {
   approvalActionPhrase,
   approvalDiffRows,
+  approvalSummary,
   lowerFirst,
   panelDashboardId,
   pauseUntil,
@@ -529,6 +566,14 @@ const moreTargets = computed(() => Math.max(0, allTargets.value.length - FIRST_T
 
 const entity = computed(() => approvalEntity(props.card));
 
+// A delete says what is left after it; any other irreversible change says only that.
+const irreversibleLine = computed(() => {
+  if (approvalVerb(props.card) !== "delete") return t("assistant.approval.cannotUndo");
+  return props.orgName
+    ? t("assistant.approval.summary.gone", { org: raw(props.orgName) })
+    : t("assistant.approval.summary.goneNoOrg");
+});
+
 const impact = computed(() => {
   const lines = (props.card.impact ?? []).map((line) => raw(line));
   if (planned.value && total.value > LARGE_BATCH)
@@ -539,9 +584,24 @@ const impact = computed(() => {
       }),
     );
   return props.card.destructive && !props.card.impact?.length
-    ? [...lines, t("assistant.approval.cannotUndo")]
+    ? [...lines, irreversibleLine.value]
     : lines;
 });
+
+const picked = computed(() => {
+  const targets = shown.value.targets;
+  if (!planned.value || !props.card.editable) return targets;
+  return targets.filter((target) =>
+    selected.value.includes(target.key ?? target.id ?? target.name),
+  );
+});
+
+const summary = computed(() =>
+  question.value ? null : approvalSummary(t, shown.value, picked.value, count.value),
+);
+
+// The summary's After row states the impact, so Details never repeats it.
+const detailsImpact = computed(() => (summary.value ? [] : impact.value));
 
 const diff = computed(() => approvalDiffRows(t, props.card));
 
@@ -627,7 +687,9 @@ const argsShown = computed(
 const hasDetails = computed(
   () =>
     !question.value &&
-    (impact.value.length > 0 || argsShown.value || (!planned.value && allTargets.value.length > 1)),
+    (detailsImpact.value.length > 0 ||
+      argsShown.value ||
+      (!planned.value && allTargets.value.length > 1)),
 );
 
 // Reply, Edit, More time and Finish in the editor: the secondary ways forward, in ⋯.

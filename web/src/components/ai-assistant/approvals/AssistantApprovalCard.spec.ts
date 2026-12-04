@@ -826,6 +826,106 @@ describe("AssistantApprovalCard", () => {
     ).toBe("primary");
   });
 
+  describe("plain-words summary", () => {
+    const summaryRows = (wrapper: ReturnType<typeof mountCard>) =>
+      wrapper
+        .get('[data-test="assistant-approval-summary"]')
+        .findAll("dt")
+        .map((dt) => `${dt.text()}: ${dt.element.nextElementSibling?.textContent?.trim()}`);
+
+    it("says what a delete removes and that it is gone for good, in the error tone, above the buttons", async () => {
+      const wrapper = mountCard(cardOf(DELETE_ONE), { orgName: "Production" });
+      await flushPromises();
+      expect(summaryRows(wrapper)).toEqual([
+        "What: Alert checkout-latency-old",
+        "After: Gone for everyone in Production; cannot be undone",
+      ]);
+      const after = wrapper.get('[data-test="assistant-approval-summary-after"]');
+      expect(after.classes()).toContain("text-status-error-text");
+      const summary = wrapper.get('[data-test="assistant-approval-summary"]').element;
+      const footer = wrapper.get('[data-test="assistant-approval-footer"]').element;
+      expect(
+        summary.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("never repeats the After row's lines as Details bullets", async () => {
+      const wrapper = mountCard(cardOf(DELETE_ONE));
+      await openDetails(wrapper);
+      expect(wrapper.find('[data-test="assistant-approval-impact"]').exists()).toBe(false);
+      expect(wrapper.get('[data-test="assistant-approval-args"]').text()).toContain("2Yx9alert");
+    });
+
+    it("sums up a batch by its first items, following the ticked ones", async () => {
+      const items = ["a", "b", "c", "d"].map((name, i) => ({
+        resource_type: "alert",
+        name,
+        id: String(i + 1),
+      }));
+      const wrapper = mountCard(cardOf({ ...DELETE_ONE, args: { items } }));
+      await flushPromises();
+      const what = () => wrapper.get('[data-test="assistant-approval-summary-what"]').text();
+      expect(what()).toBe("Alerts a, b and 2 more");
+      await press(wrapper.get('[data-test="assistant-plan-item-1"] button'));
+      expect(what()).toBe("Alerts b, c and 1 more");
+    });
+
+    it("puts a reversible change's impact in a plain After row, which leaves nothing for Details", async () => {
+      const wrapper = mountCard(
+        cardOf({
+          type: "confirmation_required",
+          tool: "o2_UpdateAlert",
+          kind: "update",
+          targets: [{ type: "alert", id: "2Yx9alert", name: "checkout-latency" }],
+          before: { threshold: "1s" },
+          after: { threshold: "2s" },
+          impact: ["Pages 3 on-call users"],
+        }),
+      );
+      await flushPromises();
+      expect(summaryRows(wrapper)).toEqual([
+        "What: Alert checkout-latency",
+        "After: Pages 3 on-call users",
+      ]);
+      const after = wrapper.get('[data-test="assistant-approval-summary-after"]');
+      expect(after.classes()).not.toContain("text-status-error-text");
+      expect(wrapper.find('[data-test="assistant-approval-details"]').exists()).toBe(false);
+    });
+
+    it("says the state now only when the card carries it", async () => {
+      const pause = (before?: unknown) =>
+        mountCard(
+          cardOf({
+            ...PAUSE,
+            targets: [{ type: "alert", id: "2Yx9alertcart", name: "cart-5xx" }],
+            ...(before !== undefined && { before }),
+          }),
+        );
+      const known = pause({ enabled: true });
+      await flushPromises();
+      expect(summaryRows(known)).toEqual(["What: Alert cart-5xx", "Now: Enabled"]);
+      const unknown = pause();
+      await flushPromises();
+      expect(summaryRows(unknown)).toEqual(["What: Alert cart-5xx"]);
+    });
+
+    it("has no rows for a request it cannot describe, which keeps its impact under Details", async () => {
+      const wrapper = mountCard(
+        cardOf({
+          type: "confirmation_required",
+          tool: "shell",
+          args: { permission_id: "p1", detail: "kubectl get pods" },
+          impact: ["Reads the prod cluster"],
+        }),
+      );
+      await openDetails(wrapper);
+      expect(wrapper.find('[data-test="assistant-approval-summary"]').exists()).toBe(false);
+      expect(wrapper.get('[data-test="assistant-approval-impact"]').text()).toBe(
+        "Reads the prod cluster",
+      );
+    });
+  });
+
   it("keeps the raw arguments behind Details", async () => {
     const wrapper = mountCard(cardOf(DELETE_ONE));
     await flushPromises();

@@ -36430,6 +36430,16 @@
         "tool": "{tool}에 대해 항상"
       },
       "seconds": "{count}초 | {count}초",
+      "summary": {
+        "after": "이후",
+        "disabled": "비활성화됨",
+        "enabled": "활성화됨",
+        "gone": "{org}의 모든 사용자에게서 사라지며 되돌릴 수 없음",
+        "goneNoOrg": "모든 사용자에게서 사라지며 되돌릴 수 없음",
+        "now": "현재",
+        "object": "{entity} {name}",
+        "what": "대상"
+      },
       "verb": {
         "create": "{entity} 생성",
         "delete": "{entity} 삭제",

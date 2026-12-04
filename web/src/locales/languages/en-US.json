@@ -36428,6 +36428,16 @@
         "tool": "Always for {tool}"
       },
       "seconds": "{count} second | {count} seconds",
+      "summary": {
+        "after": "After",
+        "disabled": "Disabled",
+        "enabled": "Enabled",
+        "gone": "Gone for everyone in {org}; cannot be undone",
+        "goneNoOrg": "Gone for everyone; cannot be undone",
+        "now": "Now",
+        "object": "{entity} {name}",
+        "what": "What"
+      },
       "verb": {
         "create": "Create {entity}",
         "delete": "Delete {entity}",

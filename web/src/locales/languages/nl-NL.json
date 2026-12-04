@@ -36430,6 +36430,16 @@
         "tool": "Altijd voor {tool}"
       },
       "seconds": "{count} seconde | {count} seconden",
+      "summary": {
+        "after": "Daarna",
+        "disabled": "Uitgeschakeld",
+        "enabled": "Ingeschakeld",
+        "gone": "Weg voor iedereen in {org}; kan niet ongedaan worden gemaakt",
+        "goneNoOrg": "Weg voor iedereen; kan niet ongedaan worden gemaakt",
+        "now": "Nu",
+        "object": "{entity} {name}",
+        "what": "Wat"
+      },
       "verb": {
         "create": "{entity} aanmaken",
         "delete": "{entity} verwijderen",

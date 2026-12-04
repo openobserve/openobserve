@@ -36430,6 +36430,16 @@
         "tool": "Zawsze dla {tool}"
       },
       "seconds": "{count} sek. | {count} sek.",
+      "summary": {
+        "after": "Potem",
+        "disabled": "Wyłączony",
+        "enabled": "Włączony",
+        "gone": "Znika dla wszystkich w {org}; nie można cofnąć",
+        "goneNoOrg": "Znika dla wszystkich; nie można cofnąć",
+        "now": "Teraz",
+        "object": "{entity} {name}",
+        "what": "Co"
+      },
       "verb": {
         "create": "Utwórz {entity}",
         "delete": "Usuń {entity}",

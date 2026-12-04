@@ -36430,6 +36430,16 @@
         "tool": "{tool} では常に"
       },
       "seconds": "{count} 秒 | {count} 秒",
+      "summary": {
+        "after": "実行後",
+        "disabled": "無効",
+        "enabled": "有効",
+        "gone": "{org} の全員から削除されます。元に戻せません",
+        "goneNoOrg": "全員から削除されます。元に戻せません",
+        "now": "現在",
+        "object": "{entity} {name}",
+        "what": "対象"
+      },
       "verb": {
         "create": "{entity} を作成",
         "delete": "{entity} を削除",

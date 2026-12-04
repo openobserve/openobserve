@@ -223,6 +223,8 @@ export {
   approvalNoun,
   approvalOutcomeOf,
   approvalTargetHref,
+  approvalTargetName,
+  approvalTargetNames,
   approvalTargetRoute,
   approvalTotal,
   approvalVerbText,

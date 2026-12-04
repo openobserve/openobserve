@@ -36430,6 +36430,16 @@
         "tool": "始终允许 {tool}"
       },
       "seconds": "{count} 秒 | {count} 秒",
+      "summary": {
+        "after": "之后",
+        "disabled": "已禁用",
+        "enabled": "已启用",
+        "gone": "将从 {org} 中为所有人删除；无法撤销",
+        "goneNoOrg": "将为所有人删除；无法撤销",
+        "now": "当前",
+        "object": "{entity} {name}",
+        "what": "对象"
+      },
       "verb": {
         "create": "创建 {entity}",
         "delete": "删除 {entity}",

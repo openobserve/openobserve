@@ -36425,6 +36425,16 @@
         "tool": "一律允許 {tool}"
       },
       "seconds": "{count} 秒 | {count} 秒",
+      "summary": {
+        "after": "之後",
+        "disabled": "已停用",
+        "enabled": "已啟用",
+        "gone": "將從 {org} 中為所有人刪除；無法復原",
+        "goneNoOrg": "將為所有人刪除；無法復原",
+        "now": "目前",
+        "object": "{entity} {name}",
+        "what": "對象"
+      },
       "verb": {
         "create": "建立 {entity}",
         "delete": "刪除 {entity}",

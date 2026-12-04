@@ -18,17 +18,22 @@ import {
   approvalDuration,
   approvalNotifies,
   approvalNoun,
+  approvalTargetName,
+  approvalTargetNames,
   approvalUntil,
   approvalVerb,
   type ApprovalBlockData,
+  type ApprovalVerb,
 } from "@/composables/assistant/pure";
 import type { ContentBlock } from "@/ts/interfaces/chat";
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { formatOrgTime } from "@/utils/formatters";
 
-import type { ApprovalDiffRow } from "./approvals.types";
+import type { ApprovalDiffRow, ApprovalSummary } from "./approvals.types";
 
 type NamedCard = Pick<ApprovalBlockData, "tool" | "targets" | "args">;
+
+type SummaryCard = Pick<ApprovalBlockData, "kind" | "tool" | "targets" | "args" | "before">;
 
 // A nested setting reads as its own rows down to this depth; deeper values stay as JSON.
 const MAX_FLAT_DEPTH = 3;
@@ -45,6 +50,9 @@ const PAUSE_TIME_FIELDS = new Set(["minutes", "ends_at"]);
 const NAME_KEYS = ["title", "name", "label"];
 
 const DECISION_TYPES: ReadonlySet<ContentBlock["type"]> = new Set(["approval", "approval_result"]);
+
+// Their diff never draws an old side, so the object's state now is said once, in its own row.
+const STATE_VERBS: ReadonlySet<ApprovalVerb> = new Set(["delete", "pause", "resume"]);
 
 interface LeafChange {
   path: string[];
@@ -116,6 +124,38 @@ function recordOf(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+function upperFirst(text: string): string {
+  return text.charAt(0).toLocaleUpperCase() + text.slice(1);
+}
+
+function stateNow(
+  t: TranslateFn,
+  card: SummaryCard,
+  picked: readonly ApprovalBlockData["targets"][number][],
+  count: number,
+): I18nText | null {
+  const verb = approvalVerb(card);
+  if (!verb || !STATE_VERBS.has(verb) || count > 1) return null;
+  const enabled = (recordOf(picked[0]?.before) ?? recordOf(card.before))?.enabled;
+  if (typeof enabled !== "boolean") return null;
+  return t(enabled ? "assistant.approval.summary.enabled" : "assistant.approval.summary.disabled");
+}
+
+// A delete reads in full only when every item it acts on is listed and carries no params.
+function itemsRead(card: SummaryCard, count: number): boolean {
+  if (count > card.targets.length) return false;
+  const items = card.args?.items;
+  if (!Array.isArray(items)) return true;
+  return items.every((item) => {
+    const params = recordOf(item)?.params;
+    return params === undefined || params === null || isEmptyValue(params);
+  });
+}
+
+function isEmptyValue(value: unknown): boolean {
+  return typeof value === "object" && value !== null && Object.keys(value).length === 0;
 }
 
 function valueText(value: unknown, t: TranslateFn): string {
@@ -309,6 +349,32 @@ export function approvalActionPhrase(
   if (!verb) return raw(card.tool);
   const entity = t(`assistant.entity.${approvalNoun(card)}`, 2);
   return t(`assistant.approval.actionPhrase.${verb}`, { entity });
+}
+
+/** What a change acts on and the object's state now; `null` when it names no known object, so only Details can say. */
+export function approvalSummary(
+  t: TranslateFn,
+  card: SummaryCard,
+  picked: readonly ApprovalBlockData["targets"][number][],
+  count: number,
+): ApprovalSummary | null {
+  const verb = approvalVerb(card);
+  const noun = approvalNoun(card);
+  // A card that acts on targets but has none picked names nothing.
+  const unpicked = picked.length === 0 && (card.targets.length > 0 || count > 1);
+  if (!verb || noun === "object" || unpicked) return null;
+  const name =
+    count > 1
+      ? approvalTargetNames(t, picked, count)
+      : (picked[0]?.name ?? approvalTargetName(card));
+  if (!name) return null;
+  const entity = t(`assistant.entity.${noun}`, Math.max(count, 1));
+  const what = t("assistant.approval.summary.object", { entity, name: raw(name) });
+  return {
+    what: raw(upperFirst(String(what))),
+    now: stateNow(t, card, picked, count),
+    complete: verb !== "delete" || itemsRead(card, count),
+  };
 }
 
 /** A decision record follows the prose that proposed it; the model's words stay as written, only the record moves below them. */
