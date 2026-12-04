@@ -60,18 +60,30 @@ impl Search for Searcher {
         // The sender resolved the permission; an old sender without the field gets redaction.
         request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
         let stream_type = StreamType::from(req.stream_type.as_str());
-        let ret = SearchService::cache::search(
-            &req.trace_id,
-            &req.org_id,
-            stream_type,
-            req.user_id.clone(),
-            &request,
-            "".to_string(),
-            false,
-            None,
-            false,
-        )
-        .await;
+        // a job's leader runs here, so partition planning and the aggregation cache stay local
+        let ret = if request.search_type == Some(search::SearchEventType::SearchJob) {
+            SearchService::streaming::collect::search_job_mode(
+                &req.trace_id,
+                &req.org_id,
+                req.user_id.as_deref().unwrap_or_default(),
+                request,
+                stream_type,
+            )
+            .await
+        } else {
+            SearchService::cache::search(
+                &req.trace_id,
+                &req.org_id,
+                stream_type,
+                req.user_id.clone(),
+                &request,
+                "".to_string(),
+                false,
+                None,
+                false,
+            )
+            .await
+        };
 
         match ret {
             Ok(mut ret) => {
