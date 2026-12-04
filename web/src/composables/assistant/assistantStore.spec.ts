@@ -1431,6 +1431,27 @@ describe("floating windows (WP-32)", () => {
     expect(store.windowOf(b)?.state).toBe("open");
   });
 
+  it("opens a minimised chat picked from a window's list in that window, never in a second one", async () => {
+    const { store } = makeStore();
+    const parked = floated(store);
+    store.minimiseWindow(parked, "button");
+    const own = floated(store);
+    const spot = { ...store.windowOf(own)!.geometry, dxRem: 9 };
+    store.setWindowGeometry(own, spot);
+    await store.openInWindow(own, { sid: parked });
+    expect(store.state.shell.windows).toEqual([{ sid: parked, state: "open", geometry: spot }]);
+    expect(store.state.shell.trayOrder).toEqual([]);
+    expect(store.focusRequest.value).toMatchObject({ window: parked });
+  });
+
+  it("raises a chat picked from a window's list where another window already shows it", async () => {
+    const { store } = makeStore();
+    const [a, b] = [floated(store), floated(store)];
+    await store.openInWindow(b, { sid: a });
+    expect(openSids(store).sort()).toEqual([a, b].sort());
+    expect(store.focusRequest.value).toMatchObject({ window: a });
+  });
+
   it("pins a window and swaps a chat with content out to the tray at the same geometry", () => {
     const { store } = makeStore();
     const pinned = newSession(store);

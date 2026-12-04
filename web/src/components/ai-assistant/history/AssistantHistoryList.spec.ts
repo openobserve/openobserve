@@ -510,6 +510,30 @@ describe("AssistantHistoryList", () => {
     expect(store.state.shell.activeSid).toBe(SEED[0].sessionId);
   });
 
+  it("switches a window to a minimised chat picked from its list, leaving one window", async () => {
+    const { wrapper, store, history } = await setup({ container: "window" });
+    const picked = await history.open({ sid: SEED[0].sessionId });
+    store.floatChat(picked, { focus: "none" });
+    store.minimiseWindow(picked, "button");
+    const own = store.createSession({
+      origin: { entryKind: "thread_new", objectKind: "none", container: "window" },
+      detached: true,
+    });
+    store.floatChat(own, { focus: "none" });
+    await wrapper.setProps({ windowSid: own, currentSid: own });
+    await wrapper
+      .get(
+        `[data-test="assistant-history-item"][data-sid="${picked}"] [data-test="assistant-history-row"]`,
+      )
+      .trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("opened")?.[0]).toEqual([picked]);
+    expect(store.state.shell.windows).toEqual([
+      expect.objectContaining({ sid: picked, state: "open" }),
+    ]);
+    expect(store.state.shell.trayOrder).toEqual([]);
+  });
+
   it("is a region named Chats in a panel, with no New of its own, and Escape asks to close", async () => {
     const { wrapper } = await setup();
     const root = wrapper.get('[data-test="assistant-history"]');

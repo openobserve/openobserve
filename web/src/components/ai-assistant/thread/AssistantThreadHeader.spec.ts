@@ -88,6 +88,7 @@ async function setup(
     title = "Checkout 5xx spike",
     slots = {} as Record<string, string>,
     pageHeadingOwned = false,
+    stubs = historyStubs as Record<string, unknown>,
   } = {},
 ) {
   fake.current = fakeAssistant("available", { persistence: false, ...over }, {}, 80, true);
@@ -112,7 +113,7 @@ async function setup(
     },
     global: {
       plugins: [fakeRouter(), fakeVuex()],
-      stubs: historyStubs,
+      stubs,
       provide: {
         [assistantThreadHostKey as symbol]: { newChat, chats },
         ...(pageHeadingOwned ? { [PAGE_HEADING_OWNED_KEY as symbol]: computed(() => true) } : {}),
@@ -330,6 +331,22 @@ describe("AssistantThreadHeader", () => {
     await flushPromises();
     expect(chats.open.value).toBe(false);
     expect(document.activeElement).toBe(wrapper.get(title).element);
+  });
+
+  it("leaves the title menu closed when All chats hands the bar back", async () => {
+    const { ODropdown: _menu, ODropdownItem: _item, ...stubs } = historyStubs;
+    const { wrapper, chats, runs } = await setup({}, { stubs });
+    runs.rows.value = [runRow("a")];
+    await wrapper.get(title).trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    const all = document.body.querySelector<HTMLElement>('[data-test="assistant-title-menu-all"]');
+    all!.click();
+    await flushPromises();
+    expect(chats.open.value).toBe(true);
+    await wrapper.get('[data-test="assistant-chats-back"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get(title).attributes("aria-expanded")).toBe("false");
+    expect(document.body.querySelector('[data-test="assistant-title-menu-all"]')).toBeNull();
   });
 
   it("hands All chats to the full view's rail instead of opening a second list", async () => {

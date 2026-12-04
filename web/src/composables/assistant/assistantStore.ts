@@ -1083,7 +1083,9 @@ function createWindowSlice(core: StoreCore) {
       const ticket = takeOpenTicket(core);
       const sid = await loadChat(core, target);
       if (sid === windowSid || superseded(core, ticket)) return sid;
-      if (windowOf(state.shell, sid)) {
+      const parked = windowOf(state.shell, sid);
+      // A chat waiting in the tray comes into this window; restoring its own would open a second one.
+      if (parked && (parked.state === "open" || !windowOf(state.shell, windowSid))) {
         showWindow(core, sid, "composer");
         return sid;
       }
@@ -1091,6 +1093,7 @@ function createWindowSlice(core: StoreCore) {
         requestFocus(core);
         return sid;
       }
+      if (parked) removeWindow(core, sid);
       api.replaceWindowChat(windowSid, sid);
       return sid;
     },

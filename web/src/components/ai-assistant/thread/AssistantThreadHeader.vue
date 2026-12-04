@@ -642,6 +642,8 @@ function openChats(): void {
     runHistoryTarget();
     return;
   }
+  // The list unmounts the title menu before the menu reports its close, which would reopen it on return.
+  menuOpen.value = false;
   host?.chats?.set(true);
 }
 
