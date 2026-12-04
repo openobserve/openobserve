@@ -810,7 +810,9 @@ async fn run_stream_search(
     accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(ScanStats, usize), infra::errors::Error> {
     let trace_id = &ctx.trace_id;
-    crate::Sql::normalize_query(&mut req.query)?;
+    crate::Sql::normalize_query(&mut req.query).inspect_err(|e| {
+        log::warn!("[HTTP2_STREAM trace_id {trace_id}] Failed to normalize query: {e}")
+    })?;
     // Only the first page reads and writes the result cache.
     if req.query.from != 0 || req.query.track_total_hits || req.query.streaming_id.is_some() {
         do_partitioned_search(
