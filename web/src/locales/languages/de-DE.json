@@ -37722,7 +37722,17 @@
       "branchTitle": "Abzweigung von {title}",
       "branchedFrom": "Abgezweigt von",
       "branchFailed": "Dieser Chat konnte nicht abgezweigt werden",
-      "newTag": "Neu"
+      "newTag": "Neu",
+      "helpful": "Hilfreich",
+      "notHelpful": "Nicht hilfreich",
+      "notHelpfulBecause": "Nicht hilfreich: {reason}",
+      "whatWentWrong": "Was war falsch?",
+      "feedbackReason": {
+        "wrongData": "Falsche Daten",
+        "wrongQuery": "Falsche Abfrage",
+        "tooSlow": "Zu langsam",
+        "other": "Sonstiges"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

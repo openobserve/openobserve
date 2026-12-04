@@ -191,6 +191,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :fresh="closed ? null : freshRerunOf(turn)"
                   :turn-id="turn.turnId"
                   :version="turn.version"
+                  :rateable="completed(turn)"
                 >
                   <template v-if="turn.version.count > 1" #versions>
                     <AssistantVersionPicker
@@ -441,12 +442,15 @@ const UNFINISHED: ReadonlySet<string> = new Set([
   "cancelledElsewhere",
 ]);
 const ENDED_BADLY: ReadonlySet<string> = new Set(["failed", "stopped", "refused"]);
+// A failed, stopped or refused turn did not finish its answer.
+const completed = (turn: TranscriptTurn): boolean => {
+  if (turn.outcomes.some(({ record }) => UNFINISHED.has(record.kind))) return false;
+  return !(turn.isLast && ENDED_BADLY.has(session.value?.turn.state ?? ""));
+};
 // Only a finished answer offers packs; a failed, stopped or refused turn says nothing about them.
 const packRowsShown = (turn: TranscriptTurn): boolean => {
   if (!STARTER_PACKS_ENABLED || props.readonly || turn.live || !turn.answer) return false;
-  if (turn.outcomes.some(({ record }) => UNFINISHED.has(record.kind))) return false;
-  if (turn.isLast && ENDED_BADLY.has(session.value?.turn.state ?? "")) return false;
-  return digestPackIds(turn.user).length > 0;
+  return completed(turn) && digestPackIds(turn.user).length > 0;
 };
 
 const props = withDefaults(defineProps<AssistantTranscriptProps>(), {

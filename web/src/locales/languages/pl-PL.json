@@ -37722,7 +37722,17 @@
       "branchTitle": "Odgałęzienie od {title}",
       "branchedFrom": "Odgałęziono od",
       "branchFailed": "Nie udało się rozgałęzić tego czatu",
-      "newTag": "Nowe"
+      "newTag": "Nowe",
+      "helpful": "Pomocne",
+      "notHelpful": "Niepomocne",
+      "notHelpfulBecause": "Niepomocne: {reason}",
+      "whatWentWrong": "Co poszło nie tak?",
+      "feedbackReason": {
+        "wrongData": "Błędne dane",
+        "wrongQuery": "Błędne zapytanie",
+        "tooSlow": "Zbyt wolno",
+        "other": "Inne"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

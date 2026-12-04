@@ -37722,7 +37722,17 @@
       "branchTitle": "{title} 的分支",
       "branchedFrom": "分支自",
       "branchFailed": "无法为此会话创建分支",
-      "newTag": "新"
+      "newTag": "新",
+      "helpful": "有帮助",
+      "notHelpful": "没有帮助",
+      "notHelpfulBecause": "没有帮助：{reason}",
+      "whatWentWrong": "哪里出了问题？",
+      "feedbackReason": {
+        "wrongData": "数据错误",
+        "wrongQuery": "查询错误",
+        "tooSlow": "太慢",
+        "other": "其他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

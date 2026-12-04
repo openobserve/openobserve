@@ -37722,7 +37722,17 @@
       "branchTitle": "Nhánh của {title}",
       "branchedFrom": "Được tạo nhánh từ",
       "branchFailed": "Không thể tạo nhánh cho cuộc trò chuyện này",
-      "newTag": "Mới"
+      "newTag": "Mới",
+      "helpful": "Hữu ích",
+      "notHelpful": "Không hữu ích",
+      "notHelpfulBecause": "Không hữu ích: {reason}",
+      "whatWentWrong": "Có vấn đề gì?",
+      "feedbackReason": {
+        "wrongData": "Dữ liệu sai",
+        "wrongQuery": "Truy vấn sai",
+        "tooSlow": "Quá chậm",
+        "other": "Khác"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

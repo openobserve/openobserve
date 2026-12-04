@@ -37722,7 +37722,17 @@
       "branchTitle": "Branche de {title}",
       "branchedFrom": "Dérivé de",
       "branchFailed": "Impossible de créer une branche de cette conversation",
-      "newTag": "Nouveau"
+      "newTag": "Nouveau",
+      "helpful": "Utile",
+      "notHelpful": "Pas utile",
+      "notHelpfulBecause": "Pas utile : {reason}",
+      "whatWentWrong": "Qu'est-ce qui n'allait pas ?",
+      "feedbackReason": {
+        "wrongData": "Données erronées",
+        "wrongQuery": "Requête erronée",
+        "tooSlow": "Trop lent",
+        "other": "Autre"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

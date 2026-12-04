@@ -46,9 +46,9 @@ vi.mock("./AssistantMessageActions.vue", () => ({
   __esModule: true,
   default: {
     name: "ActionsStub",
-    props: ["fresh", "variant"],
+    props: ["fresh", "variant", "rateable"],
     template:
-      '<div data-test="actions-stub-bar" :data-variant="variant"><slot name="versions" /></div>',
+      '<div data-test="actions-stub-bar" :data-variant="variant" :data-rateable="rateable ? \'\' : undefined"><slot name="versions" /></div>',
   },
 }));
 
@@ -524,6 +524,23 @@ describe("AssistantTranscript", () => {
     session.turn = { state: "responding.writing" };
     await flushPromises();
     expect(wrapper.find('[data-test="actions-stub-bar"]').exists()).toBe(false);
+  });
+
+  it("offers a thumbs vote on a completed answer, never on a stopped one", async () => {
+    const answerBar = async (session: AssistantSession) => {
+      const { wrapper } = mountLive(session);
+      await flushPromises();
+      return wrapper.get('[data-test="assistant-answer-t1"] [data-test="actions-stub-bar"]');
+    };
+    const done = await answerBar(liveSession([prompt("q", "t1"), reply("a")]));
+    expect(done.attributes("data-rateable")).toBe("");
+    const stopped = await answerBar(
+      liveSession([
+        prompt("q", "t1"),
+        reply("partial", [{ type: "turn_outcome", outcome: { kind: "stopped", steps: 1 } }]),
+      ]),
+    );
+    expect(stopped.attributes("data-rateable")).toBeUndefined();
   });
 
   it("B-conversation-15: gives a findings-only answer, as the server stores it, its action row", async () => {

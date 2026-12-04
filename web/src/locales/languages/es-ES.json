@@ -37722,7 +37722,17 @@
       "branchTitle": "Ramificación de {title}",
       "branchedFrom": "Ramificado desde",
       "branchFailed": "No se pudo ramificar este chat",
-      "newTag": "Nuevo"
+      "newTag": "Nuevo",
+      "helpful": "Útil",
+      "notHelpful": "No es útil",
+      "notHelpfulBecause": "No es útil: {reason}",
+      "whatWentWrong": "¿Qué salió mal?",
+      "feedbackReason": {
+        "wrongData": "Datos incorrectos",
+        "wrongQuery": "Consulta incorrecta",
+        "tooSlow": "Demasiado lento",
+        "other": "Otro"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

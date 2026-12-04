@@ -37722,7 +37722,17 @@
       "branchTitle": "Diramazione di {title}",
       "branchedFrom": "Diramato da",
       "branchFailed": "Impossibile creare una diramazione di questa chat",
-      "newTag": "Nuovo"
+      "newTag": "Nuovo",
+      "helpful": "Utile",
+      "notHelpful": "Non utile",
+      "notHelpfulBecause": "Non utile: {reason}",
+      "whatWentWrong": "Cosa non andava?",
+      "feedbackReason": {
+        "wrongData": "Dati errati",
+        "wrongQuery": "Query errata",
+        "tooSlow": "Troppo lento",
+        "other": "Altro"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

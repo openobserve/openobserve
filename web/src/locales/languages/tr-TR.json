@@ -37722,7 +37722,17 @@
       "branchTitle": "{title} sohbetinin dalı",
       "branchedFrom": "Dallandırıldığı sohbet",
       "branchFailed": "Bu sohbet dallandırılamadı",
-      "newTag": "Yeni"
+      "newTag": "Yeni",
+      "helpful": "Faydalı",
+      "notHelpful": "Faydalı değil",
+      "notHelpfulBecause": "Faydalı değil: {reason}",
+      "whatWentWrong": "Sorun neydi?",
+      "feedbackReason": {
+        "wrongData": "Yanlış veri",
+        "wrongQuery": "Yanlış sorgu",
+        "tooSlow": "Çok yavaş",
+        "other": "Diğer"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

@@ -37722,7 +37722,17 @@
       "branchTitle": "Ветка от {title}",
       "branchedFrom": "Ответвлено от",
       "branchFailed": "Не удалось создать ветку этого чата",
-      "newTag": "Новое"
+      "newTag": "Новое",
+      "helpful": "Полезно",
+      "notHelpful": "Бесполезно",
+      "notHelpfulBecause": "Бесполезно: {reason}",
+      "whatWentWrong": "Что пошло не так?",
+      "feedbackReason": {
+        "wrongData": "Неверные данные",
+        "wrongQuery": "Неверный запрос",
+        "tooSlow": "Слишком медленно",
+        "other": "Другое"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

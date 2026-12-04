@@ -37717,7 +37717,17 @@
       "branchTitle": "{title} 的分支",
       "branchedFrom": "分支自",
       "branchFailed": "無法為此對話建立分支",
-      "newTag": "新"
+      "newTag": "新",
+      "helpful": "有幫助",
+      "notHelpful": "沒有幫助",
+      "notHelpfulBecause": "沒有幫助：{reason}",
+      "whatWentWrong": "哪裡出了問題？",
+      "feedbackReason": {
+        "wrongData": "資料錯誤",
+        "wrongQuery": "查詢錯誤",
+        "tooSlow": "太慢",
+        "other": "其他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

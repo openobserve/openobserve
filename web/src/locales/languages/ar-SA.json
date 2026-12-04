@@ -37722,7 +37722,17 @@
       "branchTitle": "تفرع من {title}",
       "branchedFrom": "متفرع من",
       "branchFailed": "تعذّر إنشاء تفرع لهذه الدردشة",
-      "newTag": "جديد"
+      "newTag": "جديد",
+      "helpful": "مفيد",
+      "notHelpful": "غير مفيد",
+      "notHelpfulBecause": "غير مفيد: {reason}",
+      "whatWentWrong": "ما الخطأ؟",
+      "feedbackReason": {
+        "wrongData": "بيانات خاطئة",
+        "wrongQuery": "استعلام خاطئ",
+        "tooSlow": "بطيء جدًا",
+        "other": "أخرى"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

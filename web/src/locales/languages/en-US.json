@@ -37720,7 +37720,17 @@
       "branchTitle": "Branch of {title}",
       "branchedFrom": "Branched from",
       "branchFailed": "Couldn't branch this chat",
-      "newTag": "New"
+      "newTag": "New",
+      "helpful": "Helpful",
+      "notHelpful": "Not helpful",
+      "notHelpfulBecause": "Not helpful: {reason}",
+      "whatWentWrong": "What went wrong?",
+      "feedbackReason": {
+        "wrongData": "Wrong data",
+        "wrongQuery": "Wrong query",
+        "tooSlow": "Too slow",
+        "other": "Other"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

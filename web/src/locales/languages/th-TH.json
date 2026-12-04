@@ -37720,7 +37720,17 @@
       "branchTitle": "สาขาของ {title}",
       "branchedFrom": "แตกสาขาจาก",
       "branchFailed": "ไม่สามารถแตกสาขาแชตนี้ได้",
-      "newTag": "ใหม่"
+      "newTag": "ใหม่",
+      "helpful": "มีประโยชน์",
+      "notHelpful": "ไม่มีประโยชน์",
+      "notHelpfulBecause": "ไม่มีประโยชน์: {reason}",
+      "whatWentWrong": "เกิดปัญหาอะไร?",
+      "feedbackReason": {
+        "wrongData": "ข้อมูลผิด",
+        "wrongQuery": "คิวรีผิด",
+        "tooSlow": "ช้าเกินไป",
+        "other": "อื่นๆ"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

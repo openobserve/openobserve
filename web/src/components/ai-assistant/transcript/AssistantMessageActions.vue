@@ -84,13 +84,50 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="assistant-msg-share-link"
         @click="copyLink"
       />
+      <template v-if="turnId && rateable">
+        <OSeparator vertical class="mx-0.5 my-1.5" />
+        <AssistantIconButton
+          :label="t('assistant.message.helpful')"
+          :icon="vote?.vote === 'up' ? assistantGlyph.helpfulOn : assistantGlyph.helpful"
+          :pressed="vote?.vote === 'up'"
+          data-test="assistant-msg-helpful"
+          @click="record({ vote: 'up' })"
+        />
+        <ODropdown align="start">
+          <template #trigger>
+            <AssistantIconButton
+              :label="notHelpfulLabel"
+              :icon="
+                vote?.vote === 'down' ? assistantGlyph.notHelpfulOn : assistantGlyph.notHelpful
+              "
+              data-test="assistant-msg-not-helpful"
+            />
+          </template>
+          <ODropdownGroup :label="t('assistant.message.whatWentWrong')">
+            <ODropdownItem
+              v-for="reason in FEEDBACK_REASONS"
+              :key="reason"
+              class="max-md:min-h-11 pointer-coarse:min-h-11"
+              :data-test="`assistant-msg-not-helpful-${reason}`"
+              @select="record({ vote: 'down', reason })"
+            >
+              {{ t(REASON_KEYS[reason]) }}
+            </ODropdownItem>
+          </ODropdownGroup>
+        </ODropdown>
+      </template>
     </template>
   </div>
 </template>
 
 <script lang="ts">
+import { reactive } from "vue";
+
+import type { AnswerFeedbackReason } from "@/services/assistantAnalytics";
 import type { ChatMessage } from "@/ts/interfaces/chat";
-import type { I18nText } from "@/types/i18n";
+import type { I18nKey, I18nText } from "@/types/i18n";
+
+type AnswerVote = { vote: "up" } | { vote: "down"; reason: AnswerFeedbackReason };
 
 export interface AssistantMessageActionsProps {
   sid: string;
@@ -108,12 +145,32 @@ export interface AssistantMessageActionsProps {
   canRegenerate?: boolean;
   /** A stale answer's Re-run asks again over its range moved to now instead of regenerating it. */
   fresh?: { turnId: string; range: I18nText | null } | null;
+  /** A completed answer takes a thumbs vote; a failed or stopped one does not. */
+  rateable?: boolean;
 }
 
 /** How long a copy button shows its check (EB-09 AC 5). */
 export const COPIED_MS = 2_000;
 /** Long enough to read who can open the link, when no room beside the button takes the bubble. */
 const LINK_TOAST_MS = 3_500;
+
+const FEEDBACK_REASONS: readonly AnswerFeedbackReason[] = [
+  "wrong_data",
+  "wrong_query",
+  "too_slow",
+  "other",
+];
+
+const REASON_KEYS = {
+  wrong_data: "assistant.message.feedbackReason.wrongData",
+  wrong_query: "assistant.message.feedbackReason.wrongQuery",
+  too_slow: "assistant.message.feedbackReason.tooSlow",
+  other: "assistant.message.feedbackReason.other",
+} as const satisfies Record<AnswerFeedbackReason, I18nKey>;
+
+// No feedback API stores a vote, so it lasts as long as the page and its only record is analytics.
+const votes = reactive(new Map<string, AnswerVote>());
+
 // A narrow window with a mouse keeps the bubble's buttons small; only touch needs the larger target.
 const PROMPT_BUTTON =
   "pointer-fine:max-md:min-h-0! pointer-fine:max-md:min-w-0! text-text-secondary!";
@@ -140,8 +197,12 @@ import {
   useTurnLock,
 } from "@/composables/assistant/pure";
 import { queryClient } from "@/composables/query/queryClient";
+import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import { confirmCopy } from "@/lib/feedback/Toast/copyConfirm";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
+import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
+import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import type { ShareView } from "@/services/ai_chat_share";
 import { chatSharesQuery } from "@/services/ai_chat_share.queries";
 import { trackAssistant } from "@/services/assistantAnalytics";
@@ -159,6 +220,7 @@ const props = withDefaults(defineProps<AssistantMessageActionsProps>(), {
   prompt: null,
   canRegenerate: true,
   fresh: null,
+  rateable: false,
 });
 
 defineSlots<{ versions?: () => unknown }>();
@@ -188,6 +250,15 @@ const copyName = computed(() =>
   props.variant === "prompt"
     ? t("assistant.message.copyPrompt")
     : t("assistant.message.copyAnswer"),
+);
+
+// Each version of an answer is its own answer to rate.
+const voteKey = computed(() => `${props.sid}:${props.turnId}:${props.version?.current ?? 1}`);
+const vote = computed(() => votes.get(voteKey.value) ?? null);
+const notHelpfulLabel = computed(() =>
+  vote.value?.vote === "down"
+    ? t("assistant.message.notHelpfulBecause", { reason: t(REASON_KEYS[vote.value.reason]) })
+    : t("assistant.message.notHelpful"),
 );
 
 const copied = ref(false);
@@ -258,6 +329,19 @@ function branch(): void {
     sid: props.sid,
     turnId: props.turnId,
     ...(version !== undefined && { version }),
+  });
+}
+
+// Only a changed vote is sent, so a second click on the same thumb or reason records nothing twice.
+function record(next: AnswerVote): void {
+  if (!props.turnId) return;
+  const reasonOf = (entry: AnswerVote | null) => (entry?.vote === "down" ? entry.reason : null);
+  if (vote.value?.vote === next.vote && reasonOf(vote.value) === reasonOf(next)) return;
+  votes.set(voteKey.value, next);
+  trackAssistant("ai_answer_feedback", next, {
+    sid: props.sid,
+    turnId: props.turnId,
+    traceId: footerOf(props.message)?.traceId,
   });
 }
 

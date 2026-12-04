@@ -37722,7 +37722,17 @@
       "branchTitle": "Vertakking van {title}",
       "branchedFrom": "Vertakt vanaf",
       "branchFailed": "Kon deze chat niet vertakken",
-      "newTag": "Nieuw"
+      "newTag": "Nieuw",
+      "helpful": "Nuttig",
+      "notHelpful": "Niet nuttig",
+      "notHelpfulBecause": "Niet nuttig: {reason}",
+      "whatWentWrong": "Wat ging er mis?",
+      "feedbackReason": {
+        "wrongData": "Verkeerde gegevens",
+        "wrongQuery": "Verkeerde query",
+        "tooSlow": "Te traag",
+        "other": "Anders"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {

@@ -94,6 +94,7 @@ export const AI_EVENT_NAMES = [
   "ai_shared_view",
   "ai_fork",
   "ai_answer_link",
+  "ai_answer_feedback",
   "ai_branch",
   "ai_local_import",
   "ai_consent",
@@ -121,6 +122,7 @@ export const TURN_SCOPED_EVENTS = [
   "ai_approval_decided",
   "ai_approval_result",
   "ai_approval_expired",
+  "ai_answer_feedback",
 ] as const;
 
 /** `99` §3.4: a property with one of these names could carry user content. */
@@ -231,6 +233,9 @@ export type BlockKind =
   | "trail";
 
 export type ApprovalOp = "create" | "update" | "delete" | "run";
+
+/** Why a reader marked an answer not helpful; picked from a fixed menu, never typed. */
+export type AnswerFeedbackReason = "wrong_data" | "wrong_query" | "too_slow" | "other";
 
 /** Property types per event, so an unknown property or value is a compile error. */
 export interface AiEventProps {
@@ -452,6 +457,8 @@ export interface AiEventProps {
   ai_fork: { result: "ok" | "unavailable" | "failed" };
   /** `stop` is the reader's Pause or Stop, never the end of the text. */
   ai_answer_link: { result: "copied" | "failed" };
+  /** A thumbs vote on one answer; there is no feedback API, so this event is the only record. */
+  ai_answer_feedback: { vote: "up" } | { vote: "down"; reason: AnswerFeedbackReason };
   /** `status` is the HTTP status of a refused branch (409 while the answer still runs). */
   ai_branch: { result: "created" | "failed"; status?: number };
   ai_local_import: {

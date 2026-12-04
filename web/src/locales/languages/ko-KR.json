@@ -37722,7 +37722,17 @@
       "branchTitle": "{title}의 분기",
       "branchedFrom": "분기 출처",
       "branchFailed": "이 채팅을 분기할 수 없습니다",
-      "newTag": "신규"
+      "newTag": "신규",
+      "helpful": "도움이 됨",
+      "notHelpful": "도움이 안 됨",
+      "notHelpfulBecause": "도움이 안 됨: {reason}",
+      "whatWentWrong": "무엇이 문제였나요?",
+      "feedbackReason": {
+        "wrongData": "잘못된 데이터",
+        "wrongQuery": "잘못된 쿼리",
+        "tooSlow": "너무 느림",
+        "other": "기타"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
