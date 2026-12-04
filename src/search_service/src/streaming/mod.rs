@@ -18,7 +18,7 @@
 //! This module contains all the components for handling streaming search requests,
 //! including caching, execution, sorting, and utility functions.
 
-use std::{collections::HashMap, ops::ControlFlow, time::Instant};
+use std::{collections::HashMap, time::Instant};
 
 use ::search::{AuditContext, SearchResultType};
 #[cfg(feature = "enterprise")]
@@ -46,7 +46,7 @@ use o2_enterprise::enterprise::{
     },
     log_patterns::{PatternAccumulator, PatternExtractionConfig},
 };
-use sqlparser::ast::VisitMut;
+use sqlparser::{ast::VisitMut, dialect::PostgreSqlDialect, parser::Parser};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 use vector_enrichment::TableRegistry;
@@ -196,44 +196,14 @@ pub async fn process_search_stream_request(
         );
     }
 
-    // Parse once: apply custom pattern replacement and pre-compute histogram_interval
-    // from the full query time range so all partition clones inherit a consistent value.
-    // Guard both checks to skip the parse entirely for non-histogram / non-custom queries.
-    let has_custom_patterns = req
-        .query
-        .sql
-        .contains(config::utils::query_select_utils::O2_CUSTOM_SUFFIX);
-    let needs_histogram = req.query.histogram_interval == 0
-        && crate::sql::histogram::mentions_histogram(&req.query.sql);
-
-    if has_custom_patterns || needs_histogram {
-        match config::utils::query_select_utils::parse_and_replace_o2_custom_patterns(
-            &req.query.sql,
-        ) {
-            Ok((modified_sql, stmts)) => {
-                req.query.sql = modified_sql;
-                if needs_histogram {
-                    let mut visitor =
-                        HistogramIntervalVisitor::new((req.query.start_time, req.query.end_time));
-                    for mut stmt in stmts {
-                        match stmt.visit(&mut visitor) {
-                            ControlFlow::Continue(()) => {}
-                            ControlFlow::Break(()) => break, // histogram found, stop early
-                        }
-                    }
-                    if let Some(interval) = visitor.interval {
-                        req.query.histogram_interval = validate_and_adjust_histogram_interval(
-                            interval,
-                            (req.query.start_time, req.query.end_time),
-                        );
-                    }
-                }
-            }
-            Err(e) => {
-                log::warn!(
-                    "[HTTP2_STREAM trace_id {trace_id}] failed to parse SQL, histogram_interval will recompute per-partition: {e}"
-                );
-            }
+    // From the full time range, so every partition clone buckets on the same interval.
+    if req.query.histogram_interval == 0 {
+        match full_range_histogram_interval(&req.query) {
+            Ok(Some(interval)) => req.query.histogram_interval = interval,
+            Ok(None) => {}
+            Err(e) => log::warn!(
+                "[HTTP2_STREAM trace_id {trace_id}] failed to parse SQL, histogram_interval will recompute per-partition: {e}"
+            ),
         }
     }
 
@@ -840,6 +810,9 @@ async fn run_stream_search(
     accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(ScanStats, usize), infra::errors::Error> {
     let trace_id = &ctx.trace_id;
+    crate::Sql::normalize_query(&mut req.query).inspect_err(|e| {
+        log::warn!("[HTTP2_STREAM trace_id {trace_id}] Failed to normalize query: {e}")
+    })?;
     // Only the first page reads and writes the result cache.
     if req.query.from != 0 || req.query.track_total_hits || req.query.streaming_id.is_some() {
         do_partitioned_search(
@@ -856,23 +829,14 @@ async fn run_stream_search(
 
     let start = Instant::now();
     let (start_time, end_time) = (req.query.start_time, req.query.end_time);
-    let checked = match crate::sql::histogram::pin_histogram_timezone(
-        &mut req.query.sql,
-        &mut req.query.timezone,
-        req.query.end_time,
-    ) {
-        Ok(()) => {
-            search_cache::prepare_cache_response(
-                trace_id,
-                &ctx.org_id,
-                ctx.stream_type,
-                req,
-                cache_mode,
-            )
-            .await
-        }
-        Err(e) => Err(e),
-    };
+    let checked = search_cache::prepare_cache_response(
+        trace_id,
+        &ctx.org_id,
+        ctx.stream_type,
+        req,
+        cache_mode,
+    )
+    .await;
     let (c_resp, _) = checked.inspect_err(|e| {
         log::error!("[HTTP2_STREAM trace_id {trace_id}] Failed to check cache: {e}")
     })?;
@@ -1240,6 +1204,25 @@ async fn apply_vrl_to_multi_results(
     }
 }
 
+/// The adjusted interval of the first `histogram()`, read over the query's whole time range.
+fn full_range_histogram_interval(
+    query: &config::meta::search::Query,
+) -> Result<Option<i64>, sqlparser::parser::ParserError> {
+    if !crate::sql::histogram::mentions_histogram(&query.sql) {
+        return Ok(None);
+    }
+    let time_range = (query.start_time, query.end_time);
+    let mut visitor = HistogramIntervalVisitor::new(time_range);
+    for mut stmt in Parser::parse_sql(&PostgreSqlDialect {}, &query.sql)? {
+        if stmt.visit(&mut visitor).is_break() {
+            break;
+        }
+    }
+    Ok(visitor
+        .interval
+        .map(|interval| validate_and_adjust_histogram_interval(interval, time_range)))
+}
+
 /// Orders FTS fields for pattern mining: configured keys first, then `message`/`log`,
 /// then the rest. The miner takes the first field long enough, so order picks the text.
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
@@ -1274,8 +1257,8 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        apply_vrl_to_multi_results, order_fts_fields_for_patterns, process_search_stream_request,
-        process_search_stream_request_multi,
+        apply_vrl_to_multi_results, full_range_histogram_interval, order_fts_fields_for_patterns,
+        process_search_stream_request, process_search_stream_request_multi,
     };
 
     type StreamItem = Result<StreamResponses, infra::errors::Error>;
@@ -1614,5 +1597,23 @@ for_each(result) -> |_idx, query_hits| {
                 "requested={requested} max_logs={max_logs}"
             );
         }
+    }
+
+    #[test]
+    fn full_range_histogram_interval_reads_the_first_histogram() {
+        let day = 24 * 3600 * 1_000_000;
+        let query = |sql: &str| config::meta::search::Query {
+            sql: sql.to_string(),
+            start_time: 0,
+            end_time: day,
+            ..Default::default()
+        };
+        let interval = |sql: &str| full_range_histogram_interval(&query(sql)).unwrap();
+        assert_eq!(interval("SELECT count(*) FROM t"), None);
+        assert_eq!(
+            interval("SELECT histogram(_timestamp, '10 minute') AS ts FROM t GROUP BY ts"),
+            Some(600)
+        );
+        assert!(full_range_histogram_interval(&query("SELECT histogram( FROM")).is_err());
     }
 }

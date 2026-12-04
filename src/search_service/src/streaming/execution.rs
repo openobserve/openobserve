@@ -75,7 +75,7 @@ enum SliceFetch {
     BothEnds { newest: i64, oldest: i64 },
 }
 
-/// Do partitioned search without cache
+/// Do partitioned search without cache; `req.query` must already be `Sql::normalize_query`d.
 #[tracing::instrument(
     name = "service:search:stream_execution:do_partitioned_search",
     skip_all
@@ -100,12 +100,6 @@ pub(crate) async fn do_partitioned_search(
     };
     // Pagination restarts from the first partition and skips `from` hits across partitions.
     let mut hits_to_skip = req.query.from;
-
-    crate::sql::histogram::pin_histogram_timezone(
-        &mut req.query.sql,
-        &mut req.query.timezone,
-        req.query.end_time,
-    )?;
 
     // limit the search by max_query_range
     // Enrichment tables have no retention and must be searched in full (the request spans

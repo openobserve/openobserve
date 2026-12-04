@@ -46,10 +46,7 @@ use infra::errors::Error;
 use crate::datafusion::physical_optimizer::sdr_redact::redaction_digest;
 use crate::{
     partition::sql_context::PartitionSqlContext,
-    sql::{
-        Sql,
-        histogram::{mentions_histogram, pin_histogram_timezone},
-    },
+    sql::{Sql, histogram::mentions_histogram},
 };
 
 /// GROUP BY fields of the query's cache point when the aggregation cache serves this request.
@@ -305,10 +302,15 @@ fn histogram_zone_is_pinned(req: &SearchPartitionRequest) -> bool {
     if !mentions_histogram(&req.sql) {
         return true;
     }
-    let (mut sql, mut timezone) = (req.sql.clone(), req.timezone.clone());
-    pin_histogram_timezone(&mut sql, &mut timezone, req.end_time).is_ok()
-        && sql == req.sql
-        && timezone == req.timezone
+    let mut query = config::meta::search::Query {
+        sql: req.sql.clone(),
+        timezone: req.timezone.clone(),
+        end_time: req.end_time,
+        ..Default::default()
+    };
+    Sql::normalize_query(&mut query).is_ok()
+        && query.sql == req.sql
+        && query.timezone == req.timezone
 }
 
 #[cfg(test)]

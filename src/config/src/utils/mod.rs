@@ -35,7 +35,6 @@ pub mod pausable_job;
 pub mod prom_json_encoder;
 pub mod prompt_template;
 pub mod query_range;
-pub mod query_select_utils;
 pub mod rand;
 pub mod record_batch_ext;
 pub mod redact;
