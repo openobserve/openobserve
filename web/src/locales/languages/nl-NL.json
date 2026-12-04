@@ -4296,7 +4296,9 @@
       "body": "We hebben een 6-cijferige code naar {email} gestuurd. Voer die in om je e-mail te bevestigen en de registratie af te ronden.",
       "footnote": "Geen e-mail? Controleer je spammap of stuur een nieuwe code.",
       "successTitle": "E-mail bevestigd",
-      "successBody": "Ga verder en log nog één keer in om je registratie te voltooien."
+      "successBody": "Ga verder en log nog één keer in om je registratie te voltooien.",
+      "pausedTitle": "We konden je code niet versturen",
+      "pausedBody": "We konden zojuist geen aanmeldcode naar {email} e-mailen. Log over een paar minuten opnieuw in om er een te ontvangen."
     },
     "openObserveLogoAlt": "OpenObserve-logo",
     "getStartedBannerMessage": "Probeer OpenObserve vandaag nog voor efficiëntere en performantere observability.",
