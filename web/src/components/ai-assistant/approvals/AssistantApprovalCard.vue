@@ -264,8 +264,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
         <OButton
           v-else-if="!replying && !gated"
-          :variant="card.destructive ? 'destructive' : 'primary'"
+          :variant="card.destructive ? 'outline-destructive' : 'primary'"
           size="xs"
+          :icon-left="approveVerb === 'delete' ? assistantGlyph.remove : undefined"
           :disabled="sending || nothingSelected"
           :loading="sending && pressed === 'approve'"
           focusable-unavailable
@@ -664,15 +665,17 @@ const menuItems = computed(() => {
   return items;
 });
 
+const approveVerb = computed(() => approvalVerb(props.card));
+
+// A batch says how many it deletes, so the label follows the ticked items.
 const approveLabel = computed(() => {
-  const verb = approvalVerb(props.card);
-  if (!props.card.destructive)
-    return verb && verb !== "delete"
-      ? approvalVerbText(t, shown.value)
-      : t("assistant.approval.approve");
-  if (props.card.kind !== "delete") return plainHeading.value;
-  const noun = t(`assistant.entity.${entity.value}`, count.value);
-  return t("assistant.approval.approveDelete", { count: count.value, entity: noun });
+  const verb = approveVerb.value;
+  if (verb === "delete" && (planned.value || count.value !== 1)) {
+    const noun = t(`assistant.entity.${entity.value}`, count.value);
+    return t("assistant.approval.approveDelete", { count: count.value, entity: noun });
+  }
+  if (verb) return approvalVerbText(t, shown.value);
+  return props.card.destructive ? plainHeading.value : t("assistant.approval.approve");
 });
 
 const narrowedNote = computed(() =>

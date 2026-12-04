@@ -66,7 +66,7 @@ test.describe("assistant approval cards", () => {
     const countdown = card.locator('[data-test="assistant-approval-countdown"]');
     await expect(countdown).toHaveText(/^Expires in \d+:\d\d$/);
     await expect(countdown).toHaveAttribute("aria-label", /^Expires in \d+:\d\d$/);
-    await expect(approve()).toHaveText("Delete 1 alert");
+    await expect(approve()).toHaveText("Delete alert");
     await expect(card.locator('[data-test="assistant-approval-edit"]')).toHaveCount(0);
     await expect(assistant.composer()).toBeFocused();
     await assistant.composer().press("Enter");

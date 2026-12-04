@@ -20,6 +20,7 @@ import { createStore } from "vuex";
 import i18n from "@/locales";
 import { runEscapeLadder } from "@/composables/assistant";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import { approvalOf } from "@/composables/assistant/reducer";
 import { resetAssistantShortcutsForTests } from "@/composables/assistant/shortcuts";
@@ -158,12 +159,47 @@ describe("AssistantApprovalCard", () => {
     expect(group.classes()).not.toContain("border-s-2");
     expect(group.classes()).not.toContain("border-assistant-signal-attention");
     const approve = wrapper.get('[data-test="assistant-approval-approve"]');
-    expect(approve.attributes("data-o2-variant")).toBe("destructive");
-    expect(approve.text()).toBe("Delete 1 alert");
+    expect(approve.attributes("data-o2-variant")).toBe("outline-destructive");
     const pause = mountCard(cardOf(PAUSE));
     expect(
       pause.get('[data-test="assistant-approval-approve"]').attributes("data-o2-variant"),
     ).toBe("primary");
+  });
+
+  it("names the action on Approve, at Deny's size, with a delete's own icon", () => {
+    const wrapper = mountCard(cardOf(DELETE_ONE));
+    const approve = wrapper.get('[data-test="assistant-approval-approve"]');
+    const deny = wrapper.get('[data-test="assistant-approval-deny"]');
+    expect(approve.text()).toBe("Delete alert");
+    expect(approve.findComponent(OIcon).props("name")).toBe("delete-outline");
+    const shape = (el: typeof approve) => el.classes().filter((c) => /^(h|rounded)-/.test(c));
+    expect(shape(approve)).toEqual(shape(deny));
+    const create = mountCard(
+      cardOf({
+        type: "confirmation_required",
+        tool: "o2_CreateAlert",
+        kind: "create",
+        targets: [{ type: "alert", name: "x" }],
+        after: { name: "x" },
+      }),
+    );
+    const primary = create.get('[data-test="assistant-approval-approve"]');
+    expect(primary.text()).toBe("Create alert");
+    expect(primary.findComponent(OIcon).exists()).toBe(false);
+  });
+
+  it("names a destructive change's action, not its whole heading", () => {
+    const wrapper = mountCard(
+      cardOf({
+        type: "confirmation_required",
+        tool: "o2_UpdateStream",
+        kind: "update",
+        destructive: true,
+        targets: [{ type: "stream", name: "app_logs" }],
+        after: { retention_days: 1 },
+      }),
+    );
+    expect(wrapper.get('[data-test="assistant-approval-approve"]').text()).toBe("Update stream");
   });
 
   it("shows a dashboard create as named field rows, a long value cut short until expanded", async () => {
