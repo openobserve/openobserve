@@ -2613,15 +2613,16 @@ const onSearchModeChange = (
   entrySql?: string,
   options: { openDrillDown?: boolean } = {},
 ) => {
+  const leavingDrillDown = drillDownActive.value || drillDownHeldBySql.value;
   drillDownHeldBySql.value = false;
   // Only the Drill down tab's own move to Spans keeps a request to open it.
   if (!options.openDrillDown) drillDownPending.value = false;
-  // Leaving the Drill down tab for the view it sits on shows that view as it was, without a new search.
   if (drillDownActive.value) {
     searchResultRef.value?.closeDrillDown?.();
     drillDownActive.value = false;
-    if (mode === searchObj.meta.searchMode) return;
   }
+  // Leaving the Drill down tab for the view it sits on shows that view as it was, without a new search.
+  if (leavingDrillDown && mode === searchObj.meta.searchMode) return;
   statementInTraces.value = false;
   const { view, waitForRun } = normalizeTracesView(mode, { kind: "move", sql: entrySql });
   if (view === "service-graph" || view === "services-catalog") return;

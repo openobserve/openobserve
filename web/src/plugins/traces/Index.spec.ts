@@ -2887,6 +2887,47 @@ describe("Index.vue (Main Traces Page)", () => {
       mockSearchObj.meta.sqlMode = false;
     });
 
+    it("leaves the SQL-held Drill down tab for the view under it without clearing its results", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      wrapper.vm.searchResultRef = { closeDrillDown: vi.fn() };
+      wrapper.vm.drillDownActive = true;
+      mockSearchObj.meta.sqlMode = true;
+      wrapper.vm.onSqlModeChange(true);
+      await flushPromises();
+      const results = mockSearchObj.data.queryResults;
+
+      wrapper.findComponent('[data-test="logs-search-bar"]').vm.$emit("update:searchMode", "spans");
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownHeldBySql).toBe(false);
+      expect(wrapper.find('[data-test="traces-drill-down-sql-mode-text"]').exists()).toBe(false);
+      expect(mockSearchObj.data.queryResults).toBe(results);
+      mockSearchObj.meta.sqlMode = false;
+    });
+
+    it("leaves the SQL-held Drill down tab for another view with that view's fresh results", async () => {
+      wrapper = mountWithSearchBarStub();
+      await flushPromises();
+      mockSearchObj.meta.searchMode = "spans";
+      wrapper.vm.searchResultRef = { closeDrillDown: vi.fn() };
+      wrapper.vm.drillDownActive = true;
+      mockSearchObj.meta.sqlMode = true;
+      wrapper.vm.onSqlModeChange(true);
+      await flushPromises();
+      const results = mockSearchObj.data.queryResults;
+
+      wrapper
+        .findComponent('[data-test="logs-search-bar"]')
+        .vm.$emit("update:searchMode", "traces");
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownHeldBySql).toBe(false);
+      expect(mockSearchObj.data.queryResults).not.toBe(results);
+      mockSearchObj.meta.sqlMode = false;
+    });
+
     it("cancels Drill down's analysis when SearchBar asks", async () => {
       wrapper = mountWithSearchBarStub();
       await flushPromises();
