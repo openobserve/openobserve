@@ -13,9 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-pub mod explore_state;
 #[cfg(feature = "enterprise")]
-mod partitioned_search;
+mod custom_group_by;
+pub mod explore_state;
 
 #[cfg(feature = "enterprise")]
 use std::{
@@ -42,7 +42,6 @@ use infra::{
     table::anomaly_detection::config as anomaly_config_table,
 };
 use sea_orm::{IntoActiveModel, Set};
-use search_service as search;
 use serde::{Deserialize, Serialize};
 use sqlparser::{
     ast::{
@@ -68,6 +67,10 @@ const SERVER_ERROR_BAND: std::ops::Range<i64> = 500..600;
 /// The web form states the same floor through its own i18n key; the two are kept in step by hand.
 const WINDOW_FLOOR_RULE: &str =
     "detection_window_seconds must be at least schedule_interval plus histogram_interval";
+
+/// The anomaly search's row limit when the config's bucket count is unknown or smaller.
+#[cfg(feature = "enterprise")]
+const ANOMALY_SEARCH_SIZE: i64 = 10000;
 
 /// Bounds staleness after an edit on nodes the update-path invalidation cannot reach.
 #[cfg(feature = "enterprise")]
@@ -168,7 +171,25 @@ const SECOND_GROUP_KEY_ERROR: &str = "Anomaly detection reads one value per time
 const GROUP_BY_ALL_ERROR: &str = "Anomaly detection reads one value per time bucket. Replace GROUP BY ALL with GROUP BY {bucket}.";
 
 #[cfg(feature = "enterprise")]
-type QueryMetadataCache = HashMap<(String, String), (partitioned_search::QueryMetadata, Instant)>;
+type QueryMetadataCache = HashMap<(String, String), (QueryMetadata, Instant)>;
+
+/// The config facts one run's search reads, cached under one TTL.
+#[cfg(feature = "enterprise")]
+#[derive(Clone, Debug, Default, PartialEq)]
+struct QueryMetadata {
+    histogram_interval: String,
+    value_column: Option<String>,
+}
+
+#[cfg(feature = "enterprise")]
+impl QueryMetadata {
+    fn from_model(model: &infra::table::entity::anomaly_detection_config::Model) -> Self {
+        Self {
+            histogram_interval: model.histogram_interval.clone(),
+            value_column: declared_value_column(&model.query_mode, &model.detection_function),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct CreateAnomalyConfigRequest {
@@ -2936,7 +2957,7 @@ fn validate_custom_sql_grid(
     }
     #[cfg(feature = "enterprise")]
     if let Some(error) =
-        stream_fields.and_then(|fields| partitioned_search::custom_group_by_error(sql, fields))
+        stream_fields.and_then(|fields| custom_group_by::custom_group_by_error(sql, fields))
     {
         anyhow::bail!(error);
     }
@@ -3410,56 +3431,57 @@ pub async fn execute_anomaly_query(
     // Resolved here rather than threaded through the enterprise query-executor boundary,
     // whose registered Fn signature is fixed and shared by every anomaly query path.
     let metadata = resolve_query_metadata(org_id, anomaly_id).await;
-    let stream_fields = match &metadata {
-        Some(m) => stream_field_names(org_id, anomaly_id, &m.stream_name, stream_type).await,
-        None => None,
-    };
+    let size = anomaly_search_size(metadata.as_ref(), start_time, end_time);
+    let value_column = metadata.and_then(|m| m.value_column);
     let trace_id = config::ider::generate_trace_id();
-    let window = (start_time, end_time);
-    match partitioned_search::supported_query(
-        metadata.as_ref(),
-        query_sql,
-        stream_type,
-        window,
-        stream_fields.as_ref(),
-    ) {
-        Ok(query) => {
-            partitioned_search::execute_supported(
-                org_id,
-                query_sql,
-                window,
-                anomaly_id,
-                stream_type,
-                &trace_id,
-                query,
-            )
-            .await
-        }
-        Err(reason) => {
-            partitioned_search::log_fallback(org_id, anomaly_id, &reason);
-            let value_column = metadata.and_then(|m| m.value_column);
-            let search_req = anomaly_search_request(query_sql, start_time, end_time, 10000);
-            let parsed_stream_type = StreamType::from(stream_type);
-            let search_result =
-                search::search(&trace_id, org_id, parsed_stream_type, None, &search_req)
-                    .await
-                    .map_err(|e| {
-                        anyhow::anyhow!("[anomaly_detection {}] search failed: {}", anomaly_id, e)
-                    })?;
+    let mut req = anomaly_search_request(query_sql, start_time, end_time, size);
+    let streams = config::meta::sql::resolve_stream_names(query_sql)
+        .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] invalid SQL: {e}"))?;
+    let resp = search_service::streaming::collect::search_partition_mode(
+        &trace_id,
+        org_id,
+        "",
+        &mut req,
+        StreamType::from(stream_type),
+        streams,
+        None,
+        String::new(),
+        tracing::Span::current(),
+        false,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
 
-            log::info!(
-                "[anomaly_detection {}] search returned {} hits (total={})",
-                anomaly_id,
-                search_result.hits.len(),
-                search_result.total
-            );
-
-            parse_search_results_to_timeseries(&search_result, anomaly_id, value_column.as_deref())
-        }
+    log::info!(
+        "[anomaly_detection {anomaly_id}] trace_id {trace_id}: search returned {} hits, took {} ms",
+        resp.hits.len(),
+        resp.took
+    );
+    // A full page may have dropped buckets, and a sparse series could revoke a healthy model.
+    if resp.hits.len() as i64 >= size {
+        anyhow::bail!(
+            "[anomaly_detection {anomaly_id}] search reached its {size}-row limit, so the series may be cut"
+        );
     }
+    parse_search_results_to_timeseries(&resp, anomaly_id, value_column.as_deref())
 }
 
-/// The direct anomaly search request every path shares; only the window and size vary.
+/// Rows a complete series fits in: every bucket the window meets, never below the legacy size.
+#[cfg(feature = "enterprise")]
+fn anomaly_search_size(metadata: Option<&QueryMetadata>, start_time: i64, end_time: i64) -> i64 {
+    let buckets = metadata
+        .and_then(|m| parse_interval(&m.histogram_interval).ok())
+        .filter(|secs| *secs > 0)
+        .map(|secs| {
+            let interval_us = secs.saturating_mul(1_000_000);
+            let window_us = end_time.saturating_sub(start_time).max(0);
+            // At most `ceil(window / interval) + 1` buckets meet the window; one more spots a cut.
+            window_us / interval_us + i64::from(window_us % interval_us != 0) + 2
+        });
+    buckets.map_or(ANOMALY_SEARCH_SIZE, |b| b.max(ANOMALY_SEARCH_SIZE))
+}
+
+/// The anomaly search request; only the window and size vary.
 #[cfg(feature = "enterprise")]
 fn anomaly_search_request(
     query_sql: &str,
@@ -3486,7 +3508,8 @@ fn anomaly_search_request(
         // Untagged, this multi-day training scan routes to the interactive nodes serving the UI.
         search_type: Some(config::meta::search::SearchEventType::DerivedStream),
         search_event_context: None,
-        use_cache: false,
+        // The aggregation cache reuses the complete windows of earlier runs of this query.
+        use_cache: true,
         use_index: true,
         clear_cache: false,
         local_mode: None,
@@ -3497,10 +3520,7 @@ fn anomaly_search_request(
 
 /// The config snapshot one run reads; `None` on lookup failure keeps the legacy fallback.
 #[cfg(feature = "enterprise")]
-async fn resolve_query_metadata(
-    org_id: &str,
-    anomaly_id: &str,
-) -> Option<partitioned_search::QueryMetadata> {
+async fn resolve_query_metadata(org_id: &str, anomaly_id: &str) -> Option<QueryMetadata> {
     let key = (org_id.to_string(), anomaly_id.to_string());
     if let Ok(cache) = QUERY_METADATA_CACHE.read()
         && let Some((metadata, cached_at)) = cache.get(&key)
@@ -3520,7 +3540,7 @@ async fn resolve_query_metadata(
         })
         .ok()??;
 
-    let metadata = partitioned_search::QueryMetadata::from_model(&model);
+    let metadata = QueryMetadata::from_model(&model);
     if let Ok(mut cache) = QUERY_METADATA_CACHE.write() {
         cache.insert(key, (metadata.clone(), Instant::now()));
     }
@@ -5856,6 +5876,29 @@ mod tests {
     fn test_a_custom_sql_config_without_a_field_declares_nothing() {
         assert_eq!(declared_value_column("custom_sql", "count(*)"), None);
         assert_eq!(declared_value_column("custom_sql", "count"), None);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn anomaly_search_size_fits_every_bucket_the_window_meets() {
+        let metadata = |interval: &str| QueryMetadata {
+            histogram_interval: interval.to_string(),
+            value_column: None,
+        };
+        let day = 86_400_000_000;
+        assert_eq!(
+            anomaly_search_size(Some(&metadata("1m")), 0, 30 * day),
+            43_202
+        );
+        assert_eq!(
+            anomaly_search_size(Some(&metadata("1h")), 0, day),
+            ANOMALY_SEARCH_SIZE
+        );
+        assert_eq!(
+            anomaly_search_size(Some(&metadata("bogus")), 0, 30 * day),
+            ANOMALY_SEARCH_SIZE
+        );
+        assert_eq!(anomaly_search_size(None, 0, 30 * day), ANOMALY_SEARCH_SIZE);
     }
 
     // ── (b) loud failure on a fully-unextractable result set ────────────────
