@@ -267,11 +267,10 @@ const OPERATIONAL_READS: [&str; 24] = [
 ];
 
 /// Background functions that run a search, each with the one `src/api` dir allowed to call it.
-const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 10] = [
+const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 9] = [
     ("evaluate_scheduled(", None),
     ("run_alert_count_query(", None),
     ("fetch_series(", None),
-    ("partitioned_search::", None),
     ("slo::job::", None),
     ("slo::reconcile::", None),
     ("search_slices_page(", None),
@@ -290,7 +289,7 @@ const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchServic
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
-const SEARCH_CALLERS: [(&str, &str, Caller); 84] = [
+const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("api/management/src/request/alert_calibration/digests.rs", "search_at", Caller::Operational),
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
@@ -346,8 +345,6 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 84] = [
     ("core/src/alerts/scheduler/query_optimization_recommendation.rs", "search", Caller::Background("query recommendation analysis")),
     ("core/src/anomaly_detection.rs", "execute_anomaly_query", Caller::Background("anomaly detection runs")),
     ("core/src/anomaly_detection/explore_state.rs", "search_hits", Caller::Exempt("the detector's own scored points for its explore state; its route stays open")),
-    ("core/src/anomaly_detection/partitioned_search.rs", "plan", Caller::Background("anomaly detection runs")),
-    ("core/src/anomaly_detection/partitioned_search.rs", "search", Caller::Background("anomaly detection runs")),
     ("core/src/autoobserve/ports.rs", "promql", Caller::Background("AutoObserve engine runs")),
     ("core/src/autoobserve/ports.rs", "search", Caller::Background("AutoObserve engine runs")),
     ("core/src/autoobserve/ports.rs", "search_streamed", Caller::Background("AutoObserve engine runs")),

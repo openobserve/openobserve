@@ -3508,8 +3508,8 @@ fn anomaly_search_request(
         // Untagged, this multi-day training scan routes to the interactive nodes serving the UI.
         search_type: Some(config::meta::search::SearchEventType::DerivedStream),
         search_event_context: None,
-        // The aggregation cache reuses the complete windows of earlier runs of this query.
-        use_cache: true,
+        // Late data never invalidates a cached window, so every run rescans its window.
+        use_cache: false,
         use_index: true,
         clear_cache: false,
         local_mode: None,
