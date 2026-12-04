@@ -22,7 +22,7 @@ use datafusion::{
         tree_node::{Transformed, TreeNode, TreeNodeRewriter},
     },
     config::ConfigOptions,
-    logical_expr::{Expr, LogicalPlan, Projection},
+    logical_expr::{Distinct, Expr, LogicalPlan, Projection},
     optimizer::AnalyzerRule,
 };
 
@@ -64,7 +64,9 @@ impl AnalyzerRule for RemoveIndexFieldsRule {
 struct RemoveIndexFields {
     need_original_field: bool,
     need_all_values_field: bool,
-    union_depth: usize,
+    // For each node on the path from the root, whether it names its input's columns.
+    path: Vec<bool>,
+    naming_ancestors: usize,
     deferred: bool,
 }
 
@@ -73,7 +75,8 @@ impl RemoveIndexFields {
         Self {
             need_original_field,
             need_all_values_field,
-            union_depth: 0,
+            path: Vec::new(),
+            naming_ancestors: 0,
             deferred: false,
         }
     }
@@ -83,7 +86,20 @@ impl RemoveIndexFields {
             || (!self.need_all_values_field && name == ALL_VALUES_COL_NAME)
     }
 
+    // Under a Distinct the fields go before it, so they never take part in the de-duplication.
     fn strip_output(&self, plan: LogicalPlan) -> Result<LogicalPlan> {
+        match plan {
+            LogicalPlan::Distinct(Distinct::All(input)) => Ok(LogicalPlan::Distinct(
+                Distinct::All(Arc::new(self.strip_columns(Arc::unwrap_or_clone(input))?)),
+            )),
+            plan if passes_columns_through(&plan) => plan
+                .map_children(|child| self.strip_output(child).map(Transformed::yes))
+                .map(|transformed| transformed.data),
+            plan => self.strip_columns(plan),
+        }
+    }
+
+    fn strip_columns(&self, plan: LogicalPlan) -> Result<LogicalPlan> {
         let columns = plan.schema().columns();
         if !columns.iter().any(|column| self.is_removed(column.name())) {
             return Ok(plan);
@@ -104,18 +120,20 @@ impl TreeNodeRewriter for RemoveIndexFields {
     type Node = LogicalPlan;
 
     fn f_down(&mut self, node: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
-        if matches!(node, LogicalPlan::Union(_)) {
-            self.union_depth += 1;
+        let names_columns = !passes_columns_through(&node)
+            && !matches!(node, LogicalPlan::Distinct(Distinct::All(_)));
+        self.path.push(names_columns);
+        if names_columns {
+            self.naming_ancestors += 1;
         }
         Ok(Transformed::no(node))
     }
 
     fn f_up(&mut self, node: LogicalPlan) -> Result<Transformed<LogicalPlan>> {
+        if self.path.pop() == Some(true) {
+            self.naming_ancestors = self.naming_ancestors.saturating_sub(1);
+        }
         match node {
-            LogicalPlan::Union(_) => {
-                self.union_depth = self.union_depth.saturating_sub(1);
-                Ok(Transformed::no(node))
-            }
             LogicalPlan::Projection(ref projection) => {
                 if matches!(&*projection.input, LogicalPlan::Filter(_)) {
                     let schema = projection.input.schema();
@@ -130,9 +148,9 @@ impl TreeNodeRewriter for RemoveIndexFields {
                         return Ok(Transformed::no(node));
                     }
 
-                    // A UNION BY NAME selects each arm's columns by name above the arm, so stripping
-                    // them here would leave that reference dangling; the plan's output drops them.
-                    if self.union_depth > 0 {
+                    // An ancestor that names these columns (UNION BY NAME, a derived table, a join)
+                    // would be left with a dangling reference, so the plan's output drops them instead.
+                    if self.naming_ancestors > 0 {
                         self.deferred = true;
                         return Ok(Transformed::no(node));
                     }
@@ -168,6 +186,17 @@ impl TreeNodeRewriter for RemoveIndexFields {
     }
 }
 
+// Their output is their input's columns; a sort key that is an index field sets the need flags.
+fn passes_columns_through(plan: &LogicalPlan) -> bool {
+    matches!(
+        plan,
+        LogicalPlan::Limit(_)
+            | LogicalPlan::Sort(_)
+            | LogicalPlan::Explain(_)
+            | LogicalPlan::Analyze(_)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -175,8 +204,11 @@ mod tests {
     use arrow_schema::{DataType, Field, Schema};
     use datafusion::{
         common::Result,
-        logical_expr::{LogicalPlan, LogicalPlanBuilder, lit, table_scan},
-        optimizer::{Analyzer, Optimizer, OptimizerContext, optimize_unions::OptimizeUnions},
+        logical_expr::{Distinct, LogicalPlan, LogicalPlanBuilder, lit, table_scan},
+        optimizer::{
+            Analyzer, Optimizer, OptimizerContext, OptimizerRule,
+            optimize_projections::OptimizeProjections, optimize_unions::OptimizeUnions,
+        },
         prelude::col,
     };
 
@@ -307,62 +339,101 @@ mod tests {
             .build()
     }
 
+    const INDEXED: [&str; 4] = [
+        "_timestamp",
+        "level",
+        ORIGINAL_DATA_COL_NAME,
+        ALL_VALUES_COL_NAME,
+    ];
+
     // The two-stream search of the logs page: only foo stores the index fields.
     fn union_by_name_with_index_fields() -> Result<LogicalPlan> {
-        let foo = filtered_arm(
-            "foo",
-            &[
-                "_timestamp",
-                "level",
-                ORIGINAL_DATA_COL_NAME,
-                ALL_VALUES_COL_NAME,
-            ],
-        )?;
         let bar = filtered_arm("bar", &["_timestamp", "level"])?;
-        LogicalPlanBuilder::from(foo).union_by_name(bar)?.build()
+        LogicalPlanBuilder::from(filtered_arm("foo", &INDEXED)?)
+            .union_by_name(bar)?
+            .build()
     }
 
-    fn analyze_and_optimize_unions(
+    fn field_names(plan: &LogicalPlan) -> Vec<String> {
+        plan.schema()
+            .fields()
+            .iter()
+            .map(|field| field.name().to_string())
+            .collect()
+    }
+
+    fn analyze(
+        plan: LogicalPlan,
         need_original_field: bool,
         need_all_values_field: bool,
-    ) -> Result<Vec<String>> {
+    ) -> Result<LogicalPlan> {
         let rule = Arc::new(RemoveIndexFieldsRule::new(
             need_original_field,
             need_all_values_field,
         ));
-        let plan = Analyzer::with_rules(vec![rule]).execute_and_check(
-            union_by_name_with_index_fields()?,
+        Analyzer::with_rules(vec![rule]).execute_and_check(
+            plan,
             &ConfigOptions::new(),
             |_plan, _rule| {},
-        )?;
-        let plan = Optimizer::with_rules(vec![Arc::new(OptimizeUnions::new())]).optimize(
+        )
+    }
+
+    // An optimizer rule rebuilds the plan, which fails on a column the analysis left dangling.
+    fn optimize(
+        plan: LogicalPlan,
+        rule: Arc<dyn OptimizerRule + Send + Sync>,
+    ) -> Result<LogicalPlan> {
+        Optimizer::with_rules(vec![rule]).optimize(
             plan,
             &OptimizerContext::new(),
             |_plan, _rule| {},
-        )?;
-        Ok(plan
-            .schema()
-            .fields()
-            .iter()
-            .map(|field| field.name().to_string())
-            .collect())
+        )
     }
 
     #[test]
     fn test_remove_index_fields_union_by_name() -> Result<()> {
-        assert_eq!(
-            analyze_and_optimize_unions(false, false)?,
-            ["_timestamp", "level"]
-        );
+        let plan = analyze(union_by_name_with_index_fields()?, false, false)?;
+        let plan = optimize(plan, Arc::new(OptimizeUnions::new()))?;
+        assert_eq!(field_names(&plan), ["_timestamp", "level"]);
         Ok(())
     }
 
     #[test]
     fn test_remove_index_fields_union_by_name_with_need_original_field() -> Result<()> {
+        let plan = analyze(union_by_name_with_index_fields()?, true, false)?;
+        let plan = optimize(plan, Arc::new(OptimizeUnions::new()))?;
         assert_eq!(
-            analyze_and_optimize_unions(true, false)?,
+            field_names(&plan),
             ["_timestamp", "level", ORIGINAL_DATA_COL_NAME]
         );
+        Ok(())
+    }
+
+    // UNION without ALL de-duplicates, so the index fields must be gone before the Distinct.
+    #[test]
+    fn test_remove_index_fields_union_distinct() -> Result<()> {
+        let plan = LogicalPlanBuilder::from(filtered_arm("foo", &INDEXED)?)
+            .union_distinct(filtered_arm("bar", &INDEXED)?)?
+            .build()?;
+        let plan = analyze(plan, false, false)?;
+        let LogicalPlan::Distinct(Distinct::All(input)) = &plan else {
+            panic!("expected the Distinct at the root, got {plan}");
+        };
+        assert_eq!(field_names(input), ["_timestamp", "level"]);
+        optimize(plan, Arc::new(OptimizeUnions::new()))?;
+        Ok(())
+    }
+
+    // An outer query names the derived table's columns, index fields included.
+    #[test]
+    fn test_remove_index_fields_derived_table() -> Result<()> {
+        let plan = LogicalPlanBuilder::from(filtered_arm("foo", &INDEXED)?)
+            .alias("t")?
+            .project(INDEXED.iter().map(|name| col(format!("t.{name}"))))?
+            .build()?;
+        let plan = analyze(plan, false, false)?;
+        let plan = optimize(plan, Arc::new(OptimizeProjections::new()))?;
+        assert_eq!(field_names(&plan), ["_timestamp", "level"]);
         Ok(())
     }
 }
