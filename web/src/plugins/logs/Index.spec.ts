@@ -394,6 +394,27 @@ describe("Logs Index", async () => {
     );
   });
 
+  it("Should select only each stream's own interesting fields when converting several streams to SQL mode", async () => {
+    wrapper.vm.searchObj.data.stream.selectedStream = ["foo", "bar"];
+    wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+      { name: "_timestamp", streams: ["foo", "bar"] },
+      { name: "shared", streams: ["foo", "bar"] },
+      { name: "foo_only", streams: ["foo"] },
+      { name: "bar_only", streams: ["bar"] },
+    ];
+    wrapper.vm.searchObj.data.stream.interestingFieldList = ["_timestamp", "foo_only", "bar_only"];
+    wrapper.vm.searchObj.meta.quickMode = true;
+    wrapper.vm.searchObj.data.query = "shared='x'";
+
+    await wrapper.vm.setQuery(true);
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.data.query).toBe(
+      "SELECT _timestamp,foo_only FROM \"foo\" WHERE shared = 'x'" +
+        " UNION ALL BY NAME SELECT _timestamp,bar_only FROM \"bar\" WHERE shared = 'x'",
+    );
+  });
+
   describe("search-job page crossing (4a §3.2.2, AC2.11)", () => {
     const prime = () => {
       const { searchObj } = wrapper.vm;
@@ -916,6 +937,26 @@ describe("Logs Index", async () => {
     // Cleanup
     setQuerySpy.mockRestore();
     updateUrlQueryParamsSpy.mockRestore();
+  });
+
+  it("Should select only each stream's own interesting fields when quick mode is enabled for several streams", async () => {
+    wrapper.vm.searchObj.meta.quickMode = true;
+    wrapper.vm.searchObj.meta.sqlMode = true;
+    wrapper.vm.searchObj.data.stream.selectedStream = ["foo", "bar"];
+    wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+      { name: "_timestamp", streams: ["foo", "bar"] },
+      { name: "foo_only", streams: ["foo"] },
+      { name: "bar_only", streams: ["bar"] },
+    ];
+    wrapper.vm.searchObj.data.stream.interestingFieldList = ["_timestamp", "foo_only", "bar_only"];
+    wrapper.vm.searchObj.data.query = 'SELECT * FROM "foo" UNION ALL BY NAME SELECT * FROM "bar"';
+
+    await wrapper.vm.handleQuickModeChange();
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.data.query).toBe(
+      'SELECT _timestamp,foo_only FROM "foo" UNION ALL BY NAME SELECT _timestamp,bar_only FROM "bar"',
+    );
   });
 
   it("Should quote only reserved newly added interesting fields after enabling quick mode in SQL mode", async () => {

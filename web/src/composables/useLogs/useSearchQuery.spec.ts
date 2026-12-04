@@ -1013,6 +1013,43 @@ describe("useSearchQuery › handleMultiStream _stream_name filter", () => {
   });
 });
 
+describe("useSearchQuery › handleMultiStream quick mode projection", () => {
+  let buildSearch: ReturnType<typeof useSearchQuery>["buildSearch"];
+
+  beforeEach(() => {
+    mockState = createMockState();
+    vi.clearAllMocks();
+    mockSemanticGroups.value = [];
+    ({ buildSearch } = useSearchQuery(gt));
+    mockState.searchObj.meta.quickMode = true;
+    mockState.searchObj.data.stream.selectedStreamFields = [
+      { name: "_timestamp", streams: ["foo", "bar"] },
+      { name: "foo_only", streams: ["foo"] },
+      { name: "bar_only", streams: ["bar"] },
+    ];
+    mockState.searchObj.data.stream.interestingFieldList = ["_timestamp", "foo_only", "bar_only"];
+  });
+
+  it.each([
+    ["foo", "bar"],
+    ["bar", "foo"],
+  ])(
+    "selects only each arm's own interesting fields when %s is picked before %s",
+    (first, second) => {
+      mockState.searchObj.data.stream.selectedStream = [first, second];
+
+      const arms = getSql(buildSearch(false, false)).split(" UNION ALL BY NAME ");
+
+      expect(arms[0]).toContain(
+        `select _timestamp,${first}_only, '${first}' as _stream_name from "${first}"`,
+      );
+      expect(arms[1]).toContain(
+        `select _timestamp,${second}_only, '${second}' as _stream_name from "${second}"`,
+      );
+    },
+  );
+});
+
 describe("useSearchQuery › buildSearch › LIMIT in filter mode", () => {
   let buildSearch: ReturnType<typeof useSearchQuery>["buildSearch"];
 
