@@ -380,7 +380,7 @@ pub async fn check_nodes_status(client: &reqwest::Client) -> Result<()> {
                         )
                     });
                 }
-                Some(format!("{e:#}"))
+                Some(openobserve_tls::error_chain(&e))
             }
         };
         if let Some(reason) = reason {

@@ -263,6 +263,20 @@ pub fn is_certificate_error(err: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
+/// The error's message followed by every cause, joined with ": ".
+pub fn error_chain(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut cur = err.source();
+    while let Some(e) = cur {
+        let msg = e.to_string();
+        if parts.last() != Some(&msg) {
+            parts.push(msg);
+        }
+        cur = e.source();
+    }
+    parts.join(": ")
+}
+
 fn root_store(tls: &InternalTls) -> anyhow::Result<RootCertStore> {
     let mut cert_store = RootCertStore::empty();
     match tls.roots {
@@ -296,6 +310,11 @@ fn root_store(tls: &InternalTls) -> anyhow::Result<RootCertStore> {
 
 #[cfg(test)]
 mod tests {
+    use rustls::{ClientConnection, NamedGroup, ServerConnection, pki_types::PrivateKeyDer};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
     #[test]
     fn certificate_errors_are_found_through_wrappers() {
         let cert = rustls::Error::InvalidCertificate(rustls::CertificateError::NotValidForName);
@@ -303,12 +322,11 @@ mod tests {
         assert!(is_certificate_error(&cert));
         assert!(is_certificate_error(&wrapped));
         assert!(!is_certificate_error(&rustls::Error::HandshakeNotComplete));
+        assert_eq!(
+            error_chain(&std::io::Error::other(std::io::Error::other("inner"))),
+            "inner"
+        );
     }
-
-    use rustls::{ClientConnection, NamedGroup, ServerConnection, pki_types::PrivateKeyDer};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    use super::*;
 
     async fn serve(chain: Vec<CertificateDer<'static>>, key: PrivateKeyDer<'static>) -> u16 {
         let server_cfg = rustls::ServerConfig::builder_with_provider(crypto_provider(true))
