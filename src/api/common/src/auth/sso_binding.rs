@@ -119,6 +119,8 @@ pub struct LoginFacts<'a> {
     /// The sha256 of the sign-in's access token, recorded on the binding a sign-up writes.
     pub sign_up_token: Option<&'a str>,
     pub smtp_enabled: bool,
+    /// SMTP is set up to send codes, even while a failed send pauses them.
+    pub smtp_configured: bool,
     pub domain: &'a DomainAuthority,
     /// The row is a native account that signs in with a password.
     pub password_row: bool,
@@ -242,6 +244,17 @@ struct SignIn<'a> {
     sign_up: Option<SignUpClaim<'a>>,
     entry: Option<&'a ConnectorPolicy>,
     path: &'a str,
+}
+
+/// What a sign-in reads from the email state; a sign-up's invitation proof is read whatever the
+/// SMTP state, so a paused send never drops it.
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EmailFacts {
+    sending: bool,
+    /// SMTP is set up to send codes, even while a failed send pauses them.
+    configured: bool,
+    reads_invite: bool,
 }
 
 /// The writer locks a sign-in's decision runs under.
@@ -834,7 +847,7 @@ fn decide_for_row(facts: &LoginFacts<'_>, now: i64) -> LoginAction {
             let signs_up = !pending && account.is_none() && !live_other;
             if proof == LinkDecision::Proven {
                 write(fresh(BindMethod::Domain, first), revision, pending)
-            } else if signs_up && facts.smtp_enabled && !sign_up_proven(facts, now) {
+            } else if signs_up && facts.smtp_configured && !sign_up_proven(facts, now) {
                 LoginAction::ConfirmSignUp
             } else if signs_up {
                 write(fresh(BindMethod::SignUp, first), revision, false)
@@ -882,6 +895,15 @@ fn sign_up_proven(facts: &LoginFacts<'_>, now: i64) -> bool {
             && db::sso_binding::settling(held, now)
     });
     facts.invite_proven || redeemed
+}
+
+#[cfg(any(feature = "enterprise", test))]
+fn email_facts(blocker: Option<config::meta::sso::EmailLinkBlocker>, has_row: bool) -> EmailFacts {
+    EmailFacts {
+        sending: blocker.is_none(),
+        configured: blocker.is_none_or(|b| b == config::meta::sso::EmailLinkBlocker::Failing),
+        reads_invite: !has_row,
+    }
 }
 
 /// A pair a sign-in wrote bound whose history it never recorded: its settle failed or crashed, so
@@ -1497,11 +1519,10 @@ async fn decide_and_bind(sign_in: &SignIn<'_>, locks: Locks) -> anyhow::Result<(
     let created_at = row.as_ref().map(|row| row.created_at);
     let decided = row.as_ref().map(|row| row.id.clone());
     check_token_age(&email, connector, iat, created_at, || false, path)?;
-    let smtp_enabled = config::meta::sso::email_links_available();
-    // Read only where it can matter: a sign-up that would otherwise wait for the emailed code.
+    let email_state = email_facts(config::meta::sso::email_links_blocked(), row.is_some());
     let invite = sign_up.and_then(|claim| claim.invite);
     let invite_proven = match invite {
-        Some(carried) if smtp_enabled && row.is_none() => invite_proves(carried, &email).await,
+        Some(carried) if email_state.reads_invite => invite_proves(carried, &email).await,
         _ => false,
     };
     let facts = LoginFacts {
@@ -1514,7 +1535,8 @@ async fn decide_and_bind(sign_in: &SignIn<'_>, locks: Locks) -> anyhow::Result<(
         account_id: row.as_ref().map(|row| row.id.as_str()),
         sign_up_id,
         sign_up_token: sign_up.map(|claim| claim.token_sha256),
-        smtp_enabled,
+        smtp_enabled: email_state.sending,
+        smtp_configured: email_state.configured,
         domain: &domain,
         password_row,
         invite_proven,
@@ -2467,6 +2489,7 @@ mod tests {
                 sign_up_id: Some("signup"),
                 sign_up_token: Some("h"),
                 smtp_enabled: false,
+                smtp_configured: false,
                 password_row: false,
                 invite_proven: false,
                 domain: &DomainAuthority::Policy,
@@ -2521,18 +2544,23 @@ mod tests {
             ..Default::default()
         };
         let (unsettled, linked) = (held(Provisional, Link), held(Bound, Link));
+        // (configured, sending): a failed send pauses codes but leaves SMTP configured.
+        let (off, paused, on) = ((false, false), (true, false), (true, true));
         #[rustfmt::skip]
         let sign_ups = [
-            ("a first sign-up, no SMTP", &none, None, false, false, Want::Write(Bound, SignUp)),
-            ("a first sign-up waits for the emailed code", &none, None, true, false, Want::ConfirmSignUp),
-            ("a first sign-up from its invitation email", &none, None, true, true, Want::Write(Bound, SignUp)),
-            ("the sign-in after its sign-up code was redeemed", &redeemed_held, Some(redeemed), true, false, Want::Write(Bound, SignUp)),
-            ("a sign-up code redeemed too long ago proves nothing", &expired_held, Some(expired), true, false, Want::ConfirmSignUp),
-            ("a pair left by a deleted account proves nothing", &bound, Some(same(Bound)), true, false, Want::ConfirmSignUp),
-            ("a deleted account's linked pair proves nothing", &linked, Some(binding(EMAIL, &google, Bound, Link)), true, false, Want::ConfirmSignUp),
-            ("a deleted account's unsettled link proves nothing", &unsettled, Some(binding(EMAIL, &google, Provisional, Link)), true, false, Want::ConfirmSignUp),
+            ("a first sign-up, no SMTP", &none, None, off, false, Want::Write(Bound, SignUp)),
+            ("a first sign-up waits for the emailed code", &none, None, on, false, Want::ConfirmSignUp),
+            ("a first sign-up while a failed send pauses codes still waits for one", &none, None, paused, false, Want::ConfirmSignUp),
+            ("a first sign-up from its invitation email", &none, None, on, true, Want::Write(Bound, SignUp)),
+            ("an invitation email still proves the sign-up while codes are paused", &none, None, paused, true, Want::Write(Bound, SignUp)),
+            ("the sign-in after its sign-up code was redeemed", &redeemed_held, Some(redeemed.clone()), on, false, Want::Write(Bound, SignUp)),
+            ("a redeemed sign-up code still counts while codes are paused", &redeemed_held, Some(redeemed), paused, false, Want::Write(Bound, SignUp)),
+            ("a sign-up code redeemed too long ago proves nothing", &expired_held, Some(expired), on, false, Want::ConfirmSignUp),
+            ("a pair left by a deleted account proves nothing", &bound, Some(same(Bound)), on, false, Want::ConfirmSignUp),
+            ("a deleted account's linked pair proves nothing", &linked, Some(binding(EMAIL, &google, Bound, Link)), on, false, Want::ConfirmSignUp),
+            ("a deleted account's unsettled link proves nothing", &unsettled, Some(binding(EMAIL, &google, Provisional, Link)), on, false, Want::ConfirmSignUp),
         ];
-        for (name, current, pair, smtp, invite, want) in sign_ups {
+        for (name, current, pair, (configured, smtp), invite, want) in sign_ups {
             let facts = LoginFacts {
                 email: EMAIL,
                 identity: &google,
@@ -2544,6 +2572,7 @@ mod tests {
                 sign_up_id: Some("signup"),
                 sign_up_token: Some("h"),
                 smtp_enabled: smtp,
+                smtp_configured: configured,
                 password_row: false,
                 invite_proven: invite,
                 domain: &DomainAuthority::Policy,
@@ -2558,6 +2587,25 @@ mod tests {
             };
             assert_eq!(got, want, "{name}");
         }
+        let (failing, off) = (
+            Some(config::meta::sso::EmailLinkBlocker::Failing),
+            Some(config::meta::sso::EmailLinkBlocker::Off),
+        );
+        #[rustfmt::skip]
+        let email_states = [
+            ("codes go out", None, false, (true, true, true)),
+            ("a failed send pauses codes, the invitation is still read", failing, false, (false, true, true)),
+            ("SMTP is not set up", off, false, (false, false, true)),
+            ("an existing account reads no invitation", None, true, (true, true, false)),
+        ];
+        for (name, blocker, has_row, (sending, configured, reads_invite)) in email_states {
+            let want = EmailFacts {
+                sending,
+                configured,
+                reads_invite,
+            };
+            assert_eq!(email_facts(blocker, has_row), want, "{name}");
+        }
         let conflict = LoginFacts {
             email: EMAIL,
             identity: &github,
@@ -2569,6 +2617,7 @@ mod tests {
             sign_up_id: None,
             sign_up_token: None,
             smtp_enabled: false,
+            smtp_configured: false,
             password_row: false,
             invite_proven: false,
             domain: &DomainAuthority::Policy,
@@ -2637,6 +2686,7 @@ mod tests {
                 sign_up_id: Some("signup"),
                 sign_up_token: Some("h"),
                 smtp_enabled: true,
+                smtp_configured: true,
                 password_row: false,
                 invite_proven: false,
                 domain: &domain,
@@ -2729,6 +2779,7 @@ mod tests {
             sign_up_id: None,
             sign_up_token: None,
             smtp_enabled: false,
+            smtp_configured: false,
             password_row: false,
             invite_proven: false,
             domain: &DomainAuthority::Policy,
@@ -2993,6 +3044,7 @@ mod tests {
                         sign_up_id: None,
                         sign_up_token: None,
                         smtp_enabled: false,
+                        smtp_configured: false,
                         password_row: false,
                         invite_proven: false,
                         domain: &DomainAuthority::Policy,
@@ -3140,6 +3192,7 @@ mod tests {
                         sign_up_id: None,
                         sign_up_token: None,
                         smtp_enabled: false,
+                        smtp_configured: false,
                         password_row: false,
                         invite_proven: false,
                         domain: &domain,
@@ -3171,6 +3224,7 @@ mod tests {
             sign_up_id: None,
             sign_up_token: None,
             smtp_enabled: false,
+            smtp_configured: false,
             password_row: false,
             invite_proven: false,
             domain: &DomainAuthority::Policy,
@@ -3277,6 +3331,7 @@ mod tests {
                     sign_up_id: None,
                     sign_up_token: None,
                     smtp_enabled: smtp,
+                    smtp_configured: smtp,
                     domain: &DomainAuthority::Policy,
                     password_row: true,
                     invite_proven: false,
@@ -3327,6 +3382,7 @@ mod tests {
             sign_up_id: None,
             sign_up_token: None,
             smtp_enabled: false,
+            smtp_configured: false,
             password_row: false,
             invite_proven: false,
             domain: &DomainAuthority::Policy,

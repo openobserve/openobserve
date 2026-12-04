@@ -4297,7 +4297,9 @@
       "body": "We've sent a 6-digit code to {email}. Enter it to confirm your email and finish signing up.",
       "footnote": "No email? Check your spam folder, or send a new code.",
       "successTitle": "Email confirmed",
-      "successBody": "Continue and sign in once more to finish signing up."
+      "successBody": "Continue and sign in once more to finish signing up.",
+      "pausedTitle": "We couldn't send your code",
+      "pausedBody": "We couldn't email a sign-up code to {email} just now. Sign in again in a few minutes to get one."
     },
     "openObserveLogoAlt": "OpenObserve Logo",
     "getStartedBannerMessage": "Try OpenObserve today for more efficient and performant observability.",

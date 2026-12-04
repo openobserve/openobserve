@@ -41,17 +41,13 @@ use {
     axum::http::HeaderMap,
     config::{
         get_config,
-        meta::{
-            search::{Response as SearchResponse, SearchEventType},
-            sql::resolve_stream_names,
-            stream::StreamType,
-        },
+        meta::{search::SearchEventType, sql::resolve_stream_names, stream::StreamType},
         utils::json,
     },
-    db::search_job::{search_job_partitions::*, search_jobs::*},
+    db::search_job::search_jobs::*,
     hashbrown::HashMap,
     infra::table::entity::search_jobs::Model as JobModel,
-    search_service::search_jobs::{get_result, merge_response},
+    search_service::search_jobs::get_result,
     tracing::Span,
 };
 
@@ -495,6 +491,9 @@ pub async fn get_job_result(
             Ok(res) => res,
             Err(e) => return MetaHttpResponse::bad_request(e),
         };
+        if model.status == 4 {
+            return MetaHttpResponse::not_found(format!("[Job_Id: {job_id}] Search Job not found"));
+        }
 
         // check permissions
         if let Some(res) = check_permissions(&model, &org_id, &user_id).await {
@@ -509,8 +508,6 @@ pub async fn get_job_result(
 
         if let Some(msg) = model.error_message {
             MetaHttpResponse::internal_error(format!("job_id: {job_id} error: {msg}",))
-        } else if model.status == 1 && model.partition_num != Some(1) {
-            get_partition_result(&model, from, size).await
         } else if model.result_path.is_none() || model.cluster.is_none() {
             MetaHttpResponse::not_found(format!(
                 "[Job_Id: {job_id}] don't have result_path or cluster"
@@ -699,56 +696,15 @@ async fn cancel_job_inner(org_id: &str, job_id: &str, user_id: &str) -> Response
     }
 
     // 2. use job_id to make search_job cancel
-    let status = cancel_job_by_job_id(job_id).await;
-    if let Err(e) = status {
+    if let Err(e) = cancel_job_by_job_id(job_id).await {
         return MetaHttpResponse::bad_request(e);
     }
 
-    // 3. use job_id to make background_partition_job cancel
-    let status = status.unwrap();
-    if status == 1
-        && let Err(e) = cancel_partition_job(job_id).await
-    {
-        return MetaHttpResponse::bad_request(e);
-    }
-
-    // 4. use cancel query function to cancel the query
+    // 3. use cancel query function to cancel the query
     match cancel_in_cluster(org_id, &job.trace_id).await {
         Ok(status) => Json(vec![status]).into_response(),
         Err(e) => MetaHttpResponse::bad_request(e),
     }
-}
-
-#[cfg(feature = "enterprise")]
-async fn get_partition_result(job: &JobModel, from: i64, size: i64) -> Response {
-    let req: Result<Request, serde_json::Error> = json::from_str(&job.payload);
-    if let Err(e) = req {
-        return MetaHttpResponse::internal_error(e);
-    }
-    let req = req.unwrap();
-    let limit = if req.query.size > 0 {
-        req.query.size
-    } else {
-        config::get_config().limit.query_default_limit
-    };
-    let offset = req.query.from;
-    let partition_jobs = get_partition_jobs(&job.id).await;
-    if let Err(e) = partition_jobs {
-        return MetaHttpResponse::internal_error(e);
-    }
-    let partition_jobs = partition_jobs.unwrap();
-    let response = merge_response(partition_jobs, limit, offset).await;
-    if let Err(e) = response {
-        return MetaHttpResponse::internal_error(e);
-    }
-    let response = response.unwrap();
-    apply_pagination(response, from, size)
-}
-#[cfg(feature = "enterprise")]
-fn apply_pagination(response: SearchResponse, from: i64, size: i64) -> Response {
-    let mut res = response;
-    res.pagination(from, size);
-    Json(res).into_response()
 }
 
 // The route's `type` query param is caller-controlled, so gate on the type the job was submitted

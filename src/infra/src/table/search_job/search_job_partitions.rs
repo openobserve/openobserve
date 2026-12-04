@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use sea_orm::{
-    ColumnTrait, EntityTrait, Order, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    ColumnTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
     prelude::Expr,
     sea_query::{LockType, SimpleExpr},
 };
@@ -24,10 +24,7 @@ use super::{
     super::entity::search_job_partitions::*,
     common::{OperatorType, Value},
 };
-use crate::{
-    db::{get_orm_client_ro, get_orm_client_rw},
-    errors, orm_err,
-};
+use crate::{db::get_orm_client_rw, errors, orm_err};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum PartitionJobOperator {
@@ -173,22 +170,6 @@ pub async fn submit_partitions(job_id: &str, jobs: Vec<Model>) -> Result<(), err
     }
 
     Ok(())
-}
-
-pub async fn get_partition_jobs(job_id: &str) -> Result<Vec<Model>, errors::Error> {
-    let client = get_orm_client_ro().await;
-
-    // sql: select * from search_job_partitions where job_id = job_id
-    let res = Entity::find()
-        .filter(Column::JobId.eq(job_id))
-        .order_by(Column::PartitionId, Order::Asc)
-        .all(client)
-        .await;
-
-    match res {
-        Ok(jobs) => Ok(jobs),
-        Err(e) => orm_err!(format!("get_partition_jobs_by_job_id failed: {}", e)),
-    }
 }
 
 pub async fn set(operator: SetOperator) -> Result<(), errors::Error> {

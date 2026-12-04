@@ -4297,7 +4297,9 @@
       "body": "Abbiamo inviato un codice di 6 cifre a {email}. Inseriscilo per confermare la tua email e completare la registrazione.",
       "footnote": "Nessuna email? Controlla la cartella spam o invia un nuovo codice.",
       "successTitle": "Email confermata",
-      "successBody": "Continua e accedi ancora una volta per completare la registrazione."
+      "successBody": "Continua e accedi ancora una volta per completare la registrazione.",
+      "pausedTitle": "Non siamo riusciti a inviare il tuo codice",
+      "pausedBody": "Non siamo riusciti a inviare via email un codice di registrazione a {email} in questo momento. Accedi di nuovo tra qualche minuto per riceverne uno."
     },
     "openObserveLogoAlt": "Logo OpenObserve",
     "getStartedBannerMessage": "Prova OpenObserve oggi per un'osservabilità più efficiente e performante.",
