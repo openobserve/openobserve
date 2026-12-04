@@ -105,16 +105,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span v-if="item.action === 'more' || item.action === 'retry'" class="shrink-0">{{
             item.label
           }}</span>
-          <OTruncatedText v-else :class="['min-w-0 flex-1', item.code ? 'font-mono' : '']">{{
-            item.label
-          }}</OTruncatedText>
+          <OTruncatedText
+            v-else
+            :class="['min-w-0 flex-1', item.code ? 'font-mono' : '']"
+            data-test="assistant-mention-label"
+          >
+            <template v-for="(part, n) in labelParts(item)" :key="n">
+              <mark v-if="part.hit" :class="MATCH_CLASS">{{ part.text }}</mark>
+              <template v-else>{{ part.text }}</template>
+            </template>
+          </OTruncatedText>
           <OTruncatedText
             v-if="item.secondary && !item.agent"
             :class="[
               'text-xs',
-              item.action ? 'min-w-0 flex-1 text-end' : 'shrink-0',
+              item.action ? 'min-w-0 flex-1 text-end' : 'max-w-1/2 shrink-0',
               item.id === activeOptionId ? '' : 'text-text-secondary',
             ]"
+            data-test="assistant-mention-secondary"
             >{{ item.secondary }}</OTruncatedText
           >
           <OTooltip v-if="item.disabled && item.secondary" :content="item.secondary" side="right" />
@@ -180,6 +188,8 @@ export const MENTION_SEARCH_LIMIT = 8;
 
 export const MAX_MENTION_TERM = 100;
 
+const MATCH_CLASS = "text-text-heading bg-transparent font-semibold";
+
 const STREAM_TYPES = ["logs", "metrics", "traces"] as const;
 </script>
 
@@ -190,6 +200,7 @@ import { computed, nextTick, reactive, ref, watch } from "vue";
 import { agentGlyph, chipGlyph } from "@/components/ai-assistant/common/glyphs";
 import { sharedAgentPolicy } from "@/components/ai-assistant/agents/agentClause";
 import { announceComposer } from "@/components/ai-assistant/composer/composerUi";
+import { highlightParts, type TextPart } from "@/components/ai-assistant/history/chatSearch";
 import {
   readRecentMentions,
   shortLabelFor,
@@ -297,8 +308,10 @@ const terms = computed(() =>
     .split(/[\s_.-]+/)
     .filter(Boolean),
 );
+// A stream's type is part of its name; a dashboard's folder or an alert's stream beside a name never matches.
 const matches = (option: MentionOption) => {
-  const hay = `${option.label} ${option.secondary ?? ""}`.toLowerCase();
+  const hay =
+    `${option.label} ${option.kind === "stream" ? (option.secondary ?? "") : ""}`.toLowerCase();
   return terms.value.every((term) => hay.includes(term));
 };
 
@@ -325,8 +338,18 @@ const dashboardOptions = computed<MentionOption[]>(() =>
   listOf(dashboards.data.value).flatMap((row) => {
     const id = stringOf(row.dashboard_id ?? row.dashboardId);
     const title = stringOf(row.title) ?? id;
+    const folder = stringOf(row.folderName ?? row.folder_name);
     return id && title
-      ? [option("panel", id, raw(title), undefined, { id, type: "dashboard" }, stringOf(row.title))]
+      ? [
+          option(
+            "panel",
+            id,
+            raw(title),
+            folder ? raw(folder) : undefined,
+            { id, type: "dashboard" },
+            stringOf(row.title),
+          ),
+        ]
       : [];
   }),
 );
@@ -335,8 +358,18 @@ const alertOptions = computed<MentionOption[]>(() =>
   listOf(alerts.data.value).flatMap((row) => {
     const id = stringOf(row.alert_id ?? row.id);
     const name = stringOf(row.name) ?? id;
+    const stream = stringOf(row.stream_name);
     return id && name
-      ? [option("alert", id, raw(name), undefined, { id }, stringOf(row.name))]
+      ? [
+          option(
+            "alert",
+            id,
+            raw(name),
+            stream ? raw(stream) : undefined,
+            { id },
+            stringOf(row.name),
+          ),
+        ]
       : [];
   }),
 );
@@ -371,7 +404,7 @@ const recentOptions = computed<MentionOption[]>(() => {
       label: chip.label,
       ...(chip.secondary && { secondary: chip.secondary }),
       chip,
-      code: monoKind(chip.kind),
+      code: chip.kind === "stream",
     }));
 });
 
@@ -592,12 +625,8 @@ function option(
     label,
     ...(secondary && { secondary }),
     chip,
-    code: monoKind(kind),
+    code: kind === "stream",
   };
-}
-
-function monoKind(kind: ChipKind): boolean {
-  return kind === "stream" || kind === "alert";
 }
 
 function stateOf(
@@ -657,6 +686,15 @@ function rowGlyph(item: MentionOption): IconName | undefined {
   if (item.glyph) return item.glyph;
   if (item.action || item.disabled) return undefined;
   return chipGlyph[item.kind];
+}
+
+// Longest term first, so a shorter term never splits a longer one's match; Show all, Retry and No access name nothing.
+function labelParts(item: MentionOption): TextPart[] {
+  let parts: TextPart[] = [{ text: String(item.label), hit: false }];
+  if (!item.chip && !item.agent) return parts;
+  for (const term of [...terms.value].sort((a, b) => b.length - a.length))
+    parts = parts.flatMap((part) => (part.hit ? [part] : highlightParts(part.text, term)));
+  return parts;
 }
 
 // A disabled row's reason is in its tooltip, so the name carries it for screen readers too.

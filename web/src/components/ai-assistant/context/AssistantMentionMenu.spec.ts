@@ -416,6 +416,45 @@ describe("AssistantMentionMenu", () => {
     expect(groups.some((g) => g.className.includes("border-t"))).toBe(false);
   });
 
+  it("sets only stream names in the mono face, with a dashboard's folder and an alert's stream beside them", async () => {
+    const { wrapper, options } = await open("che");
+    queryClient.setQueryData(alertKeys.list(ORG, "", undefined, undefined), [
+      { alert_id: "a1", name: "checkout-latency", stream_name: "payments", stream_type: "logs" },
+      { alert_id: "a2", name: "checkout-composite" },
+    ]);
+    await flushPromises();
+    const rows = (kind: string) => options().filter((row) => row.dataset.kind === kind);
+    const label = (row: HTMLElement) =>
+      row.querySelector('[data-test="assistant-mention-label"]')!.className;
+    const beside = (row: HTMLElement) =>
+      row.querySelector('[data-test="assistant-mention-secondary"]')?.textContent?.trim() ?? null;
+    expect(rows("stream").map(label)).toEqual([expect.stringContaining("font-mono")]);
+    expect([...rows("panel"), ...rows("alert")].map(label)).toEqual([
+      expect.not.stringContaining("font-mono"),
+      expect.not.stringContaining("font-mono"),
+      expect.not.stringContaining("font-mono"),
+    ]);
+    expect(rows("panel").map(beside)).toEqual(["default"]);
+    expect(rows("alert").map(beside)).toEqual(["payments", null]);
+    await wrapper.setProps({ query: "payments" });
+    expect(rows("alert")).toEqual([]);
+  });
+
+  it("bolds each typed word where a label holds it", async () => {
+    const { wrapper, options } = await open("lat check");
+    const [alert] = options();
+    expect(alert.dataset.kind).toBe("alert");
+    expect([...alert.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual([
+      "check",
+      "lat",
+    ]);
+    expect(alert.querySelector('[data-test="assistant-mention-label"]')?.textContent?.trim()).toBe(
+      "checkout-latency",
+    );
+    await wrapper.setProps({ query: "" });
+    expect(document.body.querySelector('[data-test="assistant-mention-panel"] mark')).toBeNull();
+  });
+
   it("filters across groups, a query showing more per group, with Show all (CT-05 AC 2)", async () => {
     const first = await open("che");
     const { options } = first;
