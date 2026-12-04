@@ -35791,6 +35791,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP, AutoResolve'u bir küme veya kod barındırıcısı gibi bir sisteme bağlayan araç kümesidir; böylece onu okuyabilir ve değişiklik yapabilir.",
       "docs": "Araç kümeleri nasıl çalışır",
+      "addToolset": "Araç seti ekle",
       "chooseOne": "En az bir MCP seçin.",
       "upTo": "En fazla {mcps}",
       "noneYouCanUse": "Kullanabileceğiniz MCP yok. Erişim için IAM › Roller bölümünden bir yöneticiye başvurun.",

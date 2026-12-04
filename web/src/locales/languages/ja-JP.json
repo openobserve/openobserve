@@ -35791,6 +35791,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP は、AutoResolve をクラスターやコードホストなどのシステムに接続するツールセットで、そのシステムを読み取ったり変更したりできます。",
       "docs": "ツールセットの仕組み",
+      "addToolset": "ツールセットを追加",
       "chooseOne": "MCP を少なくとも 1 つ選択してください。",
       "upTo": "最大 {mcps}",
       "noneYouCanUse": "使用できる MCP がありません。管理者に IAM › ロール でのアクセスを依頼してください。",

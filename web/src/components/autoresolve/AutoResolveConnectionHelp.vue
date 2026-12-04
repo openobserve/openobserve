@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="text-text-link font-semibold hover:underline"
         :data-test="`${testPrefix}-connections-add-toolset`"
       >
-        {{ t("assistant.composer.connectors.add") }}
+        {{ t("autoresolve.connectionPicker.addToolset") }}
       </a>
       <a
         :href="AI_TOOLSETS_DOCS_URL"

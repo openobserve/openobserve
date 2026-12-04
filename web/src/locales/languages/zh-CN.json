@@ -35791,6 +35791,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP 是一组工具集，用于将 AutoResolve 连接到系统（例如集群或代码托管平台），以便它能够读取系统并进行更改。",
       "docs": "工具集的工作原理",
+      "addToolset": "添加工具集",
       "chooseOne": "请至少选择一个 MCP。",
       "upTo": "最多 {mcps}",
       "noneYouCanUse": "没有你可以使用的 MCP。请在 IAM › 角色 中向管理员申请访问权限。",

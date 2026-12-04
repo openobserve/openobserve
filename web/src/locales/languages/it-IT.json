@@ -35791,6 +35791,7 @@
     "connectionPicker": {
       "whatIsMcp": "Un MCP è un set di strumenti che collega AutoResolve a un sistema, come un cluster o un host di codice, così che possa leggerlo e apportare modifiche.",
       "docs": "Come funzionano i set di strumenti",
+      "addToolset": "Aggiungi un toolset",
       "chooseOne": "Scegli almeno un MCP.",
       "upTo": "Fino a {mcps}",
       "noneYouCanUse": "Nessun MCP utilizzabile. Chiedi a un amministratore l'accesso in IAM › Ruoli.",

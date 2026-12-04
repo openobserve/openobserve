@@ -35791,6 +35791,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP là một bộ công cụ kết nối AutoResolve với một hệ thống, chẳng hạn như cụm hoặc dịch vụ lưu trữ mã nguồn, để nó có thể đọc và thực hiện thay đổi.",
       "docs": "Cách bộ công cụ hoạt động",
+      "addToolset": "Thêm bộ công cụ",
       "chooseOne": "Chọn ít nhất một MCP.",
       "upTo": "Tối đa {mcps}",
       "noneYouCanUse": "Không có MCP nào bạn có thể dùng. Hãy yêu cầu quản trị viên cấp quyền trong IAM › Vai trò.",
