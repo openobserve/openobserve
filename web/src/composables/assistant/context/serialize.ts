@@ -160,14 +160,18 @@ export function wireContextOf(
     if (!removed.has(field) && isPresent(value)) out[field] = value;
   }
   delete out.organization_identifier;
-  out.org_id = opts.org || page?.org_id || page?.organization_identifier || "";
+  const pageOrg = page?.org_id || page?.organization_identifier;
+  out.org_id = opts.org || pageOrg || "";
+  if (pageOrg && pageOrg !== out.org_id) delete out.dashboardFolderId;
   out.currentPage = page?.routeName || page?.currentPage || "";
   const window = opts.window ?? timeWindowOf(page, composer.timeOverride, now);
   // A page with no range sends none, so the agent picks the window from the question.
   if (window.source !== "default") out.timeRange = wireTimeRange(window);
   out.request_timestamp = Math.round(now * 1000);
   delete out.user_timezone;
+  const pageDashboard = out.dashboardId;
   applyMentions(out, composer.chips);
+  if (out.dashboardId !== pageDashboard) delete out.dashboardFolderId;
   if (!Array.isArray(out.selectedStreams)) delete out.streamType;
   if (!out.org_id) delete out.org_id;
   if (!out.currentPage) delete out.currentPage;

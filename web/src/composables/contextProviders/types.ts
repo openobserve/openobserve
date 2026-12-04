@@ -110,6 +110,7 @@ export interface PageContext {
   currentVRLQuery?: string;
   currentQuery?: string;
   dashboardId?: string;
+  dashboardFolderId?: string;
   panelId?: string;
   alertId?: string;
   pipelineId?: string;

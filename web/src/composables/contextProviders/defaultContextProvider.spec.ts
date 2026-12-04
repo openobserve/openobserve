@@ -75,4 +75,16 @@ describe("createDefaultContextProvider", () => {
     expect(context.organization_identifier).toBe("");
     expect(context.request_timestamp).toBe(1_700_000_000_000_000);
   });
+
+  it.each([
+    ["dashboards", "folder-123", "folder-123"],
+    ["dashboards", "__favorites__", undefined],
+    ["dashboards", "__public_links__", undefined],
+    ["alertList", "folder-123", undefined],
+  ])("reads the dashboard folder from %s with %s", async (name, folder, expected) => {
+    const router = { currentRoute: { value: { name, query: { folder } } } };
+
+    const context = await createDefaultContextProvider(router, {}).getContext();
+    expect(context.dashboardFolderId).toBe(expected);
+  });
 });
