@@ -38547,7 +38547,8 @@
       "dataAge": "{age} 전 데이터",
       "rerun": "다시 실행",
       "stoppedAfter": "{n}단계 후 중지됨, 미완료 | {n}단계 후 중지됨, 미완료",
-      "stoppedIncomplete": "중지됨, 미완료"
+      "stoppedIncomplete": "중지됨, 미완료",
+      "stoppedElsewhere": "다른 세션에서 중지됨"
     },
     "voice": {
       "allowTitle": "마이크 허용",

@@ -38547,7 +38547,8 @@
       "dataAge": "Datos de hace {age}",
       "rerun": "Volver a ejecutar",
       "stoppedAfter": "Detenido tras {n} paso, incompleto | Detenido tras {n} pasos, incompleto",
-      "stoppedIncomplete": "Detenido, incompleto"
+      "stoppedIncomplete": "Detenido, incompleto",
+      "stoppedElsewhere": "Detenido desde otra sesión"
     },
     "voice": {
       "allowTitle": "Permitir el micrófono",

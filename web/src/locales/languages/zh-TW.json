@@ -38542,7 +38542,8 @@
       "dataAge": "資料來自 {age} 前",
       "rerun": "重新執行",
       "stoppedAfter": "已於 {n} 個步驟後停止，不完整 | 已於 {n} 個步驟後停止，不完整",
-      "stoppedIncomplete": "已停止，不完整"
+      "stoppedIncomplete": "已停止，不完整",
+      "stoppedElsewhere": "已從另一個工作階段停止"
     },
     "voice": {
       "allowTitle": "允許使用麥克風",

@@ -38550,7 +38550,8 @@
       "dataAge": "Data from {age} ago",
       "rerun": "Re-run",
       "stoppedAfter": "Stopped after {n} step, incomplete | Stopped after {n} steps, incomplete",
-      "stoppedIncomplete": "Stopped, incomplete"
+      "stoppedIncomplete": "Stopped, incomplete",
+      "stoppedElsewhere": "Stopped from another session"
     },
     "voice": {
       "allowTitle": "Allow the microphone",

@@ -38547,7 +38547,8 @@
       "dataAge": "Données datant de {age}",
       "rerun": "Relancer",
       "stoppedAfter": "Arrêté après {n} étape, incomplet | Arrêté après {n} étapes, incomplet",
-      "stoppedIncomplete": "Arrêté, incomplet"
+      "stoppedIncomplete": "Arrêté, incomplet",
+      "stoppedElsewhere": "Arrêté depuis une autre session"
     },
     "voice": {
       "allowTitle": "Autoriser le microphone",

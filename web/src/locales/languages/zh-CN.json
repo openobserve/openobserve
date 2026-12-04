@@ -38547,7 +38547,8 @@
       "dataAge": "{age}前的数据",
       "rerun": "重新运行",
       "stoppedAfter": "在第 {n} 步后停止，内容不完整 | 在第 {n} 步后停止，内容不完整",
-      "stoppedIncomplete": "已停止，内容不完整"
+      "stoppedIncomplete": "已停止，内容不完整",
+      "stoppedElsewhere": "已从另一个会话停止"
     },
     "voice": {
       "allowTitle": "允许使用麦克风",

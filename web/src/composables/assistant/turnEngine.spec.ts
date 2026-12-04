@@ -1008,16 +1008,18 @@ describe("turnEngine: stop (HT-04)", () => {
     expect(h.save).toHaveBeenCalledWith(h.current.sid);
   });
 
-  it("fails a cancelled frame this tab did not cause (HT-04 edge)", async () => {
+  it("stops, never fails, on a cancelled frame another session caused (#3955)", async () => {
     const h = setup();
     h.type("why?");
     const run = h.store.send(h.current.sid);
     await settle();
-    h.feed({ type: "message_delta", content: "x" }, { type: "cancelled" });
-    await expect(run).resolves.toMatchObject({
-      state: "failed",
-      error: { code: "cancelled_elsewhere" },
-    });
+    h.feed({ type: "message_delta", content: "x" }, { type: "cancelled", by: "user" });
+    await expect(run).resolves.toMatchObject({ state: "stopped", elsewhere: true });
+    const outcome = h
+      .session()
+      .messages.flatMap((message) => message.contentBlocks ?? [])
+      .find((block) => block.type === "turn_outcome")?.outcome;
+    expect(outcome).toMatchObject({ kind: "stopped", elsewhere: true });
   });
 });
 

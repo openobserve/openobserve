@@ -92,6 +92,8 @@ export interface TurnOutcomeRecord {
   kind: "failed" | "stopped" | "doneNotSaved" | "expired" | "restored" | "cancelledElsewhere";
   code?: string;
   steps?: number;
+  /** A stop another tab or login of this user made, not this tab's own Stop. */
+  elsewhere?: boolean;
   cancelUnconfirmed?: boolean;
   action?: string;
   retryable?: boolean;

@@ -38547,7 +38547,8 @@
       "dataAge": "Dados de há {age}",
       "rerun": "Executar novamente",
       "stoppedAfter": "Parado após {n} passo, incompleto | Parado após {n} passos, incompleto",
-      "stoppedIncomplete": "Parado, incompleto"
+      "stoppedIncomplete": "Parado, incompleto",
+      "stoppedElsewhere": "Parado noutra sessão"
     },
     "voice": {
       "allowTitle": "Permitir o microfone",

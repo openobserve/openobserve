@@ -38547,7 +38547,8 @@
       "dataAge": "{age}前のデータ",
       "rerun": "再実行",
       "stoppedAfter": "{n} ステップで停止、不完全 | {n} ステップで停止、不完全",
-      "stoppedIncomplete": "停止、不完全"
+      "stoppedIncomplete": "停止、不完全",
+      "stoppedElsewhere": "別のセッションで停止"
     },
     "voice": {
       "allowTitle": "マイクを許可",

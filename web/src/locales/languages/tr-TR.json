@@ -38547,7 +38547,8 @@
       "dataAge": "{age} önceki veri",
       "rerun": "Yeniden çalıştır",
       "stoppedAfter": "{n} adımdan sonra durduruldu, tamamlanmadı | {n} adımdan sonra durduruldu, tamamlanmadı",
-      "stoppedIncomplete": "Durduruldu, tamamlanmadı"
+      "stoppedIncomplete": "Durduruldu, tamamlanmadı",
+      "stoppedElsewhere": "Başka bir oturumdan durduruldu"
     },
     "voice": {
       "allowTitle": "Mikrofona izin ver",

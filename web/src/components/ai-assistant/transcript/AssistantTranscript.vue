@@ -165,6 +165,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :retry-snapshot-available="turn.isLast && canRetry"
                   :at="outcome.record.at"
                   :partial="turn.partial"
+                  :elsewhere="outcome.record.elsewhere"
                   :cancel-unconfirmed="outcome.record.cancelUnconfirmed"
                   :org="session?.org ?? ''"
                   :sid="sid ?? undefined"

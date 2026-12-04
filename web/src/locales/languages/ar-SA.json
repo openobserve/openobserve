@@ -38547,7 +38547,8 @@
       "dataAge": "بيانات منذ {age}",
       "rerun": "إعادة التشغيل",
       "stoppedAfter": "توقف بعد {n} خطوة، غير مكتمل | توقف بعد {n} خطوات، غير مكتمل",
-      "stoppedIncomplete": "متوقف، غير مكتمل"
+      "stoppedIncomplete": "متوقف، غير مكتمل",
+      "stoppedElsewhere": "أُوقف من جلسة أخرى"
     },
     "voice": {
       "allowTitle": "السماح بالميكروفون",

@@ -38547,7 +38547,8 @@
       "dataAge": "Dane sprzed {age}",
       "rerun": "Uruchom ponownie",
       "stoppedAfter": "Zatrzymano po {n} kroku, niekompletne | Zatrzymano po {n} krokach, niekompletne",
-      "stoppedIncomplete": "Zatrzymano, niekompletne"
+      "stoppedIncomplete": "Zatrzymano, niekompletne",
+      "stoppedElsewhere": "Zatrzymano w innej sesji"
     },
     "voice": {
       "allowTitle": "Zezwól na mikrofon",

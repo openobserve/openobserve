@@ -298,6 +298,8 @@ export interface AssistantTurnOutcomeProps {
   at?: number;
   /** Answer text is visible above, so "Findings so far are kept above." is true; steps render only from WP-08. */
   partial?: boolean;
+  /** A stop another tab or login made; it reads as a stop, worded for either. */
+  elsewhere?: boolean;
   cancelUnconfirmed?: boolean;
   /** The values titles name: the org of `credits_exhausted`, the elapsed of `stream_dropped`. */
   org?: string;
@@ -524,6 +526,7 @@ const props = withDefaults(defineProps<AssistantTurnOutcomeProps>(), {
   readonly: false,
   at: undefined,
   partial: false,
+  elsewhere: false,
   cancelUnconfirmed: false,
   org: "",
   elapsedMs: undefined,
@@ -600,6 +603,7 @@ const askKind = computed<AskAdminKind>(() => ROLE_SPLIT_KINDS[code.value ?? ""] 
 const title = computed<I18nText>(() => {
   switch (props.kind) {
     case "stopped":
+      if (props.elsewhere) return t("assistant.turn.stoppedElsewhere");
       return props.steps > 0
         ? t("assistant.turn.stoppedAfter", { n: props.steps }, props.steps)
         : t("assistant.turn.stoppedIncomplete");

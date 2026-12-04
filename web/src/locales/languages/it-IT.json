@@ -38547,7 +38547,8 @@
       "dataAge": "Dati di {age} fa",
       "rerun": "Riesegui",
       "stoppedAfter": "Interrotto dopo {n} passo, incompleto | Interrotto dopo {n} passi, incompleto",
-      "stoppedIncomplete": "Interrotto, incompleto"
+      "stoppedIncomplete": "Interrotto, incompleto",
+      "stoppedElsewhere": "Interrotto da un'altra sessione"
     },
     "voice": {
       "allowTitle": "Consenti il microfono",

@@ -428,6 +428,21 @@ describe("AssistantTranscript", () => {
     );
   });
 
+  it("says a stop another session made as a stop, with the local Stop's Continue (#3955)", () => {
+    const stopped = reply("so far", [
+      { type: "turn_outcome", outcome: { kind: "stopped", steps: 1, elsewhere: true } },
+    ]);
+    const { wrapper } = mountLive(
+      liveSession([prompt("q", "t1"), stopped], { state: "stopped", steps: 1, partial: true }),
+    );
+    const outcome = wrapper.get('[data-test="assistant-turn-outcome"]');
+    expect(outcome.attributes("data-kind")).toBe("stopped");
+    expect(wrapper.get('[data-test="assistant-turn-outcome-title"]').text()).toBe(
+      "Stopped from another session",
+    );
+    expect(outcome.find('[data-test="assistant-turn-outcome-action"]').text()).toBe("Continue");
+  });
+
   it("counts the steps of a reloaded stopped answer, as the live one did (TA1-02)", () => {
     const reloaded: ChatMessage = {
       role: "assistant",
