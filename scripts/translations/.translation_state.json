@@ -7962,6 +7962,16 @@
         "resumedCount": "079cc9cff766f7b6",
         "youAt": "b941fe09dcdd3071"
       },
+      "refusal": {
+        "expired": "f497ee609c198708",
+        "forbidden": "f4e61650cc82ecf7",
+        "grantRevoked": "e92ec3c87d3a4862",
+        "notAttempted": "afa9560aac5a3d69",
+        "notConfigured": "a956cc9825577863",
+        "replayed": "ee0e7afc2496619d",
+        "unknown": "29c6b17159d17b12",
+        "unverified": "358654a68af0ade3"
+      },
       "reply": "c253f451bdd56431",
       "result": {
         "approved": "d542d483e20860fc",
@@ -8622,6 +8632,11 @@
         "hint": "85c3bd5a9c62a30b",
         "title": "18ccebd13566864a"
       },
+      "caller_invalid": {
+        "action": "b88c04540a7c2a51",
+        "body": "61b5793bddc2a60d",
+        "title": "b0afe3c2edfd6726"
+      },
       "cancelled_elsewhere": {
         "title": "8d2d497774588b52"
       },
@@ -8744,6 +8759,9 @@
       "run_limit_org": {
         "action": "942087cc2d41e013",
         "title": "355a6a89d6cb557c"
+      },
+      "service_account": {
+        "title": "9960c74faa2ea51c"
       },
       "session_expired": {
         "action": "bfd402b2f6f38125",
@@ -23035,7 +23053,7 @@
     "ssoSignUpCode": {
       "body": "2b6194c55dc68351",
       "footnote": "5c7c500462fb0402",
-      "successBody": "c32c2a430dbd963a",
+      "successBody": "33519cc294fbce5b",
       "successTitle": "236e5075bef049ab",
       "title": "0d1fe19967e25e33"
     },

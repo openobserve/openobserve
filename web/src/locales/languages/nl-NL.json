@@ -4296,7 +4296,7 @@
       "body": "We hebben een 6-cijferige code naar {email} gestuurd. Voer die in om je e-mail te bevestigen en de registratie af te ronden.",
       "footnote": "Geen e-mail? Controleer je spammap of stuur een nieuwe code.",
       "successTitle": "E-mail bevestigd",
-      "successBody": "Ga verder om de registratie af te ronden."
+      "successBody": "Ga verder en log nog één keer in om je registratie te voltooien."
     },
     "openObserveLogoAlt": "OpenObserve-logo",
     "getStartedBannerMessage": "Probeer OpenObserve vandaag nog voor efficiëntere en performantere observability.",
@@ -36355,6 +36355,16 @@
       "noDecision": "Er is geen antwoord geregistreerd voor dit verzoek",
       "nothingSelected": "Niets geselecteerd",
       "open": "Openen",
+      "refusal": {
+        "expired": "Deze goedkeuring is verlopen voordat deze OpenObserve bereikte. Vraag opnieuw om een nieuwe kaart.",
+        "forbidden": "Je rol kan deze wijziging niet doorvoeren. Vraag een beheerder om toegang.",
+        "grantRevoked": "Deze goedkeuring is niet meer geldig, dus er is niets gewijzigd.",
+        "notAttempted": "Niet uitgevoerd: de tijd voor de goedgekeurde batch is verstreken. Vraag opnieuw voor de rest.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "Deze wijziging is mogelijk al doorgevoerd; controleer dit voordat je opnieuw vraagt.",
+        "unknown": "Deze wijziging kon niet worden doorgevoerd.",
+        "unverified": "OpenObserve kon je goedkeuring niet verifiëren, dus er is niets gewijzigd."
+      },
       "reason": {
         "conflict": "Het bestaat al of verkeert al in die status",
         "forbidden": "geen toestemming",
@@ -37134,6 +37144,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Vraag een beheerder"
       },
       "session_expired": {
         "action": "Inloggen",

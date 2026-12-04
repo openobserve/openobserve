@@ -4296,7 +4296,7 @@
       "body": "我们已向 {email} 发送 6 位验证码。输入验证码以确认邮箱并完成注册。",
       "footnote": "未收到邮件？请检查垃圾邮件文件夹，或发送新验证码。",
       "successTitle": "邮箱已确认",
-      "successBody": "继续以完成注册。"
+      "successBody": "继续并再次登录以完成注册。"
     },
     "openObserveLogoAlt": "OpenObserve 徽标",
     "getStartedBannerMessage": "立即试用 OpenObserve，获得更高效、更高性能的可观测性。",
@@ -36355,6 +36355,16 @@
       "noDecision": "此请求未记录任何答复",
       "nothingSelected": "未选择任何内容",
       "open": "打开",
+      "refusal": {
+        "expired": "此审批在到达 OpenObserve 之前已过期。请再次请求一张新的审批卡。",
+        "forbidden": "你的角色无权进行此更改。请联系管理员获取权限。",
+        "grantRevoked": "此审批已失效，因此未做任何更改。",
+        "notAttempted": "未尝试执行：已批准的批次超时。请再次请求剩余部分。",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "此更改可能已经完成；请先检查再重新请求。",
+        "unknown": "无法进行此更改。",
+        "unverified": "OpenObserve 无法验证你的审批，因此未做任何更改。"
+      },
       "reason": {
         "conflict": "已存在或已处于该状态",
         "forbidden": "没有权限",
@@ -37134,6 +37144,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "联系管理员"
       },
       "session_expired": {
         "action": "登录",

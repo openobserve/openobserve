@@ -4296,7 +4296,7 @@
       "body": "{email} に6桁のコードを送信しました。コードを入力してメールアドレスを確認し、サインアップを完了してください。",
       "footnote": "メールが届かない場合は、迷惑メールフォルダーを確認するか、新しいコードを送信してください。",
       "successTitle": "メールアドレスを確認しました",
-      "successBody": "続行してサインアップを完了してください。"
+      "successBody": "続行して、もう一度サインインするとサインアップが完了します。"
     },
     "openObserveLogoAlt": "OpenObserveロゴ",
     "getStartedBannerMessage": "より効率的で高性能な可観測性を実現するには、今すぐOpenObserveをお試しください。",
@@ -36355,6 +36355,16 @@
       "noDecision": "このリクエストへの回答は記録されていません",
       "nothingSelected": "何も選択されていません",
       "open": "未処理",
+      "refusal": {
+        "expired": "この承認は OpenObserve に届く前に期限切れになりました。新しいカードを再度リクエストしてください。",
+        "forbidden": "お使いのロールではこの変更を行えません。管理者にアクセス権をリクエストしてください。",
+        "grantRevoked": "この承認は無効になったため、変更は行われていません。",
+        "notAttempted": "未実行: 承認されたバッチは時間切れになりました。残りを再度リクエストしてください。",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "この変更はすでに行われている可能性があります。再度リクエストする前に確認してください。",
+        "unknown": "この変更を行えませんでした。",
+        "unverified": "OpenObserve が承認を検証できなかったため、変更は行われていません。"
+      },
       "reason": {
         "conflict": "すでに存在するか、すでにその状態です",
         "forbidden": "権限がありません",
@@ -37134,6 +37144,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "管理者に問い合わせる"
       },
       "session_expired": {
         "action": "サインイン",

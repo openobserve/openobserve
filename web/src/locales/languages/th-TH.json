@@ -4296,7 +4296,7 @@
       "body": "เราได้ส่งรหัส 6 หลักไปที่ {email} กรอกรหัสเพื่อยืนยันอีเมลและลงทะเบียนให้เสร็จสิ้น.",
       "footnote": "ไม่ได้รับอีเมล? ตรวจสอบโฟลเดอร์สแปม หรือส่งรหัสใหม่.",
       "successTitle": "ยืนยันอีเมลแล้ว",
-      "successBody": "ดำเนินการต่อเพื่อลงทะเบียนให้เสร็จสิ้น."
+      "successBody": "ดำเนินการต่อและลงชื่อเข้าใช้อีกครั้งเพื่อสมัครใช้งานให้เสร็จสิ้น"
     },
     "openObserveLogoAlt": "OpenObserve Logo",
     "getStartedBannerMessage": "Try OpenObserve today for more efficient and performant observability.",
@@ -36353,6 +36353,16 @@
       "noDecision": "ไม่มีการบันทึกคำตอบสำหรับคำขอนี้",
       "nothingSelected": "ยังไม่ได้เลือก",
       "open": "เปิดอยู่",
+      "refusal": {
+        "expired": "การอนุมัตินี้หมดอายุก่อนที่จะถึง OpenObserve โปรดขอการ์ดใหม่อีกครั้ง",
+        "forbidden": "บทบาทของคุณไม่สามารถทำการเปลี่ยนแปลงนี้ได้ โปรดขอสิทธิ์การเข้าถึงจากผู้ดูแลระบบ",
+        "grantRevoked": "การอนุมัตินี้ใช้ไม่ได้อีกต่อไป จึงไม่มีการเปลี่ยนแปลงใด ๆ",
+        "notAttempted": "ไม่ได้ดำเนินการ: ชุดที่อนุมัติหมดเวลาแล้ว โปรดขอส่วนที่เหลืออีกครั้ง",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "การเปลี่ยนแปลงนี้อาจดำเนินการไปแล้ว โปรดตรวจสอบก่อนขออีกครั้ง",
+        "unknown": "ไม่สามารถทำการเปลี่ยนแปลงนี้ได้",
+        "unverified": "OpenObserve ไม่สามารถยืนยันการอนุมัติของคุณได้ จึงไม่มีการเปลี่ยนแปลงใด ๆ"
+      },
       "reason": {
         "conflict": "มีอยู่แล้วหรืออยู่ในสถานะนั้นแล้ว",
         "forbidden": "ไม่มีสิทธิ์",
@@ -37132,6 +37142,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "สอบถามผู้ดูแลระบบ"
       },
       "session_expired": {
         "action": "ลงชื่อเข้าใช้",

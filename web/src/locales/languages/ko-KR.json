@@ -4296,7 +4296,7 @@
       "body": "{email}로 6자리 코드를 보냈습니다. 코드를 입력하여 이메일을 확인하고 가입을 완료하세요.",
       "footnote": "이메일이 없으신가요? 스팸 폴더를 확인하거나 새 코드를 보내세요.",
       "successTitle": "이메일이 확인되었습니다",
-      "successBody": "계속하여 가입을 완료하세요."
+      "successBody": "계속해서 다시 한 번 로그인하여 가입을 완료하세요."
     },
     "openObserveLogoAlt": "OpenObserve 로고",
     "getStartedBannerMessage": "더 효율적이고 성능이 뛰어난 옵저버빌리티를 위해 지금 OpenObserve를 사용해 보세요.",
@@ -36355,6 +36355,16 @@
       "noDecision": "이 요청에 대한 응답이 기록되지 않았습니다",
       "nothingSelected": "선택한 항목 없음",
       "open": "열기",
+      "refusal": {
+        "expired": "이 승인은 OpenObserve에 도달하기 전에 만료되었습니다. 새 카드를 다시 요청하세요.",
+        "forbidden": "현재 역할로는 이 변경을 수행할 수 없습니다. 관리자에게 액세스를 요청하세요.",
+        "grantRevoked": "이 승인은 더 이상 유효하지 않아 아무것도 변경되지 않았습니다.",
+        "notAttempted": "시도되지 않음: 승인된 배치의 시간이 초과되었습니다. 나머지를 다시 요청하세요.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "이 변경은 이미 수행되었을 수 있습니다. 다시 요청하기 전에 확인하세요.",
+        "unknown": "이 변경을 수행할 수 없습니다.",
+        "unverified": "OpenObserve가 승인을 확인할 수 없어 아무것도 변경되지 않았습니다."
+      },
       "reason": {
         "conflict": "이미 존재하거나 이미 해당 상태입니다",
         "forbidden": "권한 없음",
@@ -37134,6 +37144,14 @@
       },
       "resume_refused": {
         "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "관리자에게 요청"
       },
       "session_expired": {
         "action": "로그인",
