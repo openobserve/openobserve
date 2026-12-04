@@ -30,19 +30,17 @@ import {
   type AlertPrefillStreamCandidate,
   type AlertPrefillWarning,
 } from "@/ts/interfaces/alertPrefill";
-import { sanitizeAlertNamePart, periodMinutesFromRange, warn } from "../alertPrefill";
+import {
+  PANEL_TYPE_LABEL_KEYS,
+  sanitizeAlertNamePart,
+  periodMinutesFromRange,
+  warn,
+} from "../alertPrefill";
 import { formulaLeafRefs, isFormulaQuery, queryRefs } from "@/utils/dashboard/promql/formula";
 import { selectorMetricNames } from "@/utils/dashboard/exemplars/exemplarPlacement";
 
-/** Panel types whose shape has no meaningful row count to alert on. */
-const UNSUPPORTED_PANEL_TYPES = [
-  "markdown",
-  "html",
-  "geomap",
-  "sankey",
-  "node-graph",
-  "flame-graph",
-];
+/** Panel types whose shape has no meaningful row count to alert on: the ones the warning has a label for. */
+const UNSUPPORTED_PANEL_TYPES = Object.keys(PANEL_TYPE_LABEL_KEYS);
 
 /** The parts of a dashboard panel query the alert adapters read. */
 export interface PanelQueryShape {
