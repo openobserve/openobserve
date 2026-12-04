@@ -64,6 +64,8 @@ pub async fn search_partition_mode(
     let req_order_by = sql.order_by.first().map(|v| v.1).unwrap_or_default();
 
     let mut stream_req = req.clone();
+    // fold_page keeps only the last streaming aggs event, so earlier slices need not merge.
+    stream_req.query.streaming_keep_last_only = true;
     let default_limit = config::get_config().limit.query_default_limit;
     let row_cap = apply_partition_limit(&mut stream_req.query.size, sql.limit, default_limit);
 

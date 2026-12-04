@@ -256,6 +256,10 @@ pub struct Query {
     /// runs.
     #[serde(skip)]
     pub streaming_slice_only: bool,
+    /// Internal: the caller keeps only the last streaming aggs slice, so earlier ones run
+    /// slice-only.
+    #[serde(skip)]
+    pub streaming_keep_last_only: bool,
     /// Seconds; 0 uses the SQL `histogram()` interval, falling back to one from the time range.
     #[serde(default)]
     pub histogram_interval: i64,
@@ -287,6 +291,7 @@ impl Default for Query {
             streaming_output: false,
             streaming_id: None,
             streaming_slice_only: false,
+            streaming_keep_last_only: false,
             histogram_interval: 0,
             timezone: None,
             analyze_profile: false,
