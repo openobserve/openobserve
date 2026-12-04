@@ -63,9 +63,8 @@ in **both** repos automatically — no more hand-syncing two workflow files.
   - `process.env.ZO_EDITION !== 'enterprise'`
   - a reason like "Requires an ENT license"
   - a reason with other wording, or one that says only "cloud-only": that passes, as a
-    real cloud-only skip must. `Management/onboarding-form-validation.spec.js` calls its
-    ENT-run feature "cloud-only" and is caught only because it adds "absent in the OSS
-    build", so give a probe skip a reason that names the OSS build.
+    real cloud-only skip must. A reason that says "cloud-only" but also "absent in the
+    OSS build" is caught, so give a probe skip a reason that names the OSS build.
 
   A spec the tokenizer cannot read (an unbalanced bracket, or a regex literal holding a
   quote right after `}`) fails the guard with "could not scan" rather than passing.
