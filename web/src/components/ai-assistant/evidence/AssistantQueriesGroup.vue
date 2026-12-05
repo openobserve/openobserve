@@ -200,6 +200,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, defineAsyncComponent, inject, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import { useStore } from "vuex";
 
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
@@ -229,6 +230,7 @@ import type { ChatMessage } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { explorerOf, explorerTarget } from "@/utils/assistant/explorerRoutes";
 import { formatCount } from "@/utils/formatters";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 
 import AssistantQueryText from "./AssistantQueryText.vue";
 import AssistantStepRowHead, { type StepRow } from "./AssistantStepRowHead.vue";
@@ -266,15 +268,16 @@ const props = withDefaults(
 
 const { t } = useI18nTyped();
 const router = useRouter();
+const store = useStore();
 const evidence = props.readonly ? null : inject(assistantEvidenceHostKey, null);
 const walkthrough = props.inPane ? inject(assistantWalkthroughKey, null) : null;
 const root = ref<HTMLElement | null>(null);
 const open = ref(false);
 const expanded = ref<string[]>([]);
 
-// The page is registered only where its feature is offered (`useManagementRoutes`).
+// The page is registered only where its feature is offered (`useManagementRoutes`), and is admin only.
 const memoryPage = computed(() => {
-  if (props.readonly || !router?.hasRoute?.("aiMemory")) return null;
+  if (props.readonly || !isOrgAdmin(store?.state) || !router?.hasRoute?.("aiMemory")) return null;
   const org = props.turn?.org || evidence?.currentOrg() || undefined;
   return router.resolve({ name: "aiMemory", query: { org_identifier: org } });
 });

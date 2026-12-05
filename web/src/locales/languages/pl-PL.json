@@ -36250,44 +36250,8 @@
       "you": "Ty"
     },
     "activity": {
-      "actor": "Filtruj według osoby",
-      "approved": "Zatwierdzono",
-      "approvedBy": "Zatwierdzone przez {user}",
-      "columns": {
-        "action": "Akcja",
-        "actions": "Akcje",
-        "actor": "W imieniu",
-        "approval": "Zatwierdzone",
-        "result": "Wynik",
-        "target": "Cel",
-        "when": "Kiedy"
-      },
-      "done": "Gotowe",
-      "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "Poszerz zakres czasu lub wyczyść filtry, aby zobaczyć starsze działania.",
-      "failed": "Niepowodzenie: {cause}",
-      "failedPlain": "Niepowodzenie",
-      "loadFailed": "Nie udało się wczytać aktywności.",
       "next": "Dalej",
-      "noApproval": "Zatwierdzenie nie jest wymagane",
-      "openAudit": "Otwórz strumień audytu w Logach",
-      "openChat": "Otwórz czat",
-      "previous": "Wstecz",
-      "rangeLabel": "Zakres czasu",
-      "ranges": {
-        "day": "Ostatnie 24 godziny",
-        "month": "Ostatnie 30 dni",
-        "week": "Ostatnie 7 dni"
-      },
-      "search": "Szukaj aktywności",
-      "standing": "Stała zgoda",
-      "undo": "Cofnij",
-      "undoDone": "Cofnięto: {action}",
-      "undoMessage": "Cofnij „{action}” na {target} z zapisanej kopii. Wysłanych już powiadomień nie można cofnąć.",
-      "undoNamed": "Cofnij {action}",
-      "undoTitle": "Cofnąć tę czynność?",
-      "undoneState": "Cofnięto",
-      "unsupported": "Historia aktywności wymaga nowszej wersji serwera."
+      "previous": "Wstecz"
     },
     "announce": {
       "approval": "Oczekuje na Twoją zgodę: {title}.",
@@ -36475,7 +36439,7 @@
       "changedSince": "Zmieniono od czasu pytania",
       "recheckFailed": "Nie udało się sprawdzić zmian, więc nic nie zapisano",
       "more": "Więcej akcji",
-      "revokeFailed": "Nie udało się odwołać. Spróbuj ponownie w Ustawieniach.",
+      "revokeFailed": "Nie udało się odwołać. Spróbuj ponownie.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "tworzenie {entity}",
@@ -36497,11 +36461,11 @@
         "access": "Cześć, czy możesz przyznać mi dostęp do {product} w OpenObserve ({whereToGrant}, Czat) w organizacji {org}?",
         "consent": "Czy możesz włączyć płatne wykorzystanie AI dla {org}? Rozliczenia › Płatne wykorzystanie: {link}",
         "credits": "Czy możesz włączyć płatne wykorzystanie AI dla {org}? Rozliczenia › Płatne wykorzystanie: {link}",
-        "enable": "Could you turn {product} on for {org}? Settings › @:{'brand.autobot'} › Access: {link}",
-        "settings": "Could you change the {product} settings for {org} in Settings › @:{'brand.autobot'}?",
+        "enable": "Czy możesz włączyć {product} dla {org}?",
         "share_read": "Czy możesz przyznać mi dostęp do udostępniania czatów ({whereToGrant}, Udostępnianie czatów) w {org}?",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'} in Settings › @:{'brand.autobot'} › Permissions?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}? Settings › @:{'brand.autobot'} › Agents: {link}"
+        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "agent_access": "Czy możesz pozwolić mi używać {agent} w {product} dla {org}?",
+        "settings": "Czy możesz zmienić ustawienia {product} dla {org}?"
       },
       "messageLabel": "Wiadomość",
       "subject": {
@@ -36509,10 +36473,10 @@
         "consent": "Płatne wykorzystanie AI dla {org}",
         "credits": "Płatne wykorzystanie AI dla {org}",
         "enable": "Włącz {product} dla {org}",
-        "settings": "Ustawienia {product} dla {org}",
         "share_read": "Dostęp do udostępniania czatów dla {org}",
         "tool_policy": "Uprawnienia {product} dla {org}",
-        "agent_access": "Dostęp do {agent} dla {org}"
+        "agent_access": "Dostęp do {agent} dla {org}",
+        "settings": "{product} settings for {org}"
       },
       "title": "Zapytaj administratora",
       "withPrompt": "{message} Moje pytanie zaczyna się od: \"{prompt}\""
@@ -36629,9 +36593,7 @@
       "attachImage": "Zdjęcie",
       "plus": "Dodaj do wiadomości",
       "connectors": {
-        "label": "Konektory",
         "on": "Włączone: {count}",
-        "heading": "Konektory",
         "empty": "Dla tej organizacji nie włączono żadnych zestawów narzędzi.",
         "failed": "Nie udało się wczytać zestawów narzędzi.",
         "add": "Dodaj zestaw narzędzi",
@@ -37228,7 +37190,7 @@
       },
       "agent_not_permitted": {
         "title": "Twoja rola nie pozwala na korzystanie z {agent}. Twoja wiadomość nie została wysłana.",
-        "body": "An admin can grant it in Settings › @:{'brand.autobot'} › Agents.",
+        "body": "Administrator może go udzielić.",
         "action": "Zapytaj administratora"
       },
       "agent_unreachable": {
@@ -37389,10 +37351,9 @@
         "tooltip": "{product} jest częścią OpenObserve Enterprise i Cloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable. An admin can turn it on in Settings › @:{'brand.autobot'}.",
+        "body": "Wcześniejsze czaty pozostają czytelne.",
         "title": "{product} jest wyłączony dla tej organizacji"
       },
-      "openAccessSettings": "Otwórz ustawienia dostępu",
       "tryAgain": "Ponów",
       "unhealthy": {
         "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
@@ -37403,27 +37364,8 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "always": "Zawsze",
-      "browserEmpty": "Ta przeglądarka nie przechowuje stałych zatwierdzeń.",
-      "columns": {
-        "actions": "Akcje",
-        "grantedAt": "Przyznano",
-        "grantedBy": "Przyznane przez",
-        "scope": "Zakres",
-        "tool": "Narzędzie lub operacja"
-      },
-      "empty": "Brak zapisanych zatwierdzeń",
-      "emptyDescription": "Narzędzia zatwierdzone opcją \"Zawsze dla …\" na czacie pojawiają się tutaj. Usuwanie, rozliczenia, IAM i retencja zawsze wymagają potwierdzenia.",
-      "loadFailed": "Nie udało się wczytać stałych zatwierdzeń.",
-      "openChat": "Otwórz czat",
       "revoke": "Unieważnij",
-      "revokeNamed": "Unieważnij stałe zezwolenie dla {tool}",
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time.",
-      "thisChat": "Ten czat",
-      "title": "Stałe zatwierdzenia",
-      "unsupported": "Zatwierdzenia dla całej organizacji wymagają nowszej wersji serwera.",
-      "yours": "Twoje zatwierdzenia",
-      "yoursInBrowser": "Twoje zatwierdzenia w tej przeglądarce"
+      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
     },
     "header": {
       "announceFailed": "Nie udało się udzielić odpowiedzi: {title}.",
@@ -37687,7 +37629,7 @@
       "parityLine": "Twój agent otrzymuje te same narzędzia i uprawnienia co {product}. Narzędzia, których {product} może używać, są konfigurowane w {link}.",
       "replaceToken": "Zastąp {token} tokenem wygenerowanym powyżej lub kodowaniem Base64 ciągu email:token konta usługi.",
       "skillsHint": "Uczy Twojego agenta, jak odpytwać, tworzyć alerty i budować pulpity w {brand}.",
-      "toolsetsPath": "Settings › @:{'brand.autobot'} › Toolsets"
+      "toolsetsPath": "Settings › @:{'aiToolset.header'}"
     },
     "message": {
       "actionsName": "Działania dla wiadomości",
@@ -37782,7 +37724,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "Zablokowane przez politykę: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it in Settings › @:{'brand.autobot'} › Permissions.",
+      "deniedAdmin": "Administrator może na to zezwolić.",
       "deniedPlain": "Zablokowane przez politykę: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "Zobacz, co się zmieniło",
@@ -37814,185 +37756,13 @@
       "jumpToLatestName": "Przejdź do najnowszych, {count} nowych"
     },
     "settings": {
-      "access": {
-        "builtInAdmin": "Czat, udostępnianie, zestawy narzędzi",
-        "builtInEditor": "Czat, zestawy narzędzi",
-        "builtInViewer": "Brak dostępu",
-        "cancel": "Anuluj",
-        "enabled": "@:{'brand.autobot'} enabled for this organization",
-        "enabledLine": "Członkowie zachowują dotychczasowe czaty.",
-        "grantedPerRole": "Dostęp jest przyznawany dla każdej roli w {whereToGrant}",
-        "noRole": "Zalogowani użytkownicy bez roli (domyślne w SSO) nie mają dostępu.",
-        "notice": "Ustawienia dla organizacji wymagają nowszej wersji serwera.",
-        "orgSharing": "Członkowie z dostępem do udostępniania mogą udostępniać czaty w tej organizacji",
-        "publicOff": {
-          "confirm": "Wyłącz linki publiczne",
-          "message": "{count} istniejący link przestanie działać. | {count} istniejących linków przestanie działać.",
-          "title": "Wyłączyć linki publiczne?"
-        },
-        "publicSharing": "Zezwalaj na linki publiczne",
-        "publicSharingDeploymentOff": "Linki publiczne są wyłączone w tym wdrożeniu (ZO_PUBLIC_AI_CHAT_ENABLED).",
-        "publicSharingLine": "Opcje linków publicznych znikną z okna udostępniania.",
-        "rbacOff": "Role-based access is off, so every user can use @:{'brand.autobot'}.",
-        "roles": {
-          "allRoles": "IAM › Role",
-          "capped": "Wyświetlono {shown} z {total} ról. Zobacz wszystkie role w {link}.",
-          "chat": "Może czatować",
-          "grant": "Przyznaj czat",
-          "grantNamed": "Przyznaj czat roli {role}",
-          "loadFailed": "Nie udało się wczytać ról.",
-          "noChat": "Brak czatu",
-          "title": "Role w tej organizacji",
-          "unknown": "Nieznana"
-        },
-        "save": "Zapisz",
-        "saved": "@:{'brand.autobot'} settings saved",
-        "sharing": "Udostępnianie",
-        "tier": "Domyślny poziom uprawnień",
-        "tierAct": "Działanie za zgodą",
-        "tierActLine": "Członkowie zatwierdzają narzędzia na czat lub zawsze. Usunięcia zawsze wymagają potwierdzenia.",
-        "tierNeedsAgent": "Wymaga nowszej wersji agenta do egzekwowania",
-        "tierPropose": "Proponowanie zmian",
-        "tierProposeLine": "Każda zmiana wymaga zgody członka.",
-        "tierRead": "Odczyt i zapytania",
-        "tierReadLine": "Wykonuje tylko zapytania. Nigdy niczego nie zmienia.",
-        "tierStored": "Zapisany poziom: {tier}. Zacznie obowiązywać, gdy agent będzie mógł go egzekwować.",
-        "offInOrg": "Wyłączone w tej organizacji",
-        "onInOrg": "Włączone w tej organizacji",
-        "turnOff": {
-          "confirm": "Wyłącz",
-          "done": "{product} wyłączono dla {org}",
-          "message": "Wyłączyć {product} dla {org}? Trwające odpowiedzi zostaną zatrzymane. Członkowie zachowają historię czatów.",
-          "pending": "Wyłączy się po potwierdzeniu",
-          "title": "Wyłączyć {product}?"
-        },
-        "valueOff": "Wyłączone",
-        "valueOn": "Włączone",
-        "whoCanUse": "Kto może z tego korzystać",
-        "you": "Ty: {access}",
-        "youChat": "czat",
-        "youChatShare": "czat, udostępnianie",
-        "youNone": "brak dostępu",
-        "youUnknown": "jeszcze nieznane"
-      },
-      "adminOnly": "Tylko administratorzy organizacji mogą zmieniać te ustawienia.",
       "data": {
-        "about": "O udostępnianiu danych",
-        "aboutProvider": "Odpowiedzi są generowane przez {provider}.",
-        "aboutRedaction": "Najpierw stosowane są reguły redagowania danych wrażliwych.",
         "level": "Dane udostępniane modelowi",
         "levelAggregates": "Schemat i agregaty",
-        "levelAggregatesLine": "Zliczenia, percentyle i histogramy; bez pojedynczych wierszy.",
         "levelRaw": "Schemat, agregaty i surowe wiersze",
-        "levelRawLine": "Mogą być wysyłane wiersze logów, atrybuty spanów i przykładowe wartości.",
-        "levelSchema": "Tylko schemat",
-        "levelSchemaLine": "Tylko nazwy strumieni i pól; bez wartości.",
-        "notice": "Poziomy udostępniania danych wymagają nowszej wersji serwera i agenta."
+        "levelSchema": "Tylko schemat"
       },
-      "env": {
-        "help": "Ustawiane podczas wdrożenia",
-        "notReported": "Nie jest zgłaszane przez tę wersję serwera",
-        "setBy": "Ustawiane przez {env}"
-      },
-      "forbidden": "Nie masz dostępu do tego ustawienia.",
-      "history": {
-        "browserBody": "Nie są udostępniane między urządzeniami. Do 100 czatów na członka, usuwane wraz z danymi przeglądarki.",
-        "browserTitle": "Zapisywane wyłącznie w przeglądarce każdego członka",
-        "deleteLine": "Usunięcie czatu usuwa go wszędzie i unieważnia jego linki.",
-        "off": "Wyłączone",
-        "on": "Włączone",
-        "persistence": "Historia na serwerze",
-        "persistenceHelp": "Włącz we wdrożeniu, aby przechowywać czaty na serwerze.",
-        "publicLinks": "Linki publiczne",
-        "publicLinksOff": "wyłączone",
-        "publicLinksOn": "włączone, do {days} dnia | włączone, do {days} dni",
-        "retention": "Przechowywanie",
-        "retentionDays": "{days} dzień | {days} dni",
-        "retentionForever": "do usunięcia",
-        "serverTitle": "Zapisywane na serwerze"
-      },
-      "leaveName": "the @:{'brand.autobot'} settings of {org}",
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "pageTitle": "@:{'brand.autobot'}",
-      "railDesc": "Stan, dostęp, dane, historia, użycie, zestawy narzędzi, uprawnienia i aktywność",
-      "subtitle": "Dostęp, dane, narzędzia i pamięć",
-      "status": {
-        "agentEnabled": "@:{'brand.autobot'} enabled",
-        "agentHa": "Wysoka dostępność",
-        "agentUrl": "Adres agenta",
-        "agentVersion": "Wersja agenta",
-        "approvals": "Changes by @:{'brand.autobot'}",
-        "approvalsNotEnforced": "Odmowa: nie ustawiono O2_AI_INTERNAL_SECRET, więc nie można zastosować żadnej zatwierdzonej zmiany.",
-        "checked": "Sprawdzono",
-        "clientError": "Agent nie odpowiedział · ostatnio widziany w tej przeglądarce",
-        "configured": "Skonfigurowano",
-        "dataShared": "Dane udostępniane",
-        "healthUnsupported": "Kontrola stanu wymaga nowszej wersji serwera.",
-        "lastError": "Ostatni błąd",
-        "lastErrorNone": "brak",
-        "model": "Model",
-        "notSetUp": "Nie skonfigurowano",
-        "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
-        "offBody": "Wyłączono przez {actor} dnia {date}. Członkowie nadal mogą otwierać swoje poprzednie czaty.",
-        "offBodyUnknown": "Wyłączono dla tej organizacji. Członkowie nadal mogą otwierać swoje poprzednie czaty.",
-        "offForOrg": "Wyłączone dla tej organizacji",
-        "openAccess": "Otwórz ustawienia dostępu",
-        "reachable": "Osiągalny",
-        "unreachable": "Nieosiągalny",
-        "unreachableBody": "Members see @:{'brand.autobot'} as unavailable.",
-        "notEntitled": "Nieobjęte licencją",
-        "notEntitledBody": "Your license doesn't include @:{'brand.autobot'}. Contact your account team."
-      },
-      "tabs": {
-        "access": "Dostęp",
-        "activity": "Aktywność",
-        "data": "Dane",
-        "history": "Historia",
-        "memory": "Pamięć AI",
-        "permissions": "Uprawnienia",
-        "status": "Status",
-        "toolsets": "Zestawy narzędzi",
-        "usage": "Użycie"
-      },
-      "test": {
-        "button": "Testuj",
-        "failed": "Test nie powiódł się: {cause}",
-        "failedRow": "niepowodzenie · {cause} · {when}",
-        "lastTest": "Ostatni test",
-        "passed": "Test powiódł się w {duration}",
-        "passedRow": "powiódł się w {duration} · {when}",
-        "running": "Testowanie…",
-        "unknownCause": "nie podano przyczyny"
-      },
-      "title": "@:{'brand.autobot'}",
-      "usage": {
-        "allowance": "Limit kredytów",
-        "answered": "Udzielone",
-        "caps": "Limity",
-        "capsLine": "Dodatkowe odpowiedzi są blokowane i nie są naliczane.",
-        "consentLine": "Płatne użycie nie zostało włączone. Członkowie zostaną poproszeni o zgodę przy następnej odpowiedzi.",
-        "exhaustedLine": "Członkowie widzą komunikat „Kredyty AI dla {org} zostały wyczerpane”.",
-        "failed": "Niepowodzenie",
-        "longest": "Najdłuższa odpowiedź",
-        "managePaid": "Zarządzaj płatnym użyciem",
-        "notMetered": "To wdrożenie nie jest rozliczane.",
-        "perMember": "Aktywne odpowiedzi na członka",
-        "perNode": "Aktywne odpowiedzi na węzeł",
-        "perOrg": "Aktywne odpowiedzi na organizację",
-        "period": "Bieżący okres rozliczeniowy",
-        "stopped": "Zatrzymano",
-        "turns": "Tury"
-      },
-      "voice": {
-        "browser": "W przeglądarce",
-        "browserHelp": "Większość przeglądarek wysyła dźwięk do usługi mowy swojego dostawcy.",
-        "help": "Członkowie mogą dyktować i edytować tekst przed wysłaniem.",
-        "localOnly": "Zapisywane tylko w tej przeglądarce i tylko dla Ciebie.",
-        "off": "Wyłączone",
-        "offHelp": "Nikt nie może dyktować w tej przeglądarce.",
-        "readOnly": "Serwerowe rozpoznawanie mowy wymaga nowszej wersji serwera.",
-        "title": "Dyktowanie głosowe"
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {
@@ -38419,7 +38189,6 @@
         "skill": "Umiejętność"
       },
       "loadFailed": "Nie udało się załadować zestawów narzędzi.",
-      "notSetUp": "Toolsets take effect once @:{'brand.autobot'} is set up.",
       "search": "Szukaj zestawów narzędzi",
       "secret": {
         "hide": "Ukryj wartość",

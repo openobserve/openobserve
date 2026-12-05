@@ -24,6 +24,8 @@ regexes = [
   '''"linkedIncident":\s*"7202aec7ac9b324d"''',
   '''"linkedIncidentTip":\s*"ef3a0002362d3ab7"''',
   '''"linkedIncidentUnavailable":\s*"43d790db36766a7f"''',
+  '''"authNativeHelp":\s*"2b6987a4ce2057f5"''',
+  '''"ssoNoPasswordNote":\s*"8173f0c1cb36ed4a"''',
 ]
 
 [[allowlists]]
