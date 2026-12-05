@@ -33,7 +33,7 @@ use config::{
     meta::{
         dashboards::usage_report::DashboardInfo,
         function::{RESULT_ARRAY, VRLResultResolver},
-        search::{Request, Response, ScanStats, StreamResponses, TimeOffset},
+        search::{Response, StreamResponses, TimeOffset},
         stream::StreamType,
     },
     utils::{flatten, json},
@@ -46,7 +46,6 @@ use vector_enrichment::TableRegistry;
 
 use self::{emit::Emitter, execution::StreamRun, plan::SearchPlan};
 use crate::{
-    cache as search_cache,
     input::SearchInput,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };
@@ -104,7 +103,7 @@ pub(super) async fn run_planned(
         org_id,
         user_id,
         stream_type,
-        mut req,
+        req,
         fallback_order_by_col,
         dashboard_info,
         ..
@@ -126,7 +125,7 @@ pub(super) async fn run_planned(
         dashboard_info,
         emit,
     };
-    let searched = run_stream_search(&ctx, &mut req, &plan).await;
+    let searched = StreamRun::new(&ctx, &req, &plan).run().await;
     let (stats, records) = match searched {
         Ok(v) => v,
         Err(e) => return Err(ctx.emit.fail(e).await),
@@ -324,24 +323,6 @@ async fn merge_progress(
             last_sent = average;
         }
     }
-}
-
-/// Runs the search and returns its summary.
-async fn run_stream_search(
-    ctx: &StreamCtx,
-    req: &mut Request,
-    plan: &SearchPlan,
-) -> Result<(ScanStats, usize), infra::errors::Error> {
-    let row_fn = req.query.query_fn.clone();
-    search_cache::set_search_fn(&ctx.org_id, req, row_fn).await;
-    let start = Instant::now();
-    let summary = StreamRun::new(ctx, req, plan).run().await?;
-    log::info!(
-        "[HTTP2_STREAM trace_id {}] search is done, took: {} ms",
-        ctx.trace_id,
-        start.elapsed().as_millis()
-    );
-    Ok(summary)
 }
 
 /// Synchronous VRL compilation and execution for multi-stream results.

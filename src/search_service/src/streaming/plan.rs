@@ -55,7 +55,7 @@ impl SearchPlan {
         } = input;
         let (row_fn, result_array_vrl) =
             search_cache::split_query_fn(req.query.query_fn.as_deref());
-        req.query.query_fn = row_fn;
+        search_cache::set_search_fn(org_id, req, row_fn).await;
         crate::raw_streams::resolve_request(trace_id, org_id, *stream_type, Some(user_id), req)
             .await;
         let range_warning = apply_range_limit(
