@@ -404,11 +404,7 @@
     "frames": [
      {
       "type": "message_delta",
-      "content": "Let me batch independent calls together.\n\n**Phase 1: "
-     },
-     {
-      "type": "message_delta",
-      "content": "Discovery & Streams**"
+      "content": "Let me batch independent calls together.\n\n**Phase 1: Discovery & Streams**"
      },
      {
       "type": "tool_call",
