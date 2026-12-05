@@ -1,7 +1,7 @@
 # AI Code Review (`scripts/ai-review`)
 
 Automated PR review that posts a single consolidated comment on every pull request. Driven by
-`.github/workflows/ai-code-review.yml` → `run-review.mjs`, using Claude Sonnet 5.5 (`anthropic-review/claude-sonnet-5-5`) with adaptive thinking via `opencode`, at `high` effort unless the `AI_REVIEW_EFFORT` variable says otherwise (see Effort below).
+`.github/workflows/ai-code-review.yml` → `run-review.mjs`, using Claude Sonnet 5.5 (`anthropic-review/claude-sonnet-5-5`, served through the Nautili AI gateway) with adaptive thinking via `opencode`, at `high` effort unless the `AI_REVIEW_EFFORT` variable says otherwise (see Effort below).
 
 The posted comment is branded **OpenObserve Code Reviewer**. Branding is *cosmetic + identity
 only* — it does not change what the reviewer finds or decides.
@@ -329,10 +329,10 @@ branches → `main`**, in both repos, then:
 
 - Move `OO_REVIEWER_APP_PRIVATE_KEY` into it and delete the repo-level copy (only this workflow
   uses it).
-- The model key is the secret `USAGE_CREDIT_API_KEY`, which the workflow passes to opencode as
-  `ANTHROPIC_REVIEW_API_KEY` (a name no bundled opencode provider reads). Held at repo or org level,
-  any same-repo PR can add a workflow that reads it, so keeping it in this environment is the
-  stronger setup.
+- The model key is the secret `NAUTILI_REVIEW_API_KEY`, a Nautili gateway key, which the workflow
+  passes to opencode as `ANTHROPIC_REVIEW_API_KEY` (a name no bundled opencode provider reads). Held
+  at repo or org level, any same-repo PR can add a workflow that reads it, so keeping it in this
+  environment is the stronger setup.
 - The `deepseek-review` provider stays defined in both opencode configs: switching back means
   allowing it in `policies`, pointing `model` and the agents at it, and restoring the matrix leg and
   its key in the workflow.
@@ -343,7 +343,7 @@ branches → `main`**, in both repos, then:
   permission waits for an org owner to accept it on the installation; until then the token cannot
   be minted and paired OSS PRs are reviewed on their own as well.
 
-Without `USAGE_CREDIT_API_KEY` the job posts a "not reviewed: key not set" comment. If the `ai-review`
+Without `NAUTILI_REVIEW_API_KEY` the job posts a "not reviewed: key not set" comment. If the `ai-review`
 environment does not exist, GitHub creates it on the first run with no branch restriction, so
 create it with the `main` policy before merging. Set the **organization** variable `AI_REVIEW_ENABLED` to `false`
 to stop every review run in both repos (the job never starts, so no secret is read); unset or any
@@ -562,6 +562,12 @@ With every flag off the prompts sent to the model are byte-identical to the unfl
 (`test/arms.test.mjs` compares them with the old templates).
 
 ### Providers
+
+`anthropic-review` speaks Anthropic Messages to the Nautili AI gateway: both configs set
+`settings.baseURL` to `https://shared.gateway.nautili.ai/v1`, opencode posts to `<baseURL>/messages`
+with the key as `x-api-key`, and the gateway routes the model to Claude Sonnet 5.5. Every run that
+selects this provider, local and dry runs included, needs a Nautili key in
+`ANTHROPIC_REVIEW_API_KEY`; an Anthropic API key is refused.
 
 `opencode.jsonc` and `opencode.ci.jsonc` also register `openrouter-review` with model
 `anthropic/claude-sonnet-5.5` (Anthropic Messages at `https://openrouter.ai/api/v1`, key in
