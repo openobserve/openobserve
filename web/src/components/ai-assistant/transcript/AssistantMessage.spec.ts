@@ -650,9 +650,7 @@ describe("AssistantMessage", () => {
     expect(notice.text()).toContain(
       "Blocked by policy: o2_UpdateAlert. Writes are off for this organization.",
     );
-    expect(notice.text()).toContain(
-      `An admin can allow it in Settings › ${brandNames.autobot} › Permissions.`,
-    );
+    expect(notice.text()).toContain("An admin can allow it.");
   });
 
   it("renders a registered kind through its renderer, and counts an unregistered kind once", () => {

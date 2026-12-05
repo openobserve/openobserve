@@ -159,7 +159,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :class="ROW_ACTION_CLASS"
           :aria-describedby="titleId"
           data-test="assistant-turn-outcome-action"
-          :data-settings="settingsHref ? '' : undefined"
         >
           {{ actionLabel }}
           <span class="sr-only">{{ t("assistant.docs.opensInNewTab") }}</span>
@@ -394,15 +393,6 @@ const STARTS_TURN: ReadonlySet<OutcomeAction> = new Set([
 // Billing opens in a new tab so the open thread is never left.
 const BILLING_ACTIONS: ReadonlySet<OutcomeAction> = new Set(["manage_usage", "view_plans"]);
 
-/** The Settings › Assistant tab a settings action opens, per code; it opens in a new tab like billing. */
-export const SETTINGS_TABS: Readonly<Record<string, string>> = {
-  not_enabled: "access",
-  off_for_org: "access",
-  permission_denied_tool: "permissions",
-  data_level_blocked: "data",
-  agent_disabled: "access",
-};
-
 // A code the client does not know is labelled by its action, never by the unknown code's Retry.
 const ACTION_LABEL_KEYS: Partial<Record<OutcomeAction, I18nKey>> = {
   sign_in: "assistant.outcome.actions.signIn",
@@ -477,6 +467,8 @@ export function outcomeActionOf(
   if (error.code === "session_expired" && opts.signedIn) return "retry";
   if (error.action === "none" || error.action === "send_again") return null;
   if (ROLE_SPLIT_KINDS[error.code] && opts.role === "member") return "ask_admin";
+  // No settings page offers these org controls any more, so an admin gets no dead button.
+  if (error.action === "open_settings" || error.action === "change_level") return null;
   return error.action;
 }
 </script>
@@ -669,17 +661,7 @@ const action = computed<OutcomeAction | null>(
 const billingHref = computed(() =>
   action.value && BILLING_ACTIONS.has(action.value) ? billingHrefOf(router, props.org) : null,
 );
-const settingsHref = computed(() => {
-  const tab = SETTINGS_TABS[code.value ?? ""];
-  if (!tab || (action.value !== "open_settings" && action.value !== "change_level")) return null;
-  const target = {
-    name: "assistantSettings",
-    params: { tab },
-    query: { org_identifier: props.org },
-  };
-  return router?.hasRoute("assistantSettings") ? router.resolve(target).href : null;
-});
-const newTabHref = computed(() => billingHref.value ?? settingsHref.value);
+const newTabHref = computed(() => billingHref.value);
 const newTabIcon = assistantGlyph.newTab;
 
 // Retry after `retry_after` counts down once a second; the count is never announced (`80` §2.4).

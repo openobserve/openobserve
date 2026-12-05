@@ -397,6 +397,19 @@ describe("navigation applier", () => {
       expect(router.push).toHaveBeenCalled();
     });
 
+    it("refuses a click on a page whose second license key is locked", async () => {
+      const { env, sid, router } = withFeatures({ ai_assistant: "locked" });
+      router.resolve.mockImplementation(((to: { name: string }) => ({
+        href: `/web/${to.name}`,
+        meta: { licenseFeature: "ai_toolsets", alsoLicenseFeature: "ai_assistant" },
+      })) as any);
+      expect(await navigationApplier(sid, dashboardOpen, env)).toEqual({
+        ok: false,
+        reason: "gated",
+      });
+      expect(router.push).not.toHaveBeenCalled();
+    });
+
     it("never opens a locked explorer, by the stream type it opens", async () => {
       const { env, sid, router } = withFeatures({ metrics: "locked" });
       const link = (streamType: string) =>
