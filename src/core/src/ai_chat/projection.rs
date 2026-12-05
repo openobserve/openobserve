@@ -3080,22 +3080,29 @@ fn collect_chart_series(
     numbers: &[&str],
     labels: &[&str],
 ) -> Option<Value> {
-    let mut series = BTreeMap::<String, Vec<(i64, &Value)>>::new();
+    let mut series = BTreeMap::<String, Vec<(i64, Value)>>::new();
     for row in rows {
-        let Some(timestamp) = row.get(time).and_then(chart_timestamp) else {
+        let Some(timestamp) = row
+            .get(time)
+            .and_then(|value| chart_timestamp(&kept_cell(time, value)))
+        else {
             continue;
         };
         let label = labels
             .iter()
             .map(|column| {
                 row.get(*column)
-                    .filter(|v| !v.is_null())
-                    .map_or_else(String::new, py_str)
+                    .filter(|value| !value.is_null())
+                    .map_or_else(String::new, |value| py_str(&kept_cell(column, value)))
             })
             .collect::<Vec<_>>()
             .join(" / ");
         for &column in numbers {
-            let Some(value) = row.get(column).filter(|value| value.is_number()) else {
+            let Some(value) = row
+                .get(column)
+                .map(|value| kept_cell(column, value))
+                .filter(Value::is_number)
+            else {
                 continue;
             };
             let name = if labels.is_empty() {
