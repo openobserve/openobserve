@@ -10821,8 +10821,7 @@
       "openAlert": "فتح التنبيه",
       "creditsUsedUp": "تم استهلاك أرصدة الذكاء الاصطناعي، لذا لم يُرسل شيء",
       "firstRun": {
-        "title": "لا توجد بيانات بعد · أرسل أول سجلاتك أو مقاييسك أو تتبعاتك",
-        "note": "تمتلئ الرئيسية تلقائيًا بمجرد أن ترسل خدمة بيانات: الآن والمشكلات دون تنبيه. لا يستخدم بناؤها الذكاء الاصطناعي."
+        "title": "لا توجد بيانات بعد · أرسل أول سجلاتك أو مقاييسك أو تتبعاتك"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11086,22 +11085,22 @@
     "capabilities": {
       "query": {
         "title": "كتابة استعلام",
-        "description": "SQL للسجلات أو التتبع أو RUM أو PromQL للمقاييس.",
+        "description": "SQL أو PromQL للسجلات أو التتبعات أو المقاييس.",
         "prompt": "ساعدني في كتابة استعلام"
       },
       "incident": {
         "title": "التحقيق في المشكلات",
-        "description": "السبب الجذري عبر السجلات والتتبعات والتنبيهات — مثل \"لماذا أُطلق gateway-5xx؟\"",
+        "description": "السبب الجذري للتنبيهات عبر السجلات والتتبعات.",
         "prompt": "ساعدني في التحقيق في حادث"
       },
       "dashboard": {
         "title": "إنشاء لوحة معلومات",
-        "description": "من موضوع — مثل \"صحة عقدة K8s: وحدة المعالجة المركزية، الذاكرة، إعادة التشغيل\". كما أنها تنشئ لوحات.",
+        "description": "لوحات معلومات ولوحات انطلاقًا من موضوع.",
         "prompt": "ساعدني في بناء لوحة معلومات أو لوحة"
       },
       "alert": {
         "title": "إنشاء تنبيه",
-        "description": "التنبيهات العتبية أو المجدولة، ومسارات معالجة VRL وقت الاستقبال.",
+        "description": "التنبيهات ومسارات VRL وقت الاستقبال.",
         "prompt": "ساعدني في إنشاء تنبيه أو مسار معالجة"
       }
     },
@@ -35671,6 +35670,7 @@
     "offline": "أنت غير متصل. الزيارات الأخيرة لا تزال متاحة.",
     "sourceUnavailable": "نوع المورد غير متاح حاليًا",
     "emptyHelp": "أدخل اسمًا أو معرّفًا للبحث",
+    "askAutobot": "اسأل @:{'brand.autobot'}: {question}",
     "globalShortcut": "فتح البحث العام",
     "trigger": "ابحث أو انتقل إلى…",
     "allTypes": "الكل",
@@ -35795,6 +35795,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP هي مجموعة أدوات تربط AutoResolve بنظام، مثل عنقود أو مضيف شيفرة، لتتمكن من قراءته وإجراء تغييرات عليه.",
       "docs": "كيف تعمل مجموعات الأدوات",
+      "addToolset": "إضافة مجموعة أدوات",
       "chooseOne": "اختر MCP واحدًا على الأقل.",
       "upTo": "بحد أقصى {mcps}",
       "noneYouCanUse": "لا توجد MCPs يمكنك استخدامها. اطلب من مسؤول الوصول في IAM › الأدوار.",
@@ -36247,6 +36248,8 @@
       "undoUnconfirmed": "تم إرسال التراجع، لكن تعذّر تأكيد نتيجته.",
       "undoing": "جارٍ التراجع…",
       "undone": "تم التراجع · تمت استعادة {name}",
+      "undoneCreate": "تم التراجع · تم حذف {name}",
+      "undoneMark": "تم التراجع",
       "you": "أنت"
     },
     "activity": {
@@ -36437,8 +36440,19 @@
         "tool": "دائمًا لـ {tool}"
       },
       "seconds": "{count} ثانية | {count} ثوانٍ",
+      "summary": {
+        "after": "بعد ذلك",
+        "disabled": "معطّل",
+        "enabled": "مفعّل",
+        "gone": "يُحذف للجميع في {org}؛ لا يمكن التراجع عنه",
+        "goneNoOrg": "يُحذف للجميع؛ لا يمكن التراجع عنه",
+        "now": "الآن",
+        "object": "{entity} {name}",
+        "what": "ماذا"
+      },
       "verb": {
         "create": "إنشاء {entity}",
+        "delete": "حذف {entity}",
         "pause": "إيقاف {entity} مؤقتًا",
         "resume": "استئناف {entity}",
         "update": "تحديث {entity}"
@@ -36573,9 +36587,10 @@
     },
     "claim": {
       "name": "الدليل {n}، {step}",
-      "notAvailable": "الدليل غير متاح في هذا العرض",
-      "citation": "الاستشهاد {n}، الاستعلام {n}، {rows}",
-      "range": "الاستشهادات من {from} إلى {to}"
+      "sourceName": "المصدر {n}: {title}",
+      "sourceRange": "المصادر من {from} إلى {to}",
+      "sources": "المصادر",
+      "sourcesCount": "المصادر ({count})"
     },
     "client": {
       "copyManually": "تعذّر النسخ. حدّد النص وانسخه.",
@@ -36604,7 +36619,9 @@
           "dashboards": "لوحات المعلومات",
           "pipelines": "مسارات المعالجة",
           "streams": "التدفقات",
-          "agents": "الوكلاء"
+          "agents": "الوكلاء",
+          "page": "في هذه الصفحة",
+          "recent": "الأخيرة"
         },
         "kind": {
           "alerts": "تنبيهات",
@@ -36660,6 +36677,8 @@
       "followUpAt": "اطرح سؤالًا متابعًا · {'@'} لإضافة سياق",
       "queued": "{count} في الانتظار",
       "promptCap": "تم الوصول إلى حد الرسالة · {max} حرف",
+      "promptCount": "{count} من {max} حرف",
+      "promptOver": "أطول بمقدار {over} حرف. اختصرها للإرسال. | أطول بمقدار {over} حرف. اختصرها للإرسال.",
       "queuedEdit": "تعديل",
       "steerPlaceholder": "وجّه هذا التشغيل",
       "strip": {
@@ -37429,7 +37448,7 @@
       "announceFailed": "فشلت الإجابة: {title}.",
       "announceNeedsYou": "{product} بحاجة إليك: {title}.",
       "announceReady": "الإجابة جاهزة: {title}.",
-      "announceWorkingElsewhere": "جارٍ الإجابة في علامة تبويب أخرى: {title}.",
+      "announceWorkingElsewhere": "جارٍ الإجابة في جلسة أخرى: {title}.",
       "answeringName": "{product}، قيد الإجابة",
       "answeringNameOpen": "{product}، قيد الإجابة، مفتوح",
       "enterpriseName": "{product}، ميزة في Enterprise وCloud",
@@ -37713,6 +37732,8 @@
       "openImage": "فتح الصورة {name}",
       "previousVersion": "الإصدار السابق",
       "regenerate": "إعادة التوليد",
+      "showLess": "عرض أقل",
+      "showMore": "عرض المزيد",
       "tableName": "الجدول",
       "versionName": "الإصدار {n} من {count}",
       "versionOf": "{n} من {count}",
@@ -37729,7 +37750,18 @@
       "branchTitle": "تفرع من {title}",
       "branchedFrom": "متفرع من",
       "branchFailed": "تعذّر إنشاء تفرع لهذه الدردشة",
-      "newTag": "جديد"
+      "newTag": "جديد",
+      "helpful": "مفيد",
+      "notHelpful": "غير مفيد",
+      "notHelpfulBecause": "غير مفيد: {reason}",
+      "whatWentWrong": "ما الخطأ؟",
+      "feedbackFailed": "تعذّر حفظ ملاحظاتك. حاول مرة أخرى.",
+      "feedbackReason": {
+        "wrongData": "بيانات خاطئة",
+        "wrongQuery": "استعلام خاطئ",
+        "tooSlow": "بطيء جدًا",
+        "other": "أخرى"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37802,7 +37834,8 @@
       "run": "تشغيل",
       "running": "جارٍ التشغيل… · {n} ث",
       "stop": "إيقاف",
-      "openAll": "فتح الكل ({count}) في {explorer}"
+      "openAll": "فتح الكل ({count}) في {explorer}",
+      "openRange": "فتح في {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38052,6 +38085,7 @@
       "managerTitle": "الروابط المشتركة",
       "never": "أبدًا",
       "noStoredMessages": "لا تحتوي هذه المحادثة على رسائل محفوظة بعد، لذا لا يمكن مشاركتها.",
+      "turnedOffForOrg": "عطّلت مؤسستك هذا النوع من الروابط.",
       "notSavedBlocked": "لم يتم حفظ أحدث إجابة في هذه المحادثة بعد، لذا لا يمكن مشاركتها الآن.",
       "nothingToShare": "أرسل رسالة أولًا",
       "offline": "أنت غير متصل",
@@ -38154,8 +38188,8 @@
       "updated": "تم التحديث برسائل جديدة"
     },
     "shell": {
-      "answeringElsewhere": "جارٍ الإجابة في علامة تبويب أخرى",
-      "answeringElsewherePolling": "لا تزال الإجابة جارية في علامة تبويب أخرى",
+      "answeringElsewhere": "جارٍ الإجابة في جلسة أخرى",
+      "answeringElsewherePolling": "لا تزال الإجابة جارية في جلسة أخرى",
       "answeringHerePolling": "لا تزال الإجابة جارية",
       "approvalElsewhere": "بانتظار موافقتك في علامة تبويب أخرى",
       "approvalNotAnswerableHere": "بانتظار موافقتك في علامة تبويب أخرى",
@@ -38316,7 +38350,17 @@
       "streams": "{count} تدفق | {count} تدفقات",
       "summary": "{count} خطوة | {count} خطوات",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · عرض {shown} من {total} صف"
+      "windowShowing": "{from} → {to} · عرض {shown} من {total} صف",
+      "work": {
+        "listed": "تم عرض التدفقات",
+        "schema": "تمت قراءة مخطط {stream}",
+        "schemas": "تمت قراءة {count} مخطط | تمت قراءة {count} مخططات",
+        "queries": "تم تشغيل {count} استعلام | تم تشغيل {count} استعلامات",
+        "commands": "تم تشغيل {count} أمر | تم تشغيل {count} أوامر",
+        "changes": "تم إجراء {count} تغيير | تم إجراء {count} تغييرات",
+        "tools": "تم استخدام {count} أداة | تم استخدام {count} أدوات",
+        "failed": "فشلت {count} خطوة | فشلت {count} خطوات"
+      }
     },
     "strip": {
       "review": "طلب المراجعة",
@@ -38469,7 +38513,7 @@
       "done": "تم",
       "elapsedMinutes": "{m} د {s} ث",
       "elapsedSeconds": "{n} ث",
-      "elsewhere": "يجري الرد في علامة تبويب أخرى",
+      "elsewhere": "جارٍ الإجابة في جلسة أخرى",
       "messageRestored": "تمت استعادة رسالتك",
       "moreRunning": "{label} و{count} أخرى",
       "noResponse": "لا استجابة لمدة {n} ث",
@@ -38507,7 +38551,8 @@
       "dataAge": "بيانات منذ {age}",
       "rerun": "إعادة التشغيل",
       "stoppedAfter": "توقف بعد {n} خطوة، غير مكتمل | توقف بعد {n} خطوات، غير مكتمل",
-      "stoppedIncomplete": "متوقف، غير مكتمل"
+      "stoppedIncomplete": "متوقف، غير مكتمل",
+      "stoppedElsewhere": "أُوقف من جلسة أخرى"
     },
     "voice": {
       "allowTitle": "السماح بالميكروفون",

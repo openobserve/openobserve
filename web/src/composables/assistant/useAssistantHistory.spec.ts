@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { QueryClient } from "@tanstack/vue-query";
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,6 +23,7 @@ import {
   memoryHistoryDb,
 } from "@/components/ai-assistant/__tests__/fakeAssistant";
 import assistant, { parseChatDetail, type ChatSummaryWire } from "@/services/assistant";
+import { assistantKeys } from "@/services/assistant.querykeys";
 import { gt, raw } from "@/types/i18n";
 
 import { approvalAnnotationKey } from "./actions/appliers/approval";
@@ -29,7 +31,7 @@ import type { AssistantCapability } from "./assistantStore.types";
 import { CACHED_TURNS_SCHEMA, LOCAL_CAP, SERVER_CACHE_CAP, type LocalRecord } from "./historyDb";
 import { writeAnnotation } from "./prefs";
 import { LIVE_SAVE_GRACE_MS } from "./historyDb";
-import { POLL_FAST_MS } from "./historyElsewhere";
+import { POLL_FAST_MS, assistantClientId } from "./historyElsewhere";
 import { patchCards, serverCardOf, waitingCardOf } from "./historyRecords";
 import { approvalOf } from "./reducer";
 import { runsList } from "./runs";
@@ -2117,6 +2119,82 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
     expect(
       waitingCardOf({ ...detail, active_turn: false }, "t1", messages, undefined, {}, Date.now()),
     ).toBeNull();
+  });
+});
+
+describe("useAssistantHistory: who runs a followed turn (#3955)", () => {
+  const sid = record(1).sessionId!;
+  // The chat read names no client; only the `state=active` list does.
+  const running = (turnId: string) => ({
+    session_id: sid,
+    title: "Chat 1",
+    created_at: 1,
+    updated_at: 1,
+    last_committed_seq: 1,
+    active_turn: true,
+    active_turn_id: turnId,
+    turns: [{ turn_id: turnId, user: { text: "why 5xx?" }, frames: [], status: "running" }],
+  });
+  const listed = (turnId: string, owner: string): ChatSummaryWire => ({
+    session_id: sid,
+    title: "Chat 1",
+    created_at: 1,
+    updated_at: 1,
+    active_turn: true,
+    active_turn_id: turnId,
+    active_turn_client_id: owner,
+  });
+
+  async function follow(chats: ChatSummaryWire[], turnId = "t9") {
+    vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [] });
+    const getChat = vi.spyOn(assistant, "getChat").mockResolvedValue(running(turnId) as never);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(assistantKeys.activeChats("default"), { chats });
+    const fake = fakeAssistant("available", { persistence: true }, {}, 80, true, { queryClient });
+    fake.history.ensureLoaded();
+    await flushPromises();
+    await fake.history.open({ sid });
+    await flushPromises();
+    return { ...fake, queryClient, getChat };
+  }
+
+  it("takes the active list's word that another login runs it, so it never reads as Reconnecting", async () => {
+    const fake = await follow([listed("t9", "other-login")]);
+    expect(fake.store.state.sessions[sid].turnMeta.ownedByThisTab).toBe(false);
+    expect(fake.history.elsewhere(sid)).toMatchObject({ evidence: true, ownedHere: false });
+    fake.history.dispose();
+  });
+
+  it("reads the list naming this tab's own client as its own run after a reload (B1)", async () => {
+    const fake = await follow([listed("t9", assistantClientId())]);
+    expect(fake.history.elsewhere(sid)).toMatchObject({ evidence: false, ownedHere: true });
+    fake.history.dispose();
+  });
+
+  it("trusts no owner the list names for another turn, and none it does not name", async () => {
+    const stale = await follow([listed("t8", "other-login")]);
+    expect(stale.history.elsewhere(sid)).toMatchObject({ evidence: false, ownedHere: false });
+    stale.history.dispose();
+    const unnamed = await follow([]);
+    expect(unnamed.history.elsewhere(sid)).toMatchObject({ evidence: false, ownedHere: false });
+    unnamed.history.dispose();
+  });
+
+  it("picks up an owner the list names later at the next poll", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const fake = await follow([]);
+      expect(fake.history.elsewhere(sid)?.evidence).toBe(false);
+      fake.queryClient.setQueryData(assistantKeys.activeChats("default"), {
+        chats: [listed("t9", "other-login")],
+      });
+      await vi.advanceTimersByTimeAsync(POLL_FAST_MS);
+      expect(fake.getChat).toHaveBeenCalledTimes(2);
+      expect(fake.history.elsewhere(sid)?.evidence).toBe(true);
+      fake.history.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

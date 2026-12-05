@@ -793,6 +793,25 @@ describe("ViewDashboard", () => {
       }
     });
 
+    it("says a dashboard that is gone was not found, never the raw status, and goes to the list", async () => {
+      vi.mocked(getDashboard).mockRejectedValueOnce({
+        response: { status: 404 },
+        message: "Request failed with status code 404",
+      });
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(global.mockShowErrorNotification).toHaveBeenCalledWith(
+        "dashboard.viewDashboard.dashboardNotFound",
+      );
+      expect(global.mockShowErrorNotification).not.toHaveBeenCalledWith(
+        "Request failed with status code 404",
+      );
+      expect(global.mockRouterPush).toHaveBeenCalledWith(
+        expect.objectContaining({ path: "/dashboards" }),
+      );
+    });
+
     it("drops a folder lookup that resolves after the view moved to another dashboard", async () => {
       mockRouteFolder.value = undefined;
       vi.mocked(findDashboardFolderId).mockImplementationOnce(async () => {
@@ -2004,6 +2023,75 @@ describe("ViewDashboard", () => {
       expect(
         wrapper.find('[data-test="view-dashboard-scheduled-reports"]').attributes("disabled"),
       ).toBe("true");
+    });
+  });
+
+  describe("header actions by page width", () => {
+    let pageWidth = 0;
+    const mountHeader = () =>
+      createWrapper({
+        global: {
+          plugins: [i18n, store],
+          renderStubDefaultSlot: true,
+          stubs: {
+            OPageLayout: {
+              template:
+                '<div class="@container/page"><slot name="actions" /><slot name="actions-overflow" /></div>',
+            },
+            ODropdown: { template: '<div><slot name="trigger" /><slot /></div>' },
+          },
+        },
+      });
+    const labelled = (dataTest: string) => wrapper.get(`[data-test="${dataTest}"]`);
+
+    beforeEach(() => {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      );
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return this.classList.contains("@container/page") ? pageWidth : 0;
+      });
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+    });
+
+    // 1440 px with the assistant's side panel open leaves the page 910 px wide.
+    it("drops the action labels on a wide screen whose page column the side panel narrowed", async () => {
+      pageWidth = 910;
+      wrapper = mountHeader();
+      await flushPromises();
+
+      for (const dataTest of [
+        "dashboard-panel-add",
+        "dashboard-refresh-btn",
+        "dashboard-edit-btn",
+        "dashboard-more-options-btn",
+      ]) {
+        expect(labelled(dataTest).attributes("size"), dataTest).toBe("icon-toolbar");
+      }
+      // This spec's t() returns the key, so a label shows up as its key.
+      expect(labelled("dashboard-panel-add").text()).not.toContain("panel.add");
+      expect(labelled("dashboard-more-options-btn").text()).not.toContain("search.menuMore");
+      expect(wrapper.findComponent({ name: "ShareButton" }).props("showLabel")).toBe(false);
+    });
+
+    it("keeps every label while the page column has room for them, as at 1280 px with no panel", async () => {
+      pageWidth = 1182;
+      wrapper = mountHeader();
+      await flushPromises();
+
+      expect(labelled("dashboard-panel-add").attributes("size")).toBe("sm-toolbar");
+      expect(labelled("dashboard-panel-add").text()).toContain("panel.add");
+      expect(labelled("dashboard-more-options-btn").text()).toContain("search.menuMore");
+      expect(wrapper.findComponent({ name: "ShareButton" }).props("showLabel")).toBe(true);
     });
   });
 

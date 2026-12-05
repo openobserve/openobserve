@@ -16,6 +16,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <AssistantChipTray ref="tray" :items="shownChips" :hidden="hiddenChips">
+    <template #leading>
+      <AssistantChipPopover
+        v-if="tokenCard"
+        :chip="tokenCard.chip"
+        :open="true"
+        :anchor="tokenCard.anchor"
+        :open-label="openLabelOf(tokenCard.chip)"
+        passive
+        @update:open="(open) => !open && closeTokenCard()"
+        @open-source="openSource(tokenCard.chip)"
+        @remove="remove(tokenCard.chip)"
+        @card-pointer="(over) => sid && (composerUi(sid).tokenCardHovered = over)"
+      />
+    </template>
     <template #chip="{ item }">
       <AssistantContextChip
         :chip="item"
@@ -63,13 +77,19 @@ import { computed, nextTick, ref, shallowRef, type ComponentPublicInstance } fro
 import { useRoute } from "vue-router";
 
 import { imageChipOf } from "@/components/ai-assistant/composer/composerImages";
-import { announceComposer, useComposerLayout } from "@/components/ai-assistant/composer/composerUi";
+import {
+  announceComposer,
+  composerUi,
+  useComposerLayout,
+} from "@/components/ai-assistant/composer/composerUi";
 import { explorerLabel } from "@/components/ai-assistant/evidence/evidenceText";
 import {
+  approvalTargetRoute,
   byteSize,
   useAssistantContext,
   useAssistantStore,
   type ContextChip,
+  type RouteTarget,
 } from "@/composables/assistant";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -81,6 +101,7 @@ import AssistantChipPopover from "./AssistantChipPopover.vue";
 import AssistantChipTray, { useChipCollapse } from "./AssistantChipTray.vue";
 import AssistantContextChip from "./AssistantContextChip.vue";
 import AssistantHiddenChipRow from "./AssistantHiddenChipRow.vue";
+import { inlineMentionIds } from "./mentionTokens";
 
 const props = defineProps<AssistantContextTrayProps>();
 
@@ -104,11 +125,30 @@ const session = computed(() => {
 
 // Page context shows in the `i` and the placeholder; chips are only what the user added (composer §1).
 const imageChips = computed(() => (session.value?.composer.images ?? []).map(imageChipOf));
+// A mention whose `@label` is in the text shows there as a token, not as a chip.
+const inlineIds = computed(() =>
+  inlineMentionIds(session.value?.composer.text ?? "", context.chips.value),
+);
 const allChips = computed(() => [
-  ...context.chips.value.filter((chip) => chip.kind !== "time" && chip.provenance !== "page"),
+  ...context.chips.value.filter(
+    (chip) => chip.kind !== "time" && chip.provenance !== "page" && !inlineIds.value.has(chip.id),
+  ),
   ...imageChips.value,
 ]);
 const { shown: shownChips, hidden: hiddenChips } = useChipCollapse(allChips, layout);
+
+// An inline mention has no pill, so its card opens on the token the composer draws.
+const tokenCard = computed(() => {
+  const card = props.sid ? composerUi(props.sid).tokenCard : null;
+  const chip = card ? context.chips.value.find((c) => c.id === card.chipId) : undefined;
+  return card && chip ? { chip, anchor: card.anchor } : null;
+});
+
+function closeTokenCard(): void {
+  if (!props.sid) return;
+  composerUi(props.sid).tokenCard = null;
+  composerUi(props.sid).tokenCardHovered = false;
+}
 
 function changed(
   action: "remove" | "add_back" | "swap_time" | "trim",
@@ -243,26 +283,65 @@ function openQueryOf(chip: ContextChip) {
 }
 
 // The incident page reads `?tab` only on load, so on that incident's own page the action would do nothing.
-function incidentRouteOf(chip: ContextChip) {
+function incidentRouteOf(chip: ContextChip): RouteTarget | null {
   const id = chip.ref?.type === "incident" ? chip.ref.id : undefined;
   if (!id || id.startsWith("door:")) return null;
   if (route?.name === "incidentDetail" && route.params.id === id) return null;
   return { name: "incidentDetail", params: { id }, query: { tab: "incidentAnalysis" } };
 }
 
+// A mentioned alert carries its detail route, folder included, since alerts of one name differ only by folder.
+function alertRouteOf(chip: ContextChip): RouteTarget | null {
+  const target = chip.kind === "alert" ? chip.ref?.route : undefined;
+  if (!target) return null;
+  const here = route?.name === target.name && route.params.alert_id === target.params?.alert_id;
+  return here ? null : target;
+}
+
 function openLabelOf(chip: ContextChip): I18nText | null {
   if (incidentRouteOf(chip)) return t("assistant.rca.runAnalysis");
+  if (alertRouteOf(chip)) return t("assistant.link.openUnnamed.alert");
   const query = openQueryOf(chip);
-  if (!query) return null;
-  return t("assistant.context.openSource", { page: explorerLabel(explorerOf(query), t) });
+  if (query)
+    return t("assistant.context.openSource", { page: explorerLabel(explorerOf(query), t) });
+  const object = objectOf(chip);
+  return object ? t(`assistant.link.openUnnamed.${object.type}`) : null;
+}
+
+// A mentioned dashboard or alert opens its own page, as an answer's link to it does.
+function objectOf(chip: ContextChip): {
+  type: "dashboard" | "alert";
+  route: NonNullable<ReturnType<typeof approvalTargetRoute>>;
+} | null {
+  const org = props.sid ? store.state.sessions[props.sid]?.org : null;
+  const id = chip.ref?.id;
+  const type =
+    chip.kind === "alert" ? "alert" : chip.ref?.type === "dashboard" ? "dashboard" : null;
+  if (!org || !id || !type) return null;
+  const route = approvalTargetRoute(org, {
+    type,
+    id,
+    name: String(chip.label),
+    folder: chip.ref?.folder,
+  });
+  return route ? { type, route } : null;
 }
 
 // Through the explorer applier, so a docked container opens a new tab and nothing runs.
 async function openSource(chip: ContextChip): Promise<void> {
   const incident = incidentRouteOf(chip);
-  if (incident) return runAnalysis(chip, incident);
+  if (incident) return openRoute(chip, incident, t("assistant.rca.runAnalysis"));
+  const alert = alertRouteOf(chip);
+  if (alert) return openRoute(chip, alert, t("assistant.link.openUnnamed.alert"));
   const query = openQueryOf(chip);
   const sid = props.sid;
+  const object = query ? null : objectOf(chip);
+  if (sid && object) {
+    openId.value = null;
+    closeTokenCard();
+    void store.dispatch(sid, { kind: "navigate", target: object.route, label: chip.label });
+    return;
+  }
   if (!sid || !query) return;
   openId.value = null;
   const result = await store.dispatch(sid, {
@@ -274,10 +353,7 @@ async function openSource(chip: ContextChip): Promise<void> {
     announceComposer(sid, t("assistant.evidence.otherOrg", { org: raw(query.org) }));
 }
 
-async function runAnalysis(
-  chip: ContextChip,
-  target: NonNullable<ReturnType<typeof incidentRouteOf>>,
-): Promise<void> {
+async function openRoute(chip: ContextChip, target: RouteTarget, label: I18nText): Promise<void> {
   const sid = props.sid;
   const org = sid ? store.state.sessions[sid]?.org : null;
   if (!sid || !org) return;
@@ -287,11 +363,7 @@ async function runAnalysis(
     announceComposer(sid, t("assistant.evidence.otherOrg", { org: raw(chip.ref.org) }));
     return;
   }
-  const result = await store.dispatch(sid, {
-    kind: "navigate",
-    target,
-    label: t("assistant.rca.runAnalysis"),
-  });
+  const result = await store.dispatch(sid, { kind: "navigate", target, label });
   if (!result.ok && result.reason === "other_org")
     announceComposer(sid, t("assistant.evidence.otherOrg", { org: raw(chip.ref?.org ?? org) }));
 }

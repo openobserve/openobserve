@@ -50,13 +50,21 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { raw, type I18nText } from "@/types/i18n";
-import { formatOrgTime } from "@/utils/formatters";
+import { formatCount, formatOrgTime } from "@/utils/formatters";
 
 // `_timestamp`, `first_seen`, `start_time` and the like hold epoch values the reader cannot read raw.
 const TIME_KEY = /timestamp|_seen$|time/i;
 const EPOCH = /^\d{13,17}$/;
 
+// An ISO time is a time in any column; one with no zone is UTC, as a histogram bucket arrives.
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
+
 const NUMBER = /^-?\d+(\.\d+)?$/;
+
+const WHOLE = /^-?\d+$/;
+
+// A number naming something is no count to group: year 2026, port 8080, code 10002.
+const IDENTIFIER_KEY = /(?:^|[^a-z\d])(?:id|port|year|code|status|pid|uid)$/i;
 
 // Text columns cut at this width with an ellipsis; a count is sized to its longest value, never cut.
 const TEXT_WIDTH = 160;
@@ -81,6 +89,8 @@ const props = defineProps<{
   fit?: boolean;
   /** Shows a raw value in the unit its column holds; values go as sent without it. */
   format?: (key: string, value: string | undefined) => string;
+  /** Digit-groups the whole numbers of a count column, as the answer's prose writes them. */
+  groupCounts?: boolean;
 }>();
 
 const root = ref<HTMLElement | null>(null);
@@ -101,7 +111,11 @@ const numeric = computed(
     new Set(
       keys.value.filter((key) => {
         const values = props.rows.map((row) => row[key]).filter((value) => value);
-        return !isTime(key, values[0]) && values.length > 0 && values.every((v) => NUMBER.test(v));
+        return (
+          timeOf(key, values[0]) === null &&
+          values.length > 0 &&
+          values.every((v) => NUMBER.test(v))
+        );
       }),
     ),
 );
@@ -173,16 +187,30 @@ function headerWidth(key: string): number {
   return label.length * HEADER_CHAR_WIDTH + CELL_PADDING;
 }
 
-function isTime(key: string, value: string | undefined): boolean {
-  return TIME_KEY.test(key) && !!value && EPOCH.test(value);
+// Epoch ms of a time value, or null; a number is a time only under a time-named key.
+function timeOf(key: string, value: string | undefined): number | null {
+  if (!value) return null;
+  const iso = ISO_TIME.exec(value);
+  if (iso) {
+    const ms = Date.parse(iso[1] ? value : `${value}Z`);
+    return Number.isNaN(ms) ? null : ms;
+  }
+  if (!TIME_KEY.test(key) || !EPOCH.test(value)) return null;
+  const n = Number(value);
+  return n > 1e14 ? Math.round(n / 1000) : n;
 }
 
-// Search times are microseconds; the org zone formats them like the Logs table beside the panel.
+// Search times are microseconds or ISO; the org zone formats them like the Logs table beside the panel.
 function cellOf(key: string, value: string | undefined): string {
   if (value === undefined) return "";
-  if (!isTime(key, value)) return props.format ? props.format(key, value) : value;
+  const time = timeOf(key, value);
+  if (time !== null) return formatOrgTime(time, { precision: "second", absolute: true });
+  if (props.format) return props.format(key, value);
+  // A count past 2^53 would print other digits, so it stays as sent.
   const n = Number(value);
-  const ms = n > 1e14 ? Math.round(n / 1000) : n;
-  return formatOrgTime(ms, { precision: "second", absolute: true });
+  const count = numeric.value.has(key) && !IDENTIFIER_KEY.test(key);
+  return props.groupCounts && count && WHOLE.test(value) && Number.isSafeInteger(n)
+    ? formatCount(n)
+    : value;
 }
 </script>

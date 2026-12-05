@@ -475,6 +475,7 @@ provide(OTableCellActionsKey, {
   activeCellKey,
   setActiveCell,
   enabled: computed(() => !!slots["cell-hover-actions"]),
+  inRow: computed(() => !!props.cellActionsInRow),
 });
 
 // ── Cut-off cell tooltip ────────────────────────────────────────
@@ -2026,6 +2027,7 @@ defineExpose({
                 :value="caProps.value"
                 :active="caProps.active"
                 :menu="caProps.menu"
+                :close="caProps.close"
               />
             </template>
 

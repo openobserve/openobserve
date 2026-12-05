@@ -17,6 +17,7 @@ import { mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AssistantScope, Starter } from "@/composables/assistant";
+import { liveRegions } from "@/test/unit/helpers/liveRegions";
 import { raw } from "@/types/i18n";
 
 import AssistantWelcome, {
@@ -136,6 +137,13 @@ describe("AssistantWelcome", () => {
     const wrapper = mountWelcome({ loading: true });
     expect(wrapper.find('[data-test="assistant-welcome-loading"]').exists()).toBe(true);
     expect(wrapper.find("li").exists()).toBe(false);
+  });
+
+  it("says Loading once for its skeleton rows, not once per row", () => {
+    const wrapper = mountWelcome({ loading: true });
+    expect(
+      liveRegions(wrapper.get('[data-test="assistant-welcome-loading"]').element),
+    ).toHaveLength(1);
   });
 
   it("emits a page starter for staging and opens a recent chat instead", async () => {

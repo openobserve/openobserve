@@ -168,7 +168,8 @@ export function homeAskLocation(
   query: LocationQuery,
   host: string = threadHost.value,
 ): RouteLocationRaw {
-  return { name: host, query: { ...withoutThread(query), focus: "ask" } };
+  const tab = host === "home" ? { [HOME_TAB_QUERY_KEY]: AI_HOME_TAB } : {};
+  return { name: host, query: { ...withoutThread(query), ...tab, focus: "ask" } };
 }
 
 /** Leaves a chat's draft for the Full page tab about to open; false when storage could not hold it. */
@@ -187,6 +188,12 @@ export function leaveFullTabHandoff(handoff: FullTabHandoff): boolean {
 export function fullTabPending(userOrgKey: string, sid: string, now = Date.now()): boolean {
   const handoff = readFullTabHandoff(now);
   return !!handoff?.pending && handoff.userOrgKey === userOrgKey && handoff.target === sid;
+}
+
+/** True while a hand-off aimed at no chat waits for a new chat in this tab; nothing is taken. */
+export function newChatHandoffWaiting(userOrgKey: string, now = Date.now()): boolean {
+  const handoff = readFullTabHandoff(now);
+  return handoff?.userOrgKey === userOrgKey && handoff.target === null;
 }
 
 /** Takes the hand-off meant for this chat once; `blank` lets a new chat take one aimed at no chat. */

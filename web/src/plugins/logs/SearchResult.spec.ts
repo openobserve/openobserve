@@ -55,12 +55,14 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
       "virtualScroll",
       "rowClass",
       "getRowStatusColor",
+      "cellActionsInRow",
     ],
+    emits: ["toolbar-closed"],
     template:
       '<div data-test="otable-stub">' +
       '<div v-if="$slots[\'loading-banner\']" data-test="otable-stub-has-loading-banner-slot" />' +
       '<div v-for="(r, i) in (data || [])" :key="i" data-test="otable-stub-row" :class="rowClass ? rowClass(r) : \'\'" :data-row-status-color="getRowStatusColor ? getRowStatusColor(r) : \'\'">' +
-      '<div v-for="c in (columns || [])" :key="c.id" :data-test="\'otable-stub-cell-\' + c.id"><slot :name="\'cell-\' + c.id" :row="r" :value="r[c.id]" /><slot name="cell-hover-actions" :row="r" :column="c" :value="r[c.id]" :active="true" /></div>' +
+      '<div v-for="c in (columns || [])" :key="c.id" :data-test="\'otable-stub-cell-\' + c.id"><slot :name="\'cell-\' + c.id" :row="r" :value="r[c.id]" /><slot name="cell-hover-actions" :row="r" :column="c" :value="r[c.id]" :active="true" :close="() => $emit(\'toolbar-closed\')" /></div>' +
       "</div>" +
       "</div>",
   },
@@ -1896,8 +1898,9 @@ describe("SearchResult AI doors (as on main: add to chat only)", () => {
   const slotted = { template: '<div><slot name="trigger" /><slot /></div>' };
   const doorStub = { props: ["dataTest"], template: '<i :data-test="dataTest" />' };
   const sparkleStub = {
+    props: ["label"],
     emits: ["sendToAiChat"],
-    template: "<button @click=\"$emit('sendToAiChat')\" />",
+    template: '<button :aria-label="label" @click="$emit(\'sendToAiChat\')" />',
   };
   const row = { _timestamp: 1, message: "a" };
 
@@ -1953,6 +1956,9 @@ describe("SearchResult AI doors (as on main: add to chat only)", () => {
     await flushPromises();
     const cell = wrapper.find('[data-test="otable-stub-cell-_timestamp"]');
     expect(cell.findAll('[data-test="logs-search-result-ai-btn"]')).toHaveLength(1);
+    expect(cell.get('[data-test="logs-search-result-ai-btn"]').attributes("aria-label")).toBe(
+      "Add log row to chat",
+    );
     await cell.get('[data-test="logs-search-result-ai-btn"]').trigger("click");
     expect(addDoorToChat).toHaveBeenCalledWith(
       expect.objectContaining({ objectKind: "log_row", boundOrg: "test-org" }),
@@ -1961,6 +1967,18 @@ describe("SearchResult AI doors (as on main: add to chat only)", () => {
     );
     expect(wrapper.find('[data-test="ai-entry-log-row-explain"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="ai-entry-log-field-explain"]').exists()).toBe(false);
+  });
+
+  it("closes the cell toolbar once its sparkle added the row, and keeps it on the row it acts on", async () => {
+    wrapper.vm.searchObj.data.resultGrid.columns = [{ id: "_timestamp" }, { id: "message" }];
+    await flushPromises();
+    const table = wrapper.findComponent({ name: "OTable" });
+    // The stub's props are untyped, so the bare attribute arrives as "" rather than true.
+    expect(table.props("cellActionsInRow")).toBe("");
+    const cell = wrapper.find('[data-test="otable-stub-cell-_timestamp"]');
+    await cell.get('[data-test="logs-search-result-ai-btn"]').trigger("click");
+    expect(addDoorToChat).toHaveBeenCalledTimes(1);
+    expect(table.emitted("toolbar-closed")).toHaveLength(1);
   });
 
   it("right-click offers add value and add row, and no explain items", async () => {

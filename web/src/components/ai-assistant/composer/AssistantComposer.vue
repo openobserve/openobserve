@@ -40,8 +40,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :org="org"
         :listbox-id="listboxId"
         :sid="liveSid"
+        :page="context.page.value"
         @select="pickMention"
-        @close="closeMention"
+        @close="endMention"
       />
       <AssistantComposerFrame
         ref="textbox"
@@ -53,6 +54,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :readonly="inertKind !== null"
         :placeholder="placeholder"
         :input-attrs="textboxAttrs"
+        :mentions="stagedChips"
         :tabindex="inertKind ? -1 : undefined"
         placeholder-tone="strong"
         data-test="assistant-composer"
@@ -62,11 +64,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @paste="onPaste"
         @focus="refreshPageContext"
         @blur="onBlur"
+        @token-hover="onTokenHover"
       >
         <template v-if="stripShown" #strip>
-          <AssistantComposerStrip :notice="notice" :sentence-id="noticeId" @action="onNoticeAction">
+          <AssistantComposerStrip
+            :notice="notice"
+            :sentence-id="noticeId"
+            :keep-chips="chipsRow"
+            @action="onNoticeAction"
+          >
             <span
-              v-if="storageBlocked && chipsShown"
+              v-if="storageBlocked && attached"
               class="inline-flex shrink-0 items-center pe-1"
               data-test="assistant-composer-storage-hint"
             >
@@ -138,6 +146,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
             <template #send>
               <AssistantIconButton
+                v-if="queueShown"
+                :size="BAR_CONTROL_SIZE"
+                :label="t('assistant.composer.queueLabel')"
+                :icon="assistantGlyph.queue"
+                data-test="assistant-queue"
+                @click="byPointer(queueOrHold)"
+              />
+              <AssistantIconButton
                 v-if="showStop"
                 variant="primary"
                 :size="BAR_CONTROL_SIZE"
@@ -185,6 +201,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @change="onPicked"
       @rejected="onRejected"
     />
+    <!-- The tray draws a token's card, so it stays mounted while only tokens are staged. -->
+    <div v-if="!stripShown && !replying && inlineIds.size > 0" class="hidden">
+      <slot name="chips" />
+    </div>
   </div>
 </template>
 
@@ -267,6 +287,20 @@ import AssistantMentionMenu, {
 } from "@/components/ai-assistant/context/AssistantMentionMenu.vue";
 import AssistantAskAdminPopover from "@/components/ai-assistant/gate/AssistantAskAdminPopover.vue";
 import AssistantContextChip from "@/components/ai-assistant/context/AssistantContextChip.vue";
+import {
+  carryMentions,
+  inlineMentionIds,
+  insertMention,
+  placeTokens,
+  recordLoss,
+  selectTokenToDelete,
+  takeLoss,
+  tokenAround,
+  typedMention,
+  withoutTokens,
+  type MentionLoss,
+  type TypedMention,
+} from "@/components/ai-assistant/context/mentionTokens";
 import { isCreditsRefusal } from "@/components/ai-assistant/turn/creditsRefusal";
 import {
   MAX_IMAGES,
@@ -278,6 +312,7 @@ import {
   isLongPaste,
   isRunning,
   pastedTextChip,
+  pushRecentMention,
   readRecall,
   refreshPageContext,
   registerAssistantFocusTarget,
@@ -315,7 +350,7 @@ import AssistantComposerBottomRow, {
   SEND_ACTION_CLASS,
 } from "./AssistantComposerBottomRow.vue";
 import { attachImageFiles, imageTooBigLine, type ImageCap } from "./composerImages";
-import AssistantComposerFrame from "./AssistantComposerFrame.vue";
+import AssistantComposerFrame, { type ComposerTokenHover } from "./AssistantComposerFrame.vue";
 import AssistantComposerQueue from "./AssistantComposerQueue.vue";
 import AssistantComposerPlusMenu, {
   type ComposerPlusAction,
@@ -328,6 +363,7 @@ import {
   lineCount,
   micHelpUrl,
   pickNotice,
+  promptLengthNotice,
   sentenceNotice,
   type ComposerNotice,
   type NoticeAction,
@@ -390,6 +426,8 @@ let steering = false;
 const droppedImages = ref(0);
 const mentionAt = ref<number | null>(null);
 const mentionQuery = ref("");
+// A query of several words that matched nothing; it stays shut while those words grow.
+let endedMention: Pick<TypedMention, "at" | "query"> | null = null;
 const prefillPending = ref<{ text: string; chips: ContextChip[]; homeStarter?: boolean } | null>(
   null,
 );
@@ -398,6 +436,10 @@ const pasteOffer = ref<{ chipId: string; text: string; at: number } | null>(null
 const now = ref(Date.now());
 let emptyEnterSaid = false;
 let mentionTimer: ReturnType<typeof setTimeout> | null = null;
+// The draft as an IME composition began; its interim strings only move tokens, its end may unstage one.
+let composeBase: { text: string; chips: ContextChip[] } | null = null;
+// Per chat, the edits that unstaged a mention, so an undo back to that text stages it again.
+const mentionLosses = new Map<Sid, MentionLoss[]>();
 let pointerDown = false;
 let cancelDeferredClose: (() => void) | null = null;
 let clearedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -427,15 +469,16 @@ const images = computed(() => composer.value?.images ?? []);
 const stagedChips = computed(() =>
   (composer.value?.chips ?? []).filter((chip) => chip.provenance !== "page"),
 );
-const attached = computed(() => stagedChips.value.length > 0 || images.value.length > 0);
-// The strip holds only what the user added: an image, or a staged chip other than the time.
-const chipsShown = computed(
-  () => images.value.length > 0 || stagedChips.value.some((chip) => chip.kind !== "time"),
+const inlineIds = computed(() => inlineMentionIds(text.value, stagedChips.value));
+// What the user added and the strip shows: an image, or a staged chip other than the time or a token in the text.
+const attached = computed(
+  () =>
+    images.value.length > 0 ||
+    stagedChips.value.some((chip) => chip.kind !== "time" && !inlineIds.value.has(chip.id)),
 );
+const chipsRow = computed(() => !replying.value && (attached.value || props.sendChips.length > 0));
 // An empty box draws no strip: it holds only a notice, or the chips the user added.
-const stripShown = computed(
-  () => !!notice.value || (!replying.value && (chipsShown.value || props.sendChips.length > 0)),
-);
+const stripShown = computed(() => !!notice.value || chipsRow.value);
 // A bare `@` is an unfinished mention, not a question (CT-05).
 const hasContent = computed(() => /[^@\s]/.test(text.value) || attached.value);
 const storageBlocked = computed(() => store.drafts.storageBlocked.value);
@@ -451,6 +494,7 @@ const replying = computed(
   () => composer.value?.mode === "reply" && !!session.value?.pendingApproval,
 );
 const asking = computed(() => session.value?.pendingApproval?.kind === "question");
+const editing = computed(() => composer.value?.editing ?? null);
 // Reply is the one way to type under an approval card; its Enter answers the card.
 const inertKind = computed<"approval" | "asking" | "consent" | null>(() => {
   if (session.value?.pendingApproval && !replying.value)
@@ -468,7 +512,7 @@ const voice = useAssistantVoice({
   writeDraft(id, value) {
     freshSendId(id);
     emptyEnterSaid = false;
-    store.setDraft(id, { text: value });
+    writeText(id, value);
   },
   blocked: () => !props.visible || !!inertKind.value || props.accessLost,
   tap: () => {
@@ -496,6 +540,8 @@ const state = computed(() => {
 const showStop = computed(
   () => running.value && !elsewhere.value && !replying.value && !inertKind.value,
 );
+// Enter queues typed text while this tab's answer runs; the button is the same action for a mouse. An edit is never queued.
+const queueShown = computed(() => showStop.value && hasContent.value && !editing.value);
 watch(showStop, (live) => live || disarmEscape());
 
 // After 30 s without a frame the answering line goes quiet; the clock runs only while a turn does.
@@ -518,7 +564,12 @@ const stalled = computed(() => {
   return running.value && last !== null && clock.value - last >= STALL_MS;
 });
 
-const refusal = computed(() => (turn.value ? composerRowOf(turn.value) : null));
+// An `offline` refusal states the browser's connection, so it ends when the browser is back online.
+const browserOnline = ref(typeof navigator === "undefined" || navigator.onLine !== false);
+const refusal = computed(() => {
+  const error = turn.value ? composerRowOf(turn.value) : null;
+  return error?.code === "offline" && browserOnline.value ? null : error;
+});
 const refusedCode = computed(() => (turn.value?.state === "refused" ? turn.value.error : null));
 const busyLeft = ref(0);
 let busyTimer: ReturnType<typeof setInterval> | null = null;
@@ -562,11 +613,14 @@ const sendLabel = computed(() => {
       : t("assistant.turn.sendLabel");
   return asking.value ? t("assistant.question.sendAnswer") : t("assistant.composer.sendReply");
 });
+const lengthNotice = computed(() => promptLengthNotice(text.value.length, MAX_PROMPT_CHARS, t));
+
 const sendBlockedReason = computed(() => {
   if (props.accessLost) return noAccessLine.value;
   if (busyLeft.value > 0) return errorRow.value ?? undefined;
   if (props.cooldownReason) return props.cooldownReason;
   if (creditsOut.value && hasContent.value) return creditsSentence.value;
+  if (text.value.length > MAX_PROMPT_CHARS) return lengthNotice.value?.sentence;
   return hasContent.value ? undefined : t("assistant.composer.sendEmpty");
 });
 
@@ -726,6 +780,18 @@ const holdNotice = computed<ComposerNotice | null>(() => {
   };
 });
 
+const editNotice = computed<ComposerNotice | null>(() => {
+  const from = editing.value?.from;
+  if (!from) return null;
+  return {
+    id: "edit",
+    tone: "info",
+    title: t("assistant.composer.strip.editing", { n: from }),
+    sentence: t("assistant.composer.editHelper", { n: from }),
+    links: [{ action: "editCancel", label: t("common.cancel") }],
+  };
+});
+
 const voiceNotice = computed<ComposerNotice | null>(() => {
   // The browser's own prompt is up; the first time, one line says where the audio goes (D2).
   if (voice.waiting.value) {
@@ -845,12 +911,6 @@ const stateNotice = computed<ComposerNotice | null>(() => {
 
 const draftNotice = computed<ComposerNotice | null>(() => {
   if (capLine.value) return sentenceNotice("cap", capLine.value);
-  if (text.value.length >= MAX_PROMPT_CHARS)
-    return sentenceNotice(
-      "cap",
-      t("assistant.composer.promptCap", { max: MAX_PROMPT_CHARS.toLocaleString() }),
-      "info",
-    );
   if (clearedText.value) {
     const notice = cleared.value;
     const links: ComposerNotice["links"] = notice?.from
@@ -897,12 +957,12 @@ const quietNotice = computed<ComposerNotice | null>(() => {
 
 // The strip says this only when no chips need the room; with chips, an info mark carries it.
 const storageNotice = computed<ComposerNotice | null>(() =>
-  storageBlocked.value && !chipsShown.value
+  storageBlocked.value && !attached.value
     ? sentenceNotice("storage", t("assistant.client.storageBlocked"), "info")
     : null,
 );
 
-// One line at a time in the strip; the chips come back once nothing needs saying.
+// One notice at a time in the strip; the chips the user added stay on their own row under it.
 const notice = computed(() =>
   pickNotice([
     holdNotice.value,
@@ -912,6 +972,8 @@ const notice = computed(() =>
     refusalNotice.value,
     stateNotice.value,
     draftNotice.value,
+    lengthNotice.value,
+    editNotice.value,
     offerNotice.value,
     quietNotice.value,
     storageNotice.value,
@@ -926,7 +988,7 @@ const textboxAttrs = computed(() => ({
   "aria-describedby":
     [
       notice.value && noticeId,
-      storageBlocked.value && chipsShown.value && !notice.value && storageHintId,
+      storageBlocked.value && attached.value && !notice.value && storageHintId,
     ]
       .filter(Boolean)
       .join(" ") || undefined,
@@ -989,8 +1051,58 @@ function onInput(value: string): void {
   emptyEnterSaid = false;
   // Typing in the new chat ends the Undo offer, so Undo never replaces new work (U9).
   if (ui.value.cleared) composerUi(props.sid ?? id).cleared = null;
-  store.setDraft(id, { text: value });
+  writeText(id, value, el()?.selectionEnd);
   void nextTick(detectMention);
+}
+
+// `caret` is where the edit ends; without it, repeated text can move a token onto its twin.
+function writeText(id: Sid, value: string, caret?: number): void {
+  const composer = store.state.sessions[id]?.composer;
+  const base = composeBase ?? { text: composer?.text ?? "", chips: composer?.chips ?? [] };
+  const lost = carryText(id, base, value, caret);
+  if (composeBase === null) settleMentions(id, base.text, value, lost);
+}
+
+// Never unstages: an IME's interim strings pass through here, and only the composition's end may drop a chip.
+function carryText(
+  id: Sid,
+  base: { text: string; chips: ContextChip[] },
+  value: string,
+  caret?: number,
+): ContextChip[] {
+  const chips = store.state.sessions[id]?.composer.chips ?? [];
+  const carried = carryMentions(base.text, value, base.chips, caret);
+  const placed = placeTokens(chips, carried.at);
+  store.setDraft(id, placed === chips ? { text: value } : { text: value, chips: placed });
+  return carried.lost;
+}
+
+// A broken token unstages its chip, leaving its characters as text; an undo back to it stages the chip again.
+function settleMentions(id: Sid, before: string, after: string, lost: ContextChip[]): void {
+  const losses = mentionLosses.get(id) ?? [];
+  mentionLosses.set(id, losses);
+  const back = takeLoss(losses, after);
+  for (const chip of lost) {
+    store.removeChip(id, chip.id);
+    say(t("assistant.context.removed", { label: chip.label }));
+    trackContext("remove", chip);
+  }
+  recordLoss(losses, before, lost);
+  for (const chip of back) {
+    if (store.state.sessions[id]?.composer.chips.some((held) => held.id === chip.id)) continue;
+    if (!store.addChip(id, chip).ok) continue;
+    say(t("assistant.context.added", { label: chip.label }));
+    trackContext("add", chip);
+  }
+}
+
+function trackContext(action: "add" | "remove", chip: ContextChip): void {
+  trackAssistant("ai_context_changed", {
+    action,
+    kind: chip.kind,
+    count: 1,
+    bytes: chip.sizeBytes,
+  });
 }
 
 // `@` opens the menu only at a word boundary, so `ops@acme.com` stays text (CT-05 AC 7).
@@ -998,12 +1110,10 @@ function detectMention(): void {
   const target = el();
   if (!target) return closeMention();
   const caret = target.selectionStart ?? 0;
-  const before = target.value.slice(0, caret);
-  const start = Math.max(before.lastIndexOf(" "), before.lastIndexOf("\n")) + 1;
-  const token = before.slice(start);
-  if (!token.startsWith("@") || /\s/.test(token)) return closeMention();
-  mentionAt.value = start;
-  mentionQuery.value = token.slice(1);
+  const typed = typedMention(target.value, caret, stagedChips.value, endedMention);
+  if (!typed) return closeMention();
+  mentionAt.value = typed.at;
+  mentionQuery.value = typed.query;
 }
 
 // A caret moved by a click or a navigation key re-reads the token under it, so the menu follows the caret (V2).
@@ -1012,7 +1122,51 @@ function onCaretKey(event: KeyboardEvent): void {
 }
 
 // Below md the panel sits in the flow, so closing it mid-press would move the control being pressed; it closes after the click.
+// The pointer's token wins over the caret's; a short grace lets the pointer cross onto the card.
+let pointerToken: ComposerTokenHover | null = null;
+let cardTimer: ReturnType<typeof setTimeout> | null = null;
+function showTokenCard(token: ComposerTokenHover | null): void {
+  const id = liveSid.value;
+  if (!id) return;
+  const ui = composerUi(id);
+  if (cardTimer) clearTimeout(cardTimer);
+  cardTimer = null;
+  if (token) {
+    ui.tokenCard = token;
+    return;
+  }
+  cardTimer = setTimeout(() => {
+    if (!ui.tokenCardHovered) ui.tokenCard = null;
+  }, 250);
+}
+
+function onTokenHover(token: ComposerTokenHover | null): void {
+  pointerToken = token;
+  showTokenCard(token ?? caretToken());
+}
+
+function caretToken(): ComposerTokenHover | null {
+  const field = el();
+  if (!field || document.activeElement !== field || field.selectionStart !== field.selectionEnd)
+    return null;
+  const token = tokenAround(text.value, field.selectionStart ?? 0, stagedChips.value);
+  const anchor = token ? textbox.value?.tokenAnchor(token.chipId) : null;
+  return token && anchor ? { chipId: token.chipId, anchor } : null;
+}
+
+// A mention removed outside the text (its card, the hidden-chip list) takes its token with it.
+watch(
+  () => [liveSid.value, stagedChips.value] as const,
+  ([id, now], [before, then]) => {
+    if (!id || id !== before) return;
+    const gone = then.filter((chip) => !now.some((held) => held.id === chip.id));
+    const next = withoutTokens(text.value, gone);
+    if (next !== text.value) writeText(id, next);
+  },
+);
+
 function onBlur(): void {
+  showTokenCard(pointerToken);
   if (mentionAt.value === null) return;
   if (!pointerDown) return closeMention();
   cancelDeferredClose?.();
@@ -1029,14 +1183,14 @@ function onBlur(): void {
   };
 }
 
-function tokenEnd(value: string, at: number): number {
-  const rest = value.slice(at).search(/\s/);
-  return rest === -1 ? value.length : at + rest;
-}
-
 function closeMention(): void {
   mentionAt.value = null;
   mentionQuery.value = "";
+}
+
+function endMention(): void {
+  if (mentionAt.value !== null) endedMention = { at: mentionAt.value, query: mentionQuery.value };
+  closeMention();
 }
 
 function pickMention(option: MentionOption): void {
@@ -1048,13 +1202,24 @@ function pickMention(option: MentionOption): void {
   const mixed = mixedStreamType(option);
   if (mixed) return capHit("type", t("assistant.context.mixedStreams", { type: raw(mixed) }));
   const caret = target?.selectionStart ?? text.value.length;
-  const end = tokenEnd(text.value, at);
-  // Only a caret inside the `@` token may edit; the pick replaces the whole token, never leaving its tail (V2, W1).
-  if (text.value[at] !== "@" || caret <= at || caret > end) return;
+  // Only a caret still in this `@` query may edit; the pick replaces all of it, never leaving a tail (V2, W1).
+  const typed = typedMention(text.value, caret, stagedChips.value);
+  if (!typed || typed.at !== at) return;
+  const end = typed.end;
+  const chip = option.chip && { ...option.chip, tokenAt: at };
+  const held = (chipId: string) =>
+    !!store.state.sessions[id]?.composer.chips.some((staged) => staged.id === chipId);
+  const fresh = !!chip && !held(chip.id);
   // A chip refused at the cap leaves the typed token in place, so the user loses neither.
-  if (!applyOption(id, option)) return;
-  store.setDraft(id, { text: text.value.slice(0, at) + text.value.slice(end) });
-  void nextTick(() => focusInput(at));
+  if (!applyOption(id, chip ? { ...option, chip } : option)) return;
+  if (option.chip && store.state.userOrgKey) pushRecentMention(store.state.userOrgKey, option.chip);
+  // Only a chip this pick staged owns a token; an agent, or an item already in context, just leaves.
+  const next =
+    chip && fresh && held(chip.id)
+      ? insertMention(text.value, at, end, String(chip.label))
+      : { text: text.value.slice(0, at) + text.value.slice(end), caret: at };
+  writeText(id, next.text, next.caret);
+  void nextTick(() => focusInput(next.caret));
 }
 
 // Adds the option's chip; false when a cap refused it.
@@ -1108,7 +1273,7 @@ function onKeydown(event: KeyboardEvent): void {
     return;
   }
   if (mentionAt.value !== null && mentionKey(event)) return;
-  if (!target) return;
+  if (!target || selectTokenToDelete(event, target, stagedChips.value)) return;
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     return void trySend();
@@ -1158,9 +1323,14 @@ function mentionKey(event: KeyboardEvent): boolean {
     return true;
   }
   if (event.key === "Enter" || event.key === "Tab") {
-    // A caret moved by a key or touch this menu never saw (Ctrl+E, Cmd+→, a drag) leaves the token; the key then does its own job (W1).
+    // A caret moved by a key or touch this menu never saw (Ctrl+E, Cmd+→, a drag) leaves the query it listed; the key then does its own job (W1).
+    const listed = `${mentionAt.value}:${mentionQuery.value}`;
     detectMention();
     if (mentionAt.value === null) return false;
+    if (`${mentionAt.value}:${mentionQuery.value}` !== listed) {
+      closeMention();
+      return false;
+    }
     const option = mention.value?.current();
     if (!option) {
       if (event.key !== "Enter") return false;
@@ -1209,6 +1379,7 @@ function trySend(): void {
   }
   if (running.value) return queueOrHold();
   if (creditsOut.value && hasContent.value) return say(creditsSentence.value);
+  if (editing.value && hasContent.value) return sendEdit(id, editing.value.from);
   if (!hasContent.value && queue.held.value) return sendHeldQueue();
   if (!hasContent.value) {
     trackAssistant("ai_composer_enter_blocked", { reason: "empty" });
@@ -1230,9 +1401,24 @@ function trySend(): void {
   });
 }
 
-// Enter while this tab's answer streams adds the draft to the queue; a full queue or a long text stays in the field.
+// An edit goes as a new message naming its source; the store gives the set-aside draft back once it is on its way.
+function sendEdit(id: Sid, from: number): void {
+  const draft = composer.value;
+  if (!draft || usedSendIds.has(draft.sendId)) return;
+  const sendId = draft.sendId;
+  usedSendIds.add(sendId);
+  blockedLine.value = null;
+  pasteOffer.value = null;
+  const edit = { text: draft.text, chips: [...draft.chips], images: [...draft.images] };
+  void store
+    .editResend(id, { ...edit, editedFrom: from })
+    .then((result) => onRefused(id, sendId, result));
+}
+
+// Enter while this tab's answer streams adds the draft to the queue; a full queue, a long text or an edit stays in the field.
 function queueOrHold(): void {
-  const result = !elsewhere.value && hasContent.value ? queue.enqueue() : "empty";
+  const queueable = !elsewhere.value && hasContent.value && !editing.value;
+  const result = queueable ? queue.enqueue() : "empty";
   if (result === "queued")
     return say(t("assistant.composer.queued", { count: queue.queued.value.length }));
   trackAssistant("ai_composer_enter_blocked", {
@@ -1386,6 +1572,17 @@ function leaveReply(): void {
     if (target) target.focus();
     else if (!assistantFocusCard()) focusInput("end");
   });
+}
+
+// The control leaves with the text it took, so focus goes back to the field rather than the page.
+function byPointer(action: () => unknown): void {
+  void action();
+  void nextTick(() => focusInput("end"));
+}
+
+function leaveEdit(): void {
+  if (liveSid.value) store.endEdit(liveSid.value);
+  void nextTick(() => focusInput("end"));
 }
 
 function goToRequest(): void {
@@ -1545,10 +1742,12 @@ function onPlus(action: ComposerPlusAction): void {
 function startMention(): void {
   const id = ensureSid();
   if (!id || inertKind.value) return;
-  const at = el()?.selectionStart ?? text.value.length;
+  const caret = el()?.selectionStart ?? text.value.length;
+  // Inside a token, the `@` goes after it, so the token stays whole.
+  const at = tokenAround(text.value, caret, stagedChips.value)?.end ?? caret;
   const before = text.value.slice(0, at);
   const lead = before && !/\s$/.test(before) ? " " : "";
-  store.setDraft(id, { text: `${before}${lead}@${text.value.slice(at)}` });
+  writeText(id, `${before}${lead}@${text.value.slice(at)}`, at + lead.length + 1);
   void nextTick(() => {
     focusInput(at + lead.length + 1);
     detectMention();
@@ -1601,7 +1800,11 @@ function pasteInline(): void {
   if (!id || !offer) return;
   store.removeChip(id, offer.chipId);
   const at = Math.min(offer.at, text.value.length);
-  store.setDraft(id, { text: text.value.slice(0, at) + offer.text + text.value.slice(at) });
+  writeText(
+    id,
+    text.value.slice(0, at) + offer.text + text.value.slice(at),
+    at + offer.text.length,
+  );
   void nextTick(() => focusInput(at + offer.text.length));
 }
 
@@ -1661,6 +1864,7 @@ const NOTICE_HANDLERS: Record<NoticeAction, () => void> = {
   editQueued: () => editQueued(0),
   pasteInline: () => pasteInline(),
   startNew: () => startNew(),
+  editCancel: () => leaveEdit(),
 };
 
 function onNoticeAction(action: NoticeAction): void {
@@ -1904,14 +2108,29 @@ onMounted(() => {
     if (document.activeElement !== field) return;
     if (mentionAt.value !== null) detectMention();
     voice.noteCaret(field?.selectionStart ?? 0);
+    showTokenCard(pointerToken ?? caretToken());
   };
   document.addEventListener("selectionchange", onSelection);
-  const onCompositionStart = () => voice.setComposing(true, field?.selectionStart ?? 0);
-  const onCompositionEnd = () => voice.setComposing(false, field?.selectionStart ?? 0);
+  const onCompositionStart = () => {
+    composeBase = { text: text.value, chips: composer.value?.chips ?? [] };
+    voice.setComposing(true, field?.selectionStart ?? 0);
+  };
+  const onCompositionEnd = () => {
+    voice.setComposing(false, field?.selectionStart ?? 0);
+    const base = composeBase;
+    composeBase = null;
+    const id = liveSid.value;
+    if (!base || !id) return;
+    const value = field?.value ?? text.value;
+    settleMentions(id, base.text, value, carryText(id, base, value, field?.selectionEnd));
+  };
   field?.addEventListener("compositionstart", onCompositionStart);
   field?.addEventListener("compositionend", onCompositionEnd);
   const press = () => (pointerDown = true);
   const release = () => (pointerDown = false);
+  const onConnectivity = () => (browserOnline.value = navigator.onLine !== false);
+  window.addEventListener("online", onConnectivity);
+  window.addEventListener("offline", onConnectivity);
   document.addEventListener("pointerdown", press, true);
   document.addEventListener("pointerup", release, true);
   document.addEventListener("pointercancel", release, true);
@@ -1924,6 +2143,8 @@ onMounted(() => {
     document.removeEventListener("pointerdown", press, true);
     document.removeEventListener("pointerup", release, true);
     document.removeEventListener("pointercancel", release, true);
+    window.removeEventListener("online", onConnectivity);
+    window.removeEventListener("offline", onConnectivity);
     shell?.removeEventListener("dragover", onDragOver);
     shell?.removeEventListener("dragleave", onDragLeave);
     shell?.removeEventListener("drop", onDrop);
@@ -1953,6 +2174,13 @@ onMounted(() => {
       leaveReply();
       return true;
     }),
+    // Rung c: Escape while editing a sent message is Cancel, as in Reply mode.
+    registerEscapeRung("c", (event) => {
+      if (!editing.value || !(event.target instanceof Node) || !root.value?.contains(event.target))
+        return false;
+      leaveEdit();
+      return true;
+    }),
     // Rung c: Escape in the prefill-choice banner is Cancel and returns to the composer (`10` §6.3).
     registerEscapeRung("c", (event) => {
       if (
@@ -1969,6 +2197,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   offs.forEach((off) => off());
+  if (cardTimer) clearTimeout(cardTimer);
   if (clockTimer) clearInterval(clockTimer);
   if (clearedTimer) clearTimeout(clearedTimer);
   if (mentionTimer) clearTimeout(mentionTimer);

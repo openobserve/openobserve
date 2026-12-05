@@ -10821,8 +10821,7 @@
       "openAlert": "Ouvrir l'alerte",
       "creditsUsedUp": "Les crédits IA sont épuisés, rien n'a été envoyé",
       "firstRun": {
-        "title": "Aucune donnée pour l'instant · envoyez vos premiers logs, métriques ou traces",
-        "note": "L'accueil se remplit tout seul dès qu'un service envoie des données : Maintenant et Problèmes sans alerte. Sa construction n'utilise pas d'IA."
+        "title": "Aucune donnée pour l'instant · envoyez vos premiers logs, métriques ou traces"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11086,22 +11085,22 @@
     "capabilities": {
       "query": {
         "title": "Écrire une requête",
-        "description": "SQL pour les logs, les traces, le RUM, ou PromQL pour les métriques.",
+        "description": "SQL ou PromQL pour les logs, traces ou métriques.",
         "prompt": "Aidez-moi à rédiger une requête"
       },
       "incident": {
         "title": "Analyser les incidents",
-        "description": "Analyse des causes racines dans les logs, traces et alertes, par ex. « Pourquoi l'alerte gateway-5xx s'est-elle déclenchée ? »",
+        "description": "Cause racine des alertes dans les logs et traces.",
         "prompt": "Aidez-moi à analyser un incident"
       },
       "dashboard": {
         "title": "Créer un tableau de bord",
-        "description": "À partir d'un sujet, par exemple « Santé des nœuds K8s : CPU, mémoire, redémarrages ». Crée également des panneaux.",
+        "description": "Tableaux de bord et panneaux à partir d'un sujet.",
         "prompt": "Aidez-moi à créer un tableau de bord ou un panneau"
       },
       "alert": {
         "title": "Créer une alerte",
-        "description": "Alertes à seuil ou planifiées et pipelines VRL appliqués à l'ingestion.",
+        "description": "Alertes et pipelines VRL à l'ingestion.",
         "prompt": "Aidez-moi à créer une alerte ou un pipeline"
       }
     },
@@ -35671,6 +35670,7 @@
     "offline": "Hors ligne. Les visites récentes restent disponibles.",
     "sourceUnavailable": "Ce type de ressource est indisponible",
     "emptyHelp": "Saisissez un nom ou un ID",
+    "askAutobot": "Demander à @:{'brand.autobot'} : {question}",
     "globalShortcut": "Ouvrir la recherche globale",
     "trigger": "Rechercher ou accéder à…",
     "allTypes": "Tous",
@@ -35795,6 +35795,7 @@
     "connectionPicker": {
       "whatIsMcp": "Un MCP est un ensemble d'outils qui connecte AutoResolve à un système, comme un cluster ou un hôte de code, afin qu'il puisse le lire et y apporter des modifications.",
       "docs": "Fonctionnement des ensembles d'outils",
+      "addToolset": "Ajouter un ensemble d'outils",
       "chooseOne": "Choisissez au moins un MCP.",
       "upTo": "Jusqu'à {mcps}",
       "noneYouCanUse": "Aucun MCP que vous pouvez utiliser. Demandez l'accès à un administrateur dans IAM › Rôles.",
@@ -36247,6 +36248,8 @@
       "undoUnconfirmed": "L'annulation a été envoyée, mais son résultat n'a pas pu être confirmé.",
       "undoing": "Annulation…",
       "undone": "Annulé · {name} restauré",
+      "undoneCreate": "Annulé · {name} supprimé",
+      "undoneMark": "Annulé",
       "you": "vous"
     },
     "activity": {
@@ -36437,8 +36440,19 @@
         "tool": "Toujours pour {tool}"
       },
       "seconds": "{count} seconde | {count} secondes",
+      "summary": {
+        "after": "Après",
+        "disabled": "Désactivé",
+        "enabled": "Activé",
+        "gone": "Supprimé pour tout le monde dans {org} ; action irréversible",
+        "goneNoOrg": "Supprimé pour tout le monde ; action irréversible",
+        "now": "Maintenant",
+        "object": "{entity} {name}",
+        "what": "Quoi"
+      },
       "verb": {
         "create": "Créer {entity}",
+        "delete": "Supprimer {entity}",
         "pause": "Mettre en pause {entity}",
         "resume": "Reprendre {entity}",
         "update": "Mettre à jour {entity}"
@@ -36573,9 +36587,10 @@
     },
     "claim": {
       "name": "Preuve {n}, {step}",
-      "notAvailable": "Preuve non disponible dans cette vue",
-      "citation": "Citation {n}, requête {n}, {rows}",
-      "range": "Citations {from} à {to}"
+      "sourceName": "Source {n} : {title}",
+      "sourceRange": "Sources {from} à {to}",
+      "sources": "Sources",
+      "sourcesCount": "Sources ({count})"
     },
     "client": {
       "copyManually": "Impossible de copier. Sélectionnez le texte et copiez-le.",
@@ -36604,7 +36619,9 @@
           "dashboards": "Tableaux de bord",
           "pipelines": "Pipelines",
           "streams": "Flux",
-          "agents": "Agents"
+          "agents": "Agents",
+          "page": "Sur cette page",
+          "recent": "Récents"
         },
         "kind": {
           "alerts": "alertes",
@@ -36660,6 +36677,8 @@
       "followUpAt": "Posez une question de suivi · {'@'} pour ajouter du contexte",
       "queued": "{count} en file d’attente",
       "promptCap": "Limite de message atteinte · {max} caractères",
+      "promptCount": "{count} sur {max} caractères",
+      "promptOver": "{over} caractère de trop. Raccourcissez-le pour l'envoyer. | {over} caractères de trop. Raccourcissez-le pour l'envoyer.",
       "queuedEdit": "Modifier",
       "steerPlaceholder": "Guider cette exécution",
       "strip": {
@@ -37429,7 +37448,7 @@
       "announceFailed": "Échec de la réponse : {title}.",
       "announceNeedsYou": "{product} a besoin de vous : {title}.",
       "announceReady": "Réponse prête : {title}.",
-      "announceWorkingElsewhere": "Réponse en cours dans un autre onglet : {title}.",
+      "announceWorkingElsewhere": "Réponse en cours dans une autre session : {title}.",
       "answeringName": "{product}, réponse en cours",
       "answeringNameOpen": "{product}, réponse en cours, ouvert",
       "enterpriseName": "{product}, fonctionnalité Enterprise et Cloud",
@@ -37713,6 +37732,8 @@
       "openImage": "Ouvrir l'image {name}",
       "previousVersion": "Version précédente",
       "regenerate": "Régénérer",
+      "showLess": "Afficher moins",
+      "showMore": "Afficher plus",
       "tableName": "Tableau",
       "versionName": "Version {n} sur {count}",
       "versionOf": "{n} sur {count}",
@@ -37729,7 +37750,18 @@
       "branchTitle": "Branche de {title}",
       "branchedFrom": "Dérivé de",
       "branchFailed": "Impossible de créer une branche de cette conversation",
-      "newTag": "Nouveau"
+      "newTag": "Nouveau",
+      "helpful": "Utile",
+      "notHelpful": "Pas utile",
+      "notHelpfulBecause": "Pas utile : {reason}",
+      "whatWentWrong": "Qu'est-ce qui n'allait pas ?",
+      "feedbackFailed": "Impossible d'enregistrer votre avis. Réessayez.",
+      "feedbackReason": {
+        "wrongData": "Données erronées",
+        "wrongQuery": "Requête erronée",
+        "tooSlow": "Trop lent",
+        "other": "Autre"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37802,7 +37834,8 @@
       "run": "Exécuter",
       "running": "Exécution… · {n} s",
       "stop": "Arrêter",
-      "openAll": "Ouvrir dans {explorer} pour les {count}"
+      "openAll": "Ouvrir dans {explorer} pour les {count}",
+      "openRange": "Ouvrir dans {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38052,6 +38085,7 @@
       "managerTitle": "Liens partagés",
       "never": "Jamais",
       "noStoredMessages": "Cette conversation n'a pas encore de messages enregistrés, elle ne peut donc pas être partagée.",
+      "turnedOffForOrg": "Votre organisation a désactivé ce type de lien.",
       "notSavedBlocked": "La dernière réponse de cette conversation n'est pas enregistrée, elle ne peut donc pas encore être partagée.",
       "nothingToShare": "Envoyez d'abord un message",
       "offline": "Vous êtes hors ligne",
@@ -38154,8 +38188,8 @@
       "updated": "Mis à jour avec de nouveaux messages"
     },
     "shell": {
-      "answeringElsewhere": "Réponse dans un autre onglet",
-      "answeringElsewherePolling": "Réponse toujours en cours dans un autre onglet",
+      "answeringElsewhere": "Réponse dans une autre session",
+      "answeringElsewherePolling": "Réponse toujours en cours dans une autre session",
       "answeringHerePolling": "Réponse toujours en cours",
       "approvalElsewhere": "En attente de votre approbation dans un autre onglet",
       "approvalNotAnswerableHere": "En attente de votre approbation dans un autre onglet",
@@ -38316,7 +38350,17 @@
       "streams": "{count} flux | {count} flux",
       "summary": "{count} étape | {count} étapes",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Affichage de {shown} sur {total} lignes"
+      "windowShowing": "{from} → {to} · Affichage de {shown} sur {total} lignes",
+      "work": {
+        "listed": "flux listés",
+        "schema": "schéma de {stream} lu",
+        "schemas": "{count} schéma lu | {count} schémas lus",
+        "queries": "{count} requête exécutée | {count} requêtes exécutées",
+        "commands": "{count} commande exécutée | {count} commandes exécutées",
+        "changes": "{count} modification effectuée | {count} modifications effectuées",
+        "tools": "{count} outil utilisé | {count} outils utilisés",
+        "failed": "{count} étape en échec | {count} étapes en échec"
+      }
     },
     "strip": {
       "review": "Demande de validation",
@@ -38469,7 +38513,7 @@
       "done": "Terminé",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Réponse en cours dans un autre onglet",
+      "elsewhere": "Réponse dans une autre session",
       "messageRestored": "Votre message a été restauré",
       "moreRunning": "{label} et {count} de plus",
       "noResponse": "Aucune réponse depuis {n} s",
@@ -38507,7 +38551,8 @@
       "dataAge": "Données datant de {age}",
       "rerun": "Relancer",
       "stoppedAfter": "Arrêté après {n} étape, incomplet | Arrêté après {n} étapes, incomplet",
-      "stoppedIncomplete": "Arrêté, incomplet"
+      "stoppedIncomplete": "Arrêté, incomplet",
+      "stoppedElsewhere": "Arrêté depuis une autre session"
     },
     "voice": {
       "allowTitle": "Autoriser le microphone",

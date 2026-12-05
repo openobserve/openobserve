@@ -251,6 +251,20 @@ describe("buildLogFieldPrompt", () => {
     expect(buildLogFieldPrompt(input()).chips[0].id).toBe(a);
   });
 
+  it("keys the chip on stream, time, field and value, so a second click on the cell adds nothing (#1)", () => {
+    const cell = (row: Record<string, unknown>) => buildLogFieldPrompt(input({ row })).chips[0].id;
+    const first = cell({ _timestamp: ROW_US, http_status: 502 });
+    expect(cell({ _timestamp: ROW_US, http_status: 502, service: "cart" })).toBe(first);
+    expect(cell({ _timestamp: ROW_US, _o2_id: "r9", http_status: 502 })).toBe(first);
+    expect(cell({ _timestamp: ROW_US + 1, http_status: 502 })).not.toBe(first);
+    expect(buildLogFieldPrompt(input({ stream: "other" })).chips[0].id).not.toBe(first);
+  });
+
+  it("shows the field and its value on the tray chip, not the field alone (#19)", () => {
+    const [chip] = buildLogFieldPrompt(input()).chips;
+    expect(chip.short).toBe("http_status = 502");
+  });
+
   it("puts the dashboard panel in the chip, never in the text", () => {
     const build = buildLogFieldPrompt(input({ row: undefined, panelTitle: "Errors" }));
     expect(build.text).toContain(

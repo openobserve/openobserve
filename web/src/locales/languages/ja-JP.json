@@ -10821,8 +10821,7 @@
       "openAlert": "アラートを開く",
       "creditsUsedUp": "AI クレジットを使い切ったため、何も送信されませんでした",
       "firstRun": {
-        "title": "データがまだありません · 最初のログ、メトリクス、トレースを送信しましょう",
-        "note": "サービスがデータを送信すると、ホームは自動的に埋まります。「現在」と、アラートのない「問題」です。表示の構築に AI は使用しません。"
+        "title": "データがまだありません · 最初のログ、メトリクス、トレースを送信しましょう"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11086,22 +11085,22 @@
     "capabilities": {
       "query": {
         "title": "クエリを作成",
-        "description": "ログ、トレース、RUM向けのSQL、またはメトリクス向けのPromQL。",
+        "description": "ログ、トレース、メトリクス向けのSQLまたはPromQL。",
         "prompt": "クエリの作成を手伝ってください"
       },
       "incident": {
         "title": "問題を調査",
-        "description": "ログ、トレース、アラートにわたる根本原因分析 — 例: 「gateway-5xx が発火したのはなぜ?」",
+        "description": "ログとトレースからアラートの根本原因を分析。",
         "prompt": "インシデントの調査を手伝ってください"
       },
       "dashboard": {
         "title": "ダッシュボードを作成",
-        "description": "トピックから — 例:「K8s ノードの状態:CPU、メモリ、再起動」パネルも作成します。",
+        "description": "トピックからダッシュボードとパネルを作成。",
         "prompt": "ダッシュボードまたはパネルの作成を手伝ってください"
       },
       "alert": {
         "title": "アラートを作成",
-        "description": "しきい値またはスケジュールされたアラート、および取り込み時間の VRL パイプライン。",
+        "description": "アラートと取り込み時のVRLパイプライン。",
         "prompt": "アラートまたはパイプラインの作成を手伝ってください"
       }
     },
@@ -35671,6 +35670,7 @@
     "offline": "オフラインです。最近のアクセスは表示できます。",
     "sourceUnavailable": "この種類は現在利用できません",
     "emptyHelp": "名前または ID でリソースを検索",
+    "askAutobot": "@:{'brand.autobot'} に質問: {question}",
     "globalShortcut": "グローバル検索を開く",
     "trigger": "検索またはジャンプ…",
     "allTypes": "すべて",
@@ -35795,6 +35795,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP は、AutoResolve をクラスターやコードホストなどのシステムに接続するツールセットで、そのシステムを読み取ったり変更したりできます。",
       "docs": "ツールセットの仕組み",
+      "addToolset": "ツールセットを追加",
       "chooseOne": "MCP を少なくとも 1 つ選択してください。",
       "upTo": "最大 {mcps}",
       "noneYouCanUse": "使用できる MCP がありません。管理者に IAM › ロール でのアクセスを依頼してください。",
@@ -36247,6 +36248,8 @@
       "undoUnconfirmed": "元に戻す操作は送信されましたが、結果を確認できませんでした。",
       "undoing": "元に戻しています…",
       "undone": "元に戻しました · {name} を復元しました",
+      "undoneCreate": "元に戻しました · {name} を削除しました",
+      "undoneMark": "元に戻しました",
       "you": "あなた"
     },
     "activity": {
@@ -36437,8 +36440,19 @@
         "tool": "{tool} では常に"
       },
       "seconds": "{count} 秒 | {count} 秒",
+      "summary": {
+        "after": "実行後",
+        "disabled": "無効",
+        "enabled": "有効",
+        "gone": "{org} の全員から削除されます。元に戻せません",
+        "goneNoOrg": "全員から削除されます。元に戻せません",
+        "now": "現在",
+        "object": "{entity} {name}",
+        "what": "対象"
+      },
       "verb": {
         "create": "{entity} を作成",
+        "delete": "{entity} を削除",
         "pause": "{entity} を一時停止",
         "resume": "{entity} を再開",
         "update": "{entity} を更新"
@@ -36573,9 +36587,10 @@
     },
     "claim": {
       "name": "根拠 {n}、{step}",
-      "notAvailable": "このビューでは根拠を利用できません",
-      "citation": "引用 {n}、クエリ {n}、{rows}",
-      "range": "引用 {from} から {to}"
+      "sourceName": "出典 {n}: {title}",
+      "sourceRange": "出典 {from}〜{to}",
+      "sources": "出典",
+      "sourcesCount": "出典（{count}）"
     },
     "client": {
       "copyManually": "コピーできませんでした。テキストを選択してコピーしてください。",
@@ -36604,7 +36619,9 @@
           "dashboards": "ダッシュボード",
           "pipelines": "パイプライン",
           "streams": "ストリーム",
-          "agents": "エージェント"
+          "agents": "エージェント",
+          "page": "このページ",
+          "recent": "最近"
         },
         "kind": {
           "alerts": "アラート",
@@ -36660,6 +36677,8 @@
       "followUpAt": "追加で質問 · {'@'} でコンテキストを追加",
       "queued": "{count} 件キュー済み",
       "promptCap": "メッセージの上限に達しました · {max} 文字",
+      "promptCount": "{count} / {max} 文字",
+      "promptOver": "{over} 文字超過しています。短くしてから送信してください。 | {over} 文字超過しています。短くしてから送信してください。",
       "queuedEdit": "編集",
       "steerPlaceholder": "この実行を誘導",
       "strip": {
@@ -37429,7 +37448,7 @@
       "announceFailed": "回答に失敗しました: {title}。",
       "announceNeedsYou": "{product} が対応を求めています: {title}。",
       "announceReady": "回答の準備ができました: {title}。",
-      "announceWorkingElsewhere": "別のタブで回答中: {title}。",
+      "announceWorkingElsewhere": "別のセッションで回答中: {title}。",
       "answeringName": "{product}、回答中",
       "answeringNameOpen": "{product}、回答中、開いています",
       "enterpriseName": "{product}、Enterprise および Cloud の機能",
@@ -37713,6 +37732,8 @@
       "openImage": "画像 {name} を開く",
       "previousVersion": "前のバージョン",
       "regenerate": "再生成",
+      "showLess": "表示を減らす",
+      "showMore": "さらに表示",
       "tableName": "テーブル",
       "versionName": "バージョン {n} / {count}",
       "versionOf": "{n} / {count}",
@@ -37729,7 +37750,18 @@
       "branchTitle": "{title} の分岐",
       "branchedFrom": "分岐元",
       "branchFailed": "このチャットを分岐できませんでした",
-      "newTag": "新規"
+      "newTag": "新規",
+      "helpful": "役に立った",
+      "notHelpful": "役に立たなかった",
+      "notHelpfulBecause": "役に立たなかった: {reason}",
+      "whatWentWrong": "何が問題でしたか?",
+      "feedbackFailed": "フィードバックを保存できませんでした。もう一度お試しください。",
+      "feedbackReason": {
+        "wrongData": "データが間違っている",
+        "wrongQuery": "クエリが間違っている",
+        "tooSlow": "遅すぎる",
+        "other": "その他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37802,7 +37834,8 @@
       "run": "実行",
       "running": "実行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "{explorer} で {count} 件すべてを開く"
+      "openAll": "{explorer} で {count} 件すべてを開く",
+      "openRange": "{explorer} で開く · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38052,6 +38085,7 @@
       "managerTitle": "共有リンク",
       "never": "なし",
       "noStoredMessages": "このチャットには保存されたメッセージがないため、共有できません。",
+      "turnedOffForOrg": "組織でこの種類のリンクがオフになっています。",
       "notSavedBlocked": "このチャットの最新の回答が保存されていないため、まだ共有できません。",
       "nothingToShare": "先にメッセージを送信してください",
       "offline": "オフラインです",
@@ -38154,8 +38188,8 @@
       "updated": "新しいメッセージで更新されました"
     },
     "shell": {
-      "answeringElsewhere": "別のタブで回答中",
-      "answeringElsewherePolling": "別のタブで引き続き回答中",
+      "answeringElsewhere": "別のセッションで回答中",
+      "answeringElsewherePolling": "別のセッションで引き続き回答中",
       "answeringHerePolling": "引き続き回答中",
       "approvalElsewhere": "別のタブで承認を待っています",
       "approvalNotAnswerableHere": "別のタブで承認を待っています",
@@ -38316,7 +38350,17 @@
       "streams": "{count} ストリーム | {count} ストリーム",
       "summary": "{count} ステップ | {count} ステップ",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {total} 行中 {shown} 行を表示中"
+      "windowShowing": "{from} → {to} · {total} 行中 {shown} 行を表示中",
+      "work": {
+        "listed": "ストリームを一覧表示",
+        "schema": "{stream} のスキーマを読み取り",
+        "schemas": "{count} 件のスキーマを読み取り | {count} 件のスキーマを読み取り",
+        "queries": "{count} 件のクエリを実行 | {count} 件のクエリを実行",
+        "commands": "{count} 件のコマンドを実行 | {count} 件のコマンドを実行",
+        "changes": "{count} 件の変更を適用 | {count} 件の変更を適用",
+        "tools": "{count} 個のツールを使用 | {count} 個のツールを使用",
+        "failed": "{count} ステップが失敗 | {count} ステップが失敗"
+      }
     },
     "strip": {
       "review": "レビューリクエスト",
@@ -38469,7 +38513,7 @@
       "done": "完了",
       "elapsedMinutes": "{m} 分 {s} 秒",
       "elapsedSeconds": "{n} 秒",
-      "elsewhere": "別のタブで回答中",
+      "elsewhere": "別のセッションで回答中",
       "messageRestored": "メッセージを復元しました",
       "moreRunning": "{label} と他 {count} 件",
       "noResponse": "{n} 秒間応答がありません",
@@ -38507,7 +38551,8 @@
       "dataAge": "{age}前のデータ",
       "rerun": "再実行",
       "stoppedAfter": "{n} ステップで停止、不完全 | {n} ステップで停止、不完全",
-      "stoppedIncomplete": "停止、不完全"
+      "stoppedIncomplete": "停止、不完全",
+      "stoppedElsewhere": "別のセッションで停止"
     },
     "voice": {
       "allowTitle": "マイクを許可",

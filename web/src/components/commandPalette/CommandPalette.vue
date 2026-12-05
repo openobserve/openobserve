@@ -26,6 +26,7 @@ import { resourceRoute, creationRoute, recentVisitRoute, markStreamPick } from "
 import { useRecentlyViewed } from "./useRecentlyViewed";
 import { KIND_LABELS, KIND_ICONS, enabledResourceKinds } from "./presentation";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { useAutobotAvailable } from "@/composables/useAutobotAvailable";
 
 const props = defineProps<{ open: boolean; links: NavItem[]; flat?: boolean }>();
 const emit = defineEmits<{ (_e: "update:open", _open: boolean): void }>();
@@ -82,6 +83,9 @@ interface Entry {
   locked?: boolean;
   licenseLocked?: boolean;
 }
+type Row = Pick<Entry, "id" | "locked">;
+const ASK_ROW: Row = { id: "ask-autobot" };
+const autobotAvailable = useAutobotAvailable();
 const pageMatches = computed<Entry[]>(() =>
   pages.value.filter((p) => matches(`${p.name} ${p.id}`)),
 );
@@ -161,13 +165,26 @@ const localGroups = computed(() =>
     { id: "actions", label: t("commandPalette.actions"), entries: actionEntries.value },
   ].filter((g) => g.entries.length),
 );
-// Display order, one list per section, for the arrow and page keys.
-const sections = computed(() => [
+const found = computed(() => [
   ...localGroups.value.map((g) => g.entries),
   ...groups.value.map((g) => g.entries),
 ]);
+const noMatches = computed(
+  () =>
+    !search.pending.value &&
+    !found.value.some((list) => list.length) &&
+    !search.error.value &&
+    !incomplete.value &&
+    !offline.value,
+);
+// A question that matches nothing still has somewhere to go.
+const askShown = computed(() => autobotAvailable.value && hasQuery.value && noMatches.value);
+// Display order, one list per section, for the arrow and page keys.
+const sections = computed<Row[][]>(() =>
+  askShown.value ? [[ASK_ROW], ...found.value] : found.value,
+);
 const entries = computed(() => sections.value.flat());
-const optionId = (entry: Entry) => `command-palette-option-${encodeURIComponent(entry.id)}`;
+const optionId = (entry: Row) => `command-palette-option-${encodeURIComponent(entry.id)}`;
 const activeId = computed(() => {
   const entry = entries.value.find((entry) => entry.id === activeKey.value);
   return entry ? optionId(entry) : undefined;
@@ -254,7 +271,7 @@ function setTypes(keys: string[]) {
 }
 const inputElement = () =>
   document.querySelector<HTMLInputElement>('input[aria-controls="command-palette-results"]');
-function activate(entry: Entry | undefined) {
+function activate(entry: Row | undefined) {
   if (!entry) return;
   activeKey.value = entry.id;
   document.getElementById(optionId(entry))?.scrollIntoView({ block: "nearest" });
@@ -346,7 +363,7 @@ function onResultsKeydown(event: KeyboardEvent) {
   }
 }
 // Not mouseenter: it also fires when scrolling or a resize moves rows under a still pointer.
-function hover(entry: Entry) {
+function hover(entry: Row) {
   if (entry.locked) return;
   activeKey.value = entry.id;
   chosen.value = true;
@@ -364,10 +381,32 @@ async function navigate(
   setTimeout(() => markStreamPick(null));
   if (!failure) emit("update:open", false);
 }
+// The chat's composer takes focus only once no modal is up, so the ask waits for the palette to leave.
+let pendingAsk: string | null = null;
+function askAutobot() {
+  pendingAsk = query.value.trim();
+  emit("update:open", false);
+}
+watch(resultsRef, (el) => {
+  if (el || pendingAsk === null) return;
+  const text = pendingAsk;
+  pendingAsk = null;
+  void import("@/composables/assistant").then(({ openAssistant }) =>
+    openAssistant({
+      entryKind: "go_to_palette",
+      entryVerb: "ask",
+      objectKind: "none",
+      intent: "stage",
+      thread: "new",
+      payload: { chips: [], text },
+    }),
+  );
+});
 watch(
   () => props.open,
   (open) => {
     if (open) {
+      pendingAsk = null;
       query.value = "";
       picked.value = [];
       activeKey.value = null;
@@ -465,6 +504,16 @@ onScopeDispose(() => {
         data-test="command-palette-results"
         @keydown="onResultsKeydown"
       >
+        <OListboxOption
+          v-if="askShown"
+          :id="optionId(ASK_ROW)"
+          icon="assistant-spark"
+          :highlighted="optionId(ASK_ROW) === activeId"
+          data-test="command-entry-ask-autobot"
+          @pointermove="hover(ASK_ROW)"
+          @select="askAutobot"
+          >{{ t("commandPalette.askAutobot", { question: raw(query.trim()) }) }}</OListboxOption
+        >
         <section
           v-for="group in localGroups"
           :key="group.id"
@@ -581,13 +630,7 @@ onScopeDispose(() => {
           </div>
         </section>
         <OEmptyState
-          v-if="
-            !search.pending.value &&
-            !entries.length &&
-            !search.error.value &&
-            !incomplete &&
-            !offline
-          "
+          v-if="noMatches"
           size="inline"
           class="my-auto"
           :title="hasQuery || filtering ? t('common.noMatches') : t('commandPalette.emptyHelp')"

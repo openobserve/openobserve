@@ -49,6 +49,8 @@ export interface AssistantStatusDotProps {
   count?: number;
   /** Position relative to a positioned parent. */
   placement?: "corner" | "inline";
+  /** A surface ring that parts the mark from what it overlaps; a corner mark always has one. */
+  ring?: boolean;
 }
 
 export interface AssistantIconButtonProps {

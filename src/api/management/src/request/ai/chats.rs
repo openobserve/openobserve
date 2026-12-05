@@ -1125,10 +1125,12 @@ pub(super) fn lease_busy(active_turn_id: Option<String>) -> AiErrorEnvelope {
                    `pending_approval` (and `pending_approval_id`) when its newest turn, started \
                    in the last 24 hours, stored a request for confirmation that the caller has \
                    not yet answered through `/confirm`; the latter is a hint, so re-read the \
-                   conversation before acting on it. `q` matches the title and the prompts typed \
-                   in the chat, case-insensitively (a chat stored before history search \
-                   matches by title only); `agent_type` (repeatable) keeps only \
-                   those agent types and `agent_type=!type` leaves one out; `pinned=true` keeps \
+                   conversation before acting on it. `q` matches the title, the prompts and \
+                   steering messages typed in the chat and the start of each answer, \
+                   case-insensitively (a chat stored before history search matches by title \
+                   only, and an answer that ended before answer search is not matched); \
+                   `agent_type` (repeatable) keeps only those agent types and \
+                   `agent_type=!type` leaves one out; `pinned=true` keeps \
                    the pinned chats. `state=active` keeps the chats in progress: a turn runs, an \
                    approval waits, or the newest turn of the last day ended and the caller has \
                    not seen it; a page may then hold fewer chats than `limit`, or none, and \
@@ -1145,7 +1147,7 @@ pub(super) fn lease_busy(active_turn_id: Option<String>) -> AiErrorEnvelope {
         ("org_id" = String, Path, description = "Organization name"),
         ("limit" = Option<u64>, Query, description = "Page size (default 50, max 200)"),
         ("cursor" = Option<String>, Query, description = "`next_cursor` of the previous page"),
-        ("q" = Option<String>, Query, description = "Text in the title or the typed prompts (max 200 characters)"),
+        ("q" = Option<String>, Query, description = "Text in the title, the typed prompts or the answers (max 200 characters)"),
         ("agent_type" = Option<Vec<String>>, Query, description = "Agent types to keep; `!type` leaves one out (repeatable)"),
         ("pinned" = Option<bool>, Query, description = "Only pinned chats"),
         ("state" = Option<String>, Query, description = "`active`: only the chats in progress"),

@@ -214,6 +214,8 @@ interface TurnRecord {
   replyToApproval?: string;
   /** Regenerate: the stored turn whose answer this attempt versions; the server links them so a reload keeps the versions. */
   replacesTurnId?: string;
+  /** Retry of an attempt the server never admitted: no stored turn has its id, so it is never the one replaced. */
+  unadmittedTurnId?: string;
   /** Fixed at the send, so a pick during the turn applies to the next one. */
   agent: { agent?: AgentId; handoffFrom?: AgentId };
   /** `turn_started` was read; a replayed one on a reconnect commits nothing twice. */
@@ -247,6 +249,8 @@ interface LastTurn {
   source: TurnSource;
   editedFrom?: number;
   idSends: number;
+  /** The server took the turn, so it holds a record under `turnId`. */
+  admitted: boolean;
   mode?: "chat" | "generate_query";
 }
 
@@ -255,6 +259,7 @@ interface RetryOf {
   snapshot: ComposerSnapshot;
   source: TurnSource;
   clearsComposer: boolean;
+  unadmittedTurnId?: string;
 }
 
 /** `TurnEngine` of WP-01: the one place a turn is sent, streamed, stopped and retried. */
@@ -644,6 +649,7 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
       source: rec.source,
       ...(rec.editedFrom && { editedFrom: rec.editedFrom }),
       idSends: rec.idSends,
+      admitted: rec.admittedGeneration > 0,
       mode: rec.mode,
     });
     release(rec, toRaw(session.turn) as TurnTerminal);
@@ -954,6 +960,7 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
     if (!snapshot || (!snapshot.text.trim() && !snapshot.chips.length && !snapshot.images.length))
       return refusedUnknown();
     const rec = newRecord(session, opts, snapshot, source, deps);
+    if (retryOf?.unadmittedTurnId) rec.unadmittedTurnId = retryOf.unadmittedTurnId;
     if (rec.agent.agent === "generate-query") rec.mode ??= "generate_query";
     const previous = last.get(sid);
     if (previous && previous.turnId === rec.turnId) rec.idSends = previous.idSends;
@@ -1073,7 +1080,8 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
       const clearsComposer = edited || restored;
       // A failed answer's question stands, so the attempt replaces the answer and asks nothing new.
       const source = turn.state === "failed" && !edited ? "regenerate" : previous.source;
-      return start(sid, opts, { snapshot, source, clearsComposer });
+      const unadmittedTurnId = previous.admitted ? undefined : previous.turnId;
+      return start(sid, opts, { snapshot, source, clearsComposer, unadmittedTurnId });
     },
     // Sent as its own snapshot, so a draft in the composer stays where it is.
     continueTurn(sid) {
@@ -1370,9 +1378,12 @@ function queueAttempt(session: AssistantSession, rec: TurnRecord): void {
   rec.replaced = replaced;
   const previous = replaced.filter((message) => message.role === "assistant");
   const prompt = session.messages[userIndex];
-  // A branch's carried turn is the source chat's, so the server has no turn here to version.
   const shown = previous.at(-1);
-  const versioned = footerOf(shown)?.serverTurnId ?? shown?.turnId ?? prompt?.turnId;
+  // An attempt the server never admitted has no stored turn, so a first message resends as a new turn.
+  const versioned = [footerOf(shown)?.serverTurnId, shown?.turnId, prompt?.turnId].find(
+    (id) => !!id && id !== rec.unadmittedTurnId,
+  );
+  // A branch's carried turn is the source chat's, so the server has no turn here to version.
   if (versioned && !prompt?.carried) rec.replacesTurnId = versioned;
   // An attempt that failed with nothing said is a banner, not an answer, so it never becomes a version.
   const versions = previous.flatMap((message) => [

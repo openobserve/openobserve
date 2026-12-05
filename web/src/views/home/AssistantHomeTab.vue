@@ -43,6 +43,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :class="HOME_COLUMN_CLASS"
         />
         <AssistantLauncher v-else ref="launcher" :class="HOME_COLUMN_CLASS" />
+        <AgentHomeNoDataNote v-if="noData" :org="org" :class="HOME_COLUMN_CLASS" />
         <AssistantCapabilityCards
           v-if="state === 'ai' && !offReason"
           :class="HOME_COLUMN_CLASS"
@@ -93,8 +94,14 @@ import { useI18nTyped } from "@/types/i18n";
 
 import AgentHomeAskNote from "./AgentHomeAskNote.vue";
 import AgentHomeGreeting from "./AgentHomeGreeting.vue";
+import AgentHomeNoDataNote from "./AgentHomeNoDataNote.vue";
 import { HOME_RAIL_CLASS } from "./homeState";
 import { useAgentHomeState } from "./useAgentHomeState";
+
+defineProps<{
+  /** The org holds none of the user's data yet, so a note under the Ask box offers to add some. */
+  noData?: boolean;
+}>();
 
 const HomeChatsRail = defineAsyncComponent(() => import("./HomeChatsRail.vue"));
 

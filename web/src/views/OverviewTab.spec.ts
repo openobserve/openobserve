@@ -1222,7 +1222,7 @@ describe("OverviewTab", () => {
         } as never);
         wrapper = mountOverviewTab();
         await flushPromises();
-        const buttons = wrapper.find(SERVICES).findAll('button[title="View Traces"]');
+        const buttons = wrapper.find(SERVICES).findAll('button[aria-label="View Traces"]');
         expect(buttons).toHaveLength(1);
         await buttons[0].trigger("click");
         expect(push).toHaveBeenCalledTimes(1);
@@ -1230,6 +1230,14 @@ describe("OverviewTab", () => {
         expect(query.stream).toBe("default");
         return b64DecodeUnicode(query.query);
       };
+
+      it("names the drill and draws the traces glyph instead of an info mark (#38)", async () => {
+        await drillFilterFor({ id: "checkout", label: "checkout", error_rate: 0 });
+        const drill = wrapper.get(`${SERVICES} [data-test="overview-service-view-traces"]`);
+        expect(drill.attributes("aria-label")).toBe("View Traces");
+        expect(drill.attributes("title")).toBeUndefined();
+        expect(drill.findComponent({ name: "OIcon" }).props("name")).toBe("account-tree");
+      });
 
       it("should filter an inferred node on infer_service_name", async () => {
         const filter = await drillFilterFor({

@@ -10821,8 +10821,7 @@
       "openAlert": "Otwórz alert",
       "creditsUsedUp": "Kredyty AI zostały wyczerpane, więc nic nie wysłano",
       "firstRun": {
-        "title": "Brak danych · wyślij pierwsze logi, metryki lub trace",
-        "note": "Strona główna wypełnia się sama, gdy jakaś usługa wyśle dane: Teraz i Problemy bez alertu. Jej tworzenie nie zużywa AI."
+        "title": "Brak danych · wyślij pierwsze logi, metryki lub trace"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11086,22 +11085,22 @@
     "capabilities": {
       "query": {
         "title": "Napisz zapytanie",
-        "description": "SQL dla logów, trace, RUM lub PromQL dla metryk.",
+        "description": "SQL lub PromQL dla logów, trace lub metryk.",
         "prompt": "Pomóż mi napisać zapytanie"
       },
       "incident": {
         "title": "Zbadaj problemy",
-        "description": "Analiza pierwotnych przyczyn w logach, trace i alertach — np. „Dlaczego uruchomił się alert gateway-5xx?”",
+        "description": "Pierwotna przyczyna alertów w logach i trace.",
         "prompt": "Pomóż mi zbadać incydent"
       },
       "dashboard": {
         "title": "Zbuduj pulpit",
-        "description": "Na podstawie tematu — np. \"Stan węzłów K8s: CPU, pamięć, restarty\". Tworzy również panele.",
+        "description": "Pulpity i panele na podstawie tematu.",
         "prompt": "Pomóż mi zbudować pulpit lub panel"
       },
       "alert": {
         "title": "Utwórz alert",
-        "description": "Alerty progowe lub zaplanowane oraz potoki VRL w czasie ingestii.",
+        "description": "Alerty i potoki VRL w czasie ingestii.",
         "prompt": "Pomóż mi utworzyć alert lub potok"
       }
     },
@@ -35671,6 +35670,7 @@
     "offline": "Tryb offline. Ostatnie wizyty są nadal dostępne.",
     "sourceUnavailable": "Ten typ zasobu jest niedostępny",
     "emptyHelp": "Wpisz nazwę lub identyfikator",
+    "askAutobot": "Zapytaj @:{'brand.autobot'}: {question}",
     "globalShortcut": "Otwórz wyszukiwanie globalne",
     "trigger": "Szukaj lub przejdź do…",
     "allTypes": "Wszystkie",
@@ -35795,6 +35795,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP to zestaw narzędzi, który łączy AutoResolve z systemem, takim jak klaster lub host repozytoriów kodu, dzięki czemu AutoResolve może go odczytywać i wprowadzać zmiany.",
       "docs": "Jak działają zestawy narzędzi",
+      "addToolset": "Dodaj zestaw narzędzi",
       "chooseOne": "Wybierz co najmniej jeden MCP.",
       "upTo": "Maksymalnie {mcps}",
       "noneYouCanUse": "Brak MCP, których możesz użyć. Poproś administratora o dostęp w IAM › Role.",
@@ -36247,6 +36248,8 @@
       "undoUnconfirmed": "Cofnięcie zostało wysłane, ale nie udało się potwierdzić jego wyniku.",
       "undoing": "Cofanie…",
       "undone": "Cofnięto · przywrócono {name}",
+      "undoneCreate": "Cofnięto · usunięto {name}",
+      "undoneMark": "Cofnięto",
       "you": "Ty"
     },
     "activity": {
@@ -36437,8 +36440,19 @@
         "tool": "Zawsze dla {tool}"
       },
       "seconds": "{count} sek. | {count} sek.",
+      "summary": {
+        "after": "Potem",
+        "disabled": "Wyłączony",
+        "enabled": "Włączony",
+        "gone": "Znika dla wszystkich w {org}; nie można cofnąć",
+        "goneNoOrg": "Znika dla wszystkich; nie można cofnąć",
+        "now": "Teraz",
+        "object": "{entity} {name}",
+        "what": "Co"
+      },
       "verb": {
         "create": "Utwórz {entity}",
+        "delete": "Usuń {entity}",
         "pause": "Wstrzymaj {entity}",
         "resume": "Wznów {entity}",
         "update": "Zaktualizuj {entity}"
@@ -36573,9 +36587,10 @@
     },
     "claim": {
       "name": "Dowód {n}, {step}",
-      "notAvailable": "Dowód niedostępny w tym widoku",
-      "citation": "Cytat {n}, zapytanie {n}, {rows}",
-      "range": "Cytaty od {from} do {to}"
+      "sourceName": "Źródło {n}: {title}",
+      "sourceRange": "Źródła od {from} do {to}",
+      "sources": "Źródła",
+      "sourcesCount": "Źródła ({count})"
     },
     "client": {
       "copyManually": "Nie udało się skopiować. Zaznacz tekst i skopiuj go.",
@@ -36604,7 +36619,9 @@
           "dashboards": "Pulpity",
           "pipelines": "Potoki",
           "streams": "Strumienie",
-          "agents": "Agenci"
+          "agents": "Agenci",
+          "page": "Na tej stronie",
+          "recent": "Ostatnie"
         },
         "kind": {
           "alerts": "alerty",
@@ -36660,6 +36677,8 @@
       "followUpAt": "Zadaj pytanie uzupełniające · {'@'}, aby dodać kontekst",
       "queued": "{count} w kolejce",
       "promptCap": "Osiągnięto limit wiadomości · {max} znaków",
+      "promptCount": "{count} z {max} znaków",
+      "promptOver": "Za długa o {over} znak. Skróć ją, aby wysłać. | Za długa o {over} znaków. Skróć ją, aby wysłać.",
       "queuedEdit": "Edytuj",
       "steerPlaceholder": "Pokieruj tym uruchomieniem",
       "strip": {
@@ -37429,7 +37448,7 @@
       "announceFailed": "Nie udało się udzielić odpowiedzi: {title}.",
       "announceNeedsYou": "{product} wymaga Twojej uwagi: {title}.",
       "announceReady": "Odpowiedź gotowa: {title}.",
-      "announceWorkingElsewhere": "Trwa odpowiadanie w innej karcie: {title}.",
+      "announceWorkingElsewhere": "Trwa odpowiadanie w innej sesji: {title}.",
       "answeringName": "{product}, odpowiada",
       "answeringNameOpen": "{product}, odpowiada, otwarty",
       "enterpriseName": "{product}, funkcja Enterprise i Cloud",
@@ -37713,6 +37732,8 @@
       "openImage": "Otwórz obraz {name}",
       "previousVersion": "Poprzednia wersja",
       "regenerate": "Wygeneruj ponownie",
+      "showLess": "Pokaż mniej",
+      "showMore": "Pokaż więcej",
       "tableName": "Tabela",
       "versionName": "Wersja {n} z {count}",
       "versionOf": "{n} z {count}",
@@ -37729,7 +37750,18 @@
       "branchTitle": "Odgałęzienie od {title}",
       "branchedFrom": "Odgałęziono od",
       "branchFailed": "Nie udało się rozgałęzić tego czatu",
-      "newTag": "Nowe"
+      "newTag": "Nowe",
+      "helpful": "Pomocne",
+      "notHelpful": "Niepomocne",
+      "notHelpfulBecause": "Niepomocne: {reason}",
+      "whatWentWrong": "Co poszło nie tak?",
+      "feedbackFailed": "Nie udało się zapisać opinii. Spróbuj ponownie.",
+      "feedbackReason": {
+        "wrongData": "Błędne dane",
+        "wrongQuery": "Błędne zapytanie",
+        "tooSlow": "Zbyt wolno",
+        "other": "Inne"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37802,7 +37834,8 @@
       "run": "Uruchom",
       "running": "Uruchamianie… · {n} s",
       "stop": "Zatrzymaj",
-      "openAll": "Otwórz w {explorer} wszystkie {count}"
+      "openAll": "Otwórz w {explorer} wszystkie {count}",
+      "openRange": "Otwórz w {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38052,6 +38085,7 @@
       "managerTitle": "Udostępnione linki",
       "never": "Nigdy",
       "noStoredMessages": "Ten czat nie ma jeszcze zapisanych wiadomości, więc nie można go udostępnić.",
+      "turnedOffForOrg": "Twoja organizacja wyłączyła ten rodzaj linku.",
       "notSavedBlocked": "Najnowsza odpowiedź tego czatu nie jest zapisana, więc nie można go jeszcze udostępnić.",
       "nothingToShare": "Najpierw wyślij wiadomość",
       "offline": "Jesteś offline",
@@ -38154,8 +38188,8 @@
       "updated": "Zaktualizowano o nowe wiadomości"
     },
     "shell": {
-      "answeringElsewhere": "Odpowiada w innej karcie",
-      "answeringElsewherePolling": "Nadal odpowiada w innej karcie",
+      "answeringElsewhere": "Odpowiada w innej sesji",
+      "answeringElsewherePolling": "Nadal odpowiada w innej sesji",
       "answeringHerePolling": "Nadal odpowiada",
       "approvalElsewhere": "Oczekuje na Twoje zatwierdzenie w innej karcie",
       "approvalNotAnswerableHere": "Oczekuje na Twoje zatwierdzenie w innej karcie",
@@ -38316,7 +38350,17 @@
       "streams": "{count} strumień | {count} strumieni",
       "summary": "{count} krok | {count} kroków",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Wyświetlono {shown} z {total} wierszy"
+      "windowShowing": "{from} → {to} · Wyświetlono {shown} z {total} wierszy",
+      "work": {
+        "listed": "wyświetlono strumienie",
+        "schema": "odczytano schemat dla {stream}",
+        "schemas": "odczytano {count} schemat | odczytano {count} schematów",
+        "queries": "uruchomiono {count} zapytanie | uruchomiono {count} zapytań",
+        "commands": "uruchomiono {count} polecenie | uruchomiono {count} poleceń",
+        "changes": "wprowadzono {count} zmianę | wprowadzono {count} zmian",
+        "tools": "użyto {count} narzędzia | użyto {count} narzędzi",
+        "failed": "{count} krok nie powiódł się | {count} kroków nie powiodło się"
+      }
     },
     "strip": {
       "review": "Prośba o przegląd",
@@ -38469,7 +38513,7 @@
       "done": "Gotowe",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Odpowiada w innej karcie",
+      "elsewhere": "Odpowiada w innej sesji",
       "messageRestored": "Twoja wiadomość została przywrócona",
       "moreRunning": "{label} i {count} więcej",
       "noResponse": "Brak odpowiedzi przez {n} s",
@@ -38507,7 +38551,8 @@
       "dataAge": "Dane sprzed {age}",
       "rerun": "Uruchom ponownie",
       "stoppedAfter": "Zatrzymano po {n} kroku, niekompletne | Zatrzymano po {n} krokach, niekompletne",
-      "stoppedIncomplete": "Zatrzymano, niekompletne"
+      "stoppedIncomplete": "Zatrzymano, niekompletne",
+      "stoppedElsewhere": "Zatrzymano w innej sesji"
     },
     "voice": {
       "allowTitle": "Zezwól na mikrofon",

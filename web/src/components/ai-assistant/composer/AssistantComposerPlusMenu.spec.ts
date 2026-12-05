@@ -20,6 +20,8 @@ import { computed } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createStore } from "vuex";
 
+import locale from "@/locales/languages/en-US.json";
+
 import AssistantComposerPlusMenu, {
   type ComposerPlusAction,
 } from "./AssistantComposerPlusMenu.vue";
@@ -198,6 +200,30 @@ describe("AssistantComposerPlusMenu", () => {
     await wrapper.get('[data-test="assistant-connectors-add"]').trigger("click");
     expect(open).toHaveBeenCalledWith(expect.stringContaining("/assistant/toolsets"), "_blank");
     open.mockRestore();
+  });
+
+  it("says connector, never toolset, in every line of the Connectors menu", async () => {
+    listToolsets.mockResolvedValue({ data: { toolsets: [] } });
+    const wrapper = setup(["attach", "connectors"]);
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-connectors-empty"]').text()).toBe(
+      "No connectors are on for this organization.",
+    );
+    expect(wrapper.get('[data-test="assistant-connectors-add"]').text()).toBe("Add a connector");
+    const strings = locale.assistant.composer.connectors;
+    expect(strings.failed).toBe("Couldn't load connectors.");
+    expect(Object.values(strings).join(" ").toLowerCase()).not.toContain("toolset");
+  });
+
+  it("says only an admin can change connectors when the server refuses a switch", async () => {
+    setEnabled.mockRejectedValueOnce({ response: { status: 403 } });
+    const wrapper = setup(["attach", "connectors"]);
+    await flushPromises();
+    await wrapper.get('[data-test="assistant-connector-github"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-connectors-scope"]').text()).toBe(
+      "Only an admin can change connectors.",
+    );
   });
 
   it("leaves Connectors out where the Toolsets license or edition gate is closed", async () => {

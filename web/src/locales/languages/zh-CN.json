@@ -10821,8 +10821,7 @@
       "openAlert": "打开告警",
       "creditsUsedUp": "AI 额度已用完，因此未发送任何内容",
       "firstRun": {
-        "title": "暂无数据 · 发送您的第一批日志、指标或追踪",
-        "note": "服务一旦发送数据，主页便会自动填充：Now 和 Problems 无需告警即可显示。构建主页不消耗 AI。"
+        "title": "暂无数据 · 发送您的第一批日志、指标或追踪"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11086,22 +11085,22 @@
     "capabilities": {
       "query": {
         "title": "编写查询",
-        "description": "用于日志、追踪和 RUM 的 SQL，或用于指标的 PromQL。",
+        "description": "用于日志、追踪或指标的 SQL 或 PromQL。",
         "prompt": "帮我写一个查询"
       },
       "incident": {
         "title": "排查问题",
-        "description": "跨日志、追踪和告警进行根因分析 — 例如：\"为什么 gateway-5xx 会触发？\"",
+        "description": "跨日志和追踪分析告警根因。",
         "prompt": "帮我调查一个事件"
       },
       "dashboard": {
         "title": "构建仪表盘",
-        "description": "来自一个主题，例如 “K8s 节点运行状况：CPU、内存、重启”。还会创建面板。",
+        "description": "根据主题生成仪表盘和面板。",
         "prompt": "帮我构建一个仪表板或面板"
       },
       "alert": {
         "title": "创建告警",
-        "description": "阈值或定时告警，以及摄取时的 VRL 流水线。",
+        "description": "告警以及摄取时的 VRL 流水线。",
         "prompt": "帮我创建告警或流水线"
       }
     },
@@ -35671,6 +35670,7 @@
     "offline": "当前离线，仍可查看最近访问。",
     "sourceUnavailable": "此资源类型当前不可用",
     "emptyHelp": "输入名称或 ID 搜索资源",
+    "askAutobot": "向 @:{'brand.autobot'} 提问：{question}",
     "globalShortcut": "打开全局搜索",
     "trigger": "搜索或跳转到…",
     "allTypes": "全部",
@@ -35795,6 +35795,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP 是一组工具集，用于将 AutoResolve 连接到系统（例如集群或代码托管平台），以便它能够读取系统并进行更改。",
       "docs": "工具集的工作原理",
+      "addToolset": "添加工具集",
       "chooseOne": "请至少选择一个 MCP。",
       "upTo": "最多 {mcps}",
       "noneYouCanUse": "没有你可以使用的 MCP。请在 IAM › 角色 中向管理员申请访问权限。",
@@ -36247,6 +36248,8 @@
       "undoUnconfirmed": "撤销已发送，但无法确认其结果。",
       "undoing": "正在撤销…",
       "undone": "已撤销 · {name} 已恢复",
+      "undoneCreate": "已撤销 · {name} 已删除",
+      "undoneMark": "已撤销",
       "you": "你"
     },
     "activity": {
@@ -36437,8 +36440,19 @@
         "tool": "始终允许 {tool}"
       },
       "seconds": "{count} 秒 | {count} 秒",
+      "summary": {
+        "after": "之后",
+        "disabled": "已禁用",
+        "enabled": "已启用",
+        "gone": "将从 {org} 中为所有人删除；无法撤销",
+        "goneNoOrg": "将为所有人删除；无法撤销",
+        "now": "当前",
+        "object": "{entity} {name}",
+        "what": "对象"
+      },
       "verb": {
         "create": "创建 {entity}",
+        "delete": "删除 {entity}",
         "pause": "暂停 {entity}",
         "resume": "恢复 {entity}",
         "update": "更新 {entity}"
@@ -36573,9 +36587,10 @@
     },
     "claim": {
       "name": "证据 {n}，{step}",
-      "notAvailable": "此视图中无证据",
-      "citation": "引用 {n}，查询 {n}，{rows}",
-      "range": "引用 {from} 至 {to}"
+      "sourceName": "来源 {n}：{title}",
+      "sourceRange": "来源 {from} 至 {to}",
+      "sources": "来源",
+      "sourcesCount": "来源（{count}）"
     },
     "client": {
       "copyManually": "复制失败。请选中文本后复制。",
@@ -36604,7 +36619,9 @@
           "dashboards": "仪表盘",
           "pipelines": "流水线",
           "streams": "数据流",
-          "agents": "智能体"
+          "agents": "智能体",
+          "page": "本页",
+          "recent": "最近"
         },
         "kind": {
           "alerts": "告警",
@@ -36660,6 +36677,8 @@
       "followUpAt": "继续追问 · 使用 {'@'} 添加上下文",
       "queued": "{count} 条已排队",
       "promptCap": "已达到消息上限 · {max} 个字符",
+      "promptCount": "{count} / {max} 个字符",
+      "promptOver": "超出 {over} 个字符。请缩短后再发送。 | 超出 {over} 个字符。请缩短后再发送。",
       "queuedEdit": "编辑",
       "steerPlaceholder": "引导本次运行",
       "strip": {
@@ -37429,7 +37448,7 @@
       "announceFailed": "回答失败：{title}。",
       "announceNeedsYou": "{product} 需要您：{title}。",
       "announceReady": "回答已就绪：{title}。",
-      "announceWorkingElsewhere": "正在另一个标签页中回答：{title}。",
+      "announceWorkingElsewhere": "正在另一个会话中回答：{title}。",
       "answeringName": "{product}，正在回答",
       "answeringNameOpen": "{product}，正在回答，已打开",
       "enterpriseName": "{product}，企业版和云版功能",
@@ -37713,6 +37732,8 @@
       "openImage": "打开图片 {name}",
       "previousVersion": "上一个版本",
       "regenerate": "重新生成",
+      "showLess": "收起",
+      "showMore": "显示更多",
       "tableName": "表格",
       "versionName": "版本 {n}，共 {count} 个",
       "versionOf": "{n} / {count}",
@@ -37729,7 +37750,18 @@
       "branchTitle": "{title} 的分支",
       "branchedFrom": "分支自",
       "branchFailed": "无法为此会话创建分支",
-      "newTag": "新"
+      "newTag": "新",
+      "helpful": "有帮助",
+      "notHelpful": "没有帮助",
+      "notHelpfulBecause": "没有帮助：{reason}",
+      "whatWentWrong": "哪里出了问题？",
+      "feedbackFailed": "无法保存你的反馈，请重试。",
+      "feedbackReason": {
+        "wrongData": "数据错误",
+        "wrongQuery": "查询错误",
+        "tooSlow": "太慢",
+        "other": "其他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37802,7 +37834,8 @@
       "run": "运行",
       "running": "运行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "在 {explorer} 中打开全部 {count} 个"
+      "openAll": "在 {explorer} 中打开全部 {count} 个",
+      "openRange": "在 {explorer} 中打开 · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -38052,6 +38085,7 @@
       "managerTitle": "共享链接",
       "never": "永不",
       "noStoredMessages": "此对话还没有已保存的消息，因此无法共享。",
+      "turnedOffForOrg": "你的组织已关闭此类链接。",
       "notSavedBlocked": "此对话的最新回答尚未保存，因此暂时无法共享。",
       "nothingToShare": "请先发送消息",
       "offline": "您已离线",
@@ -38154,8 +38188,8 @@
       "updated": "已用新消息更新"
     },
     "shell": {
-      "answeringElsewhere": "正在另一个标签页中回答",
-      "answeringElsewherePolling": "仍在另一个标签页中回答",
+      "answeringElsewhere": "正在另一个会话中回答",
+      "answeringElsewherePolling": "仍在另一个会话中回答",
       "answeringHerePolling": "仍在回答",
       "approvalElsewhere": "正在另一个标签页中等待您的批准",
       "approvalNotAnswerableHere": "正在另一个标签页中等待您的批准",
@@ -38316,7 +38350,17 @@
       "streams": "{count} 个数据流 | {count} 个数据流",
       "summary": "{count} 个步骤 | {count} 个步骤",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · 显示 {shown}/{total} 行"
+      "windowShowing": "{from} → {to} · 显示 {shown}/{total} 行",
+      "work": {
+        "listed": "已列出数据流",
+        "schema": "已读取 {stream} 的 schema",
+        "schemas": "已读取 {count} 个 schema | 已读取 {count} 个 schema",
+        "queries": "已运行 {count} 条查询 | 已运行 {count} 条查询",
+        "commands": "已运行 {count} 条命令 | 已运行 {count} 条命令",
+        "changes": "已进行 {count} 项更改 | 已进行 {count} 项更改",
+        "tools": "已使用 {count} 个工具 | 已使用 {count} 个工具",
+        "failed": "{count} 个步骤失败 | {count} 个步骤失败"
+      }
     },
     "strip": {
       "review": "审阅请求",
@@ -38469,7 +38513,7 @@
       "done": "已完成",
       "elapsedMinutes": "{m} 分 {s} 秒",
       "elapsedSeconds": "{n} 秒",
-      "elsewhere": "正在其他标签页中回答",
+      "elsewhere": "正在另一个会话中回答",
       "messageRestored": "您的消息已恢复",
       "moreRunning": "{label} 以及另外 {count} 项",
       "noResponse": "{n} 秒无响应",
@@ -38507,7 +38551,8 @@
       "dataAge": "{age}前的数据",
       "rerun": "重新运行",
       "stoppedAfter": "在第 {n} 步后停止，内容不完整 | 在第 {n} 步后停止，内容不完整",
-      "stoppedIncomplete": "已停止，内容不完整"
+      "stoppedIncomplete": "已停止，内容不完整",
+      "stoppedElsewhere": "已从另一个会话停止"
     },
     "voice": {
       "allowTitle": "允许使用麦克风",

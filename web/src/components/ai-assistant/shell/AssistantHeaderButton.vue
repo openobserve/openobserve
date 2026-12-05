@@ -50,11 +50,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span
           v-if="view.signal"
           data-test="assistant-header-status-anchor"
-          class="absolute start-4 -top-1 inline-flex"
+          class="absolute start-4 -top-1 inline-flex md:start-3 md:-top-2"
         >
           <AssistantStatusDot
             :state="view.signal"
             :count="view.count"
+            ring
             data-test="assistant-header-status-light"
           />
         </span>
@@ -228,6 +229,7 @@ import {
   isHomeAskShown,
 } from "@/composables/assistant/pure";
 import {
+  headerLightOf,
   openAssistant,
   openWindowsOf,
   sessionView,
@@ -501,9 +503,9 @@ function toggleSidebar(): boolean {
   return true;
 }
 
-// A lit session is the one the click is about, so the container opens on it (SH-07 AC 4–5).
+// This tab's lit chat is the one the click is about; another tab's or device's opens from the chat list (SH-07 AC 4–5).
 function openOnLitSession(invoker: HTMLElement | null, sid?: string): void {
-  const light = store.headerLight.value;
+  const light = headerLightOf(store.state);
   const target = sid ?? (light.state !== "open" && light.state !== "idle" ? light.sid : null);
   // Home's AI tab has its own chat, so a windowed chat opens full-page there instead of in a window.
   if (target && store.windowOf(target) && isHomeAskShown(route)) {
@@ -512,9 +514,6 @@ function openOnLitSession(invoker: HTMLElement | null, sid?: string): void {
   }
   // A lit chat in a window opens where it lives: raised, or back from the tray.
   if (store.windowOf(target)) return store.restoreWindow(target as string);
-  // A chat only the server knows (another tab or device) is read in before the container opens on it.
-  const run = target && !store.state.sessions[target] ? runRow(target) : null;
-  if (run) return void runs.open(run, { focus: "card", invoker });
   if (target && store.state.sessions[target]) store.setActive(target);
   void openAssistant({
     entryKind: sid ? "toast" : "header_button",
@@ -524,10 +523,6 @@ function openOnLitSession(invoker: HTMLElement | null, sid?: string): void {
     thread: "current",
     invoker,
   });
-}
-
-function runRow(sid: string) {
-  return runs.rows.value.find((row) => row.sid === sid && !row.otherOrg) ?? null;
 }
 
 function closeDialog(): void {
