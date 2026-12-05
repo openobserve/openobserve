@@ -1105,16 +1105,11 @@ pub async fn search_multi_stream(
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
 
     let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
-    let search = process_search_stream_request_multi(
-        ctx.trace_id.clone(),
-        ctx.org_id.clone(),
-        ctx.user_id.clone(),
-        queries,
-        ctx.stream_type,
-        tx,
-        post_vrl,
-    )
-    .instrument(http_span);
+    let inputs = queries
+        .into_iter()
+        .map(|req| ctx.search_input(req))
+        .collect();
+    let search = process_search_stream_request_multi(inputs, tx, post_vrl).instrument(http_span);
     // Only a run that reached every query's end is audited, as a success.
     tokio::spawn(async move {
         let _completed = search.await;
@@ -1153,6 +1148,9 @@ async fn prepare_multi_stream(ctx: &SearchCtx, body: &[u8]) -> Result<MultiStrea
             .is_some_and(|v| RESULT_ARRAY.is_match(v));
 
     let mut queries = multi_req.to_query_req();
+    if queries.is_empty() {
+        return Err(Refusal::bad_request("Failed to parse multi search request"));
+    }
     let clear_cache = get_clear_cache_from_request(&ctx.url_query);
     for req in queries.iter_mut() {
         // Multi-stream search never reads the result cache (#9249); `clear_cache` still refreshes

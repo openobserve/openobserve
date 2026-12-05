@@ -166,20 +166,19 @@ pub(super) async fn run_planned(
     Ok(())
 }
 
-/// Runs independent queries and streams each one's results, tagged with its query index.
-/// `post_vrl` is a `#ResultArray#` VRL run over every query's rows once all of them finish.
-/// Returns false when the client left before every query finished.
+/// Runs independent queries of one request, which share its trace id, and streams each one's
+/// results tagged with its query index. Returns false when the client left before they finished.
 #[tracing::instrument(name = "service::search::search_multi_stream_h2", skip_all)]
 pub async fn process_search_stream_request_multi(
-    trace_id: String,
-    org_id: String,
-    user_id: String,
-    queries: Vec<Request>,
-    stream_type: StreamType,
+    inputs: Vec<SearchInput>,
     sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
     post_vrl: Option<String>,
 ) -> bool {
-    let total_queries = queries.len();
+    let Some(first) = inputs.first() else {
+        return true;
+    };
+    let (trace_id, org_id) = (first.trace_id.clone(), first.org_id.clone());
+    let total_queries = inputs.len();
     log::debug!(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Processing {total_queries} queries for org_id: {org_id}, post VRL: {}",
         post_vrl.is_some()
@@ -192,12 +191,11 @@ pub async fn process_search_stream_request_multi(
     let buffer = post_vrl.is_some();
     let span = tracing::Span::current();
     let (progress_tx, progress_rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
-    let query_tasks: Vec<_> = queries
+    let query_tasks: Vec<_> = inputs
         .into_iter()
         .enumerate()
-        .map(|(query_index, req)| {
-            let query_trace_id = format!("{trace_id}-q{query_index}");
-            let input = SearchInput::new(&query_trace_id, &org_id, &user_id, stream_type, req);
+        .map(|(query_index, mut input)| {
+            input.trace_id = format!("{trace_id}-q{query_index}");
             let query = run_query(
                 input,
                 query_index,
@@ -1001,11 +999,13 @@ for_each(result) -> |_idx, query_hits| {
         let (tx, _rx) = full_channel();
         let mut fut = std::pin::pin!(
             process_search_stream_request_multi(
-                "trace".to_string(),
-                "org".to_string(),
-                "user".to_string(),
-                vec![Request::default()],
-                StreamType::Logs,
+                vec![SearchInput::new(
+                    "trace",
+                    "org",
+                    "user",
+                    StreamType::Logs,
+                    Request::default()
+                )],
                 tx,
                 None,
             )
