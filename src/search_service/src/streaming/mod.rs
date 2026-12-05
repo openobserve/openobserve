@@ -35,7 +35,7 @@ use config::{
         sql::OrderBy,
         stream::StreamType,
     },
-    utils::{flatten, json, time::hour_micros},
+    utils::{flatten, json, sql::is_eligible_for_histogram},
 };
 use log;
 #[cfg(feature = "enterprise")]
@@ -52,8 +52,8 @@ use tracing::Instrument;
 use vector_enrichment::TableRegistry;
 
 use self::{
-    cache::{handle_cache_responses_and_deltas, summarize_results, write_first_page_to_cache},
-    execution::do_partitioned_search,
+    cache::{search_around_cache, summarize_results, write_first_page_to_cache},
+    execution::search_uncached,
 };
 // Only used by the enterprise pattern-extraction path (per-pattern volume buckets).
 #[cfg(feature = "enterprise")]
@@ -90,7 +90,7 @@ pub(crate) struct StreamCtx {
     pub(crate) fallback_order_by_col: Option<String>,
     /// A `#ResultArray#` VRL, run on each response's hits instead of inside the search.
     pub(crate) result_array_vrl: Option<String>,
-    pub(crate) is_multi_stream_search: bool,
+    pub(crate) is_histogram_eligible: Option<bool>,
 }
 
 impl StreamCtx {
@@ -261,12 +261,13 @@ pub async fn process_search_stream_request(
         values_ctx,
         fallback_order_by_col,
         result_array_vrl,
-        is_multi_stream_search,
+        is_histogram_eligible: is_eligible_for_histogram(&req.query.sql, is_multi_stream_search)
+            .ok(),
     };
     let searched = run_stream_search(
         &ctx,
         &mut req,
-        &req_order_by,
+        req_order_by,
         cache_mode,
         max_query_range,
         started_at,
@@ -802,96 +803,89 @@ pub fn extraction_size(requested: i64, max_logs: usize, query_default_limit: i64
 async fn run_stream_search(
     ctx: &StreamCtx,
     req: &mut Request,
-    req_order_by: &OrderBy,
+    req_order_by: OrderBy,
     cache_mode: search_cache::CacheMode,
     max_query_range: i64,
     started_at: i64,
     extract_patterns: bool,
     accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(ScanStats, usize), infra::errors::Error> {
-    let trace_id = &ctx.trace_id;
+    let trace_id = ctx.trace_id.as_str();
     crate::Sql::normalize_query(&mut req.query).inspect_err(|e| {
         log::warn!("[HTTP2_STREAM trace_id {trace_id}] Failed to normalize query: {e}")
     })?;
     // Only the first page reads and writes the result cache.
-    if req.query.from != 0 || req.query.track_total_hits || req.query.streaming_id.is_some() {
-        do_partitioned_search(
-            ctx,
+    let first_page =
+        req.query.from == 0 && !req.query.track_total_hits && req.query.streaming_id.is_none();
+    let c_resp = if first_page {
+        let (c_resp, _) = search_cache::prepare_cache_response(
+            trace_id,
+            &ctx.org_id,
+            ctx.stream_type,
             req,
-            max_query_range,
-            req_order_by,
-            extract_patterns,
-            accumulated_results,
+            cache_mode,
         )
-        .await?;
-        return Ok(summarize_results(accumulated_results));
-    }
+        .await
+        .inspect_err(|e| {
+            log::error!("[HTTP2_STREAM trace_id {trace_id}] Failed to check cache: {e}")
+        })?;
+        Some(c_resp)
+    } else {
+        None
+    };
+    // After the cache key, which hashes the VRL as the caller wrote it.
+    let query_fn = req.query.query_fn.take();
+    search_cache::set_search_fn(&ctx.org_id, req, query_fn).await;
 
     let start = Instant::now();
     let (start_time, end_time) = (req.query.start_time, req.query.end_time);
-    let checked = search_cache::prepare_cache_response(
-        trace_id,
-        &ctx.org_id,
-        ctx.stream_type,
-        req,
-        cache_mode,
-    )
-    .await;
-    let (c_resp, _) = checked.inspect_err(|e| {
-        log::error!("[HTTP2_STREAM trace_id {trace_id}] Failed to check cache: {e}")
-    })?;
-
-    let mut deltas = c_resp.deltas.clone();
-    deltas.sort();
-    deltas.dedup();
-    let cached_resp = c_resp
-        .cached_response
-        .clone()
-        .filter(|c| !c.cached_response.hits.is_empty());
-
-    if let Some(cached) = cached_resp {
-        log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] found cached records: {}, cache_time: {} - {}",
-            cached.cached_response.hits.len(),
-            cached.response_start_time,
-            cached.response_end_time,
-        );
-        // Unlimited (0) and enrichment tables get the whole window as their range budget.
-        let remaining_query_range =
-            if max_query_range == 0 || ctx.stream_type == StreamType::EnrichmentTables {
-                (req.query.end_time - req.query.start_time) / hour_micros(1) + 1
-            } else {
-                max_query_range
-            }; // hours
-        handle_cache_responses_and_deltas(
-            ctx,
-            req,
-            cached,
-            deltas,
-            accumulated_results,
-            max_query_range,
-            remaining_query_range,
-            req_order_by,
-            started_at,
-        )
-        .await?;
-    } else {
-        log::debug!("[HTTP2_STREAM trace_id {trace_id}] No cache found, processing search request");
-        do_partitioned_search(
-            ctx,
-            req,
-            max_query_range,
-            req_order_by,
-            extract_patterns,
-            accumulated_results,
-        )
-        .await?;
+    let cached = c_resp.as_ref().and_then(|c| {
+        let cached = c.cached_response.clone()?;
+        let mut deltas = c.deltas.clone();
+        deltas.sort();
+        deltas.dedup();
+        (!cached.cached_response.hits.is_empty()).then_some((cached, deltas))
+    });
+    match cached {
+        Some((cached, deltas)) => {
+            log::info!(
+                "[HTTP2_STREAM trace_id {trace_id}] found cached records: {}, cache_time: {} - {}",
+                cached.cached_response.hits.len(),
+                cached.response_start_time,
+                cached.response_end_time,
+            );
+            search_around_cache(
+                ctx,
+                req,
+                req_order_by,
+                cached,
+                deltas,
+                max_query_range,
+                started_at,
+                accumulated_results,
+            )
+            .await?;
+        }
+        None => {
+            search_uncached(
+                ctx,
+                req,
+                req_order_by,
+                max_query_range,
+                extract_patterns,
+                accumulated_results,
+            )
+            .await?;
+        }
     }
     log::info!(
         "[HTTP2_STREAM trace_id {trace_id}] search is done, took: {} ms",
         start.elapsed().as_millis()
     );
 
+    let Some(c_resp) = c_resp else {
+        return Ok(summarize_results(accumulated_results));
+    };
     write_first_page_to_cache(
         c_resp,
         req,

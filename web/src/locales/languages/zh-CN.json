@@ -15524,7 +15524,7 @@
       "finish": "完成",
       "interrupted": "设置已中断 · 已完成 {made}/{total}",
       "installError": "设置未完成。请重试。",
-      "comeBack": "已创建 {made}/{total} · 您可以关闭此项并继续工作。可从顶部的入门包中再次找到。",
+      "comeBack": "已创建 {made}/{total} · 您可以关闭此对话框，并继续在此标签页中操作。之后可从页眉的“入门套件”再次找到它。",
       "alertsOnTo": "创建中 · 已开启，发送至 {destination}",
       "emailMe": "发邮件给我（{email}）",
       "creatingOn": "创建中 · 已开启"
@@ -15647,7 +15647,7 @@
       "emptyText": "当 OpenObserve 检测到来自已知来源（例如 Kubernetes、主机、Docker、PostgreSQL 或 AWS）的数据时，套件就会出现。发送数据后，请再次检查。",
       "back": "返回",
       "backToPacks": "返回套件列表",
-      "keepsGoing": "您可以关闭此窗口。设置会继续。"
+      "keepsGoing": "您可以关闭此对话框。在设置结束前，请保持此浏览器标签页打开。"
     },
     "viewPack": {
       "open": "打开",

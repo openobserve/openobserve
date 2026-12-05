@@ -15524,7 +15524,7 @@
       "finish": "Abschließen",
       "interrupted": "Einrichtung unterbrochen · {made} von {total} erledigt",
       "installError": "Die Einrichtung wurde nicht abgeschlossen. Versuchen Sie es erneut.",
-      "comeBack": "{made} von {total} erstellt · Sie können dies schließen und weiterarbeiten. Sie finden es erneut unter Starter-Pakete in der Kopfzeile.",
+      "comeBack": "{made} von {total} erstellt · Sie können diesen Dialog schließen und in diesem Tab weiterarbeiten. Sie finden ihn über Starter-Pakete in der Kopfzeile wieder.",
       "alertsOnTo": "Wird erstellt · aktiv, gesendet an {destination}",
       "emailMe": "E-Mail an mich ({email})",
       "creatingOn": "Wird erstellt · aktiv"
@@ -15647,7 +15647,7 @@
       "emptyText": "Pakete erscheinen, wenn OpenObserve Daten aus einer bekannten Quelle wie Kubernetes, Hosts, Docker, PostgreSQL oder AWS erkennt. Senden Sie Daten und prüfen Sie dann erneut.",
       "back": "Zurück",
       "backToPacks": "Zurück zu den Paketen",
-      "keepsGoing": "Sie können dies schließen. Die Einrichtung läuft weiter."
+      "keepsGoing": "Sie können diesen Dialog schließen. Lassen Sie diesen Browser-Tab geöffnet, bis die Einrichtung abgeschlossen ist."
     },
     "viewPack": {
       "open": "Öffnen",

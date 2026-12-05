@@ -58,7 +58,6 @@ pub mod schema;
 pub mod visitor;
 
 pub static RE_ONLY_SELECT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)select[ ]+\*").unwrap());
-pub static RE_SELECT_FROM: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)SELECT (.*) FROM").unwrap());
 
 #[derive(Clone, Debug)]
 pub struct Sql {
@@ -525,15 +524,6 @@ mod tests {
     #[test]
     fn test_re_only_select_no_match_named_columns() {
         assert!(!RE_ONLY_SELECT.is_match("select a, b from logs"));
-    }
-
-    #[test]
-    fn test_re_select_from_captures_columns() {
-        let sql = "SELECT a, b FROM logs";
-        assert!(RE_SELECT_FROM.is_match(sql));
-        if let Some(caps) = RE_SELECT_FROM.captures(sql) {
-            assert_eq!(caps.get(1).map(|m| m.as_str()), Some("a, b"));
-        }
     }
 
     const DIGEST_SQL: &str = r#"SELECT * FROM "_o2_alert_calibration_digests""#;
