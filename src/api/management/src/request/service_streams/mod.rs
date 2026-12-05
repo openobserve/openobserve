@@ -392,7 +392,6 @@ pub async fn correlate_streams(
                 if let Err(e) = has_data::filter_then_annotate(
                     &req,
                     &mut response,
-                    &semantic_groups,
                     readable,
                     &probe,
                     config::utils::time::now_micros(),
@@ -466,6 +465,9 @@ pub struct CorrelationRequest {
     /// Answer `has_data` per returned metric stream over the window, or the last hour without one
     #[serde(default)]
     pub check_data: bool,
+    /// With `check_data`, only these metric streams are checked; every one when absent
+    #[serde(default)]
+    pub check_streams: Option<Vec<String>>,
 }
 
 #[cfg(feature = "enterprise")]
@@ -945,6 +947,7 @@ pub(crate) mod tests {
             start_time: None,
             end_time: None,
             check_data: false,
+            check_streams: None,
         };
 
         let json = serde_json::to_string(&req).unwrap();
