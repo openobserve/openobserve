@@ -29,7 +29,10 @@ use tokio::sync::mpsc;
 use usage_reporting::report_request_usage_stats;
 
 use super::{
-    BufferedQuery, EVENT_CHANNEL_SIZE, compute_vrl_responses, emit::Emitter, plan::SearchPlan,
+    EVENT_CHANNEL_SIZE,
+    emit::Emitter,
+    multi::{BufferedQuery, compute_vrl_responses},
+    plan::SearchPlan,
     run_planned,
 };
 use crate::{input::SearchInput, merge_function_errors};

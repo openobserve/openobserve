@@ -200,7 +200,7 @@ fn empty_partial_patterns(results: &[Response]) -> Option<json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::streaming::execution::apply_range_warning;
+    use crate::streaming::apply_range_warning;
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

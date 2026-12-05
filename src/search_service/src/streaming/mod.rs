@@ -13,38 +13,41 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Streaming search functionality
-//!
-//! This module contains all the components for handling streaming search requests,
-//! including execution, sorting, and utility functions.
+//! The streaming search engine: plan the request, split its window into partitions, search
+//! them in order sending each one's page, then send Done.
 
 pub mod collect;
 mod emit;
-pub(crate) mod execution;
+mod multi;
 mod page;
 mod plan;
 pub mod sorting;
 pub(crate) mod utils;
 
-use std::{collections::HashMap, time::Instant};
+use std::time::Instant;
 
+use ::search::datafusion::physical_plan::streaming_aggs_exec;
+use common::utils::http::get_work_group;
 use config::{
     cluster::LOCAL_NODE,
-    meta::{
-        dashboards::usage_report::DashboardInfo,
-        function::{RESULT_ARRAY, VRLResultResolver},
-        search::{Response, StreamResponses, TimeOffset},
-        stream::StreamType,
+    meta::search::{
+        Request, Response, ScanStats, SearchPartitionRequest, StreamResponses, TimeOffset,
     },
-    utils::{flatten, json},
 };
-use log;
 use tokio::sync::mpsc;
 use tracing::Instrument;
-use vector_enrichment::TableRegistry;
+use usage_reporting::http_report_metrics;
 
-use self::{emit::Emitter, execution::StreamRun, plan::SearchPlan};
+pub use self::multi::process_search_stream_request_multi;
+use self::{
+    emit::Emitter,
+    page::{PageState, partitions_newest_first},
+    plan::SearchPlan,
+    sorting::order_search_results,
+    utils::{calculate_progress_percentage, search_role},
+};
 use crate::{
+    self as SearchService,
     input::SearchInput,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };
@@ -52,20 +55,218 @@ use crate::{
 /// Events buffered between a search and whoever reads its events.
 const EVENT_CHANNEL_SIZE: usize = 100;
 
-/// Request-wide inputs shared by every partition of one streaming search.
-pub(crate) struct StreamCtx {
-    pub(crate) trace_id: String,
-    pub(crate) org_id: String,
-    pub(crate) user_id: String,
-    pub(crate) stream_type: StreamType,
-    pub(crate) fallback_order_by_col: Option<String>,
-    /// The dashboard panel its usage rows name.
-    pub(crate) dashboard_info: Option<DashboardInfo>,
-    pub(crate) emit: Emitter,
+/// What one streaming search carries from partition to partition.
+struct StreamRun<'a> {
+    input: &'a SearchInput,
+    emit: &'a Emitter,
+    page: PageState,
+    range_warning: Option<String>,
+    stats: ScanStats,
+    records: usize,
 }
 
-/// One query of a multi search held for the post-search VRL: its index, rows and last page.
-type BufferedQuery = (usize, Vec<json::Value>, Option<Response>);
+impl<'a> StreamRun<'a> {
+    fn new(input: &'a SearchInput, emit: &'a Emitter, plan: &SearchPlan) -> Self {
+        Self {
+            input,
+            emit,
+            page: PageState::new(&input.req, plan.scan_order),
+            range_warning: plan.range_warning.clone(),
+            stats: ScanStats::default(),
+            records: 0,
+        }
+    }
+
+    /// Searches the whole window at once and sends the result as the search shaped it.
+    async fn search_whole(&mut self) -> Result<(), infra::errors::Error> {
+        let input = self.input;
+        let start = Instant::now();
+        let mut res = self.run_partition(&input.trace_id, &input.req).await?;
+        res.set_took(start.elapsed().as_millis() as usize);
+        self.warn_if_clamped(&mut res);
+        self.record(&res);
+        let time_offset = TimeOffset {
+            start_time: input.req.query.start_time,
+            end_time: input.req.query.end_time,
+        };
+        self.emit.page(res, false, None, time_offset).await;
+        Ok(())
+    }
+
+    /// Splits the window into partitions and searches them in order until the page is full.
+    #[tracing::instrument(name = "service:search:stream_execution:search_window", skip_all)]
+    async fn search_partitions(&mut self) -> Result<(), infra::errors::Error> {
+        let input = self.input;
+        let trace_id = &input.trace_id;
+        let mut req = input.req.clone();
+        let partition_req = SearchPartitionRequest {
+            sql: req.query.sql.clone(),
+            start_time: req.query.start_time,
+            end_time: req.query.end_time,
+            encoding: req.encoding,
+            regions: req.regions.clone(),
+            clusters: req.clusters.clone(),
+            // The partitions only depend on the SQL; the VRL runs on each partition's rows.
+            query_fn: Default::default(),
+            streaming_output: true,
+            histogram_interval: req.query.histogram_interval,
+            search_type: req.search_type,
+            timezone: req.query.timezone.clone(),
+            raw_streams: req.raw_streams.clone(),
+        };
+        let partition_resp = SearchService::search_partition(
+            trace_id,
+            &input.org_id,
+            Some(&input.user_id),
+            input.stream_type,
+            &partition_req,
+            false,
+            req.use_cache,
+        )
+        .instrument(tracing::info_span!(
+            "src::service::search::stream_execution::get_partitions"
+        ))
+        .await?;
+        let streaming_aggs = partition_resp.streaming_aggs;
+        let streaming_id = partition_resp.streaming_id;
+        if streaming_aggs {
+            req.query.streaming_output = true;
+            req.query.streaming_id = streaming_id.clone();
+        }
+        let mut partitions = partition_resp.partitions;
+        if partitions_newest_first(&req) {
+            partitions.sort_by(|a, b| b[0].cmp(&a[0]));
+        }
+        log::info!(
+            "[HTTP2_STREAM trace_id {trace_id}] Found {} partitions: {partitions:?}, streaming aggs: {streaming_aggs}",
+            partitions.len(),
+        );
+
+        let partition_num = partitions.len();
+        for (idx, &[start_time, end_time]) in partitions.iter().enumerate() {
+            let last = idx + 1 == partition_num;
+            let mut part_req = req.clone();
+            part_req.query.start_time = start_time;
+            part_req.query.end_time = end_time;
+            part_req.query.streaming_slice_only &= streaming_aggs && !last;
+            part_req.query.size = self.page.rows_to_fetch(req.query.size, streaming_aggs);
+            part_req.query.from = 0;
+            let part_trace_id = if partition_num == 1 {
+                trace_id.clone()
+            } else {
+                format!("{trace_id}-{idx}")
+            };
+
+            let start = Instant::now();
+            let mut res = self.run_partition(&part_trace_id, &part_req).await?;
+            self.page.skip(&mut res);
+            if !streaming_aggs {
+                let rows = res.total as i64;
+                self.page.count(&mut res, rows);
+            }
+            res = order_search_results(res, input.fallback_order_by_col.clone());
+            res.set_took(start.elapsed().as_millis() as usize);
+            self.warn_if_clamped(&mut res);
+            // Streaming aggs: only the last partition carries the merged result.
+            if !streaming_aggs || last {
+                self.record(&res);
+            }
+
+            let time_offset = TimeOffset {
+                start_time,
+                end_time,
+            };
+            let sent = self
+                .emit
+                .page(res, streaming_aggs, streaming_id.clone(), time_offset)
+                .await;
+            if !sent {
+                return Ok(());
+            }
+            let (window_start, window_end) = self.page.window;
+            let percent = calculate_progress_percentage(
+                start_time,
+                end_time,
+                window_start,
+                window_end,
+                &self.page.order,
+            );
+            if !self.emit.progress(percent).await {
+                return Ok(());
+            }
+            if self.page.is_full() {
+                let req_size = self.page.req_size;
+                log::info!(
+                    "{}",
+                    search_inspector_fields(
+                        format!(
+                            "[HTTP2_STREAM trace_id {trace_id}] Reached requested result size: {req_size}, stopping search",
+                        ),
+                        SearchInspectorFieldsBuilder::new()
+                            .trace_id(trace_id.to_string())
+                            .node_name(LOCAL_NODE.name.clone())
+                            .component("stream_reached_size".to_string())
+                            .search_role(search_role())
+                            .build()
+                    )
+                );
+                break;
+            }
+        }
+
+        if streaming_aggs && let Some(streaming_id) = &streaming_id {
+            streaming_aggs_exec::registry::remove_cache(streaming_id)
+        }
+        Ok(())
+    }
+
+    /// Searches one partition and reports its HTTP metrics; the search writes its usage row.
+    async fn run_partition(
+        &self,
+        trace_id: &str,
+        req: &Request,
+    ) -> Result<Response, infra::errors::Error> {
+        let input = self.input;
+        let start = Instant::now();
+        let mut res = SearchService::search_with_usage(
+            trace_id,
+            &input.org_id,
+            input.stream_type,
+            (!input.user_id.is_empty()).then(|| input.user_id.clone()),
+            req,
+            SearchService::UsageReport::Always(input.dashboard_info.as_ref()),
+        )
+        .await?;
+        let search_type = req.search_type.map(|t| t.to_string()).unwrap_or_default();
+        let work_group = get_work_group(vec![res.work_group.clone()]).unwrap_or_default();
+        http_report_metrics(
+            start,
+            &input.org_id,
+            input.stream_type,
+            "200",
+            "_search",
+            &search_type,
+            &work_group,
+        );
+        res.set_trace_id(trace_id.to_string());
+        crate::cache::add_partial_error_message(&mut res);
+        Ok(res)
+    }
+
+    fn record(&mut self, res: &Response) {
+        self.stats.original_size += res.scan_size as i64;
+        self.stats.idx_scan_size += res.idx_scan_size as i64;
+        self.stats.records += res.scan_records as i64;
+        self.records += res.hits.len();
+    }
+
+    /// Every page of a clamped window reports the cut.
+    fn warn_if_clamped(&self, res: &mut Response) {
+        if let Some(warning) = &self.range_warning {
+            apply_range_warning(res, warning, self.page.window.0, self.page.window.1);
+        }
+    }
+}
 
 /// Runs one streaming search, sending its events on `sender`; the caller instruments the future.
 /// On failure returns the error's HTTP status and message, for the caller's audit record.
@@ -91,47 +292,48 @@ pub async fn process_search_stream_request(
     }
 }
 
+/// Marks `res` partial when the stream's max query range shortened the window.
+pub(crate) fn apply_range_warning(
+    res: &mut Response,
+    range_error: &str,
+    new_start: i64,
+    new_end: i64,
+) {
+    if range_error.is_empty() {
+        return;
+    }
+    res.is_partial = true;
+    res.function_error.push(range_error.to_string());
+    res.new_start_time = Some(new_start);
+    res.new_end_time = Some(new_end);
+}
+
 /// Runs a planned search to its Done event, or to the error that ended it.
-pub(super) async fn run_planned(
+async fn run_planned(
     input: SearchInput,
     mut plan: SearchPlan,
     emit: Emitter,
 ) -> Result<(), (u16, String)> {
-    let SearchInput {
-        trace_id,
-        org_id,
-        user_id,
-        stream_type,
-        req,
-        fallback_order_by_col,
-        dashboard_info,
-        ..
-    } = input;
     let start = Instant::now();
-    let (start_time, end_time) = (req.query.start_time, req.query.end_time);
     let emit = emit.with_page_rules(
-        org_id.clone(),
+        input.org_id.clone(),
         plan.all_streams.clone(),
         plan.result_array_vrl.take(),
         plan.is_histogram_eligible,
     );
-    let ctx = StreamCtx {
-        trace_id,
-        org_id,
-        user_id,
-        stream_type,
-        fallback_order_by_col,
-        dashboard_info,
-        emit,
+    let mut run = StreamRun::new(&input, &emit, &plan);
+    let searched = if plan.whole_window {
+        run.search_whole().await
+    } else {
+        run.search_partitions().await
     };
-    let searched = StreamRun::new(&ctx, &req, &plan).run().await;
-    let (stats, records) = match searched {
-        Ok(v) => v,
-        Err(e) => return Err(ctx.emit.fail(e).await),
-    };
+    if let Err(e) = searched {
+        return Err(emit.fail(e).await);
+    }
 
     let took_time = start.elapsed().as_millis();
-    let trace_id = &ctx.trace_id;
+    let trace_id = &input.trace_id;
+    let query = &input.req.query;
     log::info!(
         "{}",
         search_inspector_fields(
@@ -140,773 +342,59 @@ pub(super) async fn run_planned(
             ),
             SearchInspectorFieldsBuilder::new()
                 .trace_id(trace_id.to_string())
-                .org_id(ctx.org_id.clone())
+                .org_id(input.org_id.clone())
                 .node_name(LOCAL_NODE.name.clone())
                 .component("stream_summary".to_string())
-                .search_role(utils::search_role())
-                .sql(req.query.sql.clone())
-                .time_range((start_time.to_string(), end_time.to_string()))
-                .scan_size(stats.original_size as usize)
-                .scan_records(stats.records as usize)
-                .data_records(records)
+                .search_role(search_role())
+                .sql(query.sql.clone())
+                .time_range((query.start_time.to_string(), query.end_time.to_string()))
+                .scan_size(run.stats.original_size as usize)
+                .scan_records(run.stats.records as usize)
+                .data_records(run.records)
                 .duration(took_time as usize)
                 .build()
         )
     );
-    ctx.emit.done().await;
-    Ok(())
-}
-
-/// Runs independent queries of one request, which share its trace id, and streams each one's
-/// results tagged with its query index. Returns false when the client left before they finished.
-#[tracing::instrument(name = "service::search::search_multi_stream_h2", skip_all)]
-pub async fn process_search_stream_request_multi(
-    inputs: Vec<SearchInput>,
-    sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
-    post_vrl: Option<String>,
-) -> bool {
-    let Some(first) = inputs.first() else {
-        return true;
-    };
-    let (trace_id, org_id) = (first.trace_id.clone(), first.org_id.clone());
-    let total_queries = inputs.len();
-    log::debug!(
-        "[HTTP2_STREAM_MULTI trace_id {trace_id}] Processing {total_queries} queries for org_id: {org_id}, post VRL: {}",
-        post_vrl.is_some()
-    );
-    let emit = Emitter::new(trace_id.clone(), sender);
-    if !emit.progress(0).await {
-        return false;
-    }
-
-    let buffer = post_vrl.is_some();
-    let span = tracing::Span::current();
-    let (progress_tx, progress_rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
-    let query_tasks: Vec<_> = inputs
-        .into_iter()
-        .enumerate()
-        .map(|(query_index, mut input)| {
-            input.trace_id = format!("{trace_id}-q{query_index}");
-            let query = run_query(
-                input,
-                query_index,
-                emit.clone(),
-                progress_tx.clone(),
-                buffer,
-            );
-            tokio::spawn(query.instrument(span.clone()))
-        })
-        .collect();
-    // The progress channel closes once every query task drops its sender.
-    drop(progress_tx);
-    let progress = tokio::spawn(merge_progress(progress_rx, total_queries, emit.clone()));
-
-    let mut buffered_results: Vec<BufferedQuery> = Vec::with_capacity(total_queries);
-    for task in query_tasks {
-        if emit.is_closed() {
-            log::warn!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Sender closed, stopping early");
-            return false;
-        }
-        match task.await {
-            Ok(result) if buffer => buffered_results.push(result),
-            Ok(_) => {}
-            Err(e) => {
-                log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
-                if buffer {
-                    buffered_results.push((buffered_results.len(), Vec::new(), None));
-                }
-            }
-        }
-    }
-    if let Err(e) = progress.await {
-        log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Progress task join error: {e}");
-    }
-
-    if let Some(input_fn) = &post_vrl {
-        apply_vrl_to_multi_results(
-            &trace_id,
-            &org_id,
-            input_fn,
-            &mut buffered_results,
-            total_queries,
-            &emit,
-        )
-        .await;
-    }
-    log::info!("[HTTP2_STREAM_MULTI trace_id {trace_id}] All {total_queries} queries completed");
     emit.done().await;
-    true
-}
-
-/// Runs one query of a multi search and forwards its events tagged with `query_index`. With
-/// `buffer`, keeps its rows for the post-search VRL instead and forwards none of them.
-async fn run_query(
-    input: SearchInput,
-    query_index: usize,
-    emit: Emitter,
-    progress: mpsc::Sender<(usize, usize)>,
-    buffer: bool,
-) -> BufferedQuery {
-    let trace_id = input.trace_id.clone();
-    log::debug!(
-        "[HTTP2_STREAM_MULTI trace_id {trace_id}] Starting query {query_index}: {}",
-        input.req.query.sql
-    );
-    let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
-    tokio::spawn(process_search_stream_request(input, tx).in_current_span());
-
-    let mut hits = Vec::new();
-    let mut last_meta = None;
-    while let Some(event) = rx.recv().await {
-        let forwarded = match event {
-            Ok(StreamResponses::SearchResponse {
-                mut results,
-                streaming_aggs,
-                streaming_id,
-                time_offset,
-            }) => {
-                if buffer {
-                    hits.extend(std::mem::take(&mut results.hits));
-                    last_meta = Some(results);
-                    continue;
-                }
-                results.query_index = Some(query_index);
-                let page = StreamResponses::SearchResponse {
-                    results,
-                    streaming_aggs,
-                    streaming_id,
-                    time_offset,
-                };
-                emit.forward(Ok(page)).await
-            }
-            Ok(StreamResponses::Progress { percent }) => {
-                let _ = progress.send((query_index, percent)).await;
-                continue;
-            }
-            Ok(StreamResponses::Done) => continue,
-            Ok(other) => buffer || emit.forward(Ok(other)).await,
-            Err(e) => {
-                log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Query error: {e}");
-                if !buffer {
-                    emit.forward(Err(e)).await;
-                }
-                break;
-            }
-        };
-        if !forwarded {
-            break;
-        }
-    }
-    log::debug!(
-        "[HTTP2_STREAM_MULTI trace_id {trace_id}] Query {query_index} completed, buffered {} hits",
-        hits.len()
-    );
-    (query_index, hits, last_meta)
-}
-
-/// Sends the average progress of a multi search's queries whenever it rises.
-async fn merge_progress(
-    mut progress: mpsc::Receiver<(usize, usize)>,
-    total_queries: usize,
-    emit: Emitter,
-) {
-    let mut by_query: HashMap<usize, usize> = HashMap::new();
-    let mut last_sent = 0;
-    while let Some((query_index, percent)) = progress.recv().await {
-        by_query.insert(query_index, percent);
-        let average = by_query.values().sum::<usize>() / total_queries;
-        if average > last_sent {
-            if !emit.progress(average).await {
-                break;
-            }
-            last_sent = average;
-        }
-    }
-}
-
-/// Synchronous VRL compilation and execution for multi-stream results.
-///
-/// This is extracted as a non-async function because `VRLRuntimeConfig` is `!Send` and
-/// cannot exist across `.await` points in the async `apply_vrl_to_multi_results`.
-fn compute_vrl_responses(
-    trace_id: &str,
-    org_id: &str,
-    input_fn: &str,
-    buffered_results: &mut Vec<BufferedQuery>,
-    total_queries: usize,
-) -> Vec<Response> {
-    let input_fn = input_fn.trim().to_string();
-    let apply_over_hits = RESULT_ARRAY.is_match(&input_fn);
-
-    log::debug!(
-        "[trace_id {trace_id}] compute_vrl_responses: apply_over_hits={apply_over_hits}, total_queries={total_queries}, vrl_fn_len={}",
-        input_fn.len()
-    );
-
-    // Sort buffered results by query_index to build the 2D array in order
-    buffered_results.sort_by_key(|(idx, ..)| *idx);
-
-    // Build the 2D array: [[query0_hits...], [query1_hits...], ...]
-    let multi_hits: Vec<json::Value> = buffered_results
-        .iter()
-        .map(|(_, hits, _)| json::Value::Array(hits.clone()))
-        .collect();
-
-    log::debug!(
-        "[trace_id {trace_id}] Built 2D array with {} query arrays (sizes: [{}])",
-        multi_hits.len(),
-        multi_hits
-            .iter()
-            .map(|v| v.as_array().map_or(0, |a| a.len()).to_string())
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-
-    // Resolve stream name for VRL context
-    let vrl_stream_name = buffered_results
-        .first()
-        .and_then(|(_, _, meta)| meta.as_ref())
-        .map(|_| "".to_string())
-        .unwrap_or_default();
-
-    log::debug!("[trace_id {trace_id}] Compiling VRL function...");
-    let mut runtime = transform::init_vrl_runtime();
-    let program = match transform::compile_vrl_function(&input_fn, org_id) {
-        Ok(program) => {
-            let registry = program.config.get_custom::<TableRegistry>().unwrap();
-            registry.finish_load();
-            program
-        }
-        Err(err) => {
-            log::error!("[trace_id {trace_id}] search_multi_stream->vrl: compile err: {err:?}");
-            // Return un-transformed results with function_error
-            return buffered_results
-                .drain(..)
-                .map(|(qi, hits, meta)| {
-                    let mut resp = meta.unwrap_or_else(|| Response::new(0, 0));
-                    resp.hits = hits;
-                    resp.query_index = Some(qi);
-                    resp.function_error = vec![err.to_string()];
-                    resp
-                })
-                .collect();
-        }
-    };
-
-    log::debug!("[trace_id {trace_id}] VRL compiled successfully, applying to results...");
-
-    let mut query_errors: Vec<transform::VrlRunErrors> = (0..total_queries)
-        .map(|_| transform::VrlRunErrors::default())
-        .collect();
-    let transformed_hits: Vec<json::Value> = if apply_over_hits {
-        // Apply VRL on the entire 2D array at once
-        let row_count: usize = multi_hits
-            .iter()
-            .map(|v| v.as_array().map_or(0, |a| a.len()))
-            .sum();
-        let (ret_val, err) = transform::apply_vrl_fn_checked(
-            &mut runtime,
-            &VRLResultResolver {
-                program: program.program.clone(),
-                fields: program.fields.clone(),
-            },
-            json::Value::Array(multi_hits),
-            org_id,
-            std::slice::from_ref(&vrl_stream_name),
-        );
-        // A whole-array call fails every query's rows together.
-        let mut whole = transform::VrlRunErrors::default();
-        whole.record_rows(row_count, err);
-        query_errors = vec![whole];
-
-        match ret_val.as_array() {
-            None => {
-                log::error!(
-                    "[trace_id {trace_id}] VRL function did not return an array; returning empty hits"
-                );
-                vec![json::Value::Array(vec![]); total_queries]
-            }
-            Some(arr) => arr.clone(),
-        }
-    } else {
-        // Apply VRL per-hit within each query's array
-        multi_hits
-            .into_iter()
-            .enumerate()
-            .map(|(qi, query_hits_val)| {
-                let query_hits = match query_hits_val.as_array() {
-                    Some(arr) => arr.clone(),
-                    None => vec![],
-                };
-                let transformed: Vec<json::Value> = query_hits
-                    .into_iter()
-                    .filter_map(|hit| {
-                        let (ret_val, err) = transform::apply_vrl_row_checked(
-                            &mut runtime,
-                            &VRLResultResolver {
-                                program: program.program.clone(),
-                                fields: program.fields.clone(),
-                            },
-                            hit,
-                            org_id,
-                            std::slice::from_ref(&vrl_stream_name),
-                        );
-                        if let Some(errors) = query_errors.get_mut(qi) {
-                            errors.record(err);
-                        }
-                        if !ret_val.is_null() && ret_val.is_object() {
-                            flatten::flatten(ret_val).ok()
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                json::Value::Array(transformed)
-            })
-            .collect()
-    };
-
-    let query_msgs: Vec<Option<String>> = query_errors.iter().map(|e| e.message()).collect();
-    for msg in query_msgs.iter().flatten() {
-        log::error!("[trace_id {trace_id}] Error applying vrl function in multi_stream: {msg}");
-    }
-
-    log::debug!(
-        "[trace_id {trace_id}] VRL execution complete, output has {} arrays (sizes: [{}])",
-        transformed_hits.len(),
-        transformed_hits
-            .iter()
-            .map(|v| v
-                .as_array()
-                .map_or_else(|| "non-array".to_string(), |a| a.len().to_string()))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-
-    // Build the response objects
-    (0..total_queries)
-        .map(|qi| {
-            let hits_for_query = transformed_hits
-                .get(qi)
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-
-            // Flatten each hit if needed (for apply_over_hits path)
-            let hits_for_query: Vec<json::Value> = if apply_over_hits {
-                hits_for_query
-                    .into_iter()
-                    .filter_map(|v| {
-                        if !v.is_null() && v.is_object() {
-                            flatten::flatten(v).ok()
-                        } else if v.is_array() {
-                            Some(v)
-                        } else {
-                            None
-                        }
-                    })
-                    .collect()
-            } else {
-                hits_for_query
-            };
-
-            let mut resp = buffered_results
-                .get(qi)
-                .and_then(|(_, _, meta)| meta.clone())
-                .unwrap_or_else(|| Response::new(0, 0));
-
-            resp.hits = hits_for_query;
-            resp.query_index = Some(qi);
-            // The whole-array path has one shared message at index 0.
-            let msg = if apply_over_hits {
-                query_msgs.first()
-            } else {
-                query_msgs.get(qi)
-            };
-            if let Some(Some(msg)) = msg {
-                resp.function_error.push(msg.clone());
-            }
-            resp
-        })
-        .collect()
-}
-
-/// Apply a #ResultArray# VRL function to the combined 2D result array from all queries,
-/// then send the transformed results back through the sender with appropriate query_index.
-///
-/// This is only called when per_query_response=true AND the VRL is a #ResultArray# type.
-/// The VRL function receives the full 2D array `[[query0_hits...], [query1_hits...]]` and
-/// is expected to return a 2D array of the same structure.
-///
-/// VRL compilation and execution are delegated to the synchronous `compute_vrl_responses`
-/// because `VRLRuntimeConfig` is `!Send` and cannot be held across `.await` points.
-async fn apply_vrl_to_multi_results(
-    trace_id: &str,
-    org_id: &str,
-    input_fn: &str,
-    buffered_results: &mut Vec<BufferedQuery>,
-    total_queries: usize,
-    emit: &Emitter,
-) {
-    let responses =
-        compute_vrl_responses(trace_id, org_id, input_fn, buffered_results, total_queries);
-
-    // Send the pre-built responses asynchronously (no !Send types in scope)
-    for resp in responses {
-        log::debug!(
-            "[trace_id {trace_id}] Sending VRL-transformed results for query_index={:?}, hits={}",
-            resp.query_index,
-            resp.hits.len()
-        );
-
-        let page = StreamResponses::SearchResponse {
-            results: resp,
-            streaming_aggs: false,
-            streaming_id: None,
-            time_offset: TimeOffset {
-                start_time: 0,
-                end_time: 0,
-            },
-        };
-        if !emit.forward(Ok(page)).await {
-            break;
-        }
-    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use config::{
-        meta::{
-            search::{Request, Response, StreamResponses},
-            stream::StreamType,
-        },
-        utils::json,
+    use config::meta::{
+        search::{Request, Response, StreamResponses},
+        stream::StreamType,
     };
     use tokio::sync::mpsc;
     use tracing::Instrument;
     use tracing_subscriber::Registry;
 
-    use super::{
-        Emitter, SearchInput, apply_vrl_to_multi_results, process_search_stream_request,
-        process_search_stream_request_multi,
-    };
+    use super::{SearchInput, apply_range_warning, process_search_stream_request};
 
-    type StreamItem = Result<StreamResponses, infra::errors::Error>;
-
-    fn full_channel() -> (mpsc::Sender<StreamItem>, mpsc::Receiver<StreamItem>) {
-        let (tx, rx) = mpsc::channel(1);
-        tx.try_send(Ok(StreamResponses::Done)).unwrap();
-        (tx, rx)
+    #[test]
+    fn test_apply_range_warning_marks_partial() {
+        let mut r = Response::default();
+        apply_range_warning(&mut r, "clamped", 5, 9);
+        assert!(r.is_partial);
+        assert_eq!(r.function_error, vec!["clamped".to_string()]);
+        assert_eq!((r.new_start_time, r.new_end_time), (Some(5), Some(9)));
     }
 
-    /// Helper: collect all StreamResponses::SearchResponse from the receiver channel.
-    async fn collect_responses(
-        mut rx: mpsc::Receiver<Result<StreamResponses, infra::errors::Error>>,
-    ) -> Vec<Response> {
-        let mut responses = Vec::new();
-        while let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await {
-            responses.push(results);
-        }
-        responses
-    }
-
-    /// Test that a valid #ResultArray# VRL function is applied to the combined 2D array
-    /// and the transformed results are sent back with correct query_index values.
-    ///
-    /// VRL: Takes the 2D input array, builds a new 2D array where each inner array has
-    /// a single summary object with a "total" field = length of that query's hits.
-    #[tokio::test]
-    async fn test_apply_vrl_result_array_transforms_and_splits() {
-        let vrl_fn = r#"#ResultArray#
-result = array!(.)
-output = []
-for_each(result) -> |_idx, query_hits| {
-    items = array!(query_hits)
-    summary = { "total": length(items) }
-    output = push(output, [summary])
-}
-. = output
-."#;
-
-        let (tx, rx) = mpsc::channel(100);
-
-        let mut buffered = vec![
-            (
-                0,
-                vec![
-                    json::json!({"msg": "a"}),
-                    json::json!({"msg": "b"}),
-                    json::json!({"msg": "c"}),
-                ],
-                Some(Response::new(0, 10)),
-            ),
-            (
-                1,
-                vec![json::json!({"msg": "x"})],
-                Some(Response::new(0, 10)),
-            ),
-        ];
-
-        apply_vrl_to_multi_results(
-            "test-trace",
-            "",
-            vrl_fn,
-            &mut buffered,
-            2,
-            &Emitter::new(String::new(), tx),
-        )
-        .await;
-
-        let responses = collect_responses(rx).await;
-        assert_eq!(responses.len(), 2, "Should send one response per query");
-
-        // Query 0 had 3 hits → summary should have total=3
-        assert_eq!(responses[0].query_index, Some(0));
-        assert_eq!(responses[0].hits.len(), 1);
-        assert_eq!(responses[0].hits[0]["total"], json::json!(3));
-
-        // Query 1 had 1 hit → summary should have total=1
-        assert_eq!(responses[1].query_index, Some(1));
-        assert_eq!(responses[1].hits.len(), 1);
-        assert_eq!(responses[1].hits[0]["total"], json::json!(1));
-    }
-
-    /// Test that when VRL compilation fails, the original un-transformed results are
-    /// sent back with function_error populated on each response.
-    #[tokio::test]
-    async fn test_apply_vrl_compile_error_returns_original_hits() {
-        let invalid_vrl = "#ResultArray# \nthis_is_not_valid_vrl!!!";
-
-        let (tx, rx) = mpsc::channel(100);
-
-        let mut buffered = vec![
-            (
-                0,
-                vec![json::json!({"msg": "a"})],
-                Some(Response::new(0, 10)),
-            ),
-            (
-                1,
-                vec![json::json!({"msg": "b"})],
-                Some(Response::new(0, 10)),
-            ),
-        ];
-
-        apply_vrl_to_multi_results(
-            "test-trace",
-            "",
-            invalid_vrl,
-            &mut buffered,
-            2,
-            &Emitter::new(String::new(), tx),
-        )
-        .await;
-
-        let responses = collect_responses(rx).await;
-        assert_eq!(
-            responses.len(),
-            2,
-            "Should still send responses on compile error"
-        );
-
-        // Original hits should be preserved
-        assert_eq!(responses[0].hits, vec![json::json!({"msg": "a"})]);
-        assert_eq!(responses[1].hits, vec![json::json!({"msg": "b"})]);
-
-        // function_error should be set
-        assert!(!responses[0].function_error.is_empty());
-        assert!(!responses[1].function_error.is_empty());
-
-        // query_index should be set correctly
-        assert_eq!(responses[0].query_index, Some(0));
-        assert_eq!(responses[1].query_index, Some(1));
-    }
-
-    #[tokio::test]
-    async fn test_apply_vrl_runtime_error_sets_function_error_only_on_failing_query() {
-        let vrl_fn = ".x = parse_json!(.m)";
-        let (tx, rx) = mpsc::channel(100);
-        let mut buffered = vec![
-            (
-                0,
-                vec![json::json!({"m": "{\"a\":1}"})],
-                Some(Response::new(0, 10)),
-            ),
-            (
-                1,
-                vec![json::json!({"m": "not json"})],
-                Some(Response::new(0, 10)),
-            ),
-        ];
-
-        apply_vrl_to_multi_results(
-            "test-trace",
-            "",
-            vrl_fn,
-            &mut buffered,
-            2,
-            &Emitter::new(String::new(), tx),
-        )
-        .await;
-
-        let responses = collect_responses(rx).await;
-        assert_eq!(responses.len(), 2);
-        assert!(responses[0].function_error.is_empty());
-        assert_eq!(responses[1].function_error.len(), 1);
-        assert!(
-            responses[1].function_error[0].starts_with("Query function failed on 1 of 1 rows: "),
-            "{:?}",
-            responses[1].function_error
-        );
-    }
-
-    #[tokio::test]
-    async fn test_apply_vrl_result_array_runtime_error_counts_all_rows() {
-        let vrl_fn = "#ResultArray# \n. = parse_json!(\"not json\")";
-        let (tx, rx) = mpsc::channel(100);
-        let mut buffered = vec![
-            (
-                0,
-                vec![json::json!({"a": 1}), json::json!({"a": 2})],
-                Some(Response::new(0, 10)),
-            ),
-            (1, vec![json::json!({"a": 3})], Some(Response::new(0, 10))),
-        ];
-
-        apply_vrl_to_multi_results(
-            "test-trace",
-            "",
-            vrl_fn,
-            &mut buffered,
-            2,
-            &Emitter::new(String::new(), tx),
-        )
-        .await;
-
-        let responses = collect_responses(rx).await;
-        assert!(
-            responses[0].function_error[0].starts_with("Query function failed on 3 of 3 rows: "),
-            "{:?}",
-            responses[0].function_error
-        );
-    }
-
-    /// Test that buffered results arriving out of order (e.g. query 1 finishes before
-    /// query 0) are sorted correctly before VRL application and output.
-    #[tokio::test]
-    async fn test_apply_vrl_sorts_by_query_index() {
-        // Simple identity VRL that returns the input as-is
-        let vrl_fn = "#ResultArray# \n. = array!(.)\n.";
-
-        let (tx, rx) = mpsc::channel(100);
-
-        // Deliberately out of order: query 2 first, then 0, then 1
-        let mut buffered = vec![
-            (2, vec![json::json!({"q": 2})], Some(Response::new(0, 10))),
-            (0, vec![json::json!({"q": 0})], Some(Response::new(0, 10))),
-            (1, vec![json::json!({"q": 1})], Some(Response::new(0, 10))),
-        ];
-
-        apply_vrl_to_multi_results(
-            "test-trace",
-            "",
-            vrl_fn,
-            &mut buffered,
-            3,
-            &Emitter::new(String::new(), tx),
-        )
-        .await;
-
-        let responses = collect_responses(rx).await;
-        assert_eq!(responses.len(), 3);
-
-        // Results should be sent in query_index order 0, 1, 2
-        assert_eq!(responses[0].query_index, Some(0));
-        assert_eq!(responses[0].hits[0]["q"], json::json!(0));
-
-        assert_eq!(responses[1].query_index, Some(1));
-        assert_eq!(responses[1].hits[0]["q"], json::json!(1));
-
-        assert_eq!(responses[2].query_index, Some(2));
-        assert_eq!(responses[2].hits[0]["q"], json::json!(2));
-    }
-
-    /// Test with empty hits for some queries — VRL should still process correctly
-    /// and return empty arrays for those query slots.
-    #[tokio::test]
-    async fn test_apply_vrl_handles_empty_query_hits() {
-        // VRL that returns the input as-is
-        let vrl_fn = "#ResultArray# \n. = array!(.)\n.";
-
-        let (tx, rx) = mpsc::channel(100);
-
-        let mut buffered = vec![
-            (
-                0,
-                vec![json::json!({"msg": "data"})],
-                Some(Response::new(0, 10)),
-            ),
-            (
-                1,
-                vec![], // empty — e.g. query failed or returned no results
-                None,   // no metadata either
-            ),
-        ];
-
-        apply_vrl_to_multi_results(
-            "test-trace",
-            "",
-            vrl_fn,
-            &mut buffered,
-            2,
-            &Emitter::new(String::new(), tx),
-        )
-        .await;
-
-        let responses = collect_responses(rx).await;
-        assert_eq!(responses.len(), 2);
-
-        assert_eq!(responses[0].query_index, Some(0));
-        assert_eq!(responses[0].hits.len(), 1);
-
-        assert_eq!(responses[1].query_index, Some(1));
-        assert!(
-            responses[1].hits.is_empty(),
-            "Empty query should produce empty hits"
-        );
+    #[test]
+    fn test_apply_range_warning_noop_without_range_error() {
+        let mut r = Response::default();
+        apply_range_warning(&mut r, "", 5, 9);
+        assert!(!r.is_partial && r.function_error.is_empty() && r.new_start_time.is_none());
     }
 
     #[tokio::test]
     async fn test_search_stream_leaves_no_span_entered_while_suspended() {
         let _subscriber = tracing::subscriber::set_default(Registry::default());
-        let (tx, _rx) = full_channel();
+        let (tx, _rx) = mpsc::channel(1);
+        tx.try_send(Ok(StreamResponses::Done)).unwrap();
         let input = SearchInput::new("trace", "org", "user", StreamType::Logs, Request::default());
         let mut fut = std::pin::pin!(
             process_search_stream_request(input, tx).instrument(tracing::info_span!("search"))
-        );
-
-        assert!(futures::poll!(fut.as_mut()).is_pending());
-        assert!(tracing::Span::current().is_none());
-    }
-
-    #[tokio::test]
-    async fn test_search_multi_stream_leaves_no_span_entered_while_suspended() {
-        let _subscriber = tracing::subscriber::set_default(Registry::default());
-        let (tx, _rx) = full_channel();
-        let mut fut = std::pin::pin!(
-            process_search_stream_request_multi(
-                vec![SearchInput::new(
-                    "trace",
-                    "org",
-                    "user",
-                    StreamType::Logs,
-                    Request::default()
-                )],
-                tx,
-                None,
-            )
-            .instrument(tracing::info_span!("search"))
         );
 
         assert!(futures::poll!(fut.as_mut()).is_pending());

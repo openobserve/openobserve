@@ -31,9 +31,6 @@ pub(crate) struct PageState {
     /// The page window and its scan order, for progress events.
     pub(crate) window: (i64, i64),
     pub(crate) order: OrderBy,
-    /// Partition trace ids carry a number unless the page is one partition.
-    pub(crate) numbered: bool,
-    pub(crate) partitions_run: usize,
 }
 
 impl PageState {
@@ -55,8 +52,6 @@ impl PageState {
             hits_to_skip: req.query.from,
             window: (req.query.start_time, req.query.end_time),
             order,
-            numbered: false,
-            partitions_run: 0,
         }
     }
 

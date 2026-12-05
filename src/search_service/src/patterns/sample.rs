@@ -28,7 +28,7 @@ use super::{
     SliceSearch, run_slices, slice_request,
     slices::{can_slice_extraction, count_and_split, extraction_slice_ranges, fetch_share},
 };
-use crate::streaming::execution::apply_range_warning;
+use crate::streaming::apply_range_warning;
 
 /// How one time slice is read for the extraction sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
