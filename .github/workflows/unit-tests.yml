@@ -379,7 +379,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ui-unit-blob-${{ matrix.shard }}
+          # A successful retry must never merge the failed attempt's report.
+          name: >-
+            ${{ job.status == 'success' && format('ui-unit-blob-{0}', matrix.shard)
+            || format('ui-unit-failed-blob-{0}-attempt-{1}', matrix.shard, github.run_attempt) }}
           path: web/.vitest-reports
           include-hidden-files: true
           retention-days: 1
