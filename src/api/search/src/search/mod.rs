@@ -24,14 +24,13 @@ use axum::{
 };
 use chrono::Utc;
 use config::{
-    META_ORG_ID, TIMESTAMP_COL_NAME, get_config,
+    META_ORG_ID, get_config,
     meta::{
         agent_format,
         function::decode_query_fn,
         search::{
             AgentSearchMode, Request, ResultSchemaResponse, SearchEventType,
-            SearchHistoryHitResponse, SearchHistoryRequest, SearchPartitionRequest,
-            default_use_cache,
+            SearchHistoryHitResponse, SearchHistoryRequest, SearchPartitionRequest, ValuesRequest,
         },
         self_reporting::usage::{RequestStats, USAGE_STREAM, UsageType},
         sql::extract_where,
@@ -40,7 +39,7 @@ use config::{
     },
     utils::{base64, json, query_range::clamp_start_time, time::now_micros},
 };
-use context::SearchCtx;
+use context::{Refusal, SearchCtx};
 use db::enrichment_table;
 use error_utils::map_error_to_http_response;
 use hashbrown::HashMap;
@@ -53,7 +52,6 @@ use search::{
 };
 use search_service as SearchService;
 use search_service::{
-    input::SearchInput,
     query_range::get_max_query_range,
     streaming::{collect, collect::search_partition_mode},
 };
@@ -448,7 +446,7 @@ pub async fn values(
     );
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     match SearchCtx::admit(org_id, user_email.user_id, trace_id, url_query).await {
-        Ok(ctx) => values_inner(&ctx, &stream_name, http_span).await,
+        Ok(ctx) => values_inner(ctx, &stream_name, http_span).await,
         Err(refusal) => refusal.response,
     }
 }
@@ -595,7 +593,7 @@ pub async fn build_search_request_per_field(
             )
         } else {
             format!(
-                "SELECT {column} AS zo_sql_key, COUNT(*) AS zo_sql_num FROM {stream} {sql_where} GROUP BY zo_sql_key order by zo_sql_num desc limit {size}"
+                "SELECT {column} AS zo_sql_key, COUNT(*) AS zo_sql_num FROM {stream} {sql_where} GROUP BY zo_sql_key order by zo_sql_num desc, zo_sql_key asc limit {size}"
             )
         };
 
@@ -609,207 +607,139 @@ pub async fn build_search_request_per_field(
     Ok(requests)
 }
 
-// search values on the original data stream; secondary index fields are
-// served by the tantivy TopN/Distinct optimization
-async fn values_inner(ctx: &SearchCtx, stream_name: &str, http_span: Span) -> Response {
-    let (org_id, user_id, trace_id) = (ctx.org_id.as_str(), ctx.user_id.as_str(), &ctx.trace_id);
-    let (stream_type, query) = (ctx.stream_type, &ctx.url_query);
-    if let Some(refusal) = protected_values_refusal(stream_name, trace_id) {
-        return refusal.response;
+/// Parses a values request into one search per field the stream has; authorizes them first.
+pub(crate) async fn prepare_values(
+    ctx: &mut SearchCtx,
+    mut values_req: ValuesRequest,
+) -> Result<Vec<(Request, FieldName)>, Refusal> {
+    let trace_id = ctx.trace_id.clone();
+    if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &trace_id) {
+        return Err(refusal);
     }
-    let start = std::time::Instant::now();
-    let started_at = Utc::now().timestamp_micros();
-
-    let mut uses_fn = false;
-    let fields = match query.get("fields") {
-        Some(v) => v.split(',').map(|s| s.to_string()).collect::<Vec<_>>(),
-        None => return MetaHttpResponse::bad_request("fields is empty"),
-    };
-    let query_fn = query.get("query_fn").and_then(|v| decode_query_fn(v));
-
-    let schema = infra::schema::get(org_id, stream_name, stream_type)
-        .await
-        .unwrap_or_else(|_| Schema::empty());
-    let stream = quote_identifier(stream_name);
-    let default_sql = format!("SELECT {TIMESTAMP_COL_NAME} FROM {stream}");
-    let mut query_sql = match query.get("filter").filter(|v| !v.is_empty()) {
-        None => default_sql,
-        Some(v) => match values_filter_predicate(v, &schema) {
-            Ok(predicate) => format!("{default_sql} WHERE {predicate}"),
-            Err(e) => return MetaHttpResponse::bad_request(e),
-        },
-    };
-
-    let keyword = query.get("keyword").map_or("", |v| v.trim());
-    let no_count = match query.get("no_count") {
-        None => false,
-        Some(v) => {
-            let v = v.to_lowercase();
-            v == "true" || v == "1"
-        }
-    };
-
-    if let Some(v) = query.get("sql")
-        && !v.is_empty()
-        && let Ok(sql) = base64::decode_url(v)
-    {
-        uses_fn = functions::get_all_transform_keys(org_id)
-            .await
-            .iter()
-            .any(|fn_name| sql.contains(&format!("{fn_name}(")));
-        query_sql = sql;
-    };
-
-    // pick up where clause from sql
-    let where_str = match pickup_where(&query_sql) {
-        Ok(v) => v.unwrap_or_default(),
-        Err(e) => {
-            return MetaHttpResponse::bad_request(e.to_string());
-        }
-    };
-    let sql_where = if where_str.is_empty() {
-        "".to_string()
-    } else {
-        format!("WHERE {where_str}")
-    };
-    // skip values for field which aren't part of the schema
-    let field_sqls = fields
-        .iter()
-        .filter(|field| schema.field_with_name(field).is_ok())
-        .map(|field| {
-            let column = quote_identifier(field);
-            let sql_where = values_field_where(&sql_where, &column, keyword);
-            let sql = if no_count {
-                format!(
-                    "SELECT {column} AS zo_sql_key FROM {stream} {sql_where} GROUP BY zo_sql_key ORDER BY zo_sql_key ASC"
-                )
-            } else {
-                format!(
-                    "SELECT {column} AS zo_sql_key, COUNT(*) AS zo_sql_num FROM {stream} {sql_where} GROUP BY zo_sql_key ORDER BY zo_sql_num DESC, zo_sql_key ASC"
-                )
-            };
-            (field.clone(), sql)
-        })
-        .collect::<Vec<_>>();
-    let clear_cache = get_clear_cache_from_request(query);
+    if values_req.size.is_none() {
+        values_req.size = Some(get_config().limit.query_values_default_num);
+    }
+    ctx.stream_type = values_req.stream_type;
+    values_req.use_cache = get_use_cache_from_request(&ctx.url_query);
+    let keyword = match values_req.keyword.trim() {
+        "" => ctx.url_query.get("keyword").map_or("", |v| v.trim()),
+        keyword => keyword,
+    }
+    .to_string();
+    let reqs = build_search_request_per_field(
+        &values_req,
+        &ctx.org_id,
+        ctx.stream_type,
+        &values_req.stream_name,
+        &keyword,
+    )
+    .await
+    .map_err(|e| Refusal::bad_request(&e.to_string()))?;
     // Every field's SQL shares the caller's FROM and WHERE, so checking one covers them all.
-    if let Some((_, sql)) = field_sqls.first() {
-        #[cfg(not(feature = "enterprise"))]
-        if let Some(refusal) = digest_query_refusal(sql, stream_type, trace_id) {
-            return refusal.response;
+    if let Some((req, ..)) = reqs.first() {
+        if let Some(refusal) = digest_query_refusal(&req.query.sql, ctx.stream_type, &trace_id) {
+            return Err(refusal);
         }
         #[cfg(feature = "enterprise")]
-        if let Err(refusal) = context::authorize(
+        context::authorize(
             ctx,
             StreamPermissionResourceType::Search,
-            sql,
-            query.get("query_fn").map(String::as_str).as_slice(),
-            clear_cache,
-            &[stream_name.to_string()],
+            &req.query.sql,
+            values_req.vrl_fn.as_deref().as_slice(),
+            req.clear_cache,
+            std::slice::from_ref(&values_req.stream_name),
         )
-        .await
+        .await?;
+    }
+    Ok(reqs
+        .into_iter()
+        .map(|(req, _, field)| (req, field))
+        .collect())
+}
+
+/// The `{field, values}` hit a values response carries for one field's GROUP BY rows.
+pub(crate) fn values_hit(field: &str, rows: &[json::Value]) -> json::Value {
+    let values = rows
+        .iter()
+        .map(|row| {
+            let key = row.get("zo_sql_key").map(json::get_string_value);
+            let num = row.get("zo_sql_num").and_then(json::Value::as_i64);
+            json::json!({
+                "zo_sql_key": key.unwrap_or_default(),
+                "zo_sql_num": num.unwrap_or_default(),
+            })
+        })
+        .collect::<Vec<_>>();
+    json::json!({ "field": field, "values": values })
+}
+
+/// The `_values` URL parameters as the request body `_values_stream` takes.
+fn values_request_from_url(
+    query: &HashMap<String, String>,
+    stream_name: &str,
+    stream_type: StreamType,
+) -> Result<ValuesRequest, Refusal> {
+    let Some(fields) = query.get("fields") else {
+        return Err(Refusal::bad_request("fields is empty"));
+    };
+    let int = |key: &str| query.get(key).and_then(|v| v.parse::<i64>().ok());
+    let list = |key: &str| {
+        query.get(key).map_or(vec![], |v| {
+            v.split(',')
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect()
+        })
+    };
+    Ok(ValuesRequest {
+        fields: fields.split(',').map(String::from).collect(),
+        keyword: String::new(),
+        from: int("from"),
+        size: int("size"),
+        no_count: query
+            .get("no_count")
+            .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1"),
+        regions: list("regions"),
+        clusters: list("clusters"),
+        vrl_fn: query.get("query_fn").cloned(),
+        start_time: int("start_time"),
+        end_time: int("end_time"),
+        filter: query.get("filter").filter(|v| !v.is_empty()).cloned(),
+        timeout: int("timeout"),
+        use_cache: false,
+        clear_cache: get_clear_cache_from_request(query),
+        stream_name: stream_name.to_string(),
+        stream_type,
+        sql: query.get("sql").cloned().unwrap_or_default(),
+    })
+}
+
+// search values on the original data stream; secondary index fields are
+// served by the tantivy TopN/Distinct optimization
+async fn values_inner(mut ctx: SearchCtx, stream_name: &str, http_span: Span) -> Response {
+    let start = std::time::Instant::now();
+    let started_at = Utc::now().timestamp_micros();
+    let field_reqs = match values_request_from_url(&ctx.url_query, stream_name, ctx.stream_type) {
+        Ok(values_req) => prepare_values(&mut ctx, values_req).await,
+        Err(refusal) => Err(refusal),
+    };
+    let field_reqs = match field_reqs {
+        Ok(v) => v,
+        Err(refusal) => return refusal.response,
+    };
+    let (org_id, trace_id, stream_type) = (ctx.org_id.as_str(), &ctx.trace_id, ctx.stream_type);
+
+    let mut resp = config::meta::search::Response::default();
+    let mut work_group_set = Vec::with_capacity(field_reqs.len());
+    let (mut size, mut range, mut sql, mut num_fn) = (0, (0, 0), String::new(), 0);
+    for (req, field) in field_reqs {
+        (size, range) = (req.query.size, (req.query.start_time, req.query.end_time));
+        num_fn = req.query.query_fn.is_some() as u16;
+        sql = req.query.sql.clone();
+        let ret = match collect::search(ctx.search_input(req))
+            .instrument(http_span.clone())
+            .await
         {
-            return refusal.response;
-        }
-    }
-
-    // EnrichmentTable need query without time range
-    let start_time = if stream_type.eq(&StreamType::EnrichmentTables) {
-        enrichment_table::get_start_time(org_id, stream_name).await
-    } else {
-        query
-            .get("start_time")
-            .map_or(0, |v| v.parse::<i64>().unwrap_or(0))
-    };
-
-    if start_time == 0 {
-        return MetaHttpResponse::bad_request("start_time is empty");
-    }
-    let end_time = if stream_type.eq(&StreamType::EnrichmentTables) {
-        now_micros()
-    } else {
-        query
-            .get("end_time")
-            .map_or(0, |v| v.parse::<i64>().unwrap_or(0))
-    };
-    if end_time == 0 {
-        return MetaHttpResponse::bad_request("end_time is empty");
-    }
-    let (start_time, end_time) = if start_time == end_time {
-        (start_time - 1, end_time + 1)
-    } else {
-        (start_time, end_time)
-    };
-
-    let regions = query.get("regions").map_or(vec![], |regions| {
-        regions
-            .split(',')
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>()
-    });
-    let clusters = query.get("clusters").map_or(vec![], |clusters| {
-        clusters
-            .split(',')
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>()
-    });
-
-    let timeout = query
-        .get("timeout")
-        .map_or(0, |v| v.parse::<i64>().unwrap_or(0));
-
-    // search
-    let default_limit = config::get_config().limit.query_values_default_num;
-    let req_query = config::meta::search::Query {
-        sql: query_sql,
-        from: query
-            .get("from")
-            .map_or(0, |v| v.parse::<i64>().unwrap_or(0)),
-        size: query
-            .get("size")
-            .map_or(default_limit, |v| v.parse::<i64>().unwrap_or(default_limit)),
-        start_time,
-        end_time,
-        uses_zo_fn: uses_fn,
-        query_fn: query_fn.clone(),
-        ..Default::default()
-    };
-    let mut req = config::meta::search::Request {
-        query: req_query,
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions,
-        clusters,
-        timeout,
-        search_type: Some(SearchEventType::Values),
-        search_event_context: None,
-        use_cache: default_use_cache(),
-        use_index: true,
-        clear_cache,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    };
-
-    req.use_cache = get_use_cache_from_request(query);
-
-    let mut query_results = Vec::with_capacity(fields.len());
-    for (field, sql) in field_sqls {
-        let http_span = http_span.clone();
-        let mut req = req.clone();
-        req.query.sql = sql;
-
-        let search_res = collect::search(SearchInput::new(
-            trace_id,
-            org_id,
-            user_id,
-            stream_type,
-            req,
-        ))
-        .instrument(http_span)
-        .await;
-        let resp_search = match search_res {
             Ok(res) => res,
             Err(err) => {
                 http_report_metrics(start, org_id, stream_type, "500", "_values/v1", "", "");
@@ -817,47 +747,10 @@ async fn values_inner(ctx: &SearchCtx, stream_name: &str, http_span: Span) -> Re
                 return error_utils::map_error_to_http_response(&err, Some(trace_id.clone()));
             }
         };
-        query_results.push((field, resp_search));
-    }
-
-    let mut resp = config::meta::search::Response::default();
-    let mut hit_values: Vec<json::Value> = Vec::new();
-    let mut work_group_set = Vec::with_capacity(query_results.len());
-
-    let size = req.query.size;
-    for (key, ret) in query_results {
-        let mut top_hits: Vec<(String, i64)> = Vec::with_capacity(size as usize);
-        for row in ret.hits {
-            let key = row
-                .get("zo_sql_key")
-                .map(json::get_string_value)
-                .unwrap_or("".to_string());
-            let num = row
-                .get("zo_sql_num")
-                .and_then(json::Value::as_i64)
-                .unwrap_or(0);
-            top_hits.push((key, num));
-        }
-
-        let top_hits = top_hits
-            .into_iter()
-            .map(|(k, v)| {
-                let mut item = json::Map::new();
-                item.insert("zo_sql_key".to_string(), json::Value::String(k));
-                item.insert("zo_sql_num".to_string(), json::Value::Number(v.into()));
-                json::Value::Object(item)
-            })
-            .collect::<Vec<_>>();
-
-        let mut field_value: json::Map<String, json::Value> = json::Map::new();
-        field_value.insert("field".to_string(), json::Value::String(key));
-        field_value.insert("values".to_string(), json::Value::Array(top_hits));
-        hit_values.push(json::Value::Object(field_value));
-
+        resp.hits.push(values_hit(&field, &ret.hits));
         resp.scan_size = std::cmp::max(resp.scan_size, ret.scan_size);
         resp.scan_records = std::cmp::max(resp.scan_records, ret.scan_records);
         resp.cached_ratio = std::cmp::max(resp.cached_ratio, ret.cached_ratio);
-        resp.result_cache_ratio = std::cmp::max(resp.result_cache_ratio, ret.result_cache_ratio);
         resp.peak_memory_usage = Some(
             resp.peak_memory_usage
                 .unwrap_or(0.0)
@@ -872,8 +765,7 @@ async fn values_inner(ctx: &SearchCtx, stream_name: &str, http_span: Span) -> Re
         }
         work_group_set.push(ret.work_group);
     }
-    resp.total = fields.len();
-    resp.hits = hit_values;
+    resp.total = resp.hits.len();
     resp.size = size;
     resp.set_took(start.elapsed().as_millis() as usize);
 
@@ -884,15 +776,11 @@ async fn values_inner(ctx: &SearchCtx, stream_name: &str, http_span: Span) -> Re
         records: resp.hits.len() as i64,
         response_time: time * 1000.0,
         size: resp.scan_size as f64,
-        scan_files: if resp.scan_files > 0 {
-            Some(resp.scan_files as i64)
-        } else {
-            None
-        },
-        request_body: Some(req.query.sql),
-        user_email: Some(user_id.to_string()),
-        min_ts: Some(start_time),
-        max_ts: Some(end_time),
+        scan_files: (resp.scan_files > 0).then_some(resp.scan_files as i64),
+        request_body: Some(sql),
+        user_email: Some(ctx.user_id.clone()),
+        min_ts: Some(range.0),
+        max_ts: Some(range.1),
         cached_ratio: Some(resp.cached_ratio),
         search_type: Some(SearchEventType::Values),
         trace_id: Some(trace_id.clone()),
@@ -901,7 +789,6 @@ async fn values_inner(ctx: &SearchCtx, stream_name: &str, http_span: Span) -> Re
         peak_memory_usage: resp.peak_memory_usage,
         ..Default::default()
     };
-    let num_fn = req.query.query_fn.is_some() as u16;
     report_request_usage_stats(
         req_stats,
         org_id,
@@ -1846,23 +1733,16 @@ mod tests {
             .get(crate::common::meta::http::ERROR_HEADER);
         assert_eq!(code.unwrap().to_str().unwrap(), "20002");
         assert!(protected_values_refusal("default", "t").is_none());
-        for (file, text, signature) in [
-            ("mod.rs", include_str!("mod.rs"), "async fn values_inner("),
-            (
-                "search_stream.rs",
-                include_str!("search_stream.rs"),
-                "async fn prepare_values_stream(",
-            ),
-        ] {
-            let start = text.find(signature).expect(signature);
-            let body = &text[start..];
-            let refusal = body.find("protected_values_refusal(").expect(file);
-            let schema = body.find("infra::schema::get(").unwrap_or(usize::MAX);
-            let per_field = body
-                .find("build_search_request_per_field(")
-                .unwrap_or(usize::MAX);
-            assert!(refusal < schema.min(per_field), "{file}: {signature}");
-        }
+        let text = include_str!("mod.rs");
+        let body = &text[text
+            .find("pub(crate) async fn prepare_values(")
+            .expect("prepare")..];
+        let refusal = body.find("protected_values_refusal(").expect("refusal");
+        let schema = body.find("infra::schema::get(").unwrap_or(usize::MAX);
+        let per_field = body
+            .find("build_search_request_per_field(")
+            .unwrap_or(usize::MAX);
+        assert!(refusal < schema.min(per_field));
     }
 
     #[test]
@@ -1883,11 +1763,10 @@ mod tests {
                 include_str!("mod.rs"),
                 "pub async fn result_schema(",
             ),
-            ("mod.rs", include_str!("mod.rs"), "async fn values_inner("),
             (
-                "search_stream.rs",
-                include_str!("search_stream.rs"),
-                "async fn prepare_values_stream(",
+                "mod.rs",
+                include_str!("mod.rs"),
+                "pub(crate) async fn prepare_values(",
             ),
             (
                 "multi_streams.rs",
@@ -1932,6 +1811,16 @@ mod tests {
                 "pub async fn search_multi_stream(",
                 "prepare_multi(",
             ),
+            (
+                include_str!("mod.rs"),
+                "async fn values_inner(",
+                "prepare_values(",
+            ),
+            (
+                include_str!("search_stream.rs"),
+                "async fn prepare_values_stream(",
+                "prepare_values(",
+            ),
         ] {
             let body = &text[text.find(signature).expect("handler")..];
             let body = &body[..body.find("\n}\n").expect("handler end")];
@@ -1972,16 +1861,15 @@ mod tests {
                 include_str!("mod.rs"),
                 "pub async fn result_schema(",
             ),
-            ("mod.rs", include_str!("mod.rs"), "async fn values_inner("),
             (
-                "search_stream.rs",
-                include_str!("search_stream.rs"),
-                "pub async fn search_http2_stream(",
+                "mod.rs",
+                include_str!("mod.rs"),
+                "pub(crate) async fn prepare_values(",
             ),
             (
                 "search_stream.rs",
                 include_str!("search_stream.rs"),
-                "async fn prepare_values_stream(",
+                "pub async fn search_http2_stream(",
             ),
             (
                 "search_job.rs",
@@ -2034,7 +1922,11 @@ mod tests {
         let handlers = [
             ("mod.rs", include_str!("mod.rs"), "pub async fn search("),
             ("mod.rs", include_str!("mod.rs"), "async fn around_inner("),
-            ("mod.rs", include_str!("mod.rs"), "async fn values_inner("),
+            (
+                "mod.rs",
+                include_str!("mod.rs"),
+                "pub(crate) async fn prepare_values(",
+            ),
             (
                 "mod.rs",
                 include_str!("mod.rs"),
@@ -2049,11 +1941,6 @@ mod tests {
                 "search_stream.rs",
                 include_str!("search_stream.rs"),
                 "pub async fn search_http2_stream(",
-            ),
-            (
-                "search_stream.rs",
-                include_str!("search_stream.rs"),
-                "async fn prepare_values_stream(",
             ),
             (
                 "search_job.rs",

@@ -22,9 +22,8 @@ use axum::{
     response::Response,
 };
 use config::{
-    get_config,
     meta::search::{Request, Response as SearchResponse, StreamResponses, ValuesRequest},
-    utils::json::{self, Value, get_string_value},
+    utils::json,
 };
 use futures::stream::StreamExt;
 use hashbrown::HashMap;
@@ -38,9 +37,8 @@ use tracing::Instrument;
 #[cfg(feature = "enterprise")]
 use crate::search::utils::StreamPermissionResourceType;
 use crate::{
-    common::utils::http::{get_or_create_trace_id, get_use_cache_from_request},
+    common::utils::http::get_or_create_trace_id,
     search::{
-        build_search_request_per_field,
         context::{self, Refusal, SearchCtx},
         error_utils::map_error_to_http_response,
         utils::SearchStreamGuard,
@@ -282,52 +280,13 @@ async fn prepare_values_stream(
     ctx: &mut SearchCtx,
     body: &[u8],
 ) -> Result<(Request, String), Refusal> {
-    let mut values_req: ValuesRequest =
+    let values_req: ValuesRequest =
         json::from_slice(body).map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
-    if let Some(refusal) = super::protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
-        return Err(refusal);
-    }
-    if values_req.size.is_none() {
-        values_req.size = Some(get_config().limit.query_values_default_num);
-    }
-    ctx.stream_type = values_req.stream_type;
-    values_req.use_cache = get_use_cache_from_request(&ctx.url_query);
-    let keyword = if !values_req.keyword.is_empty() {
-        values_req.keyword.trim().to_string()
-    } else {
-        ctx.url_query
-            .get("keyword")
-            .map_or_else(String::new, |v| v.trim().to_string())
-    };
-    let reqs = build_search_request_per_field(
-        &values_req,
-        &ctx.org_id,
-        ctx.stream_type,
-        &values_req.stream_name,
-        &keyword,
-    )
-    .await
-    .map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
-    let Some((req, _, field)) = reqs.into_iter().next() else {
-        return Err(Refusal::bad_request("No valid fields to process"));
-    };
-    // The generated SQL embeds the caller's WHERE, so a subquery can name the digest too.
-    if let Some(refusal) =
-        crate::search::digest_query_refusal(&req.query.sql, ctx.stream_type, &ctx.trace_id)
-    {
-        return Err(refusal);
-    }
-    #[cfg(feature = "enterprise")]
-    context::authorize(
-        ctx,
-        StreamPermissionResourceType::Search,
-        &req.query.sql,
-        values_req.vrl_fn.as_deref().as_slice(),
-        req.clear_cache,
-        std::slice::from_ref(&values_req.stream_name),
-    )
-    .await?;
-    Ok((req, field))
+    super::prepare_values(ctx, values_req)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| Refusal::bad_request("No valid fields to process"))
 }
 
 /// Reshapes a `_values` page's GROUP BY rows into the `[{field, values}]` hit clients read.
@@ -336,20 +295,9 @@ fn reshape_values_page(res: &mut SearchResponse, field: &str) {
     if res.is_partial && res.hits.is_empty() {
         return;
     }
-    let values = res
-        .hits
-        .iter()
-        .map(|hit| {
-            let key = hit.get("zo_sql_key").map(get_string_value);
-            let num = hit.get("zo_sql_num").and_then(Value::as_i64);
-            json::json!({
-                "zo_sql_key": key.unwrap_or_default(),
-                "zo_sql_num": num.unwrap_or_default(),
-            })
-        })
-        .collect::<Vec<_>>();
-    res.total = values.len();
-    res.hits = vec![json::json!({ "field": field, "values": values })];
+    let hit = super::values_hit(field, &res.hits);
+    res.total = hit["values"].as_array().map_or(0, Vec::len);
+    res.hits = vec![hit];
 }
 
 /// The permission a stream search needs; Insights has its own grant. [pure]
