@@ -130,7 +130,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             name="data_sharing_level"
             :loading="loading"
             :label="t('assistant.settings.data.level')"
-            :description="locks.policy ? t('assistant.settings.data.notice') : levelLine"
+            :description="
+              locks.policy ? t('assistant.settings.data.notice') : selectedLevel.description
+            "
             :disabled="!loading && locks.policy"
             data-test="autobot-settings-data-level-row"
           >
@@ -141,7 +143,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :disabled="locks.policy"
               :aria-label="t('assistant.settings.data.level')"
               data-test="autobot-settings-data-level"
-            />
+            >
+              <template #trigger>{{ selectedLevel.label }}</template>
+              <OSelectItem
+                v-for="option in levelOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              >
+                <span class="block font-medium">{{ option.label }}</span>
+                <span class="text-text-secondary block text-xs">{{ option.description }}</span>
+              </OSelectItem>
+            </OFormSelect>
           </OSettingRow>
         </OFormSection>
       </div>
@@ -179,6 +192,7 @@ import {
 } from "@/lib/forms/SaveBar/formCounts";
 import { useLeaveGuard } from "@/lib/forms/SaveBar/useLeaveGuard";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
+import OSelectItem from "@/lib/forms/Select/OSelectItem.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import { capabilitiesQuery } from "@/services/assistant.queries";
@@ -224,17 +238,17 @@ const TIERS: { value: PermissionTier; labelKey: I18nKey; lineKey: I18nKey }[] = 
 const LEVELS: { value: DataSharingLevel; labelKey: I18nKey; lineKey: I18nKey }[] = [
   {
     value: "schema",
-    labelKey: "assistant.settings.data.levelSchema",
+    labelKey: "assistant.settings.data.levelStructureOnly",
     lineKey: "assistant.settings.data.levelSchemaLine",
   },
   {
     value: "aggregates",
-    labelKey: "assistant.settings.data.levelAggregates",
+    labelKey: "assistant.settings.data.levelStructureAndSummaries",
     lineKey: "assistant.settings.data.levelAggregatesLine",
   },
   {
     value: "raw",
-    labelKey: "assistant.settings.data.levelRaw",
+    labelKey: "assistant.settings.data.levelRawDefault",
     lineKey: "assistant.settings.data.levelRawLine",
   },
 ];
@@ -260,7 +274,13 @@ const locks = computed<AutobotSettingsLocks>(() => ({
 }));
 
 const tierOptions = computed(() => TIERS.map((x) => ({ label: t(x.labelKey), value: x.value })));
-const levelOptions = computed(() => LEVELS.map((x) => ({ label: t(x.labelKey), value: x.value })));
+const levelOptions = computed(() =>
+  LEVELS.map(({ labelKey, lineKey, value }) => ({
+    label: t(labelKey),
+    description: t(lineKey),
+    value,
+  })),
+);
 
 const about = computed(() => {
   const provider = caps.value?.provider;
@@ -286,8 +306,10 @@ const { changes } = useFormCounts(form);
 const tierLine = computed(() =>
   t(TIERS.find((x) => x.value === values.value.permission_tier)?.lineKey ?? TIERS[2].lineKey),
 );
-const levelLine = computed(() =>
-  t(LEVELS.find((x) => x.value === values.value.data_sharing_level)?.lineKey ?? LEVELS[2].lineKey),
+const selectedLevel = computed(
+  () =>
+    levelOptions.value.find(({ value }) => value === values.value.data_sharing_level) ??
+    levelOptions.value[2],
 );
 
 // A refetch replaces only values the admin has not started editing; an org switch always does.

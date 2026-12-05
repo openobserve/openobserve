@@ -120,6 +120,32 @@ describe("AutobotSettings", () => {
     expect(saveButton()?.disabled).toBe(false);
   });
 
+  it("identifies the current action and model data defaults", async () => {
+    wrapper = await mountPage();
+    const mode = wrapper.get(sel("autobot-settings-tier-trigger"));
+    expect(mode.attributes("data-test-selected-value")).toBe("act_with_approval");
+    expect(mode.attributes("data-test-selected-label")).toBe("Ask for approval (default)");
+    const data = wrapper.get(sel("autobot-settings-data-level-trigger"));
+    expect(data.attributes("data-test-selected-value")).toBe("raw");
+    expect(data.attributes("data-test-selected-label")).toBe("All accessible data (default)");
+  });
+
+  it("explains what the model can see at each data level before selection", async () => {
+    wrapper = await mountPage();
+    await wrapper
+      .get(sel("autobot-settings-data-level-trigger"))
+      .trigger("keydown", { key: "Enter" });
+    await settle();
+
+    const option = (value: string) =>
+      document.querySelector(
+        `${sel("autobot-settings-data-level-option")}[data-test-value="${value}"]`,
+      );
+    expect(option("schema")?.textContent).toContain("Stream and field names only.");
+    expect(option("aggregates")?.textContent).toContain("Includes counts and percentiles.");
+    expect(option("raw")?.textContent).toContain("Includes log rows and span attributes.");
+  });
+
   it("writes only the changed key on top of a fresh read", async () => {
     wrapper = await mountPage();
     await toggle(wrapper, "autobot-settings-org-sharing");
@@ -162,9 +188,9 @@ describe("AutobotSettings", () => {
 
   it("shows public links off when the deployment disables them", async () => {
     wrapper = await mountPage({ public_ai_chat_enabled: false });
-    expect(wrapper.find(sel("autobot-settings-public-sharing-row")).text()).toContain(
-      "ZO_PUBLIC_AI_CHAT_ENABLED",
-    );
+    const row = wrapper.get(sel("autobot-settings-public-sharing-row"));
+    expect(row.text()).toContain("Public links are off for this deployment.");
+    expect(row.text()).not.toContain("ZO_PUBLIC_AI_CHAT_ENABLED");
   });
 
   it("says so when the server has no org settings", async () => {
