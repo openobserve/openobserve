@@ -1032,7 +1032,7 @@ describe("useManagementRoutes", () => {
   });
 });
 
-describe("useManagementRoutes Autobot, AI Toolsets, AI Memory and old assistant tabs", () => {
+describe("useManagementRoutes for assistant settings, AI Toolsets, AI Memory and old tabs", () => {
   const child = (pred: (r: any) => boolean) => useManagementRoutes()[0].children.find(pred);
   const legacy = () => child((r: any) => r.path === "assistant/:tab");
 
@@ -1095,7 +1095,7 @@ describe("useManagementRoutes Autobot, AI Toolsets, AI Memory and old assistant 
     expect(routeGuard).toHaveBeenCalled();
   });
 
-  it("registers the Autobot page at /settings/assistant behind the assistant license", () => {
+  it("registers /settings/assistant behind the assistant license", () => {
     const route = child((r: any) => r.name === "assistantSettings");
     expect(route.path).toBe("assistant");
     expect(route.redirect).toBeUndefined();
@@ -1104,7 +1104,7 @@ describe("useManagementRoutes Autobot, AI Toolsets, AI Memory and old assistant 
     expect(legacy().component).toBeUndefined();
   });
 
-  it("sends an OSS build from the Autobot page to the enterprise-locked page", () => {
+  it("sends an OSS build from assistant settings to the enterprise-locked page", () => {
     const next = vi.fn();
     child((r: any) => r.name === "assistantSettings").beforeEnter(
       { fullPath: "/settings/assistant", query: {} },
@@ -1130,7 +1130,7 @@ describe("useManagementRoutes Autobot, AI Toolsets, AI Memory and old assistant 
     expect(legacy().redirect({ params: { tab }, query })).toEqual({ name, params: {}, query });
   });
 
-  it("redirects every old tab to the Autobot page in a pure Cloud build", () => {
+  it("redirects every old tab to assistant settings in a pure Cloud build", () => {
     config.isCloud = "true";
     expect(legacy().redirect({ params: { tab: "toolsets" }, query: {} })).toMatchObject({
       name: "assistantSettings",

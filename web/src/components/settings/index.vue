@@ -540,7 +540,7 @@ export default defineComponent({
           key: "autobot",
           label: t("brand.autobot"),
           description: t("settings.autobotDesc"),
-          icon: "auto-awesome",
+          icon: "assistant-spark",
           to: { name: "assistantSettings", query: { org_identifier: org } },
           visible: autobotVisible,
           locked: !aiAssistantAccess.allowed,

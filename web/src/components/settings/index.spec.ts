@@ -312,7 +312,7 @@ describe("SettingsIndex", () => {
         },
       );
 
-      it("places Autobot first in the assistant group, locked or hidden with the assistant license", () => {
+      it("places the assistant settings first, locked or hidden with the assistant license", () => {
         mockStore.state.zoConfig = { service_streams_enabled: true, is_org_admin: true } as any;
         const items = getAllItems(createWrapper());
         const assistantKeys = items
