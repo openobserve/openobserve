@@ -28,9 +28,8 @@ use crate::{
         meta::http::HttpResponse as MetaHttpResponse,
         utils::http::{
             get_clear_cache_from_request, get_client_search_type, get_dashboard_info_from_request,
-            get_fallback_order_by_col_from_request, get_is_multi_stream_search_from_request,
-            get_search_event_context_from_request, get_stream_type_from_request,
-            get_use_cache_from_request,
+            get_fallback_order_by_col_from_request, get_search_event_context_from_request,
+            get_stream_type_from_request, get_use_cache_from_request,
         },
     },
     search::error_utils::map_error_to_http_response,
@@ -93,7 +92,6 @@ impl SearchCtx {
     pub(crate) fn search_input(&self, req: Request) -> SearchInput {
         SearchInput {
             fallback_order_by_col: get_fallback_order_by_col_from_request(&self.url_query),
-            is_multi_stream_search: get_is_multi_stream_search_from_request(&self.url_query),
             dashboard_info: get_dashboard_info_from_request(&self.url_query),
             ..SearchInput::new(
                 &self.trace_id,
@@ -222,21 +220,16 @@ pub(crate) fn prepare(ctx: &SearchCtx, req: &mut Request) -> Result<Vec<String>,
 pub(crate) async fn convert_ui_histogram(
     ctx: &SearchCtx,
     stream_names: &[String],
-    is_multi_stream_search: bool,
     req: &mut Request,
 ) -> Result<(String, Option<String>), infra::errors::Error> {
     let breakdown_field = match stream_names.first() {
-        Some(stream_name) if !is_multi_stream_search => {
+        Some(stream_name) => {
             resolve_histogram_breakdown_field(&ctx.org_id, stream_name, ctx.stream_type).await
         }
-        _ => None,
+        None => None,
     };
-    req.query.sql = convert_to_histogram_query(
-        &req.query.sql,
-        stream_names,
-        is_multi_stream_search,
-        breakdown_field.as_deref(),
-    )?;
+    req.query.sql =
+        convert_to_histogram_query(&req.query.sql, stream_names, breakdown_field.as_deref())?;
     Ok((req.query.sql.clone(), breakdown_field))
 }
 

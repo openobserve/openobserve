@@ -24,7 +24,6 @@ pub struct SearchInput {
     pub stream_type: StreamType,
     pub req: Request,
     pub range_limit: RangeLimit,
-    pub is_multi_stream_search: bool,
     /// Streaming search only: the column to order by when the SQL has no ORDER BY.
     pub fallback_order_by_col: Option<String>,
     /// Streaming search only: fetches one row past the default limit when the SQL has no
@@ -53,7 +52,6 @@ impl SearchInput {
             stream_type,
             req,
             range_limit: RangeLimit::Apply,
-            is_multi_stream_search: false,
             fallback_order_by_col: None,
             probe_truncation: false,
             dashboard_info: None,

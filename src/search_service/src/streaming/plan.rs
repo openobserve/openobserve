@@ -70,8 +70,7 @@ impl SearchPlan {
             req,
         )
         .await;
-        let is_histogram_eligible =
-            is_eligible_for_histogram(&req.query.sql, input.is_multi_stream_search).ok();
+        let is_histogram_eligible = is_eligible_for_histogram(&req.query.sql).ok();
         crate::sql::Sql::normalize_query(&mut req.query)?;
         let first_page =
             req.query.from == 0 && !req.query.track_total_hits && req.query.streaming_id.is_none();

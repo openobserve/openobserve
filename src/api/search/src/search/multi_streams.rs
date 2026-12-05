@@ -337,7 +337,6 @@ pub async fn search_multi(
 
         let trace_id = trace_id.clone();
         // do search
-        // Each SQL of the array runs as its own single-stream search.
         let search_res = cache::search(SearchInput {
             range_limit: RangeLimit::cut_by_caller(range_error.clone()),
             dashboard_info: dashboard_info.clone(),

@@ -66,9 +66,8 @@ use utils::{StreamPermissionResourceType, check_stream_permissions};
 use crate::common::{
     meta::http::HttpResponse as MetaHttpResponse,
     utils::http::{
-        get_clear_cache_from_request, get_is_multi_stream_search_from_request,
-        get_is_ui_histogram_from_request, get_or_create_trace_id, get_use_cache_from_request,
-        get_work_group,
+        get_clear_cache_from_request, get_is_ui_histogram_from_request, get_or_create_trace_id,
+        get_use_cache_from_request, get_work_group,
     },
 };
 
@@ -104,7 +103,6 @@ pub mod utils;
         ("org_id" = String, Path, description = "Organization name"),
         ("type" = Option<String>, Query, description = "Stream type. one of: logs, metrics, traces. Defaults to logs."),
         ("is_ui_histogram" = Option<bool>, Query, description = "Whether to return histogram data for UI (default: false)"),
-        ("is_multi_stream_search" = Option<bool>, Query, description = "Indicate is search is for multi stream (default: false)"),
         ("validate" = Option<bool>, Query, description = "Validate query fields against stream schema and User-Defined Schema (UDS). When enabled, returns error if queried fields are not in schema or not allowed by UDS (default: false)"),
     ),
     request_body(content = inline(Request), description = "Search query", content_type = "application/json", example = json!({
@@ -173,7 +171,6 @@ pub async fn search(
     let (org_id, trace_id) = (&ctx.org_id, &ctx.trace_id);
     let (stream_type, url_query) = (ctx.stream_type, &ctx.url_query);
     let is_ui_histogram = get_is_ui_histogram_from_request(url_query);
-    let is_multi_stream_search = get_is_multi_stream_search_from_request(url_query);
     let validate_query = utils::get_bool_from_request(url_query, "validate");
 
     let stream_names = match context::prepare(&ctx, &mut req) {
@@ -184,9 +181,7 @@ pub async fn search(
     let mut converted_histogram_query: Option<String> = None;
     let mut histogram_breakdown_field: Option<String> = None;
     if is_ui_histogram {
-        match context::convert_ui_histogram(&ctx, &stream_names, is_multi_stream_search, &mut req)
-            .await
-        {
+        match context::convert_ui_histogram(&ctx, &stream_names, &mut req).await {
             Ok((query, field)) => {
                 converted_histogram_query = Some(query);
                 histogram_breakdown_field = field;

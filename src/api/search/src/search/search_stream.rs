@@ -42,8 +42,7 @@ use tracing::Instrument;
 use crate::search::utils::StreamPermissionResourceType;
 use crate::{
     common::utils::http::{
-        get_is_multi_stream_search_from_request, get_is_ui_histogram_from_request,
-        get_or_create_trace_id, get_use_cache_from_request,
+        get_is_ui_histogram_from_request, get_or_create_trace_id, get_use_cache_from_request,
     },
     search::{
         build_search_request_per_field,
@@ -82,7 +81,6 @@ struct StreamSearch {
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("is_ui_histogram" = bool, Query, description = "Whether to return histogram data for UI"),
-        ("is_multi_stream_search" = bool, Query, description = "Indicate is search is for multi stream"),
     ),
     request_body(content = String, description = "Search query", content_type = "application/json", example = json!({
         "sql": "select * from logs LIMIT 10",
@@ -314,7 +312,6 @@ pub(crate) fn stream_error_event(err: &infra::errors::Error) -> StreamResponses 
 async fn prepare_stream_search(ctx: &SearchCtx, body: &[u8]) -> Result<StreamSearch, Refusal> {
     let trace_id = &ctx.trace_id;
     let is_ui_histogram = get_is_ui_histogram_from_request(&ctx.url_query);
-    let is_multi_stream_search = get_is_multi_stream_search_from_request(&ctx.url_query);
     let mut req: Request =
         json::from_slice(body).map_err(|e| Refusal::error(e.into(), trace_id))?;
     let stream_names = context::prepare(ctx, &mut req)?;
@@ -322,7 +319,7 @@ async fn prepare_stream_search(ctx: &SearchCtx, body: &[u8]) -> Result<StreamSea
     let mut histogram_breakdown_field = None;
     if is_ui_histogram {
         let (converted, breakdown_field) =
-            context::convert_ui_histogram(ctx, &stream_names, is_multi_stream_search, &mut req)
+            context::convert_ui_histogram(ctx, &stream_names, &mut req)
                 .await
                 .map_err(|e| Refusal::error(e, trace_id))?;
         converted_histogram_query = Some(converted);

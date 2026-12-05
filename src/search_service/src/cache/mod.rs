@@ -96,7 +96,6 @@ pub async fn search(input: SearchInput) -> Result<search::Response, Error> {
         stream_type,
         req: mut in_req,
         range_limit,
-        is_multi_stream_search,
         dashboard_info,
         is_http2_streaming,
         ..
@@ -451,8 +450,7 @@ pub async fn search(input: SearchInput) -> Result<search::Response, Error> {
         res.new_end_time = Some(req.query.end_time);
     }
 
-    res.is_histogram_eligible =
-        is_eligible_for_histogram(&req.query.sql, is_multi_stream_search).ok();
+    res.is_histogram_eligible = is_eligible_for_histogram(&req.query.sql).ok();
 
     // There are 3 types of partial responses:
     // 1. VRL error
