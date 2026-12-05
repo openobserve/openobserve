@@ -20,7 +20,7 @@ use config::{
     cluster::LOCAL_NODE,
     get_config,
     meta::{
-        function::RESULT_ARRAY_SKIP_VRL,
+        function::{RESULT_ARRAY_SKIP_VRL, terminate_vrl},
         search::{self, PARTIAL_ERROR_RESPONSE_MESSAGE, ResponseTook},
         self_reporting::usage::{RequestStats, UsageType},
         sql::{OrderBy, resolve_stream_names},
@@ -604,13 +604,7 @@ pub(crate) async fn set_search_fn(
     req: &mut search::Request,
     query_fn: Option<String>,
 ) {
-    req.query.query_fn = query_fn.map(|f| {
-        if f.trim().ends_with('.') {
-            f
-        } else {
-            format!("{f} \n .")
-        }
-    });
+    req.query.query_fn = query_fn.map(terminate_vrl);
     for fn_name in get_all_transform_keys(org_id).await {
         if req.query.sql.contains(&format!("{fn_name}(")) {
             req.query.uses_zo_fn = true;

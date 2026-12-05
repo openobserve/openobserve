@@ -18,6 +18,7 @@ use chrono::{Duration, Utc};
 use config::{
     DEFAULT_SEARCH_AROUND_FIELDS, TIMESTAMP_COL_NAME,
     meta::{
+        function::decode_query_fn,
         search::{SearchEventType, default_use_cache},
         self_reporting::usage::{RequestStats, UsageType},
         stream::StreamType,
@@ -53,14 +54,7 @@ pub(crate) async fn around(
         Some(v) => v.parse::<i64>().unwrap_or(0),
         None => 0,
     };
-    let mut query_fn = query
-        .get("query_fn")
-        .and_then(|v| base64::decode_url(v).ok());
-    if let Some(vrl_function) = &query_fn
-        && !vrl_function.trim().ends_with('.')
-    {
-        query_fn = Some(format!("{vrl_function} \n ."));
-    }
+    let query_fn = query.get("query_fn").and_then(|v| decode_query_fn(v));
 
     let mut around_sql = around_base_sql(stream_name);
 

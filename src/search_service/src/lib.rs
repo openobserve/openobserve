@@ -31,7 +31,7 @@ use config::{
     get_config, ider,
     meta::{
         cluster::RoleGroup,
-        function::RESULT_ARRAY,
+        function::{RESULT_ARRAY, decode_query_fn},
         search::{self},
         self_reporting::{
             ai_chat::AI_CHAT_EVENTS_STREAM,
@@ -41,7 +41,7 @@ use config::{
         stream::{FileKey, StreamParams, StreamPartition, StreamType},
     },
     utils::{
-        base64, json, schema::filter_source_by_partition_key, sql::is_eligible_for_histogram,
+        json, schema::filter_source_by_partition_key, sql::is_eligible_for_histogram,
         time::now_micros,
     },
 };
@@ -396,20 +396,12 @@ pub async fn search_multi(
 
     let mut per_query_resp = multi_req.per_query_response;
 
-    let mut query_fn = multi_req
-        .query_fn
-        .as_ref()
-        .and_then(|v| base64::decode_url(v).ok());
+    let query_fn = multi_req.query_fn.as_deref().and_then(decode_query_fn);
 
-    if let Some(vrl_function) = &query_fn {
-        if RESULT_ARRAY.is_match(vrl_function) {
-            // The query function expects results array as input
-            // Hence, per_query_resp should be true
-            per_query_resp = true;
-        }
-        if !vrl_function.trim().ends_with('.') {
-            query_fn = Some(format!("{vrl_function} \n ."));
-        }
+    if query_fn.as_ref().is_some_and(|v| RESULT_ARRAY.is_match(v)) {
+        // The query function expects results array as input
+        // Hence, per_query_resp should be true
+        per_query_resp = true;
     }
 
     let mut queries = multi_req.to_query_req();

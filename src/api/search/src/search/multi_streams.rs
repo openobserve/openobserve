@@ -24,7 +24,7 @@ use chrono::Utc;
 use config::{
     TIMESTAMP_COL_NAME, get_config,
     meta::{
-        function::{RESULT_ARRAY, VRLResultResolver},
+        function::{RESULT_ARRAY, VRLResultResolver, decode_query_fn},
         search::{self, PARTIAL_ERROR_RESPONSE_MESSAGE},
         self_reporting::usage::{RequestStats, UsageType},
         sql::resolve_stream_names,
@@ -59,7 +59,6 @@ use crate::{
         meta::{self, http::HttpResponse as MetaHttpResponse},
         utils::http::{
             get_clear_cache_from_request, get_dashboard_info_from_request, get_or_create_trace_id,
-            get_search_event_context_from_request, get_search_type_from_request,
         },
     },
     search::{
@@ -202,26 +201,12 @@ pub async fn search_multi(
     let validate_query = super::utils::get_bool_from_request(query, "validate");
     let dashboard_info = get_dashboard_info_from_request(query);
 
-    let search_type = match get_search_type_from_request(query) {
+    let (search_type, search_event_context) = match ctx.search_event() {
         Ok(v) => v,
-        Err(e) => {
-            return MetaHttpResponse::bad_request(e);
-        }
+        Err(e) => return MetaHttpResponse::bad_request(e),
     };
-    let search_event_context = search_type
-        .as_ref()
-        .and_then(|event_type| get_search_event_context_from_request(event_type, query));
 
-    let mut query_fn = multi_req
-        .query_fn
-        .as_ref()
-        .and_then(|v| base64::decode_url(v).ok());
-
-    if let Some(vrl_function) = &query_fn
-        && !vrl_function.trim().ends_with('.')
-    {
-        query_fn = Some(format!("{vrl_function} \n ."));
-    }
+    let query_fn = multi_req.query_fn.as_deref().and_then(decode_query_fn);
 
     let mut range_error = String::new();
 
@@ -1146,11 +1131,9 @@ pub async fn search_multi_stream(
 /// Parses a `_search_multi_stream` body into its queries and authorizes each of them.
 async fn prepare_multi_stream(ctx: &SearchCtx, body: &[u8]) -> Result<MultiStreamSearch, Refusal> {
     let trace_id = &ctx.trace_id;
-    let search_type = get_search_type_from_request(&ctx.url_query)
+    let (search_type, search_event_context) = ctx
+        .search_event()
         .map_err(|e| Refusal::error(e.into(), trace_id))?;
-    let search_event_context = search_type
-        .as_ref()
-        .and_then(|event_type| get_search_event_context_from_request(event_type, &ctx.url_query));
     // Per-query stream tasks expect a search type, like the single-stream handler.
     let search_type = search_type.or(Some(search::SearchEventType::Other));
 
@@ -1161,15 +1144,7 @@ async fn prepare_multi_stream(ctx: &SearchCtx, body: &[u8]) -> Result<MultiStrea
         }
     };
 
-    let mut top_level_query_fn = multi_req
-        .query_fn
-        .as_ref()
-        .and_then(|v| base64::decode_url(v).ok());
-    if let Some(vrl_function) = &top_level_query_fn
-        && !vrl_function.trim().ends_with('.')
-    {
-        top_level_query_fn = Some(format!("{vrl_function} \n ."));
-    }
+    let top_level_query_fn = multi_req.query_fn.as_deref().and_then(decode_query_fn);
     // A #ResultArray# VRL with per_query_response reads all queries' rows at once, so it runs
     // after they finish; any other VRL runs inside each query.
     let needs_post_vrl = multi_req.per_query_response
@@ -1723,7 +1698,7 @@ mod tests {
     /// should be false — VRL should be set on individual requests instead.
     #[test]
     fn test_needs_post_vrl_non_result_array_with_per_query_response() {
-        use config::{meta::function::RESULT_ARRAY, utils::base64};
+        use config::meta::function::RESULT_ARRAY;
 
         // A per-hit VRL function (no #ResultArray# prefix)
         let vrl_code = ".new_field = .old_field\n.";
@@ -1756,16 +1731,10 @@ mod tests {
         };
 
         // Simulate handler logic
-        let mut top_level_query_fn = request
+        let top_level_query_fn = request
             .query_fn
-            .as_ref()
-            .and_then(|v| base64::decode_url(v).ok());
-
-        if let Some(vrl_function) = &top_level_query_fn
-            && !vrl_function.trim().ends_with('.')
-        {
-            top_level_query_fn = Some(format!("{vrl_function} \n ."));
-        }
+            .as_deref()
+            .and_then(config::meta::function::decode_query_fn);
 
         let is_result_array_vrl = top_level_query_fn
             .as_ref()
@@ -1795,8 +1764,6 @@ mod tests {
     /// regardless of whether it's a #ResultArray# type.
     #[test]
     fn test_per_query_response_false_always_sets_query_fn() {
-        use config::utils::base64;
-
         let vrl_code = "#ResultArray# \nresult = array!(.)\n. = result\n.";
         let encoded = config::utils::base64::encode_url(vrl_code);
 
@@ -1826,16 +1793,10 @@ mod tests {
             per_query_response: false, // false
         };
 
-        let mut top_level_query_fn = request
+        let top_level_query_fn = request
             .query_fn
-            .as_ref()
-            .and_then(|v| base64::decode_url(v).ok());
-
-        if let Some(vrl_function) = &top_level_query_fn
-            && !vrl_function.trim().ends_with('.')
-        {
-            top_level_query_fn = Some(format!("{vrl_function} \n ."));
-        }
+            .as_deref()
+            .and_then(config::meta::function::decode_query_fn);
 
         let is_result_array_vrl = top_level_query_fn
             .as_ref()

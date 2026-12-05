@@ -27,6 +27,7 @@ use config::{
     META_ORG_ID, TIMESTAMP_COL_NAME, get_config,
     meta::{
         agent_format,
+        function::decode_query_fn,
         search::{
             AgentSearchMode, Request, ResultSchemaResponse, SearchEventType,
             SearchHistoryHitResponse, SearchHistoryRequest, SearchPartitionRequest,
@@ -507,17 +508,7 @@ pub async fn build_search_request_per_field(
     stream_name: &str,
     keyword: &str,
 ) -> Result<Vec<(config::meta::search::Request, StreamType, FieldName)>, Error> {
-    let query_fn = req
-        .vrl_fn
-        .as_ref()
-        .and_then(|v| base64::decode_url(v.as_ref()).ok())
-        .map(|vrl| {
-            if !vrl.trim().ends_with('.') {
-                format!("{vrl} \n .")
-            } else {
-                vrl
-            }
-        });
+    let query_fn = req.vrl_fn.as_deref().and_then(decode_query_fn);
 
     let regions = req.regions.clone();
     let clusters = req.clusters.clone();
@@ -664,16 +655,7 @@ async fn values_inner(ctx: &SearchCtx, stream_name: &str, http_span: Span) -> Re
         Some(v) => v.split(',').map(|s| s.to_string()).collect::<Vec<_>>(),
         None => return MetaHttpResponse::bad_request("fields is empty"),
     };
-    let query_fn = query
-        .get("query_fn")
-        .and_then(|v| base64::decode_url(v.as_ref()).ok())
-        .map(|vrl_function| {
-            if !vrl_function.trim().ends_with('.') {
-                format!("{vrl_function} \n .")
-            } else {
-                vrl_function
-            }
-        });
+    let query_fn = query.get("query_fn").and_then(|v| decode_query_fn(v));
 
     let schema = infra::schema::get(org_id, stream_name, stream_type)
         .await

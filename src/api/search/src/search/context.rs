@@ -16,7 +16,11 @@
 #[cfg(feature = "enterprise")]
 use ::search::AuditContext;
 use axum::response::Response;
-use config::meta::{search::Request, sql::resolve_stream_names, stream::StreamType};
+use config::meta::{
+    search::{Request, SearchEventContext, SearchEventType},
+    sql::resolve_stream_names,
+    stream::StreamType,
+};
 use hashbrown::HashMap;
 use search::sql::histogram::{convert_to_histogram_query, resolve_histogram_breakdown_field};
 use search_service::input::SearchInput;
@@ -29,7 +33,7 @@ use crate::{
         utils::http::{
             get_clear_cache_from_request, get_client_search_type, get_dashboard_info_from_request,
             get_fallback_order_by_col_from_request, get_search_event_context_from_request,
-            get_stream_type_from_request, get_use_cache_from_request,
+            get_search_type_from_request, get_stream_type_from_request, get_use_cache_from_request,
         },
     },
     search::error_utils::map_error_to_http_response,
@@ -101,6 +105,18 @@ impl SearchCtx {
                 req,
             )
         }
+    }
+
+    /// The URL's search type and the event context it names; a multi search sets both on every
+    /// query instead of honouring the body's.
+    pub(crate) fn search_event(
+        &self,
+    ) -> Result<(Option<SearchEventType>, Option<SearchEventContext>), std::io::Error> {
+        let search_type = get_search_type_from_request(&self.url_query)?;
+        let event_context = search_type.as_ref().and_then(|event_type| {
+            get_search_event_context_from_request(event_type, &self.url_query)
+        });
+        Ok((search_type, event_context))
     }
 
     /// The audit record of a streaming request to `route` (the path after `/api/{org_id}/`).
