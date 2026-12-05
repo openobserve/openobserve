@@ -79,6 +79,7 @@ struct PendingMigrations {
     ai_chat_shares: bool,
     fleet: bool,
     ownership_repair: bool,
+    report_parent_repair: bool,
     public_dashboards: bool,
     incident_integrations: bool,
     missing_ownership: bool,
@@ -488,6 +489,16 @@ async fn run_folder_and_data_migrations(pending: &PendingMigrations) {
             }
         }
     }
+    if pending.report_parent_repair {
+        match migrations::repair_report_parents().await {
+            Ok(_) => {
+                log::info!("[OFGA:Local] Report parent folders repaired in openfga");
+            }
+            Err(e) => {
+                log::error!("[OFGA:Local] Error repairing report parent folders in openfga: {e}");
+            }
+        }
+    }
     if pending.anomaly_detection {
         match migrations::migrate_anomaly_detection().await {
             Ok(_) => {
@@ -844,6 +855,14 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         pending.ownership_repair = true;
         pending.profiles = true;
     }
+    // v1.0.x dropped `_all_` batches and v0.80-v0.90 parented reports by row id: repair both once.
+    let v0_0_63_1 = version_compare::Version::from("0.0.63.1").unwrap();
+    if meta_version >= v0_0_63_1 && existing_model_version < v0_0_63_1 {
+        log::info!("[OFGA:Local] org-ownership and report parent repair needed");
+        pending.ownership_repair = true;
+        pending.profiles = true;
+        pending.report_parent_repair = true;
+    }
 
     pending
 }
@@ -1001,6 +1020,33 @@ mod tests {
         assert!(!pending_migrations("0.0.63", "0.0.63").ownership_repair);
         assert!(!pending_migrations("0.0.62", "0.0.59").ownership_repair);
         assert!(all_org_ownership_keys(&pending_migrations("0.0.63", "0.0.63")).is_empty());
+    }
+
+    #[test]
+    fn upgrade_repair_at_0_0_73_rewrites_ownership_and_report_parents() {
+        // 0.0.31 is v0.80.3, 0.0.44 is v1.0.4, 0.0.53 is v1.1.2, 0.0.63 is v1.2.0.
+        for existing in ["0.0.31", "0.0.44", "0.0.53", "0.0.63", "0.0.72"] {
+            let pending = pending_migrations("0.0.73", existing);
+            assert!(
+                pending.ownership_repair && pending.report_parent_repair,
+                "{existing}"
+            );
+            let keys = all_org_ownership_keys(&pending);
+            for key in [
+                "annotation_queues",
+                "datasets",
+                "experiments",
+                "remote_tasks",
+            ] {
+                assert!(keys.contains(&key), "{key} missing for {existing}");
+            }
+            assert!(pending.writes_report_folder_tuples(), "{existing}");
+        }
+        let current = pending_migrations("0.0.73", "0.0.73");
+        assert!(!current.ownership_repair && !current.report_parent_repair);
+        assert!(all_org_ownership_keys(&current).is_empty());
+        assert!(!pending_migrations("0.0.72", "0.0.44").report_parent_repair);
+        assert!(!pending_migrations("0.0.72", "0.0.44").ownership_repair);
     }
 
     #[test]
