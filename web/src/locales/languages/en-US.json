@@ -39889,7 +39889,7 @@
       "rowRevokePerson": "Revoke all of {person}'s connections",
       "confirmOneTitle": "Revoke connection",
       "confirmOne": "Revoke {app}'s connection for {person}? They can connect the app again.",
-      "confirmPerson": "Revoke every MCP connection they made in {org}? This applies in every region.",
+      "confirmPerson": "Revoke every MCP connection {person} made in {org}? This applies in every region.",
       "revokePersonFailed": "Couldn't revoke {person}'s connections. Try again.",
       "rowMakeReadOnly": "Make all of {person}'s apps read-only",
       "rowAllowFull": "Allow full access for {person}'s apps",
