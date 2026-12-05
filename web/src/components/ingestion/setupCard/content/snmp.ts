@@ -31,9 +31,11 @@ export const SNMP_SCRIPT = `${AGENTS_REPO}/snmp/install.sh`;
 export const SNMP_K8S_MANIFEST = `${AGENTS_REPO}/snmp/kubernetes.yaml`;
 export const TELEGRAF_IMAGE = "telegraf:1.40.4";
 
-// Pulling before the old container goes keeps the running collector if the pull fails;
-// --user lets the container read a telegraf.conf only its owner can read.
+// Pulling and a throwaway --test run before the old container goes keep it running if either
+// fails; --user lets the container read a telegraf.conf only its owner can read.
 const DOCKER_RUN = `docker pull ${TELEGRAF_IMAGE} \\
+  && docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/snmp-telegraf.conf:/etc/telegraf/telegraf.conf:ro" \\
+    ${TELEGRAF_IMAGE} telegraf --config /etc/telegraf/telegraf.conf --test >/dev/null \\
   && (docker rm -f openobserve-snmp >/dev/null 2>&1 || true) \\
   && docker run -d --name openobserve-snmp --restart unless-stopped --user "$(id -u):$(id -g)" \\
     -p 162:162/udp -v "$PWD/snmp-telegraf.conf:/etc/telegraf/telegraf.conf:ro" ${TELEGRAF_IMAGE}`;

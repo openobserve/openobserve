@@ -190,7 +190,10 @@ describe("redfishCard", () => {
       expect(run("linux")).toContain(
         "sudo install -m 640 -g telegraf redfish-telegraf.conf /etc/telegraf/telegraf.conf",
       );
-      expect(run("docker")).toMatch(/^docker pull telegraf:1\.40\.4 \\\n {2}&& \(docker rm -f /);
+      // The edited config is tested before the running collector is removed.
+      expect(run("docker")).toMatch(
+        /^docker pull telegraf:1\.40\.4 \\\n {2}&& docker run --rm .*--test >\/dev\/null \\\n {2}&& \(docker rm -f /s,
+      );
       expect(run("docker")).toContain('--user "$(id -u):$(id -g)"');
       expect(run("docker")).toContain(
         '-v "$PWD/redfish-telegraf.conf:/etc/telegraf/telegraf.conf:ro"',
@@ -282,6 +285,8 @@ describe("redfishCard", () => {
     expect(i18n.global.t("ingestion.setupCard.redfishSystemIdHelp")).toContain(
       "/redfish/v1/Systems",
     );
+    // Help text is plain text, so markdown backticks would show literally.
+    expect(i18n.global.t("ingestion.setupCard.redfishSystemIdHelp")).not.toContain("`");
   });
 
   it("removes each runtime's install in the uninstall section", () => {

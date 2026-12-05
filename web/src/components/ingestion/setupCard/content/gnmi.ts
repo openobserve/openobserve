@@ -31,17 +31,20 @@ import { TELEGRAF_IMAGE } from "./snmp";
 export const GNMI_SCRIPT = `${AGENTS_REPO}/gnmi/install.sh`;
 export const GNMI_K8S_MANIFEST = `${AGENTS_REPO}/gnmi/kubernetes.yaml`;
 
-// Pulling before the old container goes keeps the running collector if the pull fails;
-// --user lets the container read a telegraf.conf only its owner can read.
+// Pulling and a throwaway --test run before the old container goes keep it running if either
+// fails; --user lets the container read a telegraf.conf only its owner can read.
 const DOCKER_RUN = `docker pull ${TELEGRAF_IMAGE} \\
+  && docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/gnmi-telegraf.conf:/etc/telegraf/telegraf.conf:ro" \\
+    ${TELEGRAF_IMAGE} telegraf --config /etc/telegraf/telegraf.conf --test >/dev/null \\
   && (docker rm -f openobserve-gnmi >/dev/null 2>&1 || true) \\
   && docker run -d --name openobserve-gnmi --restart unless-stopped --user "$(id -u):$(id -g)" \\
     -v "$PWD/gnmi-telegraf.conf:/etc/telegraf/telegraf.conf:ro" ${TELEGRAF_IMAGE}`;
 
-// apply, not create, so re-running with a new device list updates in place.
+// apply, not create, so re-running with a new device list updates in place. The manifest
+// mounts the secret at /etc/openobserve-gnmi, where the sample's tls_ca looks for ca.pem.
 const K8S_APPLY = `kubectl create namespace openobserve-gnmi --dry-run=client -o yaml | kubectl apply -f - \\
   && kubectl -n openobserve-gnmi create secret generic openobserve-gnmi --from-file=telegraf.conf=gnmi-telegraf.conf \\
-    --dry-run=client -o yaml | kubectl apply --server-side -f - \\
+    $([ -f ca.pem ] && echo --from-file=ca.pem) --dry-run=client -o yaml | kubectl apply --server-side -f - \\
   && kubectl apply -f ${GNMI_K8S_MANIFEST} \\
   && kubectl -n openobserve-gnmi rollout restart deploy/openobserve-gnmi`;
 
@@ -101,7 +104,7 @@ export const MANUAL_CONFIG = `[agent]
   tls_enable = true
   ## Certificates are checked against the system trust store. For a private CA, set tls_ca
   ## to its PEM file; for a self-signed certificate, set insecure_skip_verify instead.
-  # tls_ca = "/etc/telegraf/gnmi-ca.pem"
+  # tls_ca = "/etc/openobserve-gnmi/ca.pem"
   # insecure_skip_verify = true
   encoding = "proto"
   redial = "10s"

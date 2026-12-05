@@ -253,7 +253,10 @@ describe("snmpCard", () => {
         "sudo install -m 640 -g telegraf snmp-telegraf.conf /etc/telegraf/telegraf.conf",
       );
       expect(run("linux")).not.toContain("telegraf.d");
-      expect(run("docker")).toMatch(/^docker pull telegraf:1\.40\.4 \\\n {2}&& \(docker rm -f /);
+      // The edited config is tested before the running collector is removed.
+      expect(run("docker")).toMatch(
+        /^docker pull telegraf:1\.40\.4 \\\n {2}&& docker run --rm .*--test >\/dev\/null \\\n {2}&& \(docker rm -f /s,
+      );
       expect(run("docker")).toContain('--user "$(id -u):$(id -g)"');
       expect(run("docker")).toContain(
         '-v "$PWD/snmp-telegraf.conf:/etc/telegraf/telegraf.conf:ro"',

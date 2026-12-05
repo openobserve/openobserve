@@ -213,12 +213,18 @@ describe("gnmiCard", () => {
         "sudo install -m 640 -g telegraf gnmi-telegraf.conf /etc/telegraf/telegraf.conf",
       );
       expect(run("linux")).not.toContain("AmbientCapabilities");
-      expect(run("docker")).toMatch(/^docker pull telegraf:1\.40\.4 \\\n {2}&& \(docker rm -f /);
+      // The edited config is tested before the running collector is removed.
+      expect(run("docker")).toMatch(
+        /^docker pull telegraf:1\.40\.4 \\\n {2}&& docker run --rm .*--test >\/dev\/null \\\n {2}&& \(docker rm -f /s,
+      );
       expect(run("docker")).toContain('--user "$(id -u):$(id -g)"');
       expect(run("docker")).toContain(
         '-v "$PWD/gnmi-telegraf.conf:/etc/telegraf/telegraf.conf:ro"',
       );
       expect(run("kubernetes")).toContain("--from-file=telegraf.conf=gnmi-telegraf.conf ");
+      // The manifest mounts the secret at /etc/openobserve-gnmi, where the sample's tls_ca points.
+      expect(run("kubernetes")).toContain("$([ -f ca.pem ] && echo --from-file=ca.pem)");
+      expect(MANUAL_CONFIG).toContain('# tls_ca = "/etc/openobserve-gnmi/ca.pem"');
       expect(run("kubernetes")).toMatch(/rollout restart deploy\/openobserve-gnmi$/);
       for (const id of ["docker", "kubernetes"]) {
         expect(run(id)).not.toContain("rm gnmi-telegraf.conf");
