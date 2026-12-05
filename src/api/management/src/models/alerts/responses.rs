@@ -1445,6 +1445,7 @@ mod anomaly_priority_tag_tests {
             group: None,
             fields: vec!["service".to_string()],
             is_workload_type: false,
+            is_location: false,
         }];
         let v = cfg(serde_json::json!({
             "query_mode": "custom_sql",

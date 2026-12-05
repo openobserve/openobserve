@@ -10516,6 +10516,7 @@ mod tests {
             group: None,
             fields: vec!["service".to_string()],
             is_workload_type: false,
+            is_location: false,
         }]
     }
 
