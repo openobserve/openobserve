@@ -321,6 +321,7 @@ static WORKING_NOTE_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)^(?:(?:let me|i['’]ll|i need to) ",
         r"(?:think|check|look|inspect|list|read|query|search|verify|try|run|find|see)",
+        r"|now (?:checking|inspecting|looking|querying|searching|verifying|trying|running|reading|reviewing)",
         r"|the user (?:is asking|wants)",
         r"|the shell (?:can['’]t|cannot) (?:see the file|access this workspace)",
         r"|the sandbox (?:can['’]t|cannot) access my workspace)\b"
@@ -7211,7 +7212,7 @@ mod tests {
 
     #[test]
     fn working_notes_stay_out_of_both_restored_autobot_protocols() {
-        let text = "Let me check. The shell can't see the file (different filesystem view). There are 8 results.";
+        let text = "Let me check. Now checking the cadence. The shell can't see the file (different filesystem view). There are 8 results.";
         let mut legacy = Turn::default();
         let info = json!({"agent": "o2-ai"});
         let parts = json!({"p1": {"type": "text", "text": text}});
