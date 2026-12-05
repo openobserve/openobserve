@@ -170,8 +170,8 @@ describe("gnmiCard", () => {
   describe("manual config", () => {
     const cfg = () => step("configure").code!;
 
-    it("is a telegraf.conf with the org's endpoint and the real token on copy", () => {
-      expect(cfg()).toMatchObject({ lang: "toml", filename: "telegraf.conf" });
+    it("is a gnmi-telegraf.conf with the org's endpoint and the real token on copy", () => {
+      expect(cfg()).toMatchObject({ lang: "toml", filename: "gnmi-telegraf.conf" });
       expect(cfg().raw).toContain(
         'url = "https://o2.example.com/api/acme/prometheus/api/v1/write"',
       );
@@ -210,14 +210,18 @@ describe("gnmiCard", () => {
     it("installs the file as the main config on Linux and keeps it on Docker / Kubernetes", () => {
       const run = (id: string) => step("run").variants!.find((v) => v.id === id)!.code!.raw;
       expect(run("linux")).toContain(
-        "sudo install -m 640 -g telegraf telegraf.conf /etc/telegraf/telegraf.conf",
+        "sudo install -m 640 -g telegraf gnmi-telegraf.conf /etc/telegraf/telegraf.conf",
       );
       expect(run("linux")).not.toContain("AmbientCapabilities");
       expect(run("docker")).toMatch(/^docker pull telegraf:1\.40\.4 \\\n {2}&& \(docker rm -f /);
       expect(run("docker")).toContain('--user "$(id -u):$(id -g)"');
+      expect(run("docker")).toContain(
+        '-v "$PWD/gnmi-telegraf.conf:/etc/telegraf/telegraf.conf:ro"',
+      );
+      expect(run("kubernetes")).toContain("--from-file=telegraf.conf=gnmi-telegraf.conf ");
       expect(run("kubernetes")).toMatch(/rollout restart deploy\/openobserve-gnmi$/);
       for (const id of ["docker", "kubernetes"]) {
-        expect(run(id)).not.toContain("rm telegraf.conf");
+        expect(run(id)).not.toContain("rm gnmi-telegraf.conf");
         expect(run(id)).not.toContain("install.sh");
       }
     });

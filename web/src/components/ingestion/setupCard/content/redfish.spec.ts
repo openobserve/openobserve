@@ -45,7 +45,7 @@ const fill = (variant: RichCardStepVariant, values: Record<string, string>) =>
   );
 
 const URL_TOKEN = "https://o2.example.com/api/acme/ ZGV2QGFjbWUuaW86c2VjcmV0";
-const CONFIG_ONLY = `curl -O ${REDFISH_SCRIPT} \\\n  && (umask 077 && rm -f telegraf.conf.new && bash install.sh ${URL_TOKEN} --config-only`;
+const CONFIG_ONLY = `curl -O ${REDFISH_SCRIPT} \\\n  && (umask 077 && rm -f redfish-telegraf.conf.new && bash install.sh ${URL_TOKEN} --config-only`;
 const LOGIN = { devices: "10.0.0.11,10.0.0.12", username: "mon", password: "pw", systemId: "1" };
 const LOGIN_FLAGS =
   " --devices '10.0.0.11,10.0.0.12' --username 'mon' --password 'pw' --system-id '1'";
@@ -138,14 +138,14 @@ describe("redfishCard", () => {
 
   it("chains generate, apply and restart on Kubernetes, then deletes the local config", () => {
     expect(fill(leaf("kubernetes", "verified"), LOGIN)).toBe(
-      `${CONFIG_ONLY}${LOGIN_FLAGS} > telegraf.conf.new) \\\n` +
-        "  && mv telegraf.conf.new telegraf.conf \\\n" +
+      `${CONFIG_ONLY}${LOGIN_FLAGS} > redfish-telegraf.conf.new) \\\n` +
+        "  && mv redfish-telegraf.conf.new redfish-telegraf.conf \\\n" +
         "  && kubectl create namespace openobserve-redfish --dry-run=client -o yaml | kubectl apply -f - \\\n" +
-        "  && kubectl -n openobserve-redfish create secret generic openobserve-redfish --from-file=telegraf.conf \\\n" +
+        "  && kubectl -n openobserve-redfish create secret generic openobserve-redfish --from-file=telegraf.conf=redfish-telegraf.conf \\\n" +
         "    --dry-run=client -o yaml | kubectl apply --server-side -f - \\\n" +
         `  && kubectl apply -f ${REDFISH_K8S_MANIFEST} \\\n` +
         "  && kubectl -n openobserve-redfish rollout restart deploy/openobserve-redfish \\\n" +
-        "  && rm telegraf.conf",
+        "  && rm redfish-telegraf.conf",
     );
   });
 
@@ -169,8 +169,8 @@ describe("redfishCard", () => {
   describe("manual config", () => {
     const cfg = () => step("configure").code!;
 
-    it("is a telegraf.conf with the org's endpoint and the real token on copy", () => {
-      expect(cfg()).toMatchObject({ lang: "toml", filename: "telegraf.conf" });
+    it("is a redfish-telegraf.conf with the org's endpoint and the real token on copy", () => {
+      expect(cfg()).toMatchObject({ lang: "toml", filename: "redfish-telegraf.conf" });
       expect(cfg().raw).toContain(
         'url = "https://o2.example.com/api/acme/prometheus/api/v1/write"',
       );
@@ -188,14 +188,18 @@ describe("redfishCard", () => {
     it("installs the file as the main config on Linux and keeps it on Docker / Kubernetes", () => {
       const run = (id: string) => step("run").variants!.find((v) => v.id === id)!.code!.raw;
       expect(run("linux")).toContain(
-        "sudo install -m 640 -g telegraf telegraf.conf /etc/telegraf/telegraf.conf",
+        "sudo install -m 640 -g telegraf redfish-telegraf.conf /etc/telegraf/telegraf.conf",
       );
       expect(run("docker")).toMatch(/^docker pull telegraf:1\.40\.4 \\\n {2}&& \(docker rm -f /);
       expect(run("docker")).toContain('--user "$(id -u):$(id -g)"');
+      expect(run("docker")).toContain(
+        '-v "$PWD/redfish-telegraf.conf:/etc/telegraf/telegraf.conf:ro"',
+      );
+      expect(run("kubernetes")).toContain("--from-file=telegraf.conf=redfish-telegraf.conf ");
       expect(run("kubernetes")).toMatch(/rollout restart deploy\/openobserve-redfish$/);
       // The user's hand-written file is the only copy, so the manual path never deletes it.
       for (const id of ["docker", "kubernetes"]) {
-        expect(run(id)).not.toContain("rm telegraf.conf");
+        expect(run(id)).not.toContain("rm redfish-telegraf.conf");
         expect(run(id)).not.toContain("install.sh");
         if (id === "kubernetes")
           expect(fill(leaf(id, "verified"), { devices: "x" })).toContain(run(id));
@@ -232,7 +236,7 @@ describe("redfishCard", () => {
     const run: Record<string, string> = {
       linux: `  curl -O ${REDFISH_SCRIPT} \\\n    && chmod +x install.sh \\\n    && sudo ./install.sh ${URL_TOKEN} --devices-file redfish-devices.conf\nfi`,
       docker: `    && ./install.sh ${URL_TOKEN} --docker --devices-file redfish-devices.conf\nfi`,
-      kubernetes: `    && (umask 077 && rm -f telegraf.conf.new && bash install.sh ${URL_TOKEN} --config-only --devices-file redfish-devices.conf > telegraf.conf.new) \\`,
+      kubernetes: `    && (umask 077 && rm -f redfish-telegraf.conf.new && bash install.sh ${URL_TOKEN} --config-only --devices-file redfish-devices.conf > redfish-telegraf.conf.new) \\`,
     };
     const split = (raw: string) => {
       const [first, rest] = raw.split("\nelse\n");

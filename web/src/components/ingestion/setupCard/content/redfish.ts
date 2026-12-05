@@ -36,11 +36,11 @@ export const REDFISH_K8S_MANIFEST = `${AGENTS_REPO}/redfish/kubernetes.yaml`;
 const DOCKER_RUN = `docker pull ${TELEGRAF_IMAGE} \\
   && (docker rm -f openobserve-redfish >/dev/null 2>&1 || true) \\
   && docker run -d --name openobserve-redfish --restart unless-stopped --user "$(id -u):$(id -g)" \\
-    -v "$PWD/telegraf.conf:/etc/telegraf/telegraf.conf:ro" ${TELEGRAF_IMAGE}`;
+    -v "$PWD/redfish-telegraf.conf:/etc/telegraf/telegraf.conf:ro" ${TELEGRAF_IMAGE}`;
 
 // apply, not create, so re-running with a new device list updates in place.
 const K8S_APPLY = `kubectl create namespace openobserve-redfish --dry-run=client -o yaml | kubectl apply -f - \\
-  && kubectl -n openobserve-redfish create secret generic openobserve-redfish --from-file=telegraf.conf \\
+  && kubectl -n openobserve-redfish create secret generic openobserve-redfish --from-file=telegraf.conf=redfish-telegraf.conf \\
     --dry-run=client -o yaml | kubectl apply --server-side -f - \\
   && kubectl apply -f ${REDFISH_K8S_MANIFEST} \\
   && kubectl -n openobserve-redfish rollout restart deploy/openobserve-redfish`;
@@ -50,8 +50,8 @@ const LINUX_INSTALL = `curl -O ${REDFISH_SCRIPT} \\
   && sudo ./install.sh {url}/api/{org}/ {token}{flags}`;
 
 const DOWNLOAD = `curl -O ${REDFISH_SCRIPT}`;
-const GENERATE = `(umask 077 && rm -f telegraf.conf.new && bash install.sh {url}/api/{org}/ {token} --config-only{flags} > telegraf.conf.new) \\
-  && mv telegraf.conf.new telegraf.conf`;
+const GENERATE = `(umask 077 && rm -f redfish-telegraf.conf.new && bash install.sh {url}/api/{org}/ {token} --config-only{flags} > redfish-telegraf.conf.new) \\
+  && mv redfish-telegraf.conf.new redfish-telegraf.conf`;
 
 const DOCKER_INSTALL = `${DOWNLOAD} \\
   && chmod +x install.sh \\
@@ -60,7 +60,7 @@ const DOCKER_INSTALL = `${DOWNLOAD} \\
 const K8S_INSTALL = `${DOWNLOAD} \\
   && ${GENERATE} \\
   && ${K8S_APPLY} \\
-  && rm telegraf.conf`;
+  && rm redfish-telegraf.conf`;
 
 const MANUAL_BODY = `  timeout = "10s"
   ## BMCs usually have self-signed certificates; this skips verifying them.
@@ -98,7 +98,7 @@ ${MANUAL_BODY}
     Authorization = "Basic {token}"`;
 
 const LINUX_RUN = `# Install Telegraf first: https://docs.influxdata.com/telegraf/v1/install/
-sudo install -m 640 -g telegraf telegraf.conf /etc/telegraf/telegraf.conf
+sudo install -m 640 -g telegraf redfish-telegraf.conf /etc/telegraf/telegraf.conf
 sudo systemctl restart telegraf
 sudo systemctl status telegraf`;
 
@@ -279,7 +279,7 @@ export default function redfishCard(subs: CardSubstitutions, t: TranslateFn): Ri
         chip: { kind: "editor", labelKey: "ingestion.setupCard.chipEditor" },
         required: true,
         completeOn: "copy",
-        code: codeFor(MANUAL_CONFIG, "toml", "telegraf.conf"),
+        code: codeFor(MANUAL_CONFIG, "toml", "redfish-telegraf.conf"),
         note: t("ingestion.setupCard.redfishConfigNote"),
       },
       {

@@ -36,11 +36,11 @@ export const TELEGRAF_IMAGE = "telegraf:1.40.4";
 const DOCKER_RUN = `docker pull ${TELEGRAF_IMAGE} \\
   && (docker rm -f openobserve-snmp >/dev/null 2>&1 || true) \\
   && docker run -d --name openobserve-snmp --restart unless-stopped --user "$(id -u):$(id -g)" \\
-    -p 162:162/udp -v "$PWD/telegraf.conf:/etc/telegraf/telegraf.conf:ro" ${TELEGRAF_IMAGE}`;
+    -p 162:162/udp -v "$PWD/snmp-telegraf.conf:/etc/telegraf/telegraf.conf:ro" ${TELEGRAF_IMAGE}`;
 
 // apply, not create, so re-running with a new device list updates in place.
 const K8S_APPLY = `kubectl create namespace openobserve-snmp --dry-run=client -o yaml | kubectl apply -f - \\
-  && kubectl -n openobserve-snmp create secret generic openobserve-snmp --from-file=telegraf.conf \\
+  && kubectl -n openobserve-snmp create secret generic openobserve-snmp --from-file=telegraf.conf=snmp-telegraf.conf \\
     --dry-run=client -o yaml | kubectl apply --server-side -f - \\
   && kubectl apply -f ${SNMP_K8S_MANIFEST} \\
   && kubectl -n openobserve-snmp rollout restart deploy/openobserve-snmp`;
@@ -50,8 +50,8 @@ const LINUX_INSTALL = `curl -O ${SNMP_SCRIPT} \\
   && sudo ./install.sh {url}/api/{org}/ {token}{flags}`;
 
 const DOWNLOAD = `curl -O ${SNMP_SCRIPT}`;
-const GENERATE = `(umask 077 && rm -f telegraf.conf.new && bash install.sh {url}/api/{org}/ {token} --config-only{flags} > telegraf.conf.new) \\
-  && mv telegraf.conf.new telegraf.conf`;
+const GENERATE = `(umask 077 && rm -f snmp-telegraf.conf.new && bash install.sh {url}/api/{org}/ {token} --config-only{flags} > snmp-telegraf.conf.new) \\
+  && mv snmp-telegraf.conf.new snmp-telegraf.conf`;
 
 const DOCKER_INSTALL = `${DOWNLOAD} \\
   && chmod +x install.sh \\
@@ -60,7 +60,7 @@ const DOCKER_INSTALL = `${DOWNLOAD} \\
 const K8S_INSTALL = `${DOWNLOAD} \\
   && ${GENERATE} \\
   && ${K8S_APPLY} \\
-  && rm telegraf.conf`;
+  && rm snmp-telegraf.conf`;
 
 const POLL_BODY = `  agent_host_tag = "agent_host"
   timeout = "5s"
@@ -176,7 +176,7 @@ ${commentOut(V3_BLOCK)}
     Authorization = "Basic {token}"`;
 
 const LINUX_RUN = `# Install Telegraf first: https://docs.influxdata.com/telegraf/v1/install/
-sudo install -m 640 -g telegraf telegraf.conf /etc/telegraf/telegraf.conf
+sudo install -m 640 -g telegraf snmp-telegraf.conf /etc/telegraf/telegraf.conf
 # Port 162 is privileged; let the telegraf user bind it for traps
 sudo mkdir -p /etc/systemd/system/telegraf.service.d
 printf '[Service]\\nAmbientCapabilities=CAP_NET_BIND_SERVICE\\n' \\
@@ -390,7 +390,7 @@ export default function snmpCard(subs: CardSubstitutions, t: TranslateFn): RichC
         chip: { kind: "editor", labelKey: "ingestion.setupCard.chipEditor" },
         required: true,
         completeOn: "copy",
-        code: codeFor(MANUAL_CONFIG, "toml", "telegraf.conf"),
+        code: codeFor(MANUAL_CONFIG, "toml", "snmp-telegraf.conf"),
         note: t("ingestion.setupCard.snmpConfigNote"),
       },
       {
