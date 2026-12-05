@@ -22,13 +22,13 @@ import store from "@/test/unit/helpers/store";
 
 import { threadHost } from "@/composables/assistant/pure";
 
-import AutobotInvestigate from "./AutobotInvestigate.vue";
+import AutoInvestigatePage from "./AutoInvestigatePage.vue";
 
 const mocks = vi.hoisted(() => ({
   state: { value: "ai" as string },
   offReason: { value: null as string | null },
   fill: vi.fn(),
-  route: { name: "autobotInvestigate", query: {} as Record<string, string> },
+  route: { name: "autoInvestigate", query: {} as Record<string, string> },
   threadSync: vi.fn(),
   agents: { value: [{ id: "sre", available: true }] as { id: string; available: boolean }[] },
 }));
@@ -96,10 +96,10 @@ vi.mock("./home/HomeChatsRail.vue", () => ({
   },
 }));
 
-const mountPage = () => mount(AutobotInvestigate, { global: { plugins: [i18n, store] } });
+const mountPage = () => mount(AutoInvestigatePage, { global: { plugins: [i18n, store] } });
 const set = (target: { value: unknown }, value: unknown) => (reactive(target).value = value);
 
-describe("AutobotInvestigate", () => {
+describe("AutoInvestigatePage", () => {
   beforeEach(() => {
     set(mocks.state, "ai");
     set(mocks.offReason, null);
@@ -112,16 +112,14 @@ describe("AutobotInvestigate", () => {
     mocks.route.query = { thread: "s1" };
     const wrapper = mountPage();
     await flushPromises();
-    expect(threadHost.value).toBe("autobotInvestigate");
-    expect(mocks.threadSync).toHaveBeenCalledWith(expect.any(Promise), "autobotInvestigate");
-    expect(wrapper.get('[data-test="autobot-investigate-thread"]').attributes("data-chat")).toBe(
-      "s1",
-    );
+    expect(threadHost.value).toBe("autoInvestigate");
+    expect(mocks.threadSync).toHaveBeenCalledWith(expect.any(Promise), "autoInvestigate");
+    expect(wrapper.get('[data-test="auto-investigate-thread"]').attributes("data-chat")).toBe("s1");
     expect(wrapper.get('[data-test="chats-rail-stub"]').attributes("data-thread")).toBe("true");
     expect(wrapper.find('[data-test="launcher-stub"]').exists()).toBe(false);
     expect(wrapper.element.classList).toContain("overflow-hidden");
     expect(wrapper.element.classList).toContain("h-full");
-    expect(wrapper.get('[data-test="autobot-investigate-thread"]').classes()).toContain("min-h-0");
+    expect(wrapper.get('[data-test="auto-investigate-thread"]').classes()).toContain("min-h-0");
     wrapper.unmount();
     expect(threadHost.value).toBe("home");
   });
@@ -131,7 +129,7 @@ describe("AutobotInvestigate", () => {
     await flushPromises();
     const launcher = wrapper.get('[data-test="launcher-stub"]');
     expect(launcher.attributes("data-agent")).toBe("sre");
-    expect(launcher.attributes("data-placeholder")).toBe(enUS.autobotInvestigate.placeholder);
+    expect(launcher.attributes("data-placeholder")).toBe(enUS.autoInvestigate.placeholder);
     expect(wrapper.get('[data-test="chats-rail-stub"]').attributes("data-investigations")).toBe(
       "true",
     );
@@ -153,14 +151,14 @@ describe("AutobotInvestigate", () => {
     await flushPromises();
     const cards = wrapper.findAll('[data-test^="assistant-home-capability-"]');
     expect(cards.map((card) => card.text())).toEqual([
-      enUS.autobotInvestigate.cards.whyAlertFired.title,
-      enUS.autobotInvestigate.cards.investigateIncident.title,
-      enUS.autobotInvestigate.cards.errorSpike.title,
-      enUS.autobotInvestigate.cards.slowService.title,
+      enUS.autoInvestigate.cards.whyAlertFired.title,
+      enUS.autoInvestigate.cards.investigateIncident.title,
+      enUS.autoInvestigate.cards.errorSpike.title,
+      enUS.autoInvestigate.cards.slowService.title,
     ]);
     expect(wrapper.find('[data-test="prompts-stub"]').exists()).toBe(false);
     await cards[0].trigger("click");
-    expect(mocks.fill).toHaveBeenCalledWith(enUS.autobotInvestigate.cards.whyAlertFired.prompt);
+    expect(mocks.fill).toHaveBeenCalledWith(enUS.autoInvestigate.cards.whyAlertFired.prompt);
   });
 
   it("swaps the Ask box for the same note as Home when the agent is off", async () => {

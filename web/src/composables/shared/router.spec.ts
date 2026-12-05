@@ -2083,10 +2083,10 @@ describe("useRoutes (router.ts)", () => {
         params: {},
         query: { org_identifier: "default", tab: "ai", thread: "s1" },
       });
-      threadHost.value = "autobotInvestigate";
+      threadHost.value = "autoInvestigate";
       try {
         expect(route.redirect(to)).toEqual({
-          name: "autobotInvestigate",
+          name: "autoInvestigate",
           params: {},
           query: { org_identifier: "default", thread: "s1" },
         });

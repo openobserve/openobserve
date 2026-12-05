@@ -21,7 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-if="railShown"
       :aria-label="t('assistant.history.filter.investigations')"
       :class="HOME_RAIL_CLASS"
-      data-test="autobot-investigate-chats"
+      data-test="auto-investigate-chats"
     >
       <HomeChatsRail
         investigations
@@ -35,17 +35,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :chat-id="threadId"
       bare
       class="h-full min-h-0 min-w-0 flex-1"
-      data-test="autobot-investigate-thread"
+      data-test="auto-investigate-thread"
     />
     <div
       v-else
       class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 py-4"
-      data-test="autobot-investigate"
+      data-test="auto-investigate"
       :data-state="state"
     >
       <div
         class="relative mx-auto flex min-h-0 w-full max-w-5xl min-w-0 flex-1 flex-col gap-4 pt-[12vh] max-md:pt-0"
-        data-test="autobot-investigate-main"
+        data-test="auto-investigate-main"
       >
         <AgentHomeGreeting investigate :class="RISE.greeting" />
         <AgentHomeAskNote
@@ -59,7 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-else
           ref="launcher"
           fixed-agent="sre"
-          :ask-placeholder="t('autobotInvestigate.placeholder')"
+          :ask-placeholder="t('autoInvestigate.placeholder')"
           class="mx-auto mt-3 max-w-3xl"
         />
         <AssistantHomeExamples
@@ -92,7 +92,7 @@ import { HOME_RAIL_CLASS } from "./home/homeState";
 import { useAgentHomeState } from "./home/useAgentHomeState";
 import { useThreadUrlSync } from "./home/useThreadUrl";
 
-const ROUTE_NAME = "autobotInvestigate";
+const ROUTE_NAME = "autoInvestigate";
 
 const HomeChatsRail = defineAsyncComponent(() => import("./home/HomeChatsRail.vue"));
 const AssistantView = defineAsyncComponent(() => import("./AssistantView.vue"));
