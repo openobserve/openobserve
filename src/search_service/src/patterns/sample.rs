@@ -22,16 +22,13 @@ use config::{
     },
     utils::json,
 };
-use futures::StreamExt;
 use infra::errors::Error;
 
-use super::slices::{can_slice_extraction, count_and_split, extraction_slice_ranges, fetch_share};
+use super::{
+    SliceSearch, run_slices, slice_request,
+    slices::{can_slice_extraction, count_and_split, extraction_slice_ranges, fetch_share},
+};
 use crate::streaming::execution::apply_range_warning;
-
-/// How many extraction slices to fetch at once. Extraction cost is dominated by
-/// per-slice round trips (each slice's read is bounded by its own limit), so
-/// concurrency turns wall time from the sum of the slices into the max.
-const EXTRACTION_FETCH_CONCURRENCY: usize = 4;
 
 /// How one time slice is read for the extraction sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,13 +36,6 @@ enum SliceFetch {
     Skip,
     Newest(i64),
     BothEnds { newest: i64, oldest: i64 },
-}
-
-/// The caller every slice search runs as.
-pub(super) struct SliceSearch<'a> {
-    pub(super) trace_id: &'a str,
-    pub(super) org_id: &'a str,
-    pub(super) user_id: &'a str,
 }
 
 /// Fetch the log-pattern sample: one response per time slice, `total` holding its row count.
@@ -135,51 +125,6 @@ pub(super) async fn fetch_extraction_sample(
         ranges.len()
     );
     Ok(responses)
-}
-
-/// Runs `reqs` with a few in flight at once and returns their results in input order.
-pub(super) async fn run_slices(
-    ctx: &SliceSearch<'_>,
-    label: &str,
-    reqs: Vec<Request>,
-) -> Vec<Result<Response, Error>> {
-    let searches = reqs.into_iter().enumerate().map(|(i, req)| async move {
-        // Streaming mode: a slice belongs to one extraction and is never cached on its own.
-        crate::cache::search(
-            &format!("{}-{label}{i}", ctx.trace_id),
-            ctx.org_id,
-            StreamType::Logs,
-            Some(ctx.user_id.to_string()),
-            &req,
-            String::new(),
-            true,
-            None,
-            false,
-        )
-        .await
-    });
-    futures::stream::iter(searches)
-        .buffered(EXTRACTION_FETCH_CONCURRENCY)
-        .collect()
-        .await
-}
-
-/// `req` narrowed to one slice and `size` rows, optionally with replacement SQL [pure].
-pub(super) fn slice_request(
-    req: &Request,
-    [start, end]: [i64; 2],
-    size: i64,
-    sql: Option<&str>,
-) -> Request {
-    let mut slice_req = req.clone();
-    slice_req.query.start_time = start;
-    slice_req.query.end_time = end;
-    slice_req.query.size = size;
-    slice_req.query.from = 0;
-    if let Some(sql) = sql {
-        slice_req.query.sql = sql.to_string();
-    }
-    slice_req
 }
 
 /// Empties slices that returned no rows and carry `function_error`, marks them failed and
@@ -427,9 +372,8 @@ mod tests {
 
     #[test]
     fn test_trim_slices_keeps_every_slice_represented() {
-        // The bug this guards: handing the accumulator more than its cap makes
-        // it overwrite the earliest slices, so they vanish from the sample.
-        // Every slice must survive the trim with a share of the budget.
+        // Over its cap the accumulator overwrites the earliest slices, so every slice must
+        // survive the trim with a share of the budget.
         let mut slices = vec![
             slice_with(2500),
             slice_with(2500),

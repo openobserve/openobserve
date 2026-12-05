@@ -142,11 +142,8 @@ pub async fn extract_patterns(
             return res;
         }
 
-        // Size limit for pattern extraction (max logs to analyze). This bounds the
-        // sample the clustering runs on. NOTE: per-pattern volume sparklines are
-        // NOT derived from this sample — the UI fetches an exact, tantivy-indexed
-        // histogram per pattern — so this only needs to be a representative sample
-        // for cluster discovery, not a time-uniform one.
+        // Bounds the sample the miner clusters; per-pattern sparklines come from their own exact
+        // histogram query, so the sample need not be time-uniform.
         req.query.size = patterns::extraction_size(
             req.query.size,
             get_o2_config().log_patterns.max_logs_for_extraction,

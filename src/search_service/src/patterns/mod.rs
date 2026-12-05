@@ -13,27 +13,35 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// Pattern extraction samples its window and mines the rows; only enterprise runs the miner.
-#![cfg_attr(not(feature = "enterprise"), allow(dead_code))]
-
 mod mine;
 mod sample;
 mod slices;
 
-#[cfg(feature = "enterprise")]
 use config::{
-    meta::{search::Request, stream::StreamType},
+    meta::{
+        search::{Request, Response},
+        stream::StreamType,
+    },
     utils::json,
 };
-#[cfg(feature = "enterprise")]
+use futures::StreamExt;
 use infra::errors::Error;
 
-#[cfg(feature = "enterprise")]
 use crate::query_range::get_max_query_range;
+
+/// Slices fetched at once: each read is bounded by its own limit, so round trips dominate and
+/// concurrency turns wall time from their sum into their max.
+const EXTRACTION_FETCH_CONCURRENCY: usize = 4;
+
+/// The caller every slice search runs as.
+struct SliceSearch<'a> {
+    trace_id: &'a str,
+    org_id: &'a str,
+    user_id: &'a str,
+}
 
 /// Mines log patterns from a time-spread sample of `req`'s window; None when there is nothing
 /// to report. Each slice runs through the one-shot search service.
-#[cfg(feature = "enterprise")]
 pub async fn extract(
     trace_id: &str,
     org_id: &str,
@@ -82,7 +90,7 @@ pub async fn extract(
         );
     }
 
-    let search = sample::SliceSearch {
+    let search = SliceSearch {
         trace_id,
         org_id,
         user_id,
@@ -103,7 +111,6 @@ pub async fn extract(
 }
 
 /// Logs to mine: the caller's size capped at `max_logs` (0 = query default). [pure]
-#[cfg(feature = "enterprise")]
 pub fn extraction_size(requested: i64, max_logs: usize, query_default_limit: i64) -> i64 {
     let max = if max_logs > 0 {
         max_logs as i64
@@ -117,7 +124,47 @@ pub fn extraction_size(requested: i64, max_logs: usize, query_default_limit: i64
     }
 }
 
-#[cfg(all(test, feature = "enterprise"))]
+/// Runs `reqs` with a few in flight at once and returns their results in input order.
+async fn run_slices(
+    ctx: &SliceSearch<'_>,
+    label: &str,
+    reqs: Vec<Request>,
+) -> Vec<Result<Response, Error>> {
+    let searches = reqs.into_iter().enumerate().map(|(i, req)| async move {
+        // Streaming mode: a slice belongs to one extraction and is never cached on its own.
+        crate::cache::search(
+            &format!("{}-{label}{i}", ctx.trace_id),
+            ctx.org_id,
+            StreamType::Logs,
+            Some(ctx.user_id.to_string()),
+            &req,
+            String::new(),
+            true,
+            None,
+            false,
+        )
+        .await
+    });
+    futures::stream::iter(searches)
+        .buffered(EXTRACTION_FETCH_CONCURRENCY)
+        .collect()
+        .await
+}
+
+/// `req` narrowed to one slice and `size` rows, optionally with replacement SQL [pure].
+fn slice_request(req: &Request, [start, end]: [i64; 2], size: i64, sql: Option<&str>) -> Request {
+    let mut slice_req = req.clone();
+    slice_req.query.start_time = start;
+    slice_req.query.end_time = end;
+    slice_req.query.size = size;
+    slice_req.query.from = 0;
+    if let Some(sql) = sql {
+        slice_req.query.sql = sql.to_string();
+    }
+    slice_req
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -15,20 +15,14 @@
 
 use config::meta::search::Request;
 
-use super::sample::{SliceSearch, run_slices, slice_request};
+use super::{SliceSearch, run_slices, slice_request};
 
-/// Time slices the query window is cut into for pattern-extraction sampling.
-///
-/// Each slice is fetched with its own `LIMIT`, so each contributes an equal share
-/// of the sample and the clustering sees the whole window rather than only the
-/// newest rows. Measured: 6 slices covered half as many populated time buckets as
-/// 12, so 12 is the coverage/round-trip trade-off.
+/// Time slices the window is cut into, each read with its own LIMIT so the sample spans the
+/// whole window. Measured: 6 slices covered half as many populated buckets as 12.
 const EXTRACTION_TIME_SLICES: usize = 12;
 
-/// Oversampling headroom over the requested size. The accumulator down-samples
-/// uniformly to its own cap, so fetching a multiple keeps that down-sampling
-/// meaningful while bounding memory; it also absorbs slices that hold less data
-/// than their share and rows the accumulator discards (too-short text fields).
+/// Fetch a multiple of the requested size: the accumulator down-samples to its own cap, and the
+/// headroom absorbs sparse slices and rows it discards as too short.
 const EXTRACTION_OVERSAMPLE: i64 = 3;
 
 /// Caps the extra count queries one dense slice costs.

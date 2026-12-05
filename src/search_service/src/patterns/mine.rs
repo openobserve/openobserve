@@ -13,24 +13,21 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#[cfg(feature = "enterprise")]
-use config::meta::stream::StreamType;
-use config::{meta::search::Response, utils::json};
-#[cfg(feature = "enterprise")]
+use config::{
+    meta::{search::Response, stream::StreamType},
+    utils::json,
+};
 use o2_enterprise::enterprise::{
     common::config::get_config as get_o2_config,
     log_patterns::{PatternAccumulator, PatternExtractionConfig, extract_patterns_from_stream},
 };
 
-#[cfg(feature = "enterprise")]
 use super::extraction_size;
-#[cfg(feature = "enterprise")]
 use crate::sql::visitor::histogram_interval::{
     convert_histogram_interval_to_seconds, generate_histogram_interval,
 };
 
 /// The miner settings: the streams' FTS fields in priority order and the sample cap.
-#[cfg(feature = "enterprise")]
 pub(super) async fn pattern_config(
     trace_id: &str,
     org_id: &str,
@@ -74,7 +71,6 @@ pub(super) async fn pattern_config(
 }
 
 /// Clusters the sampled rows; None when the miner fails or nothing partial needs reporting.
-#[cfg(feature = "enterprise")]
 pub(super) async fn mine_patterns(
     trace_id: &str,
     config: PatternExtractionConfig,
