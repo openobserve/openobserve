@@ -30,6 +30,7 @@ import {
   SETUP_DASHBOARD_BY_SLUG,
   SNMP_DEVICES_DASHBOARD,
   GNMI_DEVICES_DASHBOARD,
+  REDFISH_SERVERS_DASHBOARD,
   type SetupDashboardRef,
 } from "./useSetupDashboardImport";
 
@@ -69,6 +70,13 @@ describe("importSetupDashboard", () => {
     expect(SETUP_DASHBOARD_BY_SLUG.gnmi).toBe(GNMI_DEVICES_DASHBOARD);
     const doc = await GNMI_DEVICES_DASHBOARD.load();
     expect(doc.title).toBe(GNMI_DEVICES_DASHBOARD.title);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("maps the redfish card to the bundled Redfish servers dashboard", async () => {
+    expect(SETUP_DASHBOARD_BY_SLUG.redfish).toBe(REDFISH_SERVERS_DASHBOARD);
+    const doc = await REDFISH_SERVERS_DASHBOARD.load();
+    expect(doc.title).toBe(REDFISH_SERVERS_DASHBOARD.title);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

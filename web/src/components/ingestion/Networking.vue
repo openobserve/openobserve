@@ -125,6 +125,18 @@ export default defineComponent({
         label: raw("gNMI"),
         contentClass: "tab_content",
       },
+      {
+        name: "redfish",
+        to: {
+          name: "redfish",
+          query: {
+            org_identifier: store.state.selectedOrganization.identifier,
+          },
+        },
+        icon: "img:" + getImageURL("images/ingestion/redfish.svg"),
+        label: raw("Redfish"),
+        contentClass: "tab_content",
+      },
     ];
 
     return {

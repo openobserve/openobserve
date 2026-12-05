@@ -89,6 +89,7 @@ vi.mock("@/components/ingestion/Networking.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/networking/Netflow.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/networking/Snmp.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/networking/Gnmi.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/networking/Redfish.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/Server.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/servers/Nginx.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/servers/Apache.vue", () => ({ default: {} }));
@@ -548,6 +549,17 @@ describe("useIngestionRoutes", () => {
       expect(gnmiRoute.path).toBe("gnmi");
       expect(gnmiRoute.component).toBeDefined();
       expect(typeof gnmiRoute.beforeEnter).toBe("function");
+    });
+
+    it("should have redfish route", () => {
+      const routes = useIngestionRoutes();
+      const networkingRoute = routes[0].children.find((child: any) => child.name === "networking");
+      const redfishRoute = networkingRoute.children.find((child: any) => child.name === "redfish");
+
+      expect(redfishRoute).toBeDefined();
+      expect(redfishRoute.path).toBe("redfish");
+      expect(redfishRoute.component).toBeDefined();
+      expect(typeof redfishRoute.beforeEnter).toBe("function");
     });
   });
 
