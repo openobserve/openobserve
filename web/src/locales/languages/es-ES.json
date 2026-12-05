@@ -15524,7 +15524,7 @@
       "finish": "Finalizar",
       "interrupted": "Configuración interrumpida · {made} de {total} completados",
       "installError": "La configuración no finalizó. Inténtalo de nuevo.",
-      "comeBack": "{made} de {total} creados · puedes cerrar esto y seguir trabajando. Vuelve a encontrarlo en Paquetes de inicio, en la cabecera.",
+      "comeBack": "{made} de {total} creados · puedes cerrar este diálogo y seguir trabajando en esta pestaña. Vuelve a encontrarlo en Paquetes de inicio, en el encabezado.",
       "alertsOnTo": "Creando · activada, enviando a {destination}",
       "emailMe": "Enviarme un correo ({email})",
       "creatingOn": "Creando · activada"
@@ -15647,7 +15647,7 @@
       "emptyText": "Los paquetes aparecen cuando OpenObserve detecta datos de una fuente que conoce, como Kubernetes, hosts, Docker, PostgreSQL o AWS. Envía datos y vuelve a comprobar.",
       "back": "Atrás",
       "backToPacks": "Volver a los paquetes",
-      "keepsGoing": "Puedes cerrar esto. La configuración continúa."
+      "keepsGoing": "Puedes cerrar este diálogo. Mantén esta pestaña del navegador abierta hasta que finalice la configuración."
     },
     "viewPack": {
       "open": "Abrir",
