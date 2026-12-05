@@ -127,6 +127,10 @@ describe("resolveTab", () => {
       expect(resolveTab("networking", "snmp", "netflow")).toBe("snmp");
     });
 
+    it("networking – redfish", () => {
+      expect(resolveTab("networking", "redfish", "netflow")).toBe("redfish");
+    });
+
     it("others – airflow", () => {
       expect(resolveTab("others", "airflow", "airflow")).toBe("airflow");
     });
@@ -458,7 +462,7 @@ describe("ROUTE_TAB_MAPS", () => {
     });
 
     it("networking has 1 entry", () => {
-      expect(Object.keys(ROUTE_TAB_MAPS.networking)).toHaveLength(2);
+      expect(Object.keys(ROUTE_TAB_MAPS.networking)).toHaveLength(3);
     });
 
     it("others has 4 entries", () => {

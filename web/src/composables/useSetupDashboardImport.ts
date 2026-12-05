@@ -42,10 +42,17 @@ export const SNMP_DEVICES_DASHBOARD: SetupDashboardRef = {
   load: () => import("@/assets/dashboards/snmp_devices.dashboard.json").then((m) => m.default),
 };
 
+/** Temperatures, fans, power and component health for the Redfish card's servers. */
+export const REDFISH_SERVERS_DASHBOARD: SetupDashboardRef = {
+  title: "Redfish servers",
+  load: () => import("@/assets/dashboards/redfish_servers.dashboard.json").then((m) => m.default),
+};
+
 /** Data-source slugs whose setup card imports a companion dashboard. */
 export const SETUP_DASHBOARD_BY_SLUG: Record<string, SetupDashboardRef> = {
   nvidiaDcgm: NVIDIA_GPU_DASHBOARD,
   snmp: SNMP_DEVICES_DASHBOARD,
+  redfish: REDFISH_SERVERS_DASHBOARD,
 };
 
 export type SetupDashboardImportResult =

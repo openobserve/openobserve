@@ -276,6 +276,15 @@ describe("Networking Component", () => {
       expect(snmpTab.label).toBe("SNMP");
       expect(snmpTab.contentClass).toBe("tab_content");
     });
+
+    it("should have correct redfish tab properties", () => {
+      const redfishTab = wrapper.vm.networkingTabs.find((tab: any) => tab.name === "redfish");
+      expect(redfishTab).toBeDefined();
+      expect(redfishTab.to.name).toBe("redfish");
+      expect(redfishTab.icon).toContain("img:");
+      expect(redfishTab.label).toBe("Redfish");
+      expect(redfishTab.contentClass).toBe("tab_content");
+    });
   });
 
   describe("Component Properties", () => {

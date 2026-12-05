@@ -27,6 +27,7 @@ vi.mock("@/composables/query/queryClient", () => ({ queryClient: { invalidateQue
 import {
   importSetupDashboard,
   NVIDIA_GPU_DASHBOARD,
+  REDFISH_SERVERS_DASHBOARD,
   SETUP_DASHBOARD_BY_SLUG,
   SNMP_DEVICES_DASHBOARD,
   type SetupDashboardRef,
@@ -61,6 +62,13 @@ describe("importSetupDashboard", () => {
     expect(SETUP_DASHBOARD_BY_SLUG.snmp).toBe(SNMP_DEVICES_DASHBOARD);
     const doc = await SNMP_DEVICES_DASHBOARD.load();
     expect(doc.title).toBe(SNMP_DEVICES_DASHBOARD.title);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("maps the redfish card to the bundled Redfish servers dashboard", async () => {
+    expect(SETUP_DASHBOARD_BY_SLUG.redfish).toBe(REDFISH_SERVERS_DASHBOARD);
+    const doc = await REDFISH_SERVERS_DASHBOARD.load();
+    expect(doc.title).toBe(REDFISH_SERVERS_DASHBOARD.title);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
