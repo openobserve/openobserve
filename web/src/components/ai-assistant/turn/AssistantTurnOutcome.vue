@@ -294,6 +294,7 @@ export interface AssistantTurnOutcomeProps {
   manualRoute?: QueryRef;
   readonly?: boolean;
   retrySnapshotAvailable: boolean;
+  answerRunning?: boolean;
   /** When the turn ended, for Details. */
   at?: number;
   /** Answer text is visible above, so "Findings so far are kept above." is true; steps render only from WP-08. */
@@ -522,6 +523,7 @@ const props = withDefaults(defineProps<AssistantTurnOutcomeProps>(), {
   steps: 0,
   manualRoute: undefined,
   readonly: false,
+  answerRunning: false,
   at: undefined,
   partial: false,
   cancelUnconfirmed: false,
@@ -710,6 +712,7 @@ const turnLock = useTurnLock(() => props.sid ?? null);
 const disabledReason = computed<I18nText | null>(() => {
   if (turnLock.value && STARTS_TURN.has(action.value ?? "none"))
     return t(turnLockKey(turnLock.value));
+  if (action.value === "continue" && props.answerRunning) return t("assistant.composer.running");
   if (!RETRYING.has(action.value ?? "none")) return null;
   if (!props.online) return t("assistant.outcome.retryOffline");
   if (!props.retrySnapshotAvailable) return t("assistant.outcome.noSnapshot");
