@@ -44,11 +44,12 @@ const props = defineProps<{ channels: readonly Channel[] }>();
 
 const { t } = useI18nTyped();
 
-const ORDER: Channel[] = ["email", "slack", "sms", "voice", "webhook"];
+const ORDER: Channel[] = ["email", "push", "slack", "sms", "voice", "webhook"];
 
 /// A closed map: an unknown channel must fail to compile, not render a missing glyph.
 const CHANNEL_ICON: Record<Channel, IconName> = {
   email: "mail",
+  push: "notifications-active",
   slack: "forum",
   sms: "chat",
   voice: "smartphone",
@@ -62,6 +63,8 @@ function channelLabel(channel: Channel): I18nText {
   switch (channel) {
     case "email":
       return t("oncall.channel_email");
+    case "push":
+      return t("oncall.channel_push");
     case "slack":
       return t("oncall.channel_slack");
     case "sms":

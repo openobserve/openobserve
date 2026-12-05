@@ -2413,6 +2413,19 @@ mod tests {
         assert!(!e.is_delivery_of(1, 0, "ana@o2.ai", Channel::Email));
     }
 
+    #[test]
+    fn test_a_stored_id_5_reads_as_push() {
+        let mut m = event_model(ResponseEventKind::Delivery);
+        m.recipient = Some("ana@o2.ai".into());
+        m.channel = Some(5);
+        m.delivered = Some(true);
+        assert!(
+            to_event(m)
+                .unwrap()
+                .is_delivery_of(1, 0, "ana@o2.ai", Channel::Push)
+        );
+    }
+
     /// A row written before the ladder could restart belongs to the first
     /// run, not to whichever run is climbing now.
     #[test]
