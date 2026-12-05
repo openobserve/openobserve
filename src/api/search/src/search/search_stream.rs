@@ -28,8 +28,8 @@ use axum::{http::StatusCode, response::IntoResponse};
 use config::{
     get_config,
     meta::{
-        search::{SearchEventType, StreamResponses, ValuesEventContext},
-        sql::{OrderBy, resolve_stream_names},
+        search::{Request, SearchEventType, StreamResponses, ValuesEventContext},
+        sql::OrderBy,
         stream::StreamType,
     },
     utils::json,
@@ -52,18 +52,30 @@ use crate::{
     common::{
         meta::http::HttpResponse as MetaHttpResponse,
         utils::http::{
-            get_clear_cache_from_request, get_client_search_type,
             get_fallback_order_by_col_from_request, get_is_multi_stream_search_from_request,
-            get_is_ui_histogram_from_request, get_or_create_trace_id,
-            get_search_event_context_from_request, get_stream_type_from_request,
+            get_is_ui_histogram_from_request, get_or_create_trace_id, get_stream_type_from_request,
             get_use_cache_from_request,
         },
     },
     search::{
-        build_search_request_per_field, error_utils::map_error_to_http_response,
+        build_search_request_per_field,
+        error_utils::map_error_to_http_response,
+        preamble::{self, Refusal},
         utils::SearchStreamGuard,
     },
 };
+
+/// A `_search_stream` request that passed parsing and authorization, ready to run.
+struct StreamSearch {
+    req: Request,
+    stream_type: StreamType,
+    stream_names: Vec<String>,
+    is_ui_histogram: bool,
+    is_multi_stream_search: bool,
+    req_order_by: OrderBy,
+    converted_histogram_query: Option<String>,
+    histogram_breakdown_field: Option<String>,
+}
 
 /// Search HTTP2 streaming endpoint
 
@@ -124,410 +136,39 @@ pub async fn search_http2_stream(
     #[cfg(feature = "enterprise")]
     let body_bytes = String::from_utf8_lossy(&body).to_string();
 
-    let stream_type = get_stream_type_from_request(&query).unwrap_or_default();
-    let is_ui_histogram = get_is_ui_histogram_from_request(&query);
-    let is_multi_stream_search = get_is_multi_stream_search_from_request(&query);
-
-    // Parse the search request
-    let mut req: config::meta::search::Request = match json::from_slice(&body) {
+    let StreamSearch {
+        req,
+        stream_type,
+        stream_names,
+        is_ui_histogram,
+        is_multi_stream_search,
+        req_order_by,
+        converted_histogram_query,
+        histogram_breakdown_field,
+    } = match prepare_stream_search(&org_id, &user_id, &trace_id, &query, &body).await {
         Ok(v) => v,
-        Err(e) => {
+        Err(refusal) => {
             #[cfg(feature = "enterprise")]
-            let error_message = e.to_string();
-
-            let http_response = map_error_to_http_response(&(e.into()), Some(trace_id.clone()));
-
-            // Add audit before closing
-            #[cfg(feature = "enterprise")]
-            {
-                report_to_audit(
-                    user_id,
-                    org_id.clone(),
-                    trace_id,
-                    http_response.status().into(),
-                    Some(error_message),
-                    "POST".to_string(),
-                    format!("/api/{}/_search_stream", org_id),
-                    query
-                        .iter()
-                        .map(|(k, v)| format!("{}={}", k, v))
-                        .collect::<Vec<_>>()
-                        .join("&"),
-                    body_bytes,
-                )
-                .await;
-            }
-            return http_response;
-        }
-    };
-
-    if let Err(e) = req.decode() {
-        #[cfg(feature = "enterprise")]
-        let error_message = e.to_string();
-
-        let http_response = map_error_to_http_response(&(e.into()), Some(trace_id.clone()));
-
-        // Add audit before closing
-        #[cfg(feature = "enterprise")]
-        {
             report_to_audit(
                 user_id,
                 org_id.clone(),
                 trace_id,
-                http_response.status().into(),
-                Some(error_message),
+                refusal.response.status().into(),
+                Some(refusal.reason),
                 "POST".to_string(),
-                format!("/api/{}/streams", org_id),
+                format!("/api/{org_id}/_search_stream"),
                 query
                     .iter()
-                    .map(|(k, v)| format!("{}={}", k, v))
+                    .map(|(k, v)| format!("{k}={v}"))
                     .collect::<Vec<_>>()
                     .join("&"),
                 body_bytes,
             )
             .await;
-        }
-        return http_response;
-    }
-
-    // get stream name
-    let stream_names = match resolve_stream_names(&req.query.sql) {
-        Ok(v) => v.clone(),
-        Err(e) => {
-            #[cfg(feature = "enterprise")]
-            let error_message = e.to_string();
-
-            let http_response = map_error_to_http_response(&(e.into()), Some(trace_id.clone()));
-
-            // Add audit before closing
-            #[cfg(feature = "enterprise")]
-            {
-                report_to_audit(
-                    user_id,
-                    org_id.clone(),
-                    trace_id,
-                    http_response.status().into(),
-                    Some(error_message),
-                    "POST".to_string(),
-                    format!("/api/{}/_search_stream", org_id),
-                    query
-                        .iter()
-                        .map(|(k, v)| format!("{}={}", k, v))
-                        .collect::<Vec<_>>()
-                        .join("&"),
-                    body_bytes,
-                )
-                .await;
-            }
-            return http_response;
+            return refusal.response;
         }
     };
-    #[cfg(feature = "enterprise")]
-    if let Some(refused) = super::search_license_refusal(&org_id, &req.query.sql, stream_type) {
-        return refused;
-    }
-
-    let mut sql = match get_sql(&req.query, &org_id, stream_type, req.search_type).await {
-        Ok(sql) => sql,
-        Err(e) => {
-            log::error!("[trace_id: {trace_id}] Error getting histogram interval: {e:?}");
-
-            #[cfg(feature = "enterprise")]
-            let error_message = e.to_string();
-
-            let http_response = map_error_to_http_response(&e, Some(trace_id.clone()));
-
-            // Add audit before closing
-            #[cfg(feature = "enterprise")]
-            {
-                report_to_audit(
-                    user_id,
-                    org_id.clone(),
-                    trace_id,
-                    http_response.status().into(),
-                    Some(error_message),
-                    "POST".to_string(),
-                    format!("/api/{}/_search_stream", org_id),
-                    query
-                        .iter()
-                        .map(|(k, v)| format!("{}={}", k, v))
-                        .collect::<Vec<_>>()
-                        .join("&"),
-                    body_bytes,
-                )
-                .await;
-            }
-            return http_response;
-        }
-    };
-    // Update histogram interval -- initial interval assignment
-    // Need to calculate the histogram interval before converting the query to a histogram query
-    // when `is_ui_histogram` is true. This is because if a query is already a histogram query
-    // with interval, for http2 streaming at the point of converting the query to a
-    // histogram query the interval will be generated again and not honor the original interval
-    // mentioned in the query.
-    if let Some(interval) = sql.histogram_interval {
-        req.query.histogram_interval = interval;
-    }
-
-    // Convert the original query to a histogram query
-    let mut converted_histogram_query: Option<String> = None;
-    let mut histogram_breakdown_field: Option<String> = None;
-    if is_ui_histogram {
-        histogram_breakdown_field = if !is_multi_stream_search {
-            if let Some(stream_name) = stream_names.first() {
-                search::sql::histogram::resolve_histogram_breakdown_field(
-                    &org_id,
-                    stream_name,
-                    stream_type,
-                )
-                .await
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        // Convert the original query to a histogram query
-        match search::sql::histogram::convert_to_histogram_query(
-            &req.query.sql,
-            &stream_names,
-            is_multi_stream_search,
-            histogram_breakdown_field.as_deref(),
-        ) {
-            Ok(histogram_query) => {
-                req.query.sql = histogram_query;
-                converted_histogram_query = Some(req.query.sql.clone());
-                // Recalculate histogram interval
-                // The sql object needs to be updated as well
-                // Since the original query is now converted to a histogram query
-                // and the histogram interval needs to be recalculated
-                // and order by would be also be modified
-                sql = match get_sql(&req.query, &org_id, stream_type, req.search_type).await {
-                    Ok(v) => v,
-                    Err(e) => {
-                        log::error!("[trace_id: {trace_id}] Error parsing sql: {e:?}");
-
-                        #[cfg(feature = "enterprise")]
-                        let error_message = e.to_string();
-
-                        let http_response = map_error_to_http_response(&e, Some(trace_id.clone()));
-
-                        // Add audit before closing
-                        #[cfg(feature = "enterprise")]
-                        {
-                            report_to_audit(
-                                user_id,
-                                org_id.clone(),
-                                trace_id,
-                                http_response.status().into(),
-                                Some(error_message),
-                                "POST".to_string(),
-                                format!("/api/{}/_search_stream", org_id),
-                                query
-                                    .iter()
-                                    .map(|(k, v)| format!("{}={}", k, v))
-                                    .collect::<Vec<_>>()
-                                    .join("&"),
-                                body_bytes,
-                            )
-                            .await;
-                        }
-                        return http_response;
-                    }
-                };
-                // Update histogram interval -- second occurrence of histogram interval
-                if let Some(interval) = sql.histogram_interval {
-                    req.query.histogram_interval = interval;
-                }
-            }
-            Err(e) => {
-                return map_error_to_http_response(&(e), Some(trace_id));
-            }
-        }
-    }
-
-    req.clear_cache = get_clear_cache_from_request(&query);
-
-    #[cfg(feature = "enterprise")]
-    if req.clear_cache
-        && !super::can_clear_cache(&org_id, &user_id, stream_type, &stream_names).await
-    {
-        // Add audit before closing
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            403,
-            Some("Unauthorized to clear cache - requires stream edit permission".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_search_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes,
-        )
-        .await;
-        return MetaHttpResponse::forbidden("Unauthorized Access");
-    }
-
-    // Set use_cache from query params
-    req.use_cache = get_use_cache_from_request(&query) && !req.clear_cache;
-
-    // Set search type from the body, else the URL
-    req.search_type = match get_client_search_type(req.search_type, &query) {
-        Ok(v) => v,
-        Err(e) => {
-            #[cfg(feature = "enterprise")]
-            let error_message = e.to_string();
-
-            let http_response = map_error_to_http_response(&(e.into()), Some(trace_id.clone()));
-
-            // Add audit before closing
-            #[cfg(feature = "enterprise")]
-            {
-                report_to_audit(
-                    user_id,
-                    org_id.clone(),
-                    trace_id,
-                    http_response.status().into(),
-                    Some(error_message),
-                    "POST".to_string(),
-                    format!("/api/{}/_search_stream", org_id),
-                    query
-                        .iter()
-                        .map(|(k, v)| format!("{}={}", k, v))
-                        .collect::<Vec<_>>()
-                        .join("&"),
-                    body_bytes,
-                )
-                .await;
-            }
-            return http_response;
-        }
-    };
-
     let fallback_order_by_col = get_fallback_order_by_col_from_request(&query);
-
-    // Set search event context if not set
-    if req.search_event_context.is_none() {
-        req.search_event_context = req
-            .search_type
-            .as_ref()
-            .and_then(|event_type| get_search_event_context_from_request(event_type, &query));
-    }
-
-    #[cfg(feature = "enterprise")]
-    // Check permissions for each stream
-    let permission_resource_type = stream_resource_type(req.search_type);
-
-    #[cfg(not(feature = "enterprise"))]
-    if let Some(res) = crate::search::digest_query_refusal(&req.query.sql, stream_type, &trace_id) {
-        return res;
-    }
-
-    #[cfg(feature = "enterprise")]
-    if let Some(res) = crate::search::check_sql_stream_permissions(
-        &req.query.sql,
-        &org_id,
-        &user_id,
-        stream_type,
-        permission_resource_type,
-        &trace_id,
-    )
-    .await
-        && !crate::search::security_scope_admits(
-            &req.query.sql,
-            &org_id,
-            &user_id,
-            stream_type,
-            permission_resource_type,
-            &query,
-        )
-        .await
-    {
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            res.status().into(),
-            Some("Unauthorized Access".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_search_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes,
-        )
-        .await;
-        return res;
-    }
-
-    #[cfg(feature = "enterprise")]
-    if let Some(res) = check_cipher_key_permissions(&org_id, &user_id, &req.query.sql).await {
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            res.status().into(),
-            Some("Unauthorized Access to key".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_search_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes,
-        )
-        .await;
-        return res;
-    }
-
-    #[cfg(feature = "enterprise")]
-    if let Some(res) = crate::search::check_query_fn_permissions(
-        &org_id,
-        &user_id,
-        req.query.query_fn.as_deref().as_slice(),
-    )
-    .await
-    {
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            res.status().into(),
-            Some("Unauthorized Access".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_search_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes,
-        )
-        .await;
-        return res;
-    }
-
-    // 0 means size 0 with no positive SQL LIMIT, so use the default; negative stays unlimited.
-    match sql.limit {
-        0 => req.query.size = cfg.limit.query_default_limit,
-        n if n > 0 => req.query.size = n,
-        _ => {}
-    }
-
-    let req_order_by = sql.order_by.first().map(|v| v.1).unwrap_or_default();
-
-    if req.search_type.is_none() {
-        req.search_type = Some(SearchEventType::Other);
-    }
 
     // Create a channel for streaming results
     let (tx, rx) = mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
@@ -1042,6 +683,96 @@ pub async fn values_http2_stream(
 }
 
 // Helper function to get histogram interval from sql query
+/// Parses, prepares and authorizes a `_search_stream` body; a refusal says why for the audit.
+#[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+async fn prepare_stream_search(
+    org_id: &str,
+    user_id: &str,
+    trace_id: &str,
+    query: &HashMap<String, String>,
+    body: &[u8],
+) -> Result<StreamSearch, Refusal> {
+    let stream_type = get_stream_type_from_request(query).unwrap_or_default();
+    let is_ui_histogram = get_is_ui_histogram_from_request(query);
+    let is_multi_stream_search = get_is_multi_stream_search_from_request(query);
+    let mut req: Request =
+        json::from_slice(body).map_err(|e| Refusal::error(e.into(), trace_id))?;
+    // The SQL is planned with the body's search type only, before the URL fills it in.
+    let body_search_type = req.search_type;
+    let stream_names = preamble::prepare(org_id, trace_id, query, stream_type, &mut req)?;
+    let sql_refusal = |e: infra::errors::Error| {
+        log::error!("[trace_id: {trace_id}] Error parsing sql: {e:?}");
+        Refusal::error(e, trace_id)
+    };
+
+    // Read an interval the query already names before the UI conversion generates a new one.
+    let mut sql = get_sql(&req.query, org_id, stream_type, body_search_type)
+        .await
+        .map_err(sql_refusal)?;
+    if let Some(interval) = sql.histogram_interval {
+        req.query.histogram_interval = interval;
+    }
+    let mut converted_histogram_query = None;
+    let mut histogram_breakdown_field = None;
+    if is_ui_histogram {
+        let (converted, breakdown_field) = preamble::convert_ui_histogram(
+            org_id,
+            stream_type,
+            &stream_names,
+            is_multi_stream_search,
+            &mut req,
+        )
+        .await
+        .map_err(|e| Refusal::error(e, trace_id))?;
+        converted_histogram_query = Some(converted);
+        histogram_breakdown_field = breakdown_field;
+        sql = get_sql(&req.query, org_id, stream_type, body_search_type)
+            .await
+            .map_err(sql_refusal)?;
+        if let Some(interval) = sql.histogram_interval {
+            req.query.histogram_interval = interval;
+        }
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    if let Some(res) = crate::search::digest_query_refusal(&req.query.sql, stream_type, trace_id) {
+        return Err(Refusal::refused(res, "Unauthorized Access"));
+    }
+    #[cfg(feature = "enterprise")]
+    preamble::authorize(
+        org_id,
+        user_id,
+        trace_id,
+        query,
+        stream_type,
+        &stream_names,
+        stream_resource_type(req.search_type),
+        &req,
+    )
+    .await?;
+
+    // 0 means size 0 with no positive SQL LIMIT, so use the default; negative stays unlimited.
+    match sql.limit {
+        0 => req.query.size = get_config().limit.query_default_limit,
+        n if n > 0 => req.query.size = n,
+        _ => {}
+    }
+    let req_order_by = sql.order_by.first().map(|v| v.1).unwrap_or_default();
+    if req.search_type.is_none() {
+        req.search_type = Some(SearchEventType::Other);
+    }
+    Ok(StreamSearch {
+        req,
+        stream_type,
+        stream_names,
+        is_ui_histogram,
+        is_multi_stream_search,
+        req_order_by,
+        converted_histogram_query,
+        histogram_breakdown_field,
+    })
+}
+
 async fn get_sql(
     query: &config::meta::search::Query,
     org_id: &str,

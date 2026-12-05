@@ -74,6 +74,7 @@ pub(crate) mod around;
 pub mod error_utils;
 pub mod multi_streams;
 pub mod patterns;
+pub(crate) mod preamble;
 pub mod query_functions;
 #[cfg(feature = "enterprise")]
 pub mod query_manager;
@@ -208,71 +209,30 @@ pub async fn search(
 
     let dashboard_info = get_dashboard_info_from_request(&url_query);
 
-    if let Err(e) = req.decode() {
-        return MetaHttpResponse::bad_request(e);
-    }
+    let stream_names =
+        match preamble::prepare(&org_id, &trace_id, &url_query, stream_type, &mut req) {
+            Ok(v) => v,
+            Err(refusal) => return refusal.response,
+        };
 
-    req.clear_cache = get_clear_cache_from_request(&url_query);
-    req.use_cache = get_use_cache_from_request(&url_query) && !req.clear_cache;
-
-    // get stream name
-    let stream_names = match resolve_stream_names(&req.query.sql) {
-        Ok(v) => v.clone(),
-        Err(e) => {
-            return map_error_to_http_response(&(e.into()), Some(trace_id));
-        }
-    };
-    #[cfg(feature = "enterprise")]
-    if let Some(refused) = search_license_refusal(&org_id, &req.query.sql, stream_type) {
-        return refused;
-    }
-
-    // Handle histogram data for UI
     let mut converted_histogram_query: Option<String> = None;
     let mut histogram_breakdown_field: Option<String> = None;
     if is_ui_histogram {
-        histogram_breakdown_field = if !is_multi_stream_search {
-            if let Some(stream_name) = stream_names.first() {
-                search::sql::histogram::resolve_histogram_breakdown_field(
-                    &org_id,
-                    stream_name,
-                    stream_type,
-                )
-                .await
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        // Convert the original query to a histogram query
-        match search::sql::histogram::convert_to_histogram_query(
-            &req.query.sql,
+        match preamble::convert_ui_histogram(
+            &org_id,
+            stream_type,
             &stream_names,
             is_multi_stream_search,
-            histogram_breakdown_field.as_deref(),
-        ) {
-            Ok(histogram_query) => {
-                req.query.sql = histogram_query;
-                converted_histogram_query = Some(req.query.sql.clone());
+            &mut req,
+        )
+        .await
+        {
+            Ok((query, field)) => {
+                converted_histogram_query = Some(query);
+                histogram_breakdown_field = field;
             }
-            Err(e) => {
-                return map_error_to_http_response(&(e), Some(trace_id));
-            }
+            Err(e) => return map_error_to_http_response(&e, Some(trace_id)),
         }
-    }
-
-    // set search event type
-    req.search_type = match get_client_search_type(req.search_type, &url_query) {
-        Ok(v) => v,
-        Err(e) => return MetaHttpResponse::bad_request(e),
-    };
-    if req.search_event_context.is_none() {
-        req.search_event_context = req
-            .search_type
-            .as_ref()
-            .and_then(|event_type| get_search_event_context_from_request(event_type, &url_query));
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -281,38 +241,19 @@ pub async fn search(
     }
 
     #[cfg(feature = "enterprise")]
-    if let Some(res) = check_sql_stream_permissions(
-        &req.query.sql,
+    if let Err(refusal) = preamble::authorize(
         &org_id,
         user_id,
-        stream_type,
-        StreamPermissionResourceType::Search,
         &trace_id,
+        &url_query,
+        stream_type,
+        &stream_names,
+        StreamPermissionResourceType::Search,
+        &req,
     )
     .await
-        && !security_scope_admits(
-            &req.query.sql,
-            &org_id,
-            user_id,
-            stream_type,
-            StreamPermissionResourceType::Search,
-            &url_query,
-        )
-        .await
     {
-        return res;
-    }
-
-    #[cfg(feature = "enterprise")]
-    if let Some(res) =
-        check_query_fn_permissions(&org_id, user_id, req.query.query_fn.as_deref().as_slice()).await
-    {
-        return res;
-    }
-
-    #[cfg(feature = "enterprise")]
-    if req.clear_cache && !can_clear_cache(&org_id, user_id, stream_type, &stream_names).await {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+        return refusal.response;
     }
 
     // get stream settings
@@ -345,11 +286,6 @@ pub async fn search(
         {
             return map_error_to_http_response(&e, Some(trace_id));
         }
-    }
-
-    #[cfg(feature = "enterprise")]
-    if let Some(res) = check_cipher_key_permissions(&org_id, user_id, &req.query.sql).await {
-        return res;
     }
 
     // run search with cache; `agent_options.mode = partition` instead drives
@@ -2270,7 +2206,7 @@ mod tests {
             (
                 "search_stream.rs",
                 include_str!("search_stream.rs"),
-                "pub async fn search_http2_stream(",
+                "async fn prepare_stream_search(",
             ),
             (
                 "search_stream.rs",
@@ -2342,7 +2278,7 @@ mod tests {
             (
                 "search_stream.rs",
                 include_str!("search_stream.rs"),
-                "pub async fn search_http2_stream(",
+                "async fn prepare_stream_search(",
             ),
             (
                 "search_job.rs",
@@ -2370,6 +2306,11 @@ mod tests {
                 "pub async fn _search_partition_multi(",
             ),
             (
+                "preamble.rs",
+                include_str!("preamble.rs"),
+                "pub(crate) async fn authorize(",
+            ),
+            (
                 "multi_streams.rs",
                 include_str!("multi_streams.rs"),
                 "pub async fn search_multi_stream(",
@@ -2382,7 +2323,8 @@ mod tests {
             let body = &text[start..];
             let body = &body[..body.find("\n}\n").expect("handler end")];
             assert!(
-                body.contains("check_sql_stream_permissions("),
+                body.contains("check_sql_stream_permissions(")
+                    || body.contains("preamble::authorize("),
                 "{file}: {signature} must authorize each stream under the type its SQL names"
             );
         }
@@ -2409,7 +2351,7 @@ mod tests {
             (
                 "search_stream.rs",
                 include_str!("search_stream.rs"),
-                "pub async fn search_http2_stream(",
+                "async fn prepare_stream_search(",
             ),
             (
                 "search_stream.rs",
@@ -2447,6 +2389,11 @@ mod tests {
                 "pub async fn around_multi(",
             ),
             (
+                "preamble.rs",
+                include_str!("preamble.rs"),
+                "pub(crate) async fn authorize(",
+            ),
+            (
                 "multi_streams.rs",
                 include_str!("multi_streams.rs"),
                 "pub async fn search_multi_stream(",
@@ -2459,7 +2406,8 @@ mod tests {
             let body = &text[start..];
             let body = &body[..body.find("\n}\n").expect("handler end")];
             assert!(
-                body.contains("check_query_fn_permissions("),
+                body.contains("check_query_fn_permissions(")
+                    || body.contains("preamble::authorize("),
                 "{file}: {signature} must check the enrichment tables its query_fn reads"
             );
         }
@@ -2805,13 +2753,22 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[test]
     fn test_security_scope_checks_other_streams_with_the_callers_resource_type() {
-        let stream = include_str!("search_stream.rs");
-        let call = &stream[stream
+        let preamble = include_str!("preamble.rs");
+        let call = &preamble[preamble
             .find("security_scope_admits(")
-            .expect("search_stream admits Security sources")..];
+            .expect("authorize admits Security sources")..];
         let call = &call[..call.find(".await").expect("call end")];
         assert!(
-            call.contains("permission_resource_type"),
+            call.contains("resource"),
+            "security scope must check with the caller's resource type"
+        );
+        let stream = include_str!("search_stream.rs");
+        let call = &stream[stream
+            .find("preamble::authorize(")
+            .expect("search_stream authorizes")..];
+        let call = &call[..call.find(".await").expect("call end")];
+        assert!(
+            call.contains("stream_resource_type(req.search_type)"),
             "an Insights search must not fall back to the Search permission"
         );
     }

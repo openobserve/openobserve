@@ -24,14 +24,13 @@ use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
 use {
     o2_enterprise::enterprise::common::config::get_config as get_o2_config,
-    openobserve_core::authz::{StreamPermissionResourceType, check_cipher_key_permissions},
     search_service::patterns,
 };
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(feature = "enterprise")]
-use crate::{
-    common::utils::http::client_search_type, search::error_utils::map_error_to_http_response,
+use crate::search::{
+    error_utils::map_error_to_http_response, preamble, utils::StreamPermissionResourceType,
 };
 
 /// Extract patterns from search results
@@ -102,51 +101,31 @@ pub async fn extract_patterns(
         {
             return MetaHttpResponse::bad_request(msg);
         }
-        if let Some(Err(e)) = req.search_type.map(client_search_type) {
-            return MetaHttpResponse::bad_request(e);
-        }
-
-        // Extract stream names from SQL query (just like _search_stream does)
-        let stream_names = match config::meta::sql::resolve_stream_names(&req.query.sql) {
-            Ok(names) => names,
-            Err(e) => {
-                log::error!(
-                    "[PATTERNS trace_id {trace_id}] Failed to resolve stream names from SQL: {e}"
-                );
-                return MetaHttpResponse::bad_request(format!("Invalid SQL query: {e}"));
-            }
-        };
-
-        log::info!(
-            "[PATTERNS trace_id {trace_id}] Resolved stream names from SQL: {stream_names:?}",
-        );
-
-        if let Some(res) = crate::search::check_sql_stream_permissions(
-            &req.query.sql,
+        // The URL carries no search options here, so only the body's are applied.
+        let url_query = hashbrown::HashMap::new();
+        let stream_type = config::meta::stream::StreamType::Logs;
+        let stream_names =
+            match preamble::prepare(&org_id, &trace_id, &url_query, stream_type, &mut req) {
+                Ok(names) => names,
+                Err(refusal) => return refusal.response,
+            };
+        if let Err(refusal) = preamble::authorize(
             &org_id,
             &user_id,
-            config::meta::stream::StreamType::Logs,
-            StreamPermissionResourceType::PatternExtract,
             &trace_id,
+            &url_query,
+            stream_type,
+            &stream_names,
+            StreamPermissionResourceType::PatternExtract,
+            &req,
         )
         .await
         {
             log::warn!(
-                "[PATTERNS trace_id {trace_id}] Unauthorized access attempt by user {user_id} for streams {stream_names:?}"
+                "[PATTERNS trace_id {trace_id}] Refused user {user_id} for streams {stream_names:?}: {}",
+                refusal.reason
             );
-            return res;
-        }
-        if let Some(res) = check_cipher_key_permissions(&org_id, &user_id, &req.query.sql).await {
-            return res;
-        }
-        if let Some(res) = crate::search::check_query_fn_permissions(
-            &org_id,
-            &user_id,
-            req.query.query_fn.as_deref().as_slice(),
-        )
-        .await
-        {
-            return res;
+            return refusal.response;
         }
 
         // Bounds the sample the miner clusters; per-pattern sparklines come from their own exact
