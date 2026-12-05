@@ -369,6 +369,8 @@ export interface ApprovalTarget {
   type: string;
   id?: string;
   name: string;
+  sourceFolder?: { id: string; name?: string };
+  destinationFolder?: { id: string; name?: string };
   /** In-app route. */
   link?: string;
   /** A multi-target card's own change for this target, redacted and bounded. */
@@ -486,6 +488,7 @@ export interface ApprovalOutcome {
   by?: string;
   /** Why a decision came to nothing, in the server's words from `detail`. */
   reason?: string;
+  skipCode?: ApprovalSkipCode;
   /** The server refused or failed to store the grant an approve asked for. */
   grant?: { stored: false; reason?: string };
 }
@@ -842,8 +845,9 @@ export type AssistantHint =
       sid: string;
       callId?: string;
       approved: boolean;
-      /** How an approve ended when it did not fully succeed; absent from older tabs. */
-      outcome?: "partial" | "failed" | "skipped";
+      /** How an approve ended; absent from decision-only hints. */
+      outcome?: "approved" | "partial" | "failed" | "skipped";
+      items?: { key: string; status: ApprovalResultItem["status"] }[];
       detail?: string;
       at: number;
     }

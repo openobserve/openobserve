@@ -54,9 +54,7 @@ describe("AssistantPolicyNotice", () => {
     });
     const notice = wrapper.get('[data-test="assistant-permission-denied"]');
     expect(notice.text()).toContain("Blocked by policy: o2_UpdateAlert. Writes are off.");
-    expect(notice.text()).toContain(
-      `An admin can allow it in Settings › ${brandNames.autobot} › Permissions.`,
-    );
+    expect(notice.text()).toContain("An admin can allow it.");
     expect(track).toHaveBeenCalledWith("ai_policy_notice", { kind: "permission_denied" });
   });
 

@@ -17739,7 +17739,8 @@
       "sectionDesc": "Просматривайте, кто и как входит через SSO, отзывайте способы входа у ушедших пользователей и исправляйте неудачные входы.",
       "droppedAttempts": "Старая попытка не показана: {count} (лимит {limit}) | Старых попыток не показано: {count} (лимит {limit})",
       "verifiedByDns": "Подтверждено DNS-записью"
-    }
+    },
+    "autobotDesc": "Разрешения, общий доступ к чатам и то, что видит модель"
   },
   "reports": {
     "history": {
@@ -19020,7 +19021,7 @@
     "header": "Наборы инструментов ИИ",
     "name": "Имя",
     "nameRequired": "Имя обязательно",
-    "nameInvalid": "Используйте строчные буквы, цифры и одиночные дефисы, не в начале и не в конце (например, datadog-prod)",
+    "nameInvalid": "Используйте строчные буквы, цифры и одиночные дефисы, не в начале и не в конце (например, search-prod)",
     "nameTooLong": "Имя не должно превышать 64 символа",
     "kind": "Тип",
     "kindRequired": "Тип обязателен",
@@ -19152,7 +19153,8 @@
       "automationAudit": "Каждый запуск автоматизации записывает событие аудита {event}.",
       "automationNeedsManage": "Требуются права управления каждым секретом в этом наборе инструментов (отсутствуют: {names}).",
       "headerPicker": "Вставить секрет в заголовок {index}"
-    }
+    },
+    "mcpUrlInvalid": "URL эндпоинта должен быть корректным адресом http:// или https://"
   },
   "cipherKey": {
     "configuration": "Конфигурация",
@@ -24988,6 +24990,7 @@
       "actions": "Действия",
       "llmProviders": "LLM-провайдеры",
       "aiToolsets": "Наборы AI-инструментов",
+      "aiMemory": "Память ИИ",
       "orgManagement": "Управление организацией",
       "userManagement": "Управление пользователями",
       "rumErrors": "RUM — Отслеживание ошибок",
@@ -25109,6 +25112,7 @@
       "actionsRefresh": "Обновить список",
       "llmProvidersRefresh": "Обновить список",
       "aiToolsetsRefresh": "Обновить список",
+      "aiMemoryRefresh": "Обновить список",
       "orgManagementRefresh": "Обновить список",
       "userManagementRefresh": "Обновить список",
       "rumErrorsRefresh": "Обновить список",
@@ -36249,46 +36253,6 @@
       "undone": "Отменено · {name} восстановлено",
       "you": "вы"
     },
-    "activity": {
-      "actor": "Фильтр по человеку",
-      "approved": "Одобрено",
-      "approvedBy": "Одобрено: {user}",
-      "columns": {
-        "action": "Действие",
-        "actions": "Действия",
-        "actor": "От имени",
-        "approval": "Одобрено",
-        "result": "Результат",
-        "target": "Объект",
-        "when": "Когда"
-      },
-      "done": "Выполнено",
-      "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "Расширьте диапазон времени или очистите фильтры, чтобы увидеть более старые действия.",
-      "failed": "Ошибка: {cause}",
-      "failedPlain": "Ошибка",
-      "loadFailed": "Не удалось загрузить активность.",
-      "next": "Далее",
-      "noApproval": "Одобрение не требуется",
-      "openAudit": "Открыть поток аудита в логах",
-      "openChat": "Открыть чат",
-      "previous": "Назад",
-      "rangeLabel": "Диапазон времени",
-      "ranges": {
-        "day": "Последние 24 часа",
-        "month": "Последние 30 дней",
-        "week": "Последние 7 дней"
-      },
-      "search": "Поиск по активности",
-      "standing": "Постоянное одобрение",
-      "undo": "Отменить",
-      "undoDone": "Отменено: {action}",
-      "undoMessage": "Отменить \"{action}\" для {target} из сохранённой копии. Уже отправленные уведомления отменить нельзя.",
-      "undoNamed": "Отменить {action}",
-      "undoTitle": "Отменить это действие?",
-      "undoneState": "Отменено",
-      "unsupported": "Для истории активности нужна более новая версия сервера."
-    },
     "announce": {
       "approval": "Ожидает вашего одобрения: {title}.",
       "approvalExpires": "Ожидает вашего одобрения: {title}. Истекает через {duration}.",
@@ -36469,13 +36433,15 @@
         "youAt": "вы · {time}"
       },
       "onDashboard": "На дашборде {name}",
+      "dashboardDestination": "Папка · {to}",
+      "dashboardMoveFolders": "Переместить из {from} в {to}",
       "alwaysFor": "Всегда для {action}",
       "alwaysAllowed": "Всегда разрешено: {action}",
       "revoke": "Отозвать",
       "changedSince": "Изменено с момента запроса",
       "recheckFailed": "Не удалось проверить изменения, поэтому ничего не записано",
       "more": "Другие действия",
-      "revokeFailed": "Не удалось отозвать. Повторите попытку в Настройках.",
+      "revokeFailed": "Не удалось отозвать. Повторите попытку.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "создание {entity}",
@@ -36497,11 +36463,11 @@
         "access": "Здравствуйте! Не могли бы вы предоставить мне доступ к {product} в OpenObserve ({whereToGrant}, Чат) для организации {org}?",
         "consent": "Не могли бы вы включить платное использование ИИ для {org}? Биллинг › Платное использование: {link}",
         "credits": "Не могли бы вы включить платное использование ИИ для {org}? Биллинг › Платное использование: {link}",
-        "enable": "Could you turn {product} on for {org}? Settings › @:{'brand.autobot'} › Access: {link}",
-        "settings": "Could you change the {product} settings for {org} in Settings › @:{'brand.autobot'}?",
+        "enable": "Не могли бы вы включить {product} для {org}?",
         "share_read": "Не могли бы вы предоставить мне доступ к общему использованию чатов ({whereToGrant}, Общий доступ к чатам) в {org}?",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'} in Settings › @:{'brand.autobot'} › Permissions?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}? Settings › @:{'brand.autobot'} › Agents: {link}"
+        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "agent_access": "Не могли бы вы разрешить мне использовать {agent} в {product} для {org}?",
+        "settings": "Не могли бы вы изменить настройки {product} для {org}?"
       },
       "messageLabel": "Сообщение",
       "subject": {
@@ -36509,10 +36475,10 @@
         "consent": "Платное использование ИИ для {org}",
         "credits": "Платное использование ИИ для {org}",
         "enable": "Включить {product} для {org}",
-        "settings": "Настройки {product} для {org}",
         "share_read": "Доступ к общему использованию чатов для {org}",
         "tool_policy": "Разрешения {product} для {org}",
-        "agent_access": "Доступ к {agent} для {org}"
+        "agent_access": "Доступ к {agent} для {org}",
+        "settings": "{product} settings for {org}"
       },
       "title": "Обратиться к администратору",
       "withPrompt": "{message} Мой вопрос начинается с: \"{prompt}\""
@@ -36629,9 +36595,7 @@
       "attachImage": "Фото",
       "plus": "Добавить к сообщению",
       "connectors": {
-        "label": "Коннекторы",
         "on": "{count} вкл.",
-        "heading": "Коннекторы",
         "empty": "В этой организации нет включённых наборов инструментов.",
         "failed": "Не удалось загрузить наборы инструментов.",
         "add": "Добавить набор инструментов",
@@ -37228,7 +37192,7 @@
       },
       "agent_not_permitted": {
         "title": "Ваша роль не позволяет использовать {agent}. Ваше сообщение не отправлено.",
-        "body": "An admin can grant it in Settings › @:{'brand.autobot'} › Agents.",
+        "body": "Администратор может предоставить это.",
         "action": "Спросить администратора"
       },
       "agent_unreachable": {
@@ -37389,10 +37353,9 @@
         "tooltip": "{product} входит в OpenObserve Enterprise и Cloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable. An admin can turn it on in Settings › @:{'brand.autobot'}.",
+        "body": "Прошлые чаты останутся доступными для чтения.",
         "title": "{product} отключён для этой организации"
       },
-      "openAccessSettings": "Открыть настройки доступа",
       "tryAgain": "Повторить",
       "unhealthy": {
         "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
@@ -37403,27 +37366,8 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "always": "Всегда",
-      "browserEmpty": "В этом браузере нет постоянных разрешений.",
-      "columns": {
-        "actions": "Действия",
-        "grantedAt": "Выдано",
-        "grantedBy": "Кем выдано",
-        "scope": "Область",
-        "tool": "Инструмент или операция"
-      },
-      "empty": "Нет сохранённых разрешений",
-      "emptyDescription": "Инструменты, которые вы одобряете через «Всегда для …» в чате, появятся здесь. Удаление, биллинг, IAM и хранение всегда запрашивают подтверждение.",
-      "loadFailed": "Не удалось загрузить постоянные разрешения.",
-      "openChat": "Открыть чат",
       "revoke": "Отозвать",
-      "revokeNamed": "Отозвать разрешение «всегда разрешать» для {tool}",
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time.",
-      "thisChat": "Этот чат",
-      "title": "Постоянные разрешения",
-      "unsupported": "Для разрешений на уровне организации нужна более новая версия сервера.",
-      "yours": "Ваши разрешения",
-      "yoursInBrowser": "Ваши разрешения в этом браузере"
+      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
     },
     "header": {
       "announceFailed": "Не удалось получить ответ: {title}.",
@@ -37687,7 +37631,7 @@
       "parityLine": "Ваш агент получает те же инструменты и разрешения, что и {product}. Инструменты, которые может использовать сам {product}, настраиваются в {link}.",
       "replaceToken": "Замените {token} на токен, созданный выше, или на Base64 от email:token сервисного аккаунта.",
       "skillsHint": "Учит вашего агента выполнять запросы, настраивать оповещения и создавать дашборды в {brand}.",
-      "toolsetsPath": "Settings › @:{'brand.autobot'} › Toolsets"
+      "toolsetsPath": "Settings › @:{'aiToolset.header'}"
     },
     "message": {
       "actionsName": "Действия с сообщением",
@@ -37782,7 +37726,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "Заблокировано политикой: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it in Settings › @:{'brand.autobot'} › Permissions.",
+      "deniedAdmin": "Администратор может разрешить это.",
       "deniedPlain": "Заблокировано политикой: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "Посмотреть, что изменилось",
@@ -37814,184 +37758,49 @@
       "jumpToLatestName": "Перейти к последнему, новых: {count}"
     },
     "settings": {
-      "access": {
-        "builtInAdmin": "Чат, общий доступ, наборы инструментов",
-        "builtInEditor": "Чат, наборы инструментов",
-        "builtInViewer": "Нет доступа",
-        "cancel": "Отмена",
-        "enabled": "@:{'brand.autobot'} enabled for this organization",
-        "enabledLine": "Участники сохраняют свои прошлые чаты.",
-        "grantedPerRole": "Доступ предоставляется по ролям в {whereToGrant}",
-        "noRole": "Вошедшие пользователи без роли (по умолчанию для SSO) не имеют доступа.",
-        "notice": "Элементы управления для организации требуют более новой версии сервера.",
-        "orgSharing": "Участники с правом на общий доступ могут делиться чатами в этой организации",
-        "publicOff": {
-          "confirm": "Отключить публичные ссылки",
-          "message": "{count} существующая ссылка перестанет работать. | {count} существующих ссылок перестанут работать.",
-          "title": "Отключить публичные ссылки?"
-        },
-        "publicSharing": "Разрешить публичные ссылки",
-        "publicSharingDeploymentOff": "Публичные ссылки отключены для этого развёртывания (ZO_PUBLIC_AI_CHAT_ENABLED).",
-        "publicSharingLine": "Параметры публичных ссылок исчезнут из диалога общего доступа.",
-        "rbacOff": "Role-based access is off, so every user can use @:{'brand.autobot'}.",
-        "roles": {
-          "allRoles": "IAM › Роли",
-          "capped": "Показано {shown} из {total} ролей. Все роли смотрите в {link}.",
-          "chat": "Может общаться в чате",
-          "grant": "Предоставить доступ к чату",
-          "grantNamed": "Предоставить доступ к чату для {role}",
-          "loadFailed": "Не удалось загрузить роли.",
-          "noChat": "Нет доступа к чату",
-          "title": "Роли в этой организации",
-          "unknown": "Неизвестно"
-        },
-        "save": "Сохранить",
-        "saved": "@:{'brand.autobot'} settings saved",
-        "sharing": "Общий доступ",
-        "tier": "Уровень разрешений по умолчанию",
-        "tierAct": "Действовать с одобрения",
-        "tierActLine": "Участники одобряют инструменты для каждого чата или всегда. Удаления всегда требуют подтверждения.",
-        "tierNeedsAgent": "Требуется более новая версия агента для применения",
-        "tierPropose": "Предлагать изменения",
-        "tierProposeLine": "Каждое изменение требует одобрения участника.",
-        "tierRead": "Чтение и запросы",
-        "tierReadLine": "Выполняет только запросы. Ничего не меняет.",
-        "tierStored": "Сохранённый уровень: {tier}. Применяется, когда агент сможет его применять.",
-        "offInOrg": "Отключено в этой организации",
-        "onInOrg": "Включено в этой организации",
-        "turnOff": {
-          "confirm": "Отключить",
-          "done": "{product} отключён для {org}",
-          "message": "Отключить {product} для {org}? Выполняющиеся ответы будут остановлены. Участники сохранят историю чатов.",
-          "pending": "Отключится после подтверждения",
-          "title": "Отключить {product}?"
-        },
-        "valueOff": "Выкл.",
-        "valueOn": "Вкл.",
-        "whoCanUse": "Кто может использовать",
-        "you": "Вы: {access}",
-        "youChat": "чат",
-        "youChatShare": "чат, общий доступ",
-        "youNone": "нет доступа",
-        "youUnknown": "пока неизвестно"
-      },
-      "adminOnly": "Только администраторы организации могут изменять эти настройки.",
       "data": {
-        "about": "О передаче данных",
-        "aboutProvider": "Ответы создаются с помощью {provider}.",
-        "aboutRedaction": "Сначала применяются правила скрытия конфиденциальных данных.",
-        "level": "Данные, передаваемые модели",
+        "level": "Что видит модель",
         "levelAggregates": "Схема и агрегаты",
-        "levelAggregatesLine": "Количество, процентили и гистограммы; без отдельных строк.",
         "levelRaw": "Схема, агрегаты и сырые строки",
-        "levelRawLine": "Могут передаваться строки логов, атрибуты спанов и примеры значений.",
+        "levelRawDefault": "Все доступные данные (по умолчанию)",
         "levelSchema": "Только схема",
-        "levelSchemaLine": "Только имена потоков и полей; без значений.",
-        "notice": "Для уровней передачи данных нужны более новые версии сервера и агента."
+        "levelStructureOnly": "Только структура потока",
+        "levelStructureAndSummaries": "Структура и сводки",
+        "title": "Данные, передаваемые модели",
+        "description": "Выберите, какие данные из доступных каждому участнику может видеть модель.",
+        "aboutProvider": "Ответы генерируются {provider}.",
+        "aboutRedaction": "Сначала применяются правила маскирования конфиденциальных данных.",
+        "levelSchemaLine": "Только имена потоков и полей.",
+        "levelAggregatesLine": "Включает счётчики и перцентили.",
+        "levelRawLine": "Включает строки логов и атрибуты спанов.",
+        "notice": "Модель видит отдельные записи, пока агент не будет обновлён для поддержки других вариантов.",
+        "aboutProviderRedaction": "Ответы генерируются {provider}. Сначала применяются правила маскирования конфиденциальных данных."
       },
-      "env": {
-        "help": "Задаётся при развёртывании",
-        "notReported": "Не сообщается этой версией сервера",
-        "setBy": "Задано в {env}"
-      },
-      "forbidden": "У вас нет доступа к этой настройке.",
-      "history": {
-        "browserBody": "Не синхронизируется между устройствами. До 100 чатов на участника; очищается вместе с данными браузера.",
-        "browserTitle": "Сохраняется только в браузере каждого участника",
-        "deleteLine": "Удаление чата удаляет его везде и отзывает его ссылки.",
-        "off": "Выкл.",
-        "on": "Вкл.",
-        "persistence": "История на сервере",
-        "persistenceHelp": "Включите в развёртывании, чтобы хранить чаты на сервере.",
-        "publicLinks": "Публичные ссылки",
-        "publicLinksOff": "выкл.",
-        "publicLinksOn": "вкл., до {days} дня | вкл., до {days} дней",
-        "retention": "Срок хранения",
-        "retentionDays": "{days} день | {days} дней",
-        "retentionForever": "до удаления",
-        "serverTitle": "Сохраняется на сервере"
-      },
-      "leaveName": "the @:{'brand.autobot'} settings of {org}",
       "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "pageTitle": "@:{'brand.autobot'}",
-      "railDesc": "Статус, доступ, данные, история, использование, наборы инструментов, разрешения и активность",
-      "subtitle": "Доступ, данные, инструменты и память",
-      "status": {
-        "agentEnabled": "@:{'brand.autobot'} enabled",
-        "agentHa": "Высокая доступность",
-        "agentUrl": "Адрес агента",
-        "agentVersion": "Версия агента",
-        "approvals": "Changes by @:{'brand.autobot'}",
-        "approvalsNotEnforced": "Отказано: O2_AI_INTERNAL_SECRET не задан, поэтому ни одно одобренное изменение не может быть применено.",
-        "checked": "Проверено",
-        "clientError": "Агент не ответил · последний раз замечен в этом браузере",
-        "configured": "Настроено",
-        "dataShared": "Данные передаются",
-        "healthUnsupported": "Для проверки работоспособности нужна более новая версия сервера.",
-        "lastError": "Последняя ошибка",
-        "lastErrorNone": "нет",
-        "model": "Модель",
-        "notSetUp": "Не настроено",
-        "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
-        "offBody": "Отключено пользователем {actor} {date}. Участники по-прежнему могут открывать свои прошлые чаты.",
-        "offBodyUnknown": "Отключено для этой организации. Участники по-прежнему могут открывать свои прошлые чаты.",
-        "offForOrg": "Отключено для этой организации",
-        "openAccess": "Открыть настройки доступа",
-        "reachable": "Доступен",
-        "unreachable": "Недоступен",
-        "unreachableBody": "Members see @:{'brand.autobot'} as unavailable.",
-        "notEntitled": "Не входит в вашу лицензию",
-        "notEntitledBody": "Your license doesn't include @:{'brand.autobot'}. Contact your account team."
-      },
-      "tabs": {
-        "access": "Доступ",
-        "activity": "Активность",
-        "data": "Данные",
-        "history": "История",
-        "memory": "Память ИИ",
-        "permissions": "Разрешения",
-        "status": "Статус",
-        "toolsets": "Наборы инструментов",
-        "usage": "Использование"
-      },
-      "test": {
-        "button": "Проверить",
-        "failed": "Проверка не пройдена: {cause}",
-        "failedRow": "не пройдено · {cause} · {when}",
-        "lastTest": "Последняя проверка",
-        "passed": "Проверка пройдена за {duration}",
-        "passedRow": "пройдено за {duration} · {when}",
-        "running": "Проверка…",
-        "unknownCause": "причина не указана"
-      },
-      "title": "@:{'brand.autobot'}",
-      "usage": {
-        "allowance": "Лимит кредитов",
-        "answered": "Отвечено",
-        "caps": "Ограничения",
-        "capsLine": "Дополнительные ответы блокируются и не тарифицируются.",
-        "consentLine": "Платное использование не включено. При следующем ответе у участников запросят согласие.",
-        "exhaustedLine": "Участники видят: «ИИ-кредиты для {org} израсходованы».",
-        "failed": "С ошибкой",
-        "longest": "Самый длинный ответ",
-        "managePaid": "Управлять платным использованием",
-        "notMetered": "Это развёртывание не тарифицируется.",
-        "perMember": "Активные ответы на участника",
-        "perNode": "Активные ответы на узел",
-        "perOrg": "Активные ответы на организацию",
-        "period": "Текущий расчётный период",
-        "stopped": "Остановлено",
-        "turns": "Ходы"
-      },
-      "voice": {
-        "browser": "В браузере",
-        "browserHelp": "Большинство браузеров отправляют аудио в речевой сервис своего поставщика.",
-        "help": "Участники могут диктовать и редактировать текст перед отправкой.",
-        "localOnly": "Сохраняется в этом браузере, только для вас.",
-        "off": "Выключено",
-        "offHelp": "В этом браузере никто не может диктовать.",
-        "readOnly": "Для серверного распознавания речи требуется более новая версия сервера.",
-        "title": "Голосовая диктовка"
+      "forbidden": "У вас нет доступа к этим настройкам.",
+      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
+      "saved": "@:{'brand.autobot'} settings saved",
+      "policy": {
+        "title": "Разрешения и общий доступ к чатам",
+        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
+        "tier": "Режим разрешений",
+        "tierRead": "Только чтение",
+        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
+        "tierPropose": "Режим плана",
+        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
+        "tierAct": "Запрашивать подтверждение (по умолчанию)",
+        "tierActLine": "Подтвердить инструмент один раз, для этого чата или для будущих чатов. Удаление всегда требует подтверждения.",
+        "tierNeedsAgent": "Режим по умолчанию действует, пока агент не будет обновлён для поддержки других вариантов.",
+        "orgSharing": "Делиться чатами в этой организации",
+        "orgSharingLine": "Участники с правом общего доступа могут делиться чатами с другими в этой организации.",
+        "publicSharing": "Публичные ссылки на чаты",
+        "publicSharingLine": "Участники с правом общего доступа могут создавать ссылки, открывающие чат без входа в систему.",
+        "publicSharingDeploymentOff": "Публичные ссылки отключены для этого развёртывания.",
+        "publicOff": {
+          "title": "Отключить публичные ссылки?",
+          "message": "{count} существующая ссылка перестанет работать. | {count} существующих ссылок перестанут работать.",
+          "confirm": "Отключить публичные ссылки"
+        }
       }
     },
     "runs": {
@@ -38419,7 +38228,6 @@
         "skill": "Навык"
       },
       "loadFailed": "Не удалось загрузить наборы инструментов.",
-      "notSetUp": "Toolsets take effect once @:{'brand.autobot'} is set up.",
       "search": "Поиск наборов инструментов",
       "secret": {
         "hide": "Скрыть значение",
@@ -38895,10 +38703,6 @@
     "none": "—",
     "noMemories": "Пока нет записей памяти",
     "noMemoriesHint": "Здесь отображается память организации и каждого набора инструментов MCP.",
-    "noAccess": "You can't read these memories",
-    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
-    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
-    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "Здесь отображаются изменения, которые ИИ предлагает для проверки.",
     "noHistory": "Истории пока нет",
     "noHistoryHint": "Здесь отображаются сохранённые и предложенные изменения этой памяти.",
@@ -38918,6 +38722,7 @@
     "sizeLimit": "Ограничение размера (КиБ)",
     "sizeLimitUser": "Ограничение размера на пользователя (КиБ)",
     "sizeInvalid": "Введите размер больше 0",
+    "sizeOutOfRange": "Введите размер от {min} до {max} КиБ",
     "sizeHint": "Использовано {size} из {max}",
     "placeholder": "Пока ничего не сохранено. Напишите заметки, которые ИИ должен читать в каждом чате.",
     "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
@@ -38928,7 +38733,9 @@
       "auto": "ИИ сохраняет изменения сразу, без одобрения.",
       "off": "ИИ не может изменять эту память."
     },
-    "notesHint": "ИИ читает память организации и память каждого набора инструментов в каждом чате, даже если он не использует этот набор инструментов."
+    "notesHint": "ИИ читает память организации и память каждого набора инструментов в каждом чате, даже если он не использует этот набор инструментов.",
+    "about": "О памяти",
+    "authorAgent": "ИИ-агент"
   },
   "aiFactory": {
     "title": "AI Factory",

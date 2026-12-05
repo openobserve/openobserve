@@ -1281,9 +1281,11 @@
     }
   },
   "aiMemory": {
+    "about": "f854f2db198cb318",
     "accept": "89713b9c9c1b8f65",
     "accepted": "4d9e457f096df105",
     "agentWrites": "7d7d94fc560da6ff",
+    "authorAgent": "92c7d7f84c3ecbd9",
     "auto": "0286249762f7c943",
     "changeAdd": "f1f88d93ab0c1b04",
     "changeMore": "ecccea94c62457a7",
@@ -1329,9 +1331,6 @@
       "off": "2e1bc1d39535ce3d",
       "review": "d835fa661c2b2c23"
     },
-    "noAccess": "7707df88c0518065",
-    "noAccessHint": "e490cc33bef084f7",
-    "noAccessPendingHint": "f10fe4bab6c58ea7",
     "noHistory": "94fe92a1ed510a17",
     "noHistoryHint": "671e4bfcf0b277da",
     "noMemories": "4084515733777d0c",
@@ -1372,7 +1371,7 @@
     "sizeInvalid": "1c15b8f4fab7eefa",
     "sizeLimit": "208cd608ba68ab54",
     "sizeLimitUser": "3581743ad3f52cbf",
-    "someHidden": "06e0d353fce5d28e",
+    "sizeOutOfRange": "834bc2147b375400",
     "submitForApproval": "beec6c108c0009ae",
     "subtitle": "0ab0f07380c8a9a2",
     "takeCurrent": "2445bbfe7e9b2fbe",
@@ -3167,9 +3166,10 @@
     "listAllowed": "eabc01f12ec3e7cb",
     "listWrite": "b4575a3467a2133b",
     "mcpUrl": "2578179d177903e1",
+    "mcpUrlInvalid": "62c8b4c6309b18f5",
     "mcpUrlRequired": "8d6beaddecf79579",
     "name": "dcd1d5223f73b3a9",
-    "nameInvalid": "a628c9159ea827ba",
+    "nameInvalid": "237c9e56a47ef9d6",
     "nameRequired": "604fd1b2e29c688a",
     "nameTooLong": "71d679a3527b8bd4",
     "noToolsMatch": "cfce9f7994f6f1c7",
@@ -7770,46 +7770,6 @@
       "undone": "927a2c0234683a5e",
       "you": "bb0347a468d97e98"
     },
-    "activity": {
-      "actor": "f430bb9896ec4654",
-      "approved": "87b42e40c2a290e0",
-      "approvedBy": "56894ac0917bd77f",
-      "columns": {
-        "action": "64cff1319d2fd2cb",
-        "actions": "ff8059dc6752afdd",
-        "actor": "cdccf734b4e3a497",
-        "approval": "87b42e40c2a290e0",
-        "result": "6e7d50e84f4731ef",
-        "target": "978354db0c00fc78",
-        "when": "cf9c7aa24a26aac4"
-      },
-      "done": "11a6767d5674c7e4",
-      "empty": "2635d68e605f087a",
-      "emptyDescription": "7b4b777b4cc78c29",
-      "failed": "4d9f825aa4844e56",
-      "failedPlain": "031a8f0f659df890",
-      "loadFailed": "c086b33cc4637818",
-      "next": "1ff57a29d7c9d11b",
-      "noApproval": "f4d6c2903c9abafa",
-      "openAudit": "b3515c8d448560fb",
-      "openChat": "0600175af8429c3c",
-      "previous": "a57b08a480b822a0",
-      "rangeLabel": "58acc5109e034622",
-      "ranges": {
-        "day": "5c37cf8f018b4ac5",
-        "month": "f8f03fb441b8b4ae",
-        "week": "0603deca4fcb660f"
-      },
-      "search": "6dfa792fd02a1ca4",
-      "standing": "54e69ce9fb4caa36",
-      "undo": "a8283ade31856f71",
-      "undoDone": "ed1b9f432a83547e",
-      "undoMessage": "f239983a4161d265",
-      "undoNamed": "6d3ca9ddd80e4903",
-      "undoTitle": "13b03795ee47765f",
-      "undoneState": "dcccf568dff915d9",
-      "unsupported": "14cc086b11b775cb"
-    },
     "agent": {
       "announceChosen": "383d4a422e0127f9",
       "clause": "8fd36821f63fca02",
@@ -7903,6 +7863,8 @@
       "cannotUndo": "9876f9b2ba7d4a4f",
       "changedSince": "0b931b5e63282088",
       "currentUnknown": "2325266e36979018",
+      "dashboardDestination": "a7b77b9c5fda2169",
+      "dashboardMoveFolders": "fd6515facf4cc050",
       "deliveryFailed": "9eff7fba4e17bd75",
       "deny": "05a2d7332eb9d8bf",
       "details": "45989de49fb7f66d",
@@ -8021,7 +7983,7 @@
       },
       "retry": "942087cc2d41e013",
       "revoke": "87e6d00bbf53ec5a",
-      "revokeFailed": "0df81163a883fa3e",
+      "revokeFailed": "b1635b642b43d1ea",
       "scope": {
         "chat": "f9389709d4bfaddb",
         "label": "e213c161d5cefa52",
@@ -8047,13 +8009,13 @@
       "includePrompt": "cec358d49dcb079c",
       "message": {
         "access": "8b605ec49010b033",
-        "agent_access": "bc926c2798bb4579",
+        "agent_access": "a55edac5ce7c528d",
         "consent": "3459af2f708335fe",
         "credits": "3459af2f708335fe",
-        "enable": "edf0d2c55842db43",
-        "settings": "25a20d5dcf8de2f9",
+        "enable": "e0a26668244ebc41",
+        "settings": "19d76c811653e044",
         "share_read": "92a55c68f34a710e",
-        "tool_policy": "41a71a2bed0a6700"
+        "tool_policy": "5d41df2826ee62ba"
       },
       "messageLabel": "2f77668a9dfbf8d5",
       "subject": {
@@ -8181,8 +8143,6 @@
         "add": "c43d62f83ab608fc",
         "empty": "a0833c716c4511bf",
         "failed": "3574bc4caa3510c9",
-        "heading": "c3d2e79ebdd046c6",
-        "label": "c3d2e79ebdd046c6",
         "noPermission": "80ec90175ed2b30b",
         "on": "b93544a232653bac",
         "toggleFailed": "4a5cba8620b90118"
@@ -8596,7 +8556,7 @@
       },
       "agent_not_permitted": {
         "action": "b88c04540a7c2a51",
-        "body": "e43f262d7c26ed3a",
+        "body": "d3a076f2f41c8929",
         "title": "3311e8b7871da61a"
       },
       "agent_unavailable": {
@@ -8972,10 +8932,9 @@
         "tooltip": "faacc5844154201b"
       },
       "offForOrg": {
-        "body": "cf48cfa60fa925f4",
+        "body": "82abe6c62691c6de",
         "title": "e68b752f58054986"
       },
-      "openAccessSettings": "63427686ff145447",
       "tryAgain": "942087cc2d41e013",
       "unhealthy": {
         "body": "60cef70d2ed89455",
@@ -8986,27 +8945,8 @@
       "whereToGrant": "543adc33320ce0ae"
     },
     "grants": {
-      "always": "de9f057a471cdb8d",
-      "browserEmpty": "1bed8de17cc46625",
-      "columns": {
-        "actions": "ff8059dc6752afdd",
-        "grantedAt": "62026a42b2390a87",
-        "grantedBy": "b6f1129ef877e9af",
-        "scope": "b073f6c68ef87211",
-        "tool": "51f7e9287f7ee177"
-      },
-      "empty": "119bc2fd7b2aa6df",
-      "emptyDescription": "3807cc581c388ab4",
-      "loadFailed": "f05c58ea034a2c20",
-      "openChat": "0600175af8429c3c",
       "revoke": "87e6d00bbf53ec5a",
-      "revokeNamed": "3d4e7ead18f9e196",
-      "revoked": "4da30daa576e32f7",
-      "thisChat": "60e2924e4dc1d366",
-      "title": "2de7b3d3e6800f9f",
-      "unsupported": "d16251b54c466f50",
-      "yours": "f318cc4354cdbe83",
-      "yoursInBrowser": "084e0acb31fd97ac"
+      "revoked": "4da30daa576e32f7"
     },
     "handoff": {
       "announce": "8ba32238f5cd1083",
@@ -9298,7 +9238,7 @@
       "parityLine": "3e7815d8fb9abeee",
       "replaceToken": "150769508190a8fc",
       "skillsHint": "788d02d9b267167c",
-      "toolsetsPath": "377a29ebb50d16de"
+      "toolsetsPath": "a723ba3982d02816"
     },
     "message": {
       "actionsName": "f532ee1f7288365e",
@@ -9393,7 +9333,7 @@
     "policy": {
       "autoDeclined": "907569e869235bac",
       "denied": "fc862a61f775b85b",
-      "deniedAdmin": "24e0f1783198c3f4",
+      "deniedAdmin": "a221158badf142d4",
       "deniedPlain": "3d7746d54df81fed",
       "unreviewed": "cb8acb4278a83b5f",
       "unreviewedAction": "e26ab4442124c2c9",
@@ -9465,185 +9405,50 @@
       "jumpToLatestName": "55ec2e22a8b0601a"
     },
     "settings": {
-      "access": {
-        "builtInAdmin": "2d3657844f4c2cbb",
-        "builtInEditor": "983310dd248d4c5b",
-        "builtInViewer": "9b1f0823459d06f7",
-        "cancel": "19766ed6ccb2f4a3",
-        "enabled": "05d35ca2917d4c3d",
-        "enabledLine": "807f3488ebcafbd4",
-        "grantedPerRole": "91615664f3557333",
-        "noRole": "2b108d4e5c0d9e26",
-        "notice": "80d7b7e5f6764f5a",
-        "offInOrg": "432292c0a0d9b1aa",
-        "onInOrg": "723e65329593e9a1",
-        "orgSharing": "f876b6b1e6115efe",
+      "data": {
+        "aboutProvider": "4911659602fe54d4",
+        "aboutProviderRedaction": "84490c2f90e8f1f4",
+        "aboutRedaction": "fc7302fb6dfc60b3",
+        "description": "d1da28d42066e5aa",
+        "level": "0ac3977655896fd4",
+        "levelAggregates": "91ad9aa9efdd0964",
+        "levelAggregatesLine": "b0006ec0d8059390",
+        "levelRaw": "8701fc9fa810ddb6",
+        "levelRawDefault": "9f0db033351d3e32",
+        "levelRawLine": "1be6671e863a71d6",
+        "levelSchema": "4a3e2144fec6df90",
+        "levelSchemaLine": "5e4a5559dbf5d3b4",
+        "levelStructureAndSummaries": "797c945c9f016711",
+        "levelStructureOnly": "617d6700d00ce435",
+        "notice": "073c90dc3f40ba8c",
+        "title": "4a9c3fda30c031f5"
+      },
+      "forbidden": "49d9573da778886f",
+      "offInDeployment": "35a5765da510e0fc",
+      "policy": {
+        "description": "1edbd3381af02ece",
+        "orgSharing": "dcb5722dd3899af9",
+        "orgSharingLine": "d0b57517a469e006",
         "publicOff": {
           "confirm": "7166198c4ebb9e82",
           "message": "c40ccf782c2ce4d0",
           "title": "b19c2106e03398c5"
         },
-        "publicSharing": "40f42d72d40153eb",
-        "publicSharingDeploymentOff": "d57ccc95026d91cb",
-        "publicSharingLine": "4eed2d62f9c240c2",
-        "rbacOff": "6aa4bedb8dc65701",
-        "roles": {
-          "allRoles": "4b70c3e1cfe46165",
-          "capped": "a25e2c49ca8e76f8",
-          "chat": "dabc9684c9bf5769",
-          "grant": "00028e9324fb5767",
-          "grantNamed": "bfe396a9cfde12b6",
-          "loadFailed": "9cba3775fd05555d",
-          "noChat": "2739484af0ea7853",
-          "title": "e9e46b9f413dd6fe",
-          "unknown": "b764cdc0eab71374"
-        },
-        "save": "1509f561f2416598",
-        "saved": "1a7359de758ead29",
-        "sharing": "bbedc70e985fe0b6",
-        "tier": "2568f3092473315d",
-        "tierAct": "1b5d71c85e6e8039",
-        "tierActLine": "bc72a929a87b6f0e",
-        "tierNeedsAgent": "55ad920e96ae4f88",
-        "tierPropose": "73eeb50839860856",
-        "tierProposeLine": "02936664fd21064c",
-        "tierRead": "9620b5c8adb7c92b",
-        "tierReadLine": "051aec42ff15dcf0",
-        "tierStored": "e678c7d006cc4010",
-        "turnOff": {
-          "confirm": "06f0e210b27d4d62",
-          "done": "b74b8a116e433836",
-          "message": "ce2613270f1cb697",
-          "pending": "81960b85d1ab19b6",
-          "title": "089f3c3e2e1cede3"
-        },
-        "valueOff": "ca7981b46ecf2c17",
-        "valueOn": "130011756125313c",
-        "whoCanUse": "82d9af69e1a18656",
-        "you": "8c91199f50808cba",
-        "youChat": "31e06f7d89feb99a",
-        "youChatShare": "d43d8f32c3d5cd95",
-        "youNone": "e7a76c84d135f458",
-        "youUnknown": "53454c02bd04b1d5"
+        "publicSharing": "26fa77cc4eb6eca6",
+        "publicSharingDeploymentOff": "981c680016a9f708",
+        "publicSharingLine": "37c970dc83146d8c",
+        "tier": "c7a8e6db5cbb4c71",
+        "tierAct": "f8f12a7734c3671a",
+        "tierActLine": "8eda0a61ec106548",
+        "tierNeedsAgent": "9d49c02db37c3f34",
+        "tierPropose": "3ca7d842d1209b4d",
+        "tierProposeLine": "2c0c407bf7139af6",
+        "tierRead": "72bb90897ab1eadc",
+        "tierReadLine": "52061e392176ee30",
+        "title": "f84c43a7487e8b29"
       },
-      "adminOnly": "acbf11b60ecb373e",
-      "data": {
-        "about": "26b06df1f7fc4a34",
-        "aboutProvider": "4911659602fe54d4",
-        "aboutRedaction": "fc7302fb6dfc60b3",
-        "level": "ee79acae48063a13",
-        "levelAggregates": "91ad9aa9efdd0964",
-        "levelAggregatesLine": "f6d92213ede022fd",
-        "levelRaw": "8701fc9fa810ddb6",
-        "levelRawLine": "04834e91fc6b99a7",
-        "levelSchema": "4a3e2144fec6df90",
-        "levelSchemaLine": "8301587a7b6f19e4",
-        "notice": "f9c2a056e4cbf095"
-      },
-      "env": {
-        "help": "f0937a66ce5a292a",
-        "notReported": "afc6fd11ab85ee67",
-        "setBy": "5577e2156d95afe9"
-      },
-      "forbidden": "89e8985149505817",
-      "history": {
-        "browserBody": "c8be11302845b1c9",
-        "browserTitle": "0cd4029aa26424ed",
-        "deleteLine": "1e83daa5e2e07a26",
-        "off": "ca7981b46ecf2c17",
-        "on": "130011756125313c",
-        "persistence": "edc810d87b5dbdb4",
-        "persistenceHelp": "618f1c2cc1451a2f",
-        "publicLinks": "a95952c8b021cc1f",
-        "publicLinksOff": "b4dc66dde806261b",
-        "publicLinksOn": "e6d910390e7ec977",
-        "retention": "3b1f58d94eacf04f",
-        "retentionDays": "d6a71cc49d9bf906",
-        "retentionForever": "b266614b4fe088a3",
-        "serverTitle": "1771a42b445f4977"
-      },
-      "leaveName": "d3f4a2978400ba25",
-      "offInDeployment": "35a5765da510e0fc",
-      "pageTitle": "5d514a6add88da16",
-      "railDesc": "76c5f8c7aac780be",
-      "status": {
-        "agentEnabled": "6409060d8273b96b",
-        "agentHa": "967175140a198f5a",
-        "agentUrl": "0e3900486741e769",
-        "agentVersion": "4ab6ac4ad9a90a76",
-        "approvals": "b5ae6a2fd15c3d0e",
-        "approvalsNotEnforced": "2eea4125148e6afd",
-        "checked": "0efd92a335901ac9",
-        "clientError": "b01c23fe5b782dec",
-        "configured": "84aebc69a1bf739a",
-        "dataShared": "03a99e3d86b86d37",
-        "healthUnsupported": "57bbd0d60fb7f568",
-        "lastError": "5488d837f5f65d6f",
-        "lastErrorNone": "140bedbf9c3f6d56",
-        "model": "5e2c614c23f02239",
-        "notEntitled": "694943b3db420a2e",
-        "notEntitledBody": "7c584306bc812c34",
-        "notSetUp": "94b768af74236a67",
-        "notSetUpMember": "5b677ef6d2218e4c",
-        "offBody": "3b0d8f1ad7331d1c",
-        "offBodyUnknown": "2225781f41d52c24",
-        "offForOrg": "44d34ba10954de51",
-        "openAccess": "63427686ff145447",
-        "reachable": "f94b5f3d38405630",
-        "unreachable": "abaa46adb4e13ab2",
-        "unreachableBody": "4c0b2936ee9f15a4"
-      },
-      "subtitle": "250a0bfe7e90c640",
-      "tabs": {
-        "access": "ec5ba0abb717da87",
-        "activity": "38da1505ca837328",
-        "data": "cec3a9b89b2e3913",
-        "history": "0e76960093379060",
-        "memory": "b6d8a137cc8f64f4",
-        "permissions": "abccc78cc93c0793",
-        "status": "920e413c7d411b61",
-        "toolsets": "d2d6b120067327d2",
-        "usage": "8d59829c1e15afe1"
-      },
-      "test": {
-        "button": "532eaabd9574880d",
-        "failed": "44d45fdc79066b5b",
-        "failedRow": "58fec49de498b21e",
-        "lastTest": "ad64129f5f507e7f",
-        "passed": "a0cf2439b4f88523",
-        "passedRow": "8652c2f62d64a379",
-        "running": "407b7a04662f2aab",
-        "unknownCause": "bdb1872e7703f79f"
-      },
-      "title": "5d514a6add88da16",
-      "usage": {
-        "allowance": "0784449094d58d00",
-        "answered": "665590354e719bcf",
-        "caps": "bd9b6abb39811686",
-        "capsLine": "8e50d423a94e6ee8",
-        "consentLine": "cf627bf9d198b810",
-        "exhaustedLine": "1fd43a3929adb214",
-        "failed": "031a8f0f659df890",
-        "longest": "2196b8c7720935c2",
-        "managePaid": "59b4407027c70a3a",
-        "notMetered": "d6f1383f84192a2d",
-        "perMember": "7b16ecd9fdaf6724",
-        "perNode": "b4632616f80a2366",
-        "perOrg": "1a1328857220ded0",
-        "period": "0d9bf960784e1278",
-        "stopped": "1a4f630ac1b69fd0",
-        "turns": "53cf0c9bbf40a04a"
-      },
-      "voice": {
-        "browser": "e4048fa67ed9c721",
-        "browserHelp": "9e2d808e3f9e963e",
-        "help": "001c132bc340fa1c",
-        "localOnly": "f6dcfe4f5027a8c1",
-        "off": "ca7981b46ecf2c17",
-        "offHelp": "ea9e544155fd2c27",
-        "readOnly": "7f709b51b6076ff1",
-        "title": "c839574c642c1402"
-      }
+      "saved": "1a7359de758ead29",
+      "unsupported": "4d1d428c390c3f3a"
     },
     "share": {
       "allLinks": "f1051a64536ecdc4",
@@ -10042,7 +9847,6 @@
         "skill": "6df1bb18a59ab97d"
       },
       "loadFailed": "55407a8bff07e052",
-      "notSetUp": "82d96f0874e3fab9",
       "search": "f8f4058412aef120",
       "secret": {
         "hide": "381d9c1845cf1bd4",
@@ -32883,6 +32687,7 @@
     "allUsersBlockedMessage": "8eed6e8fc3423ab1",
     "allowAllUsersFromDomain": "fe38f6a44fe6da62",
     "allowOnlySpecificUsers": "c3a1568d7d27e3ef",
+    "autobotDesc": "d3a83981d31da263",
     "blockAllUsersFromDomain": "5b4b84d5c264ded4",
     "blockSpecificUsers": "098c348f4715113c",
     "blockedEmailPlaceholder": "28a2e2ccf1fb122c",
@@ -33811,6 +33616,7 @@
   "shortcuts": {
     "actions": {
       "actionsRefresh": "3cf8d66227384dc2",
+      "aiMemoryRefresh": "3cf8d66227384dc2",
       "aiToolsetsRefresh": "3cf8d66227384dc2",
       "alertDestinationsAdd": "d0eb0b5fd8a15847",
       "alertDestinationsRefresh": "3cf8d66227384dc2",
@@ -33989,6 +33795,7 @@
     "noResults": "e91144ad355940a4",
     "pages": {
       "actions": "ff8059dc6752afdd",
+      "aiMemory": "b6d8a137cc8f64f4",
       "aiToolsets": "0aa1a5581c350514",
       "alertDestinations": "6633388ee3763f96",
       "alertIncidents": "553157fda7ce1e38",

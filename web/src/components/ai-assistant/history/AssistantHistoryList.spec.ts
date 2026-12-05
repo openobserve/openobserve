@@ -32,6 +32,7 @@ import AssistantHistoryList, {
   INVESTIGATION_AUTO_PAGES,
   VIRTUAL_FROM,
 } from "./AssistantHistoryList.vue";
+import AssistantHistoryRow from "./AssistantHistoryRow.vue";
 import { SEARCH_DEBOUNCE_MS } from "./useChatSearch";
 
 const { fake, exporter, listOrgRcaRuns } = vi.hoisted(() => ({
@@ -96,6 +97,7 @@ async function setup(
     persistence = false,
     historySearch = false,
     patchHistory = (history: any) => history,
+    stubRows = false,
   } = {},
 ) {
   fake.current = fakeAssistant("available", { persistence, canChat, historySearch }, {}, 80, true);
@@ -104,7 +106,10 @@ async function setup(
   const router = fakeRouter();
   const wrapper = mount(AssistantHistoryList, {
     props: { mode: "panel", currentSid: null, container: "sidebar", ...props },
-    global: { plugins: [router, fakeVuex()], stubs: historyStubs },
+    global: {
+      plugins: [router, fakeVuex()],
+      stubs: { ...historyStubs, AssistantHistoryRow: stubRows },
+    },
     attachTo: document.body,
   });
   await flushPromises();
@@ -463,19 +468,19 @@ describe("AssistantHistoryList", () => {
     const many = Array.from({ length: VIRTUAL_FROM + 10 }, (_, i) =>
       record(i + 1, NOW - i * 60_000),
     );
-    const { wrapper } = await setup({}, { seed: many });
+    const { wrapper } = await setup({}, { seed: many, stubRows: true });
     const list = wrapper.get('[data-test="assistant-history-list"]');
     expect(list.attributes("data-virtual")).toBe("");
     expect(list.attributes("role")).toBe("list");
-    expect(wrapper.findAll('[data-test="assistant-history-row"]').length).toBeLessThan(many.length);
+    expect(wrapper.findAllComponents(AssistantHistoryRow).length).toBeLessThan(many.length);
   });
 
   it("keeps the rows a plain list at the threshold", async () => {
     const many = Array.from({ length: VIRTUAL_FROM }, (_, i) => record(i + 1, NOW - i * 60_000));
-    const { wrapper } = await setup({}, { seed: many });
+    const { wrapper } = await setup({}, { seed: many, stubRows: true });
     const list = wrapper.get('[data-test="assistant-history-list"]');
     expect(list.attributes("data-virtual")).toBeUndefined();
-    expect(wrapper.findAll('[data-test="assistant-history-row"]')).toHaveLength(VIRTUAL_FROM);
+    expect(wrapper.findAllComponents(AssistantHistoryRow)).toHaveLength(VIRTUAL_FROM);
   });
 
   it("renders read-only for a role that can list but not chat", async () => {
