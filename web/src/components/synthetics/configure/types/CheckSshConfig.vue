@@ -118,6 +118,7 @@ const timeoutMs = computed({
         required
         :label="t('synthetics.protocolConfig.ssh.privateKey')"
         :placeholder="t('synthetics.protocolConfig.ssh.privateKeyPlaceholder')"
+        data-o2-privacy="hidden"
         data-test="synthetics-check-ssh-secret-input"
       />
     </div>

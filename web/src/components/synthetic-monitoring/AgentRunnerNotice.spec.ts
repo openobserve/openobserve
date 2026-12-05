@@ -29,10 +29,10 @@ const agent = (name: string, runner_contract?: number) => ({
 });
 
 describe("AgentRunnerNotice", () => {
-  it("names only agents lacking runner_contract=1, the enforced version and the deadline", () => {
+  it("names only agents lacking runner_contract=2, the enforced version and the deadline", () => {
     const w = mount(AgentRunnerNotice, {
       props: {
-        agents: [agent("old-1", 0), agent("unknown-1"), agent("new-1", 1)],
+        agents: [agent("old-1", 0), agent("unknown-1"), agent("new-1", 2)],
         minRunnerVersion: "2.0.0",
         leaseDeadlineUs: Date.UTC(2026, 11, 3, 12) * 1000,
       },
@@ -49,7 +49,7 @@ describe("AgentRunnerNotice", () => {
   it.each([
     { agents: [agent("old-1", 0)], minRunnerVersion: undefined },
     { agents: [agent("old-1", 0)], minRunnerVersion: "" },
-    { agents: [agent("unknown-1"), agent("new-1", 1)], minRunnerVersion: "2.0.0" },
+    { agents: [agent("unknown-1"), agent("new-1", 2)], minRunnerVersion: "2.0.0" },
   ])("hides the notice without an enforced version or an old agent (%#)", (props) => {
     const w = mount(AgentRunnerNotice, { props, global: { plugins: [i18n] } });
     expect(w.find("[data-test='synthetics-old-runner-notice']").exists()).toBe(false);

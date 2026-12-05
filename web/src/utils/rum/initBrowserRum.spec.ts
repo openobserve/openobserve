@@ -79,12 +79,12 @@ describe("initBrowserRum", () => {
     expect(rumInit.mock.calls[0][0].defaultPrivacyLevel).toBe("mask");
   });
 
-  it("keeps replay unmasked outside cloud", async () => {
+  it("masks typed input in replay outside cloud", async () => {
     const initBrowserRum = await loadHelper();
 
     initBrowserRum(RUM, "http://localhost:5080");
 
-    expect(rumInit.mock.calls[0][0].defaultPrivacyLevel).toBe("allow");
+    expect(rumInit.mock.calls[0][0].defaultPrivacyLevel).toBe("mask-user-input");
   });
 
   it("initialises the RUM and logs SDKs from the full config's rum block", async () => {

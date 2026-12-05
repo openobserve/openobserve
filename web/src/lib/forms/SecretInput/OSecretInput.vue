@@ -130,6 +130,7 @@ function onKeydown(event: KeyboardEvent) {
         :error="error"
         :error-message="errorMessage"
         autocomplete="new-password"
+        data-o2-privacy="hidden"
         :data-test="`${dataTest}-input`"
         :input-attrs="{
           'aria-describedby': describedBy,

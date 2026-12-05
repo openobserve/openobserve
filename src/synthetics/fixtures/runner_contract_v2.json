@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "allowed_hosts": [
     {"case": "two pins intersect", "pins": [["api.example.com"], ["api.example.com", "b.example.com"]], "target": "https://api.example.com/", "allowed_hosts": ["https://api.example.com:443"], "refused": [{"request": "https://b.example.com/", "why": "allowed by only one pin"}]},
     {"case": "disjoint pins", "pins": [["api.example.com"], ["b.example.com"]], "target": "https://api.example.com/", "error": "pin_mismatch"},

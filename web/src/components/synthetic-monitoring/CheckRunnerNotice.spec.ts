@@ -74,7 +74,7 @@ describe("runs page old-runner banner", () => {
             id,
             agents:
               id === "loc-eu"
-                ? [agent("private-eu-1", "1.8.2", 0), agent("private-eu-2", "2.1.0", 1)]
+                ? [agent("private-eu-1", "1.8.2", 0), agent("private-eu-2", "2.1.0", 2)]
                 : [agent("elsewhere", "1.0.0", 0)],
           },
         }) as any,
@@ -91,7 +91,7 @@ describe("runs page old-runner banner", () => {
   it("names old agents on this check's private locations only", async () => {
     const w = await mountNotice(["aws-us-east-1", "loc-eu"]);
     const text = w.find("[data-test='synthetics-old-runner-notice']").text();
-    expect(text).toContain("private-eu-1 (1.8.2) lacks runner_contract=1");
+    expect(text).toContain("private-eu-1 (1.8.2) lacks runner_contract=2");
     expect(text).toContain("Upgrade to 2.0.0 or later");
     expect(text).toContain("by Dec 3, 2026");
     expect(text).not.toContain("private-eu-2");

@@ -203,7 +203,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 189: add autoresolve_runs.declined_by.
 // 190: create security_entity_evaluations, the week of SIEM detection evaluations per entity.
 // 191: move the system templates from the default org to _meta.
-pub const DB_SCHEMA_VERSION: u64 = 191;
+// 192: limit the llm_secrets view to legacy owner kinds.
+pub const DB_SCHEMA_VERSION: u64 = 192;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -1648,11 +1649,11 @@ pub struct Synthetics {
         help = "Lambda function name for the network probe. Empty leaves public net-* pools to lease-based agents, which requires enterprise."
     )]
     pub lambda_net: String,
-    /// At 1 or above the dispatcher mints a lease token for each job it claims for Lambda.
+    /// At 2 or above the dispatcher mints a lease token for each job it claims for Lambda.
     #[env_config(
         name = "O2_SYNTHETICS_LAMBDA_RUNNER_CONTRACT",
         default = 0,
-        help = "Contract level of the managed Lambda runner. 1 makes the dispatcher mint a lease token per claimed job; 0 keeps probe-token resolve and ack."
+        help = "Contract level of the managed Lambda runner. 2 makes the dispatcher mint a lease token per claimed job; 0 or 1 keeps probe-token resolve and ack."
     )]
     pub lambda_runner_contract: u32,
     #[env_config(
@@ -2349,6 +2350,12 @@ pub struct Common {
         help = "Enable secret store references."
     )]
     pub secret_store_refs_enabled: bool,
+    #[env_config(
+        name = "O2_SECRET_STORE_REQUIRE_MASTER_KEY",
+        default = true,
+        help = "Refuse to store secrets, pointers and backend credentials without O2_MASTER_ENCRYPTION_KEY."
+    )]
+    pub secret_store_require_master_key: bool,
     #[env_config(
         name = "O2_SECRET_STORE_IGNORE_RELEASE_FLOOR",
         default = false,
@@ -7274,6 +7281,7 @@ mod tests {
         let mut cfg = Config::init().unwrap();
         check_common_config(&mut cfg).unwrap();
         assert!(!cfg.common.secret_store_refs_enabled);
+        assert!(cfg.common.secret_store_require_master_key);
         assert!(!cfg.common.secret_store_ignore_release_floor);
         assert_eq!(cfg.common.secret_store_recovery_days, 30);
         assert_eq!(cfg.common.secret_store_region, "");

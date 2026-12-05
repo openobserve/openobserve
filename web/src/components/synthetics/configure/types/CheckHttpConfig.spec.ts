@@ -441,3 +441,19 @@ describe("CheckHttpConfig", () => {
     });
   });
 });
+
+describe("CheckHttpConfig session replay privacy", () => {
+  it("hides the request body textarea from session replay", () => {
+    const { OInput: _real, ...stubs } = STUBS;
+    const wrapper = mount(CheckHttpConfig, {
+      props: {
+        check: { ...mockProtocolCheckHttp, http: { ...mockHttpConfig, method: "POST" } },
+      },
+      global: { stubs },
+    });
+
+    const textarea = wrapper.get("textarea").element;
+    expect(textarea.closest('[data-o2-privacy="hidden"]')).not.toBeNull();
+    wrapper.unmount();
+  });
+});

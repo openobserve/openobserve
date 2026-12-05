@@ -4001,7 +4001,6 @@ pub(crate) async fn send_saved_http_notification(
     let (attempt, response) =
         send_secret_webhook_attempt(destination, endpoint, platform, episode, &msg).await?;
     let status = response.status();
-    let headers = response.headers().clone();
     if is_slack_hook
         && status == reqwest::StatusCode::BAD_REQUEST
         && let Some(stripped) = slack_render::strip_image_blocks(&msg)
@@ -4022,7 +4021,7 @@ pub(crate) async fn send_saved_http_notification(
         }
         return secret_send_outcome(destination, retry.status());
     }
-    secret_send_outcome(destination, status).map_err(|e| attempt.explain(e, status, &headers))
+    secret_send_outcome(destination, status).map_err(|e| attempt.explain(e, status))
 }
 
 async fn send_secret_webhook_attempt(

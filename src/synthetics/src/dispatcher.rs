@@ -112,10 +112,10 @@ async fn dispatcher_pools() -> Vec<String> {
     pools
 }
 
-/// Lease tokens go only to a Lambda runner that declares `runner_contract=1`.
+/// Lease tokens go only to a Lambda runner configured at the lease contract.
 fn lambda_lease_issuer() -> Option<synthetics_jobs::LeaseIssuer> {
-    (config::get_config().synthetics.lambda_runner_contract >= 1)
-        .then_some(synthetics_jobs::LeaseIssuer::Dispatcher)
+    synthetics_jobs::LeaseIssuer::Dispatcher
+        .for_contract(config::get_config().synthetics.lambda_runner_contract)
 }
 
 /// The dispatcher leases with no org filter, so a pool a private location claims, `aws-browser`

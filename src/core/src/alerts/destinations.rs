@@ -1242,7 +1242,7 @@ async fn save_internal(
     }
     if !store_refs_enabled
         && carries_store_ref
-        && (!binds.is_empty() || gate::durably_latched().await.unwrap_or(false))
+        && (!binds.is_empty() || gate::durably_latched().await.unwrap_or(true))
     {
         return Err(SecretRefusal::from(SecretErrorCode::StoreDisabled).into());
     }

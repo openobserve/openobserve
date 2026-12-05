@@ -160,6 +160,8 @@ store_enum!(
         ReservedKeyName,
         DekNameTaken,
         DekUnwrappedRefused,
+        MasterKeyRequired,
+        DekNotWrapped,
         LeaseSuperseded,
         LeaseWrongRegion,
         RegionCallbackUnconfigured,
@@ -247,6 +249,8 @@ impl SecretErrorCode {
             | CaptureOffForSecretBearing
             | JiraSetupNeedsLiteralToken
             | VariableFeedsSecretConsumer
+            | MasterKeyRequired
+            | DekNotWrapped
             | SlotValueRequiredOnHostChange
             | LeaseSuperseded
             | AuthModeNotEnabled
@@ -277,6 +281,22 @@ impl SecretErrorCode {
             | IdentityMissing
             | IdentityPropagating
             | TenantTrustMissing => None,
+        }
+    }
+
+    /// The text a route returns beside the code; only codes an operator must act on spell it out.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::MasterKeyRequired => {
+                "set O2_MASTER_ENCRYPTION_KEY to store secrets, or \
+                 O2_SECRET_STORE_REQUIRE_MASTER_KEY=false to store them unencrypted"
+            }
+            Self::DekNotWrapped => {
+                "this organization's data key is stored unwrapped: set O2_MASTER_ENCRYPTION_KEY on \
+                 every node, then restart with O2_CIPHER_MIGRATE_WRAPS=true and check the startup \
+                 log reports the migration; or set O2_SECRET_STORE_REQUIRE_MASTER_KEY=false"
+            }
+            _ => self.as_str(),
         }
     }
 }
@@ -500,6 +520,23 @@ mod tests {
             let json = serde_json::to_value(code).unwrap();
             assert_eq!(json, serde_json::json!(code.as_str()));
         }
+    }
+
+    #[test]
+    fn the_master_key_refusal_names_both_settings() {
+        let message = SecretErrorCode::MasterKeyRequired.message();
+        assert!(message.contains("O2_MASTER_ENCRYPTION_KEY"));
+        assert!(message.contains("O2_SECRET_STORE_REQUIRE_MASTER_KEY"));
+        assert_eq!(SecretErrorCode::MasterKeyRequired.http_status(), Some(409));
+    }
+
+    #[test]
+    fn the_unwrapped_key_refusal_names_the_migration() {
+        let message = SecretErrorCode::DekNotWrapped.message();
+        assert!(message.contains("O2_MASTER_ENCRYPTION_KEY"));
+        assert!(message.contains("O2_CIPHER_MIGRATE_WRAPS=true"));
+        assert!(message.contains("O2_SECRET_STORE_REQUIRE_MASTER_KEY"));
+        assert_eq!(SecretErrorCode::DekNotWrapped.http_status(), Some(409));
     }
 
     #[test]

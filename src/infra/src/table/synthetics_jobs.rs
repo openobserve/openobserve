@@ -39,6 +39,8 @@ use super::{
 use crate::errors;
 
 pub const LEASE_TOKEN_PREFIX: &str = "o2lease_";
+/// A lease releases secrets, so it is reserved for runners that enforce host pins and redirects.
+pub const MIN_LEASE_RUNNER_CONTRACT: u32 = 2;
 /// 32 bytes need 43 base62 digits (62^43 > 2^256), so every secret has one length.
 const LEASE_SECRET_LEN: usize = 43;
 
@@ -104,7 +106,7 @@ pub struct LeasedRow {
     pub metadata: String,
 }
 
-/// One claimed job; `lease_token` is set only for a claimer with `runner_contract=1`.
+/// One claimed job; `lease_token` is set only for a claimer with `runner_contract` 2 or higher.
 #[derive(Debug, Serialize)]
 pub struct Lease {
     #[serde(flatten)]
@@ -121,6 +123,11 @@ pub enum LeaseIssuer {
 }
 
 impl LeaseIssuer {
+    /// This issuer for a runner whose contract earns a lease.
+    pub fn for_contract(self, runner_contract: u32) -> Option<Self> {
+        (runner_contract >= MIN_LEASE_RUNNER_CONTRACT).then_some(self)
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Dispatcher => "dispatcher",
@@ -1260,7 +1267,17 @@ mod tests {
         leased.pop().unwrap()
     }
 
-    /// A claimer without `runner_contract=1` gets no token and keeps today's ack.
+    #[test]
+    fn only_a_contract_2_runner_earns_a_lease() {
+        for issuer in [LeaseIssuer::Dispatcher, LeaseIssuer::Agent] {
+            assert_eq!(issuer.for_contract(0), None);
+            assert_eq!(issuer.for_contract(1), None);
+            assert_eq!(issuer.for_contract(2), Some(issuer));
+            assert_eq!(issuer.for_contract(3), Some(issuer));
+        }
+    }
+
+    /// A claimer without a lease contract gets no token and keeps today's ack.
     #[tokio::test]
     async fn a_legacy_claim_mints_nothing_and_acks_with_the_old_predicate() {
         let db = jobs_db().await;

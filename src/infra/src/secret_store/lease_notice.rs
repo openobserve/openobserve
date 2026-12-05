@@ -20,8 +20,11 @@ use sea_orm::ConnectionTrait;
 use super::gate;
 use crate::{
     errors::Error,
-    table::secret_store_job_markers::{
-        self as markers, META_ORG, SYNTHETICS_WRITE_ONLY, TOKENLESS_RECORDER,
+    table::{
+        secret_store_job_markers::{
+            self as markers, META_ORG, SYNTHETICS_WRITE_ONLY, TOKENLESS_RECORDER,
+        },
+        synthetics_jobs::LeaseIssuer,
     },
 };
 
@@ -63,7 +66,9 @@ async fn runner_lease_notice_with<C: ConnectionTrait>(
     Ok(Some(RunnerLeaseNotice {
         min_runner_version: config.lease_min_runner_version.clone(),
         deadline_us: boot.done_at.max(live).saturating_add(BANNER_PERIOD_US),
-        public_locations_leased: config.lambda_runner_contract >= 1,
+        public_locations_leased: LeaseIssuer::Dispatcher
+            .for_contract(config.lambda_runner_contract)
+            .is_some(),
     }))
 }
 
@@ -75,7 +80,7 @@ mod tests {
 
     #[tokio::test]
     async fn runner_lease_notice_reports_configured_version_deadline_and_public_contract() {
-        for contract in [0, 1] {
+        for contract in [0, 1, 2] {
             let config = config::Synthetics {
                 lease_min_runner_version: "v1.3.0-rc1".into(),
                 lambda_runner_contract: contract,
@@ -97,7 +102,7 @@ mod tests {
                 .unwrap();
             assert_eq!(notice.min_runner_version, "v1.3.0-rc1");
             assert_eq!(notice.deadline_us, 500 + 7 * 24 * 3_600_000_000);
-            assert_eq!(notice.public_locations_leased, contract >= 1);
+            assert_eq!(notice.public_locations_leased, contract >= 2);
             assert!(
                 runner_lease_notice_with(&conn, &config, async { Ok(true) })
                     .await

@@ -55,7 +55,7 @@ const agent = (over: Partial<SyntheticLocationAgent>): SyntheticLocationAgent =>
   last_seen_at: 0,
   created_at: 0,
   live: true,
-  runner_contract: 1,
+  runner_contract: 2,
   ...over,
 });
 
@@ -193,7 +193,7 @@ describe("AgentSetupDrawer secrets", () => {
     ]);
     await flushPromises();
     const notice = w.find("[data-test='synthetics-old-runner-notice']").text();
-    expect(notice).toContain("private-eu-1 (1.8.2) lacks runner_contract=1");
+    expect(notice).toContain("private-eu-1 (1.8.2) lacks runner_contract=2");
     expect(notice).toContain("Upgrade to 2.0.0 or later");
     expect(notice).toContain("by Dec 3, 2026");
     expect(notice).not.toContain("private-us-2");

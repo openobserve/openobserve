@@ -39753,8 +39753,8 @@
       "cookieSecureAlways": "含密钥的 Cookie 始终开启"
     },
     "runner": {
-      "noticeWithDeadline": "将中断的 Agent：{agents} 缺少 runner_contract=1，因此无法运行使用密钥或已保存的密码、令牌和 Cookie 的检查。请在 {deadline} 前升级到 {version} 或更高版本。其其他检查仍会运行。 | 将中断的 Agent：{agents} 缺少 runner_contract=1，因此无法运行使用密钥或已保存的密码、令牌和 Cookie 的检查。请在 {deadline} 前升级到 {version} 或更高版本。它们的其他检查仍会运行。",
-      "notice": "将中断的 Agent：{agents} 缺少 runner_contract=1，因此无法运行使用密钥或已保存的密码、令牌和 Cookie 的检查。请升级到 {version} 或更高版本。其其他检查仍会运行。 | 将中断的 Agent：{agents} 缺少 runner_contract=1，因此无法运行使用密钥或已保存的密码、令牌和 Cookie 的检查。请升级到 {version} 或更高版本。它们的其他检查仍会运行。",
+      "noticeWithDeadline": "将中断的 Agent：{agents} 缺少 runner_contract=2，因此无法运行使用密钥或已保存的密码、令牌和 Cookie 的检查。请在 {deadline} 前升级到 {version} 或更高版本。其其他检查仍会运行。 | 将中断的 Agent：{agents} 缺少 runner_contract=2，因此无法运行使用密钥或已保存的密码、令牌和 Cookie 的检查。请在 {deadline} 前升级到 {version} 或更高版本。它们的其他检查仍会运行。",
+      "notice": "将中断的 Agent：{agents} 缺少 runner_contract=2，因此无法运行使用密钥或已保存的密码、令牌和 Cookie 的检查。请升级到 {version} 或更高版本。其其他检查仍会运行。 | 将中断的 Agent：{agents} 缺少 runner_contract=2，因此无法运行使用密钥或已保存的密码、令牌和 Cookie 的检查。请升级到 {version} 或更高版本。它们的其他检查仍会运行。",
       "publicNotice": "在公共 Runner 升级到 {version} 或更高版本之前，公共位置将停止运行带有内联凭据的检查。私有位置不受影响。",
       "publicNoticeWithDeadline": "在 {deadline} 之后，公共位置将停止运行带有内联凭据的检查，直到公共 Runner 升级到 {version} 或更高版本。私有位置不受影响。",
       "tokenLabel": "Agent 令牌",

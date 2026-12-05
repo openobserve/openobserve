@@ -4552,6 +4552,7 @@ pub async fn trigger_alert(
                 match openobserve_core::anomaly_detection::detect_anomalies(
                     &org_id,
                     &alert_id.to_string(),
+                    &user_email.user_id,
                 )
                 .await
                 {
