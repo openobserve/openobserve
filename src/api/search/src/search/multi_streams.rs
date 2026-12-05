@@ -45,7 +45,6 @@ use search_service::{
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
-use transform as functions;
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
 use utoipa::openapi::{
     RefOr,
@@ -308,12 +307,6 @@ pub async fn search_multi(
 
         if !per_query_resp {
             req.query.query_fn = query_fn.clone();
-        }
-        for fn_name in functions::get_all_transform_keys(org_id).await {
-            if req.query.sql.contains(&format!("{fn_name}(")) {
-                req.query.uses_zo_fn = true;
-                break;
-            }
         }
 
         // add search type to request
@@ -1163,12 +1156,6 @@ async fn prepare_multi_stream(ctx: &SearchCtx, body: &[u8]) -> Result<MultiStrea
             req.query.query_fn = None;
         } else if req.query.query_fn.is_none() && top_level_query_fn.is_some() {
             req.query.query_fn = top_level_query_fn.clone();
-        }
-        for fn_name in functions::get_all_transform_keys(&ctx.org_id).await {
-            if req.query.sql.contains(&format!("{fn_name}(")) {
-                req.query.uses_zo_fn = true;
-                break;
-            }
         }
         req.decode()
             .map_err(|e| Refusal::error(e.into(), trace_id))?;

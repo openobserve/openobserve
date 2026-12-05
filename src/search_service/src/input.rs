@@ -31,9 +31,6 @@ pub struct SearchInput {
     /// Streaming search only: fetches one row past the default limit when the SQL has no
     /// LIMIT, so the folded result can report whether the limit cut rows off.
     pub probe_truncation: bool,
-    /// Cached search only: one partition of a streaming search, whose merged page owns the
-    /// result cache.
-    pub is_http2_streaming: bool,
 }
 
 impl SearchInput {
@@ -55,7 +52,6 @@ impl SearchInput {
             dashboard_info: None,
             fallback_order_by_col: None,
             probe_truncation: false,
-            is_http2_streaming: false,
         }
     }
 }

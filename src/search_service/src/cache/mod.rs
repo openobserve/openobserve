@@ -97,7 +97,6 @@ pub async fn search(input: SearchInput) -> Result<search::Response, Error> {
         req: mut in_req,
         range_limit,
         dashboard_info,
-        is_http2_streaming,
         ..
     } = input;
     let stream_names = match range_limit {
@@ -120,11 +119,7 @@ pub async fn search(input: SearchInput) -> Result<search::Response, Error> {
     let start = std::time::Instant::now();
     let started_at = Utc::now().timestamp_micros();
     let cfg = get_config();
-    let cache_mode = match CacheMode::from_request(in_req) {
-        // a streaming partition is cached as part of the merged page, never on its own
-        CacheMode::Refresh if is_http2_streaming => CacheMode::Bypass,
-        mode => mode,
-    };
+    let cache_mode = CacheMode::from_request(in_req);
 
     let mut req = in_req.clone();
     crate::Sql::normalize_query(&mut req.query)?;
@@ -459,7 +454,6 @@ pub async fn search(input: SearchInput) -> Result<search::Response, Error> {
 
     // result cache save changes start
     let should_cache_results = cfg.common.result_cache_enabled
-        && !is_http2_streaming
         && should_exec_query
         && !file_path.is_empty()
         && res.new_start_time.is_none()
@@ -467,7 +461,7 @@ pub async fn search(input: SearchInput) -> Result<search::Response, Error> {
         && res.function_error.is_empty()
         && !res.hits.is_empty();
     log::info!(
-        "[trace_id {trace_id}] should_cache_results: {should_cache_results}, is_http2_streaming: {is_http2_streaming}, hits: {}",
+        "[trace_id {trace_id}] should_cache_results: {should_cache_results}, hits: {}",
         res.hits.len()
     );
     if should_cache_results && search_results_have_hits {
