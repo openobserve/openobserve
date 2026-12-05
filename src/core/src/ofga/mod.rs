@@ -149,16 +149,9 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // we don't need all node to do same changes again and again to the same db.
 
     let mut init_tuples = vec![];
-    let mut migrate_native_objects = false;
 
     let existing_meta: Option<o2_openfga::meta::mapping::OFGAModel> =
-        match db::ofga::get_ofga_model().await {
-            Ok(Some(model)) => Some(model),
-            Ok(None) | Err(_) => {
-                migrate_native_objects = true;
-                None
-            }
-        };
+        db::ofga::get_ofga_model().await.ok().flatten();
 
     let meta = o2_openfga::model::read_ofga_model().await;
     get_all_init_tuples(&mut init_tuples).await;
@@ -194,6 +187,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
             None
         }
     };
+    // A failed first read must not skip the upgrade migrations of a model the reread found.
+    let mut migrate_native_objects = existing_meta.is_none();
     if get_o2_config().super_cluster.enabled {
         // Compare super cluster model and local meta model
         let meta_in_super = match get_model().await {
@@ -409,9 +404,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         );
                     }
                 }
+                run_folder_and_data_migrations(&pending).await;
             }
-            // A failed first model read takes the native branch, though the reread found a model.
-            run_folder_and_data_migrations(&pending).await;
 
             // Check if there are init ofga tuples that needs to be added now
             for tuple in init_tuples {
