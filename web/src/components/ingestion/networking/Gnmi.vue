@@ -15,13 +15,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex flex-col gap-6" data-test="settings-assistant-access-tab">
-    <AssistantOrgPolicyForm />
-    <AssistantRoleChatAccess />
-  </div>
+  <DataSourceSetupCard slug="gnmi" />
 </template>
 
 <script setup lang="ts">
-import AssistantOrgPolicyForm from "./AssistantOrgPolicyForm.vue";
-import AssistantRoleChatAccess from "./AssistantRoleChatAccess.vue";
+import DataSourceSetupCard from "@/components/ingestion/setupCard/DataSourceSetupCard.vue";
+
+defineProps<{
+  currOrgIdentifier?: string;
+  currUserEmail?: string;
+}>();
 </script>

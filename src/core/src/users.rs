@@ -2419,6 +2419,7 @@ mod tests {
             consented_at: now,
             last_used_at: now,
             revoked_at: 0,
+            signed_in_at: now,
         };
         let mut keys = Vec::new();
         for org in orgs {

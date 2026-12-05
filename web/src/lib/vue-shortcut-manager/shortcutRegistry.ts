@@ -1353,6 +1353,16 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
     ],
   },
 
+  // ── AI Memory ───────────────────────────────────────────────────────────
+  {
+    pageKey: "shortcuts.pages.aiMemory",
+    scope: "ai-memory",
+    visible: enterprise,
+    shortcuts: [
+      { id: "aiMemoryRefresh", key: "r", descriptionKey: "shortcuts.actions.aiMemoryRefresh" },
+    ],
+  },
+
   // ── Organization Management ─────────────────────────────────────────────
   {
     pageKey: "shortcuts.pages.orgManagement",

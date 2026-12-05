@@ -13,13 +13,16 @@ GNU Affero General Public License for more details.
 You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
+
 <template>
-  <!-- AiMemory has several roots (its drawers), so the tab's own box carries the layout. -->
-  <div class="flex min-h-0 flex-1 flex-col" data-test="settings-assistant-memory-tab">
-    <AiMemory embedded />
-  </div>
+  <DataSourceSetupCard slug="redfish" />
 </template>
 
 <script setup lang="ts">
-import AiMemory from "@/components/settings/AiMemory.vue";
+import DataSourceSetupCard from "@/components/ingestion/setupCard/DataSourceSetupCard.vue";
+
+defineProps<{
+  currOrgIdentifier?: string;
+  currUserEmail?: string;
+}>();
 </script>

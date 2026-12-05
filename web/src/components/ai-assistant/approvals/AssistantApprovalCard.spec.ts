@@ -195,6 +195,32 @@ describe("AssistantApprovalCard", () => {
     expect(wrapper.get('[data-test="assistant-approval-args"]').text()).toContain("tabId");
   });
 
+  it.each([
+    ["CreateDashboard", "create", "Folder · Releases"],
+    ["MoveDashboard", "update", "Move from Production to Releases"],
+  ])("shows the verified folder scope for %s before approval", (tool, kind, text) => {
+    const wrapper = mountCard(
+      cardOf({
+        type: "confirmation_required",
+        tool,
+        kind,
+        targets: [
+          {
+            id: "dashboard-1",
+            type: "dashboard",
+            name: "Checkout health",
+            source_folder: { id: "prod", name: "Production" },
+            destination_folder: { id: "rel", name: "Releases" },
+          },
+        ],
+      }),
+    );
+    expect(wrapper.get('[data-test="assistant-approval-heading"]').text()).toContain(
+      "Checkout health",
+    );
+    expect(wrapper.get('[data-test="assistant-approval-dashboard-folders"]').text()).toBe(text);
+  });
+
   it("takes focus to the heading within one frame from the page, and says it is waiting", async () => {
     const wrapper = mountCard(cardOf(DELETE_ONE));
     await flushPromises();

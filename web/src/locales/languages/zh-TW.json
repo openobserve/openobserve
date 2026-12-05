@@ -17734,7 +17734,8 @@
       "sectionDesc": "查看誰使用 SSO 以及如何登入，撤銷已離開使用者的登入方式，並修正失敗的登入。",
       "droppedAttempts": "{count} 次較舊的嘗試未顯示 (上限 {limit}) | {count} 次較舊的嘗試未顯示 (上限 {limit})",
       "verifiedByDns": "已透過 DNS 記錄驗證"
-    }
+    },
+    "autobotDesc": "權限、對話分享，以及模型可查看的內容"
   },
   "reports": {
     "history": {
@@ -19015,7 +19016,7 @@
     "header": "AI 工具集",
     "name": "名稱",
     "nameRequired": "名稱為必填",
-    "nameInvalid": "請使用小寫字母、數字和單一連字號，且連字號不可置於開頭或結尾（例如 datadog-prod）",
+    "nameInvalid": "請使用小寫字母、數字和單一連字號，且不得位於開頭或結尾（例如 search-prod）",
     "nameTooLong": "名稱不得超過 64 個字元",
     "kind": "類型",
     "kindRequired": "類型為必填",
@@ -19147,7 +19148,8 @@
       "automationAudit": "每次自動化執行都會寫入一個 {event} 稽核事件。",
       "automationNeedsManage": "需要對本工具組中的每個密鑰具備管理權限（缺少：{names}）。",
       "headerPicker": "將密鑰插入標頭 {index}"
-    }
+    },
+    "mcpUrlInvalid": "端點 URL 必須是有效的 http:// 或 https:// URL"
   },
   "cipherKey": {
     "configuration": "設定",
@@ -24983,6 +24985,7 @@
       "actions": "動作",
       "llmProviders": "LLM 提供者",
       "aiToolsets": "AI 工具集",
+      "aiMemory": "AI 記憶",
       "orgManagement": "組織管理",
       "userManagement": "使用者管理",
       "rumErrors": "RUM — 錯誤追蹤",
@@ -25104,6 +25107,7 @@
       "actionsRefresh": "刷新列表",
       "llmProvidersRefresh": "刷新列表",
       "aiToolsetsRefresh": "刷新列表",
+      "aiMemoryRefresh": "重新整理清單",
       "orgManagementRefresh": "刷新列表",
       "userManagementRefresh": "刷新列表",
       "rumErrorsRefresh": "刷新列表",
@@ -36244,46 +36248,6 @@
       "undone": "已復原 · {name} 已還原",
       "you": "你"
     },
-    "activity": {
-      "actor": "依人員篩選",
-      "approved": "已核准",
-      "approvedBy": "由 {user} 核准",
-      "columns": {
-        "action": "動作",
-        "actions": "動作",
-        "actor": "代表",
-        "approval": "已核准",
-        "result": "結果",
-        "target": "目標",
-        "when": "時間"
-      },
-      "done": "完成",
-      "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "擴大時間範圍或清除篩選條件，以查看較舊的動作。",
-      "failed": "失敗：{cause}",
-      "failedPlain": "失敗",
-      "loadFailed": "無法載入活動記錄。",
-      "next": "下一頁",
-      "noApproval": "無需核准",
-      "openAudit": "在日誌中開啟稽核串流",
-      "openChat": "開啟對話",
-      "previous": "上一頁",
-      "rangeLabel": "時間範圍",
-      "ranges": {
-        "day": "最近 24 小時",
-        "month": "最近 30 天",
-        "week": "最近 7 天"
-      },
-      "search": "搜尋活動",
-      "standing": "常設核准",
-      "undo": "復原",
-      "undoDone": "已復原：{action}",
-      "undoMessage": "從已儲存的副本復原對 {target} 的「{action}」。已送出的通知無法復原。",
-      "undoNamed": "復原 {action}",
-      "undoTitle": "要復原此動作嗎？",
-      "undoneState": "已復原",
-      "unsupported": "活動歷史記錄需要較新的伺服器版本。"
-    },
     "announce": {
       "approval": "等待您核准：{title}。",
       "approvalExpires": "等待您核准：{title}。將於 {duration} 後到期。",
@@ -36464,13 +36428,15 @@
         "youAt": "您 · {time}"
       },
       "onDashboard": "在儀表板 {name} 上",
+      "dashboardDestination": "資料夾 · {to}",
+      "dashboardMoveFolders": "從 {from} 移至 {to}",
       "alwaysFor": "永久允許{action}",
       "alwaysAllowed": "永久允許：{action}",
       "revoke": "撤銷",
       "changedSince": "自詢問後已變更",
       "recheckFailed": "無法檢查變更，因此未寫入任何內容",
       "more": "更多動作",
-      "revokeFailed": "無法撤銷。請至管理重試。",
+      "revokeFailed": "無法撤銷。請重試。",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "建立 {entity}",
@@ -36492,11 +36458,11 @@
         "access": "您好，能否授予我 OpenObserve 中 {org} 組織的 {product} 存取權（{whereToGrant}，對話）？",
         "consent": "能否為 {org} 啟用付費 AI 用量？帳務 › 付費用量：{link}",
         "credits": "能否為 {org} 啟用付費 AI 用量？帳務 › 付費用量：{link}",
-        "enable": "Could you turn {product} on for {org}? Settings › @:{'brand.autobot'} › Access: {link}",
-        "settings": "Could you change the {product} settings for {org} in Settings › @:{'brand.autobot'}?",
+        "enable": "可以為 {org} 啟用 {product} 嗎？",
         "share_read": "能否在 {org} 中授予我對話分享存取權（{whereToGrant}，對話分享）？",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'} in Settings › @:{'brand.autobot'} › Permissions?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}? Settings › @:{'brand.autobot'} › Agents: {link}"
+        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "agent_access": "可以讓我在 {org} 的 {product} 中使用 {agent} 嗎？",
+        "settings": "可以變更 {org} 的 {product} 設定嗎？"
       },
       "messageLabel": "訊息",
       "subject": {
@@ -36504,10 +36470,10 @@
         "consent": "{org} 的付費 AI 用量",
         "credits": "{org} 的付費 AI 用量",
         "enable": "為 {org} 啟用 {product}",
-        "settings": "{org} 的 {product} 設定",
         "share_read": "{org} 的對話分享存取權",
         "tool_policy": "{org} 的 {product} 權限",
-        "agent_access": "{org} 的 {agent} 存取權"
+        "agent_access": "{org} 的 {agent} 存取權",
+        "settings": "{product} settings for {org}"
       },
       "title": "詢問管理員",
       "withPrompt": "{message} 我的問題開頭是：「{prompt}」"
@@ -36624,9 +36590,7 @@
       "attachImage": "照片",
       "plus": "加入訊息",
       "connectors": {
-        "label": "連接器",
         "on": "已啟用 {count} 個",
-        "heading": "連接器",
         "empty": "此組織尚未啟用任何工具集。",
         "failed": "無法載入工具集。",
         "add": "新增工具集",
@@ -37223,7 +37187,7 @@
       },
       "agent_not_permitted": {
         "title": "你的角色無法使用 {agent}。你的訊息未傳送。",
-        "body": "An admin can grant it in Settings › @:{'brand.autobot'} › Agents.",
+        "body": "管理員可以授予此權限。",
         "action": "詢問管理員"
       },
       "agent_unreachable": {
@@ -37384,10 +37348,9 @@
         "tooltip": "{product} 是 OpenObserve Enterprise 與 Cloud 的一部分"
       },
       "offForOrg": {
-        "body": "Past chats stay readable. An admin can turn it on in Settings › @:{'brand.autobot'}.",
+        "body": "過去的對話仍可閱讀。",
         "title": "{product} 已在此組織中關閉"
       },
-      "openAccessSettings": "開啟存取設定",
       "tryAgain": "重試",
       "unhealthy": {
         "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
@@ -37398,27 +37361,8 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "always": "一律",
-      "browserEmpty": "此瀏覽器不會保留任何常設核准。",
-      "columns": {
-        "actions": "動作",
-        "grantedAt": "授予時間",
-        "grantedBy": "授予者",
-        "scope": "範圍",
-        "tool": "工具或操作"
-      },
-      "empty": "沒有已儲存的核准",
-      "emptyDescription": "你在聊天中以「一律允許…」核准的工具會顯示在此。刪除、帳務、IAM 與保留期一律會詢問。",
-      "loadFailed": "無法載入常設核准。",
-      "openChat": "開啟聊天",
       "revoke": "撤銷",
-      "revokeNamed": "撤銷 {tool} 的一律允許",
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time.",
-      "thisChat": "此對話",
-      "title": "常設核准",
-      "unsupported": "組織範圍的核准需要較新的伺服器版本。",
-      "yours": "您的核准",
-      "yoursInBrowser": "您在此瀏覽器的核准"
+      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
     },
     "header": {
       "announceFailed": "回答失敗：{title}。",
@@ -37682,7 +37626,7 @@
       "parityLine": "您的代理程式會取得與 {product} 相同的工具與權限。{product} 本身可使用的工具會在 {link} 中設定。",
       "replaceToken": "將 {token} 取代為您在上方產生的權杖，或服務帳戶 email:token 的 Base64。",
       "skillsHint": "教導您的代理程式如何在 {brand} 中查詢、警示及建立儀表板。",
-      "toolsetsPath": "Settings › @:{'brand.autobot'} › Toolsets"
+      "toolsetsPath": "Settings › @:{'aiToolset.header'}"
     },
     "message": {
       "actionsName": "訊息操作",
@@ -37777,7 +37721,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "已被政策封鎖：{tool}。{detail}",
-      "deniedAdmin": "An admin can allow it in Settings › @:{'brand.autobot'} › Permissions.",
+      "deniedAdmin": "管理員可以允許此操作。",
       "deniedPlain": "已被政策封鎖：{tool}。",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "查看變更內容",
@@ -37809,184 +37753,49 @@
       "jumpToLatestName": "跳到最新，{count} 則新訊息"
     },
     "settings": {
-      "access": {
-        "builtInAdmin": "聊天、分享、工具集",
-        "builtInEditor": "聊天、工具集",
-        "builtInViewer": "無存取權",
-        "cancel": "取消",
-        "enabled": "@:{'brand.autobot'} enabled for this organization",
-        "enabledLine": "成員會保留過去的對話。",
-        "grantedPerRole": "存取權會依 {whereToGrant} 中的角色授予",
-        "noRole": "已登入但沒有角色的使用者（SSO 預設）沒有存取權。",
-        "notice": "各組織的控制項需要較新的伺服器版本。",
-        "orgSharing": "具有分享存取權的成員可以在此組織分享對話",
-        "publicOff": {
-          "confirm": "關閉公開連結",
-          "message": "{count} 個現有連結將失效。 | {count} 個現有連結將失效。",
-          "title": "關閉公開連結？"
-        },
-        "publicSharing": "允許公開連結",
-        "publicSharingDeploymentOff": "此部署已關閉公開連結（ZO_PUBLIC_AI_CHAT_ENABLED）。",
-        "publicSharingLine": "公開連結選項會從分享對話框中消失。",
-        "rbacOff": "Role-based access is off, so every user can use @:{'brand.autobot'}.",
-        "roles": {
-          "allRoles": "IAM › 角色",
-          "capped": "顯示 {total} 個角色中的 {shown} 個。在 {link} 中查看所有角色。",
-          "chat": "可聊天",
-          "grant": "授予聊天權限",
-          "grantNamed": "授予 {role} 聊天權限",
-          "loadFailed": "無法載入角色。",
-          "noChat": "無聊天權限",
-          "title": "此組織中的角色",
-          "unknown": "未知"
-        },
-        "save": "儲存",
-        "saved": "@:{'brand.autobot'} settings saved",
-        "sharing": "分享",
-        "tier": "預設權限層級",
-        "tierAct": "經核准後執行",
-        "tierActLine": "成員可依對話核准工具，或一律核准。刪除操作一律會詢問。",
-        "tierNeedsAgent": "需要較新的代理程式版本才能強制執行",
-        "tierPropose": "提出變更",
-        "tierProposeLine": "每項變更都需要成員核准。",
-        "tierRead": "讀取與查詢",
-        "tierReadLine": "僅執行查詢。絕不變更任何內容。",
-        "tierStored": "已儲存的層級：{tier}。一旦代理程式可強制執行，即會套用。",
-        "offInOrg": "此組織已關閉",
-        "onInOrg": "此組織已開啟",
-        "turnOff": {
-          "confirm": "關閉",
-          "done": "已為 {org} 關閉 {product}",
-          "message": "要為 {org} 關閉 {product} 嗎？執行中的回答將會停止。成員會保留其對話記錄。",
-          "pending": "確認後即會關閉",
-          "title": "關閉 {product}？"
-        },
-        "valueOff": "關閉",
-        "valueOn": "開啟",
-        "whoCanUse": "誰可以使用",
-        "you": "您：{access}",
-        "youChat": "聊天",
-        "youChatShare": "聊天、分享",
-        "youNone": "無存取權",
-        "youUnknown": "尚不清楚"
-      },
-      "adminOnly": "只有組織管理員可以變更這些設定。",
       "data": {
-        "about": "關於數據分享",
-        "aboutProvider": "答案由 {provider} 產生。",
-        "aboutRedaction": "敏感數據的遮蔽規則會優先套用。",
-        "level": "與模型分享的數據",
+        "level": "模型可查看的內容",
         "levelAggregates": "結構描述與彙總",
-        "levelAggregatesLine": "計數、百分位數與直方圖；不含個別資料列。",
         "levelRaw": "結構描述、彙總與原始資料列",
-        "levelRawLine": "可傳送日誌資料列、Span 屬性與樣本值。",
+        "levelRawDefault": "所有可存取的資料（預設）",
         "levelSchema": "僅結構描述",
-        "levelSchemaLine": "僅串流與欄位名稱；不含值。",
-        "notice": "數據分享層級需要較新的伺服器與代理程式版本。"
+        "levelStructureOnly": "僅限串流結構",
+        "levelStructureAndSummaries": "結構與摘要",
+        "title": "傳送給模型的資料",
+        "description": "選擇模型可從每位成員可存取的資料中看到哪些內容。",
+        "aboutProvider": "答案由 {provider} 產生。",
+        "aboutRedaction": "敏感資料遮蔽規則會優先套用。",
+        "levelSchemaLine": "僅限串流與欄位名稱。",
+        "levelAggregatesLine": "包含計數與百分位數。",
+        "levelRawLine": "包含日誌資料列和 Span 屬性。",
+        "notice": "在代理程式更新以支援其他選項之前，模型可以看到個別記錄。",
+        "aboutProviderRedaction": "答案由 {provider} 產生。敏感資料遮蔽規則會優先套用。"
       },
-      "env": {
-        "help": "由部署設定",
-        "notReported": "此伺服器版本未回報",
-        "setBy": "由 {env} 設定"
-      },
-      "forbidden": "您沒有此設定的存取權。",
-      "history": {
-        "browserBody": "不會在裝置之間分享。每位成員最多 100 個對話，清除瀏覽器數據時一併清除。",
-        "browserTitle": "僅儲存在每位成員的瀏覽器中",
-        "deleteLine": "刪除對話會將其從所有位置移除，並撤銷其連結。",
-        "off": "關閉",
-        "on": "開啟",
-        "persistence": "伺服器歷史記錄",
-        "persistenceHelp": "在部署中開啟，即可將對話保留在伺服器上。",
-        "publicLinks": "公開連結",
-        "publicLinksOff": "關閉",
-        "publicLinksOn": "開啟，最多 {days} 天 | 開啟，最多 {days} 天",
-        "retention": "保留期限",
-        "retentionDays": "{days} 天 | {days} 天",
-        "retentionForever": "直到刪除為止",
-        "serverTitle": "已儲存至伺服器"
-      },
-      "leaveName": "the @:{'brand.autobot'} settings of {org}",
       "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "pageTitle": "@:{'brand.autobot'}",
-      "railDesc": "狀態、存取權、數據、歷史記錄、使用量、工具集、權限與活動",
-      "subtitle": "存取權、資料、工具與記憶",
-      "status": {
-        "agentEnabled": "@:{'brand.autobot'} enabled",
-        "agentHa": "高可用性",
-        "agentUrl": "代理程式位址",
-        "agentVersion": "代理程式版本",
-        "approvals": "Changes by @:{'brand.autobot'}",
-        "approvalsNotEnforced": "已拒絕：未設定 O2_AI_INTERNAL_SECRET，因此無法套用任何已核准的變更。",
-        "checked": "已檢查",
-        "clientError": "代理程式未回應 · 上次在此瀏覽器中出現",
-        "configured": "已設定",
-        "dataShared": "已分享數據",
-        "healthUnsupported": "健康檢查需要較新的伺服器版本。",
-        "lastError": "上次錯誤",
-        "lastErrorNone": "無",
-        "model": "模型",
-        "notSetUp": "尚未設定",
-        "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
-        "offBody": "已由 {actor} 於 {date} 關閉。成員仍可開啟過去的對話。",
-        "offBodyUnknown": "此組織已關閉此功能。成員仍可開啟過去的對話。",
-        "offForOrg": "此組織已關閉",
-        "openAccess": "開啟存取設定",
-        "reachable": "可連線",
-        "unreachable": "無法連線",
-        "unreachableBody": "Members see @:{'brand.autobot'} as unavailable.",
-        "notEntitled": "不在授權範圍內",
-        "notEntitledBody": "Your license doesn't include @:{'brand.autobot'}. Contact your account team."
-      },
-      "tabs": {
-        "access": "存取",
-        "activity": "活動",
-        "data": "數據",
-        "history": "歷史",
-        "memory": "AI 記憶",
-        "permissions": "權限",
-        "status": "狀態",
-        "toolsets": "工具集",
-        "usage": "用量"
-      },
-      "test": {
-        "button": "測試",
-        "failed": "測試失敗：{cause}",
-        "failedRow": "失敗 · {cause} · {when}",
-        "lastTest": "上次測試",
-        "passed": "測試通過，耗時 {duration}",
-        "passedRow": "通過 {duration} · {when}",
-        "running": "測試中…",
-        "unknownCause": "未提供原因"
-      },
-      "title": "@:{'brand.autobot'}",
-      "usage": {
-        "allowance": "點數額度",
-        "answered": "已回答",
-        "caps": "上限",
-        "capsLine": "額外回答會被阻擋，且不會計費。",
-        "consentLine": "尚未啟用付費用量。成員下次取得回答時會被要求同意。",
-        "exhaustedLine": "成員會看到「{org} 的 AI 點數已用完」。",
-        "failed": "失敗",
-        "longest": "最長回答",
-        "managePaid": "管理付費用量",
-        "notMetered": "此部署未計量。",
-        "perMember": "每位成員的有效回答數",
-        "perNode": "每個節點的有效回答數",
-        "perOrg": "每個組織的有效回答數",
-        "period": "本計費週期",
-        "stopped": "已停止",
-        "turns": "回合"
-      },
-      "voice": {
-        "browser": "在瀏覽器中",
-        "browserHelp": "多數瀏覽器會將音訊傳送至其供應商的語音服務。",
-        "help": "成員可在傳送前口述並編輯文字。",
-        "localOnly": "僅儲存在此瀏覽器，只有您能使用。",
-        "off": "關閉",
-        "offHelp": "任何人都無法在此瀏覽器中使用口述功能。",
-        "readOnly": "伺服器語音轉文字需要較新的伺服器版本。",
-        "title": "語音聽寫"
+      "forbidden": "您無權存取這些設定。",
+      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
+      "saved": "@:{'brand.autobot'} settings saved",
+      "policy": {
+        "title": "權限與對話分享",
+        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
+        "tier": "權限模式",
+        "tierRead": "唯讀",
+        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
+        "tierPropose": "規劃模式",
+        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
+        "tierAct": "要求核准（預設）",
+        "tierActLine": "核准工具時可選擇單次、僅限此對話，或供未來對話使用。刪除操作一律需要核准。",
+        "tierNeedsAgent": "在代理程式更新以支援其他選項之前，會套用預設模式。",
+        "orgSharing": "在此組織中分享對話",
+        "orgSharingLine": "具備分享權限的成員可以與此組織中的其他人分享對話。",
+        "publicSharing": "公開對話連結",
+        "publicSharingLine": "具備分享權限的成員可以建立無需登入即可開啟對話的連結。",
+        "publicSharingDeploymentOff": "此部署已停用公開連結。",
+        "publicOff": {
+          "title": "要關閉公開連結嗎？",
+          "message": "{count} 個現有連結將停止運作。 | {count} 個現有連結將停止運作。",
+          "confirm": "關閉公開連結"
+        }
       }
     },
     "runs": {
@@ -38414,7 +38223,6 @@
         "skill": "技能"
       },
       "loadFailed": "無法載入工具組。",
-      "notSetUp": "Toolsets take effect once @:{'brand.autobot'} is set up.",
       "search": "搜尋工具組",
       "secret": {
         "hide": "隱藏值",
@@ -38890,10 +38698,6 @@
     "none": "—",
     "noMemories": "尚無記憶",
     "noMemoriesHint": "組織記憶與各 MCP 工具集的記憶會顯示在這裡。",
-    "noAccess": "You can't read these memories",
-    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
-    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
-    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "AI 提出的變更會顯示在這裡供審核。",
     "noHistory": "尚無歷史記錄",
     "noHistoryHint": "此記憶的已儲存變更與提議變更會顯示在這裡。",
@@ -38913,6 +38717,7 @@
     "sizeLimit": "大小上限 (KiB)",
     "sizeLimitUser": "每位使用者的大小上限 (KiB)",
     "sizeInvalid": "輸入大於 0 的大小",
+    "sizeOutOfRange": "請輸入 {min} 至 {max} KiB 之間的大小",
     "sizeHint": "已使用 {size}，共 {max}",
     "placeholder": "尚未儲存任何內容。撰寫 AI 在每次對話中都應讀取的筆記。",
     "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
@@ -38923,7 +38728,9 @@
       "auto": "AI 會直接儲存變更，無需核准。",
       "off": "AI 無法變更此記憶。"
     },
-    "notesHint": "AI 會在每次對話中讀取組織記憶與每個工具集的記憶，即使該次對話並未使用該工具集。"
+    "notesHint": "AI 會在每次對話中讀取組織記憶與每個工具集的記憶，即使該次對話並未使用該工具集。",
+    "about": "關於記憶",
+    "authorAgent": "AI 代理程式"
   },
   "aiFactory": {
     "title": "AI Factory",
@@ -39764,6 +39571,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "此組織",
     "app": {
       "unverifiedLocal": "此電腦上的未驗證應用程式",
       "unverified": "未驗證應用程式",
@@ -39780,11 +39588,13 @@
       "accessRoleLabel": "您的角色允許的權限",
       "accessRoleHint": "它也可以在 {org} 中進行您的角色允許的變更",
       "accessRoleReadOnly": "唯讀（您的角色）",
+      "accessAdminReadOnly": "管理員已將您在此組織中的應用程式限制為唯讀。",
       "lastsLabel": "有效期限",
-      "lasts": "直到您撤銷，或 90 天未使用為止",
+      "lasts": "直到您撤銷，或 90 天未使用（最多 180 天）",
       "returnsToLabel": "返回至",
       "redirectLoopback": "將結果傳送至此電腦上的應用程式。請勿將其開啟的地址貼到聊天、電子郵件或網站中。",
-      "redirectHosted": "這會將您的組織連接到發起此請求的 {client} 帳戶。只有在您於此處發起時才繼續。",
+      "hostedWarning": "這會將您的組織連線到在 {domain} 上發起此請求的帳戶。僅在您於此處發起時才繼續。",
+      "hostedWarningOtherHost": "這會將您的組織連線到在 {domain} 上發起此請求的帳戶，並將結果傳送到 {host}。僅在您於此處發起時才繼續。",
       "sharedGrant": "在其他裝置上再次登入會將其加入此連線。",
       "remoteMachine": "另一台機器",
       "remoteMachineHint": "請在其他電腦上完成登入。",
@@ -39828,7 +39638,8 @@
     },
     "access": {
       "read": "唯讀",
-      "role": "您的角色"
+      "role": "您的角色",
+      "setByAdmin": "由管理員設定"
     },
     "makeReadOnly": "設為唯讀",
     "makeReadOnlyFailed": "無法將 {app} 的連線設為唯讀。請再試一次。",
@@ -39850,7 +39661,7 @@
     "revokeAll": "撤銷所有連線",
     "revokeAllOk": "全部撤銷",
     "revokeAllConfirm": "要撤銷 {org} 中的所有 MCP 連線嗎？使用者需重新連接其應用程式才能繼續使用。此操作適用於所有區域。",
-    "revokeAllHint": "終止 {org} 中的所有 MCP 連線，涵蓋所有區域。",
+    "revokeAllHint": "中斷 {org} 中所有區域的每個應用程式連線。存取權杖與使用者自己的已登入工作階段仍會繼續運作。",
     "revokeAllFailed": "無法撤銷這些連線。請再試一次。",
     "myApps": {
       "menuItem": "已連接的應用程式",
@@ -39876,9 +39687,16 @@
       "showMore": "顯示另外 {count} 個",
       "rowRevokePerson": "撤銷 {person} 的所有連線",
       "confirmOneTitle": "撤銷連線",
-      "confirmOne": "要撤銷 {person} 的 {app} 連線嗎？",
+      "confirmOne": "要為 {person} 撤銷 {app} 的連線嗎？對方可以再次連線該應用程式。",
       "confirmPerson": "要撤銷 {person} 在 {org} 中建立的所有 MCP 連線嗎？此操作適用於所有區域。",
       "revokePersonFailed": "無法撤銷 {person} 的連線。請再試一次。",
+      "rowMakeReadOnly": "將 {person} 的所有應用程式設為唯讀",
+      "rowAllowFull": "允許 {person} 的應用程式擁有完整存取",
+      "allowFull": "允許完整存取",
+      "confirmAllowFull": "這涵蓋 {person} 已連線至 {org} 的每個應用程式。每個應用程式都會恢復先前核准的存取權。",
+      "allowFullFailed": "無法允許 {person} 的應用程式擁有完整存取。請再試一次。",
+      "confirmReadOnly": "這涵蓋 {person} 已連線至 {org} 或之後才連線的每個應用程式。在管理員允許完整存取之前，這些應用程式都無法進行變更。",
+      "makeReadOnlyFailed": "無法將 {person} 的應用程式設為唯讀。請再試一次。",
       "showingFirst": "顯示前 {count} 個連線",
       "emptyTitle": "尚無已連結的應用程式",
       "emptyDetail": "當有人將 MCP 應用程式連線至 {org} 時，就會顯示在這裡。",
@@ -39887,7 +39705,7 @@
     },
     "policy": {
       "mcpAccess": "MCP 存取權",
-      "mcpAccessOff": "關閉：此組織中的所有 MCP 連線與存取權杖都會停止運作。",
+      "mcpAccessOff": "關閉：已連線的應用程式與存取權杖在此組織中將無法搭配 MCP 運作。使用者自己的已登入工作階段仍會繼續運作。",
       "mcpAccessIsOff": "此組織已關閉 MCP。",
       "localApps": "使用者電腦上的應用程式",
       "localAppsOff": "關閉：在使用者電腦上執行的應用程式（例如程式碼代理）無法連線。",

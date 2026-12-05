@@ -204,14 +204,22 @@ describe("rcaBlindSpotRoute (03 VE37)", () => {
     ["open_pipeline", "pipelines"],
     ["sampling_rules", "pipelines"],
   ] as const)("%s opens %s", (fix, name) => {
-    expect(rcaBlindSpotRoute(fix, "default")).toEqual({
+    expect(rcaBlindSpotRoute(fix, "default", true)).toEqual({
       name,
       query: { org_identifier: "default" },
     });
   });
 
   it.each(["resume_run", "none"] as const)("%s has no button", (fix) => {
-    expect(rcaBlindSpotRoute(fix, "default")).toBeNull();
+    expect(rcaBlindSpotRoute(fix, "default", true)).toBeNull();
+  });
+
+  it("gives a member no button into the admin-only AI Toolsets page, keeping the others", () => {
+    expect(rcaBlindSpotRoute("connect_toolset", "default", false)).toBeNull();
+    expect(rcaBlindSpotRoute("ingest_data", "default", false)).toEqual({
+      name: "ingestion",
+      query: { org_identifier: "default" },
+    });
   });
 });
 

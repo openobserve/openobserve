@@ -650,9 +650,7 @@ describe("AssistantMessage", () => {
     expect(notice.text()).toContain(
       "Blocked by policy: o2_UpdateAlert. Writes are off for this organization.",
     );
-    expect(notice.text()).toContain(
-      `An admin can allow it in Settings › ${brandNames.autobot} › Permissions.`,
-    );
+    expect(notice.text()).toContain("An admin can allow it.");
   });
 
   it("renders a registered kind through its renderer, and counts an unregistered kind once", () => {
@@ -813,23 +811,24 @@ describe("AssistantMessage", () => {
       );
     });
 
-    it("never counts a cited write behind its card as a citation an admin must unlock", async () => {
+    it("reports a missing citation without blaming permissions or counting a cited write", async () => {
       const wrapper = mountLive([
         ...steps,
         { type: "tool_call", tool: "o2_alert_mute", call_id: "call_9", pendingConfirmation: true },
         { type: "text", text: "Paused it [^call_9], checked [^call_1], lost [^call_7]." },
       ]);
       await flushPromises();
-      expect(wrapper.get('[data-test="assistant-queries-no-access"]').text()).toMatch(
-        /^1 citation unavailable/,
+      expect(wrapper.get('[data-test="assistant-citations-unavailable"]').text()).toBe(
+        "1 citation unavailable",
       );
+      expect(wrapper.find('[data-test="assistant-queries-ask-admin"]').exists()).toBe(false);
       const plain = mountLive([
         ...steps,
         { type: "tool_call", tool: "o2_alert_mute", call_id: "call_9", pendingConfirmation: true },
         { type: "text", text: "Paused it [^call_9], checked [^call_1]." },
       ]);
       await flushPromises();
-      expect(plain.find('[data-test="assistant-queries-no-access"]').exists()).toBe(false);
+      expect(plain.find('[data-test="assistant-citations-unavailable"]').exists()).toBe(false);
     });
 
     it("turns a navigation frame into one link card, deduped against the same Markdown link", () => {

@@ -17737,7 +17737,8 @@
       "sectionDesc": "ดูว่าใครเข้าสู่ระบบด้วย SSO และใช้วิธีใด เพิกถอนวิธีการเข้าสู่ระบบของผู้ใช้ที่ออกไปแล้ว และแก้ไขการเข้าสู่ระบบที่ล้มเหลว.",
       "droppedAttempts": "ไม่ได้แสดงความพยายามก่อนหน้า {count} รายการ (จำกัด {limit}) | ไม่ได้แสดงความพยายามก่อนหน้า {count} รายการ (จำกัด {limit})",
       "verifiedByDns": "ยืนยันแล้วด้วยระเบียน DNS"
-    }
+    },
+    "autobotDesc": "สิทธิ์ การแชร์แชท และสิ่งที่โมเดลมองเห็นได้"
   },
   "reports": {
     "history": {
@@ -19018,7 +19019,7 @@
     "header": "AI Toolsets",
     "name": "ชื่อ",
     "nameRequired": "Name is required",
-    "nameInvalid": "ใช้ตัวอักษรพิมพ์เล็ก ตัวเลข และขีดกลางเดี่ยว โดยห้ามขึ้นต้นหรือลงท้ายด้วยขีดกลาง (เช่น datadog-prod)",
+    "nameInvalid": "ใช้ตัวอักษรพิมพ์เล็ก ตัวเลข และขีดกลางเดี่ยว โดยไม่ขึ้นต้นหรือลงท้าย (เช่น search-prod)",
     "nameTooLong": "ชื่อต้องไม่เกิน 64 อักขระ",
     "kind": "ประเภท",
     "kindRequired": "Type is required",
@@ -19150,7 +19151,8 @@
       "automationAudit": "การทำงานของระบบอัตโนมัติแต่ละครั้งจะเขียนเหตุการณ์ตรวจสอบ {event}",
       "automationNeedsManage": "ต้องมีสิทธิ์จัดการบนทุกซีเคร็ตในชุดเครื่องมือนี้ (ที่ขาด: {names}).",
       "headerPicker": "แทรกซีเคร็ตลงในเฮดเดอร์ {index}"
-    }
+    },
+    "mcpUrlInvalid": "URL ของปลายทางต้องเป็น URL http:// หรือ https:// ที่ถูกต้อง"
   },
   "cipherKey": {
     "configuration": "Configuration",
@@ -24986,6 +24988,7 @@
       "actions": "การดำเนินการ",
       "llmProviders": "LLM Providers",
       "aiToolsets": "AI Toolsets",
+      "aiMemory": "หน่วยความจำ AI",
       "orgManagement": "Organization Management",
       "userManagement": "การจัดการผู้ใช้",
       "rumErrors": "RUM — Error Tracking",
@@ -25107,6 +25110,7 @@
       "actionsRefresh": "Refresh list",
       "llmProvidersRefresh": "Refresh list",
       "aiToolsetsRefresh": "Refresh list",
+      "aiMemoryRefresh": "รีเฟรชรายการ",
       "orgManagementRefresh": "Refresh list",
       "userManagementRefresh": "Refresh list",
       "rumErrorsRefresh": "Refresh list",
@@ -36247,46 +36251,6 @@
       "undone": "เลิกทำแล้ว · กู้คืน {name} แล้ว",
       "you": "คุณ"
     },
-    "activity": {
-      "actor": "กรองตามบุคคล",
-      "approved": "อนุมัติแล้ว",
-      "approvedBy": "อนุมัติโดย {user}",
-      "columns": {
-        "action": "การดำเนินการ",
-        "actions": "การดำเนินการ",
-        "actor": "ในนามของ",
-        "approval": "อนุมัติแล้ว",
-        "result": "ผลลัพธ์",
-        "target": "เป้าหมาย",
-        "when": "เมื่อ"
-      },
-      "done": "เสร็จสิ้น",
-      "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "ขยายช่วงเวลาหรือล้างตัวกรองเพื่อดูกิจกรรมก่อนหน้านี้",
-      "failed": "ล้มเหลว: {cause}",
-      "failedPlain": "ล้มเหลว",
-      "loadFailed": "ไม่สามารถโหลดกิจกรรมได้",
-      "next": "ถัดไป",
-      "noApproval": "ไม่ต้องอนุมัติ",
-      "openAudit": "เปิดสตรีมการตรวจสอบในล็อก",
-      "openChat": "เปิดแชท",
-      "previous": "ก่อนหน้า",
-      "rangeLabel": "ช่วงเวลา",
-      "ranges": {
-        "day": "24 ชั่วโมงที่ผ่านมา",
-        "month": "30 วันที่ผ่านมา",
-        "week": "7 วันที่ผ่านมา"
-      },
-      "search": "ค้นหากิจกรรม",
-      "standing": "การอนุมัติแบบถาวร",
-      "undo": "เลิกทำ",
-      "undoDone": "เลิกทำแล้ว: {action}",
-      "undoMessage": "เลิกทำ \"{action}\" กับ {target} จากสำเนาที่บันทึกไว้ การแจ้งเตือนที่ส่งไปแล้วไม่สามารถเลิกทำได้",
-      "undoNamed": "เลิกทำ {action}",
-      "undoTitle": "เลิกทำการดำเนินการนี้หรือไม่?",
-      "undoneState": "เลิกทำแล้ว",
-      "unsupported": "ประวัติกิจกรรมต้องใช้เซิร์ฟเวอร์เวอร์ชันที่ใหม่กว่า"
-    },
     "announce": {
       "approval": "รอการอนุมัติจากคุณ: {title}.",
       "approvalExpires": "รอการอนุมัติจากคุณ: {title}. หมดอายุใน {duration}.",
@@ -36467,13 +36431,15 @@
         "youAt": "คุณ · {time}"
       },
       "onDashboard": "บนแดชบอร์ด {name}",
+      "dashboardDestination": "โฟลเดอร์ · {to}",
+      "dashboardMoveFolders": "ย้ายจาก {from} ไปยัง {to}",
       "alwaysFor": "ทุกครั้งสำหรับ {action}",
       "alwaysAllowed": "อนุญาตเสมอ: {action}",
       "revoke": "เพิกถอน",
       "changedSince": "เปลี่ยนแปลงตั้งแต่ขออนุมัติ",
       "recheckFailed": "ไม่สามารถตรวจสอบการเปลี่ยนแปลงได้ จึงไม่ได้เขียนข้อมูลใดๆ",
       "more": "การดำเนินการเพิ่มเติม",
-      "revokeFailed": "ไม่สามารถเพิกถอนได้ โปรดลองอีกครั้งจาก การตั้งค่า",
+      "revokeFailed": "ไม่สามารถเพิกถอนได้ โปรดลองอีกครั้ง",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "กำลังสร้าง {entity}",
@@ -36495,11 +36461,11 @@
         "access": "สวัสดี กรุณาให้สิทธิ์การเข้าถึง {product} ใน OpenObserve ({whereToGrant}, แชท) สำหรับองค์กร {org} ให้ฉันได้ไหม",
         "consent": "กรุณาเปิดใช้งานการใช้งาน AI แบบชำระเงินสำหรับ {org} ได้ไหม การเรียกเก็บเงิน › การใช้งานแบบชำระเงิน: {link}",
         "credits": "กรุณาเปิดใช้งานการใช้งาน AI แบบชำระเงินสำหรับ {org} ได้ไหม การเรียกเก็บเงิน › การใช้งานแบบชำระเงิน: {link}",
-        "enable": "Could you turn {product} on for {org}? Settings › @:{'brand.autobot'} › Access: {link}",
-        "settings": "Could you change the {product} settings for {org} in Settings › @:{'brand.autobot'}?",
+        "enable": "คุณช่วยเปิด {product} สำหรับ {org} ได้ไหม",
         "share_read": "กรุณาให้สิทธิ์การแชร์แชทแก่ฉัน ({whereToGrant}, การแชร์แชท) ใน {org} ได้ไหม",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'} in Settings › @:{'brand.autobot'} › Permissions?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}? Settings › @:{'brand.autobot'} › Agents: {link}"
+        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "agent_access": "คุณช่วยอนุญาตให้ฉันใช้ {agent} ใน {product} สำหรับ {org} ได้ไหม",
+        "settings": "คุณช่วยเปลี่ยนการตั้งค่า {product} สำหรับ {org} ได้ไหม"
       },
       "messageLabel": "ข้อความ",
       "subject": {
@@ -36507,10 +36473,10 @@
         "consent": "การใช้งาน AI แบบชำระเงินสำหรับ {org}",
         "credits": "การใช้งาน AI แบบชำระเงินสำหรับ {org}",
         "enable": "เปิดใช้งาน {product} สำหรับ {org}",
-        "settings": "การตั้งค่า {product} สำหรับ {org}",
         "share_read": "สิทธิ์การแชร์แชทสำหรับ {org}",
         "tool_policy": "สิทธิ์ของ {product} สำหรับ {org}",
-        "agent_access": "สิทธิ์การเข้าถึง {agent} สำหรับ {org}"
+        "agent_access": "สิทธิ์การเข้าถึง {agent} สำหรับ {org}",
+        "settings": "{product} settings for {org}"
       },
       "title": "สอบถามผู้ดูแลระบบ",
       "withPrompt": "{message} คำถามของฉันเริ่มต้นด้วย: \"{prompt}\""
@@ -36627,9 +36593,7 @@
       "attachImage": "รูปภาพ",
       "plus": "เพิ่มในข้อความ",
       "connectors": {
-        "label": "ตัวเชื่อมต่อ",
         "on": "เปิดใช้งาน {count}",
-        "heading": "ตัวเชื่อมต่อ",
         "empty": "ไม่มีชุดเครื่องมือที่เปิดใช้งานสำหรับองค์กรนี้.",
         "failed": "ไม่สามารถโหลดชุดเครื่องมือได้.",
         "add": "เพิ่มชุดเครื่องมือ",
@@ -37226,7 +37190,7 @@
       },
       "agent_not_permitted": {
         "title": "บทบาทของคุณไม่สามารถใช้ {agent} ได้ ข้อความของคุณไม่ได้ถูกส่ง.",
-        "body": "An admin can grant it in Settings › @:{'brand.autobot'} › Agents.",
+        "body": "ผู้ดูแลระบบสามารถให้สิทธิ์ได้",
         "action": "ติดต่อผู้ดูแลระบบ"
       },
       "agent_unreachable": {
@@ -37387,10 +37351,9 @@
         "tooltip": "{product} เป็นส่วนหนึ่งของ OpenObserve Enterprise และ Cloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable. An admin can turn it on in Settings › @:{'brand.autobot'}.",
+        "body": "แชตที่ผ่านมายังคงอ่านได้",
         "title": "{product} ถูกปิดสำหรับองค์กรนี้"
       },
-      "openAccessSettings": "เปิดการตั้งค่าสิทธิ์การเข้าถึง",
       "tryAgain": "ลองใหม่",
       "unhealthy": {
         "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
@@ -37401,27 +37364,8 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "always": "ทุกครั้ง",
-      "browserEmpty": "เบราว์เซอร์นี้ไม่มีการอนุมัติแบบถาวร.",
-      "columns": {
-        "actions": "การดำเนินการ",
-        "grantedAt": "ให้สิทธิ์เมื่อ",
-        "grantedBy": "ให้สิทธิ์โดย",
-        "scope": "ขอบเขต",
-        "tool": "เครื่องมือหรือการดำเนินการ"
-      },
-      "empty": "ไม่มีการอนุมัติที่บันทึกไว้",
-      "emptyDescription": "เครื่องมือที่คุณอนุมัติด้วย \"ทุกครั้งสำหรับ …\" ในแชทจะแสดงที่นี่ การลบ การเรียกเก็บเงิน IAM และการเก็บรักษาข้อมูลจะถามทุกครั้ง",
-      "loadFailed": "ไม่สามารถโหลดการอนุมัติแบบถาวรได้.",
-      "openChat": "เปิดแชต",
       "revoke": "เพิกถอน",
-      "revokeNamed": "เพิกถอนการอนุญาตทุกครั้งสำหรับ {tool}",
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time.",
-      "thisChat": "แชตนี้",
-      "title": "การอนุมัติแบบถาวร",
-      "unsupported": "การอนุมัติทั่วทั้งองค์กรต้องใช้เซิร์ฟเวอร์เวอร์ชันใหม่กว่า.",
-      "yours": "การอนุมัติของคุณ",
-      "yoursInBrowser": "การอนุมัติของคุณในเบราว์เซอร์นี้"
+      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
     },
     "header": {
       "announceFailed": "ตอบไม่สำเร็จ: {title}.",
@@ -37685,7 +37629,7 @@
       "parityLine": "เอเจนต์ของคุณได้รับเครื่องมือและสิทธิ์เช่นเดียวกับ {product} เครื่องมือที่ {product} ใช้ได้เองจะถูกตั้งค่าใน {link}",
       "replaceToken": "แทนที่ {token} ด้วยโทเค็นที่คุณสร้างด้านบน หรือด้วย Base64 ของ email:token ของบัญชีบริการ",
       "skillsHint": "สอนเอเจนต์ของคุณให้รู้วิธีคิวรี แจ้งเตือน และสร้างแดชบอร์ดใน {brand}",
-      "toolsetsPath": "Settings › @:{'brand.autobot'} › Toolsets"
+      "toolsetsPath": "Settings › @:{'aiToolset.header'}"
     },
     "message": {
       "actionsName": "การดำเนินการของข้อความ",
@@ -37780,7 +37724,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "ถูกบล็อกตามนโยบาย: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it in Settings › @:{'brand.autobot'} › Permissions.",
+      "deniedAdmin": "ผู้ดูแลระบบสามารถอนุญาตได้",
       "deniedPlain": "ถูกบล็อกตามนโยบาย: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "ดูสิ่งที่เปลี่ยนแปลง",
@@ -37812,184 +37756,49 @@
       "jumpToLatestName": "ไปยังล่าสุด, {count} ใหม่"
     },
     "settings": {
-      "access": {
-        "builtInAdmin": "แชท, แชร์, ชุดเครื่องมือ",
-        "builtInEditor": "แชท, ชุดเครื่องมือ",
-        "builtInViewer": "ไม่มีสิทธิ์เข้าถึง",
-        "cancel": "ยกเลิก",
-        "enabled": "@:{'brand.autobot'} enabled for this organization",
-        "enabledLine": "สมาชิกยังคงมีแชทที่ผ่านมาอยู่.",
-        "grantedPerRole": "สิทธิ์การเข้าถึงจะถูกกำหนดตามบทบาทใน {whereToGrant}",
-        "noRole": "ผู้ใช้ที่ลงชื่อเข้าใช้แล้วแต่ไม่มีบทบาท (ค่าเริ่มต้นของ SSO) จะไม่สามารถเข้าถึงได้",
-        "notice": "การควบคุมระดับองค์กรต้องใช้เซิร์ฟเวอร์เวอร์ชันใหม่กว่า",
-        "orgSharing": "สมาชิกที่มีสิทธิ์แชร์สามารถแชร์แชตได้ในองค์กรนี้",
-        "publicOff": {
-          "confirm": "ปิดลิงก์สาธารณะ",
-          "message": "{count} ลิงก์ที่มีอยู่จะหยุดทำงาน | {count} ลิงก์ที่มีอยู่จะหยุดทำงาน",
-          "title": "ปิดลิงก์สาธารณะหรือไม่?"
-        },
-        "publicSharing": "อนุญาตลิงก์สาธารณะ",
-        "publicSharingDeploymentOff": "ลิงก์สาธารณะถูกปิดสำหรับการติดตั้งใช้งานนี้ (ZO_PUBLIC_AI_CHAT_ENABLED)",
-        "publicSharingLine": "ตัวเลือกลิงก์สาธารณะจะหายไปจากกล่องโต้ตอบการแชร์",
-        "rbacOff": "Role-based access is off, so every user can use @:{'brand.autobot'}.",
-        "roles": {
-          "allRoles": "การจัดการสิทธิ์ (IAM) › บทบาท",
-          "capped": "กำลังแสดง {shown} จาก {total} บทบาท ดูบทบาททั้งหมดได้ที่ {link}",
-          "chat": "แชตได้",
-          "grant": "ให้สิทธิ์แชต",
-          "grantNamed": "ให้สิทธิ์แชตแก่ {role}",
-          "loadFailed": "ไม่สามารถโหลดบทบาทได้",
-          "noChat": "แชตไม่ได้",
-          "title": "บทบาทในองค์กรนี้",
-          "unknown": "ไม่ทราบ"
-        },
-        "save": "บันทึก",
-        "saved": "@:{'brand.autobot'} settings saved",
-        "sharing": "การแชร์",
-        "tier": "ระดับสิทธิ์เริ่มต้น",
-        "tierAct": "ดำเนินการเมื่อได้รับอนุมัติ",
-        "tierActLine": "สมาชิกอนุมัติเครื่องมือเป็นรายแชตหรืออนุมัติเสมอ การลบจะขออนุมัติทุกครั้ง",
-        "tierNeedsAgent": "ต้องใช้เอเจนต์เวอร์ชันใหม่กว่าเพื่อบังคับใช้",
-        "tierPropose": "เสนอการเปลี่ยนแปลง",
-        "tierProposeLine": "ทุกการเปลี่ยนแปลงต้องได้รับการอนุมัติจากสมาชิก",
-        "tierRead": "อ่านและคิวรี",
-        "tierReadLine": "รันคิวรีเท่านั้น ไม่เปลี่ยนแปลงสิ่งใดเลย",
-        "tierStored": "ระดับที่บันทึกไว้: {tier} จะมีผลเมื่อเอเจนต์สามารถบังคับใช้ได้",
-        "offInOrg": "ปิดใช้งานในองค์กรนี้",
-        "onInOrg": "เปิดใช้งานในองค์กรนี้",
-        "turnOff": {
-          "confirm": "ปิด",
-          "done": "ปิด {product} สำหรับ {org} แล้ว",
-          "message": "ปิด {product} สำหรับ {org} หรือไม่? คำตอบที่กำลังทำงานอยู่จะถูกหยุด สมาชิกจะยังคงเก็บประวัติแชตไว้",
-          "pending": "จะปิดเมื่อคุณยืนยัน",
-          "title": "ปิด {product} หรือไม่?"
-        },
-        "valueOff": "ปิด",
-        "valueOn": "เปิด",
-        "whoCanUse": "ใครสามารถใช้งานได้",
-        "you": "คุณ: {access}",
-        "youChat": "แชต",
-        "youChatShare": "แชต, แชร์",
-        "youNone": "ไม่มีสิทธิ์เข้าถึง",
-        "youUnknown": "ยังไม่ทราบ"
-      },
-      "adminOnly": "เฉพาะผู้ดูแลระบบขององค์กรเท่านั้นที่สามารถเปลี่ยนการตั้งค่าเหล่านี้ได้",
       "data": {
-        "about": "เกี่ยวกับการแชร์ข้อมูล",
-        "aboutProvider": "ระบบสร้างคำตอบโดย {provider}",
-        "aboutRedaction": "กฎการปกปิดข้อมูลที่ละเอียดอ่อนจะถูกนำไปใช้ก่อน",
-        "level": "ข้อมูลที่แชร์กับโมเดล",
+        "level": "สิ่งที่โมเดลมองเห็นได้",
         "levelAggregates": "สคีมาและข้อมูลรวม",
-        "levelAggregatesLine": "จำนวน เปอร์เซ็นไทล์ และฮิสโตแกรม ไม่มีแถวข้อมูลรายบุคคล",
         "levelRaw": "สคีมา ข้อมูลรวม และแถวข้อมูลดิบ",
-        "levelRawLine": "สามารถส่งแถวล็อก แอตทริบิวต์ของสแปน และค่าตัวอย่างได้",
+        "levelRawDefault": "ข้อมูลทั้งหมดที่เข้าถึงได้ (ค่าเริ่มต้น)",
         "levelSchema": "เฉพาะสคีมา",
-        "levelSchemaLine": "เฉพาะชื่อสตรีมและฟิลด์ ไม่มีค่า",
-        "notice": "ระดับการแชร์ข้อมูลต้องใช้เซิร์ฟเวอร์และเอเจนต์เวอร์ชันใหม่กว่า"
+        "levelStructureOnly": "เฉพาะโครงสร้างสตรีม",
+        "levelStructureAndSummaries": "โครงสร้างและสรุป",
+        "title": "ข้อมูลที่ส่งให้โมเดล",
+        "description": "เลือกสิ่งที่โมเดลจะมองเห็นจากข้อมูลที่สมาชิกแต่ละคนเข้าถึงได้.",
+        "aboutProvider": "คำตอบสร้างขึ้นโดย {provider}.",
+        "aboutRedaction": "กฎการปกปิดข้อมูลที่ละเอียดอ่อนจะมีผลก่อน.",
+        "levelSchemaLine": "เฉพาะชื่อสตรีมและชื่อฟิลด์.",
+        "levelAggregatesLine": "รวมจำนวนและเปอร์เซ็นไทล์.",
+        "levelRawLine": "รวมแถวล็อกและแอตทริบิวต์ของสแปน.",
+        "notice": "โมเดลสามารถมองเห็นเรกคอร์ดแต่ละรายการจนกว่าเอเจนต์จะได้รับการอัปเดตเพื่อรองรับตัวเลือกอื่น.",
+        "aboutProviderRedaction": "คำตอบสร้างขึ้นโดย {provider}. กฎการปกปิดข้อมูลที่ละเอียดอ่อนจะมีผลก่อน."
       },
-      "env": {
-        "help": "กำหนดโดยการติดตั้งใช้งาน",
-        "notReported": "ไม่ได้รายงานโดยเซิร์ฟเวอร์เวอร์ชันนี้",
-        "setBy": "กำหนดโดย {env}"
-      },
-      "forbidden": "คุณไม่มีสิทธิ์เข้าถึงการตั้งค่านี้",
-      "history": {
-        "browserBody": "ไม่แชร์ระหว่างอุปกรณ์ สมาชิกแต่ละคนมีแชทได้สูงสุด 100 รายการ และจะถูกล้างเมื่อล้างข้อมูลเบราว์เซอร์",
-        "browserTitle": "บันทึกไว้ในเบราว์เซอร์ของสมาชิกแต่ละคนเท่านั้น",
-        "deleteLine": "การลบแชทจะลบแชทนั้นทุกที่และเพิกถอนลิงก์ของแชท",
-        "off": "ปิด",
-        "on": "เปิด",
-        "persistence": "ประวัติบนเซิร์ฟเวอร์",
-        "persistenceHelp": "เปิดในการติดตั้งใช้งานเพื่อเก็บแชทไว้บนเซิร์ฟเวอร์",
-        "publicLinks": "ลิงก์สาธารณะ",
-        "publicLinksOff": "ปิด",
-        "publicLinksOn": "เปิด สูงสุด {days} วัน | เปิด สูงสุด {days} วัน",
-        "retention": "ระยะเวลาการเก็บรักษา",
-        "retentionDays": "{days} วัน | {days} วัน",
-        "retentionForever": "จนกว่าจะถูกลบ",
-        "serverTitle": "บันทึกไว้บนเซิร์ฟเวอร์"
-      },
-      "leaveName": "the @:{'brand.autobot'} settings of {org}",
       "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "pageTitle": "@:{'brand.autobot'}",
-      "railDesc": "สถานะ การเข้าถึง ข้อมูล ประวัติ การใช้งาน ชุดเครื่องมือ สิทธิ์ และกิจกรรม",
-      "subtitle": "การเข้าถึง ข้อมูล เครื่องมือ และหน่วยความจำ",
-      "status": {
-        "agentEnabled": "@:{'brand.autobot'} enabled",
-        "agentHa": "ความพร้อมใช้งานสูง",
-        "agentUrl": "ที่อยู่เอเจนต์",
-        "agentVersion": "เวอร์ชันเอเจนต์",
-        "approvals": "Changes by @:{'brand.autobot'}",
-        "approvalsNotEnforced": "ถูกปฏิเสธ: ไม่ได้ตั้งค่า O2_AI_INTERNAL_SECRET จึงไม่สามารถนำการเปลี่ยนแปลงที่อนุมัติแล้วไปใช้ได้",
-        "checked": "ตรวจสอบแล้ว",
-        "clientError": "เอเจนต์ไม่ตอบสนอง · พบครั้งล่าสุดในเบราว์เซอร์นี้",
-        "configured": "กำหนดค่าแล้ว",
-        "dataShared": "ข้อมูลที่แชร์",
-        "healthUnsupported": "การตรวจสอบสถานะต้องใช้เซิร์ฟเวอร์เวอร์ชันใหม่กว่า",
-        "lastError": "ข้อผิดพลาดล่าสุด",
-        "lastErrorNone": "ไม่มี",
-        "model": "โมเดล",
-        "notSetUp": "ยังไม่ได้ตั้งค่า",
-        "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
-        "offBody": "ปิดโดย {actor} เมื่อ {date} สมาชิกยังคงเปิดแชทที่ผ่านมาได้",
-        "offBodyUnknown": "ปิดสำหรับองค์กรนี้ สมาชิกยังคงเปิดแชทที่ผ่านมาได้",
-        "offForOrg": "ปิดสำหรับองค์กรนี้",
-        "openAccess": "เปิดการตั้งค่าการเข้าถึง",
-        "reachable": "เข้าถึงได้",
-        "unreachable": "เข้าถึงไม่ได้",
-        "unreachableBody": "Members see @:{'brand.autobot'} as unavailable.",
-        "notEntitled": "ไม่รวมอยู่ในไลเซนส์ของคุณ",
-        "notEntitledBody": "Your license doesn't include @:{'brand.autobot'}. Contact your account team."
-      },
-      "tabs": {
-        "access": "การเข้าถึง",
-        "activity": "กิจกรรม",
-        "data": "ข้อมูล",
-        "history": "ประวัติ",
-        "memory": "หน่วยความจำ AI",
-        "permissions": "สิทธิ์",
-        "status": "สถานะ",
-        "toolsets": "ชุดเครื่องมือ",
-        "usage": "การใช้งาน"
-      },
-      "test": {
-        "button": "ทดสอบ",
-        "failed": "การทดสอบล้มเหลว: {cause}",
-        "failedRow": "ล้มเหลว · {cause} · {when}",
-        "lastTest": "การทดสอบล่าสุด",
-        "passed": "การทดสอบผ่านใน {duration}",
-        "passedRow": "ผ่าน {duration} · {when}",
-        "running": "กำลังทดสอบ…",
-        "unknownCause": "ไม่ได้ระบุเหตุผล"
-      },
-      "title": "@:{'brand.autobot'}",
-      "usage": {
-        "allowance": "โควตาเครดิต",
-        "answered": "ตอบแล้ว",
-        "caps": "ขีดจำกัด",
-        "capsLine": "คำตอบเพิ่มเติมจะถูกบล็อกและไม่มีการเรียกเก็บเงิน",
-        "consentLine": "ยังไม่ได้เปิดใช้งานการใช้งานแบบชำระเงิน ระบบจะขอความยินยอมจากสมาชิกเมื่อตอบครั้งถัดไป",
-        "exhaustedLine": "สมาชิกจะเห็น 'เครดิต AI ของ {org} ถูกใช้หมดแล้ว'",
-        "failed": "ล้มเหลว",
-        "longest": "คำตอบที่ยาวที่สุด",
-        "managePaid": "จัดการการใช้งานแบบชำระเงิน",
-        "notMetered": "การติดตั้งใช้งานนี้ไม่ได้คิดค่าตามการใช้งาน",
-        "perMember": "คำตอบที่ใช้งานต่อสมาชิก",
-        "perNode": "คำตอบที่ใช้งานต่อโหนด",
-        "perOrg": "คำตอบที่ใช้งานต่อองค์กร",
-        "period": "รอบการเรียกเก็บเงินนี้",
-        "stopped": "หยุดแล้ว",
-        "turns": "รอบสนทนา"
-      },
-      "voice": {
-        "browser": "ในเบราว์เซอร์",
-        "browserHelp": "เบราว์เซอร์ส่วนใหญ่ส่งข้อมูลเสียงไปยังบริการรู้จำเสียงของผู้ให้บริการ",
-        "help": "สมาชิกสามารถพูดเพื่อป้อนข้อความและแก้ไขก่อนส่ง",
-        "localOnly": "บันทึกไว้ในเบราว์เซอร์นี้สำหรับคุณเท่านั้น",
-        "off": "ปิด",
-        "offHelp": "ไม่มีใครสามารถพูดเพื่อป้อนข้อความในเบราว์เซอร์นี้ได้",
-        "readOnly": "การแปลงเสียงเป็นข้อความบนเซิร์ฟเวอร์ต้องใช้เซิร์ฟเวอร์เวอร์ชันที่ใหม่กว่า",
-        "title": "การป้อนข้อความด้วยเสียง"
+      "forbidden": "คุณไม่มีสิทธิ์เข้าถึงการตั้งค่าเหล่านี้.",
+      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
+      "saved": "@:{'brand.autobot'} settings saved",
+      "policy": {
+        "title": "สิทธิ์และการแชร์แชท",
+        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
+        "tier": "โหมดสิทธิ์",
+        "tierRead": "อ่านอย่างเดียว",
+        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
+        "tierPropose": "โหมดวางแผน",
+        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
+        "tierAct": "ขออนุมัติ (ค่าเริ่มต้น)",
+        "tierActLine": "อนุมัติการใช้เครื่องมือหนึ่งครั้ง สำหรับแชทนี้ หรือแชทในอนาคต การลบจำเป็นต้องได้รับการอนุมัติเสมอ.",
+        "tierNeedsAgent": "โหมดเริ่มต้นจะมีผลจนกว่าเอเจนต์จะได้รับการอัปเดตเพื่อรองรับตัวเลือกอื่น.",
+        "orgSharing": "แชร์แชทในองค์กรนี้",
+        "orgSharingLine": "สมาชิกที่มีสิทธิ์แชร์สามารถแชร์แชทกับผู้อื่นในองค์กรนี้ได้.",
+        "publicSharing": "ลิงก์แชทสาธารณะ",
+        "publicSharingLine": "สมาชิกที่มีสิทธิ์แชร์สามารถสร้างลิงก์ที่เปิดแชทได้โดยไม่ต้องลงชื่อเข้าใช้.",
+        "publicSharingDeploymentOff": "ลิงก์สาธารณะถูกปิดสำหรับการติดตั้งใช้งานนี้.",
+        "publicOff": {
+          "title": "ปิดลิงก์สาธารณะหรือไม่",
+          "message": "{count} ลิงก์ที่มีอยู่จะหยุดทำงาน. | {count} ลิงก์ที่มีอยู่จะหยุดทำงาน.",
+          "confirm": "ปิดลิงก์สาธารณะ"
+        }
       }
     },
     "runs": {
@@ -38417,7 +38226,6 @@
         "skill": "สกิล"
       },
       "loadFailed": "ไม่สามารถโหลดชุดเครื่องมือได้",
-      "notSetUp": "Toolsets take effect once @:{'brand.autobot'} is set up.",
       "search": "ค้นหาชุดเครื่องมือ",
       "secret": {
         "hide": "ซ่อนค่า",
@@ -38893,10 +38701,6 @@
     "none": "—",
     "noMemories": "ยังไม่มีความจำ",
     "noMemoriesHint": "ความจำขององค์กรและความจำของแต่ละชุดเครื่องมือ MCP จะแสดงที่นี่",
-    "noAccess": "You can't read these memories",
-    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
-    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
-    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "การเปลี่ยนแปลงที่ AI เสนอจะแสดงที่นี่เพื่อให้ตรวจสอบ",
     "noHistory": "ยังไม่มีประวัติ",
     "noHistoryHint": "การเปลี่ยนแปลงที่บันทึกแล้วและที่เสนอสำหรับความจำนี้จะแสดงที่นี่",
@@ -38916,6 +38720,7 @@
     "sizeLimit": "ขีดจำกัดขนาด (KiB)",
     "sizeLimitUser": "ขีดจำกัดขนาดต่อผู้ใช้ (KiB)",
     "sizeInvalid": "ป้อนขนาดที่มากกว่า 0",
+    "sizeOutOfRange": "ป้อนขนาดตั้งแต่ {min} ถึง {max} KiB",
     "sizeHint": "ใช้ไป {size} จาก {max}",
     "placeholder": "ยังไม่มีข้อมูลที่บันทึกไว้ เขียนบันทึกที่ AI ควรอ่านในทุกแชท",
     "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
@@ -38926,7 +38731,9 @@
       "auto": "AI จะบันทึกการเปลี่ยนแปลงทันทีโดยไม่ต้องอนุมัติ",
       "off": "AI ไม่สามารถเปลี่ยนแปลงหน่วยความจำนี้ได้"
     },
-    "notesHint": "AI จะอ่านหน่วยความจำขององค์กรและหน่วยความจำของทุกชุดเครื่องมือในทุกแชท แม้จะไม่ได้ใช้ชุดเครื่องมือนั้นก็ตาม"
+    "notesHint": "AI จะอ่านหน่วยความจำขององค์กรและหน่วยความจำของทุกชุดเครื่องมือในทุกแชท แม้จะไม่ได้ใช้ชุดเครื่องมือนั้นก็ตาม",
+    "about": "เกี่ยวกับหน่วยความจำ",
+    "authorAgent": "เอเจนต์ AI"
   },
   "aiFactory": {
     "title": "AI Factory",
@@ -39767,6 +39574,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "องค์กรนี้",
     "app": {
       "unverifiedLocal": "แอปที่ยังไม่ได้ยืนยันบนคอมพิวเตอร์เครื่องนี้",
       "unverified": "แอปที่ยังไม่ได้ยืนยัน",
@@ -39783,11 +39591,13 @@
       "accessRoleLabel": "สิ่งที่บทบาทของคุณอนุญาต",
       "accessRoleHint": "นอกจากนี้ยังสามารถเปลี่ยนแปลงได้ตามที่บทบาทของคุณอนุญาตใน {org}",
       "accessRoleReadOnly": "อ่านอย่างเดียว (ตามบทบาทของคุณ)",
+      "accessAdminReadOnly": "ผู้ดูแลระบบจำกัดแอปของคุณให้อ่านอย่างเดียวในองค์กรนี้",
       "lastsLabel": "ระยะเวลา",
-      "lasts": "จนกว่าคุณจะเพิกถอน หรือ 90 วันโดยไม่มีการใช้งาน",
+      "lasts": "จนกว่าคุณจะเพิกถอน หรือ 90 วันโดยไม่มีการใช้งาน (สูงสุด 180 วัน)",
       "returnsToLabel": "ส่งกลับไปยัง",
       "redirectLoopback": "ส่งผลลัพธ์ไปยังแอปบนคอมพิวเตอร์เครื่องนี้ ห้ามคัดลอกที่อยู่ที่เปิดขึ้นมาไปวางในแชท อีเมล หรือเว็บไซต์",
-      "redirectHosted": "การดำเนินการนี้จะเชื่อมต่อองค์กรของคุณกับบัญชี {client} ที่เริ่มคำขอนี้ ดำเนินการต่อเฉพาะเมื่อคุณเป็นผู้เริ่มที่นี่เท่านั้น",
+      "hostedWarning": "การดำเนินการนี้เชื่อมต่อองค์กรของคุณกับบัญชีบน {domain} ที่เริ่มคำขอนี้ ดำเนินการต่อเฉพาะเมื่อคุณเป็นผู้เริ่มคำขอนี้ที่นี่",
+      "hostedWarningOtherHost": "การดำเนินการนี้เชื่อมต่อองค์กรของคุณกับบัญชีบน {domain} ที่เริ่มคำขอนี้ และส่งผลลัพธ์ไปยัง {host} ดำเนินการต่อเฉพาะเมื่อคุณเป็นผู้เริ่มคำขอนี้ที่นี่",
       "sharedGrant": "การลงชื่อเข้าใช้อีกครั้งบนอุปกรณ์อื่นจะเพิ่มอุปกรณ์นั้นเข้ากับการเชื่อมต่อนี้",
       "remoteMachine": "เครื่องอื่น",
       "remoteMachineHint": "ลงชื่อเข้าใช้ให้เสร็จบนคอมพิวเตอร์เครื่องอื่น",
@@ -39831,7 +39641,8 @@
     },
     "access": {
       "read": "อ่านอย่างเดียว",
-      "role": "บทบาทของคุณ"
+      "role": "บทบาทของคุณ",
+      "setByAdmin": "ตั้งค่าโดยผู้ดูแลระบบ"
     },
     "makeReadOnly": "เปลี่ยนเป็นอ่านอย่างเดียว",
     "makeReadOnlyFailed": "ไม่สามารถเปลี่ยนการเชื่อมต่อของ {app} เป็นอ่านอย่างเดียวได้ โปรดลองอีกครั้ง",
@@ -39853,7 +39664,7 @@
     "revokeAll": "เพิกถอนการเชื่อมต่อทั้งหมด",
     "revokeAllOk": "เพิกถอนทั้งหมด",
     "revokeAllConfirm": "เพิกถอนการเชื่อมต่อ MCP ทั้งหมดใน {org} หรือไม่ ผู้ใช้จะต้องเชื่อมต่อแอปอีกครั้งเพื่อใช้งานต่อ การดำเนินการนี้มีผลในทุกภูมิภาค",
-    "revokeAllHint": "ยุติการเชื่อมต่อ MCP ทั้งหมดใน {org} ในทุกภูมิภาค",
+    "revokeAllHint": "ตัดการเชื่อมต่อแอปทั้งหมดใน {org} ในทุกภูมิภาค โทเค็นการเข้าถึงและเซสชันที่ผู้ใช้ลงชื่อเข้าใช้เองยังคงใช้งานได้",
     "revokeAllFailed": "ไม่สามารถเพิกถอนการเชื่อมต่อได้ โปรดลองอีกครั้ง",
     "myApps": {
       "menuItem": "แอปที่เชื่อมต่อ",
@@ -39879,9 +39690,16 @@
       "showMore": "แสดงอีก {count} รายการ",
       "rowRevokePerson": "เพิกถอนการเชื่อมต่อทั้งหมดของ {person}",
       "confirmOneTitle": "เพิกถอนการเชื่อมต่อ",
-      "confirmOne": "เพิกถอนการเชื่อมต่อของ {app} สำหรับ {person} หรือไม่",
+      "confirmOne": "เพิกถอนการเชื่อมต่อของ {app} สำหรับ {person} หรือไม่ ผู้ใช้สามารถเชื่อมต่อแอปอีกครั้งได้",
       "confirmPerson": "เพิกถอนการเชื่อมต่อ MCP ทั้งหมดที่ {person} สร้างใน {org} หรือไม่ การดำเนินการนี้มีผลในทุกภูมิภาค",
       "revokePersonFailed": "ไม่สามารถเพิกถอนการเชื่อมต่อของ {person} ได้ โปรดลองอีกครั้ง",
+      "rowMakeReadOnly": "ทำให้แอปทั้งหมดของ {person} เป็นแบบอ่านอย่างเดียว",
+      "rowAllowFull": "อนุญาตการเข้าถึงแบบเต็มรูปแบบสำหรับแอปของ {person}",
+      "allowFull": "อนุญาตการเข้าถึงแบบเต็มรูปแบบ",
+      "confirmAllowFull": "การดำเนินการนี้ครอบคลุมทุกแอปที่ {person} เชื่อมต่อกับ {org} แอปแต่ละตัวจะได้รับสิทธิ์การเข้าถึงที่ผู้ใช้อนุมัติไว้สำหรับแอปนั้นคืนกลับมา",
+      "allowFullFailed": "ไม่สามารถอนุญาตการเข้าถึงแบบเต็มรูปแบบสำหรับแอปของ {person} ได้ โปรดลองอีกครั้ง",
+      "confirmReadOnly": "การดำเนินการนี้ครอบคลุมทุกแอปที่ {person} เชื่อมต่อกับ {org} หรือเชื่อมต่อในภายหลัง แอปเหล่านี้จะไม่สามารถทำการเปลี่ยนแปลงได้จนกว่าผู้ดูแลระบบจะอนุญาตการเข้าถึงแบบเต็มรูปแบบ",
+      "makeReadOnlyFailed": "ไม่สามารถทำให้แอปของ {person} เป็นแบบอ่านอย่างเดียวได้ โปรดลองอีกครั้ง",
       "showingFirst": "กำลังแสดงการเชื่อมต่อ {count} รายการแรก",
       "emptyTitle": "ยังไม่มีแอปที่เชื่อมต่อ",
       "emptyDetail": "เมื่อผู้ใช้เชื่อมต่อแอป MCP เข้ากับ {org} แอปนั้นจะแสดงขึ้นที่นี่",
@@ -39890,7 +39708,7 @@
     },
     "policy": {
       "mcpAccess": "การเข้าถึง MCP",
-      "mcpAccessOff": "ปิด: การเชื่อมต่อ MCP และโทเค็นการเข้าถึงทั้งหมดในองค์กรนี้จะหยุดทำงาน",
+      "mcpAccessOff": "ปิด: แอปที่เชื่อมต่อและโทเค็นการเข้าถึงจะไม่สามารถใช้งานร่วมกับ MCP ในองค์กรนี้ได้ เซสชันที่ผู้ใช้ลงชื่อเข้าใช้เองยังคงใช้งานได้",
       "mcpAccessIsOff": "MCP ถูกปิดสำหรับองค์กรนี้",
       "localApps": "แอปบนคอมพิวเตอร์ของผู้ใช้",
       "localAppsOff": "ปิด: แอปที่ทำงานบนคอมพิวเตอร์ของผู้ใช้ เช่น coding agent จะไม่สามารถเชื่อมต่อได้",

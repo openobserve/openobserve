@@ -20,7 +20,7 @@ use std::net::IpAddr;
 
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use config::utils::{
-    delegation::{self, Keys, REQUEST_FAMILY, REQUEST_LIFETIME_SECS, consent_cookie_mac},
+    delegation::{self, Keys, REQUEST_FAMILY, REQUEST_LIFETIME_SECS},
     rand::random_bytes,
     str::constant_time_eq,
 };
@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ACCESS_READ, ACCESS_ROLE, Admitted, Refusal, WRITE_ATTEMPTS, access_name, admit,
+    audit::{self, Call},
     authorize::{Validated, error_location},
     email::{Notice, NoticeKind},
     redirect::Redirect,
@@ -71,19 +72,23 @@ pub struct RequestClaims {
     pub mode: Mode,
     pub user_id: String,
     pub session_hash: String,
+    pub signed_in_at: i64,
+    /// `browser_hash` of the consent cookie.
+    pub browser_hash: String,
     pub region: String,
     pub exp: i64,
     pub grant_seen: Option<GrantSeen>,
 }
 
 /// The grant state the screen was decided on; consent refuses once it differs, so it never
-/// overwrites a remote-machine mark or a revoke the person was not shown.
+/// overwrites a remote-machine mark, a revoke or a "Make read-only" the person was not shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GrantSeen {
     pub created_at: i64,
     pub remote_machine: bool,
     pub remote_machine_at: i64,
     pub revoked_at: i64,
+    pub access: u8,
 }
 
 impl GrantSeen {
@@ -93,6 +98,7 @@ impl GrantSeen {
             remote_machine: grant.remote_machine,
             remote_machine_at: grant.remote_machine_at,
             revoked_at: grant.revoked_at,
+            access: grant.access,
         }
     }
 }
@@ -104,6 +110,7 @@ pub struct Context<'a> {
     pub issuer: &'a str,
     pub region: &'a str,
     pub now: i64,
+    pub user_agent: Option<&'a str>,
 }
 
 /// The signed-in person `require_interactive_session` resolved.
@@ -111,6 +118,16 @@ pub struct Context<'a> {
 pub struct Asker<'a> {
     pub user_id: &'a str,
     pub session_id: &'a str,
+    pub signed_in_at: i64,
+    /// The consent cookie, one random value per browser; empty when the browser sent none.
+    pub browser: &'a str,
+}
+
+/// Why a signed request does not belong to the browser and session that post it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unbound {
+    OtherSession,
+    OtherBrowser,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -154,6 +171,8 @@ pub struct View {
     pub access: &'static str,
     /// The role cannot write through MCP, so the screen offers no choice.
     pub role_read_only: bool,
+    /// An admin limited this person to read only, so the screen offers no choice either.
+    pub admin_read_only: bool,
     pub lasts: &'static str,
     pub offer_remote_machine: bool,
     pub remote_machine_seen: bool,
@@ -165,11 +184,9 @@ pub struct View {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Prepared {
-    /// `cookie` is set only with a `req`.
-    Ready {
-        view: Box<View>,
-        cookie: Option<String>,
-    },
+    Ready(Box<View>),
+    /// The sign-in is older than the password, so a grant it approves would be born dead.
+    SignedOut,
     Refused(Refusal),
 }
 
@@ -217,6 +234,15 @@ pub fn session_hash(session_id: &str) -> String {
     sha256_hex(session_id)
 }
 
+pub fn browser_hash(cookie: &str) -> String {
+    sha256_hex(cookie)
+}
+
+/// A new consent cookie, for a browser that has none.
+pub fn new_browser_cookie() -> String {
+    BASE64_URL_SAFE_NO_PAD.encode(random_bytes(CODE_BYTES))
+}
+
 /// The screen for `validated`, in `org` when known; root and service accounts are refused first.
 pub async fn prepare(
     ctx: Context<'_>,
@@ -252,6 +278,7 @@ pub async fn prepare(
         orgs: None,
         access: access_name(ACCESS_ROLE),
         role_read_only: false,
+        admin_read_only: false,
         lasts: "90d_idle",
         offer_remote_machine: false,
         remote_machine_seen: false,
@@ -265,10 +292,7 @@ pub async fn prepare(
         .or_else(|| chosen_org.map(str::to_string));
     let Some(org) = org else {
         view.orgs = Some(member_orgs(&user.email).await?);
-        return Ok(Prepared::Ready {
-            view: Box::new(view),
-            cookie: None,
-        });
+        return Ok(Prepared::Ready(Box::new(view)));
     };
     let admitted = match admit(&org, asker.user_id, class, validated.client.domain()).await? {
         Ok(admitted) => admitted,
@@ -277,9 +301,14 @@ pub async fn prepare(
     if let Some(refusal) = cut_off_ahead(&admitted, ctx.now) {
         return Ok(Prepared::Refused(refusal));
     }
+    if asker.signed_in_at <= admitted.policy.signed_in_after {
+        return Ok(Prepared::SignedOut);
+    }
     let client_id = validated.client.id();
-    let key = grant::grant_key(&org, asker.user_id, &grant::grant_id(client_id))?;
+    let grant_id = grant::grant_id(client_id);
+    let key = grant::grant_key(&org, asker.user_id, &grant_id)?;
     let existing = grant::get(&key).await?.map(|(grant, _)| grant);
+    let limited = admitted.policy.is_read_only(&admitted.email);
     let mode = if validated.params.full {
         Mode::Full
     } else {
@@ -292,16 +321,19 @@ pub async fn prepare(
         )
     };
     let can_write = super::may_write(&org, &admitted).await;
-    let offered = if can_write { ACCESS_ROLE } else { ACCESS_READ };
+    let cap = if can_write { ACCESS_ROLE } else { ACCESS_READ };
     let access = match (mode, existing.as_ref()) {
-        (Mode::Continue, Some(grant)) => grant.access.min(offered),
-        _ => offered,
+        // Kept under an admin's limit too, so lifting it gives back what the person approved.
+        (Mode::Continue, Some(grant)) => grant.access.min(cap),
+        _ if limited => ACCESS_READ,
+        _ => cap,
     };
-    // A live grant's access stays selected, so only the person's own choice widens it.
+    // A new connection starts at read only and a live grant's access stays selected, so only the
+    // person's own choice widens it; `access` stays the offer, so a writer can still pick the role.
     let kept = existing
         .as_ref()
         .filter(|grant| grant::is_live(grant, &admitted.policy, &admitted.email, ctx.now))
-        .map_or(access, |grant| grant.access.min(access));
+        .map_or(ACCESS_READ, |grant| grant.access.min(access));
     let preselected = if validated.params.read_only {
         ACCESS_READ
     } else {
@@ -323,34 +355,34 @@ pub async fn prepare(
         mode,
         user_id: asker.user_id.to_string(),
         session_hash: session_hash(asker.session_id),
+        signed_in_at: asker.signed_in_at,
+        browser_hash: browser_hash(asker.browser),
         region: ctx.region.to_string(),
         exp: ctx.now / MICROS + REQUEST_LIFETIME_SECS,
         grant_seen: existing.as_ref().map(GrantSeen::of),
     };
     let req = delegation::seal(&REQUEST_FAMILY, ctx.keys, &claims);
-    let cookie = consent_cookie_mac(&ctx.keys.current, &req, client_id, asker.session_id);
     let org_name = crate::organization::get_org(&org)
         .await
         .map_or_else(|| org.clone(), |found| found.name);
     view.mode = Some(mode);
-    view.access = access_name(if mode == Mode::Full {
-        preselected
-    } else {
-        access
+    view.access = access_name(match mode {
+        Mode::Full => preselected,
+        Mode::Continue if limited => ACCESS_READ,
+        Mode::Continue => access,
     });
     view.role_read_only = !can_write;
+    view.admin_read_only = can_write && limited;
     view.org = Some(OrgView {
         id: org,
         name: org_name,
     });
     view.offer_remote_machine = mode == Mode::Full && class == AppClass::Local;
-    view.remote_machine_seen = existing.as_ref().is_some_and(|grant| grant.remote_machine);
+    view.remote_machine_seen =
+        class == AppClass::Local && existing.as_ref().is_some_and(|grant| grant.remote_machine);
     view.warning = warning(mode, class);
     view.req = Some(req);
-    Ok(Prepared::Ready {
-        view: Box::new(view),
-        cookie: Some(cookie),
-    })
+    Ok(Prepared::Ready(Box::new(view)))
 }
 
 /// A request this region signed, not past its `exp`; `now` is Unix seconds.
@@ -360,22 +392,18 @@ pub fn open_request(keys: &Keys, req: &str, now: i64) -> Option<RequestClaims> {
     (claims.v == REQUEST_VERSION && fresh).then_some(claims)
 }
 
-/// The request was signed for this session's user, and the cookie ties it to this browser.
-pub fn bound_to_session(
-    keys: &Keys,
-    req: &str,
-    claims: &RequestClaims,
-    cookie: Option<&str>,
-    asker: Asker<'_>,
-) -> bool {
-    let session_ok = claims.user_id == asker.user_id
-        && constant_time_eq(
-            claims.session_hash.as_bytes(),
-            session_hash(asker.session_id).as_bytes(),
-        );
-    let expected = consent_cookie_mac(&keys.current, req, &claims.client_id, asker.session_id);
-    session_ok
-        && cookie.is_some_and(|cookie| constant_time_eq(cookie.as_bytes(), expected.as_bytes()))
+/// The request was signed for this person's session, in this browser.
+pub fn bound_to(claims: &RequestClaims, asker: Asker<'_>) -> Result<(), Unbound> {
+    let same = |signed: &str, sent: String| constant_time_eq(signed.as_bytes(), sent.as_bytes());
+    if claims.user_id != asker.user_id
+        || !same(&claims.session_hash, session_hash(asker.session_id))
+    {
+        return Err(Unbound::OtherSession);
+    }
+    if asker.browser.is_empty() || !same(&claims.browser_hash, browser_hash(asker.browser)) {
+        return Err(Unbound::OtherBrowser);
+    }
+    Ok(())
 }
 
 /// Re-runs every check, writes the grant and a 60 s code, and returns the redirect with
@@ -401,6 +429,9 @@ pub async fn allow(
     };
     if let Some(refusal) = cut_off_ahead(&admitted, ctx.now) {
         return Ok(Allowed::NotAllowed(refusal));
+    }
+    if claims.signed_in_at <= admitted.policy.signed_in_after {
+        return Ok(Allowed::Expired);
     }
     let can_write = super::may_write(&claims.org, &admitted).await;
     let grant_id = grant::grant_id(&claims.client_id);
@@ -449,7 +480,8 @@ pub async fn allow(
         claims.app_class,
         access_name(grant.access)
     );
-    super::audit::record("mcp_grant_created", &claims.org, user_id, &detail).await;
+    let call = consent_call(ctx, browser_ip);
+    audit::record(call, "mcp_grant_created", &claims.org, user_id, &detail).await;
     let mut url = url::Url::parse(&claims.redirect_uri)?;
     {
         let mut pairs = url.query_pairs_mut();
@@ -461,7 +493,7 @@ pub async fn allow(
     }
     let notice = Notice {
         kind: NoticeKind::NewGrant {
-            read_only: grant.access == ACCESS_READ,
+            read_only: grant.access == ACCESS_READ || admitted.policy.is_read_only(&admitted.email),
         },
         to: admitted.email,
         app: claims.client_name.clone(),
@@ -476,14 +508,46 @@ pub async fn allow(
 }
 
 /// Cancel: back to the client with `access_denied`, once the request and cookie checked out.
-pub fn cancel_location(claims: &RequestClaims, issuer: &str) -> Option<String> {
+pub async fn cancel(
+    ctx: Context<'_>,
+    claims: &RequestClaims,
+    browser_ip: Option<IpAddr>,
+) -> Option<String> {
     let redirect = Redirect::parse(&claims.redirect_uri)?;
+    let detail = format!("grant={}", grant::grant_id(&claims.client_id));
+    let call = consent_call(ctx, browser_ip);
+    let (org, user_id) = (&claims.org, &claims.user_id);
+    audit::record(call, "mcp_consent_cancelled", org, user_id, &detail).await;
+    let state = &claims.state;
     Some(error_location(
         &redirect,
         "access_denied",
-        &claims.state,
-        issuer,
+        state,
+        ctx.issuer,
     ))
+}
+
+pub async fn record_refusal(
+    ctx: Context<'_>,
+    claims: &RequestClaims,
+    refusal: Refusal,
+    browser_ip: Option<IpAddr>,
+) {
+    let grant_id = grant::grant_id(&claims.client_id);
+    let detail = format!("grant={grant_id} reason={}", refusal.code());
+    let call = consent_call(ctx, browser_ip);
+    let (org, user_id) = (&claims.org, &claims.user_id);
+    audit::record(call, "mcp_consent_refused", org, user_id, &detail).await;
+}
+
+/// Every consent answer is a redirect, to the app or to O2's own error page.
+fn consent_call(ctx: Context<'_>, ip: Option<IpAddr>) -> Call<'_> {
+    Call {
+        path: "/oauth/consent",
+        code: 302,
+        ip,
+        user_agent: ctx.user_agent,
+    }
 }
 
 /// A grant consented at `now` is dead when the cut-off is not before it (`grant::dead_since`).
@@ -566,6 +630,7 @@ fn consented(
         consented_at: ctx.now,
         last_used_at: live.map_or(0, |grant| grant.last_used_at),
         revoked_at: 0,
+        signed_in_at: claims.signed_in_at,
     }
 }
 
@@ -587,7 +652,9 @@ async fn write_code(
         resource: claims.resource.clone(),
         // An unresolved browser address binds to no network, so a bound code then never redeems.
         consent_net: browser_ip.map(net_prefix).unwrap_or_default(),
-        net_bound: !remote,
+        // Hosted apps redeem from their own servers, so only a loopback app's code is tied to
+        // the browser's network.
+        net_bound: !remote && claims.app_class == AppClass::Local,
         expires_at: now + CODE_LIFETIME_MICROS,
         used_at: 0,
         burnt_at: 0,
@@ -609,7 +676,7 @@ mod tests {
     use super::*;
     use crate::mcp_oauth::{
         authorize::{Client, Params},
-        set_remote_machine,
+        narrow_generation, set_remote_machine,
         test_support::{claims, ctx, keys, member},
     };
 
@@ -630,6 +697,7 @@ mod tests {
             consented_at: now - 1,
             last_used_at: 0,
             revoked_at: 0,
+            signed_in_at: now,
         }
     }
 
@@ -651,6 +719,15 @@ mod tests {
                 read_only: false,
                 full,
             },
+        }
+    }
+
+    fn asker(user_id: &str) -> Asker<'_> {
+        Asker {
+            user_id,
+            session_id: "sess",
+            signed_in_at: now_micros(),
+            browser: "browser",
         }
     }
 
@@ -737,6 +814,25 @@ mod tests {
             &grant::grant_id("https://app.example.com/c.json"),
         )
         .unwrap();
+        let asker = asker(&user_id);
+        let now_secs = now_micros() / 1_000_000;
+        let prepared = prepare(
+            ctx(&keys),
+            asker,
+            &validated("mcp_consent_mode", false),
+            None,
+        )
+        .await
+        .unwrap();
+        let Prepared::Ready(view) = prepared else {
+            panic!("new refused: {prepared:?}");
+        };
+        let request = open_request(&keys, view.req.as_deref().unwrap(), now_secs).unwrap();
+        assert_eq!(
+            (view.access, view.role_read_only, request.access),
+            (access_name(ACCESS_READ), false, ACCESS_ROLE),
+            "a new connection pre-selects read only and still offers the role"
+        );
         // The first consent picks read only; the reconnect keeps it, whatever the form says.
         for (step, mode) in [("first", Mode::Full), ("reconnect", Mode::Continue)] {
             let claims = RequestClaims {
@@ -775,18 +871,13 @@ mod tests {
         }
         // Change on the continue screen asks for the full screen, which keeps the grant's read
         // only selected; only the person's own choice there widens it.
-        let asker = Asker {
-            user_id: &user_id,
-            session_id: "sess",
-        };
         let changing = validated("mcp_consent_mode", true);
         let prepared = prepare(ctx(&keys), asker, &changing, None).await.unwrap();
-        let Prepared::Ready { view, .. } = prepared else {
+        let Prepared::Ready(view) = prepared else {
             panic!("change refused: {prepared:?}");
         };
         assert_eq!(view.mode, Some(Mode::Full), "change");
         assert_eq!(view.access, access_name(ACCESS_READ), "change");
-        let now_secs = now_micros() / 1_000_000;
         let request = open_request(&keys, view.req.as_deref().unwrap(), now_secs).unwrap();
         let widened = allow(ctx(&keys), &request, ACCESS_ROLE, false, None).await;
         assert!(
@@ -795,6 +886,27 @@ mod tests {
         );
         let stored = grant::get(&key).await.unwrap().unwrap().0;
         assert_eq!(stored.access, ACCESS_ROLE, "change");
+        for limited in [true, false] {
+            policy::put_read_only("mcp_consent_mode", &email, limited, now_micros())
+                .await
+                .unwrap();
+            let prepared = prepare(ctx(&keys), asker, &changing, None).await.unwrap();
+            let Prepared::Ready(view) = prepared else {
+                panic!("refused: {prepared:?}");
+            };
+            let request = open_request(&keys, view.req.as_deref().unwrap(), now_secs).unwrap();
+            let offered = if limited { ACCESS_READ } else { ACCESS_ROLE };
+            assert_eq!(
+                (
+                    request.access,
+                    view.access,
+                    view.admin_read_only,
+                    view.role_read_only
+                ),
+                (offered, access_name(offered), limited, false),
+                "an admin limited the person: {limited}"
+            );
+        }
         let changed = RequestClaims {
             redirect_hash: "h2".to_string(),
             grant_seen: seen(&key).await,
@@ -809,6 +921,18 @@ mod tests {
         );
 
         let created_at = grant::get(&key).await.unwrap().unwrap().0.created_at;
+        let stale = RequestClaims {
+            grant_seen: seen(&key).await,
+            ..claims("mcp_consent_mode", &user_id, Mode::Full)
+        };
+        narrow_generation(&key, created_at).await.unwrap();
+        assert_eq!(
+            allow(ctx(&keys), &stale, ACCESS_ROLE, false, None)
+                .await
+                .unwrap(),
+            Allowed::Expired,
+            "a screen from before the grant was made read-only"
+        );
         for step in ["a first refusal", "a second refusal on a marked grant"] {
             let screen = RequestClaims {
                 grant_seen: seen(&key).await,
@@ -925,6 +1049,37 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn consent_needs_a_sign_in_since_the_last_password_change() {
+        let (user_id, _) = member("mcp_consent_old", UserRole::User).await;
+        let keys = keys();
+        let old = Asker {
+            signed_in_at: 1,
+            ..asker(&user_id)
+        };
+        let shown = prepare(ctx(&keys), old, &validated("mcp_consent_old", false), None).await;
+        assert_eq!(shown.unwrap(), Prepared::SignedOut);
+        let request = RequestClaims {
+            signed_in_at: 1,
+            ..claims("mcp_consent_old", &user_id, Mode::Full)
+        };
+        let allowed = allow(ctx(&keys), &request, ACCESS_ROLE, false, None).await;
+        assert_eq!(allowed.unwrap(), Allowed::Expired);
+    }
+
+    #[tokio::test]
+    async fn a_cancel_is_audited() {
+        let keys = keys();
+        let request = claims("mcp_cancel", &config::ider::uuid(), Mode::Full);
+        cancel(ctx(&keys), &request, None).await.unwrap();
+        let event = format!(
+            "mcp_consent_cancelled org=mcp_cancel user={}",
+            request.user_id
+        );
+        let records = audit::RECORDED.lock();
+        assert!(records.iter().any(|record| record.starts_with(&event)));
+    }
+
     /// A consent between a removal and its cut-off would record a dead grant and email
     /// "connected"; both screens refuse instead and say how long to wait.
     #[tokio::test]
@@ -946,10 +1101,7 @@ mod tests {
         let refused = Refusal::AccessChanged { cut_off };
         let keys = keys();
         let validated = validated(ORG, false);
-        let asker = Asker {
-            user_id: &user_id,
-            session_id: "sess",
-        };
+        let asker = asker(&user_id);
         assert_eq!(
             prepare(ctx(&keys), asker, &validated, None).await.unwrap(),
             Prepared::Refused(refused)

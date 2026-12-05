@@ -16,7 +16,10 @@
 //! Replicated MCP policy keys, merged by the larger `at`. Every write evicts them from the
 //! per-request check's cache on each node of this cluster.
 
-use std::{collections::HashMap as StdHashMap, sync::Arc};
+use std::{
+    collections::{HashMap as StdHashMap, HashSet},
+    sync::Arc,
+};
 
 use bytes::Bytes;
 use config::utils::json;
@@ -25,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ALL_USERS, INSTANCE_POLICY_PREFIX, POLICY_PREFIX, Reads, cache, decide_and_write,
-    kv_outside_orm, read_primary, require_segment, sha256_hex, valid_user_id,
+    kv_outside_orm, read_primary, read_primary_many, require_segment, sha256_hex, valid_user_id,
 };
 use crate::{
     db::{get_db, update_on},
@@ -35,6 +38,7 @@ use crate::{
 pub const BLOCKED_DOMAINS_KEY: &str = "/mcp_instance_policy/blocked_domains";
 const SWITCH_SEGMENT: &str = "switch";
 const NOT_BEFORE_SEGMENT: &str = "not_before";
+const READ_ONLY_SEGMENT: &str = "read_only";
 /// Keeps a user's cut-off key apart from `_all`.
 const USER_SEGMENT: &str = "u/";
 /// How far ahead of a user-row delete its cut-off reaches, so one write also covers a grant
@@ -80,6 +84,11 @@ pub struct OrgPolicy {
     pub not_before_all: i64,
     /// By `email_hash`: email is the identity every region shares, user ids are per region.
     pub not_before: StdHashMap<String, i64>,
+    /// By `email_hash`: the people whose every app an admin limited to read only.
+    pub read_only: HashSet<String>,
+    /// Only a later sign-in of the person it was read for approves a grant: their last password
+    /// change or user-wide cut-off.
+    pub signed_in_after: i64,
 }
 
 impl OrgPolicy {
@@ -98,6 +107,10 @@ impl OrgPolicy {
             .copied()
             .unwrap_or_default()
             .max(self.not_before_all)
+    }
+
+    pub fn is_read_only(&self, email: &str) -> bool {
+        self.read_only.contains(&email_hash(email))
     }
 
     fn apply(&mut self, entry: &str, value: &[u8]) -> Result<()> {
@@ -125,6 +138,14 @@ impl OrgPolicy {
                     log::debug!("[MCP_OAUTH] ignoring unknown cut-off {entry}");
                 }
             }
+            Some((READ_ONLY_SEGMENT, person)) => {
+                if json::from_slice::<SwitchValue>(value)
+                    .map_err(unreadable)?
+                    .on
+                {
+                    self.read_only.insert(person.to_string());
+                }
+            }
             _ => log::debug!("[MCP_OAUTH] ignoring unknown policy entry {entry}"),
         }
         Ok(())
@@ -139,6 +160,8 @@ impl Default for OrgPolicy {
             web_apps: true,
             not_before_all: 0,
             not_before: StdHashMap::new(),
+            read_only: HashSet::new(),
+            signed_in_after: 0,
         }
     }
 }
@@ -206,6 +229,14 @@ pub async fn put_switch(org: &str, switch: Switch, on: bool, now: i64) -> Result
     .await
 }
 
+/// Sets or lifts an admin's read-only limit on every app of `email` in `org`.
+pub async fn put_read_only(org: &str, email: &str, on: bool, now: i64) -> Result<i64> {
+    write_newer(&read_only_key(org, email)?, now, move |at| {
+        json::to_vec(&SwitchValue { on, at })
+    })
+    .await
+}
+
 /// Writes a cut-off later than both `now` and the stored one, for an email or `_all`.
 pub async fn bump_not_before(org: &str, subject: &str, now: i64) -> Result<i64> {
     write_newer(&not_before_key(org, subject)?, now, |at| {
@@ -217,8 +248,12 @@ pub async fn bump_not_before(org: &str, subject: &str, now: i64) -> Result<i64> 
 /// Like `bump_not_before`, for the cut-off of `email` in every org, written before a user-row
 /// delete and reaching [`CONSENT_DURING_DELETE_MICROS`] past `now`.
 pub async fn bump_user_cut_off(email: &str, now: i64) -> Result<i64> {
-    let ahead = now.saturating_add(CONSENT_DURING_DELETE_MICROS);
-    write_newer(&user_cut_off_key(email)?, ahead, |at| {
+    cut_off_user(email, now.saturating_add(CONSENT_DURING_DELETE_MICROS)).await
+}
+
+/// Ends every grant of `email`, and every sign-in that could still approve one, up to `now`.
+pub async fn cut_off_user(email: &str, now: i64) -> Result<i64> {
+    write_newer(&user_cut_off_key(email)?, now, |at| {
         json::to_vec(&At { at })
     })
     .await
@@ -300,8 +335,8 @@ pub async fn put_blocked_domains(domains: &[String], now: i64) -> Result<i64> {
     .await
 }
 
-/// The switches and cut-offs for the user, the user-wide one folded into theirs, read on the
-/// primary. A torn cut-off read only orders the request before the cut-off.
+/// The switches, the user's read-only limit and their cut-offs, the user-wide one folded in, read
+/// on the primary. A torn cut-off read only orders the request before the cut-off.
 pub async fn user_policy(org: &str, user_id: &str, email: &str) -> Result<OrgPolicy> {
     user_policy_by(org, user_id, email, Reads::Primary).await
 }
@@ -321,12 +356,13 @@ pub async fn user_policy_by(
     let prefix = format!("{POLICY_PREFIX}{org}/");
     let switch_prefix = format!("{prefix}{SWITCH_SEGMENT}/");
     let (all_key, user_key) = (not_before_key(org, ALL_USERS)?, not_before_key(org, email)?);
-    let wide_key = user_cut_off_key(email)?;
-    let (switches, all, user, wide) = futures::try_join!(
+    let (wide_key, limit_key) = (user_cut_off_key(email)?, read_only_key(org, email)?);
+    let (switches, all, user, wide, limit) = futures::try_join!(
         listing(&switch_prefix, reads),
         value(&all_key, reads),
         value(&user_key, reads),
         value(&wide_key, reads),
+        value(&limit_key, reads),
     )?;
     let mut policy = OrgPolicy::default();
     for (key, value) in switches.iter() {
@@ -334,7 +370,7 @@ pub async fn user_policy_by(
             policy.apply(entry, value)?;
         }
     }
-    for (key, value) in [(&all_key, all), (&user_key, user)] {
+    for (key, value) in [(&all_key, all), (&user_key, user), (&limit_key, limit)] {
         if let (Some(entry), Some(value)) = (key.strip_prefix(&prefix), value) {
             policy.apply(entry, &value)?;
         }
@@ -343,6 +379,7 @@ pub async fn user_policy_by(
         let at = json::from_slice::<At>(&value)?.at;
         let cut_off = policy.not_before.entry(email_hash(email)).or_default();
         *cut_off = (*cut_off).max(at);
+        policy.signed_in_after = at;
     }
     Ok(policy)
 }
@@ -360,12 +397,20 @@ pub async fn org_policy(org: &str) -> Result<OrgPolicy> {
         .unwrap_or_else(|| Ok(OrgPolicy::default()))
 }
 
-/// The user-wide cut-off of `email`, read on the primary; 0 when there is none.
-pub async fn user_cut_off(email: &str) -> Result<i64> {
-    match read_primary(&user_cut_off_key(email)?).await? {
-        Some(value) => Ok(json::from_slice::<At>(&value)?.at),
-        None => Ok(0),
+/// The user-wide cut-off of each of `emails` that has one, in one read of the primary.
+pub async fn user_cut_offs(emails: &[String]) -> Result<StdHashMap<String, i64>> {
+    let keys = emails
+        .iter()
+        .map(|email| user_cut_off_key(email))
+        .collect::<Result<Vec<_>>>()?;
+    let mut values = read_primary_many(&keys).await?;
+    let mut cut_offs = StdHashMap::new();
+    for (email, key) in emails.iter().zip(&keys) {
+        if let Some(value) = values.remove(key) {
+            cut_offs.insert(email.clone(), json::from_slice::<At>(&value)?.at);
+        }
     }
+    Ok(cut_offs)
 }
 
 /// The org's switches alone, its cut-offs left at 0.
@@ -414,6 +459,15 @@ pub fn not_before_key(org: &str, subject: &str) -> Result<String> {
         ));
     }
     email_key(&format!("{POLICY_PREFIX}{org}/"), subject)
+}
+
+/// The key of a person's read-only limit in `org`, by email as cut-offs are.
+pub fn read_only_key(org: &str, email: &str) -> Result<String> {
+    require_segment("org", org)?;
+    Ok(format!(
+        "{POLICY_PREFIX}{org}/{READ_ONLY_SEGMENT}/{}",
+        email_hash(email)
+    ))
 }
 
 /// The key of `email`'s cut-off in every org.

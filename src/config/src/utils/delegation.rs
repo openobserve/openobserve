@@ -46,7 +46,6 @@ const RETRY_JTI_LEN: usize = 32;
 pub const CLIENT_ID_PREFIX: &str = "o2dc.";
 pub const REQUEST_PREFIX: &str = "o2rq.";
 pub const REQUEST_LIFETIME_SECS: i64 = 600;
-const CONSENT_COOKIE_DOMAIN: &[u8] = b"o2ck.v1\0";
 /// `ZO_DELEGATION_SIGNING_KEY_PREVIOUS` value that keeps the master-key-derived key verifying.
 pub const PREVIOUS_DERIVED: &str = "derived";
 const MIN_OVERRIDE_KEY_LEN: usize = 32;
@@ -185,6 +184,21 @@ pub fn effective_mcp_keys(
     Ok(Keys { current, previous })
 }
 
+/// Keys that only verify client IDs: the comma-separated `O2_MCP_CLIENT_ID_KEYS_RETIRED`, and the
+/// region key `stored` that an override replaced, which no operator can list.
+pub fn retired_mcp_keys(retired_b64: &str, stored: Option<&[u8]>) -> anyhow::Result<Vec<Keys>> {
+    let verifying = |current| Keys {
+        current,
+        previous: None,
+    };
+    retired_b64
+        .split(',')
+        .filter(|key| !key.trim().is_empty())
+        .map(|key| decode_override(key, "O2_MCP_CLIENT_ID_KEYS_RETIRED").map(verifying))
+        .chain(stored.map(|key| Ok(verifying(key.to_vec()))))
+        .collect()
+}
+
 pub fn sign(keys: &Keys, claims: &Claims) -> String {
     sign_family(&LEGACY_FAMILY, keys, claims)
 }
@@ -237,12 +251,6 @@ pub fn open<T: DeserializeOwned>(
     token: &str,
 ) -> Result<T, DelegationError> {
     open_family(family, keys, token)
-}
-
-/// The `__Host-o2_consent` value: it ties one signed request to one client and one session.
-pub fn consent_cookie_mac(key: &[u8], req: &str, client_id: &str, session_id: &str) -> String {
-    let data = [req.as_bytes(), client_id.as_bytes(), session_id.as_bytes()].join(&0u8);
-    BASE64_URL_SAFE_NO_PAD.encode(hmac_over(key, CONSENT_COOKIE_DOMAIN, &data))
 }
 
 fn sign_family<T: Serialize>(family: &Family, keys: &Keys, claims: &T) -> String {
