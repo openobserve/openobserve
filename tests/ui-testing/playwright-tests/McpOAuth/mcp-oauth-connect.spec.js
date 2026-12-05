@@ -134,8 +134,11 @@ test.describe('MCP OAuth connect', { tag: ['@mcpOAuth', '@enterprise'] }, () => 
     await expect(consent).toBeVisible({ timeout: 30000 });
     await expect(consent.locator(byTest('mcp-oauth-app-title'))).toHaveText('Unverified app on this computer');
     await expect(consent.locator(byTest('mcp-oauth-remote-machine'))).toBeVisible();
+    await expect(consent.locator(byTest('mcp-oauth-access-read'))).toHaveAttribute('data-state', 'checked');
+    await expect(consent.locator(byTest('mcp-oauth-access-role'))).toHaveAttribute('data-state', 'unchecked');
+    // The later tests narrow this grant to read only, so it must start at the role.
+    await consent.locator(byTest('mcp-oauth-access-role')).click();
     await expect(consent.locator(byTest('mcp-oauth-access-role'))).toHaveAttribute('data-state', 'checked');
-    await expect(consent.locator(byTest('mcp-oauth-access-read'))).toHaveAttribute('data-state', 'unchecked');
     await consent.locator(byTest('mcp-oauth-allow')).click();
 
     const url = await landedOn(page, app.callback);
