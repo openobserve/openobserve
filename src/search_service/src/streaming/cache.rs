@@ -151,7 +151,7 @@ pub fn summarize_results(results: &[SearchResultType]) -> (ScanStats, usize) {
 pub(crate) async fn search_around_cache(
     ctx: &StreamCtx,
     req: &config::meta::search::Request,
-    req_order_by: OrderBy,
+    scan_order: OrderBy,
     cached: CachedQueryResponse,
     mut deltas: Vec<QueryDelta>,
     max_query_range: i64, // hours
@@ -159,7 +159,7 @@ pub(crate) async fn search_around_cache(
     accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(), infra::errors::Error> {
     let trace_id = ctx.trace_id.as_str();
-    let mut page = PageState::new(req, req_order_by);
+    let mut page = PageState::new(req, scan_order);
     page.numbered = true;
     match page.order {
         OrderBy::Desc => deltas.sort_by_key(|k| std::cmp::Reverse(k.delta_start_time)),

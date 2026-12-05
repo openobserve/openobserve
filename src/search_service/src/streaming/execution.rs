@@ -52,7 +52,7 @@ pub(crate) struct PageState {
 }
 
 impl PageState {
-    pub(crate) fn new(req: &config::meta::search::Request, req_order_by: OrderBy) -> Self {
+    pub(crate) fn new(req: &config::meta::search::Request, scan_order: OrderBy) -> Self {
         // EXPLAIN hits are plan rows, which the requested result size must not cap.
         let req_size = if is_explain_query(&req.query.sql) {
             -1
@@ -62,7 +62,7 @@ impl PageState {
         let order = if partitions_newest_first(req) {
             OrderBy::Desc
         } else {
-            req_order_by
+            scan_order
         };
         Self {
             req_size,
@@ -96,7 +96,7 @@ pub(crate) struct RangeBudget {
 pub(crate) async fn search_uncached(
     ctx: &StreamCtx,
     req: &mut config::meta::search::Request,
-    req_order_by: OrderBy,
+    scan_order: OrderBy,
     max_query_range: i64, // hours
     accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(), infra::errors::Error> {
@@ -117,7 +117,7 @@ pub(crate) async fn search_uncached(
         );
     }
 
-    let mut page = PageState::new(req, req_order_by);
+    let mut page = PageState::new(req, scan_order);
     search_window(ctx, req, &mut page, &range_error, accumulated_results).await
 }
 

@@ -155,10 +155,15 @@ pub fn convert_to_histogram_query(
     let statements = Parser::parse_sql(&PostgreSqlDialect {}, original_query)
         .map_err(|e| anyhow::anyhow!("Failed to parse SQL query: {}", e))?;
 
+    // The generated call keeps the interval the query names, so `Sql::new` still reads it.
+    let bucket = match histogram_interval_arg(&statements) {
+        Some(interval) => format!("histogram(_timestamp, {interval})"),
+        None => "histogram(_timestamp)".to_string(),
+    };
     let histogram_query = if is_multi_stream_search {
-        multi_stream_histogram_query(&statements, stream_names)?
+        multi_stream_histogram_query(&statements, stream_names, &bucket)?
     } else {
-        single_stream_histogram_query(&statements, stream_names, breakdown_field)?
+        single_stream_histogram_query(&statements, stream_names, breakdown_field, &bucket)?
     };
 
     Ok(histogram_query)
@@ -168,6 +173,7 @@ fn single_stream_histogram_query(
     statements: &[Statement],
     stream_names: &[String],
     breakdown_field: Option<&str>,
+    bucket: &str,
 ) -> Result<String, Error> {
     let statement = statements
         .first()
@@ -185,12 +191,12 @@ fn single_stream_histogram_query(
             // identifier quoting and cannot be used as a SQL injection vector.
             let safe_field = field.replace('"', "\"\"");
             format!(
-                "SELECT histogram(_timestamp) AS zo_sql_key, \"{safe_field}\" AS zo_sql_breakdown, count(*) AS zo_sql_num FROM \"{stream_name}\""
+                "SELECT {bucket} AS zo_sql_key, \"{safe_field}\" AS zo_sql_breakdown, count(*) AS zo_sql_num FROM \"{stream_name}\""
             )
         }
-        None => format!(
-            "SELECT histogram(_timestamp) AS zo_sql_key, count(*) AS zo_sql_num FROM \"{stream_name}\""
-        ),
+        None => {
+            format!("SELECT {bucket} AS zo_sql_key, count(*) AS zo_sql_num FROM \"{stream_name}\"")
+        }
     };
 
     if !where_clause.is_empty() {
@@ -242,6 +248,7 @@ pub async fn resolve_histogram_breakdown_field(
 fn multi_stream_histogram_query(
     statements: &[Statement],
     stream_names: &[String],
+    bucket: &str,
 ) -> Result<String, Error> {
     if statements.is_empty() || stream_names.is_empty() {
         return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(
@@ -253,7 +260,7 @@ fn multi_stream_histogram_query(
     let mut histogram_queries = Vec::new();
     for stream_name in stream_names {
         let mut query = format!(
-            "SELECT histogram(_timestamp) AS zo_sql_key, count(*) AS zo_sql_num FROM \"{stream_name}\"",
+            "SELECT {bucket} AS zo_sql_key, count(*) AS zo_sql_num FROM \"{stream_name}\"",
         );
 
         query.push_str(" GROUP BY zo_sql_key");
@@ -294,6 +301,23 @@ fn extract_where_clause(statement: &Statement) -> Result<String, Error> {
             "Statement is not a query".to_string(),
         ));
         Err(error)
+    }
+}
+
+/// The interval argument of the first `histogram()` in the statement `Sql::new` plans, the last.
+fn histogram_interval_arg(statements: &[Statement]) -> Option<String> {
+    let found = visit_expressions(statements.last()?, |expr| match expr {
+        Expr::Function(func) if is_histogram_function(&func.name) => match &func.args {
+            FunctionArguments::List(list) => {
+                ControlFlow::Break(list.args.get(1).map(ToString::to_string))
+            }
+            _ => ControlFlow::Break(None),
+        },
+        _ => ControlFlow::Continue(()),
+    });
+    match found {
+        ControlFlow::Break(interval) => interval,
+        ControlFlow::Continue(()) => None,
     }
 }
 
@@ -766,7 +790,8 @@ mod tests {
     fn test_multi_stream_histogram_empty_statements_returns_error() {
         let statements: Vec<Statement> = vec![];
         let stream_names = vec!["logs".to_string()];
-        let result = multi_stream_histogram_query(&statements, &stream_names);
+        let result =
+            multi_stream_histogram_query(&statements, &stream_names, "histogram(_timestamp)");
         assert!(result.is_err());
     }
 
@@ -775,8 +800,54 @@ mod tests {
         let sql = "SELECT * FROM logs";
         let statements = Parser::parse_sql(&PostgreSqlDialect {}, sql).unwrap();
         let stream_names: Vec<String> = vec![];
-        let result = multi_stream_histogram_query(&statements, &stream_names);
+        let result =
+            multi_stream_histogram_query(&statements, &stream_names, "histogram(_timestamp)");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_convert_query_keeps_the_named_histogram_interval() {
+        let single = convert_to_histogram_query(
+            "SELECT histogram(_timestamp, '10 minute') AS ts, count(*) FROM \"logs\" WHERE a = 1 GROUP BY ts",
+            &["logs".to_string()],
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            single,
+            "SELECT histogram(_timestamp, '10 minute') AS zo_sql_key, count(*) AS zo_sql_num FROM \"logs\" WHERE a = 1 GROUP BY zo_sql_key ORDER BY zo_sql_key DESC"
+        );
+
+        let multi = convert_to_histogram_query(
+            "SELECT histogram(_timestamp, '5 minute') AS ts FROM a GROUP BY ts UNION ALL SELECT histogram(_timestamp) AS ts FROM b GROUP BY ts",
+            &["a".to_string(), "b".to_string()],
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            multi
+                .matches("histogram(_timestamp, '5 minute') AS zo_sql_key")
+                .count(),
+            2,
+            "{multi}"
+        );
+    }
+
+    #[test]
+    fn test_convert_query_without_named_interval_adds_none() {
+        for sql in [
+            "SELECT * FROM \"logs\"",
+            "SELECT histogram(_timestamp) AS ts, count(*) FROM \"logs\" GROUP BY ts",
+        ] {
+            let result =
+                convert_to_histogram_query(sql, &["logs".to_string()], false, None).unwrap();
+            assert!(
+                result.starts_with("SELECT histogram(_timestamp) AS zo_sql_key"),
+                "{sql} -> {result}"
+            );
+        }
     }
 
     #[test]

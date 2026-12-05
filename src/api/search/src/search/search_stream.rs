@@ -21,11 +21,7 @@ use axum::{
 };
 use config::{
     get_config,
-    meta::{
-        search::{Request, SearchEventType, StreamResponses, ValuesRequest},
-        sql::OrderBy,
-        stream::StreamType,
-    },
+    meta::search::{Request, SearchEventType, StreamResponses, ValuesRequest},
     utils::json::{self, Value, get_string_value},
 };
 use futures::stream::StreamExt;
@@ -60,7 +56,6 @@ struct StreamSearch {
     stream_names: Vec<String>,
     is_ui_histogram: bool,
     is_multi_stream_search: bool,
-    req_order_by: OrderBy,
     converted_histogram_query: Option<String>,
     histogram_breakdown_field: Option<String>,
 }
@@ -135,7 +130,6 @@ pub async fn search_http2_stream(
         req,
         is_ui_histogram,
         is_multi_stream_search,
-        req_order_by,
         converted_histogram_query,
         histogram_breakdown_field,
         ..
@@ -161,10 +155,10 @@ pub async fn search_http2_stream(
         user_id: ctx.user_id.clone(),
         stream_type: ctx.stream_type,
         req,
-        req_order_by,
         fallback_order_by_col,
         is_multi_stream_search,
         skip_max_query_range: false,
+        probe_truncation: false,
     };
     let search = process_search_stream_request(input, tx).instrument(http_span);
     // Audits after the run, also when the client left before it ended.
@@ -291,10 +285,10 @@ pub async fn values_http2_stream(
         user_id: ctx.user_id.clone(),
         stream_type: ctx.stream_type,
         req,
-        req_order_by: OrderBy::default(),
         fallback_order_by_col: None,
         is_multi_stream_search: false,
         skip_max_query_range: false,
+        probe_truncation: false,
     };
     let search = process_search_stream_request(input, tx).instrument(http_span);
     // Audits after the run, also when the client left before it ended.
@@ -357,28 +351,14 @@ pub(crate) fn stream_error_event(err: &infra::errors::Error) -> StreamResponses 
     }
 }
 
-/// Parses and prepares a `_search_stream` body and plans its SQL; the handler authorizes it.
+/// Parses and prepares a `_search_stream` body; the handler authorizes it.
 async fn prepare_stream_search(ctx: &SearchCtx, body: &[u8]) -> Result<StreamSearch, Refusal> {
-    let (org_id, trace_id, stream_type) = (ctx.org_id.as_str(), &ctx.trace_id, ctx.stream_type);
+    let trace_id = &ctx.trace_id;
     let is_ui_histogram = get_is_ui_histogram_from_request(&ctx.url_query);
     let is_multi_stream_search = get_is_multi_stream_search_from_request(&ctx.url_query);
     let mut req: Request =
         json::from_slice(body).map_err(|e| Refusal::error(e.into(), trace_id))?;
-    // The SQL is planned with the body's search type only, before the URL fills it in.
-    let body_search_type = req.search_type;
     let stream_names = preamble::prepare(ctx, &mut req)?;
-    let sql_refusal = |e: infra::errors::Error| {
-        log::error!("[trace_id: {trace_id}] Error parsing sql: {e:?}");
-        Refusal::error(e, trace_id)
-    };
-
-    // Read an interval the query already names before the UI conversion generates a new one.
-    let mut sql = get_sql(&req.query, org_id, stream_type, body_search_type)
-        .await
-        .map_err(sql_refusal)?;
-    if let Some(interval) = sql.histogram_interval {
-        req.query.histogram_interval = interval;
-    }
     let mut converted_histogram_query = None;
     let mut histogram_breakdown_field = None;
     if is_ui_histogram {
@@ -388,30 +368,13 @@ async fn prepare_stream_search(ctx: &SearchCtx, body: &[u8]) -> Result<StreamSea
                 .map_err(|e| Refusal::error(e, trace_id))?;
         converted_histogram_query = Some(converted);
         histogram_breakdown_field = breakdown_field;
-        sql = get_sql(&req.query, org_id, stream_type, body_search_type)
-            .await
-            .map_err(sql_refusal)?;
-        if let Some(interval) = sql.histogram_interval {
-            req.query.histogram_interval = interval;
-        }
     }
 
     #[cfg(not(feature = "enterprise"))]
     if let Some(refusal) =
-        crate::search::digest_query_refusal(&req.query.sql, stream_type, trace_id)
+        crate::search::digest_query_refusal(&req.query.sql, ctx.stream_type, trace_id)
     {
         return Err(refusal);
-    }
-
-    // 0 means size 0 with no positive SQL LIMIT, so use the default; negative stays unlimited.
-    match sql.limit {
-        0 => req.query.size = get_config().limit.query_default_limit,
-        n if n > 0 => req.query.size = n,
-        _ => {}
-    }
-    let req_order_by = sql.order_by.first().map(|v| v.1).unwrap_or_default();
-    if req.search_type.is_none() {
-        req.search_type = Some(SearchEventType::Other);
     }
     Ok(StreamSearch {
         req,
@@ -419,7 +382,6 @@ async fn prepare_stream_search(ctx: &SearchCtx, body: &[u8]) -> Result<StreamSea
         stream_names,
         is_ui_histogram,
         is_multi_stream_search,
-        req_order_by,
         converted_histogram_query,
         histogram_breakdown_field,
     })
@@ -498,16 +460,6 @@ fn reshape_values_page(res: &mut config::meta::search::Response, field: &str) {
         .collect::<Vec<_>>();
     res.total = values.len();
     res.hits = vec![json::json!({ "field": field, "values": values })];
-}
-
-// Helper function to get histogram interval from sql query
-async fn get_sql(
-    query: &config::meta::search::Query,
-    org_id: &str,
-    stream_type: StreamType,
-    search_type: Option<SearchEventType>,
-) -> Result<search::sql::Sql, infra::errors::Error> {
-    search::sql::Sql::new(&query.clone().try_into()?, org_id, stream_type, search_type).await
 }
 
 /// The permission a stream search needs; Insights has its own grant. [pure]

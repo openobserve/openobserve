@@ -34,7 +34,6 @@ use config::{
 use log;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
-use sqlparser::{ast::VisitMut, dialect::PostgreSqlDialect, parser::Parser};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 use vector_enrichment::TableRegistry;
@@ -42,19 +41,18 @@ use vector_enrichment::TableRegistry;
 use self::{
     cache::{search_around_cache, summarize_results, write_first_page_to_cache},
     execution::search_uncached,
+    plan::SearchPlan,
 };
 use crate::{
     cache as search_cache,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     query_range::get_max_query_range,
-    sql::visitor::histogram_interval::{
-        HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
-    },
 };
 
 pub mod cache;
 pub mod collect;
 pub mod execution;
+mod plan;
 pub mod sorting;
 pub mod utils;
 
@@ -67,11 +65,13 @@ pub struct StreamSearchInput {
     pub user_id: String,
     pub stream_type: StreamType,
     pub req: Request,
-    pub req_order_by: OrderBy,
     pub fallback_order_by_col: Option<String>,
     pub is_multi_stream_search: bool,
     /// A background job reads its whole window; an HTTP caller keeps the stream's max query range.
     pub skip_max_query_range: bool,
+    /// Fetches one row past the default limit, so a caller folding the pages can tell it
+    /// truncated.
+    pub probe_truncation: bool,
 }
 
 /// Request-wide inputs shared by every delta, partition and cached step of one streaming search.
@@ -116,10 +116,10 @@ pub async fn process_search_stream_request(
         user_id,
         stream_type,
         mut req,
-        req_order_by,
         fallback_order_by_col,
         is_multi_stream_search,
         skip_max_query_range,
+        probe_truncation,
     } = input;
     log::info!(
         "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request for org_id: {org_id}",
@@ -136,21 +136,13 @@ pub async fn process_search_stream_request(
         );
     }
 
-    let stream_names = match config::meta::sql::resolve_stream_names(&req.query.sql) {
+    let plan = match SearchPlan::build(&mut req, &org_id, stream_type, probe_truncation).await {
         Ok(v) => v,
-        Err(e) => return Err(send_failure(&sender, &trace_id, e.into()).await),
-    };
-
-    // From the full time range, so every partition clone buckets on the same interval.
-    if req.query.histogram_interval == 0 {
-        match full_range_histogram_interval(&req.query) {
-            Ok(Some(interval)) => req.query.histogram_interval = interval,
-            Ok(None) => {}
-            Err(e) => log::warn!(
-                "[HTTP2_STREAM trace_id {trace_id}] failed to parse SQL, histogram_interval will recompute per-partition: {e}"
-            ),
+        Err(e) => {
+            log::error!("[HTTP2_STREAM trace_id {trace_id}] Error parsing sql: {e:?}");
+            return Err(send_failure(&sender, &trace_id, e).await);
         }
-    }
+    };
 
     let started_at = chrono::Utc::now().timestamp_micros();
     let start = Instant::now();
@@ -158,7 +150,7 @@ pub async fn process_search_stream_request(
     let cache_mode = search_cache::CacheMode::from_request(&req);
     let start_time = req.query.start_time;
     let end_time = req.query.end_time;
-    let all_streams = stream_names.join(",");
+    let all_streams = plan.stream_names.join(",");
 
     let (row_fn, result_array_vrl) = search_cache::split_query_fn(req.query.query_fn.as_deref());
     req.query.query_fn = row_fn;
@@ -169,7 +161,7 @@ pub async fn process_search_stream_request(
     let max_query_range = if skip_max_query_range {
         0
     } else {
-        get_max_query_range(&stream_names, &org_id, &user_id, stream_type).await
+        get_max_query_range(&plan.stream_names, &org_id, &user_id, stream_type).await
     };
 
     let ctx = StreamCtx {
@@ -187,7 +179,7 @@ pub async fn process_search_stream_request(
     let searched = run_stream_search(
         &ctx,
         &mut req,
-        req_order_by,
+        plan.scan_order,
         cache_mode,
         max_query_range,
         started_at,
@@ -327,10 +319,10 @@ pub async fn process_search_stream_request_multi(
                 user_id: user_id_clone,
                 stream_type,
                 req,
-                req_order_by: OrderBy::default(),
                 fallback_order_by_col: None,
                 is_multi_stream_search: false,
                 skip_max_query_range: false,
+                probe_truncation: false,
             };
             tokio::spawn(process_search_stream_request(input, query_sender).in_current_span());
 
@@ -528,7 +520,7 @@ pub async fn process_search_stream_request_multi(
 async fn run_stream_search(
     ctx: &StreamCtx,
     req: &mut Request,
-    req_order_by: OrderBy,
+    scan_order: OrderBy,
     cache_mode: search_cache::CacheMode,
     max_query_range: i64,
     started_at: i64,
@@ -581,7 +573,7 @@ async fn run_stream_search(
             search_around_cache(
                 ctx,
                 req,
-                req_order_by,
+                scan_order,
                 cached,
                 deltas,
                 max_query_range,
@@ -591,7 +583,7 @@ async fn run_stream_search(
             .await?;
         }
         None => {
-            search_uncached(ctx, req, req_order_by, max_query_range, accumulated_results).await?;
+            search_uncached(ctx, req, scan_order, max_query_range, accumulated_results).await?;
         }
     }
     log::info!(
@@ -890,9 +882,16 @@ async fn apply_vrl_to_multi_results(
 }
 
 /// The adjusted interval of the first `histogram()`, read over the query's whole time range.
+#[cfg(feature = "enterprise")]
 pub(crate) fn full_range_histogram_interval(
     query: &config::meta::search::Query,
 ) -> Result<Option<i64>, sqlparser::parser::ParserError> {
+    use sqlparser::{ast::VisitMut, dialect::PostgreSqlDialect, parser::Parser};
+
+    use crate::sql::visitor::histogram_interval::{
+        HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
+    };
+
     if !crate::sql::histogram::mentions_histogram(&query.sql) {
         return Ok(None);
     }
@@ -919,8 +918,8 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        StreamSearchInput, apply_vrl_to_multi_results, full_range_histogram_interval,
-        process_search_stream_request, process_search_stream_request_multi,
+        StreamSearchInput, apply_vrl_to_multi_results, process_search_stream_request,
+        process_search_stream_request_multi,
     };
 
     type StreamItem = Result<StreamResponses, infra::errors::Error>;
@@ -1176,10 +1175,10 @@ for_each(result) -> |_idx, query_hits| {
             user_id: "user".to_string(),
             stream_type: config::meta::stream::StreamType::Logs,
             req: config::meta::search::Request::default(),
-            req_order_by: config::meta::sql::OrderBy::default(),
             fallback_order_by_col: None,
             is_multi_stream_search: false,
             skip_max_query_range: false,
+            probe_truncation: false,
         };
         let mut fut = std::pin::pin!(
             process_search_stream_request(input, tx).instrument(tracing::info_span!("search"))
@@ -1213,8 +1212,11 @@ for_each(result) -> |_idx, query_hits| {
         assert!(tracing::Span::current().is_none());
     }
 
+    #[cfg(feature = "enterprise")]
     #[test]
     fn full_range_histogram_interval_reads_the_first_histogram() {
+        use super::full_range_histogram_interval;
+
         let day = 24 * 3600 * 1_000_000;
         let query = |sql: &str| config::meta::search::Query {
             sql: sql.to_string(),

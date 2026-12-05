@@ -17,12 +17,12 @@
 //! The entry runs inside the caller's future, so dropping that future stops the search.
 
 use config::meta::{
-    search::{CAPPED_RESULTS_MSG, Request, Response, SearchEventType, StreamResponses},
+    search::{CAPPED_RESULTS_MSG, Request, Response, StreamResponses},
     stream::StreamType,
 };
 use tokio::sync::mpsc;
 
-use super::{StreamSearchInput, process_search_stream_request};
+use super::{StreamSearchInput, plan::truncation_cap, process_search_stream_request};
 
 /// Channel depth: the entry produces one `SearchResponse` + one `Progress`
 /// event per partition; the consumer only folds, so a small buffer suffices.
@@ -41,12 +41,7 @@ pub async fn search_partition_mode(
     range_error: String,
     is_multi_stream_search: bool,
 ) -> Result<Response, infra::errors::Error> {
-    // the partition loop requires a populated search_type
-    if req.search_type.is_none() {
-        req.search_type = Some(SearchEventType::Other);
-    }
-
-    // partition scan direction follows the query's ORDER BY
+    // The entry probes one row past this cap; the fold below needs the cap to cut it back.
     let sql = crate::sql::Sql::new(
         &req.query.clone().try_into()?,
         org_id,
@@ -54,13 +49,11 @@ pub async fn search_partition_mode(
         req.search_type,
     )
     .await?;
-    let req_order_by = sql.order_by.first().map(|v| v.1).unwrap_or_default();
+    let row_cap = truncation_cap(sql.limit, config::get_config().limit.query_default_limit);
 
     let mut stream_req = req.clone();
     // fold_page keeps only the last streaming aggs event, so earlier slices need not merge.
     stream_req.query.streaming_slice_only = true;
-    let default_limit = config::get_config().limit.query_default_limit;
-    let row_cap = apply_partition_limit(&mut stream_req.query.size, sql.limit, default_limit);
 
     let input = StreamSearchInput {
         trace_id: trace_id.to_string(),
@@ -68,11 +61,11 @@ pub async fn search_partition_mode(
         user_id: user_id.to_string(),
         stream_type,
         req: stream_req,
-        req_order_by,
         fallback_order_by_col,
         is_multi_stream_search,
         // A background job keeps its whole window; the _search handler already clamped its own.
         skip_max_query_range: true,
+        probe_truncation: true,
     };
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     let fold = async move {
@@ -115,19 +108,6 @@ pub async fn search_partition_mode(
         }
     }
     Ok(res)
-}
-
-// Fetch one extra row under the default limit so truncation matches `_search`'s partial marker.
-fn apply_partition_limit(req_size: &mut i64, sql_limit: i64, default_limit: i64) -> Option<usize> {
-    if sql_limit > 0 {
-        *req_size = sql_limit;
-        None
-    } else if sql_limit > config::QUERY_WITH_NO_LIMIT && default_limit > 0 {
-        *req_size = default_limit + 1;
-        Some(default_limit as usize)
-    } else {
-        None
-    }
 }
 
 fn apply_row_cap(res: &mut Response, cap: usize) {
@@ -252,28 +232,6 @@ mod tests {
         mark_partial(&mut res, "capped");
         assert!(res.is_partial);
         assert_eq!(res.function_error, vec!["capped"]);
-    }
-
-    #[test]
-    fn partition_limit_uses_default_cap_only_for_non_unlimited_non_positive_limits() {
-        let mut size = 0;
-        assert_eq!(apply_partition_limit(&mut size, 0, 100), Some(100));
-        assert_eq!(size, 101);
-
-        let mut size = -1;
-        assert_eq!(apply_partition_limit(&mut size, -1, 100), Some(100));
-        assert_eq!(size, 101);
-
-        let mut size = config::QUERY_WITH_NO_LIMIT;
-        assert_eq!(
-            apply_partition_limit(&mut size, config::QUERY_WITH_NO_LIMIT, 100),
-            None
-        );
-        assert_eq!(size, config::QUERY_WITH_NO_LIMIT);
-
-        let mut size = 0;
-        assert_eq!(apply_partition_limit(&mut size, 25, 100), None);
-        assert_eq!(size, 25);
     }
 
     #[test]
