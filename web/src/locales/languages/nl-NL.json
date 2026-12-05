@@ -36469,6 +36469,8 @@
         "youAt": "jij · {time}"
       },
       "onDashboard": "Op dashboard {name}",
+      "dashboardDestination": "Map · {to}",
+      "dashboardMoveFolders": "Verplaatsen van {from} naar {to}",
       "alwaysFor": "Altijd voor {action}",
       "alwaysAllowed": "Altijd toegestaan: {action}",
       "revoke": "Intrekken",

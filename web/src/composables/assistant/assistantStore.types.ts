@@ -369,6 +369,8 @@ export interface ApprovalTarget {
   type: string;
   id?: string;
   name: string;
+  sourceFolder?: { id: string; name?: string };
+  destinationFolder?: { id: string; name?: string };
   /** In-app route. */
   link?: string;
   /** A multi-target card's own change for this target, redacted and bounded. */

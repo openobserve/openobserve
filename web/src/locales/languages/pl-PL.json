@@ -36469,6 +36469,8 @@
         "youAt": "Ty · {time}"
       },
       "onDashboard": "Na pulpicie {name}",
+      "dashboardDestination": "Folder · {to}",
+      "dashboardMoveFolders": "Przenieś z {from} do {to}",
       "alwaysFor": "Zawsze dla {action}",
       "alwaysAllowed": "Zawsze dozwolone: {action}",
       "revoke": "Odwołaj",

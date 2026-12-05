@@ -2036,7 +2036,10 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
       expect(session.queuedApprovals?.map((card) => card.id)).toEqual([id]);
     });
 
-    it("leaves In progress once this tab denies the restored card, though the summary still says pending", async () => {
+    it.each([
+      { approved: true, scope: "once" } as const,
+      { approved: false, reason: "deny" } as const,
+    ])("leaves Needs you once this tab decides the restored card ($approved)", async (decision) => {
       // The active-chats summary read before the decision: the ended turn, its card still waiting.
       const summary = {
         session_id: sid,
@@ -2052,7 +2055,7 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
       } as ChatSummaryWire;
       const fake = await reopen(endedWaiting(Date.now() + 600_000), [summary]);
       expect(fake.history.rows.value.find((row) => row.sid === sid)?.pendingApproval).toBe(true);
-      await fake.approvals!.decide(sid, { approved: false, reason: "deny" }, id);
+      await fake.approvals!.decide(sid, decision, id);
       await flushPromises();
       const session = fake.store.state.sessions[sid];
       expect(session.pendingApproval).toBeNull();

@@ -36467,6 +36467,8 @@
         "youAt": "คุณ · {time}"
       },
       "onDashboard": "บนแดชบอร์ด {name}",
+      "dashboardDestination": "โฟลเดอร์ · {to}",
+      "dashboardMoveFolders": "ย้ายจาก {from} ไปยัง {to}",
       "alwaysFor": "ทุกครั้งสำหรับ {action}",
       "alwaysAllowed": "อนุญาตเสมอ: {action}",
       "revoke": "เพิกถอน",

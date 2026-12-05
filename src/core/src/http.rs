@@ -215,6 +215,9 @@ impl From<DashboardError> for Response {
             DashboardError::MoveMissingFolderParam => MetaHttpResponse::bad_request(
                 "Please specify from & to folder from dashboard movement",
             ),
+            DashboardError::MoveSourceFolderChanged => {
+                MetaHttpResponse::conflict(DashboardError::MoveSourceFolderChanged)
+            }
             DashboardError::MoveDestinationFolderNotFound
             | DashboardError::CreateFolderNotFound => {
                 MetaHttpResponse::not_found("Folder not found")

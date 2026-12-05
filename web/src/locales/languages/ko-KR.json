@@ -36469,6 +36469,8 @@
         "youAt": "나 · {time}"
       },
       "onDashboard": "대시보드 {name}에서",
+      "dashboardDestination": "폴더 · {to}",
+      "dashboardMoveFolders": "{from}에서 {to}(으)로 이동",
       "alwaysFor": "항상 허용: {action}",
       "alwaysAllowed": "항상 허용됨: {action}",
       "revoke": "철회",

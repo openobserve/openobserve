@@ -36469,6 +36469,8 @@
         "youAt": "siz · {time}"
       },
       "onDashboard": "{name} gösterge panosunda",
+      "dashboardDestination": "Klasör · {to}",
+      "dashboardMoveFolders": "{from} konumundan {to} konumuna taşı",
       "alwaysFor": "{action} işlemi için her zaman",
       "alwaysAllowed": "Her zaman izinli: {action}",
       "revoke": "Geri al",

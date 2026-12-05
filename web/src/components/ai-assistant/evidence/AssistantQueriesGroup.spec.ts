@@ -73,9 +73,8 @@ describe("AssistantQueriesGroup", () => {
     props: Record<string, unknown> = {},
     annotate?: (evidence: ReturnType<typeof fakeEvidence>) => void,
     turn: Record<string, unknown> = {},
-    isAdmin?: boolean,
   ) => {
-    const evidence = fakeEvidence({ isAdmin });
+    const evidence = fakeEvidence();
     annotate?.(evidence);
     const wrapper = mount(AssistantQueriesGroup, {
       props: { message: message(blocks), turn: evidence.turn(turn), ...props },
@@ -123,7 +122,7 @@ describe("AssistantQueriesGroup", () => {
 
   it("puts the answer's own line end below the count, and renders it alone when no step ran", () => {
     const slots = { "line-end": '<span data-test="end">Copy</span>' };
-    const { wrapper } = mountGroup([query("a", "default")], {}, undefined, {}, undefined);
+    const { wrapper } = mountGroup([query("a", "default")]);
     expect(wrapper.find('[data-test="end"]').exists()).toBe(false);
     const withEnd = mount(AssistantQueriesGroup, {
       props: { message: message([query("a", "default")]) },
@@ -394,22 +393,9 @@ describe("AssistantQueriesGroup", () => {
     expect(host.dispatch).toHaveBeenCalledWith(sid, { kind: "rerun_wider", turnId: "t1" });
   });
 
-  it("explains unavailable citations under the line, and shows nothing but a count when the owner hid them", () => {
-    const { wrapper } = mountGroup([query("a", "app_logs")], { unavailable: 2, readonly: true });
-    expect(wrapper.get('[data-test="assistant-queries-no-access"]').text()).toContain(
-      "2 citations unavailable: no access to app_logs",
-    );
+  it("shows only a count when the owner hid the steps", () => {
     const hidden = mountGroup([query("a", "default")], {}, undefined, { hiddenByOwner: true });
     expect(hidden.wrapper.find('[data-test="assistant-trail-hidden"]').exists()).toBe(true);
     expect(hidden.wrapper.find('[data-test="assistant-queries-line"]').exists()).toBe(false);
-  });
-
-  it("offers Ask an admin to a member, never to an admin", () => {
-    const member = mountGroup([query("a", "app_logs")], { unavailable: 1 }, undefined, {}, false);
-    const line = (wrapper: typeof member.wrapper) =>
-      wrapper.get('[data-test="assistant-queries-no-access"]').text();
-    expect(line(member.wrapper)).toContain("·");
-    const admin = mountGroup([query("a", "app_logs")], { unavailable: 1 });
-    expect(line(admin.wrapper)).toBe("1 citation unavailable: no access to app_logs");
   });
 });

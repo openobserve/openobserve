@@ -36467,6 +36467,8 @@
         "youAt": "you · {time}"
       },
       "onDashboard": "On dashboard {name}",
+      "dashboardDestination": "Folder · {to}",
+      "dashboardMoveFolders": "Move from {from} to {to}",
       "alwaysFor": "Always for {action}",
       "alwaysAllowed": "Always allowed: {action}",
       "revoke": "Revoke",

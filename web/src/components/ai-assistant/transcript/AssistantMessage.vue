@@ -279,7 +279,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :message="message"
       :readonly="readonly"
       :turn="turn"
-      :unavailable="unavailableClaims"
       :in-pane="inPane"
     >
       <template #line-end>
@@ -321,6 +320,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </template>
     </AssistantQueriesGroup>
+    <OText
+      v-if="!live && unavailableClaims"
+      as="p"
+      variant="meta"
+      data-test="assistant-citations-unavailable"
+    >
+      {{ t("assistant.evidence.noAccessPlain", { n: unavailableClaims }, unavailableClaims) }}
+    </OText>
   </div>
 </template>
 

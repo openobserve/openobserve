@@ -36469,6 +36469,8 @@
         "youAt": "Sie · {time}"
       },
       "onDashboard": "Auf Dashboard {name}",
+      "dashboardDestination": "Ordner · {to}",
+      "dashboardMoveFolders": "Von {from} nach {to} verschieben",
       "alwaysFor": "Immer für {action}",
       "alwaysAllowed": "Immer erlaubt: {action}",
       "revoke": "Widerrufen",

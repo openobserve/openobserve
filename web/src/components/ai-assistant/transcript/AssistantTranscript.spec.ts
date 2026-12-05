@@ -18,7 +18,7 @@ import { join } from "node:path";
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { computed, reactive } from "vue";
+import { computed, nextTick, reactive } from "vue";
 
 import { createWalkthroughHost } from "@/composables/assistant";
 import {
@@ -395,6 +395,28 @@ describe("AssistantTranscript", () => {
       "retry",
       expect.objectContaining({ code: "stream_dropped" }),
     );
+  });
+
+  it("explains why Continue is unavailable until the current answer ends", async () => {
+    const session = liveSession(
+      [
+        prompt("first", "t1"),
+        reply("partial", [{ type: "turn_outcome", outcome: { kind: "stopped" } }]),
+        prompt("next", "t2"),
+      ],
+      { state: "responding.thinking" },
+    );
+    const { wrapper, host } = mountLive(session);
+    const action = wrapper.get('[data-test="assistant-turn-outcome-action"]');
+    expect(action.attributes("aria-disabled")).toBe("true");
+    expect(wrapper.text()).toContain("Wait for this answer to finish, or stop it.");
+    await action.trigger("click");
+    expect(host.outcomeAction).not.toHaveBeenCalled();
+
+    session.turn = { state: "done", saved: "server" };
+    await nextTick();
+    await action.trigger("click");
+    expect(host.outcomeAction).toHaveBeenCalledWith("s1", "continue", expect.anything());
   });
 
   it("marks a compacted turn with a divider above its prompt, from the stored record", () => {

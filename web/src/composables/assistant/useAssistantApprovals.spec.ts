@@ -898,6 +898,37 @@ describe("useAssistantApprovals", () => {
     expect(outcome()?.state).toBe("delivery_failed");
   });
 
+  it("reads the stored outcome of an already settled approval with no resume", async () => {
+    const { sid, approvals, env, outcome, session, resend } = setup(DELETE, false, () => ({
+      active_turn: false,
+      pending_approval: false,
+      approvals: [
+        {
+          id: DELETE.id!,
+          status: "approved",
+          resolved: {
+            outcome: "failed",
+            items: [{ type: "alert", name: "checkout-latency-old", status: "failed" }],
+          },
+        },
+      ],
+    }));
+    env.confirm.mockRejectedValue({
+      response: {
+        status: 409,
+        data: { code: "already_submitted", reason: "approval_resolved", approved: true },
+      },
+    });
+    await approvals.decide(sid, { approved: true, scope: "once" }, held(sid));
+    expect(outcome()?.state).toBe("deciding");
+    await vi.advanceTimersByTimeAsync(DECIDING_REREAD_MS[0]);
+    expect(outcome()?.state).toBe("failed");
+    expect(approvalOutcomeOf(session, DELETE.id!).result?.items[0].status).toBe("failed");
+    await approvals.sendAgain(sid, DELETE.id!);
+    expect(env.confirm).toHaveBeenCalledTimes(1);
+    expect(resend).not.toHaveBeenCalled();
+  });
+
   it("extends out of view from the background budget and reports what came of it", async () => {
     const { sid, approvals, extend, session } = setup(PERMISSION, true);
     const id = held(sid)!;
