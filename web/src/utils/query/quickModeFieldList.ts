@@ -67,13 +67,13 @@ const maskLiteralsAndComments = (sql: string): string => {
   while (i < sql.length) {
     const ch = sql[i];
 
-    // Quoted value or quoted identifier. '' inside a single-quoted value is an
+    // Quoted value or quoted identifier. A doubled quote inside it, '' or "", is an
     // escaped quote, not the end of it.
     if (ch === "'" || ch === '"') {
       let j = i + 1;
       while (j < sql.length) {
         if (sql[j] === ch) {
-          if (ch === "'" && sql[j + 1] === "'") {
+          if (sql[j + 1] === ch) {
             j += 2;
             continue;
           }

@@ -79,6 +79,16 @@ limit 10`;
     });
   });
 
+  describe("doubled quotes in a quoted identifier are part of it", () => {
+    it("masks the whole identifier and resolves its unescaped name", () => {
+      const sql = 'select a from "x ""(""select"" y" where b = 1';
+      expect(hasSubquery(sql)).toBe(false);
+      expect(replaceSelectFieldList(sql, (table) => `[${table}]`)).toBe(
+        'SELECT [x "("select" y] FROM "x ""(""select"" y" where b = 1',
+      );
+    });
+  });
+
   describe("string literals are never rewritten", () => {
     it("does not touch SQL text stored in a quoted value", () => {
       const sql = `SELECT * FROM "logs" WHERE msg = 'select id from users'`;
