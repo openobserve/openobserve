@@ -2139,7 +2139,7 @@
     "synthetic": "Синтетика",
     "experience": "Опыт",
     "slos": "SLO",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "Надёжность",
     "onCall": "Дежурства",
     "response": "Реагирование",
@@ -11211,7 +11211,7 @@
     "aiExhaustedMessage": "Оформите подписку, чтобы продолжать использовать ИИ. Дальнейшее использование будет включено в счёт этой организации.",
     "aiContractExhaustedMessage": "Свяжитесь с вашим менеджером по работе с клиентами, чтобы добавить больше AI кредитов",
     "aiPayerSubscribeMessage": "Биллингом этой организации управляет {payer}. Попросите администратора {payer} оформить подписку; дальнейшее использование будет включено в его счёт.",
-    "aiUsedByFeature": "@:{'brand.autobot'} и генерация запросов: {chat} · @:{'brand.autobotInvestigate'}: {incident} · Повторный анализ: {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} и генерация запросов: {chat} · @:{'brand.autoInvestigate'}: {incident} · Повторный анализ: {reanalysis}",
     "aiPaygMessage": "Бесплатные кредиты исчерпаны — использование выставляется по подписке",
     "billingGroup": {
       "tabLabel": "Группа выставления счетов",
@@ -12822,14 +12822,14 @@
       "eventsAndCommentsAppearHere": "События и комментарии появятся здесь",
       "scrollToTop": "Прокрутить вверх",
       "scrollToBottom": "Прокрутить вниз",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "ИИ-анализ",
         "analyze": "Анализировать",
-        "analyzeTooltip": "Запустить анализ @:{'brand.autobotInvestigate'} для этого инцидента",
-        "rcaDisabled": "@:{'brand.autobotInvestigate'} отключён",
-        "rcaOff": "@:{'brand.autobotInvestigate'} выкл.",
-        "noAiSreFor": "Нет @:{'brand.autobotInvestigate'} для уровня {severity}",
+        "analyzeTooltip": "Запустить анализ @:{'brand.autoInvestigate'} для этого инцидента",
+        "rcaDisabled": "@:{'brand.autoInvestigate'} отключён",
+        "rcaOff": "@:{'brand.autoInvestigate'} выкл.",
+        "noAiSreFor": "Нет @:{'brand.autoInvestigate'} для уровня {severity}",
         "investigating": "Расследование",
         "rerunElapsed": "повторный запуск · {elapsed}",
         "noUpdateFor": "нет обновлений {elapsed}",
@@ -12949,7 +12949,7 @@
       "rcaCancelFailed": "Не удалось отменить анализ",
       "rcaFailed": "Сбой AI-анализа",
       "rcaBlocked": "Анализ ИИ не выполнялся",
-      "rcaFailedGeneric": "Не удалось выполнить анализ @:{'brand.autobotInvestigate'}",
+      "rcaFailedGeneric": "Не удалось выполнить анализ @:{'brand.autoInvestigate'}",
       "rcaRetry": "Повторить анализ",
       "rcaCopy": "Копировать отчёт",
       "rcaCopied": "Отчёт скопирован в буфер обмена",
@@ -13066,7 +13066,7 @@
         "openAnalysisTab": "Открыть анализ инцидента",
         "reportAfterRun": "Отчёт появится после запуска.",
         "noAnalysisTitle": "Анализа пока нет",
-        "noAnalysisText": "@:{'brand.autobotInvestigate'} проверяет оповещения этого инцидента, топологию, недавние изменения, трейсы, логи и метрики, а затем составляет отчёт. Пока он работает, вы можете следить за ходом в ветке расследования.",
+        "noAnalysisText": "@:{'brand.autoInvestigate'} проверяет оповещения этого инцидента, топологию, недавние изменения, трейсы, логи и метрики, а затем составляет отчёт. Пока он работает, вы можете следить за ходом в ветке расследования.",
         "stageOf": "Этап {index}/{count} · {stage}",
         "cancelRun": "Отменить запуск",
         "followInThread": "Следить в ветке",
@@ -29455,7 +29455,7 @@
     "l0MaxLevelsOption": "до {count} уровня | до {count} уровней",
     "l0ParallelSentence": "вызов отправляется сразу; агент работает параллельно",
     "l0OnlySentence": "агент расследует; этот приоритет вызывает оповещение только если так задано в ваших уровнях",
-    "l0OffSentence": "@:{'brand.autobotInvestigate'} не запускается; вызов ведёт себя точно так же, как без ИИ-триажа",
+    "l0OffSentence": "@:{'brand.autoInvestigate'} не запускается; вызов ведёт себя точно так же, как без ИИ-триажа",
     "l0BudgetRange": "От 30 до 600 секунд — сервер отклоняет значения вне этого диапазона, а не ограничивает их",
     "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
     "l0AllowSuppress": "Подавить вызов",
@@ -29482,7 +29482,7 @@
     "eventKind_page": "Вызов",
     "eventKind_ack": "Подтверждение",
     "eventKind_note": "Заметка",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "Передача дежурства",
     "eventKind_recovery": "Восстановление",
     "eventKind_state": "Состояние",
@@ -30145,7 +30145,7 @@
     "ladderAddStep": "Добавить шаг",
     "ladderRightNow": "Прямо сейчас это",
     "ladderSameLadder": "та же лестница",
-    "ladderL0Off": "Без @:{'brand.autobotInvestigate'}",
+    "ladderL0Off": "Без @:{'brand.autoInvestigate'}",
     "ladderStaleDefaultTag": "Лестница так и не узнала о ротациях",
     "ladderStaleDefaultHint": "Каждый уровень вызывает всю команду, но у этой команды есть ротации — лестница была создана ещё до их появления. Добавление или удаление участника заново применяет настройку по умолчанию, либо отредактируйте лестницу вручную один раз.",
     "reachShortNoSmtp": "только email · нет SMTP-транспорта",
@@ -36197,7 +36197,7 @@
       "empty": "По этому инциденту AutoResolve не запускался, и для его оповещений ничего не сохранено."
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "Что нужно расследовать?",
     "greetingNamed": "Что нужно расследовать, {name}?",
     "placeholder": "Опишите, что пошло не так, или вставьте ссылку на оповещение или инцидент",
@@ -37997,7 +37997,7 @@
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "Конструктор запросов"
       },
       "chatInOrg": "Чат в {org}",
@@ -38670,7 +38670,7 @@
         "purpose": "Отвечает на вопросы и помогает с задачами"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "Находит причины"
       },
       "queryBuilder": {

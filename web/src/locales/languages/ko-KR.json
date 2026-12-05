@@ -2139,7 +2139,7 @@
     "synthetic": "Synthetics",
     "experience": "경험",
     "slos": "SLO",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "신뢰성",
     "onCall": "온콜",
     "response": "대응",
@@ -11211,7 +11211,7 @@
     "aiExhaustedMessage": "AI를 계속 사용하려면 구독하세요. 추가 사용량은 이 조직의 청구서로 청구됩니다.",
     "aiContractExhaustedMessage": "추가 AI 크레딧을 원하시면 계정 관리자에게 문의하세요.",
     "aiPayerSubscribeMessage": "이 조직의 요금 청구는 {payer}에서 관리합니다. {payer}의 관리자에게 구독을 요청하세요. 추가 사용량은 해당 청구서로 청구됩니다.",
-    "aiUsedByFeature": "@:{'brand.autobot'} 및 쿼리 생성: {chat} · @:{'brand.autobotInvestigate'}: {incident} · 재분석: {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} 및 쿼리 생성: {chat} · @:{'brand.autoInvestigate'}: {incident} · 재분석: {reanalysis}",
     "aiPaygMessage": "무료 크레딧 소진 — 사용량이 구독에 청구됨",
     "billingGroup": {
       "tabLabel": "결제 그룹",
@@ -12822,14 +12822,14 @@
       "eventsAndCommentsAppearHere": "이벤트와 댓글이 여기에 표시됩니다",
       "scrollToTop": "맨 위로 스크롤",
       "scrollToBottom": "맨 아래로 스크롤",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "AI 분석",
         "analyze": "분석",
-        "analyzeTooltip": "이 인시던트에 대한 @:{'brand.autobotInvestigate'} 분석을 시작합니다",
-        "rcaDisabled": "@:{'brand.autobotInvestigate'} 비활성화됨",
-        "rcaOff": "@:{'brand.autobotInvestigate'} 꺼짐",
-        "noAiSreFor": "{severity}에 대한 @:{'brand.autobotInvestigate'}이(가) 없습니다",
+        "analyzeTooltip": "이 인시던트에 대한 @:{'brand.autoInvestigate'} 분석을 시작합니다",
+        "rcaDisabled": "@:{'brand.autoInvestigate'} 비활성화됨",
+        "rcaOff": "@:{'brand.autoInvestigate'} 꺼짐",
+        "noAiSreFor": "{severity}에 대한 @:{'brand.autoInvestigate'}이(가) 없습니다",
         "investigating": "조사 중",
         "rerunElapsed": "다시 실행 · {elapsed}",
         "noUpdateFor": "{elapsed} 동안 업데이트 없음",
@@ -12949,7 +12949,7 @@
       "rcaCancelFailed": "분석 취소에 실패했습니다",
       "rcaFailed": "AI 분석 실패",
       "rcaBlocked": "AI 분석이 실행되지 않았습니다",
-      "rcaFailedGeneric": "@:{'brand.autobotInvestigate'} 분석에 실패했습니다",
+      "rcaFailedGeneric": "@:{'brand.autoInvestigate'} 분석에 실패했습니다",
       "rcaRetry": "분석 재시도",
       "rcaCopy": "보고서 복사",
       "rcaCopied": "보고서가 클립보드에 복사되었습니다",
@@ -13066,7 +13066,7 @@
         "openAnalysisTab": "인시던트 분석 열기",
         "reportAfterRun": "실행이 끝나면 보고서가 표시됩니다.",
         "noAnalysisTitle": "아직 분석이 없습니다",
-        "noAnalysisText": "@:{'brand.autobotInvestigate'}이(가) 이 인시던트의 알림, 토폴로지, 최근 변경 사항, 트레이스, 로그, 메트릭을 확인한 뒤 보고서를 작성합니다. 실행 중에는 조사 스레드에서 작업 내용을 따라갈 수 있습니다.",
+        "noAnalysisText": "@:{'brand.autoInvestigate'}이(가) 이 인시던트의 알림, 토폴로지, 최근 변경 사항, 트레이스, 로그, 메트릭을 확인한 뒤 보고서를 작성합니다. 실행 중에는 조사 스레드에서 작업 내용을 따라갈 수 있습니다.",
         "stageOf": "단계 {index}/{count} · {stage}",
         "cancelRun": "실행 취소",
         "followInThread": "스레드에서 보기",
@@ -29455,7 +29455,7 @@
     "l0MaxLevelsOption": "최대 {count}단계 | 최대 {count}단계",
     "l0ParallelSentence": "즉시 호출되며 에이전트는 동시에 조사를 진행합니다",
     "l0OnlySentence": "에이전트가 조사하며, 이 우선순위는 설정한 레벨에 따라서만 호출합니다",
-    "l0OffSentence": "@:{'brand.autobotInvestigate'}이(가) 실행되지 않으며, 호출은 AI 트리아지 없이 이전과 동일하게 동작합니다",
+    "l0OffSentence": "@:{'brand.autoInvestigate'}이(가) 실행되지 않으며, 호출은 AI 트리아지 없이 이전과 동일하게 동작합니다",
     "l0BudgetRange": "30~600초 사이 — 서버는 이 범위를 벗어난 값을 조정하지 않고 거부합니다.",
     "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
     "l0AllowSuppress": "호출 억제",
@@ -29482,7 +29482,7 @@
     "eventKind_page": "호출",
     "eventKind_ack": "확인",
     "eventKind_note": "메모",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "인계",
     "eventKind_recovery": "복구",
     "eventKind_state": "상태",
@@ -30145,7 +30145,7 @@
     "ladderAddStep": "단계 추가",
     "ladderRightNow": "지금 담당은",
     "ladderSameLadder": "같은 래더",
-    "ladderL0Off": "@:{'brand.autobotInvestigate'} 없음",
+    "ladderL0Off": "@:{'brand.autoInvestigate'} 없음",
     "ladderStaleDefaultTag": "래더가 로테이션을 한 번도 반영하지 못했습니다",
     "ladderStaleDefaultHint": "모든 단계에서 팀 전체를 호출하지만, 이 팀에는 로테이션이 있습니다. 이 래더는 로테이션이 생기기 전에 만들어진 것입니다. 멤버를 추가하거나 삭제하면 기본값이 다시 실행되고, 아니면 래더를 직접 한 번 편집하세요.",
     "reachShortNoSmtp": "이메일만 · SMTP 미구성",
@@ -36197,7 +36197,7 @@
       "empty": "이 인시던트에서는 AutoResolve가 실행된 적이 없으며, 해당 알림에 대해 저장된 AutoResolve도 없습니다."
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "무엇을 조사할까요?",
     "greetingNamed": "{name}님, 무엇을 조사할까요?",
     "placeholder": "무엇이 잘못되었는지 설명하거나 알림 또는 인시던트 링크를 붙여넣으세요",
@@ -37997,7 +37997,7 @@
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "쿼리 빌더"
       },
       "chatInOrg": "{org}의 채팅",
@@ -38670,7 +38670,7 @@
         "purpose": "질문에 답하고 작업을 돕습니다"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "원인 찾기"
       },
       "queryBuilder": {

@@ -2139,7 +2139,7 @@
     "synthetic": "合成监控",
     "experience": "体验",
     "slos": "SLO",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "可靠性",
     "onCall": "值班",
     "response": "响应",
@@ -11211,7 +11211,7 @@
     "aiExhaustedMessage": "订阅后可继续使用 AI。后续用量将计入本组织的账单。",
     "aiContractExhaustedMessage": "联系您的客户经理以添加更多 AI 积分",
     "aiPayerSubscribeMessage": "本组织的账单由 {payer} 管理。请让 {payer} 的管理员进行订阅；后续用量将计入其账单。",
-    "aiUsedByFeature": "@:{'brand.autobot'} 与查询生成：{chat} · @:{'brand.autobotInvestigate'}：{incident} · 重新分析：{reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} 与查询生成：{chat} · @:{'brand.autoInvestigate'}：{incident} · 重新分析：{reanalysis}",
     "aiPaygMessage": "免费积分已用尽 — 使用量计入订阅账单",
     "billingGroup": {
       "tabLabel": "账单组",
@@ -12822,14 +12822,14 @@
       "eventsAndCommentsAppearHere": "事件和评论将显示在此处",
       "scrollToTop": "滚动到顶部",
       "scrollToBottom": "滚动到底部",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "AI 分析",
         "analyze": "分析",
-        "analyzeTooltip": "启动对此事件的 @:{'brand.autobotInvestigate'} 分析",
-        "rcaDisabled": "@:{'brand.autobotInvestigate'} 已禁用",
-        "rcaOff": "@:{'brand.autobotInvestigate'} 关闭",
-        "noAiSreFor": "没有适用于 {severity} 的 @:{'brand.autobotInvestigate'}",
+        "analyzeTooltip": "启动对此事件的 @:{'brand.autoInvestigate'} 分析",
+        "rcaDisabled": "@:{'brand.autoInvestigate'} 已禁用",
+        "rcaOff": "@:{'brand.autoInvestigate'} 关闭",
+        "noAiSreFor": "没有适用于 {severity} 的 @:{'brand.autoInvestigate'}",
         "investigating": "调查中",
         "rerunElapsed": "重新运行 · {elapsed}",
         "noUpdateFor": "已 {elapsed} 未更新",
@@ -12949,7 +12949,7 @@
       "rcaCancelFailed": "无法取消分析",
       "rcaFailed": "AI 分析失败",
       "rcaBlocked": "AI 分析未运行",
-      "rcaFailedGeneric": "执行 @:{'brand.autobotInvestigate'} 分析失败",
+      "rcaFailedGeneric": "执行 @:{'brand.autoInvestigate'} 分析失败",
       "rcaRetry": "重试分析",
       "rcaCopy": "复制报告",
       "rcaCopied": "报告已复制到剪贴板",
@@ -13066,7 +13066,7 @@
         "openAnalysisTab": "打开事件分析",
         "reportAfterRun": "报告会在运行结束后显示。",
         "noAnalysisTitle": "暂无分析",
-        "noAnalysisText": "@:{'brand.autobotInvestigate'} 会检查此事件的告警、拓扑、近期变更、追踪、日志和指标，然后撰写报告。运行期间，您可以在调查线程中跟进其工作。",
+        "noAnalysisText": "@:{'brand.autoInvestigate'} 会检查此事件的告警、拓扑、近期变更、追踪、日志和指标，然后撰写报告。运行期间，您可以在调查线程中跟进其工作。",
         "stageOf": "阶段 {index}/{count} · {stage}",
         "cancelRun": "取消运行",
         "followInThread": "在线程中跟进",
@@ -29455,7 +29455,7 @@
     "l0MaxLevelsOption": "最多 {count} 级 | 最多 {count} 级",
     "l0ParallelSentence": "立即通知；智能体并行运行",
     "l0OnlySentence": "由代理进行调查；仅当您的级别设置如此规定时，该优先级才会发起寻呼",
-    "l0OffSentence": "不运行 @:{'brand.autobotInvestigate'}；寻呼行为与未启用 AI 分诊时完全一致",
+    "l0OffSentence": "不运行 @:{'brand.autoInvestigate'}；寻呼行为与未启用 AI 分诊时完全一致",
     "l0BudgetRange": "介于 30 到 600 秒之间 — 服务器会拒绝此范围之外的值，而不是将其截断。",
     "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
     "l0AllowSuppress": "抑制该通知",
@@ -29482,7 +29482,7 @@
     "eventKind_page": "通知",
     "eventKind_ack": "确认",
     "eventKind_note": "备注",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "交接",
     "eventKind_recovery": "恢复",
     "eventKind_state": "状态",
@@ -30145,7 +30145,7 @@
     "ladderAddStep": "添加步骤",
     "ladderRightNow": "当前值班的是",
     "ladderSameLadder": "同一升级阶梯",
-    "ladderL0Off": "无 @:{'brand.autobotInvestigate'}",
+    "ladderL0Off": "无 @:{'brand.autoInvestigate'}",
     "ladderStaleDefaultTag": "升级阶梯未识别到轮班",
     "ladderStaleDefaultHint": "每一级都会通知整个团队，但这个团队已有轮班——该升级阶梯是在这些轮班出现之前创建的。添加或移除成员会重新运行默认配置，也可以手动编辑一次该升级阶梯。",
     "reachShortNoSmtp": "仅电子邮件 · 未配置 SMTP 传输",
@@ -36197,7 +36197,7 @@
       "empty": "此事件尚未运行过 AutoResolve，其告警也没有保存任何 AutoResolve。"
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "我们要调查什么？",
     "greetingNamed": "我们要调查什么，{name}？",
     "placeholder": "描述出了什么问题，或粘贴告警或事件链接",
@@ -37997,7 +37997,7 @@
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "查询构建器"
       },
       "chatInOrg": "{org} 中的对话",
@@ -38670,7 +38670,7 @@
         "purpose": "回答问题并协助完成任务"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "查找原因"
       },
       "queryBuilder": {

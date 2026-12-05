@@ -2139,7 +2139,7 @@
     "synthetic": "Sintéticos",
     "experience": "Experiencia",
     "slos": "SLOs",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "Confiabilidad",
     "onCall": "Guardia",
     "response": "Respuesta",
@@ -11211,7 +11211,7 @@
     "aiExhaustedMessage": "Suscríbete para seguir usando la IA. El uso adicional se factura en la factura de esta organización.",
     "aiContractExhaustedMessage": "Póngase en contacto con su administrador de cuenta para agregar más créditos de IA",
     "aiPayerSubscribeMessage": "La facturación de esta organización la gestiona {payer}. Pide a un administrador de {payer} que se suscriba; el uso adicional se factura en su factura.",
-    "aiUsedByFeature": "@:{'brand.autobot'} y generación de consultas: {chat} · @:{'brand.autobotInvestigate'}: {incident} · Reanálisis: {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} y generación de consultas: {chat} · @:{'brand.autoInvestigate'}: {incident} · Reanálisis: {reanalysis}",
     "aiPaygMessage": "Créditos gratuitos agotados: el uso se factura a la suscripción",
     "billingGroup": {
       "tabLabel": "Grupo de facturación",
@@ -12822,14 +12822,14 @@
       "eventsAndCommentsAppearHere": "Los eventos y comentarios aparecerán aquí",
       "scrollToTop": "Desplazarse al principio",
       "scrollToBottom": "Desplazarse al final",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "Análisis de IA",
         "analyze": "Analizar",
-        "analyzeTooltip": "Inicia un análisis de @:{'brand.autobotInvestigate'} de este incidente",
-        "rcaDisabled": "@:{'brand.autobotInvestigate'} desactivado",
-        "rcaOff": "@:{'brand.autobotInvestigate'} apagado",
-        "noAiSreFor": "No hay @:{'brand.autobotInvestigate'} para {severity}",
+        "analyzeTooltip": "Inicia un análisis de @:{'brand.autoInvestigate'} de este incidente",
+        "rcaDisabled": "@:{'brand.autoInvestigate'} desactivado",
+        "rcaOff": "@:{'brand.autoInvestigate'} apagado",
+        "noAiSreFor": "No hay @:{'brand.autoInvestigate'} para {severity}",
         "investigating": "Investigando",
         "rerunElapsed": "nueva ejecución · {elapsed}",
         "noUpdateFor": "sin actualizaciones desde hace {elapsed}",
@@ -12949,7 +12949,7 @@
       "rcaCancelFailed": "Error al cancelar el análisis",
       "rcaFailed": "El análisis de IA falló",
       "rcaBlocked": "El análisis de IA no se ejecutó",
-      "rcaFailedGeneric": "Error al realizar el análisis de @:{'brand.autobotInvestigate'}",
+      "rcaFailedGeneric": "Error al realizar el análisis de @:{'brand.autoInvestigate'}",
       "rcaRetry": "Reintentar análisis",
       "rcaCopy": "Copiar informe",
       "rcaCopied": "Informe copiado al portapapeles",
@@ -13066,7 +13066,7 @@
         "openAnalysisTab": "Abrir Análisis del incidente",
         "reportAfterRun": "El informe aparece después de la ejecución.",
         "noAnalysisTitle": "Aún no hay análisis",
-        "noAnalysisText": "@:{'brand.autobotInvestigate'} revisa las alertas, la topología, los cambios recientes, las trazas, los logs y las métricas de este incidente, y luego redacta un informe. Puedes seguir su trabajo en el hilo de Investigación mientras se ejecuta.",
+        "noAnalysisText": "@:{'brand.autoInvestigate'} revisa las alertas, la topología, los cambios recientes, las trazas, los logs y las métricas de este incidente, y luego redacta un informe. Puedes seguir su trabajo en el hilo de Investigación mientras se ejecuta.",
         "stageOf": "Etapa {index}/{count} · {stage}",
         "cancelRun": "Cancelar ejecución",
         "followInThread": "Seguir en el hilo",
@@ -29455,7 +29455,7 @@
     "l0MaxLevelsOption": "hasta {count} nivel | hasta {count} niveles",
     "l0ParallelSentence": "se avisa de inmediato; el agente investiga en paralelo",
     "l0OnlySentence": "el agente investiga; esta prioridad solo avisa si tus niveles lo indican",
-    "l0OffSentence": "@:{'brand.autobotInvestigate'} no se ejecuta; el aviso se comporta exactamente como lo hacía sin triaje de IA",
+    "l0OffSentence": "@:{'brand.autoInvestigate'} no se ejecuta; el aviso se comporta exactamente como lo hacía sin triaje de IA",
     "l0BudgetRange": "Entre 30 y 600 segundos — el servidor rechaza los valores fuera de este rango en lugar de limitarlos",
     "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
     "l0AllowSuppress": "Suprimir el aviso",
@@ -29482,7 +29482,7 @@
     "eventKind_page": "Aviso",
     "eventKind_ack": "Reconocimiento",
     "eventKind_note": "Nota",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "Traspaso",
     "eventKind_recovery": "Recuperación",
     "eventKind_state": "Estado",
@@ -30145,7 +30145,7 @@
     "ladderAddStep": "Añadir un paso",
     "ladderRightNow": "Ahora mismo es",
     "ladderSameLadder": "la misma escalera",
-    "ladderL0Off": "Sin @:{'brand.autobotInvestigate'}",
+    "ladderL0Off": "Sin @:{'brand.autoInvestigate'}",
     "ladderStaleDefaultTag": "La escalera nunca aprendió las rotaciones",
     "ladderStaleDefaultHint": "Cada nivel avisa a todo el equipo, pero este equipo tiene rotaciones: la escalera se creó antes de que existieran. Agregar o quitar un miembro vuelve a aplicar la configuración predeterminada, o edita la escalera a mano una vez.",
     "reachShortNoSmtp": "solo correo electrónico · sin transporte SMTP",
@@ -36197,7 +36197,7 @@
       "empty": "Ningún AutoResolve se ha ejecutado en este incidente, y no hay ninguno guardado para sus alertas."
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "¿Qué deberíamos investigar?",
     "greetingNamed": "¿Qué deberíamos investigar, {name}?",
     "placeholder": "Describe qué falló o pega un enlace de alerta o incidente",
@@ -37997,7 +37997,7 @@
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "Generador de consultas"
       },
       "chatInOrg": "Un chat en {org}",
@@ -38670,7 +38670,7 @@
         "purpose": "Responde preguntas y ayuda con las tareas"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "Encuentra causas"
       },
       "queryBuilder": {

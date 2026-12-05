@@ -2139,7 +2139,7 @@
     "synthetic": "Sentetikler",
     "experience": "Deneyim",
     "slos": "SLO'lar",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "Güvenilirlik",
     "onCall": "Nöbet",
     "response": "Yanıt",
@@ -11211,7 +11211,7 @@
     "aiExhaustedMessage": "Yapay zekayı kullanmaya devam etmek için abone olun. Daha fazla kullanım bu kuruluşun faturasına yansıtılır.",
     "aiContractExhaustedMessage": "Daha fazla AI kredisi eklemek için hesap yöneticinizle iletişime geçin",
     "aiPayerSubscribeMessage": "Bu kuruluşun faturalandırması {payer} tarafından yönetilir. Abone olmak için {payer} yöneticisinden isteyin; daha fazla kullanım onun faturasına yansıtılır.",
-    "aiUsedByFeature": "@:{'brand.autobot'} ve sorgu oluşturma: {chat} · @:{'brand.autobotInvestigate'}: {incident} · Yeniden analiz: {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} ve sorgu oluşturma: {chat} · @:{'brand.autoInvestigate'}: {incident} · Yeniden analiz: {reanalysis}",
     "aiPaygMessage": "Ücretsiz krediler tükendi — kullanım aboneliğe faturalandırılır",
     "billingGroup": {
       "tabLabel": "Faturalandırma Grubu",
@@ -12822,14 +12822,14 @@
       "eventsAndCommentsAppearHere": "Olaylar ve yorumlar burada görünecek",
       "scrollToTop": "En üste kaydır",
       "scrollToBottom": "En alta kaydır",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "Yapay Zeka analizi",
         "analyze": "Analiz Et",
-        "analyzeTooltip": "Bu vaka için @:{'brand.autobotInvestigate'} analizi başlat",
-        "rcaDisabled": "@:{'brand.autobotInvestigate'} devre dışı",
-        "rcaOff": "@:{'brand.autobotInvestigate'} kapalı",
-        "noAiSreFor": "{severity} için @:{'brand.autobotInvestigate'} yok",
+        "analyzeTooltip": "Bu vaka için @:{'brand.autoInvestigate'} analizi başlat",
+        "rcaDisabled": "@:{'brand.autoInvestigate'} devre dışı",
+        "rcaOff": "@:{'brand.autoInvestigate'} kapalı",
+        "noAiSreFor": "{severity} için @:{'brand.autoInvestigate'} yok",
         "investigating": "İnceleniyor",
         "rerunElapsed": "yeniden çalıştırma · {elapsed}",
         "noUpdateFor": "{elapsed} boyunca güncelleme yok",
@@ -12949,7 +12949,7 @@
       "rcaCancelFailed": "Analiz iptal edilemedi",
       "rcaFailed": "AI analizi başarısız oldu",
       "rcaBlocked": "Yapay Zeka analizi çalışmadı",
-      "rcaFailedGeneric": "@:{'brand.autobotInvestigate'} analizi gerçekleştirilemedi",
+      "rcaFailedGeneric": "@:{'brand.autoInvestigate'} analizi gerçekleştirilemedi",
       "rcaRetry": "Analizi yeniden dene",
       "rcaCopy": "Raporu kopyala",
       "rcaCopied": "Rapor panoya kopyalandı",
@@ -13066,7 +13066,7 @@
         "openAnalysisTab": "Vaka Analizini Aç",
         "reportAfterRun": "Rapor, çalıştırmadan sonra görünür.",
         "noAnalysisTitle": "Henüz analiz yok",
-        "noAnalysisText": "@:{'brand.autobotInvestigate'} bu vakanın uyarılarını, topolojisini, son değişikliklerini, izlerini, günlüklerini ve metriklerini kontrol eder, ardından bir rapor yazar. Çalışırken yaptıklarını İnceleme ileti dizisinde takip edebilirsiniz.",
+        "noAnalysisText": "@:{'brand.autoInvestigate'} bu vakanın uyarılarını, topolojisini, son değişikliklerini, izlerini, günlüklerini ve metriklerini kontrol eder, ardından bir rapor yazar. Çalışırken yaptıklarını İnceleme ileti dizisinde takip edebilirsiniz.",
         "stageOf": "Aşama {index}/{count} · {stage}",
         "cancelRun": "Çalıştırmayı iptal et",
         "followInThread": "İleti dizisinde takip et",
@@ -29455,7 +29455,7 @@
     "l0MaxLevelsOption": "en fazla {count} seviye | en fazla {count} seviye",
     "l0ParallelSentence": "hemen çağrı yapılır; ajan da paralel çalışır",
     "l0OnlySentence": "ajan araştırır; bu öncelik yalnızca seviyeleriniz öyle diyorsa çağrı gönderir",
-    "l0OffSentence": "@:{'brand.autobotInvestigate'} çalışmaz; çağrı, Yapay Zeka triyajı olmadan olduğu gibi tam olarak davranır",
+    "l0OffSentence": "@:{'brand.autoInvestigate'} çalışmaz; çağrı, Yapay Zeka triyajı olmadan olduğu gibi tam olarak davranır",
     "l0BudgetRange": "30 ile 600 saniye arasında — sunucu, bu aralığın dışındaki değerleri sınır değerlerine sabitlemek yerine reddeder",
     "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
     "l0AllowSuppress": "Çağrıyı bastır",
@@ -29482,7 +29482,7 @@
     "eventKind_page": "Çağrı",
     "eventKind_ack": "Onay",
     "eventKind_note": "Not",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "Devir",
     "eventKind_recovery": "Düzelme",
     "eventKind_state": "Durum",
@@ -30145,7 +30145,7 @@
     "ladderAddStep": "Adım ekle",
     "ladderRightNow": "Şu anda bu",
     "ladderSameLadder": "aynı merdiven",
-    "ladderL0Off": "@:{'brand.autobotInvestigate'} yok",
+    "ladderL0Off": "@:{'brand.autoInvestigate'} yok",
     "ladderStaleDefaultTag": "Merdiven rotasyonları hiç öğrenmedi",
     "ladderStaleDefaultHint": "Her seviye tüm ekibi çağırır, ancak bu ekibin rotasyonları var — merdiven, rotasyonlar oluşturulmadan önce oluşturulmuş. Üye eklemek veya çıkarmak varsayılanı yeniden çalıştırır, ya da merdiveni elle bir kez düzenleyin.",
     "reachShortNoSmtp": "yalnızca e-posta · SMTP aktarımı yok",
@@ -36197,7 +36197,7 @@
       "empty": "Bu vakada hiçbir AutoResolve çalıştırılmadı ve uyarıları için kaydedilmiş hiçbir AutoResolve yok."
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "Neyi incelemeliyiz?",
     "greetingNamed": "Neyi incelemeliyiz, {name}?",
     "placeholder": "Neyin ters gittiğini açıklayın veya bir uyarı ya da vaka bağlantısı yapıştırın",
@@ -37997,7 +37997,7 @@
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "Sorgu oluşturucu"
       },
       "chatInOrg": "{org} içinde bir sohbet",
@@ -38670,7 +38670,7 @@
         "purpose": "Soruları yanıtlar ve görevlerde yardımcı olur"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "Nedenleri bulur"
       },
       "queryBuilder": {

@@ -2139,7 +2139,7 @@
     "synthetic": "Synthetics",
     "experience": "Experience",
     "slos": "SLOs",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "Reliability",
     "onCall": "On-Call",
     "response": "Response",
@@ -11209,7 +11209,7 @@
     "aiExhaustedMessage": "Subscribe to keep using AI. Further usage is billed on this organization's invoice.",
     "aiContractExhaustedMessage": "Contact your account manager to add more AI credits",
     "aiPayerSubscribeMessage": "Billing for this organization is managed by {payer}. Ask an admin of {payer} to subscribe; further usage is billed on its invoice.",
-    "aiUsedByFeature": "@:{'brand.autobot'} and query generation: {chat} · @:{'brand.autobotInvestigate'}: {incident} · Reanalysis: {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} and query generation: {chat} · @:{'brand.autoInvestigate'}: {incident} · Reanalysis: {reanalysis}",
     "aiPaygMessage": "Free credits exhausted — usage billed to subscription",
     "billingGroup": {
       "tabLabel": "Billing Group",
@@ -12820,14 +12820,14 @@
       "eventsAndCommentsAppearHere": "Events and comments will appear here",
       "scrollToTop": "Scroll to top",
       "scrollToBottom": "Scroll to bottom",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "AI analysis",
         "analyze": "Analyze",
-        "analyzeTooltip": "Start an @:{'brand.autobotInvestigate'} analysis of this incident",
-        "rcaDisabled": "@:{'brand.autobotInvestigate'} disabled",
-        "rcaOff": "@:{'brand.autobotInvestigate'} off",
-        "noAiSreFor": "No @:{'brand.autobotInvestigate'} for {severity}",
+        "analyzeTooltip": "Start an @:{'brand.autoInvestigate'} analysis of this incident",
+        "rcaDisabled": "@:{'brand.autoInvestigate'} disabled",
+        "rcaOff": "@:{'brand.autoInvestigate'} off",
+        "noAiSreFor": "No @:{'brand.autoInvestigate'} for {severity}",
         "investigating": "Investigating",
         "rerunElapsed": "re-run · {elapsed}",
         "noUpdateFor": "no update for {elapsed}",
@@ -12947,7 +12947,7 @@
       "rcaCancelFailed": "Failed to cancel analysis",
       "rcaFailed": "AI analysis failed",
       "rcaBlocked": "AI analysis didn't run",
-      "rcaFailedGeneric": "Failed to perform @:{'brand.autobotInvestigate'} analysis",
+      "rcaFailedGeneric": "Failed to perform @:{'brand.autoInvestigate'} analysis",
       "rcaRetry": "Retry analysis",
       "rcaCopy": "Copy report",
       "rcaCopied": "Report copied to clipboard",
@@ -13064,7 +13064,7 @@
         "openAnalysisTab": "Open Incident Analysis",
         "reportAfterRun": "The report shows after the run.",
         "noAnalysisTitle": "No analysis yet",
-        "noAnalysisText": "@:{'brand.autobotInvestigate'} checks this incident's alerts, topology, recent changes, traces, logs and metrics, then writes a report. You can follow its work in the Investigation thread while it runs.",
+        "noAnalysisText": "@:{'brand.autoInvestigate'} checks this incident's alerts, topology, recent changes, traces, logs and metrics, then writes a report. You can follow its work in the Investigation thread while it runs.",
         "stageOf": "Stage {index}/{count} · {stage}",
         "cancelRun": "Cancel run",
         "followInThread": "Follow in thread",
@@ -29453,7 +29453,7 @@
     "l0MaxLevelsOption": "up to {count} level | up to {count} levels",
     "l0ParallelSentence": "paged at once; the agent runs alongside",
     "l0OnlySentence": "the agent investigates; this priority pages only if your levels say so",
-    "l0OffSentence": "@:{'brand.autobotInvestigate'} does not run; the page behaves exactly as it did without AI triage",
+    "l0OffSentence": "@:{'brand.autoInvestigate'} does not run; the page behaves exactly as it did without AI triage",
     "l0BudgetRange": "Between 30 and 600 seconds — the server refuses values outside this range rather than clamping",
     "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
     "l0AllowSuppress": "Suppress the page",
@@ -29480,7 +29480,7 @@
     "eventKind_page": "Page",
     "eventKind_ack": "Ack",
     "eventKind_note": "Note",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "Handoff",
     "eventKind_recovery": "Recovery",
     "eventKind_state": "State",
@@ -30143,7 +30143,7 @@
     "ladderAddStep": "Add a step",
     "ladderRightNow": "Right now that is",
     "ladderSameLadder": "same ladder",
-    "ladderL0Off": "No @:{'brand.autobotInvestigate'}",
+    "ladderL0Off": "No @:{'brand.autoInvestigate'}",
     "ladderStaleDefaultTag": "Ladder never learned the rotations",
     "ladderStaleDefaultHint": "Every level pages the whole team, but this team has rotations — the ladder was created before they existed. Adding or removing a member re-runs the default, or edit the ladder once by hand.",
     "reachShortNoSmtp": "email only · no SMTP transport",
@@ -36195,7 +36195,7 @@
       "empty": "No AutoResolve has run on this incident, and none is saved for its alerts."
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "What should we investigate?",
     "greetingNamed": "What should we investigate, {name}?",
     "placeholder": "Describe what went wrong, or paste an alert or incident link",
@@ -37995,7 +37995,7 @@
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "Query builder"
       },
       "chatInOrg": "A chat in {org}",
@@ -38668,7 +38668,7 @@
         "purpose": "Answers questions and helps with tasks"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "Finds causes"
       },
       "queryBuilder": {
@@ -38826,7 +38826,7 @@
   "brand": {
     "askAutobot": "Ask Autobot",
     "autobot": "Autobot",
-    "autobotInvestigate": "Autobot Investigate"
+    "autoInvestigate": "AutoInvestigate"
   },
   "aiMemory": {
     "searchMemories": "Search memories",

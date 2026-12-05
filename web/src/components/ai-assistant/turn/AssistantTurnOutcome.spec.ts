@@ -672,7 +672,7 @@ describe("AssistantTurnOutcome: agent refusals (MULTI-AGENT-12)", () => {
     });
     await flushPromises();
     expect(title(w)).toBe(
-      `Your role can't use ${brandNames.autobotInvestigate}. Your message wasn't sent.`,
+      `Your role can't use ${brandNames.autoInvestigate}. Your message wasn't sent.`,
     );
     expect(w.get('[data-test="ask-admin-stub"]').exists()).toBe(true);
     expect(w.get(fallback).text()).toMatch(/^Use .* instead$/);
@@ -757,7 +757,7 @@ describe("AssistantTurnOutcome: agent refusals (MULTI-AGENT-12)", () => {
       error: error("handoff_failed", { agent: "sre", handoffFrom: "generate-query" }),
     });
     expect(title(w)).toBe(
-      `Couldn't hand this chat to ${brandNames.autobotInvestigate}. Query builder kept it.`,
+      `Couldn't hand this chat to ${brandNames.autoInvestigate}. Query builder kept it.`,
     );
     expect(label(w)).toBe("Try again");
     expect(w.get(fallback).text()).toBe("Keep going with Query builder");

@@ -167,7 +167,7 @@ describe("AssistantMessage", () => {
       props: { message: { ...prompt, agentId: "sre", handoffFrom: "o2-ai" }, turnId: "t1" },
     });
     expect(handed.get('[data-test="assistant-message-meta"]').text()).toBe(
-      `To ${brandNames.autobotInvestigate}`,
+      `To ${brandNames.autoInvestigate}`,
     );
     const later = mount(AssistantMessage, {
       props: { message: { ...prompt, agentId: "sre" }, turnId: "t1" },
