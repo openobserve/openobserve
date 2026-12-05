@@ -24,13 +24,13 @@ pub struct SearchInput {
     pub stream_type: StreamType,
     pub req: Request,
     pub range_limit: RangeLimit,
+    /// The dashboard panel its usage rows name.
+    pub dashboard_info: Option<DashboardInfo>,
     /// Streaming search only: the column to order by when the SQL has no ORDER BY.
     pub fallback_order_by_col: Option<String>,
     /// Streaming search only: fetches one row past the default limit when the SQL has no
     /// LIMIT, so the folded result can report whether the limit cut rows off.
     pub probe_truncation: bool,
-    /// Cached search only: the dashboard panel its usage row names.
-    pub dashboard_info: Option<DashboardInfo>,
     /// Cached search only: one partition of a streaming search, whose merged page owns the
     /// result cache.
     pub is_http2_streaming: bool,
@@ -52,9 +52,9 @@ impl SearchInput {
             stream_type,
             req,
             range_limit: RangeLimit::Apply,
+            dashboard_info: None,
             fallback_order_by_col: None,
             probe_truncation: false,
-            dashboard_info: None,
             is_http2_streaming: false,
         }
     }

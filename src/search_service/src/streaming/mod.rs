@@ -34,6 +34,7 @@ use config::meta::search::Query;
 use config::{
     cluster::LOCAL_NODE,
     meta::{
+        dashboards::usage_report::DashboardInfo,
         function::{RESULT_ARRAY, VRLResultResolver},
         search::{Request, Response, ScanStats, StreamResponses, TimeOffset},
         stream::StreamType,
@@ -70,6 +71,8 @@ pub(crate) struct StreamCtx {
     /// Comma-joined stream names, recorded in usage rows.
     pub(crate) all_streams: String,
     pub(crate) fallback_order_by_col: Option<String>,
+    /// The dashboard panel its usage rows name.
+    pub(crate) dashboard_info: Option<DashboardInfo>,
     pub(crate) emit: Emitter,
 }
 
@@ -113,6 +116,7 @@ pub(super) async fn run_planned(
         stream_type,
         mut req,
         fallback_order_by_col,
+        dashboard_info,
         ..
     } = input;
     let started_at = chrono::Utc::now().timestamp_micros();
@@ -131,6 +135,7 @@ pub(super) async fn run_planned(
         stream_type,
         all_streams: plan.all_streams.clone(),
         fallback_order_by_col,
+        dashboard_info,
         emit,
     };
     let searched = run_stream_search(&ctx, &mut req, &plan, started_at).await;

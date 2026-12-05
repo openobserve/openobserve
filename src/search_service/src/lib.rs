@@ -31,6 +31,7 @@ use config::{
     get_config, ider,
     meta::{
         cluster::RoleGroup,
+        dashboards::usage_report::DashboardInfo,
         function::{RESULT_ARRAY, decode_query_fn},
         search::{self},
         self_reporting::{
@@ -115,20 +116,21 @@ type SearchResult = (Vec<RecordBatch>, search::ScanStats, usize, bool, String);
 pub static SEARCH_SERVER: Lazy<Searcher> = Lazy::new(Searcher::new);
 
 /// Whether one `search` call writes its own Search usage row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UsageReport {
+#[derive(Clone, Copy, Debug)]
+pub enum UsageReport<'a> {
     /// Only for search types that no outer caller reports.
     ByType,
-    Always,
+    /// Names the dashboard panel that ran the search, if any.
+    Always(Option<&'a DashboardInfo>),
     /// The caller writes the row, for example `cache::search` for its deltas.
     Never,
 }
 
-impl UsageReport {
+impl UsageReport<'_> {
     fn reports(self, search_type: Option<search::SearchEventType>) -> bool {
         match self {
             Self::Never => false,
-            Self::Always => true,
+            Self::Always(_) => true,
             Self::ByType => search_type.is_some_and(|t| {
                 !matches!(
                     t,
@@ -172,7 +174,7 @@ pub async fn search_with_usage(
     stream_type: StreamType,
     user_id: Option<String>,
     in_req: &search::Request,
-    usage: UsageReport,
+    usage: UsageReport<'_>,
 ) -> Result<search::Response, Error> {
     let start = std::time::Instant::now();
     let started_at = now_micros();
@@ -353,6 +355,10 @@ pub async fn search_with_usage(
                     took_wait_in_queue: Some(res.took_detail.wait_in_queue),
                     work_group: _work_group,
                     result_cache_ratio: Some(res.result_cache_ratio),
+                    dashboard_info: match usage {
+                        UsageReport::Always(dashboard_info) => dashboard_info.cloned(),
+                        _ => None,
+                    },
                     peak_memory_usage: res.peak_memory_usage,
                     ..Default::default()
                 };
@@ -450,7 +456,7 @@ pub async fn search_multi(
             stream_type,
             user_id.clone(),
             &req,
-            UsageReport::Always,
+            UsageReport::Always(None),
         )
         .await;
 
@@ -1271,8 +1277,8 @@ mod tests {
         assert!(!UsageReport::ByType.reports(Some(T::Alerts)));
         assert!(!UsageReport::ByType.reports(None));
         assert!(!UsageReport::Never.reports(Some(T::SearchJob)));
-        assert!(UsageReport::Always.reports(Some(T::Alerts)));
-        assert!(UsageReport::Always.reports(None));
+        assert!(UsageReport::Always(None).reports(Some(T::Alerts)));
+        assert!(UsageReport::Always(None).reports(None));
     }
 
     #[test]

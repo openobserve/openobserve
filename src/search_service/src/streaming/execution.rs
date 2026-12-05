@@ -356,7 +356,7 @@ async fn run_partition(
         ctx.stream_type,
         Some(ctx.user_id.clone()),
         req,
-        SearchService::UsageReport::Always,
+        SearchService::UsageReport::Always(ctx.dashboard_info.as_ref()),
     )
     .await?;
     let search_type = req.search_type.map(|t| t.to_string()).unwrap_or_default();

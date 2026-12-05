@@ -134,6 +134,7 @@ pub(crate) async fn report_cache_hit_usage(
         took_wait_in_queue,
         work_group: None, // TODO: add work group
         result_cache_ratio: Some(cached.result_cache_ratio),
+        dashboard_info: ctx.dashboard_info.clone(),
         peak_memory_usage: cached.peak_memory_usage,
         ..Default::default()
     };
