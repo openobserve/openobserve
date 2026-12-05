@@ -13,7 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use axum::{body::Bytes, extract::Path, response::Response};
+use axum::{
+    body::Bytes,
+    extract::Path,
+    http::{Method, Uri},
+    response::Response,
+};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
@@ -69,6 +74,8 @@ use crate::{
 pub async fn extract_patterns(
     Path((org_id, stream_name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    method: Method,
+    uri: Uri,
     // `Bytes` honours the router's DefaultBodyLimit; a raw body read does not.
     body: Bytes,
 ) -> Response {
@@ -176,6 +183,22 @@ pub async fn extract_patterns(
             }
             Err(e) => {
                 log::error!("[PATTERNS trace_id {trace_id}] Error during pattern extraction: {e}");
+                // The audit middleware skips failures other than 403, so record this one here.
+                let code = e.http_status();
+                if code != axum::http::StatusCode::FORBIDDEN.as_u16() {
+                    crate::search::multi_streams::report_to_audit(
+                        user_id,
+                        org_id,
+                        trace_id.clone(),
+                        code,
+                        Some(e.to_string()),
+                        method.to_string(),
+                        uri.path().to_string(),
+                        uri.query().unwrap_or("").to_string(),
+                        String::from_utf8_lossy(&body).to_string(),
+                    )
+                    .await;
+                }
                 map_error_to_http_response(&e, Some(trace_id))
             }
         }
@@ -185,6 +208,8 @@ pub async fn extract_patterns(
     {
         drop(org_id);
         drop(stream_name);
+        drop(method);
+        drop(uri);
         drop(body);
         drop(user_id);
         MetaHttpResponse::forbidden("Pattern extraction is an enterprise feature")
