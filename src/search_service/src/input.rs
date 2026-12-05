@@ -57,23 +57,10 @@ impl SearchInput {
 }
 
 /// How a search applies the max query range of its streams.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RangeLimit {
     /// Cuts the window to the newest max query range hours and reports the cut.
     Apply,
-    /// Reads the whole window, as background jobs do.
+    /// Reads the whole window, as background jobs and callers that cut it themselves do.
     Skip,
-    /// The caller already cut the window; the search reports this note.
-    CutByCaller(String),
-}
-
-impl RangeLimit {
-    /// The limit of a caller that cut the window itself; an empty `note` means it did not cut.
-    pub fn cut_by_caller(note: String) -> Self {
-        if note.is_empty() {
-            Self::Skip
-        } else {
-            Self::CutByCaller(note)
-        }
-    }
 }

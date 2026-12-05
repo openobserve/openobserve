@@ -99,7 +99,6 @@ pub async fn apply_range_limit(
 ) -> Option<String> {
     match limit {
         RangeLimit::Skip => None,
-        RangeLimit::CutByCaller(note) => Some(note.clone()),
         RangeLimit::Apply => {
             let hours = get_max_query_range(stream_names, org_id, user_id, stream_type).await;
             cut_window(trace_id, req, hours)
@@ -158,13 +157,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_caller_cut_window_is_reported_untouched() {
+    async fn a_skipped_limit_leaves_the_window_untouched() {
         let mut req = Request::default();
         req.query.end_time = 10;
-        let note = RangeLimit::cut_by_caller("cut".to_string());
-        let reported = apply_range_limit("t", "org", "", StreamType::Logs, &[], &note, &mut req);
-        assert_eq!(reported.await.as_deref(), Some("cut"));
-        assert_eq!(RangeLimit::cut_by_caller(String::new()), RangeLimit::Skip);
         let skipped = apply_range_limit(
             "t",
             "org",

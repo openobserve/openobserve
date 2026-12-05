@@ -25,15 +25,12 @@ use config::{
     utils::json,
 };
 use infra::errors::{Error, ErrorCodes};
-use search_service::{
-    cache,
-    input::{RangeLimit, SearchInput},
-};
+use search_service::{cache, input::SearchInput};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
 
-use super::{HOUR_US, RUM_DATA_STREAM};
+use super::RUM_DATA_STREAM;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum RumQuery {
@@ -196,7 +193,7 @@ impl RumQueryResult {
             },
         });
         let stats = RumQueryStats {
-            start_time: range.0,
+            start_time: response.new_start_time.unwrap_or(range.0),
             end_time: range.1,
             took: took.as_millis() as usize,
             search_took: response.took_detail.search_took,
@@ -223,8 +220,6 @@ pub(super) struct LookupContext {
     pub(super) trace_columns: Vec<&'static str>,
     pub(super) result_columns: Vec<&'static str>,
     pub(super) deadline: Instant,
-    /// In hours; 0 means no limit.
-    pub(super) max_query_range: i64,
 }
 
 impl LookupContext {
@@ -251,25 +246,15 @@ impl LookupContext {
             ));
         }
 
-        let (range, range_error) = self.clamp_range(range);
-        if !range_error.is_empty() {
-            log::info!(
-                "[trace_id {trace_id}] rum lookup range clamped to {range:?}: {range_error}",
-            );
-        }
-
         let sql = query.sql(&self.trace_columns, &self.result_columns, ids);
         let request = query.request(sql, range, remaining);
-        let search = cache::search(SearchInput {
-            range_limit: RangeLimit::cut_by_caller(range_error),
-            ..SearchInput::new(
-                &trace_id,
-                &self.org_id,
-                &self.user_id,
-                StreamType::Logs,
-                request,
-            )
-        });
+        let search = cache::search(SearchInput::new(
+            &trace_id,
+            &self.org_id,
+            &self.user_id,
+            StreamType::Logs,
+            request,
+        ));
 
         // The search's own timeout starts only at execution, after file listing and queueing.
         let Ok(response) = tokio::time::timeout(remaining, search).await else {
@@ -329,20 +314,6 @@ impl LookupContext {
         #[cfg(not(feature = "enterprise"))]
         let _ = trace_id;
     }
-
-    fn clamp_range(&self, range: (i64, i64)) -> ((i64, i64), String) {
-        let max_range_us = self.max_query_range.saturating_mul(HOUR_US);
-        if max_range_us <= 0 || range.1.saturating_sub(range.0) <= max_range_us {
-            return (range, String::new());
-        }
-        (
-            (range.1 - max_range_us, range.1),
-            format!(
-                "Query duration is modified due to query range restriction of {} hours",
-                self.max_query_range
-            ),
-        )
-    }
 }
 
 #[cfg(test)]
@@ -352,7 +323,7 @@ mod tests {
 
     const COLUMNS: [&str; 2] = ["_timestamp", "view_id"];
 
-    fn context(max_query_range: i64) -> LookupContext {
+    fn context() -> LookupContext {
         LookupContext {
             org_id: String::new(),
             user_id: String::new(),
@@ -360,7 +331,6 @@ mod tests {
             trace_columns: vec![],
             result_columns: vec![],
             deadline: Instant::now(),
-            max_query_range,
         }
     }
 
@@ -411,7 +381,7 @@ mod tests {
     #[tokio::test]
     async fn test_run_skips_a_query_without_ids() {
         assert!(
-            context(0)
+            context()
                 .run(RumQuery::Actions, &[], (1, 2))
                 .await
                 .is_none()
@@ -420,7 +390,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_run_reports_a_spent_budget_as_timeout() {
-        let result = context(0)
+        let result = context()
             .run(RumQuery::Views, &["v1".to_string()], (1, 2))
             .await
             .unwrap();
@@ -462,20 +432,5 @@ mod tests {
         assert_eq!(error.kind, RumQueryErrorKind::Partial);
         assert_eq!(error.message, "range clamped");
         assert_eq!(result.hits.len(), 1);
-    }
-
-    #[test]
-    fn test_clamp_range() {
-        assert_eq!(
-            context(0).clamp_range((0, 3 * HOUR_US)),
-            ((0, 3 * HOUR_US), String::new())
-        );
-        assert_eq!(
-            context(3).clamp_range((0, 3 * HOUR_US)),
-            ((0, 3 * HOUR_US), String::new())
-        );
-        let (range, message) = context(1).clamp_range((0, 3 * HOUR_US));
-        assert_eq!(range, (2 * HOUR_US, 3 * HOUR_US));
-        assert!(message.contains("1 hours"));
     }
 }
