@@ -16,7 +16,7 @@
 //! Port of o2-ai's `project_events`; model names are not redacted (unknown here).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::LazyLock,
 };
 
@@ -28,6 +28,7 @@ use config::{
     utils::{
         json::{Map, Value, json},
         redact::{REDACTED, redact_internal_details, redact_preview_secrets, redact_secrets},
+        time::parse_str_to_timestamp_micros,
     },
 };
 use o2_enterprise::enterprise::ai::chat::batcher::DurableEvent;
@@ -84,6 +85,8 @@ const O2_DELETE_TOOL: &str = "o2_delete";
 pub const DELETE_CONFIRMATION_TTL_MS: i64 = 10 * 60_000;
 const MCP_SERVER_PREFIXES: [&str; 1] = ["o2"];
 const SEARCH_SQL_MAX_HITS: usize = 10;
+const CHART_SERIES_LIMIT: usize = 10;
+const CHART_POINTS_LIMIT: usize = 120;
 const TEST_FUNCTION_MAX_INPUT_EVENTS: usize = 5;
 const TEST_FUNCTION_MAX_OUTPUT_RESULTS: usize = 5;
 // o2-ai's `RESULT_PREVIEW_*`: a non-query tool result as the walkthrough shows it.
@@ -2964,6 +2967,9 @@ fn add_search_sql_details(event: &mut Map<String, Value>, body: &Value, is_error
     let Some(body) = body.as_object().filter(|_| !is_error) else {
         return;
     };
+    if let Some(chart) = body.get("hits").and_then(search_sql_chart) {
+        event.insert("chart_series".into(), chart);
+    }
     let mut summary = Map::new();
     if let Some(total) = body.get("total") {
         summary.insert("count".into(), total.clone());
@@ -2986,6 +2992,141 @@ fn add_search_sql_details(event: &mut Map<String, Value>, body: &Value, is_error
         );
     }
     event.insert("summary".into(), Value::Object(summary));
+}
+
+fn chart_timestamp(value: &Value) -> Option<i64> {
+    if let Some(number) = value.as_i64() {
+        return (10_i64.pow(15)..10_i64.pow(17))
+            .contains(&number)
+            .then_some(number);
+    }
+    let text = value.as_str()?;
+    text.as_bytes().get(4).filter(|&&byte| byte == b'-')?;
+    parse_str_to_timestamp_micros(text).ok()
+}
+
+fn search_sql_chart(hits: &Value) -> Option<Value> {
+    let rows: Vec<_> = hits
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_object)
+        .collect();
+    let mut columns = BTreeMap::<&str, Vec<&Value>>::new();
+    for row in &rows {
+        for (key, value) in row.iter().filter(|(_, val)| !val.is_null()) {
+            columns.entry(key).or_default().push(value);
+        }
+    }
+    let mut times = Vec::new();
+    let mut numbers = Vec::new();
+    let mut labels = Vec::new();
+    for (column, values) in columns {
+        if values.iter().all(|value| chart_timestamp(value).is_some()) {
+            times.push((column, values));
+        } else if values.iter().all(|value| value.is_number()) {
+            numbers.push(column);
+        } else {
+            labels.push(column);
+        }
+    }
+    let time = chart_time_column(&times)?;
+    numbers.extend(times.iter().filter_map(|(column, values)| {
+        (*column != time && values.iter().all(|value| value.is_number())).then_some(*column)
+    }));
+    collect_chart_series(&rows, time, &numbers, &labels)
+}
+
+fn chart_time_column<'a>(candidates: &[(&'a str, Vec<&Value>)]) -> Option<&'a str> {
+    if let [(only, _)] = candidates {
+        return Some(only);
+    }
+    if candidates.iter().any(|(name, _)| *name == "_timestamp") {
+        return Some("_timestamp");
+    }
+    let unique = |mut names: std::vec::IntoIter<&'a str>| {
+        let first = names.next()?;
+        names.next().is_none().then_some(first)
+    };
+    let hinted = candidates
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| {
+            name.to_ascii_lowercase()
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|part| {
+                    part == "ts"
+                        || ["time", "histogram", "bucket"]
+                            .iter()
+                            .any(|h| part.contains(h))
+                })
+        })
+        .collect::<Vec<_>>();
+    unique(hinted.into_iter()).or_else(|| {
+        unique(
+            candidates
+                .iter()
+                .filter_map(|(name, values)| {
+                    values.iter().any(|val| val.is_string()).then_some(*name)
+                })
+                .collect::<Vec<_>>()
+                .into_iter(),
+        )
+    })
+}
+
+fn collect_chart_series(
+    rows: &[&Map<String, Value>],
+    time: &str,
+    numbers: &[&str],
+    labels: &[&str],
+) -> Option<Value> {
+    let mut series = BTreeMap::<String, Vec<(i64, &Value)>>::new();
+    for row in rows {
+        let Some(timestamp) = row.get(time).and_then(chart_timestamp) else {
+            continue;
+        };
+        let label = labels
+            .iter()
+            .map(|column| {
+                row.get(*column)
+                    .filter(|v| !v.is_null())
+                    .map_or_else(String::new, py_str)
+            })
+            .collect::<Vec<_>>()
+            .join(" / ");
+        for &column in numbers {
+            let Some(value) = row.get(column).filter(|value| value.is_number()) else {
+                continue;
+            };
+            let name = if labels.is_empty() {
+                column.into()
+            } else if numbers.len() == 1 {
+                label.clone()
+            } else {
+                format!("{label} / {column}")
+            };
+            series.entry(name).or_default().push((timestamp, value));
+            if series.len() > CHART_SERIES_LIMIT {
+                return None;
+            }
+        }
+    }
+    if series.values().all(|points| points.len() < 2) {
+        return None;
+    }
+    let series: Vec<_> = series
+        .into_iter()
+        .map(|(name, mut points)| {
+            points.sort_by_key(|(timestamp, _)| *timestamp);
+            let start = points.len().saturating_sub(CHART_POINTS_LIMIT);
+            let name: String = redact_preview_secrets(&name)
+                .chars()
+                .take(HIT_MAX_CHARS)
+                .collect();
+            json!({"name": name, "points": &points[start..]})
+        })
+        .collect();
+    Some(json!({"x_unit": "us", "series": series}))
 }
 
 fn add_test_function_details(
@@ -5384,6 +5525,28 @@ mod tests {
         let event =
             format_tool_result_event("SearchSQL", text.as_object().unwrap(), false, None).unwrap();
         assert_eq!(event["response"], Value::Null);
+    }
+
+    #[test]
+    fn reopened_search_sql_keeps_chart_series_outside_its_row_preview() {
+        let hits: Vec<_> = (0..125)
+            .rev()
+            .map(|index| json!({"bucket": 1_796_000_000_000_000_i64 + index, "events": index}))
+            .collect();
+        let body = json!({"hits": hits, "total": 125});
+        let result =
+            format_tool_result_event("SearchSQL", body.as_object().unwrap(), false, None).unwrap();
+        assert_eq!(result["response"]["hits"].as_array().unwrap().len(), 10);
+        let chart = &result["chart_series"];
+        assert_eq!(chart["x_unit"], "us");
+        assert_eq!(chart["series"][0]["name"], "events");
+        let points = chart["series"][0]["points"].as_array().unwrap();
+        assert_eq!(points.len(), 120);
+        assert_eq!(points[0], json!([1_796_000_000_000_005_i64, 5]));
+        assert_eq!(points[119], json!([1_796_000_000_000_124_i64, 124]));
+        let mut redacted = Value::Object(result);
+        redact_frame(&mut redacted);
+        assert!(redacted.get("chart_series").is_none());
     }
 
     #[test]
