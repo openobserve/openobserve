@@ -412,8 +412,9 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         );
                     }
                 }
-                run_folder_and_data_migrations(&pending).await;
             }
+            // A failed first model read takes the native branch, though the reread found a model.
+            run_folder_and_data_migrations(&pending).await;
 
             // Check if there are init ofga tuples that needs to be added now
             for tuple in init_tuples {
