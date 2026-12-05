@@ -27,7 +27,7 @@ use crate::cache;
 
 /// Write accumulated search results to cache
 #[tracing::instrument(name = "service:search:stream_cache:write_results_to_cache", skip_all)]
-pub async fn write_results_to_cache(
+pub(crate) async fn write_results_to_cache(
     c_resp: MultiCachedQueryResponse,
     start_time: i64,
     end_time: i64,
@@ -97,7 +97,7 @@ pub async fn write_results_to_cache(
     Ok(())
 }
 
-pub fn summarize_results(results: &[SearchResultType]) -> (ScanStats, usize) {
+pub(crate) fn summarize_results(results: &[SearchResultType]) -> (ScanStats, usize) {
     let mut stats = ScanStats::default();
     let mut records = 0;
     for result in results {

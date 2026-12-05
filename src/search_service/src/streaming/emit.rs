@@ -19,6 +19,7 @@ use tokio::sync::mpsc;
 use crate::cache as search_cache;
 
 /// Sends every event of one streaming search to its client.
+#[derive(Clone)]
 pub(crate) struct Emitter {
     trace_id: String,
     sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
@@ -96,6 +97,18 @@ impl Emitter {
         failure
     }
 
+    /// Sends an event another search already shaped; false once the client has left.
+    pub(crate) async fn forward(
+        &self,
+        event: Result<StreamResponses, infra::errors::Error>,
+    ) -> bool {
+        self.send(event, "forwarded event").await
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.sender.is_closed()
+    }
+
     pub(crate) async fn done(&self) {
         self.send(Ok(StreamResponses::Done), "completion").await;
     }
@@ -113,7 +126,7 @@ impl Emitter {
 }
 
 /// What every page gets before it is sent, known once the search is planned.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct PageRules {
     org_id: String,
     /// Comma-joined stream names, the VRL's stream context.

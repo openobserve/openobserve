@@ -22,11 +22,7 @@ use config::meta::{
 };
 use tokio::sync::mpsc;
 
-use super::{StreamSearchInput, emit::Emitter, plan::SearchPlan, run_planned};
-
-/// Channel depth: the entry produces one `SearchResponse` + one `Progress`
-/// event per partition; the consumer only folds, so a small buffer suffices.
-const EVENT_CHANNEL_SIZE: usize = 100;
+use super::{EVENT_CHANNEL_SIZE, StreamSearchInput, emit::Emitter, plan::SearchPlan, run_planned};
 
 /// Entry point for `agent_options.mode = partition`: run the partitioned
 /// streaming search and return the folded single response.

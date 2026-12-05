@@ -98,10 +98,8 @@ impl utoipa::ToSchema for MultiSearchResponse {
 /// A `_search_multi_stream` request that passed parsing and authorization, ready to run.
 struct MultiStreamSearch {
     queries: Vec<search::Request>,
-    search_type: Option<search::SearchEventType>,
-    search_event_context: Option<search::SearchEventContext>,
-    needs_post_vrl: bool,
-    top_level_query_fn: Option<String>,
+    /// A `#ResultArray#` VRL run over every query's rows once all of them finish.
+    post_vrl: Option<String>,
 }
 
 /// SearchStreamData
@@ -1115,13 +1113,7 @@ pub async fn search_multi_stream(
     };
     #[cfg(feature = "enterprise")]
     let audit_ctx = ctx.audit_context("_search_multi_stream", &body);
-    let MultiStreamSearch {
-        queries,
-        search_type,
-        search_event_context,
-        needs_post_vrl,
-        top_level_query_fn,
-    } = match prepare_multi_stream(&ctx, &body).await {
+    let MultiStreamSearch { queries, post_vrl } = match prepare_multi_stream(&ctx, &body).await {
         Ok(v) => v,
         Err(refusal) => {
             #[cfg(feature = "enterprise")]
@@ -1134,8 +1126,6 @@ pub async fn search_multi_stream(
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
 
     let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
-    // When needs_post_vrl is false, query_fn is already set on each request and
-    // top_level_query_fn is unused.
     let search = process_search_stream_request_multi(
         ctx.trace_id.clone(),
         ctx.org_id.clone(),
@@ -1143,10 +1133,7 @@ pub async fn search_multi_stream(
         queries,
         ctx.stream_type,
         tx,
-        search_type,
-        search_event_context,
-        needs_post_vrl,
-        top_level_query_fn,
+        post_vrl,
     )
     .instrument(http_span);
     // Only a run that reached every query's end is audited, as a success.
@@ -1203,6 +1190,8 @@ async fn prepare_multi_stream(ctx: &SearchCtx, body: &[u8]) -> Result<MultiStrea
         // it.
         req.use_cache = false;
         req.clear_cache = clear_cache;
+        req.search_type = search_type;
+        req.search_event_context = search_event_context.clone();
         if needs_post_vrl {
             req.query.query_fn = None;
         } else if req.query.query_fn.is_none() && top_level_query_fn.is_some() {
@@ -1246,10 +1235,7 @@ async fn prepare_multi_stream(ctx: &SearchCtx, body: &[u8]) -> Result<MultiStrea
     }
     Ok(MultiStreamSearch {
         queries,
-        search_type,
-        search_event_context,
-        needs_post_vrl,
-        top_level_query_fn,
+        post_vrl: top_level_query_fn.filter(|_| needs_post_vrl),
     })
 }
 

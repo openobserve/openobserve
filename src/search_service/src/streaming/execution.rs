@@ -303,7 +303,7 @@ pub(crate) fn apply_range_warning(
 }
 
 /// Get partitions for search
-pub async fn get_partitions(
+async fn get_partitions(
     trace_id: &str,
     org_id: &str,
     stream_type: StreamType,

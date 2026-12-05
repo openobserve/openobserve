@@ -16,7 +16,7 @@
 use config::meta::sql::OrderBy;
 
 /// Calculate the progress percentage based on the search type and current partition
-pub fn calculate_progress_percentage(
+pub(crate) fn calculate_progress_percentage(
     partition_start_time: i64,
     partition_end_time: i64,
     req_start_time: i64,
