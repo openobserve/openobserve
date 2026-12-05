@@ -245,17 +245,13 @@ pub async fn values_http2_stream(
 
 /// An HTTP caller's streaming search of `req`, keeping the stream's max query range.
 fn stream_input(ctx: &SearchCtx, req: Request) -> StreamSearchInput {
-    StreamSearchInput {
-        trace_id: ctx.trace_id.clone(),
-        org_id: ctx.org_id.clone(),
-        user_id: ctx.user_id.clone(),
-        stream_type: ctx.stream_type,
+    StreamSearchInput::new(
+        &ctx.trace_id,
+        &ctx.org_id,
+        &ctx.user_id,
+        ctx.stream_type,
         req,
-        fallback_order_by_col: None,
-        is_multi_stream_search: false,
-        skip_max_query_range: false,
-        probe_truncation: false,
-    }
+    )
 }
 
 /// Runs one streaming search behind an SSE response, auditing its outcome once it ends.

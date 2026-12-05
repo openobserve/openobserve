@@ -160,7 +160,6 @@ pub async fn search(
     Json(mut req): Json<Request>,
 ) -> Response {
     let start = std::time::Instant::now();
-    let mut range_error = String::new();
     let http_span = preamble::http_span!("/api/{org_id}/_search", org_id = org_id.clone());
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, url_query).await {
@@ -212,17 +211,6 @@ pub async fn search(
         return refusal.response;
     }
 
-    let max_query_range = get_max_query_range(&stream_names, org_id, user_id, stream_type).await;
-    if let Some(clamped) = config::utils::query_range::clamp_start_time(
-        req.query.start_time,
-        req.query.end_time,
-        max_query_range,
-    ) {
-        req.query.start_time = clamped;
-        range_error = format!(
-            "Query duration is modified due to query range restriction of {max_query_range} hours"
-        );
-    }
     for stream_name in &stream_names {
         if validate_query
             && let Err(e) =
@@ -240,19 +228,34 @@ pub async fn search(
         .as_ref()
         .is_some_and(|o| o.mode == AgentSearchMode::Partition);
     let res = if use_partition_mode {
-        SearchService::streaming::collect::search_partition_mode(
-            trace_id,
-            org_id,
-            user_id,
-            &mut req,
-            stream_type,
-            get_fallback_order_by_col_from_request(url_query),
-            range_error,
+        let input = SearchService::streaming::StreamSearchInput {
+            fallback_order_by_col: get_fallback_order_by_col_from_request(url_query),
             is_multi_stream_search,
-        )
-        .instrument(http_span)
-        .await
+            ..SearchService::streaming::StreamSearchInput::new(
+                trace_id,
+                org_id,
+                user_id,
+                stream_type,
+                req.clone(),
+            )
+        };
+        SearchService::streaming::collect::search_partition_mode(input)
+            .instrument(http_span)
+            .await
     } else {
+        let max_query_range =
+            get_max_query_range(&stream_names, org_id, user_id, stream_type).await;
+        let mut range_error = String::new();
+        if let Some(clamped) = config::utils::query_range::clamp_start_time(
+            req.query.start_time,
+            req.query.end_time,
+            max_query_range,
+        ) {
+            req.query.start_time = clamped;
+            range_error = format!(
+                "Query duration is modified due to query range restriction of {max_query_range} hours"
+            );
+        }
         SearchService::cache::search(
             trace_id,
             org_id,

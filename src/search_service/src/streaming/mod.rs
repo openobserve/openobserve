@@ -74,6 +74,29 @@ pub struct StreamSearchInput {
     pub probe_truncation: bool,
 }
 
+impl StreamSearchInput {
+    /// A search of `req` with no fallback order column that keeps the stream's max query range.
+    pub fn new(
+        trace_id: &str,
+        org_id: &str,
+        user_id: &str,
+        stream_type: StreamType,
+        req: Request,
+    ) -> Self {
+        Self {
+            trace_id: trace_id.to_string(),
+            org_id: org_id.to_string(),
+            user_id: user_id.to_string(),
+            stream_type,
+            req,
+            fallback_order_by_col: None,
+            is_multi_stream_search: false,
+            skip_max_query_range: false,
+            probe_truncation: false,
+        }
+    }
+}
+
 /// Request-wide inputs shared by every delta, partition and cached step of one streaming search.
 pub(crate) struct StreamCtx {
     pub(crate) trace_id: String,
@@ -213,17 +236,9 @@ pub async fn process_search_stream_request_multi(
         .into_iter()
         .enumerate()
         .map(|(query_index, req)| {
-            let input = StreamSearchInput {
-                trace_id: format!("{trace_id}-q{query_index}"),
-                org_id: org_id.clone(),
-                user_id: user_id.clone(),
-                stream_type,
-                req,
-                fallback_order_by_col: None,
-                is_multi_stream_search: false,
-                skip_max_query_range: false,
-                probe_truncation: false,
-            };
+            let query_trace_id = format!("{trace_id}-q{query_index}");
+            let input =
+                StreamSearchInput::new(&query_trace_id, &org_id, &user_id, stream_type, req);
             let query = run_query(
                 input,
                 query_index,

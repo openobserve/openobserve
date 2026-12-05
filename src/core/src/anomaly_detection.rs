@@ -42,6 +42,7 @@ use infra::{
     table::anomaly_detection::config as anomaly_config_table,
 };
 use sea_orm::{IntoActiveModel, Set};
+use search_service::streaming::StreamSearchInput;
 use serde::{Deserialize, Serialize};
 use sqlparser::{
     ast::{
@@ -3434,19 +3435,15 @@ pub async fn execute_anomaly_query(
     let size = anomaly_search_size(metadata.as_ref(), start_time, end_time);
     let value_column = metadata.and_then(|m| m.value_column);
     let trace_id = config::ider::generate_trace_id();
-    let mut req = anomaly_search_request(query_sql, start_time, end_time, size);
-    let resp = search_service::streaming::collect::search_partition_mode(
-        &trace_id,
-        org_id,
-        "",
-        &mut req,
-        StreamType::from(stream_type),
-        None,
-        String::new(),
-        false,
-    )
-    .await
-    .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
+    let req = anomaly_search_request(query_sql, start_time, end_time, size);
+    let stream_type = StreamType::from(stream_type);
+    let input = StreamSearchInput {
+        skip_max_query_range: true,
+        ..StreamSearchInput::new(&trace_id, org_id, "", stream_type, req)
+    };
+    let resp = search_service::streaming::collect::search_partition_mode(input)
+        .await
+        .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
 
     log::info!(
         "[anomaly_detection {anomaly_id}] trace_id {trace_id}: search returned {} hits, took {} ms",

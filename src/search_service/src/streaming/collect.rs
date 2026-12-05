@@ -16,46 +16,24 @@
 //! Agent `mode: partition`: the SSE endpoint's streaming search entry, folded into one `Response`.
 //! The entry runs inside the caller's future, so dropping that future stops the search.
 
-use config::meta::{
-    search::{CAPPED_RESULTS_MSG, Request, Response, StreamResponses},
-    stream::StreamType,
-};
+use config::meta::search::{CAPPED_RESULTS_MSG, Response, StreamResponses};
 use tokio::sync::mpsc;
 
 use super::{EVENT_CHANNEL_SIZE, StreamSearchInput, emit::Emitter, plan::SearchPlan, run_planned};
 
 /// Entry point for `agent_options.mode = partition`: run the partitioned
 /// streaming search and return the folded single response.
-#[allow(clippy::too_many_arguments)]
 pub async fn search_partition_mode(
-    trace_id: &str,
-    org_id: &str,
-    user_id: &str,
-    req: &mut Request,
-    stream_type: StreamType,
-    fallback_order_by_col: Option<String>,
-    range_error: String,
-    is_multi_stream_search: bool,
+    mut input: StreamSearchInput,
 ) -> Result<Response, infra::errors::Error> {
-    let mut stream_req = req.clone();
     // fold_page keeps only the last streaming aggs event, so earlier slices need not merge.
-    stream_req.query.streaming_slice_only = true;
-
-    let mut input = StreamSearchInput {
-        trace_id: trace_id.to_string(),
-        org_id: org_id.to_string(),
-        user_id: user_id.to_string(),
-        stream_type,
-        req: stream_req,
-        fallback_order_by_col,
-        is_multi_stream_search,
-        // A background job keeps its whole window; the _search handler already clamped its own.
-        skip_max_query_range: true,
-        probe_truncation: true,
-    };
+    input.req.query.streaming_slice_only = true;
+    input.probe_truncation = true;
     // The search probes one row past the plan's row cap; the fold cuts it back.
     let plan = SearchPlan::build(&mut input).await?;
-    let row_cap = plan.row_cap;
+    let (row_cap, range_warning) = (plan.row_cap, plan.range_warning.clone());
+    let window = (input.req.query.start_time, input.req.query.end_time);
+    let trace_id = input.trace_id.clone();
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     let fold = async move {
         let mut merged: Option<Response> = None;
@@ -80,7 +58,7 @@ pub async fn search_partition_mode(
         }
         Ok(merged.unwrap_or_default())
     };
-    let emit = Emitter::new(trace_id.to_string(), tx);
+    let emit = Emitter::new(trace_id, tx);
     let (_, folded) = futures::join!(run_planned(input, plan, emit), fold);
     let mut res = folded?;
 
@@ -88,13 +66,12 @@ pub async fn search_partition_mode(
         apply_row_cap(&mut res, cap);
     }
 
-    // attach the range-clamp note the same way the cache path does
-    if !range_error.is_empty() {
+    // A clamped window stays partial even when no page carried the note.
+    if let Some(warning) = range_warning {
         res.is_partial = true;
-        res.new_start_time = Some(req.query.start_time);
-        res.new_end_time = Some(req.query.end_time);
-        if !res.function_error.contains(&range_error) {
-            res.function_error.push(range_error);
+        (res.new_start_time, res.new_end_time) = (Some(window.0), Some(window.1));
+        if !res.function_error.contains(&warning) {
+            res.function_error.push(warning);
         }
     }
     Ok(res)

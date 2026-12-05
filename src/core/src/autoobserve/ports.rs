@@ -49,6 +49,7 @@ use o2_enterprise::enterprise::autoobserve::{
     },
     stream_silence::PRESENCE_RETENTION_DAYS,
 };
+use search_service::streaming::StreamSearchInput;
 use serde_json::Value;
 
 /// The stream types the engine reads; the rest are internal bookkeeping.
@@ -611,18 +612,12 @@ async fn search_streamed(
     size: i64,
     timeout: Duration,
 ) -> Result<SearchPage, InfraError> {
-    let mut req = engine_request(sql, range, (0, size), timeout);
-    let resp = search_service::streaming::collect::search_partition_mode(
-        trace_id,
-        org,
-        "",
-        &mut req,
-        stream_type,
-        None,
-        String::new(),
-        false,
-    )
-    .await?;
+    let req = engine_request(sql, range, (0, size), timeout);
+    let input = StreamSearchInput {
+        skip_max_query_range: true,
+        ..StreamSearchInput::new(trace_id, org, "", stream_type, req)
+    };
+    let resp = search_service::streaming::collect::search_partition_mode(input).await?;
     if resp.is_partial {
         return Err(InfraError::Message(format!(
             "partial streamed search: {}",
