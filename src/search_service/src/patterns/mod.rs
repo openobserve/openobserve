@@ -19,7 +19,7 @@ mod slices;
 
 use config::{
     meta::{
-        search::{Request, Response},
+        search::{Query, Request, Response},
         stream::StreamType,
     },
     utils::json,
@@ -66,7 +66,7 @@ pub async fn extract(
         req.query.query_fn = None;
     }
     if req.query.histogram_interval == 0
-        && let Ok(Some(interval)) = crate::streaming::full_range_histogram_interval(&req.query)
+        && let Ok(Some(interval)) = full_range_histogram_interval(&req.query)
     {
         req.query.histogram_interval = interval;
     }
@@ -171,6 +171,34 @@ fn slice_request(req: &Request, [start, end]: [i64; 2], size: i64, sql: Option<&
     slice_req
 }
 
+/// The adjusted interval of the first `histogram()`, read over the query's whole time range.
+fn full_range_histogram_interval(
+    query: &Query,
+) -> Result<Option<i64>, sqlparser::parser::ParserError> {
+    use sqlparser::{ast::VisitMut, dialect::PostgreSqlDialect, parser::Parser};
+
+    use crate::sql::{
+        histogram::mentions_histogram,
+        visitor::histogram_interval::{
+            HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
+        },
+    };
+
+    if !mentions_histogram(&query.sql) {
+        return Ok(None);
+    }
+    let time_range = (query.start_time, query.end_time);
+    let mut visitor = HistogramIntervalVisitor::new(time_range);
+    for mut stmt in Parser::parse_sql(&PostgreSqlDialect {}, &query.sql)? {
+        if stmt.visit(&mut visitor).is_break() {
+            break;
+        }
+    }
+    Ok(visitor
+        .interval
+        .map(|interval| validate_and_adjust_histogram_interval(interval, time_range)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +221,23 @@ mod tests {
                 "requested={requested} max_logs={max_logs}"
             );
         }
+    }
+
+    #[test]
+    fn full_range_histogram_interval_reads_the_first_histogram() {
+        let day = 24 * 3600 * 1_000_000;
+        let query = |sql: &str| Query {
+            sql: sql.to_string(),
+            start_time: 0,
+            end_time: day,
+            ..Default::default()
+        };
+        let interval = |sql: &str| full_range_histogram_interval(&query(sql)).unwrap();
+        assert_eq!(interval("SELECT count(*) FROM t"), None);
+        assert_eq!(
+            interval("SELECT histogram(_timestamp, '10 minute') AS ts FROM t GROUP BY ts"),
+            Some(600)
+        );
+        assert!(full_range_histogram_interval(&query("SELECT histogram( FROM")).is_err());
     }
 }
