@@ -113,6 +113,18 @@ export default defineComponent({
         label: raw("SNMP"),
         contentClass: "tab_content",
       },
+      {
+        name: "gnmi",
+        to: {
+          name: "gnmi",
+          query: {
+            org_identifier: store.state.selectedOrganization.identifier,
+          },
+        },
+        icon: "img:" + getImageURL("images/ingestion/gnmi.svg"),
+        label: raw("gNMI"),
+        contentClass: "tab_content",
+      },
     ];
 
     return {

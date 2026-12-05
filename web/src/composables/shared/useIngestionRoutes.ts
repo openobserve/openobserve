@@ -89,6 +89,7 @@ const GithubActions = () => import("@/components/ingestion/devops/GithubActions.
 const Networking = () => import("@/components/ingestion/Networking.vue");
 const Netflow = () => import("@/components/ingestion/networking/Netflow.vue");
 const Snmp = () => import("@/components/ingestion/networking/Snmp.vue");
+const Gnmi = () => import("@/components/ingestion/networking/Gnmi.vue");
 const Server = () => import("@/components/ingestion/Server.vue");
 const Nginx = () => import("@/components/ingestion/servers/Nginx.vue");
 const Apache = () => import("@/components/ingestion/servers/Apache.vue");
@@ -765,6 +766,14 @@ const useIngestionRoutes = () => {
               path: "snmp",
               name: "snmp",
               component: Snmp,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "gnmi",
+              name: "gnmi",
+              component: Gnmi,
               beforeEnter(to: any, from: any, next: any) {
                 routeGuard(to, from, next);
               },
