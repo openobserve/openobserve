@@ -2139,7 +2139,7 @@
     "synthetic": "Surveillance synthétique",
     "experience": "Expérience",
     "slos": "SLO",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "Fiabilité",
     "onCall": "Astreinte",
     "response": "Réponse aux incidents",
@@ -11211,7 +11211,7 @@
     "aiExhaustedMessage": "Abonnez-vous pour continuer à utiliser l'IA. L'utilisation supplémentaire est facturée sur la facture de cette organisation.",
     "aiContractExhaustedMessage": "Contactez votre gestionnaire de compte pour ajouter plus de crédits IA",
     "aiPayerSubscribeMessage": "La facturation de cette organisation est gérée par {payer}. Demandez à un administrateur de {payer} de s'abonner ; l'utilisation supplémentaire est facturée sur sa facture.",
-    "aiUsedByFeature": "@:{'brand.autobot'} et génération de requêtes : {chat} · @:{'brand.autobotInvestigate'} : {incident} · Réanalyse : {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} et génération de requêtes : {chat} · @:{'brand.autoInvestigate'} : {incident} · Réanalyse : {reanalysis}",
     "aiPaygMessage": "Crédits gratuits épuisés — utilisation facturée à l'abonnement",
     "billingGroup": {
       "tabLabel": "Groupe de facturation",
@@ -12822,14 +12822,14 @@
       "eventsAndCommentsAppearHere": "Les événements et commentaires apparaîtront ici",
       "scrollToTop": "Revenir en haut",
       "scrollToBottom": "Aller en bas",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "Analyse IA",
         "analyze": "Analyser",
-        "analyzeTooltip": "Lancer une analyse @:{'brand.autobotInvestigate'} de cet incident",
-        "rcaDisabled": "@:{'brand.autobotInvestigate'} désactivé",
-        "rcaOff": "@:{'brand.autobotInvestigate'} arrêté",
-        "noAiSreFor": "Pas de @:{'brand.autobotInvestigate'} pour {severity}",
+        "analyzeTooltip": "Lancer une analyse @:{'brand.autoInvestigate'} de cet incident",
+        "rcaDisabled": "@:{'brand.autoInvestigate'} désactivé",
+        "rcaOff": "@:{'brand.autoInvestigate'} arrêté",
+        "noAiSreFor": "Pas de @:{'brand.autoInvestigate'} pour {severity}",
         "investigating": "Investigation en cours",
         "rerunElapsed": "relance · {elapsed}",
         "noUpdateFor": "aucune mise à jour depuis {elapsed}",
@@ -12949,7 +12949,7 @@
       "rcaCancelFailed": "Échec de l'annulation de l'analyse",
       "rcaFailed": "L'analyse IA a échoué",
       "rcaBlocked": "L'analyse IA n'a pas été exécutée",
-      "rcaFailedGeneric": "Échec de l'analyse @:{'brand.autobotInvestigate'}",
+      "rcaFailedGeneric": "Échec de l'analyse @:{'brand.autoInvestigate'}",
       "rcaRetry": "Réessayer l'analyse",
       "rcaCopy": "Copier le rapport",
       "rcaCopied": "Rapport copié dans le presse-papiers",
@@ -13066,7 +13066,7 @@
         "openAnalysisTab": "Ouvrir l'analyse de l'incident",
         "reportAfterRun": "Le rapport s'affiche à la fin de l'exécution.",
         "noAnalysisTitle": "Aucune analyse pour l'instant",
-        "noAnalysisText": "@:{'brand.autobotInvestigate'} examine les alertes, la topologie, les changements récents, les traces, les logs et les métriques de cet incident, puis rédige un rapport. Vous pouvez suivre son travail dans le fil d'investigation pendant l'exécution.",
+        "noAnalysisText": "@:{'brand.autoInvestigate'} examine les alertes, la topologie, les changements récents, les traces, les logs et les métriques de cet incident, puis rédige un rapport. Vous pouvez suivre son travail dans le fil d'investigation pendant l'exécution.",
         "stageOf": "Étape {index}/{count} · {stage}",
         "cancelRun": "Annuler l'exécution",
         "followInThread": "Suivre dans le fil",
@@ -29455,7 +29455,7 @@
     "l0MaxLevelsOption": "jusqu'à {count} niveau | jusqu'à {count} niveaux",
     "l0ParallelSentence": "envoyée immédiatement ; l'agent agit en parallèle",
     "l0OnlySentence": "l'agent enquête ; cette priorité n'envoie de notification que si vos niveaux le prévoient",
-    "l0OffSentence": "@:{'brand.autobotInvestigate'} n'intervient pas ; la notification se comporte exactement comme sans triage IA",
+    "l0OffSentence": "@:{'brand.autoInvestigate'} n'intervient pas ; la notification se comporte exactement comme sans triage IA",
     "l0BudgetRange": "Entre 30 et 600 secondes — le serveur refuse les valeurs en dehors de cet intervalle plutôt que de les borner",
     "l0BudgetInvalidNotSaved": "Le délai d'attente doit être compris entre 30 et 600 secondes.",
     "l0AllowSuppress": "Bloquer la notification",
@@ -29482,7 +29482,7 @@
     "eventKind_page": "Notification",
     "eventKind_ack": "Acquittement",
     "eventKind_note": "Note",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "Transfert",
     "eventKind_recovery": "Rétablissement",
     "eventKind_state": "État",
@@ -30145,7 +30145,7 @@
     "ladderAddStep": "Ajouter une étape",
     "ladderRightNow": "Actuellement, c'est",
     "ladderSameLadder": "même séquence d'escalade",
-    "ladderL0Off": "Pas de @:{'brand.autobotInvestigate'}",
+    "ladderL0Off": "Pas de @:{'brand.autoInvestigate'}",
     "ladderStaleDefaultTag": "Séquence antérieure aux rotations",
     "ladderStaleDefaultHint": "Chaque niveau notifie toute l'équipe, mais cette équipe a des rotations — la séquence d'escalade a été créée avant elles. Ajoutez ou retirez un membre pour réappliquer la configuration par défaut, ou modifiez la séquence une fois manuellement.",
     "reachShortNoSmtp": "e-mail uniquement · pas de transport SMTP",
@@ -36197,7 +36197,7 @@
       "empty": "Aucune exécution d'AutoResolve n'a eu lieu sur cet incident, et aucune n'est enregistrée pour ses alertes."
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "Que devons-nous investiguer ?",
     "greetingNamed": "Que devons-nous investiguer, {name} ?",
     "placeholder": "Décrivez ce qui a mal tourné, ou collez un lien d'alerte ou d'incident",
@@ -37997,7 +37997,7 @@
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "Générateur de requêtes"
       },
       "chatInOrg": "Une conversation dans {org}",
@@ -38670,7 +38670,7 @@
         "purpose": "Répond aux questions et aide dans les tâches"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "Recherche les causes"
       },
       "queryBuilder": {

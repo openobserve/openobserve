@@ -2139,7 +2139,7 @@
     "synthetic": "Synthetics",
     "experience": "Trải nghiệm",
     "slos": "SLO",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "Độ tin cậy",
     "onCall": "Trực",
     "response": "Phản hồi",
@@ -11211,7 +11211,7 @@
     "aiExhaustedMessage": "Đăng ký để tiếp tục sử dụng AI. Phần sử dụng thêm sẽ được tính vào hóa đơn của tổ chức này.",
     "aiContractExhaustedMessage": "Liên hệ với quản lý tài khoản của bạn để thêm tín dụng AI",
     "aiPayerSubscribeMessage": "Việc thanh toán cho tổ chức này do {payer} quản lý. Hãy yêu cầu quản trị viên của {payer} đăng ký; phần sử dụng thêm sẽ được tính vào hóa đơn của tổ chức đó.",
-    "aiUsedByFeature": "@:{'brand.autobot'} và tạo truy vấn: {chat} · @:{'brand.autobotInvestigate'}: {incident} · Phân tích lại: {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} và tạo truy vấn: {chat} · @:{'brand.autoInvestigate'}: {incident} · Phân tích lại: {reanalysis}",
     "aiPaygMessage": "Tín dụng miễn phí đã hết — mức sử dụng được tính vào đăng ký",
     "billingGroup": {
       "tabLabel": "Nhóm thanh toán",
@@ -12822,14 +12822,14 @@
       "eventsAndCommentsAppearHere": "Sự kiện và bình luận sẽ xuất hiện tại đây",
       "scrollToTop": "Cuộn lên đầu",
       "scrollToBottom": "Cuộn xuống cuối",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "Phân tích AI",
         "analyze": "Phân tích",
-        "analyzeTooltip": "Bắt đầu phân tích @:{'brand.autobotInvestigate'} cho sự cố này",
-        "rcaDisabled": "@:{'brand.autobotInvestigate'} đã tắt",
-        "rcaOff": "@:{'brand.autobotInvestigate'} tắt",
-        "noAiSreFor": "Không có @:{'brand.autobotInvestigate'} cho {severity}",
+        "analyzeTooltip": "Bắt đầu phân tích @:{'brand.autoInvestigate'} cho sự cố này",
+        "rcaDisabled": "@:{'brand.autoInvestigate'} đã tắt",
+        "rcaOff": "@:{'brand.autoInvestigate'} tắt",
+        "noAiSreFor": "Không có @:{'brand.autoInvestigate'} cho {severity}",
         "investigating": "Đang điều tra",
         "rerunElapsed": "chạy lại · {elapsed}",
         "noUpdateFor": "không có cập nhật trong {elapsed}",
@@ -12949,7 +12949,7 @@
       "rcaCancelFailed": "Không thể hủy phân tích",
       "rcaFailed": "Phân tích AI thất bại",
       "rcaBlocked": "Phân tích AI không chạy",
-      "rcaFailedGeneric": "Không thể thực hiện phân tích @:{'brand.autobotInvestigate'}",
+      "rcaFailedGeneric": "Không thể thực hiện phân tích @:{'brand.autoInvestigate'}",
       "rcaRetry": "Thử lại phân tích",
       "rcaCopy": "Sao chép báo cáo",
       "rcaCopied": "Đã sao chép báo cáo vào bảng tạm",
@@ -13066,7 +13066,7 @@
         "openAnalysisTab": "Mở Phân tích sự cố",
         "reportAfterRun": "Báo cáo sẽ hiển thị sau khi lần chạy kết thúc.",
         "noAnalysisTitle": "Chưa có phân tích",
-        "noAnalysisText": "@:{'brand.autobotInvestigate'} kiểm tra cảnh báo, cấu trúc liên kết, các thay đổi gần đây, trace, nhật ký và chỉ số của sự cố này, rồi viết báo cáo. Bạn có thể theo dõi quá trình làm việc trong luồng Điều tra khi nó đang chạy.",
+        "noAnalysisText": "@:{'brand.autoInvestigate'} kiểm tra cảnh báo, cấu trúc liên kết, các thay đổi gần đây, trace, nhật ký và chỉ số của sự cố này, rồi viết báo cáo. Bạn có thể theo dõi quá trình làm việc trong luồng Điều tra khi nó đang chạy.",
         "stageOf": "Giai đoạn {index}/{count} · {stage}",
         "cancelRun": "Hủy lần chạy",
         "followInThread": "Theo dõi trong luồng",
@@ -29455,7 +29455,7 @@
     "l0MaxLevelsOption": "tối đa {count} cấp | tối đa {count} cấp",
     "l0ParallelSentence": "được gọi trực ngay lập tức; agent chạy song song",
     "l0OnlySentence": "agent sẽ điều tra; mức ưu tiên này chỉ gọi trực nếu các cấp độ của bạn cho phép như vậy",
-    "l0OffSentence": "@:{'brand.autobotInvestigate'} không chạy; thông báo trực hoạt động đúng như khi không có phân loại AI",
+    "l0OffSentence": "@:{'brand.autoInvestigate'} không chạy; thông báo trực hoạt động đúng như khi không có phân loại AI",
     "l0BudgetRange": "Từ 30 đến 600 giây — máy chủ từ chối các giá trị ngoài khoảng này thay vì tự điều chỉnh",
     "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
     "l0AllowSuppress": "Chặn thông báo trực",
@@ -29482,7 +29482,7 @@
     "eventKind_page": "Thông báo trực",
     "eventKind_ack": "Xác nhận",
     "eventKind_note": "Ghi chú",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "Bàn giao",
     "eventKind_recovery": "Khôi phục",
     "eventKind_state": "Trạng thái",
@@ -30145,7 +30145,7 @@
     "ladderAddStep": "Thêm bước",
     "ladderRightNow": "Hiện tại là",
     "ladderSameLadder": "cùng thang leo thang",
-    "ladderL0Off": "Không có @:{'brand.autobotInvestigate'}",
+    "ladderL0Off": "Không có @:{'brand.autoInvestigate'}",
     "ladderStaleDefaultTag": "Thang leo thang chưa từng biết các ca trực",
     "ladderStaleDefaultHint": "Mọi cấp đều gọi toàn bộ nhóm, nhưng nhóm này có ca trực — thang leo thang được tạo trước khi chúng ra đời. Thêm hoặc xóa thành viên sẽ chạy lại mặc định, hoặc chỉnh sửa thang leo thang một lần bằng tay.",
     "reachShortNoSmtp": "chỉ email · không có kênh SMTP",
@@ -36197,7 +36197,7 @@
       "empty": "Chưa có AutoResolve nào chạy trên sự cố này và không có AutoResolve nào được lưu cho các cảnh báo của sự cố."
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "Chúng ta nên điều tra gì?",
     "greetingNamed": "Chúng ta nên điều tra gì, {name}?",
     "placeholder": "Mô tả điều gì đã xảy ra, hoặc dán liên kết cảnh báo hoặc sự cố",
@@ -37997,7 +37997,7 @@
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "Trình tạo truy vấn"
       },
       "chatInOrg": "Một cuộc trò chuyện trong {org}",
@@ -38670,7 +38670,7 @@
         "purpose": "Trả lời câu hỏi và hỗ trợ công việc"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "Tìm nguyên nhân"
       },
       "queryBuilder": {

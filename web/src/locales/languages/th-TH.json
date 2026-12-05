@@ -2139,7 +2139,7 @@
     "synthetic": "การตรวจสอบสังเคราะห์ (Synthetics)",
     "experience": "ประสบการณ์ใช้งาน (Experience)",
     "slos": "SLOs",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "ความเสถียร (Reliability)",
     "onCall": "เวรประจำการ (On-Call)",
     "response": "การตอบสนอง",
@@ -11209,7 +11209,7 @@
     "aiExhaustedMessage": "Subscribe to keep using AI. Further usage is billed on this organization's invoice.",
     "aiContractExhaustedMessage": "Contact your account manager to add more AI credits",
     "aiPayerSubscribeMessage": "Billing for this organization is managed by {payer}. Ask an admin of {payer} to subscribe; further usage is billed on its invoice.",
-    "aiUsedByFeature": "@:{'brand.autobot'} และการสร้างคิวรี: {chat} · @:{'brand.autobotInvestigate'}: {incident} · การวิเคราะห์ซ้ำ: {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} และการสร้างคิวรี: {chat} · @:{'brand.autoInvestigate'}: {incident} · การวิเคราะห์ซ้ำ: {reanalysis}",
     "aiPaygMessage": "Free credits exhausted — usage billed to subscription",
     "billingGroup": {
       "tabLabel": "Billing Group",
@@ -12820,14 +12820,14 @@
       "eventsAndCommentsAppearHere": "Events and comments will appear here",
       "scrollToTop": "Scroll to top",
       "scrollToBottom": "Scroll to bottom",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "AI analysis",
         "analyze": "Analyze",
-        "analyzeTooltip": "เริ่มการวิเคราะห์ด้วย @:{'brand.autobotInvestigate'} สำหรับเหตุการณ์นี้",
-        "rcaDisabled": "ปิดใช้งาน @:{'brand.autobotInvestigate'} แล้ว",
-        "rcaOff": "@:{'brand.autobotInvestigate'} ปิดอยู่",
-        "noAiSreFor": "ไม่มี @:{'brand.autobotInvestigate'} สำหรับ {severity}",
+        "analyzeTooltip": "เริ่มการวิเคราะห์ด้วย @:{'brand.autoInvestigate'} สำหรับเหตุการณ์นี้",
+        "rcaDisabled": "ปิดใช้งาน @:{'brand.autoInvestigate'} แล้ว",
+        "rcaOff": "@:{'brand.autoInvestigate'} ปิดอยู่",
+        "noAiSreFor": "ไม่มี @:{'brand.autoInvestigate'} สำหรับ {severity}",
         "investigating": "Investigating",
         "rerunElapsed": "re-run · {elapsed}",
         "noUpdateFor": "no update for {elapsed}",
@@ -12947,7 +12947,7 @@
       "rcaCancelFailed": "Failed to cancel analysis",
       "rcaFailed": "AI analysis failed",
       "rcaBlocked": "AI analysis didn't run",
-      "rcaFailedGeneric": "ไม่สามารถดำเนินการวิเคราะห์ @:{'brand.autobotInvestigate'} ได้",
+      "rcaFailedGeneric": "ไม่สามารถดำเนินการวิเคราะห์ @:{'brand.autoInvestigate'} ได้",
       "rcaRetry": "Retry analysis",
       "rcaCopy": "Copy report",
       "rcaCopied": "Report copied to clipboard",
@@ -13064,7 +13064,7 @@
         "openAnalysisTab": "เปิดการวิเคราะห์เหตุการณ์ขัดข้อง",
         "reportAfterRun": "The report shows after the run.",
         "noAnalysisTitle": "No analysis yet",
-        "noAnalysisText": "@:{'brand.autobotInvestigate'} ตรวจสอบการแจ้งเตือน โทโพโลยี การเปลี่ยนแปลงล่าสุด เทรซ ล็อก และเมตริกของเหตุการณ์นี้ แล้วเขียนรายงาน คุณติดตามการทำงานได้ในเธรดการสืบสวนขณะที่ทำงานอยู่",
+        "noAnalysisText": "@:{'brand.autoInvestigate'} ตรวจสอบการแจ้งเตือน โทโพโลยี การเปลี่ยนแปลงล่าสุด เทรซ ล็อก และเมตริกของเหตุการณ์นี้ แล้วเขียนรายงาน คุณติดตามการทำงานได้ในเธรดการสืบสวนขณะที่ทำงานอยู่",
         "stageOf": "Stage {index}/{count} · {stage}",
         "cancelRun": "Cancel run",
         "followInThread": "Follow in thread",
@@ -29453,7 +29453,7 @@
     "l0MaxLevelsOption": "สูงสุด {count} ระดับ | สูงสุด {count} ระดับ",
     "l0ParallelSentence": "paged at once; the agent runs alongside",
     "l0OnlySentence": "the agent investigates; this priority pages only if your levels say so",
-    "l0OffSentence": "@:{'brand.autobotInvestigate'} ไม่ทำงาน การแจ้งเตือนจะทำงานเหมือนเดิมทุกประการเมื่อไม่มีการคัดแยกด้วย AI",
+    "l0OffSentence": "@:{'brand.autoInvestigate'} ไม่ทำงาน การแจ้งเตือนจะทำงานเหมือนเดิมทุกประการเมื่อไม่มีการคัดแยกด้วย AI",
     "l0BudgetRange": "Between 30 and 600 seconds — the server refuses values outside this range rather than clamping",
     "l0BudgetInvalidNotSaved": "ระยะเวลาหน่วงต้องอยู่ระหว่าง 30 ถึง 600 วินาที",
     "l0AllowSuppress": "Suppress the page",
@@ -29480,7 +29480,7 @@
     "eventKind_page": "Page",
     "eventKind_ack": "Ack",
     "eventKind_note": "Note",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "Handoff",
     "eventKind_recovery": "Recovery",
     "eventKind_state": "State",
@@ -30143,7 +30143,7 @@
     "ladderAddStep": "เพิ่มขั้นตอน",
     "ladderRightNow": "Right now that is",
     "ladderSameLadder": "same ladder",
-    "ladderL0Off": "ไม่มี @:{'brand.autobotInvestigate'}",
+    "ladderL0Off": "ไม่มี @:{'brand.autoInvestigate'}",
     "ladderStaleDefaultTag": "Ladder never learned the rotations",
     "ladderStaleDefaultHint": "Every level pages the whole team, but this team has rotations — the ladder was created before they existed. Adding or removing a member re-runs the default, or edit the ladder once by hand.",
     "reachShortNoSmtp": "email only · no SMTP transport",
@@ -36195,7 +36195,7 @@
       "empty": "ยังไม่มี AutoResolve ทำงานกับเหตุการณ์ขัดข้องนี้ และไม่มีรายการใดถูกบันทึกไว้สำหรับการแจ้งเตือนของเหตุการณ์นี้"
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "เราควรตรวจสอบอะไรดี",
     "greetingNamed": "เราควรตรวจสอบอะไรดี {name}?",
     "placeholder": "อธิบายสิ่งที่ผิดพลาด หรือวางลิงก์การแจ้งเตือนหรือเหตุการณ์ขัดข้อง",
@@ -37995,7 +37995,7 @@
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "ตัวสร้างคิวรี"
       },
       "chatInOrg": "แชทใน {org}",
@@ -38668,7 +38668,7 @@
         "purpose": "ตอบคำถามและช่วยทำงานต่าง ๆ"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "ค้นหาสาเหตุ"
       },
       "queryBuilder": {

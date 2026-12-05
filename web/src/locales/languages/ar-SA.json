@@ -2139,7 +2139,7 @@
     "synthetic": "المراقبة الاصطناعية",
     "experience": "الخبرة",
     "slos": "SLOs",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "الموثوقية",
     "onCall": "المناوبة",
     "response": "الاستجابة",
@@ -11211,7 +11211,7 @@
     "aiExhaustedMessage": "اشترك لمواصلة استخدام الذكاء الاصطناعي. يُفاتر الاستخدام الإضافي على فاتورة هذه المؤسسة.",
     "aiContractExhaustedMessage": "اتصل بمدير حسابك لإضافة المزيد من اعتمادات الذكاء الاصطناعي",
     "aiPayerSubscribeMessage": "تتولى {payer} إدارة الفوترة لهذه المؤسسة. اطلب من أحد مسؤولي {payer} الاشتراك؛ ويُفوتَر الاستخدام الإضافي على فاتورتها.",
-    "aiUsedByFeature": "@:{'brand.autobot'} وتوليد الاستعلامات: {chat} · @:{'brand.autobotInvestigate'}: {incident} · إعادة التحليل: {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} وتوليد الاستعلامات: {chat} · @:{'brand.autoInvestigate'}: {incident} · إعادة التحليل: {reanalysis}",
     "aiPaygMessage": "تم نفاد الاعتمادات المجانية — الاستخدام سيتم فوترة الاشتراك",
     "billingGroup": {
       "tabLabel": "مجموعة الفوترة",
@@ -12822,14 +12822,14 @@
       "eventsAndCommentsAppearHere": "ستظهر الأحداث والتعليقات هنا",
       "scrollToTop": "التمرير إلى الأعلى",
       "scrollToBottom": "التمرير إلى الأسفل",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "تحليل الذكاء الاصطناعي",
         "analyze": "تحليل",
-        "analyzeTooltip": "بدء تحليل @:{'brand.autobotInvestigate'} لهذا الحادث",
-        "rcaDisabled": "@:{'brand.autobotInvestigate'} معطّل",
-        "rcaOff": "@:{'brand.autobotInvestigate'} متوقف",
-        "noAiSreFor": "لا يوجد @:{'brand.autobotInvestigate'} لـ {severity}",
+        "analyzeTooltip": "بدء تحليل @:{'brand.autoInvestigate'} لهذا الحادث",
+        "rcaDisabled": "@:{'brand.autoInvestigate'} معطّل",
+        "rcaOff": "@:{'brand.autoInvestigate'} متوقف",
+        "noAiSreFor": "لا يوجد @:{'brand.autoInvestigate'} لـ {severity}",
         "investigating": "جارٍ التحقيق",
         "rerunElapsed": "إعادة تشغيل · {elapsed}",
         "noUpdateFor": "لا تحديث منذ {elapsed}",
@@ -12949,7 +12949,7 @@
       "rcaCancelFailed": "فشل في إلغاء التحليل",
       "rcaFailed": "فشل تحليل الذكاء الاصطناعي",
       "rcaBlocked": "لم يتم تشغيل تحليل الذكاء الاصطناعي",
-      "rcaFailedGeneric": "فشل في إجراء تحليل @:{'brand.autobotInvestigate'}",
+      "rcaFailedGeneric": "فشل في إجراء تحليل @:{'brand.autoInvestigate'}",
       "rcaRetry": "إعادة محاولة التحليل",
       "rcaCopy": "نسخ التقرير",
       "rcaCopied": "تم نسخ التقرير إلى الحافظة",
@@ -13066,7 +13066,7 @@
         "openAnalysisTab": "فتح تحليل الحادث",
         "reportAfterRun": "يظهر التقرير بعد التشغيل.",
         "noAnalysisTitle": "لا يوجد تحليل بعد",
-        "noAnalysisText": "يفحص @:{'brand.autobotInvestigate'} تنبيهات هذا الحادث والبنية الطوبولوجية والتغييرات الأخيرة والتتبعات والسجلات والمقاييس، ثم يكتب تقريرًا. يمكنك متابعة عمله في سلسلة التحقيق أثناء التشغيل.",
+        "noAnalysisText": "يفحص @:{'brand.autoInvestigate'} تنبيهات هذا الحادث والبنية الطوبولوجية والتغييرات الأخيرة والتتبعات والسجلات والمقاييس، ثم يكتب تقريرًا. يمكنك متابعة عمله في سلسلة التحقيق أثناء التشغيل.",
         "stageOf": "المرحلة {index}/{count} · {stage}",
         "cancelRun": "إلغاء التشغيل",
         "followInThread": "المتابعة في السلسلة",
@@ -29455,7 +29455,7 @@
     "l0MaxLevelsOption": "حتى {count} مستوى | حتى {count} مستويات",
     "l0ParallelSentence": "يتم الاستدعاء فورًا؛ ويعمل الوكيل بالتوازي",
     "l0OnlySentence": "يقوم الوكيل بالتحقيق؛ لا تُرسل تنبيهات هذه الأولوية إلا إذا نصّت مستوياتك على ذلك",
-    "l0OffSentence": "لا يعمل @:{'brand.autobotInvestigate'}؛ يتصرف التنبيه تمامًا كما كان بدون فرز الذكاء الاصطناعي",
+    "l0OffSentence": "لا يعمل @:{'brand.autoInvestigate'}؛ يتصرف التنبيه تمامًا كما كان بدون فرز الذكاء الاصطناعي",
     "l0BudgetRange": "بين 30 و600 ثانية — يرفض الخادم القيم خارج هذا النطاق بدلاً من تقييدها.",
     "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
     "l0AllowSuppress": "كتم الاستدعاء",
@@ -29482,7 +29482,7 @@
     "eventKind_page": "استدعاء",
     "eventKind_ack": "إقرار",
     "eventKind_note": "ملاحظة",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "تسليم",
     "eventKind_recovery": "تعافٍ",
     "eventKind_state": "الحالة",
@@ -30145,7 +30145,7 @@
     "ladderAddStep": "إضافة خطوة",
     "ladderRightNow": "حاليًا هذا هو",
     "ladderSameLadder": "نفس السلم",
-    "ladderL0Off": "بدون @:{'brand.autobotInvestigate'}",
+    "ladderL0Off": "بدون @:{'brand.autoInvestigate'}",
     "ladderStaleDefaultTag": "لم يتعرف السلم على النوبات",
     "ladderStaleDefaultHint": "كل مستوى يستدعي الفريق بأكمله، لكن هذا الفريق لديه تناوبات — تم إنشاء السلم قبل وجودها. إضافة أو إزالة عضو تعيد تشغيل الوضع الافتراضي، أو عدّل السلم يدويًا مرة واحدة.",
     "reachShortNoSmtp": "بريد إلكتروني فقط · لا يوجد SMTP",
@@ -36197,7 +36197,7 @@
       "empty": "لم يتم تشغيل أي AutoResolve على هذا الحادث، ولم يُحفظ أي منها لتنبيهاته."
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "ما الذي يجب أن نحقّق فيه؟",
     "greetingNamed": "ما الذي يجب أن نحقّق فيه، {name}؟",
     "placeholder": "صِف ما حدث من خلل، أو الصق رابط تنبيه أو حادث.",
@@ -37997,7 +37997,7 @@
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "منشئ الاستعلامات"
       },
       "chatInOrg": "محادثة في {org}",
@@ -38670,7 +38670,7 @@
         "purpose": "يجيب عن الأسئلة ويساعد في المهام"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "يعثر على الأسباب"
       },
       "queryBuilder": {

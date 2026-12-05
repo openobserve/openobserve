@@ -2139,7 +2139,7 @@
     "synthetic": "合成モニタリング",
     "experience": "エクスペリエンス",
     "slos": "SLOs",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "信頼性",
     "onCall": "オンコール",
     "response": "対応",
@@ -11211,7 +11211,7 @@
     "aiExhaustedMessage": "AI を使い続けるにはサブスクライブしてください。以降の使用量はこの組織の請求書に請求されます。",
     "aiContractExhaustedMessage": "AIクレジットを追加するには、アカウントマネージャーにお問い合わせください",
     "aiPayerSubscribeMessage": "この組織の請求は {payer} が管理しています。サブスクライブするには {payer} の管理者に依頼してください。以降の使用量はその請求書に請求されます。",
-    "aiUsedByFeature": "@:{'brand.autobot'} とクエリ生成: {chat} · @:{'brand.autobotInvestigate'}: {incident} · 再分析: {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} とクエリ生成: {chat} · @:{'brand.autoInvestigate'}: {incident} · 再分析: {reanalysis}",
     "aiPaygMessage": "無料クレジットを使い切りました — 使用量はサブスクリプションに請求されます",
     "billingGroup": {
       "tabLabel": "請求グループ",
@@ -12822,14 +12822,14 @@
       "eventsAndCommentsAppearHere": "イベントとコメントがここに表示されます",
       "scrollToTop": "先頭にスクロール",
       "scrollToBottom": "末尾にスクロール",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "AI 分析",
         "analyze": "分析",
-        "analyzeTooltip": "このインシデントの @:{'brand.autobotInvestigate'} 分析を開始",
-        "rcaDisabled": "@:{'brand.autobotInvestigate'} 無効",
-        "rcaOff": "@:{'brand.autobotInvestigate'} オフ",
-        "noAiSreFor": "{severity} の @:{'brand.autobotInvestigate'} はありません",
+        "analyzeTooltip": "このインシデントの @:{'brand.autoInvestigate'} 分析を開始",
+        "rcaDisabled": "@:{'brand.autoInvestigate'} 無効",
+        "rcaOff": "@:{'brand.autoInvestigate'} オフ",
+        "noAiSreFor": "{severity} の @:{'brand.autoInvestigate'} はありません",
         "investigating": "調査中",
         "rerunElapsed": "再実行 · {elapsed}",
         "noUpdateFor": "{elapsed} 更新なし",
@@ -12949,7 +12949,7 @@
       "rcaCancelFailed": "分析のキャンセルに失敗しました",
       "rcaFailed": "AI 分析に失敗しました",
       "rcaBlocked": "AI 分析は実行されませんでした",
-      "rcaFailedGeneric": "@:{'brand.autobotInvestigate'} 分析を実行できませんでした",
+      "rcaFailedGeneric": "@:{'brand.autoInvestigate'} 分析を実行できませんでした",
       "rcaRetry": "分析を再試行",
       "rcaCopy": "レポートをコピー",
       "rcaCopied": "レポートをクリップボードにコピーしました",
@@ -13066,7 +13066,7 @@
         "openAnalysisTab": "インシデント分析を開く",
         "reportAfterRun": "レポートは実行後に表示されます。",
         "noAnalysisTitle": "分析はまだありません",
-        "noAnalysisText": "@:{'brand.autobotInvestigate'} はこのインシデントのアラート、トポロジー、最近の変更、トレース、ログ、メトリクスをチェックし、レポートを作成します。実行中は調査スレッドで作業を追跡できます。",
+        "noAnalysisText": "@:{'brand.autoInvestigate'} はこのインシデントのアラート、トポロジー、最近の変更、トレース、ログ、メトリクスをチェックし、レポートを作成します。実行中は調査スレッドで作業を追跡できます。",
         "stageOf": "ステージ {index}/{count} · {stage}",
         "cancelRun": "実行をキャンセル",
         "followInThread": "スレッドでフォロー",
@@ -29455,7 +29455,7 @@
     "l0MaxLevelsOption": "最大 {count} レベル | 最大 {count} レベル",
     "l0ParallelSentence": "直ちに呼び出され、エージェントが並行して調査します",
     "l0OnlySentence": "エージェントが調査します。この優先度で呼び出しが行われるのは、レベル設定で指定されている場合のみです",
-    "l0OffSentence": "@:{'brand.autobotInvestigate'} は実行されません。呼び出しは AI トリアージなしの場合とまったく同じように動作します",
+    "l0OffSentence": "@:{'brand.autoInvestigate'} は実行されません。呼び出しは AI トリアージなしの場合とまったく同じように動作します",
     "l0BudgetRange": "30〜600秒の範囲です。この範囲外の値は、クランプせずサーバーが拒否します。",
     "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
     "l0AllowSuppress": "呼び出しを抑制する",
@@ -29482,7 +29482,7 @@
     "eventKind_page": "呼び出し",
     "eventKind_ack": "確認",
     "eventKind_note": "メモ",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "引き継ぎ",
     "eventKind_recovery": "復旧",
     "eventKind_state": "状態",
@@ -30145,7 +30145,7 @@
     "ladderAddStep": "ステップを追加",
     "ladderRightNow": "現在の担当は",
     "ladderSameLadder": "同じラダー",
-    "ladderL0Off": "@:{'brand.autobotInvestigate'} なし",
+    "ladderL0Off": "@:{'brand.autoInvestigate'} なし",
     "ladderStaleDefaultTag": "ローテーション未反映",
     "ladderStaleDefaultHint": "すべてのレベルがチーム全体を呼び出しますが、このチームにはローテーションがあります。このラダーはローテーションが存在する前に作成されました。メンバーを追加/削除するとデフォルトが再実行されるか、ラダーを一度手動で編集してください。",
     "reachShortNoSmtp": "メールのみ・SMTPトランスポートなし",
@@ -36197,7 +36197,7 @@
       "empty": "このインシデントでは AutoResolve は実行されておらず、そのアラートに対しても保存されていません。"
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "何を調査しましょうか？",
     "greetingNamed": "{name} さん、何を調査しましょうか？",
     "placeholder": "何が問題だったかを説明するか、アラートやインシデントのリンクを貼り付けてください",
@@ -37997,7 +37997,7 @@
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "クエリビルダー"
       },
       "chatInOrg": "{org} でのチャット",
@@ -38670,7 +38670,7 @@
         "purpose": "質問に答え、タスクを支援します"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "原因を特定します"
       },
       "queryBuilder": {

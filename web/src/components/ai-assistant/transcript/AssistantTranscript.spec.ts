@@ -811,7 +811,7 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
       /, answer to first$/,
     );
     expect(wrapper.get('[data-test="assistant-answer-t2"]').attributes("aria-label")).toBe(
-      `${brandNames.autobotInvestigate}, answer to look deeper`,
+      `${brandNames.autoInvestigate}, answer to look deeper`,
     );
   });
 
@@ -832,7 +832,7 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
       "1 questions, 1 answers",
     );
     expect(turn.get('[data-test="assistant-message-meta"]').text()).toBe(
-      `To ${brandNames.autobotInvestigate}`,
+      `To ${brandNames.autoInvestigate}`,
     );
   });
 
@@ -853,7 +853,7 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
     const { wrapper } = mountLive(session);
     expect(wrapper.find('[data-test="assistant-handoff-marker"]').exists()).toBe(false);
     const row = wrapper.get('[data-code="handoff_failed"]');
-    expect(row.text()).toContain(`Couldn't hand this chat to ${brandNames.autobotInvestigate}.`);
+    expect(row.text()).toContain(`Couldn't hand this chat to ${brandNames.autoInvestigate}.`);
     expect(row.get('[data-test="assistant-turn-outcome-action"]').attributes("aria-label")).toBe(
       "Try again",
     );

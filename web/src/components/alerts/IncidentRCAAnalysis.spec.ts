@@ -255,7 +255,7 @@ describe("IncidentRCAAnalysis", () => {
       wrapper = mountPanel({ rca: null });
 
       expect(byTest(wrapper, "trigger-rca-btn").attributes("disabled")).toBeDefined();
-      expect(reasonOf("trigger-rca-btn")).toBe(`${en.brand.autobotInvestigate} disabled`);
+      expect(reasonOf("trigger-rca-btn")).toBe(`${en.brand.autoInvestigate} disabled`);
     });
 
     it("a past run stays readable while Re-analyze locks", async () => {
