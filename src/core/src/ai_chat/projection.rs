@@ -64,6 +64,7 @@ const HANDOFF_FENCE: &str = "```handoff";
 const FOLLOW_UPS_FENCE: &str = "```follow_ups";
 const FENCE_CLOSE: &str = "\n```";
 const CODE_FENCE: &str = "```";
+const AUTOBOT_AGENT: &str = "o2-ai";
 const FINDINGS_FRAME: &str = "findings";
 const FOLLOW_UPS_MAX: usize = 3;
 const FOLLOW_UP_CHARS_MAX: usize = 200;
@@ -315,6 +316,19 @@ const PERMISSION_REJECTION_MARKERS: [&str; 5] = [
     "rejected the permission",
     "not allowed to access",
 ];
+
+static WORKING_NOTE_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^(?:(?:let me|i['’]ll|i need to) ",
+        r"(?:think|check|look|inspect|list|read|query|search|verify|try|run|find|see)",
+        r"|the user (?:is asking|wants)",
+        r"|the shell (?:can['’]t|cannot) (?:see the file|access this workspace)",
+        r"|the sandbox (?:can['’]t|cannot) access my workspace)\b"
+    ))
+    .expect("valid working-note prefix")
+});
+static WORKING_NOTE_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[.!?]\s|\n").expect("valid working-note ending"));
 
 static MODEL_NAME: LazyLock<(Regex, String)> = LazyLock::new(|| {
     let terms: Value = config::utils::json::from_str(SCRUB_TERMS_JSON).expect("valid scrub terms");
@@ -1122,14 +1136,15 @@ impl Turn {
 
     /// Run one assistant message's final parts through the live mapper.
     fn project_assistant_message(&mut self, info: &Map<String, Value>, parts: &Map<String, Value>) {
-        self.query_mode |= info.get("agent").and_then(Value::as_str) == Some(QUERY_AGENT);
+        let agent = info.get("agent").and_then(Value::as_str);
+        self.query_mode |= agent == Some(QUERY_AGENT);
         for part in parts.values().filter_map(Value::as_object) {
             match part.get("type").and_then(Value::as_str) {
                 Some("text") => {
                     let text = part.get("text").and_then(Value::as_str).unwrap_or_default();
                     let hidden = part.get("synthetic").is_some_and(truthy)
                         || part.get("ignored").is_some_and(truthy);
-                    let text = strip_block_markers(text);
+                    let text = strip_block_markers(without_working_notes(text, agent));
                     if !text.is_empty() && !hidden {
                         let text = format!("{}{text}", self.state.hidden_break_before(&text));
                         let shown = self.state.shape_text(&text);
@@ -1265,7 +1280,8 @@ impl Turn {
             }
         }
         if kind == Some("assistant") {
-            self.query_mode |= message.get("agent").and_then(Value::as_str) == Some(QUERY_AGENT);
+            let agent = message.get("agent").and_then(Value::as_str);
+            self.query_mode |= agent == Some(QUERY_AGENT);
             let content = message.get("content").and_then(Value::as_array);
             for item in content.into_iter().flatten().filter_map(Value::as_object) {
                 match item.get("type").and_then(Value::as_str) {
@@ -1276,7 +1292,7 @@ impl Turn {
                             _ => Some(""),
                         };
                         if let Some(text) = text {
-                            let text = strip_block_markers(text);
+                            let text = strip_block_markers(without_working_notes(text, agent));
                             let text = format!("{}{text}", self.state.hidden_break_before(&text));
                             let shown = self.state.shape_text(&text);
                             self.state.emit_text_delta(&shown, &mut self.frames);
@@ -2687,6 +2703,20 @@ fn format_tool_call_event(
 
 /// A text part without the toolset data markers the model copied into its answer; a marker
 /// alone on its line goes with its line break.
+fn without_working_notes<'a>(mut text: &'a str, agent: Option<&str>) -> &'a str {
+    if agent != Some(AUTOBOT_AGENT) {
+        return text;
+    }
+    // OpenCode keeps the original text; match the live stream's leading-note filter on reread.
+    while WORKING_NOTE_PREFIX.is_match(text.trim_start()) {
+        let visible = text.trim_start();
+        text = WORKING_NOTE_END
+            .find(visible)
+            .map_or("", |ending| visible[ending.end()..].trim_start());
+    }
+    text
+}
+
 fn strip_block_markers(text: &str) -> String {
     if !text.contains('[') {
         return text.to_string();
@@ -7177,6 +7207,22 @@ mod tests {
             .collect();
         assert_eq!(shown, MARKED_SHOWN);
         assert_eq!(turn.state.said, MARKED_SHOWN);
+    }
+
+    #[test]
+    fn working_notes_stay_out_of_both_restored_autobot_protocols() {
+        let text = "Let me check. The shell can't see the file (different filesystem view). There are 8 results.";
+        let mut legacy = Turn::default();
+        let info = json!({"agent": "o2-ai"});
+        let parts = json!({"p1": {"type": "text", "text": text}});
+        legacy.project_assistant_message(info.as_object().unwrap(), parts.as_object().unwrap());
+        let mut current = Turn::default();
+        let message = json!({"agent": "o2-ai", "type": "assistant",
+            "content": [{"type": "text", "text": text}]});
+        current.project_v2_message(message.as_object().unwrap());
+        assert_eq!(legacy.state.said, "There are 8 results.");
+        assert_eq!(current.state.said, legacy.state.said);
+        assert_eq!(without_working_notes(text, Some(QUERY_AGENT)), text);
     }
 
     #[test]
