@@ -36589,7 +36589,8 @@
       "name": "Preuve {n}, {step}",
       "sourceName": "Source {n} : {title}",
       "sourceRange": "Sources {from} à {to}",
-      "sources": "Sources"
+      "sources": "Sources",
+      "sourcesCount": "Sources ({count})"
     },
     "client": {
       "copyManually": "Impossible de copier. Sélectionnez le texte et copiez-le.",

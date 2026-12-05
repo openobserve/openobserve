@@ -36589,7 +36589,8 @@
       "name": "证据 {n}，{step}",
       "sourceName": "来源 {n}：{title}",
       "sourceRange": "来源 {from} 至 {to}",
-      "sources": "来源"
+      "sources": "来源",
+      "sourcesCount": "来源（{count}）"
     },
     "client": {
       "copyManually": "复制失败。请选中文本后复制。",

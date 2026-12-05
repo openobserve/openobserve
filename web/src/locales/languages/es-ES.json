@@ -36589,7 +36589,8 @@
       "name": "Evidencia {n}, {step}",
       "sourceName": "Fuente {n}: {title}",
       "sourceRange": "Fuentes {from} a {to}",
-      "sources": "Fuentes"
+      "sources": "Fuentes",
+      "sourcesCount": "Fuentes ({count})"
     },
     "client": {
       "copyManually": "No se pudo copiar. Selecciona el texto y cópialo.",

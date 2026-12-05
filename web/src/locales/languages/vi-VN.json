@@ -36589,7 +36589,8 @@
       "name": "Bằng chứng {n}, {step}",
       "sourceName": "Nguồn {n}: {title}",
       "sourceRange": "Nguồn {from} đến {to}",
-      "sources": "Nguồn"
+      "sources": "Nguồn",
+      "sourcesCount": "Nguồn ({count})"
     },
     "client": {
       "copyManually": "Không thể sao chép. Hãy chọn văn bản và sao chép.",

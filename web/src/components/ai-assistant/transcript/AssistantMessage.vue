@@ -301,6 +301,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
     <AssistantSources
       v-if="!live && sources.length"
+      v-model:open="sourcesOpen"
       :sources="sources"
       :readonly="readonly"
       :turn="turn"
@@ -490,6 +491,7 @@ import AssistantSources from "@/components/ai-assistant/evidence/AssistantSource
 import {
   claimNumbersKey,
   claimSourcesKey,
+  openSourcesKey,
   sourceTitle,
   type ClaimSource,
 } from "@/components/ai-assistant/evidence/evidenceText";
@@ -1028,6 +1030,11 @@ const sources = computed(() => [...claimSources.value.values()]);
 
 provide(claimNumbersKey, claimMap);
 provide(claimSourcesKey, claimSources);
+const sourcesOpen = ref(false);
+provide(openSourcesKey, async () => {
+  sourcesOpen.value = true;
+  await nextTick();
+});
 
 const lastQueryId = computed(() => {
   let last: string | null = null;

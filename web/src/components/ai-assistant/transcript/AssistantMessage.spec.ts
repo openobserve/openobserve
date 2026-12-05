@@ -1035,7 +1035,7 @@ describe("AssistantMessage", () => {
       );
     });
 
-    it("lists the cited steps under Sources after the answer, each mark leading to its own", async () => {
+    it("lists the cited steps under closed Sources after the answer, a mark opening it at its own", async () => {
       const from = Date.UTC(2026, 9, 14, 8, 13);
       const sql = "SELECT count(*) FROM \"checkout\"\n  WHERE level = 'error'";
       const wrapper = mountLive([
@@ -1060,6 +1060,11 @@ describe("AssistantMessage", () => {
       expect(
         text.compareDocumentPosition(list.element) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
+      expect(list.findAll("li")).toHaveLength(0);
+      expect(list.get("button").text()).toBe("Sources (2)");
+      const mark = wrapper.get('[data-test="assistant-claim-1"]');
+      await mark.trigger("click");
+      await flushPromises();
       const items = list.findAll("li");
       expect(
         items.map((item) => [item.attributes("value"), item.attributes("data-call-id")]),
@@ -1067,6 +1072,7 @@ describe("AssistantMessage", () => {
         ["1", "call_3"],
         ["2", "call_1"],
       ]);
+      await vi.waitFor(() => expect(document.activeElement).toBe(items[0].element));
       expect(items[0].get('[data-test="assistant-source-title"]').text()).toMatch(
         /^Queried checkout · \d\d:\d\d–\d\d:\d\d /,
       );
@@ -1075,13 +1081,10 @@ describe("AssistantMessage", () => {
       );
       expect(items[0].get('[data-test="assistant-source-open-1"]').text()).toBe("Open in Logs");
       expect(items[1].find('[data-test="assistant-source-query"]').exists()).toBe(false);
-      const mark = wrapper.get('[data-test="assistant-claim-1"]');
       expect(mark.attributes("href")).toBe(`#${items[0].attributes("id")}`);
       expect(mark.attributes("aria-label")).toBe(
         `Source 1: ${items[0].get('[data-test="assistant-source-title"]').text()}`,
       );
-      await mark.trigger("click");
-      expect(document.activeElement).toBe(items[0].element);
       const missing = wrapper.get('[data-test="assistant-claim-3"]');
       expect(missing.attributes("aria-hidden")).toBe("true");
       expect(missing.find("a").exists()).toBe(false);
@@ -1112,6 +1115,8 @@ describe("AssistantMessage", () => {
       expect(wrapper.get('[data-test="assistant-claim-2"]').attributes("data-call-id")).toBe(
         "call_3",
       );
+      await wrapper.get('[data-test="assistant-sources"] button').trigger("click");
+      await flushPromises();
       expect(
         wrapper
           .findAll('[data-test="assistant-sources"] li')

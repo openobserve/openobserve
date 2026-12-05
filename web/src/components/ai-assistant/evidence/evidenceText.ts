@@ -99,6 +99,9 @@ export const claimNumbersKey: InjectionKey<ComputedRef<Map<string, number>>> =
 export const claimSourcesKey: InjectionKey<ComputedRef<Map<string, ClaimSource>>> =
   Symbol("claimSources");
 
+/** Opens the answer's Sources, whose items exist only while it is open, before a mark jumps there. */
+export const openSourcesKey: InjectionKey<() => Promise<void>> = Symbol("openSources");
+
 /** "13:43–13:58 IST" in the org zone, minute precision. */
 export function rangeText(range: { from: number; to: number }): I18nText {
   return raw(formatOrgRange(range.from, range.to));

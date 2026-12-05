@@ -42,7 +42,7 @@ import { computed, inject } from "vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 
-import { claimSourcesKey, revealElement } from "./evidenceText";
+import { claimSourcesKey, openSourcesKey, revealElement } from "./evidenceText";
 
 const LINK_CLASS =
   "text-assistant-link rounded-default font-medium no-underline hover:underline focus-visible:outline-focus-ring-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid";
@@ -59,6 +59,7 @@ const props = defineProps<{
 
 const { t } = useI18nTyped();
 const sources = inject(claimSourcesKey, null);
+const openSources = inject(openSourcesKey, null);
 
 // A step this view cannot show has no source to go to, so its number stays plain text.
 const source = computed(() => sources?.value.get(props.callId) ?? null);
@@ -71,9 +72,16 @@ const name = computed(() =>
 const tip = computed(() => (props.to ? name.value : (source.value?.title ?? raw(""))));
 
 // The page keeps its URL: the source is scrolled to and focused in place.
-function open(event: MouseEvent): void {
+async function open(event: MouseEvent): Promise<void> {
   event.preventDefault();
-  const target = source.value ? document.getElementById(source.value.id) : null;
+  if (!source.value) return;
+  const id = source.value.id;
+  await openSources?.();
+  // A just-opened list mounts its items a frame or two later.
+  for (let frame = 0; frame < 10 && !document.getElementById(id); frame++) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+  const target = document.getElementById(id);
   if (target) revealElement(target);
 }
 </script>

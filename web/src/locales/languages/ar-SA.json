@@ -36589,7 +36589,8 @@
       "name": "الدليل {n}، {step}",
       "sourceName": "المصدر {n}: {title}",
       "sourceRange": "المصادر من {from} إلى {to}",
-      "sources": "المصادر"
+      "sources": "المصادر",
+      "sourcesCount": "المصادر ({count})"
     },
     "client": {
       "copyManually": "تعذّر النسخ. حدّد النص وانسخه.",

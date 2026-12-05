@@ -36589,7 +36589,8 @@
       "name": "Доказательство {n}, {step}",
       "sourceName": "Источник {n}: {title}",
       "sourceRange": "Источники с {from} по {to}",
-      "sources": "Источники"
+      "sources": "Источники",
+      "sourcesCount": "Источники ({count})"
     },
     "client": {
       "copyManually": "Не удалось скопировать. Выделите текст и скопируйте его.",

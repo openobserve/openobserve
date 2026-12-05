@@ -36589,7 +36589,8 @@
       "name": "Dowód {n}, {step}",
       "sourceName": "Źródło {n}: {title}",
       "sourceRange": "Źródła od {from} do {to}",
-      "sources": "Źródła"
+      "sources": "Źródła",
+      "sourcesCount": "Źródła ({count})"
     },
     "client": {
       "copyManually": "Nie udało się skopiować. Zaznacz tekst i skopiuj go.",

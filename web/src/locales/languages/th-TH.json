@@ -36587,7 +36587,8 @@
       "name": "หลักฐาน {n}, {step}",
       "sourceName": "แหล่งที่มา {n}: {title}",
       "sourceRange": "แหล่งที่มา {from} ถึง {to}",
-      "sources": "แหล่งที่มา"
+      "sources": "แหล่งที่มา",
+      "sourcesCount": "แหล่งที่มา ({count})"
     },
     "client": {
       "copyManually": "คัดลอกไม่ได้ โปรดเลือกข้อความแล้วคัดลอก.",

@@ -54,11 +54,11 @@ const sources: ClaimSource[] = [
 describe("AssistantSources", () => {
   afterEach(() => (document.body.innerHTML = ""));
 
-  const mountSources = (newTab = false) => {
+  const mountSources = (newTab = false, open = true) => {
     const evidence = fakeEvidence();
     evidence.host.prefersNewTab.mockReturnValue(newTab);
     const wrapper = mount(AssistantSources, {
-      props: { sources, turn: evidence.turn() },
+      props: { sources, turn: evidence.turn(), open },
       attachTo: document.body,
       global: {
         plugins: [fakeRouter([{ path: "/logs", name: "logs", component: { render: () => null } }])],
@@ -68,12 +68,21 @@ describe("AssistantSources", () => {
     return { wrapper, ...evidence };
   };
 
+  it("starts closed, naming how many sources there are, and opens from its toggle", async () => {
+    const { wrapper } = mountSources(false, false);
+    const section = wrapper.get('[data-test="assistant-sources"]');
+    expect(section.attributes("aria-label")).toBe("Sources");
+    expect(section.findAll("ol > li")).toHaveLength(0);
+    const toggle = section.get("button");
+    expect(toggle.text()).toBe("Sources (2)");
+    await toggle.trigger("click");
+    expect(wrapper.emitted("update:open")?.at(-1)).toEqual([true]);
+  });
+
   it("is a named, numbered list whose items keep their citation numbers and ids", () => {
     const { wrapper } = mountSources();
     const section = wrapper.get('[data-test="assistant-sources"]');
-    const heading = section.get("h3");
-    expect(heading.text()).toBe("Sources");
-    expect(section.attributes("aria-labelledby")).toBe(heading.attributes("id"));
+    expect(section.attributes("aria-label")).toBe("Sources");
     const items = section.findAll("ol > li");
     expect(items.map((item) => [item.attributes("value"), item.attributes("id")])).toEqual([
       ["1", "src-1"],

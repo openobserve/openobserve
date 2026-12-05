@@ -36589,7 +36589,8 @@
       "name": "근거 {n}, {step}",
       "sourceName": "출처 {n}: {title}",
       "sourceRange": "출처 {from}~{to}",
-      "sources": "출처"
+      "sources": "출처",
+      "sourcesCount": "출처 ({count})"
     },
     "client": {
       "copyManually": "복사하지 못했습니다. 텍스트를 선택하여 복사하세요.",

@@ -36589,7 +36589,8 @@
       "name": "Kanıt {n}, {step}",
       "sourceName": "Kaynak {n}: {title}",
       "sourceRange": "Kaynaklar {from}–{to}",
-      "sources": "Kaynaklar"
+      "sources": "Kaynaklar",
+      "sourcesCount": "Kaynaklar ({count})"
     },
     "client": {
       "copyManually": "Kopyalanamadı. Metni seçip kopyalayın.",

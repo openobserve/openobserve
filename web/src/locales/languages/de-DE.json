@@ -36589,7 +36589,8 @@
       "name": "Beleg {n}, {step}",
       "sourceName": "Quelle {n}: {title}",
       "sourceRange": "Quellen {from} bis {to}",
-      "sources": "Quellen"
+      "sources": "Quellen",
+      "sourcesCount": "Quellen ({count})"
     },
     "client": {
       "copyManually": "Kopieren fehlgeschlagen. Wählen Sie den Text aus und kopieren Sie ihn.",

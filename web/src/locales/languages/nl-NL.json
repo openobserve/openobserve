@@ -36589,7 +36589,8 @@
       "name": "Bewijs {n}, {step}",
       "sourceName": "Bron {n}: {title}",
       "sourceRange": "Bronnen {from} tot {to}",
-      "sources": "Bronnen"
+      "sources": "Bronnen",
+      "sourcesCount": "Bronnen ({count})"
     },
     "client": {
       "copyManually": "Kopiëren is mislukt. Selecteer de tekst en kopieer deze.",

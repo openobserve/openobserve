@@ -36584,7 +36584,8 @@
       "name": "證據 {n}，{step}",
       "sourceName": "來源 {n}：{title}",
       "sourceRange": "來源 {from} 至 {to}",
-      "sources": "來源"
+      "sources": "來源",
+      "sourcesCount": "來源（{count}）"
     },
     "client": {
       "copyManually": "無法複製。請選取文字並手動複製。",
