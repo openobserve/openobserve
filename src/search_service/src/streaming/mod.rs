@@ -39,7 +39,6 @@ use config::{
     utils::{flatten, json},
 };
 use log;
-pub(crate) use sorting::order_search_results;
 use tokio::sync::mpsc;
 use tracing::Instrument;
 use vector_enrichment::TableRegistry;

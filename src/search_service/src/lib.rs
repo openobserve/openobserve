@@ -305,9 +305,6 @@ pub async fn search_with_usage(
 
     match res {
         Ok(mut res) => {
-            if in_req.query.streaming_output && meta.order_by.is_empty() {
-                res = crate::streaming::order_search_results(res, None);
-            }
             res.set_work_group(_work_group.clone());
             let time = start.elapsed().as_secs_f64();
             if usage.reports(in_req.search_type) {
