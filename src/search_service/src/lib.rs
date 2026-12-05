@@ -55,7 +55,6 @@ use usage_reporting::report_request_usage_stats;
 #[cfg(feature = "enterprise")]
 use {
     infra::{client::grpc::make_grpc_search_client, cluster::get_cached_online_query_nodes},
-    o2_enterprise::enterprise::common::config::get_config as get_o2_config,
     tracing::info_span,
 };
 
@@ -173,12 +172,7 @@ pub async fn search_with_usage(
     let start = std::time::Instant::now();
     let started_at = now_micros();
 
-    #[allow(unused_mut)]
-    let mut search_role = "leader".to_string();
-    #[cfg(feature = "enterprise")]
-    if get_o2_config().super_cluster.enabled {
-        search_role = "super".to_string();
-    }
+    let search_role = streaming::utils::search_role();
 
     let trace_id = leader_trace_id(trace_id);
 
@@ -190,7 +184,7 @@ pub async fn search_with_usage(
                 .trace_id(trace_id.to_string())
                 .node_name(LOCAL_NODE.name.clone())
                 .component("service:search leader start".to_string())
-                .search_role(search_role.to_string())
+                .search_role(search_role.clone())
                 .build()
         )
     );
