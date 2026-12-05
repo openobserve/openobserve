@@ -477,12 +477,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTabPanel name="correlated-logs" stretch>
           <LicenseDeniedState v-if="correlationLicenseLocked" :features="['correlation']" />
           <CorrelatedLogsTable
-            v-else-if="correlationProps"
+            v-else-if="correlationProps && !correlationLoading"
+            :key="correlationProps.placeScope?.key"
+            :place-scope="correlationProps.placeScope"
             :service-name="correlationProps.serviceName"
             :matched-dimensions="correlationProps.matchedDimensions"
             :additional-dimensions="correlationProps.additionalDimensions"
             :matched-set-id="correlationProps.matchedSetId"
             :chip-dimensions="correlationProps.chipDimensions"
+            :chip-groups="correlationProps.chipGroups"
             :source-event="correlationProps.sourceEvent"
             :log-streams="correlationProps.logStreams"
             :source-stream="correlationProps.sourceStream"
@@ -506,7 +509,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 class="mb-4"
                 data-test="logs-correlation-loading-indicator"
               />
-              <div v-else-if="correlationError" class="text-status-error-text text-base">
+              <div v-else-if="correlationError" class="text-base" :class="correlationErrorClass">
                 {{ correlationError }}
               </div>
               <div v-else class="text-text-muted text-base">
@@ -520,9 +523,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTabPanel name="correlated-metrics" stretch>
           <LicenseDeniedState v-if="correlationLicenseLocked" :features="['correlation']" />
           <TelemetryCorrelationDashboard
-            v-else-if="correlationProps"
+            v-else-if="correlationProps && !correlationLoading"
+            :key="correlationProps.placeScope?.key"
+            :place-scope="correlationProps.placeScope"
             mode="embedded-tabs"
+            own-filters-only
             external-active-tab="metrics"
+            :shown="tab === 'correlated-metrics'"
             :service-name="correlationProps.serviceName"
             :display-service-name="correlationProps.displayServiceName"
             :service-display="correlationProps.serviceDisplay"
@@ -530,6 +537,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :additional-dimensions="correlationProps.additionalDimensions"
             :matched-set-id="correlationProps.matchedSetId"
             :chip-dimensions="correlationProps.chipDimensions"
+            :chip-groups="correlationProps.chipGroups"
             :source-event="correlationProps.sourceEvent"
             :metric-streams="correlationProps.metricStreams"
             :log-streams="correlationProps.logStreams"
@@ -539,6 +547,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :available-dimensions="correlationProps.availableDimensions"
             :fts-fields="correlationProps.ftsFields"
             :time-range="correlationProps.timeRange"
+            :check-metric-data="correlationProps.checkMetricData"
             :hide-dimension-filters="true"
             @close="tab = 'table'"
           />
@@ -551,7 +560,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 class="mb-4"
                 data-test="logs-correlation-loading-indicator"
               />
-              <div v-else-if="correlationError" class="text-status-error-text text-base">
+              <div v-else-if="correlationError" class="text-base" :class="correlationErrorClass">
                 {{ correlationError }}
               </div>
               <div v-else class="text-text-muted text-base">
@@ -565,7 +574,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTabPanel name="correlated-traces" stretch>
           <LicenseDeniedState v-if="correlationLicenseLocked" :features="['correlation']" />
           <TelemetryCorrelationDashboard
-            v-else-if="correlationProps"
+            v-else-if="correlationProps && !correlationLoading"
+            :key="correlationProps.placeScope?.key"
+            :place-scope="correlationProps.placeScope"
             mode="embedded-tabs"
             external-active-tab="traces"
             :shortcuts-active="tab === 'correlated-traces'"
@@ -576,6 +587,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :additional-dimensions="correlationProps.additionalDimensions"
             :matched-set-id="correlationProps.matchedSetId"
             :chip-dimensions="correlationProps.chipDimensions"
+            :chip-groups="correlationProps.chipGroups"
             :source-event="correlationProps.sourceEvent"
             :metric-streams="correlationProps.metricStreams"
             :log-streams="correlationProps.logStreams"
@@ -597,7 +609,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 class="mb-4"
                 data-test="logs-correlation-loading-indicator"
               />
-              <div v-else-if="correlationError" class="text-status-error-text text-base">
+              <div v-else-if="correlationError" class="text-base" :class="correlationErrorClass">
                 {{ correlationError }}
               </div>
               <div v-else class="text-text-muted text-base">
@@ -974,6 +986,12 @@ export default defineComponent({
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
     const { locked: correlationLicenseLocked, lockedReason: correlationLockedReason } =
       useLicenseLock("correlation");
+    // Finding no service is an answer, not a failure.
+    const correlationErrorClass = computed(() =>
+      props.correlationError === t("logs.searchResult.noMatchingService")
+        ? "text-text-muted"
+        : "text-status-error-text",
+    );
     const showCorrelationHeader = computed(
       () => !!props.correlationProps && tab.value.startsWith("correlated-"),
     );
@@ -1647,6 +1665,7 @@ export default defineComponent({
       closeTable,
       closeOnAdd,
       showCorrelation,
+      correlationErrorClass,
       showCorrelationHeader,
       correlationScope,
       correlationVersion,

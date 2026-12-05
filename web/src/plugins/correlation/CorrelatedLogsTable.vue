@@ -166,6 +166,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <CorrelationEventHeader
       :source-event="props.sourceEvent"
       :context-chips="unifiedChips"
+      :semantic-groups="chipSemanticGroups"
+      :place-scope="placeScope"
       overflow-mode="responsive"
       :overflow-threshold="4"
     >
@@ -378,6 +380,7 @@ import { copyToClipboard } from "@/utils/clipboard";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { correlatedByKeys, correlatedByLabel, useLocationDimensions } from "./correlationHeader";
+import { groupsForChips } from "@/services/service_streams";
 import { byString } from "@/utils/json";
 import { searchState } from "@/composables/useLogs/searchState";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
@@ -1403,19 +1406,20 @@ const subjectSemanticIds = computed<Set<string>>(() => {
 const locationIds = useLocationDimensions(
   computed(() => store.state.selectedOrganization.identifier),
 );
+const chipSemanticGroups = computed(() =>
+  groupsForChips(props.semanticGroups ?? [], props.chipGroups),
+);
 const unifiedChips = computed<DimensionChip[]>(() =>
   correlatedByKeys(
     Object.keys(chipDimensionSource.value).filter((key) => !subjectSemanticIds.value.has(key)),
     props.logStreams,
-    props.semanticGroups ?? [],
+    chipSemanticGroups.value,
     locationIds.value,
   ).map(
     (key) =>
       ({
         key,
-        label: raw(
-          correlatedByLabel(key, props.semanticGroups ?? []) ?? dimensionDisplayLabel(key),
-        ),
+        label: raw(correlatedByLabel(key, chipSemanticGroups.value) ?? dimensionDisplayLabel(key)),
         value: chipDimensionSource.value[key],
         kind: "context" as DimensionChip["kind"],
       }) as DimensionChip,

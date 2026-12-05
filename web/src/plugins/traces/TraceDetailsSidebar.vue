@@ -1031,11 +1031,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
           <CorrelatedLogsTable
             v-else-if="correlationProps"
+            :key="correlationProps.placeScope?.key"
+            :place-scope="correlationProps.placeScope"
             :service-name="correlationProps.serviceName"
             :matched-dimensions="correlationProps.matchedDimensions"
             :additional-dimensions="correlationProps.additionalDimensions"
             :matched-set-id="correlationProps.matchedSetId"
             :chip-dimensions="correlationProps.chipDimensions"
+            :chip-groups="correlationProps.chipGroups"
             :source-event="correlationProps.sourceEvent"
             :log-streams="correlationProps.logStreams"
             :source-stream="correlationProps.sourceStream"
@@ -1075,7 +1078,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
           <TelemetryCorrelationDashboard
             v-else-if="correlationProps"
+            :key="correlationProps.placeScope?.key"
+            :place-scope="correlationProps.placeScope"
             mode="embedded-tabs"
+            own-filters-only
             external-active-tab="metrics"
             :service-name="correlationProps.serviceName"
             :display-service-name="correlationProps.displayServiceName"
@@ -1084,6 +1090,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :additional-dimensions="correlationProps.additionalDimensions"
             :matched-set-id="correlationProps.matchedSetId"
             :chip-dimensions="correlationProps.chipDimensions"
+            :chip-groups="correlationProps.chipGroups"
             :source-event="correlationProps.sourceEvent"
             :metric-streams="correlationProps.metricStreams"
             :log-streams="correlationProps.logStreams"
@@ -1097,6 +1104,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :metric-group-definitions="metricGroupResources"
             :panelHeight="12"
             :panelWidth="96"
+            :check-metric-data="correlationProps.checkMetricData"
             @close="$emit('update:activeTab', 'attributes')"
           />
           <!-- Loading/Empty state when no data -->
@@ -1179,7 +1187,7 @@ import LogsHighLighting from "@/components/logs/LogsHighLighting.vue";
 import JsonPreview from "@/components/JsonPreview.vue";
 import CorrelatedLogsTable from "@/plugins/correlation/CorrelatedLogsTable.vue";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
-import { buildChipDimensionsFromFilters } from "@/services/service_streams";
+import { buildChipDimensionsFromFilters, chipDimensionGroups } from "@/services/service_streams";
 import { correlationDisplayProps } from "@/types/serviceRef";
 import { buildWorkloadChipDimensions } from "@/composables/useMetricSubjectButtons";
 import { normalizeSeverity } from "@/utils/sourceEventSeverity";
@@ -1228,8 +1236,18 @@ import { getOrSetServiceColor } from "@/utils/traces/serviceColorRegistry";
 import llmPromptsService from "@/services/llm-prompts.service";
 import { aiPromptsRoute } from "@/views/AIObservability/promptRoutes";
 import searchService from "@/services/search";
-import { quoteSqlIdentifier, quoteSqlLiteral } from "@/utils/telemetryCorrelation";
+import {
+  correlationWindow,
+  quoteSqlIdentifier,
+  quoteSqlLiteral,
+} from "@/utils/telemetryCorrelation";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
+import {
+  placeMissToast,
+  placeScope,
+  type PlaceChoice,
+  type PlaceScope,
+} from "@/plugins/correlation/correlationHeader";
 import { queryClient } from "@/composables/query/queryClient";
 import { streamNameListQuery, streamSchemaQuery } from "@/services/stream.queries";
 import { encodeProfileFilters } from "@/services/profiles";
@@ -2595,7 +2613,12 @@ export default defineComponent({
     // opposed to succeeding with nothing correlated — the two need different wording.
     const correlationFailed = ref(false);
     const correlationProps = ref<any>(null);
-    const { findRelatedTelemetry, loadSemanticGroups, semanticGroups } = useServiceCorrelation();
+    const {
+      findRelatedTelemetry,
+      loadSemanticGroups,
+      semanticGroups,
+      error: correlationLookupError,
+    } = useServiceCorrelation();
 
     // Write correlation data to shared searchObj for TraceDetails to use
     watch(correlationProps, (newVal) => {
@@ -2695,21 +2718,24 @@ export default defineComponent({
     const loadCorrelation = (): Promise<void> => {
       if (correlationProps.value || correlationLicenseLocked.value) return Promise.resolve();
       const key = spanKey(props.span);
-      if (correlationRequest?.key !== key) {
-        const promise: Promise<void> = fetchCorrelation(key).finally(() => {
-          if (correlationRequest?.promise === promise) correlationRequest = null;
-        });
-        correlationRequest = { key, promise };
-      }
-      return correlationRequest.promise;
+      return correlationRequest?.key === key ? correlationRequest.promise : startCorrelation(key);
     };
 
-    const fetchCorrelation = async (key: string) => {
-      // A lookup whose span is no longer shown must not write its result.
-      const isStale = () => spanKey(props.span) !== key;
+    // A place pick runs as the span's lookup, so a tab opened while it loads waits for it.
+    const startCorrelation = (key: string, asked: PlaceChoice = {}): Promise<void> => {
+      const promise: Promise<void> = fetchCorrelation(key, asked).finally(() => {
+        if (correlationRequest?.promise === promise) correlationRequest = null;
+      });
+      correlationRequest = { key, promise };
+      return promise;
+    };
 
+    // Each lookup or place pick is a new call; only the latest one writes its answer.
+    let correlationCall = 0;
+
+    const fetchCorrelation = async (key: string, asked: PlaceChoice = {}) => {
       // Skip if already loaded
-      if (correlationProps.value) {
+      if (correlationProps.value && !asked.from) {
         return;
       }
 
@@ -2727,6 +2753,16 @@ export default defineComponent({
         return;
       }
 
+      const call = ++correlationCall;
+      // A lookup whose span is no longer shown, or a pick a newer one replaced, must not write.
+      const isStale = () => spanKey(props.span) !== key || call !== correlationCall;
+      // A pick shows the loading state; one that comes back empty returns to the view it left.
+      const left = asked.from ? correlationProps.value : null;
+      const keepLeft = (failure: string | null) => {
+        correlationProps.value = left;
+        toast(placeMissToast(t, failure, left?.placeScope, asked.chosen, semanticGroups.value));
+      };
+      correlationProps.value = null;
       correlationLoading.value = true;
       correlationError.value = null;
       correlationFailed.value = false;
@@ -2753,16 +2789,18 @@ export default defineComponent({
         const spanStartUs = convertTimeFromNsToUs(props.span.start_time);
         const spanEndUs = convertTimeFromNsToUs(props.span.end_time);
         const bufferUs = 5 * 60 * 1000000;
-        // `has_data` is judged over the request window, so it must be the window the panels query.
-        const panelWindow = { start: spanStartUs - bufferUs, end: spanEndUs + bufferUs };
+        // One window for the streams, the charts and the data check, the same the trace's lanes ask with.
+        const panelWindow = correlationWindow(spanStartUs, spanEndUs);
 
+        const { streamName } = props;
+        const lookup = { place: asked.chosen, orByName: true };
         const result = await findRelatedTelemetry(
           context,
           "traces",
           5,
-          props.streamName,
+          streamName,
           panelWindow,
-          true,
+          lookup,
         );
         if (isStale()) return;
 
@@ -2807,15 +2845,22 @@ export default defineComponent({
           // instead of semantic IDs (k8s-namespace) or trace field names
           // (service_k8s_namespace_name).
           const logFilters = correlationData.related_streams.logs?.[0]?.filters || {};
+          const scope: PlaceScope | null = placeScope(
+            correlationData,
+            { byName: result.byName, ...asked },
+            (chosen) => startCorrelation(key, { chosen, from: scope ?? undefined }),
+          );
           const actualMatchedDimensions =
             Object.keys(logFilters).length > 0 ? logFilters : correlationData.matched_dimensions;
 
           correlationProps.value = {
             serviceName: correlationData.service_name,
             ...correlationDisplayProps(correlationData),
+            placeScope: scope,
             matchedDimensions: actualMatchedDimensions,
             additionalDimensions: {},
             matchedSetId: correlationData.matched_set_id,
+            chipGroups: chipDimensionGroups(correlationData, semanticGroups.value),
             chipDimensions: {
               ...buildChipDimensionsFromFilters(correlationData, semanticGroups.value),
               ...buildWorkloadChipDimensions(
@@ -2841,6 +2886,20 @@ export default defineComponent({
             semanticGroups: semanticGroups.value,
             ftsFields: [],
             timeRange: { startTime: panelWindow.start, endTime: panelWindow.end },
+            checkMetricData: async (
+              range: { startTime: number; endTime: number },
+              streams: string[],
+              signal?: AbortSignal,
+            ) => {
+              const window = { start: range.startTime, end: range.endTime };
+              const checked = await findRelatedTelemetry(context, "traces", 5, streamName, window, {
+                ...lookup,
+                checkData: true,
+                checkStreams: streams,
+                signal,
+              });
+              return checked?.correlationData?.related_streams.metrics ?? [];
+            },
             // Fallback window for when View Logs widens from the span to the trace.
             traceTimeRange:
               selectedTrace?.trace_start_time && selectedTrace?.trace_end_time
@@ -2850,19 +2909,24 @@ export default defineComponent({
                   }
                 : undefined,
           };
+        } else if (left) {
+          keepLeft(correlationLookupError.value);
         } else {
           correlationError.value = t("correlation.noDataFound");
         }
       } catch (err: any) {
         if (isStale()) return;
         console.error("[TraceDetailsSidebar] Correlation failed:", err);
-        correlationError.value = err.message || t("correlation.failedToLoad");
-        correlationFailed.value = true;
-      } finally {
-        // A newer span's lookup owns the loading flag while it runs.
-        if (!correlationRequest || correlationRequest.key === key) {
-          correlationLoading.value = false;
+        const failure = err.message || t("correlation.failedToLoad");
+        if (left) {
+          keepLeft(failure);
+        } else {
+          correlationError.value = failure;
+          correlationFailed.value = true;
         }
+      } finally {
+        // A newer lookup owns the loading flag while it runs.
+        if (call === correlationCall) correlationLoading.value = false;
       }
     };
 
