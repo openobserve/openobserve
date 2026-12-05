@@ -1528,12 +1528,7 @@ mod tests {
             ),
             (
                 "SELECT histogram(_timestamp + 28800000000, '1 day') AS ts, count(DISTINCT k) AS c FROM t GROUP BY ts ORDER BY ts",
-                // Enterprise names no time column for a histogram over a shifted _timestamp.
-                if cfg!(feature = "enterprise") {
-                    ""
-                } else {
-                    "ts"
-                },
+                "ts",
                 false,
             ),
             (
