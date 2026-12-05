@@ -224,7 +224,7 @@ export default function redfishCard(subs: CardSubstitutions, t: TranslateFn): Ri
           code: codeFor(installCode[p.id].replace("{flags}", " --insecure-skip-verify{flags}")),
           inputs: INPUTS,
           requireOneOf: requireDevices,
-          note: `${note} ${t("ingestion.setupCard.redfishSelfSignedNote")}`,
+          note: raw(`${note} ${t("ingestion.setupCard.redfishSelfSignedNote")}`),
         },
         {
           id: `${p.id}-file`,
