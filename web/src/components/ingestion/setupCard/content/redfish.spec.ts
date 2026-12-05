@@ -296,7 +296,9 @@ describe("redfishCard", () => {
 
   it("renders every Redfish string in full (no vue-i18n special characters truncating it)", () => {
     const sc = (enUS as any).deviceSources as Record<string, string>;
-    const keys = Object.keys(sc).filter((k) => /^(redfish|pillRedfish)/.test(k));
+    const keys = Object.keys(sc).filter(
+      (k) => /^(redfish|pillRedfish)/.test(k) && k !== "redfishSelfSignedInstallNote",
+    );
     expect(keys.length).toBeGreaterThan(30);
     for (const k of keys) expect(i18n.global.t(`deviceSources.${k}`), k).toBe(sc[k]);
   });
