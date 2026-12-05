@@ -25,7 +25,7 @@ use config::{
     utils::json,
 };
 use futures::stream::StreamExt;
-use search_service::{self as SearchService, streaming::sorting::TopKHeap};
+use search_service as SearchService;
 use tokio::sync::mpsc;
 use tracing::{Instrument, Span};
 
@@ -33,6 +33,7 @@ use super::{
     plan::TraceListPlan,
     query::{TraceSearchContext, build_partition_query},
     response::TraceBatch,
+    topk::TopKHeap,
 };
 use crate::search::error_utils::map_error_to_http_response;
 
