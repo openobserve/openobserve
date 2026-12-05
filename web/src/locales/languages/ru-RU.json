@@ -36465,6 +36465,8 @@
         "youAt": "вы · {time}"
       },
       "onDashboard": "На дашборде {name}",
+      "dashboardDestination": "Папка · {to}",
+      "dashboardMoveFolders": "Переместить из {from} в {to}",
       "alwaysFor": "Всегда для {action}",
       "alwaysAllowed": "Всегда разрешено: {action}",
       "revoke": "Отозвать",

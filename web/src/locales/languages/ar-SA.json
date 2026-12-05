@@ -36465,6 +36465,8 @@
         "youAt": "أنت · {time}"
       },
       "onDashboard": "على لوحة المعلومات {name}",
+      "dashboardDestination": "مجلد · {to}",
+      "dashboardMoveFolders": "نقل من {from} إلى {to}",
       "alwaysFor": "دائمًا لـ {action}",
       "alwaysAllowed": "مسموح دائمًا: {action}",
       "revoke": "أبطِل",

@@ -36465,6 +36465,8 @@
         "youAt": "bạn · {time}"
       },
       "onDashboard": "Trên bảng điều khiển {name}",
+      "dashboardDestination": "Thư mục · {to}",
+      "dashboardMoveFolders": "Di chuyển từ {from} đến {to}",
       "alwaysFor": "Luôn cho phép {action}",
       "alwaysAllowed": "Luôn được phép: {action}",
       "revoke": "Thu hồi",

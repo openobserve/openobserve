@@ -36460,6 +36460,8 @@
         "youAt": "您 · {time}"
       },
       "onDashboard": "在儀表板 {name} 上",
+      "dashboardDestination": "資料夾 · {to}",
+      "dashboardMoveFolders": "從 {from} 移至 {to}",
       "alwaysFor": "永久允許{action}",
       "alwaysAllowed": "永久允許：{action}",
       "revoke": "撤銷",

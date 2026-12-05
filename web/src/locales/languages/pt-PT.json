@@ -36465,6 +36465,8 @@
         "youAt": "você · {time}"
       },
       "onDashboard": "No dashboard {name}",
+      "dashboardDestination": "Pasta · {to}",
+      "dashboardMoveFolders": "Mover de {from} para {to}",
       "alwaysFor": "Sempre para {action}",
       "alwaysAllowed": "Sempre permitido: {action}",
       "revoke": "Revogar",

@@ -36465,6 +36465,8 @@
         "youAt": "tú · {time}"
       },
       "onDashboard": "En el dashboard {name}",
+      "dashboardDestination": "Carpeta · {to}",
+      "dashboardMoveFolders": "Mover de {from} a {to}",
       "alwaysFor": "Siempre para {action}",
       "alwaysAllowed": "Siempre permitido: {action}",
       "revoke": "Revocar",

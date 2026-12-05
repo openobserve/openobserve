@@ -36465,6 +36465,8 @@
         "youAt": "tu · {time}"
       },
       "onDashboard": "Nella dashboard {name}",
+      "dashboardDestination": "Cartella · {to}",
+      "dashboardMoveFolders": "Sposta da {from} a {to}",
       "alwaysFor": "Sempre per {action}",
       "alwaysAllowed": "Sempre consentito: {action}",
       "revoke": "Revoca",

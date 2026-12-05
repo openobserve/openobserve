@@ -36465,6 +36465,8 @@
         "youAt": "あなた · {time}"
       },
       "onDashboard": "ダッシュボード {name} 上",
+      "dashboardDestination": "フォルダ · {to}",
+      "dashboardMoveFolders": "{from} から {to} へ移動",
       "alwaysFor": "{action}を常に許可",
       "alwaysAllowed": "常に許可: {action}",
       "revoke": "取り消す",

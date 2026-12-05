@@ -36465,6 +36465,8 @@
         "youAt": "你 · {time}"
       },
       "onDashboard": "在仪表盘 {name} 上",
+      "dashboardDestination": "文件夹 · {to}",
+      "dashboardMoveFolders": "从 {from} 移动到 {to}",
       "alwaysFor": "始终允许 {action}",
       "alwaysAllowed": "始终允许：{action}",
       "revoke": "撤销",

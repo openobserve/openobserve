@@ -36465,6 +36465,8 @@
         "youAt": "vous · {time}"
       },
       "onDashboard": "Sur le tableau de bord {name}",
+      "dashboardDestination": "Dossier · {to}",
+      "dashboardMoveFolders": "Déplacer de {from} vers {to}",
       "alwaysFor": "Toujours pour {action}",
       "alwaysAllowed": "Toujours autorisé : {action}",
       "revoke": "Révoquer",
