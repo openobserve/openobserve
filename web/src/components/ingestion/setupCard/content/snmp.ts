@@ -178,6 +178,8 @@ ${commentOut(V3_BLOCK)}
     Authorization = "Basic {token}"`;
 
 const LINUX_RUN = `# Install Telegraf first: https://docs.influxdata.com/telegraf/v1/install/
+# Keeps the original config once, as telegraf.conf.orig
+[ -e /etc/telegraf/telegraf.conf.orig ] || sudo cp /etc/telegraf/telegraf.conf /etc/telegraf/telegraf.conf.orig
 sudo install -m 640 -g telegraf snmp-telegraf.conf /etc/telegraf/telegraf.conf
 # Port 162 is privileged; let the telegraf user bind it for traps
 sudo mkdir -p /etc/systemd/system/telegraf.service.d
@@ -223,10 +225,10 @@ kubectl delete namespace openobserve-snmp`;
 const DEVICES: RichCardInput = {
   id: "devices",
   flag: "--devices",
-  labelKey: "ingestion.setupCard.snmpDevicesLabel",
+  labelKey: "deviceSources.snmpDevicesLabel",
   default: "",
   placeholder: raw("10.0.0.1,10.0.0.2"),
-  helpKey: "ingestion.setupCard.snmpDevicesHelp",
+  helpKey: "deviceSources.snmpDevicesHelp",
 };
 
 const V2C_INPUTS: RichCardInput[] = [
@@ -234,10 +236,10 @@ const V2C_INPUTS: RichCardInput[] = [
   {
     id: "community",
     flag: "--community",
-    labelKey: "ingestion.setupCard.snmpCommunityLabel",
+    labelKey: "deviceSources.snmpCommunityLabel",
     default: "",
     placeholder: raw("public"),
-    helpKey: "ingestion.setupCard.snmpCommunityHelp",
+    helpKey: "deviceSources.snmpCommunityHelp",
   },
 ];
 
@@ -246,29 +248,29 @@ const V3_INPUTS: RichCardInput[] = [
   {
     id: "v3User",
     flag: "--v3-user",
-    labelKey: "ingestion.setupCard.snmpV3UserLabel",
+    labelKey: "deviceSources.snmpV3UserLabel",
     default: "",
-    helpKey: "ingestion.setupCard.snmpV3UserHelp",
+    helpKey: "deviceSources.snmpV3UserHelp",
   },
   {
     id: "v3AuthPass",
     flag: "--v3-auth-pass",
-    labelKey: "ingestion.setupCard.snmpV3AuthPassLabel",
+    labelKey: "deviceSources.snmpV3AuthPassLabel",
     default: "",
-    helpKey: "ingestion.setupCard.snmpV3PassHelp",
+    helpKey: "deviceSources.snmpV3PassHelp",
   },
   {
     id: "v3PrivPass",
     flag: "--v3-priv-pass",
-    labelKey: "ingestion.setupCard.snmpV3PrivPassLabel",
+    labelKey: "deviceSources.snmpV3PrivPassLabel",
     default: "",
-    helpKey: "ingestion.setupCard.snmpV3PassHelp",
+    helpKey: "deviceSources.snmpV3PassHelp",
   },
 ];
 
 const REQUIRE_DEVICES: RichCardStepVariant["requireOneOf"] = {
   ids: ["devices"],
-  messageKey: "ingestion.setupCard.snmpDevicesRequired",
+  messageKey: "deviceSources.snmpDevicesRequired",
 };
 
 export default function snmpCard(subs: CardSubstitutions, t: TranslateFn): RichCardContent {
@@ -288,15 +290,15 @@ export default function snmpCard(subs: CardSubstitutions, t: TranslateFn): RichC
     },
   ];
   const installNotes: Record<string, I18nKey> = {
-    linux: "ingestion.setupCard.snmpLinuxInstallNote",
-    docker: "ingestion.setupCard.snmpDockerInstallNote",
-    kubernetes: "ingestion.setupCard.snmpK8sInstallNote",
+    linux: "deviceSources.snmpLinuxInstallNote",
+    docker: "deviceSources.snmpDockerInstallNote",
+    kubernetes: "deviceSources.snmpK8sInstallNote",
   };
   // The script sets no v3 trap security, so v3 users learn traps still arrive as v1/v2c.
   const installNotesV3: Record<string, I18nKey> = {
-    linux: "ingestion.setupCard.snmpLinuxInstallNoteV3",
-    docker: "ingestion.setupCard.snmpDockerInstallNoteV3",
-    kubernetes: "ingestion.setupCard.snmpK8sInstallNoteV3",
+    linux: "deviceSources.snmpLinuxInstallNoteV3",
+    docker: "deviceSources.snmpDockerInstallNoteV3",
+    kubernetes: "deviceSources.snmpK8sInstallNoteV3",
   };
   const installCode: Record<string, string> = {
     linux: LINUX_INSTALL,
@@ -332,9 +334,9 @@ export default function snmpCard(subs: CardSubstitutions, t: TranslateFn): RichC
         },
         {
           id: `${p.id}-file`,
-          labelKey: "ingestion.setupCard.snmpDevicesFileVariant",
+          labelKey: "deviceSources.snmpDevicesFileVariant",
           code: codeFor(fileCode(p.id)),
-          note: t("ingestion.setupCard.snmpDevicesFileNote"),
+          note: t("deviceSources.snmpDevicesFileNote"),
         },
       ],
     };
@@ -345,9 +347,9 @@ export default function snmpCard(subs: CardSubstitutions, t: TranslateFn): RichC
     kubernetes: K8S_APPLY,
   };
   const runNotes: Record<string, I18nKey> = {
-    linux: "ingestion.setupCard.snmpRunLinuxNote",
-    docker: "ingestion.setupCard.snmpDockerNatNote",
-    kubernetes: "ingestion.setupCard.snmpK8sNatNote",
+    linux: "deviceSources.snmpRunLinuxNote",
+    docker: "deviceSources.snmpDockerNatNote",
+    kubernetes: "deviceSources.snmpK8sNatNote",
   };
   const runVariants: RichCardStepVariant[] = platforms.map((p) => ({
     ...p,
@@ -359,47 +361,43 @@ export default function snmpCard(subs: CardSubstitutions, t: TranslateFn): RichC
     provider: {
       id: "snmp",
       name: raw("SNMP"),
-      tagline: t("ingestion.setupCard.snmpTagline"),
+      tagline: t("deviceSources.snmpTagline"),
       logo: getImageURL("images/ingestion/snmp.svg"),
       tone: "#0e6f9c",
-      runtime: t("ingestion.setupCard.snmpRuntime"),
+      runtime: t("deviceSources.snmpRuntime"),
       setupTime: t("ingestion.setupCard.setupTime5Min"),
-      metaBadges: [
-        t("common.metrics"),
-        t("common.logs"),
-        t("ingestion.setupCard.snmpDashboardBadge"),
-      ],
+      metaBadges: [t("common.metrics"), t("common.logs"), t("deviceSources.snmpDashboardBadge")],
     },
     setupModes: DB_SETUP_MODES,
     steps: [
       {
         id: "install",
         mode: "auto",
-        titleKey: "ingestion.setupCard.snmpInstallTitle",
-        descriptionKey: "ingestion.setupCard.snmpInstallDesc",
+        titleKey: "deviceSources.snmpInstallTitle",
+        descriptionKey: "deviceSources.snmpInstallDesc",
         chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
         required: true,
         completeOn: "copy",
         variantGroup: "platform",
         variants: installVariants,
-        note: t("ingestion.setupCard.snmpManualHint"),
+        note: t("deviceSources.snmpManualHint"),
       },
       {
         id: "configure",
         mode: "manual",
-        titleKey: "ingestion.setupCard.snmpConfigTitle",
-        descriptionKey: "ingestion.setupCard.snmpConfigDesc",
+        titleKey: "deviceSources.snmpConfigTitle",
+        descriptionKey: "deviceSources.snmpConfigDesc",
         chip: { kind: "editor", labelKey: "ingestion.setupCard.chipEditor" },
         required: true,
         completeOn: "copy",
         code: codeFor(MANUAL_CONFIG, "toml", "snmp-telegraf.conf"),
-        note: t("ingestion.setupCard.snmpConfigNote"),
+        note: t("deviceSources.snmpConfigNote"),
       },
       {
         id: "run",
         mode: "manual",
-        titleKey: "ingestion.setupCard.snmpRunTitle",
-        descriptionKey: "ingestion.setupCard.snmpRunDesc",
+        titleKey: "deviceSources.snmpRunTitle",
+        descriptionKey: "deviceSources.snmpRunDesc",
         chip: { kind: "run", labelKey: "ingestion.setupCard.chipRun" },
         required: true,
         completeOn: "copy",
@@ -409,21 +407,21 @@ export default function snmpCard(subs: CardSubstitutions, t: TranslateFn): RichC
       {
         id: "verify",
         titleKey: "ingestion.setupCard.verifyDataTitle",
-        descriptionKey: "ingestion.setupCard.snmpVerifyDesc",
+        descriptionKey: "deviceSources.snmpVerifyDesc",
         chip: { kind: "traces", labelKey: "ingestion.setupCard.chipMetrics" },
         completeOn: "detect",
         detectionAnchor: true,
         pills: [
-          t("ingestion.setupCard.pillSnmpUptime"),
-          t("ingestion.setupCard.pillSnmpTraffic"),
-          t("ingestion.setupCard.pillSnmpErrors"),
-          t("ingestion.setupCard.pillSnmpStatus"),
-          t("ingestion.setupCard.pillSnmpTraps"),
+          t("deviceSources.pillSnmpUptime"),
+          t("deviceSources.pillSnmpTraffic"),
+          t("deviceSources.pillSnmpErrors"),
+          t("deviceSources.pillSnmpStatus"),
+          t("deviceSources.pillSnmpTraps"),
         ],
-        note: t("ingestion.setupCard.snmpVerifyNote"),
+        note: t("deviceSources.snmpVerifyNote"),
         action: {
           id: "open-setup-dashboard",
-          label: t("ingestion.setupCard.snmpOpenDashboard"),
+          label: t("deviceSources.snmpOpenDashboard"),
           icon: "dashboard",
           showOnDetect: true,
         },
@@ -432,8 +430,8 @@ export default function snmpCard(subs: CardSubstitutions, t: TranslateFn): RichC
     // Every polled device reports sysUpTime; traps are optional, so they never gate detection.
     detect: { streamType: "metrics", match: "keyword", streamName: "snmp_uptime", filter: "" },
     extras: {
-      fixTitle: t("ingestion.setupCard.snmpFixTitle"),
-      fixBody: t("ingestion.setupCard.snmpFixBody"),
+      fixTitle: t("deviceSources.snmpFixTitle"),
+      fixBody: t("deviceSources.snmpFixBody"),
       fixLang: "bash",
       fixSnippet: `# Linux (installed by the script)
 sudo systemctl status openobserve-snmp
@@ -446,20 +444,20 @@ docker logs --tail 50 openobserve-snmp
 kubectl -n openobserve-snmp logs deploy/openobserve-snmp --tail=50`,
       troubleshooting: [
         {
-          q: t("ingestion.setupCard.snmpTroubleTimeoutQ"),
-          a: t("ingestion.setupCard.snmpTroubleTimeoutA"),
+          q: t("deviceSources.snmpTroubleTimeoutQ"),
+          a: t("deviceSources.snmpTroubleTimeoutA"),
         },
         {
-          q: t("ingestion.setupCard.snmpTroubleAuthQ"),
-          a: t("ingestion.setupCard.snmpTroubleAuthA"),
+          q: t("deviceSources.snmpTroubleAuthQ"),
+          a: t("deviceSources.snmpTroubleAuthA"),
         },
         {
-          q: t("ingestion.setupCard.snmpTroubleTrapsQ"),
-          a: t("ingestion.setupCard.snmpTroubleTrapsA"),
+          q: t("deviceSources.snmpTroubleTrapsQ"),
+          a: t("deviceSources.snmpTroubleTrapsA"),
         },
       ],
       uninstall: {
-        labelKey: "ingestion.setupCard.snmpUninstallLabel",
+        labelKey: "deviceSources.snmpUninstallLabel",
         code: { lang: "bash", raw: UNINSTALL },
       },
     },

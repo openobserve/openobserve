@@ -270,23 +270,21 @@ describe("redfishCard", () => {
         expect(rest).not.toContain("redfish-devices.conf <<");
         expect(v.code.raw).not.toContain("{flags}");
         expect(v.code.raw).not.toContain("--devices '");
-        expect(v.note).toBe(i18n.global.t("ingestion.setupCard.redfishDevicesFileNote"));
+        expect(v.note).toBe(i18n.global.t("deviceSources.redfishDevicesFileNote"));
       }
     });
 
     it("points long device lists at the devices file", () => {
-      expect(i18n.global.t("ingestion.setupCard.redfishDevicesHelp")).toContain("Devices file");
+      expect(i18n.global.t("deviceSources.redfishDevicesHelp")).toContain("Devices file");
     });
   });
 
   it("explains how to find the system id", () => {
     const input = leaf("linux", "verified").inputs!.find((i) => i.id === "systemId")!;
-    expect(input.helpKey).toBe("ingestion.setupCard.redfishSystemIdHelp");
-    expect(i18n.global.t("ingestion.setupCard.redfishSystemIdHelp")).toContain(
-      "/redfish/v1/Systems",
-    );
+    expect(input.helpKey).toBe("deviceSources.redfishSystemIdHelp");
+    expect(i18n.global.t("deviceSources.redfishSystemIdHelp")).toContain("/redfish/v1/Systems");
     // Help text is plain text, so markdown backticks would show literally.
-    expect(i18n.global.t("ingestion.setupCard.redfishSystemIdHelp")).not.toContain("`");
+    expect(i18n.global.t("deviceSources.redfishSystemIdHelp")).not.toContain("`");
   });
 
   it("removes each runtime's install in the uninstall section", () => {
@@ -297,9 +295,9 @@ describe("redfishCard", () => {
   });
 
   it("renders every Redfish string in full (no vue-i18n special characters truncating it)", () => {
-    const sc = (enUS as any).ingestion.setupCard as Record<string, string>;
+    const sc = (enUS as any).deviceSources as Record<string, string>;
     const keys = Object.keys(sc).filter((k) => /^(redfish|pillRedfish)/.test(k));
     expect(keys.length).toBeGreaterThan(30);
-    for (const k of keys) expect(i18n.global.t(`ingestion.setupCard.${k}`), k).toBe(sc[k]);
+    for (const k of keys) expect(i18n.global.t(`deviceSources.${k}`), k).toBe(sc[k]);
   });
 });

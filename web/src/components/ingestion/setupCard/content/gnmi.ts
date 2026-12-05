@@ -143,6 +143,8 @@ ${SUBSCRIPTIONS}
     Authorization = "Basic {token}"`;
 
 const LINUX_RUN = `# Install Telegraf first: https://docs.influxdata.com/telegraf/v1/install/
+# Keeps the original config once, as telegraf.conf.orig
+[ -e /etc/telegraf/telegraf.conf.orig ] || sudo cp /etc/telegraf/telegraf.conf /etc/telegraf/telegraf.conf.orig
 sudo install -m 640 -g telegraf gnmi-telegraf.conf /etc/telegraf/telegraf.conf
 sudo systemctl restart telegraf
 sudo systemctl status telegraf`;
@@ -182,29 +184,29 @@ const INPUTS: RichCardInput[] = [
   {
     id: "devices",
     flag: "--devices",
-    labelKey: "ingestion.setupCard.gnmiDevicesLabel",
+    labelKey: "deviceSources.gnmiDevicesLabel",
     default: "",
     placeholder: raw("10.0.0.1:6030,10.0.0.2:57400"),
-    helpKey: "ingestion.setupCard.gnmiDevicesHelp",
+    helpKey: "deviceSources.gnmiDevicesHelp",
   },
   {
     id: "username",
     flag: "--username",
-    labelKey: "ingestion.setupCard.gnmiUsernameLabel",
+    labelKey: "deviceSources.gnmiUsernameLabel",
     default: "",
-    helpKey: "ingestion.setupCard.gnmiCredentialsHelp",
+    helpKey: "deviceSources.gnmiCredentialsHelp",
   },
   {
     id: "password",
     flag: "--password",
-    labelKey: "ingestion.setupCard.gnmiPasswordLabel",
+    labelKey: "deviceSources.gnmiPasswordLabel",
     default: "",
   },
 ];
 
 const REQUIRE_DEVICES: RichCardStepVariant["requireOneOf"] = {
   ids: ["devices"],
-  messageKey: "ingestion.setupCard.gnmiDevicesRequired",
+  messageKey: "deviceSources.gnmiDevicesRequired",
 };
 
 export default function gnmiCard(subs: CardSubstitutions, t: TranslateFn): RichCardContent {
@@ -224,9 +226,9 @@ export default function gnmiCard(subs: CardSubstitutions, t: TranslateFn): RichC
     },
   ];
   const installNotes: Record<string, I18nKey> = {
-    linux: "ingestion.setupCard.gnmiLinuxInstallNote",
-    docker: "ingestion.setupCard.gnmiDockerInstallNote",
-    kubernetes: "ingestion.setupCard.gnmiK8sInstallNote",
+    linux: "deviceSources.gnmiLinuxInstallNote",
+    docker: "deviceSources.gnmiDockerInstallNote",
+    kubernetes: "deviceSources.gnmiK8sInstallNote",
   };
   const installCode: Record<string, string> = {
     linux: LINUX_INSTALL,
@@ -241,39 +243,39 @@ export default function gnmiCard(subs: CardSubstitutions, t: TranslateFn): RichC
   const installVariants: RichCardStepVariantGroup[] = platforms.map((p) => {
     const note = t(installNotes[p.id]);
     const installNote = (platform: I18nText, tlsKey: I18nKey) =>
-      t("ingestion.setupCard.gnmiInstallNote", { platform, tls: t(tlsKey) });
+      t("deviceSources.gnmiInstallNote", { platform, tls: t(tlsKey) });
     return {
       ...p,
       variants: [
         {
           id: `${p.id}-tls`,
-          labelKey: "ingestion.setupCard.gnmiTlsVariant",
+          labelKey: "deviceSources.gnmiTlsVariant",
           code: codeFor(installCode[p.id]),
           inputs: INPUTS,
           requireOneOf: REQUIRE_DEVICES,
-          note: installNote(note, "ingestion.setupCard.gnmiTlsNote"),
+          note: installNote(note, "deviceSources.gnmiTlsNote"),
         },
         {
           id: `${p.id}-selfsigned`,
-          labelKey: "ingestion.setupCard.gnmiSelfSignedVariant",
+          labelKey: "deviceSources.gnmiSelfSignedVariant",
           code: codeFor(installCode[p.id].replace("{flags}", " --insecure-skip-verify{flags}")),
           inputs: INPUTS,
           requireOneOf: REQUIRE_DEVICES,
-          note: installNote(note, "ingestion.setupCard.gnmiSelfSignedNote"),
+          note: installNote(note, "deviceSources.gnmiSelfSignedNote"),
         },
         {
           id: `${p.id}-notls`,
-          labelKey: "ingestion.setupCard.gnmiNoTlsVariant",
+          labelKey: "deviceSources.gnmiNoTlsVariant",
           code: codeFor(installCode[p.id].replace("{flags}", " --no-tls{flags}")),
           inputs: INPUTS,
           requireOneOf: REQUIRE_DEVICES,
-          note: installNote(note, "ingestion.setupCard.gnmiNoTlsNote"),
+          note: installNote(note, "deviceSources.gnmiNoTlsNote"),
         },
         {
           id: `${p.id}-file`,
-          labelKey: "ingestion.setupCard.gnmiDevicesFileVariant",
+          labelKey: "deviceSources.gnmiDevicesFileVariant",
           code: codeFor(fileCode(p.id)),
-          note: t("ingestion.setupCard.gnmiDevicesFileNote"),
+          note: t("deviceSources.gnmiDevicesFileNote"),
         },
       ],
     };
@@ -284,9 +286,9 @@ export default function gnmiCard(subs: CardSubstitutions, t: TranslateFn): RichC
     kubernetes: K8S_APPLY,
   };
   const runNotes: Record<string, I18nKey> = {
-    linux: "ingestion.setupCard.gnmiRunLinuxNote",
-    docker: "ingestion.setupCard.gnmiRunDockerNote",
-    kubernetes: "ingestion.setupCard.gnmiRunK8sNote",
+    linux: "deviceSources.gnmiRunLinuxNote",
+    docker: "deviceSources.gnmiRunDockerNote",
+    kubernetes: "deviceSources.gnmiRunK8sNote",
   };
   const runVariants: RichCardStepVariant[] = platforms.map((p) => ({
     ...p,
@@ -298,43 +300,43 @@ export default function gnmiCard(subs: CardSubstitutions, t: TranslateFn): RichC
     provider: {
       id: "gnmi",
       name: raw("gNMI"),
-      tagline: t("ingestion.setupCard.gnmiTagline"),
+      tagline: t("deviceSources.gnmiTagline"),
       logo: getImageURL("images/ingestion/gnmi.svg"),
       tone: "#5b4bc4",
-      runtime: t("ingestion.setupCard.gnmiRuntime"),
+      runtime: t("deviceSources.gnmiRuntime"),
       setupTime: t("ingestion.setupCard.setupTime5Min"),
-      metaBadges: [t("common.metrics"), t("ingestion.setupCard.gnmiDashboardBadge")],
+      metaBadges: [t("common.metrics"), t("deviceSources.gnmiDashboardBadge")],
     },
     setupModes: DB_SETUP_MODES,
     steps: [
       {
         id: "install",
         mode: "auto",
-        titleKey: "ingestion.setupCard.gnmiInstallTitle",
-        descriptionKey: "ingestion.setupCard.gnmiInstallDesc",
+        titleKey: "deviceSources.gnmiInstallTitle",
+        descriptionKey: "deviceSources.gnmiInstallDesc",
         chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
         required: true,
         completeOn: "copy",
         variantGroup: "platform",
         variants: installVariants,
-        note: t("ingestion.setupCard.gnmiManualHint"),
+        note: t("deviceSources.gnmiManualHint"),
       },
       {
         id: "configure",
         mode: "manual",
-        titleKey: "ingestion.setupCard.gnmiConfigTitle",
-        descriptionKey: "ingestion.setupCard.gnmiConfigDesc",
+        titleKey: "deviceSources.gnmiConfigTitle",
+        descriptionKey: "deviceSources.gnmiConfigDesc",
         chip: { kind: "editor", labelKey: "ingestion.setupCard.chipEditor" },
         required: true,
         completeOn: "copy",
         code: codeFor(MANUAL_CONFIG, "toml", "gnmi-telegraf.conf"),
-        note: t("ingestion.setupCard.gnmiConfigNote"),
+        note: t("deviceSources.gnmiConfigNote"),
       },
       {
         id: "run",
         mode: "manual",
-        titleKey: "ingestion.setupCard.gnmiRunTitle",
-        descriptionKey: "ingestion.setupCard.gnmiRunDesc",
+        titleKey: "deviceSources.gnmiRunTitle",
+        descriptionKey: "deviceSources.gnmiRunDesc",
         chip: { kind: "run", labelKey: "ingestion.setupCard.chipRun" },
         required: true,
         completeOn: "copy",
@@ -344,19 +346,19 @@ export default function gnmiCard(subs: CardSubstitutions, t: TranslateFn): RichC
       {
         id: "verify",
         titleKey: "ingestion.setupCard.verifyDataTitle",
-        descriptionKey: "ingestion.setupCard.gnmiVerifyDesc",
+        descriptionKey: "deviceSources.gnmiVerifyDesc",
         chip: { kind: "traces", labelKey: "ingestion.setupCard.chipMetrics" },
         completeOn: "detect",
         detectionAnchor: true,
         pills: [
-          t("ingestion.setupCard.pillGnmiTraffic"),
-          t("ingestion.setupCard.pillGnmiErrors"),
-          t("ingestion.setupCard.pillGnmiStatus"),
+          t("deviceSources.pillGnmiTraffic"),
+          t("deviceSources.pillGnmiErrors"),
+          t("deviceSources.pillGnmiStatus"),
         ],
-        note: t("ingestion.setupCard.gnmiVerifyNote"),
+        note: t("deviceSources.gnmiVerifyNote"),
         action: {
           id: "open-setup-dashboard",
-          label: t("ingestion.setupCard.gnmiOpenDashboard"),
+          label: t("deviceSources.gnmiOpenDashboard"),
           icon: "dashboard",
           showOnDetect: true,
         },
@@ -370,8 +372,8 @@ export default function gnmiCard(subs: CardSubstitutions, t: TranslateFn): RichC
       filter: "",
     },
     extras: {
-      fixTitle: t("ingestion.setupCard.gnmiFixTitle"),
-      fixBody: t("ingestion.setupCard.gnmiFixBody"),
+      fixTitle: t("deviceSources.gnmiFixTitle"),
+      fixBody: t("deviceSources.gnmiFixBody"),
       fixLang: "bash",
       fixSnippet: `# Linux (installed by the script)
 sudo systemctl status openobserve-gnmi
@@ -384,20 +386,20 @@ docker logs --tail 50 openobserve-gnmi
 kubectl -n openobserve-gnmi logs deploy/openobserve-gnmi --tail=50`,
       troubleshooting: [
         {
-          q: t("ingestion.setupCard.gnmiTroubleMissingQ"),
-          a: t("ingestion.setupCard.gnmiTroubleMissingA"),
+          q: t("deviceSources.gnmiTroubleMissingQ"),
+          a: t("deviceSources.gnmiTroubleMissingA"),
         },
         {
-          q: t("ingestion.setupCard.gnmiTroubleAuthQ"),
-          a: t("ingestion.setupCard.gnmiTroubleAuthA"),
+          q: t("deviceSources.gnmiTroubleAuthQ"),
+          a: t("deviceSources.gnmiTroubleAuthA"),
         },
         {
-          q: t("ingestion.setupCard.gnmiTroubleTlsQ"),
-          a: t("ingestion.setupCard.gnmiTroubleTlsA"),
+          q: t("deviceSources.gnmiTroubleTlsQ"),
+          a: t("deviceSources.gnmiTroubleTlsA"),
         },
       ],
       uninstall: {
-        labelKey: "ingestion.setupCard.gnmiUninstallLabel",
+        labelKey: "deviceSources.gnmiUninstallLabel",
         code: { lang: "bash", raw: UNINSTALL },
       },
     },

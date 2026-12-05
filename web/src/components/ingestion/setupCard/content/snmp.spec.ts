@@ -335,19 +335,19 @@ describe("snmpCard", () => {
           expect(rest).toContain("(umask 077 && rm -f snmp-telegraf.conf.new && bash install.sh");
         expect(v.code.raw).not.toContain("{flags}");
         expect(v.code.raw).not.toContain("--devices '");
-        expect(v.note).toBe(i18n.global.t("ingestion.setupCard.snmpDevicesFileNote"));
+        expect(v.note).toBe(i18n.global.t("deviceSources.snmpDevicesFileNote"));
       }
     });
 
     it("points long device lists at the devices file", () => {
-      expect(i18n.global.t("ingestion.setupCard.snmpDevicesHelp")).toContain("Devices file");
+      expect(i18n.global.t("deviceSources.snmpDevicesHelp")).toContain("Devices file");
     });
   });
 
   it("tells v3 users the installer's 8-character password minimum", () => {
     for (const id of ["v3AuthPass", "v3PrivPass"])
       expect(leaf("linux", "v3").inputs!.find((i) => i.id === id)!.helpKey).toBe(
-        "ingestion.setupCard.snmpV3PassHelp",
+        "deviceSources.snmpV3PassHelp",
       );
   });
 
@@ -359,9 +359,9 @@ describe("snmpCard", () => {
   });
 
   it("renders every SNMP string in full (no vue-i18n special characters truncating it)", () => {
-    const sc = (enUS as any).ingestion.setupCard as Record<string, string>;
+    const sc = (enUS as any).deviceSources as Record<string, string>;
     const keys = Object.keys(sc).filter((k) => /^(snmp|pillSnmp)/.test(k));
     expect(keys.length).toBeGreaterThan(30);
-    for (const k of keys) expect(i18n.global.t(`ingestion.setupCard.${k}`), k).toBe(sc[k]);
+    for (const k of keys) expect(i18n.global.t(`deviceSources.${k}`), k).toBe(sc[k]);
   });
 });

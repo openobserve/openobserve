@@ -32,3 +32,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^src/api/management/src/request/ai/chat\.rs$''']
 regexes = ['''let key = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";''']
+
+[[allowlists]]
+description = "Fake base64 ingestion tokens in device-source setup card specs"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^web/src/components/ingestion/(networking|setupCard/content)/(?i:gnmi|redfish|snmp)\.spec\.ts$''']
+regexes = ['''token: "(dGVzdEB0b2tlbg==|ZGV2QGFjbWUuaW86c2VjcmV0)"''']

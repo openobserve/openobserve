@@ -147,7 +147,7 @@ describe("gnmiCard", () => {
   it("joins the platform note and the TLS note into each install note", () => {
     const note = leaf("linux", "tls").note as string;
     expect(note).toBe(
-      `${i18n.global.t("ingestion.setupCard.gnmiLinuxInstallNote")} ${i18n.global.t("ingestion.setupCard.gnmiTlsNote")}`,
+      `${i18n.global.t("deviceSources.gnmiLinuxInstallNote")} ${i18n.global.t("deviceSources.gnmiTlsNote")}`,
     );
   });
 
@@ -293,13 +293,13 @@ describe("gnmiCard", () => {
         expect(rest).not.toContain("gnmi-devices.conf <<");
         expect(v.code.raw).not.toContain("{flags}");
         expect(v.code.raw).not.toContain("--devices '");
-        expect(v.note).toBe(i18n.global.t("ingestion.setupCard.gnmiDevicesFileNote"));
+        expect(v.note).toBe(i18n.global.t("deviceSources.gnmiDevicesFileNote"));
       }
     });
 
     it("points long device lists at the devices file and says the port is required", () => {
-      expect(i18n.global.t("ingestion.setupCard.gnmiDevicesHelp")).toContain("Devices file");
-      expect(i18n.global.t("ingestion.setupCard.gnmiDevicesHelp")).toContain("port is required");
+      expect(i18n.global.t("deviceSources.gnmiDevicesHelp")).toContain("Devices file");
+      expect(i18n.global.t("deviceSources.gnmiDevicesHelp")).toContain("port is required");
     });
   });
 
@@ -311,11 +311,11 @@ describe("gnmiCard", () => {
   });
 
   it("renders every gNMI string in full (no vue-i18n special characters truncating it)", () => {
-    const sc = (enUS as any).ingestion.setupCard as Record<string, string>;
+    const sc = (enUS as any).deviceSources as Record<string, string>;
     const keys = Object.keys(sc).filter(
       (k) => /^(gnmi|pillGnmi)/.test(k) && k !== "gnmiInstallNote",
     );
     expect(keys.length).toBeGreaterThan(30);
-    for (const k of keys) expect(i18n.global.t(`ingestion.setupCard.${k}`), k).toBe(sc[k]);
+    for (const k of keys) expect(i18n.global.t(`deviceSources.${k}`), k).toBe(sc[k]);
   });
 });

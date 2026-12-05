@@ -65,8 +65,8 @@ const K8S_INSTALL = `${DOWNLOAD} \\
   && rm redfish-telegraf.conf`;
 
 const MANUAL_BODY = `  timeout = "10s"
-  ## BMCs usually have self-signed certificates; this skips verifying them.
-  insecure_skip_verify = true`;
+  ## Only for a BMC with a self-signed certificate: uncomment to skip verifying it.
+  # insecure_skip_verify = true`;
 
 export const MANUAL_CONFIG = `[agent]
   interval = "60s"
@@ -100,6 +100,8 @@ ${MANUAL_BODY}
     Authorization = "Basic {token}"`;
 
 const LINUX_RUN = `# Install Telegraf first: https://docs.influxdata.com/telegraf/v1/install/
+# Keeps the original config once, as telegraf.conf.orig
+[ -e /etc/telegraf/telegraf.conf.orig ] || sudo cp /etc/telegraf/telegraf.conf /etc/telegraf/telegraf.conf.orig
 sudo install -m 640 -g telegraf redfish-telegraf.conf /etc/telegraf/telegraf.conf
 sudo systemctl restart telegraf
 sudo systemctl status telegraf`;
@@ -143,32 +145,32 @@ const INPUTS: RichCardInput[] = [
   {
     id: "devices",
     flag: "--devices",
-    labelKey: "ingestion.setupCard.redfishDevicesLabel",
+    labelKey: "deviceSources.redfishDevicesLabel",
     default: "",
     placeholder: raw("10.0.0.11,10.0.0.12"),
-    helpKey: "ingestion.setupCard.redfishDevicesHelp",
+    helpKey: "deviceSources.redfishDevicesHelp",
   },
   {
     id: "username",
     flag: "--username",
-    labelKey: "ingestion.setupCard.redfishUsernameLabel",
+    labelKey: "deviceSources.redfishUsernameLabel",
     default: "",
-    helpKey: "ingestion.setupCard.redfishUsernameHelp",
+    helpKey: "deviceSources.redfishUsernameHelp",
   },
   {
     id: "password",
     flag: "--password",
-    labelKey: "ingestion.setupCard.redfishPasswordLabel",
+    labelKey: "deviceSources.redfishPasswordLabel",
     default: "",
-    helpKey: "ingestion.setupCard.redfishPasswordHelp",
+    helpKey: "deviceSources.redfishPasswordHelp",
   },
   {
     id: "systemId",
     flag: "--system-id",
-    labelKey: "ingestion.setupCard.redfishSystemIdLabel",
+    labelKey: "deviceSources.redfishSystemIdLabel",
     default: "",
     placeholder: raw("System.Embedded.1"),
-    helpKey: "ingestion.setupCard.redfishSystemIdHelp",
+    helpKey: "deviceSources.redfishSystemIdHelp",
   },
 ];
 
@@ -189,9 +191,9 @@ export default function redfishCard(subs: CardSubstitutions, t: TranslateFn): Ri
     },
   ];
   const installNotes: Record<string, I18nKey> = {
-    linux: "ingestion.setupCard.redfishLinuxInstallNote",
-    docker: "ingestion.setupCard.redfishDockerInstallNote",
-    kubernetes: "ingestion.setupCard.redfishK8sInstallNote",
+    linux: "deviceSources.redfishLinuxInstallNote",
+    docker: "deviceSources.redfishDockerInstallNote",
+    kubernetes: "deviceSources.redfishK8sInstallNote",
   };
   const installCode: Record<string, string> = {
     linux: LINUX_INSTALL,
@@ -204,7 +206,7 @@ export default function redfishCard(subs: CardSubstitutions, t: TranslateFn): Ri
       .replace(/^/gm, "  ")}\nfi`;
   const requireDevices: RichCardStepVariant["requireOneOf"] = {
     ids: ["devices"],
-    messageKey: "ingestion.setupCard.redfishDevicesRequired",
+    messageKey: "deviceSources.redfishDevicesRequired",
   };
   // Platform first, so the manual run step shares the "platform" selection.
   const installVariants: RichCardStepVariantGroup[] = platforms.map((p) => {
@@ -214,7 +216,7 @@ export default function redfishCard(subs: CardSubstitutions, t: TranslateFn): Ri
       variants: [
         {
           id: `${p.id}-verified`,
-          labelKey: "ingestion.setupCard.redfishVerifiedVariant",
+          labelKey: "deviceSources.redfishVerifiedVariant",
           code: codeFor(installCode[p.id]),
           inputs: INPUTS,
           requireOneOf: requireDevices,
@@ -222,17 +224,17 @@ export default function redfishCard(subs: CardSubstitutions, t: TranslateFn): Ri
         },
         {
           id: `${p.id}-selfsigned`,
-          labelKey: "ingestion.setupCard.redfishSelfSignedVariant",
+          labelKey: "deviceSources.redfishSelfSignedVariant",
           code: codeFor(installCode[p.id].replace("{flags}", " --insecure-skip-verify{flags}")),
           inputs: INPUTS,
           requireOneOf: requireDevices,
-          note: raw(`${note} ${t("ingestion.setupCard.redfishSelfSignedNote")}`),
+          note: raw(`${note} ${t("deviceSources.redfishSelfSignedNote")}`),
         },
         {
           id: `${p.id}-file`,
-          labelKey: "ingestion.setupCard.redfishDevicesFileVariant",
+          labelKey: "deviceSources.redfishDevicesFileVariant",
           code: codeFor(fileCode(p.id)),
-          note: t("ingestion.setupCard.redfishDevicesFileNote"),
+          note: t("deviceSources.redfishDevicesFileNote"),
         },
       ],
     };
@@ -245,50 +247,50 @@ export default function redfishCard(subs: CardSubstitutions, t: TranslateFn): Ri
   const runVariants: RichCardStepVariant[] = platforms.map((p) => ({
     ...p,
     code: { lang: "bash", raw: runCode[p.id] },
-    note: p.id === "linux" ? t("ingestion.setupCard.redfishRunLinuxNote") : undefined,
+    note: p.id === "linux" ? t("deviceSources.redfishRunLinuxNote") : undefined,
   }));
 
   return {
     provider: {
       id: "redfish",
       name: raw("Redfish"),
-      tagline: t("ingestion.setupCard.redfishTagline"),
+      tagline: t("deviceSources.redfishTagline"),
       logo: getImageURL("images/ingestion/redfish.svg"),
       tone: "#b4530f",
-      runtime: t("ingestion.setupCard.redfishRuntime"),
+      runtime: t("deviceSources.redfishRuntime"),
       setupTime: t("ingestion.setupCard.setupTime5Min"),
-      metaBadges: [t("common.metrics"), t("ingestion.setupCard.redfishDashboardBadge")],
+      metaBadges: [t("common.metrics"), t("deviceSources.redfishDashboardBadge")],
     },
     setupModes: DB_SETUP_MODES,
     steps: [
       {
         id: "install",
         mode: "auto",
-        titleKey: "ingestion.setupCard.redfishInstallTitle",
-        descriptionKey: "ingestion.setupCard.redfishInstallDesc",
+        titleKey: "deviceSources.redfishInstallTitle",
+        descriptionKey: "deviceSources.redfishInstallDesc",
         chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
         required: true,
         completeOn: "copy",
         variantGroup: "platform",
         variants: installVariants,
-        note: t("ingestion.setupCard.redfishManualHint"),
+        note: t("deviceSources.redfishManualHint"),
       },
       {
         id: "configure",
         mode: "manual",
-        titleKey: "ingestion.setupCard.redfishConfigTitle",
-        descriptionKey: "ingestion.setupCard.redfishConfigDesc",
+        titleKey: "deviceSources.redfishConfigTitle",
+        descriptionKey: "deviceSources.redfishConfigDesc",
         chip: { kind: "editor", labelKey: "ingestion.setupCard.chipEditor" },
         required: true,
         completeOn: "copy",
         code: codeFor(MANUAL_CONFIG, "toml", "redfish-telegraf.conf"),
-        note: t("ingestion.setupCard.redfishConfigNote"),
+        note: t("deviceSources.redfishConfigNote"),
       },
       {
         id: "run",
         mode: "manual",
-        titleKey: "ingestion.setupCard.redfishRunTitle",
-        descriptionKey: "ingestion.setupCard.redfishRunDesc",
+        titleKey: "deviceSources.redfishRunTitle",
+        descriptionKey: "deviceSources.redfishRunDesc",
         chip: { kind: "run", labelKey: "ingestion.setupCard.chipRun" },
         required: true,
         completeOn: "copy",
@@ -298,20 +300,20 @@ export default function redfishCard(subs: CardSubstitutions, t: TranslateFn): Ri
       {
         id: "verify",
         titleKey: "ingestion.setupCard.verifyDataTitle",
-        descriptionKey: "ingestion.setupCard.redfishVerifyDesc",
+        descriptionKey: "deviceSources.redfishVerifyDesc",
         chip: { kind: "traces", labelKey: "ingestion.setupCard.chipMetrics" },
         completeOn: "detect",
         detectionAnchor: true,
         pills: [
-          t("ingestion.setupCard.pillRedfishTemperatures"),
-          t("ingestion.setupCard.pillRedfishFans"),
-          t("ingestion.setupCard.pillRedfishPower"),
-          t("ingestion.setupCard.pillRedfishHealth"),
+          t("deviceSources.pillRedfishTemperatures"),
+          t("deviceSources.pillRedfishFans"),
+          t("deviceSources.pillRedfishPower"),
+          t("deviceSources.pillRedfishHealth"),
         ],
-        note: t("ingestion.setupCard.redfishVerifyNote"),
+        note: t("deviceSources.redfishVerifyNote"),
         action: {
           id: "open-setup-dashboard",
-          label: t("ingestion.setupCard.redfishOpenDashboard"),
+          label: t("deviceSources.redfishOpenDashboard"),
           icon: "dashboard",
           showOnDetect: true,
         },
@@ -325,8 +327,8 @@ export default function redfishCard(subs: CardSubstitutions, t: TranslateFn): Ri
       filter: "",
     },
     extras: {
-      fixTitle: t("ingestion.setupCard.redfishFixTitle"),
-      fixBody: t("ingestion.setupCard.redfishFixBody"),
+      fixTitle: t("deviceSources.redfishFixTitle"),
+      fixBody: t("deviceSources.redfishFixBody"),
       fixLang: "bash",
       fixSnippet: `# Linux (installed by the script)
 sudo systemctl status openobserve-redfish
@@ -339,24 +341,24 @@ docker logs --tail 50 openobserve-redfish
 kubectl -n openobserve-redfish logs deploy/openobserve-redfish --tail=50`,
       troubleshooting: [
         {
-          q: t("ingestion.setupCard.redfishTroubleAuthQ"),
-          a: t("ingestion.setupCard.redfishTroubleAuthA"),
+          q: t("deviceSources.redfishTroubleAuthQ"),
+          a: t("deviceSources.redfishTroubleAuthA"),
         },
         {
-          q: t("ingestion.setupCard.redfishTroubleSystemQ"),
-          a: t("ingestion.setupCard.redfishTroubleSystemA"),
+          q: t("deviceSources.redfishTroubleSystemQ"),
+          a: t("deviceSources.redfishTroubleSystemA"),
         },
         {
-          q: t("ingestion.setupCard.redfishTroubleCertQ"),
-          a: t("ingestion.setupCard.redfishTroubleCertA"),
+          q: t("deviceSources.redfishTroubleCertQ"),
+          a: t("deviceSources.redfishTroubleCertA"),
         },
         {
-          q: t("ingestion.setupCard.redfishTroubleTimeoutQ"),
-          a: t("ingestion.setupCard.redfishTroubleTimeoutA"),
+          q: t("deviceSources.redfishTroubleTimeoutQ"),
+          a: t("deviceSources.redfishTroubleTimeoutA"),
         },
       ],
       uninstall: {
-        labelKey: "ingestion.setupCard.redfishUninstallLabel",
+        labelKey: "deviceSources.redfishUninstallLabel",
         code: { lang: "bash", raw: UNINSTALL },
       },
     },
