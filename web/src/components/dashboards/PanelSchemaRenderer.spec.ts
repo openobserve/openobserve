@@ -2610,6 +2610,49 @@ describe("PanelSchemaRenderer", () => {
       expect(wrapper.vm.contextMenuData.panelQueryIndex).toBeUndefined();
     });
 
+    // Conversion runs when the loader's rows change, so the rows arrive after mount.
+    const loadRowsAfterMount = (metadataQueries: Record<string, unknown>[]) => {
+      const data = ref<any[]>([]);
+      vi.mocked(usePanelDataLoader).mockReturnValueOnce({
+        data,
+        loading: ref(false),
+        errorDetail: ref({ message: "", code: "" }),
+        metadata: ref({ queries: metadataQueries }),
+        resultMetaData: ref([]),
+        annotations: ref([]),
+        lastTriggeredAt: ref(null),
+        isCachedDataDifferWithCurrentTimeRange: ref(false),
+        searchRequestTraceIds: ref([]),
+        loadingProgressPercentage: ref(0),
+        isPartialData: ref(false),
+      } as unknown as ReturnType<typeof usePanelDataLoader>);
+      return data;
+    };
+
+    it("names the drawn query's own result in a box plot notice past a hidden query", async () => {
+      const rows = [{ x_axis_1: "a", y_axis_1: 2 }];
+      const data = loadRowsAfterMount([{ panelQueryIndex: 0 }, { panelQueryIndex: 1 }]);
+      vi.mocked(convertPanelData).mockResolvedValueOnce({
+        chartType: "boxplot",
+        options: { series: [] },
+        extras: { boxplotNotice: { rawRows: 1, resultIndex: 0 } },
+      } as any);
+      const query = { ...defaultProps.panelSchema.queries[0], customQuery: true };
+      wrapper = createWrapper({
+        panelSchema: {
+          ...defaultProps.panelSchema,
+          type: "boxplot",
+          queries: [{ ...query, config: { hide: true } }, query],
+        },
+      });
+      await flushPromises();
+      data.value = [rows, rows];
+      await flushPromises();
+      expect(wrapper.emitted("boxplot-notice-update")?.at(-1)).toEqual([
+        { rawRows: 1, resultIndex: 1 },
+      ]);
+    });
+
     it("maps a SQL series past a hidden query to its own panel query", () => {
       mockLoadedData(
         [[], [], []],
