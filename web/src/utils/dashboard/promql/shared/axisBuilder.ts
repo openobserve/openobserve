@@ -16,7 +16,7 @@
 import { formatUnitValue, getUnitValue } from "../../convertDataIntoUnitValue";
 import { formatAxisTickValue } from "../../axisTickFormat";
 import { getGridLineStyle } from "../../colorPalette";
-import { chartAxisTextColor, chartColor } from "@/utils/chartTheme";
+import { chartAxisTextColor, chartColor, hiddenAxisPointerLabel } from "@/utils/chartTheme";
 import { escapeHtml } from "@/utils/html";
 import { absValue, createSeriesOverrideLookup } from "../../seriesOverrides";
 import { sortTooltipParams } from "../../tooltipSort";
@@ -243,6 +243,7 @@ export function buildCategoryXAxis(categories: string[], panelSchema: any, store
   return {
     type: "category",
     data: categories,
+    axisPointer: hiddenAxisPointerLabel(),
     axisLabel: {
       show: config.axis_label !== false,
       color: chartAxisTextColor(),
@@ -279,6 +280,7 @@ export function buildCategoryYAxis(categories: string[], panelSchema: any, store
     data: categories,
     // ECharts draws the first category at the bottom; the SQL horizontal charts invert too.
     inverse: true,
+    axisPointer: hiddenAxisPointerLabel(),
     axisLabel: {
       show: config.axis_label !== false,
       color: chartAxisTextColor(),

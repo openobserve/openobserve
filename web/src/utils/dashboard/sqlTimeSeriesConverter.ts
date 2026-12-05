@@ -270,18 +270,14 @@ export const applyAutoSQLTimeSeries = (
           backgroundColor: chartColor("--color-chart-crosshair-bg"),
           formatter: function (params: any) {
             try {
-              if (params?.axisDimension == "y")
-                return formatUnitValue(
-                  getUnitValue(
-                    params?.value,
-                    panelSchema.config?.unit,
-                    panelSchema.config?.unit_custom,
-                    panelSchema.config?.decimals,
-                  ),
-                );
-              return Number.isInteger(params?.value)
-                ? formatDate(new Date(params?.value))
-                : params?.value;
+              return formatUnitValue(
+                getUnitValue(
+                  params?.value,
+                  panelSchema.config?.unit,
+                  panelSchema.config?.unit_custom,
+                  panelSchema.config?.decimals,
+                ),
+              );
             } catch (error) {
               return params?.value ?? "";
             }
@@ -504,16 +500,14 @@ export const applyCustomSQLTimeSeries = (
           backgroundColor: chartColor("--color-chart-crosshair-bg"),
           formatter: function (params: any) {
             try {
-              if (params?.axisDimension == "y")
-                return formatUnitValue(
-                  getUnitValue(
-                    params?.value,
-                    panelSchema.config?.unit,
-                    panelSchema.config?.unit_custom,
-                    panelSchema.config?.decimals,
-                  ),
-                );
-              return formatDate(new Date(params?.value))?.toString() ?? "";
+              return formatUnitValue(
+                getUnitValue(
+                  params?.value,
+                  panelSchema.config?.unit,
+                  panelSchema.config?.unit_custom,
+                  panelSchema.config?.decimals,
+                ),
+              );
             } catch (error) {
               return params?.value ?? "";
             }

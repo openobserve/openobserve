@@ -256,3 +256,6 @@ export const dataZoomBrushStyle = () => ({
   borderWidth: 0,
   color: CHART_SELECTION_FILL,
 });
+
+// For a time or category axis: the tooltip header already names the hovered x, and a pointer label would cover the ticks.
+export const hiddenAxisPointerLabel = () => ({ label: { show: false } });
