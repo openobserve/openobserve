@@ -3435,18 +3435,14 @@ pub async fn execute_anomaly_query(
     let value_column = metadata.and_then(|m| m.value_column);
     let trace_id = config::ider::generate_trace_id();
     let mut req = anomaly_search_request(query_sql, start_time, end_time, size);
-    let streams = config::meta::sql::resolve_stream_names(query_sql)
-        .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] invalid SQL: {e}"))?;
     let resp = search_service::streaming::collect::search_partition_mode(
         &trace_id,
         org_id,
         "",
         &mut req,
         StreamType::from(stream_type),
-        streams,
         None,
         String::new(),
-        tracing::Span::current(),
         false,
     )
     .await

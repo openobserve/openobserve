@@ -63,24 +63,17 @@ impl Search for Searcher {
         // a job's leader runs here, so partition planning and the aggregation cache stay local
         let ret = if request.search_type == Some(search::SearchEventType::SearchJob) {
             let job_size = request.query.size;
-            let res = match config::meta::sql::resolve_stream_names(&request.query.sql) {
-                Ok(streams) => {
-                    SearchService::streaming::collect::search_partition_mode(
-                        &req.trace_id,
-                        &req.org_id,
-                        req.user_id.as_deref().unwrap_or_default(),
-                        &mut request,
-                        stream_type,
-                        streams,
-                        None,
-                        String::new(),
-                        tracing::Span::current(),
-                        false,
-                    )
-                    .await
-                }
-                Err(e) => Err(infra::errors::Error::Message(e.to_string())),
-            };
+            let res = SearchService::streaming::collect::search_partition_mode(
+                &req.trace_id,
+                &req.org_id,
+                req.user_id.as_deref().unwrap_or_default(),
+                &mut request,
+                stream_type,
+                None,
+                String::new(),
+                false,
+            )
+            .await;
             // a larger SQL LIMIT wins inside the pipeline; cut before the rows cross gRPC
             res.map(|mut res| {
                 truncate_job_rows(&mut res, job_size);

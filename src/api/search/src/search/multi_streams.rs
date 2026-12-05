@@ -57,8 +57,7 @@ use crate::{
     common::{
         meta::{self, http::HttpResponse as MetaHttpResponse},
         utils::http::{
-            get_clear_cache_from_request, get_dashboard_info_from_request,
-            get_fallback_order_by_col_from_request, get_or_create_trace_id,
+            get_clear_cache_from_request, get_dashboard_info_from_request, get_or_create_trace_id,
             get_search_event_context_from_request, get_search_type_from_request,
         },
     },
@@ -1133,42 +1132,34 @@ pub async fn search_multi_stream(
             return refusal.response;
         }
     };
-    let dashboard_info = get_dashboard_info_from_request(&ctx.url_query);
-    let fallback_order_by_col = get_fallback_order_by_col_from_request(&ctx.url_query);
 
     // Create a channel for streaming results
     let (tx, rx) = mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
 
-    #[cfg(feature = "enterprise")]
-    let audit_ctx = Some(audit_ctx);
-    #[cfg(not(feature = "enterprise"))]
-    let audit_ctx = None;
-    let SearchCtx {
-        org_id,
-        user_id,
-        trace_id,
-        stream_type,
-        ..
-    } = ctx;
-
+    let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
     // When needs_post_vrl is false, query_fn is already set on each request and
     // top_level_query_fn is unused.
-    tokio::spawn(process_search_stream_request_multi(
-        trace_id.clone(),
-        org_id.clone(),
-        user_id,
+    let search = process_search_stream_request_multi(
+        ctx.trace_id.clone(),
+        ctx.org_id.clone(),
+        ctx.user_id.clone(),
         queries,
-        stream_type,
-        http_span,
+        ctx.stream_type,
         tx,
-        fallback_order_by_col,
-        audit_ctx,
-        dashboard_info,
         search_type,
         search_event_context,
         needs_post_vrl,
         top_level_query_fn,
-    ));
+    )
+    .instrument(http_span);
+    // Only a run that reached every query's end is audited, as a success.
+    tokio::spawn(async move {
+        let _completed = search.await;
+        #[cfg(feature = "enterprise")]
+        if _completed {
+            ctx.audit_outcome(Ok(()), &audit_ctx).await;
+        }
+    });
 
     // Cancel the running queries if the client disconnects before the search
     // produces a terminal event (e.g. the browser tab is closed). Cancellation

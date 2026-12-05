@@ -256,12 +256,11 @@ pub async fn search(
             user_id,
             &mut req,
             stream_type,
-            stream_names.clone(),
             get_fallback_order_by_col_from_request(url_query),
             range_error,
-            http_span,
             is_multi_stream_search,
         )
+        .instrument(http_span)
         .await
     } else {
         SearchService::cache::search(

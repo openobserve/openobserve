@@ -612,19 +612,14 @@ async fn search_streamed(
     timeout: Duration,
 ) -> Result<SearchPage, InfraError> {
     let mut req = engine_request(sql, range, (0, size), timeout);
-    let streams = config::meta::sql::resolve_stream_names(sql).map_err(|e| {
-        InfraError::ErrorCode(infra::errors::ErrorCodes::SearchSQLNotValid(e.to_string()))
-    })?;
     let resp = search_service::streaming::collect::search_partition_mode(
         trace_id,
         org,
         "",
         &mut req,
         stream_type,
-        streams,
         None,
         String::new(),
-        tracing::Span::current(),
         false,
     )
     .await?;

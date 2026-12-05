@@ -1182,14 +1182,6 @@ impl SearchEventType {
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub struct ValuesEventContext {
-    pub field: String,
-    pub top_k: Option<i64>,
-    pub no_count: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
 pub struct SearchEventContext {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub alert_key: Option<String>,
@@ -3009,18 +3001,6 @@ mod tests {
     }
 
     #[test]
-    fn test_values_event_context() {
-        let ctx = ValuesEventContext {
-            field: "test_field".to_string(),
-            top_k: Some(10),
-            no_count: true,
-        };
-        assert_eq!(ctx.top_k, Some(10));
-        assert!(ctx.no_count);
-        assert_eq!(ctx.field, "test_field");
-    }
-
-    #[test]
     fn test_values_request() {
         let request = ValuesRequest {
             keyword: "test_keyword".to_string(),
@@ -3423,15 +3403,6 @@ mod tests {
                 "panel_id": "p1"
             })
         );
-    }
-
-    #[test]
-    fn test_values_event_context_serde_defaults() {
-        let json = r#"{"field":"myfield","no_count":false}"#;
-        let ctx: ValuesEventContext = serde_json::from_str(json).unwrap();
-        assert_eq!(ctx.field, "myfield");
-        assert!(ctx.top_k.is_none());
-        assert!(!ctx.no_count);
     }
 
     #[test]

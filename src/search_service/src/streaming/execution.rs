@@ -32,11 +32,7 @@ use log;
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
-use super::{
-    StreamCtx,
-    sorting::order_search_results,
-    utils::{calculate_progress_percentage, get_top_k_values},
-};
+use super::{StreamCtx, sorting::order_search_results, utils::calculate_progress_percentage};
 use crate as SearchService;
 
 /// Size and range accounting shared by every window one streaming page searches.
@@ -213,7 +209,6 @@ pub(crate) async fn search_window(
             accumulated_results.push(SearchResultType::Search(search_res.clone()));
         }
 
-        let mut search_res = values_top_k(ctx, &req, search_res, idx).await?;
         ctx.apply_result_array_vrl(&mut search_res, &trace_id);
         let (order_by, order_by_metadata) =
             (search_res.order_by, search_res.order_by_metadata.clone());
@@ -433,43 +428,6 @@ async fn send_partial_search_resp(
     Ok(())
 }
 
-/// Reshapes a `_values` partition's GROUP BY rows into its top values; other searches pass through.
-async fn values_top_k(
-    ctx: &StreamCtx,
-    req: &config::meta::search::Request,
-    mut res: Response,
-    idx: usize,
-) -> Result<Response, infra::errors::Error> {
-    let Some(values_ctx) = ctx
-        .values_ctx
-        .as_ref()
-        .filter(|_| req.search_type == Some(SearchEventType::Values))
-    else {
-        return Ok(res);
-    };
-    let span = tracing::info_span!(
-        "src::service::search::stream_execution::get_top_k_values",
-        org_id = %ctx.org_id,
-    );
-    let instant = Instant::now();
-    let field = values_ctx.field.clone();
-    let top_k = values_ctx.top_k.unwrap_or(10);
-    let no_count = values_ctx.no_count;
-    let hits = std::mem::take(&mut res.hits);
-    let (top_k_values, hit_count) =
-        tokio::task::spawn_blocking(move || get_top_k_values(&hits, &field, top_k, no_count))
-            .instrument(span)
-            .await
-            .unwrap()?;
-    res.total = hit_count as usize;
-    res.hits = top_k_values;
-    log::debug!(
-        "Top k values for partition {idx} took {:?}",
-        instant.elapsed()
-    );
-    Ok(res)
-}
-
 #[cfg(test)]
 mod tests {
     use config::meta::sql::OrderBy;
@@ -509,7 +467,6 @@ mod tests {
             stream_type: StreamType::Logs,
             all_streams: "test-stream".to_string(),
             sender,
-            values_ctx: None,
             fallback_order_by_col: None,
             result_array_vrl: None,
             is_histogram_eligible: None,

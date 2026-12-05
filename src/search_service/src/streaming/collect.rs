@@ -13,37 +13,23 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Run the partitioned streaming search pipeline and collect its event stream
-//! into one `Response` (agent `mode: partition`). Same executor as the SSE endpoint —
-//! per-partition early termination and streaming-aggs caching included — only
-//! the transport differs: events are folded here instead of pushed to a
-//! client. Dropping the collecting future aborts the pipeline, so a cancelled
-//! request does not keep scanning its current partition.
+//! Agent `mode: partition`: the SSE endpoint's streaming search entry, folded into one `Response`.
+//! The entry runs inside the caller's future, so dropping that future stops the search.
 
 use config::meta::{
     search::{CAPPED_RESULTS_MSG, Request, Response, SearchEventType, StreamResponses},
-    sql::OrderBy,
     stream::StreamType,
 };
 use tokio::sync::mpsc;
 
-use super::process_search_stream_request;
+use super::{StreamSearchInput, process_search_stream_request};
 
-/// Channel depth: the pipeline produces one `SearchResponse` + one `Progress`
+/// Channel depth: the entry produces one `SearchResponse` + one `Progress`
 /// event per partition; the consumer only folds, so a small buffer suffices.
 const EVENT_CHANNEL_SIZE: usize = 100;
 
-/// Aborts the pipeline task when the collecting future is dropped mid-run.
-struct AbortOnDrop(tokio::task::AbortHandle);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
 /// Entry point for `agent_options.mode = partition`: run the partitioned
-/// streaming pipeline and return the folded single response.
+/// streaming search and return the folded single response.
 #[allow(clippy::too_many_arguments)]
 pub async fn search_partition_mode(
     trace_id: &str,
@@ -51,10 +37,8 @@ pub async fn search_partition_mode(
     user_id: &str,
     req: &mut Request,
     stream_type: StreamType,
-    stream_names: Vec<String>,
     fallback_order_by_col: Option<String>,
     range_error: String,
-    http_span: tracing::Span,
     is_multi_stream_search: bool,
 ) -> Result<Response, infra::errors::Error> {
     // the partition loop requires a populated search_type
@@ -78,19 +62,44 @@ pub async fn search_partition_mode(
     let default_limit = config::get_config().limit.query_default_limit;
     let row_cap = apply_partition_limit(&mut stream_req.query.size, sql.limit, default_limit);
 
-    let mut res = search_stream_collect(
-        org_id,
-        user_id,
-        trace_id,
-        stream_req,
+    let input = StreamSearchInput {
+        trace_id: trace_id.to_string(),
+        org_id: org_id.to_string(),
+        user_id: user_id.to_string(),
         stream_type,
-        stream_names,
+        req: stream_req,
         req_order_by,
         fallback_order_by_col,
-        http_span,
         is_multi_stream_search,
-    )
-    .await?;
+        // A background job keeps its whole window; the _search handler already clamped its own.
+        skip_max_query_range: true,
+    };
+    let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
+    let fold = async move {
+        let mut merged: Option<Response> = None;
+        while let Some(event) = rx.recv().await {
+            match event {
+                Ok(StreamResponses::SearchResponse {
+                    results,
+                    streaming_aggs,
+                    ..
+                }) => fold_page(&mut merged, results, streaming_aggs),
+                Ok(StreamResponses::Done) => break,
+                Ok(StreamResponses::Cancelled) => {
+                    if let Some(res) = merged.as_mut() {
+                        res.is_partial = true;
+                    }
+                    break;
+                }
+                // Progress and the chunked/promql/pattern events this entry never sends.
+                Ok(_) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(merged.unwrap_or_default())
+    };
+    let (_, folded) = futures::join!(process_search_stream_request(input, tx), fold);
+    let mut res = folded?;
 
     if let Some(cap) = row_cap {
         apply_row_cap(&mut res, cap);
@@ -106,69 +115,6 @@ pub async fn search_partition_mode(
         }
     }
     Ok(res)
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn search_stream_collect(
-    org_id: &str,
-    user_id: &str,
-    trace_id: &str,
-    req: Request,
-    stream_type: StreamType,
-    stream_names: Vec<String>,
-    req_order_by: OrderBy,
-    fallback_order_by_col: Option<String>,
-    search_span: tracing::Span,
-    is_multi_stream_search: bool,
-) -> Result<Response, infra::errors::Error> {
-    let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
-
-    let pipeline = tokio::spawn(process_search_stream_request(
-        trace_id.to_string(),
-        org_id.to_string(),
-        user_id.to_string(),
-        req,
-        stream_type,
-        stream_names,
-        req_order_by,
-        search_span,
-        tx,
-        None, // values_ctx: only used by the _values endpoint
-        fallback_order_by_col,
-        None, // audit_ctx: the collecting caller audits at its own layer
-        is_multi_stream_search,
-        // A background job keeps its whole window; the _search handler already clamped its own.
-        true, // skip_max_query_range
-    ));
-    // the pipeline otherwise finds a dropped caller only when its current partition returns
-    let _abort = AbortOnDrop(pipeline.abort_handle());
-
-    let mut merged: Option<Response> = None;
-    while let Some(event) = rx.recv().await {
-        match event {
-            Ok(StreamResponses::SearchResponse {
-                results,
-                streaming_aggs,
-                ..
-            }) => {
-                fold_page(&mut merged, results, streaming_aggs);
-            }
-            Ok(StreamResponses::Progress { .. }) => {}
-            Ok(StreamResponses::Done) => break,
-            Ok(StreamResponses::Cancelled) => {
-                if let Some(res) = merged.as_mut() {
-                    res.is_partial = true;
-                }
-                break;
-            }
-            // Other variants (chunked/promql/pattern events) are never
-            // produced by this pipeline configuration.
-            Ok(_) => {}
-            Err(e) => return Err(e),
-        }
-    }
-
-    Ok(merged.unwrap_or_default())
 }
 
 // Fetch one extra row under the default limit so truncation matches `_search`'s partial marker.
@@ -357,13 +303,5 @@ mod tests {
         assert_eq!(capped.size, 2);
         assert!(capped.is_partial);
         assert_eq!(capped.function_error, vec![CAPPED_RESULTS_MSG]);
-    }
-
-    #[tokio::test]
-    async fn dropping_the_collector_aborts_the_pipeline() {
-        let pipeline = tokio::spawn(std::future::pending::<()>());
-        let guard = AbortOnDrop(pipeline.abort_handle());
-        drop(guard);
-        assert!(pipeline.await.unwrap_err().is_cancelled());
     }
 }

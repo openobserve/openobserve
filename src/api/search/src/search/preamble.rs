@@ -119,6 +119,31 @@ impl SearchCtx {
         .await;
         refusal.response
     }
+
+    /// Audits a streaming search that ran: 200, or the failed run's status and message.
+    #[cfg(feature = "enterprise")]
+    pub(crate) async fn audit_outcome(
+        &self,
+        outcome: Result<(), (u16, String)>,
+        audit: &AuditContext,
+    ) {
+        let (code, error_msg) = match outcome {
+            Ok(()) => (200, None),
+            Err((code, message)) => (code, Some(message)),
+        };
+        audit::report_http(
+            self.user_id.clone(),
+            self.org_id.clone(),
+            self.trace_id.clone(),
+            code,
+            error_msg,
+            audit.method.clone(),
+            audit.path.clone(),
+            audit.query_params.clone(),
+            audit.body.clone(),
+        )
+        .await;
+    }
 }
 
 /// A refused search request: the response to send and the reason its audit record keeps.

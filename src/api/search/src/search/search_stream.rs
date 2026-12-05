@@ -22,11 +22,11 @@ use axum::{
 use config::{
     get_config,
     meta::{
-        search::{Request, SearchEventType, StreamResponses, ValuesEventContext, ValuesRequest},
+        search::{Request, SearchEventType, StreamResponses, ValuesRequest},
         sql::OrderBy,
         stream::StreamType,
     },
-    utils::json,
+    utils::json::{self, Value, get_string_value},
 };
 use futures::stream::StreamExt;
 use hashbrown::HashMap;
@@ -34,8 +34,9 @@ use log;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search::utils::is_permissable_function_error;
-use search_service::streaming::process_search_stream_request;
+use search_service::streaming::{StreamSearchInput, process_search_stream_request};
 use tokio::sync::mpsc;
+use tracing::Instrument;
 
 #[cfg(feature = "enterprise")]
 use crate::search::utils::StreamPermissionResourceType;
@@ -55,6 +56,7 @@ use crate::{
 /// A `_search_stream` request that passed parsing and authorization, ready to run.
 struct StreamSearch {
     req: Request,
+    #[cfg(feature = "enterprise")]
     stream_names: Vec<String>,
     is_ui_histogram: bool,
     is_multi_stream_search: bool,
@@ -131,12 +133,12 @@ pub async fn search_http2_stream(
     .await;
     let StreamSearch {
         req,
-        stream_names,
         is_ui_histogram,
         is_multi_stream_search,
         req_order_by,
         converted_histogram_query,
         histogram_breakdown_field,
+        ..
     } = match prepared {
         Ok(v) => v,
         Err(refusal) => {
@@ -151,35 +153,26 @@ pub async fn search_http2_stream(
     // Create a channel for streaming results
     let (tx, rx) = mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
 
-    #[cfg(feature = "enterprise")]
-    let audit_ctx = Some(audit_ctx);
-    #[cfg(not(feature = "enterprise"))]
-    let audit_ctx = None;
     let search_type = req.search_type;
-    let SearchCtx {
-        org_id,
-        user_id,
-        trace_id,
-        stream_type,
-        ..
-    } = ctx;
-    // Spawn the search task in a separate task
-    tokio::spawn(process_search_stream_request(
-        trace_id.clone(),
-        org_id.clone(),
-        user_id,
+    let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
+    let input = StreamSearchInput {
+        trace_id: ctx.trace_id.clone(),
+        org_id: ctx.org_id.clone(),
+        user_id: ctx.user_id.clone(),
+        stream_type: ctx.stream_type,
         req,
-        stream_type,
-        stream_names,
         req_order_by,
-        http_span,
-        tx,
-        None,
         fallback_order_by_col,
-        audit_ctx,
         is_multi_stream_search,
-        false,
-    ));
+        skip_max_query_range: false,
+    };
+    let search = process_search_stream_request(input, tx).instrument(http_span);
+    // Audits after the run, also when the client left before it ended.
+    tokio::spawn(async move {
+        let _outcome = search.await;
+        #[cfg(feature = "enterprise")]
+        ctx.audit_outcome(_outcome, &audit_ctx).await;
+    });
 
     // Cancel the running query if the client disconnects before the search
     // produces a terminal event (e.g. the browser tab is closed).
@@ -278,49 +271,38 @@ pub async fn values_http2_stream(
     };
     #[cfg(feature = "enterprise")]
     let audit_ctx = ctx.audit_context("_values_stream", &body);
-    let (req, stream_names, values_event_context) =
-        match prepare_values_stream(&mut ctx, &body).await {
-            Ok(v) => v,
-            Err(refusal) => {
-                #[cfg(feature = "enterprise")]
-                return ctx.audit_refusal(refusal, &audit_ctx).await;
-                #[cfg(not(feature = "enterprise"))]
-                return refusal.response;
-            }
-        };
+    let (req, field) = match prepare_values_stream(&mut ctx, &body).await {
+        Ok(v) => v,
+        Err(refusal) => {
+            #[cfg(feature = "enterprise")]
+            return ctx.audit_refusal(refusal, &audit_ctx).await;
+            #[cfg(not(feature = "enterprise"))]
+            return refusal.response;
+        }
+    };
 
     // Create a channel for streaming results
     let (tx, rx) = mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
 
-    #[cfg(feature = "enterprise")]
-    let audit_ctx = Some(audit_ctx);
-    #[cfg(not(feature = "enterprise"))]
-    let audit_ctx = None;
-    let SearchCtx {
-        org_id,
-        user_id,
-        trace_id,
-        stream_type,
-        ..
-    } = ctx;
-
-    // Spawn the search task to process the request
-    tokio::spawn(process_search_stream_request(
-        trace_id.clone(),
-        org_id.clone(),
-        user_id,
+    let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
+    let input = StreamSearchInput {
+        trace_id: ctx.trace_id.clone(),
+        org_id: ctx.org_id.clone(),
+        user_id: ctx.user_id.clone(),
+        stream_type: ctx.stream_type,
         req,
-        stream_type,
-        stream_names,
-        OrderBy::default(),
-        http_span,
-        tx,
-        Some(values_event_context),
-        None,
-        audit_ctx,
-        false,
-        false,
-    ));
+        req_order_by: OrderBy::default(),
+        fallback_order_by_col: None,
+        is_multi_stream_search: false,
+        skip_max_query_range: false,
+    };
+    let search = process_search_stream_request(input, tx).instrument(http_span);
+    // Audits after the run, also when the client left before it ended.
+    tokio::spawn(async move {
+        let _outcome = search.await;
+        #[cfg(feature = "enterprise")]
+        ctx.audit_outcome(_outcome, &audit_ctx).await;
+    });
 
     // Cancel the running query if the client disconnects before the search
     // produces a terminal event (e.g. the browser tab is closed).
@@ -329,9 +311,13 @@ pub async fn values_http2_stream(
     // Return streaming response
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |result| {
         let chunks_iter = match result {
-            Ok(v) => {
-                if matches!(v, StreamResponses::Done) {
-                    guard.mark_finished();
+            Ok(mut v) => {
+                match &mut v {
+                    StreamResponses::Done => guard.mark_finished(),
+                    StreamResponses::SearchResponse { results, .. } => {
+                        reshape_values_page(results, &field)
+                    }
+                    _ => {}
                 }
                 v.to_chunks()
             }
@@ -429,6 +415,7 @@ async fn prepare_stream_search(ctx: &SearchCtx, body: &[u8]) -> Result<StreamSea
     }
     Ok(StreamSearch {
         req,
+        #[cfg(feature = "enterprise")]
         stream_names,
         is_ui_histogram,
         is_multi_stream_search,
@@ -438,11 +425,11 @@ async fn prepare_stream_search(ctx: &SearchCtx, body: &[u8]) -> Result<StreamSea
     })
 }
 
-/// Parses a `_values_stream` body into its first field's search and authorizes it.
+/// Parses a `_values_stream` body into its first field's search and name; authorizes it.
 async fn prepare_values_stream(
     ctx: &mut SearchCtx,
     body: &[u8],
-) -> Result<(Request, Vec<String>, ValuesEventContext), Refusal> {
+) -> Result<(Request, String), Refusal> {
     let mut values_req: ValuesRequest =
         json::from_slice(body).map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
     if let Some(refusal) = super::protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
@@ -472,8 +459,6 @@ async fn prepare_values_stream(
     let Some((req, _, field)) = reqs.into_iter().next() else {
         return Err(Refusal::bad_request("No valid fields to process"));
     };
-    let stream_names = vec![values_req.stream_name.clone()];
-
     // The generated SQL embeds the caller's WHERE, so a subquery can name the digest too.
     if let Some(refusal) =
         crate::search::digest_query_refusal(&req.query.sql, ctx.stream_type, &ctx.trace_id)
@@ -487,15 +472,32 @@ async fn prepare_values_stream(
         &req.query.sql,
         values_req.vrl_fn.as_deref().as_slice(),
         req.clear_cache,
-        &stream_names,
+        std::slice::from_ref(&values_req.stream_name),
     )
     .await?;
-    let values_event_context = ValuesEventContext {
-        field,
-        top_k: values_req.size,
-        no_count: values_req.no_count,
-    };
-    Ok((req, stream_names, values_event_context))
+    Ok((req, field))
+}
+
+/// Reshapes a `_values` page's GROUP BY rows into the `[{field, values}]` hit clients read.
+fn reshape_values_page(res: &mut config::meta::search::Response, field: &str) {
+    // The range-clamp notice follows the data and has no rows; reshaped, it would clear the values.
+    if res.is_partial && res.hits.is_empty() {
+        return;
+    }
+    let values = res
+        .hits
+        .iter()
+        .map(|hit| {
+            let key = hit.get("zo_sql_key").map(get_string_value);
+            let num = hit.get("zo_sql_num").and_then(Value::as_i64);
+            json::json!({
+                "zo_sql_key": key.unwrap_or_default(),
+                "zo_sql_num": num.unwrap_or_default(),
+            })
+        })
+        .collect::<Vec<_>>();
+    res.total = values.len();
+    res.hits = vec![json::json!({ "field": field, "values": values })];
 }
 
 // Helper function to get histogram interval from sql query
@@ -607,6 +609,41 @@ mod tests {
         )
         .await;
         assert_protected(resp).await;
+    }
+
+    #[test]
+    fn reshape_values_page_nests_group_by_rows_under_the_field() {
+        use serde_json::json;
+
+        let mut res = config::meta::search::Response {
+            hits: vec![
+                json!({"zo_sql_key": "a", "zo_sql_num": 10}),
+                json!({"zo_sql_key": 7}),
+                json!({"zo_sql_num": i64::MIN}),
+            ],
+            total: 99,
+            ..Default::default()
+        };
+        super::reshape_values_page(&mut res, "level");
+        let values = json!([
+            {"zo_sql_key": "a", "zo_sql_num": 10},
+            {"zo_sql_key": "7", "zo_sql_num": 0},
+            {"zo_sql_key": "", "zo_sql_num": i64::MIN},
+        ]);
+        assert_eq!(res.hits, vec![json!({"field": "level", "values": values})]);
+        assert_eq!(res.total, 3);
+
+        let mut empty = config::meta::search::Response::default();
+        super::reshape_values_page(&mut empty, "level");
+        assert_eq!(empty.hits, vec![json!({"field": "level", "values": []})]);
+        assert_eq!(empty.total, 0);
+
+        let mut notice = config::meta::search::Response {
+            is_partial: true,
+            ..Default::default()
+        };
+        super::reshape_values_page(&mut notice, "level");
+        assert!(notice.hits.is_empty());
     }
 
     #[cfg(feature = "enterprise")]
