@@ -43,7 +43,7 @@ pub const REQUIRED_COLUMNS: [&str; 11] = [
 ];
 
 /// `Option` `TriggerData` fields, which a stream lacks until a row set one, as ingest drops nulls.
-pub const OPTIONAL_COLUMNS: [&str; 38] = [
+pub const OPTIONAL_COLUMNS: [&str; 34] = [
     "skipped_alerts_count",
     "error",
     "success_response",
@@ -61,10 +61,6 @@ pub const OPTIONAL_COLUMNS: [&str; 38] = [
     "threshold_value",
     "threshold_operator",
     "level",
-    "severity",
-    "siem",
-    "historical",
-    "siem_groups",
     "group_label",
     "value_is_lower_bound",
     "synthetics_error_source",
@@ -389,11 +385,7 @@ mod tests {
             }
         }
 
-        let enterprise_only = ["severity", "siem", "historical", "siem_groups"];
         for column in OPTIONAL_COLUMNS {
-            if enterprise_only.contains(&column) && !cfg!(feature = "enterprise") {
-                continue;
-            }
             let mut row = required.clone();
             row.insert(column.to_string(), json!({}));
             assert!(
