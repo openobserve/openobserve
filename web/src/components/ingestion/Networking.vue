@@ -101,6 +101,18 @@ export default defineComponent({
         label: raw("Netflow"),
         contentClass: "tab_content",
       },
+      {
+        name: "snmp",
+        to: {
+          name: "snmp",
+          query: {
+            org_identifier: store.state.selectedOrganization.identifier,
+          },
+        },
+        icon: "img:" + getImageURL("images/ingestion/snmp.svg"),
+        label: raw("SNMP"),
+        contentClass: "tab_content",
+      },
     ];
 
     return {

@@ -267,6 +267,15 @@ describe("Networking Component", () => {
       expect(netflowTab.icon).toContain("img:");
       expect(netflowTab.contentClass).toBe("tab_content");
     });
+
+    it("should have correct snmp tab properties", () => {
+      const snmpTab = wrapper.vm.networkingTabs.find((tab: any) => tab.name === "snmp");
+      expect(snmpTab).toBeDefined();
+      expect(snmpTab.to.name).toBe("snmp");
+      expect(snmpTab.icon).toContain("img:");
+      expect(snmpTab.label).toBe("SNMP");
+      expect(snmpTab.contentClass).toBe("tab_content");
+    });
   });
 
   describe("Component Properties", () => {

@@ -64,6 +64,7 @@ const ROUTE_TAB_MAPS: Record<string, Record<string, string>> = {
 
   networking: {
     netflow: "netflow",
+    snmp: "snmp",
   },
 
   others: {

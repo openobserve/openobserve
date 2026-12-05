@@ -87,6 +87,7 @@ vi.mock("@/components/ingestion/devops/Terraform.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/devops/GithubActions.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/Networking.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/networking/Netflow.vue", () => ({ default: {} }));
+vi.mock("@/components/ingestion/networking/Snmp.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/Server.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/servers/Nginx.vue", () => ({ default: {} }));
 vi.mock("@/components/ingestion/servers/Apache.vue", () => ({ default: {} }));
@@ -524,6 +525,17 @@ describe("useIngestionRoutes", () => {
       expect(netflowRoute.path).toBe("netflow");
       expect(netflowRoute.component).toBeDefined();
       expect(typeof netflowRoute.beforeEnter).toBe("function");
+    });
+
+    it("should have snmp route", () => {
+      const routes = useIngestionRoutes();
+      const networkingRoute = routes[0].children.find((child: any) => child.name === "networking");
+      const snmpRoute = networkingRoute.children.find((child: any) => child.name === "snmp");
+
+      expect(snmpRoute).toBeDefined();
+      expect(snmpRoute.path).toBe("snmp");
+      expect(snmpRoute.component).toBeDefined();
+      expect(typeof snmpRoute.beforeEnter).toBe("function");
     });
   });
 
