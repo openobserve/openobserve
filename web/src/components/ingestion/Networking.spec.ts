@@ -276,6 +276,15 @@ describe("Networking Component", () => {
       expect(snmpTab.label).toBe("SNMP");
       expect(snmpTab.contentClass).toBe("tab_content");
     });
+
+    it("should have correct gnmi tab properties", () => {
+      const gnmiTab = wrapper.vm.networkingTabs.find((tab: any) => tab.name === "gnmi");
+      expect(gnmiTab).toBeDefined();
+      expect(gnmiTab.to.name).toBe("gnmi");
+      expect(gnmiTab.icon).toContain("img:");
+      expect(gnmiTab.label).toBe("gNMI");
+      expect(gnmiTab.contentClass).toBe("tab_content");
+    });
   });
 
   describe("Component Properties", () => {

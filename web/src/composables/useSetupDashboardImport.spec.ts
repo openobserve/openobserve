@@ -29,6 +29,7 @@ import {
   NVIDIA_GPU_DASHBOARD,
   SETUP_DASHBOARD_BY_SLUG,
   SNMP_DEVICES_DASHBOARD,
+  GNMI_DEVICES_DASHBOARD,
   type SetupDashboardRef,
 } from "./useSetupDashboardImport";
 
@@ -61,6 +62,13 @@ describe("importSetupDashboard", () => {
     expect(SETUP_DASHBOARD_BY_SLUG.snmp).toBe(SNMP_DEVICES_DASHBOARD);
     const doc = await SNMP_DEVICES_DASHBOARD.load();
     expect(doc.title).toBe(SNMP_DEVICES_DASHBOARD.title);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("maps the gnmi card to the bundled gNMI devices dashboard", async () => {
+    expect(SETUP_DASHBOARD_BY_SLUG.gnmi).toBe(GNMI_DEVICES_DASHBOARD);
+    const doc = await GNMI_DEVICES_DASHBOARD.load();
+    expect(doc.title).toBe(GNMI_DEVICES_DASHBOARD.title);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
