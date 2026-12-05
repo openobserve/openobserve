@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#[cfg(feature = "enterprise")]
+use ::search::AuditContext;
 use axum::{
     body::Bytes,
     extract::{Path, Query},
@@ -48,6 +50,9 @@ use crate::{
         utils::SearchStreamGuard,
     },
 };
+
+/// Events buffered between the search and the client.
+pub(crate) const EVENT_CHANNEL_SIZE: usize = 100;
 
 /// A `_search_stream` request that passed parsing and authorization, ready to run.
 struct StreamSearch {
@@ -143,78 +148,30 @@ pub async fn search_http2_stream(
         }
     };
     let fallback_order_by_col = get_fallback_order_by_col_from_request(&ctx.url_query);
-
-    // Create a channel for streaming results
-    let (tx, rx) = mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
-
-    let search_type = req.search_type;
-    let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
+    let is_ui = req.search_type == Some(SearchEventType::UI);
     let input = StreamSearchInput {
-        trace_id: ctx.trace_id.clone(),
-        org_id: ctx.org_id.clone(),
-        user_id: ctx.user_id.clone(),
-        stream_type: ctx.stream_type,
-        req,
         fallback_order_by_col,
         is_multi_stream_search,
-        skip_max_query_range: false,
-        probe_truncation: false,
+        ..stream_input(&ctx, req)
     };
-    let search = process_search_stream_request(input, tx).instrument(http_span);
-    // Audits after the run, also when the client left before it ended.
-    tokio::spawn(async move {
-        let _outcome = search.await;
+    serve_stream_search(
+        ctx,
         #[cfg(feature = "enterprise")]
-        ctx.audit_outcome(_outcome, &audit_ctx).await;
-    });
-
-    // Cancel the running query if the client disconnects before the search
-    // produces a terminal event (e.g. the browser tab is closed).
-    let mut guard = SearchStreamGuard::new(org_id.clone(), trace_id.clone());
-
-    // Return streaming response
-    let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |result| {
-        let chunks_iter = match result {
-            Ok(mut v) => {
-                if matches!(v, StreamResponses::Done) {
-                    guard.mark_finished();
-                }
-                // Check if function error is only - query limit default error and only `ui`
-                if let StreamResponses::SearchResponse {
-                    ref mut results, ..
-                } = v
-                    && search_type == Some(SearchEventType::UI)
-                    && is_permissable_function_error(&results.function_error)
-                {
-                    results.function_error.clear();
-                    results.is_partial = false;
-                }
-
-                if is_ui_histogram
-                    && let StreamResponses::SearchResponse {
-                        ref mut results, ..
-                    } = v
-                {
-                    results.converted_histogram_query = converted_histogram_query.clone();
-                    results.histogram_breakdown_field = histogram_breakdown_field.clone();
-                }
-                v.to_chunks()
+        audit_ctx,
+        input,
+        http_span,
+        move |results| {
+            // The default query-limit notice is not an error to a UI search.
+            if is_ui && is_permissable_function_error(&results.function_error) {
+                results.function_error.clear();
+                results.is_partial = false;
             }
-            Err(err) => {
-                guard.mark_finished();
-                log::error!("[HTTP2_STREAM trace_id {trace_id}] Error in search stream: {err}");
-                stream_error_event(&err).to_chunks()
+            if is_ui_histogram {
+                results.converted_histogram_query = converted_histogram_query.clone();
+                results.histogram_breakdown_field = histogram_breakdown_field.clone();
             }
-        };
-
-        // Convert the iterator to a stream only once
-        futures::stream::iter(chunks_iter)
-    });
-
-    axum::response::Response::builder()
-        .header("content-type", "text/event-stream")
-        .body(axum::body::Body::from_stream(stream))
-        .unwrap()
+        },
+    )
 }
 
 /// Values  HTTP2 streaming endpoint
@@ -275,11 +232,20 @@ pub async fn values_http2_stream(
         }
     };
 
-    // Create a channel for streaming results
-    let (tx, rx) = mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
+    let input = stream_input(&ctx, req);
+    serve_stream_search(
+        ctx,
+        #[cfg(feature = "enterprise")]
+        audit_ctx,
+        input,
+        http_span,
+        move |results| reshape_values_page(results, &field),
+    )
+}
 
-    let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
-    let input = StreamSearchInput {
+/// An HTTP caller's streaming search of `req`, keeping the stream's max query range.
+fn stream_input(ctx: &SearchCtx, req: Request) -> StreamSearchInput {
+    StreamSearchInput {
         trace_id: ctx.trace_id.clone(),
         org_id: ctx.org_id.clone(),
         user_id: ctx.user_id.clone(),
@@ -289,7 +255,19 @@ pub async fn values_http2_stream(
         is_multi_stream_search: false,
         skip_max_query_range: false,
         probe_truncation: false,
-    };
+    }
+}
+
+/// Runs one streaming search behind an SSE response, auditing its outcome once it ends.
+fn serve_stream_search(
+    ctx: SearchCtx,
+    #[cfg(feature = "enterprise")] audit_ctx: AuditContext,
+    input: StreamSearchInput,
+    http_span: tracing::Span,
+    shape: impl FnMut(&mut config::meta::search::Response) + Send + 'static,
+) -> Response {
+    let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
+    let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
     let search = process_search_stream_request(input, tx).instrument(http_span);
     // Audits after the run, also when the client left before it ended.
     tokio::spawn(async move {
@@ -297,36 +275,37 @@ pub async fn values_http2_stream(
         #[cfg(feature = "enterprise")]
         ctx.audit_outcome(_outcome, &audit_ctx).await;
     });
+    sse_response(rx, org_id, trace_id, shape)
+}
 
-    // Cancel the running query if the client disconnects before the search
-    // produces a terminal event (e.g. the browser tab is closed).
-    let mut guard = SearchStreamGuard::new(org_id.clone(), trace_id.clone());
-
-    // Return streaming response
-    let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |result| {
-        let chunks_iter = match result {
+/// Streams a search's events as SSE, letting `shape` edit each result page.
+/// Dropping the response before a terminal event cancels the search.
+pub(crate) fn sse_response(
+    rx: mpsc::Receiver<Result<StreamResponses, infra::errors::Error>>,
+    org_id: String,
+    trace_id: String,
+    mut shape: impl FnMut(&mut config::meta::search::Response) + Send + 'static,
+) -> Response {
+    let mut guard = SearchStreamGuard::new(org_id, trace_id.clone());
+    let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |event| {
+        let event = match event {
             Ok(mut v) => {
                 match &mut v {
                     StreamResponses::Done => guard.mark_finished(),
-                    StreamResponses::SearchResponse { results, .. } => {
-                        reshape_values_page(results, &field)
-                    }
+                    StreamResponses::SearchResponse { results, .. } => shape(results),
                     _ => {}
                 }
-                v.to_chunks()
+                v
             }
             Err(err) => {
                 guard.mark_finished();
-                log::error!("[HTTP2_STREAM trace_id {trace_id}] Error in values stream: {err}");
-                stream_error_event(&err).to_chunks()
+                log::error!("[HTTP2_STREAM trace_id {trace_id}] Error in search stream: {err}");
+                stream_error_event(&err)
             }
         };
-
-        // Convert the iterator to a stream only once
-        futures::stream::iter(chunks_iter)
+        futures::stream::iter(event.to_chunks())
     });
-
-    axum::response::Response::builder()
+    Response::builder()
         .header("content-type", "text/event-stream")
         .body(axum::body::Body::from_stream(stream))
         .unwrap()

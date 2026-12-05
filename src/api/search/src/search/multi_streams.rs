@@ -25,7 +25,7 @@ use config::{
     TIMESTAMP_COL_NAME, get_config,
     meta::{
         function::{RESULT_ARRAY, VRLResultResolver},
-        search::{self, PARTIAL_ERROR_RESPONSE_MESSAGE, StreamResponses},
+        search::{self, PARTIAL_ERROR_RESPONSE_MESSAGE},
         self_reporting::usage::{RequestStats, UsageType},
         sql::resolve_stream_names,
         stream::StreamType,
@@ -33,7 +33,6 @@ use config::{
     metrics,
     utils::{base64, json},
 };
-use futures::stream::StreamExt;
 use hashbrown::HashMap;
 use infra::errors;
 use openobserve_api_common::extractors::Headers;
@@ -64,8 +63,7 @@ use crate::{
     search::{
         error_utils::map_error_to_http_response,
         preamble::{self, Refusal, SearchCtx},
-        search_stream::stream_error_event,
-        utils::SearchStreamGuard,
+        search_stream::{EVENT_CHANNEL_SIZE, sse_response},
     },
 };
 
@@ -1133,8 +1131,7 @@ pub async fn search_multi_stream(
         }
     };
 
-    // Create a channel for streaming results
-    let (tx, rx) = mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
+    let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
 
     let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
     // When needs_post_vrl is false, query_fn is already set on each request and
@@ -1161,38 +1158,8 @@ pub async fn search_multi_stream(
         }
     });
 
-    // Cancel the running queries if the client disconnects before the search
-    // produces a terminal event (e.g. the browser tab is closed). Cancellation
-    // is keyed by the parent trace_id, which covers every `{trace_id}-q{n}`
-    // sub-query via prefix matching in the query manager.
-    let mut guard = SearchStreamGuard::new(org_id.clone(), trace_id.clone());
-
-    // Return streaming response
-    let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |result| {
-        let chunks_iter = match result {
-            Ok(v) => {
-                if matches!(v, StreamResponses::Done) {
-                    guard.mark_finished();
-                }
-                v.to_chunks()
-            }
-            Err(err) => {
-                guard.mark_finished();
-                log::error!(
-                    "[HTTP2_STREAM_MULTI trace_id {trace_id}] Error in multi-stream search: {err}"
-                );
-                stream_error_event(&err).to_chunks()
-            }
-        };
-
-        // Convert the iterator to a stream
-        futures::stream::iter(chunks_iter)
-    });
-
-    axum::response::Response::builder()
-        .header("content-type", "text/event-stream")
-        .body(axum::body::Body::from_stream(stream))
-        .unwrap()
+    // The guard cancels by the parent trace_id, which prefix-matches every `{trace_id}-q{n}`.
+    sse_response(rx, org_id, trace_id, |_| {})
 }
 
 /// Parses a `_search_multi_stream` body into its queries and authorizes each of them.
