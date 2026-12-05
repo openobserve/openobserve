@@ -28,8 +28,16 @@
  * cannot hide a subquery from the check.
  */
 
+import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
+
 /** A `(` opening a nested SELECT — subquery, derived table, or CTE body. */
 const SUBQUERY = /\(\s*SELECT\b/i;
+
+/** The table right after a FROM: a quoted identifier (group 1, `""` escaped) or a bare name (group 2). */
+const FROM_TABLE = /\s*(?:"((?:[^"]|"")*)"|([^\s,;()]+))/;
+
+/** Whitespace and comments, which can stand between a FROM and its table. */
+const GAP = /(?:\s|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$))*/y;
 
 /**
  * The projection of a `SELECT ... FROM` pair. Applied globally, because a
@@ -105,11 +113,25 @@ const maskLiteralsAndComments = (sql: string): string => {
 export const hasSubquery = (query: string): boolean =>
   SUBQUERY.test(maskLiteralsAndComments(query));
 
+// Read from the original query: the mask blanks a quoted table name.
+const tableAfter = (query: string, at: number): string => {
+  GAP.lastIndex = at;
+  GAP.exec(query);
+  const table = new RegExp(FROM_TABLE.source, "y");
+  table.lastIndex = GAP.lastIndex;
+  const found = table.exec(query);
+  if (!found) return "";
+  return found[1] !== undefined ? found[1].replace(/""/g, '"') : found[2];
+};
+
 /**
- * Replace each top-level projection with `fieldList`, unless the query nests a
- * SELECT — in which case the query is returned unchanged.
+ * Replace each top-level projection with `fieldList`, or with `fieldList(table)` for the table its
+ * FROM names, unless the query nests a SELECT — in which case the query is returned unchanged.
  */
-export const replaceSelectFieldList = (query: string, fieldList: string): string => {
+export const replaceSelectFieldList = (
+  query: string,
+  fieldList: string | ((table: string) => string),
+): string => {
   const masked = maskLiteralsAndComments(query);
   if (SUBQUERY.test(masked)) return query;
 
@@ -121,12 +143,27 @@ export const replaceSelectFieldList = (query: string, fieldList: string): string
   let match: RegExpExecArray | null = pattern.exec(masked);
 
   while (match !== null) {
-    rewritten += query.slice(cursor, match.index) + `SELECT ${fieldList} FROM`;
-    cursor = match.index + match[0].length;
+    const end = match.index + match[0].length;
+    const list = typeof fieldList === "string" ? fieldList : fieldList(tableAfter(query, end));
+    rewritten += query.slice(cursor, match.index) + `SELECT ${list} FROM`;
+    cursor = end;
     match = pattern.exec(masked);
   }
 
   return rewritten + query.slice(cursor);
+};
+
+/** The names of the field rows that list `stream` among their streams. */
+export const fieldNamesOfStream = (
+  rows: { name: string; streams?: string[] }[] | undefined,
+  stream: string,
+): Set<string> =>
+  new Set((rows ?? []).filter((row) => row.streams?.includes(stream)).map((row) => row.name));
+
+/** One stream's quick mode SELECT list in a UNION: only the interesting fields that stream has, else `*`. */
+export const armSelectList = (interestingFields: string[], streamFields: Set<string>): string => {
+  const own = interestingFields.filter((field) => streamFields.has(field));
+  return own.length > 0 ? own.map((field) => quoteSqlIdentifierIfNeeded(field)).join(",") : "*";
 };
 
 export default replaceSelectFieldList;
