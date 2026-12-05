@@ -123,6 +123,7 @@ function onUpdateOpen(value: boolean) {
         :type="storedAsSecret ? 'password' : 'text'"
         :revealable="storedAsSecret"
         :autocomplete="storedAsSecret ? 'new-password' : undefined"
+        :data-o2-privacy="storedAsSecret ? 'hidden' : undefined"
         data-test="synthetics-journey-missing-value-input"
       />
       <div v-if="!isGlobal" class="flex flex-col gap-1">

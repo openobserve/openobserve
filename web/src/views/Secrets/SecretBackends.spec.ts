@@ -340,6 +340,24 @@ describe("Connect drawer", () => {
   });
 });
 
+describe("Connect drawer session replay privacy", () => {
+  const hidden = (el: Element) => el.closest('[data-o2-privacy="hidden"]');
+
+  it("hides the GCP key file textarea from session replay", async () => {
+    const w = mount(SecretBackendDrawer, { props: { kind: "gcp_sm" }, global });
+    await flushPromises();
+    expect(hidden(w.get("textarea").element)).not.toBeNull();
+    w.unmount();
+  });
+
+  it("hides the AWS access key ID from session replay", async () => {
+    const w = mount(SecretBackendDrawer, { props: { kind: "aws_sm" }, global });
+    await flushPromises();
+    expect(hidden(w.get(`${sel("secret-backend-access-key-id")} input`).element)).not.toBeNull();
+    w.unmount();
+  });
+});
+
 describe("Test connection locator", () => {
   it("never sends a test without a locator", async () => {
     const w = mount(SecretBackendDrawer, {

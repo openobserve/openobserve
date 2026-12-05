@@ -37,8 +37,9 @@ pub(crate) async fn process(msg: Message) -> Result<()> {
                     log::info!("[SUPER_CLUSTER:DB] adding key {}/{}", entry.org, entry.name);
                     let org = entry.org.clone();
                     let name = entry.name.clone();
-                    match infra::table::cipher::add(entry).await {
-                        Ok(_) => {}
+                    match infra::table::cipher::add_from_peer(entry).await {
+                        Ok(true) => {}
+                        Ok(false) => return Ok(()),
                         // this is the case when the cluster sending the message also receives
                         // and processes it. Because message will be delivered to all clients,
                         // clients in the sending cluster will also get this, and we want to ignore

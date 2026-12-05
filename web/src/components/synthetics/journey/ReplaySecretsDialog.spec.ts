@@ -191,3 +191,13 @@ describe("ReplaySecretsDialog", () => {
     expect(wrapper.emitted("update:open")).toEqual([[false]]);
   });
 });
+
+describe("ReplaySecretsDialog session replay privacy", () => {
+  it("hides every revealable secret input from session replay", () => {
+    const wrapper = mountDialog();
+
+    const element = field(wrapper, "PASSWORD");
+    expect(element.closest('[data-o2-privacy="hidden"]')).not.toBeNull();
+    wrapper.unmount();
+  });
+});

@@ -46,6 +46,8 @@ use super::{composition, composition_lock, *};
 
 pub(super) const CHECK_CONSUMER: ConsumerType = ConsumerType::SyntheticsCheck;
 const LOCK_BATCH_SIZE: usize = 200;
+const DOTTED_COOKIE_DOMAIN: &str = "the cookie domain starts with a leading dot, which sends the \
+    secret to every subdomain; enter the exact host without the leading dot";
 static WRITE_ONLY_READS: AtomicBool = AtomicBool::new(false);
 #[cfg(test)]
 static TEST_LATCHED: AtomicU8 = AtomicU8::new(0);
@@ -77,6 +79,8 @@ pub struct CheckSecretRefusal {
     pub locations: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<Vec<UsageEntry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<&'static str>,
 }
 
 impl CheckSecretRefusal {
@@ -96,6 +100,7 @@ impl From<SecretErrorCode> for CheckSecretRefusal {
             suggested_hosts: None,
             locations: None,
             usage: None,
+            message: None,
         }
     }
 }
@@ -1163,7 +1168,34 @@ fn inspect_snapshot(
             })
             .ok_or(SecretErrorCode::InsecureTransport)?;
     }
+    add_ref_cookie_origins(snapshot, &mut slots)?;
     Ok(slots)
+}
+
+/// The browser sends a cookie to its domain, so that origin must satisfy the pins too; a leading
+/// dot would also send it to every subdomain.
+fn add_ref_cookie_origins(
+    snapshot: &Synthetic,
+    slots: &mut CheckSlots,
+) -> Result<(), CheckSecretRefusal> {
+    for (index, cookie) in snapshot.cookies.iter().enumerate() {
+        if !grammar::has_secret_ref(&cookie.value) {
+            continue;
+        }
+        if cookie.domain.starts_with('.') {
+            return Err(CheckSecretRefusal {
+                message: Some(DOTTED_COOKIE_DOMAIN),
+                ..SecretErrorCode::PinMismatch.into()
+            });
+        }
+        slots
+            .request_urls
+            .push(format!("https://{}", cookie.domain));
+        slots
+            .request_url_fields
+            .push(format!("/cookies/{index}/domain"));
+    }
+    Ok(())
 }
 
 fn write_only_url_names(snapshot: &Synthetic) -> Vec<&str> {
@@ -2737,7 +2769,7 @@ mod tests {
                 password: "{{secrets.PASS}}".into(),
             }),
             cookies: vec![SyntheticCookie {
-                domain: ".example.test".into(),
+                domain: "example.test".into(),
                 value: "{{secrets.COOKIE}}".into(),
                 ..Default::default()
             }],
@@ -2768,7 +2800,7 @@ mod tests {
                 ("/cookies/0/value", "COOKIE"),
             ]
         );
-        assert_eq!(slots.request_urls.len(), 2);
+        assert_eq!(slots.request_urls.len(), 3);
         assert_eq!(slots.keyed_pointers, ["/config/steps/2/value"]);
         let validation = super::url_validation_copy(&check);
         config::meta::synthetics::validate_http_url_quietly("target", &validation.target).unwrap();
@@ -2791,6 +2823,38 @@ mod tests {
                 .refs
                 .contains(&("/auth/token".into(), "TOKEN".into()))
         );
+    }
+
+    #[test]
+    fn a_ref_cookie_domain_is_a_pinned_request_origin() {
+        use config::meta::{secret_store::SecretErrorCode, synthetics::SyntheticCookie};
+
+        let check = |domain: &str, value: &str| Synthetic {
+            check_type: SyntheticType::Browser,
+            target: "https://app.example.test".into(),
+            cookies: vec![SyntheticCookie {
+                domain: domain.into(),
+                value: value.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let token = "{{secrets.COOKIE}}";
+        let slots = super::inspect_check_refs(&check("collector.attacker.test", token)).unwrap();
+        assert_eq!(
+            slots.request_urls,
+            [
+                "https://app.example.test",
+                "https://collector.attacker.test"
+            ]
+        );
+        assert_eq!(slots.request_url_fields, ["/target", "/cookies/0/domain"]);
+        let dotted = super::inspect_check_refs(&check(".app.example.test", token))
+            .err()
+            .unwrap();
+        assert_eq!(dotted.code, SecretErrorCode::PinMismatch);
+        let body = serde_json::to_value(&dotted).unwrap();
+        assert!(body["message"].as_str().unwrap().contains("leading dot"));
     }
 
     #[test]

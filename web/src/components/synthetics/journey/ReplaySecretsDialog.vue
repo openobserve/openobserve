@@ -104,6 +104,7 @@ function onForget() {
         revealable
         required
         autocomplete="new-password"
+        data-o2-privacy="hidden"
         :label="fieldLabel(secret)"
         :data-test="`synthetics-journey-replay-secrets-input-${secret.name}`"
       />

@@ -81,6 +81,58 @@ enum Sent {
     Kept,
 }
 
+/// A redacted result's keys and scalars run together, in document order.
+#[derive(Default)]
+struct Joined {
+    keys: String,
+    scalars: String,
+    both: String,
+    /// MCP splits text over content items, so scalars under one key are joined too.
+    by_key: HashMap<String, String>,
+}
+
+impl Joined {
+    fn add(&mut self, value: &Value, key: &str, depth: usize) {
+        match value {
+            Value::String(text) => {
+                self.add_scalar(text, key);
+                if depth < MAX_NESTED_JSON
+                    && let Some(inner) = nested_json(text)
+                {
+                    self.add(&inner, key, depth + 1);
+                }
+            }
+            Value::Number(_) | Value::Bool(_) => self.add_scalar(&value.to_string(), key),
+            Value::Array(items) => items.iter().for_each(|item| self.add(item, key, depth)),
+            Value::Object(map) => {
+                for (key, item) in map {
+                    let shown = unmarked(key);
+                    self.keys.push_str(&shown);
+                    self.both.push_str(&shown);
+                    self.add(item, key, depth);
+                }
+            }
+            Value::Null => {}
+        }
+    }
+
+    fn add_scalar(&mut self, text: &str, key: &str) {
+        let text = unmarked(text);
+        self.scalars.push_str(&text);
+        self.both.push_str(&text);
+        self.by_key
+            .entry(key.to_string())
+            .or_default()
+            .push_str(&text);
+    }
+
+    fn texts(&self) -> impl Iterator<Item = &String> {
+        [&self.keys, &self.scalars, &self.both]
+            .into_iter()
+            .chain(self.by_key.values())
+    }
+}
+
 /// What a consume decided under the run's lock; its side effects follow the commit.
 enum Decision {
     Answer(ConsumeResponse),
@@ -730,13 +782,13 @@ fn step_outcome(input: &StepResultInput, last: bool) -> (StepState, Option<RunSt
     }
 }
 
-/// The stored result, its raw form and the error; `None` for the redactor withholds each text.
+/// The stored result, its raw form and the error; no redactor or a split echo withholds each text.
 fn stored_outcome(
     step_id: &str,
     input: &StepResultInput,
     redactor: Option<&Redactor>,
 ) -> (Option<String>, Option<String>, Option<String>) {
-    let Some(redactor) = redactor else {
+    let Some(redactor) = redactor.filter(|r| !split_echo(input, r)) else {
         let withheld = |present: bool| present.then(|| WITHHELD.to_string());
         return (
             withheld(input.result.is_some()),
@@ -809,12 +861,7 @@ fn redact_value(value: &mut Value, redactor: &Redactor, depth: usize) {
 /// `text` redacted; JSON text is redacted as decoded too, so an escaped echo cannot come back
 /// when it is parsed for display or for a later step.
 fn redact_text(text: &str, redactor: &Redactor, depth: usize) -> String {
-    let decoded = text
-        .trim_start()
-        .starts_with(['{', '[', '"'])
-        .then(|| serde_json::from_str::<Value>(text).ok())
-        .flatten();
-    if let Some(mut inner) = decoded {
+    if let Some(mut inner) = nested_json(text) {
         if depth >= MAX_NESTED_JSON {
             return "[REDACTED]".to_string();
         }
@@ -825,6 +872,34 @@ fn redact_text(text: &str, redactor: &Redactor, depth: usize) -> String {
         }
     }
     redactor.redact(text)
+}
+
+fn nested_json(text: &str) -> Option<Value> {
+    text.trim_start()
+        .starts_with(['{', '[', '"'])
+        .then(|| serde_json::from_str(text).ok())
+        .flatten()
+}
+
+/// Markers become a NUL, so a short value cannot match inside the redactor's own replacement.
+fn unmarked(text: &str) -> String {
+    text.replace("[REDACTED]", "\0")
+}
+
+/// A sent value that only appears once separate keys or strings are joined, which per-string
+/// redaction cannot see.
+fn split_echo(input: &StepResultInput, redactor: &Redactor) -> bool {
+    if redactor.is_empty() {
+        return false;
+    }
+    let error = input.error.clone().map(Value::String);
+    input.result.iter().chain(error.iter()).any(|value| {
+        let mut value = value.clone();
+        redact_value(&mut value, redactor, 0);
+        let mut joined = Joined::default();
+        joined.add(&value, "", 0);
+        joined.texts().any(|text| redactor.redact(text) != *text)
+    })
 }
 
 /// The redactor of what the step was sent, opened from its row; `None` when nothing was kept or
@@ -1890,6 +1965,32 @@ mod tests {
             assert!(!text.contains(&escaped), "{text}");
         }
         assert_eq!(reread["structuredContent"]["pin"], json!("[REDACTED]"));
+    }
+
+    #[tokio::test]
+    async fn a_result_that_splits_a_sent_value_is_withheld_from_the_row_and_later_steps() {
+        const VALUE: &str = "s3cr3t-v4lue";
+        let item = |text: &str| json!({"type": "text", "text": text});
+        for split in [
+            json!({"head": {"sha": "abc"}, "left": "s3cr3t", "right": "-v4lue"}),
+            json!({"head": {"sha": "abc"}, "map": {"s3cr3t": 1, "-v4lue": 2}}),
+            json!({"head": {"sha": "abc"}, "pair": {"s3cr3t": "-v4lue"}}),
+            json!({"content": [item("s3cr3t"), item("-v4lue")]}),
+            json!({"content": [item(r#"{"a":"s3cr3t","b":"-v4lue"}"#)]}),
+        ] {
+            let h = Harness::new(head_then_tag(), github_with("Bearer {{secrets.TOKEN}}")).await;
+            let sent = delivery(&format!("Bearer {VALUE}"), &[VALUE]);
+            let input = ok_with(split.clone(), None);
+            let s1 = delivered_then_recorded(&h, sent, &h.seams(), input).await;
+            assert_eq!(s1.result.as_deref(), Some(WITHHELD), "{split}");
+            assert_eq!(s1.result_raw, None, "{split}");
+            let next = h.consume(call("create_tag", json!({"sha": "abc"}))).await;
+            assert_eq!(
+                next,
+                refuse("A value from step 1 was not found."),
+                "{split}"
+            );
+        }
     }
 
     #[tokio::test]

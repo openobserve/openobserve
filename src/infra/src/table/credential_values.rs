@@ -53,6 +53,16 @@ pub enum SlotClass<'a> {
 }
 
 impl SlotClass<'_> {
+    /// Variables are readable by design, so only secrets, pointers and backend credentials need it.
+    fn requires_wrapped_key(&self) -> bool {
+        let store_secret = match self {
+            Self::NamedValue(ad) => ad.kind != SecretKind::Variable,
+            Self::SecretBackend(_) => true,
+            Self::Legacy | Self::ProbeToken(_) => false,
+        };
+        store_secret && config::get_config().common.secret_store_require_master_key
+    }
+
     fn bound_owner(&self) -> Option<(&str, &str, &str, &str)> {
         match self {
             Self::Legacy => None,
@@ -264,7 +274,10 @@ pub async fn encrypted_active_model(
     secret: &SecretRecord,
     slot: &SlotClass<'_>,
 ) -> Result<ActiveModel, errors::Error> {
-    let dek = Zeroizing::new(cipher::get_dek(&secret.org_id).await?);
+    let mut dek = Zeroizing::new(cipher::get_dek(&secret.org_id).await?);
+    if slot.requires_wrapped_key() {
+        dek = sealing_dek_in(get_orm_client_rw().await, &secret.org_id, slot).await?;
+    }
     let ad = checked_ad(
         slot,
         &secret.org_id,
@@ -287,7 +300,7 @@ pub async fn encrypted_active_model_in<C: ConnectionTrait>(
         &secret.owner_id,
         &secret.secret_ref,
     )?;
-    let dek = existing_dek_in(conn, &secret.org_id).await?;
+    let dek = sealing_dek_in(conn, &secret.org_id, slot).await?;
     seal_record(&dek, secret, ad.as_deref())
 }
 
@@ -416,9 +429,22 @@ async fn existing_dek_in<C: ConnectionTrait>(
     conn: &C,
     org: &str,
 ) -> Result<Zeroizing<Vec<u8>>, errors::Error> {
-    cipher::get_existing_dek_in(conn, org)
-        .await?
-        .map(Zeroizing::new)
+    required_dek(cipher::get_existing_dek_in(conn, org).await?)
+}
+
+async fn sealing_dek_in<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    slot: &SlotClass<'_>,
+) -> Result<Zeroizing<Vec<u8>>, errors::Error> {
+    if !slot.requires_wrapped_key() {
+        return existing_dek_in(conn, org).await;
+    }
+    required_dek(cipher::get_wrapped_dek_in(conn, org).await?)
+}
+
+fn required_dek(dek: Option<Vec<u8>>) -> Result<Zeroizing<Vec<u8>>, errors::Error> {
+    dek.map(Zeroizing::new)
         .ok_or_else(|| errors::Error::Message("the org has no encryption key".to_string()))
 }
 

@@ -261,6 +261,12 @@ pub async fn materialize<C: ConnectionTrait>(
         Some(bindings) => Some(var_values(conn, bindings, &effective).await?),
         None => None,
     };
+    // A provider call takes seconds; a revoke, re-pin or repoint made meanwhile must still win.
+    if effective.values().any(|value| value.backend_id.is_some())
+        && effective_values(conn, snapshot, &planned).await? != effective
+    {
+        return Err(SecretErrorCode::SecretUnavailable);
+    }
     let redactor = Redactor::for_attempt(by_id.values().map(|v| v.as_str()));
     let mut resolved = Resolved {
         redactor,
@@ -660,6 +666,13 @@ fn check_urls(
             .pointer(&url.field)
             .and_then(Value::as_str)
             .ok_or(stale)?;
+        // A check's cookie domain is signed as a bare host; its origin is what gets checked.
+        let raw = if url.field.starts_with("/cookies/") {
+            std::borrow::Cow::Owned(format!("https://{raw}"))
+        } else {
+            std::borrow::Cow::Borrowed(raw)
+        };
+        let raw: &str = &raw;
         if has_refs {
             // A query can begin immediately after the host, without a slash.
             let before_query = raw.split(['?', '#']).next().unwrap_or(raw);
@@ -1057,8 +1070,8 @@ mod tests {
         },
     };
     use sea_orm::{
-        ActiveModelTrait, DatabaseBackend, DatabaseConnection, EntityTrait, IntoActiveModel,
-        MockDatabase, Set, TryIntoModel,
+        ActiveModelTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait,
+        IntoActiveModel, MockDatabase, Set, TryIntoModel,
     };
     use serde_json::json;
 
@@ -1086,6 +1099,48 @@ mod tests {
     const FIELD: &str = "/headers/Authorization";
     const TOKEN: &str = "{{secrets.X}}";
     const URL: &str = "https://api.example.com/path";
+    // A new entry here is a new path to plaintext: review its authorization before adding it.
+    const DECRYPT_CALLERS: &[(&str, &[&str])] = &[
+        ("decrypt_model", &["infra/src/table/credential_values.rs"]),
+        (
+            "decrypt_model_in",
+            &[
+                "infra/src/secret_store/external/pointer.rs",
+                "infra/src/secrets.rs",
+                "infra/src/table/credential_values.rs",
+            ],
+        ),
+        ("decrypt_with_ad", &["infra/src/table/credential_values.rs"]),
+        (
+            "rehydrate_config_secrets",
+            &[
+                "synthetics/src/job_api.rs",
+                "synthetics/src/service/crypto.rs",
+                "synthetics/src/service/variables.rs",
+            ],
+        ),
+        (
+            "resolve_record",
+            &[
+                "core/src/traces/service_identity.rs",
+                "core/src/workflows/http_trigger/cache.rs",
+                "core/src/workflows/http_trigger/manage.rs",
+                "db/src/prompt_settings.rs",
+                "infra/src/secrets.rs",
+                "infra/src/table/synthetics_probe_tokens.rs",
+                "infra/src/table/workflow_http_triggers.rs",
+                "jobs/src/job/prompt_webhook_delivery.rs",
+            ],
+        ),
+        (
+            "resolve_value_in",
+            &[
+                "infra/src/secret_store/resolver.rs",
+                "infra/src/secrets.rs",
+                "infra/src/table/synthetics_probe_tokens.rs",
+            ],
+        ),
+    ];
 
     struct CountingBackend {
         fetches: AtomicUsize,
@@ -1115,6 +1170,28 @@ mod tests {
                 backend.backend_rev = Set(ksuid());
                 backend.update(self.conn).await.unwrap();
             }
+            Ok(SecretValue::new("fake backend value".into()))
+        }
+    }
+
+    struct RevokingBackend {
+        conn: &'static DatabaseConnection,
+        sql: String,
+    }
+
+    #[async_trait::async_trait]
+    impl ExternalSecretBackend for RevokingBackend {
+        fn kind(&self) -> BackendKind {
+            BackendKind::AzureKv
+        }
+
+        async fn fetch(
+            &self,
+            _: &Pointer,
+            _: &ResolvedIdentity,
+            _: &FetchBudget,
+        ) -> Result<SecretValue, FetchError> {
+            self.conn.execute_unprepared(&self.sql).await.unwrap();
             Ok(SecretValue::new("fake backend value".into()))
         }
     }
@@ -2290,6 +2367,37 @@ mod tests {
         assert!(value.as_str() == "probe-canary");
     }
 
+    #[test]
+    fn a_change_made_during_a_provider_fetch_refuses_the_resolve() {
+        isolated_store_test(
+            "secret_store::resolver::tests::a_change_made_during_a_provider_fetch_refuses_the_resolve",
+            revocations_during_a_fetch(),
+        );
+    }
+
+    async fn revocations_during_a_fetch() {
+        for change in [
+            "UPDATE org_secrets SET policy_rev = 'repinned'",
+            "UPDATE org_secrets SET state = 'deleted'",
+            "UPDATE org_secret_values SET value_rev = 'repointed'",
+        ] {
+            let Some(f) = Fixture::new(ConsumerType::AlertDestination).await else {
+                return;
+            };
+            f.ready_pointer().await;
+            let backend = Arc::new(RevokingBackend {
+                conn: f.conn,
+                sql: format!("{change} WHERE org_id = '{}'", f.row.org_id),
+            });
+            super::external::register_backend(BackendKind::AzureKv, backend);
+            assert_eq!(
+                f.authorize().await.err(),
+                Some(Code::SecretUnavailable),
+                "{change}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn draft_with_store_refs_refuses_before_any_read() {
         let conn = MockDatabase::new(DatabaseBackend::Sqlite).into_connection();
@@ -2321,15 +2429,62 @@ mod tests {
                 continue;
             }
             let source = fs::read_to_string(&path).unwrap();
-            let production = source
-                .split_once("\n#[cfg(test)]\nmod tests {")
-                .or_else(|| source.split_once("\n#[cfg(test)]\npub(super) mod tests {"))
-                .map_or(source.as_str(), |(code, _)| code);
             assert!(
-                !production.contains("get_orm_client_ro"),
+                !production_code(&source).contains("get_orm_client_ro"),
                 "{}",
                 path.display()
             );
+        }
+    }
+
+    fn scan_decrypt_callers(root: &Path, dir: &Path, found: &mut BTreeMap<&str, Vec<String>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !["target", "tests", "node_modules"].contains(&name.as_str()) {
+                    scan_decrypt_callers(root, &path, found);
+                }
+                continue;
+            }
+            if !name.ends_with(".rs") || name.ends_with("tests.rs") {
+                continue;
+            }
+            let source = fs::read_to_string(&path).unwrap();
+            let words: std::collections::HashSet<&str> = production_code(&source)
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .flat_map(|line| line.split(|c: char| !c.is_alphanumeric() && c != '_'))
+                .collect();
+            let file = path.strip_prefix(root).unwrap().display().to_string();
+            for (function, _) in DECRYPT_CALLERS {
+                if words.contains(function) {
+                    found.entry(function).or_default().push(file.clone());
+                }
+            }
+        }
+    }
+
+    fn production_code(source: &str) -> &str {
+        [
+            "\n#[cfg(test)]\nmod tests {",
+            "\n#[cfg(test)]\npub(super) mod tests {",
+            "\n#[cfg(test)]\npub(crate) mod tests {",
+        ]
+        .iter()
+        .find_map(|marker| source.split_once(marker))
+        .map_or(source, |(code, _)| code)
+    }
+
+    #[test]
+    fn decrypt_entry_points_have_a_closed_list_of_callers() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut found = BTreeMap::new();
+        scan_decrypt_callers(root, root, &mut found);
+        for (function, allowed) in DECRYPT_CALLERS {
+            let mut files = found.remove(function).unwrap_or_default();
+            files.sort_unstable();
+            assert_eq!(files, *allowed, "callers of {function}");
         }
     }
 

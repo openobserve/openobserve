@@ -186,7 +186,7 @@ mod tests {
             id: Set(id.to_string()),
             secret_ref: Set(secret_ref.to_string()),
             org_id: Set(org.to_string()),
-            owner_kind: Set("Task".to_string()),
+            owner_kind: Set("task".to_string()),
             owner_id: Set(id.to_string()),
             purpose: Set("api_key".to_string()),
             key_id: Set(None),
@@ -318,6 +318,11 @@ mod tests {
             .await
             .unwrap();
         Migration.up(&manager).await.unwrap();
+        // Restores the filter this round trip drops, which must also keep the copied grants.
+        super::super::m20261231_000007_restrict_llm_secrets_view::Migration
+            .up(&manager)
+            .await
+            .unwrap();
 
         let row = conn
             .query_one(Statement::from_string(

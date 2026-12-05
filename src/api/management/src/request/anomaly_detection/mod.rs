@@ -479,8 +479,8 @@ async fn guard_stored(org_id: &str, anomaly_id: &str, user_id: &str) -> Option<R
     .err()
 }
 
-/// Run Now delivers from detached tasks the human-sender scope cannot reach, so the
-/// person's strict secret use is checked here, as for a composite manual trigger.
+/// Refuses a manual run up front when the person lacks strict use of a destination's secrets.
+/// An anomaly run's sends check again.
 pub(crate) async fn run_now_secret_refusal(
     org_id: &str,
     anomaly_id: &str,
@@ -920,7 +920,7 @@ pub async fn detect_anomalies(
     if let Some(resp) = run_now_secret_refusal(&org_id, &anomaly_id, &user_email.user_id).await {
         return resp;
     }
-    match anomaly_service::detect_anomalies(&org_id, &anomaly_id).await {
+    match anomaly_service::detect_anomalies(&org_id, &anomaly_id, &user_email.user_id).await {
         Ok(result) => MetaHttpResponse::json(result),
         Err(e) if e.to_string().contains("not found") || e.to_string().contains("disabled") => {
             MetaHttpResponse::error(StatusCode::NOT_FOUND.as_u16(), e.to_string()).into_response()

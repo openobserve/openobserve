@@ -283,6 +283,7 @@ function removeHeader(index: number) {
         :rows="4"
         :label="t('synthetics.protocolConfig.http.body')"
         :placeholder="t('synthetics.protocolConfig.http.bodyPlaceholder')"
+        data-o2-privacy="hidden"
         data-test="synthetics-check-http-body-textarea"
       />
 

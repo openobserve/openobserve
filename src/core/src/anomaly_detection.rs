@@ -1680,7 +1680,12 @@ pub async fn train_model(org_id: &str, anomaly_id: &str) -> Result<serde_json::V
 }
 
 /// Run detection now; `claim_lost` or `ineligible` in the reply means nothing was scored.
-pub async fn detect_anomalies(org_id: &str, anomaly_id: &str) -> Result<serde_json::Value> {
+#[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+pub async fn detect_anomalies(
+    org_id: &str,
+    anomaly_id: &str,
+    requester: &str,
+) -> Result<serde_json::Value> {
     let db = get_orm_client_ro().await;
 
     // Fetched first so an unknown id answers 404 before any claim is attempted.
@@ -1698,9 +1703,11 @@ pub async fn detect_anomalies(org_id: &str, anomaly_id: &str) -> Result<serde_js
         use crate::alerts::scheduler::handlers::{AnomalyRunRecord, anomaly_run_status};
 
         let start_us = now_micros();
-        let run =
-            o2_enterprise::enterprise::anomaly_detection::scheduler::run_detection_now(anomaly_id)
-                .await;
+        let run = o2_enterprise::enterprise::anomaly_detection::scheduler::run_detection_now(
+            anomaly_id,
+            Some(requester.to_string()),
+        )
+        .await;
         let end_us = now_micros();
         let (result, outcome) = match run {
             Ok(run) => run,
@@ -4584,6 +4591,21 @@ async fn muted_by_downtime(org_id: &str, anomaly_id: &str) -> Option<String> {
 /// `Ok(false)` for a skip that never delivers; a non 2xx answer is a `DestinationRejected`.
 #[cfg(feature = "enterprise")]
 pub async fn send_anomaly_alert(
+    destination_id: String,
+    actx: o2_enterprise::enterprise::anomaly_detection::types::AnomalyAlertContext,
+) -> anyhow::Result<bool> {
+    // A manual run's send re-checks the requester: the destination may have changed since.
+    match actx.requester.clone() {
+        Some(user) => {
+            let send = deliver_anomaly_alert(destination_id, actx);
+            crate::alerts::notifications::send::as_human_sender(user, send).await
+        }
+        None => deliver_anomaly_alert(destination_id, actx).await,
+    }
+}
+
+#[cfg(feature = "enterprise")]
+async fn deliver_anomaly_alert(
     destination_id: String,
     actx: o2_enterprise::enterprise::anomaly_detection::types::AnomalyAlertContext,
 ) -> anyhow::Result<bool> {
@@ -8517,6 +8539,7 @@ mod tests {
                 worst_direction: None,
                 thread_gap_secs: 0,
                 judged_end_us: 0,
+                requester: None,
                 model_version: None,
                 current_points: Vec::new(),
                 recovered_at_us: None,

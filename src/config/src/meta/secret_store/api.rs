@@ -395,6 +395,9 @@ pub struct OrgStoreStatus {
     pub fga: FgaSetting,
     /// Whether the caller passes the strict create check.
     pub can_create: bool,
+    /// False when no master key is installed, so data keys sit unwrapped in the meta store.
+    #[serde(default)]
+    pub encrypted_at_rest: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
