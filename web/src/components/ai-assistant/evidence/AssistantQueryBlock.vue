@@ -123,7 +123,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OButton
           v-if="canOpen"
           variant="secondary"
-          size="sm"
+          size="xs"
           as="a"
           :href="openHref"
           :target="openInNewTab ? '_blank' : undefined"
@@ -138,42 +138,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{ openLabel }}
         </OButton>
-        <!-- A run's table shares its query's card, so its follow-ups sit in the same foot -->
-        <OButton
-          v-if="canOpen && run?.status === 'done'"
-          variant="ghost"
-          size="sm"
-          as="a"
-          :href="openHref"
-          :target="openInNewTab ? '_blank' : undefined"
-          :rel="openInNewTab ? 'noopener noreferrer' : undefined"
-          :icon-left="assistantGlyph.edit"
-          :aria-label="
-            openInNewTab
-              ? t('assistant.evidence.opensNewTab', { label: t('assistant.query.edit') })
-              : undefined
-          "
-          :class="FOOT_BUTTON_CLASS"
-          data-test="assistant-query-edit"
-          @click="onOpen"
-        >
-          {{ t("assistant.query.edit") }}
-        </OButton>
-        <OButton
-          v-if="canDraftDashboard && run?.status === 'done'"
-          variant="ghost"
-          size="sm"
-          :icon-left="assistantGlyph.chipPanel"
-          :class="FOOT_BUTTON_CLASS"
-          data-test="assistant-query-results-dashboard"
-          @click="addToDashboard"
-        >
-          {{ t("assistant.query.dashboard") }}
-        </OButton>
         <OButton
           v-if="canRun && run?.status === 'running'"
           variant="secondary"
-          size="sm"
+          size="xs"
           :icon-left="assistantGlyph.stop"
           :class="[FOOT_BUTTON_CLASS, 'ms-auto']"
           data-test="assistant-query-stop"
@@ -184,7 +152,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OButton
           v-else-if="canRun"
           variant="secondary"
-          size="sm"
+          size="xs"
           :icon-left="assistantGlyph.run"
           :class="[FOOT_BUTTON_CLASS, 'ms-auto']"
           data-test="assistant-query-run"

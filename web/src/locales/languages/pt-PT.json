@@ -37835,8 +37835,7 @@
       "running": "Em execução… · {n} s",
       "stop": "Parar",
       "openAll": "Abrir em {explorer} para todos ({count})",
-      "openRange": "Abrir em {explorer} · {range}",
-      "edit": "Editar consulta"
+      "openRange": "Abrir em {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",

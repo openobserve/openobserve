@@ -37830,8 +37830,7 @@
       "running": "執行中… · {n} 秒",
       "stop": "停止",
       "openAll": "在 {explorer} 中開啟全部 {count} 項",
-      "openRange": "在 {explorer} 中開啟 · {range}",
-      "edit": "編輯查詢"
+      "openRange": "在 {explorer} 中開啟 · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",

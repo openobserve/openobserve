@@ -204,11 +204,9 @@ describe("AssistantQueryBlock", () => {
     });
   });
 
-  it("draws a run's table inside its query's card, with Edit query and Add to dashboard in its foot", async () => {
-    const { wrapper, host, runs } = mountBlock({ turnId: "t7" });
+  it("draws a run's table inside its query's card, with one row of Open and Run under it", async () => {
+    const { wrapper, runs } = mountBlock({ turnId: "t7" });
     const card = () => wrapper.get('[data-test="assistant-query-text-chrome"]');
-    expect(card().find('[data-test="assistant-query-edit"]').exists()).toBe(false);
-    expect(card().find('[data-test="assistant-query-results-dashboard"]').exists()).toBe(false);
     runs.set("b1", { status: "done", startedAt: 1, rows: [{ a: "1" }], columns: ["a"], total: 1 });
     await flushPromises();
     const ids = [
@@ -216,8 +214,6 @@ describe("AssistantQueryBlock", () => {
       "assistant-query-table",
       "assistant-query-text-foot",
       "assistant-query-open",
-      "assistant-query-edit",
-      "assistant-query-results-dashboard",
       "assistant-query-run",
     ];
     const order = card()
@@ -225,31 +221,29 @@ describe("AssistantQueryBlock", () => {
       .map((el) => el.attributes("data-test"))
       .filter((id) => ids.includes(id!));
     expect(order).toEqual(ids);
-    const edit = card().get('[data-test="assistant-query-edit"]');
-    expect(edit.text()).toBe("Edit query");
-    expect(edit.attributes("href")).toBe(
-      card().get('[data-test="assistant-query-open"]').attributes("href"),
+    const foot = card().get('[data-test="assistant-query-text-foot"]');
+    expect(foot.findAll("a, button")).toHaveLength(2);
+    expect(foot.find('[data-test="assistant-query-edit"]').exists()).toBe(false);
+    expect(foot.find('[data-test="assistant-query-results-dashboard"]').exists()).toBe(false);
+  });
+
+  it("keeps Add to dashboard in the query's menu, not under the table", async () => {
+    const { wrapper, host, runs } = mountBlock({ turnId: "t7" });
+    runs.set("b1", { status: "done", startedAt: 1, rows: [{ a: "1" }], columns: ["a"], total: 1 });
+    await flushPromises();
+    await wrapper.get('[data-test="assistant-query-more"]').trigger("click");
+    await flushPromises();
+    const item = document.body.querySelector<HTMLElement>(
+      '[data-test="assistant-query-add-dashboard"]',
     );
-    await edit.trigger("click");
-    expect(host.dispatch).toHaveBeenLastCalledWith(expect.any(String), {
-      kind: "open_in_explorer",
-      query: block.query,
-      explorer: "logs",
-    });
-    await card().get('[data-test="assistant-query-results-dashboard"]').trigger("click");
+    expect(item).not.toBeNull();
+    item!.click();
+    await flushPromises();
     expect(host.dispatch).toHaveBeenLastCalledWith(expect.any(String), {
       kind: "add_to_dashboard_draft",
       query: block.query,
       turnId: "t7",
     });
-  });
-
-  it("offers Add to dashboard under a table only to a reader who can create dashboards", async () => {
-    const { wrapper, runs } = mountBlock({ permissions: { dashboardCreate: false } });
-    runs.set("b1", { status: "done", startedAt: 1, rows: [{ a: "1" }], columns: ["a"], total: 1 });
-    await flushPromises();
-    expect(wrapper.find('[data-test="assistant-query-edit"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="assistant-query-results-dashboard"]').exists()).toBe(false);
   });
 
   it("says no rows, the server's reason or no access, never an empty table", async () => {

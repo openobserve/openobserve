@@ -37835,8 +37835,7 @@
       "running": "Đang chạy… · {n} giây",
       "stop": "Dừng",
       "openAll": "Mở trong {explorer} cho tất cả {count}",
-      "openRange": "Mở trong {explorer} · {range}",
-      "edit": "Chỉnh sửa truy vấn"
+      "openRange": "Mở trong {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",

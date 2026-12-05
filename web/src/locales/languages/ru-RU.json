@@ -37835,8 +37835,7 @@
       "running": "Выполняется… · {n} с",
       "stop": "Остановить",
       "openAll": "Открыть в {explorer} для всех: {count}",
-      "openRange": "Открыть в {explorer} · {range}",
-      "edit": "Изменить запрос"
+      "openRange": "Открыть в {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
