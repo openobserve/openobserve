@@ -38,9 +38,7 @@ use infra::errors;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    self as SearchService, cache,
-    input::{RangeLimit, SearchInput},
-    query_range::get_settings_max_query_range,
+    self as SearchService, cache, input::SearchInput,
     streaming::process_search_stream_request_multi,
 };
 use tokio::sync::mpsc;
@@ -207,8 +205,6 @@ pub async fn search_multi(
 
     let query_fn = multi_req.query_fn.as_deref().and_then(decode_query_fn);
 
-    let mut range_error = String::new();
-
     let mut queries = multi_req.to_query_req();
     // The count divides cached_ratio below; the router answers an empty sql with this message.
     if queries.is_empty() {
@@ -265,32 +261,6 @@ pub async fn search_multi(
         };
         vrl_stream_name = stream_name.clone();
 
-        // get stream settings
-        if let Some(settings) = infra::schema::get_settings(org_id, &stream_name, stream_type).await
-        {
-            let max_query_range =
-                get_settings_max_query_range(settings.max_query_range, org_id, Some(user_id)).await;
-            // Enrichment tables have no retention and must be searched in full; skip the clamp.
-            if stream_type != StreamType::EnrichmentTables
-                && let Some(clamped) = config::utils::query_range::clamp_start_time(
-                    req.query.start_time,
-                    req.query.end_time,
-                    max_query_range,
-                )
-            {
-                req.query.start_time = clamped;
-                range_error = format!(
-                    "{} Query duration for stream {} is modified due to query range restriction of {} hours",
-                    range_error, stream_name, max_query_range
-                );
-
-                if multi_res.new_start_time.is_none() {
-                    multi_res.new_start_time = Some(req.query.start_time);
-                    multi_res.new_end_time = Some(req.query.end_time);
-                }
-            }
-        }
-
         // Validate query fields if requested
         if validate_query
             && let Err(e) = super::utils::validate_query_fields(
@@ -316,9 +286,8 @@ pub async fn search_multi(
         let trace_id = trace_id.clone();
         // do search
         let search_res = cache::search(SearchInput {
-            range_limit: RangeLimit::cut_by_caller(range_error.clone()),
             dashboard_info: dashboard_info.clone(),
-            ..SearchInput::new(&trace_id, org_id, user_id, stream_type, req.clone())
+            ..SearchInput::new(&trace_id, org_id, user_id, stream_type, req)
         })
         .instrument(http_span.clone())
         .await;
@@ -343,6 +312,10 @@ pub async fn search_multi(
                 multi_res.columns.extend(res.columns);
                 multi_res.trace_id = res.trace_id;
                 multi_res.cached_ratio = res.cached_ratio;
+                if multi_res.new_start_time.is_none() {
+                    multi_res.new_start_time = res.new_start_time;
+                    multi_res.new_end_time = res.new_end_time;
+                }
 
                 if per_query_resp {
                     multi_res.hits.push(serde_json::Value::Array(res.hits));
@@ -515,16 +488,6 @@ pub async fn search_multi(
     } else {
         multi_res.hits
     };
-
-    if !range_error.is_empty() {
-        multi_res.is_partial = true;
-        multi_res.function_error = if multi_res.function_error.is_empty() {
-            vec![range_error]
-        } else {
-            multi_res.function_error.push(range_error);
-            multi_res.function_error
-        };
-    }
 
     let column_timestamp = TIMESTAMP_COL_NAME.to_string();
     multi_res.cached_ratio /= queries_len;

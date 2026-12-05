@@ -53,9 +53,7 @@ use search::{
 };
 use search_service as SearchService;
 use search_service::{
-    cache,
-    input::{RangeLimit, SearchInput},
-    query_range::get_max_query_range,
+    cache, input::SearchInput, query_range::get_max_query_range,
     streaming::collect::search_partition_mode,
 };
 use tracing::{Instrument, Span};
@@ -830,10 +828,13 @@ async fn values_inner(ctx: &SearchCtx, stream_name: &str, http_span: Span) -> Re
         let mut req = req.clone();
         req.query.sql = sql;
 
-        let search_res = cache::search(SearchInput {
-            range_limit: RangeLimit::Skip,
-            ..SearchInput::new(trace_id, org_id, user_id, stream_type, req)
-        })
+        let search_res = cache::search(SearchInput::new(
+            trace_id,
+            org_id,
+            user_id,
+            stream_type,
+            req,
+        ))
         .instrument(http_span)
         .await;
         let resp_search = match search_res {
@@ -892,6 +893,11 @@ async fn values_inner(ctx: &SearchCtx, stream_name: &str, http_span: Span) -> Re
         );
         // fields run one after another, so their took details add up
         resp.took_detail.add(&ret.took_detail);
+        resp.is_partial |= ret.is_partial;
+        search_service::merge_function_errors(&mut resp.function_error, ret.function_error);
+        if resp.new_start_time.is_none() {
+            (resp.new_start_time, resp.new_end_time) = (ret.new_start_time, ret.new_end_time);
+        }
         work_group_set.push(ret.work_group);
     }
     resp.total = fields.len();
