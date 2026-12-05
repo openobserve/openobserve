@@ -16,7 +16,6 @@ enterprise = [
     "config/enterprise",
 ]
 cloud = ["enterprise", "o2_enterprise/cloud"]
-vectorscan = ["dep:o2_enterprise", "o2_enterprise/vectorscan"]
 
 [dependencies]
 anyhow.workspace = true
@@ -44,6 +43,7 @@ regex.workspace = true
 sea-orm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha256.workspace = true
 svix-ksuid.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
@@ -57,4 +57,3 @@ vrl.workspace = true
 async-trait.workspace = true
 infra = { workspace = true, features = ["test-utils"] }
 o2_enterprise = { workspace = true, features = ["test-utils"] }
-sha256.workspace = true

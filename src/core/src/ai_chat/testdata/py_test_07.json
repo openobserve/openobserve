@@ -214,6 +214,14 @@
       "tool": "StreamList",
       "success": true,
       "message": "StreamList completed successfully",
+      "response": {
+       "fields": [
+        [
+         "total",
+         1
+        ]
+       ]
+      },
       "call_args": {
        "org_id": "default"
       },
@@ -228,6 +236,7 @@
      }
     ],
     "error": null,
+    "error_code": null,
     "first_seq": 0,
     "last_seq": 9
    }

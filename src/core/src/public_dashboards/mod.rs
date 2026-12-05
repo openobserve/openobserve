@@ -52,7 +52,6 @@ use config::{
         stream::StreamType,
     },
     utils::{
-        query_select_utils::replace_o2_custom_patterns,
         rand::generate_random_string,
         time::{now_micros, parse_milliseconds},
     },
@@ -73,6 +72,11 @@ use infra::{
 };
 use materialize::{Capture, Class, Engine, PanelRun, Run};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
+use sqlparser::{
+    ast::{Expr, LimitClause, Statement, Value, ValueWithSpan},
+    dialect::PostgreSqlDialect,
+    parser::Parser,
+};
 use store::{ExecutedQuery, ManifestPanel, ValuesDependency};
 use variables::{PanelVars, QueryVars};
 
@@ -252,12 +256,17 @@ impl PanelSearch for SearchEngine {
         range_error: String,
         info: Option<DashboardInfo>,
     ) -> Result<search::Response, String> {
+        // Anonymous viewers run as the publisher, so they never get the publisher's raw reads.
+        let req = search::Request {
+            raw_streams: Some(search::RawStreams::default()),
+            ..req.clone()
+        };
         search_service::cache::search(
             trace_id,
             org,
             stream_type,
             Some(user.to_string()),
-            req,
+            &req,
             range_error,
             false,
             info,
@@ -615,7 +624,7 @@ pub async fn create(
     let db = get_orm_client_rw().await;
     let org_max = create_gate(pd_table::get_settings(db, org).await?.as_ref()).map_err(Invalid)?;
     let dashboard_max = get_config().public_dashboards.max_links_per_dashboard;
-    let id = ider::uuid();
+    let id = ider::ksuid();
     let slug = gen_unique_slug().await?;
     let model = PublicDashboard {
         id: id.clone(),
@@ -1773,14 +1782,7 @@ fn dedup(sources: Vec<crate::authz::QuerySource>) -> Vec<crate::authz::QuerySour
 
 /// The outermost explicit LIMIT of a SQL query; None without one or when it does not parse.
 fn explicit_limit(sql: &str) -> Option<i64> {
-    use sqlparser::{
-        ast::{Expr, LimitClause, Statement, Value, ValueWithSpan},
-        dialect::PostgreSqlDialect,
-        parser::Parser,
-    };
-    let sql = replace_o2_custom_patterns(sql).unwrap_or_else(|_| sql.to_string());
-    let Statement::Query(query) = Parser::parse_sql(&PostgreSqlDialect {}, &sql).ok()?.pop()?
-    else {
+    let Statement::Query(query) = Parser::parse_sql(&PostgreSqlDialect {}, sql).ok()?.pop()? else {
         return None;
     };
     let LimitClause::LimitOffset {
@@ -2342,10 +2344,14 @@ async fn run_values(ctx: &Ctx<'_>, q: &ValuesQuery) -> Result<Vec<String>, Strin
             None,
         )
         .await?;
+    let columns = ValuesQuery::result_columns(&resp.hits);
+    let Some(column) = q.value_column(&columns) else {
+        return Ok(vec![]);
+    };
     Ok(resp
         .hits
         .iter()
-        .filter_map(|hit| hit.get("zo_sql_key"))
+        .filter_map(|hit| hit.get(column))
         .filter(|key| !key.is_null())
         .map(variables::js_string)
         .collect())
@@ -2379,9 +2385,9 @@ async fn publish_estimate(
                 query_fn: None,
                 streaming_output: false,
                 histogram_interval: 0,
-                sampling_ratio: None,
                 search_type: Some(search::SearchEventType::PublicDashboard),
                 timezone: None,
+                raw_streams: Some(search::RawStreams::default()),
             };
             if let Ok(resp) = search_service::search_partition(
                 &ctx.family.child(),
@@ -2756,8 +2762,7 @@ fn query_streams(
         out.extend(names.into_iter().map(|n| (n, StreamType::Metrics)));
         return Ok(out);
     }
-    let sql = replace_o2_custom_patterns(text).unwrap_or_else(|_| text.to_string());
-    for table in resolve_stream_names_with_type(&sql).map_err(|e| e.to_string())? {
+    for table in resolve_stream_names_with_type(text).map_err(|e| e.to_string())? {
         let pair = (table.stream_name(), table.get_stream_type(default_type));
         if !out.contains(&pair) {
             out.push(pair);
@@ -4528,7 +4533,7 @@ mod tests {
     #[cfg(all(feature = "enterprise", feature = "test-utils"))]
     #[tokio::test]
     async fn gate04_a_link_variable_edit_selecting_an_unreadable_stream_is_refused() {
-        let editor = format!("{}@example.com", config::ider::uuid());
+        let editor = format!("{}@example.com", config::ider::ksuid());
         crate::authz::fake_checker().grant_read(
             &editor,
             &crate::authz::TypedStream {
@@ -5105,7 +5110,7 @@ mod tests {
             }
         );
         let (mut link, ..) = ctx_parts();
-        link.id = ider::uuid();
+        link.id = ider::ksuid();
         link.time_ranges = Some(json!([{ "type": "relative", "secs": 3600 }]).to_string());
         let live = materialize::Live {
             dashboard_updated_at: 1,
@@ -5264,7 +5269,7 @@ mod tests {
     #[tokio::test]
     async fn the_deadline_check_reads_each_enrichment_table_in_its_own_org() {
         let checker = crate::authz::fake_checker();
-        let publisher = format!("{}@example.com", config::ider::uuid());
+        let publisher = format!("{}@example.com", config::ider::ksuid());
         let panel = ManifestPanel {
             enrichment_tables: vec![("o1".to_string(), "own_lookup".into())],
             ..Default::default()
@@ -5296,7 +5301,7 @@ mod tests {
     {
         use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
         crate::authz::fake_checker();
-        let name = format!("fallback_{}", config::ider::uuid().to_lowercase());
+        let name = format!("fallback_{}", config::ider::ksuid().to_lowercase());
         let key = format!("{}/enrichment_tables/{name}", config::DEFAULT_ORG);
         let table = StreamTable {
             org_id: config::DEFAULT_ORG.into(),
@@ -5317,7 +5322,7 @@ mod tests {
         let recorded = vec![(config::DEFAULT_ORG.to_string(), name)];
         assert_eq!(run.manifest.enrichment_tables, recorded);
         // A publisher with no role in the default org.
-        let publisher = format!("{}@example.com", config::ider::uuid());
+        let publisher = format!("{}@example.com", config::ider::ksuid());
         let probe = AuthorizerProbe(tokio::sync::OnceCell::new_with(Some(Ok(()))));
         assert_eq!(
             authorize_tables("o1", &publisher, &recorded, &probe).await,

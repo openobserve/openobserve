@@ -13,9 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-pub mod explore_state;
 #[cfg(feature = "enterprise")]
-mod partitioned_search;
+mod custom_group_by;
+pub mod explore_state;
 
 #[cfg(feature = "enterprise")]
 use std::{
@@ -42,8 +42,15 @@ use infra::{
     table::anomaly_detection::config as anomaly_config_table,
 };
 use sea_orm::{IntoActiveModel, Set};
-use search_service as search;
 use serde::{Deserialize, Serialize};
+use sqlparser::{
+    ast::{
+        Expr, FunctionArg, FunctionArguments, SelectItem, SetExpr, Statement, visit_expressions,
+        visit_statements,
+    },
+    dialect::PostgreSqlDialect,
+    parser::Parser,
+};
 use svix_ksuid::KsuidLike;
 use utoipa::ToSchema;
 
@@ -60,6 +67,10 @@ const SERVER_ERROR_BAND: std::ops::Range<i64> = 500..600;
 /// The web form states the same floor through its own i18n key; the two are kept in step by hand.
 const WINDOW_FLOOR_RULE: &str =
     "detection_window_seconds must be at least schedule_interval plus histogram_interval";
+
+/// The anomaly search's row limit when the config's bucket count is unknown or smaller.
+#[cfg(feature = "enterprise")]
+const ANOMALY_SEARCH_SIZE: i64 = 10000;
 
 /// Bounds staleness after an edit on nodes the update-path invalidation cannot reach.
 #[cfg(feature = "enterprise")]
@@ -160,7 +171,25 @@ const SECOND_GROUP_KEY_ERROR: &str = "Anomaly detection reads one value per time
 const GROUP_BY_ALL_ERROR: &str = "Anomaly detection reads one value per time bucket. Replace GROUP BY ALL with GROUP BY {bucket}.";
 
 #[cfg(feature = "enterprise")]
-type QueryMetadataCache = HashMap<(String, String), (partitioned_search::QueryMetadata, Instant)>;
+type QueryMetadataCache = HashMap<(String, String), (QueryMetadata, Instant)>;
+
+/// The config facts one run's search reads, cached under one TTL.
+#[cfg(feature = "enterprise")]
+#[derive(Clone, Debug, Default, PartialEq)]
+struct QueryMetadata {
+    histogram_interval: String,
+    value_column: Option<String>,
+}
+
+#[cfg(feature = "enterprise")]
+impl QueryMetadata {
+    fn from_model(model: &infra::table::entity::anomaly_detection_config::Model) -> Self {
+        Self {
+            histogram_interval: model.histogram_interval.clone(),
+            value_column: declared_value_column(&model.query_mode, &model.detection_function),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct CreateAnomalyConfigRequest {
@@ -2900,13 +2929,12 @@ fn validate_custom_sql_grid(
     stream_fields: Option<&HashSet<String>>,
 ) -> Result<()> {
     use std::ops::ControlFlow;
-    let statements =
-        sqlparser::parser::Parser::parse_sql(&sqlparser::dialect::PostgreSqlDialect {}, sql)
-            .map_err(|e| anyhow::anyhow!("custom_sql could not be parsed: {e}"))?;
+    let statements = Parser::parse_sql(&PostgreSqlDialect {}, sql)
+        .map_err(|e| anyhow::anyhow!("custom_sql could not be parsed: {e}"))?;
     // visit_statements, because a Query can hold a DELETE behind WITH or in a subquery.
-    if !matches!(statements.as_slice(), [sqlparser::ast::Statement::Query(_)])
-        || sqlparser::ast::visit_statements(&statements, |statement| {
-            if matches!(statement, sqlparser::ast::Statement::Query(_)) {
+    if !matches!(statements.as_slice(), [Statement::Query(_)])
+        || visit_statements(&statements, |statement| {
+            if matches!(statement, Statement::Query(_)) {
                 ControlFlow::Continue(())
             } else {
                 ControlFlow::Break(())
@@ -2918,19 +2946,18 @@ fn validate_custom_sql_grid(
     }
     // §4.5 (D9): only the interval-equality rule needs the stored interval's parse.
     let config_interval_secs = parse_interval(histogram_interval).ok();
-    let walk =
-        sqlparser::ast::visit_expressions(&statements, |expr| {
-            match validated_histogram_call(expr, config_interval_secs, histogram_interval) {
-                Ok(()) => ControlFlow::Continue(()),
-                Err(e) => ControlFlow::Break(e),
-            }
-        });
+    let walk = visit_expressions(&statements, |expr| {
+        match validated_histogram_call(expr, config_interval_secs, histogram_interval) {
+            Ok(()) => ControlFlow::Continue(()),
+            Err(e) => ControlFlow::Break(e),
+        }
+    });
     if let ControlFlow::Break(e) = walk {
         return Err(e);
     }
     #[cfg(feature = "enterprise")]
     if let Some(error) =
-        stream_fields.and_then(|fields| partitioned_search::custom_group_by_error(sql, fields))
+        stream_fields.and_then(|fields| custom_group_by::custom_group_by_error(sql, fields))
     {
         anyhow::bail!(error);
     }
@@ -2941,18 +2968,18 @@ fn validate_custom_sql_grid(
 
 /// One `histogram()` call held to §4.1.1's four rules; every other expression passes through.
 fn validated_histogram_call(
-    expr: &sqlparser::ast::Expr,
+    expr: &Expr,
     config_interval_secs: Option<i64>,
     configured_interval: &str,
 ) -> Result<()> {
-    let sqlparser::ast::Expr::Function(func) = expr else {
+    let Expr::Function(func) = expr else {
         return Ok(());
     };
     if !func.name.to_string().eq_ignore_ascii_case("histogram") {
         return Ok(());
     }
-    let args: &[sqlparser::ast::FunctionArg] = match &func.args {
-        sqlparser::ast::FunctionArguments::List(list) => &list.args,
+    let args: &[FunctionArg] = match &func.args {
+        FunctionArguments::List(list) => &list.args,
         _ => &[],
     };
     if args.len() > 2 {
@@ -3404,56 +3431,57 @@ pub async fn execute_anomaly_query(
     // Resolved here rather than threaded through the enterprise query-executor boundary,
     // whose registered Fn signature is fixed and shared by every anomaly query path.
     let metadata = resolve_query_metadata(org_id, anomaly_id).await;
-    let stream_fields = match &metadata {
-        Some(m) => stream_field_names(org_id, anomaly_id, &m.stream_name, stream_type).await,
-        None => None,
-    };
+    let size = anomaly_search_size(metadata.as_ref(), start_time, end_time);
+    let value_column = metadata.and_then(|m| m.value_column);
     let trace_id = config::ider::generate_trace_id();
-    let window = (start_time, end_time);
-    match partitioned_search::supported_query(
-        metadata.as_ref(),
-        query_sql,
-        stream_type,
-        window,
-        stream_fields.as_ref(),
-    ) {
-        Ok(query) => {
-            partitioned_search::execute_supported(
-                org_id,
-                query_sql,
-                window,
-                anomaly_id,
-                stream_type,
-                &trace_id,
-                query,
-            )
-            .await
-        }
-        Err(reason) => {
-            partitioned_search::log_fallback(org_id, anomaly_id, &reason);
-            let value_column = metadata.and_then(|m| m.value_column);
-            let search_req = anomaly_search_request(query_sql, start_time, end_time, 10000);
-            let parsed_stream_type = StreamType::from(stream_type);
-            let search_result =
-                search::search(&trace_id, org_id, parsed_stream_type, None, &search_req)
-                    .await
-                    .map_err(|e| {
-                        anyhow::anyhow!("[anomaly_detection {}] search failed: {}", anomaly_id, e)
-                    })?;
+    let mut req = anomaly_search_request(query_sql, start_time, end_time, size);
+    let streams = config::meta::sql::resolve_stream_names(query_sql)
+        .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] invalid SQL: {e}"))?;
+    let resp = search_service::streaming::collect::search_partition_mode(
+        &trace_id,
+        org_id,
+        "",
+        &mut req,
+        StreamType::from(stream_type),
+        streams,
+        None,
+        String::new(),
+        tracing::Span::current(),
+        false,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
 
-            log::info!(
-                "[anomaly_detection {}] search returned {} hits (total={})",
-                anomaly_id,
-                search_result.hits.len(),
-                search_result.total
-            );
-
-            parse_search_results_to_timeseries(&search_result, anomaly_id, value_column.as_deref())
-        }
+    log::info!(
+        "[anomaly_detection {anomaly_id}] trace_id {trace_id}: search returned {} hits, took {} ms",
+        resp.hits.len(),
+        resp.took
+    );
+    // A full page may have dropped buckets, and a sparse series could revoke a healthy model.
+    if resp.hits.len() as i64 >= size {
+        anyhow::bail!(
+            "[anomaly_detection {anomaly_id}] search reached its {size}-row limit, so the series may be cut"
+        );
     }
+    parse_search_results_to_timeseries(&resp, anomaly_id, value_column.as_deref())
 }
 
-/// The direct anomaly search request every path shares; only the window and size vary.
+/// Rows a complete series fits in: every bucket the window meets, never below the legacy size.
+#[cfg(feature = "enterprise")]
+fn anomaly_search_size(metadata: Option<&QueryMetadata>, start_time: i64, end_time: i64) -> i64 {
+    let buckets = metadata
+        .and_then(|m| parse_interval(&m.histogram_interval).ok())
+        .filter(|secs| *secs > 0)
+        .map(|secs| {
+            let interval_us = secs.saturating_mul(1_000_000);
+            let window_us = end_time.saturating_sub(start_time).max(0);
+            // At most `ceil(window / interval) + 1` buckets meet the window; one more spots a cut.
+            window_us / interval_us + i64::from(window_us % interval_us != 0) + 2
+        });
+    buckets.map_or(ANOMALY_SEARCH_SIZE, |b| b.max(ANOMALY_SEARCH_SIZE))
+}
+
+/// The anomaly search request; only the window and size vary.
 #[cfg(feature = "enterprise")]
 fn anomaly_search_request(
     query_sql: &str,
@@ -3480,20 +3508,19 @@ fn anomaly_search_request(
         // Untagged, this multi-day training scan routes to the interactive nodes serving the UI.
         search_type: Some(config::meta::search::SearchEventType::DerivedStream),
         search_event_context: None,
+        // Late data never invalidates a cached window, so every run rescans its window.
         use_cache: false,
         use_index: true,
         clear_cache: false,
         local_mode: None,
         agent_options: None,
+        raw_streams: None,
     }
 }
 
 /// The config snapshot one run reads; `None` on lookup failure keeps the legacy fallback.
 #[cfg(feature = "enterprise")]
-async fn resolve_query_metadata(
-    org_id: &str,
-    anomaly_id: &str,
-) -> Option<partitioned_search::QueryMetadata> {
+async fn resolve_query_metadata(org_id: &str, anomaly_id: &str) -> Option<QueryMetadata> {
     let key = (org_id.to_string(), anomaly_id.to_string());
     if let Ok(cache) = QUERY_METADATA_CACHE.read()
         && let Some((metadata, cached_at)) = cache.get(&key)
@@ -3513,7 +3540,7 @@ async fn resolve_query_metadata(
         })
         .ok()??;
 
-    let metadata = partitioned_search::QueryMetadata::from_model(&model);
+    let metadata = QueryMetadata::from_model(&model);
     if let Ok(mut cache) = QUERY_METADATA_CACHE.write() {
         cache.insert(key, (metadata.clone(), Instant::now()));
     }
@@ -4033,12 +4060,11 @@ fn logs_aggregate_sql(
 /// Custom SQL with the band columns added; None leaves it unchanged, as when it has its own.
 #[cfg(feature = "enterprise")]
 fn custom_sql_with_band(sql: &str, band: &[(&'static str, String)]) -> Option<String> {
-    use sqlparser::ast::{Expr, SelectItem, SetExpr, Statement};
     if band.is_empty() {
         return None;
     }
-    let dialect = sqlparser::dialect::PostgreSqlDialect {};
-    let mut statements = sqlparser::parser::Parser::parse_sql(&dialect, sql).ok()?;
+    let dialect = PostgreSqlDialect {};
+    let mut statements = Parser::parse_sql(&dialect, sql).ok()?;
     let [Statement::Query(query)] = statements.as_mut_slice() else {
         return None;
     };
@@ -4063,9 +4089,7 @@ fn custom_sql_with_band(sql: &str, band: &[(&'static str, String)]) -> Option<St
         .iter()
         .map(|(name, value)| format!("{value} AS {name}"))
         .collect();
-    let mut extra =
-        sqlparser::parser::Parser::parse_sql(&dialect, &format!("SELECT {}", columns.join(", ")))
-            .ok()?;
+    let mut extra = Parser::parse_sql(&dialect, &format!("SELECT {}", columns.join(", "))).ok()?;
     let [Statement::Query(extra)] = extra.as_mut_slice() else {
         return None;
     };
@@ -4208,10 +4232,7 @@ fn histogram_bucket(interval: &str) -> String {
 /// Custom SQL with its WHERE removed; None when it has no WHERE or does not parse as one SELECT.
 #[cfg(feature = "enterprise")]
 fn custom_sql_without_where(sql: &str) -> Option<String> {
-    use sqlparser::ast::{SetExpr, Statement};
-    let mut statements =
-        sqlparser::parser::Parser::parse_sql(&sqlparser::dialect::PostgreSqlDialect {}, sql)
-            .ok()?;
+    let mut statements = Parser::parse_sql(&PostgreSqlDialect {}, sql).ok()?;
     let [Statement::Query(query)] = statements.as_mut_slice() else {
         return None;
     };
@@ -4376,7 +4397,7 @@ fn value_anomaly_body(
     parts.join(" | ")
 }
 
-/// "Actual X, expected L-U, since HH:MM UTC", or the fragments of it the run has.
+/// "Actual X, expected L to U, since HH:MM UTC", or the fragments of it the run has.
 #[cfg(feature = "enterprise")]
 fn reading_line(
     ctx: &o2_enterprise::enterprise::anomaly_detection::types::AnomalyAlertContext,
@@ -4385,7 +4406,7 @@ fn reading_line(
     if let Some(actual) = ctx.worst_actual_value {
         parts.push(format!("Actual {actual:.2}"));
         if let (Some(lower), Some(upper)) = (ctx.worst_expected_lower, ctx.worst_expected_upper) {
-            parts.push(format!("expected {lower:.2}-{upper:.2}"));
+            parts.push(format!("expected {lower:.2} to {upper:.2}"));
         }
     }
     if let Some(us) = ctx.first_anomaly_us {
@@ -5857,6 +5878,29 @@ mod tests {
         assert_eq!(declared_value_column("custom_sql", "count"), None);
     }
 
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn anomaly_search_size_fits_every_bucket_the_window_meets() {
+        let metadata = |interval: &str| QueryMetadata {
+            histogram_interval: interval.to_string(),
+            value_column: None,
+        };
+        let day = 86_400_000_000;
+        assert_eq!(
+            anomaly_search_size(Some(&metadata("1m")), 0, 30 * day),
+            43_202
+        );
+        assert_eq!(
+            anomaly_search_size(Some(&metadata("1h")), 0, day),
+            ANOMALY_SEARCH_SIZE
+        );
+        assert_eq!(
+            anomaly_search_size(Some(&metadata("bogus")), 0, 30 * day),
+            ANOMALY_SEARCH_SIZE
+        );
+        assert_eq!(anomaly_search_size(None, 0, 30 * day), ANOMALY_SEARCH_SIZE);
+    }
+
     // ── (b) loud failure on a fully-unextractable result set ────────────────
 
     /// The bug presented as "no data" rather than "bad config". A non-empty result set
@@ -6329,7 +6373,7 @@ mod tests {
 
         async fn bind_anomaly(org: &str, config: &str, template: &str) {
             let mut model = super::update_interval_validation::stored_config();
-            model.anomaly_id = config::ider::uuid();
+            model.anomaly_id = config::ider::ksuid();
             model.org_id = org.to_string();
             model.name = config.to_string();
             model.template = Some(template.to_string());
@@ -6375,7 +6419,6 @@ mod tests {
                         Some(TemplateKind::Content),
                         Some(vec![Incident]),
                         false,
-                        false,
                     )
                     .await
                     .unwrap_err();
@@ -6397,7 +6440,6 @@ mod tests {
                         Some(TemplateKind::Content),
                         Some(vec![Anomaly, Incident]),
                         false,
-                        false,
                     )
                     .await
                     .unwrap();
@@ -6408,7 +6450,6 @@ mod tests {
                         content("acme", "ops-card", vec![]),
                         None,
                         None,
-                        false,
                         false,
                     )
                     .await
@@ -6434,7 +6475,7 @@ mod tests {
                         .await
                         .unwrap();
                     infra::table::templates::put(content(
-                        config::DEFAULT_ORG,
+                        config::META_ORG_ID,
                         "prebuilt_default",
                         vec![],
                     ))
@@ -6502,7 +6543,6 @@ mod tests {
                         None,
                         Some(vec![Incident]),
                         false,
-                        false,
                     )
                     .await
                     .unwrap_err();
@@ -6511,7 +6551,7 @@ mod tests {
                         "{err}"
                     );
 
-                    let err = svc::delete("acme", "ops-card", false).await.unwrap_err();
+                    let err = svc::delete("acme", "ops-card").await.unwrap_err();
                     assert!(
                         matches!(&err, TemplateError::DeleteWithBinding(by)
                             if by.contains("anomaly config 'error rate on web-logs'")),
@@ -6623,7 +6663,7 @@ mod tests {
                 || async {
                     let folder = store_with_destination("acme").await;
                     let mut model = super::update_interval_validation::stored_config();
-                    model.anomaly_id = config::ider::uuid();
+                    model.anomaly_id = config::ider::ksuid();
                     model.org_id = "acme".to_string();
                     model.folder_id = folder;
                     let id = model.anomaly_id.clone();
@@ -8622,7 +8662,7 @@ mod tests {
             let body = super::super::anomaly_alert_body(&c);
             assert_eq!(
                 body,
-                "app_logs rose 240.0% above expected | Actual 612.00, expected 150.00-210.00, \
+                "app_logs rose 240.0% above expected | Actual 612.00, expected 150.00 to 210.00, \
                  since 00:15 UTC | 3 anomalies in window 2024-01-01 00:00 UTC\u{2013}2024-01-01 \
                  01:00 UTC"
             );
@@ -8659,6 +8699,22 @@ mod tests {
                 "app_logs is anomalous | 3 anomalies in window 2024-01-01 00:00 \
                  UTC\u{2013}2024-01-01 01:00 UTC"
             );
+        }
+
+        /// o2-enterprise#3763: "-18.12-25.25" read as one number; the range now says "to".
+        #[test]
+        fn the_expected_range_reads_lower_to_upper_for_any_sign() {
+            let mut c = ctx(AnomalyAlertKind::Value);
+            c.worst_actual_value = Some(40.0);
+            c.worst_expected_lower = Some(0.0);
+            c.worst_expected_upper = Some(25.25);
+            let body = super::super::anomaly_alert_body(&c);
+            assert!(body.contains("expected 0.00 to 25.25"), "{body}");
+            c.worst_expected_lower = Some(-5.0);
+            c.worst_expected_upper = Some(3.0);
+            let body = super::super::anomaly_alert_body(&c);
+            assert!(body.contains("expected -5.00 to 3.00"), "{body}");
+            assert!(!body.contains("-5.00-"), "{body}");
         }
 
         #[test]
@@ -9768,7 +9824,7 @@ mod tests {
                 .map(|(l, v)| (l.as_str(), v.as_str()))
                 .collect();
             assert!(
-                fields.contains(&("Expected", "120.40-157.20")),
+                fields.contains(&("Expected", "120.40 to 157.20")),
                 "{fields:?}"
             );
             assert!(fields.contains(&("Change", "+49.9%")), "{fields:?}");

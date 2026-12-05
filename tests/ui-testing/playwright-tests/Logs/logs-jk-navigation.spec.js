@@ -127,7 +127,7 @@ async function rowMessage(logs, n) {
 
 async function drawerShows(page, message) {
   await expect(page.locator(jsonContent)).toContainText(
-    new RegExp(`message: ${message}(?!\\d)`),
+    new RegExp(`message: "?${message}(?!\\d)`),
     {
       timeout: 30000,
     },
@@ -436,6 +436,7 @@ test.describe("Logs J/K navigation (item 4a)", () => {
       await openResults(page);
       await openRow(page, logs, 17);
       await page.keyboard.press("Escape");
+      await expect(page.locator(logs.logDetailDialog)).toBeHidden();
       await logs.expectActiveLogRow(17);
       const schemaReads = [];
       page.on("request", (req) => {
@@ -481,6 +482,7 @@ test.describe("Logs J/K navigation (item 4a)", () => {
       await expect(page.locator(logs.logDetailPreviousBtn)).toBeDisabled();
 
       await page.keyboard.press("Escape");
+      await expect(page.locator(logs.logDetailDialog)).toBeHidden();
       await openRow(page, logs, 49);
       await expect(page.locator(logs.logDetailNextBtn)).toBeEnabled();
       await page.locator(logs.logDetailNextBtn).click();

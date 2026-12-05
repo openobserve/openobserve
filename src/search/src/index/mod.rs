@@ -25,7 +25,7 @@ pub use condition::Condition;
 use datafusion::{arrow::datatypes::SchemaRef, physical_plan::PhysicalExpr};
 use hashbrown::HashSet;
 use physical::conjunction;
-pub(crate) use physical::{like_contains_term, like_substring};
+pub(crate) use physical::{like_contains_pattern, like_contains_term, like_substring};
 use tantivy::{
     query::{BooleanQuery, Occur, Query},
     schema::{Field, Schema},
@@ -35,12 +35,16 @@ use tantivy::{
 #[derive(Default, Clone, Hash, Eq, PartialEq)]
 pub struct IndexCondition {
     pub conditions: Vec<Condition>,
+    /// The stream's full text search fields, which `match_all` searches when
+    /// DataFusion evaluates the condition.
+    pub fts_fields: Vec<String>,
 }
 
 impl IndexCondition {
-    pub fn new() -> Self {
+    pub fn new(fts_fields: Vec<String>) -> Self {
         IndexCondition {
             conditions: Vec::new(),
+            fts_fields,
         }
     }
 
@@ -108,17 +112,17 @@ impl IndexCondition {
     }
 
     // get the fields use for search in datafusion(for add filter back logical)
-    pub fn get_schema_fields(&self, fst_fields: &[String]) -> HashSet<String> {
+    pub fn get_schema_fields(&self) -> HashSet<String> {
         self.conditions
             .iter()
             .fold(HashSet::new(), |mut acc, condition| {
-                acc.extend(condition.get_schema_fields(fst_fields));
+                acc.extend(condition.get_schema_fields(&self.fts_fields));
                 acc
             })
     }
 
-    pub fn get_schema_projection(&self, schema: SchemaRef, fst_fields: &[String]) -> Vec<usize> {
-        let fields = self.get_schema_fields(fst_fields);
+    pub fn get_schema_projection(&self, schema: SchemaRef) -> Vec<usize> {
+        let fields = self.get_schema_fields();
         let mut projection = Vec::with_capacity(fields.len());
         for field in fields.iter() {
             if let Ok(index) = schema.index_of(field) {
@@ -140,14 +144,13 @@ impl IndexCondition {
     pub fn to_physical_expr(
         &self,
         schema: &arrow_schema::Schema,
-        fst_fields: &[String],
     ) -> Result<Arc<dyn PhysicalExpr>, anyhow::Error> {
         Ok(conjunction(
             self.conditions
                 .iter()
                 // the plan's own filter still evaluates a LIKE
                 .filter(|condition| !matches!(condition, Condition::Like { .. }))
-                .map(|condition| condition.to_physical_expr(schema, fst_fields))
+                .map(|condition| condition.to_physical_expr(schema, &self.fts_fields))
                 .collect::<Result<Vec<_>, _>>()?,
         ))
     }
@@ -189,17 +192,19 @@ impl IndexCondition {
 
 #[cfg(test)]
 mod tests {
+    use datafusion::{physical_plan::expressions::Literal, scalar::ScalarValue};
+
     use super::*;
 
     #[test]
     fn test_index_condition_new() {
-        let condition = IndexCondition::new();
+        let condition = IndexCondition::new(Vec::new());
         assert!(condition.conditions.is_empty());
     }
 
     #[test]
     fn test_index_condition_add_condition() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         let condition = Condition::Equal("field1".to_string(), "value1".to_string());
 
         index_condition.add_condition(condition.clone());
@@ -213,7 +218,7 @@ mod tests {
 
     #[test]
     fn test_index_condition_to_query() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         index_condition.add_condition(Condition::Equal("field1".to_string(), "value1".to_string()));
         index_condition.add_condition(Condition::Equal("field2".to_string(), "value2".to_string()));
 
@@ -223,14 +228,14 @@ mod tests {
 
     #[test]
     fn test_index_condition_to_query_empty() {
-        let index_condition = IndexCondition::new();
+        let index_condition = IndexCondition::new(Vec::new());
         let query_string = index_condition.to_query();
         assert_eq!(query_string, "");
     }
 
     #[test]
     fn test_index_condition_is_empty() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         assert!(index_condition.is_empty());
 
         index_condition.add_condition(Condition::Equal("field1".to_string(), "value1".to_string()));
@@ -239,7 +244,7 @@ mod tests {
 
     #[test]
     fn test_index_condition_get_str_match_condition() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         index_condition.add_condition(Condition::StrMatch(
             "field1".to_string(),
             "value1".to_string(),
@@ -252,7 +257,7 @@ mod tests {
 
     #[test]
     fn test_index_condition_get_str_match_condition_all() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         index_condition.add_condition(Condition::All());
 
         let result = index_condition.get_str_match_condition();
@@ -261,7 +266,7 @@ mod tests {
 
     #[test]
     fn test_index_condition_is_condition_all() {
-        let mut index_condition = IndexCondition::new();
+        let mut index_condition = IndexCondition::new(Vec::new());
         index_condition.add_condition(Condition::All());
 
         assert!(index_condition.is_condition_all());
@@ -272,8 +277,6 @@ mod tests {
 
     #[test]
     fn test_to_physical_expr_leaves_like_to_the_plan_filter() {
-        use datafusion::{physical_plan::expressions::Literal, scalar::ScalarValue};
-
         let schema = arrow_schema::Schema::new(vec![arrow_schema::Field::new(
             "service",
             arrow_schema::DataType::Utf8,
@@ -285,9 +288,12 @@ mod tests {
         };
         let equal = Condition::Equal("service".to_string(), "a".to_string());
         let physical_expr = |conditions: Vec<Condition>| {
-            IndexCondition { conditions }
-                .to_physical_expr(&schema, &[])
-                .unwrap()
+            IndexCondition {
+                conditions,
+                ..Default::default()
+            }
+            .to_physical_expr(&schema)
+            .unwrap()
         };
 
         assert_eq!(

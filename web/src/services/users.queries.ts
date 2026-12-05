@@ -14,14 +14,25 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { queryOptions } from "@tanstack/vue-query";
-import users from "./users";
+import users, { type AllUsersParams } from "./users";
+import type { UserListPage } from "@/ts/interfaces";
 import { userKeys } from "./users.querykeys";
 import { NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
+import { stableFilters } from "@/composables/query/queryClient";
 
 export const orgUsersQuery = (org: string) =>
   queryOptions({
     queryKey: userKeys.users(org),
     queryFn: async (): Promise<any[]> => (await users.orgUsers(org)).data?.data ?? [],
+    staleTime: NORMAL_STALE_TIME,
+  });
+
+/** The same list read only for the caller's role on pages any member opens, so a 403 stays quiet. */
+export const orgUsersQuietQuery = (org: string) =>
+  queryOptions({
+    queryKey: [...userKeys.users(org), "quiet"] as const,
+    queryFn: async (): Promise<any[]> =>
+      (await users.orgUsers(org, { silentForbidden: true })).data?.data ?? [],
     staleTime: NORMAL_STALE_TIME,
   });
 
@@ -40,3 +51,15 @@ export const allUserRolesQuery = (org: string) =>
     queryFn: async () => (await users.getAllUserRoles(org)).data ?? null,
     staleTime: NORMAL_STALE_TIME,
   });
+
+export const allUsersQuery = (metaOrg: string, params: AllUsersParams) => {
+  const filters = stableFilters({ ...params });
+  return queryOptions({
+    queryKey: userKeys.allUsers(metaOrg, filters),
+    queryFn: async (): Promise<UserListPage> => {
+      const page = (await users.listAllUsers(metaOrg, filters)).data;
+      return { data: page?.data ?? [], total: page?.total ?? 0 };
+    },
+    staleTime: NORMAL_STALE_TIME,
+  });
+};

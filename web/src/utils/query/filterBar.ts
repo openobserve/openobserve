@@ -16,6 +16,7 @@
 import type { I18nKey } from "@/types/i18n";
 import { sqlIsNull, sqlLike, sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
+import { escapeRegExp, promqlEscape } from "@/utils/query/promQLUtils";
 
 export type FilterFieldType = "string" | "number" | "boolean";
 
@@ -189,6 +190,7 @@ export const OPERATORS: Record<FilterOperatorId, FilterOperatorDef> = {
     id: "regex",
     symbol: "re_match",
     promqlSymbol: "=~",
+    nameKey: "filterBar.operatorNames.matchesRegex",
     labelKey: "filterBar.operators.regex",
     arity: "one",
   },
@@ -196,6 +198,7 @@ export const OPERATORS: Record<FilterOperatorId, FilterOperatorDef> = {
     id: "not_regex",
     symbol: "re_not_match",
     promqlSymbol: "!~",
+    nameKey: "filterBar.operatorNames.notMatchesRegex",
     labelKey: "filterBar.operators.notRegex",
     arity: "one",
   },
@@ -277,7 +280,8 @@ const NUMERIC_TYPES = new Set([
   "number",
 ]);
 
-const NUMBER_PATTERN = /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/;
+/** A number the SQL writer leaves unquoted. */
+export const NUMBER_PATTERN = /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/;
 
 let idCounter = 0;
 
@@ -414,12 +418,6 @@ const groupToSql = (
 export const filterTreeToSql = (root: FilterGroup, fields: FilterField[]): string =>
   groupToSql(root, new Map(fields.map((field) => [field.name, field.type])), false);
 
-const escapePromValue = (value: string): string =>
-  value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
-
-export const escapePromRegexLiteral = (value: string): string =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 const PROM_REGEX_META = ".*+?^${}()|[]\\";
 
 /** The values of a regex made only of escaped literals joined by `|`, as `is any of` writes it; null otherwise. */
@@ -450,18 +448,18 @@ const conditionToPromMatcher = (condition: FilterCondition): string => {
   const label = condition.field;
   switch (condition.operator) {
     case "neq":
-      return `${label}!="${escapePromValue(first)}"`;
+      return `${label}!="${promqlEscape(first)}"`;
     case "regex":
-      return `${label}=~"${escapePromValue(first)}"`;
+      return `${label}=~"${promqlEscape(first)}"`;
     case "not_regex":
-      return `${label}!~"${escapePromValue(first)}"`;
+      return `${label}!~"${promqlEscape(first)}"`;
     case "in":
     case "not_in": {
-      const alternation = condition.values.map(escapePromRegexLiteral).join("|");
-      return `${label}${condition.operator === "in" ? "=~" : "!~"}"${escapePromValue(alternation)}"`;
+      const alternation = condition.values.map(escapeRegExp).join("|");
+      return `${label}${condition.operator === "in" ? "=~" : "!~"}"${promqlEscape(alternation)}"`;
     }
     default:
-      return `${label}="${escapePromValue(first)}"`;
+      return `${label}="${promqlEscape(first)}"`;
   }
 };
 
@@ -698,9 +696,17 @@ export const nodePath = (root: FilterGroup, id: string, prefix = ""): string | n
   return null;
 };
 
-/** The value shown on a chip: `a, b` for lists, nothing for null checks. */
-export const conditionValueLabel = (condition: FilterCondition): string =>
-  OPERATORS[condition.operator].arity === "none" ? "" : condition.values.join(", ");
+// A bare `null` reads as a null check, so the text value is quoted on the chip.
+const chipValueText = (value: string): string =>
+  value.toLowerCase() === "null" ? `"${value}"` : value;
+
+/** The value shown on a chip: `a, b` for lists, nothing for null checks; `emptyLabel` stands in for an empty string. */
+export const conditionValueLabel = (condition: FilterCondition, emptyLabel = ""): string =>
+  OPERATORS[condition.operator].arity === "none"
+    ? ""
+    : condition.values
+        .map((value) => (value === "" ? emptyLabel : chipValueText(value)))
+        .join(", ");
 
 const mixedTypeFields = (schemas: { name?: string; type?: string }[][]): Set<string> => {
   const types = new Map<string, FilterFieldType>();

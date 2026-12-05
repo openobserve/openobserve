@@ -262,6 +262,10 @@ mod m20261111_000001_add_false_alarm_recovery_stamp;
 mod m20261120_000001_add_template_applies_to;
 mod m20261120_000002_rename_reserved_template_collisions;
 mod m20261120_000003_add_anomaly_template;
+mod m20261127_000001_ai_toolsets_replication;
+mod m20261127_000002_create_ai_memory;
+mod m20261127_000003_add_flags_to_ai_memory_revisions;
+mod m20261127_000004_ai_memory_replication;
 mod m20261201_000001_add_synthetics_template;
 mod m20261210_000001_add_oncall_policy_template;
 mod m20261211_000001_add_templates_to_downtime_notifications;
@@ -276,11 +280,57 @@ mod m20261219_000001_add_historical_to_alert_incidents;
 mod m20261220_000001_create_service_identity_tables;
 mod m20261221_000001_add_last_detection_at_to_alert_incidents;
 mod m20261222_000001_incident_membership_and_catalog_cleanup;
+mod m20261223_000001_create_alert_leases;
+mod m20261224_000001_delete_cli_ai_toolsets;
+mod m20261225_000001_add_agent_to_ai_chat_turns;
+mod m20261225_000001_create_autoresolve_tables;
+mod m20261225_000001_status_page_domain_holders;
+mod m20261225_000002_add_first_event_at_to_ai_chat_turns;
+mod m20261225_000003_add_health_to_org_ai_toolsets;
+mod m20261225_000004_create_ai_grants;
+mod m20261225_000005_create_ai_actions;
+mod m20261225_000006_create_ai_access_requests;
+mod m20261225_000007_create_ai_turn_marks;
+mod m20261225_000008_add_history_to_ai_chat_sessions;
+mod m20261225_000009_add_versions_to_ai_chat_turns;
+mod m20261225_000010_add_hide_attachments_to_ai_chat_shares;
+mod m20261225_000011_create_ai_chat_feedback;
+mod m20261225_000012_create_ai_chat_imports;
+mod m20261225_000013_create_paid_overage_attribution;
+mod m20261225_000014_create_ai_approvals;
+mod m20261225_000015_ai_chat_sessions_branched_from;
+mod m20261225_000016_add_approval_scope_to_ai_actions;
+mod m20261225_000017_add_oncall_policy_saved_by_person;
+mod m20261226_000001_add_oncall_team_to_incident_integrations;
+mod m20261226_000001_create_autoresolve_corrections;
+mod m20261226_000001_status_page_domain_store;
+mod m20261227_000001_add_autoresolve_plan_history;
+mod m20261227_000001_status_page_domain_manager;
+mod m20261228_000001_add_autoresolve_run_incident;
+mod m20261229_000001_add_source_stream_to_llm_annotation_queue_items;
+mod m20261229_000001_create_ai_factory_jobs;
+mod m20261230_000001_create_org_secret_store;
+mod m20261230_000002_create_secret_store_jobs;
+mod m20261230_000003_add_secret_store_columns;
+mod m20261230_000004_rename_llm_secrets;
+mod m20261230_000005_create_secret_backends;
+mod m20261230_000006_probe_token_partial_unique;
+mod m20261230_000007_add_requested_by_to_oncall_responses;
+mod m20261230_000008_add_autoresolve_step_sent_values;
+mod m20261230_000009_drop_pre_upgrade_secret_store_kv;
+mod m20261230_000010_create_ai_chat_user_versions;
+mod m20261231_000001_fold_ai_assistant_tables;
+mod m20261231_000002_drop_secret_backend_cache_ages;
+mod m20261231_000003_add_alert_warning_destinations;
+mod m20261231_000004_add_autoresolve_run_declined_by;
+mod m20261231_000005_create_security_entity_evaluations;
+mod m20261231_000006_move_system_templates_to_meta;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
 pub(crate) use m20261021_000001_create_public_dashboards::forget_draft_migrations;
 pub(crate) use m20261218_000001_add_security_case_to_alert_incidents::forget_renamed_migrations;
+pub(crate) use m20261225_000001_add_agent_to_ai_chat_turns::forget_renamed_ai_migrations;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn create_public_dashboards_schema_for_test(
@@ -442,6 +492,28 @@ pub(crate) async fn create_slo_tables_for_test(
         .await
 }
 
+/// The claim table and the certificate tables as the migrations leave them, for tests in any
+/// crate.
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) async fn create_status_page_custom_domains_table(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<(), DbErr> {
+    use sea_orm_migration::MigrationTrait;
+    let manager = SchemaManager::new(db);
+    m20260825_000001_create_status_page_custom_domains::Migration
+        .up(&manager)
+        .await?;
+    m20261225_000001_status_page_domain_holders::Migration
+        .up(&manager)
+        .await?;
+    m20261226_000001_status_page_domain_store::Migration
+        .up(&manager)
+        .await?;
+    m20261227_000001_status_page_domain_manager::Migration
+        .up(&manager)
+        .await
+}
+
 #[cfg(test)]
 pub(crate) async fn create_downtime_notifications_for_test(
     db: &sea_orm::DatabaseConnection,
@@ -480,6 +552,21 @@ pub(crate) async fn create_service_identity_tables_for_test(
 ) -> Result<(), DbErr> {
     m20261220_000001_create_service_identity_tables::Migration
         .up(&SchemaManager::new(db))
+        .await
+}
+
+/// `create_user_tables` needs these too: removing a user or membership deletes its AI memory.
+/// Created in migration order, as on a migrated database.
+pub(crate) async fn create_ai_memory_tables(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
+    let manager = SchemaManager::new(db);
+    m20261127_000002_create_ai_memory::Migration
+        .up(&manager)
+        .await?;
+    m20261127_000003_add_flags_to_ai_memory_revisions::Migration
+        .up(&manager)
+        .await?;
+    m20261127_000004_ai_memory_replication::Migration
+        .up(&manager)
         .await
 }
 
@@ -602,6 +689,47 @@ pub(crate) fn alert_slack_migrations_for_test() -> Vec<Box<dyn MigrationTrait>> 
     ]
 }
 
+#[cfg(test)]
+pub(crate) fn alert_leases_migration_for_test() -> m20261223_000001_create_alert_leases::Migration {
+    m20261223_000001_create_alert_leases::Migration
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_migration_for_test()
+-> m20261225_000001_create_autoresolve_tables::Migration {
+    m20261225_000001_create_autoresolve_tables::Migration
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_corrections_migration_for_test()
+-> m20261226_000001_create_autoresolve_corrections::Migration {
+    m20261226_000001_create_autoresolve_corrections::Migration
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_plan_history_migration_for_test()
+-> m20261227_000001_add_autoresolve_plan_history::Migration {
+    m20261227_000001_add_autoresolve_plan_history::Migration
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_run_incident_migration_for_test()
+-> m20261228_000001_add_autoresolve_run_incident::Migration {
+    m20261228_000001_add_autoresolve_run_incident::Migration
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_step_sent_values_migration_for_test()
+-> m20261230_000008_add_autoresolve_step_sent_values::Migration {
+    m20261230_000008_add_autoresolve_step_sent_values::Migration
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_run_declined_by_migration_for_test()
+-> m20261231_000004_add_autoresolve_run_declined_by::Migration {
+    m20261231_000004_add_autoresolve_run_declined_by::Migration
+}
+
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn backfill_v1_rca_pointer(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
@@ -635,6 +763,9 @@ pub(crate) async fn create_workflow_http_trigger_tables(
         .up(&manager)
         .await?;
     m20260820_000003_create_llm_secrets::Migration
+        .up(&manager)
+        .await?;
+    m20261230_000004_rename_llm_secrets::Migration
         .up(&manager)
         .await?;
     m20261026_000001_create_workflow_http_triggers::Migration
@@ -915,6 +1046,55 @@ impl MigratorTrait for Migrator {
             Box::new(m20261220_000001_create_service_identity_tables::Migration),
             Box::new(m20261221_000001_add_last_detection_at_to_alert_incidents::Migration),
             Box::new(m20261222_000001_incident_membership_and_catalog_cleanup::Migration),
+            Box::new(m20261223_000001_create_alert_leases::Migration),
+            Box::new(m20261224_000001_delete_cli_ai_toolsets::Migration),
+            Box::new(m20261225_000001_add_agent_to_ai_chat_turns::Migration),
+            Box::new(m20261225_000002_add_first_event_at_to_ai_chat_turns::Migration),
+            Box::new(m20261225_000003_add_health_to_org_ai_toolsets::Migration),
+            Box::new(m20261225_000004_create_ai_grants::Migration),
+            Box::new(m20261225_000005_create_ai_actions::Migration),
+            Box::new(m20261225_000006_create_ai_access_requests::Migration),
+            Box::new(m20261225_000007_create_ai_turn_marks::Migration),
+            Box::new(m20261225_000008_add_history_to_ai_chat_sessions::Migration),
+            Box::new(m20261225_000009_add_versions_to_ai_chat_turns::Migration),
+            Box::new(m20261225_000010_add_hide_attachments_to_ai_chat_shares::Migration),
+            Box::new(m20261225_000011_create_ai_chat_feedback::Migration),
+            Box::new(m20261225_000012_create_ai_chat_imports::Migration),
+            Box::new(m20261225_000013_create_paid_overage_attribution::Migration),
+            Box::new(m20261225_000014_create_ai_approvals::Migration),
+            Box::new(m20261225_000015_ai_chat_sessions_branched_from::Migration),
+            Box::new(m20261225_000016_add_approval_scope_to_ai_actions::Migration),
+            Box::new(m20261225_000017_add_oncall_policy_saved_by_person::Migration),
+            Box::new(m20261226_000001_add_oncall_team_to_incident_integrations::Migration),
+            Box::new(m20261225_000001_create_autoresolve_tables::Migration),
+            Box::new(m20261226_000001_create_autoresolve_corrections::Migration),
+            Box::new(m20261227_000001_add_autoresolve_plan_history::Migration),
+            Box::new(m20261228_000001_add_autoresolve_run_incident::Migration),
+            Box::new(m20261127_000001_ai_toolsets_replication::Migration),
+            Box::new(m20261127_000002_create_ai_memory::Migration),
+            Box::new(m20261127_000003_add_flags_to_ai_memory_revisions::Migration),
+            Box::new(m20261127_000004_ai_memory_replication::Migration),
+            Box::new(m20261229_000001_add_source_stream_to_llm_annotation_queue_items::Migration),
+            Box::new(m20261225_000001_status_page_domain_holders::Migration),
+            Box::new(m20261226_000001_status_page_domain_store::Migration),
+            Box::new(m20261227_000001_status_page_domain_manager::Migration),
+            Box::new(m20261230_000001_create_org_secret_store::Migration),
+            Box::new(m20261230_000002_create_secret_store_jobs::Migration),
+            Box::new(m20261230_000003_add_secret_store_columns::Migration),
+            Box::new(m20261230_000004_rename_llm_secrets::Migration),
+            Box::new(m20261230_000005_create_secret_backends::Migration),
+            Box::new(m20261230_000006_probe_token_partial_unique::Migration),
+            Box::new(m20261230_000007_add_requested_by_to_oncall_responses::Migration),
+            Box::new(m20261230_000008_add_autoresolve_step_sent_values::Migration),
+            Box::new(m20261230_000009_drop_pre_upgrade_secret_store_kv::Migration),
+            Box::new(m20261230_000010_create_ai_chat_user_versions::Migration),
+            Box::new(m20261231_000001_fold_ai_assistant_tables::Migration),
+            Box::new(m20261229_000001_create_ai_factory_jobs::Migration),
+            Box::new(m20261231_000002_drop_secret_backend_cache_ages::Migration),
+            Box::new(m20261231_000003_add_alert_warning_destinations::Migration),
+            Box::new(m20261231_000004_add_autoresolve_run_declined_by::Migration),
+            Box::new(m20261231_000005_create_security_entity_evaluations::Migration),
+            Box::new(m20261231_000006_move_system_templates_to_meta::Migration),
         ]
     }
 }
@@ -1052,6 +1232,46 @@ mod tests {
             157,
             "m20261222_000001_incident_membership_and_catalog_cleanup",
         ),
+        (158, "m20261223_000001_create_alert_leases"),
+        (159, "m20261224_000001_delete_cli_ai_toolsets"),
+        (160, "m20261225_000002_add_first_event_at_to_ai_chat_turns"),
+        (161, "m20261225_000007_create_ai_turn_marks"),
+        (162, "m20261225_000012_create_ai_chat_imports"),
+        (163, "m20261225_000013_create_paid_overage_attribution"),
+        (164, "m20261225_000014_create_ai_approvals"),
+        (165, "m20261225_000001_add_agent_to_ai_chat_turns"),
+        (166, "m20261225_000015_ai_chat_sessions_branched_from"),
+        (167, "m20261225_000016_add_approval_scope_to_ai_actions"),
+        (168, "m20261225_000017_add_oncall_policy_saved_by_person"),
+        (
+            169,
+            "m20261226_000001_add_oncall_team_to_incident_integrations",
+        ),
+        (170, "m20261225_000001_create_autoresolve_tables"),
+        (171, "m20261226_000001_create_autoresolve_corrections"),
+        (172, "m20261227_000001_add_autoresolve_plan_history"),
+        (173, "m20261228_000001_add_autoresolve_run_incident"),
+        (174, "m20261127_000001_ai_toolsets_replication"),
+        (175, "m20261127_000002_create_ai_memory"),
+        (176, "m20261127_000003_add_flags_to_ai_memory_revisions"),
+        (177, "m20261127_000004_ai_memory_replication"),
+        (
+            178,
+            "m20261229_000001_add_source_stream_to_llm_annotation_queue_items",
+        ),
+        (179, "m20261225_000001_status_page_domain_holders"),
+        (180, "m20261226_000001_status_page_domain_store"),
+        (181, "m20261227_000001_status_page_domain_manager"),
+        (182, "m20261230_000007_add_requested_by_to_oncall_responses"),
+        (183, "m20261230_000009_drop_pre_upgrade_secret_store_kv"),
+        (184, "m20261230_000010_create_ai_chat_user_versions"),
+        (185, "m20261231_000001_fold_ai_assistant_tables"),
+        (186, "m20261229_000001_create_ai_factory_jobs"),
+        (187, "m20261231_000002_drop_secret_backend_cache_ages"),
+        (188, "m20261231_000003_add_alert_warning_destinations"),
+        (189, "m20261231_000004_add_autoresolve_run_declined_by"),
+        (190, "m20261231_000005_create_security_entity_evaluations"),
+        (191, "m20261231_000006_move_system_templates_to_meta"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1087,7 +1307,7 @@ mod tests {
                 panic!(
                     "migration `{newest}` is registered but no DB_SCHEMA_VERSION claims to cover \
                      it.\nYou added a migration: bump DB_SCHEMA_VERSION in \
-                     src/config/src/config.rs to {}, then add ({}, \"{newest}\") to \
+                     src/config/src/config/mod.rs to {}, then add ({}, \"{newest}\") to \
                      VERSION_COVERAGE here.\nWithout the bump `init_db` skips the upgrade on any \
                      database already stamped at the current version and the new column is never \
                      created.",
@@ -1099,7 +1319,7 @@ mod tests {
         assert!(
             config::DB_SCHEMA_VERSION >= *required,
             "DB_SCHEMA_VERSION is {} but migration `{newest}` requires at least {required}.\nBump \
-             DB_SCHEMA_VERSION in src/config/src/config.rs to {required} so `init_db` actually \
+             DB_SCHEMA_VERSION in src/config/src/config/mod.rs to {required} so `init_db` actually \
              runs the upgrade on existing databases.",
             config::DB_SCHEMA_VERSION,
         );
@@ -1130,6 +1350,98 @@ mod tests {
         position("m20260923_000001_create_ai_chat_sessions");
 
         for (earlier, later) in [
+            (
+                "m20261213_000001_retire_compiled_default_templates",
+                "m20261231_000006_move_system_templates_to_meta",
+            ),
+            (
+                "m20261224_000001_delete_cli_ai_toolsets",
+                "m20261230_000001_create_org_secret_store",
+            ),
+            (
+                "m20261230_000001_create_org_secret_store",
+                "m20261230_000002_create_secret_store_jobs",
+            ),
+            (
+                "m20261230_000002_create_secret_store_jobs",
+                "m20261230_000003_add_secret_store_columns",
+            ),
+            (
+                "m20261230_000003_add_secret_store_columns",
+                "m20261230_000004_rename_llm_secrets",
+            ),
+            (
+                "m20261230_000004_rename_llm_secrets",
+                "m20261230_000005_create_secret_backends",
+            ),
+            (
+                "m20261230_000005_create_secret_backends",
+                "m20261230_000006_probe_token_partial_unique",
+            ),
+            (
+                "m20261230_000005_create_secret_backends",
+                "m20261231_000002_drop_secret_backend_cache_ages",
+            ),
+            (
+                "m20261230_000006_probe_token_partial_unique",
+                "m20261230_000007_add_requested_by_to_oncall_responses",
+            ),
+            (
+                "m20260806_000001_create_oncall_tables",
+                "m20261230_000007_add_requested_by_to_oncall_responses",
+            ),
+            (
+                "m20261225_000001_create_autoresolve_tables",
+                "m20261230_000008_add_autoresolve_step_sent_values",
+            ),
+            (
+                "m20251128_000001_create_kv_store_table",
+                "m20261230_000009_drop_pre_upgrade_secret_store_kv",
+            ),
+            (
+                "m20260707_000004_create_synthetics_probe_tokens",
+                "m20261230_000006_probe_token_partial_unique",
+            ),
+            (
+                "m20260724_000001_add_name_is_default_to_synthetics_probe_tokens",
+                "m20261230_000006_probe_token_partial_unique",
+            ),
+            (
+                "m20261230_000003_add_secret_store_columns",
+                "m20261230_000006_probe_token_partial_unique",
+            ),
+            (
+                "m20241227_000001_create_organizations_table",
+                "m20261230_000005_create_secret_backends",
+            ),
+            (
+                "m20261230_000001_create_org_secret_store",
+                "m20261230_000005_create_secret_backends",
+            ),
+            (
+                "m20260820_000003_create_llm_secrets",
+                "m20261230_000004_rename_llm_secrets",
+            ),
+            (
+                "m20260917_000001_create_synthetics_shared_variables",
+                "m20261230_000003_add_secret_store_columns",
+            ),
+            (
+                "m20260707_000003_create_synthetics_jobs",
+                "m20261230_000003_add_secret_store_columns",
+            ),
+            (
+                "m20260707_000004_create_synthetics_probe_tokens",
+                "m20261230_000003_add_secret_store_columns",
+            ),
+            (
+                "m20260714_000002_create_synthetics_agents",
+                "m20261230_000003_add_secret_store_columns",
+            ),
+            (
+                "m20260820_000003_create_llm_secrets",
+                "m20261230_000001_create_org_secret_store",
+            ),
             (
                 "m20260707_000003_create_synthetics_jobs",
                 "m20260917_000001_add_env_to_synthetics_jobs",
@@ -1173,6 +1485,26 @@ mod tests {
             (
                 "m20251204_000001_create_alert_incidents_table",
                 "m20261221_000001_add_last_detection_at_to_alert_incidents",
+            ),
+            (
+                "m20261225_000001_create_autoresolve_tables",
+                "m20261226_000001_create_autoresolve_corrections",
+            ),
+            (
+                "m20261225_000001_create_autoresolve_tables",
+                "m20261227_000001_add_autoresolve_plan_history",
+            ),
+            (
+                "m20261225_000001_create_autoresolve_tables",
+                "m20261228_000001_add_autoresolve_run_incident",
+            ),
+            (
+                "m20261225_000013_create_paid_overage_attribution",
+                "m20261231_000001_fold_ai_assistant_tables",
+            ),
+            (
+                "m20261225_000015_ai_chat_sessions_branched_from",
+                "m20261231_000001_fold_ai_assistant_tables",
             ),
             (
                 "m20251204_000001_create_alert_incidents_table",
@@ -1223,6 +1555,10 @@ mod tests {
                 "m20261006_000001_create_ai_chat_shares",
             ),
             (
+                "m20261007_000001_create_ai_chat_turns",
+                "m20261225_000001_add_agent_to_ai_chat_turns",
+            ),
+            (
                 "m20261006_000001_create_ai_chat_shares",
                 "m20261007_000002_add_redact_tools_to_ai_chat_shares",
             ),
@@ -1265,6 +1601,46 @@ mod tests {
             (
                 "m20260720_000001_create_workflow_run_data_table",
                 "m20261102_000001_add_workflow_run_data_run_id_index",
+            ),
+            (
+                "m20261007_000001_create_ai_chat_turns",
+                "m20261225_000002_add_first_event_at_to_ai_chat_turns",
+            ),
+            (
+                "m20260414_000002_create_org_ai_toolsets",
+                "m20261225_000003_add_health_to_org_ai_toolsets",
+            ),
+            (
+                "m20261007_000001_create_ai_chat_turns",
+                "m20261225_000009_add_versions_to_ai_chat_turns",
+            ),
+            (
+                "m20261007_000002_add_redact_tools_to_ai_chat_shares",
+                "m20261225_000010_add_hide_attachments_to_ai_chat_shares",
+            ),
+            (
+                "m20260923_000001_create_ai_chat_sessions",
+                "m20261225_000008_add_history_to_ai_chat_sessions",
+            ),
+            (
+                "m20261225_000008_add_history_to_ai_chat_sessions",
+                "m20261225_000015_ai_chat_sessions_branched_from",
+            ),
+            (
+                "m20261225_000015_ai_chat_sessions_branched_from",
+                "m20261230_000010_create_ai_chat_user_versions",
+            ),
+            (
+                "m20261225_000005_create_ai_actions",
+                "m20261225_000016_add_approval_scope_to_ai_actions",
+            ),
+            (
+                "m20260414_000002_create_org_ai_toolsets",
+                "m20261224_000001_delete_cli_ai_toolsets",
+            ),
+            (
+                "m20260730_000002_create_incident_integrations",
+                "m20261226_000001_add_oncall_team_to_incident_integrations",
             ),
         ] {
             assert!(

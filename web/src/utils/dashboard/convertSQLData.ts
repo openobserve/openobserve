@@ -25,7 +25,11 @@ import { convertSQLChartData } from "./sql";
 import { applySeriesColorMappings } from "./chartColorUtils";
 import { getSeriesItemOpacity, getShiftedLineStyle } from "./promqlChartSeriesProps";
 import { layoutMetricGrid } from "./metricGrid";
-import { calculateGridPositions, getTrellisGrid } from "./calculateGridForSubPlot";
+import {
+  calculateGridPositions,
+  getTrellisGrid,
+  type TrellisGrid,
+} from "./calculateGridForSubPlot";
 import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { escapeHtml } from "@/utils/html";
 import { applyGaugeSeriesThresholds, applyLineAreaThresholds } from "./thresholds";
@@ -44,14 +48,28 @@ import {
   heatmapColorScale,
 } from "./heatmapDefaults";
 import { sharedHeatmapTimeAxis } from "./heatmapTimeAxis";
-import {
-  applyPieDonutChartAlignment,
-  applyPieDonutLegendPositioning,
-  getChartDimensions,
-} from "./legendConfiguration";
+import { applyPieDonutLegendLayout } from "./legendConfiguration";
 import { isTimeSeries, isTimeStamp } from "./dateTimeUtils";
 import { fitStackedAxisBounds } from "./stackTotals";
-import { mergeBarTrackMax } from "./barTrack";
+import { mergeBarTrackMax, pinBarTrackAxesPerCell } from "./barTrack";
+import { breakdownValueLabel } from "./sqlProcessData";
+import {
+  TRELLIS_VALUE_LABEL_ROW_PX,
+  echartsDefaultAxisLabel,
+  fitTrellisCellAxis,
+  isIndependentTrellisYAxis,
+  seriesValueExtent,
+  isTrellisValueAxisEdge,
+  trellisCellSplitNumber,
+  trellisIndependentAxisLabel,
+  trellisCellLabelRoom,
+  trellisTickLabelWidth,
+  type TrellisValueAxis,
+  type TrellisCellExtent,
+} from "./trellisValueAxis";
+import type { SeriesLimitInfo } from "./panelDiagnostics";
+import { gt } from "@/types/i18n";
+import { addCommasToNumber } from "@/utils/formatters";
 
 /**
  * Re-applies trellis layout on merged multi-query data.
@@ -95,16 +113,6 @@ function reapplyTrellisLayout(
     });
 
     const numGrids = groups.size;
-    const gridData = getTrellisGrid(
-      chartPanelRef.value.offsetWidth,
-      chartPanelRef.value.offsetHeight,
-      numGrids,
-      0,
-      customCols,
-      panelSchema.config?.axis_width,
-    );
-
-    const gridNoOfCol = gridData.gridNoOfCol ?? 1;
 
     // Deep-clone helper (axis objects have nested axisLabel / nameTextStyle)
     const cloneObj = (o: any) => JSON.parse(JSON.stringify(o));
@@ -115,12 +123,61 @@ function reapplyTrellisLayout(
       Array.isArray(opts.yAxis) ? (opts.yAxis[0] ?? opts.yAxis) : opts.yAxis,
     );
 
+    // The per-query h-bar conversion has already swapped axes, so its value axis is the x axis.
+    const independent = isIndependentTrellisYAxis(panelSchema.config);
+    const cellExtents = independent
+      ? Array.from(groups.values()).map((seriesList) => seriesValueExtent(seriesList))
+      : [];
+    // The cloned axes lose their formatter, so the drawn text is ECharts' default.
+    const valueLabelWidth = independent
+      ? trellisTickLabelWidth(cellExtents, panelSchema.config, echartsDefaultAxisLabel)
+      : 0;
+    const cellLabelRoom = !independent
+      ? {}
+      : isHorizontalChart
+        ? { bottom: TRELLIS_VALUE_LABEL_ROW_PX }
+        : { left: valueLabelWidth };
+
+    const gridData = getTrellisGrid(
+      chartPanelRef.value.offsetWidth,
+      chartPanelRef.value.offsetHeight,
+      numGrids,
+      independent && !isHorizontalChart ? valueLabelWidth : 0,
+      customCols,
+      panelSchema.config?.axis_width,
+      cellLabelRoom,
+    );
+
+    const gridNoOfCol = gridData.gridNoOfCol ?? 1;
+
     // Rebuild grid, axes, titles, series
     opts.grid = gridData.gridArray;
     opts.xAxis = [];
     opts.yAxis = [];
     opts.title = [];
     opts.series = [];
+
+    const fitIndependentCellAxis = (
+      axis: TrellisValueAxis,
+      extent: TrellisCellExtent | null,
+      cellIndex: number,
+    ) => {
+      fitTrellisCellAxis(axis, panelSchema.config, extent);
+      const cell: TrellisGrid["gridArray"][number] | undefined = gridData.gridArray[cellIndex];
+      const cellLengthPx = isHorizontalChart
+        ? (parseFloat(cell?.width ?? "0") * chartPanelRef.value.offsetWidth) / 100
+        : (parseFloat(cell?.height ?? "0") * (gridData.panelHeight ?? 0)) / 100;
+      axis.splitNumber = trellisCellSplitNumber(cellLengthPx, isHorizontalChart ? 70 : 30);
+      axis.axisLabel = {
+        ...axis.axisLabel,
+        ...trellisIndependentAxisLabel(
+          isHorizontalChart,
+          valueLabelWidth,
+          trellisCellLabelRoom(gridData, cellIndex),
+        ),
+      };
+      if (axis.axisTick) axis.axisTick.length = 5;
+    };
 
     let gridIdx = 0;
     groups.forEach((seriesList: any[], groupName: string) => {
@@ -158,15 +215,16 @@ function reapplyTrellisLayout(
         xAxis.name = "";
         xAxis.nameGap = 0;
       }
+      if (independent && isHorizontalChart) {
+        fitIndependentCellAxis(xAxis, cellExtents[gridIdx], gridIdx);
+      }
       opts.xAxis.push(xAxis);
 
       // --- yAxis for this subplot ---
       const yAxis = cloneObj(baseYAxis);
       yAxis.gridIndex = gridIdx;
       // Show y-axis labels only on the first column (or bottom row for h-charts)
-      const showYLabel = isHorizontalChart
-        ? gridIdx >= numGrids - gridNoOfCol
-        : gridIdx % gridNoOfCol === 0;
+      const showYLabel = isTrellisValueAxisEdge(gridIdx, numGrids, gridNoOfCol, isHorizontalChart);
       if (yAxis.axisLabel) {
         yAxis.axisLabel.show = showYLabel;
         yAxis.axisLabel.margin = showYLabel ? 5 : 0;
@@ -175,12 +233,15 @@ function reapplyTrellisLayout(
         yAxis.name = "";
         yAxis.nameGap = 0;
       }
+      if (independent && !isHorizontalChart) {
+        fitIndependentCellAxis(yAxis, cellExtents[gridIdx], gridIdx);
+      }
       opts.yAxis.push(yAxis);
 
       // --- Title label above this subplot ---
       if (gridData.gridArray[gridIdx]) {
         opts.title.push({
-          text: groupName,
+          text: breakdownValueLabel(groupName),
           textStyle: {
             fontSize: 12,
             width:
@@ -201,6 +262,11 @@ function reapplyTrellisLayout(
       gridIdx++;
     });
 
+    // The merged track max was pinned before the layout; an independent cell tracks its own max instead.
+    if (independent && isHorizontalChart && panelSchema.config?.show_bar_track) {
+      pinBarTrackAxesPerCell(opts.xAxis, opts.series, panelSchema.config?.y_axis_max);
+    }
+
     // Update panel height to fit all subplots
     if (gridData.panelHeight && chartPanelStyle) {
       chartPanelStyle.height = gridData.panelHeight + "px";
@@ -214,6 +280,42 @@ function reapplyTrellisLayout(
     console.error("Trellis re-application on merged data failed:", err?.message);
   }
 }
+
+interface QueryChartResult {
+  extras?: { seriesLimit?: SeriesLimitInfo };
+  options?: { series?: { name?: string }[] };
+}
+
+/** One series-cap notice over every run's drawn series; null when no run dropped any. */
+const mergeSeriesLimits = (
+  options: QueryChartResult[],
+  maxSeries: number,
+  panelQueryIndexes: number[],
+): { seriesLimit: SeriesLimitInfo; limitNumberOfSeriesWarningMessage: string } | null => {
+  if (!options.some((opt) => opt?.extras?.seriesLimit)) return null;
+  // Time-shift runs are copies of one panel query that the chart draws side by side, each up to the cap.
+  const perQuery = new Set(panelQueryIndexes).size > 1;
+  const seriesLimit: SeriesLimitInfo = {
+    shown: 0,
+    total: 0,
+    cap: perQuery ? maxSeries : maxSeries * options.length,
+    ...(perQuery && { perQuery }),
+  };
+  options.forEach((opt) => {
+    const limit = opt?.extras?.seriesLimit;
+    // An uncapped query draws all of its series; unnamed ones are annotations.
+    const drawn = limit ? 0 : (opt?.options?.series ?? []).filter((series) => series?.name).length;
+    seriesLimit.shown += limit ? limit.shown : drawn;
+    seriesLimit.total += limit ? limit.total : drawn;
+  });
+  return {
+    seriesLimit,
+    limitNumberOfSeriesWarningMessage: gt("dashboard.utils.seriesLimitWarningCounts", {
+      shown: addCommasToNumber(seriesLimit.shown),
+      total: addCommasToNumber(seriesLimit.total),
+    }),
+  };
+};
 
 export const convertMultiSQLData = async (
   panelSchema: any,
@@ -338,11 +440,7 @@ export const convertMultiSQLData = async (
     if (merged?.series?.[0]) {
       merged.series[0].data = mergedData;
       // Query 0 sized the legend and placed the pie from its own slices; size them for every query's.
-      if (merged.legend?.show) {
-        applyPieDonutLegendPositioning(panelSchema, merged, chartPanelRef);
-        const { chartWidth, chartHeight } = getChartDimensions(chartPanelRef);
-        applyPieDonutChartAlignment(panelSchema, merged, chartWidth, chartHeight);
-      }
+      if (merged.legend?.show) applyPieDonutLegendLayout(panelSchema, merged, chartPanelRef);
     }
 
     applySeriesColorMappings(
@@ -587,6 +685,16 @@ export const convertMultiSQLData = async (
     return options[0];
   }
 
+  // Each query caps its own series, and the panel reads only options[0]'s extras.
+  const mergedSeriesLimit =
+    options.length > 1
+      ? mergeSeriesLimits(
+          options,
+          store.state?.zoConfig?.max_dashboard_series ?? 100,
+          options.map((_: unknown, i: number) => metadata?.queries?.[i]?.panelQueryIndex ?? i),
+        )
+      : null;
+
   // An empty query 1 builds a category axis; take the chart frame from the first query that has rows.
   const baseIdx = options.findIndex((opt: any) =>
     opt?.options?.series?.some((s: any) => Array.isArray(s.data) && s.data.length > 0),
@@ -596,6 +704,9 @@ export const convertMultiSQLData = async (
       ...options[baseIdx],
       options: { ...options[baseIdx].options, series: options[0].options.series },
     };
+  }
+  if (mergedSeriesLimit && options[0]) {
+    options[0].extras = { ...options[0].extras, ...mergedSeriesLimit };
   }
 
   // C3: X-axis merge + reindex for time-series charts
@@ -729,6 +840,10 @@ export const convertMultiSQLData = async (
       }
     }
   } else if (options && options[0] && options[0].options) {
+    // Tagged like the multi-result series, so the host can map its drawn position to the query.
+    options[0].options.series = options[0].options.series?.map((it: Record<string, unknown>) =>
+      isAnnotationSeries(it) ? it : { ...it, _queryIndex: 0 },
+    );
     // Single query with time shift: preserve existing time shift naming
     for (let i = 1; i < options.length; i++) {
       if (options[i] && options[i].options && options[i].options.series) {

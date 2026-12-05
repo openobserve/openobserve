@@ -25,8 +25,6 @@ use axum::{
 };
 #[cfg(feature = "enterprise")]
 use axum::{http::StatusCode, response::IntoResponse};
-#[cfg(feature = "enterprise")]
-use common::utils::http::get_extract_patterns_from_request;
 use config::{
     get_config,
     meta::{
@@ -129,10 +127,6 @@ pub async fn search_http2_stream(
     let stream_type = get_stream_type_from_request(&query).unwrap_or_default();
     let is_ui_histogram = get_is_ui_histogram_from_request(&query);
     let is_multi_stream_search = get_is_multi_stream_search_from_request(&query);
-    #[cfg(feature = "enterprise")]
-    let extract_patterns = get_extract_patterns_from_request(&query);
-    #[cfg(not(feature = "enterprise"))]
-    let extract_patterns = false;
 
     // Parse the search request
     let mut req: config::meta::search::Request = match json::from_slice(&body) {
@@ -194,16 +188,6 @@ pub async fn search_http2_stream(
             .await;
         }
         return http_response;
-    }
-
-    // Sampling is not available for /_search_stream endpoint
-    if req.query.sampling_config.is_some() || req.query.sampling_ratio.is_some() {
-        log::warn!(
-            "[trace_id {}] Sampling is not available for /_search_stream endpoint. Ignoring sampling parameters.",
-            trace_id
-        );
-        req.query.sampling_config = None;
-        req.query.sampling_ratio = None;
     }
 
     // get stream name
@@ -438,12 +422,7 @@ pub async fn search_http2_stream(
 
     #[cfg(feature = "enterprise")]
     // Check permissions for each stream
-    let permission_resource_type =
-        if req.search_type == Some(config::meta::search::SearchEventType::Insights) {
-            StreamPermissionResourceType::Insights
-        } else {
-            StreamPermissionResourceType::Search
-        };
+    let permission_resource_type = stream_resource_type(req.search_type);
 
     #[cfg(not(feature = "enterprise"))]
     if let Some(res) = crate::search::digest_query_refusal(&req.query.sql, stream_type, &trace_id) {
@@ -510,6 +489,33 @@ pub async fn search_http2_stream(
         return res;
     }
 
+    #[cfg(feature = "enterprise")]
+    if let Some(res) = crate::search::check_query_fn_permissions(
+        &org_id,
+        &user_id,
+        req.query.query_fn.as_deref().as_slice(),
+    )
+    .await
+    {
+        report_to_audit(
+            user_id,
+            org_id.clone(),
+            trace_id,
+            res.status().into(),
+            Some("Unauthorized Access".to_string()),
+            "POST".to_string(),
+            format!("/api/{}/_search_stream", org_id),
+            query
+                .iter()
+                .map(|(k, v)| format!("{}={}", k, v))
+                .collect::<Vec<_>>()
+                .join("&"),
+            body_bytes,
+        )
+        .await;
+        return res;
+    }
+
     // 0 means size 0 with no positive SQL LIMIT, so use the default; negative stays unlimited.
     match sql.limit {
         0 => req.query.size = cfg.limit.query_default_limit,
@@ -555,7 +561,7 @@ pub async fn search_http2_stream(
         fallback_order_by_col,
         audit_ctx,
         is_multi_stream_search,
-        extract_patterns,
+        false,
     ));
 
     // Cancel the running query if the client disconnects before the search
@@ -605,25 +611,19 @@ pub async fn search_http2_stream(
                                 let error_detail = code.get_error_detail();
                                 let http_response = map_error_to_http_response(&err, None);
 
-                                StreamResponses::Error {
-                                    code: http_response.status().into(),
+                                StreamResponses::error(
+                                    http_response.status().into(),
                                     message,
-                                    error_detail: Some(error_detail),
-                                }
+                                    Some(error_detail),
+                                )
                             }
                         }
                     }
                     // A server-side refusal (e.g. ZO_SDR_FAIL_CLOSED) keeps its 503.
-                    infra::errors::Error::ResourceError(_) => StreamResponses::Error {
-                        code: err.http_status(),
-                        message: err.to_string(),
-                        error_detail: None,
-                    },
-                    _ => StreamResponses::Error {
-                        code: 500,
-                        message: err.to_string(),
-                        error_detail: None,
-                    },
+                    infra::errors::Error::ResourceError(_) => {
+                        StreamResponses::error(err.http_status(), err.to_string(), None)
+                    }
+                    _ => StreamResponses::error(500, err.to_string(), None),
                 };
                 err_res.to_chunks()
             }
@@ -730,6 +730,9 @@ pub async fn values_http2_stream(
             return http_response;
         }
     };
+    if let Some(res) = super::protected_values_refusal(&values_req.stream_name, &trace_id) {
+        return res;
+    }
     // check default values limit
     if values_req.size.is_none() {
         values_req.size = Some(config::get_config().limit.query_values_default_num);
@@ -918,6 +921,32 @@ pub async fn values_http2_stream(
         .await;
         return res;
     }
+    #[cfg(feature = "enterprise")]
+    if let Some(res) = crate::search::check_query_fn_permissions(
+        &org_id,
+        &user_id,
+        values_req.vrl_fn.as_deref().as_slice(),
+    )
+    .await
+    {
+        report_to_audit(
+            user_id,
+            org_id.clone(),
+            trace_id,
+            res.status().into(),
+            Some("Unauthorized Access".to_string()),
+            "POST".to_string(),
+            format!("/api/{}/_values_stream", org_id),
+            query
+                .iter()
+                .map(|(k, v)| format!("{}={}", k, v))
+                .collect::<Vec<_>>()
+                .join("&"),
+            body_bytes.clone(),
+        )
+        .await;
+        return res;
+    }
 
     // Create a channel for streaming results
     let (tx, rx) =
@@ -943,8 +972,6 @@ pub async fn values_http2_stream(
     #[cfg(not(feature = "enterprise"))]
     let audit_ctx = None;
 
-    // Pattern extraction is not supported for values endpoint
-    let extract_patterns = false;
     // Spawn the search task to process the request
     tokio::spawn(process_search_stream_request(
         trace_id.clone(),
@@ -960,7 +987,7 @@ pub async fn values_http2_stream(
         None,
         audit_ctx,
         false,
-        extract_patterns,
+        false,
     ));
 
     // Cancel the running query if the client disconnects before the search
@@ -985,24 +1012,20 @@ pub async fn values_http2_stream(
                         let error_detail = code.get_error_detail();
                         let http_response = map_error_to_http_response(&err, None);
 
-                        config::meta::search::StreamResponses::Error {
-                            code: http_response.status().into(),
+                        config::meta::search::StreamResponses::error(
+                            http_response.status().into(),
                             message,
-                            error_detail: Some(error_detail),
-                        }
+                            Some(error_detail),
+                        )
                     }
                     infra::errors::Error::ResourceError(_) => {
-                        config::meta::search::StreamResponses::Error {
-                            code: err.http_status(),
-                            message: err.to_string(),
-                            error_detail: None,
-                        }
+                        config::meta::search::StreamResponses::error(
+                            err.http_status(),
+                            err.to_string(),
+                            None,
+                        )
                     }
-                    _ => config::meta::search::StreamResponses::Error {
-                        code: 500,
-                        message: err.to_string(),
-                        error_detail: None,
-                    },
+                    _ => config::meta::search::StreamResponses::error(500, err.to_string(), None),
                 };
                 err_res.to_chunks()
             }
@@ -1026,6 +1049,19 @@ async fn get_sql(
     search_type: Option<SearchEventType>,
 ) -> Result<search::sql::Sql, infra::errors::Error> {
     search::sql::Sql::new(&query.clone().try_into()?, org_id, stream_type, search_type).await
+}
+
+/// The permission a stream search needs; Insights has its own grant. [pure]
+#[cfg(feature = "enterprise")]
+fn stream_resource_type(
+    search_type: Option<config::meta::search::SearchEventType>,
+) -> StreamPermissionResourceType {
+    match search_type {
+        Some(config::meta::search::SearchEventType::Insights) => {
+            StreamPermissionResourceType::Insights
+        }
+        _ => StreamPermissionResourceType::Search,
+    }
 }
 
 #[cfg(test)]
@@ -1114,5 +1150,27 @@ mod tests {
         )
         .await;
         assert_protected(resp).await;
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_stream_resource_type_follows_the_feature_run() {
+        use config::meta::search::SearchEventType::{Insights, UI};
+
+        use super::{StreamPermissionResourceType as R, stream_resource_type};
+
+        let cases = [
+            (None, "search"),
+            (Some(UI), "search"),
+            (Some(Insights), "insights"),
+        ];
+        for (search_type, expected) in cases {
+            let got = match stream_resource_type(search_type) {
+                R::Search => "search",
+                R::Insights => "insights",
+                R::PatternExtract => "patterns",
+            };
+            assert_eq!(got, expected, "{search_type:?}");
+        }
     }
 }

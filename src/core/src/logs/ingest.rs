@@ -48,7 +48,7 @@ use ingestion_common::{
     IngestionDataIter, IngestionError, IngestionRequest, IngestionResponse, IngestionStatus,
     IngestionValueType, KinesisFHIngestionResponse, KinesisFHRequest, RecordStatus, StreamStatus,
 };
-#[cfg(feature = "vectorscan")]
+#[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::re_patterns::get_pattern_manager;
 use opentelemetry_proto::tonic::{
     collector::metrics::v1::ExportMetricsServiceRequest,
@@ -84,7 +84,7 @@ struct FinalizeRecordContext<'a> {
     flatten_level: u32,
     min_ts: i64,
     max_ts: i64,
-    index_all_max_value_length: usize,
+    columns_limit: usize,
     user_defined_schema_map: &'a HashMap<String, Option<HashSet<String>>>,
     streams_need_original_map: &'a HashMap<String, bool>,
     streams_need_all_values_map: &'a HashMap<String, bool>,
@@ -185,7 +185,7 @@ fn is_internal_writer(user: &IngestUser, is_derived: bool) -> bool {
 }
 
 /// Keyed on the destination: gRPC relabels forwarded customer writes as `InternalGrpc`.
-#[cfg(any(feature = "vectorscan", test))]
+#[cfg(any(feature = "enterprise", test))]
 fn should_apply_sdr(org_id: &str, stream_name: &str) -> bool {
     !config::meta::self_reporting::redaction::is_self_reporting_stream(
         org_id,
@@ -297,12 +297,12 @@ async fn ingest_inner(
     let cfg = config::get_config();
     let need_usage_report = in_req.should_report_usage();
     // Usage counts only from a server-side identity; a user credential cannot claim it.
-    #[cfg(feature = "vectorscan")]
+    #[cfg(feature = "enterprise")]
     let usage_request =
         matches!(in_req, IngestionRequest::Usage(_)) && matches!(user, IngestUser::SystemJob(_));
     let log_ingestion_errors = ingestion_log_enabled().await;
     // A scanner outage must never fail ingestion; the evidence row says it failed open.
-    #[cfg(feature = "vectorscan")]
+    #[cfg(feature = "enterprise")]
     let pattern_manager = match get_pattern_manager().await {
         Ok(manager) => Some(manager),
         Err(_) if !should_apply_sdr(org_id, in_stream_name) => None,
@@ -322,7 +322,7 @@ async fn ingest_inner(
         return Err(Error::IngestionError("Stream name is empty".to_string()));
     }
     // Internal writers pass the same test as the rollup write guard below.
-    #[cfg(feature = "vectorscan")]
+    #[cfg(feature = "enterprise")]
     let platform_write = {
         let internal_writer = is_internal_writer(&user, is_derived);
         let source = stream_name.clone();
@@ -336,7 +336,7 @@ async fn ingest_inner(
         }
     };
     // Refused here, before any pipeline runs: a remote-stream destination writes inside it.
-    #[cfg(feature = "vectorscan")]
+    #[cfg(feature = "enterprise")]
     if let Some(reason) = crate::ingestion::sdr_fail_closed_refusal(
         org_id,
         StreamType::Logs,
@@ -371,6 +371,7 @@ async fn ingest_inner(
     let max_ts = now + cfg.limit.ingest_allowed_in_future_micro;
 
     let index_all_max_value_length = cfg.limit.index_all_max_value_length;
+    let columns_limit = cfg.limit.req_cols_per_record_limit;
 
     let mut derived_streams = HashSet::new();
     if is_derived {
@@ -382,7 +383,7 @@ async fn ingest_inner(
         bulk_plan,
     )
     .await;
-    // JsonColumnar::plan already refuses the fast path under vectorscan, before this is consulted.
+    // JsonColumnar::plan already refuses the fast path for streams SDR acts on.
     let needs_json_records = extend_json.is_some() || needs.json_records(&stream_name);
     let StreamRecordNeeds {
         executable_pipelines,
@@ -540,7 +541,7 @@ async fn ingest_inner(
                 flatten_level,
                 min_ts,
                 max_ts,
-                index_all_max_value_length,
+                columns_limit,
                 user_defined_schema_map: &user_defined_schema_map,
                 streams_need_original_map: &streams_need_original_map,
                 streams_need_all_values_map: &streams_need_all_values_map,
@@ -658,11 +659,10 @@ async fn ingest_inner(
                             need_original: streams_need_original_map
                                 .get(&destination_stream)
                                 .is_some_and(|v| *v),
-                            need_all_values: streams_need_all_values_map
-                                .get(&destination_stream)
-                                .is_some_and(|v| *v),
-                            all_values_max_len: index_all_max_value_length,
                         };
+                        let need_all_values = streams_need_all_values_map
+                            .get(&destination_stream)
+                            .is_some_and(|v| *v);
 
                         for (idx, mut res) in stream_pl_results {
                             // handle timestamp
@@ -704,6 +704,22 @@ async fn ingest_inner(
                                     .map(Cow::Borrowed),
                                 None,
                             );
+                            if let Err(e) = crate::ingestion::check_record_columns_limit(
+                                org_id,
+                                StreamType::Logs,
+                                &destination_stream,
+                                &local_val,
+                                columns_limit,
+                                if need_all_values {
+                                    &[config::ALL_VALUES_COL_NAME]
+                                } else {
+                                    &[]
+                                },
+                            ) {
+                                stream_status.status.failed += 1;
+                                stream_status.status.error = e.to_string();
+                                continue;
+                            }
 
                             let (ts_data, fn_num) = json_data_by_stream
                                 .entry(destination_stream.clone())
@@ -746,7 +762,7 @@ async fn ingest_inner(
                         flatten_level,
                         min_ts,
                         max_ts,
-                        index_all_max_value_length,
+                        columns_limit,
                         user_defined_schema_map: &user_defined_schema_map,
                         streams_need_original_map: &streams_need_original_map,
                         streams_need_all_values_map: &streams_need_all_values_map,
@@ -774,13 +790,12 @@ async fn ingest_inner(
 
     // drop memory-intensive variables
     drop(streams_need_original_map);
-    drop(streams_need_all_values_map);
     drop(executable_pipelines);
     drop(original_options);
     drop(user_defined_schema_map);
 
     // Pipeline destinations, which the check before the pipelines could not see.
-    #[cfg(feature = "vectorscan")]
+    #[cfg(feature = "enterprise")]
     {
         let streams: Vec<(&str, u64)> = json_data_by_stream
             .iter()
@@ -798,7 +813,7 @@ async fn ingest_inner(
         }
     }
 
-    #[cfg(feature = "vectorscan")]
+    #[cfg(feature = "enterprise")]
     if pattern_manager.is_none() {
         // One row per destination stream: a pipeline fans a request out to several.
         for (stream, data) in json_data_by_stream.iter() {
@@ -822,13 +837,12 @@ async fn ingest_inner(
         }
     }
 
-    #[cfg(feature = "vectorscan")]
+    #[cfg(feature = "enterprise")]
     if let Some(pattern_manager) = pattern_manager.as_ref() {
         for (stream, data) in json_data_by_stream.iter_mut() {
             if !should_apply_sdr(org_id, stream) {
                 continue;
             }
-            let before = super::snapshot_derived_sources(&data.0);
             if let Err(e) =
                 pattern_manager.process_at_ingestion(org_id, StreamType::Logs, stream, &mut data.0)
             {
@@ -836,10 +850,17 @@ async fn ingest_inner(
                     "[LOGS:JSON] error in processing records for patterns for stream {org_id}/{stream} : {e}"
                 );
             }
-            super::refresh_derived_columns(&before, &mut data.0);
         }
     }
 
+    super::insert_all_values(
+        &mut json_data_by_stream,
+        &streams_need_all_values_map,
+        index_all_max_value_length,
+    );
+    drop(streams_need_all_values_map);
+
+    let mut write_status = None;
     let (metric_rpt_status_code, response_body, stream_skipped) = {
         let mut status = if usage_type == UsageType::Bulk {
             IngestionStatus::Bulk(BulkResponse {
@@ -876,6 +897,7 @@ async fn ingest_inner(
             Ok(skipped) => ("200", stream_status, skipped),
             Err(e) => {
                 log::error!("[LOGS:JSON] Error while writing logs: org_id: {org_id}, error: {e}");
+                write_status = Some(crate::ingestion::write_error_status(&e).as_u16());
                 ("500", stream_status, false)
             }
         }
@@ -916,6 +938,7 @@ async fn ingest_inner(
     Ok(
         IngestionResponse::new(http::StatusCode::OK.into(), vec![response_body])
             .with_write_failed(metric_rpt_status_code == "500")
+            .with_write_status(write_status)
             .with_stream_skipped(stream_skipped),
     )
 }
@@ -939,6 +962,17 @@ pub(super) async fn resolve_stream_name(org_id: &str, in_stream_name: &str) -> R
     } else {
         format_stream_name(in_stream_name.to_string())
     })
+}
+
+/// Whether SDR rewrites or counts this stream's records, which it reads only as JSON.
+/// Fails toward JSON: without the pattern manager the fail-open evidence counts the JSON records.
+#[cfg(feature = "enterprise")]
+pub(super) async fn sdr_acts_on(org_id: &str, stream_name: &str) -> bool {
+    should_apply_sdr(org_id, stream_name)
+        && match get_pattern_manager().await {
+            Ok(manager) => manager.has_stream_associations(org_id, StreamType::Logs, stream_name),
+            Err(_) => true,
+        }
 }
 
 /// A body is an array of records or a single record.
@@ -1037,8 +1071,7 @@ fn discard_warn_permitted(key: &str, now: Instant) -> bool {
 }
 
 /// Finalize a log record (flatten, resolve timestamp, apply UDS, add
-/// `_original` / `_all_values` if configured) and push it into
-/// `json_data_by_stream`.
+/// `_original` if configured) and push it into `json_data_by_stream`.
 ///
 /// Returns `true` on success, `false` when the record should be skipped
 /// (the caller should `continue`).
@@ -1115,13 +1148,37 @@ fn finalize_and_buffer_record(
             .streams_need_original_map
             .get(ctx.stream_name)
             .is_some_and(|v| *v),
-        need_all_values: ctx
-            .streams_need_all_values_map
-            .get(ctx.stream_name)
-            .is_some_and(|v| *v),
-        all_values_max_len: ctx.index_all_max_value_length,
     };
     let local_val = settings.apply(local_val, original_data.map(Cow::Owned), None);
+    let need_all_values = ctx
+        .streams_need_all_values_map
+        .get(ctx.stream_name)
+        .is_some_and(|v| *v);
+    // after UDS packing and `_original`, and counting the `_all_values` added after SDR, so it
+    // counts the columns the batch check will see
+    if let Err(e) = crate::ingestion::check_record_columns_limit(
+        ctx.org_id,
+        StreamType::Logs,
+        ctx.stream_name,
+        &local_val,
+        ctx.columns_limit,
+        if need_all_values {
+            &[config::ALL_VALUES_COL_NAME]
+        } else {
+            &[]
+        },
+    ) {
+        ctx.stream_status.status.failed += 1;
+        ctx.stream_status.status.error = e.to_string();
+        reject_bulk_record(
+            ctx,
+            bulk_doc_id,
+            None,
+            crate::logs::bulk::SCHEMA_CONFORMANCE_FAILED,
+            e.to_string(),
+        );
+        return false;
+    }
     match ctx.json_data_by_stream.get_mut(ctx.stream_name) {
         Some((ts_data, fn_num)) => {
             ts_data.push((timestamp, local_val));
@@ -1793,10 +1850,12 @@ mod tests {
     #[test]
     fn feature_writers_pass_the_rollup_guard_and_sdr_fail_closed() {
         use config::meta::{
-            alerts::alert_calibration::DIGEST_STREAM, self_reporting::redaction::is_platform_write,
+            alerts::alert_calibration::DIGEST_STREAM, autoresolve::AUTORESOLVE_RUNS_STREAM,
+            self_reporting::redaction::is_platform_write,
         };
         for job in [
             SystemJobType::AlertCalibration,
+            SystemJobType::AutoResolve,
             SystemJobType::AutoObserve,
             SystemJobType::SessionReplay,
         ] {
@@ -1804,6 +1863,7 @@ mod tests {
             assert!(is_internal_writer(&writer, false), "{job:?}");
             for stream in [
                 DIGEST_STREAM,
+                AUTORESOLVE_RUNS_STREAM,
                 "_o2_autoobserve_health",
                 "_o2_sessionreplay_resources",
             ] {
@@ -2065,6 +2125,127 @@ mod tests {
         assert!(parse_json_body(br#"[{"a":1}"#).is_err());
     }
 
+    fn numbered_fields(prefix: &str, count: usize) -> json::Map<String, json::Value> {
+        (0..count)
+            .map(|i| (format!("{prefix}_{i}"), json::json!(i)))
+            .collect()
+    }
+
+    async fn ingest_logs(stream_name: &str, req: IngestionRequest) -> IngestionResponse {
+        ingest(
+            0,
+            "test_org_id",
+            stream_name,
+            req,
+            IngestUser::from_user_email("a@a.com"),
+            None,
+            false,
+        )
+        .await
+        .unwrap()
+    }
+
+    // cloud builds reject the unknown test org at the trial check before the columns check
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_ingest_json_rows_whose_columns_together_exceed_the_limit_fail_every_row() {
+        let half = config::get_config().limit.req_cols_per_record_limit / 2 + 1;
+        let body = json::json!([numbered_fields("a", half), numbered_fields("b", half)]);
+        let resp = ingest_logs(
+            "test_json_columns_limit",
+            IngestionRequest::JSON(body.to_string().into()),
+        )
+        .await;
+
+        assert_eq!(resp.code, 200);
+        let status = &resp.status[0].status;
+        assert_eq!((status.successful, status.failed), (0, 2));
+        assert!(
+            status.error.contains("ZO_COLS_PER_RECORD_LIMIT"),
+            "{status:?}"
+        );
+        assert!(resp.write_failed);
+    }
+
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_ingest_json_drops_only_the_row_over_the_columns_limit() {
+        let limit = config::get_config().limit.req_cols_per_record_limit;
+        let body = json::json!([{"message": "small"}, numbered_fields("f", limit + 1)]);
+        let resp = ingest_logs(
+            "test_json_columns_limit_row",
+            IngestionRequest::JSON(body.to_string().into()),
+        )
+        .await;
+
+        let status = &resp.status[0].status;
+        assert_eq!((status.successful, status.failed), (1, 1));
+        assert!(
+            status.error.contains("ZO_COLS_PER_RECORD_LIMIT"),
+            "{status:?}"
+        );
+        assert!(!resp.write_failed);
+    }
+
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_ingest_multi_drops_only_the_row_over_the_columns_limit() {
+        let limit = config::get_config().limit.req_cols_per_record_limit;
+        let body = format!(
+            "{}\n{}\n",
+            json::json!({"message": "small"}),
+            json::Value::Object(numbered_fields("f", limit + 1))
+        );
+        let resp = ingest_logs(
+            "test_multi_columns_limit_row",
+            IngestionRequest::Multi(body.into()),
+        )
+        .await;
+
+        let status = &resp.status[0].status;
+        assert_eq!((status.successful, status.failed), (1, 1));
+        assert!(!resp.write_failed);
+    }
+
+    #[test]
+    fn test_finalize_drops_a_record_over_the_columns_limit_counting_timestamp() {
+        let limit = config::get_config().limit.req_cols_per_record_limit;
+        let mut stream_status = StreamStatus::new("s");
+        let mut buffered = LogDataByStream::new();
+        let schema_map = HashMap::new();
+        let settings = HashMap::new();
+        for (record, accepted) in [
+            (json::Value::Object(numbered_fields("f", limit - 1)), true),
+            (json::Value::Object(numbered_fields("f", limit)), false),
+        ] {
+            assert_eq!(
+                finalize_and_buffer_record(
+                    record,
+                    None,
+                    &mut FinalizeRecordContext {
+                        stream_name: "s",
+                        org_id: "o",
+                        flatten_level: 0,
+                        min_ts: 1,
+                        max_ts: i64::MAX,
+                        columns_limit: limit,
+                        user_defined_schema_map: &schema_map,
+                        streams_need_original_map: &settings,
+                        streams_need_all_values_map: &settings,
+                        need_usage_report: false,
+                        log_ingestion_errors: false,
+                        dbm_enabled: false,
+                        stream_status: &mut stream_status,
+                        json_data_by_stream: &mut buffered,
+                        bulk_position: None,
+                    }
+                ),
+                accepted,
+            );
+        }
+        assert_eq!(stream_status.status.failed, 1);
+    }
+
     fn gzip_base64(raw: &[u8]) -> String {
         use std::io::Write;
 
@@ -2281,7 +2462,7 @@ mod tests {
                         flatten_level: 0,
                         min_ts: 1,
                         max_ts: i64::MAX,
-                        index_all_max_value_length: 0,
+                        columns_limit: usize::MAX,
                         user_defined_schema_map: &schema_map,
                         streams_need_original_map: &settings,
                         streams_need_all_values_map: &settings,

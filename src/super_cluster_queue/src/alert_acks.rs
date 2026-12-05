@@ -91,4 +91,25 @@ mod tests {
         let AlertAckMessage::Put { ack: back } = AlertAckMessage::try_from(decoded).unwrap();
         assert_eq!(back, ack());
     }
+
+    #[test]
+    fn an_ack_with_a_newer_source_decodes_as_unknown() {
+        let mut wire = serde_json::to_value(AlertAckMessage::Put { ack: ack() }).unwrap();
+        wire["Put"]["ack"]["ack_source"] = "mobile".into();
+        let msg = Message::new(
+            "/alert_acks/acme/a1/g".to_string(),
+            Some(wire.to_string().into_bytes().into()),
+            None,
+            false,
+            MessageType::AlertAcksTable,
+        );
+        let AlertAckMessage::Put { ack: back } = AlertAckMessage::try_from(msg).unwrap();
+        assert_eq!(
+            back,
+            AlertAck {
+                ack_source: AckSource::Unknown,
+                ..ack()
+            }
+        );
+    }
 }

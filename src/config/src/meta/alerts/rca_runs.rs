@@ -24,6 +24,8 @@ use super::incidents::AnalysisTriggerType;
 pub const RCA_STAGE_COUNT: u8 = 7;
 
 pub const STALE_GRACE_SECS: u64 = 120;
+/// `error.code` of a run whose turn never started: refused at admission, not failed analysing.
+pub const REFUSAL_CODES: [&str; 4] = ["turn_limit", "credentials", "agent_unavailable", "busy"];
 
 /// `topology_context` key of the newest report written before analysis runs existed.
 pub const V1_REPORT_KEY: &str = "suggested_root_cause";
@@ -135,6 +137,8 @@ string_enum! {
     RunMode {
         Fresh => "fresh",
         BuildOnPrevious => "build_on_previous",
+        /// A recurring incident checked against earlier agreeing runs instead of analysed again.
+        Recheck => "recheck",
     }
 }
 
@@ -204,8 +208,12 @@ pub struct RunStats {
     pub duration_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<serde_json::Value>,
+    /// What the model calls cost as the agent reported them; `None` when any call was unpriced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credits: Option<f64>,
+    /// `provider/model` of the run's last model call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steered: Option<u32>,
     /// Acks after the first for the same steering row.
@@ -539,6 +547,11 @@ pub fn v1_reports(
                 .unwrap_or(created_at),
         })
         .collect()
+}
+
+/// Whether a failed run's `error.code` says it was refused before it started.
+pub fn is_refusal_code(code: &str) -> bool {
+    REFUSAL_CODES.contains(&code)
 }
 
 /// Whether `run_id` names a pre-run report rather than an `rca_runs` row.

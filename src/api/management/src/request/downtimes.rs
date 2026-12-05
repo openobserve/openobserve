@@ -16,7 +16,10 @@
 //! Downtime handlers: enterprise-only (D1), 403 in the OSS build and while the flag is off.
 
 #[cfg(feature = "enterprise")]
-use axum::{Json, extract::Query};
+use axum::{
+    Json,
+    extract::{Query, rejection::JsonRejection},
+};
 use axum::{extract::Path, response::Response};
 use config::meta::downtimes::{
     CancelDowntimeQuery, CreateDowntimeResponse, Downtime, DowntimeDetail, DowntimeRequest,
@@ -54,7 +57,7 @@ pub struct FolderQuery {
         (status = 403, description = "Forbidden or not enabled", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Downtimes", "operation": "list"}))
     )
 )]
@@ -92,7 +95,7 @@ pub async fn list_downtimes(
         (status = 403, description = "Forbidden or not enabled", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Downtimes", "operation": "create"}))
     )
 )]
@@ -100,10 +103,14 @@ pub async fn create_downtime(
     Path(org_id): Path<String>,
     #[cfg(feature = "enterprise")] Query(folder): Query<FolderQuery>,
     Headers(user_email): Headers<UserEmail>,
-    #[cfg(feature = "enterprise")] Json(req): Json<DowntimeRequest>,
+    #[cfg(feature = "enterprise")] body: Result<Json<DowntimeRequest>, JsonRejection>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        let req = match body_of(body) {
+            Ok(req) => req,
+            Err(response) => return response,
+        };
         let mut req = req;
         if let Some(folder) = folder.folder.filter(|f| !f.is_empty()) {
             req.folder_id = folder;
@@ -150,7 +157,7 @@ pub async fn create_downtime(
         (status = 403, description = "Forbidden or not enabled", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Downtimes", "operation": "create"}))
     )
 )]
@@ -188,7 +195,7 @@ pub async fn preview_downtime(
         (status = 403, description = "Forbidden or not enabled", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Downtimes", "operation": "create"}))
     )
 )]
@@ -226,7 +233,7 @@ pub async fn downtime_resources(
         (status = 403, description = "Forbidden or not enabled", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Downtimes", "operation": "create"}))
     )
 )]
@@ -265,7 +272,7 @@ pub async fn downtime_values(
         (status = 404, description = "Not found", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Downtimes", "operation": "get"}))
     )
 )]
@@ -307,17 +314,21 @@ pub async fn get_downtime(
         (status = 409, description = "Changed since loaded, finished, a locked field of a started downtime changed, or the new end is before now", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Downtimes", "operation": "update"}))
     )
 )]
 pub async fn update_downtime(
     Path((org_id, downtime_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
-    #[cfg(feature = "enterprise")] Json(req): Json<DowntimeRequest>,
+    #[cfg(feature = "enterprise")] body: Result<Json<DowntimeRequest>, JsonRejection>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        let req = match body_of(body) {
+            Ok(req) => req,
+            Err(response) => return response,
+        };
         respond(
             openobserve_core::downtimes::update(&org_id, &user_email.user_id, &downtime_id, req)
                 .await,
@@ -352,7 +363,7 @@ pub async fn update_downtime(
         (status = 409, description = "The downtime changed since the given version", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Downtimes", "operation": "create"}))
     )
 )]
@@ -403,7 +414,7 @@ pub async fn cancel_downtime(
         (status = 409, description = "The downtime changed since it was read", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Downtimes", "operation": "create"}))
     )
 )]
@@ -493,7 +504,7 @@ pub async fn test_downtime(
         (status = 403, description = "Forbidden or not enabled", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Downtimes", "operation": "update"}))
     )
 )]
@@ -553,7 +564,7 @@ pub async fn move_downtimes(
         (status = 409, description = "Active, scheduled, it corrected SLO data, or an extension of it is still running", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Downtimes", "operation": "delete"}))
     )
 )]
@@ -574,6 +585,17 @@ pub async fn delete_downtime(
         let _ = (org_id, downtime_id, user_email);
         not_supported()
     }
+}
+
+/// A body serde rejects, such as `targets: [null]`, is a 400 whose text names the field path.
+#[cfg(feature = "enterprise")]
+fn body_of<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, Response> {
+    use axum::response::IntoResponse;
+    body.map(|Json(body)| body)
+        .map_err(|rejection| match rejection {
+            JsonRejection::JsonDataError(e) => MetaHttpResponse::bad_request(e.body_text()),
+            other => other.into_response(),
+        })
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -661,6 +683,54 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]
+    async fn a_null_target_is_a_400_naming_the_field() {
+        use axum::{body::Body, extract::FromRequest, http::Request};
+        let body = r#"{"targets":[null],"schedule":{"repeat":"none","starts_at":1,"ends_at":2,"timezone":"UTC","duration_secs":60}}"#;
+        let request = Request::builder()
+            .method("POST")
+            .uri("/")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap();
+        let rejected = Json::<DowntimeRequest>::from_request(request, &()).await;
+        let response = body_of(rejected).unwrap_err();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let text = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&text);
+        assert!(text.contains("targets[0]"), "{text}");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn other_body_rejections_keep_their_status() {
+        use axum::{body::Body, extract::FromRequest, http::Request};
+        let oversized = Request::builder()
+            .method("POST")
+            .uri("/")
+            .header("content-type", "application/json")
+            .body(Body::from(vec![b' '; 3 * 1024 * 1024]))
+            .unwrap();
+        let rejected = Json::<DowntimeRequest>::from_request(oversized, &()).await;
+        assert_eq!(
+            body_of(rejected).unwrap_err().status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        let untyped = Request::builder()
+            .method("POST")
+            .uri("/")
+            .body(Body::from("{}"))
+            .unwrap();
+        let rejected = Json::<DowntimeRequest>::from_request(untyped, &()).await;
+        assert_eq!(
+            body_of(rejected).unwrap_err().status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
     async fn the_cancel_route_answers_409_at_a_stale_version_and_200_at_a_current_or_absent_one() {
         use config::meta::folder::{DEFAULT_FOLDER, Folder, FolderType};
         if std::env::var("ZO_META_STORE").is_err() {
@@ -697,9 +767,12 @@ mod tests {
         let hour = 3_600_000_000;
         let conn = infra::db::get_orm_client_rw().await;
         let mut versions = std::collections::HashMap::new();
-        for id in ["stale", "current", "absent"] {
+        // Rows are keyed by id alone, so a fixed id would move another test's row into this org.
+        let id_of = |name: &str| format!("{org}_{name}");
+        for name in ["stale", "current", "absent"] {
+            let id = id_of(name);
             let row: Downtime = serde_json::from_value(serde_json::json!({
-                "id": id, "org": org, "name": id,
+                "id": id, "org": org, "name": name,
                 "targets": [{ "module": "alerts", "folders": { "kind": "all" } }],
                 "schedule": { "repeat": "none", "starts_at": now - hour, "ends_at": now + hour,
                               "timezone": "UTC", "duration_secs": 7200 },
@@ -707,25 +780,25 @@ mod tests {
             }))
             .unwrap();
             infra::table::downtimes::put_with(conn, &row).await.unwrap();
-            let stored = infra::table::downtimes::get_rw(&org, id)
+            let stored = infra::table::downtimes::get_rw(&org, &id)
                 .await
                 .unwrap()
                 .unwrap();
-            versions.insert(id, stored.version);
+            versions.insert(name, stored.version);
         }
-        let cancel = |id: &'static str, version: Option<i64>| {
+        let cancel = |name: &'static str, version: Option<i64>| {
             cancel_downtime(
-                Path((org.clone(), id.to_string())),
+                Path((org.clone(), id_of(name))),
                 Query(CancelDowntimeQuery { version }),
                 Headers(UserEmail {
                     user_id: root.to_string(),
                 }),
             )
         };
-        let cancelled = |id: &'static str| {
-            let org = org.clone();
+        let cancelled = |name: &'static str| {
+            let (org, id) = (org.clone(), id_of(name));
             async move {
-                let stored = infra::table::downtimes::get_rw(&org, id)
+                let stored = infra::table::downtimes::get_rw(&org, &id)
                     .await
                     .unwrap()
                     .unwrap();

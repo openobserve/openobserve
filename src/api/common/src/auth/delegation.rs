@@ -25,16 +25,22 @@ use std::{
 };
 
 use axum::http::Method;
-use config::utils::delegation::SCOPE_SLACK_ACTION;
+use config::{
+    meta::user::UserRole,
+    utils::delegation::{SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION},
+};
 #[cfg(any(feature = "enterprise", test))]
 use config::{
-    meta::slack::{DisabledReason, ExternalIdentityLink, SlackInstallation},
+    meta::{
+        autoresolve::RunState,
+        slack::{DisabledReason, ExternalIdentityLink, SlackInstallation},
+    },
     utils::delegation::{Claims, DelegationError, Keys, SCOPE_ASSISTANT, verify},
 };
 use openobserve_core::auth::AuthExtractor;
 
 use self::Seg::{Id, Lit, Param, Stream};
-use super::validator::{AuthError, AuthValidationResult, check_permissions};
+use super::validator::{AuthError, AuthValidationResult, RequestData, check_permissions};
 use crate::common::meta::user::get_default_user_role;
 
 const V2_API_PREFIX: &str = "v2";
@@ -53,6 +59,7 @@ const RESERVED_STREAM_SLOTS: &[&str] = &[
     "annotation_queues",
     "anomaly_detection",
     "cipher_keys",
+    "dashboards",
     "datasets",
     "enrichment_tables",
     "eval_jobs",
@@ -89,6 +96,7 @@ const ALERT_ID_LITERALS: &[&str] = &[
     "history",
     "incidents",
     "move",
+    "rca_runs",
     "tags",
 ];
 const ALERT_ID: Seg = Id(ALERT_ID_LITERALS);
@@ -190,6 +198,40 @@ const SLACK_ACTION_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("autoobserve"), Lit("decisions")], POST),
     #[cfg(feature = "enterprise")]
     v2(&[Param, Lit("autoobserve"), Lit("decisions"), Param, Lit("undo")], POST),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoresolve"), Lit("runs"), Param, Lit("approve")], POST),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoresolve"), Lit("runs"), Param, Lit("decline")], POST),
+    // Run on an incident trigger's proposal.
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoresolve"), Lit("saved"), Param, Lit("run")], POST),
+];
+
+/// An AutoResolve turn's reads and its run's internal routes; no approve, decline or settings route.
+#[rustfmt::skip]
+const AUTORESOLVE_SCOPE: &[ScopeRoute] = &[
+    v1(&[Param, Lit("_search_stream")], POST),
+    v1(&[Param, Lit("_search_multi_stream")], POST),
+    v1(&[Param, Stream, Lit("traces"), Lit("latest_stream")], GET),
+    v1(&[Param, Lit("streams")], GET),
+    v1(&[Param, Lit("streams"), Param, Lit("schema")], GET),
+    v1(&[Param, Stream, Lit("_values")], GET),
+    v1(&[Param, Stream, Lit("_around")], GET),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("query")], GET_POST),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("query_range")], GET_POST),
+    v2(&[Param, Lit("alerts")], GET),
+    v2(&[Param, Lit("alerts"), ALERT_ID], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents")], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), Param], GET),
+    v1(&[Param, Lit("mcp")], GET_POST),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoresolve"), Lit("runs"), Param, Lit("plan")], POST),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoresolve"), Lit("runs"), Param, Lit("outcome")], POST),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoresolve"), Lit("runs"), Param, Lit("consume")], POST),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoresolve"), Lit("runs"), Param, Lit("steps"), Param, Lit("result")], POST),
 ];
 
 /// Set only by the validator; a request extension, so a client can never supply it.
@@ -205,6 +247,10 @@ pub struct DelegatedCaller {
 impl DelegatedCaller {
     pub fn is_slack_action(&self) -> bool {
         self.scope == SCOPE_SLACK_ACTION
+    }
+
+    pub fn is_autoresolve_run(&self) -> bool {
+        self.scope == SCOPE_AUTORESOLVE
     }
 }
 
@@ -292,6 +338,33 @@ impl LinkFacts {
     }
 }
 
+/// What the `autoresolve_runs` row named by an `autoresolve` token's `lid` says.
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RunFacts {
+    org: String,
+    state: String,
+    turn_identity: String,
+}
+
+#[cfg(any(feature = "enterprise", test))]
+impl RunFacts {
+    /// Only mid-turn: a run waiting for approval or ended holds no turn that may call back.
+    fn admit(&self, claims: &Claims) -> Result<(), AuthError> {
+        let reason = if self.org != claims.org {
+            "run is in another org"
+        } else if !RunState::parse(&self.state).is_some_and(|s| s.is_live()) {
+            "run is not mid-turn"
+        } else if self.turn_identity != claims.sub {
+            "token subject is not the run identity"
+        } else {
+            return Ok(());
+        };
+        log::debug!("delegated token refused: {reason}");
+        Err(unauthorized())
+    }
+}
+
 /// Validation steps 0-5 of the delegated-token contract; `authorize` runs steps 6 and 7.
 #[cfg(feature = "enterprise")]
 pub async fn validate_delegated(
@@ -307,13 +380,20 @@ pub async fn validate_delegated(
     let claims = verified_claims(
         token,
         slack_on,
+        openobserve_core::autoresolve::autoresolve_on,
         signing_keys,
         now_secs,
         slack::disabled_reason,
     )?;
     check_route(path, path_prefix, method, &claims)?;
-    let facts = link_facts(&claims.lid, Instant::now()).await?;
-    facts.admit(&claims)?;
+    let installation_id = if claims.scope == SCOPE_AUTORESOLVE {
+        admit_run(&claims, autoresolve_run_facts).await?;
+        String::new()
+    } else {
+        let facts = link_facts(&claims.lid, Instant::now()).await?;
+        facts.admit(&claims)?;
+        facts.installation_id
+    };
     let Some(user) = openobserve_core::users::get_user(Some(&claims.org), &claims.sub).await else {
         return Err(forbidden("not a member of the org"));
     };
@@ -325,9 +405,10 @@ pub async fn validate_delegated(
         user_role: Some(user.role),
         is_internal_user: !user.is_external,
         token_name: None,
+        mcp: None,
         delegation: Some(DelegatedCaller {
             link_id: claims.lid,
-            installation_id: facts.installation_id,
+            installation_id,
             org: claims.org,
             jti: claims.jti,
             scope: claims.scope,
@@ -355,15 +436,94 @@ pub fn in_slack_action_scope(method: &Method, path: &str) -> bool {
     in_scope(SLACK_ACTION_SCOPE, method, path)
 }
 
+/// Whether an `autoresolve` token may call `method` on `path` (relative to `/api`).
+pub fn in_autoresolve_scope(method: &Method, path: &str) -> bool {
+    in_scope(AUTORESOLVE_SCOPE, method, path)
+}
+
+/// Whether an `o2dt.` token claims the MCP family. Unverified: it only picks the check that
+/// verifies it, and a token it cannot read goes to the legacy check unchanged.
+pub fn is_mcp_family(token: &str) -> bool {
+    use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
+
+    token
+        .strip_prefix(config::utils::delegation::TOKEN_PREFIX)
+        .and_then(|rest| rest.split_once('.'))
+        .and_then(|(claims, _)| BASE64_URL_SAFE_NO_PAD.decode(claims).ok())
+        .and_then(|claims| serde_json::from_slice::<serde_json::Value>(&claims).ok())
+        .is_some_and(|claims| {
+            claims.get("fam").and_then(serde_json::Value::as_str)
+                == Some(config::utils::delegation::MCP_FAM)
+        })
+}
+
+/// An MCP OAuth access token: 401 while the flag is off, 503 when the region key cannot load.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn validate_mcp(
+    req_data: &RequestData,
+    auth_info: &AuthExtractor,
+    token: &str,
+    path_prefix: &str,
+) -> Result<AuthValidationResult, AuthError> {
+    if !openobserve_core::mcp_oauth::o2_oauth_on() {
+        return Err(mcp_refused("MCP OAuth is off"));
+    }
+    let keys = openobserve_core::mcp_oauth::keys::keys()
+        .await
+        .map_err(mcp_unavailable)?;
+    validate_mcp_with(keys, req_data, auth_info, token, path_prefix, route_rbac).await
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub(crate) async fn validate_mcp(
+    _req_data: &RequestData,
+    _auth_info: &AuthExtractor,
+    _token: &str,
+    _path_prefix: &str,
+) -> Result<AuthValidationResult, AuthError> {
+    Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
+}
+
 /// Validation step 6 (as the validator's own permission check), then step 7's usage touch.
 pub(crate) async fn authorize(
     result: AuthValidationResult,
     auth_info: &AuthExtractor,
 ) -> Result<AuthValidationResult, AuthError> {
+    let result = permitted(result, auth_info).await?;
+    // A run token's link id is a run id, never a Slack link to keep fresh.
+    #[cfg(feature = "enterprise")]
+    if let Some(caller) = result
+        .delegation
+        .as_ref()
+        .filter(|c| c.scope != SCOPE_AUTORESOLVE)
+    {
+        touch_if_due(&caller.link_id, config::utils::time::now_micros()).await;
+    }
+    Ok(result)
+}
+
+/// The route's own RBAC for the caller's role in the org; an MCP token is never touched.
+async fn permitted(
+    result: AuthValidationResult,
+    auth_info: &AuthExtractor,
+) -> Result<AuthValidationResult, AuthError> {
+    permitted_with(result, auth_info, route_rbac).await
+}
+
+/// `permitted` with the RBAC call passed in, so a test can deny a route without OpenFGA.
+async fn permitted_with<C, F>(
+    result: AuthValidationResult,
+    auth_info: &AuthExtractor,
+    check_permissions: C,
+) -> Result<AuthValidationResult, AuthError>
+where
+    C: FnOnce(String, AuthExtractor, UserRole, bool) -> F,
+    F: std::future::Future<Output = bool>,
+{
     let role = result.user_role.clone().unwrap_or(get_default_user_role());
     let allowed = auth_info.bypass_check
         || check_permissions(
-            &result.user_email,
+            result.user_email.clone(),
             auth_info.clone(),
             role,
             !result.is_internal_user,
@@ -371,13 +531,119 @@ pub(crate) async fn authorize(
         .await;
     if !allowed {
         log::debug!("delegated token refused: permission denied");
-        return Err(AuthError::RoleRefused("Unauthorized Access".to_string()));
-    }
-    #[cfg(feature = "enterprise")]
-    if let Some(caller) = &result.delegation {
-        touch_if_due(&caller.link_id, config::utils::time::now_micros()).await;
+        return Err(AuthError::RoleRefused {
+            user_email: result.user_email,
+            message: "Unauthorized Access".to_string(),
+        });
     }
     Ok(result)
+}
+
+/// The signature, then the route, then `grant::check`, then the route's RBAC. On a REST route
+/// the token needs MCP's own loopback marker for one of its tools, signed for this token.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn validate_mcp_with<C, F>(
+    keys: &Keys,
+    req_data: &RequestData,
+    auth_info: &AuthExtractor,
+    token: &str,
+    path_prefix: &str,
+    rbac: C,
+) -> Result<AuthValidationResult, AuthError>
+where
+    C: FnOnce(String, AuthExtractor, UserRole, bool) -> F,
+    F: std::future::Future<Output = bool>,
+{
+    use config::utils::mcp_marker::read_only_tool_method;
+    use openobserve_core::{
+        auth::{is_mcp_endpoint, org_from_path, routed_path},
+        mcp_oauth::{ACCESS_READ, Refusal},
+    };
+
+    if path_prefix == PROXY_PREFIX {
+        return Err(mcp_refused("proxy routes refuse MCP tokens"));
+    }
+    let now = config::utils::time::now_micros();
+    let claims = config::utils::delegation::verify_mcp(keys, token, now / 1_000_000)
+        .map_err(|e| mcp_refused(&e.to_string()))?;
+    let path = routed_path(req_data.uri.path());
+    let columns: Vec<&str> = path.split('/').collect();
+    let org = org_from_path(&columns);
+    let tool = if is_mcp_endpoint(path) {
+        None
+    } else {
+        Some(loopback_tool(
+            req_data,
+            path,
+            org,
+            &claims.org,
+            now / 1_000_000,
+        )?)
+    };
+    // A loopback runs the whole check too: its grant can change after the `/mcp` call signed it.
+    let caller = match openobserve_core::mcp_oauth::check(&claims, org, now).await {
+        Ok(Ok(caller)) => caller,
+        Ok(Err(Refusal::McpDisabled)) => return Err(AuthError::McpDisabled),
+        Ok(Err(refusal)) => return Err(mcp_refused(refusal.code())),
+        Err(e) => return Err(mcp_unavailable(e)),
+    };
+    if caller.access == ACCESS_READ
+        && tool
+            .as_deref()
+            .is_some_and(|t| read_only_tool_method(t).is_none())
+    {
+        return Err(mcp_refused("write tool on a read-only connection"));
+    }
+    let result = AuthValidationResult {
+        user_email: caller.email.clone(),
+        user_role: Some(caller.role.clone()),
+        is_internal_user: !caller.is_external,
+        token_name: None,
+        delegation: None,
+        mcp: Some(caller),
+    };
+    // On `/mcp` the grant check already asked, and passed, this question for this member.
+    if tool.is_none() && openobserve_core::mcp_oauth::grant_check_asked(org, auth_info) {
+        return Ok(result);
+    }
+    permitted_with(result, auth_info, rbac).await
+}
+
+/// The tool MCP's loopback call names, signed for this org, method, path and credential;
+/// `/mcp` signs only the tools the caller's MCP permission and connection reach.
+#[cfg(feature = "enterprise")]
+fn loopback_tool(
+    req_data: &RequestData,
+    path: &str,
+    org: &str,
+    token_org: &str,
+    now_secs: i64,
+) -> Result<String, AuthError> {
+    use config::utils::mcp_marker;
+
+    let method = req_data.method.as_str();
+    let credential = req_data
+        .headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let tool = req_data
+        .headers
+        .get(mcp_marker::HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|marker| mcp_marker::verify(marker, org, method, path, credential, now_secs))
+        .ok_or_else(|| mcp_refused("no valid loopback marker"))?;
+    if org != token_org {
+        return Err(mcp_refused("token is for another org"));
+    }
+    match mcp_marker::tool_method(&tool) {
+        Some(tool_method) if tool_method == method => Ok(tool),
+        _ => Err(mcp_refused("not an MCP tool for this method")),
+    }
+}
+
+async fn route_rbac(email: String, auth: AuthExtractor, role: UserRole, external: bool) -> bool {
+    check_permissions(&email, auth, role, external).await
 }
 
 const fn v1(segments: &'static [Seg], methods: &'static [&'static str]) -> ScopeRoute {
@@ -396,16 +662,23 @@ const fn v2(segments: &'static [Seg], methods: &'static [&'static str]) -> Scope
     }
 }
 
-/// Slack off answers before the keys are derived, so stray `o2dt.` bearers cost nothing.
+/// Slack and AutoResolve both off answer before the keys are derived, so stray `o2dt.` bearers
+/// cost nothing.
 #[cfg(any(feature = "enterprise", test))]
 fn verified_claims(
     token: &str,
     slack_on: bool,
+    autoresolve_on: impl Fn() -> bool,
     keys: impl FnOnce() -> anyhow::Result<Keys>,
     now_secs: i64,
     disabled_reason: impl Fn(&str) -> Option<DisabledReason>,
 ) -> Result<Claims, AuthError> {
-    if !slack_on {
+    // The gate reads the licence and derives keys, so a Slack token never asks for it.
+    let autoresolve_on = {
+        let open = std::cell::OnceCell::new();
+        move || *open.get_or_init(&autoresolve_on)
+    };
+    if !slack_on && !autoresolve_on() {
         return Err(unauthorized());
     }
     let keys = keys().map_err(|e| {
@@ -416,7 +689,15 @@ fn verified_claims(
         log::debug!("delegated token refused: {e}");
         unauthorized()
     })?;
-    if let Some(reason) = disabled_reason(&claims.org) {
+    // A run token involves no Slack link, so it follows the AutoResolve gate instead of Slack's.
+    if claims.scope == SCOPE_AUTORESOLVE {
+        if !autoresolve_on() {
+            log::debug!("delegated token refused: AutoResolve is off");
+            return Err(unauthorized());
+        }
+    } else if !slack_on {
+        return Err(unauthorized());
+    } else if let Some(reason) = disabled_reason(&claims.org) {
         log::debug!("delegated token refused: Slack is off ({reason:?})");
         return Err(unauthorized());
     }
@@ -453,6 +734,7 @@ fn scope_routes(scope: &str) -> Option<&'static [ScopeRoute]> {
     match scope {
         SCOPE_ASSISTANT => Some(ASSISTANT_SCOPE),
         SCOPE_SLACK_ACTION => Some(SLACK_ACTION_SCOPE),
+        SCOPE_AUTORESOLVE => Some(AUTORESOLVE_SCOPE),
         _ => None,
     }
 }
@@ -549,6 +831,36 @@ fn loaded_facts(loaded: anyhow::Result<LinkFacts>, lid: &str) -> Result<LinkFact
     })
 }
 
+/// A failed lookup is 503 as for a link; a missing run is 401 like an expired token.
+#[cfg(any(feature = "enterprise", test))]
+async fn admit_run<F, Fut>(claims: &Claims, lookup: F) -> Result<(), AuthError>
+where
+    F: FnOnce(String, String) -> Fut,
+    Fut: Future<Output = anyhow::Result<Option<RunFacts>>>,
+{
+    let run = lookup(claims.org.clone(), claims.lid.clone())
+        .await
+        .map_err(|e| {
+            log::error!("delegated token: loading run {} failed: {e}", claims.lid);
+            AuthError::Unavailable("Service Unavailable".to_string())
+        })?;
+    let Some(run) = run else {
+        log::debug!("delegated token refused: unknown run");
+        return Err(unauthorized());
+    };
+    run.admit(claims)
+}
+
+#[cfg(feature = "enterprise")]
+async fn autoresolve_run_facts(org: String, run_id: String) -> anyhow::Result<Option<RunFacts>> {
+    let run = infra::table::autoresolve_runs::get(&org, &run_id).await?;
+    Ok(run.map(|r| RunFacts {
+        org: r.org,
+        state: r.state,
+        turn_identity: r.turn_identity,
+    }))
+}
+
 #[cfg(feature = "enterprise")]
 fn cached_link(lid: &str, now: Instant) -> Option<LinkFacts> {
     let cache = LINK_CACHE.lock().ok()?;
@@ -609,6 +921,20 @@ fn unauthorized() -> AuthError {
     AuthError::Unauthorized("Unauthorized Access".to_string())
 }
 
+/// Every MCP token refusal is the same 401; only the debug log says why.
+#[cfg(feature = "enterprise")]
+fn mcp_refused(reason: &str) -> AuthError {
+    log::debug!("[MCP_OAUTH] token refused: {reason}");
+    unauthorized()
+}
+
+/// A store or key failure is a 503, never a pass.
+#[cfg(feature = "enterprise")]
+fn mcp_unavailable(e: impl std::fmt::Display) -> AuthError {
+    log::error!("[MCP_OAUTH] token check unavailable: {e}");
+    AuthError::Unavailable("Service Unavailable".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use base64::{Engine, prelude::BASE64_STANDARD};
@@ -647,7 +973,9 @@ mod tests {
         match result {
             Ok(_) => 200,
             Err(AuthError::Unauthorized(_)) => 401,
-            Err(AuthError::Forbidden(_) | AuthError::RoleRefused(_)) => 403,
+            Err(
+                AuthError::Forbidden(_) | AuthError::RoleRefused { .. } | AuthError::McpDisabled,
+            ) => 403,
             Err(AuthError::NotFound(_)) => 404,
             Err(AuthError::Locked { .. }) => 429,
             Err(AuthError::Unavailable(_)) => 503,
@@ -698,6 +1026,27 @@ mod tests {
         status(LinkFacts::from_rows(link, installation, orgs, Instant::now()).admit(claims))
     }
 
+    async fn autoresolve_admission(
+        slack_on: bool,
+        autoresolve_on: bool,
+        claims: &Claims,
+        run: Option<RunFacts>,
+    ) -> u16 {
+        let token = token(claims);
+        let slack_disabled = |_: &str| Some(DisabledReason::Flag);
+        match verified_claims(
+            &token,
+            slack_on,
+            || autoresolve_on,
+            || Ok(keys()),
+            NOW_SECS,
+            slack_disabled,
+        ) {
+            Ok(verified) => status(admit_run(&verified, |_, _| async move { Ok(run) }).await),
+            Err(e) => status(Err::<(), _>(e)),
+        }
+    }
+
     #[test]
     fn refused_when_slack_disabled() {
         let token = token(&claims("acme"));
@@ -705,6 +1054,7 @@ mod tests {
             status(verified_claims(
                 &token,
                 true,
+                || false,
                 || Ok(keys()),
                 NOW_SECS,
                 |_| Some(DisabledReason::Flag)
@@ -715,6 +1065,7 @@ mod tests {
             status(verified_claims(
                 &token,
                 true,
+                || panic!("the AutoResolve gate was read for a Slack token"),
                 || Ok(keys()),
                 NOW_SECS,
                 |_| None
@@ -740,6 +1091,7 @@ mod tests {
                 status(verified_claims(
                     &token,
                     true,
+                    || false,
                     || Ok(keys()),
                     NOW_SECS,
                     |_| Some(reason)
@@ -751,6 +1103,7 @@ mod tests {
         let no_key = verified_claims(
             &token,
             true,
+            || false,
             || Err(anyhow::anyhow!("no master key")),
             NOW_SECS,
             |_| None,
@@ -764,6 +1117,7 @@ mod tests {
         let refused = verified_claims(
             &token,
             false,
+            || false,
             || panic!("signing keys were read with Slack off"),
             NOW_SECS,
             |_| None,
@@ -792,6 +1146,7 @@ mod tests {
             status(verified_claims(
                 &token,
                 true,
+                || false,
                 || Ok(keys()),
                 NOW_SECS,
                 only_other
@@ -825,6 +1180,7 @@ mod tests {
                 status(verified_claims(
                     &bad,
                     true,
+                    || false,
                     || Ok(keys()),
                     NOW_SECS,
                     |_| None
@@ -845,6 +1201,7 @@ mod tests {
             status(verified_claims(
                 &token,
                 true,
+                || false,
                 || Ok(keys()),
                 NOW_SECS,
                 |_| None
@@ -860,6 +1217,7 @@ mod tests {
             status(verified_claims(
                 &token,
                 true,
+                || false,
                 || Ok(keys()),
                 NOW_SECS,
                 |_| None
@@ -880,6 +1238,10 @@ mod tests {
             (Method::POST, "/acme/oncall/responses/r1/snooze"),
             (Method::POST, "/acme/oncall/responses/r1/acknowledge"),
             (Method::POST, "/acme/oncall/responses/r1/unacknowledge"),
+            #[cfg(feature = "enterprise")]
+            (Method::POST, "/v2/acme/autoresolve/runs/r1/approve"),
+            #[cfg(feature = "enterprise")]
+            (Method::POST, "/v2/acme/autoresolve/runs/r1/decline"),
         ] {
             assert_eq!(action_route(method.clone(), path), 200, "{method} {path}");
         }
@@ -1033,6 +1395,28 @@ mod tests {
     }
 
     #[test]
+    fn assistant_scope_refuses_secret_store_routes() {
+        for path in [
+            "o1/secrets",
+            "o1/secrets/S1",
+            "o1/secrets/S1/values/_org",
+            "o1/secrets/status",
+            "o1/secrets/_all/grants",
+        ] {
+            for method in [Method::GET, Method::POST, Method::PUT, Method::DELETE] {
+                assert!(!in_scope(ASSISTANT_SCOPE, &method, path), "{method} {path}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stream_named_secrets_is_readable_like_any_other_stream() {
+        for path in ["o1/secrets/_values", "o1/secrets/_around"] {
+            assert!(in_scope(ASSISTANT_SCOPE, &Method::GET, path), "{path}");
+        }
+    }
+
+    #[test]
     fn assistant_scope_refuses_everything_else() {
         for (method, path) in [
             (Method::DELETE, "acme/mcp"),
@@ -1164,6 +1548,46 @@ mod tests {
         assert!(!facts.is_fresh(loaded + LINK_CACHE_TTL));
         assert!(!touch_due(NOW, NOW + 59_999_999));
         assert!(touch_due(NOW, NOW + 60_000_000));
+    }
+
+    #[tokio::test]
+    async fn autoresolve_token_is_admitted_only_for_its_live_run() {
+        let run = |org: &str, state: &str, identity: &str| {
+            Some(RunFacts {
+                org: org.to_string(),
+                state: state.to_string(),
+                turn_identity: identity.to_string(),
+            })
+        };
+        let autoresolve = Claims {
+            scope: SCOPE_AUTORESOLVE.to_string(),
+            lid: "run_01".to_string(),
+            ..claims("acme")
+        };
+        let assistant = claims("acme");
+        let live = run("acme", "investigating", "alice@acme.io");
+        #[rustfmt::skip]
+        let rows = [
+            ("live run, Slack disabled", false, true, &autoresolve, live.clone(), 200),
+            ("run ended", false, true, &autoresolve, run("acme", "worked", "alice@acme.io"), 401),
+            ("waiting for approval", false, true, &autoresolve, run("acme", "waiting_approval", "alice@acme.io"), 401),
+            ("run of another org", false, true, &autoresolve, run("other", "investigating", "alice@acme.io"), 401),
+            ("sub is not the turn identity", false, true, &autoresolve, run("acme", "investigating", "bob@acme.io"), 401),
+            ("unknown run", false, true, &autoresolve, None, 401),
+            ("AutoResolve off", true, false, &autoresolve, live.clone(), 401),
+            ("Slack scope still needs Slack", false, true, &assistant, live.clone(), 401),
+        ];
+        for (name, slack_on, autoresolve_on, claims, run, want) in rows {
+            assert_eq!(
+                autoresolve_admission(slack_on, autoresolve_on, claims, run).await,
+                want,
+                "{name}"
+            );
+        }
+        let failed = admit_run(&autoresolve, |_, _| async {
+            Err(anyhow::anyhow!("database is down"))
+        });
+        assert_eq!(status(failed.await), 503);
     }
 
     #[cfg(not(feature = "enterprise"))]

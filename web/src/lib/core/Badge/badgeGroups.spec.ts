@@ -163,16 +163,6 @@ describe("badgeGroups", () => {
     expect(r.dot).toBe(false);
   });
 
-  it("resolves cliPreset to its uniform fallback colour (pill, md) for any value", () => {
-    for (const v of ["kubectl", "gh", "anything"]) {
-      const r = resolveBadge("cliPreset", v);
-      expect(r.variant, v).toBe("primary-soft");
-      expect(r.shape, v).toBe("pill");
-      expect(r.size, v).toBe("md");
-      expect(r.dot, v).toBe(false);
-    }
-  });
-
   it("resolves destinationKind 1:1 (prebuilt→primary, custom→default, pill)", () => {
     expect(resolveBadge("destinationKind", "prebuilt").variant).toBe("primary");
     expect(resolveBadge("destinationKind", "custom").variant).toBe("default");
@@ -206,6 +196,28 @@ describe("badgeGroups", () => {
       expect(r.dot, `${value} dot`).toBe(false);
       expect(r.shape, `${value} shape`).toBe("pill");
     }
+  });
+
+  it("resolves assistantContext by chip state, with no icon of its own (rounded, sm)", () => {
+    const sent = resolveBadge("assistantContext", "sent");
+    expect(sent).toMatchObject({
+      variant: "default-soft",
+      shape: "rounded",
+      size: "sm",
+      mode: "plain",
+    });
+    expect(sent.icon).toBeUndefined();
+    expect(sent.class).toBeUndefined();
+    for (const state of ["custom", "truncated", "in_chat"]) {
+      expect(resolveBadge("assistantContext", state).variant).toBe("default-soft");
+    }
+    expect(resolveBadge("assistantContext", "not_read")).toMatchObject({
+      variant: "default-outline",
+      class: expect.stringContaining("border-dotted"),
+    });
+    expect(resolveBadge("assistantContext", "ghost").class).toContain("border-dashed");
+    expect(resolveBadge("assistantContext", "used").variant).toBe("default-outline");
+    expect(resolveBadge("assistantContext", "hidden").variant).toBe("default-outline");
   });
 
   it("falls back to generic engine for unknown value in a known group", () => {

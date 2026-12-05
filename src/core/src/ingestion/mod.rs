@@ -257,13 +257,12 @@ pub async fn get_stream_alerts(
             continue;
         }
 
-        let stream_alerts_cacher = STREAM_ALERTS.read().await;
-        let alerts_id_list = stream_alerts_cacher.get(&key);
-        if alerts_id_list.is_none() {
+        // Alert delete takes ALERTS then STREAM_ALERTS, so this guard must drop before ALERTS.
+        let Some(alert_ids) = STREAM_ALERTS.read().await.get(&key).cloned() else {
             continue;
-        }
+        };
         let mut alerts_list = vec![];
-        for alert_id in alerts_id_list.unwrap().iter() {
+        for alert_id in alert_ids.iter() {
             if let Some((_, alert)) = alert::get_alert_from_cache(&stream.org_id, alert_id).await {
                 alerts_list.push(alert);
             }
@@ -427,6 +426,29 @@ pub fn inferred_column_type(key: &str, value: &Value) -> Option<DataType> {
         // a nested value cannot be inferred at all, so it must reach check_for_schema
         _ => Some(DataType::Null),
     }
+}
+
+/// The `ZO_COLS_PER_RECORD_LIMIT` rule on one record; the caller reads `limit` once per batch.
+/// `pending_columns` names columns written only after this check; one the record holds counts once.
+pub fn check_record_columns_limit(
+    org_id: &str,
+    stream_type: StreamType,
+    stream_name: &str,
+    record: &Map<String, Value>,
+    limit: usize,
+    pending_columns: &[&str],
+) -> std::result::Result<(), anyhow::Error> {
+    // a column count never exceeds the entry count, so the cheap bound settles most records
+    if record.len() + pending_columns.len() <= limit {
+        return Ok(());
+    }
+    let is_column = |key: &str, value: &Value| inferred_column_type(key, value).is_some();
+    let columns = record.iter().filter(|(k, v)| is_column(k, v)).count();
+    let added = pending_columns
+        .iter()
+        .filter(|name| !record.get(**name).is_some_and(|v| is_column(name, v)))
+        .count();
+    check_request_columns_limit(org_id, stream_type, stream_name, columns + added)
 }
 
 /// Whether a value of `inferred` type lands in an `existing` column without a cast or evolution.
@@ -625,7 +647,7 @@ pub async fn write_file(
     fsync: bool,
 ) -> Result<RequestStats> {
     let entries = schema_records_to_entries(org_id, stream_name, buf);
-    write_entries(writer, stream_name, entries, fsync).await
+    write_entries(writer, &[stream_name], entries, fsync).await
 }
 
 /// One WAL entry per non-empty partition of `buf`.
@@ -655,7 +677,7 @@ pub fn schema_records_to_entries(
 }
 
 /// All streams while the pattern manager is down, else those whose pattern failed to build.
-#[cfg(any(feature = "vectorscan", test))]
+#[cfg(any(feature = "enterprise", test))]
 fn unscannable_streams<'a>(
     streams: &[(&'a str, u64)],
     manager_up: bool,
@@ -669,7 +691,7 @@ fn unscannable_streams<'a>(
 }
 
 /// Each stream plus its pipelines' fixed same-type destinations, with the source's record count.
-#[cfg(feature = "vectorscan")]
+#[cfg(feature = "enterprise")]
 pub async fn with_pipeline_destinations(
     org_id: &str,
     stream_type: StreamType,
@@ -695,7 +717,7 @@ pub async fn with_pipeline_destinations(
 }
 
 /// `ZO_SDR_FAIL_CLOSED`: why a write must be refused before any pipeline runs.
-#[cfg(feature = "vectorscan")]
+#[cfg(feature = "enterprise")]
 pub async fn sdr_fail_closed_refusal(
     org_id: &str,
     stream_type: StreamType,
@@ -743,7 +765,7 @@ pub async fn sdr_fail_closed_refusal(
 }
 
 /// The fail-closed redaction refusal, as opposed to an overload or another resource error.
-#[cfg(any(feature = "vectorscan", test))]
+#[cfg(any(feature = "enterprise", test))]
 pub fn is_sdr_fail_closed_refusal(e: &Error) -> bool {
     matches!(e, Error::ResourceError(reason)
         if config::meta::self_reporting::redaction::is_fail_closed_rejection(reason))
@@ -759,34 +781,29 @@ pub fn write_error_status(e: &Error) -> http::StatusCode {
 }
 
 /// An entry carrying a `batch` counts its rows from the batch, not from `data`.
+/// `stream_names` only labels the error log.
 pub async fn write_entries(
     writer: &Arc<ingester::Writer>,
-    stream_name: &str,
+    stream_names: &[&str],
     entries: Vec<ingester::Entry>,
     fsync: bool,
 ) -> Result<RequestStats> {
-    write_entries_inner(writer, stream_name, entries, fsync, false).await
+    write_entries_inner(writer, stream_names, entries, fsync, false).await
 }
 
 /// [write_entries] that returns only once the WAL bytes reached the OS, so a process kill
 /// after it cannot lose them; it never waits in the write queue.
 pub async fn write_entries_synced(
     writer: &Arc<ingester::Writer>,
-    stream_name: &str,
+    stream_names: &[&str],
     entries: Vec<ingester::Entry>,
 ) -> Result<RequestStats> {
-    write_entries_inner(writer, stream_name, entries, true, true).await
+    write_entries_inner(writer, stream_names, entries, true, true).await
 }
 
-async fn write_entries_inner(
-    writer: &Arc<ingester::Writer>,
-    stream_name: &str,
-    entries: Vec<ingester::Entry>,
-    fsync: bool,
-    synced: bool,
-) -> Result<RequestStats> {
-    let mut req_stats = RequestStats::default();
-    let (entries_records, entries_size) = entries
+/// The records and size, in MB, that `entries` bill as usage.
+pub fn entries_request_stats(entries: &[ingester::Entry]) -> RequestStats {
+    let (records, size) = entries
         .iter()
         .map(|entry| {
             let rows = entry
@@ -798,6 +815,21 @@ async fn write_entries_inner(
         .fold((0, 0), |(acc_records, acc_size), (records, size)| {
             (acc_records + records, acc_size + size)
         });
+    RequestStats {
+        size: size as f64 / SIZE_IN_MB,
+        records: records as i64,
+        ..Default::default()
+    }
+}
+
+async fn write_entries_inner(
+    writer: &Arc<ingester::Writer>,
+    stream_names: &[&str],
+    entries: Vec<ingester::Entry>,
+    fsync: bool,
+    synced: bool,
+) -> Result<RequestStats> {
+    let req_stats = entries_request_stats(&entries);
     let written = if synced {
         writer.write_batch_synced(entries).await
     } else {
@@ -805,9 +837,9 @@ async fn write_entries_inner(
     };
     if let Err(e) = written {
         log::error!(
-            "ingestion write file for stream {}/{} error: {}",
+            "ingestion write file for streams {}/{} error: {}",
             writer.get_key_str(),
-            stream_name,
+            stream_names.join(","),
             e
         );
         return Err(if e.is_overload() {
@@ -817,8 +849,6 @@ async fn write_entries_inner(
         });
     }
 
-    req_stats.size += entries_size as f64 / SIZE_IN_MB;
-    req_stats.records += entries_records as i64;
     Ok(req_stats)
 }
 
@@ -833,7 +863,12 @@ pub async fn check_ingestion_allowed(
     stream_name: Option<&str>,
 ) -> Result<()> {
     if db::org_status::is_blocked(org_id) {
-        return Err(infra::errors::IngestionError::OrgBlocked(org_id.to_string()).into());
+        let kind = if db::org_status::is_blocked_status(org_id) {
+            infra::errors::OrgBlockKind::Blocked
+        } else {
+            infra::errors::OrgBlockKind::Deleted
+        };
+        return Err(infra::errors::IngestionError::OrgBlocked(org_id.to_string(), kind).into());
     }
 
     if !LOCAL_NODE.is_ingester() {
@@ -1054,6 +1089,7 @@ async fn realtime_downtime(
             &alert_id,
             &folder.folder_id,
             dims,
+            &alert.tags,
             now,
         )
     })
@@ -1217,12 +1253,42 @@ fn record_realtime_delivery(
 
 #[cfg(test)]
 mod tests {
+    use arrow::{array::Int64Array, record_batch::RecordBatch};
     use arrow_schema::Field;
     use config::get_config;
     use infra::schema::unwrap_stream_settings;
     use transform::compile_vrl_function;
 
     use super::*;
+
+    #[test]
+    fn test_entries_request_stats_counts_json_and_arrow_rows() {
+        let json_entry = ingester::Entry {
+            data: vec![Arc::new(json::json!({})), Arc::new(json::json!({}))],
+            data_size: 10,
+            ..ingester::Entry::new()
+        };
+        let batch = RecordBatch::try_new(
+            Arc::new(arrow_schema::Schema::new(vec![Field::new(
+                "value",
+                arrow_schema::DataType::Int64,
+                true,
+            )])),
+            vec![Arc::new(Int64Array::from(vec![1, 2, 3]))],
+        )
+        .unwrap();
+        let arrow_entry = ingester::Entry {
+            data: vec![Arc::new(json::json!({}))],
+            data_size: 20,
+            batch: Some(batch),
+            ..ingester::Entry::new()
+        };
+
+        let stats = entries_request_stats(&[json_entry, arrow_entry]);
+
+        assert_eq!(stats.records, 5);
+        assert_eq!(stats.size, 30.0 / SIZE_IN_MB);
+    }
 
     #[test]
     fn test_newly_enabled_uds_fields_only_when_the_check_turned_the_uds_on() {
@@ -2161,6 +2227,19 @@ mod tests {
         use common::{infra::config::ORG_STATUS_CACHE, meta::organization::OrgStatus};
 
         let org = "ingest-blocked-org";
+        ORG_STATUS_CACHE.insert(org.to_string(), OrgStatus::Blocked);
+        let res = check_ingestion_allowed(org, StreamType::Logs, Some("default")).await;
+        ORG_STATUS_CACHE.remove(org);
+        assert!(
+            matches!(
+                res,
+                Err(Error::Ingestion(infra::errors::IngestionError::OrgBlocked(
+                    ref o,
+                    infra::errors::OrgBlockKind::Blocked
+                ))) if o == org
+            ),
+            "Blocked: {res:?}"
+        );
         for status in [
             OrgStatus::PendingDeletion,
             OrgStatus::Deleting,
@@ -2172,7 +2251,10 @@ mod tests {
             assert!(
                 matches!(
                     res,
-                    Err(Error::Ingestion(infra::errors::IngestionError::OrgBlocked(ref o))) if o == org
+                    Err(Error::Ingestion(infra::errors::IngestionError::OrgBlocked(
+                        ref o,
+                        infra::errors::OrgBlockKind::Deleted
+                    ))) if o == org
                 ),
                 "{status:?}: {res:?}"
             );

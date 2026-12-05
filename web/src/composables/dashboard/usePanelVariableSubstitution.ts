@@ -13,7 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { addLabelToPromQlQuery } from "@/utils/query/promQLUtils";
+import {
+  addLabelToPromQlQuery,
+  escapeRegExp,
+  promqlEscape,
+  promqlStringContextAt,
+  type PromqlStringContext,
+} from "@/utils/query/promQLUtils";
 import { addLabelsToSQlQuery, getStreamFromQuery } from "@/utils/query/sqlUtils";
 import {
   formatDateVariable,
@@ -28,34 +34,79 @@ import {
 import { escapeSingleQuotes } from "@/utils/zincutils";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { MIN_PERCENTILE_SAMPLES } from "@/utils/metrics/metricDefaults";
+import {
+  isQueryVariableAllPending,
+  resolveQueryVariableValue,
+} from "@/utils/dashboard/variables/queryVariableUtils";
 
+/** Fallback for the server row cap (`ZO_QUERY_DEFAULT_LIMIT`) applied to dashboard SQL sent with `size: -1`. */
+export const SQL_PANEL_ROW_LIMIT = 1000;
+
+const formattedIntervalMs = (interval: { value: number; unit: string }): number =>
+  getTimeInSecondsBasedOnUnit(interval.value, interval.unit) * 1000;
+
+/** Rounds to a nice interval that is never below `floorMs`, since formatInterval rounds to the nearest step. */
+const formatIntervalAtLeast = (rawMs: number, floorMs: number) => {
+  let input = Math.max(rawMs, floorMs);
+  let formatted = formatInterval(input);
+  for (let step = 0; step < 200 && formattedIntervalMs(formatted) < floorMs; step++) {
+    input *= 1.1;
+    formatted = formatInterval(input);
+  }
+  return formatted;
+};
+
+/** A null context formats the raw values, as the variable metadata reports them. */
 const formatPanelVariableValue = (
   variable: any,
   format: VariableFormat | undefined,
   queryType: any,
+  context: PromqlStringContext | null,
 ): string => {
-  const escape = (value: any) => escapeSingleQuotes(String(value));
+  const isPromql = queryType === "promql";
+  // values picked from data are literals; custom and textbox values may be regex on purpose
+  const regexLiteral = variable.type === "query_values" && context?.inRegexMatcher === true;
+  const sqlEscape = (value: unknown) => escapeSingleQuotes(String(value));
+  // the author's custom defaults copied into the value may be regex on purpose
+  const keptRegex = new Set<unknown>(variable.customMultiSelectValue ?? []);
+  const promqlValue = (value: unknown) => {
+    // a null list entry joins as "", the way Array.join writes it
+    const text = value === null || value === undefined ? "" : String(value);
+    const literal =
+      regexLiteral && text !== SELECT_ALL_VALUE && !keptRegex.has(text) ? escapeRegExp(text) : text;
+    const quote = context?.quote;
+    return quote === '"' || quote === "'" ? promqlEscape(literal, quote) : literal;
+  };
+  const escape = (value: unknown) => (isPromql ? promqlValue(value) : sqlEscape(value));
+  const resolved = resolveQueryVariableValue(variable);
 
-  if (!Array.isArray(variable.value)) {
+  if (!Array.isArray(resolved)) {
     // a date variable prints in its effective format; a null value is the All sentinel
     const dateText = formatDateVariable(variable, format);
-    return `${escape(dateText ?? (variable.value === null ? SELECT_ALL_VALUE : variable.value))}`;
+    return escape(dateText ?? (resolved === null ? SELECT_ALL_VALUE : resolved));
   }
 
   // If no data found (empty array), use SELECT_ALL_VALUE
-  const values = variable.value.length === 0 ? [SELECT_ALL_VALUE] : variable.value;
-  const singleQuoted = values.map((value: any) => `'${escape(value)}'`).join(",") || "''";
+  const values = resolved.length === 0 ? [SELECT_ALL_VALUE] : resolved;
+  const singleQuoted = values.map((value: unknown) => `'${sqlEscape(value)}'`).join(",") || "''";
   switch (format) {
     case "csv":
       return values.join(",");
     case "pipe":
       return values.join("|");
     case "doublequote":
-      return values.map((value: any) => `"${value}"`).join(",") || '""';
+      return (
+        values
+          .map((value: unknown) =>
+            isPromql && context ? `"${promqlEscape(String(value))}"` : `"${String(value)}"`,
+          )
+          .join(",") || '""'
+      );
     case "singlequote":
       return singleQuoted;
     default:
-      return queryType === "sql" ? singleQuoted : values.join("|");
+      if (queryType === "sql") return singleQuoted;
+      return isPromql ? values.map(promqlValue).join("|") : values.join("|");
   }
 };
 
@@ -146,7 +197,8 @@ export const usePanelVariableSubstitution = ({
       const hasNeverBeenLoaded = !it.isVariablePartialLoaded;
 
       // Block only if: (null/empty value) AND (never been loaded)
-      const shouldBlock = (hasNullValue || hasEmptyArray) && hasNeverBeenLoaded;
+      const shouldBlock =
+        ((hasNullValue || hasEmptyArray) && hasNeverBeenLoaded) || isQueryVariableAllPending(it);
 
       log(`[areDependentVariablesStillLoading] Variable ${it.name}:`, {
         value: it.value,
@@ -197,7 +249,10 @@ export const usePanelVariableSubstitution = ({
     newDependentVariablesData.every((it: any) => {
       const oldValue = currentDependentVariablesData.find((it2: any) => it2.name == it.name);
       return it.multiSelect
-        ? areArraysEqual(asQueriedMultiValue(it.value), asQueriedMultiValue(oldValue?.value))
+        ? areArraysEqual(
+            asQueriedMultiValue(resolveQueryVariableValue(it)),
+            asQueriedMultiValue(oldValue ? resolveQueryVariableValue(oldValue) : undefined),
+          )
         : it.value == oldValue?.value && oldValue?.value != "";
     });
 
@@ -412,8 +467,17 @@ export const usePanelVariableSubstitution = ({
     // minimum will be 15000 millisecond
     // __interval = Math.max(15000, __interval);
 
-    // round interval
-    const formattedInterval = formatInterval(__interval);
+    // One under the cap because a histogram's first bucket starts before the range start.
+    const rangeMs = (endISOTimestamp - startISOTimestamp) / 1000;
+    const configuredRowLimit = Number(store.state.zoConfig?.query_default_limit);
+    // A cap of 1 or less leaves no room for buckets, so the floor falls back to the default cap.
+    const rowLimit = configuredRowLimit > 1 ? configuredRowLimit : SQL_PANEL_ROW_LIMIT;
+    const minIntervalMs =
+      queryType !== "promql" && Number.isFinite(rangeMs) && rangeMs > 0
+        ? rangeMs / (rowLimit - 1)
+        : 0;
+
+    const formattedInterval = formatIntervalAtLeast(__interval, minIntervalMs);
 
     // calculate rate interval in seconds
     // we need formatted interval value in seconds
@@ -493,10 +557,11 @@ export const usePanelVariableSubstitution = ({
       metadata.push({ type, name, value });
     };
 
+    const text = query;
     query = replaceVariablePlaceholders(
-      query,
+      text,
       [...fixedValues.keys(), ...dependentVariables.keys()],
-      ({ name, format }) => {
+      ({ name, format, offset }) => {
         // fixed variables shadow a dashboard variable of the same name
         if (fixedValues.has(name)) {
           if (format) return undefined;
@@ -505,10 +570,16 @@ export const usePanelVariableSubstitution = ({
         }
 
         const variable = dependentVariables.get(name);
-        const value = formatPanelVariableValue(variable, format, queryType);
+        const context = queryType === "promql" ? promqlStringContextAt(text, offset) : null;
         const isScalar = !Array.isArray(variable.value);
-        report("variable", name, isScalar ? (variable.value ?? SELECT_ALL_VALUE) : value);
-        return value;
+        report(
+          "variable",
+          name,
+          isScalar
+            ? (variable.value ?? SELECT_ALL_VALUE)
+            : formatPanelVariableValue(variable, format, queryType, null),
+        );
+        return formatPanelVariableValue(variable, format, queryType, context);
       },
     );
 

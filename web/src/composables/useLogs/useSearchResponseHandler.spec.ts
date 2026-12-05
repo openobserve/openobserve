@@ -225,6 +225,56 @@ describe("useSearchResponseHandler", () => {
     });
   });
 
+  describe("histogram partitions", () => {
+    const bucket = (minute: number, count: number) => ({
+      zo_sql_key: `2024-01-01T00:0${minute}:00`,
+      zo_sql_num: count,
+    });
+
+    const sendPartition = (streamingAggs: boolean, chunks: unknown[][]) => {
+      const payload = { type: "histogram", traceId: "h", queryReq: { query: {} }, meta: {} };
+      responseHandler.handleSearchResponse(
+        payload as any,
+        {
+          type: "search_response_metadata",
+          content: {
+            results: { scan_size: 1, took: 1, result_cache_ratio: 0, order_by: "desc" },
+            streaming_aggs: streamingAggs,
+          },
+        } as any,
+      );
+      for (const hits of chunks) {
+        responseHandler.handleSearchResponse(
+          payload as any,
+          { type: "search_response_hits", content: { results: { hits } } } as any,
+        );
+      }
+    };
+
+    it("keeps only the last partition's buckets under streaming_aggs", () => {
+      sendPartition(true, [[bucket(1, 5)]]);
+      sendPartition(true, [[bucket(1, 8)], [bucket(2, 3)]]);
+
+      expect(mockState.searchObj.data.queryResults.aggs).toEqual([bucket(1, 8), bucket(2, 3)]);
+    });
+
+    it("lays the zero-fill once per run although streaming_aggs empties the buckets", () => {
+      sendPartition(true, [[bucket(1, 5)]]);
+      const filled = mockState.histogramResults.value.length;
+      sendPartition(true, [[bucket(1, 8)]]);
+
+      expect(filled).toBeGreaterThan(0);
+      expect(mockState.histogramResults.value).toHaveLength(filled);
+    });
+
+    it("appends each partition's buckets without streaming_aggs", () => {
+      sendPartition(false, [[bucket(2, 3)]]);
+      sendPartition(false, [[bucket(1, 5)]]);
+
+      expect(mockState.searchObj.data.queryResults.aggs).toEqual([bucket(2, 3), bucket(1, 5)]);
+    });
+  });
+
   describe("constructErrorMessage", () => {
     it("should construct error message with default message", () => {
       const result = responseHandler.constructErrorMessage({
@@ -799,6 +849,62 @@ describe("useSearchResponseHandler", () => {
       responseHandler.handleAggregation(queryReq as any, response);
 
       expect(mockState.searchAggData.total).toBe(1000);
+    });
+  });
+
+  describe("page count for a query with an OFFSET", () => {
+    const countHits = (meta?: Record<string, unknown>) => {
+      mockState.searchObj.data.queryResults.aggs = [];
+      responseHandler.handleSearchResponse(
+        { type: "pageCount", traceId: "c", queryReq: { query: {} }, meta } as any,
+        {
+          type: "search_response_hits",
+          content: { results: { hits: [{ zo_sql_num: 600 }] } },
+        } as any,
+      );
+      return mockState.searchObj.data.queryResults.aggs;
+    };
+
+    it("takes the rows skipped by the OFFSET off the total", () => {
+      expect(countHits({ rowOffset: 5 })).toEqual([{ zo_sql_num: 595 }]);
+    });
+
+    it("never reports a negative total", () => {
+      mockState.searchObj.data.queryResults.aggs = [];
+      responseHandler.handleSearchResponse(
+        { type: "pageCount", traceId: "c", queryReq: { query: {} }, meta: { rowOffset: 5 } } as any,
+        {
+          type: "search_response_hits",
+          content: { results: { hits: [{ zo_sql_num: 2 }] } },
+        } as any,
+      );
+      expect(mockState.searchObj.data.queryResults.aggs).toEqual([{ zo_sql_num: 0 }]);
+    });
+
+    it("takes the OFFSET off once when several partitions add up, not once per partition", () => {
+      mockState.searchObj.data.queryResults.aggs = [];
+      for (const rows of [3, 600]) {
+        responseHandler.handleSearchResponse(
+          {
+            type: "pageCount",
+            traceId: "c",
+            queryReq: { query: {} },
+            meta: { rowOffset: 5 },
+          } as any,
+          {
+            type: "search_response_hits",
+            content: { results: { hits: [{ zo_sql_num: rows }] } },
+          } as any,
+        );
+      }
+      expect(mockState.searchObj.data.queryResults.aggs).toEqual([
+        { zo_sql_num: 0 },
+        { zo_sql_num: 598 },
+      ]);
+    });
+
+    it("keeps the count as is without an OFFSET", () => {
+      expect(countHits()).toEqual([{ zo_sql_num: 600 }]);
     });
   });
 

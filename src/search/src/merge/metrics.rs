@@ -598,14 +598,16 @@ mod tests {
 
     use std::sync::Arc;
 
-    use arrow::array::{Float64Array, Int64Array, StringViewArray, UInt64Array};
+    use arrow::array::{Float64Array, Int64Array, StringArray, StringViewArray, UInt64Array};
     use arrow_schema::{DataType, Field, Schema};
     use config::{
         PARQUET_MAX_ROW_GROUP_SIZE,
         meta::promql::{HASH_LABEL, VALUE_LABEL},
     };
+    use datafusion::datasource::MemTable;
     use futures::TryStreamExt;
-    use vortex::file::OpenOptionsSessionExt;
+    use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+    use vortex::{buffer::Buffer, file::OpenOptionsSessionExt};
 
     use super::*;
 
@@ -635,10 +637,10 @@ mod tests {
             Arc::new(Float64Array::from_iter(
                 rows.iter().map(|row| row.2.map(f64::from_bits)),
             )),
-            Arc::new(arrow::array::StringArray::from(vec![Some("x"); rows.len()])),
+            Arc::new(StringArray::from(vec![Some("x"); rows.len()])),
         ];
         if schema.fields().len() == 5 {
-            columns.push(Arc::new(arrow::array::StringArray::from_iter_values(
+            columns.push(Arc::new(StringArray::from_iter_values(
                 (0..rows.len()).map(|i| {
                     if i % 2 == 0 {
                         "per-point-a"
@@ -655,7 +657,6 @@ mod tests {
         bytes: bytes::Bytes,
         parent: metrics_index::block::ParentMetadata,
     ) -> anyhow::Result<Vec<u8>> {
-        use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
         anyhow::ensure!(
             bytes.len() as u64 == parent.compressed_size,
             "source size mismatch"
@@ -747,7 +748,6 @@ mod tests {
     }
 
     fn sample_rows(bytes: bytes::Bytes) -> Vec<SourceRow> {
-        use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
         ParquetRecordBatchReaderBuilder::try_new(bytes)
             .unwrap()
             .build()
@@ -828,7 +828,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn invalid_series_identity_fails_merge() {
+    async fn invalid_series_identity_keeps_source_without_index() {
         let mut fields = block_schema(None, false).fields().to_vec();
         fields.push(Arc::new(Field::new("zone", DataType::Utf8, false)));
         let schema = Arc::new(Schema::new(fields));
@@ -836,7 +836,7 @@ mod tests {
             .map(|row| (1, 10 + row * 10, Some((row as f64).to_bits())))
             .collect::<Vec<_>>();
         let mut columns = block_batch(&schema, &rows).columns().to_vec();
-        columns[3] = Arc::new(arrow::array::StringArray::from(vec![
+        columns[3] = Arc::new(StringArray::from(vec![
             Some("a"),
             Some("b"),
             Some("b"),
@@ -844,18 +844,23 @@ mod tests {
             Some(""),
             Some("b"),
         ]));
-        columns[4] = Arc::new(arrow::array::StringArray::from(vec![
-            "x", "x", "y", "y", "y", "y",
-        ]));
+        columns[4] = Arc::new(StringArray::from(vec!["x", "x", "y", "y", "y", "y"]));
         let batch = RecordBatch::try_new(Arc::clone(&schema), columns).unwrap();
         for format in [FileFormat::Parquet, FileFormat::Vortex] {
             let mut output = block_output();
             output.file_format = format;
-            let error = produce(&schema, vec![batch.slice(0, 1), batch.slice(1, 5)], output)
+            let file = produce(&schema, vec![batch.slice(0, 1), batch.slice(1, 5)], output)
                 .await
-                .err()
-                .expect("invalid series identity must fail the merge");
-            assert!(error.to_string().contains("identity label changes"));
+                .unwrap()
+                .remove(0);
+            assert!(matches!(file, MergedFile::MetricsIndexedNoIndex { .. }));
+            let (data, meta, path) = file.into_upload_parts().await.unwrap();
+            assert!(path.is_none());
+            assert_eq!(
+                sample_rows_for(format, bytes::Bytes::from(data)).await,
+                rows
+            );
+            assert_eq!(meta.records, 6);
         }
     }
 
@@ -907,7 +912,6 @@ mod tests {
     #[tokio::test]
     async fn configured_metrics_index_dispatch_controls_block_generation() {
         use config::meta::stream::StreamType;
-        use datafusion::datasource::MemTable;
 
         use super::super::{MergeMode, MergeOutput, merge_parquet_files};
 
@@ -1462,7 +1466,7 @@ mod tests {
                     let vxf = session
                         .open_options()
                         .include_metadata()
-                        .open_buffer(vortex::buffer::Buffer::from(bytes.to_vec()))
+                        .open_buffer(Buffer::from(bytes.to_vec()))
                         .unwrap();
                     assert!(
                         vxf.metadata_segment(config::utils::parquet::VORTEX_FILE_META_KEY)

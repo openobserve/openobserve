@@ -350,6 +350,7 @@ function mountServicesCatalog(
   options: {
     storeOverrides?: Record<string, any>;
     stubs?: Record<string, any>;
+    props?: Record<string, any>;
     attachTo?: HTMLElement;
   } = {},
 ) {
@@ -358,6 +359,7 @@ function mountServicesCatalog(
     : createMockStore();
 
   return mount(ServicesCatalog, {
+    props: options.props ?? {},
     attachTo: options.attachTo,
     global: {
       plugins: [i18n, mockStore],
@@ -1503,6 +1505,73 @@ describe("ServicesCatalog", () => {
   // -----------------------------------------------------------------------
   // loadServicesCatalog
   // -----------------------------------------------------------------------
+  describe("refresh (driven by the traces toolbar)", () => {
+    it("has no refresh button of its own", async () => {
+      wrapper = mountServicesCatalog();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="services-catalog-refresh-btn"]').exists()).toBe(false);
+    });
+
+    it("reloads the rows and the version registry", async () => {
+      config.isEnterprise = "true";
+      const registry = vi.spyOn(serviceVersionsService, "services").mockResolvedValue({
+        data: { services: [], envs: [], verdict_status: "ok", registry_status: "ok" },
+      } as any);
+      try {
+        wrapper = mountServicesCatalog();
+        await flushPromises();
+        mockFetchQueryDataWithHttpStream.mockClear();
+        registry.mockClear();
+
+        await wrapper.vm.refresh();
+        await flushPromises();
+
+        expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
+        expect(registry).toHaveBeenCalledTimes(1);
+      } finally {
+        registry.mockRestore();
+        config.isEnterprise = "false";
+      }
+    });
+
+    it("keeps the last successful run time when a reload fails", async () => {
+      mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, callbacks: any) => {
+        callbacks.complete(null, {});
+      });
+      wrapper = mountServicesCatalog();
+      await flushPromises();
+      const lastGood = wrapper.vm.lastRunAt;
+      expect(lastGood).toEqual(expect.any(Number));
+
+      mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, callbacks: any) => {
+        callbacks.error(null, { type: "error", content: { message: "boom" } });
+      });
+      const now = vi.spyOn(Date, "now").mockReturnValue(lastGood + 60_000);
+      try {
+        await wrapper.vm.refresh();
+        await flushPromises();
+        expect(wrapper.vm.loadError).toBeTruthy();
+        expect(wrapper.vm.lastRunAt).toBe(lastGood);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("reports loading while a reload runs behind rows already on screen", async () => {
+      wrapper = mountServicesCatalog();
+      await flushPromises();
+      wrapper.vm.isLoading = false;
+      wrapper.vm.isSearching = true;
+      await flushPromises();
+      expect(wrapper.vm.loading).toBe(true);
+
+      wrapper.vm.isSearching = false;
+      await flushPromises();
+      expect(wrapper.vm.loading).toBe(false);
+    });
+  });
+
   describe("loadServicesCatalog", () => {
     it("should call fetch with default stream when both selectedStream and localStorage are empty", async () => {
       localStorage.removeItem("servicesCatalog_streamFilter");
@@ -3486,41 +3555,90 @@ describe("ServicesCatalog", () => {
       });
     };
 
-    it("resolves a relative range against the time the panel opens", async () => {
+    const fifteenMinutesEndingAt = (ms: number) => ({
+      startTime: (ms - 15 * 60 * 1000) * 1000,
+      endTime: ms * 1000,
+    });
+    const panelRange = () =>
+      wrapper.findComponent('[data-test="services-catalog-node-side-panel"]').props("timeRange");
+
+    it("gives the panel the window the rows were loaded with, even after time has passed", async () => {
       mockOneService();
+      const loadedAt = Date.UTC(2026, 0, 1, 12);
+      vi.setSystemTime(loadedAt);
       wrapper = mountServicesCatalog();
       await flushPromises();
-      const openedAt = Date.UTC(2026, 0, 1, 12);
-      vi.setSystemTime(openedAt);
 
+      vi.setSystemTime(loadedAt + 10 * 60 * 1000);
       wrapper.vm.handleRowClick(wrapper.vm.services[0]);
       await flushPromises();
 
-      const panel = wrapper.findComponent('[data-test="services-catalog-node-side-panel"]');
-      expect(panel.props("timeRange")).toEqual({
-        startTime: (openedAt - 15 * 60 * 1000) * 1000,
-        endTime: openedAt * 1000,
+      expect(panelRange()).toEqual(fifteenMinutesEndingAt(loadedAt));
+    });
+
+    it("moves the open panel with the rows on a refresh", async () => {
+      mockOneService();
+      const loadedAt = Date.UTC(2026, 0, 1, 12);
+      vi.setSystemTime(loadedAt);
+      wrapper = mountServicesCatalog();
+      await flushPromises();
+      wrapper.vm.handleRowClick(wrapper.vm.services[0]);
+      await flushPromises();
+
+      const refreshedAt = loadedAt + 10 * 60 * 1000;
+      vi.setSystemTime(refreshedAt);
+      await wrapper.vm.refresh();
+      await flushPromises();
+
+      expect(panelRange()).toEqual(fifteenMinutesEndingAt(refreshedAt));
+    });
+
+    it("moves the open panel with the rows on a range change", async () => {
+      mockOneService();
+      const loadedAt = Date.UTC(2026, 0, 1, 12);
+      vi.setSystemTime(loadedAt);
+      wrapper = mountServicesCatalog();
+      await flushPromises();
+      wrapper.vm.handleRowClick(wrapper.vm.services[0]);
+      await flushPromises();
+
+      const changedAt = loadedAt + 10 * 60 * 1000;
+      vi.setSystemTime(changedAt);
+      mockSearchObj.data.datetime.relativeTimePeriod = "1h";
+      await flushPromises();
+
+      expect(panelRange()).toEqual({
+        startTime: (changedAt - 60 * 60 * 1000) * 1000,
+        endTime: changedAt * 1000,
       });
     });
 
-    it("re-resolves when the panel opens again later", async () => {
+    it("keeps the last loaded window when a reload fails", async () => {
       mockOneService();
+      const loadedAt = Date.UTC(2026, 0, 1, 12);
+      vi.setSystemTime(loadedAt);
       wrapper = mountServicesCatalog();
       await flushPromises();
-      const firstOpen = Date.UTC(2026, 0, 1, 12);
-      vi.setSystemTime(firstOpen);
-      wrapper.vm.handleRowClick(wrapper.vm.services[0]);
-      await flushPromises();
-      wrapper.vm.handleCloseSidePanel();
+
+      mockFetchQueryDataWithHttpStream.mockImplementationOnce((_req: any, callbacks: any) => {
+        callbacks?.error?.(null, { message: "boom" });
+      });
+      vi.setSystemTime(loadedAt + 10 * 60 * 1000);
+      await wrapper.vm.refresh();
       await flushPromises();
 
-      const secondOpen = firstOpen + 10 * 60 * 1000;
-      vi.setSystemTime(secondOpen);
-      wrapper.vm.handleRowClick(wrapper.vm.services[0]);
+      expect(wrapper.vm.loadError).toBeTruthy();
+      expect(wrapper.vm.timeRange).toEqual(fifteenMinutesEndingAt(loadedAt));
+    });
+
+    it("reports when the rows last loaded to the toolbar refresh control", async () => {
+      mockOneService();
+      const loadedAt = Date.UTC(2026, 0, 1, 12);
+      vi.setSystemTime(loadedAt);
+      wrapper = mountServicesCatalog();
       await flushPromises();
 
-      const panel = wrapper.findComponent('[data-test="services-catalog-node-side-panel"]');
-      expect(panel.props("timeRange").endTime).toBe(secondOpen * 1000);
+      expect(wrapper.vm.lastRunAt).toBe(loadedAt);
     });
   });
 
@@ -3582,6 +3700,153 @@ describe("ServicesCatalog", () => {
       const saved: any = useListViewState("servicesCatalog", {});
       expect(saved.filterText).toBe("auth");
       expect(saved.sortBy).toBe("service_name");
+    });
+  });
+  describe("initial service", () => {
+    const feed = (rows: Record<string, unknown>[]) =>
+      mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, callbacks: any) => {
+        callbacks.data(null, {
+          type: "search_response_hits",
+          content: { results: { hits: rows } },
+        });
+        callbacks.complete(null, {});
+      });
+    const hit = (service_name: string, extra: Record<string, unknown> = {}) => ({
+      service_name,
+      total_requests: 10,
+      error_count: 0,
+      error_rate: 0,
+      ...extra,
+    });
+
+    it("filters to the service and opens its panel on the first load", async () => {
+      feed([hit("checkout-api", { _is_real_service: 1 }), hit("api", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api" } });
+      await flushPromises();
+      expect(wrapper.vm.filterText).toBe("api");
+      expect(wrapper.vm.selectedServiceRow?.service_name).toBe("api");
+      expect(wrapper.vm.showSidePanel).toBe(true);
+    });
+
+    it("prefers the instrumented service over an inferred row of the same name", async () => {
+      feed([
+        hit("payments", { _infer_service_name: "payments", _infer_service_type: "external" }),
+        hit("payments", { _is_real_service: 1 }),
+      ]);
+      wrapper = mountServicesCatalog({ props: { initialService: "payments" } });
+      await flushPromises();
+      expect(wrapper.vm.selectedServiceRow?.is_real_service).toBe(1);
+    });
+
+    it("keeps the filtered list and opens nothing when no name matches exactly", async () => {
+      feed([hit("checkout-api", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api" } });
+      await flushPromises();
+      expect(wrapper.vm.filterText).toBe("api");
+      expect(wrapper.vm.selectedServiceRow).toBeNull();
+      expect(wrapper.vm.showSidePanel).toBe(false);
+    });
+
+    it("applies a second link's service on a reused catalog and keeps the user's saved filter", async () => {
+      useListViewState("servicesCatalog", { filterText: "" }).filterText = "auth";
+      feed([hit("api", { _is_real_service: 1 }), hit("payments", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api", serviceHandoff: 1 } });
+      await flushPromises();
+      expect(wrapper.vm.selectedServiceRow?.service_name).toBe("api");
+      await wrapper.setProps({ initialService: "payments", serviceHandoff: 2 });
+      await flushPromises();
+      expect(wrapper.vm.filterText).toBe("payments");
+      expect(wrapper.vm.selectedServiceRow?.service_name).toBe("payments");
+      expect(wrapper.vm.showSidePanel).toBe(true);
+      const saved: any = useListViewState("servicesCatalog", {});
+      expect(saved.filterText).toBe("auth");
+    });
+
+    it("reopens the same service on a new link after the user closed it and edited the filter", async () => {
+      feed([hit("api", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api", serviceHandoff: 1 } });
+      await flushPromises();
+      wrapper.vm.showSidePanel = false;
+      const input = wrapper.findComponent('[data-test="services-catalog-filter-input"]' as any);
+      input.vm.$emit("update:modelValue", "billing");
+      await flushPromises();
+      await wrapper.setProps({ serviceHandoff: 2 });
+      await flushPromises();
+      expect(wrapper.vm.filterText).toBe("api");
+      expect(wrapper.vm.showSidePanel).toBe(true);
+      const saved: any = useListViewState("servicesCatalog", {});
+      expect(saved.filterText).toBe("billing");
+    });
+
+    it("waits for the second link's own load when it also changes the stream", async () => {
+      mockGetStreams.mockResolvedValue({ list: [{ name: "default" }, { name: "production" }] });
+      feed([hit("api", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api", serviceHandoff: 1 } });
+      await flushPromises();
+      expect(wrapper.vm.selectedServiceRow?.service_name).toBe("api");
+      let pending: any = null;
+      mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, callbacks: any) => {
+        pending = callbacks;
+      });
+      await wrapper.setProps({ initialService: "payments", serviceHandoff: 2 });
+      wrapper.vm.streamFilter = "production";
+      await flushPromises();
+      expect(pending).not.toBeNull();
+      expect(wrapper.vm.showSidePanel).toBe(false);
+      pending.data(null, {
+        type: "search_response_hits",
+        content: { results: { hits: [hit("payments", { _is_real_service: 1 })] } },
+      });
+      pending.complete(null, {});
+      await flushPromises();
+      expect(wrapper.vm.selectedServiceRow?.service_name).toBe("payments");
+      expect(wrapper.vm.showSidePanel).toBe(true);
+    });
+
+    it("keeps waiting when a load started before the link answers without the service", async () => {
+      mockGetStreams.mockResolvedValue({ list: [{ name: "default" }, { name: "production" }] });
+      feed([hit("api", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api", serviceHandoff: 1 } });
+      await flushPromises();
+      const calls: any[] = [];
+      mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, callbacks: any) => {
+        calls.push(callbacks);
+      });
+      const answer = (callbacks: any, rows: Record<string, unknown>[]) => {
+        callbacks.data(null, {
+          type: "search_response_hits",
+          content: { results: { hits: rows } },
+        });
+        callbacks.complete(null, {});
+      };
+      wrapper.vm.streamFilter = "production";
+      await flushPromises();
+      await wrapper.setProps({ initialService: "payments", serviceHandoff: 2 });
+      answer(calls[0], [hit("api", { _is_real_service: 1 })]);
+      await flushPromises();
+      expect(wrapper.vm.showSidePanel).toBe(false);
+      wrapper.vm.streamFilter = "default";
+      await flushPromises();
+      answer(calls[1], [hit("payments", { _is_real_service: 1 })]);
+      await flushPromises();
+      expect(wrapper.vm.selectedServiceRow?.service_name).toBe("payments");
+      expect(wrapper.vm.showSidePanel).toBe(true);
+    });
+
+    it("persists the user's earlier filter while the link's service shows, and the user's edit after", async () => {
+      useListViewState("servicesCatalog", { filterText: "" }).filterText = "auth";
+      feed([hit("api", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api" } });
+      await flushPromises();
+      wrapper.vm.sortBy = "service_name";
+      await flushPromises();
+      const saved: any = useListViewState("servicesCatalog", {});
+      expect(saved.filterText).toBe("auth");
+      expect(saved.sortBy).toBe("service_name");
+      const input = wrapper.findComponent('[data-test="services-catalog-filter-input"]' as any);
+      input.vm.$emit("update:modelValue", "api");
+      await flushPromises();
+      expect(saved.filterText).toBe("api");
     });
   });
 });

@@ -13,17 +13,15 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use ::search::{CachedQueryResponse, MultiCachedQueryResponse, QueryDelta};
+use ::search::{MultiCachedQueryResponse, QueryDelta};
 use chrono::{TimeZone, Utc};
 use common::utils::http::get_work_group;
 use config::{
-    TIMESTAMP_COL_NAME,
     cluster::LOCAL_NODE,
     get_config,
     meta::{
         dashboards::usage_report::DashboardInfo,
         function::RESULT_ARRAY_SKIP_VRL,
-        histogram_origin::histogram_bucket_offset,
         search::{self, PARTIAL_ERROR_RESPONSE_MESSAGE, ResponseTook},
         self_reporting::usage::{RequestStats, UsageType},
         sql::{OrderBy, resolve_stream_names},
@@ -33,8 +31,8 @@ use config::{
         base64,
         hash::Sum64,
         json,
-        sql::{is_complex_query, is_eligible_for_histogram, is_time_splittable},
-        time::{format_duration, now_micros, second_micros},
+        sql::{is_eligible_for_histogram, is_time_splittable},
+        time::{format_duration, second_micros},
     },
 };
 use infra::{
@@ -52,15 +50,15 @@ use tracing::Instrument;
 use transform::{get_all_transform_keys, init_vrl_runtime};
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
 
+#[cfg(feature = "enterprise")]
+use crate::datafusion::physical_optimizer::sdr_redact::redaction_digest;
 use crate::{
     self as SearchService,
     cache::{cacher::check_cache, result_utils::extract_timestamp_range},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    sql::{RE_SELECT_FROM, histogram::pin_histogram_timezone},
 };
 
 pub mod cacher;
-pub mod multi;
 pub mod result_utils;
 
 // Define cache version
@@ -111,11 +109,16 @@ pub async fn search(
     };
 
     let mut req = in_req.clone();
-    pin_histogram_timezone(
-        &mut req.query.sql,
-        &mut req.query.timezone,
-        req.query.end_time,
-    )?;
+    crate::Sql::normalize_query(&mut req.query)?;
+    // The cache key needs it, and every search below runs with the same set.
+    crate::raw_streams::resolve_request(
+        trace_id,
+        org_id,
+        stream_type,
+        user_id.as_deref(),
+        &mut req,
+    )
+    .await;
 
     // check the original query function first
     let mut query_fn = req
@@ -142,7 +145,6 @@ pub async fn search(
 
     // get the modified original sql from req
     let origin_sql = in_req.query.sql.clone();
-    let is_complex_query = is_complex_query(&origin_sql).unwrap_or(true);
     let (stream_name, all_streams) = match resolve_stream_names(&origin_sql) {
         // result cache doesn't support multiple stream names
         Ok(v) => (v[0].clone(), v.join(",")),
@@ -191,19 +193,7 @@ pub async fn search(
         )
     } else {
         // run the searches
-        if let Some(vrl_function) = &query_fn
-            && !vrl_function.trim().ends_with('.')
-        {
-            query_fn = Some(format!("{vrl_function} \n ."));
-        }
-        req.query.query_fn = query_fn;
-
-        for fn_name in get_all_transform_keys(org_id).await {
-            if req.query.sql.contains(&format!("{fn_name}(")) {
-                req.query.uses_zo_fn = true;
-                break;
-            }
-        }
+        set_search_fn(org_id, &mut req, query_fn).await;
 
         c_resp.deltas.sort();
         c_resp.deltas.dedup();
@@ -274,7 +264,16 @@ pub async fn search(
                         );
                     }
 
-                    SearchService::search(&trace_id, &org_id, stream_type, user_id, &req).await
+                    // The merged response below writes the one Search usage row.
+                    SearchService::search_with_usage(
+                        &trace_id,
+                        &org_id,
+                        stream_type,
+                        user_id,
+                        &req,
+                        SearchService::UsageReport::Never,
+                    )
+                    .await
                 })
                 .instrument(enter_span),
             );
@@ -285,10 +284,29 @@ pub async fn search(
         let drain = in_req.search_type == Some(search::SearchEventType::PublicDashboard);
         // Deltas run as `{trace_id}-{n}`; the failing parent goes with them.
         let (org, family) = (org_id.to_string(), trace_id.to_string());
-        let mut results = join_deltas(tasks, drain, move || async move {
+        let joined = join_deltas(tasks, drain, move || async move {
             crate::abort_trace_family(&org, &family).await
         })
-        .await?;
+        .await;
+        let mut results = match joined {
+            Ok(results) => results,
+            Err((e, done)) => {
+                let took_ms = start.elapsed().as_secs_f64() * 1000.0;
+                report_failed_deltas_usage(
+                    &done,
+                    trace_id,
+                    org_id,
+                    stream_type,
+                    user_id.clone(),
+                    &req,
+                    &all_streams,
+                    started_at,
+                    took_ms,
+                )
+                .await;
+                return Err(e);
+            }
+        };
         for res in &results {
             work_group_set.push(res.work_group.clone());
         }
@@ -368,21 +386,13 @@ pub async fn search(
     );
 
     res.set_trace_id(trace_id.to_string());
-    res.set_took(took_time as usize);
+    res.set_took(start.elapsed().as_millis() as usize);
     res.set_cache_took(cache_took);
-
-    if is_complex_query
-        && res.histogram_interval.is_none()
-        && !c_resp.ts_column.is_empty()
-        && c_resp.histogram_interval > 0
-    {
-        res.histogram_interval = Some(c_resp.histogram_interval);
-    }
 
     let num_fn = req.query.query_fn.is_some() as u16;
     let req_stats = RequestStats {
         records: res.hits.len() as i64,
-        response_time: took_time,
+        response_time: took_time * 1000.0,
         size: res.scan_size as f64,
         scan_files: if res.scan_files > 0 {
             Some(res.scan_files as i64)
@@ -416,25 +426,8 @@ pub async fn search(
     )
     .await;
 
-    if res.is_partial {
-        let partial_err = PARTIAL_ERROR_RESPONSE_MESSAGE;
-        res.function_error = if res.function_error.is_empty() {
-            vec![partial_err.to_string()]
-        } else {
-            // check if the error is about the stream not found
-            let mut skip_warning = false;
-            for err in &res.function_error {
-                if err.starts_with("Stream not found") {
-                    skip_warning = true;
-                    break;
-                }
-            }
-            if !skip_warning {
-                res.function_error.push(partial_err.to_string());
-            }
-            res.function_error
-        }
-    }
+    add_partial_error_message(&mut res);
+
     if !range_error.is_empty() {
         res.is_partial = true;
         let range_error_str = range_error.clone();
@@ -477,7 +470,6 @@ pub async fn search(
             req.query.end_time,
             &res,
             file_path,
-            is_complex_query,
             c_resp.is_descending,
             req.clear_cache,
         )
@@ -501,8 +493,7 @@ pub async fn prepare_cache_response(
     req: &mut search::Request,
     cache_mode: CacheMode,
 ) -> Result<(MultiCachedQueryResponse, bool), Error> {
-    let mut origin_sql = req.query.sql.clone();
-    let is_complex_query = is_complex_query(&origin_sql).unwrap_or(true);
+    let origin_sql = req.query.sql.clone();
     let stream_name = match resolve_stream_names(&origin_sql) {
         // result cache doesn't support multiple stream names
         Ok(v) => {
@@ -543,30 +534,7 @@ pub async fn prepare_cache_response(
         }
     };
 
-    // Normalize histogram interval in SQL before computing hash
-    // This ensures the hash is consistent regardless of when handle_histogram is called
-    if is_complex_query && sql.histogram_interval.is_some() {
-        let mut req_time_range = (req.query.start_time, req.query.end_time);
-        // If end_time is 0, it means "now" (current time)
-        if req_time_range.1 == 0 {
-            req_time_range.1 = now_micros();
-        }
-
-        let meta_time_range_is_empty = sql.time_range == (0, 0);
-        let q_time_range =
-            if meta_time_range_is_empty && (req_time_range.0 > 0 || req_time_range.1 > 0) {
-                req_time_range
-            } else {
-                sql.time_range
-            };
-        crate::sql::histogram::handle_histogram(
-            &mut origin_sql,
-            q_time_range,
-            req.query.histogram_interval,
-        );
-    }
-
-    // calculate hash for the query with version (after normalizing histogram interval)
+    // calculate hash for the query with version
     let mut hash_body = vec![
         CACHE_VERSION.to_string(),
         origin_sql.to_string(),
@@ -581,52 +549,21 @@ pub async fn prepare_cache_response(
     if !req.clusters.is_empty() {
         hash_body.extend(req.clusters.clone());
     }
-    #[cfg(feature = "vectorscan")]
-    if let Some(digest) = crate::datafusion::physical_optimizer::sdr_redact::redaction_digest(
+    // An unresolved request is pinned to redaction, so its search matches this key.
+    req.raw_streams.get_or_insert_with(Default::default);
+    #[cfg(feature = "enterprise")]
+    if let Some(digest) = redaction_digest(
         org_id,
         stream_type,
         &sql.stream_names,
+        req.raw_streams.as_ref(),
     ) {
         hash_body.push(digest);
     }
     let mut h = config::utils::hash::gxhash::new();
     let hashed_query = h.sum64(&hash_body.join(","));
 
-    let (mut ts_column, is_descending) =
-        cacher::get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, is_complex_query).unwrap_or_default();
-
-    // Refine ts_column for non-complex queries with SELECT * or missing _timestamp
-    // Also modify the SQL to add _timestamp to SELECT clause if missing
-    if !is_complex_query && origin_sql.contains('*') {
-        ts_column = TIMESTAMP_COL_NAME.to_string();
-    } else if !is_complex_query
-        && sql.group_by.is_empty()
-        && sql.order_by.is_empty()
-        && !origin_sql.contains('*')
-        && let Some(caps) = RE_SELECT_FROM.captures(&origin_sql)
-        && let Some(cap) = caps.get(1)
-    {
-        let cap_str = cap.as_str();
-        if !cap_str.contains(TIMESTAMP_COL_NAME) {
-            // Add _timestamp to SELECT clause
-            origin_sql =
-                origin_sql.replacen(cap_str, &format!("{TIMESTAMP_COL_NAME},{cap_str}"), 1);
-            req.query.sql = origin_sql.clone();
-            ts_column = TIMESTAMP_COL_NAME.to_string();
-        }
-    }
-
-    if cache_mode != CacheMode::ReadWrite && sql.histogram_offset != Some(0) {
-        return Ok((
-            MultiCachedQueryResponse {
-                ts_column,
-                is_descending,
-                order_by: sql.order_by,
-                ..Default::default()
-            },
-            true,
-        ));
-    }
+    let (ts_column, is_descending) = cacher::get_ts_col_order_by(&sql).unwrap_or_default();
 
     // #16175: sort, trim and cache checks compare ORDER BY with the column the hits carry
     if sql.histogram_offset.is_some() {
@@ -635,7 +572,6 @@ pub async fn prepare_cache_response(
 
     let metadata = MultiCachedQueryResponse {
         ts_column,
-        is_aggregate: is_complex_query,
         is_descending,
         order_by: sql.order_by.clone(),
         limit: sql.limit,
@@ -647,17 +583,7 @@ pub async fn prepare_cache_response(
         return Ok((metadata, true));
     }
 
-    let base_file_path = format!("{org_id}/{stream_type}/{stream_name}/{hashed_query}");
-    let file_path = cacher::compute_cache_file_path(
-        &base_file_path,
-        is_complex_query,
-        sql.histogram_interval,
-        &metadata.ts_column,
-    );
-    if is_complex_query && sql.histogram_interval.is_some() {
-        // the query must run the SQL that was normalized and hashed above
-        req.query.sql = origin_sql.clone();
-    }
+    let file_path = format!("{org_id}/{stream_type}/{stream_name}/{hashed_query}");
 
     let mut should_exec_query = true;
     let resp = if cache_mode == CacheMode::ReadWrite {
@@ -666,7 +592,6 @@ pub async fn prepare_cache_response(
             org_id,
             req,
             &file_path,
-            is_complex_query,
             &sql,
             &metadata.ts_column,
             is_descending,
@@ -676,14 +601,44 @@ pub async fn prepare_cache_response(
     } else {
         MultiCachedQueryResponse {
             file_path,
-            histogram_interval: sql
-                .histogram_interval
-                .filter(|_| is_complex_query)
-                .unwrap_or(0),
             ..metadata
         }
     };
     Ok((resp, should_exec_query))
+}
+
+/// Sets the VRL a search runs, with the trailing `.` it needs, and flags SQL calling a transform.
+pub(crate) async fn set_search_fn(
+    org_id: &str,
+    req: &mut search::Request,
+    query_fn: Option<String>,
+) {
+    req.query.query_fn = query_fn.map(|f| {
+        if f.trim().ends_with('.') {
+            f
+        } else {
+            format!("{f} \n .")
+        }
+    });
+    for fn_name in get_all_transform_keys(org_id).await {
+        if req.query.sql.contains(&format!("{fn_name}(")) {
+            req.query.uses_zo_fn = true;
+            break;
+        }
+    }
+}
+
+/// Adds the partial-result notice, unless a missing stream already explains the gap.
+pub(crate) fn add_partial_error_message(res: &mut search::Response) {
+    if res.is_partial
+        && !res
+            .function_error
+            .iter()
+            .any(|err| err.starts_with("Stream not found"))
+    {
+        res.function_error
+            .push(PARTIAL_ERROR_RESPONSE_MESSAGE.to_string());
+    }
 }
 
 /// The one eligibility rule for reading, writing and refreshing a result-cache entry.
@@ -697,26 +652,38 @@ fn is_result_cacheable(
         && !req.query.track_total_hits
         && is_result_cache_allowed(stream_type)
         && !ts_column.is_empty()
-        && sql.histogram_offset == Some(0)
+        // aggregates, histograms included, are cached only as their state (o2-enterprise#3810)
+        && !sql.is_complex
+        && sql.histogram_interval.is_none()
         // #16650: a top-N ranked by another field cannot be split or reused across time ranges
         && !result_utils::is_ranked_by_non_timestamp(&sql.order_by, ts_column)
         && is_time_splittable(&req.query.sql).unwrap_or(false)
 }
 
 /// Awaits every delta; with `drain` the first error, in any order, aborts the rest and waits.
+/// The error carries the deltas that finished, so their scan still gets a usage row.
 async fn join_deltas<T, F, Fut>(
     tasks: Vec<tokio::task::JoinHandle<Result<T, Error>>>,
     drain: bool,
     abort: F,
-) -> Result<Vec<T>, Error>
+) -> Result<Vec<T>, (Error, Vec<T>)>
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
     if !drain {
         let mut results = Vec::with_capacity(tasks.len());
-        for task in tasks {
-            results.push(task.await.map_err(|e| Error::Message(e.to_string()))??);
+        let mut tasks = tasks.into_iter();
+        while let Some(task) = tasks.next() {
+            match task.await.map_err(|e| Error::Message(e.to_string())) {
+                Ok(Ok(res)) => results.push(res),
+                Ok(Err(e)) | Err(e) => {
+                    for task in tasks.filter(|t| t.is_finished()) {
+                        results.extend(task.await.ok().and_then(Result::ok));
+                    }
+                    return Err((e, results));
+                }
+            }
         }
         return Ok(results);
     }
@@ -739,7 +706,68 @@ where
             }
         }
     }
-    first_err.map_or_else(|| Ok(slots.into_iter().flatten().collect()), Err)
+    let results = slots.into_iter().flatten().collect();
+    match first_err {
+        Some(e) => Err((e, results)),
+        None => Ok(results),
+    }
+}
+
+/// A failed request still bills the data that its finished deltas scanned.
+#[allow(clippy::too_many_arguments)]
+async fn report_failed_deltas_usage(
+    done: &[search::Response],
+    trace_id: &str,
+    org_id: &str,
+    stream_type: StreamType,
+    user_id: Option<String>,
+    req: &search::Request,
+    all_streams: &str,
+    started_at: i64,
+    took_ms: f64,
+) {
+    if done.is_empty() {
+        return;
+    }
+    let req_stats = failed_deltas_stats(done, trace_id, user_id, req, took_ms);
+    report_request_usage_stats(
+        req_stats,
+        org_id,
+        all_streams,
+        stream_type,
+        UsageType::Search,
+        req.query.query_fn.is_some() as u16,
+        started_at,
+    )
+    .await;
+}
+
+fn failed_deltas_stats(
+    done: &[search::Response],
+    trace_id: &str,
+    user_id: Option<String>,
+    req: &search::Request,
+    took_ms: f64,
+) -> RequestStats {
+    let scan_files: usize = done.iter().map(|res| res.scan_files).sum();
+    RequestStats {
+        records: done.iter().map(|res| res.hits.len() as i64).sum(),
+        response_time: took_ms,
+        size: done.iter().map(|res| res.scan_size).sum::<usize>() as f64,
+        scan_files: (scan_files > 0).then_some(scan_files as i64),
+        request_body: Some(req.query.sql.clone()),
+        function: req.query.query_fn.clone(),
+        user_email: user_id,
+        min_ts: Some(req.query.start_time),
+        max_ts: Some(req.query.end_time),
+        search_type: req.search_type,
+        search_event_context: req.search_event_context.clone(),
+        trace_id: Some(trace_id.to_string()),
+        took_wait_in_queue: Some(parallel_took_detail(done).wait_in_queue),
+        work_group: get_work_group(done.iter().map(|res| res.work_group.clone()).collect()),
+        peak_memory_usage: peak_memory_of(done),
+        ..Default::default()
+    }
 }
 
 // based on _timestamp of first record in config::meta::search::Response either add it in start
@@ -756,60 +784,44 @@ pub fn merge_response(
     cache_took: usize,
     order_by: Vec<(String, OrderBy)>,
 ) -> config::meta::search::Response {
+    // Deltas with no hits are dropped below, but their scan and queue wait still count.
+    let delta_scan_size: usize = search_responses.iter().map(|res| res.scan_size).sum();
+    let delta_scan_files: usize = search_responses.iter().map(|res| res.scan_files).sum();
+    let delta_peak = peak_memory_of(&search_responses);
+    let delta_took = parallel_took_detail(&search_responses);
     cached_responses.retain(|res| !res.hits.is_empty());
     search_responses.retain(|res| !res.hits.is_empty());
 
     if cached_responses.is_empty() && search_responses.is_empty() {
-        return config::meta::search::Response::default();
+        return config::meta::search::Response {
+            scan_size: delta_scan_size,
+            scan_files: delta_scan_files,
+            peak_memory_usage: delta_peak,
+            took_detail: delta_took,
+            ..Default::default()
+        };
     }
     let mut fn_error = vec![];
 
-    let mut cache_response = if cached_responses.is_empty() {
-        config::meta::search::Response::default()
-    } else {
-        let mut resp = config::meta::search::Response::default();
-        for res in cached_responses {
-            resp.total += res.total;
-            resp.scan_size += res.scan_size;
-            resp.scan_records += res.scan_records;
-            if res.hits.is_empty() {
-                continue;
-            }
-            resp.hits.extend(res.hits);
-            resp.histogram_interval = res.histogram_interval;
-            fn_error.extend(res.function_error);
-        }
-        resp.took = cache_took;
-        resp
-    };
-
-    if cache_response.hits.is_empty()
-        && !search_responses.is_empty()
-        && search_responses
-            .first()
-            .is_none_or(|res| res.hits.is_empty())
-        && search_responses
-            .last()
-            .is_none_or(|res| res.hits.is_empty())
-    {
-        for res in search_responses {
-            cache_response.total += res.total;
-            cache_response.scan_size += res.scan_size;
-            cache_response.took += res.took;
-            cache_response.histogram_interval = res.histogram_interval;
-            fn_error.extend(res.function_error);
-        }
-        cache_response.function_error = fn_error;
-        return cache_response;
+    let mut cache_response = config::meta::search::Response::default();
+    if !cached_responses.is_empty() {
+        cache_response.took = cache_took;
+    }
+    for res in cached_responses {
+        cache_response.total += res.total;
+        cache_response.scan_records += res.scan_records;
+        cache_response.hits.extend(res.hits);
+        cache_response.histogram_interval = res.histogram_interval;
+        fn_error.extend(res.function_error);
     }
     let cached_hits_len = cache_response.hits.len();
 
-    cache_response.scan_size = 0;
+    cache_response.scan_size = delta_scan_size;
+    cache_response.scan_files = delta_scan_files;
+    cache_response.peak_memory_usage = delta_peak;
 
     let mut files_cache_ratio = 0;
     let mut search_hits_len = 0;
-
-    let mut res_took = ResponseTook::default();
 
     let search_responses_len = search_responses.len();
     let (first_order_by, first_order_by_metadata, first_is_histogram_eligible) = search_responses
@@ -824,32 +836,12 @@ pub fn merge_response(
         .unwrap_or_default();
     for res in search_responses {
         cache_response.total += res.total;
-        cache_response.scan_size += res.scan_size;
         cache_response.took += res.took;
         files_cache_ratio += res.cached_ratio;
         cache_response.histogram_interval = res.histogram_interval;
 
         search_hits_len += res.total;
-
-        if res.hits.is_empty() {
-            continue;
-        }
-        // here the searches in paralles, so we use the max value of the took_detail
-        res_took.idx_took = std::cmp::max(res_took.idx_took, res.took_detail.idx_took);
-        res_took.wait_in_queue =
-            std::cmp::max(res_took.wait_in_queue, res.took_detail.wait_in_queue);
-        res_took.search_took = std::cmp::max(res_took.search_took, res.took_detail.search_took);
-        res_took.file_list_took =
-            std::cmp::max(res_took.file_list_took, res.took_detail.file_list_took);
         fn_error.extend(res.function_error);
-
-        cache_response.peak_memory_usage = Some(
-            cache_response
-                .peak_memory_usage
-                .unwrap_or(0.0)
-                .max(res.peak_memory_usage.unwrap_or(0.0)),
-        );
-
         cache_response.hits.extend(res.hits);
     }
     sort_response(is_descending, &mut cache_response, ts_column, &order_by);
@@ -891,7 +883,7 @@ pub fn merge_response(
         )
     );
 
-    cache_response.took_detail = res_took;
+    cache_response.took_detail = delta_took;
     cache_response.order_by = first_order_by;
     cache_response.order_by_metadata = first_order_by_metadata;
     cache_response.result_cache_ratio = (((cached_hits_len as f64) * 100_f64)
@@ -903,6 +895,27 @@ pub fn merge_response(
     }
     cache_response.is_histogram_eligible = first_is_histogram_eligible;
     cache_response
+}
+
+/// The peak memory of parallel deltas is the max of their peaks.
+fn peak_memory_of(responses: &[config::meta::search::Response]) -> Option<f64> {
+    responses
+        .iter()
+        .filter_map(|res| res.peak_memory_usage)
+        .reduce(f64::max)
+}
+
+/// The deltas run in parallel, so each part of the merged took detail is the max.
+fn parallel_took_detail(responses: &[config::meta::search::Response]) -> ResponseTook {
+    let mut took = ResponseTook::default();
+    for res in responses {
+        let d = &res.took_detail;
+        took.idx_took = took.idx_took.max(d.idx_took);
+        took.wait_in_queue = took.wait_in_queue.max(d.wait_in_queue);
+        took.search_took = took.search_took.max(d.search_took);
+        took.file_list_took = took.file_list_took.max(d.file_list_took);
+    }
+    took
 }
 
 fn sort_response(
@@ -988,28 +1001,24 @@ fn sort_response(
 ///
 /// # Caching Strategy
 ///
-/// 1. **Remove incomplete records for histogram**:
-///    - Check the histogram interval, if the time range is not a multiple of the histogram
-///      interval, we need to remove the incomplete records: first & last record.
-///
-/// 2. **Discard Recent Data**:
+/// 1. **Discard Recent Data**:
 ///    - Clamps the cache end time to `now - ZO_CACHE_DELAY_SECS` so records that may still change
 ///      are not cached.
 ///
-/// 3. **Discard Short Time Ranges**:
+/// 2. **Discard Short Time Ranges**:
 ///    - Skips caching if the cacheable time range is smaller than `ZO_CACHE_DELAY_SECS`.
 ///
-/// 4. **Skip Covered Ranges** (unless `clear_cache`):
+/// 3. **Skip Covered Ranges** (unless `clear_cache`):
 ///    - Skips caching when an existing cache entry already fully covers the time range.
 ///
-/// 5. **Skip Caching for Empty Hits**:
+/// 4. **Skip Caching for Empty Hits**:
 ///    - If no hits remain after filtering to the cacheable time range, caching is skipped.
 ///
-/// 6. **Cache to Disk**:
+/// 5. **Cache to Disk**:
 ///    - Saves the filtered response to a file named:
-///      `"<start_time>_<end_time>_<is_aggregate>_<is_descending>.json"`.
+///      `"<start_time>_<end_time>_0_<is_descending>.json"`.
 ///
-/// 7. **Per-Key Entry Limit**:
+/// 6. **Per-Key Entry Limit**:
 ///    - Evicts the entries with the oldest data range beyond the per-key entry limit.
 #[tracing::instrument(name = "service:search:cache:write_results", skip_all)]
 #[allow(clippy::too_many_arguments)]
@@ -1020,7 +1029,6 @@ pub async fn write_results(
     req_query_end_time: i64,
     res: &config::meta::search::Response,
     file_path: String,
-    is_aggregate: bool,
     is_descending: bool,
     clear_cache: bool,
 ) {
@@ -1028,53 +1036,35 @@ pub async fn write_results(
         return;
     }
 
-    // 1. alignment time range for incomplete records for histogram
-    let (accept_start_time, accept_end_time, need_adjust_end_time) = match res.histogram_interval {
-        Some(interval) if is_aggregate && interval > 0 => histogram_cacheable_range(
-            req_query_start_time,
-            req_query_end_time,
-            interval * 1000 * 1000,
-        ),
-        _ => (req_query_start_time, req_query_end_time, false),
-    };
-
-    // 2. check if need to remove records with discard_duration
+    // 1. check if need to remove records with discard_duration
+    let accept_start_time = req_query_start_time;
     let delay_ts = second_micros(get_config().limit.cache_delay_secs);
-    let accept_end_time = std::cmp::min(Utc::now().timestamp_micros() - delay_ts, accept_end_time);
+    let accept_end_time =
+        std::cmp::min(Utc::now().timestamp_micros() - delay_ts, req_query_end_time);
 
-    // 3. check if the time range is less than discard_duration
+    // 2. check if the time range is less than discard_duration
     if (accept_end_time - accept_start_time) < delay_ts {
         log::info!("[trace_id {trace_id}] Time range is too short for caching, skipping caching");
         return;
     }
 
-    // 4. the cached time range, with the end time realigned for histogram
-    let mut cache_end_time = accept_end_time;
-    if need_adjust_end_time
-        && is_aggregate
-        && let Some(interval) = res.histogram_interval
-        && interval > 0
-    {
-        cache_end_time += interval * 1000 * 1000;
-    }
     let meta = ResultCacheMeta {
         start_time: accept_start_time,
-        end_time: cache_end_time,
-        is_aggregate,
+        end_time: accept_end_time,
         is_descending,
     };
 
-    // 5. skip the write when an existing entry already fully covers this range;
+    // 3. skip the write when an existing entry already fully covers this range;
     // checked before the deep copy and serialization below so a covered write costs nothing
     let query_key = file_path.replace('/', "_");
     if !clear_cache && is_range_already_cached(&query_key, &file_path, &meta).await {
         log::debug!(
-            "[trace_id {trace_id}] Result cache already covers {accept_start_time} - {cache_end_time}, skip caching"
+            "[trace_id {trace_id}] Result cache already covers {accept_start_time} - {accept_end_time}, skip caching"
         );
         return;
     }
 
-    // 6. filter the records to the accept time range
+    // 4. filter the records to the accept time range
     let mut res = deep_copy_response(res);
     let (data_start_time, data_end_time) = extract_timestamp_range(&res.hits, ts_column);
     if data_start_time < accept_start_time || data_end_time > accept_end_time {
@@ -1097,7 +1087,7 @@ pub async fn write_results(
         return;
     }
 
-    // 7. cache to disk
+    // 5. cache to disk
     let file_name = disk::result_cache_file_name(&meta);
     let res_cache = json::to_string(&res).unwrap();
     let trace_id = trace_id.to_string();
@@ -1133,8 +1123,7 @@ async fn is_range_already_cached(query_key: &str, file_path: &str, meta: &Result
             metas
                 .iter()
                 .filter(|m| {
-                    m.is_aggregate == meta.is_aggregate
-                        && m.is_descending == meta.is_descending
+                    m.is_descending == meta.is_descending
                         && m.start_time <= meta.start_time
                         && m.end_time >= meta.end_time
                 })
@@ -1154,22 +1143,6 @@ async fn is_range_already_cached(query_key: &str, file_path: &str, meta: &Result
         cacher::remove_stale_cache_meta(file_path, &file_name, query_key, &m).await;
     }
     false
-}
-
-/// Shrinks `[start, end]` to whole `histogram()` buckets; the flag says whether the end moved.
-fn histogram_cacheable_range(start: i64, end: i64, interval: i64) -> (i64, i64, bool) {
-    let start_offset = histogram_bucket_offset(start, interval);
-    let start = if start_offset == 0 {
-        start
-    } else {
-        start - start_offset + interval
-    };
-    let end_offset = histogram_bucket_offset(end, interval);
-    if end_offset == 0 {
-        (start, end, false)
-    } else {
-        (start, end - end_offset - interval, true)
-    }
 }
 
 pub fn apply_vrl_to_response(
@@ -1224,18 +1197,23 @@ pub fn apply_vrl_to_response(
                         &[stream_name.to_string()],
                     );
                     vrl_errors.record_rows(row_count, err);
-                    ret_val
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter_map(|v| super::flatten_vrl_result(v.clone()))
-                        .collect()
+                    match ret_val.as_array() {
+                        Some(rows) => rows
+                            .iter()
+                            .filter_map(|v| super::flatten_vrl_result(v.clone()))
+                            .collect(),
+                        None => {
+                            res.function_error
+                                .push("the function must return an array".to_string());
+                            local_res.hits.clone()
+                        }
+                    }
                 } else {
                     local_res
                         .hits
                         .into_iter()
                         .filter_map(|hit| {
-                            let (ret_val, err) = transform::apply_vrl_fn_checked(
+                            let (ret_val, err) = transform::apply_vrl_row_checked(
                                 &mut runtime,
                                 &config::meta::function::VRLResultResolver {
                                     program: program.program.clone(),
@@ -1307,11 +1285,13 @@ fn deep_copy_response(res: &config::meta::search::Response) -> config::meta::sea
 
 #[cfg(test)]
 mod tests {
+    use arrow_schema::{DataType, Field, Schema};
+    use config::TIMESTAMP_COL_NAME;
+
     use super::*;
 
     #[tokio::test]
     async fn test_prepare_histogram_response_ordering() {
-        use arrow_schema::{DataType, Field, Schema};
         use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache};
 
         let org_id = "histogram_response_ordering";
@@ -1385,7 +1365,7 @@ mod tests {
                     assert_eq!(prepared.ts_column, "ts");
                     assert!(should_exec_query);
                     assert!(!prepared.has_cached_data);
-                    assert!(prepared.cached_response.is_empty());
+                    assert!(prepared.cached_response.is_none());
                     assert!(prepared.deltas.is_empty());
                     if offset != "+00:00" || mixed_offsets {
                         assert!(!prepared.cache_query_response);
@@ -1402,7 +1382,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_prepare_skips_queries_not_ordered_by_time() {
-        use arrow_schema::{DataType, Field, Schema};
         use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache};
 
         let org_id = "ranked_order_eligibility";
@@ -1431,7 +1410,7 @@ mod tests {
             (
                 format!("{histogram} ORDER BY ts ASC, count(*) DESC"),
                 "ts",
-                true,
+                false,
             ),
             (
                 "SELECT * FROM t ORDER BY k".to_string(),
@@ -1443,9 +1422,13 @@ mod tests {
                 "_timestamp",
                 true,
             ),
-            (format!("{histogram} ORDER BY ts DESC"), "ts", true),
-            (format!("{histogram} ORDER BY ts ASC, c DESC"), "ts", true),
-            (format!("{histogram} ORDER BY 1 ASC, 2 DESC"), "ts", true),
+            (format!("{histogram} ORDER BY ts DESC"), "ts", false),
+            (format!("{histogram} ORDER BY ts ASC, c DESC"), "ts", false),
+            (
+                "SELECT * FROM t ORDER BY _timestamp ASC, k DESC".to_string(),
+                "_timestamp",
+                true,
+            ),
         ];
         for (sql, ts_column, eligible) in cases {
             for mode in [CacheMode::Bypass, CacheMode::ReadWrite, CacheMode::Refresh] {
@@ -1491,7 +1474,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_prepare_needs_time_column_and_time_splittable_sql() {
-        use arrow_schema::{DataType, Field, Schema};
         use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache};
 
         let org_id = "time_split_eligibility";
@@ -1545,9 +1527,19 @@ mod tests {
                 false,
             ),
             (
+                "SELECT histogram(_timestamp + 28800000000, '1 day') AS ts, count(DISTINCT k) AS c FROM t GROUP BY ts ORDER BY ts",
+                "ts",
+                false,
+            ),
+            (
                 "SELECT histogram(_timestamp, '1 hour') AS ts, count(*) AS c FROM t GROUP BY ts",
                 "ts",
-                true,
+                false,
+            ),
+            (
+                "SELECT _timestamp AS ts, k, count(*) AS c FROM t GROUP BY _timestamp, k ORDER BY ts",
+                "ts",
+                false,
             ),
             (
                 "SELECT * FROM t ORDER BY _timestamp DESC LIMIT 10 OFFSET 0",
@@ -1584,7 +1576,7 @@ mod tests {
                     eligible && mode == CacheMode::ReadWrite,
                     "{case}"
                 );
-                assert!(prepared.cached_response.is_empty(), "{case}");
+                assert!(prepared.cached_response.is_none(), "{case}");
             }
         }
         STREAM_SCHEMAS_LATEST
@@ -1613,7 +1605,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_prepare_writes_only_when_mode_and_query_allow_it() {
-        use arrow_schema::{DataType, Field, Schema};
         use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache};
 
         let org_id = "cache_mode_write_gate";
@@ -1635,7 +1626,7 @@ mod tests {
         // (case, sql, stream type, track_total_hits, from, eligible)
         let cases = [
             ("rows", rows, StreamType::Logs, false, 0, true),
-            ("histogram", histogram, StreamType::Logs, false, 0, true),
+            ("histogram", histogram, StreamType::Logs, false, 0, false),
             ("track_total_hits", rows, StreamType::Logs, true, 0, false),
             ("later page", rows, StreamType::Logs, false, 10, false),
             (
@@ -1686,13 +1677,6 @@ mod tests {
                     eligible && mode == CacheMode::ReadWrite,
                     "{case}"
                 );
-                if name == "histogram" {
-                    assert_eq!(
-                        prepared.histogram_interval > 0,
-                        mode != CacheMode::Bypass,
-                        "{case}"
-                    );
-                }
                 prepared_sql.push(req.query.sql);
             }
             // a refresh must store what a read would look up: the same normalized SQL
@@ -1703,42 +1687,6 @@ mod tests {
                 .write()
                 .await
                 .remove(&format!("{org_id}/{stream_type}/t"));
-        }
-    }
-
-    #[test]
-    fn test_histogram_cacheable_range_snaps_to_histogram_grid() {
-        const HOUR: i64 = 3_600_000_000;
-        const DAY: i64 = 24 * HOUR;
-        // 2025-08-23 is a 30-day edge on the 2001 grid; 2025-09-09 is one on the epoch grid
-        let thirty_day_edge = 1_755_907_200_000_000;
-        let epoch_edge = 1_757_376_000_000_000;
-        let cases = [
-            (
-                epoch_edge,
-                epoch_edge + 60 * DAY,
-                30 * DAY,
-                (thirty_day_edge + 30 * DAY, thirty_day_edge + 30 * DAY, true),
-            ),
-            (
-                thirty_day_edge,
-                thirty_day_edge + 60 * DAY,
-                30 * DAY,
-                (thirty_day_edge, thirty_day_edge + 60 * DAY, false),
-            ),
-            (
-                epoch_edge + HOUR,
-                epoch_edge + 3 * DAY,
-                DAY,
-                (epoch_edge + DAY, epoch_edge + 3 * DAY, false),
-            ),
-        ];
-        for (start, end, interval, expected) in cases {
-            assert_eq!(
-                histogram_cacheable_range(start, end, interval),
-                expected,
-                "start={start}, end={end}, interval={interval}"
-            );
         }
     }
 
@@ -1884,6 +1832,26 @@ mod tests {
     }
 
     #[test]
+    fn test_apply_vrl_to_response_result_array_non_array_keeps_hits() {
+        let mut response = config::meta::search::Response {
+            hits: vec![json::json!({"a": 1}), json::json!({"a": 2})],
+            ..Default::default()
+        };
+        let hits = apply_vrl_to_response(
+            Some("#ResultArray#SkipVRL#\n.plain = 1".to_string()),
+            &mut response,
+            "default",
+            "test",
+            "test",
+        );
+        assert_eq!(hits, vec![json::json!({"a": 1}), json::json!({"a": 2})]);
+        assert_eq!(
+            response.function_error,
+            vec!["the function must return an array".to_string()]
+        );
+    }
+
+    #[test]
     fn test_apply_vrl_to_response_filters_null_array_items() {
         let mut response = config::meta::search::Response {
             hits: vec![json::json!({"input": true})],
@@ -1958,7 +1926,6 @@ mod tests {
         let cached = ResultCacheMeta {
             start_time: 1000,
             end_time: 5000,
-            is_aggregate: false,
             is_descending: true,
         };
         QUERY_RESULT_CACHE
@@ -2020,12 +1987,13 @@ mod tests {
             }),
             tokio::spawn(async { Err::<u8, Error>(Error::Message("early".into())) }),
         ];
-        let err = join_deltas(tasks, true, || async move {
+        let (err, done) = join_deltas(tasks, true, || async move {
             flag.store(true, Ordering::SeqCst);
         })
         .await
         .unwrap_err();
         assert_eq!(err.to_string(), Error::Message("early".into()).to_string());
+        assert_eq!(done, [1], "the drained delta is returned for its usage row");
         assert!(aborted.load(Ordering::SeqCst), "siblings are aborted");
         assert!(
             long_done.load(Ordering::SeqCst),
@@ -2033,10 +2001,11 @@ mod tests {
         );
 
         let tasks = vec![
+            tokio::spawn(async { Ok::<u8, Error>(1) }),
             tokio::spawn(async { Err::<u8, Error>(Error::Message("early".into())) }),
-            tokio::spawn(async { Ok(1) }),
         ];
-        assert!(join_deltas(tasks, false, || async {}).await.is_err());
+        let (_, done) = join_deltas(tasks, false, || async {}).await.unwrap_err();
+        assert_eq!(done, [1]);
         let tasks = vec![
             tokio::spawn(async { Ok::<u8, Error>(1) }),
             tokio::spawn(async { Ok(2) }),
@@ -2116,6 +2085,71 @@ mod tests {
     }
 
     #[test]
+    fn test_merge_response_keeps_scan_and_queue_wait_of_empty_delta() {
+        let mut empty_delta = response_with_ts(&[]);
+        empty_delta.scan_size = 100;
+        empty_delta.scan_files = 3;
+        empty_delta.peak_memory_usage = Some(9.0);
+        empty_delta.took_detail.wait_in_queue = 2000;
+        let mut delta = response_with_ts(&[30]);
+        delta.scan_files = 2;
+        delta.took_detail.wait_in_queue = 5;
+        let merged = merge_response(
+            "t",
+            vec![response_with_ts(&[10, 20])],
+            vec![empty_delta.clone(), delta],
+            "_timestamp",
+            10,
+            true,
+            0,
+            vec![],
+        );
+        assert_eq!(merged.scan_size, 101);
+        assert_eq!(merged.scan_files, 5);
+        assert_eq!(
+            merged.peak_memory_usage,
+            Some(9.0),
+            "an empty delta keeps its peak"
+        );
+        assert_eq!(merged.took_detail.wait_in_queue, 2000);
+
+        let only_empty = merge_response(
+            "t",
+            vec![],
+            vec![empty_delta],
+            "_timestamp",
+            10,
+            true,
+            0,
+            vec![],
+        );
+        assert_eq!(only_empty.scan_size, 100);
+        assert_eq!(only_empty.scan_files, 3);
+        assert_eq!(only_empty.peak_memory_usage, Some(9.0));
+        assert_eq!(only_empty.took_detail.wait_in_queue, 2000);
+    }
+
+    #[test]
+    fn test_failed_deltas_stats_bill_the_finished_deltas() {
+        let mut a = response_with_ts(&[10]);
+        a.scan_size = 40;
+        a.scan_files = 2;
+        a.took_detail.wait_in_queue = 7;
+        let mut b = response_with_ts(&[20, 30]);
+        b.scan_size = 60;
+        b.took_detail.wait_in_queue = 3;
+        b.peak_memory_usage = Some(4.0);
+        let req = search::Request::default();
+        let stats = failed_deltas_stats(&[a, b], "t", None, &req, 1500.0);
+        assert_eq!(stats.size, 100.0);
+        assert_eq!(stats.records, 3);
+        assert_eq!(stats.scan_files, Some(2));
+        assert_eq!(stats.took_wait_in_queue, Some(7));
+        assert_eq!(stats.response_time, 1500.0);
+        assert_eq!(stats.peak_memory_usage, Some(4.0));
+    }
+
+    #[test]
     fn test_sort_response_reorders_unsorted_hits() {
         let mut resp = response_with_ts(&[30, 10, 20]);
         sort_response(true, &mut resp, "_timestamp", &vec![]);
@@ -2191,5 +2225,32 @@ mod tests {
         // write_results() takes the time range from the first and last hit
         let (start, end) = result_utils::extract_timestamp_range(&merged.hits, "ts");
         assert_eq!((start, end), (10, 40));
+    }
+
+    #[test]
+    fn partial_notice_is_added_unless_a_missing_stream_explains_it() {
+        let partial = |errors: &[&str]| search::Response {
+            is_partial: true,
+            function_error: errors.iter().map(|e| e.to_string()).collect(),
+            ..Default::default()
+        };
+        let mut res = partial(&[]);
+        add_partial_error_message(&mut res);
+        assert_eq!(res.function_error, vec![PARTIAL_ERROR_RESPONSE_MESSAGE]);
+
+        let mut res = partial(&["vrl failed"]);
+        add_partial_error_message(&mut res);
+        assert_eq!(
+            res.function_error,
+            vec!["vrl failed", PARTIAL_ERROR_RESPONSE_MESSAGE]
+        );
+
+        let mut res = partial(&["Stream not found: logs"]);
+        add_partial_error_message(&mut res);
+        assert_eq!(res.function_error, vec!["Stream not found: logs"]);
+
+        let mut res = search::Response::default();
+        add_partial_error_message(&mut res);
+        assert!(res.function_error.is_empty());
     }
 }

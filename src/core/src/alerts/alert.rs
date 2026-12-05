@@ -28,7 +28,8 @@ use config::{
             alert::{Alert, AlertListFilter, ListAlertsParams, RowTemplateType},
         },
         destinations::{
-            AwsSns, DestinationType, Email, Endpoint, HTTPType, Module, Template, TemplateKind,
+            AwsSns, Destination, DestinationType, Email, Endpoint, HTTPType, Module, Template,
+            TemplateKind,
         },
         folder::{DEFAULT_FOLDER, Folder, FolderType},
         search::{SearchEventContext, SearchEventType},
@@ -228,6 +229,11 @@ pub enum AlertError {
 
     #[error("Alert with PromQL mode should have a query")]
     PromqlMissingQuery,
+
+    #[error(
+        "Alert with PromQL mode needs query_condition.promql_condition (column, operator, value), unless promql_rule_mode is set"
+    )]
+    PromqlMissingCondition,
 
     /// SQL generation is defined only for the SQL and Custom families; the
     /// others run no SQL, so falling through would emit a bogus `SELECT *`.
@@ -569,8 +575,9 @@ async fn validate_recovery_templates(org_id: &str, alert: &Alert) -> Result<(), 
 
     // A resolve carries the key of the trigger that opened the ticket, so it can only be sent where
     // the firing went; a platform here would be selected and then never used.
+    let fired = alert.firing_destinations(None);
     for dest_name in alert.recovery_destinations.iter() {
-        if alert.destinations.contains(dest_name) {
+        if fired.contains(dest_name) {
             continue;
         }
         if let Ok((destination, _)) = destinations::get_with_template(org_id, dest_name).await
@@ -591,7 +598,7 @@ async fn validate_recovery_templates(org_id: &str, alert: &Alert) -> Result<(), 
         None => None,
     };
 
-    for dest_name in alert.destinations.iter() {
+    for dest_name in fired.iter() {
         let Ok((destination, dest_template)) =
             destinations::get_with_template(org_id, dest_name).await
         else {
@@ -679,6 +686,7 @@ pub(crate) async fn validate_jira_destinations(
         .destinations
         .iter()
         .chain(&alert.recovery_destinations)
+        .chain(&alert.warning_destinations)
     {
         if let Ok(destination) = db::alerts::destinations::get(org_id, dest_name).await
             && let Module::Alert {
@@ -910,7 +918,7 @@ async fn prepare_alert(
         && !alert.query_condition.promql_rule_mode
         && alert.query_condition.promql_condition.is_none()
     {
-        return Err(AlertError::PromqlMissingQuery);
+        return Err(AlertError::PromqlMissingCondition);
     }
 
     let stream_type = alert.stream_type;
@@ -1017,6 +1025,9 @@ async fn prepare_alert(
 
     validate_template_and_destinations(org_id, alert.template.as_deref(), &alert.destinations)
         .await?;
+
+    // A warning destination that does not exist would fail every warning send; catch it at save.
+    validate_template_and_destinations(org_id, None, &alert.warning_destinations).await?;
 
     #[cfg(feature = "enterprise")]
     for workflow in alert.workflows.iter() {
@@ -1466,8 +1477,21 @@ pub async fn create<C: TransactionTrait>(
     conn: &C,
     org_id: &str,
     folder_id: &str,
+    alert: Alert,
+    overwrite: bool,
+) -> Result<Alert, AlertError> {
+    create_stamped(conn, org_id, folder_id, alert, overwrite, None).await
+}
+
+/// [`create`] that, given a stamp, keeps the alert's own id and starts its `updated_at` at the
+/// stamp, so the caller can tell its row from a later save.
+pub async fn create_stamped<C: TransactionTrait>(
+    conn: &C,
+    org_id: &str,
+    folder_id: &str,
     mut alert: Alert,
     overwrite: bool,
+    stamp: Option<infra::table::alerts::CreateStamp>,
 ) -> Result<Alert, AlertError> {
     if !table::folders::exists(org_id, folder_id, FolderType::Alerts).await? {
         if folder_id == DEFAULT_FOLDER {
@@ -1489,7 +1513,10 @@ pub async fn create<C: TransactionTrait>(
     )
     .await?;
 
-    let alert = db::alerts::alert::create(conn, org_id, folder_id, alert, overwrite).await?;
+    let use_given_id = overwrite || stamp.is_some();
+    let alert =
+        db::alerts::alert::create_stamped(conn, org_id, folder_id, alert, use_given_id, stamp)
+            .await?;
     slo_effect.apply().await;
 
     set_ownership(
@@ -1871,64 +1898,86 @@ pub(crate) async fn delete_by_id<C: ConnectionTrait>(
     org_id: &str,
     alert_id: Ksuid,
 ) -> Result<(), AlertError> {
+    delete_by_id_where(conn, org_id, alert_id, None)
+        .await
+        .map(|_| ())
+}
+
+/// With `written_us`, deletes only while the alert's `updated_at` holds it; false when it did not.
+async fn delete_by_id_where<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert_id: Ksuid,
+    written_us: Option<i64>,
+) -> Result<bool, AlertError> {
     if db::alerts::alert::get_by_id(conn, org_id, alert_id)
         .await?
         .is_none()
     {
-        return Ok(());
+        return Ok(false);
     };
 
     let alert_id_str = alert_id.to_string();
-    match db::alerts::alert::delete_by_id(conn, org_id, alert_id).await {
-        Ok(_) => {
-            remove_ownership(org_id, "alerts", Authz::new(&alert_id_str)).await;
-            let firing = crate::alerts::lifecycle::firing_rows(&alert_id_str).await;
-            let groups = infra::table::alert_states::list_groups(&alert_id_str)
-                .await
-                .unwrap_or_default();
-            crate::alerts::recovery::log_orphaned_episodes(
-                &alert_id_str,
-                &groups,
-                "deleted with its alert",
-            );
-            // Alert run state is owned by the alert's lifecycle (Part IV of
-            // alerts.md), so it goes when the alert does. Best-effort: a
-            // leftover state row must not fail the delete.
-            if let Err(e) = db::alerts::alert_states::delete_by_alert(&alert_id_str).await {
-                log::warn!("failed to delete alert state for {alert_id_str}: {e}");
-            }
-            if let Err(e) = infra::table::alert_acks::delete_by_alert(org_id, &alert_id_str).await {
-                log::warn!("failed to delete alert acks for {alert_id_str}: {e}");
-            }
-            let cleared = crate::alerts::lifecycle::deleted_clears(
-                &firing,
-                config::utils::time::now_micros(),
-                crate::alerts::lifecycle::ClearKind::AlertDeleted,
-            );
-            crate::alerts::lifecycle::on_all_cleared(org_id, &alert_id_str, &cleared).await;
-            // The availability ledger (S-16) is owned by the same lifecycle, so
-            // org deletion inherits it through `delete_org_alerts` with no
-            // dedicated cleanup step. Written straight to `infra`, unlike its
-            // neighbour above, because the other regions are already told by
-            // that call's `DeleteByAlert` message — which drops the ledger too.
-            // Best-effort for the same reason: a stranded interval is retention's
-            // problem, not a reason to fail the delete.
-            if let Err(e) = infra::table::alert_eval_intervals::delete_by_alert(&alert_id_str).await
-            {
-                log::warn!("failed to delete alert eval ledger for {alert_id_str}: {e}");
-            }
-            #[cfg(feature = "enterprise")]
-            if let Err(e) = crate::alerts::alert_calibration::dismissals::delete_for_alert(
-                org_id,
-                &alert_id_str,
-            )
-            .await
-            {
-                log::warn!("failed to delete alert calibration dismissals for {alert_id_str}: {e}");
-            }
-            Ok(())
+    match db::alerts::alert::delete_by_id_where(conn, org_id, alert_id, written_us).await {
+        Ok(false) => Ok(false),
+        Ok(true) => {
+            after_row_deleted(org_id, &alert_id_str).await;
+            Ok(true)
         }
         Err(e) => Err(e.into()),
+    }
+}
+
+/// The cleanup a deleted alert's row leaves behind; idempotent, so a retry after a crash finishes
+/// it.
+pub(crate) async fn forget_deleted(org_id: &str, alert_id: Ksuid) -> Result<(), AlertError> {
+    db::alerts::alert::forget_deleted(org_id, alert_id).await?;
+    after_row_deleted(org_id, &alert_id.to_string()).await;
+    Ok(())
+}
+
+async fn after_row_deleted(org_id: &str, alert_id_str: &str) {
+    let alert_id_str = alert_id_str.to_string();
+    remove_ownership(org_id, "alerts", Authz::new(&alert_id_str)).await;
+    let firing = crate::alerts::lifecycle::firing_rows(&alert_id_str).await;
+    let groups = infra::table::alert_states::list_groups(&alert_id_str)
+        .await
+        .unwrap_or_default();
+    crate::alerts::recovery::log_orphaned_episodes(
+        &alert_id_str,
+        &groups,
+        "deleted with its alert",
+    );
+    // Alert run state is owned by the alert's lifecycle (Part IV of
+    // alerts.md), so it goes when the alert does. Best-effort: a
+    // leftover state row must not fail the delete.
+    if let Err(e) = db::alerts::alert_states::delete_by_alert(&alert_id_str).await {
+        log::warn!("failed to delete alert state for {alert_id_str}: {e}");
+    }
+    if let Err(e) = infra::table::alert_acks::delete_by_alert(org_id, &alert_id_str).await {
+        log::warn!("failed to delete alert acks for {alert_id_str}: {e}");
+    }
+    let cleared = crate::alerts::lifecycle::deleted_clears(
+        &firing,
+        config::utils::time::now_micros(),
+        crate::alerts::lifecycle::ClearKind::AlertDeleted,
+    );
+    crate::alerts::lifecycle::on_all_cleared(org_id, &alert_id_str, &cleared).await;
+    // The availability ledger (S-16) is owned by the same lifecycle, so
+    // org deletion inherits it through `delete_org_alerts` with no
+    // dedicated cleanup step. Written straight to `infra`, unlike its
+    // neighbour above, because the other regions are already told by
+    // that call's `DeleteByAlert` message — which drops the ledger too.
+    // Best-effort for the same reason: a stranded interval is retention's
+    // problem, not a reason to fail the delete.
+    if let Err(e) = infra::table::alert_eval_intervals::delete_by_alert(&alert_id_str).await {
+        log::warn!("failed to delete alert eval ledger for {alert_id_str}: {e}");
+    }
+    #[cfg(feature = "enterprise")]
+    if let Err(e) =
+        crate::alerts::alert_calibration::dismissals::delete_for_alert(org_id, &alert_id_str).await
+    {
+        log::warn!("failed to delete alert calibration dismissals for {alert_id_str}: {e}");
     }
 }
 
@@ -1982,6 +2031,31 @@ pub async fn delete_by_id_user<C: ConnectionTrait>(
             return Err(refusal);
         }
         delete_by_id(conn, org_id, alert_id).await
+    }
+    .await;
+    finish_graph_locked(result, locker).await
+}
+
+/// [`delete_by_id_user`] that deletes only while the alert's `updated_at` holds `written_us`.
+pub async fn delete_by_id_user_where<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert_id: Ksuid,
+    written_us: i64,
+) -> Result<bool, AlertError> {
+    let locker = lock_composite_graph(org_id).await?;
+    let result = async {
+        ensure_alerts_not_referenced(conn, org_id, &[alert_id]).await?;
+        let dependents =
+            crate::slo::service::slos_sourced_from_alert(org_id, &alert_id.to_string())
+                .await
+                .map_err(|e| {
+                    AlertError::InfraError(infra::errors::Error::Message(e.to_string()))
+                })?;
+        if let Some(refusal) = delete_blocked_by(&dependents) {
+            return Err(refusal);
+        }
+        delete_by_id_where(conn, org_id, alert_id, Some(written_us)).await
     }
     .await;
     finish_graph_locked(result, locker).await
@@ -2477,9 +2551,9 @@ mod slo_source_guard_tests {
             ),
             (
                 "create",
-                "pub async fn create<C: TransactionTrait>(",
+                "pub async fn create_stamped<C: TransactionTrait>(",
                 "\n/// Moves the alerts into the specified destination folder.",
-                "db::alerts::alert::create(conn, org_id, folder_id, alert, overwrite)",
+                "db::alerts::alert::create_stamped(",
             ),
             (
                 "update",
@@ -2651,6 +2725,7 @@ pub(crate) fn send_attempted(result: &Result<NotificationOutcome, AlertError>) -
 /// Whether the alert names a destination, or (enterprise) a workflow or on-call team, to notify.
 pub(crate) fn has_delivery_target(alert: &Alert) -> bool {
     !alert.destinations.is_empty()
+        || !alert.warning_destinations.is_empty()
         || (cfg!(feature = "enterprise")
             && (!alert.workflows.is_empty()
                 || alert
@@ -2689,10 +2764,44 @@ pub async fn trigger_by_id<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
     alert_id: Ksuid,
+    user_id: &str,
+) -> Result<ManualTrigger, AlertError> {
+    let trigger = super::notifications::send::as_human_sender(
+        user_id.to_owned(),
+        trigger_as(conn, org_id, alert_id, user_id),
+    );
+    // Held rungs page after this returns, so the records keep the requester for the send check.
+    #[cfg(feature = "enterprise")]
+    let trigger = o2_enterprise::enterprise::oncall::escalation::as_requester(user_id, trigger);
+    trigger.await
+}
+
+async fn trigger_as<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert_id: Ksuid,
+    user_id: &str,
 ) -> Result<ManualTrigger, AlertError> {
     let Some((_folder, alert)) = db::alerts::alert::get_by_id(conn, org_id, alert_id).await? else {
         return Err(AlertError::AlertNotFound);
     };
+    destinations::authorize_human_sends(org_id, user_id, &alert.destinations)
+        .await
+        .map_err(|refusal| infra::errors::Error::OtherError(refusal.into()))?;
+    // Paged destinations carry store refs only while refs are on; otherwise a schedule lookup
+    // failure must not block a manual trigger.
+    #[cfg(feature = "enterprise")]
+    if o2_enterprise::enterprise::oncall::is_enabled()
+        && config::get_config().common.secret_store_refs_enabled
+    {
+        let rows = [manual_trigger_row(&alert)];
+        let paged = crate::alerts::scheduler::handlers::page_destinations_for_firing(&alert, &rows)
+            .await
+            .map_err(infra::errors::Error::OtherError)?;
+        destinations::authorize_human_sends(org_id, user_id, &paged)
+            .await
+            .map_err(|refusal| infra::errors::Error::OtherError(refusal.into()))?;
+    }
     let now = Utc::now().timestamp_micros();
     #[cfg(feature = "enterprise")]
     if let Some(downtime) = suppressed_manual_trigger(&alert, &_folder.folder_id, now).await {
@@ -2987,8 +3096,10 @@ impl AlertExt for Alert {
         skip_destinations: &[String],
         episode_id: Option<String>,
     ) -> Result<NotificationOutcome, AlertError> {
+        let active_destinations = self.destinations_for_level(level);
+
         // A deleted alert-level template must not fail a send that has nothing to dispatch.
-        if self.destinations.is_empty()
+        if active_destinations.is_empty()
             && (!cfg!(feature = "enterprise") || self.workflows.is_empty())
         {
             return Ok(NotificationOutcome::default());
@@ -3046,28 +3157,22 @@ impl AlertExt for Alert {
         //   2. A destination fetch failure becomes a per-destination failure instead of a `?` that
         //      aborts the remaining destinations — which, once an earlier destination had already
         //      sent, made the resulting all-fail return trigger a retry that re-sent it (§6.1).
-        let mut snapshot: Vec<(String, Option<(String, DestinationType, Option<Template>)>)> =
-            Vec::with_capacity(self.destinations.len());
-        for dest_name in self.destinations.iter() {
+        let mut snapshot: Vec<(String, Option<(Destination, Option<Template>)>)> =
+            Vec::with_capacity(active_destinations.len());
+        for dest_name in active_destinations.iter() {
             // Ledgered destinations already landed on a prior attempt.
             if skip_destinations.contains(dest_name) {
                 no_of_skipped += 1;
                 continue;
             }
             match destinations::get_with_template(&self.org_id, dest_name).await {
-                Ok((dest, dest_template)) => match dest.module {
-                    Module::Alert {
-                        destination_type, ..
-                    } => {
+                Ok((dest, dest_template)) => match &dest.module {
+                    Module::Alert { .. } => {
                         // Keyed by the name CONFIGURED on the alert, not
                         // `dest.name`: the ledger is matched against
                         // `self.destinations` on the next attempt, so the two
                         // must be the same string.
-                        let dest_id = dest.id.map(|id| id.to_string()).unwrap_or_default();
-                        snapshot.push((
-                            dest_name.clone(),
-                            Some((dest_id, destination_type, dest_template)),
-                        ))
+                        snapshot.push((dest_name.clone(), Some((dest, dest_template))))
                     }
                     _ => {
                         log::error!(
@@ -3121,8 +3226,14 @@ impl AlertExt for Alert {
         let mut chart_png: Option<Option<std::sync::Arc<Vec<u8>>>> = None;
 
         for (dest_name, resolved) in snapshot.iter() {
-            let Some((dest_id, destination_type, dest_template)) = resolved else {
+            let Some((destination, dest_template)) = resolved else {
                 continue; // already recorded as a resolution failure
+            };
+            let Module::Alert {
+                destination_type, ..
+            } = &destination.module
+            else {
+                continue;
             };
 
             // Use alert-level template if specified, otherwise fall back to
@@ -3183,8 +3294,11 @@ impl AlertExt for Alert {
                     );
                     ctx.chart_png = if needs_png {
                         if chart_png.is_none() {
-                            chart_png =
-                                Some(chart::try_render_png(payload).map(std::sync::Arc::new));
+                            chart_png = Some(
+                                chart::try_render_png(payload)
+                                    .await
+                                    .map(std::sync::Arc::new),
+                            );
                         }
                         chart_png.clone().flatten()
                     } else {
@@ -3197,7 +3311,7 @@ impl AlertExt for Alert {
                 }
             }
 
-            match send_to_destination(self, dest_id, destination_type, template, ctx).await {
+            match send_to_destination(self, destination, destination_type, template, ctx).await {
                 Ok(resp) => {
                     outcome.succeeded.push(dest_name.clone());
                     success_message = format!("{success_message} destination {dest_name} {resp};");
@@ -3337,7 +3451,7 @@ impl AlertExt for Alert {
         // workflow branch below, which errors only when the workflows
         // themselves all failed. T11's retry logic keys off this return
         // value, so the change is called out rather than left implicit.
-        let attempted = self.destinations.len() - no_of_skipped;
+        let attempted = active_destinations.len() - no_of_skipped;
         outcome.attempted =
             attempted > 0 || (cfg!(feature = "enterprise") && !self.workflows.is_empty());
         if attempted > 0 && no_of_error == attempted {
@@ -3475,46 +3589,44 @@ pub async fn send_recovery_notification(
         None => None,
     };
 
+    let fired = alert.firing_destinations(event.last_notified_level);
     let message_destinations = if alert.recovery_destinations.is_empty() {
-        &alert.destinations
+        &fired
     } else {
         &alert.recovery_destinations
     };
 
     let mut failures = String::new();
     let mut visited = hashbrown::HashSet::new();
-    for dest_name in alert.destinations.iter().chain(message_destinations) {
+    for dest_name in fired.iter().chain(message_destinations) {
         if !visited.insert(dest_name) {
             continue;
         }
-        let (dest_id, destination_type, dest_template) =
+        let (destination, dest_template) =
             match destinations::get_with_template(&alert.org_id, dest_name).await {
-                Ok((dest, tpl)) => match dest.module {
-                    Module::Alert {
-                        destination_type, ..
-                    } => (
-                        dest.id.map(|id| id.to_string()).unwrap_or_default(),
-                        destination_type,
-                        tpl,
-                    ),
-                    _ => continue,
-                },
+                Ok(pair) => pair,
                 Err(e) => {
                     failures = format!("{failures} destination {dest_name}: {e};");
                     continue;
                 }
             };
+        let Module::Alert {
+            destination_type, ..
+        } = &destination.module
+        else {
+            continue;
+        };
         // Its thread reply goes out from `dispatch_recovery`, whatever `notify_on_recovery` says.
         if matches!(destination_type, DestinationType::SlackApp(_)) {
             continue;
         }
         // A platform resolve is protocol, not a message, so the template is never rendered for it.
         if let (Some(platform), DestinationType::Http(endpoint)) =
-            (platform_of(&destination_type), &destination_type)
+            (platform_of(destination_type), destination_type)
         {
             // Only the firing's own: a resolve quotes the key of the trigger that opened the
             // ticket, so sending one somewhere that never got a trigger closes nothing.
-            if !alert.destinations.contains(dest_name) {
+            if !fired.contains(dest_name) {
                 log::warn!(
                     "[RECOVERY] {}/{} recovery destination {dest_name} is {platform:?}, which has \
                      no ticket from this alert to close",
@@ -3523,7 +3635,9 @@ pub async fn send_recovery_notification(
                 );
                 continue;
             }
-            match platform::send_resolve(platform, endpoint, &event.episode_id).await {
+            match platform::send_saved_resolve(&destination, platform, endpoint, &event.episode_id)
+                .await
+            {
                 Ok(resp) => {
                     log::info!(
                         "[RECOVERY] {}/{} episode {} destination {dest_name} closed on {platform:?}",
@@ -3554,8 +3668,8 @@ pub async fn send_recovery_notification(
         // 202 to one it drops. Body at debug only: it can carry recipient data.
         match send_to_destination(
             alert,
-            &dest_id,
-            &destination_type,
+            &destination,
+            destination_type,
             effective.template(),
             &mut ctx,
         )
@@ -3627,19 +3741,21 @@ async fn build_chart_asset(
 /// destination's metadata before rendering (§5.1).
 async fn send_to_destination(
     alert: &Alert,
-    destination_id: &str,
+    destination: &Destination,
     dest_type: &DestinationType,
     template: &Template,
     ctx: &mut NotificationContext,
 ) -> Result<String, anyhow::Error> {
     if matches!(dest_type, DestinationType::SlackApp(_)) {
+        send::refuse_unsupported_refs(dest_type)?;
         ctx.metadata.clear();
         let alert_id = alert.id.map(|id| id.to_string());
+        let destination_id = destination.id.map(|id| id.to_string()).unwrap_or_default();
         let send = crate::alerts::slack_publish::AlertSend {
             org_id: &alert.org_id,
             alert_id: alert_id.as_deref(),
             is_real_time: alert.is_real_time,
-            destination_id,
+            destination_id: &destination_id,
             template,
         };
         return crate::alerts::slack_publish::send_alert(
@@ -3652,6 +3768,7 @@ async fn send_to_destination(
     send::send_to_destination(
         &alert.org_id,
         send::Subject::Alert(&alert.name),
+        destination,
         dest_type,
         template,
         ctx,
@@ -3711,13 +3828,14 @@ pub(crate) async fn send_http_notification(
     endpoint: &Endpoint,
     msg: String,
 ) -> Result<String, anyhow::Error> {
+    send::refuse_endpoint_refs(endpoint)?;
+    send::refuse_literal_refs_after_latch(endpoint).await?;
     // A plain body posted at a Jira site root does nothing, so senders without a Jira branch fail.
     if jira::is_jira(endpoint) {
         return Err(send::SendError::Blocked(jira::UNSUPPORTED_SENDER.to_string()).into());
     }
-    // Block SSRF: validate the destination URL (including DNS resolution) before
-    // making any outbound request. The client is built through `build_safe_destination_client`
-    // so that redirect targets and per-connect DNS resolution are re-validated.
+    // The client's DNS guard never sees a literal IP, so the URL is checked here first.
+    // `build_safe_destination_client` re-checks each connect and never follows a redirect.
     if let Err(e) = SsrfGuard::validate_destination_url_with_config_async(&endpoint.url).await {
         return Err(send::SendError::Blocked(format!(
             "Destination URL blocked by SSRF guard: {e}"
@@ -3842,6 +3960,136 @@ pub(crate) async fn send_http_notification(
     send_outcome(resp_status, &resp_body, hide_body)
 }
 
+pub(crate) async fn send_saved_http_notification(
+    destination: &Destination,
+    endpoint: &Endpoint,
+    ctx: Option<&NotificationContext>,
+    mut msg: String,
+) -> Result<String, anyhow::Error> {
+    let Module::Alert {
+        destination_type, ..
+    } = &destination.module
+    else {
+        anyhow::bail!("expected alert destination");
+    };
+    if !endpoint.uses_store_refs() {
+        send::refuse_endpoint_refs(endpoint)?;
+        if let Some(ctx) = ctx {
+            msg = send::stamp_platform_key(destination_type, ctx, msg);
+        }
+        return send_http_notification(endpoint, msg).await;
+    }
+    if jira::is_jira(endpoint) {
+        send::refuse_endpoint_refs(endpoint)?;
+    }
+
+    let is_slack_hook =
+        url::Url::parse(&endpoint.url).is_ok_and(|url| url.host_str() == Some("hooks.slack.com"));
+    let now_secs = (config::utils::time::now_micros() / 1_000_000) as u64;
+    if is_slack_hook
+        && slack_render::images_undeliverable(now_secs)
+        && let Some(stripped) = slack_render::strip_image_blocks(&msg)
+    {
+        config::metrics::ALERT_CHART_EVENTS_TOTAL
+            .with_label_values(&["slack_image_pre_stripped"])
+            .inc();
+        msg = stripped.msg;
+    }
+
+    let platform = platform_of(destination_type);
+    let episode = ctx.and_then(|ctx| ctx.episode_id.as_deref());
+    let (attempt, response) =
+        send_secret_webhook_attempt(destination, endpoint, platform, episode, &msg).await?;
+    let status = response.status();
+    let headers = response.headers().clone();
+    if is_slack_hook
+        && status == reqwest::StatusCode::BAD_REQUEST
+        && let Some(stripped) = slack_render::strip_image_blocks(&msg)
+        && response.text().await.is_ok_and(|text| {
+            text.contains("invalid_attachments") || text.contains("invalid_blocks")
+        })
+    {
+        let (_, retry) =
+            send_secret_webhook_attempt(destination, endpoint, platform, episode, &stripped.msg)
+                .await?;
+        if retry.status().is_success() {
+            config::metrics::ALERT_CHART_EVENTS_TOTAL
+                .with_label_values(&["slack_image_rejected"])
+                .inc();
+            if stripped.had_web_url_image {
+                slack_render::mark_images_undeliverable(now_secs);
+            }
+        }
+        return secret_send_outcome(destination, retry.status());
+    }
+    secret_send_outcome(destination, status).map_err(|e| attempt.explain(e, status, &headers))
+}
+
+async fn send_secret_webhook_attempt(
+    destination: &Destination,
+    endpoint: &Endpoint,
+    platform: Option<platform::Platform>,
+    episode: Option<&str>,
+    body: &str,
+) -> Result<(send::SecretRequest, reqwest::Response), anyhow::Error> {
+    let attempt = secret_attempt(destination, endpoint)
+        .await?
+        .ok_or_else(|| {
+            send::secret_error(
+                endpoint,
+                config::meta::secret_store::SecretErrorCode::DeliveryStale,
+            )
+        })?;
+    let response = send_with_attempt(&attempt, endpoint, platform, episode, body).await?;
+    Ok((attempt, response))
+}
+
+async fn secret_attempt(
+    destination: &Destination,
+    endpoint: &Endpoint,
+) -> Result<Option<send::SecretRequest>, anyhow::Error> {
+    send::SecretRequest::new(
+        Some(destination),
+        endpoint,
+        send::destination_client_builder(endpoint.skip_tls_verify),
+    )
+    .await
+}
+
+async fn send_with_attempt(
+    attempt: &send::SecretRequest,
+    endpoint: &Endpoint,
+    platform: Option<platform::Platform>,
+    episode: Option<&str>,
+    body: &str,
+) -> Result<reqwest::Response, anyhow::Error> {
+    let body = platform::stamp_secret_key(platform, body, episode, endpoint, attempt)?;
+    let method = match endpoint.method {
+        HTTPType::POST => reqwest::Method::POST,
+        HTTPType::PUT => reqwest::Method::PUT,
+        HTTPType::GET => reqwest::Method::GET,
+    };
+    attempt
+        .send(attempt.json_request(method, "").body(body))
+        .await
+}
+
+fn secret_send_outcome(
+    destination: &Destination,
+    status: reqwest::StatusCode,
+) -> Result<String, anyhow::Error> {
+    if !status.is_success() {
+        let id = destination
+            .id
+            .map_or_else(|| destination.name.clone(), |id| id.to_string());
+        log::error!("Alert notification failed for destination {id} with status: {status}");
+    }
+    if status.is_redirection() {
+        return Err(send::SendError::RedirectRefused(status).into());
+    }
+    send_outcome(status, "", true)
+}
+
 /// Send an email; with `text_body: None` it carries only the HTML part.
 ///
 /// Parameter order is `(text_body, html_body)` to MATCH
@@ -3935,10 +4183,30 @@ fn html_with_inline_png(html_body: String, png: &[u8]) -> MultiPart {
 /// no URL fetch is involved anywhere — true zero-storage delivery. Same SSRF
 /// guard discipline as `send_http_notification`.
 pub(crate) async fn send_discord_with_attachment(
+    destination: Option<&Destination>,
     endpoint: &Endpoint,
     msg: String,
     png: std::sync::Arc<Vec<u8>>,
 ) -> Result<String, anyhow::Error> {
+    if endpoint.uses_store_refs() {
+        let attempt = send::SecretRequest::new(
+            destination,
+            endpoint,
+            send::destination_client_builder(endpoint.skip_tls_verify),
+        )
+        .await?;
+        if let (Some(destination), Some(attempt)) = (destination, attempt) {
+            let req = attempt.multipart_request(
+                reqwest::Method::POST,
+                "",
+                discord_attachment_form(msg, &png)?,
+            );
+            let response = attempt.send(req).await?;
+            return secret_send_outcome(destination, response.status());
+        }
+    }
+    send::refuse_endpoint_refs(endpoint)?;
+    send::refuse_literal_refs_after_latch(endpoint).await?;
     if let Err(e) = SsrfGuard::validate_destination_url_with_config_async(&endpoint.url).await {
         return Err(send::SendError::Blocked(format!(
             "Destination URL blocked by SSRF guard: {e}"
@@ -3949,14 +4217,7 @@ pub(crate) async fn send_discord_with_attachment(
     let client = common::utils::ssrf_guard::build_safe_destination_client(builder)?;
     let url = url::Url::parse(&endpoint.url)?;
 
-    let form = reqwest::multipart::Form::new()
-        .text("payload_json", msg.clone())
-        .part(
-            "files[0]",
-            reqwest::multipart::Part::bytes(png.as_ref().clone())
-                .file_name(crate::alerts::notifications::render::discord::CHART_ATTACHMENT_NAME)
-                .mime_str("image/png")?,
-        );
+    let form = discord_attachment_form(msg.clone(), &png)?;
 
     let resp = client
         .post(url)
@@ -3973,6 +4234,17 @@ pub(crate) async fn send_discord_with_attachment(
         );
     }
     send_outcome(resp_status, &resp_body, hide_body)
+}
+
+fn discord_attachment_form(msg: String, png: &[u8]) -> reqwest::Result<reqwest::multipart::Form> {
+    Ok(reqwest::multipart::Form::new()
+        .text("payload_json", msg)
+        .part(
+            "files[0]",
+            reqwest::multipart::Part::bytes(png.to_vec())
+                .file_name(crate::alerts::notifications::render::discord::CHART_ATTACHMENT_NAME)
+                .mime_str("image/png")?,
+        ))
 }
 
 /// What the caller of a send sees; a peer only the operator allowlist admits shows its status only.
@@ -5530,6 +5802,7 @@ mod send_path_tests {
         assert!(!with(|_| {}));
         assert!(!with(|a| a.oncall_team = Some("  ".to_string())));
         assert!(with(|a| a.destinations = vec!["slack".to_string()]));
+        assert!(with(|a| a.warning_destinations = vec!["slack".to_string()]));
         assert_eq!(with(|a| a.workflows = vec!["wf".to_string()]), enterprise);
         assert_eq!(
             with(|a| a.oncall_team = Some("sre".to_string())),
@@ -5635,7 +5908,7 @@ mod send_path_tests {
         assert_eq!(outcome.succeeded, vec!["slack".to_string()]);
         assert_eq!(outcome.failed, vec!["pagerduty".to_string()]);
         // A retry must re-send only what failed.
-        assert!(!outcome.failed.contains(&"slack".to_string()));
+        assert!(!outcome.failed.iter().any(|i| i == "slack"));
     }
 
     /// `failed` is NOT in destination-declaration order: snapshot resolution
@@ -5655,9 +5928,9 @@ mod send_path_tests {
         assert_ne!(outcome.failed, vec!["a".to_string(), "b".to_string()]);
         // What the ledger actually relies on: membership, order-independent.
         for name in ["a", "b"] {
-            assert!(outcome.failed.contains(&name.to_string()));
+            assert!(outcome.failed.iter().any(|i| i == name));
         }
-        assert!(!outcome.failed.contains(&"c".to_string()));
+        assert!(!outcome.failed.iter().any(|i| i == "c"));
     }
 
     /// A default outcome is the "nothing attempted" state — no destination is
@@ -5686,10 +5959,18 @@ mod send_path_tests {
             shown(send_http_notification(&endpoint(base, "/ok"), "{}".into()).await),
             shown(send_http_notification(&endpoint(base, "/fail"), "{}".into()).await),
             shown(
-                send_discord_with_attachment(&endpoint(base, "/ok"), "{}".into(), png.clone())
+                send_discord_with_attachment(
+                    None,
+                    &endpoint(base, "/ok"),
+                    "{}".into(),
+                    png.clone(),
+                )
+                .await,
+            ),
+            shown(
+                send_discord_with_attachment(None, &endpoint(base, "/fail"), "{}".into(), png)
                     .await,
             ),
-            shown(send_discord_with_attachment(&endpoint(base, "/fail"), "{}".into(), png).await),
             shown(send_resolve(Platform::PagerDuty, &endpoint(base, "/fail"), "ep-1").await),
         ]
     }
@@ -5718,7 +5999,7 @@ mod send_path_tests {
                 let http = tokio::time::timeout(limit, http).await;
                 assert!(http.expect("the HTTP send has no limit").is_err());
                 let png = std::sync::Arc::new(vec![0u8; 8]);
-                let discord = send_discord_with_attachment(&hanging, "{}".into(), png);
+                let discord = send_discord_with_attachment(None, &hanging, "{}".into(), png);
                 let discord = tokio::time::timeout(limit, discord).await;
                 assert!(discord.expect("the multipart send has no limit").is_err());
             },
@@ -5787,7 +6068,7 @@ mod send_path_tests {
                 let png = std::sync::Arc::new(vec![0u8; 8]);
                 let seen = [
                     send_http_notification(&dest, "{}".into()).await,
-                    send_discord_with_attachment(&dest, "{}".into(), png).await,
+                    send_discord_with_attachment(None, &dest, "{}".into(), png).await,
                     send_resolve(Platform::PagerDuty, &dest, "ep-1").await,
                 ];
                 for (path, shown) in ["http", "discord", "resolve"].into_iter().zip(seen) {
@@ -5817,7 +6098,7 @@ mod send_path_tests {
                 let png = std::sync::Arc::new(vec![0u8; 8]);
                 let seen = [
                     send_http_notification(&dest, "{}".into()).await,
-                    send_discord_with_attachment(&dest, "{}".into(), png).await,
+                    send_discord_with_attachment(None, &dest, "{}".into(), png).await,
                 ];
                 for (path, shown) in ["http", "discord"].into_iter().zip(seen) {
                     let shown = shown.expect_err("the body is cut short").to_string();
@@ -5911,7 +6192,7 @@ mod folder_grant_tests {
     fn test_org_wide_folder_grant_becomes_the_all_alerts_grant() {
         let all = strings(&["afolder:_all_o"]);
         let granted = readable_folder_grants("o", all.clone(), &all);
-        assert!(granted.contains(&"alert:_all_o".to_string()));
+        assert!(granted.iter().any(|i| i == "alert:_all_o"));
     }
 
     #[test]
@@ -8115,6 +8396,10 @@ mod tests {
         assert_eq!(
             AlertError::PromqlMissingQuery.to_string(),
             "Alert with PromQL mode should have a query"
+        );
+        assert_eq!(
+            AlertError::PromqlMissingCondition.to_string(),
+            "Alert with PromQL mode needs query_condition.promql_condition (column, operator, value), unless promql_rule_mode is set"
         );
         assert_eq!(
             AlertError::SqlContainsSelectStar.to_string(),
@@ -10409,7 +10694,7 @@ mod rule_notification_tests {
         }
     }
     #[tokio::test]
-    async fn rule_opt_out_missing_condition_keeps_operator_fallback_error() {
+    async fn rule_opt_out_missing_condition_names_the_missing_field() {
         let mut alert = Alert::default();
         alert.name = "ordinary-promql".into();
         alert.query_condition.query_type = QueryType::PromQL;
@@ -10417,7 +10702,7 @@ mod rule_notification_tests {
         let error = prepare_alert("org", "foo", "ordinary-promql", &mut alert, true, false)
             .await
             .unwrap_err();
-        assert!(matches!(error, AlertError::PromqlMissingQuery));
+        assert!(matches!(error, AlertError::PromqlMissingCondition));
     }
 
     async fn notification_url_for_traces_alert(query_type: QueryType, sql: Option<&str>) -> String {

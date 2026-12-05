@@ -21,6 +21,15 @@ describe("toast()", () => {
     expect(toastRecords[0].count).toBe(2);
   });
 
+  it("keeps same-message toasts with different titles apart, each with its own action", () => {
+    const first = { label: "Switch", handler: vi.fn() };
+    const second = { label: "Switch", handler: vi.fn() };
+    toast({ variant: "success", title: "Acme", message: "Created", action: first });
+    toast({ variant: "success", title: "Billing", message: "Created", action: second });
+    expect(toastRecords).toHaveLength(2);
+    expect(toastRecords.map((r) => r.action)).toEqual([first, second]);
+  });
+
   it("adds a record to toastRecords", () => {
     toast({ variant: "success", message: "Saved!" });
     expect(toastRecords).toHaveLength(1);
@@ -109,6 +118,16 @@ describe("toast()", () => {
     const ids = toastRecords.map((r) => r.id);
     const unique = new Set(ids);
     expect(unique.size).toBe(3);
+  });
+
+  it("keeps mask and live on the record only when given", () => {
+    toast({ message: "Answer ready", mask: true, live: "off" });
+    toast({ message: "Saved" });
+    const [masked, plain] = toastRecords.slice(-2);
+    expect(masked.mask).toBe(true);
+    expect(masked.live).toBe("off");
+    expect("mask" in plain).toBe(false);
+    expect("live" in plain).toBe(false);
   });
 });
 

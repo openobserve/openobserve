@@ -22,6 +22,12 @@ use {
 };
 
 pub mod agent_signals;
+pub mod ai_factory;
+pub mod ai_memory;
+#[cfg(feature = "enterprise")]
+pub mod ai_memory_replication;
+#[cfg(feature = "enterprise")]
+pub mod ai_toolsets;
 pub mod alerts;
 pub mod authz;
 pub mod backfill;
@@ -39,6 +45,7 @@ pub mod keys;
 pub mod kv;
 #[cfg(feature = "enterprise")]
 pub mod license;
+pub mod mcp_policy;
 pub mod metas;
 pub mod metrics;
 pub mod model_pricing;
@@ -52,7 +59,7 @@ pub mod organization;
 pub mod password_policy;
 pub mod pipeline_errors;
 pub mod prompt_settings;
-#[cfg(feature = "vectorscan")]
+#[cfg(feature = "enterprise")]
 pub mod re_pattern;
 pub mod saved_view;
 pub mod scheduler;
@@ -68,6 +75,13 @@ pub mod service_versions;
 pub mod session;
 pub mod short_url;
 pub mod sourcemaps;
+pub mod sso_binding;
+pub mod sso_invite_proof;
+pub mod sso_link;
+pub mod sso_lock;
+pub mod sso_outbox;
+pub mod sso_refused;
+pub mod sso_resync;
 pub mod system_settings;
 pub mod teardown;
 pub mod user;

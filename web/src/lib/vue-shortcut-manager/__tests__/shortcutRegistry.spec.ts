@@ -1,10 +1,29 @@
-import { describe, it, expect } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { computed, onScopeDispose } from "vue";
+
+import i18n from "@/locales";
+import store from "@/test/unit/helpers/store";
+
+import ShortcutCheatsheet from "../ShortcutCheatsheet.vue";
+import { ShortcutManager } from "../manager";
 import {
   getShortcutDef,
+  getShortcutDisplay,
   SHORTCUT_MODULES,
   SHORTCUT_REGISTRY,
   type ShortcutCapabilities,
 } from "../shortcutRegistry";
+import enUS from "@/locales/languages/en-US.json";
+
+const { capabilityDisposed } = vi.hoisted(() => ({ capabilityDisposed: vi.fn() }));
+
+vi.mock("@/composables/assistant", () => ({
+  useAssistantCapability: () => {
+    onScopeDispose(capabilityDisposed);
+    return { assistantCanChat: computed(() => true) };
+  },
+}));
 
 const OSS: ShortcutCapabilities = {
   isEnterprise: false,
@@ -16,6 +35,8 @@ const OSS: ShortcutCapabilities = {
   rbacEnabled: false,
   aiEnabled: false,
   downtimesEnabled: false,
+  cipherKeysEnabled: false,
+  assistantCanChat: false,
 };
 const ENTERPRISE: ShortcutCapabilities = {
   isEnterprise: true,
@@ -27,6 +48,8 @@ const ENTERPRISE: ShortcutCapabilities = {
   rbacEnabled: true,
   aiEnabled: true,
   downtimesEnabled: true,
+  cipherKeysEnabled: true,
+  assistantCanChat: true,
 };
 const CLOUD: ShortcutCapabilities = {
   isEnterprise: false,
@@ -38,6 +61,8 @@ const CLOUD: ShortcutCapabilities = {
   rbacEnabled: true,
   aiEnabled: true,
   downtimesEnabled: true,
+  cipherKeysEnabled: true,
+  assistantCanChat: true,
 };
 
 /** Mirrors ShortcutCheatsheet: a page shows unless its gate rejects the caps. */
@@ -80,6 +105,7 @@ const GATED_IN_OSS = [
   "shortcuts.pages.llmProviders",
   "shortcuts.pages.aiToolsets",
   "shortcuts.pages.orgManagement",
+  "shortcuts.pages.userManagement",
   "shortcuts.pages.actions",
   "shortcuts.pages.evalTemplates",
   "shortcuts.pages.scorers",
@@ -149,12 +175,17 @@ describe("shortcut cheatsheet OSS gating", () => {
     // Cloud-only pages stay hidden on a pure enterprise build.
     expect(pages.has("shortcuts.pages.iamInvitations")).toBe(false);
     expect(pages.has("shortcuts.pages.orgManagement")).toBe(false);
+    expect(pages.has("shortcuts.pages.userManagement")).toBe(false);
   });
 
   it("shows cloud-only pages on cloud and hides the enterprise-only ones", () => {
     const pages = visiblePages(CLOUD);
     expect(pages.has("shortcuts.pages.iamInvitations")).toBe(true);
     expect(pages.has("shortcuts.pages.orgManagement")).toBe(true);
+    expect(pages.has("shortcuts.pages.userManagement")).toBe(true);
+    expect(visiblePages({ ...CLOUD, isMetaOrg: false }).has("shortcuts.pages.userManagement")).toBe(
+      false,
+    );
     // Enterprise-only pages (incl. _meta-org cluster pages) stay hidden on cloud.
     for (const p of [
       "shortcuts.pages.regexPatterns",
@@ -202,6 +233,14 @@ describe("shortcut cheatsheet OSS gating", () => {
     expect(visiblePages(ENTERPRISE).has("shortcuts.pages.downtimes")).toBe(true);
   });
 
+  it("hides Cipher Keys on enterprise while cipher_keys_enabled is off, and on cloud always", () => {
+    expect(
+      visiblePages({ ...ENTERPRISE, cipherKeysEnabled: false }).has("shortcuts.pages.cipherKeys"),
+    ).toBe(false);
+    expect(visiblePages(ENTERPRISE).has("shortcuts.pages.cipherKeys")).toBe(true);
+    expect(visiblePages(CLOUD).has("shortcuts.pages.cipherKeys")).toBe(false);
+  });
+
   it("gates IAM Roles/Groups behind rbac_enabled on enterprise/cloud", () => {
     const entNoRbac: ShortcutCapabilities = { ...ENTERPRISE, rbacEnabled: false };
     const pages = visiblePages(entNoRbac);
@@ -215,24 +254,6 @@ describe("shortcut cheatsheet OSS gating", () => {
     expect(entNonMeta.has("shortcuts.pages.runningQueries")).toBe(false);
     const cloudNonMeta = visiblePages({ ...CLOUD, isMetaOrg: false });
     expect(cloudNonMeta.has("shortcuts.pages.orgManagement")).toBe(false);
-  });
-});
-
-describe("aiChatToggle entry visibility", () => {
-  it("is hidden on OSS (the shortcut is never registered there)", () => {
-    expect(entryVisible("aiChatToggle", OSS)).toBe(false);
-  });
-
-  it("is hidden on cloud — the AI chat shortcut is enterprise-only", () => {
-    expect(entryVisible("aiChatToggle", CLOUD)).toBe(false);
-  });
-
-  it("is hidden on enterprise when ai_enabled is off (the handler no-ops)", () => {
-    expect(entryVisible("aiChatToggle", { ...ENTERPRISE, aiEnabled: false })).toBe(false);
-  });
-
-  it("is shown only on enterprise with ai_enabled on", () => {
-    expect(entryVisible("aiChatToggle", ENTERPRISE)).toBe(true);
   });
 });
 
@@ -256,6 +277,54 @@ describe("synthetics journey search shortcut", () => {
   });
 });
 
+describe("openOrgSwitcher (g o)", () => {
+  const globalGroup = () => SHORTCUT_REGISTRY.find((g) => g.pageKey === "shortcuts.pages.global");
+
+  it("E1 is a global g o entry listed in the cheatsheet on every edition", () => {
+    expect(getShortcutDef("openOrgSwitcher")).toMatchObject({
+      key: "g o",
+      descriptionKey: "shortcuts.actions.openOrgSwitcher",
+    });
+    expect(globalGroup()?.scope).toBeUndefined();
+    expect(globalGroup()?.shortcuts.map((e) => e.id)).toContain("openOrgSwitcher");
+    for (const caps of [OSS, ENTERPRISE, CLOUD]) {
+      expect(entryVisible("openOrgSwitcher", caps)).toBe(true);
+      expect(visiblePages(caps).has("shortcuts.pages.global")).toBe(true);
+    }
+  });
+
+  it("E1 conflicts with no other binding and no single g or o key", () => {
+    const keys = SHORTCUT_REGISTRY.flatMap((g) =>
+      g.shortcuts.flatMap((e) => [e.key, e.keyForMac, e.keyForWindows, ...(e.keys ?? [])]),
+    ).filter(Boolean);
+    expect(keys.filter((k) => k === "g o")).toHaveLength(1);
+    expect(keys.filter((k) => k === "g" || k?.startsWith("g "))).toEqual(["g o"]);
+  });
+
+  it("E2 fires on g then o outside a text field and never inside one", () => {
+    const def = getShortcutDef("openOrgSwitcher")!;
+    const manager = new ShortcutManager();
+    const handler = vi.fn();
+    manager.register({ key: def.key!, handler, allowInInput: def.allowInInput });
+    const press = (key: string, target: EventTarget) => {
+      const e = new KeyboardEvent("keydown", { key, bubbles: true });
+      Object.defineProperty(e, "target", { value: target });
+      manager.handleKeyDown(e);
+    };
+
+    const field = document.createElement("input");
+    document.body.appendChild(field);
+    press("g", field);
+    press("o", field);
+    expect(handler).not.toHaveBeenCalled();
+
+    press("g", document.body);
+    press("o", document.body);
+    expect(handler).toHaveBeenCalledOnce();
+    field.remove();
+  });
+});
+
 describe("row navigation entries (item 4a)", () => {
   const entry = (id: string) =>
     SHORTCUT_REGISTRY.flatMap((g) => g.shortcuts).find((e) => e.id === id);
@@ -265,6 +334,19 @@ describe("row navigation entries (item 4a)", () => {
   it("keeps every id unique across the registry", () => {
     const ids = SHORTCUT_REGISTRY.flatMap((g) => g.shortcuts.map((e) => e.id));
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("binds a plain t to open the time range, once and in the Global group", () => {
+    expect(getShortcutDef("timeRangeOpen")).toMatchObject({
+      key: "t",
+      descriptionKey: "shortcuts.actions.timeRangeOpen",
+    });
+    expect(groupOf("timeRangeOpen")?.pageKey).toBe("shortcuts.pages.global");
+    expect(groupOf("timeRangeOpen")?.scope).toBeUndefined();
+    const plainT = SHORTCUT_REGISTRY.flatMap((g) => g.shortcuts).filter((e) =>
+      [e.key, ...(e.keys ?? []), e.keyForMac, e.keyForWindows].includes("t"),
+    );
+    expect(plainT.map((e) => e.id)).toEqual(["timeRangeOpen"]);
   });
 
   it("binds J/K in the logs and traces scopes", () => {
@@ -292,5 +374,117 @@ describe("row navigation entries (item 4a)", () => {
     expect(getShortcutDef("tracePrevSpan")?.descriptionKey).toBe(
       "shortcuts.actions.tracePrevVisibleSpan",
     );
+  });
+});
+
+describe("assistant entries", () => {
+  it("shows the rows only while the assistant can chat, and never assistantClose", () => {
+    expect(entryVisible("assistantOpen", ENTERPRISE)).toBe(true);
+    expect(entryVisible("assistantOpen", { ...ENTERPRISE, assistantCanChat: false })).toBe(false);
+    expect(entryVisible("assistantOpen", { ...ENTERPRISE, aiEnabled: false })).toBe(false);
+    expect(entryVisible("assistantClose", ENTERPRISE)).toBe(false);
+    expect(visibleModuleTitles(ENTERPRISE)).toContain("shortcuts.modules.assistant");
+  });
+
+  it("binds the chords of 10 §6.1 with their scopes and input flags", () => {
+    expect(getShortcutDef("assistantOpen")).toMatchObject({
+      keyForWindows: "ctrl+i",
+      keyForMac: "meta+i",
+      skipInInput: false,
+      scope: undefined,
+    });
+    expect(getShortcutDef("assistantClose")).toMatchObject({
+      key: "escape",
+      scope: "assistant",
+      allowInInput: true,
+    });
+    expect(getShortcutDef("assistantHistory")).toMatchObject({
+      keyForWindows: "ctrl+shift+k",
+      keyForMac: "meta+shift+k",
+      scope: undefined,
+      allowInInput: true,
+    });
+    expect(getShortcutDef("assistantNewChat")).toMatchObject({
+      keyForWindows: "ctrl+shift+o",
+      keyForMac: "meta+shift+o",
+      scope: undefined,
+      allowInInput: true,
+    });
+    expect(getShortcutDef("assistantHelper")).toBeUndefined();
+    expect(getShortcutDef("assistantGoToAnswer")).toMatchObject({
+      keyForWindows: "ctrl+up",
+      keyForMac: "meta+up",
+      scope: "assistantComposer",
+    });
+    expect(getShortcutDef("editorTabFocusMode")).toMatchObject({
+      keyForWindows: "ctrl+m",
+      keyForMac: "ctrl+shift+m",
+      scope: "editor",
+    });
+    for (const id of [
+      "assistantComposerSend",
+      "assistantComposerNewline",
+      "assistantComposerNewlineMod",
+      "assistantComposerRecall",
+      "assistantComposerDictate",
+    ])
+      expect(getShortcutDef(id), id).toBeUndefined();
+  });
+});
+
+describe("getShortcutDisplay (K1)", () => {
+  it("shows the Mac binding of a pair that is not the plain Ctrl→⌘ swap", () => {
+    expect(getShortcutDisplay("editorTabFocusMode", true)).toBe("control+shift+m");
+    expect(getShortcutDisplay("editorTabFocusMode", false)).toBe("ctrl+m");
+  });
+
+  it("keeps the shared form when the Mac binding only swaps Ctrl for ⌘, in any order", () => {
+    expect(getShortcutDisplay("assistantOpen", true)).toBe("ctrl+i");
+    const redo = SHORTCUT_REGISTRY.flatMap((g) => g.shortcuts).find(
+      (e) => e.keyForWindows === "ctrl+shift+z" && e.keyForMac === "shift+meta+z",
+    );
+    expect(getShortcutDisplay(redo!.id, true)).toBe("ctrl+shift+z");
+  });
+});
+
+describe("cheatsheet with the assistant", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("names the product through {product} and stops its capability reader on unmount", async () => {
+    store.state.zoConfig = { ...store.state.zoConfig, ai_enabled: true };
+    const wrapper = mount(ShortcutCheatsheet, {
+      props: { open: true },
+      attachTo: document.body,
+      global: { plugins: [store, i18n] },
+    });
+    await flushPromises();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(`Open ${enUS.brand.autobot}`),
+    );
+    expect(document.body.textContent).toContain(`${enUS.brand.autobot} composer`);
+    expect(document.body.textContent).not.toContain("{product}");
+    expect(capabilityDisposed).not.toHaveBeenCalled();
+    wrapper.unmount();
+    expect(capabilityDisposed).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the Threads bar chord as modifiers plus a period, not a sequence", async () => {
+    store.state.zoConfig = { ...store.state.zoConfig, ai_enabled: true };
+    const wrapper = mount(ShortcutCheatsheet, {
+      props: { open: true },
+      attachTo: document.body,
+      global: { plugins: [store, i18n] },
+    });
+    await flushPromises();
+    const row = () =>
+      document.querySelector('[data-test="shortcut-cheatsheet-row-threadsBarOpen"]');
+    await vi.waitFor(() => expect(row()).not.toBeNull());
+    const keys = [...row()!.querySelectorAll("kbd")].map((k) => k.textContent?.trim());
+    expect(keys.at(-1)).toBe(".");
+    expect(keys).toHaveLength(3);
+    expect(row()!.textContent).not.toContain("then");
+    wrapper.unmount();
   });
 });

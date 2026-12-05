@@ -33,13 +33,6 @@ cloud = [
     "openobserve-synthetics/cloud",
     "stream/cloud",
 ]
-vectorscan = [
-    "enrichment-data/vectorscan",
-    "openobserve-core/vectorscan",
-    "promql-service/vectorscan",
-    "search_service/vectorscan",
-    "stream/vectorscan",
-]
 cpu-profiling = ["openobserve-core/cpu-profiling"]
 profiling = ["cpu-profiling", "openobserve-core/profiling"]
 
@@ -57,6 +50,7 @@ schema.workspace = true
 compaction.workspace = true
 stream.workspace = true
 enrichment-data.workspace = true
+promql.workspace = true
 promql-service.workspace = true
 search.workspace = true
 search_service.workspace = true
@@ -91,4 +85,5 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tonic.workspace = true
+urlencoding.workspace = true
 wal.workspace = true

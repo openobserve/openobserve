@@ -77,10 +77,6 @@ impl OptimizerRule for RewriteHistogram {
         Some(ApplyOrder::BottomUp)
     }
 
-    fn supports_rewrite(&self) -> bool {
-        true
-    }
-
     fn rewrite(
         &self,
         plan: LogicalPlan,
@@ -193,7 +189,14 @@ impl TreeNodeRewriter for HistogramToDatebin {
                             Expr::Literal(ScalarValue::from(interval), None),
                             DataType::Interval(IntervalUnit::MonthDayNano),
                         )
-                    } else if let Expr::Literal(ScalarValue::Utf8(_), _) = &args[1] {
+                    } else if let Expr::Literal(
+                        ScalarValue::Utf8(_)
+                        | ScalarValue::IntervalMonthDayNano(_)
+                        | ScalarValue::IntervalDayTime(_)
+                        | ScalarValue::IntervalYearMonth(_),
+                        _,
+                    ) = &args[1]
+                    {
                         // args.len() == 2 or 3; the interval is always the 2nd argument
                         cast(
                             args[1].clone(),
@@ -278,12 +281,14 @@ mod tests {
     use arrow_schema::DataType;
     use datafusion::{
         arrow::{
+            array::TimestampMicrosecondArray,
             datatypes::{Field, Schema},
             record_batch::RecordBatch,
         },
         assert_batches_eq,
+        config::ConfigOptions,
         datasource::MemTable,
-        optimizer::OptimizerRule,
+        optimizer::{OptimizerRule, optimizer::ApplyOrder},
         prelude::SessionContext,
     };
 
@@ -408,7 +413,6 @@ mod tests {
     /// Run a single-row, single-column histogram query and return the bucket value
     /// in microseconds.
     async fn run_histogram_micros(ctx: &SessionContext, sql: &str) -> i64 {
-        use datafusion::arrow::array::TimestampMicrosecondArray;
         let data = ctx.sql(sql).await.unwrap().collect().await.unwrap();
         data[0]
             .column(0)
@@ -618,20 +622,28 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn test_rewrite_histogram_interval_literal() {
+        let ctx = histogram_test_ctx(TS_2024_01_01T18 + 90 * 1_000_000, None);
+        let expected = TS_2024_01_01T18 + 60 * 1_000_000;
+        for sql in [
+            "select histogram(_timestamp, '1 minute') from t",
+            "select histogram(_timestamp, interval '1 minute') from t",
+            "select histogram(_timestamp, INTERVAL '1' MINUTE) from t",
+        ] {
+            assert_eq!(run_histogram_micros(&ctx, sql).await, expected, "{sql}");
+        }
+    }
+
     #[test]
     fn test_rewrite_histogram_new_stores_fields() {
-        use datafusion::optimizer::OptimizerRule;
         let rule = RewriteHistogram::new(100, 200, 50, None);
         assert_eq!(rule.name(), "rewrite_histogram");
-        assert_eq!(
-            rule.apply_order(),
-            Some(datafusion::optimizer::optimizer::ApplyOrder::BottomUp)
-        );
+        assert_eq!(rule.apply_order(), Some(ApplyOrder::BottomUp));
     }
 
     #[test]
     fn test_histogram_to_datebin_new_stores_fields() {
-        use datafusion::config::ConfigOptions;
         let options = Arc::new(ConfigOptions::default());
         let rewriter = super::HistogramToDatebin::new(0, 1000, 60, None, options);
         let _ = rewriter;

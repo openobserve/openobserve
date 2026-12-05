@@ -63,6 +63,9 @@ export const useSearchResponseHandler = () => {
     histogramResults,
   } = searchState();
 
+  // Streaming aggs empty the buckets every partition; the zero-fill must still run once per run.
+  let zeroFilledTraceId: string | undefined;
+
   const {
     updateFieldValues,
     extractFields,
@@ -361,7 +364,8 @@ export const useSearchResponseHandler = () => {
     if (
       range &&
       searchObj.data.queryResults.aggs.length == 0 &&
-      response.content.results.hits.length > 0
+      response.content.results.hits.length > 0 &&
+      payload.traceId !== zeroFilledTraceId
     ) {
       let date = new Date();
       const startDateTime = range.start_time / 1000;
@@ -407,6 +411,7 @@ export const useSearchResponseHandler = () => {
           zo_sql_num: 0,
         });
       }
+      zeroFilledTraceId = payload.traceId;
     }
 
     if (searchObj.data.queryResults.order_by?.toLowerCase() === "desc") {
@@ -438,6 +443,10 @@ export const useSearchResponseHandler = () => {
     response: WebSocketSearchResponse,
   ) => {
     searchObjDebug["histogramProcessingStartTime"] = performance.now();
+
+    // Under streaming_aggs each partition carries every bucket merged so far, and its hits
+    // may come in several chunks after this metadata, so drop the held buckets here.
+    if (response.content?.streaming_aggs) searchObj.data.queryResults.aggs = [];
 
     searchObj.data.queryResults.scan_size += response.content.results.scan_size;
     searchObj.data.queryResults.took += response.content.results.took;
@@ -473,10 +482,22 @@ export const useSearchResponseHandler = () => {
       regeratePaginationFlag = true;
     }
 
-    if (response.content?.streaming_aggs || searchObj.data.queryResults.streaming_aggs) {
-      searchObj.data.queryResults.aggs = response.content.results.hits;
+    const isReplace =
+      response.content?.streaming_aggs || searchObj.data.queryResults.streaming_aggs;
+    const startsCount = isReplace || !searchObj.data.queryResults.aggs?.length;
+    const queryResults = searchObj.data.queryResults;
+    if (startsCount) queryResults.offsetLeft = Number(payload.meta?.rowOffset ?? 0);
+    const countHits = response.content.results.hits.map((hit: any) => {
+      if (hit.zo_sql_num == null || !(queryResults.offsetLeft > 0)) return hit;
+      const skipped = Math.min(queryResults.offsetLeft, hit.zo_sql_num);
+      queryResults.offsetLeft -= skipped;
+      return { ...hit, zo_sql_num: hit.zo_sql_num - skipped };
+    });
+
+    if (isReplace) {
+      searchObj.data.queryResults.aggs = countHits;
     } else {
-      searchObj.data.queryResults.aggs.push(...response.content.results.hits);
+      searchObj.data.queryResults.aggs.push(...countHits);
     }
 
     refreshPagination(regeratePaginationFlag);

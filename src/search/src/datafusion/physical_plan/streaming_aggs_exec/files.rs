@@ -237,7 +237,9 @@ pub fn get_record_batches(
         let mut options = RecordBatchOptions::new();
         options = options.with_row_count(Some(batch.num_rows()));
         let batch = RecordBatch::try_new_with_options(schema.clone(), new_columns, &options)
-            .expect("Failed to re-create the record batch");
+            .map_err(|e| {
+                std::io::Error::other(format!("cached file does not match the schema: {e}"))
+            })?;
 
         batches.push(batch);
     }
@@ -508,13 +510,19 @@ pub fn get_cache_file_path(file_path: &str, file_name: &str) -> String {
 pub fn get_aggregation_cache_key_from_request(
     req: &SearchPartitionRequest,
     histogram_interval: Option<i64>,
+    histogram_offset: i64,
     redaction_digest: Option<&str>,
 ) -> u64 {
-    // Keep UTC entries separate from caches written before timezone eligibility was enforced.
-    let mut hash_body = vec!["aggregation-v2".to_string(), req.sql.clone()];
+    // Bump whenever cached partial states can change shape, e.g. on a DataFusion upgrade:
+    // files are read back by column position and an older layout no longer lines up.
+    let mut hash_body = vec!["aggregation-v3".to_string(), req.sql.clone()];
     // `histogram(_timestamp)` buckets by the time range, so equal SQL can hold different buckets.
     if let Some(interval) = histogram_interval {
         hash_body.push(format!("histogram_interval={interval}"));
+    }
+    // A request timezone shifts buckets without changing the SQL; UTC keys predate the offset.
+    if histogram_offset != 0 {
+        hash_body.push(format!("histogram_offset={histogram_offset}"));
     }
     if let Some(vrl_function) = &req.query_fn {
         hash_body.push(vrl_function.to_string());
@@ -533,7 +541,11 @@ pub fn get_aggregation_cache_key_from_request(
 
 #[cfg(test)]
 mod tests {
-    use arrow::array::StringArray;
+    use arrow::{
+        array::{BinaryArray, Float64Array, Int32Array, ListArray, StringArray, StructArray},
+        buffer::OffsetBuffer,
+        datatypes::{Fields, Schema},
+    };
 
     use super::*;
 
@@ -545,10 +557,10 @@ mod tests {
             "end_time": 2,
         }))
         .unwrap();
-        let utc = get_aggregation_cache_key_from_request(&req, None, None);
+        let utc = get_aggregation_cache_key_from_request(&req, None, 0, None);
         assert_eq!(
             utc,
-            get_aggregation_cache_key_from_request(&req, None, None)
+            get_aggregation_cache_key_from_request(&req, None, 0, None)
         );
         assert_ne!(
             utc,
@@ -565,19 +577,45 @@ mod tests {
             "end_time": 2,
         }))
         .unwrap();
-        let minute = get_aggregation_cache_key_from_request(&req, Some(60), None);
+        let minute = get_aggregation_cache_key_from_request(&req, Some(60), 0, None);
         assert_eq!(
             minute,
-            get_aggregation_cache_key_from_request(&req, Some(60), None)
+            get_aggregation_cache_key_from_request(&req, Some(60), 0, None)
         );
         assert_ne!(
             minute,
-            get_aggregation_cache_key_from_request(&req, Some(30), None)
+            get_aggregation_cache_key_from_request(&req, Some(30), 0, None)
         );
         assert_ne!(
             minute,
-            get_aggregation_cache_key_from_request(&req, None, None)
+            get_aggregation_cache_key_from_request(&req, None, 0, None)
         );
+    }
+
+    #[test]
+    fn aggregation_cache_key_separates_histogram_offsets() {
+        let req: SearchPartitionRequest = serde_json::from_value(serde_json::json!({
+            "sql": "SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM t GROUP BY ts",
+            "start_time": 1,
+            "end_time": 2,
+        }))
+        .unwrap();
+        let key = |offset| get_aggregation_cache_key_from_request(&req, Some(86_400), offset, None);
+        let utc = key(0);
+        assert_eq!(
+            utc,
+            config::utils::hash::sum64(
+                &[
+                    "aggregation-v3",
+                    req.sql.as_str(),
+                    "histogram_interval=86400"
+                ]
+                .join(",")
+            ),
+            "UTC keys must not change"
+        );
+        assert_ne!(utc, key(-14_400_000_000));
+        assert_ne!(key(-14_400_000_000), key(-18_000_000_000));
     }
 
     #[test]
@@ -588,22 +626,17 @@ mod tests {
             "end_time": 2,
         }))
         .unwrap();
-        let plain = get_aggregation_cache_key_from_request(&req, None, None);
-        let first = get_aggregation_cache_key_from_request(&req, None, Some("sdr=a"));
+        let plain = get_aggregation_cache_key_from_request(&req, None, 0, None);
+        let first = get_aggregation_cache_key_from_request(&req, None, 0, Some("sdr=a"));
         assert_ne!(plain, first);
         assert_ne!(
             first,
-            get_aggregation_cache_key_from_request(&req, None, Some("sdr=b"))
+            get_aggregation_cache_key_from_request(&req, None, 0, Some("sdr=b"))
         );
     }
 
     #[test]
     fn test_get_record_batches_rejects_invalid_ipc() {
-        use arrow::{
-            array::{Array, BinaryArray},
-            datatypes::Schema,
-        };
-
         let schema = Arc::new(Schema::new(vec![Field::new("s", DataType::Utf8, true)]));
         let binary = BinaryArray::from_iter_values([b"ok".as_slice(), &[0xff, 0xfe, 0xfd]]);
         // SAFETY: deliberately invalid UTF-8 to exercise the reader's validation
@@ -628,9 +661,31 @@ mod tests {
     }
 
     #[test]
-    fn test_cast_array_recursive_string_types() {
-        use arrow::array::StringArray;
+    fn test_get_record_batches_rejects_older_state_layout() {
+        let old = Arc::new(Schema::new(vec![Field::new("p", DataType::Float64, true)]));
+        let batch = RecordBatch::try_new(
+            old.clone(),
+            vec![Arc::new(Float64Array::from(vec![Some(1.0)]))],
+        )
+        .unwrap();
+        let data = serialize_record_batches(old, vec![Arc::new(batch)]).unwrap();
+        let key = "aggregations/org_a/logs/older_layout/0_1.arrow";
+        let path = disk::get_file_path(key).unwrap();
+        std::fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
+        std::fs::write(&path, data).unwrap();
+        let new = Arc::new(Schema::new(vec![
+            Field::new("p", DataType::Float64, true),
+            Field::new("percentile", DataType::Float64, true),
+        ]));
 
+        let ret = get_record_batches("older_layout", key, new);
+
+        let _ = std::fs::remove_file(&path);
+        assert!(ret.is_err(), "a file with fewer state columns was accepted");
+    }
+
+    #[test]
+    fn test_cast_array_recursive_string_types() {
         // Test Utf8 to Utf8View
         let array: ArrayRef = Arc::new(StringArray::from(vec!["hello", "world"]));
         let result = cast_array_recursive(&array, &DataType::Utf8, &DataType::Utf8View);
@@ -651,8 +706,6 @@ mod tests {
 
     #[test]
     fn test_cast_array_recursive_identical_types() {
-        use arrow::array::Int32Array;
-
         // Test that identical types return None (no cast needed)
         let array: ArrayRef = Arc::new(Int32Array::from(vec![1, 2, 3]));
         let result = cast_array_recursive(&array, &DataType::Int32, &DataType::Int32);
@@ -666,11 +719,9 @@ mod tests {
 
     #[test]
     fn test_cast_array_recursive_list_with_string() {
-        use arrow::array::{ListArray, StringArray};
-
         // Create a List<Utf8> array
         let values = StringArray::from(vec!["a", "b", "c", "d"]);
-        let offsets = arrow::buffer::OffsetBuffer::new(vec![0, 2, 4].into());
+        let offsets = OffsetBuffer::new(vec![0, 2, 4].into());
         let field = Arc::new(Field::new("item", DataType::Utf8, true));
         let list_array = ListArray::new(field.clone(), offsets, Arc::new(values), None);
         let array: ArrayRef = Arc::new(list_array);
@@ -692,11 +743,9 @@ mod tests {
 
     #[test]
     fn test_cast_array_recursive_nested_list() {
-        use arrow::array::{ListArray, StringArray};
-
         // Create a List<List<Utf8>> structure
         let inner_values = StringArray::from(vec!["x", "y"]);
-        let inner_offsets = arrow::buffer::OffsetBuffer::new(vec![0, 1, 2].into());
+        let inner_offsets = OffsetBuffer::new(vec![0, 1, 2].into());
         let inner_field = Arc::new(Field::new("item", DataType::Utf8, true));
         let inner_list = ListArray::new(
             inner_field.clone(),
@@ -705,7 +754,7 @@ mod tests {
             None,
         );
 
-        let outer_offsets = arrow::buffer::OffsetBuffer::new(vec![0, 2].into());
+        let outer_offsets = OffsetBuffer::new(vec![0, 2].into());
         let outer_field = Arc::new(Field::new(
             "item",
             DataType::List(inner_field.clone()),
@@ -732,11 +781,6 @@ mod tests {
 
     #[test]
     fn test_cast_array_recursive_struct_with_string() {
-        use arrow::{
-            array::{Int32Array, StringArray, StructArray},
-            datatypes::Fields,
-        };
-
         // Create a Struct with (name: Utf8, age: Int32)
         let name_array = Arc::new(StringArray::from(vec!["Alice", "Bob"]));
         let age_array = Arc::new(Int32Array::from(vec![30, 25]));
@@ -800,8 +844,6 @@ mod tests {
 
     #[test]
     fn test_needs_recursive_cast_struct_types() {
-        use arrow::datatypes::Fields;
-
         // Struct with different field types
         let from_fields = Fields::from(vec![Field::new("name", DataType::Utf8, false)]);
         let to_fields = Fields::from(vec![Field::new("name", DataType::Utf8View, false)]);
@@ -817,8 +859,6 @@ mod tests {
 
     #[test]
     fn test_cast_array_recursive_incompatible_types() {
-        use arrow::array::{Int32Array, StringArray};
-
         // Test that incompatible types return None
         let array: ArrayRef = Arc::new(Int32Array::from(vec![1, 2, 3]));
         let result = cast_array_recursive(&array, &DataType::Int32, &DataType::Float64);

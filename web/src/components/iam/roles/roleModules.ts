@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { I18nKey } from "@/types/i18n";
 
@@ -25,6 +26,8 @@ export type ModuleGroupId =
   | "security"
   | "ai"
   | "fleet"
+  | "assistant"
+  | "llmObservability"
   | "access"
   | "platform"
   | "other";
@@ -51,6 +54,9 @@ export type RoleModule = {
   countedKeys: string[];
 };
 
+/** Client copy for a module until the server sends translated labels. */
+export type ModuleCopy = { labelKey: I18nKey; descKey: I18nKey };
+
 /** Rail key of the view that lists every module's own grant row; no resource key starts with `__`. */
 export const ALL_MODULES_KEY = "__all__";
 
@@ -73,6 +79,22 @@ export const GROUP_ORDER: ModuleGroupId[] = [
   "other",
 ];
 
+/** The assistant's own modules sit next to alerting; LLM observability stays with the data tools. */
+export const GROUP_ORDER_V2: ModuleGroupId[] = [
+  "data",
+  "dashboards",
+  "alerting",
+  "assistant",
+  "pipelines",
+  "monitoring",
+  "security",
+  "llmObservability",
+  "fleet",
+  "access",
+  "platform",
+  "other",
+];
+
 export const GROUP_LABEL_KEYS: Record<ModuleGroupId, I18nKey> = {
   data: "iam.editRole.moduleGroupData",
   dashboards: "iam.editRole.moduleGroupDashboards",
@@ -82,6 +104,8 @@ export const GROUP_LABEL_KEYS: Record<ModuleGroupId, I18nKey> = {
   security: "iam.editRole.moduleGroupSecurity",
   ai: "iam.editRole.moduleGroupAi",
   fleet: "iam.editRole.moduleGroupFleet",
+  assistant: "iam.modules.groups.assistant",
+  llmObservability: "iam.modules.groups.llmObservability",
   access: "iam.editRole.moduleGroupAccess",
   platform: "iam.editRole.moduleGroupPlatform",
   other: "iam.editRole.moduleGroupOther",
@@ -100,6 +124,7 @@ const GROUP_OF: Record<string, ModuleGroupId> = {
   savedviews: "data",
   logs_pattern: "data",
   logs_insights: "data",
+  logs_unredacted: "data",
   logs_cache: "data",
   re_patterns: "data",
   cipher_keys: "data",
@@ -118,6 +143,7 @@ const GROUP_OF: Record<string, ModuleGroupId> = {
   incident_integrations: "alerting",
   oncall: "alerting",
   oncall_response: "alerting",
+  autoresolve: "alerting",
   pipeline: "pipelines",
   function: "pipelines",
   workflow_folder: "pipelines",
@@ -146,6 +172,7 @@ const GROUP_OF: Record<string, ModuleGroupId> = {
   ai: "ai",
   ai_toolsets: "ai",
   ai_chat_share: "ai",
+  ai_memory: "ai",
   mcp: "ai",
   model_pricing: "ai",
   fleets: "fleet",
@@ -179,6 +206,7 @@ export const TASK_WORDS: Record<string, string[]> = {
   search_jobs: ["background search", "async query"],
   cipher_keys: ["encryption", "decrypt", "secret"],
   re_patterns: ["regex", "redact", "mask", "pii"],
+  logs_unredacted: ["unredacted", "raw", "redact", "pii"],
   service_streams: ["service", "correlation"],
   search_inspector: ["query profile", "slow query"],
   dfolder: ["dashboard", "panel", "chart", "graph", "visualization"],
@@ -198,6 +226,7 @@ export const TASK_WORDS: Record<string, string[]> = {
   incidents: ["incident", "outage"],
   oncall: ["rotation", "schedule", "pager"],
   oncall_response: ["acknowledge", "escalation"],
+  autoresolve: ["automation", "remediation", "runbook", "approval"],
   downtime_folder: ["downtime", "mute", "silence", "maintenance"],
   function: ["vrl", "transform", "parse"],
   pipeline: ["pipeline", "ingest", "route", "transform"],
@@ -210,7 +239,7 @@ export const TASK_WORDS: Record<string, string[]> = {
   status_page: ["status page", "uptime"],
   synthetic_environment: ["environment", "location"],
   ai: ["assistant", "chat", "llm"],
-  ai_toolsets: ["tools", "toolset"],
+  ai_toolsets: ["tools", "toolset", "connection", "mcp", "approve"],
   mcp: ["model context protocol"],
   model_pricing: ["cost", "price", "token cost"],
   provider: ["openai", "anthropic", "provider", "model"],
@@ -266,6 +295,7 @@ const ICON_OF: Record<string, IconName> = {
   savedviews: "bookmark",
   logs_pattern: "pattern",
   logs_insights: "insights",
+  logs_unredacted: "visibility",
   logs_cache: "cached",
   re_patterns: "code",
   cipher_keys: "lock",
@@ -281,6 +311,7 @@ const ICON_OF: Record<string, IconName> = {
   incident_integrations: "webhook",
   oncall: "person-pin-circle",
   oncall_response: "forum",
+  autoresolve: "bolt",
   pipeline: "lan",
   function: "function",
   workflow_folder: "schema",
@@ -302,7 +333,7 @@ const ICON_OF: Record<string, IconName> = {
   annotation_queue: "inbox",
   dataset: "table-chart",
   experiment: "science",
-  playground: "psychology",
+  playground: "precision-manufacturing",
   pfolder: "folder",
   fleets: "workspaces",
   fleet_configs: "tune",
@@ -329,6 +360,41 @@ const ICON_OF: Record<string, IconName> = {
   remote_task: "cloud",
 };
 
+const ASSISTANT_KEYS: ReadonlySet<string> = new Set([
+  "ai",
+  "ai_chat_share",
+  "ai_memory",
+  "ai_toolsets",
+  "mcp",
+]);
+
+// The assistant group uses its own glyphs, none shared with LLM observability.
+const ASSISTANT_ICON_OF: Record<string, IconName> = {
+  ai: assistantGlyph.assistant,
+  ai_chat_share: "share",
+  ai_memory: "psychology",
+  ai_toolsets: "extension",
+  mcp: "link",
+};
+
+// A client catalogue until GET /resources returns its own `group` and `description`.
+export const MODULE_COPY: Record<string, ModuleCopy> = {
+  ai: { labelKey: "iam.modules.labels.ai", descKey: "iam.modules.descriptions.ai" },
+  ai_chat_share: {
+    labelKey: "iam.modules.labels.ai_chat_share",
+    descKey: "iam.modules.descriptions.ai_chat_share",
+  },
+  ai_toolsets: {
+    labelKey: "iam.modules.labels.ai_toolsets",
+    descKey: "iam.modules.descriptions.ai_toolsets",
+  },
+  mcp: { labelKey: "iam.modules.labels.mcp", descKey: "iam.modules.descriptions.mcp" },
+};
+
+export const GROUP_DESC_KEYS: Partial<Record<ModuleGroupId, I18nKey>> = {
+  llmObservability: "iam.modules.descriptions.llmObservability",
+};
+
 const FALLBACK_ICON: IconName = "category";
 
 export const moduleIcon = (key: string): IconName => ICON_OF[key] ?? FALLBACK_ICON;
@@ -342,18 +408,26 @@ export const buildRoleModules = (resources: CatalogResource[]): RoleModule[] => 
   const keys = new Set(visible.map((resource) => resource.key));
   const childrenOf = (key: string) =>
     visible.filter((child) => child.parent === key).map((child) => child.key);
+  const groupOf = (key: string): ModuleGroupId | undefined => {
+    const group = GROUP_OF[key];
+    if (group !== "ai") return group;
+    return ASSISTANT_KEYS.has(key) ? "assistant" : "llmObservability";
+  };
+  const iconOf = (key: string): IconName | undefined => ASSISTANT_ICON_OF[key] ?? ICON_OF[key];
+  const order = GROUP_ORDER_V2;
 
   const modules: RoleModule[] = visible
     // A child whose parent is listed is reached by opening that parent, like a folder.
     .filter((resource) => !(resource.parent && keys.has(resource.parent)))
     .map((resource) => ({
       key: resource.key,
-      group: moduleGroup(resource.key, resource.parent),
-      icon: ICON_OF[resource.key] || ICON_OF[resource.parent ?? ""] || FALLBACK_ICON,
+      // A child listed without its parent still belongs where that parent would have been; the API sends `parent: ""` at top level.
+      group: groupOf(resource.key) || groupOf(resource.parent ?? "") || "other",
+      icon: iconOf(resource.key) || iconOf(resource.parent ?? "") || FALLBACK_ICON,
       hasEntities: resource.has_entities !== false,
       scopeKeys: [resource.key],
       countedKeys: [resource.key, ...childrenOf(resource.key)],
     }));
 
-  return modules.sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group));
+  return modules.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
 };

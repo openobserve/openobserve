@@ -22,7 +22,7 @@ use super::*;
 
 /// Every route `search_routes_with` registers, as (method, template, handler).
 #[rustfmt::skip]
-const GATED: [(&str, &str, &str); 50] = [
+const GATED: [(&str, &str, &str); 61] = [
     ("POST", "/{org_id}/_search_multi", "search::multi_streams::search_multi"),
     ("POST", "/{org_id}/_search_multi_stream", "search::multi_streams::search_multi_stream"),
     ("POST", "/{org_id}/_search_partition_multi", "search::multi_streams::_search_partition_multi"),
@@ -50,6 +50,17 @@ const GATED: [(&str, &str, &str); 50] = [
     ("GET", "/{org_id}/db_monitoring/instances", "db_monitoring::handler::get_dbm_instances"),
     ("GET", "/{org_id}/db_monitoring/instance_metrics", "db_monitoring::handler::get_dbm_instance_metrics"),
     ("GET", "/{org_id}/db_monitoring/badges", "db_monitoring::handler::get_dbm_badges"),
+    ("GET", "/{org_id}/ai_factory/overview", "ai_factory::handler::get_overview"),
+    ("GET", "/{org_id}/ai_factory/attribution", "ai_factory::handler::get_attribution"),
+    ("GET", "/{org_id}/ai_factory/racks", "ai_factory::handler::get_racks"),
+    ("GET", "/{org_id}/ai_factory/racks/{rack}", "ai_factory::handler::get_rack"),
+    ("GET", "/{org_id}/ai_factory/hosts/{hostname}", "ai_factory::handler::get_host"),
+    ("GET", "/{org_id}/ai_factory/gpus/{uuid}", "ai_factory::handler::get_gpu"),
+    ("GET", "/{org_id}/ai_factory/workloads", "ai_factory::handler::get_workloads"),
+    ("GET", "/{org_id}/ai_factory/workloads/{workload_id}", "ai_factory::handler::get_workload"),
+    ("GET", "/{org_id}/ai_factory/tenants", "ai_factory::handler::get_tenants"),
+    ("GET", "/{org_id}/ai_factory/tenants/{tenant_id}", "ai_factory::handler::get_tenant"),
+    ("GET", "/{org_id}/ai_factory/incidents/{incident_id}/impact", "ai_factory::handler::get_incident_impact"),
     ("POST", "/{org_id}/service_versions/compare", "service_versions::compare"),
     ("POST", "/{org_id}/anomaly_detection/{config_id}/train", "anomaly_detection::train_model"),
     ("POST", "/{org_id}/anomaly_detection/{config_id}/detect", "anomaly_detection::detect_anomalies"),
@@ -76,9 +87,10 @@ const GATED: [(&str, &str, &str); 50] = [
 ];
 
 /// Modules whose every registered handler reads data through search.
-const FULLY_GATED_MODULES: [&str; 5] = [
+const FULLY_GATED_MODULES: [&str; 6] = [
     "search::multi_streams::",
     "db_monitoring::handler::",
+    "ai_factory::handler::",
     "patterns::",
     "discovery::",
     "traces::details::",
@@ -255,11 +267,10 @@ const OPERATIONAL_READS: [&str; 24] = [
 ];
 
 /// Background functions that run a search, each with the one `src/api` dir allowed to call it.
-const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 10] = [
+const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 9] = [
     ("evaluate_scheduled(", None),
     ("run_alert_count_query(", None),
     ("fetch_series(", None),
-    ("partitioned_search::", None),
     ("slo::job::", None),
     ("slo::reconcile::", None),
     ("search_slices_page(", None),
@@ -271,7 +282,7 @@ const BACKGROUND_SEARCH_FNS: [(&str, Option<&str>); 10] = [
     ),
 ];
 
-const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:(?:cache|search)::)?(?:search|search_request|search_multi|search_partition|search_partition_multi)\(|\bgrpc_search(?:_partition)?\(|process_search_stream_request(?:_multi)?\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_partition_mode\(";
+const SEARCH_ENTRY: &str = r"\b(?:\w+::)*(?:search|search_service|SearchService|core_promql|promql_service)::(?:(?:cache|search)::)?(?:search|search_request|search_multi|search_partition|search_partition_multi)\(|\bgrpc_search(?:_partition)?\(|process_search_stream_request(?:_multi)?\(|eval_jobs::search::execute|execute_training_query\(|\bsearch_partition_mode\(|\bpatterns::extract\(";
 
 /// A `use` that brings a search entry fn into scope, so calls name it bare.
 const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchService|promql_service::search)::(search|search_request|search_multi|search_partition|search_partition_multi)(?:\s+as\s+(\w+))?\b[^;]*;";
@@ -293,6 +304,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("api/management/src/request/security/investigate.rs", "run_sql", Caller::InHandler),
     ("api/management/src/request/security/sigma.rs", "search_rows", Caller::InHandler),
     ("api/management/src/request/security/sources.rs", "search_rows", Caller::InHandler),
+    ("api/management/src/request/service_streams/has_data.rs", "exists", Caller::InHandler),
     ("api/management/src/request/synthetics/last_check.rs", "latest_result_per_check", Caller::Exempt("last check on the synthetics list; its route stays open")),
     ("api/management/src/request/workflows/mod.rs", "get_workflow_history", Caller::Exempt("the org's own workflow run history; its route stays open")),
     ("api/pipelines/src/request/pipelines/history.rs", "get_pipeline_history", Caller::Exempt("the org's own pipeline run history; its route stays open")),
@@ -321,7 +333,8 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("api/search/src/traces/session.rs", "get_session_details", Caller::InHandler),
     ("api/search/src/traces/time_index/mod.rs", "search_index_window", Caller::InHandler),
     ("api/search/src/traces/user.rs", "get_latest_users", Caller::InHandler),
-    ("core/src/ai_chat.rs", "search_window", Caller::Operational),
+    ("core/src/ai_chat.rs", "search_rows", Caller::Operational),
+    ("core/src/ai_factory/mod.rs", "sql", Caller::Routed("ai_factory::handler::")),
     ("core/src/alerts/alert_calibration/mod.rs", "search", Caller::Background("calibration runs")),
     ("core/src/alerts/auto_investigate_decisions.rs", "query", Caller::Exempt("the org's own auto-investigate decision log from the meta org; its route stays open")),
     ("core/src/alerts/mod.rs", "evaluate_scheduled", Caller::Background("alert evaluation")),
@@ -332,8 +345,6 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("core/src/alerts/scheduler/query_optimization_recommendation.rs", "search", Caller::Background("query recommendation analysis")),
     ("core/src/anomaly_detection.rs", "execute_anomaly_query", Caller::Background("anomaly detection runs")),
     ("core/src/anomaly_detection/explore_state.rs", "search_hits", Caller::Exempt("the detector's own scored points for its explore state; its route stays open")),
-    ("core/src/anomaly_detection/partitioned_search.rs", "plan", Caller::Background("anomaly detection runs")),
-    ("core/src/anomaly_detection/partitioned_search.rs", "search", Caller::Background("anomaly detection runs")),
     ("core/src/autoobserve/ports.rs", "promql", Caller::Background("AutoObserve engine runs")),
     ("core/src/autoobserve/ports.rs", "search", Caller::Background("AutoObserve engine runs")),
     ("core/src/autoobserve/ports.rs", "search_streamed", Caller::Background("AutoObserve engine runs")),

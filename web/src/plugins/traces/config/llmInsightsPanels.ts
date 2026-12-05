@@ -104,7 +104,7 @@ export const ERROR_MESSAGE_SQL = "COALESCE(status_message, '')";
 // fields. DataFusion validates column references at parse time, so referencing
 // a legacy column that doesn't exist on a given stream's schema would fail
 // the entire query — staying on the standard fields keeps panels portable.
-const baseFilter = `gen_ai_operation_name IS NOT NULL`;
+export const LLM_SPAN_FILTER = `gen_ai_operation_name IS NOT NULL`;
 
 // Centralised column names so a future rename only touches this file.
 const COST_FIELD = `gen_ai_usage_cost`;
@@ -114,14 +114,9 @@ const TOTAL_TOKENS_FIELD = `gen_ai_usage_total_tokens`;
 const MODEL_FIELD = `gen_ai_response_model`;
 const OBSERVATION_TYPE_FIELD = `gen_ai_operation_name`;
 
-// Scope for every panel that groups by model. `baseFilter` alone admits ALL
-// gen_ai spans — including `execute_tool` children and evaluator spans, which
-// legitimately carry no model (the OTEL gen_ai conventions only put a model on
-// generation/embedding operations). Bucketing those under a synthetic
-// "unknown" model made them dominate the per-model panels: an agent emits one
-// generation span per turn but a tool span per tool call, so "unknown" read as
-// ~9x the real model and its token bar was always a flat zero.
-const modelScopedFilter = `${baseFilter} AND ${MODEL_FIELD} IS NOT NULL`;
+// Tool and evaluator spans carry no model; bucketing them as "unknown" swamped
+// the per-model panels, so model panels also require a model.
+const modelScopedFilter = `${LLM_SPAN_FILTER} AND ${MODEL_FIELD} IS NOT NULL`;
 
 // Operations that are LLM calls (mirrors GENERATION_GEN_AI_OPERATIONS in
 // src/config/src/meta/traces.rs). Agent/workflow spans repeat their children's
@@ -148,33 +143,20 @@ export function llmCallUsageSum(column: string): string {
 
 const AGENT_SPAN = `${OBSERVATION_TYPE_FIELD} = 'invoke_agent'`;
 
-/** Stored column holding a span's parent span id; a stream whose spans never had a parent lacks it. */
-export const PARENT_SPAN_FIELD = "reference_parent_span_id";
+/** Usage of every agent span; stands in when a trace's LLM calls report none. */
+export const agentUsageSum = (column: string) => `SUM(CASE WHEN ${AGENT_SPAN} THEN ${column} END)`;
 
-/** Joins each span to its `invoke_agent` parent; without the parent column every agent span is top-level. Mirrors `agent_parents_join` in session.rs. */
-export function agentParentsJoin(stream: string, hasParentSpan: boolean): string {
-  const agents = `SELECT DISTINCT trace_id AS agent_parent_trace, span_id AS agent_parent_span FROM ${quoteStream(stream)}`;
-  return hasParentSpan
-    ? ` LEFT JOIN (${agents} WHERE ${AGENT_SPAN}) AS agent_parents ` +
-        `ON trace_id = agent_parent_trace AND ${PARENT_SPAN_FIELD} = agent_parent_span`
-    : ` LEFT JOIN (${agents} WHERE false) AS agent_parents ON trace_id = agent_parent_trace`;
-}
-
-/** Nested agents are skipped because their parent's usage already includes theirs; needs `agentParentsJoin` in FROM. */
-export const topLevelAgentUsage = (column: string) =>
-  `SUM(CASE WHEN ${AGENT_SPAN} AND agent_parent_span IS NULL THEN ${column} END)`;
-
-/** Top-level agent usage when no LLM call in the trace carries any; per-model views show it as unattributed. */
+/** Agent usage when no LLM call in the trace carries any; per-model views show it as unattributed. */
 export const agentFallbackUsage = (column: string) =>
   `CASE WHEN COALESCE(${llmCallUsageSum(column)}, 0) = 0 ` +
-  `THEN COALESCE(${topLevelAgentUsage(column)}, 0) ELSE 0 END`;
+  `THEN COALESCE(${agentUsageSum(column)}, 0) ELSE 0 END`;
 
 /** Agent-only traces judged whole (not per bucket) so they never count twice; `first_ts` because `_timestamp` cannot be aliased. */
 function agentOnlyTracesSql(columns: Array<[string, string]>, havingColumn: string): string {
   const projected = columns.map(([col, alias]) => `${agentFallbackUsage(col)} as ${alias}`);
   return `
     SELECT trace_id, MIN(_timestamp) as first_ts, ${projected.join(", ")}
-    FROM {{stream}}{{agentParents}}
+    FROM {{stream}}
     WHERE trace_id IS NOT NULL{{scope}}
     GROUP BY trace_id
     HAVING ${agentFallbackUsage(havingColumn)} > 0`;
@@ -192,7 +174,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
     drill: {},
     alert: "failure_rate",
     query: {
-      // No baseFilter: failures land on deep child spans without gen_ai_operation_name.
+      // No LLM_SPAN_FILTER: failures land on deep child spans without gen_ai_operation_name.
       sql: `
         SELECT
           histogram(_timestamp, '{{interval}}') as ts,
@@ -257,7 +239,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
     layout: { colSpan: 1 },
     drill: { seriesSql: ERROR_MESSAGE_SQL, errored: true },
     query: {
-      // No baseFilter, for the same reason as traces-over-time.
+      // No LLM_SPAN_FILTER, for the same reason as traces-over-time.
       sql: `
         SELECT
           ${ERROR_MESSAGE_SQL} as message,
@@ -350,7 +332,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
             COALESCE(${llmCallUsageSum(INPUT_TOKENS_FIELD)}, 0) as input_tokens,
             COALESCE(${llmCallUsageSum(OUTPUT_TOKENS_FIELD)}, 0) as output_tokens
           FROM {{stream}}
-          WHERE ${baseFilter}{{scope}}
+          WHERE ${LLM_SPAN_FILTER}{{scope}}
           GROUP BY ts
           UNION ALL
           SELECT histogram(first_ts, '{{interval}}') as ts, input_tokens, output_tokens
@@ -387,8 +369,6 @@ export function renderPanelSql(
     agentFilter?: string;
     /** Translated name of the series for usage with no model ({{unattributed}}). */
     unattributedLabel?: string;
-    /** The stream stores span parents ({{agentParents}}); false or absent when it has none. */
-    hasParentSpan?: boolean;
   },
 ): string {
   const marked = sql.includes("{{scope}}");
@@ -402,8 +382,7 @@ export function renderPanelSql(
     .replace(
       /\{\{unattributed\}\}/g,
       () => `'${(ctx.unattributedLabel ?? "Unattributed").replace(/'/g, "''")}'`,
-    )
-    .replace(/\{\{agentParents\}\}/g, () => agentParentsJoin(ctx.stream, !!ctx.hasParentSpan));
+    );
 
   if (!ctx.agentFilter || marked) return compactSql(rendered);
 

@@ -26,6 +26,7 @@ use chrono::Utc;
 use config::{
     META_ORG_ID, TIMESTAMP_COL_NAME, get_config,
     meta::{
+        agent_format,
         search::{
             AgentSearchMode, Request, ResultSchemaResponse, SearchEventType,
             SearchHistoryHitResponse, SearchHistoryRequest, SearchPartitionRequest,
@@ -69,7 +70,6 @@ use crate::common::{
     },
 };
 
-pub mod agent_format;
 pub(crate) mod around;
 pub mod error_utils;
 pub mod multi_streams;
@@ -145,7 +145,9 @@ pub mod utils;
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
         ("x-o2-mcp" = json!({
-            "description": "Search data with SQL, you can use `match_all('foo')` to search with full text search, also you can use `str_match(field, 'bar')` to search in a specific field; start_time, end_time can't be zero, need to be a valid micro timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many you get. Tip: set agent_options.output_format='csv' to receive tabular hits as a compact csv block (~40% fewer tokens than json); 'md_table' for small result sets. Tip: set agent_options.mode='partition' when querying a large time range: the server scans time partitions one by one and stops early once enough rows are collected (less data scanned), and aggregation queries build up reusable cache partition by partition. Do NOT split the time range yourself and query partitions in a loop — one call does it server-side.",
+            "enabled": true,
+            "readOnlyHint": true,
+            "description": "Search data with SQL, you can use `match_all('foo')` to search with full text search, also you can use `str_match(field, 'bar')` to search in a specific field; start_time, end_time can't be zero, need to be a valid micro timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many you get. Tip: set agent_options.output_format='csv' to receive tabular hits as a compact csv block (~40% fewer tokens than json); 'md_table' for small result sets. Note: MCP defaults agent_options.mode to 'partition', so the server scans time partitions one by one, stops early once enough rows are collected, and accumulates reusable aggregation cache per partition — no need to set mode or split the time range into a loop.",
             "category": "search",
             "pinned": true
         }))
@@ -210,19 +212,6 @@ pub async fn search(
         return MetaHttpResponse::bad_request(e);
     }
 
-    // Sampling is not available for /_search endpoint
-    if req.query.sampling_config.is_some() || req.query.sampling_ratio.is_some() {
-        log::warn!(
-            "[trace_id {}] Sampling is not available for /_search endpoint. Ignoring sampling parameters.",
-            trace_id
-        );
-        req.query.sampling_config = None;
-        req.query.sampling_ratio = None;
-    }
-
-    if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql) {
-        req.query.sql = sql;
-    };
     req.clear_cache = get_clear_cache_from_request(&url_query);
     req.use_cache = get_use_cache_from_request(&url_query) && !req.clear_cache;
 
@@ -310,6 +299,13 @@ pub async fn search(
             &url_query,
         )
         .await
+    {
+        return res;
+    }
+
+    #[cfg(feature = "enterprise")]
+    if let Some(res) =
+        check_query_fn_permissions(&org_id, user_id, req.query.query_fn.as_deref().as_slice()).await
     {
         return res;
     }
@@ -487,7 +483,7 @@ pub async fn search(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Search logs around a timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many records you get around the key.", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Search logs around a timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many records you get around the key.", "category": "search"}))
     )
 )]
 pub async fn around_v1(
@@ -535,6 +531,16 @@ pub async fn around_v1(
         &user_email.user_id,
         &stream_type,
         StreamPermissionResourceType::Search,
+    )
+    .await
+    {
+        return res;
+    }
+    #[cfg(feature = "enterprise")]
+    if let Some(res) = check_query_fn_permissions(
+        &org_id,
+        &user_email.user_id,
+        url_query.get("query_fn").map(String::as_str).as_slice(),
     )
     .await
     {
@@ -676,6 +682,16 @@ pub async fn around_v2(
     {
         return res;
     }
+    #[cfg(feature = "enterprise")]
+    if let Some(res) = check_query_fn_permissions(
+        &org_id,
+        &user_email.user_id,
+        url_query.get("query_fn").map(String::as_str).as_slice(),
+    )
+    .await
+    {
+        return res;
+    }
 
     let ret = around::around(
         &trace_id,
@@ -741,7 +757,7 @@ pub async fn around_v2(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get distinct values for a field", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get distinct values for a field", "category": "search"}))
     )
 )]
 pub async fn values(
@@ -928,6 +944,7 @@ pub async fn build_search_request_per_field(
         clear_cache: req.clear_cache,
         local_mode: None,
         agent_options: None,
+        raw_streams: None,
     };
 
     let size = req.query.size;
@@ -967,6 +984,9 @@ async fn values_inner(
     trace_id: String,
     http_span: Span,
 ) -> Response {
+    if let Some(res) = protected_values_refusal(stream_name, &trace_id) {
+        return res;
+    }
     let start = std::time::Instant::now();
     let started_at = Utc::now().timestamp_micros();
 
@@ -998,9 +1018,6 @@ async fn values_inner(
             Err(e) => return MetaHttpResponse::bad_request(e),
         },
     };
-    if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&query_sql) {
-        query_sql = sql;
-    }
 
     let keyword = query.get("keyword").map_or("", |v| v.trim());
     let no_count = match query.get("no_count") {
@@ -1025,6 +1042,16 @@ async fn values_inner(
     // the caller's WHERE is embedded below, so cipher keys it names need the same check as _search
     #[cfg(feature = "enterprise")]
     if let Some(res) = check_cipher_key_permissions(org_id, user_id, &query_sql).await {
+        return res;
+    }
+    #[cfg(feature = "enterprise")]
+    if let Some(res) = check_query_fn_permissions(
+        org_id,
+        user_id,
+        query.get("query_fn").map(String::as_str).as_slice(),
+    )
+    .await
+    {
         return res;
     }
 
@@ -1112,6 +1139,7 @@ async fn values_inner(
         clear_cache: get_clear_cache_from_request(query),
         local_mode: None,
         agent_options: None,
+        raw_streams: None,
     };
 
     req.use_cache = get_use_cache_from_request(query);
@@ -1141,11 +1169,6 @@ async fn values_inner(
         };
         let mut req = req.clone();
         req.query.sql = sql;
-        if let Ok(sql) =
-            config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql)
-        {
-            req.query.sql = sql;
-        }
 
         let search_res = SearchService::cache::search(
             &trace_id,
@@ -1215,19 +1238,21 @@ async fn values_inner(
                 .unwrap_or(0.0)
                 .max(ret.peak_memory_usage.unwrap_or(0.0)),
         );
+        // fields run one after another, so their took details add up
+        resp.took_detail.add(&ret.took_detail);
         work_group_set.push(ret.work_group);
     }
     resp.total = fields.len();
     resp.hits = hit_values;
     resp.size = size;
-    resp.took = start.elapsed().as_millis() as usize;
+    resp.set_took(start.elapsed().as_millis() as usize);
 
     let time = start.elapsed().as_secs_f64();
     http_report_metrics(start, org_id, stream_type, "200", "_values/v1", "", "");
 
     let req_stats = RequestStats {
         records: resp.hits.len() as i64,
-        response_time: time,
+        response_time: time * 1000.0,
         size: resp.scan_size as f64,
         scan_files: if resp.scan_files > 0 {
             Some(resp.scan_files as i64)
@@ -1356,6 +1381,45 @@ pub(crate) async fn check_sql_stream_permissions(
     None
 }
 
+/// Every text a `query_fn` may run as: the value and each base64 layer under it, each once.
+#[cfg(feature = "enterprise")]
+pub(crate) fn query_fn_layers(query_fn: &str) -> Vec<String> {
+    // Handlers and the search service decode at most three times in a row; one more is margin.
+    const MAX_DECODES: usize = 4;
+    let mut layers = vec![query_fn.to_string()];
+    for _ in 0..MAX_DECODES {
+        let Some(last) = layers.last() else { break };
+        match base64::decode_url(last) {
+            Ok(decoded) if !layers.contains(&decoded) => layers.push(decoded),
+            _ => break,
+        }
+    }
+    layers
+}
+
+/// Refuses `query_fns` when any of their layers reads an enrichment table the caller may not read.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn check_query_fn_permissions(
+    org_id: &str,
+    user_id: &str,
+    query_fns: &[&str],
+) -> Option<Response> {
+    let mut sources = query_fns
+        .iter()
+        .flat_map(|f| query_fn_layers(f))
+        .collect::<Vec<_>>();
+    sources.sort_unstable();
+    sources.dedup();
+    for source in &sources {
+        if let Err(refused) =
+            openobserve_core::background_access::guard_vrl_function(org_id, user_id, source).await
+        {
+            return Some(refused);
+        }
+    }
+    None
+}
+
 /// `clear_cache` rewrites a result-cache entry every user shares, so it needs edit rights.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn can_clear_cache(
@@ -1404,6 +1468,16 @@ fn calibration_refusal(streams: &[(String, StreamType)], trace_id: &str) -> Opti
         }
         _ => None,
     }
+}
+
+/// Refused before the schema drops unknown fields, so the answer never tells which fields exist.
+fn protected_values_refusal(stream_name: &str, trace_id: &str) -> Option<Response> {
+    search::sql::protected_stream_refusal([stream_name], None).map(|code| {
+        map_error_to_http_response(
+            &infra::errors::Error::ErrorCode(code),
+            Some(trace_id.to_string()),
+        )
+    })
 }
 
 /// The digest refusal on its own, for builds and handlers without the stream-permission check.
@@ -1491,7 +1565,7 @@ pub(crate) async fn security_scope_admits(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get search partitions then you can call _search api by partitions to give the result looks faster", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get search partitions then you can call _search api by partitions to give the result looks faster", "category": "search"}))
     )
 )]
 pub async fn search_partition(
@@ -1540,10 +1614,6 @@ pub async fn search_partition(
         }
     }
 
-    if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&req.sql) {
-        req.sql = sql;
-    }
-
     if let Err(e) = req.decode() {
         return MetaHttpResponse::bad_request(e);
     }
@@ -1567,6 +1637,11 @@ pub async fn search_partition(
             &trace_id,
         )
         .await
+        {
+            return res;
+        }
+        if let Some(res) =
+            check_query_fn_permissions(&org_id, user_id, req.query_fn.as_deref().as_slice()).await
         {
             return res;
         }
@@ -1683,7 +1758,7 @@ pub async fn search_partition(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get search history", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get search history", "category": "search"}))
     )
 )]
 pub async fn search_history(
@@ -1782,7 +1857,7 @@ pub async fn search_history(
     let took_wait_in_queue = Some(search_res.took_detail.wait_in_queue);
     let req_stats = RequestStats {
         records: search_res.hits.len() as i64,
-        response_time: time_taken,
+        response_time: time_taken * 1000.0,
         size: search_res.scan_size as f64,
         request_body: Some(search_query_req.query.sql),
         user_email: user_id,
@@ -1894,10 +1969,6 @@ pub async fn result_schema(
         .and_then(|v| v.to_lowercase().parse::<bool>().ok())
         .unwrap_or_default();
 
-    if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql) {
-        req.query.sql = sql;
-    };
-
     // set search event type
     req.search_type = match get_client_search_type(req.search_type, &url_query) {
         Ok(v) => v,
@@ -1933,6 +2004,12 @@ pub async fn result_schema(
         "",
     )
     .await
+    {
+        return res;
+    }
+    #[cfg(feature = "enterprise")]
+    if let Some(res) =
+        check_query_fn_permissions(&org_id, user_id, req.query.query_fn.as_deref().as_slice()).await
     {
         return res;
     }
@@ -1978,6 +2055,8 @@ pub async fn result_schema(
                 .into_response();
         }
     };
+    // From the resolved SQL like the schema below, so the drilldown WHERE is the one that runs.
+    let where_info = extract_where(&sql.sql);
 
     let res_schema = match get_result_schema(sql, is_streaming, use_cache).await {
         Ok(v) => v,
@@ -2080,8 +2159,6 @@ pub async fn result_schema(
         None
     };
 
-    // Single parse → both the full WHERE and the per-stream (join) WHERE.
-    let where_info = extract_where(&req.query.sql);
     Json(ResultSchemaResponse {
         projections: res_schema.projections,
         group_by: res_schema.group_by.into_iter().collect(),
@@ -2145,6 +2222,34 @@ mod tests {
                 digest_query_refusal(sql, StreamType::Logs, "t").is_none(),
                 "{sql}"
             );
+        }
+    }
+
+    #[test]
+    fn values_refuse_a_protected_stream_whatever_fields_it_names() {
+        let refused = protected_values_refusal("_o2_ai_chat_events", "t").expect("refused");
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        let code = refused
+            .headers()
+            .get(crate::common::meta::http::ERROR_HEADER);
+        assert_eq!(code.unwrap().to_str().unwrap(), "20002");
+        assert!(protected_values_refusal("default", "t").is_none());
+        for (file, text, signature) in [
+            ("mod.rs", include_str!("mod.rs"), "async fn values_inner("),
+            (
+                "search_stream.rs",
+                include_str!("search_stream.rs"),
+                "pub async fn values_http2_stream(",
+            ),
+        ] {
+            let start = text.find(signature).expect(signature);
+            let body = &text[start..];
+            let refusal = body.find("protected_values_refusal(").expect(file);
+            let schema = body.find("infra::schema::get(").unwrap_or(usize::MAX);
+            let per_field = body
+                .find("build_search_request_per_field(")
+                .unwrap_or(usize::MAX);
+            assert!(refusal < schema.min(per_field), "{file}: {signature}");
         }
     }
 
@@ -2285,6 +2390,420 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[test]
+    fn query_fn_search_handlers_check_the_enrichment_tables_their_vrl_reads() {
+        let handlers = [
+            ("mod.rs", include_str!("mod.rs"), "pub async fn search("),
+            ("mod.rs", include_str!("mod.rs"), "pub async fn around_v1("),
+            ("mod.rs", include_str!("mod.rs"), "pub async fn around_v2("),
+            ("mod.rs", include_str!("mod.rs"), "async fn values_inner("),
+            (
+                "mod.rs",
+                include_str!("mod.rs"),
+                "pub async fn search_partition(",
+            ),
+            (
+                "mod.rs",
+                include_str!("mod.rs"),
+                "pub async fn result_schema(",
+            ),
+            (
+                "search_stream.rs",
+                include_str!("search_stream.rs"),
+                "pub async fn search_http2_stream(",
+            ),
+            (
+                "search_stream.rs",
+                include_str!("search_stream.rs"),
+                "pub async fn values_http2_stream(",
+            ),
+            (
+                "search_job.rs",
+                include_str!("search_job.rs"),
+                "pub async fn submit_job(",
+            ),
+            (
+                "search_job.rs",
+                include_str!("search_job.rs"),
+                "async fn check_permissions(",
+            ),
+            (
+                "patterns.rs",
+                include_str!("patterns.rs"),
+                "pub async fn extract_patterns(",
+            ),
+            (
+                "multi_streams.rs",
+                include_str!("multi_streams.rs"),
+                "pub async fn search_multi(",
+            ),
+            (
+                "multi_streams.rs",
+                include_str!("multi_streams.rs"),
+                "pub async fn _search_partition_multi(",
+            ),
+            (
+                "multi_streams.rs",
+                include_str!("multi_streams.rs"),
+                "pub async fn around_multi(",
+            ),
+            (
+                "multi_streams.rs",
+                include_str!("multi_streams.rs"),
+                "pub async fn search_multi_stream(",
+            ),
+        ];
+        for (file, text, signature) in handlers {
+            let start = text
+                .find(signature)
+                .unwrap_or_else(|| panic!("{file}: {signature} not found"));
+            let body = &text[start..];
+            let body = &body[..body.find("\n}\n").expect("handler end")];
+            assert!(
+                body.contains("check_query_fn_permissions("),
+                "{file}: {signature} must check the enrichment tables its query_fn reads"
+            );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_query_fn_reading_a_denied_enrichment_table_is_refused() {
+        use openobserve_core::authz::{TypedStream, fake_checker};
+        use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
+
+        fake_checker();
+        let key = "qf_org1/enrichment_tables/qf_table".to_string();
+        ENRICHMENT_TABLES.insert(
+            key.clone(),
+            StreamTable {
+                org_id: "qf_org1".to_string(),
+                stream_name: "qf_table".to_string(),
+                data: std::sync::Arc::new(vec![]),
+            },
+        );
+        let caller = format!("{}@example.com", config::ider::ksuid());
+        let vrl = r#"row = get_enrichment_table_record!("qf_table", {"k": .k})"#;
+        let encoded = base64::encode_url(vrl);
+        for query_fn in [encoded.as_str(), vrl] {
+            let refused = check_query_fn_permissions("qf_org1", &caller, &[query_fn]).await;
+            assert_eq!(
+                refused.map(|resp| resp.status()),
+                Some(StatusCode::FORBIDDEN),
+                "{query_fn}"
+            );
+        }
+        let plain = base64::encode_url(".k = 1");
+        assert!(
+            check_query_fn_permissions("qf_org1", &caller, &[plain.as_str()])
+                .await
+                .is_none()
+        );
+
+        fake_checker().grant_read(
+            &caller,
+            &TypedStream {
+                org_id: "qf_org1".to_string(),
+                stream_type: StreamType::EnrichmentTables,
+                name: "qf_table".to_string(),
+            },
+        );
+        assert!(
+            check_query_fn_permissions("qf_org1", &caller, &[encoded.as_str()])
+                .await
+                .is_none()
+        );
+        ENRICHMENT_TABLES.remove(&key);
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod query_fn_access {
+        use axum::{Json, body::to_bytes, extract::Path};
+        use config::meta::search::{MultiStreamRequest, Request};
+        use openobserve_core::authz::fake_checker;
+        use transform::enrichment::{ENRICHMENT_TABLES, StreamTable};
+
+        use super::*;
+        use crate::search::{multi_streams, search_stream, search_stream::values_http2_stream};
+
+        const ORG: &str = "qf2_org";
+        // 58 bytes, so its base64 ends in padding and the handler adds no trailing ` .`
+        const VRL: &str = r#"row = get_enrichment_table_record!("qf2_table", {"k": .k})"#;
+        const REFUSED: &str =
+            "Unauthorized Access: no read permission on enrichment_tables/qf2_table";
+
+        /// A caller the stream checks pass as root while the enrichment guard sees a plain user.
+        async fn caller() -> String {
+            fake_checker();
+            ENRICHMENT_TABLES.insert(
+                format!("{ORG}/enrichment_tables/qf2_table"),
+                StreamTable {
+                    org_id: ORG.to_string(),
+                    stream_name: "qf2_table".to_string(),
+                    data: std::sync::Arc::new(vec![]),
+                },
+            );
+            {
+                use arrow_schema::Schema;
+                use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache};
+
+                let schema = Schema::new(vec![Field::new("k", DataType::Utf8, true)]);
+                STREAM_SCHEMAS_LATEST
+                    .write()
+                    .await
+                    .insert(format!("{ORG}/logs/qf2_logs"), SchemaCache::new(schema));
+            }
+            let email = format!("{}@example.com", config::ider::ksuid());
+            common::infra::config::ORG_USERS.insert(
+                format!("{}/{email}", config::DEFAULT_ORG),
+                infra::table::org_users::OrgUserRecord {
+                    role: config::meta::user::UserRole::Root,
+                    token: String::new(),
+                    rum_token: None,
+                    org_id: config::DEFAULT_ORG.into(),
+                    email: email.clone(),
+                    created_at: 0,
+                    allow_static_token: true,
+                },
+            );
+            email
+        }
+
+        fn twice(vrl: &str) -> String {
+            base64::encode_url(&base64::encode_url(vrl))
+        }
+
+        fn user(email: &str) -> Headers<UserEmail> {
+            Headers(UserEmail {
+                user_id: email.to_string(),
+            })
+        }
+
+        fn multi_body(query_fn: &str, per_query_response: bool) -> serde_json::Value {
+            serde_json::json!({
+                "sql": ["SELECT * FROM \"qf2_logs\""],
+                "start_time": 1,
+                "end_time": 2,
+                "query_fn": query_fn,
+                "per_query_response": per_query_response
+            })
+        }
+
+        async fn assert_refused(resp: Response, shape: &str) {
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{shape}");
+            let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["message"], REFUSED, "{shape}");
+        }
+
+        #[test]
+        fn the_vrl_encodes_with_padding() {
+            assert!(base64::encode_url(VRL).ends_with('.'));
+        }
+
+        #[tokio::test]
+        async fn a_body_query_fn_is_checked() {
+            let email = caller().await;
+            let req: Request = serde_json::from_value(serde_json::json!({
+                "query": {"sql": "SELECT * FROM \"qf2_logs\"", "start_time": 1, "end_time": 2,
+                          "query_fn": base64::encode_url(VRL)}
+            }))
+            .unwrap();
+            let resp = search(
+                Path(ORG.to_string()),
+                user(&email),
+                HeaderMap::new(),
+                Query(HashMap::new()),
+                Json(req),
+            )
+            .await;
+            assert_refused(resp, "_search body").await;
+        }
+
+        #[tokio::test]
+        async fn a_twice_encoded_url_query_fn_is_checked_as_run() {
+            let email = caller().await;
+            let url = |extra: &[(&str, &str)]| {
+                let mut query: HashMap<String, String> = extra
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect();
+                query.insert("query_fn".to_string(), twice(VRL));
+                Query(query)
+            };
+            let path = || Path((ORG.to_string(), "qf2_logs".to_string()));
+            let resp = values(
+                path(),
+                HeaderMap::new(),
+                user(&email),
+                url(&[("fields", "k")]),
+            )
+            .await;
+            assert_refused(resp, "_values").await;
+            let resp =
+                around_v1(path(), HeaderMap::new(), user(&email), url(&[("key", "1")])).await;
+            assert_refused(resp, "_around").await;
+        }
+
+        #[tokio::test]
+        async fn a_twice_encoded_values_stream_vrl_is_checked_as_run() {
+            let email = caller().await;
+            let body = serde_json::json!({
+                "fields": ["k"], "no_count": false, "vrl_fn": twice(VRL), "start_time": 1,
+                "end_time": 2, "stream_name": "qf2_logs", "stream_type": "logs", "sql": ""
+            });
+            let resp = values_http2_stream(
+                Path(ORG.to_string()),
+                Query(HashMap::new()),
+                user(&email),
+                HeaderMap::new(),
+                body.to_string().into(),
+            )
+            .await;
+            assert_refused(resp, "_values_stream").await;
+        }
+
+        async fn search_body(email: &str, vrl: &str) -> Response {
+            let req: Request = serde_json::from_value(serde_json::json!({
+                "query": {"sql": "SELECT * FROM \"qf2_logs\"", "start_time": 1, "end_time": 2,
+                          "query_fn": base64::encode_url(vrl)}
+            }))
+            .unwrap();
+            search(
+                Path(ORG.to_string()),
+                user(email),
+                HeaderMap::new(),
+                Query(HashMap::new()),
+                Json(req),
+            )
+            .await
+        }
+
+        #[tokio::test]
+        async fn a_query_fn_that_compiles_only_once_suffixed_is_checked() {
+            let email = caller().await;
+            let vrl = "x = get_enrichment_table_record!(\"qf2_table\", {\"k\": .k})\n.r = x ==";
+            assert_refused(search_body(&email, vrl).await, "_search suffix only").await;
+        }
+
+        #[tokio::test]
+        async fn a_skip_vrl_marked_query_fn_is_checked_without_its_marker() {
+            let email = caller().await;
+            let vrl =
+                r#"#ResultArray#SkipVRL#.r = get_enrichment_table_record!("qf2_table", {"k": 1})"#;
+            assert_refused(search_body(&email, vrl).await, "_search SkipVRL").await;
+        }
+
+        fn thrice(vrl: &str) -> String {
+            base64::encode_url(&twice(vrl))
+        }
+
+        #[tokio::test]
+        async fn a_twice_encoded_streaming_body_query_fn_is_checked() {
+            let email = caller().await;
+            let body = |agent_options: serde_json::Value| {
+                serde_json::json!({
+                    "query": {"sql": "SELECT * FROM \"qf2_logs\"", "start_time": 1, "end_time": 2,
+                              "query_fn": twice(VRL)},
+                    "agent_options": agent_options
+                })
+            };
+            let resp = search_stream::search_http2_stream(
+                Path(ORG.to_string()),
+                Query(HashMap::new()),
+                user(&email),
+                HeaderMap::new(),
+                body(serde_json::Value::Null).to_string().into(),
+            )
+            .await;
+            assert_refused(resp, "_search_stream").await;
+            let req: Request =
+                serde_json::from_value(body(serde_json::json!({"mode": "partition"}))).unwrap();
+            let resp = search(
+                Path(ORG.to_string()),
+                user(&email),
+                HeaderMap::new(),
+                Query(HashMap::new()),
+                Json(req),
+            )
+            .await;
+            assert_refused(resp, "_search agent_options.mode=partition").await;
+        }
+
+        #[tokio::test]
+        async fn a_triple_encoded_values_stream_vrl_is_checked() {
+            let email = caller().await;
+            let body = serde_json::json!({
+                "fields": ["k"], "no_count": false, "vrl_fn": thrice(VRL), "start_time": 1,
+                "end_time": 2, "stream_name": "qf2_logs", "stream_type": "logs", "sql": ""
+            });
+            let resp = values_http2_stream(
+                Path(ORG.to_string()),
+                Query(HashMap::new()),
+                user(&email),
+                HeaderMap::new(),
+                body.to_string().into(),
+            )
+            .await;
+            assert_refused(resp, "_values_stream thrice").await;
+        }
+
+        #[tokio::test]
+        async fn a_triple_encoded_multi_stream_query_fn_is_checked() {
+            let email = caller().await;
+            let top_level = multi_body(&thrice(VRL), false);
+            let per_query = serde_json::json!({
+                "sql": [{"sql": "SELECT * FROM \"qf2_logs\"", "query_fn": thrice(VRL)}],
+                "start_time": 1,
+                "end_time": 2
+            });
+            for (shape, body) in [("top-level", top_level), ("per-query", per_query)] {
+                let resp = multi_streams::search_multi_stream(
+                    Path(ORG.to_string()),
+                    Query(HashMap::new()),
+                    user(&email),
+                    HeaderMap::new(),
+                    body.to_string().into(),
+                )
+                .await;
+                assert_refused(resp, &format!("_search_multi_stream {shape} thrice")).await;
+            }
+        }
+
+        #[tokio::test]
+        async fn a_multi_search_top_level_query_fn_is_checked_as_run() {
+            let email = caller().await;
+            for (query_fn, per_query_response) in [
+                (twice(VRL), false),
+                (base64::encode_url(VRL), false),
+                (base64::encode_url(VRL), true),
+            ] {
+                let shape = format!("{query_fn} per_query_response={per_query_response}");
+                let body = multi_body(&query_fn, per_query_response);
+                let req: MultiStreamRequest = serde_json::from_value(body.clone()).unwrap();
+                let resp = multi_streams::search_multi(
+                    Path(ORG.to_string()),
+                    Query(HashMap::new()),
+                    user(&email),
+                    HeaderMap::new(),
+                    Json(req),
+                )
+                .await;
+                assert_refused(resp, &format!("_search_multi {shape}")).await;
+                let resp = multi_streams::search_multi_stream(
+                    Path(ORG.to_string()),
+                    Query(HashMap::new()),
+                    user(&email),
+                    HeaderMap::new(),
+                    body.to_string().into(),
+                )
+                .await;
+                assert_refused(resp, &format!("_search_multi_stream {shape}")).await;
+            }
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
     fn test_security_scope_checks_other_streams_with_the_callers_resource_type() {
         let stream = include_str!("search_stream.rs");
         let call = &stream[stream
@@ -2409,9 +2928,9 @@ mod tests {
                 query_fn: None,
                 streaming_output: false,
                 histogram_interval: 0,
-                sampling_ratio: None,
                 search_type: None,
                 timezone: None,
+                raw_streams: None,
             }),
         )
         .await;

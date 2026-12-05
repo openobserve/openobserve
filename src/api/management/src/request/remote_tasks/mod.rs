@@ -39,8 +39,9 @@ use crate::{
         ReplaceRemoteTaskSecretRequestBody, RotateRemoteTaskSecretRequestBody,
         TestConnectionRequestBody, TestRemoteTaskRequestBody, TestRemoteTaskResponseBody,
         TestRemoteTaskSecretCandidateResponseBody, TestRunRequestBody, TestRunResponseBody,
-        VerificationReportBody, WrittenRemoteTaskSecretResponseBody,
+        TestRunRowResultBody, VerificationReportBody, WrittenRemoteTaskSecretResponseBody,
     },
+    request::{OutboundOutcome, OutboundTarget, with_outbound_audit},
     service::llm_evaluations::remote_tasks::{self, RemoteTaskError, stats::RemoteTaskStatsError},
 };
 
@@ -124,6 +125,38 @@ fn sample_context(body: TestConnectionRequestBody) -> RenderContext {
     }
 }
 
+/// The verdict, error and report a test connection returns, without the endpoint's body.
+fn test_verdict(outcome: VerificationOutcome) -> (bool, Option<String>, VerificationReportBody) {
+    match outcome {
+        VerificationOutcome::Passed(report) => (true, None, report.into()),
+        VerificationOutcome::Failed { error, report } => (false, Some(error), report.into()),
+    }
+}
+
+/// The endpoint's status when it answered; a call that got no response only says it failed.
+fn verification_outcome(outcome: &VerificationOutcome) -> OutboundOutcome {
+    let (report, passed) = match outcome {
+        VerificationOutcome::Passed(report) => (report, true),
+        VerificationOutcome::Failed { report, .. } => (report, false),
+    };
+    match report.status_code {
+        Some(code) => OutboundOutcome::Status(code),
+        None if passed => OutboundOutcome::Succeeded,
+        None => OutboundOutcome::Failed,
+    }
+}
+
+/// One test-run row; like a test connection, it leaves out the endpoint's body.
+fn test_run_row(result: bench::BenchRowResult) -> TestRunRowResultBody {
+    // A skipped row's reason is the endpoint's own text.
+    let skipped = matches!(result.status, bench::BenchStatus::Skipped);
+    let mut row = TestRunRowResultBody::from(result);
+    if skipped {
+        row.error = None;
+    }
+    row
+}
+
 async fn configured_auth_secret_ref(org_id: &str, entity_id: &str) -> Result<String, Response> {
     let task = remote_tasks::get(org_id, entity_id)
         .await
@@ -202,7 +235,7 @@ async fn configured_signing_task(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "update"}))
     )
 )]
@@ -248,7 +281,7 @@ pub async fn replace_remote_task_auth_secret(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "delete"}))
     )
 )]
@@ -287,7 +320,7 @@ pub async fn revoke_remote_task_auth_secret(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "update"}))
     )
 )]
@@ -333,7 +366,7 @@ pub async fn replace_remote_task_header_secret(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "delete"}))
     )
 )]
@@ -370,7 +403,7 @@ pub async fn revoke_remote_task_header_secret(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "list"}))
     )
 )]
@@ -418,7 +451,7 @@ pub async fn get_remote_task_signing_status(
         (status = 409, description = "Conflict", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"}))
     )
 )]
@@ -470,7 +503,7 @@ pub async fn rotate_remote_task_signing_secret(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"}))
     )
 )]
@@ -486,11 +519,8 @@ pub async fn test_remote_task_signing_candidate(
         Err(response) => return response,
     };
 
-    let outcome = verify_candidate(&task, &sample_context(body)).await;
-    let (verified, error, report) = match outcome {
-        VerificationOutcome::Passed(report) => (true, None, report),
-        VerificationOutcome::Failed { error, report } => (false, Some(error), report),
-    };
+    let (verified, error, report) =
+        test_verdict(verify_candidate(&task, &sample_context(body)).await);
     let secret = if verified {
         match secrets::mark_candidate_verified(
             &org_id,
@@ -510,7 +540,7 @@ pub async fn test_remote_task_signing_candidate(
         verified,
         error,
         secret,
-        report: VerificationReportBody::from(report),
+        report,
     })
 }
 
@@ -536,7 +566,7 @@ pub async fn test_remote_task_signing_candidate(
         (status = 409, description = "Conflict", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"}))
     )
 )]
@@ -580,7 +610,7 @@ pub async fn activate_remote_task_signing_candidate(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"}))
     )
 )]
@@ -617,7 +647,7 @@ pub async fn end_remote_task_signing_grace(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "delete"}))
     )
 )]
@@ -650,7 +680,7 @@ pub async fn revoke_remote_task_signing_secret(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn list_remote_tasks(
@@ -724,7 +754,7 @@ pub async fn list_remote_tasks(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     ),
 )]
 pub async fn create_remote_task(
@@ -763,7 +793,7 @@ pub async fn create_remote_task(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     ),
 )]
 pub async fn test_remote_task(
@@ -780,23 +810,22 @@ pub async fn test_remote_task(
         Err(error) => return MetaHttpResponse::bad_request(error),
     };
     let sample = sample_context(TestConnectionRequestBody { input, metadata });
-    match remote_tasks::test_registration(&org_id, registration, &sample).await {
-        Ok(VerificationOutcome::Passed(report)) => {
-            MetaHttpResponse::json(TestRemoteTaskResponseBody {
-                verified: true,
-                error: None,
-                report: report.into(),
-            })
+    let endpoint = registration.spec.endpoint.clone();
+    let (res, outcome) = match remote_tasks::test_registration(&org_id, registration, &sample).await
+    {
+        Ok(outcome) => {
+            let called = verification_outcome(&outcome);
+            let (verified, error, report) = test_verdict(outcome);
+            let res = MetaHttpResponse::json(TestRemoteTaskResponseBody {
+                verified,
+                error,
+                report,
+            });
+            (res, called)
         }
-        Ok(VerificationOutcome::Failed { error, report }) => {
-            MetaHttpResponse::json(TestRemoteTaskResponseBody {
-                verified: false,
-                error: Some(error),
-                report: report.into(),
-            })
-        }
-        Err(error) => remote_task_error_response(error),
-    }
+        Err(error) => (remote_task_error_response(error), OutboundOutcome::NotSent),
+    };
+    with_outbound_audit(res, &[OutboundTarget::new(&endpoint, outcome)])
 }
 
 /// GetRemoteTask
@@ -820,7 +849,7 @@ pub async fn test_remote_task(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn get_remote_task(Path((org_id, entity_id)): Path<(String, String)>) -> Response {
@@ -852,7 +881,7 @@ pub async fn get_remote_task(Path((org_id, entity_id)): Path<(String, String)>) 
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn list_remote_task_versions(
@@ -890,7 +919,7 @@ pub async fn list_remote_task_versions(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn get_remote_task_stats(
@@ -926,7 +955,7 @@ pub async fn get_remote_task_stats(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     ),
 )]
 pub async fn save_remote_task_draft(
@@ -972,7 +1001,7 @@ pub async fn save_remote_task_draft(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn get_remote_task_draft(Path((org_id, entity_id)): Path<(String, String)>) -> Response {
@@ -1005,7 +1034,7 @@ pub async fn get_remote_task_draft(Path((org_id, entity_id)): Path<(String, Stri
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true}))
     ),
 )]
 pub async fn discard_remote_task_draft(
@@ -1044,7 +1073,7 @@ pub async fn discard_remote_task_draft(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     ),
 )]
 pub async fn publish_remote_task(
@@ -1098,7 +1127,7 @@ pub async fn publish_remote_task(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true}))
     ),
 )]
 pub async fn delete_remote_task(Path((org_id, entity_id)): Path<(String, String)>) -> Response {
@@ -1136,7 +1165,7 @@ pub async fn delete_remote_task(Path((org_id, entity_id)): Path<(String, String)
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     ),
 )]
 pub async fn test_run_remote_task(
@@ -1157,7 +1186,7 @@ pub async fn test_run_remote_task(
     match remote_tasks::bench::run(&org_id, &entity_id, samples).await {
         Ok(results) => {
             let body = TestRunResponseBody {
-                results: results.into_iter().map(Into::into).collect(),
+                results: results.into_iter().map(test_run_row).collect(),
             };
             MetaHttpResponse::json(body)
         }
@@ -1184,6 +1213,74 @@ mod tests {
         });
         assert_eq!(ctx.input, serde_json::json!({"q": "2 + 2"}));
         assert_eq!(ctx.metadata["lang"], serde_json::json!("en"));
+    }
+
+    #[test]
+    fn a_task_test_audits_the_status_or_that_no_response_came() {
+        use openobserve_core::llm_evaluations::remote_tasks::verify::VerificationReport;
+        let answered = |status_code| VerificationReport {
+            status_code,
+            ..Default::default()
+        };
+        let failed = |status_code| VerificationOutcome::Failed {
+            error: "e".to_string(),
+            report: answered(status_code),
+        };
+        for (outcome, want) in [
+            (
+                VerificationOutcome::Passed(answered(Some(200))),
+                OutboundOutcome::Status(200),
+            ),
+            (failed(Some(503)), OutboundOutcome::Status(503)),
+            (failed(None), OutboundOutcome::Failed),
+            (
+                VerificationOutcome::Passed(answered(None)),
+                OutboundOutcome::Succeeded,
+            ),
+        ] {
+            assert_eq!(verification_outcome(&outcome), want, "{outcome:?}");
+        }
+    }
+
+    #[test]
+    fn a_test_connection_returns_no_endpoint_body() {
+        use openobserve_core::llm_evaluations::remote_tasks::verify::VerificationReport;
+        let report = VerificationReport {
+            raw_response: "endpoint-body".to_string(),
+            status_code: Some(200),
+            ..Default::default()
+        };
+        for outcome in [
+            VerificationOutcome::Passed(report.clone()),
+            VerificationOutcome::Failed {
+                error: "HTTP 500".to_string(),
+                report,
+            },
+        ] {
+            let (_, _, report) = test_verdict(outcome);
+            let json = serde_json::to_string(&report).unwrap();
+            assert!(!json.contains("endpoint-body"), "{json}");
+        }
+        for (status, want) in [
+            (bench::BenchStatus::Error, Some("endpoint-reason")),
+            (bench::BenchStatus::Skipped, None),
+        ] {
+            let row = test_run_row(bench::BenchRowResult {
+                row_id: "sample-0".to_string(),
+                input: serde_json::json!("hi"),
+                status,
+                parsed_output: None,
+                raw_request: String::new(),
+                raw_response: "endpoint-body".to_string(),
+                http_status: Some(200),
+                latency_ms: 1,
+                attempts: 1,
+                error: Some("endpoint-reason".to_string()),
+            });
+            assert_eq!(row.error.as_deref(), want);
+            let json = serde_json::to_string(&row).unwrap();
+            assert!(!json.contains("endpoint-body"), "{json}");
+        }
     }
 
     #[test]

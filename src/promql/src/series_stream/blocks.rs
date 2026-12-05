@@ -954,7 +954,8 @@ mod tests {
     };
     use object_store::{
         CopyOptions, GetOptions, GetRange, GetResult, ListResult, MultipartUpload, ObjectMeta,
-        ObjectStore, PutMultipartOptions, PutOptions, PutPayload, PutResult, path::Path,
+        ObjectStore, PutMultipartOptions, PutOptions, PutPayload, PutResult,
+        local::LocalFileSystem, memory::InMemory, path::Path,
     };
     use promql_parser::label::{MatchOp, Matcher, Matchers};
     use tokio::sync::Notify;
@@ -979,7 +980,7 @@ mod tests {
 
     #[derive(Debug)]
     struct TrackingStore {
-        inner: Arc<object_store::memory::InMemory>,
+        inner: Arc<InMemory>,
         sample_ends: HashMap<String, u64>,
         metadata_calls: Arc<AtomicUsize>,
         metadata_blocked: Arc<AtomicBool>,
@@ -1102,7 +1103,7 @@ mod tests {
             blocked: bool,
             metadata_blocked: bool,
         ) -> Self {
-            let id = config::ider::uuid();
+            let id = config::ider::ksuid();
             let account = format!("{id}:default");
             let sample_ends = files
                 .iter()
@@ -1119,7 +1120,7 @@ mod tests {
                 })
                 .collect();
             let store = TrackingStore {
-                inner: Arc::new(object_store::memory::InMemory::new()),
+                inner: Arc::new(InMemory::new()),
                 sample_ends,
                 metadata_calls: Arc::new(AtomicUsize::new(0)),
                 metadata_blocked: Arc::new(AtomicBool::new(metadata_blocked)),
@@ -1300,7 +1301,7 @@ mod tests {
         let max_ts = *timestamps.values().iter().max().unwrap();
         let key = format!(
             "files/o/metrics/m/2026/09/18/06/indexed-v1-{}.parquet",
-            config::ider::uuid()
+            config::ider::ksuid()
         );
         let parent = ParentIdentity {
             object_key: key.clone(),
@@ -1326,10 +1327,9 @@ mod tests {
             },
             false,
         );
-        file.with_selection(
-            FileSelection::RowRanges(Arc::new(std::iter::once(0..records).collect())),
-            Some(131072),
-        );
+        file.with_selection(FileSelection::RowRanges(Arc::new(
+            std::iter::once(0..records).collect(),
+        )));
         (file, bytes)
     }
     fn columns() -> Arc<LabelColumns> {
@@ -1694,12 +1694,10 @@ mod tests {
         let path = directory.path().join(&sidecar);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
-        let id = config::ider::uuid();
+        let id = config::ider::ksuid();
         infra::storage::add_account(
             &id,
-            Box::new(
-                object_store::local::LocalFileSystem::new_with_prefix(directory.path()).unwrap(),
-            ),
+            Box::new(LocalFileSystem::new_with_prefix(directory.path()).unwrap()),
         )
         .await;
         file.account = format!("{id}:default");
@@ -1747,7 +1745,7 @@ mod tests {
         let fixture = Fixture::new(&[], false).await;
         let sidecar = format!(
             "files/o/mindex/m/2026/09/23/00/ranges-{}.midx",
-            config::ider::uuid()
+            config::ider::ksuid()
         );
         let ranges = (0..64u64)
             .map(|index| {

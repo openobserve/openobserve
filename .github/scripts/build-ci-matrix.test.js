@@ -15,6 +15,9 @@ const MANIFEST = JSON.parse(fs.readFileSync(BASE, "utf8"));
 const CONFIG = JSON.parse(fs.readFileSync(path.join(CI_MATRIX_DIR, "smoke_config.json"), "utf8"));
 const FULL_COUNT = MANIFEST.length;
 const CORE_PLUS_CANARY = [...CONFIG.core_shards, ...CONFIG.always_run].sort();
+const SPEC_TIMES = JSON.parse(fs.readFileSync(path.join(CI_MATRIX_DIR, "ci_spec_times.json"), "utf8")).specs;
+const LANE_BUDGET_SEC = 390;
+const ALERTS_PLUS_CANARY = ["Alerts-Composite-Library", "Alerts-Destinations-Templates", "Alerts-Rules", "Logs-SelectStar"];
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "ci-matrix-test-"));
 after(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -50,25 +53,30 @@ test("no flag emits the full matrix unchanged", () => {
 
 test("feature-scoped source change selects its shard plus the canary", () => {
   const folders = run(["web/src/components/alerts/AddAlert.vue"]);
-  assert.deepStrictEqual(folders.sort(), ["Alerts", "Alerts-Composite-Library", "Logs-SelectStar"]);
+  assert.deepStrictEqual(folders.sort(), ALERTS_PLUS_CANARY);
 });
 
 test("spec change selects only the shard owning that spec", () => {
   const folders = run(["tests/ui-testing/playwright-tests/Alerts/alerts-import.spec.js"]);
-  assert.deepStrictEqual(folders.sort(), ["Alerts", "Logs-SelectStar"]);
+  assert.deepStrictEqual(folders.sort(), ["Alerts-Rules", "Logs-SelectStar"]);
 });
 
 test("dashboards source change selects the dashboard shards and Reports", () => {
   const folders = run(["web/src/components/dashboards/PanelSchemaRenderer.vue"]);
   assert.ok(folders.length > 5 && folders.length < FULL_COUNT);
-  assert.ok(folders.includes("Reports"), "Reports specs build dashboards and must run");
+  for (const f of ["Reports-Manage", "Reports-Scheduling"]) {
+    assert.ok(folders.includes(f), `${f} specs build dashboards and must run`);
+  }
   assert.ok(
-    folders.every((f) => f.startsWith("Dashboard") || f === "Reports" || f === "Logs-SelectStar")
+    folders.every((f) => f.startsWith("Dashboards-") || f.startsWith("Reports-") || f === "Logs-SelectStar")
   );
 });
 
 test("backend (unmapped) change falls back to the core cross-section", () => {
-  assert.deepStrictEqual(run(["src/service/search/mod.rs"]).sort(), CORE_PLUS_CANARY);
+  const folders = run(["src/service/search/mod.rs"]).sort();
+  assert.deepStrictEqual(folders, CORE_PLUS_CANARY);
+  // Destinations/templates and the results table have no other lane in the core set.
+  for (const f of ["Logs-Results", "Alerts-Destinations-Templates"]) assert.ok(folders.includes(f), f);
 });
 
 test("unmapped file alongside a mapped file yields core plus the mapped shard", () => {
@@ -91,12 +99,12 @@ test("only-ignored changes fall back to the core cross-section", () => {
 
 test("spec not in run_files routes to its folder's shards, not core", () => {
   const folders = run(["tests/ui-testing/playwright-tests/Alerts/brand-new.spec.js"]);
-  assert.deepStrictEqual(folders.sort(), ["Alerts", "Alerts-Composite-Library", "Logs-SelectStar"]);
+  assert.deepStrictEqual(folders.sort(), ALERTS_PLUS_CANARY);
 });
 
 test("shard-local helper routes to its folder's shards", () => {
   const folders = run(["tests/ui-testing/playwright-tests/Alerts/utils/alerts-api-helpers.js"]);
-  assert.deepStrictEqual(folders.sort(), ["Alerts", "Alerts-Composite-Library", "Logs-SelectStar"]);
+  assert.deepStrictEqual(folders.sort(), ALERTS_PLUS_CANARY);
 });
 
 test("shared test infrastructure and test data force the full matrix", () => {
@@ -117,13 +125,13 @@ test("cross-folder consumers are routed, not dropped", () => {
   // Dashboards test utils are imported by a Metrics spec.
   let folders = run(["tests/ui-testing/playwright-tests/Dashboards/utils/dashCreation.js"]);
   assert.ok(folders.includes("Metrics"), "Metrics imports dashCreation.js");
-  assert.ok(folders.includes("Dashboards-Core"));
-  // cloudPages page objects are consumed by Dashboards-Visualize and Functions specs.
+  assert.ok(folders.includes("Dashboards-Manage"));
+  // cloudPages page objects are consumed by the visualize specs in Dashboards-Query-Editor and by Functions specs.
   folders = run(["tests/ui-testing/pages/cloudPages/cloud-env.js"]);
-  assert.ok(folders.includes("Dashboards-Visualize") && folders.includes("Functions"), folders.join(","));
+  assert.ok(folders.includes("Dashboards-Query-Editor") && folders.includes("Functions"), folders.join(","));
   // correlation plugin is runtime-imported by logs, traces, and alerts components.
   folders = run(["web/src/plugins/correlation/CorrelationPanel.vue"]);
-  for (const f of ["Logs-Core", "Traces", "Alerts"]) assert.ok(folders.includes(f), f);
+  for (const f of ["Logs-Search", "Traces-Details", "Alerts-Rules"]) assert.ok(folders.includes(f), f);
   // RUM-Token's spec asserts on the ingestion RUM config page; ingestion specs now live in Streams.
   folders = run(["web/src/components/ingestion/recommended/FrontendRumConfig.vue"]);
   assert.ok(folders.includes("RUM-Token") && folders.includes("Streams"), folders.join(","));
@@ -138,12 +146,12 @@ test("frontend unit spec changes are ignored even inside global dirs", () => {
     "web/src/composables/useLogs/useHistogram.spec.ts",
     "web/src/components/alerts/AddAlert.vue",
   ]);
-  assert.deepStrictEqual(folders.sort(), ["Alerts", "Alerts-Composite-Library", "Logs-SelectStar"]);
+  assert.deepStrictEqual(folders.sort(), ALERTS_PLUS_CANARY);
 });
 
 test("page-object change selects its feature's shards", () => {
   const folders = run(["tests/ui-testing/pages/alertsPages/alertsPage.js"]);
-  assert.deepStrictEqual(folders.sort(), ["Alerts", "Alerts-Composite-Library", "Logs-SelectStar"]);
+  assert.deepStrictEqual(folders.sort(), ALERTS_PLUS_CANARY);
 });
 
 test("ignored file alongside a mapped file does not widen the selection", () => {
@@ -173,6 +181,57 @@ test("only-shards emits exactly the named shards and dies on an unknown name", (
   const changed = path.join(TMP, "only-changed.txt");
   fs.writeFileSync(changed, "web/src/app.ts\n");
   assert.throws(() => only("Org", ["--select-for-changes", changed]), /cannot be combined/);
+});
+
+test("restricted_routes_on_empty_data is emitted on every shard, true only where set", () => {
+  const include = JSON.parse(
+    execFileSync("node", [SCRIPT, BASE], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+  ).include;
+  const on = include.filter((s) => s.restricted_routes_on_empty_data === "true").map((s) => s.testfolder);
+  assert.deepStrictEqual(on, ["Onboarding-Empty-Data"]);
+  assert.ok(include.every((s) => ["true", "false"].includes(s.restricted_routes_on_empty_data)));
+  const base = fixture("restricted", [
+    { testfolder: "X", actual_folder: "X", run_files: ["a.spec.js"], restricted_routes_on_empty_data: true },
+  ], { core_shards: ["X"], folder_paths: { X: ["web/x/**"] } });
+  const [x] = JSON.parse(execFileSync("node", [SCRIPT, base], { encoding: "utf8" })).include;
+  assert.strictEqual(x.restricted_routes_on_empty_data, "true");
+});
+
+test("group and mail_sink are emitted on every shard, mail_sink true only where set", () => {
+  const include = JSON.parse(
+    execFileSync("node", [SCRIPT, BASE], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+  ).include;
+  const byName = new Map(MANIFEST.map((s) => [s.testfolder, s]));
+  for (const s of include) assert.strictEqual(s.group, byName.get(s.testfolder).group, s.testfolder);
+  const on = include.filter((s) => s.mail_sink === "true").map((s) => s.testfolder);
+  assert.deepStrictEqual(on, ["Alerts-Destinations-Templates"]);
+  assert.ok(include.every((s) => ["true", "false"].includes(s.mail_sink)));
+});
+
+test("every shard names its feature group", () => {
+  const missing = MANIFEST.filter((s) => typeof s.group !== "string" || s.group === "").map((s) => s.testfolder);
+  assert.deepStrictEqual(missing, [], `shards without a "group": ${missing.join(", ")}`);
+});
+
+test("every shard's predicted run time fits the lane budget", () => {
+  const known = Object.values(SPEC_TIMES).map((t) => t.sec).sort((a, b) => a - b);
+  const median = known[Math.floor(known.length / 2)];
+  const over = [];
+  for (const s of MANIFEST.filter((s) => s.run_files.length)) {
+    const times = s.run_files.map(
+      (f) => SPEC_TIMES[`${s.actual_folder}/${f}`] || { sec: median, serial_sec: median }
+    );
+    const spread = times.reduce((sum, t) => sum + t.sec, 0) / (s.workers || 5);
+    const chain = Math.max(...times.map((t) => t.serial_sec));
+    // x1.1 for runner contention, +75 s for job setup and globalSetup, both read off the runs behind ci_spec_times.json.
+    const predicted = Math.max(spread, chain) * 1.1 + 75;
+    if (predicted > LANE_BUDGET_SEC) over.push(`${s.testfolder} ~${(predicted / 60).toFixed(1)} min`);
+  }
+  assert.deepStrictEqual(
+    over,
+    [],
+    `over the ${LANE_BUDGET_SEC / 60} min lane budget, split or rebalance: ${over.join(", ")}`
+  );
 });
 
 test("config errors die eagerly, even when the changed file is global", () => {

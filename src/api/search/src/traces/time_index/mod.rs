@@ -403,6 +403,7 @@ async fn search_index_window(
         clear_cache: false,
         local_mode: None,
         agent_options: None,
+        raw_streams: None,
     };
     let internal_trace_id = config::ider::generate_trace_id();
     let search = SearchService::cache::search(
@@ -1507,7 +1508,7 @@ async fn resolve_org_streams(org_id: &str, filter: &[String]) -> Result<(Vec<Str
         (status = 500, description = "Failure")
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]

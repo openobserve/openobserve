@@ -19,6 +19,8 @@
 
 #[cfg(feature = "enterprise")]
 pub mod ai_chat;
+#[cfg(feature = "enterprise")]
+pub mod ai_factory;
 pub mod alerts;
 #[cfg(feature = "enterprise")]
 pub mod anomaly_detection;
@@ -26,6 +28,8 @@ pub mod auth;
 pub mod authz;
 #[cfg(feature = "enterprise")]
 pub mod autoobserve;
+#[cfg(feature = "enterprise")]
+pub mod autoresolve;
 #[cfg(any(feature = "enterprise", test))]
 pub mod background_access;
 pub mod bootstrap;
@@ -52,6 +56,7 @@ pub mod kv;
 #[cfg(feature = "enterprise")]
 pub mod llm_evaluations;
 pub mod logs;
+pub mod mcp_oauth;
 pub mod metrics;
 #[cfg(feature = "enterprise")]
 pub mod ofga;
@@ -69,6 +74,7 @@ pub mod providers;
 pub mod public_dashboards;
 #[cfg(feature = "enterprise")]
 pub mod ratelimit;
+pub mod resources;
 pub mod rum_pa;
 pub mod sample_data;
 #[cfg(feature = "enterprise")]
@@ -81,7 +87,9 @@ pub mod service;
 pub mod service_identity;
 pub mod session;
 pub mod short_url;
+pub mod sign_in_methods;
 pub mod slo;
+pub mod sso_mail;
 #[cfg(test)]
 mod ssrf_test_support;
 pub mod status_pages;

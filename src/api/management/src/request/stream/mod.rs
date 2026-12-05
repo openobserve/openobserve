@@ -74,7 +74,7 @@ use crate::request::security;
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Streams", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get stream schema", "category": "streams", "pinned": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get stream schema", "category": "streams", "pinned": true}))
     )
 )]
 pub async fn schema(
@@ -177,7 +177,7 @@ pub async fn schema(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Streams", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create a new stream", "category": "streams"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a new stream", "category": "streams"}))
     )
 )]
 pub async fn create(
@@ -484,10 +484,11 @@ pub async fn delete_fields(
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 409, description = "Enrichment table is read by a pipeline function", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Streams", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a stream", "category": "streams", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a stream", "category": "streams", "requires_confirmation": true}))
     )
 )]
 pub async fn delete(
@@ -553,6 +554,7 @@ pub async fn delete(
         ("offset" = Option<u32>, Query, description = "Offset"),
         ("limit" = Option<u32>, Query, description = "Limit"),
         ("sort" = Option<String>, Query, description = "Sort"),
+        ("fetchSchema" = Option<bool>, Query, description = "Include each stream's fields (name and type). Defaults to false."),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(ListStream)),
@@ -561,9 +563,11 @@ pub async fn delete(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Streams", "operation": "list"})),
         ("x-o2-mcp" = json!({
-            "description": "List all streams in the organization, you can filter by type and keyword. is_internal marks streams OpenObserve writes itself and is omitted when false.",
+            "enabled": true,
+            "readOnlyHint": true,
+            "description": "List all streams in the organization, you can filter by type and keyword. is_internal marks streams OpenObserve writes itself and is omitted when false. With fetchSchema=true each stream also lists its fields (name and type).",
             "category": "streams",
-            "summary_fields": ["name", "stream_type", "stats.storage_size", "is_internal"],
+            "summary_fields": ["name", "stream_type", "stats.storage_size", "is_internal", "schema"],
             "pinned": true
         }))
     )
@@ -653,7 +657,7 @@ pub async fn list(
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(0);
     if offset >= indices.len() {
-        indices = vec![];
+        indices.clear();
 
         return (
             StatusCode::OK,
@@ -811,13 +815,13 @@ pub(crate) async fn audit_security_change(
     .await;
 }
 
-/// Keeps only the name and stats of each stream `can_read` refuses: settings name fields too.
+/// Keeps only the name and stats of each stream `is_granted` refuses: settings name fields too.
 #[cfg(any(feature = "enterprise", test))]
 fn hide_unreadable_schemas(
     streams: &mut [meta::stream::Stream],
-    can_read: impl Fn(&meta::stream::Stream) -> bool,
+    is_granted: impl Fn(&meta::stream::Stream) -> bool,
 ) {
-    for stream in streams.iter_mut().filter(|s| !can_read(s)) {
+    for stream in streams.iter_mut().filter(|s| !is_granted(s)) {
         stream.schema.clear();
         stream.uds_schema.clear();
         stream.total_fields = 0;

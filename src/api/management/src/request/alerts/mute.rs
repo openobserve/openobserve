@@ -55,7 +55,7 @@ use openobserve_core::auth::UserEmail;
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Mute an alert or some of its groups", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Mute an alert or some of its groups", "category": "alerts"}))
     )
 )]
 pub async fn mute_alert(
@@ -114,7 +114,7 @@ pub async fn mute_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Move the end of an alert's quick mute", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Move the end of an alert's quick mute", "category": "alerts"}))
     )
 )]
 pub async fn extend_alert_mute(
@@ -174,7 +174,7 @@ pub async fn extend_alert_mute(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "End an alert's quick mute now", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "End an alert's quick mute now", "category": "alerts"}))
     )
 )]
 pub async fn cancel_alert_mute(
@@ -193,6 +193,7 @@ pub async fn cancel_alert_mute(
             &downtime_id,
             query.version,
             &user_email.user_id,
+            None,
         )
         .await
         {
@@ -311,9 +312,11 @@ mod tests {
         let hour = 3_600_000_000;
         let group = |key: &str| serde_json::json!({ "alert_id": alert_id, "group_key": key });
         let conn = infra::db::get_orm_client_rw().await;
-        let put = |id: &str, groups: serde_json::Value, version: i64| {
+        // Rows are keyed by id alone, so a fixed id would move another test's row into this org.
+        let id_of = |name: &str| format!("{org}_{name}");
+        let put = |name: &str, groups: serde_json::Value, version: i64| {
             let row: Downtime = serde_json::from_value(serde_json::json!({
-                "id": id, "org": org, "name": "Quick mute",
+                "id": id_of(name), "org": org, "name": "Quick mute",
                 "targets": [{ "module": "alerts", "folders": { "kind": "all" }, "ids": [alert_id] }],
                 "alert_groups": groups,
                 "schedule": { "repeat": "none", "starts_at": now - hour, "ends_at": now + hour,
@@ -324,19 +327,19 @@ mod tests {
             .unwrap();
             async move { infra::table::downtimes::put_with(conn, &row).await.unwrap() }
         };
-        let unmute = |id: &'static str, version: Option<i64>| {
+        let unmute = |name: &'static str, version: Option<i64>| {
             cancel_alert_mute(
-                Path((org.clone(), alert_id.clone(), id.to_string())),
+                Path((org.clone(), alert_id.clone(), id_of(name))),
                 Query(CancelDowntimeQuery { version }),
                 Headers(UserEmail {
                     user_id: root.to_string(),
                 }),
             )
         };
-        let cancelled = |id: &'static str| {
-            let org = org.clone();
+        let cancelled = |name: &'static str| {
+            let (org, id) = (org.clone(), id_of(name));
             async move {
-                let stored = infra::table::downtimes::get_rw(&org, id)
+                let stored = infra::table::downtimes::get_rw(&org, &id)
                     .await
                     .unwrap()
                     .unwrap();
@@ -364,6 +367,29 @@ mod tests {
         let absent = unmute("absent", None).await;
         assert_eq!(absent.status(), StatusCode::OK);
         assert!(cancelled("absent").await);
+
+        // A fix's Undo goes through the same fence: it ends only the version its snooze made.
+        use o2_enterprise::enterprise::autoobserve::ports::{FixPort, MuteAnswer};
+        let port = crate::request::autoobserve::fix_ports::LiveFixPort;
+        let snooze = id_of("snooze");
+        put("snooze", serde_json::Value::Null, 2).await;
+        let stale = port
+            .unmute(&org, &alert_id, (snooze.as_str(), 1), root, None)
+            .await;
+        assert!(matches!(stale, Ok(MuteAnswer::Changed(_))), "{stale:?}");
+        assert!(!cancelled("snooze").await);
+        assert!(port.mute_in_force(&org, &snooze).await.unwrap());
+        let live = port.mutes(&org, &alert_id).await.unwrap();
+        assert!(
+            live.iter()
+                .any(|m| m.downtime_id == snooze && m.version == 2)
+        );
+        let ended = port
+            .unmute(&org, &alert_id, (snooze.as_str(), 2), root, None)
+            .await;
+        assert!(matches!(ended, Ok(MuteAnswer::Done(_))), "{ended:?}");
+        assert!(cancelled("snooze").await);
+        assert!(!port.mute_in_force(&org, &snooze).await.unwrap());
     }
 
     #[cfg(feature = "enterprise")]

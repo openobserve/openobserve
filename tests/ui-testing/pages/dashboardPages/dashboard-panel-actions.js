@@ -63,6 +63,13 @@ export default class DashboardactionPage {
     this.errorToastDismissBtn = this.errorToast.locator('[data-test="o-toast-dismiss"]');
     // Panel validation messages listed under the chart (DashboardErrors.vue)
     this.dashboardErrorItems = page.locator('[data-test="dashboard-errors-list-item"]');
+    this.alertListPanel = page.locator('[data-test="dashboard-alert-list-panel"]').first();
+    this.alertListRows = this.alertListPanel.locator(
+      // tr only: cells such as o2-table-row-drag-handle share the data-test prefix.
+      '[data-test="dashboard-alert-list-panel-table"] tr[data-test^="o2-table-row-"]'
+    );
+    this.alertListEmpty = this.alertListPanel.locator('[data-test="dashboard-alert-list-panel-empty"]');
+    this.alertListStateCellSelector = (alertId) => `[data-test="dashboard-alert-list-panel-state-${alertId}"]`;
     // Inline OForm field error under the panel name input (shown when the
     // panel name is empty on save — the form schema blocks submit before any
     // toast is produced).
@@ -413,6 +420,21 @@ export default class DashboardactionPage {
     }
     await this.waitForChartToRender();
     return response;
+  }
+
+  // Apply, then wait for its _search_stream query: Apply stays enabled briefly after the click,
+  // so waitForChartToRender alone can pass before the query even starts.
+  async applyAndWaitForSqlQuery() {
+    const searchRequest = this.page
+      .waitForRequest((req) => new URL(req.url()).pathname.endsWith("/_search_stream"), { timeout: 5000 })
+      .catch(() => null);
+    await this.applyDashboardBtn();
+    const request = await searchRequest;
+    if (request) {
+      await request.response().catch(() => null);
+    }
+    await this.waitForChartToRender();
+    return Boolean(request);
   }
 
   /** Resolves with the URL of the next PromQL query_range request; call before the action that fires it. */
@@ -1222,6 +1244,127 @@ export default class DashboardactionPage {
     await this.page.mouse.move(stage.x, stage.y);
     await this.page.mouse.click(stage.x, stage.y);
     return stage;
+  }
+
+  // ========== Alert list panel ==========
+
+  // Rows have no id hook; the state cell is the only element keyed by the alert id.
+  alertListRowById(alertId) {
+    return this.alertListRows.filter({ has: this.page.locator(this.alertListStateCellSelector(alertId)) });
+  }
+
+  // Only the first line of the Name cell: ack/muted chips render after the name.
+  async getAlertListRowNames() {
+    return this.alertListRows.evaluateAll((rows) =>
+      rows.map((row) => (row.querySelector("td")?.innerText ?? "").split("\n")[0].trim())
+    );
+  }
+
+  async expectAlertListRowNames(names, timeout = 20000) {
+    await expect
+      .poll(() => this.getAlertListRowNames(), { timeout, message: `alert list never showed ${JSON.stringify(names)}` })
+      .toEqual(names);
+  }
+
+  async expectAlertListVisible() {
+    await expect(this.alertListPanel).toBeVisible();
+  }
+
+  async expectAlertListAbsent() {
+    await expect(this.alertListPanel).toHaveCount(0);
+  }
+
+  async expectAlertListEmpty(text) {
+    await expect(this.alertListEmpty).toBeVisible();
+    await expect(this.alertListEmpty).toContainText(text);
+    await expect(this.alertListRows).toHaveCount(0);
+  }
+
+  async clickAlertListRow(alertId) {
+    await this.alertListRowById(alertId).click();
+  }
+
+  // In the panel editor a row opens a new tab, so the unsaved panel is kept.
+  async clickAlertListRowExpectingNewTab(alertId) {
+    const [popup] = await Promise.all([
+      this.page.context().waitForEvent("page"),
+      this.alertListRowById(alertId).click(),
+    ]);
+    return popup;
+  }
+
+  // Matches every /_search* endpoint (_multi, _partition, _stream): panels use all of them.
+  recordSearchRequests() {
+    const urls = [];
+    this.page.on("request", (request) => {
+      if (/\/_search/.test(new URL(request.url()).pathname)) urls.push(request.url());
+    });
+    return urls;
+  }
+
+  waitForAlertListFetch(folderId, timeout = 15000) {
+    return this.page.waitForResponse(
+      (response) => response.url().includes("/alerts?") && response.url().includes(`folder=${folderId}`),
+      { timeout }
+    );
+  }
+
+  // A box plot is canvas-painted: read its categories, five-number boxes and outlier points off the live
+  // instance. Each box's page position is its median, which always lies inside the drawn box.
+  async getBoxplotState(scopeSelector = this.chartRendererSelector) {
+    return this._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+      const found = findCharts(scopeSel)
+        .map(({ chart }) => chart)
+        .find((chart) => {
+          try {
+            return (chart.getOption()?.series ?? []).some((s) => s.type === "boxplot");
+          } catch {
+            return false; // A disposed instance throws.
+          }
+        });
+      if (!found) return null;
+
+      const option = found.getOption();
+      const boxSeries = option.series.find((s) => s.type === "boxplot");
+      const boxSeriesIndex = option.series.indexOf(boxSeries);
+      const outlierSeries = option.series.find((s) => s.type === "scatter");
+      const categories = (option.xAxis?.[0]?.data ?? []).map((c) => String(c?.value ?? c));
+      const rect = found.getDom().getBoundingClientRect();
+      const boxes = (boxSeries.data ?? []).map((item, i) => {
+        const [low, q1, median, q3, high] = (item?.value ?? item).map(Number);
+        const [px, py] = found.convertToPixel({ seriesIndex: boxSeriesIndex }, [i, median]) ?? [NaN, NaN];
+        return { name: categories[i], low, q1, median, q3, high, x: rect.left + px, y: rect.top + py };
+      });
+      return {
+        seriesName: boxSeries.name ?? null,
+        categories,
+        boxes,
+        outliers: (outlierSeries?.data ?? []).map((d) => (d?.value ?? d).map(Number)),
+        legendShown: Boolean(option.legend?.[0]?.show),
+      };
+    });
+  }
+
+  /** Poll until a box plot draws at least `minBoxes` boxes, and return its state. */
+  async waitForBoxplot(minBoxes = 1, timeout = 20000) {
+    let state = null;
+    await expect
+      .poll(async () => {
+        state = await this.getBoxplotState();
+        return state?.boxes?.length ?? 0;
+      }, { timeout, message: `box plot never drew ${minBoxes} box(es)` })
+      .toBeGreaterThanOrEqual(minBoxes);
+    return state;
+  }
+
+  /** Click the box of the given category (the first box when omitted) and return it. */
+  async clickBoxplotBox(name) {
+    const state = await this.waitForBoxplot();
+    const box = name ? state.boxes.find((b) => b.name === name) : state.boxes[0];
+    if (!box) throw new Error(`No box named "${name}" in ${JSON.stringify(state.categories)}`);
+    await this.page.mouse.move(box.x, box.y);
+    await this.page.mouse.click(box.x, box.y);
+    return box;
   }
 
   async getGaugeLayoutProblems(expected = {}, scopeSelector = this.chartRendererSelector) {

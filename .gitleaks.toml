@@ -1,0 +1,34 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test fixtures holding fake keys and tokens on purpose"
+paths = [
+  '''^src/mcp/src/testdata/approval_assertion_vector\.json$''',
+  '''^web/src/utils/assistant/prompts/redact\.spec\.ts$''',
+  '''^web/src/utils/assistant/prompts/__fixtures__/redactCases\.ts$''',
+  '''^src/config/src/utils/redact/tests\.rs$''',
+  '''^src/common/src/utils/jwt_test_keys\.rs$''',
+]
+
+[[allowlists]]
+description = "Translation-state content hash that matches generic-api-key"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^scripts/translations/\.translation_state\.json$''']
+regexes = [
+  '''"needsAccess":\s*"480ac91fdb59c436"''',
+  '''"trainingTokens":\s*"05fa018d3b26f4e8"''',
+  '''"credentialPlaceholder":\s*"cd3927180cda59b6"''',
+  '''"accessKey":\s*"8663b0d42ef0c511"''',
+  '''"linkedIncident":\s*"7202aec7ac9b324d"''',
+  '''"linkedIncidentTip":\s*"ef3a0002362d3ab7"''',
+  '''"linkedIncidentUnavailable":\s*"43d790db36766a7f"''',
+]
+
+[[allowlists]]
+description = "Fixed test UUID in an old chat.rs test that matches generic-api-key"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^src/api/management/src/request/ai/chat\.rs$''']
+regexes = ['''let key = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";''']

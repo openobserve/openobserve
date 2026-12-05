@@ -54,6 +54,18 @@ pub const MAX_CONTENT_BYTES: usize = 16 * 1024;
 /// A predicted single-row firing start older than this belongs to a run that never persisted.
 const PENDING_START_TTL_MICROS: i64 = 60 * 60 * 1_000_000;
 
+/// Slack codes whose failed-test detail is our hint plus the code, as enterprise maps them.
+#[cfg(any(feature = "enterprise", test))]
+const HINTED_SLACK_CODES: [&str; 7] = [
+    "not_in_channel",
+    "channel_not_found",
+    "is_archived",
+    "invalid_auth",
+    "token_revoked",
+    "account_inactive",
+    "not_authed",
+];
+
 /// Single-row firing starts handed to a send before the run's state commit writes them.
 static PENDING_STARTS: LazyLock<DashMap<String, i64>> = LazyLock::new(DashMap::new);
 
@@ -662,10 +674,16 @@ async fn test_outcome(
             .await
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     if outcome.posted {
-        Ok(outcome.detail)
-    } else {
-        Err(anyhow::anyhow!(outcome.detail))
+        return Ok(outcome.detail);
     }
+    log::warn!(
+        "[SLACK] test post for org {org_id} failed: {}",
+        outcome.detail
+    );
+    Err(anyhow::anyhow!(failed_post_message(
+        outcome.error.as_deref(),
+        outcome.detail
+    )))
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -675,6 +693,16 @@ async fn test_outcome(
     _wire: RenderedWire,
 ) -> anyhow::Result<String> {
     Err(anyhow::anyhow!("Slack app needs Enterprise"))
+}
+
+/// Keeps the detail only for a hinted Slack code; other details can carry raw transport text.
+#[cfg(any(feature = "enterprise", test))]
+fn failed_post_message(slack_code: Option<&str>, detail: String) -> String {
+    if slack_code.is_some_and(|code| HINTED_SLACK_CODES.contains(&code)) {
+        detail
+    } else {
+        "Couldn't post the test message to Slack".to_string()
+    }
 }
 
 fn post_target<'a>(
@@ -1327,6 +1355,14 @@ mod tests {
             !wire.body.contains("[firing] checkout-errors"),
             "the bold title line is not repeated in the body: {wire:?}"
         );
+        // The fields and the status line sit in the attachment and are still read.
+        assert!(
+            wire.fields
+                .iter()
+                .any(|(k, v)| k == "Stream" && v == "checkout"),
+            "{wire:?}"
+        );
+        assert!(wire.body.contains("*Status:* firing"), "{wire:?}");
         let starred = NotificationContext {
             alert_name: "cpu_high*".into(),
             ..ctx.clone()
@@ -1337,6 +1373,31 @@ mod tests {
             !wire.body.contains("[firing] cpu_high*"),
             "a name ending in * is not shown twice: {wire:?}"
         );
+    }
+
+    #[test]
+    fn the_prebuilt_slack_webhook_body_draws_the_bar_in_the_status_color() {
+        use config::meta::alerts::notification_kind::NotificationEvent;
+        let built_in = config::prebuilt_loader::get_prebuilt_template("slack").expect("built in");
+        let color = |ctx: &NotificationContext| {
+            let msg: Value =
+                serde_json::from_str(&apply_custom_template(&built_in.body, ctx, false)).unwrap();
+            // The title stays above the bar: one top-level block, the rest in the attachment.
+            assert_eq!(msg["blocks"].as_array().unwrap().len(), 1, "{msg}");
+            msg["attachments"][0]["color"].as_str().unwrap().to_string()
+        };
+        let firing = ctx();
+        assert_eq!(color(&firing), "#E01E5A");
+        let warning = NotificationContext {
+            level: Some(AlertLevel::Warning),
+            ..firing.clone()
+        };
+        assert_eq!(color(&warning), "#F2952F");
+        let resolved = NotificationContext {
+            event: NotificationEvent::Resolved,
+            ..firing.clone()
+        };
+        assert_eq!(color(&resolved), "#2EB67D");
     }
 
     #[test]
@@ -1638,5 +1699,24 @@ mod tests {
             "{err}"
         );
         assert!(rec.sent.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failed_test_post_keeps_only_a_hinted_slack_detail() {
+        let detail = "not_in_channel: invite the OpenObserve app to #ops";
+        for (code, want) in [
+            (Some("not_in_channel"), detail),
+            (
+                Some("transport: error sending request"),
+                "Couldn't post the test message to Slack",
+            ),
+            (None, "Couldn't post the test message to Slack"),
+        ] {
+            assert_eq!(
+                failed_post_message(code, detail.to_string()),
+                want,
+                "{code:?}"
+            );
+        }
     }
 }

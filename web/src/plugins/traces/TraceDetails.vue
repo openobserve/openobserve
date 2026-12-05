@@ -493,7 +493,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @click="explainTrace"
             >
               <template #icon-left>
-                <img :src="aiIconSrc" class="h-4 w-4 shrink-0" alt="" />
+                <AssistantSpark :size="16" />
               </template>
               {{ t("traces.askAi.explainTrace") }}
               <OTooltip side="bottom" :content="t('traces.askAi.explainTraceHint')" />
@@ -742,6 +742,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :search-query="searchQuery"
                         :spanList="spanList"
                         :selectedSpanId="selectedSpanId"
+                        :cacheUses="cacheUses"
                         :hoveredSpanId="hoveredSpanId"
                         :isSidebarOpen="!!(isSidebarOpen && (selectedSpanId || showTraceDetails))"
                         :showCriticalPath="showCriticalPath"
@@ -784,6 +785,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="trace-details-sidebar"
                   :span="spanMap[effectiveSpanId as string]"
                   :logs-at-us="logsAtUs"
+                  :parent-operation="parentOperationOf(effectiveSpanId)"
                   :baseTracePosition="baseTracePosition"
                   :search-query="searchQuery"
                   :stream-name="currentTraceStreamName"
@@ -851,6 +853,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <TraceDetailsSidebar
                   data-test="trace-details-dag-sidebar"
                   :span="spanMap[effectiveSpanId as string]"
+                  :parent-operation="parentOperationOf(effectiveSpanId)"
                   :baseTracePosition="baseTracePosition"
                   :search-query="searchQuery"
                   :stream-name="currentTraceStreamName"
@@ -922,6 +925,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <ThreadView
                   :spans="effectiveSpanList"
                   :selected-span-id="selectedSpanId"
+                  :warm-cache-models="warmCacheModels"
                   @span-selected="updateSelectedSpan"
                 />
               </div>
@@ -1133,7 +1137,7 @@ import TraceHeader from "./TraceHeader.vue";
 import TraceErrorSpansMenu from "./components/TraceErrorSpansMenu.vue";
 import { errorSpansDeepestFirst } from "./utils/traceErrorSummary";
 import { buildTraceAiPayload, type AiChatHandoff } from "./utils/traceAiPayload";
-import { useAiIcon } from "@/composables/useAiIcon";
+import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
 import { createTracesContextProvider } from "@/composables/contextProviders/tracesContextProvider";
@@ -1196,7 +1200,8 @@ import { escapeSingleQuotes } from "@/utils/queryUtils";
 import useNotifications from "@/composables/useNotifications";
 import { parseUsageDetails, parseCostDetails, hasTracePreview, isLLMTrace } from "@/utils/llmUtils";
 import { formatTimestamp, useTraceProcessing } from "@/composables/traces/useTraceProcessing";
-import { hasLLMPayload, spanTimeBounds } from "./threadView.utils";
+import { classify, classifyCacheUse, hasLLMPayload, spanTimeBounds } from "./threadView.utils";
+import { useWarmCacheModels } from "./composables/useWarmCacheModels";
 import {
   attributeSteps,
   headlineSteps,
@@ -1223,6 +1228,10 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import {
+  provideTraceLinksInNewTab,
+  traceNavigator,
+} from "@/plugins/traces/composables/useTraceNavigation";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
 import { ancestorChain, nextVisibleSpan } from "@/utils/rowNavigation";
 import {
@@ -1452,8 +1461,24 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    // A host that must stay on its own page gets every link out of the trace in a new tab.
+    openLinksInNewTab: {
+      type: Boolean,
+      default: false,
+    },
+    // A host off the Traces page names the trace stream itself: neither the URL nor the Traces page holds it.
+    ownStreamName: {
+      type: Boolean,
+      default: false,
+    },
+    // A host off the Traces page opens on the default view and leaves the page's saved view alone.
+    ignoreSavedTab: {
+      type: Boolean,
+      default: false,
+    },
   },
   components: {
+    AssistantSpark,
     ShareButton,
     OPageHeader,
     FeatureLockExempt,
@@ -1497,7 +1522,13 @@ export default defineComponent({
 
     const traceTree: any = ref([]);
     const spanMap: any = ref({});
-    const activeTab = ref<string>(loadTraceActiveTab());
+    const initialTraceTab = (llm = false): TraceTabValue =>
+      props.ignoreSavedTab
+        ? llm
+          ? DEFAULT_LLM_TRACE_TAB
+          : DEFAULT_TRACE_TAB
+        : loadTraceActiveTab(llm);
+    const activeTab = ref<string>(initialTraceTab());
     const tabOrder = ref<TraceTabValue[]>(loadTraceTabOrder());
     const showCriticalPath = ref(loadTraceCriticalPath());
     const traceGraphView = ref<TraceGraphView>(loadTraceGraphView());
@@ -1713,6 +1744,9 @@ export default defineComponent({
     const streamSearchValue = ref<string>("");
 
     const router = useRouter();
+    const openLinksInNewTab = toRef(props, "openLinksInNewTab");
+    provideTraceLinksInNewTab(openLinksInNewTab);
+    const navigate = traceNavigator(router, () => openLinksInNewTab.value);
 
     const traceDetails = ref({});
 
@@ -1770,7 +1804,7 @@ export default defineComponent({
       query.query = b64EncodeUnicode(editorValue);
       query["run-query"] = "true";
       query.tab = originSearchTab();
-      router.push({ name: "traces", query });
+      navigate({ name: "traces", query });
     };
 
     const applyAndViewTraces = () => {
@@ -1849,12 +1883,23 @@ export default defineComponent({
 
     // Current trace stream name for correlation
     const currentTraceStreamName = computed(() => {
+      if (props.mode === "embedded" && props.ownStreamName) return props.streamNameProp;
       return (
         (router.currentRoute.value.query.stream as string) ||
         searchObj.data.stream.selectedStream.value ||
         ""
       );
     });
+
+    const warmCacheModels = useWarmCacheModels(currentTraceStreamName, spanList);
+    const cacheUses = computed(() =>
+      Object.fromEntries(
+        classifyCacheUse(
+          (spanList.value || []).filter((s: any) => classify(s) === "llm_turn"),
+          warmCacheModels.value,
+        ),
+      ),
+    );
 
     // Check if service streams feature is enabled
     const serviceStreamsEnabled = computed(() => {
@@ -2244,7 +2289,7 @@ export default defineComponent({
     watch(
       hasLLMContent,
       (llm) => {
-        activeTab.value = loadTraceActiveTab(llm);
+        activeTab.value = initialTraceTab(llm);
       },
       { immediate: true },
     );
@@ -2359,7 +2404,6 @@ export default defineComponent({
       },
     );
 
-    const { aiIconSrc } = useAiIcon();
     const askAiVisible = computed(
       () => props.showAskAi && config.isEnterprise === "true" && !!store.state.zoConfig.ai_enabled,
     );
@@ -2405,12 +2449,15 @@ export default defineComponent({
       const tab = String(value);
       activeTab.value = tab;
       // Remember the last view so reopening a trace lands where the user left
-      // off, rather than resetting to the default every time.
+      // off, rather than resetting to the default every time. A host that
+      // ignores the saved view must not overwrite it either.
       try {
-        localStorage.setItem(
-          hasLLMContent.value ? LS_LLM_TRACE_ACTIVE_TAB_KEY : LS_TRACE_ACTIVE_TAB_KEY,
-          tab,
-        );
+        if (!props.ignoreSavedTab) {
+          localStorage.setItem(
+            hasLLMContent.value ? LS_LLM_TRACE_ACTIVE_TAB_KEY : LS_TRACE_ACTIVE_TAB_KEY,
+            tab,
+          );
+        }
       } catch {
         // Storage unavailable — selection still applies for this session.
       }
@@ -2616,6 +2663,11 @@ export default defineComponent({
 
     const hoveredSpanId = ref("");
     const effectiveSpanId = computed(() => hoveredSpanId.value || selectedSpanId.value);
+    const parentOperationOf = (spanId: string | null | undefined): string | undefined => {
+      const parentId = spanId ? spanMap.value[spanId]?.reference_parent_span_id : undefined;
+      const parent = parentId ? spanMap.value[parentId] : undefined;
+      return parent?.operation_name ? String(parent.operation_name) : undefined;
+    };
 
     /**
      * A sidebar tab requested explicitly by an interaction, as opposed to the
@@ -3438,7 +3490,7 @@ export default defineComponent({
         `${quoteSqlIdentifierIfNeeded(String(store.state.organizationData?.organizationSettings?.trace_id_field_name))}='${escapeSingleQuotes(String(spanList.value[0]["trace_id"]))}'`,
       );
 
-      router.push({
+      navigate({
         path: "/logs",
         query: {
           stream_type: "logs",
@@ -3471,12 +3523,12 @@ export default defineComponent({
       }
 
       if (correlationLocked.value) {
-        navigateToLogs(buildQueryDetails(spanMap.value[spanId] ?? span));
+        navigateToLogs(buildQueryDetails(spanMap.value[spanId] ?? span), navigate);
         return;
       }
       const correlationData = searchObj.data.traceDetails.correlationProps;
       if (correlationData?.logStreams?.length) {
-        navigateToCorrelatedLogs(correlationData);
+        navigateToCorrelatedLogs(correlationData, navigate);
       } else {
         // The sidebar owns the correlation lookup; when it produced nothing there
         // is no log stream to open, so tell the user rather than doing nothing.
@@ -3491,7 +3543,7 @@ export default defineComponent({
       const span = replaySpan.value;
       if (!span) return;
 
-      router.push({
+      navigate({
         name: "SessionViewer",
         params: {
           id: span.rum_session_id,
@@ -3739,12 +3791,12 @@ export default defineComponent({
       { active: toRef(props, "shortcutsActive") },
     );
     return {
+      parentOperationOf,
       router,
       t,
       raw,
       showCriticalPath,
       setShowCriticalPath,
-      aiIconSrc,
       askAiVisible,
       relayToAiChat,
       explainTrace,
@@ -3810,6 +3862,8 @@ export default defineComponent({
       copyToClipboard,
       copyTraceId,
       sessionId,
+      warmCacheModels,
+      cacheUses,
       copySessionId,
       traceDetailsShareURL,
       info: "info",

@@ -13,6 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import {
+  captureRecentResourceRequest,
+  removeFailedResourceRequest,
+  type RecentResourceRequest,
+} from "@/components/commandPalette/useRecentlyViewed";
 import store from "../stores";
 import type { AxiosInstance } from "axios";
 import axios from "axios";
@@ -33,22 +38,101 @@ declare module "axios" {
     skipAccessToast?: boolean;
     /** The caller handles the refusal itself, so the access boundary does not record the 403. */
     silentForbidden?: boolean;
+    /** An assistant request that handles 401 itself, so it never takes the logout-and-reload branch. */
+    assistantManaged?: boolean;
+    /** A request that needs no session, so a 401 is the answer and never a logout or refresh. */
+    anonymous?: boolean;
+    /** Set on the one retry of an assistant request after an SSO refresh. */
+    assistantRetried?: boolean;
     /** Route the request started on, so a late 403 is not pinned on the page the user moved to. */
     accessRouteKey?: string;
     startedAt?: number;
+    recentResourceRequest?: RecentResourceRequest;
     /** Set on the retry after a token refresh, so a second 401 is not refreshed again. */
-    _afterRefresh?: boolean;
+    _afterRefresh?: RefreshOutcome;
   }
 }
+
+// "refused": dex_refresh got 401, as when another tab's refresh won and set the cookie; the caller
+// retries once anyway and calls `endSession` only when that retry gets 401 too.
+export type RefreshOutcome = "renewed" | "refused";
+
+// A refused refresh waits this long before the retry, so a winning tab's Set-Cookie usually lands first.
+export const REFUSED_REFRESH_RETRY_DELAY_MS = 400;
 
 // Shared refresh state — ensures only one dex_refresh request is in-flight
 // at a time across all axios instances and streaming fetch requests. All
 // concurrent 401s wait on the same Promise and retry once it resolves.
-let refreshPromise: Promise<void> | null = null;
+let refreshPromise: Promise<RefreshOutcome> | null = null;
+let endSessionPromise: Promise<void> | null = null;
+
+// The SSO callback page signs in again on every reload, so a session ending there must not reload.
+const onSignInCallback = (): boolean => /\/cb\/?$/.test(window.location.pathname);
+
+/** Signs out on the server, then locally; concurrent callers share one sign-out. */
+export const endSession = (): Promise<void> => {
+  endSessionPromise ??= axios
+    .create({ withCredentials: true, baseURL: store.state.API_ENDPOINT })
+    .get("/config/logout")
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+    .finally(() => {
+      expireSession(store, { signInFailed: onSignInCallback() });
+      endSessionPromise = null;
+    });
+  return endSessionPromise;
+};
+
+// The one dex_refresh request in flight; assistant 401s share it without the logout-on-failure wrapper.
+let dexRefreshPromise: Promise<void> | null = null;
+
+const sharedDexRefresh = (): Promise<void> => {
+  dexRefreshPromise ??= axios
+    .create({ withCredentials: true, baseURL: store.state.API_ENDPOINT })
+    .get("/config/dex_refresh")
+    .then((res) => {
+      if (res.status !== 200) return Promise.reject(new Error("Refresh returned non-200"));
+      return undefined;
+    })
+    .finally(() => {
+      dexRefreshPromise = null;
+    });
+  return dexRefreshPromise;
+};
+
+// A 401 from dex_refresh is a lost race, not an expiry: wait for the winner's cookie, then retry once.
+const dexRefreshOutcome = (): Promise<RefreshOutcome> =>
+  sharedDexRefresh().then(
+    () => "renewed" as const,
+    (error) =>
+      error?.response?.status === 401
+        ? new Promise<RefreshOutcome>((resolve) =>
+            setTimeout(() => resolve("refused"), REFUSED_REFRESH_RETRY_DELAY_MS),
+          )
+        : Promise.reject(error),
+  );
+
+/** Whether this deployment refreshes an expired session through dex: self-hosted enterprise with SSO on. */
+export const ssoRefreshable = (): boolean =>
+  config.isCloud != "true" &&
+  config.isEnterprise == "true" &&
+  !!(store.state as any).zoConfig?.sso_enabled;
+
+/** Refreshes the session for an assistant call; never logs out, clears storage or reloads (`00` §5.1). */
+export const refreshSession = (): Promise<"refreshed" | "expired"> => {
+  if (!ssoRefreshable()) return Promise.resolve("expired");
+  const pending: Promise<unknown> = refreshPromise ?? dexRefreshOutcome();
+  return pending.then(
+    () => "refreshed" as const,
+    () => "expired" as const,
+  );
+};
 
 // Exported so streaming (fetch-based) requests that bypass the axios interceptor
 // can participate in the same token-refresh flow.
-export const attemptTokenRefresh = (requestUrl: string = ""): Promise<void> => {
+export const attemptTokenRefresh = (requestUrl: string = ""): Promise<RefreshOutcome> => {
   // Avoid infinite loops for auth endpoints
   if (
     requestUrl.includes("/config/dex_login") ||
@@ -63,26 +147,10 @@ export const attemptTokenRefresh = (requestUrl: string = ""): Promise<void> => {
     return Promise.reject(new Error("Cloud environment: direct logout"));
   }
 
-  if (config.isEnterprise == "true" && (store.state as any).zoConfig.sso_enabled) {
+  if (ssoRefreshable()) {
     if (!refreshPromise) {
-      const refreshInstance = axios.create({
-        withCredentials: true,
-        baseURL: store.state.API_ENDPOINT,
-      });
-      refreshPromise = refreshInstance
-        .get("/config/dex_refresh")
-        .then((res) => {
-          if (res.status !== 200) {
-            return Promise.reject(new Error("Refresh returned non-200"));
-          }
-          return undefined;
-        })
-        .catch(() => {
-          return refreshInstance
-            .get("/config/logout")
-            .finally(() => expireSession(store))
-            .then(() => Promise.reject(new Error("Refresh failed")));
-        })
+      refreshPromise = dexRefreshOutcome()
+        .catch(() => endSession().then(() => Promise.reject(new Error("Refresh failed"))))
         .finally(() => {
           refreshPromise = null;
         });
@@ -129,6 +197,16 @@ const recordRefusal = (error: any) =>
     routeKey: error.config?.accessRouteKey,
   });
 
+// An assistant 401 keeps the SSO refresh and its one retry, but never the logout-and-reload branches (`00` §12.3).
+const retryAssistantAfterRefresh = (instance: AxiosInstance, error: any): Promise<unknown> => {
+  if (!ssoRefreshable() || error.config.assistantRetried) return Promise.reject(error);
+  // A failed refresh rejects with the original 401; the retry settles with its own result.
+  return dexRefreshOutcome().then(
+    () => instance.request({ ...error.config, assistantRetried: true }),
+    () => Promise.reject(error),
+  );
+};
+
 const http = ({ headers } = {} as any) => {
   let instance: AxiosInstance;
 
@@ -147,6 +225,10 @@ const http = ({ headers } = {} as any) => {
     // A retry after a token refresh reuses its config, so it keeps the page that first asked.
     requestConfig.accessRouteKey ??= currentAccessRouteKey();
     requestConfig.startedAt = Date.now();
+    requestConfig.recentResourceRequest ??= captureRecentResourceRequest(
+      requestConfig.url ?? "",
+      requestConfig.method ?? "get",
+    );
     return requestConfig;
   });
 
@@ -168,16 +250,26 @@ const http = ({ headers } = {} as any) => {
       }
       // Ahead of the status switch: a license denial must not read as a missing RBAC permission.
       if (receiveLicenseDenial(error, error?.config?.startedAt)) return Promise.reject(error);
+      removeFailedResourceRequest(error.config?.recentResourceRequest, error.response?.status);
       if (error && error.response && error.response.status) {
         switch (error.response.status) {
           case 400:
             break;
           case 401: {
+            if (error.config?.anonymous) return Promise.reject(error);
+            if (error.config?.assistantManaged) return retryAssistantAfterRefresh(instance, error);
             const responseUrl: string = error.request?.responseURL || error.config?.url || "";
+            // The token was minted moments ago, so a 401 here refuses the sign-in itself.
+            if (onSignInCallback()) {
+              return endSession().then(() => Promise.reject(error));
+            }
             // A fresh token that still gets 401 is a refusal, not an expiry: refreshing again would loop.
-            if (error.config?._afterRefresh) {
+            if (error.config?._afterRefresh === "renewed") {
               recordRefusal(error);
               return Promise.reject(error);
+            }
+            if (error.config?._afterRefresh === "refused") {
+              return endSession().then(() => Promise.reject(error));
             }
             const sso =
               config.isCloud != "true" &&
@@ -199,7 +291,7 @@ const http = ({ headers } = {} as any) => {
             // once the token is refreshed.
             else if (sso) {
               return attemptTokenRefresh(error.config.url)
-                .then(() => instance.request({ ...error.config, _afterRefresh: true }))
+                .then((outcome) => instance.request({ ...error.config, _afterRefresh: outcome }))
                 .catch((retryError) =>
                   Promise.reject(retryError?.config?._afterRefresh ? retryError : error),
                 );
@@ -212,7 +304,11 @@ const http = ({ headers } = {} as any) => {
             if (
               (config.isEnterprise == "true" || config.isCloud == "true") &&
               !error.config?.skipAccessToast &&
-              !error.config?.silentForbidden
+              !error.config?.silentForbidden &&
+              !(
+                typeof error.response.data?.code === "string" &&
+                error.response.data.code.startsWith("secret_")
+              )
             ) {
               recordRefusal(error);
             }

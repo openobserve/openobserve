@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use o2_enterprise::enterprise::ai::{
     chat::registry::{self, CancelReason},
-    client::get_agent_client,
+    client::{AiCaller, CancelBy, get_agent_client},
 };
 
 /// How long a cancel waits for o2-ai before stopping the turn on this node.
@@ -47,19 +47,17 @@ pub enum ChatCancelError {
 pub async fn cancel_chat_turn(
     org_id: &str,
     session_id: &str,
-    auth_header: &str,
+    caller: &AiCaller,
 ) -> Result<ChatCancel, ChatCancelError> {
     let upstream = match get_agent_client() {
         Some(client) => {
-            let (org_id, session_id, auth) = (
-                org_id.to_string(),
-                session_id.to_string(),
-                auth_header.to_string(),
-            );
-            let task =
-                tokio::spawn(
-                    async move { client.cancel_session(&session_id, &org_id, &auth).await },
-                );
+            let (org_id, session_id, caller) =
+                (org_id.to_string(), session_id.to_string(), caller.clone());
+            let task = tokio::spawn(async move {
+                client
+                    .cancel_session(&session_id, &org_id, &caller, CancelBy::User)
+                    .await
+            });
             Some(tokio::time::timeout(UPSTREAM_CANCEL_WAIT, task).await)
         }
         None => None,

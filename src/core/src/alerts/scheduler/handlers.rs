@@ -28,12 +28,12 @@ use config::{
             usage::{RunOutcome, TriggerData, TriggerDataType},
         },
         stream::{StreamParams, StreamType},
-        triggers::ScheduledTriggerData,
+        triggers::{ScheduledTriggerData, WindowLedger},
     },
     utils::{
         json,
         rand::get_rand_num_within,
-        time::{hour_micros, now_micros, second_micros},
+        time::{now_micros, second_micros},
     },
 };
 use cron::Schedule;
@@ -275,7 +275,7 @@ async fn persist_alert_run_state_deferred(
                 episode
                     .episode_id
                     .clone()
-                    .unwrap_or_else(config::ider::uuid)
+                    .unwrap_or_else(config::ider::ksuid)
             });
         config::meta::alerts::recovery::hold_firing_cycle(prev.as_ref(), state);
         closed
@@ -836,7 +836,7 @@ async fn dispatch_per_group(
             states
                 .get(&item.group_key)
                 .and_then(|state| state.episode_id.clone())
-                .unwrap_or_else(config::ider::uuid)
+                .unwrap_or_else(config::ider::ksuid)
         });
         // The group's OWN row, level and value — never the worst group's
         // (MN-3). One send per group is what makes host-a and host-b page
@@ -1833,6 +1833,8 @@ async fn handle_composite_alert_trigger(
         start_time: now,
         end_time: now,
         next_run_at: trigger.next_run_at,
+        #[cfg(feature = "enterprise")]
+        siem: composite_history_siem(&definition.definition),
         ..Default::default()
     });
 
@@ -1917,6 +1919,7 @@ fn composite_downtime(
         &definition.id,
         &definition.folder_id,
         &dims,
+        &tags,
         now,
     )
 }
@@ -1941,6 +1944,16 @@ fn composite_suppressed_by<'a>(
 #[cfg(feature = "enterprise")]
 fn composite_opens_incident(has_targets: bool, creates_incident: bool) -> bool {
     has_targets && creates_incident
+}
+
+/// A marked composite's run rows carry the SIEM flag, so alert history hides them like a
+/// detection's.
+#[cfg(feature = "enterprise")]
+fn composite_history_siem(
+    definition: &infra::table::entity::alert_composites::Model,
+) -> Option<bool> {
+    infra::table::alert_composites::marks_siem(definition.context_attributes.as_ref())
+        .then_some(true)
 }
 
 /// Why a composite's send, or its incident's notification, left a destination unnotified.
@@ -2434,20 +2447,6 @@ fn skipped_cron_timestamps(
     Some((skipped, next.timestamp_micros()))
 }
 
-/// Returns maximum considerable delay in microseconds - minimum of 1 hour or 20% of the frequency.
-fn _get_max_considerable_delay(frequency: i64) -> i64 {
-    // Calculate the maximum delay that can be considered for the alert evaluation.
-    // If the delay is more than this, the alert will be skipped.
-    // The maximum delay is the lowest of 1 hour or 20% of the frequency.
-    // E.g. if the frequency is 5 mins, the maximum delay is 1 min.
-    let frequency = second_micros(frequency);
-    let max_delay = hour_micros(1);
-    // limit.alert_considerable_delay is in percentage, convert into float
-    let considerable_delay = get_config().limit.alert_considerable_delay as f64 * 0.01;
-    let max_considerable_delay = (frequency as f64 * considerable_delay) as i64;
-    std::cmp::min(max_delay, max_considerable_delay)
-}
-
 /// Merge this attempt's successful destinations into the retry ledger
 /// (templates-v2 §6.1).
 ///
@@ -2614,6 +2613,21 @@ pub(crate) async fn page_for_alert_firing(
     }
     let group_dimensions = alert_identity(alert, rows).await;
     page_for_alert_identity(trace_id, alert, &group_dimensions).await;
+}
+
+/// The destinations a firing would page through; a manual trigger checks its sender's use on them.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn page_destinations_for_firing(
+    alert: &config::meta::alerts::alert::Alert,
+    rows: &[config::utils::json::Map<String, config::utils::json::Value>],
+) -> Result<Vec<String>, anyhow::Error> {
+    let groups = alert_identity(alert, rows).await;
+    o2_enterprise::enterprise::oncall::escalation::page_destinations_for_alert_groups(
+        &alert.org_id,
+        alert.oncall_team.as_deref(),
+        &groups,
+    )
+    .await
 }
 
 /// Why this firing's page was withheld, when it would have reached a team under a valid license.
@@ -2916,7 +2930,7 @@ async fn downtime_decision_in(
         active_in(
             cached,
             TargetModule::Alerts,
-            &item(&alert_id, folder_id, dims, &[]),
+            &item(&alert_id, folder_id, dims, &alert.tags),
             now,
         )
     })
@@ -2941,6 +2955,7 @@ pub(crate) async fn downtime_decision_except(
             &alert_id,
             folder_id,
             dims,
+            &alert.tags,
             now,
             except,
         )
@@ -3109,6 +3124,7 @@ pub(crate) async fn group_downtimes(
                 &alert_id,
                 folder_id,
                 &dims,
+                &alert.tags,
                 multi.then_some(key.as_str()),
                 now,
             )
@@ -3146,6 +3162,7 @@ async fn unmuted_identity(
             &alert_id,
             folder_id,
             dims,
+            &alert.tags,
             multi.then_some(key.as_str()),
             now,
         )
@@ -3764,6 +3781,8 @@ async fn handle_alert_triggers(
             last_notified_level: None,
             backfill_job: None,
             notified_destinations: vec![],
+            notified_destinations_level: None,
+            written_destinations: None,
             chart_id: None,
             #[cfg(feature = "enterprise")]
             siem: None,
@@ -4409,7 +4428,7 @@ async fn handle_alert_triggers(
         .ok()
         .flatten()
         .and_then(|state| state.episode_id);
-        Some(open.unwrap_or_else(config::ider::uuid))
+        Some(open.unwrap_or_else(config::ider::ksuid))
     } else {
         None
     };
@@ -4420,6 +4439,9 @@ async fn handle_alert_triggers(
         // notification is skipped.
         && delivery.should_deliver()
     {
+        // AutoResolve waits for correlation: a firing that opens an incident links its run to it.
+        #[cfg(feature = "enterprise")]
+        let mut fired_into = crate::autoresolve::triggers::FiredInto::NoIncident;
         #[cfg(feature = "enterprise")]
         let unmuted_rows = unmuted_group_rows(&alert, &folder_id, &data, now).await;
         #[cfg(feature = "enterprise")]
@@ -4453,6 +4475,15 @@ async fn handle_alert_triggers(
                     // (sent for new incidents/alert types, suppressed for repeats).
                     // The incident owns the resolve too, so the episode records it.
                     episode_incident_id = Some(correlated.outcome.incident_id().to_string());
+                    fired_into = match &correlated.outcome {
+                        config::meta::alerts::incidents::IncidentCorrelationOutcome::NewIncidentCreated {
+                            incident_id,
+                            ..
+                        } => {
+                            crate::autoresolve::triggers::FiredInto::Opened(incident_id.clone())
+                        }
+                        _ => crate::autoresolve::triggers::FiredInto::Joined,
+                    };
                     trigger_data_stream.delivery_attempted = Some(correlated.notify_attempted);
                     (true, correlated.notify_error)
                 }
@@ -4476,6 +4507,9 @@ async fn handle_alert_triggers(
         } else {
             (false, None)
         };
+
+        #[cfg(feature = "enterprise")]
+        crate::autoresolve::triggers::on_alert_fired(&alert, triggered_at, fired_into);
 
         #[cfg(not(feature = "enterprise"))]
         let incident_handled_notification = false;
@@ -4637,9 +4671,9 @@ async fn handle_alert_triggers(
             // dispatched only here. Skip destinations already handled by the
             // incident path so the same firing cannot page them twice.
             let skip_destinations: &[String] = if incident_handled_notification {
-                &alert.destinations
+                alert.destinations_for_level(eval_level)
             } else {
-                &trigger_data.notified_destinations
+                ledger_for_level(&alert, &trigger_data, eval_level)
             };
             let sent = alert
                 .send_notification(
@@ -4714,8 +4748,12 @@ async fn handle_alert_triggers(
                         // retry must re-evaluate the SAME window so the
                         // re-rendered content matches what the succeeded
                         // destinations already received.
-                        trigger_data.notified_destinations =
-                            merge_ledger(&trigger_data.notified_destinations, &succeeded);
+                        trigger_data.notified_destinations = merge_ledger(
+                            ledger_for_level(&alert, &trigger_data, eval_level),
+                            &succeeded,
+                        );
+                        trigger_data.notified_destinations_level =
+                            eval_level.map(|level| level.to_i32());
                         log::warn!(
                             "[SCHEDULER trace_id {scheduler_trace_id}] Alert {}/{}: {} of {} \
                              destinations failed, retrying only those; ledger now {:?}",
@@ -5825,6 +5863,7 @@ async fn handle_derived_stream_triggers(
     }
     trigger_data_stream.end_time = end;
 
+    let mut written_now = Vec::new();
     // evaluate trigger and configure trigger next run time
     match derived_stream
         .evaluate(
@@ -5930,64 +5969,18 @@ async fn handle_derived_stream_triggers(
                     },
                 };
 
-                // Ingest result into destination stream
                 if ingestion_error_msg.is_none() {
-                    for (dest_stream, records) in json_data_by_stream {
-                        // need to get the metadata from the destination node with the same
-                        // stream_params since this is a scheduled
-                        // pipeline, only the destination node can be of stream node.
-                        let mut request_metadata = pipeline
-                            .get_metadata_by_stream_params(&dest_stream)
-                            .map(|meta| {
-                                let mut meta = meta;
-                                meta.insert("is_derived".to_string(), "true".to_string());
-                                cluster_rpc::IngestRequestMetadata { data: meta }
-                            });
-                        if request_metadata.is_none() {
-                            let mut metadata = HashMap::new();
-                            metadata.insert("is_derived".to_string(), "true".to_string());
-                            request_metadata =
-                                Some(cluster_rpc::IngestRequestMetadata { data: metadata });
-                        }
-                        let (org_id, stream_name, stream_type): (String, String, String) = {
-                            (
-                                dest_stream.org_id.into(),
-                                dest_stream.stream_name.into(),
-                                dest_stream.stream_type.to_string(),
-                            )
-                        };
-                        let records_len = records.len();
-
-                        let req = cluster_rpc::IngestionRequest {
-                            org_id: org_id.clone(),
-                            stream_name: stream_name.clone(),
-                            stream_type: stream_type.clone(),
-                            data: Some(cluster_rpc::IngestionData::from(records)),
-                            ingestion_type: Some(cluster_rpc::IngestionType::Json.into()),
-                            metadata: request_metadata,
-                        };
-                        match ingestion_service::ingest(req).await {
-                            Ok(resp) if resp.status_code == 200 => {
-                                log::info!(
-                                    "[SCHEDULER trace_id {scheduler_trace_id}] DerivedStream result ingested to destination {org_id}/{stream_name}/{stream_type}, records: {records_len}"
-                                );
-                            }
-                            error => {
-                                let err = error.map_or_else(|e| e.to_string(), |resp| resp.message);
-                                log::error!(
-                                    "[SCHEDULER trace_id {scheduler_trace_id}] Pipeline org/name({}/{}) failed to ingest processed results to destination {}/{}/{}, caused by {}",
-                                    pipeline.org,
-                                    pipeline.name,
-                                    org_id,
-                                    stream_name,
-                                    stream_type,
-                                    err
-                                );
-                                ingestion_error_msg = Some(err);
-                                break;
-                            }
-                        };
-                    }
+                    let written =
+                        written_for_window(new_trigger_data.written_destinations.as_ref(), end);
+                    let (error, wrote) = ingest_derived_stream_results(
+                        &pipeline,
+                        json_data_by_stream,
+                        written,
+                        &scheduler_trace_id,
+                    )
+                    .await;
+                    ingestion_error_msg = error;
+                    written_now = wrote;
                 }
 
                 if let Some(err) = ingestion_error_msg {
@@ -6034,15 +6027,26 @@ async fn handle_derived_stream_triggers(
         }
     };
 
+    let advanced = trigger_data_stream.status != RunOutcome::Error;
+    let ledger = next_window_ledger(
+        new_trigger_data.written_destinations.as_ref(),
+        end,
+        &written_now,
+        advanced,
+    );
     // configure next run time before exiting the loop
     // Store the last used derived stream period end time
     if let Some(start_time) = start {
         new_trigger.data = json::to_string(&ScheduledTriggerData {
             // updated start_time as end_time
             period_end_time: Some(start_time),
+            written_destinations: ledger,
             ..Default::default()
         })
         .unwrap();
+    } else if ledger != new_trigger_data.written_destinations {
+        new_trigger_data.written_destinations = ledger;
+        new_trigger.data = new_trigger_data.to_json_string();
     }
 
     // If the trigger has failed and is not at the max retries, no need to update the next
@@ -6226,6 +6230,122 @@ fn next_run_after(
             Some(next_run_at),
         ),
     }
+}
+
+/// Writes destinations not in `written`. [weak: earlier writes stay; a window retry skips them]
+async fn ingest_derived_stream_results(
+    pipeline: &config::meta::pipeline::Pipeline,
+    json_data_by_stream: HashMap<StreamParams, Vec<json::Value>>,
+    written: &[String],
+    scheduler_trace_id: &str,
+) -> (Option<String>, Vec<String>) {
+    let mut first_error = None;
+    let mut wrote = Vec::new();
+    for (dest_stream, records) in json_data_by_stream {
+        let key = destination_key(&dest_stream);
+        if written.contains(&key) {
+            log::info!(
+                "[SCHEDULER trace_id {scheduler_trace_id}] DerivedStream destination {key} already written for this window, skipped"
+            );
+            continue;
+        }
+        // need to get the metadata from the destination node with the same
+        // stream_params since this is a scheduled
+        // pipeline, only the destination node can be of stream node.
+        let mut request_metadata =
+            pipeline
+                .get_metadata_by_stream_params(&dest_stream)
+                .map(|meta| {
+                    let mut meta = meta;
+                    meta.insert("is_derived".to_string(), "true".to_string());
+                    cluster_rpc::IngestRequestMetadata { data: meta }
+                });
+        if request_metadata.is_none() {
+            let mut metadata = HashMap::new();
+            metadata.insert("is_derived".to_string(), "true".to_string());
+            request_metadata = Some(cluster_rpc::IngestRequestMetadata { data: metadata });
+        }
+        let (org_id, stream_name, stream_type): (String, String, String) = (
+            dest_stream.org_id.into(),
+            dest_stream.stream_name.into(),
+            dest_stream.stream_type.to_string(),
+        );
+        let records_len = records.len();
+
+        let req = cluster_rpc::IngestionRequest {
+            org_id: org_id.clone(),
+            stream_name: stream_name.clone(),
+            stream_type: stream_type.clone(),
+            data: Some(cluster_rpc::IngestionData::from(records)),
+            ingestion_type: Some(cluster_rpc::IngestionType::Json.into()),
+            metadata: request_metadata,
+        };
+        match ingestion_service::ingest(req).await {
+            Ok(resp) if resp.status_code == 200 => {
+                log::info!(
+                    "[SCHEDULER trace_id {scheduler_trace_id}] DerivedStream result ingested to destination {org_id}/{stream_name}/{stream_type}, records: {records_len}"
+                );
+                wrote.push(key);
+            }
+            error => {
+                let err = error.map_or_else(|e| e.to_string(), |resp| resp.message);
+                log::error!(
+                    "[SCHEDULER trace_id {scheduler_trace_id}] Pipeline org/name({}/{}) failed to ingest processed results to destination {}/{}/{}, caused by {}",
+                    pipeline.org,
+                    pipeline.name,
+                    org_id,
+                    stream_name,
+                    stream_type,
+                    err
+                );
+                first_error.get_or_insert(err);
+            }
+        };
+    }
+    (first_error, wrote)
+}
+
+/// The retry ledger a send at `level` honours; one filled for another route is void. [pure]
+fn ledger_for_level<'a>(
+    alert: &config::meta::alerts::alert::Alert,
+    data: &'a ScheduledTriggerData,
+    level: Option<config::meta::alerts::level::AlertLevel>,
+) -> &'a [String] {
+    let filled_at = data
+        .notified_destinations_level
+        .and_then(config::meta::alerts::level::AlertLevel::from_i32);
+    if alert.destinations_for_level(filled_at) == alert.destinations_for_level(level) {
+        &data.notified_destinations
+    } else {
+        &[]
+    }
+}
+
+/// The ledger key of a scheduled pipeline's destination stream. [pure]
+fn destination_key(stream: &StreamParams) -> String {
+    format!("{}/{}", stream.stream_type, stream.stream_name)
+}
+
+/// The destinations already written for the window ending at `end`; none for another window. [pure]
+fn written_for_window(ledger: Option<&WindowLedger>, end: i64) -> &[String] {
+    match ledger {
+        Some(ledger) if ledger.end == end => &ledger.destinations,
+        _ => &[],
+    }
+}
+
+/// The ledger a run of the window ending at `end` leaves: none once the window advances. [pure]
+fn next_window_ledger(
+    prior: Option<&WindowLedger>,
+    end: i64,
+    written: &[String],
+    advanced: bool,
+) -> Option<WindowLedger> {
+    if advanced {
+        return None;
+    }
+    let destinations = merge_ledger(written_for_window(prior, end), written);
+    (!destinations.is_empty()).then_some(WindowLedger { end, destinations })
 }
 
 /// Compares full keys, because a parsed key holds only the first part of a name with a slash.
@@ -7625,7 +7745,7 @@ async fn initiate_stream_deletion(
 
     // Create a job in the compact manual jobs table
     let job = infra::table::compactor_manual_jobs::CompactorManualJob {
-        id: config::ider::uuid(),
+        id: config::ider::ksuid(),
         key: key.clone(),
         status: infra::table::compactor_manual_jobs::Status::Pending,
         created_at: Utc::now().timestamp_micros(),
@@ -8353,6 +8473,7 @@ mod tests {
             priority: 2,
             responder_role: ResponderRole::Owner,
             exhausted_at: None,
+            requested_by: None,
             origin_response_id: None,
             state,
             opened_at: 0,
@@ -8563,7 +8684,7 @@ mod tests {
             "the failed destination must be retried, and only it"
         );
         assert!(
-            !delivered2.contains(&"slack".to_string()),
+            !delivered2.iter().any(|i: &String| i == "slack"),
             "slack already landed — re-sending would double-page"
         );
         // Cycle complete: ledger cleared, delivery state now stamped.
@@ -8630,12 +8751,17 @@ mod tests {
             3,
         );
         // No double-send: the destination that landed is skipped next attempt.
-        assert!(data.notified_destinations.contains(&"slack".to_string()));
+        assert!(
+            data.notified_destinations
+                .iter()
+                .any(|i: &String| i == "slack")
+        );
         // No silent loss: the failed destination is NOT skipped, so it retries.
         assert!(
             !data
                 .notified_destinations
-                .contains(&"pagerduty".to_string())
+                .iter()
+                .any(|i: &String| i == "pagerduty")
         );
     }
 
@@ -9734,6 +9860,17 @@ mod tests {
         assert!(no_state.is_none());
     }
 
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_a_marked_composites_history_rows_carry_the_siem_flag() {
+        let mut definition = infra::table::entity::alert_composites::Model::default();
+        assert_eq!(composite_history_siem(&definition), None);
+        definition.context_attributes = Some(serde_json::json!({"siem": "false"}));
+        assert_eq!(composite_history_siem(&definition), None);
+        definition.context_attributes = Some(serde_json::json!({"siem": "true"}));
+        assert_eq!(composite_history_siem(&definition), Some(true));
+    }
+
     #[test]
     fn test_composite_history_quotes_a_license_denial() {
         let denied = Err(crate::alerts::alert::all_workflows_failed_error(
@@ -9793,6 +9930,33 @@ mod tests {
         assert_eq!(
             composite_delivery_error(&workflow_failed, incident_error()).as_deref(),
             Some("slack: http 500; workflow timed out")
+        );
+    }
+
+    #[test]
+    fn ledger_for_level_voids_a_ledger_filled_for_another_route() {
+        use config::meta::alerts::level::AlertLevel;
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut alert = config::meta::alerts::alert::Alert::default();
+        alert.destinations = names(&["slack", "pager"]);
+        alert.warning_destinations = names(&["slack", "email"]);
+        let data = ScheduledTriggerData {
+            notified_destinations: names(&["slack"]),
+            notified_destinations_level: Some(AlertLevel::Warning.to_i32()),
+            ..Default::default()
+        };
+        // Same level: the landed destination is skipped on retry.
+        assert_eq!(
+            ledger_for_level(&alert, &data, Some(AlertLevel::Warning)),
+            ["slack"]
+        );
+        // Escalated to critical: slack only got the warning, so it is owed the critical.
+        assert!(ledger_for_level(&alert, &data, Some(AlertLevel::Critical)).is_empty());
+        // One route for every level: a level change keeps the ledger.
+        alert.warning_destinations.clear();
+        assert_eq!(
+            ledger_for_level(&alert, &data, Some(AlertLevel::Critical)),
+            ["slack"]
         );
     }
 

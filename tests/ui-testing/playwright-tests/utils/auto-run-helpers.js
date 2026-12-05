@@ -45,14 +45,18 @@ function trackSearches(page) {
     const type = classifySearch(request);
     if (!type) return;
     let sql = '';
+    let startTime;
+    let endTime;
     try {
       const body = JSON.parse(request.postData() || '{}');
       const query = body.query && typeof body.query === 'object' ? body.query : body;
       sql = typeof query.sql === 'string' ? query.sql : JSON.stringify(query.sql);
+      startTime = query.start_time;
+      endTime = query.end_time;
     } catch {
       sql = '';
     }
-    sent.push({ type, url: request.url(), sql });
+    sent.push({ type, url: request.url(), sql, startTime, endTime });
   });
   return {
     hits: () => sent.filter((r) => r.type === 'hits'),
@@ -141,8 +145,102 @@ async function readConfig(request, org = getOrgIdentifier() || 'default') {
   return response.json();
 }
 
+async function deleteStreamOrFail(request, org, stream, type = "logs") {
+  const response = await request.delete(
+    `${apiBase()}/api/${org}/streams/${stream}?type=${type}`,
+    {
+      headers: getAuthHeaders(),
+    },
+  );
+  if (response.status() !== 200) {
+    throw new Error(
+      `deleting ${type} stream ${stream} failed: ${response.status()} ${await response.text()}`,
+    );
+  }
+}
+
+async function deleteSavedViewOrFail(request, org, viewId) {
+  const response = await request.delete(`${apiBase()}/api/${org}/savedviews/${viewId}`, {
+    headers: getAuthHeaders(),
+  });
+  if (response.status() !== 200) {
+    throw new Error(`deleting saved view ${viewId} failed: ${response.status()} ${await response.text()}`);
+  }
+}
+
+// Yesterday at hour:minute local time, so a range there is finished and within one day.
+function yesterdayAtUs(hour, minute = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  d.setHours(hour, minute, 0, 0);
+  return d.getTime() * 1000;
+}
+
+function localDateYmd(us) {
+  const d = new Date(us / 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function rerunWindowRows({ recent, older, errors, infos }) {
+  const nowUs = Date.now() * 1000;
+  const rows = [];
+  for (let i = 0; i < recent; i++)
+    rows.push({ _timestamp: nowUs - (0.5 + i * 0.25) * MINUTE_US, age: 'recent', level: 'info' });
+  for (let i = 0; i < older; i++)
+    rows.push({ _timestamp: nowUs - (20 + i * 0.5) * MINUTE_US, age: 'older', level: 'info' });
+  for (let i = 0; i < errors + infos; i++)
+    rows.push({
+      _timestamp: nowUs - (0.25 + (i % 10) * 0.2) * MINUTE_US - i * 1000,
+      age: 'burst',
+      level: i < errors ? 'error' : 'warn',
+    });
+  return rows;
+}
+
+function serviceCountRows(counts) {
+  const nowUs = Date.now() * 1000;
+  return Object.entries(counts).flatMap(([service, count]) =>
+    Array.from({ length: count }, (_, i) => ({ _timestamp: nowUs - (5 + (i % 40)) * MINUTE_US, service })),
+  );
+}
+
+function serviceStatusRows(counts, status) {
+  const nowUs = Date.now() * 1000;
+  const rows = [];
+  for (const [service, count] of Object.entries(counts)) {
+    for (let i = 0; i < count; i++) {
+      rows.push({
+        _timestamp: nowUs - 60e6 - rows.length * 1000,
+        service,
+        status: status[service],
+        message: `request from ${service} status ${status[service]}`,
+      });
+    }
+  }
+  return rows;
+}
+
+function chartTotal(hits) {
+  return hits.reduce(
+    (sum, hit) =>
+      sum +
+      Object.values(hit)
+        .filter((v) => typeof v === 'number')
+        .reduce((a, b) => a + b, 0),
+    0,
+  );
+}
+
 module.exports = {
   MINUTE_US,
+  deleteStreamOrFail,
+  deleteSavedViewOrFail,
+  yesterdayAtUs,
+  localDateYmd,
+  rerunWindowRows,
+  serviceCountRows,
+  serviceStatusRows,
+  chartTotal,
   classifySearch,
   trackSearches,
   ingestRows,

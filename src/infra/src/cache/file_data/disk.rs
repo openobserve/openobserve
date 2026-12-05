@@ -649,12 +649,12 @@ pub async fn init() -> Result<(), anyhow::Error> {
             }
         }
         let root_dir = tokio::fs::canonicalize(&root_dir).await.unwrap();
-        let mut legacy_metrics = Vec::new();
-        if let Err(e) = load(&root_dir, &root_dir, &mut legacy_metrics).await {
+        let mut legacy_files = Vec::new();
+        if let Err(e) = load(&root_dir, &root_dir, &mut legacy_files).await {
             log::error!("load disk cache error: {e}");
         }
         // off the scan path so a large legacy cache does not delay LOADING_FROM_DISK_DONE
-        tokio::spawn(remove_legacy_metrics_files(legacy_metrics));
+        tokio::spawn(remove_legacy_files(legacy_files));
         log::info!(
             "Loading disk cache done, total files: {}",
             LOADING_FROM_DISK_NUM.load(Ordering::Relaxed)
@@ -838,6 +838,7 @@ pub async fn get_opts(file: &str, options: GetOptions) -> object_store::Result<G
         attributes: Default::default(),
         range,
         meta,
+        extensions: Default::default(),
     })
 }
 
@@ -1180,7 +1181,7 @@ pub async fn public_dashboards_memory_get(key: &str, incarnation: u64) -> Option
 
 /// Keeps a memory copy of one written version; every write or eviction of the key drops it.
 pub async fn public_dashboards_memory_put(key: &str, incarnation: u64, data: Bytes) {
-    if !get_config().memory_cache.enabled {
+    if !get_config().memory.file_cache.enabled {
         return;
     }
     track_public_dashboard_body(key, incarnation);
@@ -1301,7 +1302,7 @@ pub async fn remove_result_cache_metas(file_keys: &[String]) {
 async fn load(
     root_dir: &PathBuf,
     scan_dir: &PathBuf,
-    legacy_metrics: &mut Vec<PathBuf>,
+    legacy_files: &mut Vec<PathBuf>,
 ) -> Result<(), anyhow::Error> {
     let mut entries = tokio::fs::read_dir(&scan_dir).await?;
     let mut metrics_cache: Vec<String> = Vec::new();
@@ -1325,7 +1326,7 @@ async fn load(
                     }
                 };
                 if ft.is_dir() {
-                    if let Err(e) = load(root_dir, &fp, legacy_metrics).await {
+                    if let Err(e) = load(root_dir, &fp, legacy_files).await {
                         log::error!("load disk cache error: {e}");
                     }
                 } else {
@@ -1360,9 +1361,12 @@ async fn load(
                     if !get_config().disk_cache.multi_dir.is_empty() {
                         file_key = file_key.split('/').skip(1).collect::<Vec<_>>().join("/");
                     }
-                    // legacy names may mix organizations' results, so they are never indexed
-                    if is_legacy_metrics_result_file(&file_key) {
-                        legacy_metrics.push(fp);
+                    // legacy metrics names may mix organizations' results; aggregate results
+                    // are no longer read. Neither is ever indexed.
+                    if is_legacy_metrics_result_file(&file_key)
+                        || is_legacy_aggregate_result_file(&file_key)
+                    {
+                        legacy_files.push(fp);
                         continue;
                     }
                     // check file already exists
@@ -1604,17 +1608,20 @@ fn get_bucket_idx(file: &str) -> usize {
 // parse the result cache key from the file name
 // returns (org_id, stream_type, query_key, ResultCacheMeta)
 // results/default/logs/default/16042959487540176184_30_zo_sql_key/
-// 1744081170000000_1744081170000000_1_0.json
+// 1744081170000000_1744081170000000_0_0.json
 pub fn parse_result_cache_key(file: &str) -> Option<(String, String, String, ResultCacheMeta)> {
     let (org_id, stream_type, query_key, filename) = split_cache_key(file, "results")?;
     let meta = filename.split('_').collect::<Vec<&str>>();
     if meta.len() < 4 {
         return None;
     }
+    // the third field marked aggregate entries, which the result cache no longer holds
+    if meta[2] != "0" {
+        return None;
+    }
     let meta = ResultCacheMeta {
         start_time: meta[0].parse().ok()?,
         end_time: meta[1].parse().ok()?,
-        is_aggregate: meta[2] == "1",
         is_descending: meta[3] == "1",
     };
 
@@ -1624,8 +1631,8 @@ pub fn parse_result_cache_key(file: &str) -> Option<(String, String, String, Res
 // build the result cache file name from the meta, the inverse of parse_result_cache_key
 pub fn result_cache_file_name(meta: &ResultCacheMeta) -> String {
     format!(
-        "{}_{}_{}_{}.json",
-        meta.start_time, meta.end_time, meta.is_aggregate as u8, meta.is_descending as u8
+        "{}_{}_0_{}.json",
+        meta.start_time, meta.end_time, meta.is_descending as u8
     )
 }
 
@@ -1644,7 +1651,6 @@ pub fn parse_aggregation_cache_key(
     let meta = ResultCacheMeta {
         start_time: meta[0].parse().ok()?,
         end_time: meta[1].parse().ok()?,
-        is_aggregate: true,
         // NOTE: aggregate record batches don't honor order by
         is_descending: false,
     };
@@ -1693,11 +1699,20 @@ fn scan_keys_in(dirs: &[String], prefix: &str, ext: &str) -> Vec<String> {
         .collect()
 }
 
-async fn remove_legacy_metrics_files(files: Vec<PathBuf>) {
+fn is_legacy_aggregate_result_file(file_key: &str) -> bool {
+    file_key.starts_with("results/")
+        && file_key
+            .rsplit('/')
+            .next()
+            .and_then(|name| name.split('_').nth(2))
+            .is_some_and(|flag| flag == "1")
+}
+
+async fn remove_legacy_files(files: Vec<PathBuf>) {
     for fp in files {
         if let Err(e) = tokio::fs::remove_file(&fp).await {
             log::warn!(
-                "Failed to remove legacy metrics cache file: {}, error: {e}",
+                "Failed to remove legacy cache file: {}, error: {e}",
                 fp.display()
             );
         }
@@ -1769,7 +1784,7 @@ mod tests {
     async fn assert_batched_ranges() {
         let key = format!(
             "files/default/logs/ranges/2026/09/20/10/{}.parquet",
-            config::ider::uuid()
+            config::ider::ksuid()
         );
         assert!(get_config().disk_cache.enabled);
         set(&key, Bytes::from_static(b"0123456789abcdef"))
@@ -1817,7 +1832,7 @@ mod tests {
     async fn get_opts_rejects_a_range_past_a_short_cached_file() {
         let key = format!(
             "files/default/logs/short/2026/10/15/10/{}.parquet",
-            config::ider::uuid()
+            config::ider::ksuid()
         );
         set(&key, Bytes::from_static(b"0123456789abcdef"))
             .await
@@ -2160,7 +2175,7 @@ mod tests {
         let mut file_data =
             FileData::with_capacity_and_cache_strategy(FileType::Result, 1024 * 1024, "lru");
         file_data.multi_dir = vec!["scan1".to_string(), "scan2".to_string()];
-        let prefix = format!("results/scan_org/logs/{}", config::ider::uuid());
+        let prefix = format!("results/scan_org/logs/{}", config::ider::ksuid());
         let keys: Vec<String> = (0..4)
             .map(|i| format!("{prefix}/hash/{i}000_{i}999_0_0.json"))
             .collect();
@@ -2265,7 +2280,6 @@ mod tests {
         let meta = ResultCacheMeta {
             start_time: 1000,
             end_time: 2000,
-            is_aggregate: false,
             is_descending: false,
         };
         let file_path = get_file_path(file_key).unwrap();
@@ -2302,7 +2316,6 @@ mod tests {
         let meta = ResultCacheMeta {
             start_time: 1000,
             end_time: 2000,
-            is_aggregate: false,
             is_descending: false,
         };
         set_size(file_key, 1).await.unwrap();
@@ -2339,7 +2352,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_disk_parse_result_cache_key() {
-        let file_key = "results/default/logs/default/16042959487540176184_30_zo_sql_key/1744081170000000_1744081170000000_1_0.json";
+        let file_key = "results/default/logs/default/16042959487540176184_30_zo_sql_key/1744081170000000_1744081170000000_0_0.json";
         let Some((org_id, stream_type, query_key, meta)) = parse_result_cache_key(file_key) else {
             panic!("parse result cache key error");
         };
@@ -2351,8 +2364,8 @@ mod tests {
         );
         assert_eq!(meta.start_time, 1744081170000000);
         assert_eq!(meta.end_time, 1744081170000000);
-        assert!(meta.is_aggregate);
         assert!(!meta.is_descending);
+        assert!(parse_result_cache_key(&file_key.replace("_0_0.json", "_1_0.json")).is_none());
     }
 
     #[tokio::test]
@@ -2577,7 +2590,6 @@ mod tests {
         assert_eq!(query_key, "myorg_logs_default_query_key");
         assert_eq!(meta.start_time, 1744081170000000);
         assert_eq!(meta.end_time, 1744081180000000);
-        assert!(!meta.is_aggregate);
         assert!(meta.is_descending);
     }
 
@@ -2593,13 +2605,11 @@ mod tests {
         let meta1 = ResultCacheMeta {
             start_time: 1000,
             end_time: 2000,
-            is_aggregate: false,
             is_descending: true,
         };
         let meta2 = ResultCacheMeta {
             start_time: 3000,
             end_time: 4000,
-            is_aggregate: false,
             is_descending: true,
         };
         QUERY_RESULT_CACHE
@@ -2666,7 +2676,6 @@ mod tests {
         let meta = ResultCacheMeta {
             start_time: 1744081170000000,
             end_time: 1744081180000000,
-            is_aggregate: false,
             is_descending: true,
         };
         let file = format!(
@@ -2688,7 +2697,6 @@ mod tests {
         assert_eq!(query_key, "myorg_metrics_default_16042959487540176184");
         assert_eq!(meta.start_time, 1744081170000000);
         assert_eq!(meta.end_time, 1744081180000000);
-        assert!(meta.is_aggregate);
         assert!(!meta.is_descending);
     }
 
@@ -2760,6 +2768,20 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn test_is_legacy_aggregate_result_file() {
+        let dir = "results/default/logs/default/16042959487540176184_30_zo_sql_key";
+        assert!(is_legacy_aggregate_result_file(&format!(
+            "{dir}/1_2_1_0.json"
+        )));
+        assert!(!is_legacy_aggregate_result_file(&format!(
+            "{dir}/1_2_0_1.json"
+        )));
+        assert!(!is_legacy_aggregate_result_file(
+            "aggregations/default/logs/default/16042959487540176184/1_2.arrow"
+        ));
+    }
+
     #[tokio::test]
     async fn test_load_drops_legacy_metrics_result_files() {
         // multi_dir strips the first path segment from scanned keys
@@ -2783,7 +2805,7 @@ mod tests {
         let mut legacy = Vec::new();
         load(&root, &root, &mut legacy).await.unwrap();
         assert_eq!(legacy, vec![root.join(&legacy_key)]);
-        remove_legacy_metrics_files(legacy).await;
+        remove_legacy_files(legacy).await;
 
         assert!(!root.join(&legacy_key).exists());
         assert!(root.join(&current_key).exists());
@@ -2800,7 +2822,7 @@ mod tests {
     static PUBLIC_DASHBOARD_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn public_key(range: &str) -> (String, String) {
-        let link = config::ider::uuid();
+        let link = config::ider::ksuid();
         (
             link.clone(),
             format!("{PUBLIC_DASHBOARDS_PREFIX}org/{link}/{range}"),
@@ -2866,7 +2888,7 @@ mod tests {
     #[tokio::test]
     async fn public_dashboard_files_have_no_per_key_entry_limit_and_no_result_metas() {
         let _serial = PUBLIC_DASHBOARD_TESTS.lock().await;
-        let link = config::ider::uuid();
+        let link = config::ider::ksuid();
         let keys: Vec<String> = (0..RESULT_CACHE_MAX_ENTRIES_PER_KEY + 2)
             .map(|i| format!("{PUBLIC_DASHBOARDS_PREFIX}org/{link}/r{}", (i + 1) * 60))
             .collect();
@@ -2976,7 +2998,7 @@ mod tests {
     fn small_result_bucket(tmp: &tempfile::TempDir) -> (FileData, Vec<String>) {
         let mut files = temp_root_file_data(tmp);
         files.max_size = 100;
-        let org = config::ider::uuid();
+        let org = config::ider::ksuid();
         let keys: Vec<String> = (0..4)
             .map(|i| format!("results/{org}/logs/default/h{i}/1000_2000_0_0.json"))
             .collect();
@@ -3002,7 +3024,7 @@ mod tests {
         let (mut files, keys) = small_result_bucket(&tmp);
         let key = format!(
             "{PUBLIC_DASHBOARDS_PREFIX}org/{}/r3600",
-            config::ider::uuid()
+            config::ider::ksuid()
         );
         files.data.insert(key.clone(), 10);
         files.cur_size += 10;
@@ -3028,7 +3050,7 @@ mod tests {
         let (mut files, keys) = small_result_bucket(&tmp);
         let key = format!(
             "{PUBLIC_DASHBOARDS_PREFIX}org/{}/r3600",
-            config::ider::uuid()
+            config::ider::ksuid()
         );
         let (tmp_file, path) = staged_public_file(&files, &key, 30);
         let old = files

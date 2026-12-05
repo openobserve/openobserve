@@ -35,6 +35,12 @@ import {
   getPrebuiltTypesByCategory,
 } from "@/utils/prebuilt-templates";
 import { jiraKeepsSavedToken, jiraSetupRequest } from "@/utils/prebuilt-templates/jira";
+import type { SecretBind } from "@/services/secrets";
+import { refusalFrom } from "@/views/Secrets/useSecretConsumer";
+import {
+  servicenowSignInPayload,
+  servicenowUsesField,
+} from "@/utils/prebuilt-templates/servicenow";
 
 /**
  * System Templates Architecture:
@@ -116,6 +122,16 @@ const buildDestinationMetadata = (
   ...generatePrebuiltMetadata(type, credentials),
   ...slackSetupMetadata(type, setup),
 });
+
+/** Adds the ServiceNow sign-in headers and metadata to a destination payload. */
+const addServiceNowSignIn = (
+  destinationData: { headers: Record<string, string>; metadata: Record<string, string> },
+  credentials: Record<string, unknown>,
+): void => {
+  const signIn = servicenowSignInPayload(credentials);
+  destinationData.headers = { ...destinationData.headers, ...signIn.headers };
+  destinationData.metadata = { ...destinationData.metadata, ...signIn.metadata };
+};
 
 export const requestErrorMessage = (error: unknown, fallback: I18nText): I18nText => {
   if (!error || typeof error !== "object") return fallback;
@@ -253,6 +269,7 @@ export function usePrebuiltDestinations() {
       const value = credentials[field.key];
 
       if (type === "jira" && field.key === "token" && jiraKeepsSavedToken(credentials)) continue;
+      if (type === "servicenow" && !servicenowUsesField(credentials, field.key)) continue;
 
       // Check required fields
       if (field.required && (!value || value.toString().trim() === "")) {
@@ -367,6 +384,8 @@ export function usePrebuiltDestinations() {
       alert_trigger_time: String(now),
       alert_trigger_time_millis: String(now / 1000),
       alert_trigger_time_seconds: String(Math.floor(now / 1000 / 1000)),
+      // Slack's named red, so a test send shows a firing bar without a UI hex literal.
+      status_color: "danger",
     };
 
     // Override with actual credentials if provided
@@ -475,7 +494,6 @@ export function usePrebuiltDestinations() {
           success: testResult.data.success || false,
           timestamp: Date.now(),
           error: testResult.data.error,
-          responseBody: testResult.data.responseBody,
           genericSample: !template,
         };
         return publishTestResult(requestVersion, result);
@@ -497,7 +515,6 @@ export function usePrebuiltDestinations() {
         timestamp: Date.now(),
         error: testResult.data.error,
         statusCode: testResult.data.statusCode,
-        responseBody: testResult.data.responseBody,
         genericSample: !template,
       };
       return publishTestResult(requestVersion, result);
@@ -602,7 +619,6 @@ export function usePrebuiltDestinations() {
         timestamp: Date.now(),
         error: testResult.data.error,
         statusCode: testResult.data.statusCode,
-        responseBody: testResult.data.responseBody,
       };
       return publishTestResult(requestVersion, result);
     } catch (error: unknown) {
@@ -633,6 +649,7 @@ export function usePrebuiltDestinations() {
     skipTlsVerify: boolean = false,
     templateOverride?: string,
     setup?: SlackSetupMetadata,
+    secretBinds: SecretBind[] = [],
   ): Promise<void> {
     try {
       isLoading.value = true;
@@ -691,15 +708,10 @@ export function usePrebuiltDestinations() {
           metadata: buildDestinationMetadata(type, credentials, setup),
         };
 
-        // Special handling for ServiceNow - encode Basic Auth in Authorization header
-        if (type === "servicenow" && credentials.username && credentials.password) {
-          const authString = btoa(`${credentials.username}:${credentials.password}`);
-          destinationData.headers = {
-            ...destinationData.headers,
-            Authorization: `Basic ${authString}`,
-          };
-        }
+        if (type === "servicenow") addServiceNowSignIn(destinationData, credentials);
       }
+
+      if (secretBinds.length) destinationData.secret_binds = secretBinds;
 
       // Create the destination
       await createDestinationWrite.mutateAsync({ destination_name: name, data: destinationData });
@@ -709,7 +721,8 @@ export function usePrebuiltDestinations() {
         message: t("alert_destinations.saved"),
       });
     } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
+      // A secret refusal is shown in the form; a 403 is not toasted here, as before.
+      if (error?.response?.status == 403 || refusalFrom(error)) throw error;
       toast({
         variant: "error",
         message: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
@@ -737,6 +750,7 @@ export function usePrebuiltDestinations() {
     skipTlsVerify: boolean = false,
     templateOverride?: string,
     setup?: SlackSetupMetadata,
+    secretBinds: SecretBind[] = [],
   ): Promise<void> {
     try {
       isLoading.value = true;
@@ -785,17 +799,7 @@ export function usePrebuiltDestinations() {
           metadata: buildDestinationMetadata(type, credentials, setup),
         };
 
-        if (type === "servicenow") {
-          // Only overwrite Authorization when both username and password are provided.
-          // If either is missing, preserve the existing stored header.
-          if (credentials.username && credentials.password) {
-            const authString = btoa(`${credentials.username}:${credentials.password}`);
-            destinationData.headers = {
-              ...destinationData.headers,
-              Authorization: `Basic ${authString}`,
-            };
-          }
-        }
+        if (type === "servicenow") addServiceNowSignIn(destinationData, credentials);
         // For Opsgenie, drop the Authorization header when apiKey is blank so the
         // existing stored value is preserved. generateDestinationHeaders always
         // produces an Authorization header, but it will contain "GenieKey " when
@@ -804,6 +808,8 @@ export function usePrebuiltDestinations() {
           delete destinationData.headers["Authorization"];
         }
       }
+
+      if (secretBinds.length) destinationData.secret_binds = secretBinds;
 
       // Update the destination
       // Original name for lookup: a rename must still address the old row.
@@ -817,7 +823,8 @@ export function usePrebuiltDestinations() {
         message: t("alert_destinations.saved"),
       });
     } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
+      // A secret refusal is shown in the form; a 403 is not toasted here, as before.
+      if (error?.response?.status == 403 || refusalFrom(error)) throw error;
       toast({
         variant: "error",
         message: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),

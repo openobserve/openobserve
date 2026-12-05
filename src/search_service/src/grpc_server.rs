@@ -55,21 +55,51 @@ impl Search for Searcher {
         let start = std::time::Instant::now();
         let req = req.into_inner();
         set_parent_or_trace_id(&tracing::Span::current(), parent_cx, &req.trace_id);
-        let request = json::from_slice::<search::Request>(&req.request)
+        let mut request = json::from_slice::<search::Request>(&req.request)
             .map_err(|e| Status::internal(format!("failed to parse search request: {e}")))?;
+        // The sender resolved the permission; an old sender without the field gets redaction.
+        request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
         let stream_type = StreamType::from(req.stream_type.as_str());
-        let ret = SearchService::cache::search(
-            &req.trace_id,
-            &req.org_id,
-            stream_type,
-            req.user_id.clone(),
-            &request,
-            "".to_string(),
-            false,
-            None,
-            false,
-        )
-        .await;
+        // a job's leader runs here, so partition planning and the aggregation cache stay local
+        let ret = if request.search_type == Some(search::SearchEventType::SearchJob) {
+            let job_size = request.query.size;
+            let res = match config::meta::sql::resolve_stream_names(&request.query.sql) {
+                Ok(streams) => {
+                    SearchService::streaming::collect::search_partition_mode(
+                        &req.trace_id,
+                        &req.org_id,
+                        req.user_id.as_deref().unwrap_or_default(),
+                        &mut request,
+                        stream_type,
+                        streams,
+                        None,
+                        String::new(),
+                        tracing::Span::current(),
+                        false,
+                    )
+                    .await
+                }
+                Err(e) => Err(infra::errors::Error::Message(e.to_string())),
+            };
+            // a larger SQL LIMIT wins inside the pipeline; cut before the rows cross gRPC
+            res.map(|mut res| {
+                truncate_job_rows(&mut res, job_size);
+                res
+            })
+        } else {
+            SearchService::cache::search(
+                &req.trace_id,
+                &req.org_id,
+                stream_type,
+                req.user_id.clone(),
+                &request,
+                "".to_string(),
+                false,
+                None,
+                false,
+            )
+            .await
+        };
 
         match ret {
             Ok(mut ret) => {
@@ -102,9 +132,16 @@ impl Search for Searcher {
                 Status::internal(format!("failed to parse multi-stream search request: {e}"))
             })?;
         let stream_type = StreamType::from(req.stream_type.as_str());
-        let ret =
-            SearchService::search_multi(&req.trace_id, &req.org_id, stream_type, None, &request)
-                .await;
+        let raw_streams = search::RawStreams::from(req.raw_streams);
+        let ret = SearchService::search_multi(
+            &req.trace_id,
+            &req.org_id,
+            stream_type,
+            None,
+            Some(raw_streams),
+            &request,
+        )
+        .await;
 
         match ret {
             Ok(ret) => {
@@ -125,10 +162,11 @@ impl Search for Searcher {
         req: Request<SearchPartitionRequest>,
     ) -> Result<Response<SearchPartitionResponse>, Status> {
         let req = req.into_inner();
-        let request =
-            json::from_slice::<search::SearchPartitionRequest>(&req.request).map_err(|e| {
+        let mut request = json::from_slice::<search::SearchPartitionRequest>(&req.request)
+            .map_err(|e| {
                 Status::internal(format!("failed to parse search partition request: {e}"))
             })?;
+        request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
         let stream_type = StreamType::from(req.stream_type.as_str());
         let ret = SearchService::search_partition(
             &req.trace_id,
@@ -491,6 +529,18 @@ fn search_error_status(e: &infra::errors::Error, context: &str) -> Status {
         .unwrap_or_else(|| Status::internal(format!("{context}: {e}")))
 }
 
+/// A job keeps the records the user picked; the cut is not a partial result.
+fn truncate_job_rows(res: &mut search::Response, size: i64) {
+    let Ok(size) = usize::try_from(size) else {
+        return;
+    };
+    if size > 0 && res.hits.len() > size {
+        res.hits.truncate(size);
+        res.total = size;
+        res.size = size as i64;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use infra::errors::{Error, ErrorCodes};
@@ -734,5 +784,24 @@ mod tests {
         let res = searcher.delete_result(req).await;
 
         assert!(res.is_ok(), "result path was rejected: {res:?}");
+    }
+
+    #[test]
+    fn a_job_keeps_the_first_rows_up_to_its_size_without_a_partial_mark() {
+        let hits: Vec<_> = (0..5).map(|i| json::json!({ "n": i })).collect();
+        let mut res = search::Response {
+            total: hits.len(),
+            size: 5,
+            hits,
+            ..Default::default()
+        };
+        truncate_job_rows(&mut res, 3);
+        let kept: Vec<_> = (0..3).map(|i| json::json!({ "n": i })).collect();
+        assert_eq!(res.hits, kept);
+        assert_eq!((res.total, res.size), (3, 3));
+        assert!(!res.is_partial);
+
+        truncate_job_rows(&mut res, 10);
+        assert_eq!((res.hits.len(), res.total), (3, 3));
     }
 }

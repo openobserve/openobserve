@@ -36,6 +36,7 @@ pub enum OrgStatus {
     PendingDeletion,
     Deleting,
     Deleted,
+    Blocked,
 }
 
 use config::meta::{cluster::Node, self_reporting::usage};
@@ -113,6 +114,41 @@ pub struct OrganizationInvites {
     pub role: UserRole,
 }
 
+/// What a batch invite did for one invitee: a member gets no invite and no email.
+#[derive(Serialize, Deserialize, ToSchema, Clone, Debug, PartialEq, Eq)]
+pub struct InviteeResult {
+    pub email: String,
+    pub status: InviteeStatus,
+    /// The member's role in the org; only for `member`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_role: Option<String>,
+    /// Why the invitee got no invite, as the user reads it; only for `not_invited`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The same reason as a code, so the web can group and word it; only for `not_invited`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<NotInvitedReason>,
+    /// How many free organizations one user may belong to; only for `free_org_limit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_org_limit: Option<usize>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteeStatus {
+    Invited,
+    Member,
+    NotInvited,
+}
+
+#[derive(Serialize, Deserialize, ToSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NotInvitedReason {
+    DomainNotAllowed,
+    InvalidEmail,
+    FreeOrgLimit,
+}
+
 #[cfg(feature = "cloud")]
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug)]
 pub struct OrganizationInviteResponse {
@@ -130,6 +166,9 @@ pub struct OrganizationInviteResponseData {
     pub existing_members: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invalid_email: Option<String>,
+    /// One row per invitee, in the order asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invitees: Vec<InviteeResult>,
 }
 
 #[cfg(feature = "cloud")]
@@ -256,6 +295,9 @@ pub struct ExtendTrialPeriodRequest {
 pub struct SetQuotaUsageLimitRequest {
     pub org_id: String,
     pub limit: u64,
+    /// Confirms a limit below the pool's current usage, which is refused without it.
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[cfg(feature = "cloud")]
@@ -493,6 +535,14 @@ fn default_claim_parser_function() -> String {
     "".to_string()
 }
 
+/// The connector that speaks for a Cloud org's email domain; once set, domain auto-join goes only
+/// through it.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, ToSchema)]
+pub struct SsoDomainConnector {
+    pub domain: String,
+    pub connector_id: String,
+}
+
 #[derive(Deserialize, Serialize, Debug, Clone, ToSchema)]
 pub struct DomainOrgMapping {
     pub domain: String,
@@ -558,6 +608,9 @@ pub struct OrganizationSettingPayload {
     #[cfg(feature = "cloud")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub domain_org_mappings: Option<Vec<DomainOrgMapping>>,
+    #[cfg(feature = "cloud")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sso_domain_connectors: Option<Vec<SsoDomainConnector>>,
     #[cfg(feature = "cloud")]
     #[serde(default)]
     pub domain_management_config: Option<DomainManagementConfig>,
@@ -626,6 +679,11 @@ pub struct OrganizationSetting {
     #[cfg(feature = "cloud")]
     #[serde(default)]
     pub domain_org_mappings: Vec<DomainOrgMapping>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<OrgAiSettings>,
+    #[cfg(feature = "cloud")]
+    #[serde(default)]
+    pub sso_domain_connectors: Vec<SsoDomainConnector>,
     #[cfg(feature = "cloud")]
     #[serde(default)]
     pub enforce_allowed_orgs_only: bool,
@@ -678,6 +736,9 @@ impl Default for OrganizationSetting {
             org_storage_enabled: false,
             #[cfg(feature = "cloud")]
             domain_org_mappings: Vec::new(),
+            ai: None,
+            #[cfg(feature = "cloud")]
+            sso_domain_connectors: Vec::new(),
             #[cfg(feature = "cloud")]
             domain_management_config: Default::default(),
             #[cfg(feature = "cloud")]
@@ -698,11 +759,86 @@ impl MemorySize for OrganizationSetting {
     }
 }
 
+/// An org's assistant controls; every default is the behaviour before they existed.
+#[derive(Serialize, ToSchema, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct OrgAiSettings {
+    pub enabled: bool,
+    pub permission_tier: AiPermissionTier,
+    /// `None` follows the deployment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub org_sharing: Option<bool>,
+    /// `None` follows the deployment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public_sharing: Option<bool>,
+    pub data_sharing_level: AiDataSharingLevel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+}
+
+impl Default for OrgAiSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            permission_tier: AiPermissionTier::ActWithApproval,
+            org_sharing: None,
+            public_sharing: None,
+            data_sharing_level: AiDataSharingLevel::Raw,
+            updated_by: None,
+            updated_at: None,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AiPermissionTier {
+    Read,
+    Propose,
+    #[default]
+    ActWithApproval,
+}
+
+impl AiPermissionTier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Propose => "propose",
+            Self::ActWithApproval => "act_with_approval",
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AiDataSharingLevel {
+    Schema,
+    Aggregates,
+    #[default]
+    Raw,
+}
+
+impl AiDataSharingLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Schema => "schema",
+            Self::Aggregates => "aggregates",
+            Self::Raw => "raw",
+        }
+    }
+}
+
 #[derive(Serialize, ToSchema, Deserialize, Debug, Clone)]
 pub struct OrganizationSettingResponse {
     pub data: OrganizationSetting,
     /// The default each stream type resolves to here, computed on read and never stored.
     pub resolved_data_retention: DataRetentionDefaults,
+    /// Domains whose sign-ins join this org, through its own mappings or its billing group's.
+    #[cfg(feature = "cloud")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joining_domains: Vec<String>,
 }
 
 /// Request struct for node listing with region filtering
@@ -800,6 +936,20 @@ mod tests {
 
     use super::*;
 
+    // Each region mints its own org_incarnation, so the organization message must never carry it.
+    #[test]
+    fn organization_message_has_no_org_incarnation() {
+        let org = Organization {
+            identifier: "acme".into(),
+            name: "Acme".into(),
+            org_type: "default".into(),
+            service_account: None,
+        };
+        let json = serde_json::to_value(&org).unwrap();
+        assert_eq!(json["identifier"], "acme");
+        assert!(json.get("org_incarnation").is_none());
+    }
+
     #[test]
     fn test_organization_setting_defaults() {
         let setting = OrganizationSetting::default();
@@ -854,6 +1004,7 @@ mod tests {
             valid_members: Some(vec!["user1@example.com".into(), "user2@example.com".into()]),
             existing_members: Some(vec!["existing@example.com".into()]),
             invalid_email: Some("bad-email".into()),
+            ..Default::default()
         };
 
         let json = serde_json::to_string(&data).unwrap();
@@ -1201,11 +1352,27 @@ mod tests {
     }
 
     #[test]
+    fn stored_settings_without_ai_keep_todays_assistant_behaviour() {
+        let stored: OrganizationSetting =
+            serde_json::from_str(r#"{"scrape_interval":15}"#).unwrap();
+        assert!(stored.ai.is_none());
+        let partial: OrgAiSettings = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
+        assert!(!partial.enabled);
+        assert_eq!(partial.permission_tier, AiPermissionTier::ActWithApproval);
+        assert_eq!(partial.data_sharing_level, AiDataSharingLevel::Raw);
+        assert!(partial.org_sharing.is_none() && partial.public_sharing.is_none());
+        let json = serde_json::to_value(OrganizationSetting::default()).unwrap();
+        assert!(json.get("ai").is_none());
+    }
+
+    #[test]
     fn test_organization_setting_response() {
         let setting = OrganizationSetting::default();
         let response = OrganizationSettingResponse {
             data: setting.clone(),
             resolved_data_retention: DataRetentionDefaults::default(),
+            #[cfg(feature = "cloud")]
+            joining_domains: Vec::new(),
         };
 
         assert_eq!(
@@ -1296,6 +1463,7 @@ mod tests {
             valid_members: Some(vec!["user1@example.com".to_string()]),
             existing_members: None,
             invalid_email: None,
+            ..Default::default()
         };
 
         let response = OrganizationInviteResponse {
@@ -1534,6 +1702,8 @@ mod tests {
             #[cfg(feature = "cloud")]
             domain_org_mappings: None,
             #[cfg(feature = "cloud")]
+            sso_domain_connectors: None,
+            #[cfg(feature = "cloud")]
             domain_management_config: None,
             #[cfg(feature = "cloud")]
             enforce_allowed_orgs_only: None,
@@ -1626,6 +1796,9 @@ mod tests {
             org_storage_enabled: false,
             #[cfg(feature = "cloud")]
             domain_org_mappings: vec![],
+            ai: None,
+            #[cfg(feature = "cloud")]
+            sso_domain_connectors: vec![],
             #[cfg(feature = "cloud")]
             domain_management_config: Default::default(),
             #[cfg(feature = "cloud")]
@@ -1670,6 +1843,9 @@ mod tests {
             org_storage_enabled: false,
             #[cfg(feature = "cloud")]
             domain_org_mappings: vec![],
+            ai: None,
+            #[cfg(feature = "cloud")]
+            sso_domain_connectors: vec![],
             #[cfg(feature = "cloud")]
             domain_management_config: Default::default(),
             #[cfg(feature = "cloud")]

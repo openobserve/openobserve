@@ -16,8 +16,10 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { createTrellisHelpers } from "@/utils/dashboard/sql/shared/trellisConfig";
 import { getTrellisGrid } from "@/utils/dashboard/calculateGridForSubPlot";
+import { NULL_BREAKDOWN_VALUE } from "@/utils/dashboard/sqlProcessData";
 
-vi.mock("@/utils/dashboard/chartDimensionUtils", () => ({
+vi.mock("@/utils/dashboard/chartDimensionUtils", async () => ({
+  ...(await vi.importActual<object>("@/utils/dashboard/chartDimensionUtils")),
   calculateWidthText: vi.fn(() => 60),
   calculateDynamicNameGap: vi.fn(() => 25),
 }));
@@ -179,6 +181,7 @@ describe("createTrellisHelpers", () => {
       expect.any(Number), // yAxisNameGap
       expect.any(Number), // customCols
       undefined, // axis_width
+      {}, // no per-cell label room outside independent mode
     );
   });
 
@@ -204,6 +207,7 @@ describe("createTrellisHelpers", () => {
       expect.any(Number),
       1, // customCols = 1 for vertical
       undefined,
+      {},
     );
   });
 
@@ -228,6 +232,7 @@ describe("createTrellisHelpers", () => {
       expect.any(Number),
       3, // customCols = 3
       undefined,
+      {},
     );
   });
 
@@ -244,5 +249,71 @@ describe("createTrellisHelpers", () => {
     // which will throw again when chartPanelRef.value is null.
     // That secondary throw is NOT caught, so it propagates to the caller.
     expect(() => updateTrellisConfig()).toThrow();
+  });
+
+  it.each([
+    ["the empty", "", "(empty)"],
+    ["the NULL", NULL_BREAKDOWN_VALUE, "(null)"],
+  ])("titles %s breakdown subplot by its label when grouped by y-axis", (_name, value, title) => {
+    const deps = makeDeps({ yAxisKeys: ["y1", "y2"] });
+    deps.panelSchema.config.trellis = { layout: "auto", group_by_y_axis: true };
+    deps.options.series = [
+      { name: `${title} (Y1)`, originalSeriesName: value, data: [1, 2] },
+      { name: `${title} (Y2)`, originalSeriesName: value, data: [3, 4] },
+    ];
+    createTrellisHelpers(deps).updateTrellisConfig();
+    expect(deps.options.title.map((it: { text: string }) => it.text)).toEqual([title]);
+  });
+
+  describe("trellis y_axis_mode", () => {
+    const withMode = (mode: unknown, isHorizontalChart = false) => {
+      const deps = makeDeps({ isHorizontalChart });
+      deps.panelSchema.config.trellis = { layout: "auto", y_axis_mode: mode };
+      deps.options.yAxis.min = -50;
+      deps.options.yAxis.max = 999;
+      return deps;
+    };
+
+    it.each([undefined, null, "shared", "bogus"])(
+      "keeps the shared max and edge-only labels for mode %s",
+      (mode) => {
+        const deps = withMode(mode);
+        createTrellisHelpers(deps).updateTrellisConfig();
+        expect(deps.options.yAxis[0].max).toBe(33);
+        expect(deps.options.yAxis[0].splitNumber).toBeUndefined();
+        expect(vi.mocked(getTrellisGrid).mock.calls[0][6]).toEqual({});
+      },
+    );
+
+    it("independent drops the global bounds and reserves left room per column", () => {
+      const deps = withMode("independent");
+      const { updateTrellisConfig, getYAxisNameGap } = createTrellisHelpers(deps);
+      updateTrellisConfig();
+      const axis = deps.options.yAxis[0];
+      expect(axis.max).toBeUndefined();
+      expect(axis.min).toBeUndefined();
+      expect(axis.axisLabel.show).toBe(true);
+      expect(axis.axisLabel.hideOverlap).toBe(true);
+      expect(vi.mocked(getTrellisGrid).mock.calls[0][6]).toEqual({ left: getYAxisNameGap() });
+    });
+
+    it("independent fits a soft max to the cell's own data", () => {
+      const above = withMode("independent");
+      above.panelSchema.config.y_axis_max = 5;
+      createTrellisHelpers(above).updateTrellisConfig();
+      expect(above.options.yAxis[0].max).toBe(5);
+
+      const below = withMode("independent");
+      below.panelSchema.config.y_axis_max = 1;
+      createTrellisHelpers(below).updateTrellisConfig();
+      expect(below.options.yAxis[0].max).toBe(2);
+    });
+
+    it("independent h-bar reserves bottom room per row", () => {
+      const deps = withMode("independent", true);
+      createTrellisHelpers(deps).updateTrellisConfig();
+      expect(vi.mocked(getTrellisGrid).mock.calls[0][6]).toEqual({ bottom: 20 });
+      expect(deps.options.yAxis[0].axisLabel.show).toBe(true);
+    });
   });
 });

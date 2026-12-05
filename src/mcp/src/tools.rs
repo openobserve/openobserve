@@ -14,15 +14,18 @@
 // along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     net::{IpAddr, SocketAddr},
     sync::Arc,
 };
 
 use anyhow::{Ok, Result};
-use config::tantivy::tokenizer::{CollectType, O2Tokenizer};
+use config::{
+    tantivy::tokenizer::{CollectType, O2Tokenizer},
+    utils::mcp_marker::ToolMethod,
+};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tantivy::{
     Index, IndexWriter, TantivyDocument,
     collector::TopDocs,
@@ -37,7 +40,7 @@ use utoipa::openapi::OpenApi;
 
 use super::{
     schema::simplify_schema,
-    types::{MCPTool, SummaryFieldsConfig},
+    types::{MCPTool, SummaryFieldsConfig, ToolAccess},
 };
 
 /// Extension key for MCP configuration
@@ -51,25 +54,35 @@ const TEXT_ANALYZER: &str = "en_stem";
 
 /// Maximum allowed query length to prevent DoS via pathological inputs
 const MAX_SEARCH_QUERY_LEN: usize = 500;
+// A read under one of these route segments returns telemetry rows.
+const TELEMETRY_SEGMENTS: [&str; 6] = [
+    "prometheus",
+    "traces",
+    "profiles",
+    "patterns",
+    "values",
+    "resources",
+];
+const TELEMETRY_PREFIXES: [&str; 4] = ["_search", "_around", "_values", "_correlate"];
+
+/// The one POST tool that only reads: SearchSQL runs on this search route.
+const SEARCH_PATH: &str = "/api/{org_id}/_search";
 
 /// MCP extension configuration from x-o2-mcp OpenAPI extension
 ///
 /// Example usage in utoipa::path:
 /// ```ignore
 /// extensions(
-///     ("x-o2-mcp" = json!({"enabled": false}))  // Disable MCP tool
+///     ("x-o2-mcp" = json!({"enabled": false}))  // Not an MCP tool
 /// )
 /// extensions(
-///     ("x-o2-mcp" = json!({"description": "Short description"}))  // Custom description
-/// )
-/// extensions(
-///     ("x-o2-mcp" = json!({"enabled": true, "description": "Short description", "category": "logs", "pinned": true}))
+///     ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Short description", "category": "logs", "pinned": true}))
 /// )
 /// ```
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct McpExtension {
-    /// Whether this tool should be exposed via MCP (default: true)
-    #[serde(default = "default_enabled")]
+    /// Whether this tool is exposed via MCP; a route is a tool only when it says `true`.
+    #[serde(default)]
     pub enabled: bool,
     /// Custom short description for MCP (overrides OpenAPI summary/description)
     pub description: Option<String>,
@@ -77,6 +90,12 @@ pub struct McpExtension {
     pub category: Option<String>,
     /// Whether this tool requires user confirmation before execution (destructive ops)
     pub requires_confirmation: Option<bool>,
+    /// The tool only reads, whatever its HTTP method says (MCP `readOnlyHint`).
+    #[serde(rename = "readOnlyHint")]
+    pub read_only: Option<bool>,
+    /// The tool removes something or cannot be undone (MCP `destructiveHint`).
+    #[serde(rename = "destructiveHint")]
+    pub destructive: Option<bool>,
     /// Declarative summary field configuration for response filtering
     pub summary_fields: Option<SummaryFieldsConfig>,
     /// Whether this tool is pinned — always included in tools/list without needing tool_search.
@@ -86,8 +105,47 @@ pub struct McpExtension {
     pub pinned: bool,
 }
 
-fn default_enabled() -> bool {
-    true
+/// What a tool does, announced to MCP clients in its `annotations` and `_meta`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolClass {
+    pub read_only: bool,
+    pub destructive: bool,
+    /// `read`, `create`, `update` or `delete`.
+    pub operation: &'static str,
+    /// A read that returns telemetry (logs, metrics, traces, profiles) rather than configuration.
+    pub telemetry: bool,
+}
+
+impl ToolClass {
+    /// Only `readOnlyHint: true` makes a read; the HTTP method and route only name the operation.
+    pub fn of(method: &str, path: &str, ext: Option<&McpExtension>) -> Self {
+        let method = method.to_ascii_uppercase();
+        let read_only = ext.and_then(|e| e.read_only).unwrap_or(false);
+        let operation = match super::ledger::operation_of(&method, path) {
+            _ if read_only => "read",
+            "read" if method == "POST" => "create",
+            "read" => "update",
+            operation => operation,
+        };
+        let destructive = !read_only
+            && ext
+                .and_then(|e| e.destructive)
+                .unwrap_or(operation == "delete");
+        Self {
+            read_only,
+            destructive,
+            operation,
+            telemetry: read_only && is_telemetry_route(path),
+        }
+    }
+
+    pub fn annotations(self) -> Value {
+        json!({"readOnlyHint": self.read_only, "destructiveHint": self.destructive})
+    }
+
+    pub fn meta(self) -> Value {
+        json!({"o2/operation": self.operation, "o2/telemetry": self.telemetry})
+    }
 }
 
 /// Build the schema exposed to MCP clients from the schema retained for HTTP execution.
@@ -117,12 +175,47 @@ fn public_tool_schema(http_path: &str, mut execution_schema: Value) -> Value {
     execution_schema
 }
 
+fn is_telemetry_route(path: &str) -> bool {
+    path.split('/').any(|segment| {
+        TELEMETRY_SEGMENTS.contains(&segment)
+            || TELEMETRY_PREFIXES.iter().any(|p| segment.starts_with(p))
+    })
+}
+
 /// Extract MCP extensions from OpenAPI spec
 ///
 /// Returns a map of operation_id -> McpExtension
 fn extract_mcp_extensions(api: &OpenApi) -> HashMap<String, McpExtension> {
     let mut extensions = HashMap::new();
+    for (operation_id, mcp_value) in raw_mcp_extensions(api) {
+        match serde_json::from_value::<McpExtension>(mcp_value.clone()) {
+            std::result::Result::Ok(mcp_ext) => {
+                extensions.insert(operation_id.clone(), mcp_ext);
+            }
+            Err(e) => {
+                log::warn!("Failed to parse {MCP_EXTENSION_KEY} extension for {operation_id}: {e}");
+            }
+        }
+    }
+    extensions
+}
 
+/// Operations whose `x-o2-mcp` states `enabled: true` and `readOnlyHint: true` in so many words;
+/// a default never counts.
+fn explicitly_read_only(api: &OpenApi) -> HashSet<String> {
+    raw_mcp_extensions(api)
+        .into_iter()
+        .filter(|(_, value)| {
+            value.get("enabled") == Some(&Value::Bool(true))
+                && value.get("readOnlyHint") == Some(&Value::Bool(true))
+        })
+        .map(|(operation_id, _)| operation_id.clone())
+        .collect()
+}
+
+/// Every operation's raw `x-o2-mcp` value, by operation id.
+fn raw_mcp_extensions(api: &OpenApi) -> Vec<(&String, &Value)> {
+    let mut extensions = Vec::new();
     for path_item in api.paths.paths.values() {
         // Check all HTTP methods
         for operation in [
@@ -138,33 +231,27 @@ fn extract_mcp_extensions(api: &OpenApi) -> HashMap<String, McpExtension> {
         .into_iter()
         .flatten()
         {
-            if let Some(operation_id) = &operation.operation_id {
-                // Check if this operation has x-o2-mcp extension
-                if let Some(ext_map) = &operation.extensions
-                    && let Some(mcp_value) = ext_map.get(MCP_EXTENSION_KEY)
-                {
-                    // Parse the extension
-                    match serde_json::from_value::<McpExtension>(mcp_value.clone()) {
-                        std::result::Result::Ok(mcp_ext) => {
-                            extensions.insert(operation_id.clone(), mcp_ext);
-                        }
-                        Err(e) => {
-                            log::warn!(
-                                "Failed to parse {MCP_EXTENSION_KEY} extension for {operation_id}: {e}"
-                            );
-                        }
-                    }
-                }
+            if let Some(operation_id) = &operation.operation_id
+                && let Some(ext_map) = &operation.extensions
+                && let Some(mcp_value) = ext_map.get(MCP_EXTENSION_KEY)
+            {
+                extensions.push((operation_id, mcp_value));
             }
         }
     }
-
     extensions
 }
 
-/// Only a parsable `x-o2-mcp` with `enabled: false` hides a tool; anything else leaves it on.
+/// Only a parsable `x-o2-mcp` stating `enabled: true` publishes a tool; anything else is off.
 fn is_tool_enabled(extension: Option<&McpExtension>) -> bool {
-    extension.is_none_or(|extension| extension.enabled)
+    extension.is_some_and(|extension| extension.enabled)
+}
+
+/// A stated `requires_confirmation` wins; otherwise every tool that is not a read asks.
+fn needs_approval(extension: Option<&McpExtension>, class: ToolClass) -> bool {
+    extension
+        .and_then(|ext| ext.requires_confirmation)
+        .unwrap_or(!class.read_only)
 }
 
 /// All MCP tools, each behind an `Arc` so the tool -- most of its weight is
@@ -181,9 +268,11 @@ static SHARED_HTTP_CLIENT: OnceCell<rmcp_openapi::HttpClient> = OnceCell::const_
 static TOOL_SEARCH_INDEX: OnceCell<ToolSearchIndex> = OnceCell::const_new();
 /// Summary field configurations extracted from x-o2-mcp extensions, keyed by tool name
 static SUMMARY_CONFIG_CACHE: OnceCell<HashMap<String, SummaryFieldsConfig>> = OnceCell::const_new();
+/// Each tool's class and whether it needs approval, by name.
+static TOOL_CLASS_CACHE: OnceCell<HashMap<String, (ToolClass, bool)>> = OnceCell::const_new();
 
 /// In-memory tantivy search index for tool discovery
-struct ToolSearchIndex {
+pub(crate) struct ToolSearchIndex {
     index: Index,
     reader: tantivy::IndexReader,
     name_field: Field,
@@ -203,7 +292,7 @@ fn name_analyzer(collect_type: CollectType) -> TextAnalyzer {
 }
 
 /// Build a tantivy index over `tools`, independent of the process-wide index.
-fn build_index(tools: &[Arc<MCPTool>]) -> Result<ToolSearchIndex> {
+pub(crate) fn build_index(tools: &[Arc<MCPTool>]) -> Result<ToolSearchIndex> {
     let analyzed = |analyzer: &str| {
         TextOptions::default().set_indexing_options(
             TextFieldIndexing::default()
@@ -294,7 +383,12 @@ fn build_search_index(tools: &[Arc<MCPTool>]) -> Result<()> {
 }
 
 /// The top `limit` tools of `search_index` matching `query`, best BM25 score first.
-fn search_in(search_index: &ToolSearchIndex, query: &str, limit: usize) -> Vec<MCPTool> {
+pub(crate) fn search_in(
+    search_index: &ToolSearchIndex,
+    query: &str,
+    limit: usize,
+    access: ToolAccess,
+) -> Vec<MCPTool> {
     // Validate input
     let query = query.trim();
     if query.is_empty() || limit == 0 {
@@ -346,24 +440,36 @@ fn search_in(search_index: &ToolSearchIndex, query: &str, limit: usize) -> Vec<M
         }
     };
 
-    let top_docs =
-        match searcher.search(&parsed_query, &TopDocs::with_limit(limit).order_by_score()) {
-            std::result::Result::Ok(docs) => docs,
-            Err(e) => {
-                log::error!("tool_search: search failed for query '{}': {}", query, e);
-                return Vec::new();
-            }
-        };
+    // A narrowed caller ranks every tool, so hidden ones cannot crowd out what it may see.
+    let pool = match access {
+        ToolAccess::Any | ToolAccess::ReadOnly => limit,
+        ToolAccess::RoleReadOnly | ToolAccess::GrantReadOnly => {
+            search_index.tools_by_name.len().max(limit)
+        }
+    };
+    let top_docs = match searcher.search(&parsed_query, &TopDocs::with_limit(pool).order_by_score())
+    {
+        std::result::Result::Ok(docs) => docs,
+        Err(e) => {
+            log::error!("tool_search: search failed for query '{}': {}", query, e);
+            return Vec::new();
+        }
+    };
 
     // Use the pre-built name→tool map instead of rebuilding per query
     let mut results = Vec::new();
     for (_score, doc_address) in top_docs {
+        if results.len() == limit {
+            break;
+        }
         if let std::result::Result::Ok(doc) = searcher.doc::<TantivyDocument>(doc_address)
             && let Some(tool_name_value) = doc.get_first(search_index.tool_name_field)
             && let Some(tool_name) = tool_name_value.as_str()
             && let Some(tool) = search_index.tools_by_name.get(tool_name)
         {
-            results.push(tool.as_ref().clone());
+            if access.allows(tool_name) {
+                results.push(tool.as_ref().clone());
+            }
         } else {
             log::warn!(
                 "tool_search: failed to retrieve tool from document at {:?}",
@@ -402,10 +508,10 @@ fn loopback_base_url(
         .map_err(|e| anyhow::anyhow!("Invalid base URL: {e}"))
 }
 
-/// Top `limit` tools matching `query` by BM25 score, with their full input schemas.
-pub fn tool_search(query: &str, limit: usize) -> Vec<MCPTool> {
+/// Top `limit` tools `access` may see matching `query` by BM25 score, with their input schemas.
+pub fn tool_search(query: &str, limit: usize, access: ToolAccess) -> Vec<MCPTool> {
     match TOOL_SEARCH_INDEX.get() {
-        Some(search_index) => search_in(search_index, query, limit),
+        Some(search_index) => search_in(search_index, query, limit, access),
         None => {
             log::error!("tool_search: search index not initialized");
             Vec::new()
@@ -435,6 +541,7 @@ pub fn init_mcp_tools(api: &OpenApi) -> Result<()> {
 
     // Extract x-o2-mcp extensions from OpenAPI spec BEFORE converting to rmcp_openapi
     let mcp_extensions = extract_mcp_extensions(api);
+    let stated_read_only = explicitly_read_only(api);
     log::debug!(
         "Found {} operations with x-o2-mcp extensions",
         mcp_extensions.len()
@@ -443,35 +550,11 @@ pub fn init_mcp_tools(api: &OpenApi) -> Result<()> {
     let api_json = serde_json::to_value(api)?;
     let spec = rmcp_openapi::Spec::from_value(api_json)?;
 
-    let zo_config = config::get_config();
-    // Include ZO_BASE_URI so tool calls hit the routes actually mounted under it
-    let base_url = loopback_base_url(
-        &config::cluster::get_http_schema(),
-        &zo_config.http.addr,
-        zo_config.http.ipv6_enabled,
-        zo_config.http.port,
-        &zo_config.common.base_uri,
-    )?;
-
-    let mut mcp_marker =
-        reqwest::header::HeaderValue::from_str(&config::cluster::MCP_LOOPBACK_SECRET)?;
-    mcp_marker.set_sensitive(true);
-    let mut default_headers = reqwest::header::HeaderMap::new();
-    default_headers.insert("x-o2-mcp", mcp_marker);
-
-    let mut client_builder = reqwest::Client::builder()
-        .user_agent(format!("openobserve/{}", config::VERSION))
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none());
-    if zo_config.http.tls_enabled {
-        // Loopback to our own listener, whose cert is issued for the service name, not localhost
-        client_builder = client_builder.danger_accept_invalid_certs(true);
-    }
+    let (client_builder, base_url) = loopback_client_builder()?;
 
     // Create a single shared HTTP client instead of 200+ clients
-    let shared_client = rmcp_openapi::HttpClient::with_client(client_builder.build()?)
-        .with_base_url(base_url)?
-        .with_default_headers(default_headers);
+    let shared_client =
+        rmcp_openapi::HttpClient::with_client(client_builder.build()?).with_base_url(base_url)?;
 
     // Only extract metadata - this is fast (~186ms for 209 tools)
     // We skip generate_openapi_tools which creates 200+ HTTP clients (~19.5s)
@@ -482,6 +565,9 @@ pub fn init_mcp_tools(api: &OpenApi) -> Result<()> {
         HashMap::with_capacity(tools_metadata.len());
 
     let mut summary_configs: HashMap<String, SummaryFieldsConfig> = HashMap::new();
+    let mut classes: HashMap<String, (ToolClass, bool)> =
+        HashMap::with_capacity(tools_metadata.len());
+    let mut tool_methods: HashMap<String, ToolMethod> = HashMap::new();
     let mut excluded_count = 0;
     let mut custom_desc_count = 0;
 
@@ -524,11 +610,13 @@ pub fn init_mcp_tools(api: &OpenApi) -> Result<()> {
             .get(&metadata.name)
             .and_then(|ext| ext.category.clone());
 
-        // Get requires_confirmation from x-o2-mcp extension
-        let requires_confirmation = mcp_extensions
-            .get(&metadata.name)
-            .and_then(|ext| ext.requires_confirmation)
-            .unwrap_or(false);
+        let class = ToolClass::of(
+            &metadata.method,
+            &metadata.path,
+            mcp_extensions.get(&metadata.name),
+        );
+        let requires_confirmation = needs_approval(mcp_extensions.get(&metadata.name), class);
+        classes.insert(metadata.name.clone(), (class, requires_confirmation));
 
         // Get pinned from x-o2-mcp extension
         let pinned = mcp_extensions
@@ -549,13 +637,18 @@ pub fn init_mcp_tools(api: &OpenApi) -> Result<()> {
             description,
             input_schema: input_schema.clone(),
             output_schema: None,
-            annotations: None,
+            annotations: Some(class.annotations()),
+            meta: Some(class.meta()),
             http_method: metadata.method.clone(),
             http_path: metadata.path.clone(),
             category,
             requires_confirmation,
             pinned,
         };
+
+        let read_only = stated_read_only.contains(&metadata.name);
+        let method = metadata.method.to_uppercase();
+        tool_methods.insert(metadata.name.clone(), ToolMethod { method, read_only });
 
         // Validation and HTTP execution retain private path parameters that are
         // intentionally absent from the MCP-facing input schema.
@@ -578,6 +671,11 @@ pub fn init_mcp_tools(api: &OpenApi) -> Result<()> {
     TOOLS_CACHE
         .set(tools)
         .expect("MCP tools should've been empty at this point");
+    log::info!(
+        "{} MCP tools are explicitly read-only",
+        tool_methods.values().filter(|tool| tool.read_only).count()
+    );
+    config::utils::mcp_marker::register_tools(tool_methods);
 
     // Collect pinned tools for direct exposure in tools/list
     let pinned_tools: Vec<MCPTool> = TOOLS_CACHE
@@ -619,6 +717,9 @@ pub fn init_mcp_tools(api: &OpenApi) -> Result<()> {
     SUMMARY_CONFIG_CACHE
         .set(summary_configs)
         .map_err(|_| anyhow::anyhow!("Summary config cache should've been empty at this point"))?;
+    TOOL_CLASS_CACHE
+        .set(classes)
+        .map_err(|_| anyhow::anyhow!("Tool class cache should've been empty at this point"))?;
 
     Ok(())
 }
@@ -663,6 +764,34 @@ pub fn get_tool_metadata(name: &str) -> Option<rmcp_openapi::ToolMetadata> {
         .cloned()
 }
 
+/// Whether the registered tool `name` needs the user's approval; a tool without a class asks.
+pub fn requires_confirmation(metadata: &rmcp_openapi::ToolMetadata) -> bool {
+    TOOL_CLASS_CACHE
+        .get()
+        .and_then(|classes| classes.get(&metadata.name))
+        .is_none_or(|(_, requires)| *requires)
+}
+
+/// What the registered tool `name` does; `None` for a tool the server lacks.
+pub fn tool_class(name: &str) -> Option<ToolClass> {
+    if let Some((class, _)) = TOOL_CLASS_CACHE.get().and_then(|classes| classes.get(name)) {
+        return Some(*class);
+    }
+    let metadata = find_tool_metadata(name)?;
+    Some(ToolClass::of(&metadata.method, &metadata.path, None))
+}
+
+/// [`get_tool_metadata`] that answers `None` while MCP tools are not initialized.
+pub fn find_tool_metadata(name: &str) -> Option<rmcp_openapi::ToolMetadata> {
+    TOOL_METADATA_CACHE.get()?.get(name).cloned()
+}
+
+/// A GET, or a search on its search route (SearchSQL runs there).
+pub fn is_read_only(metadata: &rmcp_openapi::ToolMetadata) -> bool {
+    let method = metadata.method.to_ascii_uppercase();
+    method == "GET" || (method == "POST" && metadata.path == SEARCH_PATH)
+}
+
 /// Get the summary fields config for a tool (if configured via x-o2-mcp extension)
 pub fn get_summary_config(tool_name: &str) -> Option<SummaryFieldsConfig> {
     SUMMARY_CONFIG_CACHE
@@ -673,6 +802,29 @@ pub fn get_summary_config(tool_name: &str) -> Option<SummaryFieldsConfig> {
 /// Register summary field configs for testing (safe to call multiple times).
 pub fn register_summary_configs(configs: HashMap<String, SummaryFieldsConfig>) {
     let _ = SUMMARY_CONFIG_CACHE.set(configs);
+}
+
+/// A client for this node's own API: base URL with `ZO_BASE_URI`, no redirects.
+pub(crate) fn loopback_client_builder() -> Result<(reqwest::ClientBuilder, url::Url)> {
+    let zo_config = config::get_config();
+    // Include ZO_BASE_URI so tool calls hit the routes actually mounted under it
+    let base_url = loopback_base_url(
+        &config::cluster::get_http_schema(),
+        &zo_config.http.addr,
+        zo_config.http.ipv6_enabled,
+        zo_config.http.port,
+        &zo_config.common.base_uri,
+    )?;
+
+    let mut client_builder = reqwest::Client::builder()
+        .user_agent(format!("openobserve/{}", config::VERSION))
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none());
+    if zo_config.http.tls_enabled {
+        // Loopback to our own listener, whose cert is issued for the service name, not localhost
+        client_builder = client_builder.danger_accept_invalid_certs(true);
+    }
+    Ok((client_builder, base_url))
 }
 
 /// Get the shared HTTP client for tool execution
@@ -710,6 +862,7 @@ pub async fn init_test_tools() {
                         input_schema,
                         output_schema: None,
                         annotations: None,
+                        meta: None,
                         http_method: metadata.method,
                         http_path: metadata.path,
                         category: None,
@@ -738,14 +891,69 @@ pub async fn init_test_tools() {
         })
         .await;
 
-    // Initialize empty metadata cache for tests
+    // Three unlisted tools, so the access gate has a read, an untagged and a write tool to judge.
     TOOL_METADATA_CACHE
-        .get_or_init(|| async { std::collections::HashMap::new() })
+        .get_or_init(|| async {
+            [
+                ("TestReadTool", "GET"),
+                ("TestUntaggedTool", "GET"),
+                ("TestWriteTool", "POST"),
+            ]
+            .into_iter()
+            .map(|(name, method)| {
+                let metadata = rmcp_openapi::ToolMetadata {
+                    name: name.to_string(),
+                    title: None,
+                    description: None,
+                    parameters: serde_json::json!({"type": "object"}),
+                    output_schema: None,
+                    method: method.to_string(),
+                    path: "/api/{org_id}/test".to_string(),
+                    security: None,
+                    parameter_mappings: Default::default(),
+                };
+                (name.to_string(), metadata)
+            })
+            .collect()
+        })
+        .await;
+    let tool = |method: &str, read_only| ToolMethod {
+        method: method.to_string(),
+        read_only,
+    };
+    config::utils::mcp_marker::register_tools(HashMap::from([
+        ("TestReadTool".to_string(), tool("GET", true)),
+        ("TestUntaggedTool".to_string(), tool("GET", false)),
+        ("TestWriteTool".to_string(), tool("POST", false)),
+    ]));
+    TOOL_CLASS_CACHE
+        .get_or_init(|| async {
+            let read = McpExtension {
+                read_only: Some(true),
+                ..Default::default()
+            };
+            [
+                ("TestReadTool", "GET", Some(&read)),
+                ("TestUntaggedTool", "GET", None),
+                ("TestWriteTool", "POST", None),
+            ]
+            .into_iter()
+            .map(|(name, method, extension)| {
+                let class = ToolClass::of(method, "/api/{org_id}/test", extension);
+                (name.to_string(), (class, needs_approval(extension, class)))
+            })
+            .collect()
+        })
         .await;
 
-    // Initialize empty summary config cache for tests
+    // One list tool with a summary config, so tests can reach list normalization.
     SUMMARY_CONFIG_CACHE
-        .get_or_init(|| async { std::collections::HashMap::new() })
+        .get_or_init(|| async {
+            std::collections::HashMap::from([(
+                "ListHeaderSets".to_string(),
+                vec!["name".to_string()],
+            )])
+        })
         .await;
 
     // Initialize empty search index for tests
@@ -760,7 +968,87 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{ToolSearchIndex, build_index, loopback_base_url, public_tool_schema, search_in};
+    use super::{McpExtension, ToolClass, needs_approval, public_tool_schema};
+
+    #[test]
+    fn only_a_stated_read_only_hint_makes_a_read_that_skips_approval() {
+        let parsed = |value: serde_json::Value| serde_json::from_value::<McpExtension>(value).ok();
+        let (alerts, generate) = ("/api/{org_id}/alerts", "/api/{org_id}/alerts/generate_sql");
+        for (case, method, path, extension, read_only) in [
+            ("no x-o2-mcp", "get", alerts, None, false),
+            (
+                "GET, no readOnlyHint",
+                "get",
+                alerts,
+                parsed(json!({"enabled": true})),
+                false,
+            ),
+            (
+                "POST read",
+                "post",
+                generate,
+                parsed(json!({"enabled": true, "readOnlyHint": true})),
+                true,
+            ),
+        ] {
+            let class = ToolClass::of(method, path, extension.as_ref());
+            assert_eq!(class.read_only, read_only, "{case}");
+            assert_eq!(
+                needs_approval(extension.as_ref(), class),
+                !read_only,
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_method_and_route_name_the_operation() {
+        let read = McpExtension {
+            read_only: Some(true),
+            ..Default::default()
+        };
+        let class = |method: &str, path: &str| ToolClass::of(method, path, None);
+        let read_class = |method: &str, path: &str| ToolClass::of(method, path, Some(&read));
+        assert!(read_class("post", "/api/{org_id}/_search").telemetry);
+        assert_eq!(class("post", "/api/{org_id}/alerts").operation, "create");
+        assert_eq!(
+            class("put", "/api/{org_id}/alerts/{alert_id}").operation,
+            "update"
+        );
+        let delete = class("delete", "/api/{org_id}/alerts/{alert_id}");
+        assert!(delete.destructive && delete.operation == "delete");
+        assert!(!read_class("get", "/api/{org_id}/alerts").telemetry);
+        assert!(read_class("get", "/api/{org_id}/prometheus/api/v1/query").telemetry);
+    }
+
+    #[test]
+    fn x_o2_mcp_hints_win_over_the_method() {
+        let read = McpExtension {
+            read_only: Some(true),
+            ..Default::default()
+        };
+        let post_read = ToolClass::of("post", "/api/{org_id}/alerts/generate_sql", Some(&read));
+        assert!(post_read.read_only && post_read.operation == "read");
+        let destructive = McpExtension {
+            destructive: Some(true),
+            ..Default::default()
+        };
+        let put = ToolClass::of(
+            "put",
+            "/api/{org_id}/streams/{s}/settings",
+            Some(&destructive),
+        );
+        assert!(put.destructive && put.operation == "update");
+        assert_eq!(
+            put.annotations(),
+            json!({"readOnlyHint": false, "destructiveHint": true})
+        );
+        assert_eq!(
+            put.meta(),
+            json!({"o2/operation": "update", "o2/telemetry": false})
+        );
+    }
+    use super::{ToolSearchIndex, build_index, loopback_base_url, search_in};
     use crate::types::MCPTool;
 
     fn tool(name: &str, description: &str, category: &str) -> Arc<MCPTool> {
@@ -771,6 +1059,7 @@ mod tests {
             input_schema: json!({ "type": "object" }),
             output_schema: None,
             annotations: None,
+            meta: None,
             http_method: "GET".to_string(),
             http_path: String::new(),
             category: Some(category.to_string()),
@@ -789,7 +1078,7 @@ mod tests {
     }
 
     fn found(index: &ToolSearchIndex, query: &str, limit: usize) -> Vec<String> {
-        search_in(index, query, limit)
+        search_in(index, query, limit, super::ToolAccess::Any)
             .into_iter()
             .map(|tool| tool.name)
             .collect()
@@ -928,16 +1217,17 @@ mod tests {
     }
 
     #[test]
-    fn only_a_parsable_enabled_false_hides_a_tool() {
+    fn only_a_parsable_enabled_true_publishes_a_tool() {
         let cases = [
             ("Missing", None),
             ("Empty", Some(json!({}))),
+            ("DescriptionOnly", Some(json!({"description": "d"}))),
             ("Hidden", Some(json!({"enabled": false}))),
             ("Shown", Some(json!({"enabled": true}))),
-            ("StringFlag", Some(json!({"enabled": "false"}))),
+            ("StringFlag", Some(json!({"enabled": "true"}))),
             (
                 "BadSibling",
-                Some(json!({"enabled": false, "pinned": "yes"})),
+                Some(json!({"enabled": true, "pinned": "yes"})),
             ),
             ("NotAnObject", Some(json!(false))),
         ];
@@ -953,16 +1243,6 @@ mod tests {
             "openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "paths": paths,
         });
         let api: utoipa::openapi::OpenApi = serde_json::from_value(spec).unwrap();
-        assert_eq!(
-            super::enabled_tool_names(&api).unwrap(),
-            [
-                "BadSibling",
-                "Empty",
-                "Missing",
-                "NotAnObject",
-                "Shown",
-                "StringFlag"
-            ]
-        );
+        assert_eq!(super::enabled_tool_names(&api).unwrap(), ["Shown"]);
     }
 }

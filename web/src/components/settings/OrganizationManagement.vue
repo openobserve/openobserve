@@ -42,12 +42,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :show-global-filter="false"
           :loading="loading"
           :forbidden="forbidden"
+          :row-rail-tone="overAllowanceTone"
         >
           <template #toolbar>
             <OSearchInput
               data-test="org-management-search-input"
               v-model="filterQuery"
-              class="no-border o2-search-input w-64 max-md:w-auto max-md:flex-1"
+              class="no-border o2-search-input min-w-0 flex-1 max-md:min-w-40"
               :placeholder="t('settings.searchOrgs')"
             />
           </template>
@@ -101,14 +102,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ formatCredits(row.status_steps_limit) }}
           </template>
           <template #cell-status="{ row }">
-            <OBadge
-              :variant="
-                row.status === 'pending_deletion' || row.status === 'deleting'
-                  ? 'warning'
-                  : 'success-soft'
-              "
-              size="sm"
-            >
+            <OBadge :variant="statusVariant(row)" size="sm">
               {{ statusLabel(row) }}
             </OBadge>
           </template>
@@ -224,6 +218,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 <OTooltip :content="t('organization.resurrect')" />
               </OButton>
+              <OButton
+                v-if="isBlockable(row)"
+                variant="ghost-destructive"
+                size="icon-xs-circle"
+                icon-left="do-not-disturb-on"
+                class="max-md:hidden"
+                :aria-label="t('organization.block')"
+                data-test="org-management-block-btn"
+                @click.stop="confirmBlockOrganization(row)"
+              >
+                <OTooltip :content="t('organization.block')" />
+              </OButton>
+              <OButton
+                v-if="row.status === 'blocked'"
+                variant="ghost"
+                size="icon-xs-circle"
+                icon-left="check-circle-outline"
+                class="max-md:hidden"
+                :aria-label="t('organization.unblock')"
+                data-test="org-management-unblock-btn"
+                @click.stop="unblockOrganization(row)"
+              >
+                <OTooltip :content="t('organization.unblock')" />
+              </OButton>
               <ODropdown side="bottom" align="end">
                 <template #trigger>
                   <OButton
@@ -309,6 +327,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @select="resurrectOrganization(row)"
                 >
                   <span>{{ t("organization.resurrect") }}</span>
+                </ODropdownItem>
+                <ODropdownItem
+                  v-if="isBlockable(row)"
+                  icon-left="do-not-disturb-on"
+                  variant="destructive"
+                  class="md:hidden"
+                  data-test="org-management-block-btn-menu"
+                  @select="confirmBlockOrganization(row)"
+                >
+                  <span>{{ t("organization.block") }}</span>
+                </ODropdownItem>
+                <ODropdownItem
+                  v-if="row.status === 'blocked'"
+                  icon-left="check-circle-outline"
+                  class="md:hidden"
+                  data-test="org-management-unblock-btn-menu"
+                  @select="unblockOrganization(row)"
+                >
+                  <span>{{ t("organization.unblock") }}</span>
                 </ODropdownItem>
               </ODropdown>
             </div>
@@ -415,7 +452,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               type="number"
               data-test="ai-credits-limit-input"
               :label="t('settings.organizationManagementPage.totalAiCredits')"
+              :input-attrs="
+                aiBelowUsage ? { 'aria-describedby': ALLOWANCE_FLOOR_WARNING_ID } : undefined
+              "
               required
+            />
+            <AssistantAllowanceFloor
+              :org="usageLimitsRow?.identifier ?? ''"
+              :used="Number(usageLimitsRow?.credits_used ?? 0)"
+              field="creditsLimit"
+              @update:below="aiBelowUsage = $event"
             />
             <div class="text-text-secondary text-xs">
               {{ t("settings.organizationManagementPage.currentlyUsedLabel") }}
@@ -557,6 +603,11 @@ import {
   type ContractForm,
   type ExtendTrialForm,
 } from "./OrganizationManagement.schema";
+import AssistantAllowanceFloor, {
+  ALLOWANCE_FLOOR_WARNING_ID,
+} from "./assistant/AssistantAllowanceFloor.vue";
+import { formatCount } from "@/utils/formatters";
+import { belowUsageOf } from "@/services/assistant_settings.queries";
 
 /** Backend TrialQuotaPool keys — also the usage-allowance dialog's tab names. */
 type QuotaPool =
@@ -564,6 +615,9 @@ type QuotaPool =
   | "synthetics_browser_steps"
   | "synthetics_protocol_steps"
   | "synthetics_status_protocol";
+
+// The server refuses to block these, so they never offer the action.
+const UNBLOCKABLE_ORG_IDS = ["_meta", "default"];
 
 export default defineComponent({
   name: "PageAlerts",
@@ -583,6 +637,7 @@ export default defineComponent({
     OTable,
     OTab,
     OTabs,
+    AssistantAllowanceFloor,
   },
   setup() {
     const store = useStore();
@@ -676,11 +731,18 @@ export default defineComponent({
         ? t("settings.organizationManagementPage.setSyntheticsStatusStepsSubtitle")
         : t("settings.organizationManagementPage.setSyntheticsStepsSubtitle");
     });
-    const usageLimitsPrimaryLabel = computed(() =>
-      isAiCreditsTab.value
-        ? t("settings.organizationManagementPage.saveCredits")
-        : t("settings.organizationManagementPage.saveSteps"),
-    );
+    const aiBelowUsage = ref(false);
+    const usageLimitsPrimaryLabel = computed(() => {
+      if (!isAiCreditsTab.value) return t("settings.organizationManagementPage.saveSteps");
+      return aiBelowUsage.value
+        ? t("assistant.billing.allowance.setAnyway")
+        : t("settings.organizationManagementPage.saveCredits");
+    });
+    // Calm signal: an org at or past its allowance gets the rail, never a red cell.
+    const overAllowanceTone = (row: any) =>
+      Number(row?.credits_limit) > 0 && Number(row?.credits_used) >= Number(row?.credits_limit)
+        ? ("warning" as const)
+        : null;
     const usageLimitsFormId = computed(() =>
       isAiCreditsTab.value ? "org-ai-credits-form" : "org-synthetics-steps-form",
     );
@@ -765,7 +827,7 @@ export default defineComponent({
       },
       {
         id: "ai_credits_used",
-        header: t("settings.organizationManagementPage.aiCreditsUsed"),
+        header: t("assistant.billing.allowance.used"),
         accessorKey: "credits_used",
         sortable: true,
         resizable: true,
@@ -775,7 +837,7 @@ export default defineComponent({
       },
       {
         id: "ai_credits_total",
-        header: t("settings.organizationManagementPage.aiCreditsTotal"),
+        header: t("assistant.billing.allowance.limit"),
         accessorKey: "credits_limit",
         sortable: true,
         resizable: true,
@@ -978,8 +1040,18 @@ export default defineComponent({
       if (row.status === "pending_deletion") return pendingLabel(row);
       if (row.status === "deleting") return t("organization.statusDeleting");
       if (row.status === "active") return t("organization.statusActive");
+      if (row.status === "blocked") return t("organization.statusBlocked");
       return row.status;
     };
+
+    const statusVariant = (row: any) => {
+      if (row.status === "pending_deletion" || row.status === "deleting") return "warning";
+      if (row.status === "blocked") return "error-soft";
+      return "success-soft";
+    };
+
+    const isBlockable = (row: any): boolean =>
+      row.status === "active" && !UNBLOCKABLE_ORG_IDS.includes(row.identifier);
 
     const pendingLabel = (row: any): string => {
       if (!row.deleted_at || !row.grace_period_days) return t("organization.pendingDeletion");
@@ -1005,6 +1077,43 @@ export default defineComponent({
       }
     };
 
+    const confirmBlockOrganization = async (row: any) => {
+      const ok = await confirm({
+        title: t("organization.block"),
+        messageKeypath: "organization.blockConfirmMessage",
+        messageName: row.name,
+        confirmLabel: t("organization.blockConfirmLabel"),
+        confirmVariant: "destructive",
+        focusCancel: true,
+      });
+      if (!ok) return;
+      try {
+        await OrganizationServices.block_org(store.state.zoConfig.meta_org, row.identifier);
+        analytics.track("org_management_org_blocked");
+        toast({ variant: "success", message: t("iam.listOrganizations.organizationBlocked") });
+        getData();
+      } catch (e: any) {
+        toast({
+          variant: "error",
+          message: e?.response?.data?.message || t("iam.listOrganizations.failedToBlock"),
+        });
+      }
+    };
+
+    const unblockOrganization = async (row: any) => {
+      try {
+        await OrganizationServices.unblock_org(store.state.zoConfig.meta_org, row.identifier);
+        analytics.track("org_management_org_unblocked");
+        toast({ variant: "success", message: t("iam.listOrganizations.organizationUnblocked") });
+        getData();
+      } catch (e: any) {
+        toast({
+          variant: "error",
+          message: e?.response?.data?.message || t("iam.listOrganizations.failedToUnblock"),
+        });
+      }
+    };
+
     const toggleExtendTrialDialog = (row: any) => {
       extendTrialPrompt.value = true;
       extendTrialDataRow.value = row;
@@ -1020,35 +1129,65 @@ export default defineComponent({
     // fields the response updates, and the copy. Everything else — the loading
     // toast, the request, the close, the error path — is the same, so it lives
     // here once.
+    // Below current usage blocks the org at once, so it is confirmed and then sent with `force`.
+    const confirmBelowUsage = (limit: number, used: number) =>
+      confirm({
+        title: t("assistant.billing.allowance.confirmTitle"),
+        message: t("assistant.billing.allowance.confirmMessage", {
+          org: usageLimitsRow.value?.name ?? usageLimitsRow.value?.identifier ?? "",
+          limit: formatCount(limit),
+          used: formatCount(used),
+        }),
+        confirmLabel: t("assistant.billing.allowance.confirm"),
+        confirmVariant: "destructive",
+        focusCancel: true,
+      });
+
     const submitUsageLimit = async (
       pool: QuotaPool,
       limit: number,
       apply: (used: number, granted: number) => void,
       copy: { pending: I18nText; success: I18nText; failure: I18nText },
-    ) => {
+      force = false,
+    ): Promise<void> => {
+      const used = Number(usageLimitsRow.value?.credits_used ?? 0);
+      if (pool === "ai_credits" && !force && limit < used) {
+        if (!(await confirmBelowUsage(limit, used))) return;
+        force = true;
+      }
       loading.value = true;
       const dismiss = toast({ variant: "loading", message: copy.pending, timeout: 0 });
+      let floor: ReturnType<typeof belowUsageOf> = null;
 
       try {
         const response = await OrganizationServices.set_quota_usage_limit(
           store.state.selectedOrganization.identifier,
           pool,
-          { org_id: usageLimitsRow.value.identifier, limit },
+          {
+            org_id: usageLimitsRow.value.identifier,
+            limit,
+            ...(force ? { force: true } : {}),
+          },
         );
         analytics.track("org_management_usage_limit_updated", { pool });
         apply(response.data.used, response.data.limit);
         usageLimitsPrompt.value = false;
         toast({ variant: "success", message: copy.success });
       } catch (error: any) {
-        toast({
-          variant: "error",
-          message: error.response?.data?.message || copy.failure,
-          timeout: 5000,
-        });
+        floor = pool === "ai_credits" && !force ? belowUsageOf(error) : null;
+        if (!floor)
+          toast({
+            variant: "error",
+            message: error.response?.data?.message || copy.failure,
+            timeout: 5000,
+          });
       } finally {
         loading.value = false;
         dismiss();
       }
+      // The forced retry runs after this attempt's cleanup, so `loading` covers its whole request.
+      if (floor && (await confirmBelowUsage(limit, floor.used)))
+        await submitUsageLimit(pool, limit, apply, copy, true);
     };
 
     const submitAiCredits = (value: AiCreditsForm) =>
@@ -1334,6 +1473,9 @@ export default defineComponent({
     ]);
 
     return {
+      aiBelowUsage,
+      overAllowanceTone,
+      ALLOWANCE_FLOOR_WARNING_ID,
       t,
       columns,
       getImageURL,
@@ -1384,7 +1526,11 @@ export default defineComponent({
       viewCleanupTasks,
       pendingLabel,
       statusLabel,
+      statusVariant,
+      isBlockable,
       resurrectOrganization,
+      confirmBlockOrganization,
+      unblockOrganization,
       store,
       // Form wiring (Options-API: schemas/defaults MUST be returned so :schema
       // resolves and validation runs).

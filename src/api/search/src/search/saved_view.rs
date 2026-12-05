@@ -56,7 +56,7 @@ use crate::common::meta::{
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Saved Views", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get saved view details", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get saved view details", "category": "search"}))
     )
 )]
 pub async fn get_view(Path(path): Path<(String, String)>) -> Response {
@@ -99,7 +99,7 @@ pub async fn get_view(Path(path): Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Saved Views", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List all saved views", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List all saved views", "category": "search"}))
     )
 )]
 pub async fn get_views(Path(path): Path<String>) -> Response {
@@ -137,7 +137,7 @@ pub async fn get_views(Path(path): Path<String>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Saved Views", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a saved view", "category": "search", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a saved view", "category": "search", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_view(Path(path): Path<(String, String)>) -> Response {
@@ -178,7 +178,7 @@ pub async fn delete_view(Path(path): Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Saved Views", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create a saved view", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a saved view", "category": "search"}))
     )
 )]
 pub async fn create_view(
@@ -230,7 +230,7 @@ pub async fn create_view(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Saved Views", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update a saved view", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update a saved view", "category": "search"}))
     )
 )]
 pub async fn update_view(
@@ -300,7 +300,7 @@ mod tests {
     }
 
     fn new_org() -> String {
-        format!("svorg{}", config::ider::uuid()).to_lowercase()
+        format!("svorg{}", config::ider::ksuid()).to_lowercase()
     }
 
     #[tokio::test]
@@ -308,7 +308,7 @@ mod tests {
         infra::db::create_table().await.unwrap();
         let payload = CreateViewRequest {
             data: "base64-encoded-data".into(),
-            view_name: format!("query-for-blah-{}", config::ider::uuid()),
+            view_name: format!("query-for-blah-{}", config::ider::ksuid()),
             view_type: None,
         };
         let app = Router::new().route("/{org_id}/savedviews", post(create_view));

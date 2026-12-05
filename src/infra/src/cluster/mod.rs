@@ -55,6 +55,65 @@ pub static FLATTEN_COMPACTOR_CONSISTENT_HASH: Lazy<RwBTreeMap<u64, String>> =
     Lazy::new(Default::default);
 pub static NODES_HEALTH_CHECK: Lazy<RwAHashMap<String, usize>> = Lazy::new(Default::default);
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct BuildVersion<'a> {
+    core: [u64; 3],
+    stage: TagStage<'a>,
+    commits_after: u64,
+}
+
+impl<'a> BuildVersion<'a> {
+    fn parse(version: &'a str) -> Option<Self> {
+        let version = version.strip_prefix('v').unwrap_or(version);
+        let (tag, commits_after) = split_git_distance(version)?;
+        let (core, stage) = match tag.split_once('-') {
+            None => (tag, TagStage::Release),
+            Some((core, suffix)) => {
+                let identifiers = suffix
+                    .split(['.', '-'])
+                    .map(VersionIdentifier::parse)
+                    .collect::<Option<Vec<_>>>()?;
+                (core, TagStage::Prerelease(identifiers))
+            }
+        };
+        let mut parts = core.split('.');
+        let core = [
+            version_number(parts.next()?)?,
+            version_number(parts.next()?)?,
+            version_number(parts.next()?)?,
+        ];
+        parts.next().is_none().then_some(Self {
+            core,
+            stage,
+            commits_after,
+        })
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum TagStage<'a> {
+    Prerelease(Vec<VersionIdentifier<'a>>),
+    Release,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum VersionIdentifier<'a> {
+    Number(u64),
+    Text(&'a str),
+}
+
+impl<'a> VersionIdentifier<'a> {
+    fn parse(part: &'a str) -> Option<Self> {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        if part.bytes().all(|b| b.is_ascii_digit()) {
+            return part.parse().ok().map(Self::Number);
+        }
+        Some(Self::Text(part))
+    }
+}
+
 pub async fn add_node_to_cache(node: Node) {
     NODES.write().await.insert(node.uuid.clone(), node);
 }
@@ -301,44 +360,13 @@ pub async fn watch_node_list() -> Result<()> {
                 }
                 if item_value.status == NodeStatus::Offline {
                     log::info!("[CLUSTER] offline {item_value:?}");
-                    if item_value.is_interactive_querier() {
-                        remove_node_from_consistent_hash(
-                            &item_value,
-                            &Role::Querier,
-                            Some(RoleGroup::Interactive),
-                        )
-                        .await;
-                    }
-                    if item_value.is_background_querier() {
-                        remove_node_from_consistent_hash(
-                            &item_value,
-                            &Role::Querier,
-                            Some(RoleGroup::Background),
-                        )
-                        .await;
-                    }
-                    if item_value.is_compactor() {
-                        remove_node_from_consistent_hash(&item_value, &Role::Compactor, None).await;
-                    }
-                    if item_value.is_flatten_compactor() {
-                        remove_node_from_consistent_hash(
-                            &item_value,
-                            &Role::FlattenCompactor,
-                            None,
-                        )
-                        .await;
-                    }
+                    remove_node_from_consistent_hashes(&item_value).await;
                     NODES.write().await.remove(item_key);
                     continue;
                 }
                 log::info!("[CLUSTER] join {item_value:?}");
                 item_value.broadcasted = true;
-                // check if the same node is already in the cluster
-                if let Some(node) = get_cached_node_by_name(&item_value.name).await
-                    && node.uuid.ne(&item_value.uuid)
-                {
-                    NODES.write().await.remove(&node.uuid);
-                }
+                remove_previous_incarnations(&item_value).await;
                 if item_value.is_interactive_querier() {
                     add_node_to_consistent_hash(
                         &item_value,
@@ -372,29 +400,7 @@ pub async fn watch_node_list() -> Result<()> {
                     }
                 };
                 log::info!("[CLUSTER] leave {item_value:?}");
-                if item_value.is_interactive_querier() {
-                    remove_node_from_consistent_hash(
-                        &item_value,
-                        &Role::Querier,
-                        Some(RoleGroup::Interactive),
-                    )
-                    .await;
-                }
-                if item_value.is_background_querier() {
-                    remove_node_from_consistent_hash(
-                        &item_value,
-                        &Role::Querier,
-                        Some(RoleGroup::Background),
-                    )
-                    .await;
-                }
-                if item_value.is_compactor() {
-                    remove_node_from_consistent_hash(&item_value, &Role::Compactor, None).await;
-                }
-                if item_value.is_flatten_compactor() {
-                    remove_node_from_consistent_hash(&item_value, &Role::FlattenCompactor, None)
-                        .await;
-                }
+                remove_node_from_consistent_hashes(&item_value).await;
                 NODES.write().await.remove(item_key);
             }
             Event::Empty => {}
@@ -441,28 +447,7 @@ pub async fn check_nodes_status(client: &reqwest::Client) -> Result<()> {
                     node.http_addr,
                     times
                 );
-                if node.is_interactive_querier() {
-                    remove_node_from_consistent_hash(
-                        &node,
-                        &Role::Querier,
-                        Some(RoleGroup::Interactive),
-                    )
-                    .await;
-                }
-                if node.is_background_querier() {
-                    remove_node_from_consistent_hash(
-                        &node,
-                        &Role::Querier,
-                        Some(RoleGroup::Background),
-                    )
-                    .await;
-                }
-                if node.is_compactor() {
-                    remove_node_from_consistent_hash(&node, &Role::Compactor, None).await;
-                }
-                if node.is_flatten_compactor() {
-                    remove_node_from_consistent_hash(&node, &Role::FlattenCompactor, None).await;
-                }
+                remove_node_from_consistent_hashes(&node).await;
                 NODES.write().await.remove(&node.uuid);
                 NODES_HEALTH_CHECK.write().await.remove(&node.uuid);
             }
@@ -502,6 +487,10 @@ pub async fn get_node_by_uuid(uuid: &str) -> Option<Node> {
     NODES.read().await.get(uuid).cloned()
 }
 
+pub async fn is_node_alive(uuid: &str) -> bool {
+    NODES.read().await.get(uuid).is_some_and(Node::is_alive)
+}
+
 #[inline(always)]
 pub async fn get_cached_node_by_name(name: &str) -> Option<Node> {
     let r = NODES.read().await;
@@ -531,6 +520,51 @@ pub async fn all_online_nodes_run_this_build() -> bool {
         get_cached_online_nodes().await.as_deref(),
         config::COMMIT_HASH,
     )
+}
+
+pub fn version_at_least(version: &str, min: &str) -> bool {
+    matches!((BuildVersion::parse(version), BuildVersion::parse(min)),
+        (Some(version), Some(min)) if version >= min)
+}
+
+pub async fn live_nodes_below(min: &str) -> Option<Vec<String>> {
+    get_cached_nodes(|_| true)
+        .await
+        .map(|nodes| nodes_below(&nodes, min))
+}
+
+pub async fn all_live_nodes_at_least(min: &str) -> bool {
+    matches!(live_nodes_below(min).await, Some(v) if v.is_empty())
+}
+
+fn version_number(part: &str) -> Option<u64> {
+    if !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    part.parse().ok()
+}
+
+fn split_git_distance(version: &str) -> Option<(&str, u64)> {
+    let mut parts = version.rsplitn(3, '-');
+    if let (Some(hash), Some(count), Some(tag)) = (parts.next(), parts.next(), parts.next())
+        && let Some(hash) = hash.strip_prefix('g')
+        && !hash.is_empty()
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        && count.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Some((tag, version_number(count)?));
+    }
+    Some((version, 0))
+}
+
+fn nodes_below(nodes: &[Node], min: &str) -> Vec<String> {
+    let mut below: Vec<_> = nodes
+        .iter()
+        .filter(|n| n.status != NodeStatus::Offline && !version_at_least(&n.version, min))
+        .map(|n| n.name.clone())
+        .collect();
+    below.sort_unstable();
+    below
 }
 
 fn all_nodes_run_commit(nodes: Option<&[Node]>, commit: &str) -> bool {
@@ -712,8 +746,87 @@ pub async fn cache_node_list() -> Result<Vec<i32>> {
     Ok(node_ids)
 }
 
+async fn remove_node_from_consistent_hashes(node: &Node) {
+    if node.is_interactive_querier() {
+        remove_node_from_consistent_hash(node, &Role::Querier, Some(RoleGroup::Interactive)).await;
+    }
+    if node.is_background_querier() {
+        remove_node_from_consistent_hash(node, &Role::Querier, Some(RoleGroup::Background)).await;
+    }
+    if node.is_compactor() {
+        remove_node_from_consistent_hash(node, &Role::Compactor, None).await;
+    }
+    if node.is_flatten_compactor() {
+        remove_node_from_consistent_hash(node, &Role::FlattenCompactor, None).await;
+    }
+}
+
+/// Hash entries are keyed by name, so this also drops `node`'s own; the caller re-adds them.
+async fn remove_previous_incarnations(node: &Node) {
+    let stale: Vec<Node> = NODES
+        .write()
+        .await
+        .extract_if(|uuid, cached| cached.name == node.name && *uuid != node.uuid)
+        .map(|(_, cached)| cached)
+        .collect();
+    for old in stale {
+        log::info!("[CLUSTER] remove previous incarnation {old:?}");
+        remove_node_from_consistent_hashes(&old).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn version_order_includes_prerelease_and_git_distance() {
+        for (version, min, expected) in [
+            ("v1.2.0", "1.2.0", true),
+            ("v1.10.0", "v1.9.90", true),
+            ("v1.2.0", "v1.2.0-rc1-452-g9c73ed48b2", true),
+            ("v1.2.0-rc1", "v1.2.0", false),
+            ("v1.2.0-rc1-452-g9c73ed48b2", "v1.2.0-rc1", true),
+            ("v1.2.0-rc1-452-g9c73ed48b2", "v1.2.0-rc1-453-gabc", false),
+            ("v1.2.0-12-gabc", "v1.2.0-2-gdef", true),
+            ("v1.2.0", "v1.2.0-12-gabc", false),
+            ("v1.2.0-rc.12", "v1.2.0-rc-2", true),
+            ("v1.2.0-beta", "v1.2.0-rc", false),
+            ("v1.2.0-rc", "v1.2.0-rc.1", false),
+            ("v1.2.1-alpha", "v1.2.0-12-gabc", true),
+            ("", "", false),
+            ("unknown", "v1.2.0", false),
+            ("1.2.0", "", false),
+            ("1.2", "0.0.0", false),
+            ("1.2.0.0", "0.0.0", false),
+            ("1.2.0-", "0.0.0", false),
+            ("1.2.0-rc..1", "0.0.0", false),
+            ("1.2.0-rc!", "0.0.0", false),
+        ] {
+            assert_eq!(
+                version_at_least(version, min),
+                expected,
+                "{version} >= {min}"
+            );
+        }
+    }
+
+    #[test]
+    fn nodes_below_counts_preparing_nodes_and_ignores_offline_nodes() {
+        let node = |name: &str, version: &str, status| Node {
+            name: name.to_owned(),
+            version: version.to_owned(),
+            status,
+            ..Node::default()
+        };
+        let nodes = [
+            node("offline", "v1.1.0", NodeStatus::Offline),
+            node("preparing", "v1.1.0", NodeStatus::Prepare),
+            node("current", "v1.2.0", NodeStatus::Online),
+            node("unknown", "", NodeStatus::Online),
+        ];
+        assert_eq!(nodes_below(&nodes, "v1.2.0"), ["preparing", "unknown"]);
+    }
 
     #[test]
     fn holds_need_every_node_on_this_commit() {
@@ -736,8 +849,6 @@ mod tests {
         assert!(!all_nodes_run_commit(Some(&[]), "abc"), "empty list");
         assert!(!all_nodes_run_commit(None, "abc"), "unknown");
     }
-
-    use super::*;
 
     #[tokio::test]
     #[ignore]
@@ -846,6 +957,35 @@ mod tests {
         nodes.sort();
         assert_eq!(nodes.len(), 3);
         assert_eq!(nodes, vec!["node-q-2", "node-q-5", "node-q-8"]);
+    }
+
+    #[tokio::test]
+    async fn test_join_removes_every_previous_incarnation() {
+        let node = |uuid: &str, name: &str| Node {
+            uuid: uuid.into(),
+            name: name.into(),
+            role: vec![Role::Ingester],
+            // the health check test drops Online nodes it cannot reach from the shared cache
+            status: NodeStatus::Prepare,
+            ..Default::default()
+        };
+        let joined = node("incarnation-test-new", "incarnation-test-pod");
+        let other = node("incarnation-test-other", "incarnation-test-other-pod");
+        for n in [
+            node("incarnation-test-old-1", "incarnation-test-pod"),
+            joined.clone(),
+            node("incarnation-test-old-2", "incarnation-test-pod"),
+            other.clone(),
+        ] {
+            add_node_to_cache(n).await;
+        }
+
+        remove_previous_incarnations(&joined).await;
+
+        assert!(get_node_by_uuid("incarnation-test-old-1").await.is_none());
+        assert!(get_node_by_uuid("incarnation-test-old-2").await.is_none());
+        assert!(get_node_by_uuid(&joined.uuid).await.is_some());
+        assert!(get_node_by_uuid(&other.uuid).await.is_some());
     }
 
     #[tokio::test]

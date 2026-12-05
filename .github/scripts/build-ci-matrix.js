@@ -403,13 +403,22 @@ if (onlyShards) {
 const matrix = emitted.map((s) => ({
   testfolder: s.testfolder,
   actual_folder: s.actual_folder,
+  // Feature area for the run summary; ENT overlay shards carry none and fall back to their folder.
+  group: s.group || s.actual_folder,
   browser: s.browser || "chrome",
   run_files: s.run_files,
+  // Starts Mailpit and the distribution-list relay; only shards that assert real mail delivery pay for the download.
+  mail_sink: s.mail_sink === true || s.mail_sink === "true" ? "true" : "false",
   quick_mode_enabled:
     s.quick_mode_enabled === true || s.quick_mode_enabled === "true" ? "true" : "false",
   // Same rule: ZO_SYNTHETICS_ENABLED registers the /synthetics routes once at start.
   synthetics_enabled:
     s.synthetics_enabled === true || s.synthetics_enabled === "true" ? "true" : "false",
+  // Same rule: ZO_RESTRICTED_ROUTES_ON_EMPTY_DATA is read once at start.
+  restricted_routes_on_empty_data:
+    s.restricted_routes_on_empty_data === true || s.restricted_routes_on_empty_data === "true"
+      ? "true"
+      : "false",
   ingest_allowed_upto:
     s.ingest_allowed_upto === undefined || s.ingest_allowed_upto === null
       ? ""

@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime};
 
 use common::{infra::cluster, meta};
 use config::{
-    META_ORG_ID, get_config,
+    META_ORG_ID, get_config, memory,
     meta::triggers::{Trigger, TriggerModule, TriggerStatus},
     utils::size::bytes_to_human_readable,
 };
@@ -144,11 +144,14 @@ async fn run() -> Result<(), anyhow::Error> {
         bytes_to_human_readable(cfg.limit.disk_free as f64),
     );
     log::info!(
-        "Caches info: Disk max size {}, MEM max size {}, Datafusion pool size: {}",
+        "Disk cache max size {}",
         bytes_to_human_readable((cfg.disk_cache.max_size * cfg.disk_cache.bucket_num) as f64),
-        bytes_to_human_readable((cfg.memory_cache.max_size * cfg.memory_cache.bucket_num) as f64),
-        bytes_to_human_readable(cfg.memory_cache.datafusion_max_size as f64),
     );
+    let budget = memory::memory_budget();
+    log::info!("{}", budget.report());
+    for warning in budget.warnings() {
+        log::warn!("{warning}");
+    }
 
     // install ring as the default crypto provider if TLS is enabled
     if cfg.http.tls_enabled || cfg.grpc.tls_enabled {
@@ -206,7 +209,15 @@ async fn run() -> Result<(), anyhow::Error> {
             );
             #[cfg(not(feature = "enterprise"))]
             let master_key: Option<String> = None;
-            if let Err(e) = infra::table::cipher::boot(master_key.as_deref()).await {
+            let cfg = config::get_config();
+            if let Err(e) = infra::table::cipher::boot_with_wraps(
+                master_key.as_deref(),
+                cfg.common.cipher_migrate_wraps,
+                infra::table::cipher::WrapFloor::parse(&cfg.common.cipher_wrap_floor)
+                    .expect("O2_CIPHER_WRAP_FLOOR was validated at startup"),
+            )
+            .await
+            {
                 job_init_tx.send(false).ok();
                 panic!("cipher master key boot failed: {e}");
             }
@@ -214,6 +225,14 @@ async fn run() -> Result<(), anyhow::Error> {
             if let Err(e) = bootstrap::init().await {
                 job_init_tx.send(false).ok();
                 panic!("common infra init failed: {e}");
+            }
+
+            #[cfg(feature = "enterprise")]
+            if o2_enterprise::enterprise::common::config::get_config()
+                .mcp_oauth
+                .enabled
+            {
+                tokio::spawn(openobserve_core::mcp_oauth::keys::preload());
             }
 
             // Initialize MCP tools from the OpenAPI spec for all editions.
@@ -229,6 +248,21 @@ async fn run() -> Result<(), anyhow::Error> {
                 }
             } else {
                 log::info!("MCP is disabled, skipping MCP tool registry");
+            }
+            // The assistant's MCP changes reach the action ledger only through this recorder.
+            #[cfg(feature = "enterprise")]
+            openobserve_api_management::request::ai::activity::register_recorder();
+            #[cfg(feature = "enterprise")]
+            openobserve_core::ai_chat::live::init();
+            #[cfg(feature = "enterprise")]
+            {
+                let ai = &o2_enterprise::enterprise::common::config::get_config().ai;
+                if !openobserve_mcp::approval::set_secret(&ai.internal_secret) && ai.enabled {
+                    log::warn!(
+                        "[AI] O2_AI_INTERNAL_SECRET is unset: every change the assistant attempts is refused. Set it to the same value as the assistant service's internal secret, e.g. from `openssl rand -hex 32`"
+                    );
+                }
+                openobserve_api_management::request::ai::grants::register_grant_check();
             }
 
             // init enterprise
@@ -263,8 +297,23 @@ async fn run() -> Result<(), anyhow::Error> {
 
             // flush WAL cache to disk
             _ = ingester::flush_all().await;
+            #[cfg(feature = "enterprise")]
+            if let Err(e) =
+                openobserve_core::pipeline::batch_execution::flush_all_buffers(true).await
+            {
+                log::error!(
+                    "[Pipeline] failed to flush remote destination buffers on shutdown: {e}"
+                );
+            }
             // flush compact offset cache to disk disk
             _ = db::compact::files::sync_cache_to_db().await;
+
+            // the NATS connection task lives on this runtime, so leave before it is dropped
+            if let Err(e) = cluster::leave().await {
+                log::error!("Failed to leave cluster: {e}");
+            } else {
+                log::info!("Node left cluster");
+            }
         });
     });
 
@@ -450,14 +499,12 @@ async fn run() -> Result<(), anyhow::Error> {
         if let Err(e) = db::service_versions::shutdown().await {
             log::error!("Failed to flush service version registry: {}", e);
         }
+
+        o2_enterprise::enterprise::secret_store::shutdown().await;
     }
 
     let db = infra::db::get_db().await;
     _ = db.close().await;
-
-    // leave the cluster
-    _ = cluster::leave().await;
-    log::info!("Node left cluster");
 
     // stop telemetry
     if cfg.common.telemetry_enabled {
@@ -488,6 +535,11 @@ async fn init_enterprise() -> Result<(), anyhow::Error> {
         o2_enterprise::enterprise::super_cluster::kv::init().await?;
         super_cluster_queue::init().await?;
     }
+
+    // Respell targets register before the store init spawns the respell job.
+    openobserve_core::alerts::destinations::register_respell_targets();
+    // After the super-cluster init: the store mode reads the same setting.
+    o2_enterprise::enterprise::secret_store::init();
 
     // Initialize enterprise AI components (agent and evaluation clients).
     if let Err(e) = o2_enterprise::enterprise::ai::init_ai_components() {

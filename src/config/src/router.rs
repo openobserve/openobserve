@@ -14,9 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /// usize indicates the number of parts to skip based on their actual paths.
-const QUERIER_ROUTES: [(&str, usize); 50] = [
+const QUERIER_ROUTES: [(&str, usize); 51] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
     ("config", 2),               // /api/{org_id}/config (authenticated full)
+    ("resources/_search", 2),    // /api/{org_id}/resources/_search
     ("summary", 2),              // /api/{org_id}/summary
     ("overview", 2),             // /api/{org_id}/overview
     ("organizations", 1),        // /api/organizations
@@ -71,7 +72,7 @@ const QUERIER_ROUTES: [(&str, usize); 50] = [
     ("llm/models/refresh-built-in", 2), // /api/{org_id}/llm/models/refresh-built-in
 ];
 /// Entries that match their whole remaining path, so `overview_x/...` stays unrouted.
-const EXACT_QUERIER_ROUTES: [&str; 1] = ["overview"];
+const EXACT_QUERIER_ROUTES: [&str; 2] = ["overview", "resources/_search"];
 const QUERIER_ROUTES_BY_BODY: [&str; 9] = [
     "/_search",
     "/_search_partition",
@@ -141,7 +142,9 @@ pub fn is_querier_route(path: &str) -> bool {
 /// Uses `ends_with`, hence path must end with the QUERIER_ROUTES_BY_BODY routes
 pub fn is_querier_route_by_body(path: &str) -> bool {
     let path = extract_path_without_query(remove_base_uri(path));
-    QUERIER_ROUTES_BY_BODY.iter().any(|x| path.ends_with(x))
+    // Resource search is a GET without a body, so it has no SQL to route by.
+    !path.ends_with("/resources/_search")
+        && QUERIER_ROUTES_BY_BODY.iter().any(|x| path.ends_with(x))
 }
 
 /// Extracts the path without query string.
@@ -341,6 +344,10 @@ mod tests {
 
         assert!(!is_querier_route_by_body("/other_route"));
         assert!(!is_querier_route_by_body("/_search_other"));
+        assert!(!is_querier_route_by_body(
+            "/api/acme/resources/_search?q=payment"
+        ));
+        assert!(is_querier_route_by_body("/api/acme/resources_x/_search"));
     }
 
     #[test]

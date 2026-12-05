@@ -351,6 +351,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="h-full w-full"
               @updated:dataZoom="onChartUpdate"
               @finished="onHistogramFinished"
+              @painted="onHistogramPainted"
             />
           </div>
 
@@ -513,7 +514,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <pre
               v-if="isFunctionErrorOpen"
               class="text-status-warning-text mt-1 break-words whitespace-pre-wrap"
-              >{{ searchObj?.data?.functionError }}</pre>
+              >{{ functionErrorText(searchObj?.data?.functionError) }}</pre>
           </div>
 
           <LogsTableSkeleton v-if="showTableSkeleton" />
@@ -528,6 +529,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OTable
                   v-show="!showTableSkeleton"
                   ref="searchTableRef"
+                  focus-toolbar
                   :columns="tableColumns"
                   :data="tableRows"
                   :wrap="searchObj.meta.toggleSourceWrap"
@@ -536,7 +538,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :streaming="isResultsStreaming || showStaleRows"
                   :data-stale-rows="showStaleRows ? 'true' : undefined"
                   :row-key="logsRowKey"
-                  :row-height="20"
+                  :row-height="logsRowHeight"
                   virtual-scroll
                   skeleton-on-refetch
                   :fill-height="false"
@@ -609,24 +611,50 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                   <!-- Per-cell hover actions: AI button on the timestamp cell; copy /
                  add-search-term on closable field cells. -->
-                  <template #cell-hover-actions="{ row, column, value, active }">
-                    <O2AIContextAddBtn
-                      v-if="active && !contextMenuOpen && column.id === logsTimestampCol"
-                      data-test="logs-search-result-ai-btn"
-                      @send-to-ai-chat="sendToAiChat(JSON.stringify(row), true)"
-                    />
-                    <CellActions
-                      v-else-if="active && !contextMenuOpen && showLogCellActions(column, row)"
-                      :column="column"
-                      :row="row"
-                      :value="value"
-                      :selected-stream-fields="searchObj.data.stream.selectedStreamFields"
-                      :hide-search-term-actions="false"
-                      :hide-ai="column.id === 'source'"
-                      copy-in-place
-                      @add-search-term="addSearchTerm"
-                      @send-to-ai-chat="sendToAiChat"
-                    />
+                  <template #cell-hover-actions="{ row, column, value, active, menu }">
+                    <ODropdown v-if="menu">
+                      <template #trigger>
+                        <OButton
+                          variant="ghost"
+                          size="icon-sm"
+                          class="max-md:min-h-11 max-md:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                          :aria-label="t('assistant.entry.rowActions')"
+                          data-test="logs-search-result-row-menu"
+                        >
+                          <OIcon name="more-vert" size="sm" />
+                        </OButton>
+                      </template>
+                      <ODropdownItem
+                        icon-left="content-copy"
+                        class="max-md:min-h-11 pointer-coarse:min-h-11"
+                        data-test="logs-search-result-row-menu-copy"
+                        @select="copyLogToClipboard(row)"
+                      >
+                        {{ t("logs.cellActions.copy") }}
+                      </ODropdownItem>
+                    </ODropdown>
+                    <template v-else-if="active && !contextMenuOpen">
+                      <template v-if="column.id === logsTimestampCol">
+                        <ToolbarAddToChat
+                          v-if="assistantDoorsShown"
+                          data-test="logs-search-result-ai-btn"
+                          :door="() => logRowDoor(row)"
+                          :user-org-key="userOrgKey"
+                        />
+                      </template>
+                      <CellActions
+                        v-else-if="showLogCellActions(column, row)"
+                        :bound-org="doorBoundOrg"
+                        :column="column"
+                        :row="row"
+                        :value="value"
+                        :selected-stream-fields="searchObj.data.stream.selectedStreamFields"
+                        :hide-search-term-actions="false"
+                        :hide-ai="column.id === 'source'"
+                        copy-in-place
+                        @add-search-term="addSearchTerm"
+                      />
+                    </template>
                   </template>
 
                   <!-- Expanded row → JSON preview -->
@@ -655,6 +683,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                     <JsonPreview
                       :value="row"
+                      :bound-org="doorBoundOrg"
                       :index="logsRowIndex(row)"
                       class="px-2 py-1.5"
                       mode="expanded"
@@ -665,7 +694,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @add-search-term="addSearchTerm"
                       @view-trace="redirectToTraces(row)"
                       @show-correlation="openLogDetailsWithCorrelation"
-                      @send-to-ai-chat="sendToAiChat"
                     />
                   </template>
                 </OTable>
@@ -752,22 +780,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </OContextMenuItem>
               </template>
 
-              <template v-if="aiEnabled">
+              <template v-if="assistantDoorsShown">
                 <OContextMenuSeparator />
-                <OContextMenuItem
-                  icon-left="auto-awesome"
-                  data-test="log-context-menu-ai-value"
-                  @select="sendToAiChat(JSON.stringify(contextCell.value))"
-                >
-                  {{ t("logs.cellActions.sendValueToAi") }}
-                </OContextMenuItem>
-                <OContextMenuItem
-                  icon-left="auto-awesome"
-                  data-test="log-context-menu-ai-row"
-                  @select="sendToAiChat(JSON.stringify(contextCell.row), true)"
-                >
-                  {{ t("logs.cellActions.sendRowToAi") }}
-                </OContextMenuItem>
+                <AiEntryButton v-bind="logFieldDoor(contextCell)" appearance="menu-item" />
+                <AiEntryButton v-bind="logRowDoor(contextCell.row)" appearance="menu-item" />
               </template>
             </template>
           </OContextMenu>
@@ -784,10 +800,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               : 'min-h-[calc(100%-6.25rem)]!',
           ]"
         >
+          <div
+            v-if="!patternsState?.loading && !patternsStale && patternsWarnings.length"
+            role="status"
+            data-test="logs-patterns-partial-warning"
+            class="px-page-edge bg-status-warning-bg text-status-warning-text py-2 text-xs"
+          >
+            <div v-for="w in patternsWarnings" :key="w">{{ w }}</div>
+          </div>
+          <div
+            v-if="patternsStale"
+            role="status"
+            data-test="logs-patterns-stale"
+            class="text-text-secondary flex flex-1 items-center justify-center py-10 text-sm"
+          >
+            {{ t("search.autoRunStaleTooltip") }}
+          </div>
           <!-- Patterns List -->
           <PatternList
+            v-else
             :patterns="patternsState?.patterns?.patterns || []"
             :loading="patternsState?.loading"
+            :error="patternsState?.error"
+            :error-status="patternsState?.errorStatus"
             :totalLogsAnalyzed="patternsState?.patterns?.statistics?.total_logs_analyzed"
             :wrap="searchObj.meta.toggleSourceWrap"
             :scroll-target="scrollContainerRef"
@@ -803,6 +838,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- end combined scroll area -->
 
       <ODrawer
+        inset-beside
         bleed
         lazy
         data-test="logs-search-result-detail-dialog"
@@ -817,6 +853,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <DetailTable
           v-if="detailRow"
           :key="'dialog_' + detailOpenSeq"
+          :bound-org="doorBoundOrg"
           :model-value="detailRow"
           :stream-type="searchObj.data.stream.streamType"
           :correlation-props="correlationDashboardProps"
@@ -843,7 +880,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @add:table="addFieldToTable"
           @close="onDetailUserClose"
           @view-trace="redirectToTraces(detailRow)"
-          @sendToAiChat="sendToAiChat"
           @closeTable="closeTable"
           @load-correlation="openCorrelationFromLog"
         />
@@ -986,8 +1022,19 @@ import { buildChipDimensionsFromFilters } from "@/services/service_streams";
 import { buildWorkloadChipDimensions } from "@/composables/useMetricSubjectButtons";
 import { extractSeverity } from "@/utils/sourceEventSeverity";
 import config from "@/aws-exports";
+import { useLoadedOrg } from "@/utils/assistant/doorBinding";
+import ToolbarAddToChat from "@/plugins/logs/data-table/ToolbarAddToChat.vue";
+import {
+  currentUserOrgKey,
+  logFieldBuild,
+  logRowBuild,
+  logsDoorBase,
+  rowKeyOf,
+  useAssistantDoorShown,
+} from "@/plugins/logs/logsDoors";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import { functionErrorText } from "@/utils/logs/functionErrorText";
 import { quickModeHiddenFieldCount } from "@/utils/query/quickModeFieldList";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -1013,7 +1060,6 @@ import {
   noFtsRecoveryTerm as recoveryTerm,
 } from "@/composables/useLogs/freeTextSearch";
 import LogsMissingStreamBanner from "@/plugins/logs/LogsMissingStreamBanner.vue";
-import O2AIContextAddBtn from "@/components/common/O2AIContextAddBtn.vue";
 import { useLogsHighlighter } from "@/composables/useLogsHighlighter";
 import {
   severityFieldTextClass,
@@ -1058,7 +1104,10 @@ export default defineComponent({
     CellActions,
     LogsMissingStreamBanner,
     LogsTableSkeleton,
-    O2AIContextAddBtn,
+    ToolbarAddToChat,
+    AiEntryButton: defineAsyncComponent(
+      () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
+    ),
     JsonPreview: defineAsyncComponent(() => import("./JsonPreview.vue")),
     TelemetryCorrelationDashboard: defineAsyncComponent(
       () => import("@/plugins/correlation/TelemetryCorrelationDashboard.vue"),
@@ -1084,7 +1133,6 @@ export default defineComponent({
     "expandlog",
     "update:recordsPerPage",
     "update:columnSizes",
-    "sendToAiChat",
     "run-query",
     "jump-to-stream-data",
     "open-mobile-fields",
@@ -1438,7 +1486,6 @@ export default defineComponent({
         streamName: searchObj.data.stream.selectedStream[0],
         window: props.queryWindowUs as { start: number; end: number } | undefined,
         lastQuery: patternsState.value?.lastQuery,
-        allTemplates: (patternsState.value?.patterns?.patterns ?? []).map((p: any) => p.template),
       });
     });
 
@@ -1454,6 +1501,7 @@ export default defineComponent({
     const patternVolumeCache = usePatternVolumeCache(patternVolumeContext);
     provide(PATTERN_VOLUME_CACHE, {
       request: patternVolumeCache.request,
+      retry: patternVolumeCache.retry,
       get: patternVolumeCache.get,
     });
 
@@ -1815,8 +1863,6 @@ export default defineComponent({
     const columnSizes = ref({});
 
     const reDrawChart = () => {
-      // Partitions stream in while loading; the chart paints once when the histogram settles.
-      if (searchObj.loadingHistogram) return;
       if (
         Object.prototype.hasOwnProperty.call(searchObj.data.histogram, "xData") &&
         searchObj.data.histogram.xData.length > 0
@@ -2059,6 +2105,8 @@ export default defineComponent({
     // The histogram response lands frames before ECharts paints it, so the run settles on the paint.
     const CHART_PAINT_WAIT_MS = 1500;
     const chartPaintPending = ref(false);
+    const streamPainted = ref(false);
+    const hasPlotChart = () => Object.keys(plotChart.value ?? {}).length > 0;
     let chartPaintTimer: ReturnType<typeof setTimeout> | undefined;
     const settleChartPaint = () => {
       clearTimeout(chartPaintTimer);
@@ -2069,10 +2117,19 @@ export default defineComponent({
       () => !!searchObj.loadingHistogram,
       (loadingNow, loadingBefore) => {
         settleChartPaint();
+        if (loadingNow && !loadingBefore) streamPainted.value = !hasPlotChart();
         if (!loadingBefore || loadingNow || !searchObj.meta.showHistogram || autoRefreshOn())
           return;
         chartPaintPending.value = true;
         chartPaintTimer = setTimeout(settleChartPaint, CHART_PAINT_WAIT_MS);
+      },
+      { flush: "sync" },
+    );
+    // A replacing run can keep loadingHistogram true, so a run's cleared points also start a new stream.
+    watch(
+      () => (searchObj.data.histogram?.xData?.length ?? 0) === 0,
+      (cleared) => {
+        if (cleared) streamPainted.value = !hasPlotChart();
       },
       { flush: "sync" },
     );
@@ -2110,21 +2167,27 @@ export default defineComponent({
     const histogramView = computed(() =>
       resolveHistogramView({
         showHistogram: !!searchObj.meta.showHistogram,
-        hasChart: Object.keys(plotChart.value ?? {}).length > 0,
+        hasChart: hasPlotChart(),
         loading: !!searchObj.loading,
         loadingHistogram: !!searchObj.loadingHistogram,
         histogramPoints: searchObj.data.histogram?.xData?.length ?? 0,
         liveMode: autoRefreshOn(),
+        streamPainted: streamPainted.value,
       }),
     );
     const histogramDimmed = useDelayedFlag(
-      () => histogramView.value.stale || chartPaintPending.value,
+      () => histogramView.value.stale || (chartPaintPending.value && !streamPainted.value),
       STALE_DIM_DELAY_MS,
     );
     const histogramPainted = ref(false);
     const onHistogramFinished = () => {
       histogramPainted.value = true;
-      settleChartPaint();
+    };
+    // A paint with no points of the new run is the previous chart redrawn, so it must not undim it.
+    const onHistogramPainted = () => {
+      if (!searchObj.data.histogram?.xData?.length) return;
+      streamPainted.value = true;
+      if (chartPaintPending.value) settleChartPaint();
     };
     let histogramPaintFrame = 0;
     // Reveal on "finished" so the bars never grow from empty axes; the frame cap only guards a lost event.
@@ -2717,10 +2780,6 @@ export default defineComponent({
       pct: SKELETON_HEIGHTS[i % SKELETON_HEIGHTS.length],
     }));
 
-    const sendToAiChat = (value: any, append: boolean = true) => {
-      emit("sendToAiChat", value, append);
-    };
-
     const closeTable = () => {
       searchObj.meta.showDetailTab = false;
       endSharedDetail();
@@ -2933,6 +2992,11 @@ export default defineComponent({
     const { processedResults, processHitsInChunks } = useLogsHighlighter(t);
 
     const isFunctionErrorOpen = ref(false);
+    const patternsStale = computed(() => autoRun.engine.isPatternsStale());
+    const patternsWarnings = computed<string[]>(() => {
+      const fe = patternsState.value?.patterns?.function_error;
+      return Array.isArray(fe) ? fe.filter((m): m is string => typeof m === "string") : [];
+    });
 
     const logsTimestampCol = computed(() => store.state.zoConfig.timestamp_column || "_timestamp");
 
@@ -2963,11 +3027,44 @@ export default defineComponent({
       return isFilterableLogField(columnId, searchObj.data.stream.selectedStreamFields);
     });
 
-    // Mirrors O2AIContextAddBtn's own gate — the AI actions only exist on
-    // enterprise builds with AI turned on in the backend config.
-    const aiEnabled = computed(
-      () => config.isEnterprise === "true" && !!store.state.zoConfig.ai_enabled,
+    const loadedOrg = useLoadedOrg(
+      () => searchObj.data.queryResults?.hits,
+      () => store.state.selectedOrganization?.identifier ?? "",
     );
+    const doorBoundOrg = computed(() => loadedOrg.value);
+    const coarsePointer =
+      typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches;
+    const logsRowHeight = computed(() => (coarsePointer || isMobile.value ? 44 : 20));
+    const doorBase = (row?: Record<string, unknown>) => () =>
+      logsDoorBase(searchObj, store.state, row);
+
+    const logRowDoor = (row: Record<string, unknown>) => ({
+      verb: "add_to_chat" as const,
+      entryKind: "object_verb" as const,
+      boundOrg: loadedOrg.value,
+      objectKind: "log_row" as const,
+      label: t("assistant.entry.addLogRow"),
+      tooltip: t("assistant.entry.tooltip.add"),
+      dataTest: "ai-entry-log-row-add" as const,
+      build: logRowBuild(doorBase(row), row),
+      objectKey: rowKeyOf(row, logsTimestampCol.value),
+    });
+
+    // The separator goes with the doors: shown ready or locked, hidden otherwise (AiEntryButton's states).
+    const assistantDoorsShown = useAssistantDoorShown();
+    const userOrgKey = currentUserOrgKey();
+
+    const logFieldDoor = (cell: ContextCell) => ({
+      verb: "add_to_chat" as const,
+      entryKind: "object_verb" as const,
+      boundOrg: loadedOrg.value,
+      objectKind: "log_field" as const,
+      label: t("assistant.entry.addField"),
+      tooltip: t("assistant.entry.tooltip.add"),
+      dataTest: "ai-entry-log-field-add" as const,
+      build: logFieldBuild(doorBase(cell.row), cell.columnId, cell.value, cell.row),
+      objectKey: `${rowKeyOf(cell.row, logsTimestampCol.value)}:${cell.columnId}`,
+    });
 
     const toSearchTermValue = (value: unknown): string | number | boolean | null => {
       if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
@@ -3141,6 +3238,12 @@ export default defineComponent({
     const openLogDetailsByRow = (row: any) => openLogDetails(row, logsRowIndex(row));
 
     return {
+      doorBoundOrg,
+      logsRowHeight,
+      logRowDoor,
+      logFieldDoor,
+      assistantDoorsShown,
+      userOrgKey,
       noFtsRecoverySchemas,
       noFtsRecoveryTerm,
       gridLockReason,
@@ -3156,6 +3259,7 @@ export default defineComponent({
       histogramSettling,
       chartPaintPending,
       onHistogramFinished,
+      onHistogramPainted,
       histogramPainted,
       canChangePage,
       hasPrevPage,
@@ -3216,9 +3320,11 @@ export default defineComponent({
       turnOffQuickMode,
       openLogDetailsByRow,
       isFunctionErrorOpen,
+      patternsWarnings,
+      patternsStale,
+      functionErrorText,
       contextCell,
       contextCellIsStreamField,
-      aiEnabled,
       toSearchTermValue,
       handleTableContextMenu,
       handleCellContextMenu,
@@ -3272,7 +3378,6 @@ export default defineComponent({
       refreshPagination,
       refreshJobPagination,
       skeletonBarHeights,
-      sendToAiChat,
       closeTable,
       getPartitionPaginations,
       getSocketPaginations,

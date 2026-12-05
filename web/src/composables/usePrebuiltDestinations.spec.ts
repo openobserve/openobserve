@@ -42,7 +42,8 @@ vi.mock("vue-i18n", async () => {
   };
 });
 
-vi.mock("vuex", () => ({
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: vi.fn(() => ({
     state: {
       selectedOrganization: { identifier: "test-org" },
@@ -132,6 +133,7 @@ vi.mock("@/utils/prebuilt-templates", async (importOriginal) => {
 
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { usePrebuiltDestinations, type SlackSetupMetadata } from "./usePrebuiltDestinations";
+import type { SecretBind } from "@/services/secrets";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -486,6 +488,42 @@ describe("usePrebuiltDestinations", () => {
   // createDestination
   // -------------------------------------------------------------------------
   describe("createDestination", () => {
+    it.each([
+      ["create", "slack"],
+      ["create", "email"],
+      ["update", "slack"],
+      ["update", "email"],
+    ])("includes secret binds in a prebuilt %s %s payload", async (op, type) => {
+      const binds: SecretBind[] = [
+        {
+          secret_id: "s1",
+          allow_this_consumer: true,
+          pin: ["notify.example.com"],
+          expected_policy_rev: "rev-9",
+        },
+      ];
+      const creds = type === "email" ? { recipients: "ops@example.com" } : makeSlackCredentials();
+      const { createDestination, updateDestination } = usePrebuiltDestinations();
+      const mock = op === "create" ? mockDestCreate : mockDestUpdate;
+      mock.mockResolvedValue({ data: {} });
+      if (op === "create") {
+        await createDestination(type, "ops-notice", creds, {}, false, undefined, undefined, binds);
+      } else {
+        await updateDestination(
+          type,
+          "old-notice",
+          "ops-notice",
+          creds,
+          {},
+          false,
+          undefined,
+          undefined,
+          binds,
+        );
+      }
+      expect(mock.mock.calls[0][0].data.secret_binds).toEqual(binds);
+    });
+
     it("calls alertDestinationService.create with correct org_identifier", async () => {
       mockDestCreate.mockResolvedValue({ data: {} });
 
@@ -1261,6 +1299,15 @@ describe("usePrebuiltDestinations", () => {
       expect(mockTemplatePreview).not.toHaveBeenCalled();
     });
 
+    it("fills the bar color of the prebuilt Slack body", async () => {
+      const { renderTemplateBody } = usePrebuiltDestinations();
+      fetchedTemplate('{"attachments": [{"color": "{status_color}"}]}');
+
+      const parsed = JSON.parse(await renderTemplateBody("tmpl"));
+
+      expect(parsed.attachments[0].color).toBe("danger");
+    });
+
     it("fills numeric variables so an unquoted token still yields valid JSON", async () => {
       const { renderTemplateBody } = usePrebuiltDestinations();
       fetchedTemplate(
@@ -1338,9 +1385,8 @@ describe("usePrebuiltDestinations", () => {
           skipTlsVerify: true,
         },
       });
-      expect(result).toEqual(
-        expect.objectContaining({ success: true, statusCode: 200, responseBody: "ok" }),
-      );
+      expect(result).toEqual(expect.objectContaining({ success: true, statusCode: 200 }));
+      expect(result).not.toHaveProperty("responseBody");
       expect(lastTestResult.value).toEqual(result);
       expect(isTestInProgress.value).toBe(false);
     });

@@ -205,6 +205,38 @@ export default class DashboardPanelConfigs {
     this.funnelOrientOptions = page.locator(`[data-test="${this.funnelOrientId}-option"]`);
     this.funnelShowPercent = page.locator('[data-test="dashboard-config-funnel_show_percent"]');
 
+    this.alertListFolderId = "dashboard-config-alert_list_folder";
+    this.alertListFolder = page.locator(`[data-test="${this.alertListFolderId}"]`);
+    this.alertListFolderTrigger = page.locator(`[data-test="${this.alertListFolderId}-trigger"]`);
+    this.alertListStateId = "dashboard-config-alert_list_state";
+    this.alertListState = page.locator(`[data-test="${this.alertListStateId}"]`);
+    this.alertListStateTrigger = page.locator(`[data-test="${this.alertListStateId}-trigger"]`);
+    this.alertListStateOptions = page.locator(`[data-test="${this.alertListStateId}-option"]`);
+    this.alertListStateOption = (value) => this.alertListStateOptions.and(page.locator(`[data-test-value="${value}"]`));
+    this.alertListSortId = "dashboard-config-alert_list_sort";
+    this.alertListSort = page.locator(`[data-test="${this.alertListSortId}"]`);
+    this.alertListSortTrigger = page.locator(`[data-test="${this.alertListSortId}-trigger"]`);
+    this.alertListMax = page.locator('[data-test="dashboard-config-alert_list_max"]');
+    this.alertListMaxField = page.locator('[data-test="dashboard-config-alert_list_max-field"]');
+
+    //Box plot locators: Whiskers is an OSelect
+    this.boxplotWhiskerId = "dashboard-config-boxplot_whisker";
+    this.boxplotWhisker = page.locator(`[data-test="${this.boxplotWhiskerId}"]`);
+    this.boxplotWhiskerTrigger = page.locator(`[data-test="${this.boxplotWhiskerId}-trigger"]`);
+
+    //Logs panel locators: the three field pickers are OCombobox, Order an OSelect, the rest OSwitch
+    this.logsFieldIds = {
+      message: "dashboard-config-logs_message_field",
+      level: "dashboard-config-logs_level_field",
+      time: "dashboard-config-logs_time_field",
+    };
+    this.logsOrderId = "dashboard-config-logs_order";
+    this.logsOrder = page.locator(`[data-test="${this.logsOrderId}"]`);
+    this.logsOrderTrigger = page.locator(`[data-test="${this.logsOrderId}-trigger"]`);
+    this.logsShowTime = page.locator('[data-test="dashboard-config-logs_show_time"]');
+    this.logsWrap = page.locator('[data-test="dashboard-config-logs_wrap"]');
+    this.logsPrettifyJson = page.locator('[data-test="dashboard-config-logs_prettify_json"]');
+
     //Map locators
     this.mapType = page.locator('[data-test="dashboard-config-map-type"]');
 
@@ -2394,6 +2426,70 @@ export default class DashboardPanelConfigs {
     await this.expectSunburstShowLabels(on);
   }
 
+  // ========== Alert list ==========
+
+  // The folder list is virtualised, so search first: on a busy org the folder may not be rendered.
+  async selectAlertListFolder(label) {
+    await this.scrollSidebarToElement(this.alertListFolderTrigger);
+    const { search } = await this._openSelectDropdown(this.alertListFolderId);
+    await search.fill(label);
+    await this._clickVirtualOption(this.alertListFolderId, label);
+    await expect(this.alertListFolderTrigger).not.toHaveAttribute("data-state", "open", { timeout: 5000 });
+  }
+
+  async selectAlertListSort(label) {
+    await this.selectConfigOption(this.alertListSortId, label);
+  }
+
+  async getAlertListSortOptionLabels() {
+    return this.getConfigSelectOptionLabels(this.alertListSortId);
+  }
+
+  // Options toggle, so only those whose selection differs are clicked; [] means All states.
+  async setAlertListStates(values) {
+    await this.openConfigSelect(this.alertListStateId);
+    await this.alertListStateOptions.first().waitFor({ state: "visible", timeout: 5000 });
+    for (const value of ["firing", "error", "pending", "ok", "paused"]) {
+      const option = this.alertListStateOption(value);
+      const selected = (await option.getAttribute("aria-selected")) === "true";
+      if (selected !== values.includes(value)) {
+        await option.click();
+        await expect(option).toHaveAttribute("aria-selected", String(!selected), { timeout: 5000 });
+      }
+    }
+    await this.page.keyboard.press("Escape");
+    await expect(this.alertListStateTrigger).not.toHaveAttribute("data-state", "open", { timeout: 5000 });
+  }
+
+  async expectAlertListFolderLabel(label) {
+    await this.scrollSidebarToElement(this.alertListFolderTrigger);
+    await expect(this.alertListFolderTrigger).toHaveAttribute("data-test-selected-label", label, { timeout: 15000 });
+  }
+
+  async expectAlertListMax(value, placeholder) {
+    await this.scrollSidebarToElement(this.alertListMax);
+    await expect(this.alertListMaxField).toHaveValue(String(value), { timeout: 15000 });
+    if (placeholder !== undefined) await expect(this.alertListMaxField).toHaveAttribute("placeholder", placeholder);
+  }
+
+  // An empty string drops the key, so the panel falls back to the default of 20.
+  async setAlertListMax(value) {
+    await this.scrollSidebarToElement(this.alertListMax);
+    await this.alertListMaxField.fill(String(value));
+    await this.alertListMaxField.press("Tab");
+  }
+
+  async expectAlertListOptionsVisible(visible = true) {
+    for (const option of [this.alertListFolder, this.alertListState, this.alertListSort, this.alertListMax]) {
+      if (visible) {
+        await this.scrollSidebarToElement(option);
+        await expect(option).toBeVisible();
+      } else {
+        await expect(option).toHaveCount(0);
+      }
+    }
+  }
+
   // ========== Funnel ==========
 
   /** Pick a funnel Stage order option by its label, e.g. "Smallest first" or "Default (Largest first)". */
@@ -2404,6 +2500,65 @@ export default class DashboardPanelConfigs {
   /** Labels of the funnel Stage order options, the Default entry first. */
   async getFunnelSortOptionLabels() {
     return this.getConfigSelectOptionLabels(this.funnelSortId);
+  }
+
+  /** Pick a box plot Whiskers option by its label, e.g. "1.5 × IQR" or "Default (Min to max)". */
+  async selectBoxplotWhisker(label) {
+    await this.scrollSidebarToElement(this.boxplotWhisker);
+    await this.selectConfigOption(this.boxplotWhiskerId, label);
+  }
+
+  /** Labels of the box plot Whiskers options, the Default entry first. */
+  async getBoxplotWhiskerOptionLabels() {
+    await this.scrollSidebarToElement(this.boxplotWhisker);
+    return this.getConfigSelectOptionLabels(this.boxplotWhiskerId);
+  }
+
+  /** Input of a Logs panel field picker; `field` is "message", "level" or "time". */
+  logsFieldInput(field) {
+    return this.page.locator(`[data-test="${this.logsFieldIds[field]}-input"]`);
+  }
+
+  // Set a Logs field picker ("message" | "level" | "time") to `column`; "" clears it back to Default.
+  // A name the list does not offer is committed as typed.
+  async setLogsField(field, column) {
+    const id = this.logsFieldIds[field];
+    const input = this.logsFieldInput(field);
+    await this.scrollSidebarToElement(input);
+    await input.click();
+    // Select-all then type replaces the whole value; fill() can append to a value the combobox re-renders.
+    await input.press("ControlOrMeta+a");
+    await input.press("Backspace");
+    if (column) {
+      await input.pressSequentially(column, { delay: 20 });
+      const option = this.page.locator(`[data-test="${id}-option"][data-test-value="${column}"]`);
+      if (await option.first().isVisible({ timeout: 3000 }).catch(() => false)) {
+        await option.first().click();
+      } else {
+        await input.press("Enter");
+      }
+    }
+    await input.press("Tab");
+    await expect(input).toHaveValue(column ?? "", { timeout: 5000 });
+  }
+
+  /** Assert a Logs panel field picker's value; "" means it is left on Default. */
+  async expectLogsField(field, column) {
+    const input = this.logsFieldInput(field);
+    await this.scrollSidebarToElement(input);
+    await expect(input).toHaveValue(column, { timeout: 15000 });
+  }
+
+  /** Pick a Logs panel Order option by its label, e.g. "Oldest first" or "Default (Newest first)". */
+  async selectLogsOrder(label) {
+    await this.scrollSidebarToElement(this.logsOrder);
+    await this.selectConfigOption(this.logsOrderId, label);
+  }
+
+  /** Labels of the Logs panel Order options, the Default entry first. */
+  async getLogsOrderOptionLabels() {
+    await this.scrollSidebarToElement(this.logsOrder);
+    return this.getConfigSelectOptionLabels(this.logsOrderId);
   }
 
   /** Pick a funnel Orientation item by its label; `value` is what the group then reports ("__auto__" for Default). */

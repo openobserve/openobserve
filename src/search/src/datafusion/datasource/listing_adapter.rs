@@ -52,7 +52,6 @@ pub struct ListingTableAdapter {
     /// DataFusion could not prove the ordering itself.
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     timestamp_filter: Option<(i64, i64)>,
     target_partitions: usize,
 }
@@ -63,7 +62,6 @@ impl ListingTableAdapter {
         trace_id: String,
         sort_order: FileSortOrder,
         index_condition: Option<IndexCondition>,
-        fst_fields: Vec<String>,
         timestamp_filter: Option<(i64, i64)>,
         target_partitions: usize,
     ) -> Result<Self> {
@@ -76,7 +74,6 @@ impl ListingTableAdapter {
             trace_id,
             sort_order,
             index_condition,
-            fst_fields,
             timestamp_filter,
             target_partitions,
         })
@@ -119,7 +116,7 @@ impl TableProvider for ListingTableAdapter {
     async fn scan(
         &self,
         state: &dyn Session,
-        projection: Option<&Vec<usize>>,
+        projection: Option<&[usize]>,
         filters: &[Expr],
         limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
@@ -142,7 +139,7 @@ impl TableProvider for ListingTableAdapter {
                 let mut filter_projection = self
                     .index_condition
                     .as_ref()
-                    .map(|ic| ic.get_schema_projection(self.schema(), &self.fst_fields))
+                    .map(|ic| ic.get_schema_projection(self.schema()))
                     .unwrap_or_default();
 
                 // add _timestamp column if timestamp_filter is present
@@ -168,10 +165,10 @@ impl TableProvider for ListingTableAdapter {
                 });
                 (Some(filter_projection), projection)
             } else {
-                (projection.cloned(), None)
+                (projection.map(<[usize]>::to_vec), None)
             };
-        let parquet_projection = parquet_projection.as_ref();
-        let filter_projection = filter_projection.as_ref();
+        let parquet_projection = parquet_projection.as_deref();
+        let filter_projection = filter_projection.as_deref();
 
         let parquet_exec = self
             .listing_table
@@ -220,7 +217,6 @@ impl TableProvider for ListingTableAdapter {
             index_condition,
             self.timestamp_filter,
             &parquet_exec.schema(),
-            &self.fst_fields,
             parquet_exec,
             filter_projection,
         )?;
@@ -307,7 +303,12 @@ fn handler_tantivy_index(
 mod tests {
     use std::sync::Arc;
 
-    use arrow::array::{Float64Array, Int64Array, RecordBatch, UInt64Array};
+    use arrow::{
+        array::{
+            Array, BooleanArray, Float64Array, Int64Array, RecordBatch, StringArray, UInt64Array,
+        },
+        compute::cast,
+    };
     use arrow_schema::{DataType, Field, Schema};
     use config::{FileFormat, meta::promql::HASH_LABEL};
     use datafusion::{
@@ -315,7 +316,8 @@ mod tests {
             file_format::{FileFormat as DataFusionFileFormat, parquet::ParquetFormat},
             listing::{ListingOptions, ListingTableUrl},
         },
-        physical_plan::{collect, displayable},
+        physical_plan::{ExecutionPlanProperties, collect, displayable},
+        prelude::{SessionConfig, SessionContext},
     };
     use parquet::arrow::ArrowWriter;
     use vortex::{
@@ -378,7 +380,6 @@ mod tests {
             "test_hash_prune".to_string(),
             sort_order,
             None,
-            vec![],
             None,
             2,
         )
@@ -520,7 +521,6 @@ mod tests {
             "test_hash_sorted_merge".to_string(),
             sort_order,
             None,
-            vec![],
             None,
             2,
         )
@@ -583,8 +583,6 @@ mod tests {
     // Utf8View schema
     #[tokio::test]
     async fn test_vortex_utf8view_stats_plan_and_scan() {
-        use arrow::array::StringArray;
-
         let dir = tempfile::tempdir().unwrap();
         let file_schema = Arc::new(Schema::new(vec![
             Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
@@ -661,7 +659,6 @@ mod tests {
             "test_vortex_utf8view_stats".to_string(),
             FileSortOrder::None,
             None,
-            vec![],
             None,
             2,
         )
@@ -695,8 +692,6 @@ mod tests {
     }
 
     async fn assert_vortex_numeric_file_columns_under_string_type(string_type: DataType) {
-        use arrow::array::{Array, BooleanArray, Float64Array, StringArray};
-
         let dir = tempfile::tempdir().unwrap();
         let file_schema = Arc::new(Schema::new(vec![
             Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
@@ -758,7 +753,6 @@ mod tests {
             "test_vortex_numeric_utf8".to_string(),
             FileSortOrder::None,
             None,
-            vec![],
             None,
             2,
         )
@@ -796,7 +790,7 @@ mod tests {
                     let columns: Vec<_> = b
                         .columns()
                         .iter()
-                        .map(|c| arrow::compute::cast(c, &DataType::Utf8).unwrap())
+                        .map(|c| cast(c, &DataType::Utf8).unwrap())
                         .collect();
                     (0..b.num_rows())
                         .map(|i| {
@@ -817,11 +811,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_table_scan_partitions_are_independent_of_session() {
-        use datafusion::{
-            physical_plan::ExecutionPlanProperties,
-            prelude::{SessionConfig, SessionContext},
-        };
-
         use crate::datafusion::datasource::uniontable::NewUnionTable;
 
         let ctx = SessionContext::new_with_config(
@@ -867,7 +856,6 @@ mod tests {
                             "scan-budget".to_string(),
                             sort_order,
                             None,
-                            vec![],
                             None,
                             target,
                         )

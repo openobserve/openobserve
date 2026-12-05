@@ -24,7 +24,10 @@ use axum::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::service_identity::api::{self, Context};
+use openobserve_core::service_identity::{
+    access::RumReads,
+    api::{self, Context},
+};
 
 use crate::{
     common::meta::http::HttpResponse,
@@ -61,7 +64,7 @@ use crate::{
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List the versions of one service, newest first, with when each was first and last seen, its image and the deploys that brought it in. Use it to see what changed in a service.", "category": "traces"}))
     )
 )]
 pub async fn list(
@@ -71,7 +74,7 @@ pub async fn list(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        let ctx = match Context::load(&org, &user.user_id, "LIST").await {
+        let ctx = match Context::load(&org, &user.user_id, "LIST", RumReads::Summaries).await {
             Ok(ctx) => ctx,
             Err(response) => return response,
         };
@@ -116,7 +119,7 @@ pub async fn list(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List services with their newest and serving versions and the verdict of their latest deploy. Use it to find which services changed version recently.", "category": "traces"}))
     )
 )]
 pub async fn services(
@@ -126,7 +129,7 @@ pub async fn services(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        let ctx = match Context::load(&org, &user.user_id, "LIST").await {
+        let ctx = match Context::load(&org, &user.user_id, "LIST", RumReads::Summaries).await {
             Ok(ctx) => ctx,
             Err(response) => return response,
         };
@@ -168,7 +171,7 @@ pub async fn services(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List the deploys (version rollouts) of one service in a time range, oldest first, each with its previous version and regression verdict. Use it to check recent changes before an incident.", "category": "traces"}))
     )
 )]
 pub async fn deploys(
@@ -178,7 +181,7 @@ pub async fn deploys(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        let ctx = match Context::load(&org, &user.user_id, "LIST").await {
+        let ctx = match Context::load(&org, &user.user_id, "LIST", RumReads::Summaries).await {
             Ok(ctx) => ctx,
             Err(response) => return response,
         };
@@ -220,7 +223,7 @@ pub async fn deploys(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get the stored regression verdicts of a service deploy or version: whether the new version regressed errors or latency against the previous one.", "category": "traces"}))
     )
 )]
 pub async fn verdicts(
@@ -230,7 +233,7 @@ pub async fn verdicts(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        let ctx = match Context::load(&org, &user.user_id, "LIST").await {
+        let ctx = match Context::load(&org, &user.user_id, "LIST", RumReads::Summaries).await {
             Ok(ctx) => ctx,
             Err(response) => return response,
         };
@@ -275,7 +278,7 @@ pub async fn delete(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        let ctx = match Context::load(&org, &user.user_id, "PUT").await {
+        let ctx = match Context::load(&org, &user.user_id, "PUT", RumReads::Summaries).await {
             Ok(ctx) => ctx,
             Err(response) => return response,
         };
@@ -313,7 +316,7 @@ pub async fn delete(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "post"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Compare a service version with its baseline version on error rate and latency (traces) or web vitals (RUM). Read-only; use it to test whether a deploy caused a regression.", "category": "traces"}))
     )
 )]
 pub async fn compare(
@@ -331,11 +334,11 @@ pub async fn compare(
     };
     #[cfg(feature = "enterprise")]
     {
-        let _ = signals;
-        let ctx = match Context::load(&org, &user.user_id, "GET").await {
-            Ok(ctx) => ctx,
-            Err(response) => return response,
-        };
+        let ctx =
+            match Context::load(&org, &user.user_id, "GET", RumReads::for_compare(signals)).await {
+                Ok(ctx) => ctx,
+                Err(response) => return response,
+            };
         match openobserve_core::service_identity::signals::api::compare(&ctx, request).await {
             Ok(value) => HttpResponse::json(value),
             Err(response) => response,

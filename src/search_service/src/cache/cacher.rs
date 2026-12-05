@@ -14,15 +14,13 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use ::search::{
-    CacheQueryRequest, CachedQueryResponse, QueryDelta, ResultCacheSelectionStrategy,
+    CacheQueryRequest, CachedQueryResponse, QueryDelta,
     datafusion::physical_plan::streaming_aggs_exec::files::STREAMING_AGGS_CACHE_DIR,
 };
 use bytes::Bytes;
 use config::{
-    meta::{
-        histogram_origin::histogram_bucket_offset, search::Response, sql::OrderBy,
-        stream::StreamType,
-    },
+    TIMESTAMP_COL_NAME,
+    meta::{search::Response, sql::OrderBy, stream::StreamType},
     utils::json,
 };
 use infra::cache::{
@@ -38,76 +36,26 @@ use crate::{
     sql::Sql,
 };
 
-/// Invalidate cached response by stream min ts
-/// This is done to ensure that any stale data which is no longer retained in the stream is not
-/// returned as part of the cached response
-/// The cache will eventually remove the stale data as part of the cache eviction policy
-pub async fn invalidate_cached_response_by_stream_min_ts(
+/// Clips a cached response to the data the stream still retains; None once all of it expired.
+pub fn clip_to_stream_min_ts(
     file_path: &str,
-    responses: &[CachedQueryResponse],
-    histogram_interval: i64, // microseconds; 0 for non-histogram queries
-) -> Result<Vec<CachedQueryResponse>, String> {
-    let components: Vec<&str> = file_path.split('/').collect();
-    if components.len() < 3 {
-        return Err(format!(
-            "File path does not contain sufficient components: {file_path}"
-        ));
-    }
-
-    let (org_id, stream_type_str, stream_name) = (components[0], components[1], components[2]);
-    let stream_type = StreamType::from(stream_type_str);
-
-    let stream_min_ts =
-        infra::cache::stats::get_stream_stats(org_id, stream_name, stream_type).doc_time_min;
-
-    let filtered_responses = if histogram_interval > 0 {
-        // For histogram queries, a bucket is only stale when its ENTIRE interval
-        // is before stream_min_ts — i.e. (bucket_key + interval) <= stream_min_ts.
-        //
-        // Example (1-day interval):
-        //   stream_min_ts  = Apr 16 11:47  (first live document)
-        //   bucket "Apr 16" covers Apr 16 00:00 → Apr 17 00:00
-        //   Apr 17 00:00 > Apr 16 11:47  →  bucket still has live data → KEEP
-        //   bucket "Jan 16" covers Jan 16 00:00 → Jan 17 00:00
-        //   Jan 17 00:00 > Apr 16 11:47  →  NO → fully expired → DROP
-        //
-        // Trimming response_start_time to stream_min_ts is wrong here because
-        // stream_min_ts can fall mid-bucket, pushing the effective cache start
-        // past the bucket key and corrupting delta computation.
-        // Instead: drop individual stale buckets and leave response_start_time
-        // untouched so deltas are computed from the real cache boundary.
-        responses
-            .iter()
-            .cloned()
-            .filter_map(|mut meta| {
-                meta.cached_response.hits.retain(|hit| {
-                    let hit_ts = get_ts_value(&meta.ts_column, hit);
-                    hit_ts + histogram_interval > stream_min_ts
-                });
-                if meta.cached_response.hits.is_empty() {
-                    None
-                } else {
-                    meta.cached_response.total = meta.cached_response.hits.len();
-                    Some(meta)
-                }
-            })
-            .collect()
-    } else {
-        // For non-histogram queries, trim to stream_min_ts at the response level.
-        responses
-            .iter()
-            .filter(|meta| meta.response_end_time >= stream_min_ts)
-            .cloned()
-            .map(|mut meta| {
-                if meta.response_start_time < stream_min_ts {
-                    meta.response_start_time = stream_min_ts;
-                }
-                meta
-            })
-            .collect()
+    mut resp: CachedQueryResponse,
+) -> Option<CachedQueryResponse> {
+    let mut components = file_path.split('/');
+    let (Some(org_id), Some(stream_type), Some(stream_name)) =
+        (components.next(), components.next(), components.next())
+    else {
+        log::error!("File path does not contain sufficient components: {file_path}");
+        return Some(resp);
     };
-
-    Ok(filtered_responses)
+    let stream_min_ts =
+        infra::cache::stats::get_stream_stats(org_id, stream_name, StreamType::from(stream_type))
+            .doc_time_min;
+    if resp.response_end_time < stream_min_ts {
+        return None;
+    }
+    resp.response_start_time = resp.response_start_time.max(stream_min_ts);
+    Some(resp)
 }
 
 #[tracing::instrument(
@@ -119,9 +67,8 @@ pub async fn invalidate_cached_response_by_stream_min_ts(
 pub async fn check_cache(
     trace_id: &str,
     org_id: &str,
-    req: &mut config::meta::search::Request,
+    req: &config::meta::search::Request,
     file_path: &str,
-    is_aggregate: bool,
     sql: &Sql,
     result_ts_col: &str,
     is_descending: bool,
@@ -131,234 +78,75 @@ pub async fn check_cache(
 
     let order_by = &sql.order_by;
 
-    let mut histogram_interval = -1;
-    if is_aggregate && let Some(interval) = sql.histogram_interval {
-        histogram_interval = interval * 1000 * 1000; // in microseconds
-    }
-
     let mut multi_resp = MultiCachedQueryResponse {
         trace_id: trace_id.to_string(),
-        is_aggregate,
         is_descending,
         ..Default::default()
     };
-    if histogram_interval > 0 {
-        multi_resp.histogram_interval = histogram_interval / 1000 / 1000;
-    }
     log::info!(
-        "[trace_id {trace_id}] check_cache: result_ts_col: {}, histogram_interval: {}, time range: {} - {}",
+        "[trace_id {trace_id}] check_cache: result_ts_col: {}, time range: {} - {}",
         result_ts_col,
-        histogram_interval,
         req.query.start_time,
         req.query.end_time
     );
 
-    if config::get_config().common.use_multi_result_cache {
-        let mut cached_responses = super::multi::get_cached_results(
-            trace_id,
-            file_path,
-            CacheQueryRequest {
-                q_start_time: req.query.start_time,
-                q_end_time: req.query.end_time,
-                is_aggregate,
-                ts_column: result_ts_col.to_string(),
-                histogram_interval,
+    let cached = get_cached_results(
+        trace_id,
+        file_path,
+        CacheQueryRequest {
+            q_start_time: req.query.start_time,
+            q_end_time: req.query.end_time,
+            ts_column: result_ts_col.to_string(),
+            is_descending,
+        },
+    )
+    .await
+    .and_then(|resp| clip_to_stream_min_ts(file_path, resp));
+
+    if let Some(mut cached_resp) = cached {
+        let mut deltas = vec![];
+        calculate_deltas(
+            &(ResultCacheMeta {
+                start_time: cached_resp.response_start_time,
+                end_time: cached_resp.response_end_time,
                 is_descending,
-            },
-        )
-        .await;
-        if is_descending {
-            cached_responses.sort_by_key(|meta| meta.response_end_time);
-        } else {
-            cached_responses.sort_by_key(|meta| meta.response_start_time);
-        }
-
-        // remove the cached response older than stream min ts
-        match invalidate_cached_response_by_stream_min_ts(
-            file_path,
-            &cached_responses,
-            histogram_interval,
-        )
-        .await
-        {
-            Ok(responses) => {
-                cached_responses = responses;
-            }
-            Err(e) => log::error!("Error invalidating cached response by stream min ts: {e}"),
-        }
-
-        let total_hits = cached_responses
-            .iter()
-            .map(|v| v.cached_response.total)
-            .sum::<usize>();
-
-        let (deltas, updated_start_time, cache_duration) = calculate_deltas_multi(
-            &cached_responses,
+            }),
             req.query.start_time,
             req.query.end_time,
-            is_aggregate,
-            is_descending,
-            histogram_interval,
+            &mut deltas,
         );
-        multi_resp.total_cache_duration = cache_duration as usize;
-        if let Some(start_time) = updated_start_time {
-            req.query.start_time = start_time;
-        }
-
-        // Only consider it a full cache hit if we have enough records AND no time gaps
-        let deltas = if total_hits >= (sql.limit as usize) && deltas.is_empty() {
+        // older rows can only rank after a full page when the newest rows come first
+        let full_newest_page = is_descending
+            && cached_resp.cached_response.total == (sql.limit as usize)
+            && cached_resp.response_end_time == req.query.end_time;
+        if deltas.is_empty() || full_newest_page {
+            log::debug!("cached response found");
             *should_exec_query = false;
-            vec![]
-        } else {
-            deltas
-        };
-
-        for res in cached_responses {
-            if res.has_cached_data {
-                multi_resp.has_cached_data = true;
-                multi_resp.cached_response.push(res);
-            }
+            deltas.clear();
         }
-
-        if !deltas.is_empty() {
-            let search_delta: Vec<QueryDelta> = deltas.to_vec();
-            if search_delta.is_empty() {
-                log::debug!("cached response found");
-                *should_exec_query = false;
-            } else {
-                multi_resp.deltas = search_delta;
-            }
-        }
-        multi_resp.cache_query_response = true;
-        multi_resp.limit = sql.limit;
-        multi_resp.ts_column = result_ts_col.to_string();
-        multi_resp.took = start.elapsed().as_millis() as usize;
-        multi_resp.file_path = file_path.to_string();
-        multi_resp.order_by = order_by.clone();
-        multi_resp.is_aggregate = is_aggregate;
-        multi_resp
+        cached_resp.cached_response.took = start.elapsed().as_millis() as usize;
+        multi_resp.has_cached_data = true;
+        multi_resp.deltas = deltas;
+        multi_resp.cached_response = Some(cached_resp);
     } else {
-        let c_resp = match get_cached_results(
-            trace_id,
-            file_path,
-            CacheQueryRequest {
-                q_start_time: req.query.start_time,
-                q_end_time: req.query.end_time,
-                is_aggregate,
-                ts_column: result_ts_col.to_string(),
-                histogram_interval,
-                is_descending,
-            },
-            None,
-        )
-        .await
-        {
-            Some(mut cached_resp) => {
-                // remove the cached response older than stream min ts
-                match invalidate_cached_response_by_stream_min_ts(
-                    file_path,
-                    &[cached_resp.clone()],
-                    histogram_interval,
-                )
-                .await
-                {
-                    Ok(responses) => {
-                        // single cached query response is expected
-                        cached_resp = match responses.first() {
-                            Some(v) => v.clone(),
-                            None => {
-                                log::error!("No cached response found after validation");
-                                CachedQueryResponse {
-                                    is_descending,
-                                    ..Default::default()
-                                }
-                            }
-                        };
-                    }
-                    Err(e) => {
-                        log::error!("Error invalidating cached response by stream min ts: {e:?}")
-                    }
-                }
-
-                let mut deltas = vec![];
-                calculate_deltas(
-                    &(ResultCacheMeta {
-                        start_time: cached_resp.response_start_time,
-                        end_time: cached_resp.response_end_time,
-                        is_aggregate,
-                        is_descending,
-                    }),
-                    req.query.start_time,
-                    req.query.end_time,
-                    histogram_interval,
-                    &mut deltas,
-                );
-
-                let search_delta: Vec<QueryDelta> = deltas.to_vec();
-                if search_delta.is_empty() {
-                    log::debug!("cached response found");
-                    *should_exec_query = false;
-                }
-
-                // older rows can only rank after a full page when the newest rows come first
-                if is_descending
-                    && cached_resp.cached_response.total == (sql.limit as usize)
-                    && cached_resp.response_end_time == req.query.end_time
-                {
-                    *should_exec_query = false;
-                    cached_resp.deltas = vec![];
-                } else {
-                    cached_resp.deltas = search_delta;
-                }
-
-                cached_resp.cached_response.took = start.elapsed().as_millis() as usize;
-                cached_resp
-            }
-            None => {
-                // since there is no cache & will be cached in the end we should return the response
-                log::debug!("cached response not found");
-                CachedQueryResponse {
-                    is_descending,
-                    ..Default::default()
-                }
-            }
-        };
-        multi_resp.has_cached_data = c_resp.has_cached_data;
-        if !c_resp.deltas.is_empty() {
-            multi_resp.deltas = c_resp.deltas.clone();
-        };
-        if c_resp.has_cached_data {
-            multi_resp.cached_response.push(c_resp);
-        }
-        multi_resp.took = start.elapsed().as_millis() as usize;
-        multi_resp.cache_query_response = true;
-        multi_resp.limit = sql.limit;
-        multi_resp.ts_column = result_ts_col.to_string();
-        multi_resp.file_path = file_path.to_string();
-        multi_resp.order_by = order_by.clone();
-        multi_resp.is_aggregate = is_aggregate;
-        multi_resp
+        log::debug!("cached response not found");
     }
+    multi_resp.took = start.elapsed().as_millis() as usize;
+    multi_resp.cache_query_response = true;
+    multi_resp.limit = sql.limit;
+    multi_resp.ts_column = result_ts_col.to_string();
+    multi_resp.file_path = file_path.to_string();
+    multi_resp.order_by = order_by.clone();
+    multi_resp
 }
 
 pub async fn get_cached_results(
     trace_id: &str,
     file_path: &str,
     cache_req: CacheQueryRequest,
-    cache_metas: Option<Vec<ResultCacheMeta>>,
 ) -> Option<CachedQueryResponse> {
     let query_key = file_path.replace('/', "_");
-    let cache_metas = match cache_metas {
-        Some(v) => v,
-        None => QUERY_RESULT_CACHE.read().await.get(&query_key).cloned()?,
-    };
-
-    let selection_strategy = ResultCacheSelectionStrategy::from(
-        config::get_config()
-            .common
-            .result_cache_selection_strategy
-            .as_str(),
-    );
+    let cache_metas = QUERY_RESULT_CACHE.read().await.get(&query_key).cloned()?;
 
     // get the best matching cache meta
     let mut matching_meta = match cache_metas
@@ -370,17 +158,9 @@ pub async fn get_cached_results(
                 m.start_time,
                 m.end_time
             );
-            // check if the data is matching for histogram
-            if cache_req.is_aggregate
-                && cache_req.histogram_interval > 0
-                && (histogram_bucket_offset(m.start_time, cache_req.histogram_interval) != 0
-                    || histogram_bucket_offset(m.end_time, cache_req.histogram_interval) != 0)
-            {
-                return false;
-            }
             m.start_time <= cache_req.q_end_time && m.end_time >= cache_req.q_start_time
         })
-        .max_by_key(|result| select_cache_meta(result, &cache_req, &selection_strategy))
+        .max_by_key(|meta| overlap_with_query(meta, &cache_req))
     {
         Some(v) => v.clone(),
         None => {
@@ -391,10 +171,9 @@ pub async fn get_cached_results(
 
     // get the cache data from disk
     let file_name = format!(
-        "{}_{}_{}_{}.json",
+        "{}_{}_0_{}.json",
         matching_meta.start_time,
         matching_meta.end_time,
-        if cache_req.is_aggregate { 1 } else { 0 },
         if cache_req.is_descending { 1 } else { 0 }
     );
     let data = match get_results(file_path, &file_name).await {
@@ -403,10 +182,9 @@ pub async fn get_cached_results(
             log::error!(
                 "[trace_id {trace_id}] Get results from disk failed: file: {file_path}/{file_name}, error: {e}"
             );
-            // file gone: drop the stale meta; matching flags prove the missed name is its own file
-            if matching_meta.is_aggregate == cache_req.is_aggregate
-                && matching_meta.is_descending == cache_req.is_descending
-            {
+            // file gone: drop the stale meta; a matching flag proves the missed name is its own
+            // file
+            if matching_meta.is_descending == cache_req.is_descending {
                 remove_stale_cache_meta(file_path, &file_name, &query_key, &matching_meta).await;
             }
             return None;
@@ -422,21 +200,10 @@ pub async fn get_cached_results(
 
     let (data_start_time, data_end_time) =
         extract_timestamp_range(&cached_response.hits, &cache_req.ts_column);
-    let histogram_interval = cached_response.histogram_interval.unwrap_or_default() * 1_000_000;
-    let exceeds_end = if histogram_interval > 0 {
-        data_end_time + histogram_interval > cache_req.q_end_time
-    } else {
-        data_end_time >= cache_req.q_end_time
-    };
-    if data_start_time < cache_req.q_start_time || exceeds_end {
+    if data_start_time < cache_req.q_start_time || data_end_time >= cache_req.q_end_time {
         cached_response.hits.retain(|hit| {
             let hit_ts = get_ts_value(&cache_req.ts_column, hit);
-            let within_end = if histogram_interval > 0 {
-                hit_ts + histogram_interval <= cache_req.q_end_time
-            } else {
-                hit_ts < cache_req.q_end_time
-            };
-            hit_ts >= cache_req.q_start_time && within_end
+            hit_ts >= cache_req.q_start_time && hit_ts < cache_req.q_end_time
         });
         if cached_response.hits.is_empty() {
             return None;
@@ -444,7 +211,7 @@ pub async fn get_cached_results(
         let (start_time, end_time) =
             extract_timestamp_range(&cached_response.hits, &cache_req.ts_column);
         matching_meta.start_time = start_time;
-        matching_meta.end_time = end_time + histogram_interval;
+        matching_meta.end_time = end_time;
     }
     cached_response.total = cached_response.hits.len();
 
@@ -456,14 +223,8 @@ pub async fn get_cached_results(
 
     Some(CachedQueryResponse {
         cached_response,
-        deltas: vec![],
-        has_cached_data: true,
-        cache_query_response: true,
         response_start_time: matching_meta.start_time,
         response_end_time: matching_meta.end_time,
-        ts_column: cache_req.ts_column.to_string(),
-        is_descending: cache_req.is_descending,
-        limit: -1,
     })
 }
 
@@ -471,7 +232,6 @@ pub fn calculate_deltas(
     result_meta: &ResultCacheMeta,
     query_start_time: i64,
     query_end_time: i64,
-    histogram_interval: i64,
     deltas: &mut Vec<QueryDelta>,
 ) {
     if query_start_time == result_meta.start_time && query_end_time == result_meta.end_time {
@@ -484,13 +244,8 @@ pub fn calculate_deltas(
         // for delta start time we need to add 1 microsecond to the end time
         // because we will include the start_time, if we don't add 1 microsecond
         // the start_time will be include in the next search, we will get duplicate data
-        let delta_start_time = if histogram_interval > 0 {
-            result_meta.end_time
-        } else {
-            result_meta.end_time + 1
-        };
         deltas.push(QueryDelta {
-            delta_start_time,
+            delta_start_time: result_meta.end_time + 1,
             delta_end_time: query_end_time,
         });
     }
@@ -571,140 +326,34 @@ pub async fn get_results(file_path: &str, file_name: &str) -> std::io::Result<St
     }
 }
 
-pub fn get_ts_col_order_by(
-    parsed_sql: &Sql,
-    _ts_col: &str,
-    _is_aggregate: bool,
-) -> Option<(String, bool)> {
-    let mut is_descending = true;
-    let order_by = &parsed_sql.order_by;
-    let result_ts_col = {
-        #[cfg(not(feature = "enterprise"))]
-        {
-            let mut ts_col = String::new();
-            for (original, alias) in &parsed_sql.aliases {
-                if original == _ts_col || is_histogram_call(original) {
-                    ts_col = alias.clone();
-                }
-            }
-            // an alias of _timestamp is the only time column the hits carry
-            let ts_alias = parsed_sql
-                .aliases
-                .iter()
-                .find(|(original, _)| original == _ts_col)
-                .map(|(_, alias)| alias.clone());
-            if !_is_aggregate && let Some(alias) = ts_alias {
-                ts_col = alias;
-            } else if !_is_aggregate
-                && (parsed_sql
-                    .columns
-                    .iter()
-                    .any(|(_, v)| v.contains(&_ts_col.to_owned()))
-                    || parsed_sql.order_by.iter().any(|v| v.0.eq(&_ts_col)))
-            {
-                ts_col = _ts_col.to_string();
-            }
-            ts_col
-        }
-
-        #[cfg(feature = "enterprise")]
-        {
-            match o2_enterprise::enterprise::search::cache_ts_util::get_timestamp_column_name(
-                &parsed_sql.sql,
-            ) {
-                Some(result) => result,
-                None => "".to_string(),
-            }
-        }
+/// The time column the hits carry, and whether rows are ordered newest first.
+pub fn get_ts_col_order_by(sql: &Sql) -> Option<(String, bool)> {
+    let alias_of = |is_time: fn(&str) -> bool| {
+        sql.aliases
+            .iter()
+            .rev()
+            .find(|(original, _)| is_time(original))
+            .map(|(_, alias)| alias.clone())
     };
-
-    if !order_by.is_empty() && !result_ts_col.is_empty() {
-        for (field, order) in order_by {
-            if is_ts_order_field(field, &result_ts_col, &parsed_sql.aliases) {
-                is_descending = order == &OrderBy::Desc;
-                break;
-            }
-        }
-    };
-    if result_ts_col.is_empty() {
-        None
+    let ts_col = if sql.is_complex {
+        alias_of(|e| e == TIMESTAMP_COL_NAME || is_histogram_call(e))?
     } else {
-        Some((result_ts_col, is_descending))
-    }
-}
-
-/// Computes the cache file path based on query metadata and histogram information.
-/// This function ensures consistent file path generation across different code paths.
-///
-/// # Arguments
-/// * `base_path` - The base path format: "{org_id}/{stream_type}/{stream_name}/{hashed_query}"
-/// * `is_aggregate` - Whether the query is an aggregate query
-/// * `histogram_interval` - Optional histogram interval from the SQL query
-/// * `ts_column` - The timestamp column name
-///
-/// # Returns
-/// The complete file path with histogram information appended if applicable
-pub fn compute_cache_file_path(
-    base_path: &str,
-    is_aggregate: bool,
-    histogram_interval: Option<i64>,
-    ts_column: &str,
-) -> String {
-    let mut file_path = base_path.to_string();
-
-    // For histogram queries, append interval and ts_column to file_path
-    if is_aggregate && let Some(interval) = histogram_interval {
-        file_path = format!("{file_path}_{interval}_{ts_column}");
-    }
-
-    file_path
+        // `Sql::new` adds `_timestamp` to a non-complex projection that never mentions it; one that
+        // only wraps it (`f(_timestamp) AS t`) yields hits without it, a known gap.
+        alias_of(|e| e == TIMESTAMP_COL_NAME).unwrap_or_else(|| TIMESTAMP_COL_NAME.to_string())
+    };
+    let is_descending = sql
+        .order_by
+        .iter()
+        .find(|(field, _)| is_ts_order_field(field, &ts_col, &sql.aliases))
+        .is_none_or(|(_, order)| *order == OrderBy::Desc);
+    Some((ts_col, is_descending))
 }
 
 enum DeletionCriteria {
     TimeRange(i64, i64),
     ThresholdTimestamp(i64),
     DeleteAll,
-}
-
-/// Cache selection strategies determine how to choose the best cached result when multiple caches
-/// exist:
-///
-/// 1. Overlap: Selects cache with maximum overlap with query time range Example: Query:
-///    10:00-10:30, Cache1: 10:00-10:15, Cache2: 10:10-10:25 Chooses Cache2 (15min overlap) over
-///    Cache1 (10min overlap)
-///
-/// 2. Duration: Selects cache with longest duration regardless of overlap Example: Query:
-///    10:00-10:30, Cache1: 09:00-10:00, Cache2: 09:30-10:30   Chooses Cache1 (1hr) over Cache2
-///    (30min)
-///
-/// 3. Both: Calculates what percentage of the cache duration overlaps with query Example: Query:
-///    10:00-11:00 Cache1: 10:00-10:30 (duration: 30min, overlap: 30min) = (30/30)*100 = 100%
-///    Cache2: 10:15-11:15 (duration: 60min, overlap: 45min) = (45/60)*100 = 75% Chooses Cache1
-///    because 100% of its duration is useful for the query
-pub fn select_cache_meta(
-    meta: &ResultCacheMeta,
-    req: &CacheQueryRequest,
-    strategy: &ResultCacheSelectionStrategy,
-) -> i64 {
-    match strategy {
-        ResultCacheSelectionStrategy::Overlap => {
-            let overlap_start = meta.start_time.max(req.q_start_time);
-            let overlap_end = meta.end_time.min(req.q_end_time);
-            overlap_end - overlap_start
-        }
-        ResultCacheSelectionStrategy::Duration => meta.end_time - meta.start_time,
-        ResultCacheSelectionStrategy::Both => {
-            let overlap_start = req.q_start_time.max(meta.start_time);
-            let overlap_end = req.q_end_time.min(meta.end_time);
-            let overlap_duration = overlap_end - overlap_start;
-            let cache_duration = meta.end_time - meta.start_time;
-            if cache_duration > 0 {
-                (overlap_duration * 100) / cache_duration
-            } else {
-                0
-            }
-        }
-    }
 }
 
 /// Drops the stale meta unless a concurrent writer already recreated its file on disk.
@@ -742,6 +391,11 @@ fn parse_cache_file_timestamps(file_path: &str) -> Option<(i64, i64)> {
         return Some((start_ts, end_ts));
     }
     None
+}
+
+/// The time the cached range shares with the query; the entry with the most is reused.
+fn overlap_with_query(meta: &ResultCacheMeta, req: &CacheQueryRequest) -> i64 {
+    meta.end_time.min(req.q_end_time) - meta.start_time.max(req.q_start_time)
 }
 
 fn time_ranges_overlap(start1: i64, end1: i64, start2: i64, end2: i64) -> bool {
@@ -820,67 +474,9 @@ pub async fn delete_cache(
 }
 
 /// Only a `histogram(...)` call itself names a time bucket, not an expression containing one.
-#[cfg(not(feature = "enterprise"))]
 fn is_histogram_call(expr: &str) -> bool {
     expr.get(..10)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("histogram("))
-}
-
-fn calculate_deltas_multi(
-    results: &[CachedQueryResponse],
-    start_time: i64,
-    end_time: i64,
-    is_aggregate: bool,
-    is_descending: bool,
-    histogram_interval: i64,
-) -> (Vec<QueryDelta>, Option<i64>, i64) {
-    let mut deltas = Vec::new();
-    let mut cache_duration = 0_i64;
-
-    let mut current_start_time = end_time;
-    let mut current_end_time = end_time;
-
-    // sort the results by response end time descending
-    let mut results = results.to_vec();
-    results.sort_by_key(|k| std::cmp::Reverse(k.response_end_time));
-    for meta in results {
-        cache_duration += meta.response_end_time - meta.response_start_time;
-        current_start_time = meta.response_start_time;
-        calculate_deltas(
-            &ResultCacheMeta {
-                start_time: meta.response_start_time,
-                end_time: meta.response_end_time,
-                is_aggregate,
-                is_descending,
-            },
-            current_start_time,
-            current_end_time,
-            histogram_interval,
-            &mut deltas,
-        );
-        current_end_time = current_start_time;
-    }
-
-    // Check if there is a gap at the start
-    if current_start_time > start_time {
-        calculate_deltas(
-            &ResultCacheMeta {
-                start_time: current_start_time,
-                end_time: current_end_time,
-                is_aggregate,
-                is_descending,
-            },
-            start_time,
-            current_end_time,
-            histogram_interval,
-            &mut deltas,
-        );
-    }
-
-    deltas.sort(); // Sort the deltas to bring duplicates together
-    deltas.dedup(); // Remove consecutive duplicates
-
-    (deltas, None, cache_duration)
 }
 
 #[cfg(test)]
@@ -888,13 +484,9 @@ mod tests {
     use std::sync::Arc;
 
     use arrow_schema::{Field, Schema};
-    use config::{
-        TIMESTAMP_COL_NAME,
-        meta::{
-            search::{Query, Request, RequestEncoding, Response, ResponseTook, SearchEventType},
-            sql::OrderBy,
-        },
-        utils::time::now_micros,
+    use config::meta::{
+        search::{Query, Request, RequestEncoding, Response, SearchEventType},
+        sql::OrderBy,
     };
     use datafusion::common::TableReference;
     use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache};
@@ -965,89 +557,6 @@ mod tests {
     }
 
     #[test]
-    fn test_calculate_deltas_multi_expected_intervals() {
-        let hit = serde_json::json!({
-            "hits":[{"breakdown_1":"EUR","x_axis_1":"2025-05-23T12:00:00","y_axis_1":106,"y_axis_2":106}]
-        });
-        let cached_response = CachedQueryResponse {
-            cached_response: Response {
-                took: 450,
-                took_detail: ResponseTook {
-                    total: 0,
-                    cache_took: 0,
-                    file_list_took: 4,
-                    wait_in_queue: 3,
-                    idx_took: 0,
-                    search_took: 37,
-                },
-                columns: vec![],
-                hits: vec![hit],
-                total: 101,
-                from: 0,
-                size: 280,
-                scan_files: 0,
-                cached_ratio: 100,
-                scan_size: 0,
-                idx_scan_size: 0,
-                scan_records: 34560,
-                trace_id: "".to_string(),
-                function_error: vec![],
-                is_partial: false,
-                histogram_interval: Some(3600),
-                new_start_time: None,
-                new_end_time: None,
-                result_cache_ratio: 33,
-                work_group: None,
-                order_by: Some(OrderBy::Asc),
-                order_by_metadata: vec![(String::from("x_axis_1"), OrderBy::Asc)],
-                converted_histogram_query: None,
-                is_histogram_eligible: None,
-                query_index: None,
-                peak_memory_usage: Some(1024000.0),
-                histogram_breakdown_field: None,
-                format: None,
-                data: None,
-                advisory: None,
-            },
-            deltas: vec![],
-            has_cached_data: true,
-            cache_query_response: true,
-            response_start_time: 1747657200000000,
-            response_end_time: 1747659555000000,
-            ts_column: "x_axis_1".to_string(),
-            is_descending: false,
-            limit: -1,
-        };
-        let query_start_time = 1747657200000000;
-        let query_end_time = 1747659600000000;
-        let histogram_interval = 3600000000; // 1 hour in microseconds
-
-        let (deltas, ..) = calculate_deltas_multi(
-            &[cached_response],
-            query_start_time,
-            query_end_time,
-            true,
-            false,
-            histogram_interval,
-        );
-        println!("Deltas: {deltas:?}");
-
-        // All deltas should have start <= end
-        for delta in &deltas {
-            assert!(
-                delta.delta_start_time <= delta.delta_end_time,
-                "delta_start_time > delta_end_time: {delta:?}"
-            );
-        }
-
-        let expected_deltas = vec![QueryDelta {
-            delta_start_time: 1747659555000000,
-            delta_end_time: 1747659600000000,
-        }];
-        assert_eq!(deltas, expected_deltas);
-    }
-
-    #[test]
     fn test_get_ts_col_order_by() {
         let sql = Sql {
             sql: "SELECT _timestamp, field1 FROM logs ORDER BY _timestamp DESC".to_string(),
@@ -1083,10 +592,10 @@ mod tests {
             timezone: None,
             histogram_offset: Some(0),
             sorted_by_time: true,
-            sampling_config: None,
+            raw_streams: Default::default(),
         };
 
-        let result = get_ts_col_order_by(&sql, "_timestamp", false);
+        let result = get_ts_col_order_by(&sql);
         assert!(result.is_some());
         let (ts_col, is_descending) = result.unwrap();
         assert_eq!(ts_col, "_timestamp");
@@ -1094,7 +603,6 @@ mod tests {
     }
 
     // #16175: the hits carry only the alias, so the alias is the time column
-    #[cfg(not(feature = "enterprise"))]
     #[test]
     fn test_get_ts_col_order_by_prefers_timestamp_alias() {
         let sql = Sql {
@@ -1131,110 +639,72 @@ mod tests {
             timezone: None,
             histogram_offset: Some(0),
             sorted_by_time: true,
-            sampling_config: None,
+            raw_streams: Default::default(),
         };
 
-        let (ts_col, is_descending) = get_ts_col_order_by(&sql, "_timestamp", false).unwrap();
+        let (ts_col, is_descending) = get_ts_col_order_by(&sql).unwrap();
         assert_eq!(ts_col, "ts");
         assert!(!is_descending);
     }
 
     #[tokio::test]
-    async fn test_invalidate_cached_response_by_stream_min_ts() {
-        let mock_stream_min_ts = now_micros() - 3600000000; // 1 hour ago
-
-        let responses = vec![
-            CachedQueryResponse {
-                cached_response: Response {
-                    took: 100,
-                    took_detail: ResponseTook::default(),
-                    columns: vec![],
-                    hits: vec![serde_json::json!({"timestamp":"2025-01-01T10:00:00Z"})],
-                    total: 1,
-                    from: 0,
-                    size: 10,
-                    scan_files: 1,
-                    cached_ratio: 100,
-                    scan_size: 1000,
-                    idx_scan_size: 1000,
-                    scan_records: 100,
-                    trace_id: "".to_string(),
-                    function_error: vec![],
-                    is_partial: false,
-                    histogram_interval: None,
-                    new_start_time: None,
-                    new_end_time: None,
-                    result_cache_ratio: 100,
-                    work_group: None,
-                    order_by: None,
-                    order_by_metadata: vec![],
-                    converted_histogram_query: None,
-                    is_histogram_eligible: None,
-                    query_index: None,
-                    peak_memory_usage: Some(1024000.0),
-                    histogram_breakdown_field: None,
-                    format: None,
-                    data: None,
-                    advisory: None,
-                },
-                deltas: vec![],
-                has_cached_data: true,
-                cache_query_response: true,
-                response_start_time: mock_stream_min_ts - 7200000000, // 2 hours ago
-                response_end_time: mock_stream_min_ts - 3600000000,   // 1 hour ago
-                ts_column: "_timestamp".to_string(),
-                is_descending: true,
-                limit: 10,
-            },
-            CachedQueryResponse {
-                cached_response: Response {
-                    took: 100,
-                    took_detail: ResponseTook::default(),
-                    columns: vec![],
-                    hits: vec![serde_json::json!({"timestamp": "2025-01-01T11:00:00Z"})],
-                    total: 1,
-                    from: 0,
-                    size: 10,
-                    scan_files: 1,
-                    cached_ratio: 100,
-                    scan_size: 1000,
-                    idx_scan_size: 1000,
-                    scan_records: 100,
-                    trace_id: "".to_string(),
-                    function_error: vec![],
-                    is_partial: false,
-                    histogram_interval: None,
-                    new_start_time: None,
-                    new_end_time: None,
-                    result_cache_ratio: 100,
-                    work_group: None,
-                    order_by: None,
-                    order_by_metadata: vec![],
-                    converted_histogram_query: None,
-                    is_histogram_eligible: None,
-                    query_index: None,
-                    peak_memory_usage: Some(1024000.0),
-                    histogram_breakdown_field: None,
-                    format: None,
-                    data: None,
-                    advisory: None,
-                },
-                deltas: vec![],
-                has_cached_data: true,
-                cache_query_response: true,
-                response_start_time: mock_stream_min_ts - 1800000000, // 30 minutes ago
-                response_end_time: mock_stream_min_ts + 1800000000,   // 30 minutes from now
-                ts_column: "_timestamp".to_string(),
-                is_descending: true,
-                limit: 10,
-            },
+    async fn test_ts_col_is_the_column_the_hits_carry() {
+        let schema = Schema::new(vec![
+            Field::new("_timestamp", arrow_schema::DataType::Int64, false),
+            Field::new("code", arrow_schema::DataType::Int64, true),
+        ]);
+        STREAM_SCHEMAS_LATEST
+            .write()
+            .await
+            .insert("ts_col_org/logs/t".to_string(), SchemaCache::new(schema));
+        let cases = [
+            ("SELECT * FROM t", Some(("_timestamp", true))),
+            ("SELECT code FROM t", Some(("_timestamp", true))),
+            (
+                "SELECT code FROM t ORDER BY _timestamp ASC",
+                Some(("_timestamp", false)),
+            ),
+            (
+                "SELECT _timestamp AS ts, code FROM t ORDER BY ts ASC",
+                Some(("ts", false)),
+            ),
+            (
+                "SELECT histogram(_timestamp) AS k, count(*) AS c FROM t GROUP BY k ORDER BY k ASC",
+                Some(("k", false)),
+            ),
+            ("SELECT code, count(*) AS c FROM t GROUP BY code", None),
         ];
+        for (sql, want) in cases {
+            let query: SearchQuery = Query {
+                sql: sql.to_string(),
+                start_time: 1_640_995_200_000_000,
+                end_time: 1_641_081_600_000_000,
+                ..Default::default()
+            }
+            .try_into()
+            .unwrap();
+            let sql_ctx = Sql::new(&query, "ts_col_org", StreamType::Logs, None)
+                .await
+                .unwrap();
+            let got = get_ts_col_order_by(&sql_ctx);
+            let got = got.as_ref().map(|(col, desc)| (col.as_str(), *desc));
+            assert_eq!(got, want, "{sql}");
+        }
+    }
 
-        let file_path = "test_org/logs/test_stream";
-        let result = invalidate_cached_response_by_stream_min_ts(file_path, &responses, 0).await;
-        assert!(result.is_ok());
-        let filtered_responses = result.unwrap();
-        assert_eq!(filtered_responses.len(), 2);
+    #[test]
+    fn test_clip_to_stream_min_ts_keeps_response_without_stream_stats() {
+        let resp = CachedQueryResponse {
+            response_start_time: 1000,
+            response_end_time: 2000,
+            ..Default::default()
+        };
+        let kept = clip_to_stream_min_ts("clip_org/logs/clip_stream/hash", resp.clone()).unwrap();
+        assert_eq!(
+            (kept.response_start_time, kept.response_end_time),
+            (1000, 2000)
+        );
+        assert!(clip_to_stream_min_ts("bad_path", resp).is_some());
     }
 
     #[tokio::test]
@@ -1245,7 +715,6 @@ mod tests {
         let meta = ResultCacheMeta {
             start_time: 1000,
             end_time: 2000,
-            is_aggregate: false,
             is_descending: false,
         };
         QUERY_RESULT_CACHE
@@ -1275,7 +744,6 @@ mod tests {
         let meta = ResultCacheMeta {
             start_time: 1000,
             end_time: 2000,
-            is_aggregate: false,
             is_descending: false,
         };
         QUERY_RESULT_CACHE
@@ -1286,52 +754,13 @@ mod tests {
         let cache_req = CacheQueryRequest {
             q_start_time: 1000,
             q_end_time: 2000,
-            is_aggregate: false,
             ts_column: "_timestamp".to_string(),
-            histogram_interval: 0,
             is_descending: false,
         };
-        let res = get_cached_results("heal_trace", file_path, cache_req, None).await;
+        let res = get_cached_results("heal_trace", file_path, cache_req).await;
         assert!(res.is_none());
         // the meta pointing at the missing file was removed on the miss
         assert!(!QUERY_RESULT_CACHE.read().await.contains_key(&query_key));
-    }
-
-    #[tokio::test]
-    async fn test_get_cached_results_picks_only_histogram_grid_entries() {
-        let file_path = "grid_org/logs/grid_stream/grid_hash";
-        let query_key = file_path.replace('/', "_");
-        let thirty_days = 2_592_000_000_000;
-        let on_grid = ResultCacheMeta {
-            start_time: 1_755_907_200_000_000,
-            end_time: 1_755_907_200_000_000 + thirty_days,
-            is_aggregate: true,
-            is_descending: false,
-        };
-        let epoch_grid = ResultCacheMeta {
-            start_time: 1_757_376_000_000_000,
-            end_time: 1_757_376_000_000_000 + thirty_days,
-            is_aggregate: true,
-            is_descending: false,
-        };
-        QUERY_RESULT_CACHE
-            .write()
-            .await
-            .insert(query_key.clone(), vec![on_grid.clone(), epoch_grid.clone()]);
-
-        let cache_req = CacheQueryRequest {
-            q_start_time: 1_755_000_000_000_000,
-            q_end_time: 1_760_000_000_000_000,
-            is_aggregate: true,
-            ts_column: "_timestamp".to_string(),
-            histogram_interval: thirty_days,
-            is_descending: false,
-        };
-        let res = get_cached_results("grid_trace", file_path, cache_req, None).await;
-        assert!(res.is_none());
-        // only the selected entry misses on disk and is healed away
-        let remaining = QUERY_RESULT_CACHE.read().await.get(&query_key).cloned();
-        assert_eq!(remaining, Some(vec![epoch_grid]));
     }
 
     #[tokio::test]
@@ -1354,7 +783,7 @@ mod tests {
             );
         } // Lock is dropped here before calling check_cache
 
-        let mut req = Request {
+        let req = Request {
             query: Query {
                 sql: "SELECT _timestamp, message FROM logs WHERE _timestamp >= 1640995200000000 AND _timestamp <= 1641081600000000 ORDER BY _timestamp DESC LIMIT 100".to_string(),
                 start_time: 1640995200000000,
@@ -1373,9 +802,9 @@ mod tests {
             clear_cache: false,
             local_mode: None,
             agent_options: None,
+            raw_streams: None,
         };
         let file_path = "test_org/logs/test_stream".to_string();
-        let is_aggregate = false;
         let mut should_exec_query = true;
 
         // Parse SQL to get metadata (new signature requires this)
@@ -1383,15 +812,13 @@ mod tests {
         let sql = Sql::new(&query, org_id, stream_type, req.search_type)
             .await
             .unwrap();
-        let (result_ts_col, is_descending) =
-            get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, is_aggregate).unwrap_or_default();
+        let (result_ts_col, is_descending) = get_ts_col_order_by(&sql).unwrap_or_default();
 
         let result = check_cache(
             trace_id,
             org_id,
-            &mut req,
+            &req,
             &file_path,
-            is_aggregate,
             &sql,
             &result_ts_col,
             is_descending,
@@ -1424,66 +851,6 @@ mod tests {
             .insert(file_path.replace('/', "_"), vec![meta.clone()]);
     }
 
-    /// Reads four cached hourly buckets for a request in half hours.
-    async fn read_clipped_histogram(
-        name: &str,
-        (q_start, q_end): (i64, i64),
-    ) -> Option<(Vec<i64>, i64, i64)> {
-        let file_path = format!("clip_org/logs/clip_stream/{name}");
-        let meta = ResultCacheMeta {
-            start_time: CLIP_START,
-            end_time: CLIP_START + 4 * CLIP_HOUR,
-            is_aggregate: true,
-            is_descending: false,
-        };
-        let response = Response {
-            hits: (0..4)
-                .map(|hour| json::json!({"ts": CLIP_START + hour * CLIP_HOUR, "count": 100}))
-                .collect(),
-            total: 4,
-            histogram_interval: Some(3600),
-            ..Default::default()
-        };
-        store_cache_fixture(&file_path, &meta, &response).await;
-        let cache_req = CacheQueryRequest {
-            q_start_time: CLIP_START + q_start * CLIP_HOUR / 2,
-            q_end_time: CLIP_START + q_end * CLIP_HOUR / 2,
-            is_aggregate: true,
-            ts_column: "ts".to_string(),
-            histogram_interval: CLIP_HOUR,
-            is_descending: false,
-        };
-        let cached = get_cached_results("clip_trace", &file_path, cache_req, None).await?;
-        let hours = cached
-            .cached_response
-            .hits
-            .iter()
-            .map(|hit| (get_ts_value("ts", hit) - CLIP_START) / CLIP_HOUR)
-            .collect();
-        Some((
-            hours,
-            (cached.response_start_time - CLIP_START) / CLIP_HOUR,
-            (cached.response_end_time - CLIP_START) / CLIP_HOUR,
-        ))
-    }
-
-    #[tokio::test]
-    async fn test_get_cached_results_keeps_only_fully_covered_histogram_buckets() {
-        let cases = [
-            ("unchanged", (0, 8), Some((vec![0, 1, 2, 3], 0, 4))),
-            ("end_mid_last_bucket", (0, 7), Some((vec![0, 1, 2], 0, 3))),
-            ("end_on_bucket_edge", (0, 6), Some((vec![0, 1, 2], 0, 3))),
-            ("end_mid_inner_bucket", (0, 5), Some((vec![0, 1], 0, 2))),
-            ("start_mid_bucket", (1, 8), Some((vec![1, 2, 3], 1, 4))),
-            ("both_mid_bucket", (1, 7), Some((vec![1, 2], 1, 3))),
-            ("inside_one_bucket", (0, 1), None),
-        ];
-        for (name, range, expected) in cases {
-            let got = read_clipped_histogram(name, range).await;
-            assert_eq!(got, expected, "{name}");
-        }
-    }
-
     #[tokio::test]
     async fn test_get_cached_results_drops_raw_hit_at_exclusive_end() {
         let file_path = "clip_org/logs/clip_stream/raw";
@@ -1491,7 +858,6 @@ mod tests {
         let meta = ResultCacheMeta {
             start_time: CLIP_START,
             end_time: end,
-            is_aggregate: false,
             is_descending: false,
         };
         let response = Response {
@@ -1505,12 +871,10 @@ mod tests {
         let cache_req = CacheQueryRequest {
             q_start_time: CLIP_START,
             q_end_time: end,
-            is_aggregate: false,
             ts_column: "_timestamp".to_string(),
-            histogram_interval: 0,
             is_descending: false,
         };
-        let cached = get_cached_results("clip_trace", file_path, cache_req, None)
+        let cached = get_cached_results("clip_trace", file_path, cache_req)
             .await
             .unwrap();
         assert_eq!(cached.cached_response.hits, response.hits[..2]);

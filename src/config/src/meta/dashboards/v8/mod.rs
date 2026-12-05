@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#![allow(clippy::large_unopt_stack_frames)]
+
 use std::hash::{Hash, Hasher};
 
 use chrono::{DateTime, FixedOffset};
@@ -234,7 +236,9 @@ pub struct Panel {
     #[serde(rename = "type")]
     pub typ: String,
     pub title: String,
+    #[serde(default)]
     pub description: String,
+    #[serde(default)]
     pub config: PanelConfig,
     #[serde(default)]
     pub query_type: String,
@@ -510,6 +514,7 @@ pub struct FilterCondition {
 
 #[derive(Debug, Clone, PartialEq, Hash, Serialize, Deserialize, ToSchema)]
 pub struct PanelConfig {
+    #[serde(default = "default_true")]
     show_legends: bool,
     legends_position: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -872,6 +877,175 @@ pub struct PanelConfig {
     y_axis_min_interval: Option<OrdF64>,
 }
 
+impl Default for PanelConfig {
+    fn default() -> Self {
+        Self {
+            show_legends: true,
+            legends_position: None,
+            legends_type: None,
+            chart_align: None,
+            unit: None,
+            unit_custom: None,
+            decimals: None,
+            line_thickness: None,
+            step_value: None,
+            top_results: None,
+            y_axis_min: None,
+            y_axis_max: None,
+            top_results_others: None,
+            axis_width: None,
+            axis_border_show: None,
+            label_option: None,
+            axis_label_rotate: None,
+            axis_label_truncate_width: None,
+            show_symbol: None,
+            line_interpolation: None,
+            legend_width: None,
+            legend_height: None,
+            base_map: None,
+            map_type: None,
+            map_view: None,
+            map_symbol_style: None,
+            drilldown: None,
+            mark_line: None,
+            override_config: None,
+            connect_nulls: None,
+            no_value_replacement: None,
+            wrap_table_cells: None,
+            table_transpose: None,
+            table_dynamic_columns: None,
+            mappings: None,
+            color: None,
+            background: None,
+            sparkline: None,
+            trellis: None,
+            show_gridlines: None,
+            aggregation: None,
+            lat_label: None,
+            lon_label: None,
+            weight_label: None,
+            name_label: None,
+            table_aggregations: None,
+            promql_table_mode: None,
+            visible_columns: None,
+            hidden_columns: None,
+            sticky_columns: None,
+            sticky_first_column: None,
+            column_order: None,
+            table_pagination: None,
+            table_pagination_rows_per_page: None,
+            table_filtering: None,
+            table_pivot_show_row_totals: None,
+            table_pivot_show_col_totals: None,
+            table_pivot_sticky_row_totals: None,
+            table_pivot_sticky_col_totals: None,
+            panel_time_enabled: None,
+            panel_time_range: None,
+            show_exemplars: None,
+            axis_label_mode: None,
+            heatmap_mode: None,
+            bucket_unit: None,
+            bucket_unit_custom: None,
+            heatmap_color_min: None,
+            heatmap_color_max: None,
+            heatmap_palette: None,
+            heatmap_palette_reverse: None,
+            heatmap_color_scale: None,
+            heatmap_y_sort: None,
+            heatmap_y_bucket: None,
+            heatmap_y_min: None,
+            heatmap_y_max: None,
+            thresholds: None,
+            enable_roam: None,
+            promql_series_limit: None,
+            fill_opacity: None,
+            fill_gradient: None,
+            bar_width: None,
+            show_bar_track: None,
+            symbol_size: None,
+            symbol_opacity: None,
+            legend_values: None,
+            show_gauge_end_labels: None,
+            table_expandable_rows: None,
+            merge_gaps: None,
+            row_height: None,
+            row_gap: None,
+            show_state_text: None,
+            row_sort: None,
+            tooltip_mode: None,
+            tooltip_sort: None,
+            y_axis_scale: None,
+            y_axis_log_base: None,
+            y_axis_label: None,
+            y_axis_hard_min: None,
+            y_axis_hard_max: None,
+            line_style: None,
+            stack_mode: None,
+            connect_nulls_threshold: None,
+            bar_radius: None,
+            sort_order: None,
+            mark_area: None,
+            scatter_size_field: None,
+            scatter_color_field: None,
+            scatter_size_min: None,
+            scatter_size_max: None,
+            stat_text_mode: None,
+            value_font_size: None,
+            gauge_style: None,
+            gauge_segments: None,
+            gauge_round_cap: None,
+            gauge_neutral: None,
+            pie_label_content: None,
+            pie_other_threshold: None,
+            donut_inner_radius: None,
+            table_footer_calcs: None,
+            table_density: None,
+            heatmap_cell_gap: None,
+            heatmap_hide_below: None,
+            state_value_align: None,
+            map_cluster: None,
+            map_cluster_radius: None,
+            bar_gauge_mode: None,
+            bar_gauge_orientation: None,
+            bar_gauge_show_unfilled: None,
+            distribution_bucket_count: None,
+            distribution_bucket_size: None,
+            distribution_bucket_offset: None,
+            state_timeline_display: None,
+            treemap_show_breadcrumb: None,
+            sunburst_show_labels: None,
+            funnel_sort: None,
+            funnel_orient: None,
+            funnel_show_percent: None,
+            node_graph_layout: None,
+            node_graph_show_edge_labels: None,
+            alert_list_state: None,
+            alert_list_max: None,
+            alert_list_sort: None,
+            alert_list_folder: None,
+            flame_graph_stack_field: None,
+            flame_graph_value_field: None,
+            boxplot_whisker: None,
+            logs_message_field: None,
+            logs_level_field: None,
+            logs_time_field: None,
+            logs_wrap: None,
+            logs_prettify_json: None,
+            logs_show_time: None,
+            logs_order: None,
+            hostmap_entity_label: None,
+            hostmap_group_by: None,
+            hostmap_reduction: None,
+            hostmap_group_sort: None,
+            hostmap_cell_sort: None,
+            hostmap_cell_shape: None,
+            hostmap_cell_label: None,
+            no_data_text: None,
+            y_axis_min_interval: None,
+        }
+    }
+}
+
 /// Heatmap y buckets: "size" mode is fixed-width, "log" mode one per power of `base` (2 or 10).
 #[derive(Debug, Clone, PartialEq, Hash, Serialize, Deserialize, ToSchema, Default)]
 #[serde(default)]
@@ -1181,6 +1355,7 @@ pub struct DrillDownVariables {
 
 #[derive(Debug, Clone, PartialEq, Hash, Serialize, Deserialize, ToSchema)]
 pub struct QueryConfig {
+    #[serde(default)]
     promql_legend: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     step_value: Option<String>,
@@ -1292,6 +1467,21 @@ pub struct QueryData {
     pub max_record_size: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filter: Option<Vec<Filters>>,
+    /// AND/OR tree used for OR or nesting; `filter` keeps only rows every branch requires.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter_group: Option<GroupType>,
+    /// Query language of the variable: "promql", or absent for SQL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query_type: Option<String>,
+    /// Hand-written query; when non-empty, options come from it instead of stream/field/filter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    /// SQL result column used as the option value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_field: Option<String>,
+    /// SQL result column used as the option display label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_field: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Hash, Serialize, Deserialize, ToSchema, Default)]
@@ -1345,6 +1535,8 @@ pub struct Trellis {
     pub num_of_columns: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_by_y_axis: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_axis_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Hash, Serialize, Deserialize, ToSchema, Default)]
@@ -1424,6 +1616,10 @@ pub enum LabelPosition {
     InsideTopRight,
     InsideBottomRight,
     Outside,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[cfg(test)]
@@ -2579,6 +2775,205 @@ mod tests {
         assert!(json.get("axis_label_mode").is_none());
     }
 
+    fn dashboard_with_variables(list: serde_json::Value) -> Dashboard {
+        serde_json::from_value(serde_json::json!({
+            "version": 8,
+            "title": "Vars",
+            "description": "",
+            "variables": {"list": list}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn test_query_values_custom_and_promql_round_trip() {
+        let promql = r#"label_values(up{cluster="$cluster"}, namespace)"#;
+        let custom_sql = serde_json::json!({
+            "stream_type": "logs",
+            "stream": "default",
+            "field": "service",
+            "max_record_size": null,
+            "query": "SELECT DISTINCT service AS v, service_name AS l FROM default",
+            "value_field": "v",
+            "label_field": "l"
+        });
+        let custom_promql = serde_json::json!({
+            "stream_type": "metrics",
+            "stream": "",
+            "field": "",
+            "max_record_size": null,
+            "query_type": "promql",
+            "query": promql
+        });
+        let auto_promql = serde_json::json!({
+            "stream_type": "metrics",
+            "stream": "up",
+            "field": "namespace",
+            "max_record_size": 20,
+            "filter": [{"name": "cluster", "operator": "=", "value": "$cluster"}],
+            "query_type": "promql"
+        });
+        let d = dashboard_with_variables(serde_json::json!([
+            {"type": "query_values", "name": "svc", "label": "Service", "query_data": custom_sql},
+            {"type": "query_values", "name": "ns", "label": "Namespace", "query_data": custom_promql},
+            {"type": "query_values", "name": "ns2", "label": "Namespace", "query_data": auto_promql}
+        ]));
+        let list = &d.variables.as_ref().unwrap().list;
+        let sql = list[0].query_data.as_ref().unwrap();
+        assert_eq!(sql.query_type, None);
+        assert_eq!(sql.value_field.as_deref(), Some("v"));
+        assert_eq!(sql.label_field.as_deref(), Some("l"));
+        let prom = list[1].query_data.as_ref().unwrap();
+        assert_eq!(prom.query.as_deref(), Some(promql));
+        let auto = list[2].query_data.as_ref().unwrap();
+        assert_eq!(auto.query, None);
+        assert_eq!(auto.query_type.as_deref(), Some("promql"));
+
+        let json = serde_json::to_value(&d).unwrap();
+        let saved = &json["variables"]["list"];
+        assert_eq!(saved[0]["query_data"], custom_sql);
+        assert_eq!(saved[1]["query_data"], custom_promql);
+        assert_eq!(saved[2]["query_data"], auto_promql);
+        let back: Dashboard = serde_json::from_value(json).unwrap();
+        assert_eq!(back.variables, d.variables);
+    }
+
+    #[test]
+    fn test_query_values_variable_round_trip_omits_new_keys() {
+        let qd = serde_json::json!({
+            "stream_type": "logs",
+            "stream": "default",
+            "field": "k8s_namespace",
+            "max_record_size": 10
+        });
+        let d = dashboard_with_variables(serde_json::json!([
+            {"type": "query_values", "name": "ns", "label": "ns", "query_data": qd}
+        ]));
+        let json = serde_json::to_value(&d).unwrap();
+        assert_eq!(json["variables"]["list"][0]["query_data"], qd);
+    }
+
+    fn variable_filter_condition(
+        field: &str,
+        op: &str,
+        value: &str,
+        logic: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "type": "condition",
+            "values": [],
+            "column": {"field": field, "streamAlias": null},
+            "operator": op,
+            "value": value,
+            "logicalOperator": logic,
+            "filterType": "condition"
+        })
+    }
+
+    #[test]
+    fn test_query_values_legacy_filter_array_round_trips_byte_identical() {
+        let qd = serde_json::json!({
+            "stream_type": "logs",
+            "stream": "default",
+            "field": "service",
+            "max_record_size": null,
+            "filter": [
+                {"name": "env", "operator": "=", "value": "$env"},
+                {"name": "region", "operator": "!=", "value": "us"}
+            ]
+        });
+        let d = dashboard_with_variables(serde_json::json!([
+            {"type": "query_values", "name": "svc", "label": "svc", "query_data": qd}
+        ]));
+        let parsed = d.variables.as_ref().unwrap().list[0]
+            .query_data
+            .as_ref()
+            .unwrap();
+        assert!(parsed.filter_group.is_none());
+        let json = serde_json::to_value(&d).unwrap();
+        assert_eq!(json["variables"]["list"][0]["query_data"], qd);
+        let raw = r#"{"stream_type":"logs","stream":"default","field":"service","max_record_size":null,"filter":[{"name":"env","operator":"=","value":"$env"}]}"#;
+        let typed: QueryData = serde_json::from_str(raw).unwrap();
+        assert_eq!(serde_json::to_string(&typed).unwrap(), raw);
+    }
+
+    #[test]
+    fn test_query_values_filter_group_round_trips() {
+        let qd = serde_json::json!({
+            "stream_type": "logs",
+            "stream": "default",
+            "field": "service",
+            "max_record_size": null,
+            "filter_group": {
+                "filterType": "group",
+                "logicalOperator": "AND",
+                "conditions": [
+                    variable_filter_condition("env", "=", "$env", "AND"),
+                    {
+                        "filterType": "group",
+                        "logicalOperator": "OR",
+                        "conditions": [
+                            variable_filter_condition("level", "=", "error", "AND"),
+                            variable_filter_condition("level", "=", "warn", "OR")
+                        ]
+                    }
+                ]
+            }
+        });
+        let d = dashboard_with_variables(serde_json::json!([
+            {"type": "query_values", "name": "svc", "label": "svc", "query_data": qd}
+        ]));
+        let parsed = d.variables.as_ref().unwrap().list[0]
+            .query_data
+            .as_ref()
+            .unwrap();
+        assert!(parsed.filter.is_none());
+        let group = parsed.filter_group.as_ref().unwrap();
+        assert_eq!(group.conditions.len(), 2);
+        assert!(
+            matches!(&group.conditions[1], PanelFilter::Group(g) if g.logical_operator == "OR")
+        );
+        let json = serde_json::to_value(&d).unwrap();
+        let saved = &json["variables"]["list"][0]["query_data"];
+        assert_eq!(saved, &qd);
+        assert!(saved.get("filter").is_none());
+        let back: Dashboard = serde_json::from_value(json).unwrap();
+        assert_eq!(back.variables, d.variables);
+    }
+
+    #[test]
+    fn test_query_values_with_both_or_neither_filter_shapes_parse() {
+        let both = serde_json::json!({
+            "stream_type": "logs",
+            "stream": "default",
+            "field": "service",
+            "filter": [{"name": "env", "operator": "=", "value": "prod"}],
+            "filter_group": {
+                "filterType": "group",
+                "logicalOperator": "AND",
+                "conditions": [variable_filter_condition("env", "=", "prod", "AND")]
+            }
+        });
+        let neither = serde_json::json!({
+            "stream_type": "logs",
+            "stream": "default",
+            "field": "service",
+            "max_record_size": null
+        });
+        let d = dashboard_with_variables(serde_json::json!([
+            {"type": "query_values", "name": "a", "label": "a", "query_data": both},
+            {"type": "query_values", "name": "b", "label": "b", "query_data": neither}
+        ]));
+        let list = &d.variables.as_ref().unwrap().list;
+        let a = list[0].query_data.as_ref().unwrap();
+        assert_eq!(a.filter.as_ref().map(Vec::len), Some(1));
+        assert_eq!(a.filter_group.as_ref().map(|g| g.conditions.len()), Some(1));
+        let b = list[1].query_data.as_ref().unwrap();
+        assert!(b.filter.is_none() && b.filter_group.is_none());
+        let json = serde_json::to_value(&d).unwrap();
+        assert_eq!(json["variables"]["list"][1]["query_data"], neither);
+    }
+
     #[test]
     fn test_panel_config_heatmap_histogram_round_trip() {
         for custom in [None, Some("req")] {
@@ -3481,5 +3876,69 @@ mod tests {
         let json = serde_json::to_value(&cfg).unwrap();
         assert!(json.get("no_data_text").is_none());
         assert!(json.get("y_axis_min_interval").is_none());
+    }
+
+    #[test]
+    fn test_minimal_panel_without_optional_ui_fields_deserializes() {
+        let panel: Panel = serde_json::from_value(serde_json::json!({
+            "id": "p1",
+            "type": "line",
+            "title": "Errors",
+            "config": {},
+            "queries": [{
+                "query": "SELECT 1",
+                "customQuery": true,
+                "fields": {
+                    "stream": "default",
+                    "stream_type": "logs",
+                    "x": [],
+                    "y": [],
+                    "filter": {"filterType": "group", "logicalOperator": "AND", "conditions": []}
+                },
+                "config": {}
+            }]
+        }))
+        .unwrap();
+        assert_eq!(panel.description, "");
+        assert!(panel.config.show_legends);
+        assert_eq!(panel.queries[0].config.promql_legend, "");
+    }
+
+    #[test]
+    fn test_schema_does_not_require_optional_ui_fields() {
+        fn required_of<T: utoipa::PartialSchema>() -> Vec<String> {
+            let schema = serde_json::to_value(T::schema()).unwrap();
+            serde_json::from_value(schema["required"].clone()).unwrap_or_default()
+        }
+        assert!(!required_of::<Panel>().iter().any(|i| i == "description"));
+        assert!(
+            !required_of::<PanelConfig>()
+                .iter()
+                .any(|i| i == "show_legends")
+        );
+        assert!(
+            !required_of::<QueryConfig>()
+                .iter()
+                .any(|i| i == "promql_legend")
+        );
+        assert!(required_of::<Panel>().iter().any(|i| i == "title"));
+        assert!(!required_of::<Panel>().iter().any(|i| i == "config"));
+    }
+
+    #[test]
+    fn test_panel_without_config_deserializes_to_default_config() {
+        let panel: Panel = serde_json::from_value(serde_json::json!({
+            "id": "p1",
+            "type": "line",
+            "title": "Errors",
+            "queries": [],
+            "logical_operator": "AND",
+            "filter_type": "group"
+        }))
+        .unwrap();
+        assert!(panel.config.show_legends);
+        let from_empty: PanelConfig = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(panel.config, from_empty);
+        assert_eq!(PanelConfig::default(), from_empty);
     }
 }

@@ -89,6 +89,8 @@ export interface InputProps {
   name?: string;
   /** HTML autocomplete */
   autocomplete?: string;
+  /** HTML spellcheck; a string so an absent prop leaves the browser default. */
+  spellcheck?: "true" | "false";
   /**
    * Semantic field width — controls how wide the component renders.
    * Defaults to `"full"` (fills the container).
@@ -100,6 +102,8 @@ export interface InputProps {
    * 'inside' renders as a compact floating mini-label inside the field border.
    */
   labelPosition?: "inside" | "outside";
+  /** Extra attributes for the native control (an accessible name, `aria-describedby`) where no visible label fits. */
+  inputAttrs?: Record<string, string | number | boolean | undefined>;
 }
 
 export interface InputEmits {

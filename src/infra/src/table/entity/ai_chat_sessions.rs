@@ -36,6 +36,21 @@ pub struct Model {
     pub fork_seed_seq: Option<i64>,
     /// When every live o2-ai replica confirmed it dropped this deleted chat's copy.
     pub replica_purged_at: Option<i64>,
+    pub pinned: bool,
+    pub pinned_at: Option<i64>,
+    /// A fork's seed as JSON (`{owner_name, as_of, turns}`), copied when the fork was made.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub seed: Option<String>,
+    /// The chat's typed prompts, lowercased and capped, that `q` searches besides the title.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub search_text: Option<String>,
+    /// A branch's source as JSON (`{session_id, turn_id, title}`), copied when it was branched.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub branched_from: Option<String>,
+    /// The browser's id of an imported chat, whose turns are its `seed`; one live chat per id.
+    pub import_client_id: Option<String>,
+    /// The newest turn the owner saw end, so the list can flag a turn that ended unseen.
+    pub seen_turn_id: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -71,6 +71,7 @@ message StreamingAggsExecNode {
   repeated string               cached_files = 6;
   datafusion.PhysicalPlanNode aggregate_plan = 7;
   bool                        overwrite_cache = 8;
+  bool                             slice_only = 9;
 }
 
 // Search request
@@ -79,6 +80,8 @@ message FlightSearchRequest {
     SearchInfo                   search_info = 2;
     IndexInfo                     index_info = 3;
     SuperClusterInfo      super_cluster_info = 4;
+    // `{stream_type}/{stream}` the user may read unredacted; a node that drops it redacts all.
+    repeated string              raw_streams = 5;
 }
 
 message QueryIdentifier {
@@ -99,7 +102,8 @@ message SearchInfo {
     bool                        use_cache = 7;
     int64              histogram_interval = 8;
     bool                       is_analyze = 9;
-    optional SamplingConfig sampling_config = 10;
+    reserved 10;  // was sampling_config (row-group sampling, removed)
+    reserved "sampling_config";
     bool                      clear_cache = 11;
 }
 

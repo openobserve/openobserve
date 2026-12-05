@@ -122,6 +122,8 @@ export interface DestinationMetadata {
 }
 
 export interface Destination {
+  /** Server-assigned consumer id that secret allowlists key on; read-only. */
+  id?: string;
   name: string;
   url?: string;
   url_endpoint?: string; // Frontend only - used for display/editing
@@ -140,6 +142,8 @@ export interface Destination {
 }
 
 export interface DestinationPayload {
+  /** Server-assigned consumer id that secret allowlists key on; read-only. */
+  id?: string;
   name: string;
   url?: string; // Full URL (merged with endpoint before sending)
   method?: string;
@@ -193,6 +197,21 @@ export interface AlertGroup {
 }
 
 export type AckSource = "ui" | "api" | "slack" | "oncall" | "incident";
+
+/** An active alert lease (`LeaseView`): a temporary alert, or incident creation held for a window. */
+export interface AlertLeaseView {
+  id: string;
+  alert_id: string;
+  kind: "created" | "creates_incident";
+  set_value: boolean;
+  starts_at_us: number;
+  ends_at_us: number;
+  set_by: string;
+  set_by_name: string;
+  reason: string;
+  state: "active" | "pending" | "ended" | "kept" | "superseded" | "removed";
+  version: number;
+}
 
 /** One group's ack in force (`AckView` of `POST /alerts/{id}/ack`). */
 export interface AckView {

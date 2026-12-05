@@ -66,7 +66,7 @@ fn source_priority(source: &PricingSource) -> u8 {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "LLM", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "List LLM model pricing definitions", "category": "llm", "readOnlyHint": true}))
     )
 )]
 pub async fn list(
@@ -189,7 +189,7 @@ pub async fn list(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "LLM", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "Get an LLM model pricing definition by ID", "category": "llm", "readOnlyHint": true}))
     )
 )]
 pub async fn get(
@@ -245,7 +245,7 @@ pub async fn get(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "LLM", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "Create an LLM model pricing definition", "category": "llm", "readOnlyHint": false}))
     )
 )]
 pub async fn create(
@@ -333,7 +333,7 @@ pub async fn create(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "LLM", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "Update an LLM model pricing definition", "category": "llm", "readOnlyHint": false}))
     )
 )]
 pub async fn update(
@@ -409,7 +409,7 @@ pub async fn update(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "LLM", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "Delete an LLM model pricing definition", "category": "llm", "requires_confirmation": true, "readOnlyHint": false}))
     )
 )]
 pub async fn delete(
@@ -501,7 +501,7 @@ pub struct BuiltInModelPricingResponse {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "LLM", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "Get built-in LLM model pricing definitions", "category": "llm", "readOnlyHint": true}))
     )
 )]
 pub async fn get_built_in(
@@ -605,7 +605,7 @@ fn map_set_error(e: anyhow::Error) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "LLM", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "Refresh built-in LLM model pricing from upstream", "category": "llm", "readOnlyHint": false}))
     )
 )]
 pub async fn refresh_built_in(
@@ -763,7 +763,7 @@ fn resolve_unpriced(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "LLM", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "List LLM models seen in traces with no or approximate pricing", "category": "llm", "readOnlyHint": true}))
     ),
 )]
 pub async fn list_unpriced(
@@ -1046,7 +1046,7 @@ fn captured_models(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "LLM", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "description": "Test which LLM pricing definition matches a model name and its cost", "category": "llm", "readOnlyHint": true}))
     )
 )]
 pub async fn test_model_match(

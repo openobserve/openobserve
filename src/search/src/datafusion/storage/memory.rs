@@ -166,13 +166,13 @@ impl ObjectStore for FS {
 #[cfg(test)]
 mod tests {
     use bytes::Bytes;
-    use object_store::{GetOptions, PutOptions, PutPayload};
+    use object_store::{GetOptions, PutOptions, PutPayload, memory::InMemory};
 
     use super::*;
 
     #[derive(Debug)]
     struct RangeTrackingStore {
-        inner: object_store::memory::InMemory,
+        inner: InMemory,
         range_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         option_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     }
@@ -405,9 +405,9 @@ mod tests {
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
     ) {
-        let id = config::ider::uuid();
+        let id = config::ider::ksuid();
         let key = Path::from(format!("files/{id}/logs/range_fixture"));
-        let inner = object_store::memory::InMemory::new();
+        let inner = InMemory::new();
         inner
             .put_opts(
                 &key,
@@ -476,7 +476,7 @@ mod tests {
             );
             assert_eq!(range_calls.load(Ordering::Relaxed), 1);
         }
-        if config::get_config().memory_cache.enabled {
+        if config::get_config().memory.file_cache.enabled {
             let (location, _, option_calls) = range_tracking_fixture().await;
             let (account, key) = format_location(&location);
             let key = key.to_string();

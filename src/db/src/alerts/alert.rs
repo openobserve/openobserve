@@ -188,7 +188,19 @@ pub async fn create<C: TransactionTrait>(
     alert: Alert,
     overwrite: bool,
 ) -> Result<Alert, infra::errors::Error> {
-    let alert = table::create(conn, org_id, folder_id, alert, overwrite).await?;
+    create_stamped(conn, org_id, folder_id, alert, overwrite, None).await
+}
+
+/// [`create`] stamped as `table::CreateStamp` says.
+pub async fn create_stamped<C: TransactionTrait>(
+    conn: &C,
+    org_id: &str,
+    folder_id: &str,
+    alert: Alert,
+    use_given_id: bool,
+    stamp: Option<table::CreateStamp>,
+) -> Result<Alert, infra::errors::Error> {
+    let alert = table::create_stamped(conn, org_id, folder_id, alert, use_given_id, stamp).await?;
     let schedule_key = scheduler_key(alert.id);
 
     infra::coordinator::alerts::emit_put_event(org_id, &alert, Some(folder_id.to_string())).await?;
@@ -274,10 +286,28 @@ pub async fn delete_by_id<C: ConnectionTrait>(
     org_id: &str,
     alert_id: Ksuid,
 ) -> Result<(), infra::errors::Error> {
+    delete_by_id_where(conn, org_id, alert_id, None)
+        .await
+        .map(|_| ())
+}
+
+/// With `written_us`, deletes only while the alert's `updated_at` holds it; false when it did not.
+pub async fn delete_by_id_where<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert_id: Ksuid,
+    written_us: Option<i64>,
+) -> Result<bool, infra::errors::Error> {
     let Some((_folder, _alert)) = table::get_by_id(conn, org_id, alert_id).await? else {
-        return Ok(());
+        return Ok(false);
     };
     let alert_id_str = alert_id.to_string();
+    // The guarded row goes first, so a refused delete leaves its workflow links in place.
+    if let Some(us) = written_us
+        && !table::delete_by_id_where(conn, org_id, alert_id, us).await?
+    {
+        return Ok(false);
+    }
 
     #[cfg(feature = "enterprise")]
     db::workflows::delete_workflow_association(AssociationDeleteEvent::Entity {
@@ -286,7 +316,9 @@ pub async fn delete_by_id<C: ConnectionTrait>(
     })
     .await?;
 
-    table::delete_by_id(conn, org_id, alert_id).await?;
+    if written_us.is_none() {
+        table::delete_by_id(conn, org_id, alert_id).await?;
+    }
     infra::coordinator::alerts::emit_delete_event(org_id, &alert_id_str).await?;
     #[cfg(feature = "enterprise")]
     super_cluster::emit_delete_event(
@@ -302,8 +334,25 @@ pub async fn delete_by_id<C: ConnectionTrait>(
         db::scheduler::delete(org_id, db::scheduler::TriggerModule::Alert, &alert_id_str).await
     {
         log::error!("Failed to delete trigger: org_id: {org_id}, error: {e}");
+        // A guarded caller retries by id through `forget_deleted`, so it must hear of the miss.
+        if written_us.is_some() {
+            return Err(e);
+        }
     };
-    Ok(())
+    Ok(true)
+}
+
+/// The by-id effects of a delete, for a row already gone: a retry after a crash finishes them.
+pub async fn forget_deleted(org_id: &str, alert_id: Ksuid) -> Result<(), infra::errors::Error> {
+    let alert_id_str = alert_id.to_string();
+    #[cfg(feature = "enterprise")]
+    db::workflows::delete_workflow_association(AssociationDeleteEvent::Entity {
+        org_id: org_id.to_string(),
+        entity_id: alert_id_str.clone(),
+    })
+    .await?;
+    infra::coordinator::alerts::emit_delete_event(org_id, &alert_id_str).await?;
+    db::scheduler::delete(org_id, db::scheduler::TriggerModule::Alert, &alert_id_str).await
 }
 
 pub async fn list(
@@ -533,6 +582,23 @@ pub async fn resolve_alert_ids_by_tags(org_id: &str, filter_tags: &[String]) -> 
         .collect()
 }
 
+/// Ids of the org's cached alerts that `keep` accepts, given each one's id.
+pub async fn cached_alert_ids(org_id: &str, keep: impl Fn(&str, &Alert) -> bool) -> Vec<String> {
+    cached_alerts(org_id, |id, alert| keep(id, alert).then(|| id.to_string())).await
+}
+
+/// What `pick` takes from each of the org's cached alerts, given its id, under one read lock.
+pub async fn cached_alerts<T>(org_id: &str, pick: impl Fn(&str, &Alert) -> Option<T>) -> Vec<T> {
+    let prefix = format!("{org_id}/");
+    let alerts_cacher = ALERTS.read().await;
+    alerts_cacher
+        .iter()
+        .filter(|(key, _)| key.starts_with(&prefix))
+        .filter_map(|(_, (_, alert))| alert.id.map(|id| (id.to_string(), alert)))
+        .filter_map(|(id, alert)| pick(&id, alert))
+        .collect()
+}
+
 /// Ids of the org's SIEM detections (`context_attributes.siem == "true"`), from the alert cache.
 #[cfg(feature = "enterprise")]
 pub async fn resolve_siem_alert_ids(org_id: &str) -> Vec<String> {
@@ -544,6 +610,27 @@ pub async fn resolve_siem_alert_ids(org_id: &str) -> Vec<String> {
         .filter(|(_, (_, alert))| is_siem_detection(alert.context_attributes.as_ref()))
         .filter_map(|(_, (_, alert))| alert.id.map(|id| id.to_string()))
         .collect()
+}
+
+/// The org's cached SIEM detections among `alert_ids`, and the ids the alert cache does not hold.
+#[cfg(feature = "enterprise")]
+pub async fn cached_siem_alerts_among<'a>(
+    org_id: &str,
+    alert_ids: &[&'a str],
+) -> (std::collections::HashSet<String>, Vec<&'a str>) {
+    let alerts_cacher = ALERTS.read().await;
+    let mut siem = std::collections::HashSet::new();
+    let mut uncached = Vec::new();
+    for &id in alert_ids {
+        match alerts_cacher.get(&cache_alert_key(org_id, id)) {
+            Some((_, alert)) if is_siem_detection(alert.context_attributes.as_ref()) => {
+                siem.insert(id.to_string());
+            }
+            Some(_) => {}
+            None => uncached.push(id),
+        }
+    }
+    (siem, uncached)
 }
 
 /// Whether any of `alert_ids` is a cached SIEM detection of the org, by keyed lookup.
@@ -776,6 +863,7 @@ mod tests {
             pending_period_sec: 0,
             notify_on_recovery: None,
             recovery_destinations: None,
+            warning_destinations: None,
             keep_firing_for_seconds: None,
             suppress_repeats: None,
         }

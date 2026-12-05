@@ -51,7 +51,7 @@ use tokio::sync::Mutex;
 use tokio::sync::mpsc::{Receiver, Sender, channel};
 use tokio_util::sync::CancellationToken;
 use transform::{
-    QUERY_FUNCTIONS, apply_vrl_fn, compile_vrl_function,
+    QUERY_FUNCTIONS, apply_vrl_fn_checked, compile_vrl_function,
     js::{JSRuntimeConfig, apply_js_fn, compile_js_function},
 };
 use usage_reporting::publish_error;
@@ -59,7 +59,7 @@ use usage_reporting::publish_error;
 use crate::alerts::{ConditionExt, ConditionGroupExt};
 
 /// Largest destination response body echoed back into node outputs and errors.
-#[cfg(feature = "enterprise")]
+#[cfg(any(feature = "enterprise", test))]
 const DESTINATION_BODY_ECHO_LIMIT: usize = 4096;
 
 // Global batch buffer for accumulating remote stream records
@@ -76,6 +76,8 @@ struct BatchBuffer {
 pub struct WorkflowRunOptions {
     /// Destination nodes report the routing they resolved instead of dispatching.
     pub suppress_destinations: bool,
+    /// A failed HTTP step reports its status only, never the peer's body.
+    pub status_only_http_errors: bool,
     pub cancel: Option<CancellationToken>,
 }
 
@@ -285,6 +287,7 @@ impl PipelineExt for Workflow {
 #[derive(Debug, Clone)]
 pub struct ExecutablePipeline {
     pub id: String,
+    pub version: i32,
     name: String,
     is_realtime: bool,
     source_node_id: String,
@@ -338,11 +341,40 @@ impl ExecutablePipeline {
     }
 
     pub async fn new(pipeline: &Pipeline) -> Result<Self> {
-        // No publish_error here: its stream params would name the other org.
-        if let Some(refusal) = pipeline.cross_org_refusal() {
-            return Err(anyhow!("Init error: {refusal}"));
+        match Self::compile(pipeline).await {
+            Ok(exec_pl) => Ok(exec_pl),
+            Err((report, e)) => {
+                if let Some(report) = report {
+                    let pipeline_error = PipelineError {
+                        pipeline_id: pipeline.id.to_string(),
+                        pipeline_name: pipeline.name.to_string(),
+                        error: Some(report),
+                        node_errors: HashMap::new(),
+                    };
+                    publish_error(ErrorData {
+                        _timestamp: Utc::now().timestamp_micros(),
+                        stream_params: pipeline.get_source_stream_params(),
+                        error_source: ErrorSource::Pipeline(pipeline_error),
+                    })
+                    .await;
+                }
+                Err(e)
+            }
         }
-        let node_map = pipeline
+    }
+
+    /// [`Self::new`] without publishing its init error, for a caller that reports its own.
+    pub async fn new_unreported(pipeline: &Pipeline) -> Result<Self> {
+        Self::compile(pipeline).await.map_err(|(_, e)| e)
+    }
+
+    /// Compiles a pipeline; an error carries the init error text to report, if any.
+    async fn compile(pipeline: &Pipeline) -> Result<Self, (Option<String>, anyhow::Error)> {
+        // No report here: its stream params would name the other org.
+        if let Some(refusal) = pipeline.cross_org_refusal() {
+            return Err((None, anyhow!("Init error: {refusal}")));
+        }
+        let node_map: HashMap<String, ExecutableNode> = pipeline
             .nodes
             .iter()
             .map(|node| {
@@ -362,49 +394,42 @@ impl ExecutablePipeline {
                 )
             })
             .collect();
+        // every batch enters here, and get_source_stream_params reads this node as the source
+        let source_node_id = pipeline.nodes.first().map(|node| node.get_node_id());
+        let Some(source_node_id) = source_node_id.filter(|id| {
+            node_map.get(id).is_some_and(|node| {
+                matches!(node.node_data, NodeData::Stream(_) | NodeData::Query(_))
+            })
+        }) else {
+            let error = "Init error: the first node must be the source, a StreamNode or QueryNode"
+                .to_string();
+            return Err((Some(error.clone()), anyhow!(error)));
+        };
 
-        let function_map = match pipeline.register_functions().await {
-            Ok(function_map) => function_map,
-            Err(e) => {
-                let pipeline_error = PipelineError {
-                    pipeline_id: pipeline.id.to_string(),
-                    pipeline_name: pipeline.name.to_string(),
-                    error: Some(format!("Init error: failed to compile function: {e}")),
-                    node_errors: HashMap::new(),
-                };
-                publish_error(ErrorData {
-                    _timestamp: Utc::now().timestamp_micros(),
-                    stream_params: pipeline.get_source_stream_params(),
-                    error_source: ErrorSource::Pipeline(pipeline_error),
-                })
-                .await;
-                return Err(e);
-            }
-        };
-        let sorted_nodes = match topological_sort(&node_map) {
-            Ok(sorted) => sorted,
-            Err(e) => {
-                let pipeline_error = PipelineError {
-                    pipeline_id: pipeline.id.to_string(),
-                    pipeline_name: pipeline.name.to_string(),
-                    error: Some(
-                        "Init error: failed to sort pipeline nodes for execution".to_string(),
-                    ),
-                    node_errors: HashMap::new(),
-                };
-                publish_error(ErrorData {
-                    _timestamp: Utc::now().timestamp_micros(),
-                    stream_params: pipeline.get_source_stream_params(),
-                    error_source: ErrorSource::Pipeline(pipeline_error),
-                })
-                .await;
-                return Err(e);
-            }
-        };
-        let source_node_id = sorted_nodes[0].to_owned();
+        let function_map = pipeline.register_functions().await.map_err(|e| {
+            (
+                Some(format!("Init error: failed to compile function: {e}")),
+                e,
+            )
+        })?;
+        let sorted_nodes = topological_sort(&node_map).map_err(|e| {
+            (
+                Some("Init error: failed to sort pipeline nodes for execution".to_string()),
+                e,
+            )
+        })?;
+        let unreachable = pipeline.unreachable_nodes();
+        if !unreachable.is_empty() {
+            log::warn!(
+                "[Pipeline] {}/{}: nodes {unreachable:?} are not reachable from the source node {source_node_id} and get no records",
+                pipeline.org,
+                pipeline.id
+            );
+        }
 
         Ok(Self {
             id: pipeline.id.to_string(),
+            version: pipeline.version,
             name: pipeline.name.to_string(),
             is_realtime: pipeline.source.is_realtime(),
             source_node_id,
@@ -501,6 +526,7 @@ impl ExecutablePipeline {
 
         Ok(Self {
             id: workflow.id.to_string(),
+            version: 0,
             name: workflow.name.to_string(),
             source_node_id,
             node_map,
@@ -623,9 +649,12 @@ impl ExecutablePipeline {
                 print_event,
                 leaf_dest_stream: _leaf_dest_stream,
                 return_value_for_error: false, // pipelines do not support this
-                suppress_destinations: false,  // pipelines have no destination nodes
+                drop_on_abort: true,
+                suppress_destinations: false, // pipelines have no destination nodes
+                status_only_http_errors: false,
                 cancel: None,
                 flatten_records: true, // ingest depends on flattened records
+                ingest_other_types: self.is_realtime,
             };
             let channels = ProcessChannels {
                 receiver: node_receiver,
@@ -794,12 +823,12 @@ impl ExecutablePipeline {
         }
 
         // Report pipeline ingestion usage LAST, with response_time set to the time
-        // spent by the pipeline processing this batch (seconds, f64).
+        // spent by the pipeline processing this batch (milliseconds, f64).
         if source_size > 0.0 {
             let req_stats = config::meta::self_reporting::usage::RequestStats {
                 size: source_size,
                 records: batch_size as i64,
-                response_time: elapsed_secs,
+                response_time: elapsed_secs * 1000.0,
                 ..config::meta::self_reporting::usage::RequestStats::default()
             };
 
@@ -815,8 +844,7 @@ impl ExecutablePipeline {
             .await;
         }
 
-        // Cross-type leaf nodes ingest directly via ingestion_service inside process_node,
-        // so results here only contain same-type records for the caller to handle.
+        // A realtime run's leaf of another stream type ingests its rows inside process_node.
         Ok(results)
     }
 
@@ -913,10 +941,13 @@ impl ExecutablePipeline {
                 print_event: false, // do not print events for workflows
                 leaf_dest_stream: _leaf_dest_stream,
                 return_value_for_error: true,
+                drop_on_abort: false,
                 suppress_destinations: options.suppress_destinations,
+                status_only_http_errors: options.status_only_http_errors,
                 cancel: options.cancel.clone(),
                 flatten_records: false,
                 source_stream_name: "system_workflow_trigger".to_string(),
+                ingest_other_types: true,
             };
             let channels = ProcessChannels {
                 receiver: node_receiver,
@@ -1103,13 +1134,13 @@ impl ExecutablePipeline {
         );
 
         // Report pipeline ingestion usage LAST, with response_time set to the time
-        // spent by the pipeline processing this batch (seconds, f64).
+        // spent by the pipeline processing this batch (milliseconds, f64).
         let elapsed_secs = batch_start.elapsed().as_secs_f64();
         if source_size > 0.0 {
             let req_stats = config::meta::self_reporting::usage::RequestStats {
                 size: source_size,
                 records: batch_size as i64,
-                response_time: elapsed_secs,
+                response_time: elapsed_secs * 1000.0,
                 ..config::meta::self_reporting::usage::RequestStats::default()
             };
 
@@ -1160,6 +1191,15 @@ impl ExecutablePipeline {
             .count()
     }
 
+    pub fn function_names(&self) -> impl Iterator<Item = &str> {
+        self.node_map
+            .values()
+            .filter_map(|exec_node| match &exec_node.node_data {
+                NodeData::Function(func_params) => Some(func_params.name.as_str()),
+                _ => None,
+            })
+    }
+
     pub fn get_pipeline_id(&self) -> &str {
         &self.id
     }
@@ -1177,7 +1217,7 @@ impl ExecutablePipeline {
                 "DerivedStream",
                 derived_stream.stream_type,
             ),
-            _ => unreachable!(), // SourceNode can only be of type Stream of Query
+            _ => unreachable!(), // compile admits only a Stream or Query source node
         }
     }
 }
@@ -1245,11 +1285,17 @@ struct ProcessMetadata {
     print_event: bool,
     leaf_dest_stream: Option<StreamParams>,
     return_value_for_error: bool,
+    // workflows forward an aborted row and report it, as before; only pipelines drop it
+    drop_on_abort: bool,
     suppress_destinations: bool,
+    status_only_http_errors: bool,
     cancel: Option<CancellationToken>,
     /// Ingest flattens so conditions can index a flat row; a workflow's event shape is a
     /// user-facing contract, so it is preserved and columns are resolved against it.
     flatten_records: bool,
+    /// A realtime caller writes only its own stream type; a scheduled caller writes every
+    /// destination with the node's meta (enrichment `append_data`), so it gets all rows back.
+    ingest_other_types: bool,
 }
 
 #[allow(clippy::type_complexity)]
@@ -2041,7 +2087,7 @@ async fn process_function_node(
                         // Single record processing with VRL
 
                         let vrl_timer = Instant::now();
-                        let vrl_res = apply_vrl_fn(
+                        let (res, failure) = apply_vrl_fn_checked(
                             &mut vrl_runtime_state,
                             vrl_resolver,
                             record,
@@ -2049,9 +2095,15 @@ async fn process_function_node(
                             std::slice::from_ref(&stream_name),
                         );
                         *busy += vrl_timer.elapsed();
-                        record = match vrl_res {
-                            (res, None) => res,
-                            (res, Some(error)) => {
+                        record = match failure {
+                            None => res,
+                            // an intentional `abort` drops the row and is not an error
+                            Some(failure) if failure.is_aborted() && metadata.drop_on_abort => {
+                                count += 1;
+                                continue;
+                            }
+                            Some(failure) => {
+                                let error = failure.into_detail();
                                 let err_msg = format!(
                                     "FunctionNode VRL error: {}",
                                     error.get(0..500).unwrap_or(&error)
@@ -2164,7 +2216,7 @@ async fn process_function_node(
             CompiledFunctionRuntime::VRL(vrl_resolver, true) => {
                 // VRL result array processing
                 let vrl_arr_timer = Instant::now();
-                let vrl_arr_res = apply_vrl_fn(
+                let (res, failure) = apply_vrl_fn_checked(
                     &mut vrl_runtime_state,
                     vrl_resolver,
                     json::Value::Array(result_array_records),
@@ -2172,9 +2224,13 @@ async fn process_function_node(
                     std::slice::from_ref(&stream_name),
                 );
                 *busy += vrl_arr_timer.elapsed();
-                let result = match vrl_arr_res {
-                    (res, None) => res,
-                    (res, Some(error)) => {
+                let result = match failure {
+                    None => res,
+                    Some(failure) if failure.is_aborted() && metadata.drop_on_abort => {
+                        return count;
+                    }
+                    Some(failure) => {
+                        let error = failure.into_detail();
                         let err_msg = format!(
                             "FunctionNode VRL result array error: {}",
                             error.get(0..500).unwrap_or(&error)
@@ -2587,6 +2643,38 @@ async fn report_leaf_error(
     sent.is_err()
 }
 
+/// The pipeline error of a failed cross-type ingestion (`status` None: no response). [pure]
+fn cross_type_ingest_error(
+    (pipeline_id, pipeline_name): (&str, &str),
+    (node_id, node_type): (&str, &str),
+    source: StreamParams,
+    destination: &StreamParams,
+    status: Option<i32>,
+    timestamp: i64,
+) -> Option<ErrorData> {
+    let outcome = match status {
+        Some(200) => return None,
+        Some(code) => format!(" (status {code})"),
+        None => ": request error".to_string(),
+    };
+    let mut error = PipelineError::new(pipeline_id, pipeline_name);
+    error.add_node_error(
+        node_id.to_string(),
+        node_type.to_string(),
+        format!(
+            "cross-type ingestion to {}:{} failed{outcome}",
+            destination.stream_type, destination.stream_name
+        ),
+        None,
+        None,
+    );
+    Some(ErrorData {
+        _timestamp: timestamp,
+        stream_params: source,
+        error_source: ErrorSource::Pipeline(error),
+    })
+}
+
 async fn process_stream_node(
     stream_params: &StreamParams,
     metadata: ProcessMetadata,
@@ -2608,7 +2696,7 @@ async fn process_stream_node(
         // leaf node: `result_sender` guaranteed to be Some()
         let result_sender = channels.result_sender.unwrap();
         let is_cross_type = stream_params.stream_type != metadata.source_stream_type;
-        // For cross-type destinations, collect records to ingest directly
+        let ingest_here = is_cross_type && metadata.ingest_other_types;
         let mut cross_type_records: Vec<Value> = Vec::new();
 
         while let Some(pipeline_item) = channels.receiver.recv().await {
@@ -2728,11 +2816,9 @@ async fn process_stream_node(
                 continue;
             }
 
-            if is_cross_type {
-                // Cross-type: collect for direct ingestion
+            if ingest_here {
                 cross_type_records.push(record);
             } else {
-                // Same-type: send via result_sender for caller to handle
                 if let Err(send_err) = result_sender.send((idx, destination_stream, record)).await {
                     log::error!(
                         "[Pipeline] {} [inv={inv_id}]: LeafNode errors sending result for collection caused by: {send_err}",
@@ -2746,12 +2832,20 @@ async fn process_stream_node(
 
         // For cross-type destinations, spawn ingestion as background task
         // so it doesn't block the primary pipeline path
-        if is_cross_type && !cross_type_records.is_empty() {
+        if !cross_type_records.is_empty() {
             let record_count = cross_type_records.len();
             let dest_stream_type = stream_params.stream_type.to_string();
             let dest_stream_name = stream_params.stream_name.to_string();
             let org = metadata.org_id.to_string();
             let pl_name = metadata.pipeline_name.clone();
+            let pl_id = metadata.pipeline_id.clone();
+            let node_ref = (node.id.clone(), node.node_type());
+            let source = StreamParams::new(
+                &metadata.org_id,
+                &metadata.source_stream_name,
+                metadata.source_stream_type,
+            );
+            let destination = stream_params.clone();
             let node_idx = metadata.node_idx;
             let inv = inv_id.clone();
             log::debug!(
@@ -2766,11 +2860,12 @@ async fn process_stream_node(
                     ingestion_type: Some(cluster_rpc::IngestionType::Json.into()),
                     metadata: None,
                 };
-                match crate::ingestion::ingestion_service::ingest(req).await {
+                let status = match crate::ingestion::ingestion_service::ingest(req).await {
                     Ok(resp) if resp.status_code == 200 => {
                         log::debug!(
                             "[Pipeline] {pl_name} [inv={inv}]: cross-type ingestion successful to {dest_stream_type}:{dest_stream_name}, records: {record_count}",
                         );
+                        Some(resp.status_code)
                     }
                     Ok(resp) => {
                         log::error!(
@@ -2778,12 +2873,24 @@ async fn process_stream_node(
                             resp.status_code,
                             resp.message,
                         );
+                        Some(resp.status_code)
                     }
                     Err(e) => {
                         log::error!(
                             "[Pipeline] {pl_name} [inv={inv}]: cross-type ingestion error: {e}"
                         );
+                        None
                     }
+                };
+                if let Some(error) = cross_type_ingest_error(
+                    (&pl_id, &pl_name),
+                    (&node_ref.0, &node_ref.1),
+                    source,
+                    &destination,
+                    status,
+                    Utc::now().timestamp_micros(),
+                ) {
+                    publish_error(error).await;
                 }
             });
         }
@@ -2956,6 +3063,19 @@ async fn process_destination_node(
             return Ok(0);
         }
         Module::Pipeline { endpoint } => {
+            // Headers go out raw here; resolving would skip the use, pin and transport checks.
+            if endpoint.uses_store_refs() {
+                return drain_destination_node_with_error(
+                    &metadata,
+                    &mut channels,
+                    node,
+                    format!(
+                        "secret_error:ref_not_allowed_in_field: destination {} uses store references, which workflows cannot send",
+                        destination.destination_id
+                    ),
+                )
+                .await;
+            }
             if let Err(e) =
                 common::utils::ssrf_guard::SsrfGuard::validate_destination_url_with_config_async(
                     &endpoint.url,
@@ -3024,9 +3144,8 @@ async fn process_destination_node(
                     return Ok(0);
                 }
             };
-            let status = res.status();
-            let body = read_body_capped(res, DESTINATION_BODY_ECHO_LIMIT).await;
-            if !status.is_success() {
+            if !res.status().is_success() {
+                let error = http_step_error(res, metadata.status_only_http_errors).await;
                 let data_copy: Vec<_> = data.into_iter().map(|v| v.as_ref().clone()).collect();
                 let data = Value::Array(data_copy);
                 if let Err(send_err) = channels
@@ -3034,10 +3153,7 @@ async fn process_destination_node(
                     .send((
                         node.id.to_string(),
                         node.node_type(),
-                        format!(
-                            "Error status : {} ; body : {body}",
-                            status.canonical_reason().unwrap_or(status.as_str())
-                        ),
+                        error,
                         None,
                         Some(data),
                     ))
@@ -3051,6 +3167,7 @@ async fn process_destination_node(
                 }
                 return Ok(0);
             } else {
+                let body = read_body_capped(res, DESTINATION_BODY_ECHO_LIMIT).await;
                 channels
                     .send_output(&metadata, &node.id, &body.into())
                     .await;
@@ -3089,6 +3206,21 @@ fn destination_request(
     }
 }
 
+/// A failed HTTP step's error; a test run gets the status only, as its response never shows the
+/// body.
+#[cfg(any(feature = "enterprise", test))]
+async fn http_step_error(res: reqwest::Response, status_only: bool) -> String {
+    let status = res.status();
+    if status_only {
+        return format!("The HTTP step answered with HTTP {}", status.as_u16());
+    }
+    let body = read_body_capped(res, DESTINATION_BODY_ECHO_LIMIT).await;
+    format!(
+        "Error status : {} ; body : {body}",
+        status.canonical_reason().unwrap_or(status.as_str())
+    )
+}
+
 /// Empty for a peer only the operator allowlist admits, since node outputs and errors reach users.
 #[cfg(any(feature = "enterprise", test))]
 async fn read_body_capped(mut res: reqwest::Response, limit: usize) -> String {
@@ -3107,76 +3239,72 @@ async fn read_body_capped(mut res: reqwest::Response, limit: usize) -> String {
     config::meta::db_normalizer::truncate_at_boundary(&text, limit).to_string()
 }
 
+/// Writes due buffers (all when forced) to the WAL. [weak: drops buffers whose writer is gone]
 #[cfg(feature = "enterprise")]
-pub async fn flush_all_buffers() -> Result<(), anyhow::Error> {
+pub async fn flush_all_buffers(force: bool) -> Result<(), anyhow::Error> {
     let mut buffers = BATCH_BUFFERS.lock().await;
 
-    for (batch_key, buffer) in buffers.iter_mut() {
-        // let buffer_key = format!("{}:{}:{}:{}:{}", pipeline_id, metadata.org_id,
-        // remote_stream.destination_name, batch_key, "remote");
-        let key = batch_key.clone();
+    for (key, records_to_write) in take_due_records(&mut buffers, force) {
+        // buffer key: pipeline_id:org_id:destination_name:batch_key:remote
         let key_parts = key.split(":").collect::<Vec<&str>>();
-        let pipeline_id = key_parts[0].to_string();
-        let org_id = key_parts[1].to_string();
-        let destination_name = key_parts[2].to_string();
-        let batch_key = key_parts[3].to_string();
-        // let stream_type = key_parts[4].to_string();
+        let pipeline_id = key_parts[0];
+        let org_id = key_parts[1];
+        let destination_name = key_parts[2];
+        let batch_key = key_parts[3];
 
-        let remote_stream = config::meta::stream::RemoteStreamParams {
-            org_id: org_id.clone().into(),
-            destination_name: destination_name.clone().into(),
+        log::debug!(
+            "[Pipeline]: Flushing buffer for batch_key '{}' - writing {} records to WAL",
+            batch_key,
+            records_to_write.len()
+        );
+
+        let remote_stream_for_batch = config::meta::stream::RemoteStreamParams {
+            org_id: org_id.to_string().into(),
+            destination_name: destination_name.to_string().into(),
         };
 
-        let mut remote_stream_for_batch = remote_stream.clone();
-        remote_stream_for_batch.org_id = org_id.clone().into();
+        let records_len = records_to_write.len();
 
-        if buffer.should_flush() {
-            let records_to_write = buffer.take_records();
+        let writer = match get_pipeline_wal_writer(pipeline_id, remote_stream_for_batch).await {
+            Ok(writer) => writer,
+            Err(e) => {
+                log::error!(
+                    "DestinationNode error getting the WAL writer for batch_key '{batch_key}', dropping {records_len} buffered records: {e}"
+                );
+                buffers.remove(&key);
+                continue;
+            }
+        };
+        match writer.write_wal(records_to_write).await {
+            Err(e) => {
+                let err_msg = format!(
+                    "DestinationNode error persisting data for batch_key '{batch_key}' to be ingested externally: {e}"
+                );
+                log::error!("{err_msg}");
+            }
+            Ok(data_size) => {
+                let data_size_mb = data_size as f64 / config::SIZE_IN_MB;
 
-            log::debug!(
-                "[Pipeline]: Flushing buffer for batch_key '{}' - writing {} records to WAL",
-                batch_key,
-                records_to_write.len()
-            );
+                // Report remote destination usage after successful WAL write
+                if data_size_mb > 0.0 {
+                    let req_stats = config::meta::self_reporting::usage::RequestStats {
+                        size: data_size_mb,
+                        records: records_len as i64,
+                        response_time: 0.0,
+                        ..config::meta::self_reporting::usage::RequestStats::default()
+                    };
 
-            // Create remote stream configuration with batch_key routing
-            let mut remote_stream_for_batch = remote_stream.clone();
-            remote_stream_for_batch.org_id = org_id.clone().into();
-
-            let records_len = records_to_write.len();
-
-            let writer = get_pipeline_wal_writer(&pipeline_id, remote_stream_for_batch).await?;
-            match writer.write_wal(records_to_write).await {
-                Err(e) => {
-                    let err_msg = format!(
-                        "DestinationNode error persisting data for batch_key '{batch_key}' to be ingested externally: {e}"
-                    );
-                    log::error!("{err_msg}");
-                }
-                Ok(data_size) => {
-                    let data_size_mb = data_size as f64 / config::SIZE_IN_MB;
-
-                    // Report remote destination usage after successful WAL write
-                    if data_size_mb > 0.0 {
-                        let req_stats = config::meta::self_reporting::usage::RequestStats {
-                            size: data_size_mb,
-                            records: records_len as i64,
-                            response_time: 0.0,
-                            ..config::meta::self_reporting::usage::RequestStats::default()
-                        };
-
-                        usage_reporting::report_request_usage_stats(
-                            req_stats,
-                            &org_id,
-                            &destination_name,
-                            config::meta::stream::StreamType::Logs, /* Default to Logs for
-                                                                     * remote destination */
-                            config::meta::self_reporting::usage::UsageType::RemotePipeline,
-                            0, // No additional functions for remote destination
-                            chrono::Utc::now().timestamp_micros(),
-                        )
-                        .await;
-                    }
+                    usage_reporting::report_request_usage_stats(
+                        req_stats,
+                        org_id,
+                        destination_name,
+                        config::meta::stream::StreamType::Logs, /* Default to Logs for
+                                                                 * remote destination */
+                        config::meta::self_reporting::usage::UsageType::RemotePipeline,
+                        0, // No additional functions for remote destination
+                        chrono::Utc::now().timestamp_micros(),
+                    )
+                    .await;
                 }
             }
         }
@@ -3184,6 +3312,21 @@ pub async fn flush_all_buffers() -> Result<(), anyhow::Error> {
     drop(buffers); // Release the lock before async operations
 
     Ok(())
+}
+
+/// Empties every due buffer (all when forced) and returns the non-empty takes. [no-fail]
+#[cfg(feature = "enterprise")]
+fn take_due_records(
+    buffers: &mut HashMap<String, BatchBuffer>,
+    force: bool,
+) -> Vec<(String, Vec<json::Value>)> {
+    buffers
+        .iter_mut()
+        .filter(|(_, buffer)| force || buffer.should_flush())
+        // Taking from an idle buffer restarts its batching window without a writer lookup.
+        .map(|(key, buffer)| (key.clone(), buffer.take_records()))
+        .filter(|(_, records)| !records.is_empty())
+        .collect()
 }
 
 async fn send_to_children(
@@ -3315,11 +3458,15 @@ mod tests {
     };
 
     use config::{
-        meta::pipeline::components::{Edge, Node},
+        meta::pipeline::components::{Edge, Node, PipelineSource},
         utils::json,
     };
 
     use super::*;
+
+    /// Serializes tests on the process-wide `BATCH_BUFFERS`, since a forced flush clears every key.
+    #[cfg(feature = "enterprise")]
+    static BATCH_BUFFERS_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[test]
     fn test_my_regex() {
@@ -3373,6 +3520,7 @@ mod tests {
         );
         let pipeline = ExecutablePipeline {
             id: "pipe-1".to_string(),
+            version: 0,
             name: "__eval__job".to_string(),
             is_realtime: false,
             source_node_id: "input".to_string(),
@@ -3410,9 +3558,12 @@ mod tests {
             print_event: false,
             leaf_dest_stream: None,
             return_value_for_error: false,
+            drop_on_abort: false,
             suppress_destinations: false,
+            status_only_http_errors: false,
             cancel: None,
             flatten_records: true,
+            ingest_other_types: true,
         };
         let (input_tx, input_rx) = tokio::sync::mpsc::channel(1);
         let (child_tx, mut child_rx) = tokio::sync::mpsc::channel(1);
@@ -3978,9 +4129,12 @@ mod tests {
             print_event: false,
             leaf_dest_stream: None,
             return_value_for_error: false,
+            drop_on_abort: true,
             suppress_destinations: false,
+            status_only_http_errors: false,
             cancel: None,
             flatten_records: true,
+            ingest_other_types: true,
         }
     }
 
@@ -4187,6 +4341,221 @@ mod tests {
         );
     }
 
+    /// Runs a VRL function node over `records`; returns what it forwarded and the errors it sent.
+    async fn run_vrl_function_node(
+        source: &str,
+        records: Vec<Value>,
+        drop_on_abort: bool,
+    ) -> (Vec<Value>, Vec<String>) {
+        let program = transform::compile_vrl_function(source, "org-1")
+            .unwrap()
+            .program;
+        let runtime = CompiledFunctionRuntime::VRL(
+            Box::new(VRLResultResolver {
+                program,
+                fields: vec![],
+            }),
+            config::meta::function::RESULT_ARRAY.is_match(source),
+        );
+        let node = ExecutableNode {
+            id: "fn-1".to_string(),
+            node_data: NodeData::Function(config::meta::pipeline::components::FunctionParams {
+                name: "f".to_string(),
+                after_flatten: false,
+                num_args: 0,
+                raw_fn: None,
+            }),
+            children: vec!["child-1".to_string()],
+            is_disabled: false,
+        };
+        let (input_tx, input_rx) = channel(8);
+        let (error_tx, mut error_rx) = channel(8);
+        let (child_tx, mut child_rx) = channel(8);
+        let channels = ProcessChannels {
+            receiver: input_rx,
+            child_senders: vec![child_tx],
+            result_sender: None,
+            error_sender: error_tx,
+            inputs_sender: None,
+            outputs_sender: None,
+        };
+        send_records(&input_tx, records).await;
+        drop(input_tx);
+        let metadata = ProcessMetadata {
+            drop_on_abort,
+            ..dummy_metadata(1)
+        };
+        process_node(metadata, node, Some(runtime), channels, Vec::new())
+            .await
+            .unwrap();
+        let mut forwarded = vec![];
+        while let Ok(item) = child_rx.try_recv() {
+            forwarded.push(item.record);
+        }
+        let mut errors = vec![];
+        while let Ok((_, _, message, ..)) = error_rx.try_recv() {
+            errors.push(message);
+        }
+        (forwarded, errors)
+    }
+
+    #[tokio::test]
+    async fn test_vrl_abort_drops_the_row_without_an_error() {
+        let source = "if .drop == true { abort }\n.";
+        let (forwarded, errors) = run_vrl_function_node(
+            source,
+            vec![json::json!({"drop": true}), json::json!({"drop": false})],
+            true,
+        )
+        .await;
+        assert_eq!(forwarded, vec![json::json!({"drop": false})]);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[tokio::test]
+    async fn test_vrl_runtime_error_forwards_the_original_row_and_reports() {
+        let source = ".n = to_int!(.v)\n.";
+        let record = json::json!({"v": "not a number"});
+        let (forwarded, errors) = run_vrl_function_node(source, vec![record.clone()], true).await;
+        assert_eq!(forwarded, vec![record]);
+        assert_eq!(errors.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_vrl_result_array_abort_drops_the_batch_without_an_error() {
+        let source = "#ResultArray#\nabort\n.";
+        let (forwarded, errors) = run_vrl_function_node(
+            source,
+            vec![json::json!({"a": 1}), json::json!({"a": 2})],
+            true,
+        )
+        .await;
+        assert!(forwarded.is_empty(), "{forwarded:?}");
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[tokio::test]
+    async fn test_vrl_abort_in_a_workflow_forwards_and_reports() {
+        let cases = ["if .drop == true { abort }\n.", "#ResultArray#\nabort\n."];
+        for source in cases {
+            let record = json::json!({"drop": true});
+            let (forwarded, errors) =
+                run_vrl_function_node(source, vec![record.clone()], false).await;
+            assert_eq!(forwarded, vec![record], "{source}");
+            assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_vrl_result_array_error_forwards_the_batch_and_reports() {
+        let source = "#ResultArray#\nx = string!(.[0].missing)\n.";
+        let records = vec![json::json!({"a": 1}), json::json!({"a": 2})];
+        let (forwarded, errors) = run_vrl_function_node(source, records.clone(), true).await;
+        assert_eq!(forwarded, records);
+        assert_eq!(errors.len(), 1);
+    }
+
+    #[test]
+    fn test_a_failed_cross_type_ingestion_is_reported_on_the_source_stream() {
+        let source = StreamParams::new("org-1", "src", StreamType::Logs);
+        let destination = StreamParams::new("org-1", "cpu", StreamType::Metrics);
+        let cases = [
+            (Some(200), None),
+            (
+                Some(500),
+                Some("cross-type ingestion to metrics:cpu failed (status 500)"),
+            ),
+            (
+                None,
+                Some("cross-type ingestion to metrics:cpu failed: request error"),
+            ),
+        ];
+        for (status, expected) in cases {
+            let error = cross_type_ingest_error(
+                ("pipe-1", "wf-1"),
+                ("leaf-1", "stream"),
+                source.clone(),
+                &destination,
+                status,
+                7,
+            );
+            let Some(expected) = expected else {
+                assert!(error.is_none(), "{status:?}");
+                continue;
+            };
+            let error = error.expect("a failure is reported");
+            assert_eq!((error._timestamp, &error.stream_params), (7, &source));
+            let ErrorSource::Pipeline(report) = error.error_source else {
+                panic!("not a pipeline error");
+            };
+            assert_eq!(
+                (report.pipeline_id.as_str(), report.pipeline_name.as_str()),
+                ("pipe-1", "wf-1")
+            );
+            let node = &report.node_errors["leaf-1"];
+            let messages: Vec<&str> = node.errors.iter().map(|(m, _)| m.as_str()).collect();
+            assert_eq!(messages, vec![expected]);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_a_scheduled_run_returns_another_types_rows_to_its_caller() {
+        let table = StreamParams::new("org-1", "lookup", StreamType::EnrichmentTables);
+        let source = NodeData::Query(config::meta::pipeline::components::DerivedStream {
+            org_id: "org-1".to_string(),
+            stream_type: StreamType::Logs,
+            ..Default::default()
+        });
+        let node_map = HashMap::from([
+            (
+                "query".to_string(),
+                ExecutableNode {
+                    id: "query".to_string(),
+                    node_data: source,
+                    children: vec!["table".to_string()],
+                    is_disabled: false,
+                },
+            ),
+            (
+                "table".to_string(),
+                ExecutableNode {
+                    id: "table".to_string(),
+                    node_data: NodeData::Stream(table.clone()),
+                    children: Vec::new(),
+                    is_disabled: false,
+                },
+            ),
+        ]);
+        let pipeline = ExecutablePipeline {
+            id: "pipe-1".to_string(),
+            version: 0,
+            name: "to-table".to_string(),
+            is_realtime: false,
+            source_node_id: "query".to_string(),
+            sorted_nodes: vec!["query".to_string(), "table".to_string()],
+            function_map: HashMap::new(),
+            node_map,
+            handle_children: HashMap::new(),
+            kind: PipelineKind::User,
+        };
+        let records = vec![
+            json::json!({"_timestamp": 1, "user": "a"}),
+            json::json!({"_timestamp": 2, "user": "b"}),
+        ];
+
+        let results = pipeline
+            .process_batch("org-1", records.clone(), None)
+            .await
+            .unwrap();
+
+        // The scheduler writes these with the node's meta, so `append_data` is honoured.
+        let rows: Vec<Value> = results
+            .get(&table)
+            .map(|rows| rows.iter().map(|(_, row)| row.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(rows, records);
+    }
+
     // --- new_from_workflow trigger-node selection ---
 
     fn test_workflow(nodes: Vec<Node>, edges: Vec<Edge>) -> Workflow {
@@ -4277,6 +4646,147 @@ mod tests {
         assert_eq!(executable.source_node_id, "dest-1");
     }
 
+    // --- pipeline entry node, on stored rows that never went through validate() ---
+
+    fn legacy_stream_node(id: &str, stream_name: &str) -> Node {
+        Node::new(
+            id.to_string(),
+            NodeData::Stream(StreamParams::new("org-1", stream_name, StreamType::Logs)),
+            0.0,
+            0.0,
+            "default".to_string(),
+        )
+    }
+
+    fn legacy_condition_node(id: &str) -> Node {
+        Node::new(
+            id.to_string(),
+            NodeData::Condition(pass_all_condition()),
+            0.0,
+            0.0,
+            "default".to_string(),
+        )
+    }
+
+    fn legacy_pipeline(nodes: Vec<Node>, edges: &[(&str, &str)]) -> Pipeline {
+        Pipeline {
+            id: "legacy-pl".to_string(),
+            version: 1,
+            enabled: true,
+            org: "org-1".to_string(),
+            name: "legacy".to_string(),
+            description: String::new(),
+            source: PipelineSource::Realtime(StreamParams::new("org-1", "src", StreamType::Logs)),
+            kind: PipelineKind::User,
+            nodes,
+            edges: edges
+                .iter()
+                .map(|(source, target)| Edge::new(source.to_string(), target.to_string()))
+                .collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_compile_enters_a_legacy_pipeline_at_its_first_node() {
+        let shapes = [
+            // two roots: the source S and the unconnected U
+            legacy_pipeline(
+                vec![
+                    legacy_stream_node("S", "src"),
+                    legacy_stream_node("D", "dst"),
+                    legacy_stream_node("U", "orphan"),
+                ],
+                &[("S", "D")],
+            ),
+            // the condition X feeding S is the only root
+            legacy_pipeline(
+                vec![
+                    legacy_stream_node("S", "src"),
+                    legacy_stream_node("D", "dst"),
+                    legacy_condition_node("X"),
+                ],
+                &[("S", "D"), ("X", "S")],
+            ),
+        ];
+        for pipeline in shapes {
+            for _ in 0..32 {
+                let executable = ExecutablePipeline::new_unreported(&pipeline).await.unwrap();
+                assert_eq!(executable.source_node_id, "S", "{:?}", pipeline.edges);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_compile_refuses_a_pipeline_whose_first_node_is_not_a_source() {
+        let query = Node::new(
+            "Q".to_string(),
+            NodeData::Query(config::meta::pipeline::components::DerivedStream {
+                org_id: "org-1".to_string(),
+                stream_type: StreamType::Logs,
+                ..Default::default()
+            }),
+            0.0,
+            0.0,
+            "input".to_string(),
+        );
+        let cases = [
+            (legacy_pipeline(vec![], &[]), false),
+            (
+                legacy_pipeline(
+                    vec![legacy_condition_node("X"), legacy_stream_node("D", "dst")],
+                    &[("X", "D")],
+                ),
+                false,
+            ),
+            (
+                legacy_pipeline(vec![query, legacy_stream_node("D", "dst")], &[("Q", "D")]),
+                true,
+            ),
+        ];
+        for (pipeline, compiles) in cases {
+            match ExecutablePipeline::compile(&pipeline).await {
+                Ok(executable) => {
+                    assert!(compiles, "{:?} compiled", pipeline.nodes);
+                    assert_eq!(executable.source_node_id, pipeline.nodes[0].id);
+                }
+                Err((report, e)) => {
+                    let error = e.to_string();
+                    assert!(!compiles, "{:?}: {error}", pipeline.nodes);
+                    assert!(error.starts_with("Init error"), "{error}");
+                    assert_eq!(report.as_deref(), Some(error.as_str()));
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_a_legacy_pipeline_writes_only_along_its_sources_path() {
+        // X feeds S and Y, so X is the only root and neither X nor Y is reachable from S
+        let pipeline = legacy_pipeline(
+            vec![
+                legacy_stream_node("S", "src"),
+                legacy_stream_node("D", "dst"),
+                legacy_stream_node("X", "upstream"),
+                legacy_stream_node("Y", "orphan"),
+            ],
+            &[("S", "D"), ("X", "S"), ("X", "Y")],
+        );
+        let executable = ExecutablePipeline::new_unreported(&pipeline).await.unwrap();
+        let records = vec![json::json!({"n": 1}), json::json!({"n": 2})];
+
+        let results = executable
+            .process_batch("org-1", records.clone(), Some("src".to_string()))
+            .await
+            .unwrap();
+
+        let written: Vec<(&StreamParams, Vec<Value>)> = results
+            .iter()
+            .map(|(stream, rows)| (stream, rows.iter().map(|(_, row)| row.clone()).collect()))
+            .collect();
+        let dst = StreamParams::new("org-1", "dst", StreamType::Logs);
+        assert_eq!(written, vec![(&dst, records)]);
+    }
+
     fn branch_metadata() -> ProcessMetadata {
         ProcessMetadata {
             pipeline_id: "pipeline-1".to_string(),
@@ -4291,9 +4801,12 @@ mod tests {
             print_event: false,
             leaf_dest_stream: None,
             return_value_for_error: false,
+            drop_on_abort: false,
             suppress_destinations: false,
+            status_only_http_errors: false,
             cancel: None,
             flatten_records: false,
+            ingest_other_types: true,
         }
     }
 
@@ -5175,6 +5688,72 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_a_destination_with_a_store_reference_is_refused_not_sent() {
+        crate::ssrf_test_support::isolated(
+            concat!(
+                module_path!(),
+                "::test_a_destination_with_a_store_reference_is_refused_not_sent"
+            ),
+            &[
+                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
+                ("O2_SECRET_STORE_REFS_ENABLED", "true"),
+            ],
+            || async {
+                let base = crate::ssrf_test_support::secret_server().await;
+                let name = "store-ref";
+                common::infra::config::DESTINATIONS.insert(
+                    format!("org-1/{name}"),
+                    config::meta::destinations::Destination {
+                        id: None,
+                        org_id: "org-1".to_string(),
+                        name: name.to_string(),
+                        module: config::meta::destinations::Module::Pipeline {
+                            endpoint: config::meta::destinations::Endpoint {
+                                url: format!("{base}/ok"),
+                                headers: Some(
+                                    [("Authorization".into(), "{{secrets.TOKEN}}".into())].into(),
+                                ),
+                                ..Default::default()
+                            },
+                        },
+                    },
+                );
+                let workflow = destination_workflow(name);
+                let executable = ExecutablePipeline::new_from_workflow(&workflow)
+                    .await
+                    .expect("workflow must build");
+
+                let result = executable
+                    .process_workflow(
+                        "org-1",
+                        vec![json::json!({"severity": "high"})],
+                        None,
+                        WorkflowRunOptions {
+                            suppress_destinations: false,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .expect("run must complete");
+
+                let messages: Vec<String> = result
+                    .errors
+                    .get("d1")
+                    .map(|e| e.errors.iter().map(|(m, _)| m.clone()).collect())
+                    .unwrap_or_default();
+                assert!(
+                    messages
+                        .iter()
+                        .any(|m| m.starts_with("secret_error:ref_not_allowed_in_field")),
+                    "a store reference must refuse the send, got {messages:?}"
+                );
+                assert!(!result.outputs.contains_key("d1"));
+            },
+        );
+    }
+
     fn eq_case_num(
         handle: &str,
         column: &str,
@@ -5513,6 +6092,26 @@ mod tests {
         assert!(body.chars().all(|c| c == 'é'));
     }
 
+    #[test]
+    fn test_http_step_error_of_a_test_run_carries_the_status_only() {
+        crate::ssrf_test_support::isolated(
+            concat!(
+                module_path!(),
+                "::test_http_step_error_of_a_test_run_carries_the_status_only"
+            ),
+            &[("ZO_SSRF_ALLOW_LOOPBACK", "true")],
+            || async {
+                let base = crate::ssrf_test_support::secret_server().await;
+                for (status_only, shown) in [(true, "500"), (false, "secret")] {
+                    let res = reqwest::get(format!("{base}/fail")).await.unwrap();
+                    let error = http_step_error(res, status_only).await;
+                    assert!(error.contains(shown), "{error}");
+                    assert_eq!(error.contains("secret"), !status_only, "{error}");
+                }
+            },
+        );
+    }
+
     #[tokio::test]
     async fn test_result_array_vrl_returning_non_array_reports_node_error() {
         let vrl = transform::compile_vrl_function(". = {\"not\": \"an array\"}", "org-1").unwrap();
@@ -5818,6 +6417,7 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn remote_records_are_buffered_under_the_pipelines_own_org() {
+        let _serial = BATCH_BUFFERS_TESTS.lock().await;
         for (pipeline_id, node_org) in [("pipe-remote-blank", ""), ("pipe-remote-other", "org-2")] {
             let remote = config::meta::stream::RemoteStreamParams {
                 org_id: node_org.into(),
@@ -5847,6 +6447,67 @@ mod tests {
                 .filter(|k| k.starts_with(&format!("{pipeline_id}:")))
                 .collect();
             assert_eq!(keys, [&format!("{pipeline_id}:org-1:dest:default:remote")]);
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn take_due_records_takes_due_buffers_and_skips_empty_ones() {
+        let buffer = |records: usize, age: Duration| {
+            let mut b = BatchBuffer::new();
+            b.add_records(vec![json::json!({"k": "v"}); records]);
+            b.last_write = Instant::now().checked_sub(age).unwrap();
+            b
+        };
+        for (force, expected) in [
+            (false, vec![("full", 50)]),
+            (true, vec![("full", 50), ("young", 1)]),
+        ] {
+            let mut buffers = HashMap::from([
+                ("full".to_string(), buffer(50, Duration::ZERO)),
+                ("young".to_string(), buffer(1, Duration::ZERO)),
+                ("empty".to_string(), buffer(0, Duration::from_secs(10))),
+            ]);
+            let mut taken: Vec<_> = take_due_records(&mut buffers, force)
+                .into_iter()
+                .map(|(key, records)| (key, records.len()))
+                .collect();
+            taken.sort();
+            let expected: Vec<_> = expected
+                .into_iter()
+                .map(|(key, len)| (key.to_string(), len))
+                .collect();
+            assert_eq!(taken, expected, "force={force}");
+            assert!(
+                buffers["empty"].last_write.elapsed() < Duration::from_secs(5),
+                "an idle buffer restarts its window, force={force}"
+            );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn flush_all_buffers_drops_buffers_of_unknown_pipelines_and_keeps_going() {
+        if !crate::pipeline::tests::meta_store().await {
+            return;
+        }
+        let _serial = BATCH_BUFFERS_TESTS.lock().await;
+        let now = config::utils::time::now_micros();
+        let keys = ["ghost-a", "ghost-b"].map(|id| format!("{id}-{now}:org-1:dest:default:remote"));
+        {
+            let mut buffers = BATCH_BUFFERS.lock().await;
+            for key in &keys {
+                let mut buffer = BatchBuffer::new();
+                buffer.add_records(vec![json::json!({"k": "v"})]);
+                buffers.insert(key.clone(), buffer);
+            }
+        }
+
+        flush_all_buffers(true).await.unwrap();
+
+        let buffers = BATCH_BUFFERS.lock().await;
+        for key in &keys {
+            assert!(!buffers.contains_key(key), "{key} kept");
         }
     }
 }

@@ -39,7 +39,7 @@ use std::{
 
 use config::meta::{cluster::RoleGroup, search as meta_search, stream::StreamType};
 use parking_lot::Mutex;
-use tokio::sync::{OnceCell, Semaphore};
+use tokio::sync::{OnceCell, Semaphore, SemaphorePermit};
 
 use self::payload::ChartPayload;
 
@@ -55,6 +55,8 @@ const ANOMALY_CHART_TTL: Duration = Duration::from_secs(60);
 const ANOMALY_BUILD_TIMEOUT: Duration = Duration::from_secs(5);
 /// An anomaly send waits this long for a render permit, then goes out without the chart.
 const ANOMALY_RENDER_WAIT: Duration = Duration::from_secs(2);
+/// A normal render takes milliseconds; past this the caller goes on without a chart.
+pub const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// A 24 h lookback of 1-minute buckets is 1,440 rows. Smaller buckets keep the newest rows
 /// (newest first), which hold the alert's moment; the chart shows about 60 points anyway.
 const ANOMALY_SERIES_ROWS: i64 = 5000;
@@ -486,23 +488,43 @@ pub fn base_is_local(base: &str) -> bool {
 /// Send-time render (email CID / discord upload): bounded by the same
 /// per-node semaphore as fetch-side renders; at capacity the send proceeds
 /// chartless.
-pub fn try_render_png(p: &ChartPayload) -> Option<Vec<u8>> {
-    let Ok(_permit) = render_semaphore().try_acquire() else {
+pub async fn try_render_png(p: &ChartPayload) -> Option<Vec<u8>> {
+    let Ok(permit) = render_semaphore().try_acquire() else {
         return render_busy();
     };
-    render_send_png(p)
+    render_send_png(p, permit).await
 }
 
 /// The anomaly send's render: it waits up to [`ANOMALY_RENDER_WAIT`] for a permit.
 pub async fn render_png_waiting(p: &ChartPayload, anomaly_id: &str) -> Option<Vec<u8>> {
-    let Ok(Ok(_permit)) =
+    let Ok(Ok(permit)) =
         tokio::time::timeout(ANOMALY_RENDER_WAIT, render_semaphore().acquire()).await
     else {
         log::warn!("[ALERT_CHART] anomaly {anomaly_id} render busy, sending without chart");
         chart_event("render_busy");
         return None;
     };
-    render_send_png(p)
+    render_send_png(p, permit).await
+}
+
+/// Renders off the async runtime, bounded by [`RENDER_TIMEOUT`]. Blocking work cannot be
+/// cancelled, so the permit stays with the task: a render past the timeout keeps its slot.
+pub async fn render_png_bounded(
+    p: ChartPayload,
+    permit: SemaphorePermit<'static>,
+) -> anyhow::Result<Vec<u8>> {
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        render::render_png(&p)
+    });
+    match tokio::time::timeout(RENDER_TIMEOUT, task).await {
+        Ok(Ok(rendered)) => rendered,
+        Ok(Err(e)) => Err(anyhow::anyhow!("render task failed: {e}")),
+        Err(_) => {
+            chart_event("render_timeout");
+            Err(anyhow::anyhow!("render timed out after {RENDER_TIMEOUT:?}"))
+        }
+    }
 }
 
 pub(crate) fn chart_event(event: &str) {
@@ -517,8 +539,8 @@ fn render_busy() -> Option<Vec<u8>> {
     None
 }
 
-fn render_send_png(p: &ChartPayload) -> Option<Vec<u8>> {
-    match render::render_png(p) {
+async fn render_send_png(p: &ChartPayload, permit: SemaphorePermit<'static>) -> Option<Vec<u8>> {
+    match render_png_bounded(p.clone(), permit).await {
         Ok(png) => {
             config::metrics::ALERT_CHART_EVENTS_TOTAL
                 .with_label_values(&["rendered_send"])
@@ -849,11 +871,31 @@ fn merge_current(
             );
         }
     }
+    drop_disproved_absence(&mut by_bucket);
     by_bucket
         .into_values()
         .map(|s| s.point)
         .filter(|p| p.ts_us >= start_us && p.ts_us < end_us)
         .collect()
+}
+
+/// An absence and a scored point of one bucket contradict; the later judgment wins.
+/// A partial drop sits beside the scored point on purpose, so it is not compared.
+fn drop_disproved_absence(by_bucket: &mut BTreeMap<(i64, u8), StoredPoint>) {
+    let absent: Vec<i64> = by_bucket
+        .keys()
+        .filter(|(_, kind)| *kind == 1)
+        .map(|(ts, _)| *ts)
+        .collect();
+    for ts in absent {
+        let judged = |kind: u8| by_bucket.get(&(ts, kind)).and_then(|s| s.judged_end_us);
+        if let (Some(absence), Some(scored)) = (judged(1), judged(0))
+            && absence != scored
+        {
+            let older = if absence < scored { 1 } else { 0 };
+            by_bucket.remove(&(ts, older));
+        }
+    }
 }
 
 /// How far a point sits outside its band, in band widths; events rank above every value.
@@ -1132,6 +1174,92 @@ mod tests {
     }
 
     #[test]
+    fn the_later_of_an_absence_and_a_scored_point_wins_its_bucket() {
+        let absence = AnomalySeriesPoint {
+            is_absence: true,
+            ..pt(0, 0.0)
+        };
+        let drop = AnomalySeriesPoint {
+            is_partial_drop: true,
+            ..pt(0, 20.0)
+        };
+        let at = |point: AnomalySeriesPoint, judged: i64| StoredPoint {
+            point,
+            judged_end_us: Some(judged),
+        };
+        let end = T0 + 10 * B;
+        let stale = merge_current(
+            vec![at(pt(0, 100.0), T0 + 9 * B)],
+            std::slice::from_ref(&absence),
+            T0 + 5 * B,
+            T0,
+            end,
+        );
+        assert_eq!(stale.len(), 1, "{stale:?}");
+        assert!(!stale[0].is_absence);
+        let returned = merge_current(
+            vec![at(absence.clone(), T0 + 5 * B)],
+            &[pt(0, 100.0)],
+            T0 + 9 * B,
+            T0,
+            end,
+        );
+        assert_eq!(returned.len(), 1, "{returned:?}");
+        assert!(!returned[0].is_absence);
+        let gone = merge_current(
+            vec![at(pt(0, 100.0), T0 + 5 * B)],
+            std::slice::from_ref(&absence),
+            T0 + 9 * B,
+            T0,
+            end,
+        );
+        assert_eq!(gone.len(), 1, "{gone:?}");
+        assert!(gone[0].is_absence);
+        let legacy = StoredPoint {
+            point: pt(0, 100.0),
+            judged_end_us: None,
+        };
+        assert_eq!(
+            merge_current(
+                vec![legacy],
+                std::slice::from_ref(&absence),
+                T0 + 5 * B,
+                T0,
+                end
+            )
+            .len(),
+            2
+        );
+        let history = vec![
+            at(pt(0, 100.0), T0 + 5 * B),
+            at(absence.clone(), T0 + 9 * B),
+        ];
+        let only_history = merge_current(history, &[], T0 + 9 * B, T0, end);
+        assert_eq!(only_history.len(), 1, "{only_history:?}");
+        assert!(only_history[0].is_absence);
+        let tie = merge_current(
+            vec![at(pt(0, 100.0), T0 + 5 * B)],
+            std::slice::from_ref(&absence),
+            T0 + 5 * B,
+            T0,
+            end,
+        );
+        assert_eq!(tie.len(), 2, "equal judged ends keep both");
+        let beside = merge_current(
+            vec![at(pt(0, 100.0), T0 + 9 * B)],
+            std::slice::from_ref(&drop),
+            T0 + 5 * B,
+            T0,
+            end,
+        );
+        assert_eq!(
+            beside.len(),
+            2,
+            "a partial drop stays beside its scored point"
+        );
+    }
+
+    #[test]
     fn lookback_is_twenty_buckets_between_six_and_twenty_four_hours() {
         assert_eq!(anomaly_lookback_secs(3600), 20 * 3600);
         assert_eq!(anomaly_lookback_secs(60), MIN_LOOKBACK_SECS);
@@ -1222,7 +1350,7 @@ mod tests {
             .await
             .unwrap();
         let started = Instant::now();
-        assert!(try_render_png(&p).is_none());
+        assert!(try_render_png(&p).await.is_none());
         // It never waits: a wait would last the whole ANOMALY_RENDER_WAIT.
         assert!(started.elapsed() < ANOMALY_RENDER_WAIT);
         let release = tokio::spawn(async move {

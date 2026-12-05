@@ -79,7 +79,9 @@ const describe = (node: FilterCondition | FilterRawNode) => {
   if (node.kind === "raw") return node.label;
   const field = node.field ? (bar?.fieldLabel(node.field) ?? node.field) : t("filterBar.textField");
   const operator = bar?.operatorName(node.operator) ?? node.operator;
-  return [field, operator, conditionValueLabel(node)].filter(Boolean).join(" ");
+  return [field, operator, conditionValueLabel(node, t("filterBar.emptyValue"))]
+    .filter(Boolean)
+    .join(" ");
 };
 const summaryOf = (group: FilterGroup) =>
   raw(
@@ -137,7 +139,7 @@ const hasIssue = (group: FilterGroup) =>
             :data-test="`${dataTest}-connector-${pathOf(index)}`"
             @click.stop="emit('toggle-connector', item.id)"
           />
-          <span v-else class="text-text-secondary text-xs">{{ raw("AND") }}</span>
+          <span v-else class="text-text-secondary text-xs">{{ raw(item.connector) }}</span>
         </div>
         <span v-if="item.kind === 'group' && canAdd && !isFolded(item.id)" class="inline-flex">
           <OButton

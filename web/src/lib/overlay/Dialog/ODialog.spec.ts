@@ -382,6 +382,14 @@ describe("ODialog", () => {
       );
       wrapper.unmount();
     });
+
+    it("focuses the panel when there is no field and no footer button, so Escape is the dialog's", async () => {
+      const wrapper = await openConfirm({ primaryButtonLabel: "", secondaryButtonLabel: "" });
+      await vi.waitFor(() =>
+        expect(document.activeElement?.hasAttribute("data-o2-dialog")).toBe(true),
+      );
+      wrapper.unmount();
+    });
   });
   describe("focus repair on body swaps", () => {
     const editing = ref(false);
@@ -487,15 +495,18 @@ describe("ODialog", () => {
       expect(panelOf(wrapper).style.top).toBe(centredTop(300));
     });
 
-    it("centres again after it is closed and reopened", async () => {
+    it.each([
+      ["it is closed and reopened", [{ open: false }, { open: true }]],
+      ["a multi-step form moves to its next step", [{ step: 2 }]],
+    ])("centres again after %s", async (_, changes) => {
       const wrapper = await openDialog();
       await wrapper.find('[data-testid="body"]').trigger("pointerdown");
       expect(panelOf(wrapper).style.top).toBe(centredTop(300));
 
-      await wrapper.setProps({ open: false });
-      await flushPromises();
-      await wrapper.setProps({ open: true });
-      await flushPromises();
+      for (const change of changes) {
+        await wrapper.setProps(change);
+        await flushPromises();
+      }
       expect(panelOf(wrapper).style.top).toBe("");
     });
 

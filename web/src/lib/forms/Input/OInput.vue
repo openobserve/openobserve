@@ -7,6 +7,7 @@ import { splitControlAttrs, warnIfUnlabelled } from "@/lib/forms/controlAttrs";
 import { useI18nTyped } from "@/types/i18n";
 import { useLockedDisabled } from "@/composables/useFeatureLock";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, useId, watch } from "vue";
+import type { Directive } from "vue";
 
 const { t } = useI18nTyped();
 
@@ -31,13 +32,23 @@ const inputTabindex = computed(() => $attrs["tabindex"] as number | string | und
 const split = computed(() => splitControlAttrs($attrs, { forwardRole: true }));
 const wrapperAttrs = computed(() => split.value.wrapperAttrs);
 const controlAttrs = computed(() => split.value.controlAttrs);
-onMounted(() =>
+// A placeholder vanishes once the user types, so an otherwise unlabelled field keeps it as its name.
+const externallyLabelled = ref(false);
+const fallbackName = computed(() =>
+  props.label || externallyLabelled.value || $attrs["aria-label"] || $attrs["aria-labelledby"]
+    ? undefined
+    : props.placeholder || undefined,
+);
+onMounted(() => {
+  externallyLabelled.value = Array.from(document.getElementsByTagName("label")).some(
+    (label) => label.htmlFor === inputId.value,
+  );
   warnIfUnlabelled(
     "OInput",
     Boolean(props.label || props.placeholder || $attrs["aria-label"] || $attrs["aria-labelledby"]),
     inputId.value,
-  ),
-);
+  );
+});
 
 const props = withDefaults(defineProps<InputProps>(), {
   type: "text",
@@ -98,6 +109,11 @@ const describedBy = computed(() => {
 });
 
 const isTextarea = computed(() => props.type === "textarea");
+
+// Vue mirrors even .prop value bindings into attributes; passwords need property-only writes.
+const vPasswordValue: Directive<HTMLInputElement, string | undefined> = (el, { value }) => {
+  if (value !== undefined && el.value !== value) el.value = value;
+};
 
 // ── Password reveal ────────────────────────────────────────────────────────
 // The toggle swaps the RENDERED type only; `type` itself is untouched, so a
@@ -354,7 +370,9 @@ const wrapperClasses = computed(() => [
         :maxlength="maxlength"
         :rows="autogrow ? 1 : rows"
         :autocomplete="autocomplete"
+        :spellcheck="spellcheck"
         :tabindex="inputTabindex"
+        :aria-label="fallbackName"
         v-bind="controlAttrs"
         :aria-describedby="describedBy"
         :style="autogrow ? { overflow: 'hidden' } : undefined"
@@ -382,10 +400,10 @@ const wrapperClasses = computed(() => [
       <!-- Text/number/etc input -->
       <input
         v-else
+        v-password-value="type === 'password' ? String(modelValue ?? '') : undefined"
         :id="inputId"
         ref="inputRef"
         :data-test="parentDataTest ? `${parentDataTest}-field` : undefined"
-        :value="String(modelValue ?? '')"
         :type="effectiveType"
         :name="name"
         :placeholder="placeholder"
@@ -398,10 +416,10 @@ const wrapperClasses = computed(() => [
         :max="max"
         :step="step"
         :autocomplete="autocomplete"
+        :spellcheck="spellcheck"
         :tabindex="inputTabindex"
         :aria-invalid="hasError || undefined"
-        v-bind="controlAttrs"
-        :aria-describedby="describedBy"
+        :aria-label="fallbackName"
         :class="[
           'min-w-0 flex-1 rounded-[inherit] bg-transparent outline-none',
           'text-input-text placeholder:text-input-placeholder',
@@ -416,6 +434,12 @@ const wrapperClasses = computed(() => [
             ? 'pe-2'
             : 'pe-3',
         ]"
+        v-bind="{
+          ...(type === 'password' ? {} : { value: String(modelValue ?? '') }),
+          ...controlAttrs,
+          'aria-describedby': describedBy,
+          ...inputAttrs,
+        }"
         @input="handleInput"
         @blur="handleBlur"
         @focus="emit('focus', $event)"

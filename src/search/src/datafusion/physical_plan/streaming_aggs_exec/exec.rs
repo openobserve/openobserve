@@ -16,13 +16,16 @@
 use std::{fmt::Debug, sync::Arc};
 
 use datafusion::{
-    common::{Result, tree_node::TreeNodeRecursion},
+    common::{
+        Result,
+        tree_node::{TreeNode, TreeNodeRecursion},
+    },
     error::DataFusionError,
     execution::{SendableRecordBatchStream, TaskContext},
     physical_expr::PhysicalExpr,
     physical_plan::{
-        DisplayAs, DisplayFormatType, ExecutionPlan, ExecutionPlanProperties, Partitioning,
-        PlanProperties,
+        DisplayAs, DisplayFormatType, EmptyRecordBatchStream, ExecutionPlan,
+        ExecutionPlanProperties, Partitioning, PlanProperties,
         aggregates::AggregateExec,
         execution_plan::{Boundedness, EmissionType},
     },
@@ -33,6 +36,7 @@ use super::{
     merge::cache_buf::{CacheBuf, CacheStream},
     stream::{cached_file_stream::CachedFileStream, monitor_stream::MonitorStream},
 };
+use crate::datafusion::distributed::remote_scan::remote_scan_exec::RemoteScanExec;
 
 #[derive(Debug)]
 pub struct StreamingAggsExec {
@@ -49,6 +53,7 @@ pub struct StreamingAggsExec {
     aggregate_plan: Arc<AggregateExec>,
     cache_buf: Arc<Mutex<CacheBuf>>,
     overwrite_cache: bool,
+    slice_only: bool,
 }
 
 impl StreamingAggsExec {
@@ -64,10 +69,12 @@ impl StreamingAggsExec {
         is_complete_cache_hit: bool,
         aggregate_plan: Arc<AggregateExec>,
         overwrite_cache: bool,
+        slice_only: bool,
     ) -> Self {
         let cached_partition_num = if cached_files.is_empty() { 0 } else { 1 };
         let total_partition_num = if is_complete_cache_hit {
-            cached_partition_num
+            // A hit with no file still exposes one empty partition, so the plan above stays valid.
+            1
         } else {
             // Partial or no cache: cached partitions + input partitions
             let input_partitions = input.output_partitioning().partition_count();
@@ -99,6 +106,7 @@ impl StreamingAggsExec {
                 cached_buf,
             })),
             overwrite_cache,
+            slice_only,
         }
     }
 
@@ -132,6 +140,10 @@ impl StreamingAggsExec {
 
     pub fn overwrite_cache(&self) -> bool {
         self.overwrite_cache
+    }
+
+    pub fn slice_only(&self) -> bool {
+        self.slice_only
     }
 
     pub(crate) fn output_partitioning_helper(n_partitions: usize) -> Partitioning {
@@ -171,8 +183,9 @@ impl DisplayAs for StreamingAggsExec {
                 };
                 write!(
                     f,
-                    "StreamingAggsExec: streaming_id={}, cache_strategy={strategy}, cached_partitions={}, total_partitions={}",
+                    "StreamingAggsExec: streaming_id={}, cache_strategy={strategy}, slice_only={}, cached_partitions={}, total_partitions={}",
                     self.id,
+                    self.slice_only,
                     self.cached_partition_num,
                     self.properties().output_partitioning().partition_count()
                 )
@@ -185,6 +198,7 @@ impl DisplayAs for StreamingAggsExec {
                 };
                 _ = writeln!(f, "streaming_id={}", self.id);
                 _ = writeln!(f, "cache_strategy={strategy}",);
+                _ = writeln!(f, "slice_only={}", self.slice_only);
                 _ = writeln!(f, "cached_partitions={}", self.cached_partition_num);
                 _ = writeln!(
                     f,
@@ -232,6 +246,7 @@ impl ExecutionPlan for StreamingAggsExec {
             self.is_complete_cache_hit,
             self.aggregate_plan.clone(),
             self.overwrite_cache,
+            self.slice_only,
         )))
     }
 
@@ -263,6 +278,8 @@ impl ExecutionPlan for StreamingAggsExec {
                     self.cached_files.clone(),
                     self.input.schema(),
                 )));
+            } else if partition == 0 && self.cached_files.is_empty() {
+                return Ok(Box::pin(EmptyRecordBatchStream::new(self.input.schema())));
             } else {
                 // This should never happen with complete cache hit
                 return Err(DataFusionError::Internal(format!(
@@ -301,15 +318,28 @@ impl ExecutionPlan for StreamingAggsExec {
             self.id.clone(),
             self.start_time,
             self.end_time,
-            self.input.schema(),
             self.cache_buf.clone(),
             self.input
                 .execute(partition - self.cached_partition_num, context)?,
             self.overwrite_cache,
+            collect_remote_partial_errs(&self.input)?,
         )))
     }
 
     fn benefits_from_input_partitioning(&self) -> Vec<bool> {
         vec![false; self.children().len()]
     }
+}
+
+fn collect_remote_partial_errs(plan: &Arc<dyn ExecutionPlan>) -> Result<Vec<Arc<Mutex<String>>>> {
+    let mut errs = Vec::new();
+    plan.apply(|node| {
+        let Some(remote) = node.downcast_ref::<RemoteScanExec>() else {
+            return Ok(TreeNodeRecursion::Continue);
+        };
+        errs.push(remote.state.partial_err.clone());
+        // The subtree below runs on the remote nodes; its errors surface through this handle.
+        Ok(TreeNodeRecursion::Jump)
+    })?;
+    Ok(errs)
 }

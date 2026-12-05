@@ -17,10 +17,7 @@ use std::sync::Arc;
 
 use ::datafusion::{physical_plan::ExecutionPlan, prelude::SessionContext};
 use arrow_schema::Schema;
-use config::{
-    get_config,
-    meta::{inverted_index::IndexOptimizeMode, stream::StreamType},
-};
+use config::meta::{inverted_index::IndexOptimizeMode, stream::StreamType};
 use datafusion::physical_optimizer::PhysicalOptimizerRule;
 use hashbrown::HashSet;
 use infra::errors::Error;
@@ -42,13 +39,6 @@ pub(super) struct IndexPlan {
 }
 
 impl IndexPlan {
-    pub(super) fn use_inverted_index(&self) -> bool {
-        self.condition.as_ref().is_some_and(|condition| {
-            get_config().search.inverted_index_enabled
-                && (!condition.is_condition_all() || self.mode.is_some())
-        })
-    }
-
     pub(super) fn use_metadata_count(&self) -> bool {
         matches!(self.mode, Some(IndexOptimizeMode::SimpleCount))
             && self
@@ -64,6 +54,14 @@ impl IndexPlan {
     /// Mode handed to the storage scan; aggregate modes are answered before the scan.
     pub(super) fn scan_mode(&self) -> Option<IndexOptimizeMode> {
         self.mode.clone().filter(|mode| !mode.is_aggregate())
+    }
+
+    /// Condition handed to the storage and WAL scans; `None` means they skip the index,
+    /// as for a query without filters.
+    pub(super) fn scan_condition(&self) -> Option<IndexCondition> {
+        self.condition
+            .clone()
+            .filter(|condition| !condition.is_condition_all())
     }
 }
 
@@ -89,6 +87,7 @@ pub(super) fn apply_index_rules(
     let mut index_rule = IndexRule::new(
         index_fields.clone(),
         settings.fts_fields_indexed_since(time_range.0),
+        settings.fts_fields.clone(),
         index_condition_ref.clone(),
     );
     if settings.fts_index_disabled {
@@ -180,6 +179,7 @@ mod tests {
     use config::{meta::stream::StreamSettings, utils::time::BASE_TIME};
     use datafusion::{
         execution::{SessionStateBuilder, runtime_env::RuntimeEnvBuilder},
+        physical_plan::displayable,
         prelude::SessionConfig,
     };
 
@@ -249,6 +249,7 @@ mod tests {
                     "kubernetes_namespace_name".to_string(),
                     "ziox".to_string(),
                 )],
+                ..Default::default()
             })
         );
         assert!(matches!(
@@ -330,9 +331,7 @@ mod tests {
     }
 
     fn plan_text(plan: &Arc<dyn ExecutionPlan>) -> String {
-        datafusion::physical_plan::displayable(plan.as_ref())
-            .indent(false)
-            .to_string()
+        displayable(plan.as_ref()).indent(false).to_string()
     }
 
     #[tokio::test]
@@ -349,9 +348,10 @@ mod tests {
                     field: "message".to_string(),
                     value: "timeout".to_string(),
                 }],
+                fts_fields: vec!["message".to_string()],
             })
         );
-        assert!(index.use_inverted_index());
+        assert!(index.scan_condition().is_some());
         assert_eq!(index.mode, None);
         assert!(plan_text(&plan).contains("LIKE %timeout%"));
     }
@@ -408,6 +408,8 @@ mod tests {
             index.condition,
             Some(IndexCondition {
                 conditions: vec![Condition::Equal("service".to_string(), "auth".to_string(),)],
+                // filter back evaluates match_all over every FTS field, even one added late
+                fts_fields: vec!["message".to_string()],
             })
         );
         assert!(plan_text(&plan).contains("LIKE %timeout%"));
@@ -417,14 +419,29 @@ mod tests {
     async fn test_apply_index_rules_skips_index_when_disabled() {
         let sql = "SELECT count(*) FROM default WHERE service = 'auth'";
         let (_plan, index) = plan_with_index(sql, true).await;
-        assert!(index.use_inverted_index());
+        assert!(index.scan_condition().is_some());
         assert_eq!(index.mode, Some(IndexOptimizeMode::SimpleCount));
 
         let (plan, index) = plan_with_index(sql, false).await;
         assert_eq!(index.condition, None);
         assert_eq!(index.mode, None);
-        assert!(!index.use_inverted_index());
         assert!(plan_text(&plan).contains("service@"));
+    }
+
+    #[tokio::test]
+    async fn test_scan_condition_drops_condition_all() {
+        let (_plan, index) = plan_with_index("SELECT count(*) FROM default", true).await;
+        assert!(
+            index
+                .condition
+                .as_ref()
+                .is_some_and(IndexCondition::is_condition_all)
+        );
+        assert_eq!(index.scan_condition(), None);
+
+        let (_plan, index) =
+            plan_with_index("SELECT * FROM default WHERE service = 'auth'", true).await;
+        assert_eq!(index.scan_condition(), index.condition);
     }
 
     #[test]
@@ -502,7 +519,7 @@ mod tests {
     #[test]
     fn test_use_metadata_count_only_for_unfiltered_simple_count() {
         let condition = |condition: Condition| {
-            let mut index_condition = IndexCondition::new();
+            let mut index_condition = IndexCondition::new(Vec::new());
             index_condition.add_condition(condition);
             Some(index_condition)
         };

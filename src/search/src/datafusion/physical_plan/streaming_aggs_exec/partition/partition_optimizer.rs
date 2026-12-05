@@ -53,6 +53,29 @@ impl StreamingAggsPartitionStrategy {
         }
     }
 
+    /// Heap bytes held by the strategy, excluding the enum itself.
+    pub fn heap_size(&self) -> usize {
+        match self {
+            StreamingAggsPartitionStrategy::FullyCached { cache_files } => {
+                cache_entries_heap_size(cache_files)
+            }
+            StreamingAggsPartitionStrategy::Hybrid {
+                cached_partitions,
+                uncached_partitions,
+            } => {
+                cached_partitions.capacity() * size_of::<CachedPartition>()
+                    + cached_partitions
+                        .iter()
+                        .map(|p| cache_entries_heap_size(&p.cache_files))
+                        .sum::<usize>()
+                    + uncached_partitions.capacity() * size_of::<UncachedPartition>()
+            }
+            StreamingAggsPartitionStrategy::NoCacheAvailable { partitions } => {
+                partitions.capacity() * size_of::<UncachedPartition>()
+            }
+        }
+    }
+
     /// Returns the number of partitions that need to be executed
     pub fn execution_partition_count(&self) -> usize {
         match self {
@@ -318,12 +341,12 @@ fn generate_uncached_partitions_from_range(
 /// # Arguments
 /// * `timestamp` - Timestamp in microseconds (assumed to be within reasonable bounds: year
 ///   1970-2200)
-/// * `interval_micros` - Interval duration in microseconds (max: 1 day = 86,400,000,000)
+/// * `interval_micros` - Interval duration in microseconds (max: 2 days = 172,800,000,000)
 /// * `round_up` - If true, rounds up to next boundary; if false, rounds down
 ///
 /// # Safety
 /// This function uses unchecked arithmetic. Integer overflow is not possible with realistic
-/// timestamp values (years 1970-2200) and supported intervals (5min to 1day). The maximum
+/// timestamp values (years 1970-2200) and supported intervals (5min to 2 days). The maximum
 /// result is bounded by `timestamp + interval_micros`, which is well within i64::MAX for
 /// any reasonable query timestamp.
 fn align_time_to_interval(timestamp: i64, interval_micros: i64, round_up: bool) -> i64 {
@@ -335,6 +358,14 @@ fn align_time_to_interval(timestamp: i64, interval_micros: i64, round_up: bool) 
     } else {
         timestamp - remainder
     }
+}
+
+fn cache_entries_heap_size(entries: &Vec<CacheEntry>) -> usize {
+    entries.capacity() * size_of::<CacheEntry>()
+        + entries
+            .iter()
+            .map(|e| e.file_path.capacity())
+            .sum::<usize>()
 }
 
 #[cfg(test)]
@@ -438,6 +469,27 @@ mod tests {
             assert_eq!(partition.start_time, five_min_micros * i as i64);
             assert_eq!(partition.end_time, five_min_micros * (i as i64 + 1));
         }
+    }
+
+    #[test]
+    fn test_generate_uncached_partitions_two_day_interval() {
+        let two_days = Interval::TwoDays.get_interval_microseconds();
+        let start = 1_700_000_123_000_000;
+        let end = start + 100 * 86_400_000_000;
+        let partitions = generate_uncached_partitions_from_range(start, end, Interval::TwoDays);
+
+        assert_eq!(partitions.first().unwrap().start_time, start);
+        assert_eq!(partitions.last().unwrap().end_time, end);
+        for pair in partitions.windows(2) {
+            assert_eq!(pair[0].end_time, pair[1].start_time);
+        }
+        let inner = &partitions[1..partitions.len() - 1];
+        assert_eq!(inner.len(), 49);
+        for p in inner {
+            assert_eq!(p.start_time % two_days, 0);
+            assert_eq!(p.end_time - p.start_time, two_days);
+        }
+        assert!(partitions[0].end_time - partitions[0].start_time < two_days);
     }
 
     #[test]
