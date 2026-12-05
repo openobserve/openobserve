@@ -16,12 +16,29 @@
 //! MCP OAuth events that no audited HTTP call carries: an info line always, and an audit record
 //! while audit is on. Admin APIs and `/mcp` tool calls name theirs through the audit middleware.
 
-/// `event org={org} user={user_id} {detail}`, the line `/oauth/*` has always logged.
-pub async fn record(event: &str, org: &str, user_id: &str, detail: &str) {
+use std::net::IpAddr;
+
+/// The records written, so a test can read them without an audit store.
+#[cfg(test)]
+pub(crate) static RECORDED: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+
+/// The call an event happened on and the status that answers it.
+#[derive(Clone, Copy, Debug)]
+pub struct Call<'a> {
+    pub path: &'a str,
+    pub code: u16,
+    pub ip: Option<IpAddr>,
+    pub user_agent: Option<&'a str>,
+}
+
+/// `event org={org} user={user_id} {detail}`, with the answer's status in the log.
+pub async fn record(call: Call<'_>, event: &str, org: &str, user_id: &str, detail: &str) {
     let line = line(event, org, user_id, detail);
-    log::info!("[MCP_OAUTH] {line}");
+    log::info!("[MCP_OAUTH] {line} status={}", call.code);
+    #[cfg(test)]
+    RECORDED.lock().push(format!("{line} {call:?}"));
     #[cfg(feature = "enterprise")]
-    write(org, user_id, line).await;
+    write(call, org, user_id, line).await;
 }
 
 /// The info line alone, for an event whose audit record the middleware already writes.
@@ -36,6 +53,11 @@ pub fn grant_revoked(user_id: &str, grant_id: &str, reason: &str) -> String {
 
 pub fn grant_narrowed(user_id: &str, grant_id: &str, reason: &str) -> String {
     format!("mcp_grant_narrowed user={user_id} grant={grant_id} access=read reason={reason}")
+}
+
+/// An admin's read-only limit on every app of one person, set or lifted.
+pub fn person_limited(user_id: &str, on: bool) -> String {
+    format!("mcp_person_read_only user={user_id} on={on}")
 }
 
 pub fn grants_revoked_all(user_id: Option<&str>) -> String {
@@ -67,7 +89,7 @@ fn line(event: &str, org: &str, user_id: &str, detail: &str) -> String {
 }
 
 #[cfg(feature = "enterprise")]
-async fn write(org: &str, user_id: &str, line: String) {
+async fn write(call: Call<'_>, org: &str, user_id: &str, line: String) {
     use o2_enterprise::enterprise::common::{
         auditor::{AuditMessage, Protocol, ResponseMeta},
         config::get_config,
@@ -82,18 +104,18 @@ async fn write(org: &str, user_id: &str, line: String) {
         _ => user_id.to_string(),
     };
     audit::audit(AuditMessage {
-        login_ip: None,
-        user_agent: None,
+        login_ip: call.ip.map(|ip| ip.to_string()),
+        user_agent: call.user_agent.map(str::to_string),
         user_email,
         org_id: org.to_string(),
         _timestamp: config::utils::time::now_micros(),
         protocol: Protocol::Http,
         response_meta: ResponseMeta {
             http_method: "POST".to_string(),
-            http_path: "/oauth".to_string(),
+            http_path: call.path.to_string(),
             http_body: String::new(),
             http_query_params: String::new(),
-            http_response_code: 200,
+            http_response_code: call.code,
             error_msg: None,
             trace_id: None,
         },

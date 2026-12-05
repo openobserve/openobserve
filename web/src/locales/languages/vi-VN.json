@@ -39769,6 +39769,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "tổ chức này",
     "app": {
       "unverifiedLocal": "Ứng dụng chưa xác minh trên máy tính này",
       "unverified": "Ứng dụng chưa xác minh",
@@ -39785,11 +39786,13 @@
       "accessRoleLabel": "Những gì vai trò của bạn cho phép",
       "accessRoleHint": "Ứng dụng cũng có thể thực hiện các thay đổi mà vai trò của bạn cho phép trong {org}",
       "accessRoleReadOnly": "Chỉ đọc (vai trò của bạn)",
+      "accessAdminReadOnly": "Quản trị viên đã giới hạn các ứng dụng của bạn ở chế độ chỉ đọc trong tổ chức này.",
       "lastsLabel": "Thời hạn",
-      "lasts": "Cho đến khi bạn thu hồi, hoặc 90 ngày không sử dụng",
+      "lasts": "Cho đến khi bạn thu hồi, hoặc 90 ngày không sử dụng (tối đa 180 ngày)",
       "returnsToLabel": "Trả về",
       "redirectLoopback": "Gửi kết quả đến một ứng dụng trên máy tính này. Không bao giờ dán địa chỉ mà ứng dụng mở vào cuộc trò chuyện, email hoặc trang web.",
-      "redirectHosted": "Thao tác này kết nối tổ chức của bạn với tài khoản {client} đã bắt đầu yêu cầu này. Chỉ tiếp tục nếu bạn đã bắt đầu yêu cầu tại đây.",
+      "hostedWarning": "Thao tác này kết nối tổ chức của bạn với tài khoản trên {domain} đã khởi tạo yêu cầu này. Chỉ tiếp tục nếu bạn đã khởi tạo yêu cầu tại đây.",
+      "hostedWarningOtherHost": "Thao tác này kết nối tổ chức của bạn với tài khoản trên {domain} đã khởi tạo yêu cầu này và gửi kết quả đến {host}. Chỉ tiếp tục nếu bạn đã khởi tạo yêu cầu tại đây.",
       "sharedGrant": "Đăng nhập lại trên một thiết bị khác sẽ thêm thiết bị đó vào kết nối này.",
       "remoteMachine": "Máy khác",
       "remoteMachineHint": "Hoàn tất đăng nhập trên một máy tính khác.",
@@ -39833,7 +39836,8 @@
     },
     "access": {
       "read": "Chỉ đọc",
-      "role": "Vai trò của bạn"
+      "role": "Vai trò của bạn",
+      "setByAdmin": "Do quản trị viên thiết lập"
     },
     "makeReadOnly": "Chuyển sang chỉ đọc",
     "makeReadOnlyFailed": "Không thể chuyển kết nối của {app} sang chỉ đọc. Hãy thử lại.",
@@ -39855,7 +39859,7 @@
     "revokeAll": "Thu hồi tất cả kết nối",
     "revokeAllOk": "Thu hồi tất cả",
     "revokeAllConfirm": "Thu hồi mọi kết nối MCP trong {org}? Mọi người sẽ cần kết nối lại ứng dụng để tiếp tục sử dụng. Thay đổi này áp dụng ở mọi khu vực.",
-    "revokeAllHint": "Chấm dứt mọi kết nối MCP trong {org}, ở mọi khu vực.",
+    "revokeAllHint": "Ngắt kết nối mọi ứng dụng trong {org}, ở mọi khu vực. Token truy cập và phiên đăng nhập của chính người dùng vẫn tiếp tục hoạt động.",
     "revokeAllFailed": "Không thể thu hồi các kết nối. Hãy thử lại.",
     "myApps": {
       "menuItem": "Ứng dụng đã kết nối",
@@ -39881,9 +39885,16 @@
       "showMore": "Hiển thị thêm {count}",
       "rowRevokePerson": "Thu hồi tất cả kết nối của {person}",
       "confirmOneTitle": "Thu hồi kết nối",
-      "confirmOne": "Thu hồi kết nối {app} của {person}?",
+      "confirmOne": "Thu hồi kết nối của {app} cho {person}? Họ có thể kết nối lại ứng dụng.",
       "confirmPerson": "Thu hồi mọi kết nối MCP mà {person} đã tạo trong {org}? Thay đổi này áp dụng ở mọi khu vực.",
       "revokePersonFailed": "Không thể thu hồi các kết nối của {person}. Hãy thử lại.",
+      "rowMakeReadOnly": "Đặt tất cả ứng dụng của {person} thành chỉ đọc",
+      "rowAllowFull": "Cho phép truy cập đầy đủ cho các ứng dụng của {person}",
+      "allowFull": "Cho phép truy cập đầy đủ",
+      "confirmAllowFull": "This covers every app {person} has connected to {org}. Each app gets back the access they approved for it.",
+      "allowFullFailed": "Không thể cho phép truy cập đầy đủ cho các ứng dụng của {person}. Hãy thử lại.",
+      "confirmReadOnly": "Điều này áp dụng cho mọi ứng dụng mà {person} đã kết nối với {org} hoặc kết nối sau này. Không ứng dụng nào có thể thực hiện thay đổi cho đến khi quản trị viên cho phép truy cập đầy đủ.",
+      "makeReadOnlyFailed": "Không thể đặt các ứng dụng của {person} thành chỉ đọc. Hãy thử lại.",
       "showingFirst": "Đang hiển thị {count} kết nối đầu tiên",
       "emptyTitle": "Chưa có ứng dụng nào được kết nối",
       "emptyDetail": "Khi mọi người kết nối ứng dụng MCP với {org}, ứng dụng sẽ xuất hiện ở đây.",
@@ -39892,7 +39903,7 @@
     },
     "policy": {
       "mcpAccess": "Quyền truy cập MCP",
-      "mcpAccessOff": "Tắt: mọi kết nối MCP và token truy cập trong tổ chức này sẽ dừng.",
+      "mcpAccessOff": "Tắt: các ứng dụng đã kết nối và token truy cập sẽ ngừng hoạt động với MCP trong tổ chức này. Phiên đăng nhập của chính người dùng vẫn hoạt động.",
       "mcpAccessIsOff": "MCP đã bị tắt cho tổ chức này.",
       "localApps": "Ứng dụng trên máy tính của người dùng",
       "localAppsOff": "Tắt: các ứng dụng chạy trên máy tính của người dùng, chẳng hạn như coding agent, không thể kết nối.",

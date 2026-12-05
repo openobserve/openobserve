@@ -30,7 +30,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use url::Url;
 
-use super::{names, redirect, redirect::Redirect, registrable_domain};
+use super::{names, redirect, redirect::Redirect, register, registrable_domain};
 
 pub const MAX_BYTES: usize = 16 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -213,7 +213,9 @@ pub(crate) fn parse(
         .and_then(names::check)
         .ok_or(DocumentRefused("name"))?;
     let redirect_uris = redirect::parse_set(&raw.redirect_uris)
-        .filter(|set| (1..=MAX_REDIRECTS).contains(&set.len()))
+        .filter(|set| {
+            (1..=MAX_REDIRECTS).contains(&set.len()) && register::redirects_fit(&raw.redirect_uris)
+        })
         .ok_or(DocumentRefused("redirects"))?;
     Ok(ClientDocument {
         client_id: raw.client_id,
@@ -354,6 +356,10 @@ mod tests {
             ("bad redirect", doc(id, r#""http://localhost.evil.com/cb""#)),
             ("custom scheme", doc(id, r#""claude://cb""#)),
             ("no redirect", doc(id, "")),
+            (
+                "redirect over 2 KiB",
+                doc(id, &format!(r#""http://localhost/{}""#, "a".repeat(2048))),
+            ),
         ] {
             assert!(parse(body.as_bytes(), id, "example.com").is_err(), "{name}");
         }

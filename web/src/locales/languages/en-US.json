@@ -39772,6 +39772,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "this organization",
     "app": {
       "unverifiedLocal": "Unverified app on this computer",
       "unverified": "Unverified app",
@@ -39788,11 +39789,13 @@
       "accessRoleLabel": "What your role allows",
       "accessRoleHint": "It can also make changes your role permits in {org}",
       "accessRoleReadOnly": "Read only (your role)",
+      "accessAdminReadOnly": "An admin limited your apps to read only in this organization.",
       "lastsLabel": "Lasts",
-      "lasts": "Until you revoke it, or 90 days without use",
+      "lasts": "Until you revoke it, or 90 days without use (180 days at most)",
       "returnsToLabel": "Returns to",
       "redirectLoopback": "Sends the result to an app on this computer. Never paste the address it opens into a chat, email or website.",
-      "redirectHosted": "This connects your org to the {client} account that started this request. Continue only if you started it here.",
+      "hostedWarning": "This connects your org to the account on {domain} that started this request. Continue only if you started it here.",
+      "hostedWarningOtherHost": "This connects your org to the account on {domain} that started this request, and sends the result to {host}. Continue only if you started it here.",
       "sharedGrant": "Signing in again on another device adds it to this connection.",
       "remoteMachine": "Another machine",
       "remoteMachineHint": "Finish signing in on a different computer.",
@@ -39836,7 +39839,8 @@
     },
     "access": {
       "read": "Read only",
-      "role": "Your role"
+      "role": "Your role",
+      "setByAdmin": "Set by an admin"
     },
     "makeReadOnly": "Make read-only",
     "makeReadOnlyFailed": "Couldn't make {app}'s connection read-only. Try again.",
@@ -39858,7 +39862,7 @@
     "revokeAll": "Revoke all connections",
     "revokeAllOk": "Revoke all",
     "revokeAllConfirm": "Revoke every MCP connection in {org}? People connect their apps again to keep using them. This applies in every region.",
-    "revokeAllHint": "Ends every MCP connection in {org}, in every region.",
+    "revokeAllHint": "Disconnects every app in {org}, in every region. Access tokens and people's own signed-in sessions keep working.",
     "revokeAllFailed": "Couldn't revoke the connections. Try again.",
     "myApps": {
       "menuItem": "Connected apps",
@@ -39884,9 +39888,16 @@
       "showMore": "Show {count} more",
       "rowRevokePerson": "Revoke all of {person}'s connections",
       "confirmOneTitle": "Revoke connection",
-      "confirmOne": "Revoke {app}'s connection for {person}?",
+      "confirmOne": "Revoke {app}'s connection for {person}? They can connect the app again.",
       "confirmPerson": "Revoke every MCP connection {person} made in {org}? This applies in every region.",
       "revokePersonFailed": "Couldn't revoke {person}'s connections. Try again.",
+      "rowMakeReadOnly": "Make all of {person}'s apps read-only",
+      "rowAllowFull": "Allow full access for {person}'s apps",
+      "allowFull": "Allow full access",
+      "confirmAllowFull": "This covers every app {person} has connected to {org}. Each app gets back the access they approved for it.",
+      "allowFullFailed": "Couldn't allow full access for {person}'s apps. Try again.",
+      "confirmReadOnly": "This covers every app {person} has connected to {org} or connects later. None of them can make changes until an admin allows full access.",
+      "makeReadOnlyFailed": "Couldn't make {person}'s apps read-only. Try again.",
       "showingFirst": "Showing the first {count} connections",
       "emptyTitle": "No connected apps yet",
       "emptyDetail": "When people connect an MCP app to {org}, it shows up here.",
@@ -39895,7 +39906,7 @@
     },
     "policy": {
       "mcpAccess": "MCP access",
-      "mcpAccessOff": "Off: every MCP connection and access token in this organization stops.",
+      "mcpAccessOff": "Off: connected apps and access tokens stop working with MCP in this organization. People's own signed-in sessions keep working.",
       "mcpAccessIsOff": "MCP is turned off for this organization.",
       "localApps": "Apps on people's computers",
       "localAppsOff": "Off: apps running on people's computers, such as coding agents, can't connect.",

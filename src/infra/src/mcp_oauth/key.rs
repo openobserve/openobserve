@@ -62,16 +62,28 @@ impl std::fmt::Debug for RegionKey {
     }
 }
 
+/// The region's stored MCP signing key, `None` when no node ever needed one. The inner error is a
+/// stored key that can't be read, which a retry won't change.
+pub async fn load(region: &str, master_dek: Option<&[u8]>) -> Result<Option<Result<RegionKey>>> {
+    require_segment("region", region)?;
+    let key = format!("{KEY_PREFIX}{region}");
+    // read on the primary, so a lagging replica can't hide the winner's key from a loser
+    match get_db().await.get_with_revision_primary(&key).await? {
+        Some((stored, revision)) => {
+            Ok(Some(read_stored(&key, &stored, revision, master_dek).await))
+        }
+        None => Ok(None),
+    }
+}
+
 /// The region's MCP signing key; the first node to start creates it and every other one reads it.
 /// Without a master key it is stored plain, and sealed in place once one is set.
 pub async fn load_or_create(region: &str, master_dek: Option<&[u8]>) -> Result<RegionKey> {
-    require_segment("region", region)?;
+    if let Some(stored) = load(region, master_dek).await? {
+        return stored;
+    }
     let key = format!("{KEY_PREFIX}{region}");
     let db = get_db().await;
-    // read on the primary, so a lagging replica can't hide the winner's key from a loser
-    if let Some((stored, revision)) = db.get_with_revision_primary(&key).await? {
-        return read_stored(&key, &stored, revision, master_dek).await;
-    }
     let fresh: [u8; KEY_LEN] = random_bytes(KEY_LEN)
         .try_into()
         .map_err(|_| Error::Message("[MCP_OAUTH] random key length".to_string()))?;

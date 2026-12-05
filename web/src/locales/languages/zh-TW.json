@@ -39764,6 +39764,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "此組織",
     "app": {
       "unverifiedLocal": "此電腦上的未驗證應用程式",
       "unverified": "未驗證應用程式",
@@ -39780,11 +39781,13 @@
       "accessRoleLabel": "您的角色允許的權限",
       "accessRoleHint": "它也可以在 {org} 中進行您的角色允許的變更",
       "accessRoleReadOnly": "唯讀（您的角色）",
+      "accessAdminReadOnly": "管理員已將您在此組織中的應用程式限制為唯讀。",
       "lastsLabel": "有效期限",
-      "lasts": "直到您撤銷，或 90 天未使用為止",
+      "lasts": "直到您撤銷，或 90 天未使用（最多 180 天）",
       "returnsToLabel": "返回至",
       "redirectLoopback": "將結果傳送至此電腦上的應用程式。請勿將其開啟的地址貼到聊天、電子郵件或網站中。",
-      "redirectHosted": "這會將您的組織連接到發起此請求的 {client} 帳戶。只有在您於此處發起時才繼續。",
+      "hostedWarning": "這會將您的組織連線到在 {domain} 上發起此請求的帳戶。僅在您於此處發起時才繼續。",
+      "hostedWarningOtherHost": "這會將您的組織連線到在 {domain} 上發起此請求的帳戶，並將結果傳送到 {host}。僅在您於此處發起時才繼續。",
       "sharedGrant": "在其他裝置上再次登入會將其加入此連線。",
       "remoteMachine": "另一台機器",
       "remoteMachineHint": "請在其他電腦上完成登入。",
@@ -39828,7 +39831,8 @@
     },
     "access": {
       "read": "唯讀",
-      "role": "您的角色"
+      "role": "您的角色",
+      "setByAdmin": "由管理員設定"
     },
     "makeReadOnly": "設為唯讀",
     "makeReadOnlyFailed": "無法將 {app} 的連線設為唯讀。請再試一次。",
@@ -39850,7 +39854,7 @@
     "revokeAll": "撤銷所有連線",
     "revokeAllOk": "全部撤銷",
     "revokeAllConfirm": "要撤銷 {org} 中的所有 MCP 連線嗎？使用者需重新連接其應用程式才能繼續使用。此操作適用於所有區域。",
-    "revokeAllHint": "終止 {org} 中的所有 MCP 連線，涵蓋所有區域。",
+    "revokeAllHint": "中斷 {org} 中所有區域的每個應用程式連線。存取權杖與使用者自己的已登入工作階段仍會繼續運作。",
     "revokeAllFailed": "無法撤銷這些連線。請再試一次。",
     "myApps": {
       "menuItem": "已連接的應用程式",
@@ -39876,9 +39880,16 @@
       "showMore": "顯示另外 {count} 個",
       "rowRevokePerson": "撤銷 {person} 的所有連線",
       "confirmOneTitle": "撤銷連線",
-      "confirmOne": "要撤銷 {person} 的 {app} 連線嗎？",
+      "confirmOne": "要為 {person} 撤銷 {app} 的連線嗎？對方可以再次連線該應用程式。",
       "confirmPerson": "要撤銷 {person} 在 {org} 中建立的所有 MCP 連線嗎？此操作適用於所有區域。",
       "revokePersonFailed": "無法撤銷 {person} 的連線。請再試一次。",
+      "rowMakeReadOnly": "將 {person} 的所有應用程式設為唯讀",
+      "rowAllowFull": "允許 {person} 的應用程式擁有完整存取",
+      "allowFull": "允許完整存取",
+      "confirmAllowFull": "這涵蓋 {person} 已連線至 {org} 的每個應用程式。每個應用程式都會恢復先前核准的存取權。",
+      "allowFullFailed": "無法允許 {person} 的應用程式擁有完整存取。請再試一次。",
+      "confirmReadOnly": "這涵蓋 {person} 已連線至 {org} 或之後才連線的每個應用程式。在管理員允許完整存取之前，這些應用程式都無法進行變更。",
+      "makeReadOnlyFailed": "無法將 {person} 的應用程式設為唯讀。請再試一次。",
       "showingFirst": "顯示前 {count} 個連線",
       "emptyTitle": "尚無已連結的應用程式",
       "emptyDetail": "當有人將 MCP 應用程式連線至 {org} 時，就會顯示在這裡。",
@@ -39887,7 +39898,7 @@
     },
     "policy": {
       "mcpAccess": "MCP 存取權",
-      "mcpAccessOff": "關閉：此組織中的所有 MCP 連線與存取權杖都會停止運作。",
+      "mcpAccessOff": "關閉：已連線的應用程式與存取權杖在此組織中將無法搭配 MCP 運作。使用者自己的已登入工作階段仍會繼續運作。",
       "mcpAccessIsOff": "此組織已關閉 MCP。",
       "localApps": "使用者電腦上的應用程式",
       "localAppsOff": "關閉：在使用者電腦上執行的應用程式（例如程式碼代理）無法連線。",

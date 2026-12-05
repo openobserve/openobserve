@@ -39769,6 +39769,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "이 조직",
     "app": {
       "unverifiedLocal": "이 컴퓨터의 미확인 앱",
       "unverified": "미확인 앱",
@@ -39785,11 +39786,13 @@
       "accessRoleLabel": "내 역할이 허용하는 범위",
       "accessRoleHint": "{org}에서 내 역할이 허용하는 변경 작업도 수행할 수 있습니다",
       "accessRoleReadOnly": "읽기 전용(내 역할)",
+      "accessAdminReadOnly": "관리자가 이 조직에서 앱을 읽기 전용으로 제한했습니다.",
       "lastsLabel": "유지 기간",
-      "lasts": "해지할 때까지, 또는 90일 동안 사용하지 않을 때까지",
+      "lasts": "해지할 때까지, 또는 90일 동안 사용하지 않을 때까지(최대 180일)",
       "returnsToLabel": "반환 위치",
       "redirectLoopback": "결과를 이 컴퓨터의 앱으로 전송합니다. 앱이 여는 주소를 채팅, 이메일 또는 웹사이트에 붙여넣지 마세요.",
-      "redirectHosted": "이 작업은 이 요청을 시작한 {client} 계정에 조직을 연결합니다. 여기에서 직접 시작한 경우에만 계속하세요.",
+      "hostedWarning": "이 요청을 시작한 {domain}의 계정에 조직을 연결합니다. 여기에서 직접 시작한 경우에만 계속하세요.",
+      "hostedWarningOtherHost": "이 요청을 시작한 {domain}의 계정에 조직을 연결하고 결과를 {host}로 보냅니다. 여기에서 직접 시작한 경우에만 계속하세요.",
       "sharedGrant": "다른 기기에서 다시 로그인하면 이 연결에 추가됩니다.",
       "remoteMachine": "다른 컴퓨터",
       "remoteMachineHint": "다른 컴퓨터에서 로그인을 완료하세요.",
@@ -39833,7 +39836,8 @@
     },
     "access": {
       "read": "읽기 전용",
-      "role": "내 역할"
+      "role": "내 역할",
+      "setByAdmin": "관리자가 설정함"
     },
     "makeReadOnly": "읽기 전용으로 설정",
     "makeReadOnlyFailed": "{app} 연결을 읽기 전용으로 설정하지 못했습니다. 다시 시도하세요.",
@@ -39855,7 +39859,7 @@
     "revokeAll": "모든 연결 해지",
     "revokeAllOk": "모두 해지",
     "revokeAllConfirm": "{org}의 모든 MCP 연결을 해지할까요? 계속 사용하려면 사용자가 앱을 다시 연결해야 합니다. 모든 지역에 적용됩니다.",
-    "revokeAllHint": "모든 지역에서 {org}의 모든 MCP 연결을 종료합니다.",
+    "revokeAllHint": "모든 리전에서 {org}의 모든 앱 연결을 해제합니다. 액세스 토큰과 사용자 자신의 로그인 세션은 계속 작동합니다.",
     "revokeAllFailed": "연결을 해지하지 못했습니다. 다시 시도하세요.",
     "myApps": {
       "menuItem": "연결된 앱",
@@ -39881,9 +39885,16 @@
       "showMore": "{count}개 더 보기",
       "rowRevokePerson": "{person}님의 모든 연결 해지",
       "confirmOneTitle": "연결 해지",
-      "confirmOne": "{person}님의 {app} 연결을 해지할까요?",
+      "confirmOne": "{person}의 {app} 연결을 해제할까요? 다시 연결할 수 있습니다.",
       "confirmPerson": "{person}님이 {org}에서 만든 모든 MCP 연결을 해지할까요? 모든 지역에 적용됩니다.",
       "revokePersonFailed": "{person}님의 연결을 취소하지 못했습니다. 다시 시도하세요.",
+      "rowMakeReadOnly": "{person}의 모든 앱을 읽기 전용으로 설정",
+      "rowAllowFull": "{person}의 앱에 전체 액세스 허용",
+      "allowFull": "전체 액세스 허용",
+      "confirmAllowFull": "{person}이 {org}에 연결한 모든 앱에 적용됩니다. 각 앱은 승인했던 액세스 권한을 다시 받습니다.",
+      "allowFullFailed": "{person}의 앱에 전체 액세스를 허용하지 못했습니다. 다시 시도하세요.",
+      "confirmReadOnly": "{person}이 {org}에 연결한 모든 앱과 앞으로 연결할 앱에 적용됩니다. 관리자가 전체 액세스를 허용할 때까지 어떤 앱도 변경할 수 없습니다.",
+      "makeReadOnlyFailed": "{person}의 앱을 읽기 전용으로 설정하지 못했습니다. 다시 시도하세요.",
       "showingFirst": "처음 {count}개의 연결을 표시합니다",
       "emptyTitle": "아직 연결된 앱이 없습니다",
       "emptyDetail": "사용자가 MCP 앱을 {org}에 연결하면 여기에 표시됩니다.",
@@ -39892,7 +39903,7 @@
     },
     "policy": {
       "mcpAccess": "MCP 액세스",
-      "mcpAccessOff": "꺼짐: 이 조직의 모든 MCP 연결과 액세스 토큰이 중지됩니다.",
+      "mcpAccessOff": "끔: 이 조직에서 연결된 앱과 액세스 토큰이 MCP와 함께 작동하지 않습니다. 사용자 자신의 로그인 세션은 계속 작동합니다.",
       "mcpAccessIsOff": "이 조직에서는 MCP가 꺼져 있습니다.",
       "localApps": "사용자 컴퓨터의 앱",
       "localAppsOff": "꺼짐: 코딩 에이전트처럼 사용자 컴퓨터에서 실행되는 앱은 연결할 수 없습니다.",

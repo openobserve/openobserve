@@ -20,6 +20,7 @@ import { useInfiniteQuery, useMutation } from "@tanstack/vue-query";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
+import McpOAuthAccessCell from "@/components/mcpOAuth/McpOAuthAccessCell.vue";
 import McpOAuthAppIdentity from "@/components/mcpOAuth/McpOAuthAppIdentity.vue";
 import McpOAuthTypeTag from "@/components/mcpOAuth/McpOAuthTypeTag.vue";
 import McpRegionNote from "@/components/mcpOAuth/McpRegionNote.vue";
@@ -31,6 +32,7 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { useNow } from "@/composables/useNow";
 import {
   myGrantsQuery,
@@ -39,6 +41,7 @@ import {
 } from "@/services/mcp_oauth.queries";
 import { raw, useI18nTyped } from "@/types/i18n";
 import type { McpGrantRow } from "@/types/mcpOAuth";
+import { grantColumns, groupKey, selectedOrgName } from "@/utils/mcpOAuth";
 
 /** A connection to revoke and the org the confirm named, which a later org switch must not change. */
 type Target = { row: McpGrantRow; org: string; orgName: string };
@@ -54,16 +57,10 @@ const store = useStore();
 const route = useRoute();
 const router = useRouter();
 const now = useNow();
+const { isMobile } = useBreakpoint();
 
 const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
-const orgName = computed<string>(
-  () =>
-    store.state.selectedOrganization?.label ||
-    (store.state.organizations ?? []).find(
-      (o: { identifier: string }) => o.identifier === org.value,
-    )?.name ||
-    org.value,
-);
+const orgName = computed<string>(() => selectedOrgName(t, store.state));
 const timezone = computed<string | undefined>(() => store.state.timezone || undefined);
 
 const grants = useInfiniteQuery(() =>
@@ -188,11 +185,17 @@ watch(
 );
 
 const columns = computed<OTableColumnDef<McpGrantRow>[]>(() => [
-  { id: "app", header: t("mcpOAuth.columns.app"), size: 280, meta: { flex: true } },
-  { id: "type", header: t("mcpOAuth.columns.type"), size: 140 },
-  { id: "access", header: t("mcpOAuth.columns.access"), size: 130 },
-  { id: "consented_at", header: t("mcpOAuth.columns.connected"), size: 180 },
-  { id: "last_used_at", header: t("mcpOAuth.columns.lastUsed"), size: 160 },
+  {
+    id: "app",
+    header: t("mcpOAuth.columns.app"),
+    accessorFn: groupKey,
+    sortable: true,
+    resizable: true,
+    size: 280,
+    minSize: 170,
+    meta: { flex: true },
+  },
+  ...grantColumns<McpGrantRow>(t, isMobile.value),
   {
     id: "actions",
     header: t("common.actions"),
@@ -311,6 +314,10 @@ const identity = (row: McpGrantRow) => ({
       :show-global-filter="false"
       :loading="grants.isPending.value"
       :error="grants.isError.value ? t('mcpOAuth.loadFailed') : null"
+      :default-columns="false"
+      :enable-column-resize="true"
+      :persist-columns="true"
+      table-id="mcp-my-connected-apps"
       class="min-h-0 flex-1"
       data-test="connected-apps-table"
     >
@@ -333,9 +340,7 @@ const identity = (row: McpGrantRow) => ({
         />
       </template>
       <template #cell-access="{ row }">
-        <span class="text-text-body text-sm" :data-test="`connected-apps-access-${row.id}`">
-          {{ row.access === "read" ? t("mcpOAuth.access.read") : t("mcpOAuth.access.role") }}
-        </span>
+        <McpOAuthAccessCell :grant="row" :data-test="`connected-apps-access-${row.id}`" />
       </template>
       <template #cell-actions="{ row }">
         <div class="flex items-center justify-end gap-2">

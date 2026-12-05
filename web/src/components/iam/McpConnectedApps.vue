@@ -18,6 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, ref, watch } from "vue";
 import { useInfiniteQuery, useMutation } from "@tanstack/vue-query";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
+import McpOAuthAccessCell from "@/components/mcpOAuth/McpOAuthAccessCell.vue";
 import McpOAuthTypeTag from "@/components/mcpOAuth/McpOAuthTypeTag.vue";
 import McpRegionNote from "@/components/mcpOAuth/McpRegionNote.vue";
 import McpRevokeAll from "./McpRevokeAll.vue";
@@ -34,16 +35,16 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import { useNow } from "@/composables/useNow";
 import {
-  narrowGrantMutation,
   orgGrantsQuery,
   revokeGrantMutation,
   revokeUserGrantsMutation,
+  setGrantAccessMutation,
 } from "@/services/mcp_oauth.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { McpGrantRow } from "@/types/mcpOAuth";
-import { adminRows, groupRowsByApp, type McpAdminRow } from "@/utils/mcpOAuth";
+import { adminRows, grantColumns, groupRowsByApp, type McpAdminRow } from "@/utils/mcpOAuth";
 
-type Confirm = { kind: "one"; row: McpGrantRow } | { kind: "person"; row: McpGrantRow };
+type Confirm = { kind: "one" | "person" | "readOnly" | "allowFull"; row: McpGrantRow };
 
 const props = defineProps<{ org: string; orgName: string; timezone?: string }>();
 
@@ -56,7 +57,7 @@ const grants = useInfiniteQuery(() =>
 );
 const revokeOne = useMutation(() => revokeGrantMutation(props.org));
 const revokePerson = useMutation(() => revokeUserGrantsMutation(props.org));
-const narrow = useMutation(() => narrowGrantMutation(props.org));
+const setAccess = useMutation(() => setGrantAccessMutation(props.org));
 
 const loaded = computed<McpGrantRow[]>(
   () => grants.data.value?.pages.flatMap((page) => page.grants) ?? [],
@@ -79,7 +80,11 @@ const headings = computed(
     ),
 );
 const expanded = ref(new Set<string>());
-const rows = computed<McpAdminRow[]>(() => adminRows(groups.value, expanded.value));
+const sortBy = ref("");
+const sortOrder = ref<"asc" | "desc">("asc");
+const rows = computed<McpAdminRow[]>(() =>
+  adminRows(groups.value, expanded.value, sortBy.value, sortOrder.value),
+);
 
 const status = computed<number | undefined>(
   () => (grants.error.value as { response?: { status?: number } } | null)?.response?.status,
@@ -89,6 +94,7 @@ const forbidden = computed(() => status.value === 403);
 const failure = ref<I18nText | null>(null);
 const confirm = ref<Confirm | null>(null);
 const confirmOpen = ref(false);
+const revoking = computed(() => confirm.value?.kind === "one" || confirm.value?.kind === "person");
 
 const person = (row: McpGrantRow): string => row.name || row.email;
 
@@ -114,27 +120,16 @@ const expand = (group: string): void => {
 const gone = (error: unknown): boolean =>
   (error as { response?: { status?: number } })?.response?.status === 404;
 
-const makeReadOnly = async (row: McpGrantRow): Promise<void> => {
-  failure.value = null;
-  try {
-    await narrow.mutateAsync({ userId: row.user_id, grantId: row.id });
-  } catch (error) {
-    if (gone(error)) {
-      void grants.refetch();
-      return;
-    }
-    failure.value = t("mcpOAuth.makeReadOnlyFailed", { app: row.client_name });
-  }
-};
-
 const runConfirm = async (): Promise<void> => {
   const target = confirm.value;
   if (!target) return;
+  const { user_id: userId, id: grantId } = target.row;
   try {
-    if (target.kind === "one") {
-      await revokeOne.mutateAsync({ userId: target.row.user_id, grantId: target.row.id });
-    } else {
-      await revokePerson.mutateAsync(target.row.user_id);
+    if (target.kind === "one") await revokeOne.mutateAsync({ userId, grantId });
+    else if (target.kind === "person") await revokePerson.mutateAsync(userId);
+    else {
+      const access = target.kind === "readOnly" ? "read" : "role";
+      await setAccess.mutateAsync({ userId, grantId, access });
     }
   } catch (error) {
     // Someone else revoked it first: the refetch drops the row, nothing failed.
@@ -142,10 +137,13 @@ const runConfirm = async (): Promise<void> => {
       void grants.refetch();
       return;
     }
-    failure.value =
-      target.kind === "one"
-        ? t("mcpOAuth.revokeFailed", { app: target.row.client_name })
-        : t("mcpOAuth.admin.revokePersonFailed", { person: person(target.row) });
+    const named = { app: target.row.client_name, person: person(target.row) };
+    failure.value = {
+      one: () => t("mcpOAuth.revokeFailed", named),
+      person: () => t("mcpOAuth.admin.revokePersonFailed", named),
+      readOnly: () => t("mcpOAuth.admin.makeReadOnlyFailed", named),
+      allowFull: () => t("mcpOAuth.admin.allowFullFailed", named),
+    }[target.kind]();
   }
 };
 
@@ -162,6 +160,26 @@ const confirmCopy = computed(() => {
       ok: t("mcpOAuth.revoke"),
     };
   }
+  if (target.kind === "readOnly") {
+    return {
+      title: t("mcpOAuth.makeReadOnly"),
+      message: t("mcpOAuth.admin.confirmReadOnly", {
+        person: person(target.row),
+        org: props.orgName,
+      }),
+      ok: t("mcpOAuth.makeReadOnly"),
+    };
+  }
+  if (target.kind === "allowFull") {
+    return {
+      title: t("mcpOAuth.admin.allowFull"),
+      message: t("mcpOAuth.admin.confirmAllowFull", {
+        person: person(target.row),
+        org: props.orgName,
+      }),
+      ok: t("mcpOAuth.admin.allowFull"),
+    };
+  }
   return {
     title: t("mcpOAuth.admin.rowRevokePerson", { person: person(target.row) }),
     message: t("mcpOAuth.admin.confirmPerson", {
@@ -173,11 +191,16 @@ const confirmCopy = computed(() => {
 });
 
 const columns = computed<OTableColumnDef<McpAdminRow>[]>(() => [
-  { id: "person", header: t("mcpOAuth.columns.person"), size: 280, meta: { flex: true } },
-  { id: "type", header: t("mcpOAuth.columns.type"), size: 140 },
-  { id: "access", header: t("mcpOAuth.columns.access"), size: 130 },
-  { id: "consented_at", header: t("mcpOAuth.columns.connected"), size: 180 },
-  { id: "last_used_at", header: t("mcpOAuth.columns.lastUsed"), size: 160 },
+  {
+    id: "person",
+    header: t("mcpOAuth.columns.person"),
+    sortable: true,
+    resizable: true,
+    size: 280,
+    minSize: 170,
+    meta: { flex: true },
+  },
+  ...grantColumns<McpAdminRow>(t),
   {
     id: "actions",
     header: t("common.actions"),
@@ -209,7 +232,14 @@ const columns = computed<OTableColumnDef<McpAdminRow>[]>(() => [
     :loading="grants.isPending.value"
     :error="grants.isError.value ? t('mcpOAuth.loadFailed') : null"
     :row-section="(row: McpAdminRow) => row.group"
-    class="min-h-0 flex-1"
+    v-model:sort-by="sortBy"
+    v-model:sort-order="sortOrder"
+    sorting="server"
+    :default-columns="false"
+    :enable-column-resize="true"
+    :persist-columns="true"
+    table-id="mcp-admin-connected-apps"
+    class="@container min-h-0 flex-1"
     data-test="mcp-admin-table"
   >
     <template #toolbar>
@@ -265,7 +295,7 @@ const columns = computed<OTableColumnDef<McpAdminRow>[]>(() => [
     <template #group-header="{ sectionKey }">
       <div
         v-if="headings.get(sectionKey)"
-        class="px-page-edge flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 max-md:sticky max-md:left-0 max-md:w-[100cqw]"
+        class="px-page-edge sticky start-0 flex w-[100cqw] flex-wrap items-center gap-x-2 gap-y-1 py-1.5"
         :data-test="`mcp-admin-group-${sectionKey}`"
       >
         <span class="flex min-w-0 flex-wrap items-baseline gap-x-1">
@@ -300,13 +330,11 @@ const columns = computed<OTableColumnDef<McpAdminRow>[]>(() => [
       <McpOAuthTypeTag v-if="row.kind === 'grant'" :app-class="row.grant.app_class" />
     </template>
     <template #cell-access="{ row }">
-      <span
+      <McpOAuthAccessCell
         v-if="row.kind === 'grant'"
-        class="text-text-body text-sm"
-        :data-test="`mcp-admin-access-${row.grant.id}`"
-      >
-        {{ row.grant.access === "read" ? t("mcpOAuth.access.read") : t("mcpOAuth.access.role") }}
-      </span>
+        :grant="row.grant"
+        :data-test="`mcp-admin-access-${row.grant.user_id}-${row.grant.id}`"
+      />
     </template>
     <template #cell-consented_at="{ row }">
       <OTimeCell
@@ -335,22 +363,30 @@ const columns = computed<OTableColumnDef<McpAdminRow>[]>(() => [
             :aria-label="t('dashboard.moreActions')"
             variant="ghost"
             size="icon-xs-sq"
-            :data-test="`mcp-admin-row-${row.grant.id}-menu`"
+            :data-test="`mcp-admin-row-${row.grant.user_id}-${row.grant.id}-menu`"
             @click.stop
           />
         </template>
         <ODropdownItem
-          v-if="row.grant.access === 'role'"
+          v-if="!row.grant.admin_read_only"
           icon-left="visibility"
-          :data-test="`mcp-admin-make-read-only-${row.grant.id}`"
-          @select="makeReadOnly(row.grant)"
+          :data-test="`mcp-admin-make-read-only-${row.grant.user_id}-${row.grant.id}`"
+          @select="ask({ kind: 'readOnly', row: row.grant })"
         >
-          {{ t("mcpOAuth.makeReadOnly") }}
+          {{ t("mcpOAuth.admin.rowMakeReadOnly", { person: person(row.grant) }) }}
+        </ODropdownItem>
+        <ODropdownItem
+          v-else
+          icon-left="key"
+          :data-test="`mcp-admin-allow-full-${row.grant.user_id}-${row.grant.id}`"
+          @select="ask({ kind: 'allowFull', row: row.grant })"
+        >
+          {{ t("mcpOAuth.admin.rowAllowFull", { person: person(row.grant) }) }}
         </ODropdownItem>
         <ODropdownItem
           icon-left="link-off"
           variant="destructive"
-          :data-test="`mcp-admin-revoke-${row.grant.id}`"
+          :data-test="`mcp-admin-revoke-${row.grant.user_id}-${row.grant.id}`"
           @select="ask({ kind: 'one', row: row.grant })"
         >
           {{ t("mcpOAuth.revoke") }}
@@ -358,7 +394,7 @@ const columns = computed<OTableColumnDef<McpAdminRow>[]>(() => [
         <ODropdownItem
           icon-left="person"
           variant="destructive"
-          :data-test="`mcp-admin-revoke-person-${row.grant.id}`"
+          :data-test="`mcp-admin-revoke-person-${row.grant.user_id}-${row.grant.id}`"
           @select="ask({ kind: 'person', row: row.grant })"
         >
           {{ t("mcpOAuth.admin.rowRevokePerson", { person: person(row.grant) }) }}
@@ -412,8 +448,8 @@ const columns = computed<OTableColumnDef<McpAdminRow>[]>(() => [
     :title="confirmCopy.title"
     :message="confirmCopy.message"
     :ok-label="confirmCopy.ok"
-    ok-variant="destructive"
-    focus-cancel
+    :ok-variant="revoking ? 'destructive' : 'primary'"
+    :focus-cancel="revoking"
     @update:ok="runConfirm"
   />
 </template>

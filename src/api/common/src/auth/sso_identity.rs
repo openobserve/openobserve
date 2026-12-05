@@ -23,6 +23,8 @@ use config::meta::{
 #[cfg(feature = "enterprise")]
 use infra::table::sso_write_guard::{self, CaseVariants, GuardBroken};
 #[cfg(feature = "enterprise")]
+use o2_enterprise::enterprise::domain_management::{self, meta::AccessDecision};
+#[cfg(feature = "enterprise")]
 use openobserve_core::ofga::deferred;
 
 /// The one `sso_error` code every refused SSO login carries, so the URL never names the reason.
@@ -96,7 +98,10 @@ pub enum SsoRefusal {
     LookupFailed,
     /// The checked row became native or was removed while the sign-in was provisioning it.
     AccountChanged,
+    /// A write failed after the identity passed its checks, so the server failed, not the person.
     ProvisioningFailed,
+    /// Any other provisioning error; some name a blocked or unchecked email.
+    Unclassified,
     NativeCollision,
     RootCollision,
     /// The sign-in's meta-DB writes committed, but writing their OpenFGA tuples failed.
@@ -121,6 +126,8 @@ pub enum SsoRefusal {
     NoIssuedAt,
     /// Cloud sign-up refused the email's domain; no account exists for it.
     EmailDomainNotAccepted,
+    /// The system-wide domain settings block the email or don't allow it.
+    EmailBlocked,
 }
 
 impl SsoRefusal {
@@ -131,7 +138,7 @@ impl SsoRefusal {
             Self::PasswordAccount => "sso_identity_is_unbound_password_account",
             Self::LookupFailed => "sso_identity_lookup_failed",
             Self::AccountChanged => "sso_identity_account_changed",
-            Self::ProvisioningFailed => "sso_provisioning_failed",
+            Self::ProvisioningFailed | Self::Unclassified => "sso_provisioning_failed",
             Self::NativeCollision => "sso_identity_native_case_collision",
             Self::RootCollision => "sso_identity_root_case_collision",
             Self::PermissionSyncFailed => "sso_permission_sync_failed",
@@ -150,12 +157,18 @@ impl SsoRefusal {
             Self::AccountNotFound => "sso_account_not_found",
             Self::NoIssuedAt => "sso_token_issued_at_missing",
             Self::EmailDomainNotAccepted => "sso_sign_up_email_domain_not_accepted",
+            Self::EmailBlocked => "sso_email_blocked",
         }
     }
 
-    /// The `sso_error` page that names this refusal; `None` keeps the generic page.
+    /// The refusal's own `sso_error` page; `None` is the code page, which never says if the account
+    /// exists.
     pub fn named_page(self) -> Option<&'static str> {
-        matches!(self, Self::EmailDomainNotAccepted).then_some(SSO_EMAIL_DOMAIN_NOT_ACCEPTED)
+        match self {
+            Self::EmailDomainNotAccepted => Some(SSO_EMAIL_DOMAIN_NOT_ACCEPTED),
+            Self::ProvisioningFailed => Some(SSO_LOGIN_FAILED),
+            _ => None,
+        }
     }
 }
 
@@ -170,6 +183,7 @@ impl std::fmt::Display for SsoRefusal {
             Self::LookupFailed => "user lookup failed",
             Self::AccountChanged => "the account became native or was removed during sign-in",
             Self::ProvisioningFailed => "a meta-DB write provisioning the SSO user failed",
+            Self::Unclassified => "provisioning the SSO user failed",
             Self::NativeCollision => "a native user's email differs from it only in case",
             Self::RootCollision => "the root user's email differs from it only in case",
             Self::PermissionSyncFailed => {
@@ -192,6 +206,7 @@ impl std::fmt::Display for SsoRefusal {
             Self::AccountNotFound => "the account was not found",
             Self::NoIssuedAt => "the token has no issued-at time",
             Self::EmailDomainNotAccepted => "sign-ups from the email's domain are not accepted",
+            Self::EmailBlocked => "the email is blocked",
         })
     }
 }
@@ -474,8 +489,8 @@ pub async fn provision_while_external<T, F: std::future::Future<Output = anyhow:
     }
 }
 
-/// Refuses a request whose Dex identity is root, a native service account or fails its binding,
-/// from the node's caches; a users-cache miss for a bound account reads its row.
+/// Refuses a request whose Dex identity is blocked, root, a native service account or fails its
+/// binding, which `read` may take from the primary; the rest comes from the node's caches.
 #[cfg(feature = "enterprise")]
 pub async fn check_sso_request(
     email: &str,
@@ -484,6 +499,7 @@ pub async fn check_sso_request(
     token: &str,
     user: Option<&User>,
     path: &str,
+    read: super::sso_binding::AuthorityRead,
 ) -> Result<(), SsoRefusal> {
     let account = match user {
         Some(user) => Some(SsoAccount::from_user(user)),
@@ -494,8 +510,15 @@ pub async fn check_sso_request(
     };
     let subject = sub.and_then(binding_subject);
     let connector = subject.as_ref().map(|s| s.connector.as_str());
+    if matches!(
+        domain_management::evaluate_cached(email).await,
+        AccessDecision::Deny
+    ) {
+        log_refusal(email, connector, path, SsoRefusal::EmailBlocked);
+        return Err(SsoRefusal::EmailBlocked);
+    }
     check_sso_identity(email, connector, account, None, false, path)?;
-    super::sso_binding::check_request(email, subject.as_ref(), iat, token)
+    super::sso_binding::check_request(email, subject.as_ref(), iat, token, read)
         .await
         .inspect_err(|refusal| log_refusal(email, connector, path, *refusal))
 }

@@ -65,7 +65,7 @@ use openobserve_api_search::{
 };
 use openobserve_core::auth::{AuthExtractor, org_from_path, routed_path};
 use tower_http::{
-    cors::{AllowOrigin, CorsLayer},
+    cors::{AllowCredentials, AllowOrigin, CorsLayer},
     decompression::RequestDecompressionLayer,
 };
 use utoipa::OpenApi;
@@ -181,16 +181,18 @@ pub fn cors_layer() -> CorsLayer {
         // We extract only the scheme+host+port from each URL (ignoring any path) because the Origin
         // header per RFC 6454 never carries a path component.  This prevents prefix-match bypasses
         // like https://app.example.com.evil.com when the allowed URL is https://app.example.com.
-        .allow_origin(AllowOrigin::predicate(|origin, _parts| {
-            let cfg = config::get_config();
-            is_origin_allowed_by_config(
-                origin.as_bytes(),
-                &cfg.common.web_url,
-                &cfg.common.cors_allowed_origins,
-            )
-        }))
-        .allow_credentials(true)
+        .allow_origin(AllowOrigin::predicate(cors_allows))
+        .allow_credentials(AllowCredentials::predicate(cors_allows))
         .max_age(Duration::from_secs(3600))
+}
+
+fn cors_allows(origin: &header::HeaderValue, _parts: &Parts) -> bool {
+    let cfg = config::get_config();
+    is_origin_allowed_by_config(
+        origin.as_bytes(),
+        &cfg.common.web_url,
+        &cfg.common.cors_allowed_origins,
+    )
 }
 
 /// Blank entries are skipped: `is_origin_allowed` treats an empty URL as "allow all".
@@ -319,8 +321,8 @@ fn attach_mcp_www_authenticate(_org_id: &str, resp: Response, _bearer_sent: bool
     resp
 }
 
-/// Clients outside a browser send no `Origin`; a page's must be one CORS allows, which also turns
-/// away DNS rebinding. Routers and the nodes they proxy to both run it.
+/// The MCP transport requires 403 for any Origin present and not allowed, cookie or not, also
+/// after DNS rebinding. Routers and the nodes they proxy to both run it.
 async fn mcp_origin_guard(request: Request, next: Next) -> Response {
     let cfg = get_config();
     let refusal = mcp_origin_refusal(
@@ -1483,13 +1485,7 @@ pub fn basic_routes() -> Router {
     #[cfg(feature = "enterprise")]
     if get_o2_config().mcp_oauth.enabled {
         router = router.merge(
-            Router::new()
-                .route("/oauth/register", post(mcp_oauth::register))
-                .route("/oauth/authorize", get(mcp_oauth::authorize))
-                .route("/oauth/requests", post(mcp_oauth::requests))
-                .route("/oauth/consent", post(mcp_oauth::consent))
-                .route("/oauth/token", post(mcp_oauth::token))
-                .route("/oauth/revoke", post(mcp_oauth::revoke))
+            mcp_oauth_server_routes()
                 .route_layer(middleware::from_fn(|req, next| {
                     require_features(&[Feature::Mcp], req, next)
                 }))
@@ -3786,6 +3782,19 @@ pub fn mcp_oauth_routes() -> Router {
         .route("/{org_id}/mcp_oauth/users/{user_id}/grants", delete(adm::revoke_user_grants))
         .route("/{org_id}/mcp_oauth/policy", get(adm::get_policy).put(adm::put_policy))
         .route("/{org_id}/mcp_oauth/blocked_domains", get(adm::get_blocked_domains).put(adm::put_blocked_domains))
+}
+
+/// The `/oauth/*` endpoints, before the licence and signing-key gates.
+#[cfg(feature = "enterprise")]
+pub fn mcp_oauth_server_routes() -> Router {
+    Router::new()
+        .route("/oauth/register", post(mcp_oauth::register))
+        .route("/oauth/authorize", get(mcp_oauth::authorize))
+        .route("/oauth/requests", post(mcp_oauth::requests))
+        .route("/oauth/consent", post(mcp_oauth::consent))
+        .route("/oauth/token", post(mcp_oauth::token))
+        .route("/oauth/revoke", post(mcp_oauth::revoke))
+        .layer(DefaultBodyLimit::max(mcp_oauth::MAX_BODY_BYTES))
 }
 
 /// Slack install and settings routes (section 7.2); the paths match the ENT `SLACK_ROUTE_ROWS`.
@@ -6545,7 +6554,7 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let preflight = app.clone().oneshot(preflight).await.unwrap();
-        let get_resp = app.oneshot(get_req).await.unwrap();
+        let get_resp = app.clone().oneshot(get_req).await.unwrap();
         let allowed = preflight.headers()[header::ACCESS_CONTROL_ALLOW_HEADERS]
             .to_str()
             .unwrap()
@@ -6560,6 +6569,15 @@ mod tests {
         for name in ["etag", "retry-after", "date"] {
             assert!(exposed.contains(name), "{exposed}");
         }
+        let credentials = header::ACCESS_CONTROL_ALLOW_CREDENTIALS;
+        assert_eq!(get_resp.headers()[&credentials], "true");
+        let foreign = Request::builder()
+            .uri("/x")
+            .header(header::ORIGIN, "https://elsewhere.example.org")
+            .body(Body::empty())
+            .unwrap();
+        let foreign = app.oneshot(foreign).await.unwrap();
+        assert!(!foreign.headers().contains_key(&credentials));
     }
 
     #[test]
@@ -6654,23 +6672,21 @@ mod tests {
     #[tokio::test]
     async fn mcp_refuses_browser_origins_cors_does_not_allow() {
         let (web_url, extra) = ("https://o2.example.com", "https://app.example.com");
-        for (path, origin, refused) in [
-            ("/api/default/mcp", None, false),
-            ("/api/default/mcp", Some("https://o2.example.com"), false),
-            ("/api/default/mcp", Some("https://app.example.com"), false),
-            (
-                "/api/default/mcp",
-                Some("https://elsewhere.example.org"),
-                true,
-            ),
-            ("/api/default/mcp", Some("null"), true),
-            (
-                "/api/default/streams",
-                Some("https://elsewhere.example.org"),
-                false,
-            ),
+        let (mcp, elsewhere) = ("/api/default/mcp", "https://elsewhere.example.org");
+        for (path, origin, cookie, refused) in [
+            (mcp, None, true, false),
+            (mcp, Some("https://o2.example.com"), true, false),
+            (mcp, Some("https://app.example.com"), true, false),
+            (mcp, Some(elsewhere), true, true),
+            (mcp, Some(elsewhere), false, true),
+            (mcp, Some("null"), true, true),
+            ("/api/default/streams", Some(elsewhere), true, false),
         ] {
             let mut headers = header::HeaderMap::new();
+            if cookie {
+                let session = header::HeaderValue::from_static("auth_tokens=x");
+                headers.insert(header::COOKIE, session);
+            }
             if let Some(origin) = origin {
                 headers.insert(header::ORIGIN, header::HeaderValue::from_static(origin));
             }
@@ -6679,7 +6695,7 @@ mod tests {
             assert_eq!(
                 status,
                 refused.then_some(StatusCode::FORBIDDEN),
-                "{path} {origin:?}"
+                "{path} {origin:?} cookie: {cookie}"
             );
             if let Some(response) = refusal {
                 let body = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -7815,6 +7831,34 @@ mod tests {
             let status = app.clone().oneshot(req).await.unwrap().status();
             assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_unread_oauth_body_is_never_a_success() {
+        let form = "application/x-www-form-urlencoded";
+        let post = |path: &str, content_type: &str, len: usize| {
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .header("content-type", content_type)
+                .body(Body::from(vec![b'a'; len]))
+                .unwrap();
+            mcp_oauth_server_routes().oneshot(req)
+        };
+        for path in [
+            "/oauth/register",
+            "/oauth/consent",
+            "/oauth/token",
+            "/oauth/revoke",
+        ] {
+            let resp = post(path, form, mcp_oauth::MAX_BODY_BYTES + 1)
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+        }
+        let resp = post("/oauth/revoke", "text/plain", 8).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "not a form");
     }
 
     #[tokio::test]

@@ -15,7 +15,7 @@
 
 //! Client names (design E15): the consent screen shows them, so nothing may hide or impersonate.
 
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 const MAX_CHARS: usize = 64;
 
@@ -26,25 +26,56 @@ pub fn check(raw: &str) -> Option<String> {
     if chars == 0 || chars > MAX_CHARS || name.chars().any(is_hidden) {
         return None;
     }
+    // Compatibility forms and accents fold away here only; the stored name keeps its NFC form.
     let folded: String = name
-        .chars()
-        .filter(|c| c.is_alphanumeric())
+        .nfkd()
+        .map(look_alike)
+        .filter(|c| c.is_alphanumeric() && !is_combining_mark(*c))
         .flat_map(char::to_lowercase)
         .collect();
     (!folded.contains("openobserve") && folded != "o2").then_some(name)
 }
 
-/// Control, bidi-override and zero-width characters, which reorder or hide what a name shows.
+/// The letters and digits of "openobserve" and "o2" for characters drawn like them.
+fn look_alike(c: char) -> char {
+    match c {
+        '0' | '\u{D8}' | '\u{F8}' | '\u{39F}' | '\u{3BF}' | '\u{41E}' | '\u{43E}' | '\u{555}'
+        | '\u{585}' | '\u{1D0F}' => 'o',
+        '\u{3A1}' | '\u{3C1}' | '\u{420}' | '\u{440}' | '\u{1D18}' => 'p',
+        '\u{395}' | '\u{3B5}' | '\u{415}' | '\u{435}' | '\u{1D07}' | '\u{212E}' => 'e',
+        '\u{39D}' | '\u{578}' | '\u{274}' => 'n',
+        '\u{392}' | '\u{412}' | '\u{42C}' | '\u{44C}' | '\u{299}' => 'b',
+        '\u{405}' | '\u{455}' | '\u{A731}' => 's',
+        '\u{433}' | '\u{280}' => 'r',
+        '\u{3BD}' | '\u{474}' | '\u{475}' | '\u{1D20}' => 'v',
+        '\u{1BB}' => '2',
+        _ => c,
+    }
+}
+
+/// Control and default-ignorable characters, which reorder or hide what a name shows; the emoji
+/// selectors U+FE0E and U+FE0F stay allowed.
 fn is_hidden(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '\u{061C}'
-                | '\u{180E}'
+            '\u{AD}'
+                | '\u{34F}'
+                | '\u{61C}'
+                | '\u{115F}'..='\u{1160}'
+                | '\u{17B4}'..='\u{17B5}'
+                | '\u{180B}'..='\u{180F}'
                 | '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'..='\u{2069}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0D}'
                 | '\u{FEFF}'
+                | '\u{FFA0}'
+                | '\u{FFF0}'..='\u{FFF8}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0000}'..='\u{E0FFF}'
         )
 }
 
@@ -71,8 +102,37 @@ mod tests {
             ("Zero\u{200B}Width", None),
             ("Bell\u{7}", None),
             ("Line\nBreak", None),
+            ("Smile \u{263A}\u{FE0F}", Some("Smile \u{263A}\u{FE0F}")),
+            (
+                "\u{420}\u{43E}\u{441}\u{442}",
+                Some("\u{420}\u{43E}\u{441}\u{442}"),
+            ),
+            ("\u{FF11}Password", Some("\u{FF11}Password")),
+            ("\u{41E}\u{440}\u{435}nObserve", None),
+            ("OPE\u{39D}OBSERVE", None),
+            ("\u{FF2F}pen\u{FF2F}bserve", None),
+            ("\u{D6}pen0bserve", None),
+            ("ope\u{345}nobserve", None),
+            ("O\u{2082}", None),
         ] {
             assert_eq!(check(raw).as_deref(), want, "{raw:?}");
+        }
+        for hidden in [
+            '\u{AD}',
+            '\u{34F}',
+            '\u{115F}',
+            '\u{1160}',
+            '\u{17B4}',
+            '\u{180B}',
+            '\u{2028}',
+            '\u{2029}',
+            '\u{206F}',
+            '\u{3164}',
+            '\u{FE00}',
+            '\u{FFA0}',
+            '\u{E0041}',
+        ] {
+            assert_eq!(check(&format!("Claude{hidden} Code")), None, "{hidden:?}");
         }
     }
 }

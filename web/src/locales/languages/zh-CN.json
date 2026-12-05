@@ -39769,6 +39769,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "此组织",
     "app": {
       "unverifiedLocal": "此计算机上未经验证的应用",
       "unverified": "未经验证的应用",
@@ -39785,11 +39786,13 @@
       "accessRoleLabel": "您的角色所允许的权限",
       "accessRoleHint": "它还可以进行您的角色在 {org} 中允许的更改",
       "accessRoleReadOnly": "只读（您的角色）",
+      "accessAdminReadOnly": "管理员已将此组织中你的应用限制为只读。",
       "lastsLabel": "有效期",
-      "lasts": "直到您撤销，或 90 天未使用",
+      "lasts": "直至你撤销，或连续 90 天未使用（最长 180 天）",
       "returnsToLabel": "返回至",
       "redirectLoopback": "将结果发送到这台计算机上的应用。切勿将其打开的地址粘贴到聊天、电子邮件或网站中。",
-      "redirectHosted": "这会将您的组织连接到发起此请求的 {client} 账户。仅在您于此处发起请求时才继续。",
+      "hostedWarning": "这会将你的组织连接到在 {domain} 上发起此请求的账户。仅当你是在此处发起该请求时才继续。",
+      "hostedWarningOtherHost": "这会将你的组织连接到在 {domain} 上发起此请求的账户，并将结果发送到 {host}。仅当你是在此处发起该请求时才继续。",
       "sharedGrant": "在其他设备上再次登录会将其添加到此连接中。",
       "remoteMachine": "另一台机器",
       "remoteMachineHint": "在其他计算机上完成登录。",
@@ -39833,7 +39836,8 @@
     },
     "access": {
       "read": "只读",
-      "role": "您的角色"
+      "role": "您的角色",
+      "setByAdmin": "由管理员设置"
     },
     "makeReadOnly": "设为只读",
     "makeReadOnlyFailed": "无法将 {app} 的连接设为只读。请重试。",
@@ -39855,7 +39859,7 @@
     "revokeAll": "撤销所有连接",
     "revokeAllOk": "全部撤销",
     "revokeAllConfirm": "要撤销 {org} 中的所有 MCP 连接吗？用户需要重新连接其应用才能继续使用。此操作适用于所有区域。",
-    "revokeAllHint": "终止 {org} 中所有区域的所有 MCP 连接。",
+    "revokeAllHint": "会断开 {org} 在各区域中的所有应用。访问令牌和用户自己的登录会话仍然有效。",
     "revokeAllFailed": "无法撤销这些连接。请重试。",
     "myApps": {
       "menuItem": "已连接的应用",
@@ -39881,9 +39885,16 @@
       "showMore": "再显示 {count} 个",
       "rowRevokePerson": "撤销 {person} 的所有连接",
       "confirmOneTitle": "撤销连接",
-      "confirmOne": "要撤销 {person} 的 {app} 连接吗？",
+      "confirmOne": "要撤销 {person} 与 {app} 的连接吗？该用户可以重新连接此应用。",
       "confirmPerson": "要撤销 {person} 在 {org} 中建立的所有 MCP 连接吗？此操作适用于所有区域。",
       "revokePersonFailed": "无法撤销 {person} 的连接。请重试。",
+      "rowMakeReadOnly": "将 {person} 的所有应用设为只读",
+      "rowAllowFull": "允许 {person} 的应用拥有完全访问权限",
+      "allowFull": "允许完全访问",
+      "confirmAllowFull": "这涵盖 {person} 已连接到 {org} 的每个应用。每个应用都会恢复之前为其批准的访问权限。",
+      "allowFullFailed": "无法允许 {person} 的应用拥有完全访问权限。请重试。",
+      "confirmReadOnly": "这涵盖 {person} 已连接到 {org} 或之后连接的所有应用。在管理员允许完全访问之前，这些应用都无法进行更改。",
+      "makeReadOnlyFailed": "无法将 {person} 的应用设为只读。请重试。",
       "showingFirst": "显示前 {count} 个连接",
       "emptyTitle": "还没有已连接的应用",
       "emptyDetail": "当有人将 MCP 应用连接到 {org} 后，它会显示在这里。",
@@ -39892,7 +39903,7 @@
     },
     "policy": {
       "mcpAccess": "MCP 访问",
-      "mcpAccessOff": "关闭：此组织中所有 MCP 连接和访问令牌都将停止工作。",
+      "mcpAccessOff": "关闭：在此组织中，已连接的应用和访问令牌将无法再使用 MCP。用户自己的登录会话仍然有效。",
       "mcpAccessIsOff": "此组织已关闭 MCP。",
       "localApps": "用户电脑上的应用",
       "localAppsOff": "关闭：运行在用户电脑上的应用（例如编码代理）将无法连接。",

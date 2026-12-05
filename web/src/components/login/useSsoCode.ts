@@ -120,6 +120,8 @@ export function useSsoCode(lifetimeMinutes: number) {
     } catch {
       // A failed resend reads like a sent one; the next try says more.
     }
+    // The code typed while this send was in flight may already have been accepted.
+    if (phase.value === "success") return;
     digits.value = "";
     resendIn.value = answer.retry_in ?? RESEND_AFTER_SECS;
     if (answer.status === "limited") {

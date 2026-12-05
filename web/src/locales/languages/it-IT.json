@@ -39769,6 +39769,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "questa organizzazione",
     "app": {
       "unverifiedLocal": "App non verificata su questo computer",
       "unverified": "App non verificata",
@@ -39785,11 +39786,13 @@
       "accessRoleLabel": "Ciò che consente il tuo ruolo",
       "accessRoleHint": "Può anche apportare modifiche consentite dal tuo ruolo in {org}",
       "accessRoleReadOnly": "Solo lettura (il tuo ruolo)",
+      "accessAdminReadOnly": "Un amministratore ha limitato le tue app a sola lettura in questa organizzazione.",
       "lastsLabel": "Durata",
-      "lasts": "Fino a quando non la revochi, o 90 giorni di inattività",
+      "lasts": "Fino a quando non la revochi, oppure 90 giorni senza utilizzo (180 giorni al massimo)",
       "returnsToLabel": "Restituisce a",
       "redirectLoopback": "Invia il risultato a un'app su questo computer. Non incollare mai l'indirizzo che apre in una chat, email o sito web.",
-      "redirectHosted": "Questo collega la tua organizzazione all'account {client} che ha avviato questa richiesta. Continua solo se l'hai avviata tu qui.",
+      "hostedWarning": "Questo collega la tua organizzazione all'account su {domain} che ha avviato questa richiesta. Continua solo se l'hai avviata qui.",
+      "hostedWarningOtherHost": "Questo collega la tua organizzazione all'account su {domain} che ha avviato questa richiesta e invia il risultato a {host}. Continua solo se l'hai avviata qui.",
       "sharedGrant": "Accedendo di nuovo da un altro dispositivo, questo viene aggiunto a questa connessione.",
       "remoteMachine": "Un altro computer",
       "remoteMachineHint": "Completa l'accesso su un altro computer.",
@@ -39833,7 +39836,8 @@
     },
     "access": {
       "read": "Solo lettura",
-      "role": "Il tuo ruolo"
+      "role": "Il tuo ruolo",
+      "setByAdmin": "Impostato da un amministratore"
     },
     "makeReadOnly": "Rendi di sola lettura",
     "makeReadOnlyFailed": "Impossibile rendere di sola lettura la connessione di {app}. Riprova.",
@@ -39855,7 +39859,7 @@
     "revokeAll": "Revoca tutte le connessioni",
     "revokeAllOk": "Revoca tutto",
     "revokeAllConfirm": "Revocare tutte le connessioni MCP in {org}? Per continuare a usarle, le persone dovranno ricollegare le proprie app. Questo vale in tutte le regioni.",
-    "revokeAllHint": "Termina tutte le connessioni MCP in {org}, in tutte le regioni.",
+    "revokeAllHint": "Disconnette tutte le app in {org}, in ogni regione. I token di accesso e le sessioni di accesso personali degli utenti continuano a funzionare.",
     "revokeAllFailed": "Impossibile revocare le connessioni. Riprova.",
     "myApps": {
       "menuItem": "App connesse",
@@ -39881,9 +39885,16 @@
       "showMore": "Mostra altri {count}",
       "rowRevokePerson": "Revoca tutte le connessioni di {person}",
       "confirmOneTitle": "Revoca connessione",
-      "confirmOne": "Revocare la connessione di {app} per {person}?",
+      "confirmOne": "Revocare la connessione di {app} per {person}? Potrà collegare di nuovo l'app.",
       "confirmPerson": "Revocare tutte le connessioni MCP create da {person} in {org}? L'operazione vale in tutte le regioni.",
       "revokePersonFailed": "Impossibile revocare le connessioni di {person}. Riprova.",
+      "rowMakeReadOnly": "Imposta tutte le app di {person} in sola lettura",
+      "rowAllowFull": "Consenti accesso completo alle app di {person}",
+      "allowFull": "Consenti accesso completo",
+      "confirmAllowFull": "Questo vale per tutte le app che {person} ha collegato a {org}. Ogni app riottiene l'accesso approvato per essa.",
+      "allowFullFailed": "Impossibile consentire l'accesso completo alle app di {person}. Riprova.",
+      "confirmReadOnly": "Questo vale per tutte le app che {person} ha collegato a {org} o collegherà in seguito. Nessuna di esse può apportare modifiche finché un amministratore non consente l'accesso completo.",
+      "makeReadOnlyFailed": "Impossibile impostare le app di {person} in sola lettura. Riprova.",
       "showingFirst": "Visualizzazione delle prime {count} connessioni",
       "emptyTitle": "Nessuna app collegata",
       "emptyDetail": "Quando qualcuno collega un'app MCP a {org}, compare qui.",
@@ -39892,7 +39903,7 @@
     },
     "policy": {
       "mcpAccess": "Accesso MCP",
-      "mcpAccessOff": "Disattivato: ogni connessione MCP e token di accesso in questa organizzazione si interrompe.",
+      "mcpAccessOff": "Disattivato: le app collegate e i token di accesso smettono di funzionare con MCP in questa organizzazione. Le sessioni di accesso personali degli utenti continuano a funzionare.",
       "mcpAccessIsOff": "MCP è disattivato per questa organizzazione.",
       "localApps": "App sui computer delle persone",
       "localAppsOff": "Disattivato: le app in esecuzione sui computer delle persone, come gli agenti di programmazione, non possono connettersi.",
