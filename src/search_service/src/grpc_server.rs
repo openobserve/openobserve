@@ -39,7 +39,12 @@ use {
 };
 
 use crate as SearchService;
-use crate::searcher::Searcher;
+use crate::{
+    cache,
+    input::{RangeLimit, SearchInput},
+    searcher::Searcher,
+    streaming::collect::search_partition_mode,
+};
 
 #[tonic::async_trait]
 impl Search for Searcher {
@@ -61,44 +66,28 @@ impl Search for Searcher {
         request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
         let stream_type = StreamType::from(req.stream_type.as_str());
         // a job's leader runs here, so partition planning and the aggregation cache stay local
-        let ret = if request.search_type == Some(search::SearchEventType::SearchJob) {
-            let job_size = request.query.size;
-            let res = match config::meta::sql::resolve_stream_names(&request.query.sql) {
-                Ok(streams) => {
-                    SearchService::streaming::collect::search_partition_mode(
-                        &req.trace_id,
-                        &req.org_id,
-                        req.user_id.as_deref().unwrap_or_default(),
-                        &mut request,
-                        stream_type,
-                        streams,
-                        None,
-                        String::new(),
-                        tracing::Span::current(),
-                        false,
-                    )
-                    .await
-                }
-                Err(e) => Err(infra::errors::Error::Message(e.to_string())),
-            };
+        let is_job = request.search_type == Some(search::SearchEventType::SearchJob);
+        let job_size = request.query.size;
+        let input = SearchInput {
+            // A job reads its whole window, and any other sender already cut it.
+            range_limit: RangeLimit::Skip,
+            ..SearchInput::new(
+                &req.trace_id,
+                &req.org_id,
+                req.user_id.as_deref().unwrap_or_default(),
+                stream_type,
+                request,
+            )
+        };
+        let ret = if is_job {
+            let res = search_partition_mode(input).await;
             // a larger SQL LIMIT wins inside the pipeline; cut before the rows cross gRPC
             res.map(|mut res| {
                 truncate_job_rows(&mut res, job_size);
                 res
             })
         } else {
-            SearchService::cache::search(
-                &req.trace_id,
-                &req.org_id,
-                stream_type,
-                req.user_id.clone(),
-                &request,
-                "".to_string(),
-                false,
-                None,
-                false,
-            )
-            .await
+            cache::search(input).await
         };
 
         match ret {

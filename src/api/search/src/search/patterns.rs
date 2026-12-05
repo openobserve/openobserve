@@ -24,14 +24,15 @@ use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
 use {
     o2_enterprise::enterprise::common::config::get_config as get_o2_config,
-    openobserve_core::authz::{StreamPermissionResourceType, check_cipher_key_permissions},
     search_service::patterns,
 };
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(feature = "enterprise")]
-use crate::{
-    common::utils::http::client_search_type, search::error_utils::map_error_to_http_response,
+use crate::search::{
+    context::{self, SearchCtx},
+    error_utils::map_error_to_http_response,
+    utils::StreamPermissionResourceType,
 };
 
 /// Extract patterns from search results
@@ -102,51 +103,31 @@ pub async fn extract_patterns(
         {
             return MetaHttpResponse::bad_request(msg);
         }
-        if let Some(Err(e)) = req.search_type.map(client_search_type) {
-            return MetaHttpResponse::bad_request(e);
-        }
-
-        // Extract stream names from SQL query (just like _search_stream does)
-        let stream_names = match config::meta::sql::resolve_stream_names(&req.query.sql) {
-            Ok(names) => names,
-            Err(e) => {
-                log::error!(
-                    "[PATTERNS trace_id {trace_id}] Failed to resolve stream names from SQL: {e}"
-                );
-                return MetaHttpResponse::bad_request(format!("Invalid SQL query: {e}"));
-            }
+        // The URL carries no search options here, so only the body's apply and the type is logs.
+        let ctx = match SearchCtx::admit(org_id, user_id, trace_id, Default::default()).await {
+            Ok(ctx) => ctx,
+            Err(refusal) => return refusal.response,
         };
-
-        log::info!(
-            "[PATTERNS trace_id {trace_id}] Resolved stream names from SQL: {stream_names:?}",
-        );
-
-        if let Some(res) = crate::search::check_sql_stream_permissions(
-            &req.query.sql,
-            &org_id,
-            &user_id,
-            config::meta::stream::StreamType::Logs,
+        let (org_id, user_id, trace_id) = (&ctx.org_id, &ctx.user_id, &ctx.trace_id);
+        let stream_names = match context::prepare(&ctx, &mut req) {
+            Ok(names) => names,
+            Err(refusal) => return refusal.response,
+        };
+        if let Err(refusal) = context::authorize(
+            &ctx,
             StreamPermissionResourceType::PatternExtract,
-            &trace_id,
+            &req.query.sql,
+            req.query.query_fn.as_deref().as_slice(),
+            req.clear_cache,
+            &stream_names,
         )
         .await
         {
             log::warn!(
-                "[PATTERNS trace_id {trace_id}] Unauthorized access attempt by user {user_id} for streams {stream_names:?}"
+                "[PATTERNS trace_id {trace_id}] Refused user {user_id} for streams {stream_names:?}: {}",
+                refusal.reason
             );
-            return res;
-        }
-        if let Some(res) = check_cipher_key_permissions(&org_id, &user_id, &req.query.sql).await {
-            return res;
-        }
-        if let Some(res) = crate::search::check_query_fn_permissions(
-            &org_id,
-            &user_id,
-            req.query.query_fn.as_deref().as_slice(),
-        )
-        .await
-        {
-            return res;
+            return refusal.response;
         }
 
         // Bounds the sample the miner clusters; per-pattern sparklines come from their own exact
@@ -167,8 +148,10 @@ pub async fn extract_patterns(
             req.search_type = Some(config::meta::search::SearchEventType::Other);
         }
 
-        match patterns::extract(&trace_id, &org_id, &user_id, req, &stream_names).await {
-            Ok(Some(patterns)) => with_audit_trace(MetaHttpResponse::json(patterns), trace_id),
+        match patterns::extract(trace_id, org_id, user_id, req, &stream_names).await {
+            Ok(Some(patterns)) => {
+                with_audit_trace(MetaHttpResponse::json(patterns), trace_id.clone())
+            }
             Ok(None) => {
                 log::warn!("[PATTERNS trace_id {trace_id}] No patterns were extracted");
                 let empty = MetaHttpResponse::json(serde_json::json!({
@@ -180,16 +163,16 @@ pub async fn extract_patterns(
                         "extraction_time_ms": 0
                     }
                 }));
-                with_audit_trace(empty, trace_id)
+                with_audit_trace(empty, trace_id.clone())
             }
             Err(e) => {
                 log::error!("[PATTERNS trace_id {trace_id}] Error during pattern extraction: {e}");
                 // The audit middleware skips failures other than 403, so record this one here.
                 let code = e.http_status();
                 if code != axum::http::StatusCode::FORBIDDEN.as_u16() {
-                    crate::search::multi_streams::report_to_audit(
-                        user_id,
-                        org_id,
+                    audit::report_http(
+                        user_id.clone(),
+                        org_id.clone(),
                         trace_id.clone(),
                         code,
                         Some(e.to_string()),
@@ -200,7 +183,7 @@ pub async fn extract_patterns(
                     )
                     .await;
                 }
-                map_error_to_http_response(&e, Some(trace_id))
+                map_error_to_http_response(&e, Some(trace_id.clone()))
             }
         }
     }

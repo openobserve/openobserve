@@ -18,56 +18,48 @@
 //! This module contains all the components for handling streaming search requests,
 //! including caching, execution, sorting, and utility functions.
 
+mod cache;
+pub mod collect;
+mod emit;
+pub(crate) mod execution;
+mod page;
+mod plan;
+pub mod sorting;
+mod utils;
+
 use std::{collections::HashMap, time::Instant};
 
-use ::search::{AuditContext, SearchResultType};
 #[cfg(feature = "enterprise")]
-use audit::audit;
+use config::meta::search::Query;
 use config::{
     cluster::LOCAL_NODE,
     meta::{
-        dashboards::usage_report::DashboardInfo,
         function::{RESULT_ARRAY, VRLResultResolver},
-        search::{
-            Request, Response, ScanStats, SearchEventType, StreamResponses, TimeOffset,
-            ValuesEventContext,
-        },
-        sql::OrderBy,
+        search::{Request, Response, ScanStats, StreamResponses, TimeOffset},
         stream::StreamType,
     },
-    utils::{flatten, json, sql::is_eligible_for_histogram},
+    utils::{flatten, json},
 };
 use log;
-#[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::common::{
-    auditor::{AuditMessage, Protocol, ResponseMeta},
-    config::get_config as get_o2_config,
-};
-use sqlparser::{ast::VisitMut, dialect::PostgreSqlDialect, parser::Parser};
+pub(crate) use sorting::order_search_results;
 use tokio::sync::mpsc;
 use tracing::Instrument;
 use vector_enrichment::TableRegistry;
 
 use self::{
-    cache::{search_around_cache, summarize_results, write_first_page_to_cache},
-    execution::search_uncached,
+    cache::{summarize_results, write_results_to_cache},
+    emit::Emitter,
+    execution::StreamRun,
+    plan::SearchPlan,
 };
 use crate::{
     cache as search_cache,
+    input::SearchInput,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    query_range::get_max_query_range,
-    sql::visitor::histogram_interval::{
-        HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
-    },
 };
 
-pub mod cache;
-pub mod collect;
-pub mod execution;
-pub mod sorting;
-pub mod utils;
-
-pub use sorting::order_search_results;
+/// Events buffered between a search and whoever reads its events.
+const EVENT_CHANNEL_SIZE: usize = 100;
 
 /// Request-wide inputs shared by every delta, partition and cached step of one streaming search.
 pub(crate) struct StreamCtx {
@@ -77,557 +69,289 @@ pub(crate) struct StreamCtx {
     pub(crate) stream_type: StreamType,
     /// Comma-joined stream names, recorded in usage rows.
     pub(crate) all_streams: String,
-    pub(crate) sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
-    pub(crate) values_ctx: Option<ValuesEventContext>,
     pub(crate) fallback_order_by_col: Option<String>,
-    /// A `#ResultArray#` VRL, run on each response's hits instead of inside the search.
-    pub(crate) result_array_vrl: Option<String>,
-    pub(crate) is_histogram_eligible: Option<bool>,
+    pub(crate) emit: Emitter,
 }
 
-impl StreamCtx {
-    pub(crate) fn apply_result_array_vrl(&self, res: &mut Response, trace_id: &str) {
-        if self.result_array_vrl.is_some() {
-            res.hits = search_cache::apply_vrl_to_response(
-                self.result_array_vrl.clone(),
-                res,
-                &self.org_id,
-                &self.all_streams,
-                trace_id,
-            );
-        }
-    }
-}
+/// One query of a multi search held for the post-search VRL: its index, rows and last page.
+type BufferedQuery = (usize, Vec<json::Value>, Option<Response>);
 
-/// Main function to process search stream requests
-#[allow(clippy::too_many_arguments)]
-#[tracing::instrument(name = "service::search::search_stream_h2", skip_all, parent = &search_span)]
+/// Runs one streaming search, sending its events on `sender`; the caller instruments the future.
+/// On failure returns the error's HTTP status and message, for the caller's audit record.
+#[tracing::instrument(name = "service::search::search_stream_h2", skip_all)]
 pub async fn process_search_stream_request(
-    trace_id: String,
-    org_id: String,
-    user_id: String,
-    mut req: Request,
-    stream_type: StreamType,
-    stream_names: Vec<String>,
-    req_order_by: OrderBy,
-    search_span: tracing::Span,
+    mut input: SearchInput,
     sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
-    values_ctx: Option<ValuesEventContext>,
-    fallback_order_by_col: Option<String>,
-    _audit_ctx: Option<AuditContext>,
-    is_multi_stream_search: bool,
-    skip_max_query_range: bool,
-) {
+) -> Result<(), (u16, String)> {
+    let trace_id = input.trace_id.clone();
     log::info!(
-        "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request for org_id: {org_id}",
+        "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request for org_id: {}",
+        input.org_id
     );
-
-    // Send a progress: 0 event as an indicator of search initiation
-    if sender
-        .send(Ok(StreamResponses::Progress { percent: 0 }))
-        .await
-        .is_err()
-    {
-        log::warn!(
-            "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending progress event to client",
-        );
-    }
-
-    // From the full time range, so every partition clone buckets on the same interval.
-    if req.query.histogram_interval == 0 {
-        match full_range_histogram_interval(&req.query) {
-            Ok(Some(interval)) => req.query.histogram_interval = interval,
-            Ok(None) => {}
-            Err(e) => log::warn!(
-                "[HTTP2_STREAM trace_id {trace_id}] failed to parse SQL, histogram_interval will recompute per-partition: {e}"
-            ),
+    let emit = Emitter::new(trace_id.clone(), sender);
+    // Progress 0 tells the client the search started.
+    emit.progress(0).await;
+    match SearchPlan::build(&mut input).await {
+        Ok(plan) => run_planned(input, plan, emit).await,
+        Err(e) => {
+            log::error!("[HTTP2_STREAM trace_id {trace_id}] Error planning the search: {e:?}");
+            Err(emit.fail(e).await)
         }
     }
+}
 
+/// Runs a planned search to its Done event, or to the error that ended it.
+pub(super) async fn run_planned(
+    input: SearchInput,
+    mut plan: SearchPlan,
+    emit: Emitter,
+) -> Result<(), (u16, String)> {
+    let SearchInput {
+        trace_id,
+        org_id,
+        user_id,
+        stream_type,
+        mut req,
+        fallback_order_by_col,
+        ..
+    } = input;
     let started_at = chrono::Utc::now().timestamp_micros();
     let start = Instant::now();
-    let mut accumulated_results: Vec<SearchResultType> = Vec::new();
-    if !search_cache::is_result_cache_allowed(stream_type) {
-        req.use_cache = false;
-    }
-    let cache_mode = search_cache::CacheMode::from_request(&req);
-    let start_time = req.query.start_time;
-    let end_time = req.query.end_time;
-    let all_streams = stream_names.join(",");
-
-    // A result-array VRL runs on each response outside the search, so the cache never holds it.
-    let query_fn = req
-        .query
-        .query_fn
-        .as_ref()
-        .map(|v| config::utils::base64::decode_url(v).unwrap_or_else(|_| v.to_string()));
-    let result_array_vrl = query_fn
-        .clone()
-        .filter(|v| search_cache::is_result_array_skip_vrl(v));
-    req.query.query_fn = if result_array_vrl.is_some() {
-        None
-    } else {
-        query_fn
-    };
-    crate::raw_streams::resolve_request(&trace_id, &org_id, stream_type, Some(&user_id), &mut req)
-        .await;
-
-    // 0 is unlimited: a background job reads its whole window, and an HTTP caller clamped it.
-    let max_query_range = if skip_max_query_range {
-        0
-    } else {
-        get_max_query_range(&stream_names, &org_id, &user_id, stream_type).await
-    };
-
+    let (start_time, end_time) = (req.query.start_time, req.query.end_time);
+    let emit = emit.with_page_rules(
+        org_id.clone(),
+        plan.all_streams.clone(),
+        plan.result_array_vrl.take(),
+        plan.is_histogram_eligible,
+    );
     let ctx = StreamCtx {
-        trace_id: trace_id.clone(),
-        org_id: org_id.clone(),
-        user_id: user_id.clone(),
+        trace_id,
+        org_id,
+        user_id,
         stream_type,
-        all_streams: all_streams.clone(),
-        sender: sender.clone(),
-        values_ctx,
+        all_streams: plan.all_streams.clone(),
         fallback_order_by_col,
-        result_array_vrl,
-        is_histogram_eligible: is_eligible_for_histogram(&req.query.sql, is_multi_stream_search)
-            .ok(),
+        emit,
     };
-    let searched = run_stream_search(
-        &ctx,
-        &mut req,
-        req_order_by,
-        cache_mode,
-        max_query_range,
-        started_at,
-        &mut accumulated_results,
-    )
-    .instrument(search_span.clone())
-    .await;
-    let (accumulated_stats, accumulated_records) = match searched {
+    let searched = run_stream_search(&ctx, &mut req, &plan, started_at).await;
+    let (stats, records) = match searched {
         Ok(v) => v,
-        Err(e) => {
-            #[cfg(feature = "enterprise")]
-            audit_stream(
-                &ctx,
-                _audit_ctx.as_ref(),
-                e.http_status(),
-                Some(e.to_string()),
-            )
-            .await;
-            if sender.send(Err(e)).await.is_err() {
-                log::warn!(
-                    "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending message to client",
-                );
-            }
-            return;
-        }
+        Err(e) => return Err(ctx.emit.fail(e).await),
     };
 
-    #[allow(unused_mut)]
-    let mut search_role = "leader".to_string();
-
-    #[cfg(feature = "enterprise")]
-    if get_o2_config().super_cluster.enabled {
-        search_role = "super".to_string();
-    }
-
-    // search is done
     let took_time = start.elapsed().as_millis();
-    let trace_id_clone = trace_id.clone();
-    let org_id_clone = org_id.clone();
-    async move {
-        log::info!(
-            "{}",
-            search_inspector_fields(
-                format!(
-                    "[HTTP2_STREAM trace_id {trace_id_clone}] search stream is done, took: {} ms",
-                    took_time,
-                ),
-                SearchInspectorFieldsBuilder::new()
-                    .trace_id(trace_id_clone.to_string())
-                    .org_id(org_id_clone)
-                    .node_name(LOCAL_NODE.name.clone())
-                    .component("stream_summary".to_string())
-                    .search_role(search_role)
-                    .sql(req.query.sql.clone())
-                    .time_range((start_time.to_string(), end_time.to_string()))
-                    .scan_size(accumulated_stats.original_size as usize)
-                    .scan_records(accumulated_stats.records as usize)
-                    .data_records(accumulated_records)
-                    .duration(took_time as usize)
-                    .build()
-            )
-        );
-    }
-    .instrument(search_span)
-    .await;
-
-    #[cfg(feature = "enterprise")]
-    audit_stream(&ctx, _audit_ctx.as_ref(), 200, None).await;
-
-    // Send a completion signal
-    if sender.send(Ok(StreamResponses::Done)).await.is_err() {
-        log::warn!(
-            "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending completion message to client",
-        );
-    }
+    let trace_id = &ctx.trace_id;
+    log::info!(
+        "{}",
+        search_inspector_fields(
+            format!(
+                "[HTTP2_STREAM trace_id {trace_id}] search stream is done, took: {took_time} ms"
+            ),
+            SearchInspectorFieldsBuilder::new()
+                .trace_id(trace_id.to_string())
+                .org_id(ctx.org_id.clone())
+                .node_name(LOCAL_NODE.name.clone())
+                .component("stream_summary".to_string())
+                .search_role(utils::search_role())
+                .sql(req.query.sql.clone())
+                .time_range((start_time.to_string(), end_time.to_string()))
+                .scan_size(stats.original_size as usize)
+                .scan_records(stats.records as usize)
+                .data_records(records)
+                .duration(took_time as usize)
+                .build()
+        )
+    );
+    ctx.emit.done().await;
+    Ok(())
 }
 
-/// Multi-stream search processing function that handles multiple independent queries
-/// and streams results as they become available from each query
-#[allow(clippy::too_many_arguments)]
-#[tracing::instrument(name = "service::search::search_multi_stream_h2", skip_all, parent = &search_span)]
+/// Runs independent queries and streams each one's results, tagged with its query index.
+/// `post_vrl` is a `#ResultArray#` VRL run over every query's rows once all of them finish.
+/// Returns false when the client left before every query finished.
+#[tracing::instrument(name = "service::search::search_multi_stream_h2", skip_all)]
 pub async fn process_search_stream_request_multi(
     trace_id: String,
     org_id: String,
     user_id: String,
     queries: Vec<Request>,
     stream_type: StreamType,
-    search_span: tracing::Span,
-    sender: mpsc::Sender<Result<config::meta::search::StreamResponses, infra::errors::Error>>,
-    _fallback_order_by_col: Option<String>,
-    _audit_ctx: Option<AuditContext>,
-    _dashboard_info: Option<DashboardInfo>,
-    search_type: Option<SearchEventType>,
-    search_event_context: Option<config::meta::search::SearchEventContext>,
-    // When true, all query results are buffered and VRL (query_fn) is applied on the
-    // combined 2D array after all queries complete. When false, results stream as they
-    // arrive (VRL, if any, is already set on individual requests by the handler).
-    needs_post_vrl: bool,
-    // Top-level VRL function for post-hoc application. Only used when needs_post_vrl=true.
-    query_fn: Option<String>,
-) {
-    log::debug!(
-        "[HTTP2_STREAM_MULTI trace_id {trace_id}] Processing multi-stream request with {} queries for org_id: {org_id}, needs_post_vrl: {needs_post_vrl}",
-        queries.len()
-    );
-
-    // Send initial progress event
-    if sender
-        .send(Ok(StreamResponses::Progress { percent: 0 }))
-        .await
-        .is_err()
-    {
-        log::warn!(
-            "[HTTP2_STREAM_MULTI trace_id {trace_id}] Sender is closed, stop sending progress event to client",
-        );
-        return;
-    }
-
+    sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
+    post_vrl: Option<String>,
+) -> bool {
     let total_queries = queries.len();
-    let _started_at = chrono::Utc::now().timestamp_micros();
-
-    // Shared progress channel for all queries
-    let (progress_tx, mut progress_rx) = mpsc::channel::<(usize, usize)>(100);
-
-    // Process each query independently
-    let mut query_tasks = Vec::new();
-
-    for (query_index, mut req) in queries.into_iter().enumerate() {
-        let query_trace_id = format!("{trace_id}-q{query_index}");
-        let org_id_clone = org_id.clone();
-        let user_id_clone = user_id.clone();
-        let sender_clone = sender.clone();
-        let search_span_clone = search_span.clone();
-        let progress_tx_clone = progress_tx.clone();
-
-        // Clone search context for each query
-        let query_search_type = search_type;
-        let query_search_event_context = search_event_context.clone();
-
-        let needs_post_vrl_clone = needs_post_vrl;
-
-        let task = tokio::spawn(async move {
-            log::debug!(
-                "[HTTP2_STREAM_MULTI trace_id {query_trace_id}] Starting query {query_index}: {}",
-                req.query.sql
-            );
-
-            log::debug!(
-                "[HTTP2_STREAM_MULTI trace_id {query_trace_id}] query_fn on request: {:?}, needs_post_vrl: {}",
-                req.query.query_fn.as_deref().map(|s| &s[..s.len().min(80)]),
-                needs_post_vrl_clone,
-            );
-
-            // Get stream names for this specific query
-            let stream_names = match config::meta::sql::resolve_stream_names(&req.query.sql) {
-                Ok(v) => v,
-                Err(e) => {
-                    log::error!(
-                        "[HTTP2_STREAM_MULTI trace_id {query_trace_id}] Failed to resolve stream names: {e}"
-                    );
-                    let _ = sender_clone.send(Err(e.into())).await;
-                    return (query_index, Vec::new(), None);
-                }
-            };
-
-            // Set query metadata
-            req.search_type = query_search_type;
-            req.search_event_context = query_search_event_context;
-
-            // Create a nested sender for this specific query results
-            let (query_sender, mut query_receiver) =
-                mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
-
-            // Launch the individual search stream request
-            let search_task = process_search_stream_request(
-                query_trace_id.clone(),
-                org_id_clone.clone(),
-                user_id_clone.clone(),
-                req,
-                stream_type,
-                stream_names,
-                OrderBy::default(),
-                search_span_clone.clone(),
-                query_sender,
-                None,  // no values context for multi-stream
-                None,  // no fallback order by col
-                None,  // no audit context for individual queries
-                false, // not multi stream search at individual level
-                false, // the stream's max_query_range applies
-            );
-
-            tokio::spawn(search_task);
-
-            // Buffer for collecting hits when we need post-hoc VRL
-            let mut buffered_hits: Vec<json::Value> = Vec::new();
-            // Keep the last response metadata for sending VRL results later
-            let mut last_response_meta: Option<config::meta::search::Response> = None;
-
-            // Forward results from this query to the main sender, prefixed with query info
-            while let Some(result) = query_receiver.recv().await {
-                match result {
-                    Ok(response) => {
-                        match response {
-                            StreamResponses::SearchResponse {
-                                mut results,
-                                streaming_aggs,
-                                streaming_id,
-                                time_offset,
-                            } => {
-                                if needs_post_vrl_clone {
-                                    // Buffer hits for post-hoc VRL application
-                                    let batch_size = results.hits.len();
-                                    buffered_hits.extend(std::mem::take(&mut results.hits));
-                                    log::debug!(
-                                        "[HTTP2_STREAM_MULTI trace_id {query_trace_id}] Buffered {batch_size} hits for query {query_index}, total buffered: {}",
-                                        buffered_hits.len()
-                                    );
-                                    last_response_meta = Some(results);
-                                } else {
-                                    // Stream directly with query_index
-                                    results.query_index = Some(query_index);
-                                    let prefixed = StreamResponses::SearchResponse {
-                                        results,
-                                        streaming_aggs,
-                                        streaming_id,
-                                        time_offset,
-                                    };
-                                    if sender_clone.send(Ok(prefixed)).await.is_err() {
-                                        log::warn!(
-                                            "[HTTP2_STREAM_MULTI trace_id {query_trace_id}] Main sender is closed"
-                                        );
-                                        break;
-                                    }
-                                }
-                            }
-                            StreamResponses::Progress { percent } => {
-                                let _ = progress_tx_clone.send((query_index, percent)).await;
-                                continue;
-                            }
-                            StreamResponses::Done => {
-                                continue;
-                            }
-                            other => {
-                                if !needs_post_vrl_clone
-                                    && sender_clone.send(Ok(other)).await.is_err()
-                                {
-                                    break;
-                                }
-                            }
-                        };
-                    }
-                    Err(e) => {
-                        log::error!(
-                            "[HTTP2_STREAM_MULTI trace_id {query_trace_id}] Query error: {e}"
-                        );
-                        if !needs_post_vrl_clone {
-                            let _ = sender_clone.send(Err(e)).await;
-                        }
-                        break;
-                    }
-                }
-            }
-
-            log::debug!(
-                "[HTTP2_STREAM_MULTI trace_id {query_trace_id}] Query {query_index} completed, buffered {} hits, has_meta: {}",
-                buffered_hits.len(),
-                last_response_meta.is_some()
-            );
-
-            (query_index, buffered_hits, last_response_meta)
-        });
-
-        query_tasks.push(task);
+    log::debug!(
+        "[HTTP2_STREAM_MULTI trace_id {trace_id}] Processing {total_queries} queries for org_id: {org_id}, post VRL: {}",
+        post_vrl.is_some()
+    );
+    let emit = Emitter::new(trace_id.clone(), sender);
+    if !emit.progress(0).await {
+        return false;
     }
 
-    // Drop original sender so channel closes when all tasks complete
+    let buffer = post_vrl.is_some();
+    let span = tracing::Span::current();
+    let (progress_tx, progress_rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
+    let query_tasks: Vec<_> = queries
+        .into_iter()
+        .enumerate()
+        .map(|(query_index, req)| {
+            let query_trace_id = format!("{trace_id}-q{query_index}");
+            let input = SearchInput::new(&query_trace_id, &org_id, &user_id, stream_type, req);
+            let query = run_query(
+                input,
+                query_index,
+                emit.clone(),
+                progress_tx.clone(),
+                buffer,
+            );
+            tokio::spawn(query.instrument(span.clone()))
+        })
+        .collect();
+    // The progress channel closes once every query task drops its sender.
     drop(progress_tx);
+    let progress = tokio::spawn(merge_progress(progress_rx, total_queries, emit.clone()));
 
-    // Spawn progress consolidator task
-    let sender_for_consolidator = sender.clone();
-    let trace_id_for_consolidator = trace_id.clone();
-    let consolidator_task = tokio::spawn(async move {
-        let mut progress_map: HashMap<usize, usize> = HashMap::new();
-        let mut last_sent_percent = 0;
-
-        while let Some((query_index, percent)) = progress_rx.recv().await {
-            progress_map.insert(query_index, percent);
-            let sum: usize = progress_map.values().sum();
-            let avg_percent = sum / total_queries;
-
-            if avg_percent > last_sent_percent {
-                if sender_for_consolidator
-                    .send(Ok(StreamResponses::Progress {
-                        percent: avg_percent,
-                    }))
-                    .await
-                    .is_err()
-                {
-                    log::warn!(
-                        "[HTTP2_STREAM_MULTI trace_id {trace_id_for_consolidator}] \
-                         Sender closed while sending progress"
-                    );
-                    break;
-                }
-                last_sent_percent = avg_percent;
-            }
-        }
-    });
-
-    // Collect task results. For the buffered VRL path we need the returned hits.
-    let mut buffered_results: Vec<(
-        usize,
-        Vec<json::Value>,
-        Option<config::meta::search::Response>,
-    )> = Vec::with_capacity(total_queries);
-
+    let mut buffered_results: Vec<BufferedQuery> = Vec::with_capacity(total_queries);
     for task in query_tasks {
-        if sender.is_closed() {
+        if emit.is_closed() {
             log::warn!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Sender closed, stopping early");
-            return;
+            return false;
         }
-
         match task.await {
-            Ok(result) => {
-                if needs_post_vrl {
-                    buffered_results.push(result);
-                }
-            }
+            Ok(result) if buffer => buffered_results.push(result),
+            Ok(_) => {}
             Err(e) => {
                 log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
-                if needs_post_vrl {
-                    // Push empty result for this slot
+                if buffer {
                     buffered_results.push((buffered_results.len(), Vec::new(), None));
                 }
             }
         }
     }
-
-    // Wait for consolidator to finish processing all progress updates
-    if let Err(e) = consolidator_task.await {
-        log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Consolidator task join error: {e}");
+    if let Err(e) = progress.await {
+        log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Progress task join error: {e}");
     }
 
-    // Apply post-hoc VRL when per_query_response=true and query_fn is set
-    if needs_post_vrl {
-        log::debug!(
-            "[HTTP2_STREAM_MULTI trace_id {trace_id}] All queries done, applying post-hoc VRL on {} buffered query results (hits per query: [{}])",
-            buffered_results.len(),
-            buffered_results
-                .iter()
-                .map(|(qi, hits, _)| format!("q{}={}", qi, hits.len()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        if let Some(ref input_fn) = query_fn {
-            apply_vrl_to_multi_results(
-                &trace_id,
-                &org_id,
-                input_fn,
-                &mut buffered_results,
-                total_queries,
-                &sender,
-            )
-            .await;
-        }
-    }
-
-    log::info!(
-        "[HTTP2_STREAM_MULTI trace_id {trace_id}] All {} queries completed",
-        total_queries
-    );
-
-    #[cfg(feature = "enterprise")]
-    if let Some(audit_ctx) = _audit_ctx
-        && get_o2_config().common.audit_enabled
-    {
-        audit(AuditMessage {
-            login_ip: None,
-            user_agent: None,
-            user_email: user_id,
-            org_id,
-            _timestamp: config::utils::time::now_micros(),
-            protocol: Protocol::Http,
-            response_meta: ResponseMeta {
-                http_method: audit_ctx.method.to_string(),
-                http_path: audit_ctx.path.to_string(),
-                http_query_params: audit_ctx.query_params.to_string(),
-                http_body: audit_ctx.body.to_string(),
-                http_response_code: 200,
-                error_msg: None,
-                trace_id: Some(trace_id.to_string()),
-            },
-            delegated: None,
-            fleet_id: None,
-            target: None,
-        })
+    if let Some(input_fn) = &post_vrl {
+        apply_vrl_to_multi_results(
+            &trace_id,
+            &org_id,
+            input_fn,
+            &mut buffered_results,
+            total_queries,
+            &emit,
+        )
         .await;
     }
+    log::info!("[HTTP2_STREAM_MULTI trace_id {trace_id}] All {total_queries} queries completed");
+    emit.done().await;
+    true
+}
 
-    // Send completion signal
-    if sender.send(Ok(StreamResponses::Done)).await.is_err() {
-        log::warn!(
-            "[HTTP2_STREAM_MULTI trace_id {trace_id}] Sender is closed, stop sending completion message to client"
-        );
+/// Runs one query of a multi search and forwards its events tagged with `query_index`. With
+/// `buffer`, keeps its rows for the post-search VRL instead and forwards none of them.
+async fn run_query(
+    input: SearchInput,
+    query_index: usize,
+    emit: Emitter,
+    progress: mpsc::Sender<(usize, usize)>,
+    buffer: bool,
+) -> BufferedQuery {
+    let trace_id = input.trace_id.clone();
+    log::debug!(
+        "[HTTP2_STREAM_MULTI trace_id {trace_id}] Starting query {query_index}: {}",
+        input.req.query.sql
+    );
+    let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
+    tokio::spawn(process_search_stream_request(input, tx).in_current_span());
+
+    let mut hits = Vec::new();
+    let mut last_meta = None;
+    while let Some(event) = rx.recv().await {
+        let forwarded = match event {
+            Ok(StreamResponses::SearchResponse {
+                mut results,
+                streaming_aggs,
+                streaming_id,
+                time_offset,
+            }) => {
+                if buffer {
+                    hits.extend(std::mem::take(&mut results.hits));
+                    last_meta = Some(results);
+                    continue;
+                }
+                results.query_index = Some(query_index);
+                let page = StreamResponses::SearchResponse {
+                    results,
+                    streaming_aggs,
+                    streaming_id,
+                    time_offset,
+                };
+                emit.forward(Ok(page)).await
+            }
+            Ok(StreamResponses::Progress { percent }) => {
+                let _ = progress.send((query_index, percent)).await;
+                continue;
+            }
+            Ok(StreamResponses::Done) => continue,
+            Ok(other) => buffer || emit.forward(Ok(other)).await,
+            Err(e) => {
+                log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Query error: {e}");
+                if !buffer {
+                    emit.forward(Err(e)).await;
+                }
+                break;
+            }
+        };
+        if !forwarded {
+            break;
+        }
+    }
+    log::debug!(
+        "[HTTP2_STREAM_MULTI trace_id {trace_id}] Query {query_index} completed, buffered {} hits",
+        hits.len()
+    );
+    (query_index, hits, last_meta)
+}
+
+/// Sends the average progress of a multi search's queries whenever it rises.
+async fn merge_progress(
+    mut progress: mpsc::Receiver<(usize, usize)>,
+    total_queries: usize,
+    emit: Emitter,
+) {
+    let mut by_query: HashMap<usize, usize> = HashMap::new();
+    let mut last_sent = 0;
+    while let Some((query_index, percent)) = progress.recv().await {
+        by_query.insert(query_index, percent);
+        let average = by_query.values().sum::<usize>() / total_queries;
+        if average > last_sent {
+            if !emit.progress(average).await {
+                break;
+            }
+            last_sent = average;
+        }
     }
 }
 
-/// Runs the search into `accumulated_results` and returns its scan summary.
-#[allow(clippy::too_many_arguments)]
+/// Runs the search around the result cache, writes the first page back, and returns its summary.
 async fn run_stream_search(
     ctx: &StreamCtx,
     req: &mut Request,
-    req_order_by: OrderBy,
-    cache_mode: search_cache::CacheMode,
-    max_query_range: i64,
+    plan: &SearchPlan,
     started_at: i64,
-    accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(ScanStats, usize), infra::errors::Error> {
     let trace_id = ctx.trace_id.as_str();
-    crate::Sql::normalize_query(&mut req.query).inspect_err(|e| {
-        log::warn!("[HTTP2_STREAM trace_id {trace_id}] Failed to normalize query: {e}")
-    })?;
-    // Only the first page reads and writes the result cache.
-    let first_page =
-        req.query.from == 0 && !req.query.track_total_hits && req.query.streaming_id.is_none();
-    let c_resp = if first_page {
+    let row_fn = req.query.query_fn.clone();
+    let c_resp = if plan.first_page {
         let (c_resp, _) = search_cache::prepare_cache_response(
             trace_id,
             &ctx.org_id,
             ctx.stream_type,
             req,
-            cache_mode,
+            plan.cache_mode,
+            row_fn.as_deref(),
         )
         .await
         .inspect_err(|e| {
@@ -637,12 +361,9 @@ async fn run_stream_search(
     } else {
         None
     };
-    // After the cache key, which hashes the VRL as the caller wrote it.
-    let query_fn = req.query.query_fn.take();
-    search_cache::set_search_fn(&ctx.org_id, req, query_fn).await;
+    search_cache::set_search_fn(&ctx.org_id, req, row_fn).await;
 
     let start = Instant::now();
-    let (start_time, end_time) = (req.query.start_time, req.query.end_time);
     let cached = c_resp.as_ref().and_then(|c| {
         let cached = c.cached_response.clone()?;
         let mut deltas = c.deltas.clone();
@@ -650,76 +371,33 @@ async fn run_stream_search(
         deltas.dedup();
         (!cached.cached_response.hits.is_empty()).then_some((cached, deltas))
     });
-    match cached {
-        Some((cached, deltas)) => {
-            log::info!(
-                "[HTTP2_STREAM trace_id {trace_id}] found cached records: {}, cache_time: {} - {}",
-                cached.cached_response.hits.len(),
-                cached.response_start_time,
-                cached.response_end_time,
-            );
-            search_around_cache(
-                ctx,
-                req,
-                req_order_by,
-                cached,
-                deltas,
-                max_query_range,
-                started_at,
-                accumulated_results,
-            )
-            .await?;
-        }
-        None => {
-            search_uncached(ctx, req, req_order_by, max_query_range, accumulated_results).await?;
-        }
+    if let Some((cached, _)) = &cached {
+        log::info!(
+            "[HTTP2_STREAM trace_id {trace_id}] found cached records: {}, cache_time: {} - {}",
+            cached.cached_response.hits.len(),
+            cached.response_start_time,
+            cached.response_end_time,
+        );
     }
+    let run = StreamRun::new(ctx, req, plan, cached, started_at);
+    let results = run.run().await?;
     log::info!(
         "[HTTP2_STREAM trace_id {trace_id}] search is done, took: {} ms",
         start.elapsed().as_millis()
     );
 
-    let Some(c_resp) = c_resp else {
-        return Ok(summarize_results(accumulated_results));
-    };
-    write_first_page_to_cache(c_resp, req, start_time, end_time, accumulated_results)
-        .await
-        .inspect_err(|e| {
-            log::error!("[HTTP2_STREAM trace_id {trace_id}] Error writing results to cache: {e}")
-        })
-}
-
-#[cfg(feature = "enterprise")]
-async fn audit_stream(
-    ctx: &StreamCtx,
-    audit_ctx: Option<&AuditContext>,
-    http_response_code: u16,
-    error_msg: Option<String>,
-) {
-    let Some(audit_ctx) = audit_ctx.filter(|_| get_o2_config().common.audit_enabled) else {
-        return;
-    };
-    audit(AuditMessage {
-        login_ip: None,
-        user_agent: None,
-        user_email: ctx.user_id.clone(),
-        org_id: ctx.org_id.clone(),
-        _timestamp: config::utils::time::now_micros(),
-        protocol: Protocol::Http,
-        response_meta: ResponseMeta {
-            http_method: audit_ctx.method.to_string(),
-            http_path: audit_ctx.path.to_string(),
-            http_query_params: audit_ctx.query_params.to_string(),
-            http_body: audit_ctx.body.to_string(),
-            http_response_code,
-            error_msg,
-            trace_id: Some(ctx.trace_id.clone()),
-        },
-        delegated: None,
-        fleet_id: None,
-        target: None,
-    })
-    .await;
+    let summary = summarize_results(&results);
+    if let Some(c_resp) = c_resp {
+        let (start_time, end_time) = (req.query.start_time, req.query.end_time);
+        write_results_to_cache(c_resp, start_time, end_time, results, req.clear_cache)
+            .await
+            .inspect_err(|e| {
+                log::error!(
+                    "[HTTP2_STREAM trace_id {trace_id}] Error writing results to cache: {e}"
+                )
+            })?;
+    }
+    Ok(summary)
 }
 
 /// Synchronous VRL compilation and execution for multi-stream results.
@@ -730,13 +408,9 @@ fn compute_vrl_responses(
     trace_id: &str,
     org_id: &str,
     input_fn: &str,
-    buffered_results: &mut Vec<(
-        usize,
-        Vec<json::Value>,
-        Option<config::meta::search::Response>,
-    )>,
+    buffered_results: &mut Vec<BufferedQuery>,
     total_queries: usize,
-) -> Vec<config::meta::search::Response> {
+) -> Vec<Response> {
     let input_fn = input_fn.trim().to_string();
     let apply_over_hits = RESULT_ARRAY.is_match(&input_fn);
 
@@ -785,8 +459,7 @@ fn compute_vrl_responses(
             return buffered_results
                 .drain(..)
                 .map(|(qi, hits, meta)| {
-                    let mut resp =
-                        meta.unwrap_or_else(|| config::meta::search::Response::new(0, 0));
+                    let mut resp = meta.unwrap_or_else(|| Response::new(0, 0));
                     resp.hits = hits;
                     resp.query_index = Some(qi);
                     resp.function_error = vec![err.to_string()];
@@ -916,7 +589,7 @@ fn compute_vrl_responses(
             let mut resp = buffered_results
                 .get(qi)
                 .and_then(|(_, _, meta)| meta.clone())
-                .unwrap_or_else(|| config::meta::search::Response::new(0, 0));
+                .unwrap_or_else(|| Response::new(0, 0));
 
             resp.hits = hits_for_query;
             resp.query_index = Some(qi);
@@ -947,13 +620,9 @@ async fn apply_vrl_to_multi_results(
     trace_id: &str,
     org_id: &str,
     input_fn: &str,
-    buffered_results: &mut Vec<(
-        usize,
-        Vec<json::Value>,
-        Option<config::meta::search::Response>,
-    )>,
+    buffered_results: &mut Vec<BufferedQuery>,
     total_queries: usize,
-    sender: &mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
+    emit: &Emitter,
 ) {
     let responses =
         compute_vrl_responses(trace_id, org_id, input_fn, buffered_results, total_queries);
@@ -966,32 +635,36 @@ async fn apply_vrl_to_multi_results(
             resp.hits.len()
         );
 
-        if sender
-            .send(Ok(StreamResponses::SearchResponse {
-                results: resp,
-                streaming_aggs: false,
-                streaming_id: None,
-                time_offset: TimeOffset {
-                    start_time: 0,
-                    end_time: 0,
-                },
-            }))
-            .await
-            .is_err()
-        {
-            log::warn!(
-                "[HTTP2_STREAM_MULTI trace_id {trace_id}] Sender closed while sending VRL results"
-            );
+        let page = StreamResponses::SearchResponse {
+            results: resp,
+            streaming_aggs: false,
+            streaming_id: None,
+            time_offset: TimeOffset {
+                start_time: 0,
+                end_time: 0,
+            },
+        };
+        if !emit.forward(Ok(page)).await {
             break;
         }
     }
 }
 
 /// The adjusted interval of the first `histogram()`, read over the query's whole time range.
+#[cfg(feature = "enterprise")]
 pub(crate) fn full_range_histogram_interval(
-    query: &config::meta::search::Query,
+    query: &Query,
 ) -> Result<Option<i64>, sqlparser::parser::ParserError> {
-    if !crate::sql::histogram::mentions_histogram(&query.sql) {
+    use sqlparser::{ast::VisitMut, dialect::PostgreSqlDialect, parser::Parser};
+
+    use crate::sql::{
+        histogram::mentions_histogram,
+        visitor::histogram_interval::{
+            HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
+        },
+    };
+
+    if !mentions_histogram(&query.sql) {
         return Ok(None);
     }
     let time_range = (query.start_time, query.end_time);
@@ -1009,14 +682,18 @@ pub(crate) fn full_range_histogram_interval(
 #[cfg(test)]
 mod tests {
     use config::{
-        meta::search::{Response, StreamResponses},
+        meta::{
+            search::{Request, Response, StreamResponses},
+            stream::StreamType,
+        },
         utils::json,
     };
     use tokio::sync::mpsc;
+    use tracing::Instrument;
     use tracing_subscriber::Registry;
 
     use super::{
-        apply_vrl_to_multi_results, full_range_histogram_interval, process_search_stream_request,
+        Emitter, SearchInput, apply_vrl_to_multi_results, process_search_stream_request,
         process_search_stream_request_multi,
     };
 
@@ -1076,8 +753,15 @@ for_each(result) -> |_idx, query_hits| {
             ),
         ];
 
-        apply_vrl_to_multi_results("test-trace", "", vrl_fn, &mut buffered, 2, &tx).await;
-        drop(tx);
+        apply_vrl_to_multi_results(
+            "test-trace",
+            "",
+            vrl_fn,
+            &mut buffered,
+            2,
+            &Emitter::new(String::new(), tx),
+        )
+        .await;
 
         let responses = collect_responses(rx).await;
         assert_eq!(responses.len(), 2, "Should send one response per query");
@@ -1114,8 +798,15 @@ for_each(result) -> |_idx, query_hits| {
             ),
         ];
 
-        apply_vrl_to_multi_results("test-trace", "", invalid_vrl, &mut buffered, 2, &tx).await;
-        drop(tx);
+        apply_vrl_to_multi_results(
+            "test-trace",
+            "",
+            invalid_vrl,
+            &mut buffered,
+            2,
+            &Emitter::new(String::new(), tx),
+        )
+        .await;
 
         let responses = collect_responses(rx).await;
         assert_eq!(
@@ -1154,8 +845,15 @@ for_each(result) -> |_idx, query_hits| {
             ),
         ];
 
-        apply_vrl_to_multi_results("test-trace", "", vrl_fn, &mut buffered, 2, &tx).await;
-        drop(tx);
+        apply_vrl_to_multi_results(
+            "test-trace",
+            "",
+            vrl_fn,
+            &mut buffered,
+            2,
+            &Emitter::new(String::new(), tx),
+        )
+        .await;
 
         let responses = collect_responses(rx).await;
         assert_eq!(responses.len(), 2);
@@ -1181,8 +879,15 @@ for_each(result) -> |_idx, query_hits| {
             (1, vec![json::json!({"a": 3})], Some(Response::new(0, 10))),
         ];
 
-        apply_vrl_to_multi_results("test-trace", "", vrl_fn, &mut buffered, 2, &tx).await;
-        drop(tx);
+        apply_vrl_to_multi_results(
+            "test-trace",
+            "",
+            vrl_fn,
+            &mut buffered,
+            2,
+            &Emitter::new(String::new(), tx),
+        )
+        .await;
 
         let responses = collect_responses(rx).await;
         assert!(
@@ -1208,8 +913,15 @@ for_each(result) -> |_idx, query_hits| {
             (1, vec![json::json!({"q": 1})], Some(Response::new(0, 10))),
         ];
 
-        apply_vrl_to_multi_results("test-trace", "", vrl_fn, &mut buffered, 3, &tx).await;
-        drop(tx);
+        apply_vrl_to_multi_results(
+            "test-trace",
+            "",
+            vrl_fn,
+            &mut buffered,
+            3,
+            &Emitter::new(String::new(), tx),
+        )
+        .await;
 
         let responses = collect_responses(rx).await;
         assert_eq!(responses.len(), 3);
@@ -1247,8 +959,15 @@ for_each(result) -> |_idx, query_hits| {
             ),
         ];
 
-        apply_vrl_to_multi_results("test-trace", "", vrl_fn, &mut buffered, 2, &tx).await;
-        drop(tx);
+        apply_vrl_to_multi_results(
+            "test-trace",
+            "",
+            vrl_fn,
+            &mut buffered,
+            2,
+            &Emitter::new(String::new(), tx),
+        )
+        .await;
 
         let responses = collect_responses(rx).await;
         assert_eq!(responses.len(), 2);
@@ -1267,22 +986,10 @@ for_each(result) -> |_idx, query_hits| {
     async fn test_search_stream_leaves_no_span_entered_while_suspended() {
         let _subscriber = tracing::subscriber::set_default(Registry::default());
         let (tx, _rx) = full_channel();
-        let mut fut = std::pin::pin!(process_search_stream_request(
-            "trace".to_string(),
-            "org".to_string(),
-            "user".to_string(),
-            config::meta::search::Request::default(),
-            config::meta::stream::StreamType::Logs,
-            vec!["stream".to_string()],
-            config::meta::sql::OrderBy::default(),
-            tracing::info_span!("search"),
-            tx,
-            None,
-            None,
-            None,
-            false,
-            false,
-        ));
+        let input = SearchInput::new("trace", "org", "user", StreamType::Logs, Request::default());
+        let mut fut = std::pin::pin!(
+            process_search_stream_request(input, tx).instrument(tracing::info_span!("search"))
+        );
 
         assert!(futures::poll!(fut.as_mut()).is_pending());
         assert!(tracing::Span::current().is_none());
@@ -1292,31 +999,32 @@ for_each(result) -> |_idx, query_hits| {
     async fn test_search_multi_stream_leaves_no_span_entered_while_suspended() {
         let _subscriber = tracing::subscriber::set_default(Registry::default());
         let (tx, _rx) = full_channel();
-        let mut fut = std::pin::pin!(process_search_stream_request_multi(
-            "trace".to_string(),
-            "org".to_string(),
-            "user".to_string(),
-            vec![config::meta::search::Request::default()],
-            config::meta::stream::StreamType::Logs,
-            tracing::info_span!("search"),
-            tx,
-            None,
-            None,
-            None,
-            None,
-            None,
-            false,
-            None,
-        ));
+        let mut fut = std::pin::pin!(
+            process_search_stream_request_multi(
+                "trace".to_string(),
+                "org".to_string(),
+                "user".to_string(),
+                vec![Request::default()],
+                StreamType::Logs,
+                tx,
+                None,
+            )
+            .instrument(tracing::info_span!("search"))
+        );
 
         assert!(futures::poll!(fut.as_mut()).is_pending());
         assert!(tracing::Span::current().is_none());
     }
 
+    #[cfg(feature = "enterprise")]
     #[test]
     fn full_range_histogram_interval_reads_the_first_histogram() {
+        use config::meta::search::Query;
+
+        use super::full_range_histogram_interval;
+
         let day = 24 * 3600 * 1_000_000;
-        let query = |sql: &str| config::meta::search::Query {
+        let query = |sql: &str| Query {
             sql: sql.to_string(),
             start_time: 0,
             end_time: day,

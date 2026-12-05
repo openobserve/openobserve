@@ -23,7 +23,10 @@ use config::{
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service as SearchService;
+use search_service::{
+    cache,
+    input::{RangeLimit, SearchInput},
+};
 use serde::Serialize;
 use tracing::{Instrument, Span};
 
@@ -212,17 +215,16 @@ pub async fn get_latest_users(
         ..Default::default()
     };
 
-    let resp_search = match SearchService::cache::search(
-        &trace_id,
-        &org_id,
-        stream_type,
-        user_id_opt.clone(),
-        &req,
-        "".to_string(),
-        false,
-        None,
-        false,
-    )
+    let resp_search = match cache::search(SearchInput {
+        range_limit: RangeLimit::Skip,
+        ..SearchInput::new(
+            &trace_id,
+            &org_id,
+            user_id_opt.as_deref().unwrap_or_default(),
+            stream_type,
+            req.clone(),
+        )
+    })
     .instrument(http_span.clone())
     .await
     {
@@ -294,17 +296,16 @@ pub async fn get_latest_users(
     req.query.size = all_trace_ids.len() as i64;
 
     let mut trace_details: HashMap<String, TraceDetail> = HashMap::new();
-    let resp = match SearchService::cache::search(
-        &trace_id,
-        &org_id,
-        stream_type,
-        user_id_opt.clone(),
-        &req,
-        "".to_string(),
-        false,
-        None,
-        false,
-    )
+    let resp = match cache::search(SearchInput {
+        range_limit: RangeLimit::Skip,
+        ..SearchInput::new(
+            &trace_id,
+            &org_id,
+            user_id_opt.as_deref().unwrap_or_default(),
+            stream_type,
+            req,
+        )
+    })
     .instrument(http_span.clone())
     .await
     {

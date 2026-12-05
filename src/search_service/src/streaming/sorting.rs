@@ -23,7 +23,7 @@ use config::{
 use log;
 
 /// Determines and applies sorting to search results
-pub fn order_search_results(
+pub(crate) fn order_search_results(
     mut search_res: Response,
     fallback_order_by_col: Option<String>,
 ) -> Response {

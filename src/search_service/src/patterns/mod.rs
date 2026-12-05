@@ -27,7 +27,11 @@ use config::{
 use futures::StreamExt;
 use infra::errors::Error;
 
-use crate::query_range::get_max_query_range;
+use crate::{
+    cache,
+    input::{RangeLimit, SearchInput},
+    query_range::get_max_query_range,
+};
 
 /// Slices fetched at once: each read is bounded by its own limit, so round trips dominate and
 /// concurrency turns wall time from their sum into their max.
@@ -53,7 +57,7 @@ pub async fn extract(
     req.use_cache = false;
     // The miner reads the rows as searched; a result-array VRL would reshape every slice.
     if req.query.query_fn.as_deref().is_some_and(|v| {
-        crate::cache::is_result_array_skip_vrl(
+        cache::is_result_array_skip_vrl(
             &config::utils::base64::decode_url(v).unwrap_or_else(|_| v.to_string()),
         )
     }) {
@@ -136,17 +140,11 @@ async fn run_slices(
         let (org_id, user_id) = (ctx.org_id.to_string(), ctx.user_id.to_string());
         tokio::spawn(async move {
             // Streaming mode: a slice belongs to one extraction and is never cached on its own.
-            crate::cache::search(
-                &trace_id,
-                &org_id,
-                StreamType::Logs,
-                Some(user_id),
-                &req,
-                String::new(),
-                true,
-                None,
-                false,
-            )
+            cache::search(SearchInput {
+                range_limit: RangeLimit::Skip,
+                is_http2_streaming: true,
+                ..SearchInput::new(&trace_id, &org_id, &user_id, StreamType::Logs, req)
+            })
             .await
         })
     });

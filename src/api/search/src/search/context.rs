@@ -1,0 +1,285 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#[cfg(feature = "enterprise")]
+use ::search::AuditContext;
+use axum::response::Response;
+use config::meta::{search::Request, sql::resolve_stream_names, stream::StreamType};
+use hashbrown::HashMap;
+use search::sql::histogram::{convert_to_histogram_query, resolve_histogram_breakdown_field};
+use search_service::input::SearchInput;
+
+#[cfg(feature = "enterprise")]
+use crate::search::utils::{StreamPermissionResourceType, check_cipher_key_permissions};
+use crate::{
+    common::{
+        meta::http::HttpResponse as MetaHttpResponse,
+        utils::http::{
+            get_clear_cache_from_request, get_client_search_type, get_dashboard_info_from_request,
+            get_fallback_order_by_col_from_request, get_search_event_context_from_request,
+            get_stream_type_from_request, get_use_cache_from_request,
+        },
+    },
+    search::error_utils::map_error_to_http_response,
+};
+
+/// The handler's request span; the name must be a literal, so each handler passes its own.
+macro_rules! http_span {
+    ($($arg:tt)+) => {
+        if config::get_config().common.should_create_span() {
+            tracing::info_span!($($arg)+)
+        } else {
+            tracing::Span::none()
+        }
+    };
+}
+pub(crate) use http_span;
+
+/// Who asks, under which trace, and the URL options of an admitted search request.
+pub(crate) struct SearchCtx {
+    pub(crate) org_id: String,
+    pub(crate) user_id: String,
+    pub(crate) trace_id: String,
+    pub(crate) stream_type: StreamType,
+    pub(crate) url_query: HashMap<String, String>,
+}
+
+impl SearchCtx {
+    /// Builds the context, refusing an org whose cloud free trial has ended.
+    pub(crate) async fn admit(
+        org_id: String,
+        user_id: String,
+        trace_id: String,
+        url_query: HashMap<String, String>,
+    ) -> Result<Self, Refusal> {
+        #[cfg(feature = "cloud")]
+        {
+            let expired =
+                match openobserve_core::organization::is_org_in_free_trial_period(&org_id).await {
+                    Ok(true) => None,
+                    Ok(false) => Some(format!("org {org_id} has expired its trial period")),
+                    Err(e) => Some(e.to_string()),
+                };
+            if let Some(reason) = expired {
+                return Err(Refusal::refused(
+                    MetaHttpResponse::forbidden(&reason),
+                    &reason,
+                ));
+            }
+        }
+        Ok(Self {
+            stream_type: get_stream_type_from_request(&url_query).unwrap_or_default(),
+            org_id,
+            user_id,
+            trace_id,
+            url_query,
+        })
+    }
+
+    /// The search of `req` this request asks for, with the options its URL carries.
+    pub(crate) fn search_input(&self, req: Request) -> SearchInput {
+        SearchInput {
+            fallback_order_by_col: get_fallback_order_by_col_from_request(&self.url_query),
+            dashboard_info: get_dashboard_info_from_request(&self.url_query),
+            ..SearchInput::new(
+                &self.trace_id,
+                &self.org_id,
+                &self.user_id,
+                self.stream_type,
+                req,
+            )
+        }
+    }
+
+    /// The audit record of a streaming request to `route` (the path after `/api/{org_id}/`).
+    #[cfg(feature = "enterprise")]
+    pub(crate) fn audit_context(&self, route: &str, body: &[u8]) -> AuditContext {
+        AuditContext {
+            method: "POST".to_string(),
+            path: format!("/api/{}/{route}", self.org_id),
+            query_params: self
+                .url_query
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("&"),
+            body: String::from_utf8_lossy(body).into_owned(),
+        }
+    }
+
+    /// Audits a streaming request refused before its search, which would have audited it.
+    #[cfg(feature = "enterprise")]
+    pub(crate) async fn audit_refusal(&self, refusal: Refusal, audit: &AuditContext) -> Response {
+        audit::report_http(
+            self.user_id.clone(),
+            self.org_id.clone(),
+            self.trace_id.clone(),
+            refusal.response.status().into(),
+            Some(refusal.reason),
+            audit.method.clone(),
+            audit.path.clone(),
+            audit.query_params.clone(),
+            audit.body.clone(),
+        )
+        .await;
+        refusal.response
+    }
+
+    /// Audits a streaming search that ran: 200, or the failed run's status and message.
+    #[cfg(feature = "enterprise")]
+    pub(crate) async fn audit_outcome(
+        &self,
+        outcome: Result<(), (u16, String)>,
+        audit: &AuditContext,
+    ) {
+        let (code, error_msg) = match outcome {
+            Ok(()) => (200, None),
+            Err((code, message)) => (code, Some(message)),
+        };
+        audit::report_http(
+            self.user_id.clone(),
+            self.org_id.clone(),
+            self.trace_id.clone(),
+            code,
+            error_msg,
+            audit.method.clone(),
+            audit.path.clone(),
+            audit.query_params.clone(),
+            audit.body.clone(),
+        )
+        .await;
+    }
+}
+
+/// A refused search request: the response to send and the reason its audit record keeps.
+pub(crate) struct Refusal {
+    pub(crate) response: Response,
+    #[cfg(feature = "enterprise")]
+    pub(crate) reason: String,
+}
+
+impl Refusal {
+    pub(crate) fn error(e: infra::errors::Error, trace_id: &str) -> Self {
+        Self {
+            #[cfg(feature = "enterprise")]
+            reason: e.to_string(),
+            response: map_error_to_http_response(&e, Some(trace_id.to_string())),
+        }
+    }
+
+    pub(crate) fn bad_request(message: &str) -> Self {
+        Self {
+            response: MetaHttpResponse::bad_request(message),
+            #[cfg(feature = "enterprise")]
+            reason: message.to_string(),
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    pub(crate) fn refused(response: Response, reason: &str) -> Self {
+        Self {
+            response,
+            reason: reason.to_string(),
+        }
+    }
+}
+
+/// Decodes `req`, applies the URL's cache flags and search type, and returns the streams it reads.
+pub(crate) fn prepare(ctx: &SearchCtx, req: &mut Request) -> Result<Vec<String>, Refusal> {
+    let (trace_id, url_query) = (&ctx.trace_id, &ctx.url_query);
+    req.decode()
+        .map_err(|e| Refusal::error(e.into(), trace_id))?;
+    req.clear_cache = get_clear_cache_from_request(url_query);
+    req.use_cache = get_use_cache_from_request(url_query) && !req.clear_cache;
+    let stream_names =
+        resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
+    req.search_type = get_client_search_type(req.search_type, url_query)
+        .map_err(|e| Refusal::error(e.into(), trace_id))?;
+    if req.search_event_context.is_none() {
+        req.search_event_context = req
+            .search_type
+            .as_ref()
+            .and_then(|event_type| get_search_event_context_from_request(event_type, url_query));
+    }
+    Ok(stream_names)
+}
+
+/// Rewrites a UI histogram request into its histogram query; returns it and the breakdown field.
+pub(crate) async fn convert_ui_histogram(
+    ctx: &SearchCtx,
+    stream_names: &[String],
+    req: &mut Request,
+) -> Result<(String, Option<String>), infra::errors::Error> {
+    let breakdown_field = match stream_names.first() {
+        Some(stream_name) => {
+            resolve_histogram_breakdown_field(&ctx.org_id, stream_name, ctx.stream_type).await
+        }
+        None => None,
+    };
+    req.query.sql =
+        convert_to_histogram_query(&req.query.sql, stream_names, breakdown_field.as_deref())?;
+    Ok((req.query.sql.clone(), breakdown_field))
+}
+
+/// Refuses `sql` unless the license allows it and the user may read its streams as `resource`,
+/// run `query_fns`, clear the cache of `stream_names` and use its cipher keys.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn authorize(
+    ctx: &SearchCtx,
+    resource: StreamPermissionResourceType,
+    sql: &str,
+    query_fns: &[&str],
+    clear_cache: bool,
+    stream_names: &[String],
+) -> Result<(), Refusal> {
+    let (org_id, user_id, stream_type) = (&ctx.org_id, &ctx.user_id, ctx.stream_type);
+    if let Some(refused) = super::search_license_refusal(org_id, sql, stream_type) {
+        return Err(Refusal::refused(refused, "Search refused by the license"));
+    }
+    if let Some(res) = super::check_sql_stream_permissions(
+        sql,
+        org_id,
+        user_id,
+        stream_type,
+        resource,
+        &ctx.trace_id,
+    )
+    .await
+        && !super::security_scope_admits(
+            sql,
+            org_id,
+            user_id,
+            stream_type,
+            resource,
+            &ctx.url_query,
+        )
+        .await
+    {
+        return Err(Refusal::refused(res, "Unauthorized Access"));
+    }
+    if let Some(res) = super::check_query_fn_permissions(org_id, user_id, query_fns).await {
+        return Err(Refusal::refused(res, "Unauthorized Access"));
+    }
+    if clear_cache && !super::can_clear_cache(org_id, user_id, stream_type, stream_names).await {
+        return Err(Refusal::refused(
+            MetaHttpResponse::forbidden("Unauthorized Access"),
+            "Unauthorized to clear cache - requires stream edit permission",
+        ));
+    }
+    if let Some(res) = check_cipher_key_permissions(org_id, user_id, sql).await {
+        return Err(Refusal::refused(res, "Unauthorized Access to key"));
+    }
+    Ok(())
+}

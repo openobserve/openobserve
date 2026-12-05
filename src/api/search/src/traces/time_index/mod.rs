@@ -45,7 +45,10 @@ use hashbrown::HashMap;
 use infra::errors::{Error, Result};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service as SearchService;
+use search_service::{
+    cache,
+    input::{RangeLimit, SearchInput},
+};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
@@ -406,17 +409,16 @@ async fn search_index_window(
         raw_streams: None,
     };
     let internal_trace_id = config::ider::generate_trace_id();
-    let search = SearchService::cache::search(
-        &internal_trace_id,
-        org_id,
-        StreamType::Metadata,
-        None,
-        &request,
-        String::new(),
-        false,
-        None,
-        false,
-    );
+    let search = cache::search(SearchInput {
+        range_limit: RangeLimit::Skip,
+        ..SearchInput::new(
+            &internal_trace_id,
+            org_id,
+            "",
+            StreamType::Metadata,
+            request,
+        )
+    });
     match tokio::time::timeout(remaining, search).await {
         Ok(response) => response
             .map(|response| Some(response.hits))

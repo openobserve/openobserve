@@ -80,6 +80,7 @@ pub mod file_list_dump;
 pub mod grpc;
 pub mod grpc_search;
 pub mod grpc_server;
+pub mod input;
 pub mod partition;
 #[cfg(feature = "enterprise")]
 pub mod patterns;
@@ -673,7 +674,7 @@ pub async fn search_partition(
         streaming_output: false,
         streaming_aggs: false,
         streaming_id: None,
-        is_histogram_eligible: is_eligible_for_histogram(&req.sql, false).unwrap_or(false),
+        is_histogram_eligible: is_eligible_for_histogram(&req.sql).unwrap_or(false),
     };
 
     let fields = match &ctx.mode {

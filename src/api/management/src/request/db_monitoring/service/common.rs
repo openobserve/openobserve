@@ -28,6 +28,7 @@ use openobserve_core::authz::{
     },
 };
 use openobserve_core::http::map_error_to_http_response;
+use search_service::input::{RangeLimit, SearchInput};
 
 // The models these pull in are named only from enterprise-gated bodies, so the
 // glob is genuinely unused on OSS. Keep the import (enterprise needs it) and
@@ -1003,17 +1004,16 @@ async fn stats_search_once(
     // the caching lives in `search_service::cache::search`
     // (`prepare_cache_response`/`check_cache`). Same entrypoint every sibling
     // traces read uses.
-    let resp = search_service::cache::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        user_id.map(str::to_string),
-        &req,
-        String::new(),
-        false,
-        None,
-        false,
-    )
+    let resp = search_service::cache::search(SearchInput {
+        range_limit: RangeLimit::Skip,
+        ..SearchInput::new(
+            &trace_id,
+            org_id,
+            user_id.unwrap_or_default(),
+            StreamType::Logs,
+            req,
+        )
+    })
     .await?;
     // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
     openobserve_core::db_monitoring::hits_or_partial_error(resp, O2_DB_STATS_STREAM)
@@ -1854,17 +1854,16 @@ pub(super) async fn run_events_search(
     // the caching lives in `search_service::cache::search`
     // (`prepare_cache_response`/`check_cache`). Same entrypoint every sibling
     // traces read uses.
-    let resp = search_service::cache::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        user_id.map(str::to_string),
-        &req,
-        String::new(),
-        false,
-        None,
-        false,
-    )
+    let resp = search_service::cache::search(SearchInput {
+        range_limit: RangeLimit::Skip,
+        ..SearchInput::new(
+            &trace_id,
+            org_id,
+            user_id.unwrap_or_default(),
+            StreamType::Logs,
+            req,
+        )
+    })
     .await?;
     // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
     openobserve_core::db_monitoring::hits_or_partial_error(resp, stream)

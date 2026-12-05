@@ -46,6 +46,7 @@ use config::{cluster::LOCAL_NODE, get_config, meta::stream::StreamType, utils::t
 use dashmap::DashMap;
 use futures::StreamExt;
 use infra::cluster::get_node_by_uuid;
+use search_service::input::{RangeLimit, SearchInput};
 use serde_json::{Value, json};
 
 use crate::traces::service_graph::v4::{
@@ -1135,17 +1136,16 @@ pub async fn run_dbm_search(
 
     let trace_id = config::ider::generate();
     let resp = if use_cache {
-        search_service::cache::search(
-            &trace_id,
-            org_id,
-            StreamType::Traces,
-            user_id.map(str::to_string),
-            &req,
-            String::new(),
-            false,
-            None,
-            false,
-        )
+        search_service::cache::search(SearchInput {
+            range_limit: RangeLimit::Skip,
+            ..SearchInput::new(
+                &trace_id,
+                org_id,
+                user_id.unwrap_or_default(),
+                StreamType::Traces,
+                req,
+            )
+        })
         .await?
     } else {
         crate::search::search(
