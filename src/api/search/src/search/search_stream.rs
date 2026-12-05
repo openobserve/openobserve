@@ -136,6 +136,23 @@ pub async fn search_http2_stream(
     #[cfg(feature = "enterprise")]
     let body_bytes = String::from_utf8_lossy(&body).to_string();
 
+    let prepared = async {
+        let search = prepare_stream_search(&org_id, &trace_id, &query, &body).await?;
+        #[cfg(feature = "enterprise")]
+        preamble::authorize(
+            &org_id,
+            &user_id,
+            &trace_id,
+            &query,
+            search.stream_type,
+            &search.stream_names,
+            stream_resource_type(search.req.search_type),
+            &search.req,
+        )
+        .await?;
+        Ok::<_, Refusal>(search)
+    }
+    .await;
     let StreamSearch {
         req,
         stream_type,
@@ -145,7 +162,7 @@ pub async fn search_http2_stream(
         req_order_by,
         converted_histogram_query,
         histogram_breakdown_field,
-    } = match prepare_stream_search(&org_id, &user_id, &trace_id, &query, &body).await {
+    } = match prepared {
         Ok(v) => v,
         Err(refusal) => {
             #[cfg(feature = "enterprise")]
@@ -682,12 +699,9 @@ pub async fn values_http2_stream(
         .unwrap()
 }
 
-// Helper function to get histogram interval from sql query
-/// Parses, prepares and authorizes a `_search_stream` body; a refusal says why for the audit.
-#[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+/// Parses and prepares a `_search_stream` body and plans its SQL; the handler authorizes it.
 async fn prepare_stream_search(
     org_id: &str,
-    user_id: &str,
     trace_id: &str,
     query: &HashMap<String, String>,
     body: &[u8],
@@ -699,7 +713,7 @@ async fn prepare_stream_search(
         json::from_slice(body).map_err(|e| Refusal::error(e.into(), trace_id))?;
     // The SQL is planned with the body's search type only, before the URL fills it in.
     let body_search_type = req.search_type;
-    let stream_names = preamble::prepare(org_id, trace_id, query, stream_type, &mut req)?;
+    let stream_names = preamble::prepare(trace_id, query, &mut req)?;
     let sql_refusal = |e: infra::errors::Error| {
         log::error!("[trace_id: {trace_id}] Error parsing sql: {e:?}");
         Refusal::error(e, trace_id)
@@ -736,20 +750,8 @@ async fn prepare_stream_search(
 
     #[cfg(not(feature = "enterprise"))]
     if let Some(res) = crate::search::digest_query_refusal(&req.query.sql, stream_type, trace_id) {
-        return Err(Refusal::refused(res, "Unauthorized Access"));
+        return Err(Refusal { response: res });
     }
-    #[cfg(feature = "enterprise")]
-    preamble::authorize(
-        org_id,
-        user_id,
-        trace_id,
-        query,
-        stream_type,
-        &stream_names,
-        stream_resource_type(req.search_type),
-        &req,
-    )
-    .await?;
 
     // 0 means size 0 with no positive SQL LIMIT, so use the default; negative stays unlimited.
     match sql.limit {
@@ -773,6 +775,7 @@ async fn prepare_stream_search(
     })
 }
 
+// Helper function to get histogram interval from sql query
 async fn get_sql(
     query: &config::meta::search::Query,
     org_id: &str,

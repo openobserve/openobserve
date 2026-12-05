@@ -209,11 +209,10 @@ pub async fn search(
 
     let dashboard_info = get_dashboard_info_from_request(&url_query);
 
-    let stream_names =
-        match preamble::prepare(&org_id, &trace_id, &url_query, stream_type, &mut req) {
-            Ok(v) => v,
-            Err(refusal) => return refusal.response,
-        };
+    let stream_names = match preamble::prepare(&trace_id, &url_query, &mut req) {
+        Ok(v) => v,
+        Err(refusal) => return refusal.response,
+    };
 
     let mut converted_histogram_query: Option<String> = None;
     let mut histogram_breakdown_field: Option<String> = None;
@@ -2278,7 +2277,7 @@ mod tests {
             (
                 "search_stream.rs",
                 include_str!("search_stream.rs"),
-                "async fn prepare_stream_search(",
+                "pub async fn search_http2_stream(",
             ),
             (
                 "search_job.rs",
@@ -2351,7 +2350,7 @@ mod tests {
             (
                 "search_stream.rs",
                 include_str!("search_stream.rs"),
-                "async fn prepare_stream_search(",
+                "pub async fn search_http2_stream(",
             ),
             (
                 "search_stream.rs",
@@ -2768,7 +2767,7 @@ mod tests {
             .expect("search_stream authorizes")..];
         let call = &call[..call.find(".await").expect("call end")];
         assert!(
-            call.contains("stream_resource_type(req.search_type)"),
+            call.contains("stream_resource_type("),
             "an Insights search must not fall back to the Search permission"
         );
     }

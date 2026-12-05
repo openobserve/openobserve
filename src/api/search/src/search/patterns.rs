@@ -104,11 +104,10 @@ pub async fn extract_patterns(
         // The URL carries no search options here, so only the body's are applied.
         let url_query = hashbrown::HashMap::new();
         let stream_type = config::meta::stream::StreamType::Logs;
-        let stream_names =
-            match preamble::prepare(&org_id, &trace_id, &url_query, stream_type, &mut req) {
-                Ok(names) => names,
-                Err(refusal) => return refusal.response,
-            };
+        let stream_names = match preamble::prepare(&trace_id, &url_query, &mut req) {
+            Ok(names) => names,
+            Err(refusal) => return refusal.response,
+        };
         if let Err(refusal) = preamble::authorize(
             &org_id,
             &user_id,

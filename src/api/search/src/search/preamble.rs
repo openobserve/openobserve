@@ -33,18 +33,20 @@ use crate::{
 /// A refused search request: the response to send and the reason its audit record keeps.
 pub(crate) struct Refusal {
     pub(crate) response: Response,
-    #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+    #[cfg(feature = "enterprise")]
     pub(crate) reason: String,
 }
 
 impl Refusal {
     pub(crate) fn error(e: infra::errors::Error, trace_id: &str) -> Self {
         Self {
+            #[cfg(feature = "enterprise")]
             reason: e.to_string(),
             response: map_error_to_http_response(&e, Some(trace_id.to_string())),
         }
     }
 
+    #[cfg(feature = "enterprise")]
     pub(crate) fn refused(response: Response, reason: &str) -> Self {
         Self {
             response,
@@ -54,12 +56,9 @@ impl Refusal {
 }
 
 /// Decodes `req`, applies the URL's cache flags and search type, and returns the streams it reads.
-#[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
 pub(crate) fn prepare(
-    org_id: &str,
     trace_id: &str,
     url_query: &HashMap<String, String>,
-    stream_type: StreamType,
     req: &mut Request,
 ) -> Result<Vec<String>, Refusal> {
     req.decode()
@@ -68,10 +67,6 @@ pub(crate) fn prepare(
     req.use_cache = get_use_cache_from_request(url_query) && !req.clear_cache;
     let stream_names =
         resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
-    #[cfg(feature = "enterprise")]
-    if let Some(refused) = super::search_license_refusal(org_id, &req.query.sql, stream_type) {
-        return Err(Refusal::refused(refused, "Search refused by the license"));
-    }
     req.search_type = get_client_search_type(req.search_type, url_query)
         .map_err(|e| Refusal::error(e.into(), trace_id))?;
     if req.search_event_context.is_none() {
@@ -111,8 +106,8 @@ pub(crate) async fn convert_ui_histogram(
     Ok((req.query.sql.clone(), breakdown_field))
 }
 
-/// Refuses `req` unless the user may read its streams as `resource`, run its function, clear its
-/// cache and use its cipher keys.
+/// Refuses `req` unless the license allows it and the user may read its streams as `resource`,
+/// run its function, clear its cache and use its cipher keys.
 #[cfg(feature = "enterprise")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn authorize(
@@ -126,6 +121,9 @@ pub(crate) async fn authorize(
     req: &Request,
 ) -> Result<(), Refusal> {
     let sql = &req.query.sql;
+    if let Some(refused) = super::search_license_refusal(org_id, sql, stream_type) {
+        return Err(Refusal::refused(refused, "Search refused by the license"));
+    }
     if let Some(res) =
         super::check_sql_stream_permissions(sql, org_id, user_id, stream_type, resource, trace_id)
             .await
