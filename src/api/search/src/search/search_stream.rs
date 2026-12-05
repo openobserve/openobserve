@@ -23,9 +23,7 @@ use axum::{
 };
 use config::{
     get_config,
-    meta::search::{
-        Request, Response as SearchResponse, SearchEventType, StreamResponses, ValuesRequest,
-    },
+    meta::search::{Request, Response as SearchResponse, StreamResponses, ValuesRequest},
     utils::json::{self, Value, get_string_value},
 };
 use futures::stream::StreamExt;
@@ -33,7 +31,6 @@ use hashbrown::HashMap;
 use log;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search::utils::is_permissable_function_error;
 use search_service::{input::SearchInput, streaming::process_search_stream_request};
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -41,9 +38,7 @@ use tracing::Instrument;
 #[cfg(feature = "enterprise")]
 use crate::search::utils::StreamPermissionResourceType;
 use crate::{
-    common::utils::http::{
-        get_is_ui_histogram_from_request, get_or_create_trace_id, get_use_cache_from_request,
-    },
+    common::utils::http::{get_or_create_trace_id, get_use_cache_from_request},
     search::{
         build_search_request_per_field,
         context::{self, Refusal, SearchCtx},
@@ -54,16 +49,6 @@ use crate::{
 
 /// Events buffered between the search and the client.
 pub(crate) const EVENT_CHANNEL_SIZE: usize = 100;
-
-/// A `_search_stream` request that passed parsing and authorization, ready to run.
-struct StreamSearch {
-    req: Request,
-    #[cfg(feature = "enterprise")]
-    stream_names: Vec<String>,
-    is_ui_histogram: bool,
-    converted_histogram_query: Option<String>,
-    histogram_breakdown_field: Option<String>,
-}
 
 /// Search HTTP2 streaming endpoint
 
@@ -116,27 +101,23 @@ pub async fn search_http2_stream(
     let audit_ctx = ctx.audit_context("_search_stream", &body);
 
     let prepared = async {
-        let search = prepare_stream_search(&ctx, &body).await?;
+        let mut req: Request =
+            json::from_slice(&body).map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
+        let (_stream_names, shape) = context::prepare_search(&ctx, &mut req).await?;
         #[cfg(feature = "enterprise")]
         context::authorize(
             &ctx,
-            stream_resource_type(search.req.search_type),
-            &search.req.query.sql,
-            search.req.query.query_fn.as_deref().as_slice(),
-            search.req.clear_cache,
-            &search.stream_names,
+            stream_resource_type(req.search_type),
+            &req.query.sql,
+            req.query.query_fn.as_deref().as_slice(),
+            req.clear_cache,
+            &_stream_names,
         )
         .await?;
-        Ok::<_, Refusal>(search)
+        Ok::<_, Refusal>((req, shape))
     }
     .await;
-    let StreamSearch {
-        req,
-        is_ui_histogram,
-        converted_histogram_query,
-        histogram_breakdown_field,
-        ..
-    } = match prepared {
+    let (req, shape) = match prepared {
         Ok(v) => v,
         Err(refusal) => {
             #[cfg(feature = "enterprise")]
@@ -145,7 +126,6 @@ pub async fn search_http2_stream(
             return refusal.response;
         }
     };
-    let is_ui = req.search_type == Some(SearchEventType::UI);
     let input = ctx.search_input(req);
     serve_stream_search(
         ctx,
@@ -153,17 +133,7 @@ pub async fn search_http2_stream(
         audit_ctx,
         input,
         http_span,
-        move |results| {
-            // The default query-limit notice is not an error to a UI search.
-            if is_ui && is_permissable_function_error(&results.function_error) {
-                results.function_error.clear();
-                results.is_partial = false;
-            }
-            if is_ui_histogram {
-                results.converted_histogram_query = converted_histogram_query.clone();
-                results.histogram_breakdown_field = histogram_breakdown_field.clone();
-            }
-        },
+        move |results| shape.apply(results),
     )
 }
 
@@ -307,41 +277,6 @@ pub(crate) fn stream_error_event(err: &infra::errors::Error) -> StreamResponses 
         _ => StreamResponses::error(500, err.to_string(), None),
     }
 }
-
-/// Parses and prepares a `_search_stream` body; the handler authorizes it.
-async fn prepare_stream_search(ctx: &SearchCtx, body: &[u8]) -> Result<StreamSearch, Refusal> {
-    let trace_id = &ctx.trace_id;
-    let is_ui_histogram = get_is_ui_histogram_from_request(&ctx.url_query);
-    let mut req: Request =
-        json::from_slice(body).map_err(|e| Refusal::error(e.into(), trace_id))?;
-    let stream_names = context::prepare(ctx, &mut req)?;
-    let mut converted_histogram_query = None;
-    let mut histogram_breakdown_field = None;
-    if is_ui_histogram {
-        let (converted, breakdown_field) =
-            context::convert_ui_histogram(ctx, &stream_names, &mut req)
-                .await
-                .map_err(|e| Refusal::error(e, trace_id))?;
-        converted_histogram_query = Some(converted);
-        histogram_breakdown_field = breakdown_field;
-    }
-
-    #[cfg(not(feature = "enterprise"))]
-    if let Some(refusal) =
-        crate::search::digest_query_refusal(&req.query.sql, ctx.stream_type, trace_id)
-    {
-        return Err(refusal);
-    }
-    Ok(StreamSearch {
-        req,
-        #[cfg(feature = "enterprise")]
-        stream_names,
-        is_ui_histogram,
-        converted_histogram_query,
-        histogram_breakdown_field,
-    })
-}
-
 /// Parses a `_values_stream` body into its first field's search and name; authorizes it.
 async fn prepare_values_stream(
     ctx: &mut SearchCtx,

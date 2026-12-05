@@ -17,12 +17,15 @@
 use ::search::AuditContext;
 use axum::response::Response;
 use config::meta::{
-    search::{Request, SearchEventContext, SearchEventType},
+    search::{Request, Response as SearchResponse, SearchEventContext, SearchEventType},
     sql::resolve_stream_names,
     stream::StreamType,
 };
 use hashbrown::HashMap;
-use search::sql::histogram::{convert_to_histogram_query, resolve_histogram_breakdown_field};
+use search::{
+    sql::histogram::{convert_to_histogram_query, resolve_histogram_breakdown_field},
+    utils::is_permissable_function_error,
+};
 use search_service::input::SearchInput;
 
 #[cfg(feature = "enterprise")]
@@ -32,8 +35,9 @@ use crate::{
         meta::http::HttpResponse as MetaHttpResponse,
         utils::http::{
             get_clear_cache_from_request, get_client_search_type, get_dashboard_info_from_request,
-            get_fallback_order_by_col_from_request, get_search_event_context_from_request,
-            get_search_type_from_request, get_stream_type_from_request, get_use_cache_from_request,
+            get_fallback_order_by_col_from_request, get_is_ui_histogram_from_request,
+            get_search_event_context_from_request, get_search_type_from_request,
+            get_stream_type_from_request, get_use_cache_from_request,
         },
     },
     search::error_utils::map_error_to_http_response,
@@ -212,6 +216,50 @@ impl Refusal {
     }
 }
 
+/// What a `_search` or `_search_stream` handler changes on each result page.
+pub(crate) struct PageShape {
+    is_ui: bool,
+    /// The UI histogram query the request was converted to, and its breakdown field.
+    histogram: Option<(String, Option<String>)>,
+}
+
+impl PageShape {
+    pub(crate) fn apply(&self, res: &mut SearchResponse) {
+        // The default query-limit notice is not an error to a UI search.
+        if self.is_ui && is_permissable_function_error(&res.function_error) {
+            res.function_error.clear();
+            res.is_partial = false;
+        }
+        if let Some((query, breakdown_field)) = &self.histogram {
+            res.converted_histogram_query = Some(query.clone());
+            res.histogram_breakdown_field = breakdown_field.clone();
+        }
+    }
+}
+
+/// Prepares a `_search` or `_search_stream` request and converts a UI histogram; returns the
+/// streams it reads and the shape its pages take.
+pub(crate) async fn prepare_search(
+    ctx: &SearchCtx,
+    req: &mut Request,
+) -> Result<(Vec<String>, PageShape), Refusal> {
+    let stream_names = prepare(ctx, req)?;
+    let histogram = if get_is_ui_histogram_from_request(&ctx.url_query) {
+        let converted = convert_ui_histogram(ctx, &stream_names, req).await;
+        Some(converted.map_err(|e| Refusal::error(e, &ctx.trace_id))?)
+    } else {
+        None
+    };
+    #[cfg(not(feature = "enterprise"))]
+    if let Some(refusal) =
+        super::digest_query_refusal(&req.query.sql, ctx.stream_type, &ctx.trace_id)
+    {
+        return Err(refusal);
+    }
+    let is_ui = req.search_type == Some(SearchEventType::UI);
+    Ok((stream_names, PageShape { is_ui, histogram }))
+}
+
 /// Decodes `req`, applies the URL's cache flags and search type, and returns the streams it reads.
 pub(crate) fn prepare(ctx: &SearchCtx, req: &mut Request) -> Result<Vec<String>, Refusal> {
     let (trace_id, url_query) = (&ctx.trace_id, &ctx.url_query);
@@ -233,7 +281,7 @@ pub(crate) fn prepare(ctx: &SearchCtx, req: &mut Request) -> Result<Vec<String>,
 }
 
 /// Rewrites a UI histogram request into its histogram query; returns it and the breakdown field.
-pub(crate) async fn convert_ui_histogram(
+async fn convert_ui_histogram(
     ctx: &SearchCtx,
     stream_names: &[String],
     req: &mut Request,

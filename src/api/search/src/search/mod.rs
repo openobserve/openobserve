@@ -49,7 +49,7 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search::{
     datafusion::logical_plan::projections::get_result_schema,
-    sql::visitor::pickup_where::pickup_where, utils::is_permissable_function_error,
+    sql::visitor::pickup_where::pickup_where,
 };
 use search_service as SearchService;
 use search_service::{
@@ -65,8 +65,8 @@ use utils::{StreamPermissionResourceType, check_stream_permissions};
 use crate::common::{
     meta::http::HttpResponse as MetaHttpResponse,
     utils::http::{
-        get_clear_cache_from_request, get_is_ui_histogram_from_request, get_or_create_trace_id,
-        get_use_cache_from_request, get_work_group,
+        get_clear_cache_from_request, get_or_create_trace_id, get_use_cache_from_request,
+        get_work_group,
     },
 };
 
@@ -169,30 +169,11 @@ pub async fn search(
     };
     let (org_id, trace_id) = (&ctx.org_id, &ctx.trace_id);
     let (stream_type, url_query) = (ctx.stream_type, &ctx.url_query);
-    let is_ui_histogram = get_is_ui_histogram_from_request(url_query);
     let validate_query = utils::get_bool_from_request(url_query, "validate");
-
-    let stream_names = match context::prepare(&ctx, &mut req) {
+    let (stream_names, shape) = match context::prepare_search(&ctx, &mut req).await {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
-
-    let mut converted_histogram_query: Option<String> = None;
-    let mut histogram_breakdown_field: Option<String> = None;
-    if is_ui_histogram {
-        match context::convert_ui_histogram(&ctx, &stream_names, &mut req).await {
-            Ok((query, field)) => {
-                converted_histogram_query = Some(query);
-                histogram_breakdown_field = field;
-            }
-            Err(e) => return map_error_to_http_response(&e, Some(trace_id.clone())),
-        }
-    }
-
-    #[cfg(not(feature = "enterprise"))]
-    if let Some(refusal) = digest_query_refusal(&req.query.sql, stream_type, trace_id) {
-        return refusal.response;
-    }
 
     #[cfg(feature = "enterprise")]
     if let Err(refusal) = context::authorize(
@@ -235,17 +216,7 @@ pub async fn search(
     match res {
         Ok(mut res) => {
             res.set_took(start.elapsed().as_millis() as usize);
-            res.converted_histogram_query = converted_histogram_query;
-            res.histogram_breakdown_field = histogram_breakdown_field;
-
-            // Check if function error is only query limit default error and only `ui`
-            if search_type == Some(SearchEventType::UI)
-                && is_permissable_function_error(&res.function_error)
-            {
-                res.function_error.clear();
-                res.is_partial = false;
-            }
-
+            shape.apply(&mut res);
             if let Some(output_format) = output_format {
                 agent_format::apply_output_format(&mut res, output_format);
             }
@@ -1896,7 +1867,11 @@ mod tests {
     #[test]
     fn oss_search_handlers_refuse_the_digest_before_they_run() {
         let handlers = [
-            ("mod.rs", include_str!("mod.rs"), "pub async fn search("),
+            (
+                "context.rs",
+                include_str!("context.rs"),
+                "pub(crate) async fn prepare_search(",
+            ),
             (
                 "mod.rs",
                 include_str!("mod.rs"),
@@ -1906,11 +1881,6 @@ mod tests {
                 "mod.rs",
                 include_str!("mod.rs"),
                 "pub async fn result_schema(",
-            ),
-            (
-                "search_stream.rs",
-                include_str!("search_stream.rs"),
-                "async fn prepare_stream_search(",
             ),
             ("mod.rs", include_str!("mod.rs"), "async fn values_inner("),
             (
@@ -1944,6 +1914,17 @@ mod tests {
                 body.contains("digest_query_refusal("),
                 "{file}: {signature} must refuse the digest in builds without enterprise"
             );
+        }
+        for (text, signature) in [
+            (include_str!("mod.rs"), "pub async fn search("),
+            (
+                include_str!("search_stream.rs"),
+                "pub async fn search_http2_stream(",
+            ),
+        ] {
+            let body = &text[text.find(signature).expect("handler")..];
+            let body = &body[..body.find("\n}\n").expect("handler end")];
+            assert!(body.contains("prepare_search("), "{signature}");
         }
     }
 
