@@ -383,6 +383,7 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
     if (result.ok && session && (session.turn.state === "idle" || isTerminal(session.turn)))
       session.turnMeta.endedAt = deps.now();
     const detail = result.ok ? (result.detail as ApprovalDetail | undefined) : undefined;
+    const alreadySettled = (result.detail as Partial<ApprovalDetail> | undefined)?.alreadySettled;
     const outcome = approvalOutcomeOf(session, id).outcome;
     // Stop is followed by the cancel, which declines on the server whatever this POST answered.
     if (sent.state && outcome && (result.ok || sent.state === "stopped"))
@@ -397,7 +398,8 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
         ...(sent.state && { override: sent.state }),
         ...(sent.until !== undefined && { until: sent.until }),
       });
-    if (outcome?.state === "deciding") rereadDeciding(sid, id, turnId, card.kind, 0);
+    if (outcome?.state === "deciding")
+      rereadDeciding(sid, id, turnId, card.kind, 0, !alreadySettled);
     // A decision that was sent but not confirmed may have run, so the turn stops waiting on the card; one that never landed keeps the card's expiry.
     const unknown = outcome?.state === "unconfirmed" || outcome?.state === "deciding";
     if (result.ok || unknown) deps.engine().approvalDecided?.(sid);
@@ -420,6 +422,7 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
     turnId: string,
     kind: ApprovalBlockData["kind"],
     attempt: number,
+    mayRecoverResume: boolean,
   ) => {
     const delay = DECIDING_REREAD_MS[attempt];
     const session = sessionOf(sid);
@@ -433,8 +436,13 @@ export function createApprovalsRuntime(deps: ApprovalsDeps): ApprovalsRuntime {
       if (outcome?.state !== "deciding") return;
       const ending = card?.ending;
       if (!ending || ending === "unknown")
-        return rereadDeciding(sid, id, turnId, kind, attempt + 1);
-      if (ending === "approved_elsewhere" && outcome.decision?.approved && RESUMABLE.has(kind))
+        return rereadDeciding(sid, id, turnId, kind, attempt + 1, mayRecoverResume);
+      if (
+        mayRecoverResume &&
+        ending === "approved_elsewhere" &&
+        outcome.decision?.approved &&
+        RESUMABLE.has(kind)
+      )
         await recoverResume(sid, id, outcome.decision);
       if (approvalOutcomeOf(sessionOf(sid), id).outcome?.state !== "deciding") return;
       deps.annotate(sid, approvalAnnotationKey(id), {
