@@ -39769,6 +39769,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "bu kuruluş",
     "app": {
       "unverifiedLocal": "Bu bilgisayardaki doğrulanmamış uygulama",
       "unverified": "Doğrulanmamış uygulama",
@@ -39785,11 +39786,13 @@
       "accessRoleLabel": "Rolünüzün izin verdikleri",
       "accessRoleHint": "{org} içinde rolünüzün izin verdiği değişiklikleri de yapabilir",
       "accessRoleReadOnly": "Salt okunur (rolünüz)",
+      "accessAdminReadOnly": "Bir yönetici, bu kuruluştaki uygulamalarınızı salt okunur olarak sınırlandırdı.",
       "lastsLabel": "Süre",
-      "lasts": "Siz iptal edene kadar veya 90 gün kullanılmadığında geçerlidir",
+      "lasts": "Siz iptal edene kadar veya 90 gün kullanılmadığında (en fazla 180 gün)",
       "returnsToLabel": "Döndüğü yer",
       "redirectLoopback": "Sonucu bu bilgisayardaki bir uygulamaya gönderir. Açtığı adresi sohbet, e-posta veya web sitesine asla yapıştırmayın.",
-      "redirectHosted": "Bu, kuruluşunuzu bu isteği başlatan {client} hesabına bağlar. Yalnızca bu isteği burada siz başlattıysanız devam edin.",
+      "hostedWarning": "Bu, kuruluşunuzu bu isteği başlatan {domain} adresindeki hesaba bağlar. Yalnızca isteği burada başlattıysanız devam edin.",
+      "hostedWarningOtherHost": "Bu, kuruluşunuzu bu isteği başlatan {domain} adresindeki hesaba bağlar ve sonucu {host} adresine gönderir. Yalnızca isteği burada başlattıysanız devam edin.",
       "sharedGrant": "Başka bir cihazda tekrar oturum açmak, o cihazı bu bağlantıya ekler.",
       "remoteMachine": "Başka bir makine",
       "remoteMachineHint": "Oturum açmayı farklı bir bilgisayarda tamamlayın.",
@@ -39833,7 +39836,8 @@
     },
     "access": {
       "read": "Salt okunur",
-      "role": "Rolünüz"
+      "role": "Rolünüz",
+      "setByAdmin": "Bir yönetici tarafından ayarlandı"
     },
     "makeReadOnly": "Salt okunur yap",
     "makeReadOnlyFailed": "{app} bağlantısı salt okunur yapılamadı. Tekrar deneyin.",
@@ -39855,7 +39859,7 @@
     "revokeAll": "Tüm bağlantıları iptal et",
     "revokeAllOk": "Tümünü iptal et",
     "revokeAllConfirm": "{org} içindeki tüm MCP bağlantıları iptal edilsin mi? Kişilerin uygulamalarını kullanmaya devam edebilmesi için yeniden bağlanmaları gerekir. Bu, her bölgede geçerlidir.",
-    "revokeAllHint": "{org} içindeki tüm MCP bağlantılarını her bölgede sonlandırır.",
+    "revokeAllHint": "{org} içindeki tüm uygulamaların bağlantısını her bölgede keser. Erişim token'ları ve kişilerin kendi oturum açmış oturumları çalışmaya devam eder.",
     "revokeAllFailed": "Bağlantılar iptal edilemedi. Tekrar deneyin.",
     "myApps": {
       "menuItem": "Bağlı uygulamalar",
@@ -39881,9 +39885,16 @@
       "showMore": "{count} tane daha göster",
       "rowRevokePerson": "{person} kişisinin tüm bağlantılarını iptal et",
       "confirmOneTitle": "Bağlantıyı iptal et",
-      "confirmOne": "{person} için {app} bağlantısı iptal edilsin mi?",
+      "confirmOne": "{person} için {app} bağlantısı iptal edilsin mi? Uygulamayı yeniden bağlayabilirler.",
       "confirmPerson": "{person} kişisinin {org} içinde yaptığı tüm MCP bağlantıları iptal edilsin mi? Bu, her bölgede geçerlidir.",
       "revokePersonFailed": "{person} kullanıcısının bağlantıları iptal edilemedi. Tekrar deneyin.",
+      "rowMakeReadOnly": "{person} kullanıcısının tüm uygulamalarını salt okunur yap",
+      "rowAllowFull": "{person} kullanıcısının uygulamalarına tam erişim izni ver",
+      "allowFull": "Tam erişime izin ver",
+      "confirmAllowFull": "Bu, {person} kullanıcısının {org} kuruluşuna bağladığı tüm uygulamaları kapsar. Her uygulama, kendisi için onayladıkları erişimi geri alır.",
+      "allowFullFailed": "{person} kullanıcısının uygulamalarına tam erişim izni verilemedi. Tekrar deneyin.",
+      "confirmReadOnly": "Bu, {person} kullanıcısının {org} kuruluşuna bağladığı veya sonradan bağlayacağı tüm uygulamaları kapsar. Bir yönetici tam erişime izin verene kadar hiçbiri değişiklik yapamaz.",
+      "makeReadOnlyFailed": "{person} kullanıcısının uygulamaları salt okunur yapılamadı. Tekrar deneyin.",
       "showingFirst": "İlk {count} bağlantı gösteriliyor",
       "emptyTitle": "Henüz bağlı uygulama yok",
       "emptyDetail": "Kişiler bir MCP uygulamasını {org} kuruluşuna bağladığında burada görünür.",
@@ -39892,7 +39903,7 @@
     },
     "policy": {
       "mcpAccess": "MCP erişimi",
-      "mcpAccessOff": "Kapalı: bu kuruluştaki tüm MCP bağlantıları ve erişim token'ları durur.",
+      "mcpAccessOff": "Kapalı: bağlı uygulamalar ve erişim token'ları bu kuruluşta MCP ile çalışmayı durdurur. Kişilerin kendi oturum açmış oturumları çalışmaya devam eder.",
       "mcpAccessIsOff": "Bu kuruluş için MCP kapalı.",
       "localApps": "Kişilerin bilgisayarlarındaki uygulamalar",
       "localAppsOff": "Kapalı: kişilerin bilgisayarlarında çalışan kodlama ajanları gibi uygulamalar bağlanamaz.",
