@@ -131,6 +131,7 @@
       "dashboard-config-gauge-maps.spec.js",
       "dashboard-config-heatmap.spec.js",
       "dashboard-config-logs.spec.js",
+      "dashboard-config-node-graph.spec.js",
       "dashboard-config-promql.spec.js",
       "dashboard-config-state-timeline.spec.js",
       "dashboard-config-sunburst.spec.js",

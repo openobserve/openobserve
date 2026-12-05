@@ -1246,6 +1246,153 @@ export default class DashboardactionPage {
     return stage;
   }
 
+  // Canvas-painted, so the drawn nodes (page positions, label text) and edges (drawn label text) are read
+  // off the live ECharts instance.
+  async getNodeGraphState(scopeSelector = this.chartRendererSelector) {
+    return this._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+      const found = findCharts(scopeSel)
+        .map(({ chart }) => chart)
+        .find((chart) => {
+          try {
+            return chart.getOption()?.series?.[0]?.type === "graph";
+          } catch {
+            return false; // A disposed instance throws.
+          }
+        });
+      if (!found) return null;
+
+      const series = found.getOption().series[0];
+      // A lazy setOption (e.g. right after a node drop) leaves the series without its graph for a frame.
+      const seriesModel = found.getModel()?.getSeriesByIndex(0);
+      const nodeData = seriesModel?.getData?.();
+      const edgeData = nodeData?.graph?.edgeData;
+      if (!nodeData || !edgeData) return null;
+      const rect = found.getDom().getBoundingClientRect();
+      const shownText = (label) =>
+        label && !label.ignore && !label.invisible ? String(label.style?.text ?? "") : "";
+      const nodes = [];
+      for (let i = 0; i < nodeData.count(); i++) {
+        const item = (series.data ?? [])[i] ?? {};
+        const layout = nodeData.getItemLayout(i);
+        const [px, py] = layout ? found.convertToPixel({ seriesIndex: 0 }, layout) : [NaN, NaN];
+        const el = nodeData.getItemGraphicEl(i);
+        nodes.push({
+          name: String(nodeData.getName(i) ?? ""),
+          value: Number(item.value ?? 0),
+          self: item.self ?? null,
+          symbolSize: Number(item.symbolSize ?? 0),
+          labelText: shownText(el?.getSymbolPath?.()?.getTextContent?.()),
+          x: rect.left + px,
+          y: rect.top + py,
+        });
+      }
+      const edges = (series.links ?? []).map((link, i) => ({
+        source: String(link.source),
+        target: String(link.target),
+        value: Number(link.value ?? 0),
+        labelText: shownText(edgeData.getItemGraphicEl(i)?.getTextContent?.()),
+      }));
+      return { nodes, edges };
+    });
+  }
+
+  /** Poll until a node graph is drawn with at least one node, and return its state. */
+  async waitForNodeGraph(timeout = 20000) {
+    let state = null;
+    await expect
+      .poll(async () => {
+        state = await this.getNodeGraphState();
+        return state?.nodes?.length ?? 0;
+      }, { timeout, message: "node graph never drew any node" })
+      .toBeGreaterThan(0);
+    return state;
+  }
+
+  /** The named node of a node graph state; throws when it is not drawn. */
+  nodeGraphNode(state, name) {
+    const node = state?.nodes.find((n) => n.name === name);
+    if (!node) throw new Error(`Node graph has no node "${name}"`);
+    return node;
+  }
+
+  /** The source → target edge of a node graph state, or undefined when it is not drawn. */
+  nodeGraphEdge(state, source, target) {
+    return state?.edges.find((e) => e.source === source && e.target === target);
+  }
+
+  /** The named node as drawn now, or null while the chart is mid-redraw (so a poll waits instead of throwing). */
+  async getNodeGraphNodeOrNull(name) {
+    const state = await this.getNodeGraphState();
+    return state?.nodes.find((n) => n.name === name) ?? null;
+  }
+
+  /** Drawn value label of the source → target edge: "" when hidden, null while the chart is mid-redraw. */
+  async getNodeGraphEdgeLabel(source, target) {
+    const state = await this.getNodeGraphState();
+    if (!state?.nodes?.length) return null;
+    return this.nodeGraphEdge(state, source, target)?.labelText ?? "";
+  }
+
+  /** Node names, sorted. */
+  nodeGraphNodeNames(state) {
+    return state.nodes.map((n) => n.name).sort();
+  }
+
+  /** Edges as sorted "source->target" strings. */
+  nodeGraphEdgePairs(state) {
+    return state.edges.map((e) => `${e.source}->${e.target}`).sort();
+  }
+
+  /** Edges whose value label is drawn (not hover-only). */
+  nodeGraphDrawnEdgeLabels(state) {
+    return state.edges.filter((e) => e.labelText);
+  }
+
+  /** Page position of each node, by name. */
+  nodeGraphPositions(state) {
+    return Object.fromEntries(state.nodes.map((n) => [n.name, [n.x, n.y]]));
+  }
+
+  /** Centre of the drawn nodes, in page pixels. */
+  nodeGraphCentre(state) {
+    const count = state.nodes.length;
+    return {
+      x: state.nodes.reduce((sum, n) => sum + n.x, 0) / count,
+      y: state.nodes.reduce((sum, n) => sum + n.y, 0) / count,
+    };
+  }
+
+  /** Spread of the nodes' distances from their centre: near 0 on a ring (circular layout), larger otherwise. */
+  nodeGraphRingSpread(state) {
+    const centre = this.nodeGraphCentre(state);
+    const radii = state.nodes.map((n) => Math.hypot(n.x - centre.x, n.y - centre.y));
+    return { spread: Math.max(...radii) - Math.min(...radii), minRadius: Math.min(...radii) };
+  }
+
+  /** Current ring spread, or null while the chart is mid-redraw (fails any numeric matcher, so a poll retries). */
+  async getNodeGraphRingSpread() {
+    const state = await this.getNodeGraphState();
+    return state?.nodes?.length ? this.nodeGraphRingSpread(state).spread : null;
+  }
+
+  /** Click the named node at its drawn centre; returns the node clicked. */
+  async clickNodeGraphNode(name) {
+    const node = this.nodeGraphNode(await this.waitForNodeGraph(), name);
+    await this.page.mouse.move(node.x, node.y);
+    await this.page.mouse.click(node.x, node.y);
+    return node;
+  }
+
+  /** Drag the named node by (dx, dy) page pixels in small steps, the way a user would. */
+  async dragNodeGraphNode(name, dx, dy) {
+    const node = this.nodeGraphNode(await this.waitForNodeGraph(), name);
+    await this.page.mouse.move(node.x, node.y);
+    await this.page.mouse.down();
+    await this.page.mouse.move(node.x + dx, node.y + dy, { steps: 10 });
+    await this.page.mouse.up();
+    return node;
+  }
+
   // ========== Alert list panel ==========
 
   // Rows have no id hook; the state cell is the only element keyed by the alert id.
