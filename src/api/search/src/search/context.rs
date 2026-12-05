@@ -19,6 +19,7 @@ use axum::response::Response;
 use config::meta::{search::Request, sql::resolve_stream_names, stream::StreamType};
 use hashbrown::HashMap;
 use search::sql::histogram::{convert_to_histogram_query, resolve_histogram_breakdown_field};
+use search_service::input::SearchInput;
 
 #[cfg(feature = "enterprise")]
 use crate::search::utils::{StreamPermissionResourceType, check_cipher_key_permissions};
@@ -26,7 +27,8 @@ use crate::{
     common::{
         meta::http::HttpResponse as MetaHttpResponse,
         utils::http::{
-            get_clear_cache_from_request, get_client_search_type,
+            get_clear_cache_from_request, get_client_search_type, get_dashboard_info_from_request,
+            get_fallback_order_by_col_from_request, get_is_multi_stream_search_from_request,
             get_search_event_context_from_request, get_stream_type_from_request,
             get_use_cache_from_request,
         },
@@ -85,6 +87,22 @@ impl SearchCtx {
             trace_id,
             url_query,
         })
+    }
+
+    /// The search of `req` this request asks for, with the options its URL carries.
+    pub(crate) fn search_input(&self, req: Request) -> SearchInput {
+        SearchInput {
+            fallback_order_by_col: get_fallback_order_by_col_from_request(&self.url_query),
+            is_multi_stream_search: get_is_multi_stream_search_from_request(&self.url_query),
+            dashboard_info: get_dashboard_info_from_request(&self.url_query),
+            ..SearchInput::new(
+                &self.trace_id,
+                &self.org_id,
+                &self.user_id,
+                self.stream_type,
+                req,
+            )
+        }
     }
 
     /// The audit record of a streaming request to `route` (the path after `/api/{org_id}/`).

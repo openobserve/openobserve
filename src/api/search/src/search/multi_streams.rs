@@ -63,8 +63,8 @@ use crate::{
         },
     },
     search::{
+        context::{self, Refusal, SearchCtx},
         error_utils::map_error_to_http_response,
-        preamble::{self, Refusal, SearchCtx},
         search_stream::{EVENT_CHANNEL_SIZE, sse_response},
     },
 };
@@ -191,7 +191,7 @@ pub async fn search_multi(
 ) -> Response {
     let start = std::time::Instant::now();
     let started_at = Utc::now().timestamp_micros();
-    let http_span = preamble::http_span!("/api/{org_id}/_search_multi", org_id = org_id.clone());
+    let http_span = context::http_span!("/api/{org_id}/_search_multi", org_id = org_id.clone());
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
         Ok(ctx) => ctx,
@@ -246,7 +246,7 @@ pub async fn search_multi(
     }
     #[cfg(feature = "enterprise")]
     for req in &queries {
-        if let Err(refusal) = preamble::authorize(
+        if let Err(refusal) = context::authorize(
             &ctx,
             StreamPermissionResourceType::Search,
             &req.query.sql,
@@ -658,7 +658,7 @@ pub async fn _search_partition_multi(
 ) -> Response {
     let start = std::time::Instant::now();
     let cfg = get_config();
-    let http_span = preamble::http_span!(
+    let http_span = context::http_span!(
         "/api/{org_id}/_search_partition_multi",
         org_id = org_id.clone()
     );
@@ -679,7 +679,7 @@ pub async fn _search_partition_multi(
             return refusal.response;
         }
         #[cfg(feature = "enterprise")]
-        if let Err(refusal) = preamble::authorize(
+        if let Err(refusal) = context::authorize(
             &ctx,
             StreamPermissionResourceType::Search,
             sql,
@@ -816,7 +816,7 @@ pub async fn around_multi(
 ) -> Response {
     let start = std::time::Instant::now();
     let (org_id, stream_names) = path;
-    let http_span = preamble::http_span!(
+    let http_span = context::http_span!(
         "/api/{org_id}/{stream_names}/_around_multi",
         org_id = org_id.clone(),
         stream_names = stream_names.clone()
@@ -1097,7 +1097,7 @@ pub async fn search_multi_stream(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let http_span = preamble::http_span!("/api/{org_id}/_search_multi_stream");
+    let http_span = context::http_span!("/api/{org_id}/_search_multi_stream");
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     log::debug!(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Received HTTP/2 multi-stream request for org_id: {org_id}"
@@ -1217,7 +1217,7 @@ async fn prepare_multi_stream(ctx: &SearchCtx, body: &[u8]) -> Result<MultiStrea
                 .into_iter()
                 .chain(req.query.query_fn.as_deref())
                 .collect::<Vec<_>>();
-            preamble::authorize(
+            context::authorize(
                 ctx,
                 StreamPermissionResourceType::Search,
                 &req.query.sql,
@@ -1280,7 +1280,7 @@ mod tests {
         let body = &text[start..];
         let body = &body[..body.find("\n}\n").expect("handler end")];
         let decode = body.find("req.decode()").expect("decode");
-        let check = body.find("preamble::authorize(").expect("permission check");
+        let check = body.find("context::authorize(").expect("permission check");
         assert!(
             decode < check,
             "base64 SQL must be decoded before it is parsed for permissions"

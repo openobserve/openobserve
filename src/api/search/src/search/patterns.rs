@@ -30,8 +30,8 @@ use {
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(feature = "enterprise")]
 use crate::search::{
+    context::{self, SearchCtx},
     error_utils::map_error_to_http_response,
-    preamble::{self, SearchCtx},
     utils::StreamPermissionResourceType,
 };
 
@@ -109,11 +109,11 @@ pub async fn extract_patterns(
             Err(refusal) => return refusal.response,
         };
         let (org_id, user_id, trace_id) = (&ctx.org_id, &ctx.user_id, &ctx.trace_id);
-        let stream_names = match preamble::prepare(&ctx, &mut req) {
+        let stream_names = match context::prepare(&ctx, &mut req) {
             Ok(names) => names,
             Err(refusal) => return refusal.response,
         };
-        if let Err(refusal) = preamble::authorize(
+        if let Err(refusal) = context::authorize(
             &ctx,
             StreamPermissionResourceType::PatternExtract,
             &req.query.sql,

@@ -39,13 +39,13 @@ use config::{
     },
     utils::{base64, json, query_range::clamp_start_time, time::now_micros},
 };
+use context::SearchCtx;
 use db::enrichment_table;
 use error_utils::map_error_to_http_response;
 use hashbrown::HashMap;
 use http::HeaderMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use preamble::SearchCtx;
 use search::{
     datafusion::logical_plan::projections::get_result_schema,
     sql::visitor::pickup_where::pickup_where, utils::is_permissable_function_error,
@@ -66,18 +66,17 @@ use utils::{StreamPermissionResourceType, check_stream_permissions};
 use crate::common::{
     meta::http::HttpResponse as MetaHttpResponse,
     utils::http::{
-        get_clear_cache_from_request, get_dashboard_info_from_request,
-        get_fallback_order_by_col_from_request, get_is_multi_stream_search_from_request,
+        get_clear_cache_from_request, get_is_multi_stream_search_from_request,
         get_is_ui_histogram_from_request, get_or_create_trace_id, get_use_cache_from_request,
         get_work_group,
     },
 };
 
 pub(crate) mod around;
+pub(crate) mod context;
 pub mod error_utils;
 pub mod multi_streams;
 pub mod patterns;
-pub(crate) mod preamble;
 pub mod query_functions;
 #[cfg(feature = "enterprise")]
 pub mod query_manager;
@@ -165,20 +164,19 @@ pub async fn search(
     Json(mut req): Json<Request>,
 ) -> Response {
     let start = std::time::Instant::now();
-    let http_span = preamble::http_span!("/api/{org_id}/_search", org_id = org_id.clone());
+    let http_span = context::http_span!("/api/{org_id}/_search", org_id = org_id.clone());
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, url_query).await {
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
     };
-    let (org_id, user_id, trace_id) = (&ctx.org_id, &ctx.user_id, &ctx.trace_id);
+    let (org_id, trace_id) = (&ctx.org_id, &ctx.trace_id);
     let (stream_type, url_query) = (ctx.stream_type, &ctx.url_query);
     let is_ui_histogram = get_is_ui_histogram_from_request(url_query);
     let is_multi_stream_search = get_is_multi_stream_search_from_request(url_query);
     let validate_query = utils::get_bool_from_request(url_query, "validate");
-    let dashboard_info = get_dashboard_info_from_request(url_query);
 
-    let stream_names = match preamble::prepare(&ctx, &mut req) {
+    let stream_names = match context::prepare(&ctx, &mut req) {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
@@ -186,7 +184,7 @@ pub async fn search(
     let mut converted_histogram_query: Option<String> = None;
     let mut histogram_breakdown_field: Option<String> = None;
     if is_ui_histogram {
-        match preamble::convert_ui_histogram(&ctx, &stream_names, is_multi_stream_search, &mut req)
+        match context::convert_ui_histogram(&ctx, &stream_names, is_multi_stream_search, &mut req)
             .await
         {
             Ok((query, field)) => {
@@ -203,7 +201,7 @@ pub async fn search(
     }
 
     #[cfg(feature = "enterprise")]
-    if let Err(refusal) = preamble::authorize(
+    if let Err(refusal) = context::authorize(
         &ctx,
         StreamPermissionResourceType::Search,
         &req.query.sql,
@@ -234,12 +232,7 @@ pub async fn search(
         .is_some_and(|o| o.mode == AgentSearchMode::Partition);
     let search_type = req.search_type;
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
-    let input = SearchInput {
-        fallback_order_by_col: get_fallback_order_by_col_from_request(url_query),
-        is_multi_stream_search,
-        dashboard_info,
-        ..SearchInput::new(trace_id, org_id, user_id, stream_type, req)
-    };
+    let input = ctx.search_input(req);
     let res = if use_partition_mode {
         search_partition_mode(input).instrument(http_span).await
     } else {
@@ -482,7 +475,7 @@ pub async fn values(
     Headers(user_email): Headers<UserEmail>,
     Query(url_query): Query<HashMap<String, String>>,
 ) -> Response {
-    let http_span = preamble::http_span!(
+    let http_span = context::http_span!(
         "/api/{org_id}/{stream_name}/_values",
         org_id = org_id.clone(),
         stream_name = stream_name.clone()
@@ -759,7 +752,7 @@ async fn values_inner(ctx: &SearchCtx, stream_name: &str, http_span: Span) -> Re
             return refusal.response;
         }
         #[cfg(feature = "enterprise")]
-        if let Err(refusal) = preamble::authorize(
+        if let Err(refusal) = context::authorize(
             ctx,
             StreamPermissionResourceType::Search,
             sql,
@@ -994,7 +987,7 @@ async fn around_inner(
         }
     }
 
-    let http_span = preamble::http_span!(
+    let http_span = context::http_span!(
         "/api/{org_id}/{stream_name}/_around",
         org_id = org_id.clone(),
         stream_name = stream_name.clone()
@@ -1224,21 +1217,21 @@ pub(crate) async fn can_clear_cache(
 fn calibration_refusal(
     streams: &[(String, StreamType)],
     trace_id: &str,
-) -> Option<preamble::Refusal> {
+) -> Option<context::Refusal> {
     let names = streams.iter().map(|(stream, _)| stream.as_str());
     match search::sql::protected_stream_refusal(names, None) {
         // The chat stream keeps answering "not found" from the search itself.
         Some(code @ infra::errors::ErrorCodes::SearchStreamProtected(_)) => Some(
-            preamble::Refusal::error(infra::errors::Error::ErrorCode(code), trace_id),
+            context::Refusal::error(infra::errors::Error::ErrorCode(code), trace_id),
         ),
         _ => None,
     }
 }
 
 /// Refused before the schema drops unknown fields, so the answer never tells which fields exist.
-fn protected_values_refusal(stream_name: &str, trace_id: &str) -> Option<preamble::Refusal> {
+fn protected_values_refusal(stream_name: &str, trace_id: &str) -> Option<context::Refusal> {
     search::sql::protected_stream_refusal([stream_name], None)
-        .map(|code| preamble::Refusal::error(infra::errors::Error::ErrorCode(code), trace_id))
+        .map(|code| context::Refusal::error(infra::errors::Error::ErrorCode(code), trace_id))
 }
 
 /// The digest refusal on its own, for builds and handlers without the stream-permission check.
@@ -1246,7 +1239,7 @@ fn digest_query_refusal(
     sql: &str,
     stream_type: StreamType,
     trace_id: &str,
-) -> Option<preamble::Refusal> {
+) -> Option<context::Refusal> {
     // SQL that does not parse is answered by the handler's own resolution or by the search.
     let streams = resolve_typed_stream_names(sql, stream_type).ok()?;
     calibration_refusal(&streams, trace_id)
@@ -1341,8 +1334,7 @@ pub async fn search_partition(
     Json(mut req): Json<SearchPartitionRequest>,
 ) -> Response {
     let start = std::time::Instant::now();
-    let http_span =
-        preamble::http_span!("/api/{org_id}/_search_partition", org_id = org_id.clone());
+    let http_span = context::http_span!("/api/{org_id}/_search_partition", org_id = org_id.clone());
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, url_query).await {
         Ok(ctx) => ctx,
@@ -1361,7 +1353,7 @@ pub async fn search_partition(
     }
 
     #[cfg(feature = "enterprise")]
-    if let Err(refusal) = preamble::authorize(
+    if let Err(refusal) = context::authorize(
         &ctx,
         StreamPermissionResourceType::Search,
         &req.sql,
@@ -1673,7 +1665,7 @@ pub async fn result_schema(
         .and_then(|v| v.to_lowercase().parse::<bool>().ok())
         .unwrap_or_default();
 
-    let stream_names = match preamble::prepare(&ctx, &mut req) {
+    let stream_names = match context::prepare(&ctx, &mut req) {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
@@ -1684,7 +1676,7 @@ pub async fn result_schema(
     }
 
     #[cfg(feature = "enterprise")]
-    if let Err(refusal) = preamble::authorize(
+    if let Err(refusal) = context::authorize(
         &ctx,
         StreamPermissionResourceType::Search,
         &req.query.sql,
@@ -2042,8 +2034,8 @@ mod tests {
                 "pub async fn _search_partition_multi(",
             ),
             (
-                "preamble.rs",
-                include_str!("preamble.rs"),
+                "context.rs",
+                include_str!("context.rs"),
                 "pub(crate) async fn authorize(",
             ),
             (
@@ -2060,7 +2052,7 @@ mod tests {
             let body = &body[..body.find("\n}\n").expect("handler end")];
             assert!(
                 body.contains("check_sql_stream_permissions(")
-                    || body.contains("preamble::authorize("),
+                    || body.contains("context::authorize("),
                 "{file}: {signature} must authorize each stream under the type its SQL names"
             );
         }
@@ -2124,8 +2116,8 @@ mod tests {
                 "pub async fn around_multi(",
             ),
             (
-                "preamble.rs",
-                include_str!("preamble.rs"),
+                "context.rs",
+                include_str!("context.rs"),
                 "pub(crate) async fn authorize(",
             ),
             (
@@ -2142,7 +2134,7 @@ mod tests {
             let body = &body[..body.find("\n}\n").expect("handler end")];
             assert!(
                 body.contains("check_query_fn_permissions(")
-                    || body.contains("preamble::authorize("),
+                    || body.contains("context::authorize("),
                 "{file}: {signature} must check the enrichment tables its query_fn reads"
             );
         }
@@ -2488,8 +2480,8 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[test]
     fn test_security_scope_checks_other_streams_with_the_callers_resource_type() {
-        let preamble = include_str!("preamble.rs");
-        let call = &preamble[preamble
+        let context = include_str!("context.rs");
+        let call = &context[context
             .find("security_scope_admits(")
             .expect("authorize admits Security sources")..];
         let call = &call[..call.find(".await").expect("call end")];
@@ -2499,7 +2491,7 @@ mod tests {
         );
         let stream = include_str!("search_stream.rs");
         let call = &stream[stream
-            .find("preamble::authorize(")
+            .find("context::authorize(")
             .expect("search_stream authorizes")..];
         let call = &call[..call.find(".await").expect("call end")];
         assert!(

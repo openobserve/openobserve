@@ -709,7 +709,7 @@ fn every_search_call_site_is_classified() {
                 assert!(
                     text.contains("check_search_allowed(")
                         || text.contains("check_org_search_allowed(")
-                        || text.contains("preamble::authorize("),
+                        || text.contains("context::authorize("),
                     "{file}"
                 )
             }

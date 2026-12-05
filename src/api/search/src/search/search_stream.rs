@@ -42,13 +42,13 @@ use tracing::Instrument;
 use crate::search::utils::StreamPermissionResourceType;
 use crate::{
     common::utils::http::{
-        get_fallback_order_by_col_from_request, get_is_multi_stream_search_from_request,
-        get_is_ui_histogram_from_request, get_or_create_trace_id, get_use_cache_from_request,
+        get_is_multi_stream_search_from_request, get_is_ui_histogram_from_request,
+        get_or_create_trace_id, get_use_cache_from_request,
     },
     search::{
         build_search_request_per_field,
+        context::{self, Refusal, SearchCtx},
         error_utils::map_error_to_http_response,
-        preamble::{self, Refusal, SearchCtx},
         utils::SearchStreamGuard,
     },
 };
@@ -62,7 +62,6 @@ struct StreamSearch {
     #[cfg(feature = "enterprise")]
     stream_names: Vec<String>,
     is_ui_histogram: bool,
-    is_multi_stream_search: bool,
     converted_histogram_query: Option<String>,
     histogram_breakdown_field: Option<String>,
 }
@@ -106,7 +105,7 @@ pub async fn search_http2_stream(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let http_span = preamble::http_span!("/api/{org_id}/_search_stream", org_id = org_id.clone());
+    let http_span = context::http_span!("/api/{org_id}/_search_stream", org_id = org_id.clone());
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     log::debug!(
         "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request at handler for org_id: {org_id}"
@@ -121,7 +120,7 @@ pub async fn search_http2_stream(
     let prepared = async {
         let search = prepare_stream_search(&ctx, &body).await?;
         #[cfg(feature = "enterprise")]
-        preamble::authorize(
+        context::authorize(
             &ctx,
             stream_resource_type(search.req.search_type),
             &search.req.query.sql,
@@ -136,7 +135,6 @@ pub async fn search_http2_stream(
     let StreamSearch {
         req,
         is_ui_histogram,
-        is_multi_stream_search,
         converted_histogram_query,
         histogram_breakdown_field,
         ..
@@ -149,13 +147,8 @@ pub async fn search_http2_stream(
             return refusal.response;
         }
     };
-    let fallback_order_by_col = get_fallback_order_by_col_from_request(&ctx.url_query);
     let is_ui = req.search_type == Some(SearchEventType::UI);
-    let input = SearchInput {
-        fallback_order_by_col,
-        is_multi_stream_search,
-        ..stream_input(&ctx, req)
-    };
+    let input = ctx.search_input(req);
     serve_stream_search(
         ctx,
         #[cfg(feature = "enterprise")]
@@ -213,7 +206,7 @@ pub async fn values_http2_stream(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let http_span = preamble::http_span!("/api/{org_id}/_values_stream", org_id = org_id.clone());
+    let http_span = context::http_span!("/api/{org_id}/_values_stream", org_id = org_id.clone());
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     log::debug!(
         "[HTTP2_STREAM trace_id {trace_id}] Received values HTTP/2 stream request for org_id: {org_id}"
@@ -234,7 +227,7 @@ pub async fn values_http2_stream(
         }
     };
 
-    let input = stream_input(&ctx, req);
+    let input = ctx.search_input(req);
     serve_stream_search(
         ctx,
         #[cfg(feature = "enterprise")]
@@ -242,17 +235,6 @@ pub async fn values_http2_stream(
         input,
         http_span,
         move |results| reshape_values_page(results, &field),
-    )
-}
-
-/// An HTTP caller's streaming search of `req`, keeping the stream's max query range.
-fn stream_input(ctx: &SearchCtx, req: Request) -> SearchInput {
-    SearchInput::new(
-        &ctx.trace_id,
-        &ctx.org_id,
-        &ctx.user_id,
-        ctx.stream_type,
-        req,
     )
 }
 
@@ -335,12 +317,12 @@ async fn prepare_stream_search(ctx: &SearchCtx, body: &[u8]) -> Result<StreamSea
     let is_multi_stream_search = get_is_multi_stream_search_from_request(&ctx.url_query);
     let mut req: Request =
         json::from_slice(body).map_err(|e| Refusal::error(e.into(), trace_id))?;
-    let stream_names = preamble::prepare(ctx, &mut req)?;
+    let stream_names = context::prepare(ctx, &mut req)?;
     let mut converted_histogram_query = None;
     let mut histogram_breakdown_field = None;
     if is_ui_histogram {
         let (converted, breakdown_field) =
-            preamble::convert_ui_histogram(ctx, &stream_names, is_multi_stream_search, &mut req)
+            context::convert_ui_histogram(ctx, &stream_names, is_multi_stream_search, &mut req)
                 .await
                 .map_err(|e| Refusal::error(e, trace_id))?;
         converted_histogram_query = Some(converted);
@@ -358,7 +340,6 @@ async fn prepare_stream_search(ctx: &SearchCtx, body: &[u8]) -> Result<StreamSea
         #[cfg(feature = "enterprise")]
         stream_names,
         is_ui_histogram,
-        is_multi_stream_search,
         converted_histogram_query,
         histogram_breakdown_field,
     })
@@ -405,7 +386,7 @@ async fn prepare_values_stream(
         return Err(refusal);
     }
     #[cfg(feature = "enterprise")]
-    preamble::authorize(
+    context::authorize(
         ctx,
         StreamPermissionResourceType::Search,
         &req.query.sql,
