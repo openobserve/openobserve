@@ -57,6 +57,13 @@ export class PasswordPolicyPage {
 
     this.requireSpecialSwitch = `${this.requireSpecialRow} button[role="switch"]`;
     this.saveBtn = '[data-test="settings-password-policy-save-btn"]';
+    this.discardBtn = '[data-test="settings-password-policy-cancel-btn"]';
+    this.saveBarStatus = '[data-test="settings-password-policy-save-bar-status"]';
+    this.leaveDialog = '[data-test="confirm-dialog-provider"]';
+    this.leaveKeepEditingBtn = `${this.leaveDialog} [data-test="o-dialog-secondary-btn"]`;
+    this.leaveDiscardBtn = `${this.leaveDialog} [data-test="o-dialog-primary-btn"]`;
+    this.generalSettingsTab = '[data-test="general-settings-tab"]';
+    this.passwordPolicyTab = '[data-test="password-policy-tab"]';
   }
 
   // Returns true when the form mounts; false only after positively confirming the OSS
@@ -197,5 +204,55 @@ export class PasswordPolicyPage {
 
   async clickSave() {
     await this.page.locator(this.saveBtn).click();
+  }
+
+  async getMinLengthValue() {
+    return this.page.locator(this.minLengthInput).inputValue();
+  }
+
+  async expectMinLengthValue(value) {
+    await expect(this.page.locator(this.minLengthInput)).toHaveValue(String(value));
+  }
+
+  async expectUnsavedChanges(count) {
+    await expect(this.page.locator(this.saveBarStatus)).toContainText(
+      new RegExp(`${count} unsaved change`),
+    );
+  }
+
+  async expectNoUnsavedChanges() {
+    await expect(this.page.locator(this.saveBarStatus)).toContainText("No changes to save");
+    await expect(this.page.locator(this.discardBtn)).toHaveCount(0);
+  }
+
+  async clickDiscard() {
+    await this.page.locator(this.discardBtn).click();
+  }
+
+  // An in-app router navigation, so the page's leave guard (not the browser prompt) answers.
+  async clickGeneralSettingsTab() {
+    await this.page.locator(this.generalSettingsTab).click();
+  }
+
+  async clickPasswordPolicyTab() {
+    await this.page.locator(this.passwordPolicyTab).click();
+    await this.page.locator(this.minLengthRow).waitFor({ state: "visible", timeout: 20000 });
+  }
+
+  async expectLeaveDialog(count) {
+    const dialog = this.page.locator(this.leaveDialog);
+    await expect(dialog).toBeVisible({ timeout: 10000 });
+    await expect(dialog).toContainText("Leave with unsaved changes?");
+    await expect(dialog).toContainText(`You have ${count} unsaved change`);
+  }
+
+  async keepEditing() {
+    await this.page.locator(this.leaveKeepEditingBtn).click();
+    await expect(this.page.locator(this.leaveDialog)).toBeHidden();
+  }
+
+  async discardAndLeave() {
+    await this.page.locator(this.leaveDiscardBtn).click();
+    await expect(this.page.locator(this.leaveDialog)).toBeHidden();
   }
 }
