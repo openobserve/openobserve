@@ -22,13 +22,13 @@ pub mod cache;
 pub mod collect;
 mod emit;
 pub mod execution;
+mod page;
 mod plan;
 pub mod sorting;
 pub mod utils;
 
 use std::{collections::HashMap, time::Instant};
 
-use ::search::SearchResultType;
 use config::{
     cluster::LOCAL_NODE,
     meta::{
@@ -45,9 +45,9 @@ use tracing::Instrument;
 use vector_enrichment::TableRegistry;
 
 use self::{
-    cache::{search_around_cache, summarize_results, write_first_page_to_cache},
+    cache::{summarize_results, write_results_to_cache},
     emit::Emitter,
-    execution::search_uncached,
+    execution::StreamRun,
     plan::SearchPlan,
 };
 use crate::{
@@ -140,9 +140,7 @@ pub(super) async fn run_planned(
         fallback_order_by_col,
         emit,
     };
-    let mut accumulated_results: Vec<SearchResultType> = Vec::new();
-    let searched =
-        run_stream_search(&ctx, &mut req, &plan, started_at, &mut accumulated_results).await;
+    let searched = run_stream_search(&ctx, &mut req, &plan, started_at).await;
     let (stats, records) = match searched {
         Ok(v) => v,
         Err(e) => return Err(ctx.emit.fail(e).await),
@@ -457,16 +455,14 @@ pub async fn process_search_stream_request_multi(
     true
 }
 
-/// Runs the search into `accumulated_results` and returns its scan summary.
+/// Runs the search around the result cache, writes the first page back, and returns its summary.
 async fn run_stream_search(
     ctx: &StreamCtx,
     req: &mut Request,
     plan: &SearchPlan,
     started_at: i64,
-    accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(ScanStats, usize), infra::errors::Error> {
     let trace_id = ctx.trace_id.as_str();
-    let (scan_order, max_query_range) = (plan.scan_order, plan.max_query_range);
     let row_fn = req.query.query_fn.clone();
     let c_resp = if plan.first_page {
         let (c_resp, _) = search_cache::prepare_cache_response(
@@ -488,7 +484,6 @@ async fn run_stream_search(
     search_cache::set_search_fn(&ctx.org_id, req, row_fn).await;
 
     let start = Instant::now();
-    let (start_time, end_time) = (req.query.start_time, req.query.end_time);
     let cached = c_resp.as_ref().and_then(|c| {
         let cached = c.cached_response.clone()?;
         let mut deltas = c.deltas.clone();
@@ -496,7 +491,8 @@ async fn run_stream_search(
         deltas.dedup();
         (!cached.cached_response.hits.is_empty()).then_some((cached, deltas))
     });
-    match cached {
+    let (scan_order, max_query_range) = (plan.scan_order, plan.max_query_range);
+    let run = match cached {
         Some((cached, deltas)) => {
             log::info!(
                 "[HTTP2_STREAM trace_id {trace_id}] found cached records: {}, cache_time: {} - {}",
@@ -504,7 +500,7 @@ async fn run_stream_search(
                 cached.response_start_time,
                 cached.response_end_time,
             );
-            search_around_cache(
+            StreamRun::around_cache(
                 ctx,
                 req,
                 scan_order,
@@ -512,27 +508,28 @@ async fn run_stream_search(
                 deltas,
                 max_query_range,
                 started_at,
-                accumulated_results,
             )
-            .await?;
         }
-        None => {
-            search_uncached(ctx, req, scan_order, max_query_range, accumulated_results).await?;
-        }
-    }
+        None => StreamRun::uncached(ctx, req, scan_order, max_query_range, started_at),
+    };
+    let results = run.run().await?;
     log::info!(
         "[HTTP2_STREAM trace_id {trace_id}] search is done, took: {} ms",
         start.elapsed().as_millis()
     );
 
-    let Some(c_resp) = c_resp else {
-        return Ok(summarize_results(accumulated_results));
-    };
-    write_first_page_to_cache(c_resp, req, start_time, end_time, accumulated_results)
-        .await
-        .inspect_err(|e| {
-            log::error!("[HTTP2_STREAM trace_id {trace_id}] Error writing results to cache: {e}")
-        })
+    let summary = summarize_results(&results);
+    if let Some(c_resp) = c_resp {
+        let (start_time, end_time) = (req.query.start_time, req.query.end_time);
+        write_results_to_cache(c_resp, start_time, end_time, results, req.clear_cache)
+            .await
+            .inspect_err(|e| {
+                log::error!(
+                    "[HTTP2_STREAM trace_id {trace_id}] Error writing results to cache: {e}"
+                )
+            })?;
+    }
+    Ok(summary)
 }
 
 /// Synchronous VRL compilation and execution for multi-stream results.

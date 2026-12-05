@@ -13,30 +13,17 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::time::Instant;
-
 use ::search::{CachedQueryResponse, MultiCachedQueryResponse, QueryDelta, SearchResultType};
-use config::{
-    cluster::LOCAL_NODE,
-    meta::{
-        search::{Request, ScanStats, TimeOffset},
-        self_reporting::usage::{RequestStats, UsageType},
-        sql::OrderBy,
-    },
-    utils::time::hour_micros,
+use config::meta::{
+    search::{Request, Response, ScanStats},
+    self_reporting::usage::{RequestStats, UsageType},
+    sql::OrderBy,
 };
 use log;
 use usage_reporting::report_request_usage_stats;
 
-use super::{
-    StreamCtx,
-    execution::{PageState, RangeBudget, search_window},
-    sorting::order_search_results,
-};
-use crate::{
-    cache,
-    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-};
+use super::StreamCtx;
+use crate::cache;
 
 /// Write accumulated search results to cache
 #[tracing::instrument(name = "service:search:stream_cache:write_results_to_cache", skip_all)]
@@ -44,7 +31,7 @@ pub async fn write_results_to_cache(
     c_resp: MultiCachedQueryResponse,
     start_time: i64,
     end_time: i64,
-    accumulated_results: &mut Vec<SearchResultType>,
+    accumulated_results: Vec<SearchResultType>,
     clear_cache: bool,
 ) -> Result<(), infra::errors::Error> {
     if accumulated_results.is_empty() || c_resp.file_path.is_empty() {
@@ -63,7 +50,7 @@ pub async fn write_results_to_cache(
     let mut cached_responses = Vec::new();
     let mut search_responses = Vec::new();
 
-    for result in accumulated_results.drain(..) {
+    for result in accumulated_results {
         match result {
             SearchResultType::Cached(resp) => cached_responses.push(resp),
             SearchResultType::Search(resp) => search_responses.push(resp),
@@ -110,28 +97,6 @@ pub async fn write_results_to_cache(
     Ok(())
 }
 
-/// Caches the first page and returns its scan summary, taken before the write drains the results.
-pub async fn write_first_page_to_cache(
-    c_resp: MultiCachedQueryResponse,
-    req: &Request,
-    start_time: i64,
-    end_time: i64,
-    accumulated_results: &mut Vec<SearchResultType>,
-) -> Result<(ScanStats, usize), infra::errors::Error> {
-    let summary = summarize_results(accumulated_results);
-    if req.query.from == 0 {
-        write_results_to_cache(
-            c_resp,
-            start_time,
-            end_time,
-            accumulated_results,
-            req.clear_cache,
-        )
-        .await?;
-    }
-    Ok(summary)
-}
-
 pub fn summarize_results(results: &[SearchResultType]) -> (ScanStats, usize) {
     let mut stats = ScanStats::default();
     let mut records = 0;
@@ -143,183 +108,33 @@ pub fn summarize_results(results: &[SearchResultType]) -> (ScanStats, usize) {
     (stats, records)
 }
 
-/// Streams the cached hits and searches the uncached deltas around them, in output order.
-#[tracing::instrument(name = "service:search:stream_cache:search_around_cache", skip_all)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn search_around_cache(
+/// Writes the usage row of a cache hit streamed as `cached`.
+pub(crate) async fn report_cache_hit_usage(
     ctx: &StreamCtx,
-    req: &config::meta::search::Request,
-    scan_order: OrderBy,
-    cached: CachedQueryResponse,
-    mut deltas: Vec<QueryDelta>,
-    max_query_range: i64, // hours
+    req: &Request,
+    cached: &Response,
     started_at: i64,
-    accumulated_results: &mut Vec<SearchResultType>,
-) -> Result<(), infra::errors::Error> {
+) {
     let trace_id = ctx.trace_id.as_str();
-    let mut page = PageState::new(req, scan_order);
-    page.numbered = true;
-    match page.order {
-        OrderBy::Desc => deltas.sort_by_key(|k| std::cmp::Reverse(k.delta_start_time)),
-        OrderBy::Asc => deltas.sort_by_key(|k| k.delta_start_time),
-    }
-    let cached_at = deltas_before_cache(&deltas, &cached, &page.order);
-
-    // Cached hours are free; an unlimited range (0) may scan the whole window.
-    let hours = if max_query_range == 0 {
-        (req.query.end_time - req.query.start_time) / hour_micros(1) + 1
-    } else {
-        max_query_range
-    };
-    let cache_duration = (cached.response_end_time - cached.response_start_time).abs();
-    let searched = cache_duration.saturating_add(max_query_range.saturating_mul(hour_micros(1)));
-    page.range_budget = Some(RangeBudget {
-        hours: hours as f64,
-        partial_window: (req.query.end_time - searched, req.query.end_time),
-    });
-    log::info!(
-        "[HTTP2_STREAM trace_id {trace_id}] Searching around cache {} - {}, deltas: {deltas:?}, range budget: {hours} hours",
-        cached.response_start_time,
-        cached.response_end_time,
-    );
-
-    let steps = deltas[..cached_at]
-        .iter()
-        .map(Some)
-        .chain(std::iter::once(None))
-        .chain(deltas[cached_at..].iter().map(Some));
-    for step in steps {
-        match step {
-            Some(_) if page.budget_spent() => {}
-            Some(delta) => {
-                let mut delta_req = req.clone();
-                delta_req.query.start_time = delta.delta_start_time;
-                delta_req.query.end_time = delta.delta_end_time;
-                search_window(ctx, &delta_req, &mut page, "", accumulated_results).await?;
-            }
-            None => {
-                send_cached_responses(
-                    ctx,
-                    req,
-                    &mut page,
-                    &cached,
-                    started_at,
-                    accumulated_results,
-                )
-                .await?;
-            }
-        }
-        if page.is_full() {
-            log_reached_size(trace_id, page.req_size);
-            break;
-        }
-    }
-    Ok(())
-}
-
-/// Send cached responses to the client
-async fn send_cached_responses(
-    ctx: &StreamCtx,
-    req: &config::meta::search::Request,
-    page: &mut PageState,
-    cached: &CachedQueryResponse,
-    started_at: i64,
-    accumulated_results: &mut Vec<SearchResultType>,
-) -> Result<(), infra::errors::Error> {
-    let (trace_id, fallback_order_by_col) = (ctx.trace_id.as_str(), &ctx.fallback_order_by_col);
-    let (req_size, cache_order_by) = (page.req_size, &page.order);
-    let curr_res_size = &mut page.curr_res_size;
-    let start_timer = Instant::now();
-    log::info!(
-        "[HTTP2_STREAM]: Processing cached response for trace_id: {trace_id}, cache_order_by: {cache_order_by:?}, fallback_order_by_col: {fallback_order_by_col:?}"
-    );
-
-    let mut cached = cached.clone();
-    cached.cached_response.trace_id = trace_id.to_string();
-    if cached.cached_response.order_by.is_none() && fallback_order_by_col.is_none() {
-        cached.cached_response.order_by = Some(*cache_order_by);
-    }
-
-    // add cache hits to `curr_res_size`
-    *curr_res_size += cached.cached_response.hits.len() as i64;
-
-    // truncate hits if `curr_res_size` is greater than `req_size`
-    if req_size != -1 && *curr_res_size >= req_size {
-        let excess_hits = *curr_res_size - req_size;
-        let total_hits = cached.cached_response.hits.len() as i64;
-        if total_hits > excess_hits {
-            let cache_hits: usize = (total_hits - excess_hits) as usize;
-            cached.cached_response.hits.truncate(cache_hits);
-            cached.cached_response.total = cache_hits;
-        }
-    }
-
-    cached.cached_response =
-        order_search_results(cached.cached_response, fallback_order_by_col.clone());
-
-    accumulated_results.push(SearchResultType::Cached(cached.cached_response.clone()));
-
-    // `result_cache_ratio` for cached response is 100
-    cached.cached_response.result_cache_ratio = 100;
-    // `scan_size` is 0, as it is not used for cached responses
-    cached.cached_response.scan_size = 0;
-
-    // set took
-    cached
-        .cached_response
-        .set_took(start_timer.elapsed().as_millis() as usize);
-    // the stored wait belongs to the query that filled the cache
-    cached.cached_response.set_wait_in_queue(0);
-
-    log::info!(
-        "[HTTP2_STREAM]: Sending cached search response for trace_id: {}, hits: {}, result_cache_ratio: {}",
-        trace_id,
-        cached.cached_response.hits.len(),
-        cached.cached_response.result_cache_ratio,
-    );
-
-    let time_offset = TimeOffset {
-        start_time: cached.response_start_time,
-        end_time: cached.response_end_time,
-    };
-    if !ctx
-        .emit
-        .page(cached.cached_response.clone(), false, None, time_offset)
-        .await
-    {
-        return Ok(());
-    }
-
-    let percent = super::utils::calculate_progress_percentage(
-        cached.response_start_time,
-        cached.response_end_time,
-        req.query.start_time,
-        req.query.end_time,
-        cache_order_by,
-    );
-    if !ctx.emit.progress(percent).await {
-        return Ok(());
-    }
-
     let num_fn = req.query.query_fn.is_some() as u16;
-    let (response_time, took_wait_in_queue) = cache_hit_usage_timing(cached.cached_response.took);
+    let (response_time, took_wait_in_queue) = cache_hit_usage_timing(cached.took);
     let req_stats = RequestStats {
-        records: cached.cached_response.hits.len() as i64,
+        records: cached.hits.len() as i64,
         response_time,
-        size: cached.cached_response.scan_size as f64,
+        size: cached.scan_size as f64,
         request_body: Some(req.query.sql.clone()),
         function: req.query.query_fn.clone(),
         user_email: Some(ctx.user_id.clone()),
         min_ts: Some(req.query.start_time),
         max_ts: Some(req.query.end_time),
-        cached_ratio: Some(cached.cached_response.cached_ratio),
+        cached_ratio: Some(cached.cached_ratio),
         search_type: req.search_type,
         search_event_context: req.search_event_context.clone(),
         trace_id: Some(trace_id.to_string()),
         took_wait_in_queue,
         work_group: None, // TODO: add work group
-        result_cache_ratio: Some(cached.cached_response.result_cache_ratio),
-        peak_memory_usage: cached.cached_response.peak_memory_usage,
+        result_cache_ratio: Some(cached.result_cache_ratio),
+        peak_memory_usage: cached.peak_memory_usage,
         ..Default::default()
     };
     report_request_usage_stats(
@@ -332,12 +147,10 @@ async fn send_cached_responses(
         started_at,
     )
     .await;
-
-    Ok(())
 }
 
 /// How many of the sorted deltas come before the cached range in output order.
-fn deltas_before_cache(
+pub(crate) fn deltas_before_cache(
     deltas: &[QueryDelta],
     cached: &CachedQueryResponse,
     order: &OrderBy,
@@ -351,26 +164,6 @@ fn deltas_before_cache(
         .count()
 }
 
-fn log_reached_size(trace_id: &str, req_size: i64) {
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[HTTP2_STREAM trace_id {trace_id}] Reached requested result size: {req_size}, stopping search",
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("handle cache response and deltas".to_string())
-                .desc(format!(
-                    "Reached requested result size: {req_size}, stopping search"
-                ))
-                .search_role(super::utils::search_role())
-                .build()
-        )
-    );
-}
-
 /// Usage timing for a cache hit: `took_ms` in milliseconds, and 0 queue wait because the
 /// cached `wait_in_queue` belongs to the query that filled the cache.
 fn cache_hit_usage_timing(took_ms: usize) -> (f64, Option<usize>) {
@@ -379,16 +172,10 @@ fn cache_hit_usage_timing(took_ms: usize) -> (f64, Option<usize>) {
 
 #[cfg(test)]
 mod tests {
-    use config::{
-        meta::{
-            search::{Request, Response},
-            sql::OrderBy,
-        },
-        utils::json,
-    };
-    use search::{CachedQueryResponse, MultiCachedQueryResponse, QueryDelta, SearchResultType};
+    use config::meta::{search::Response, sql::OrderBy};
+    use search::{CachedQueryResponse, QueryDelta};
 
-    use super::{deltas_before_cache, write_first_page_to_cache};
+    use super::deltas_before_cache;
 
     /// Test helper to create a mock CachedQueryResponse
     fn create_mock_cached_response(start_time: i64, end_time: i64) -> CachedQueryResponse {
@@ -415,50 +202,6 @@ mod tests {
             0
         );
         assert_eq!(deltas_before_cache(&[], &cached, &OrderBy::Desc), 0);
-    }
-
-    fn search_result(hits: usize, scan_records: usize) -> SearchResultType {
-        SearchResultType::Search(Response {
-            hits: (0..hits)
-                .map(|i| json::json!({ "_timestamp": i, "log": "line" }))
-                .collect(),
-            scan_records,
-            ..Default::default()
-        })
-    }
-
-    #[tokio::test]
-    async fn test_first_page_cache_write_summarizes_results_it_consumes() {
-        let mut results = vec![search_result(3, 30), search_result(2, 20)];
-        let (stats, hits) = write_first_page_to_cache(
-            MultiCachedQueryResponse::default(),
-            &Request::default(),
-            0,
-            1,
-            &mut results,
-        )
-        .await
-        .unwrap();
-        assert_eq!(hits, 5);
-        assert_eq!(stats.records, 50);
-    }
-
-    #[tokio::test]
-    async fn test_later_page_skips_cache_write() {
-        let mut req = Request::default();
-        req.query.from = 50;
-        let mut results = vec![search_result(3, 30)];
-        let (_, hits) = write_first_page_to_cache(
-            MultiCachedQueryResponse::default(),
-            &req,
-            0,
-            1,
-            &mut results,
-        )
-        .await
-        .unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(hits, 3);
     }
 
     #[test]
