@@ -17,6 +17,7 @@ import axios from "axios";
 import http from "./http";
 import store from "@/stores";
 import type {
+  McpAccess,
   McpConsentView,
   McpGrantPage,
   McpPolicySwitch,
@@ -64,10 +65,11 @@ const mcpOAuth = {
       access: "read",
     }),
 
-  narrowGrant: (org: string, userId: string, grantId: string) =>
+  /** Limits every app of the connection's owner to reading; `role` lifts that limit. */
+  setGrantAccess: (org: string, userId: string, grantId: string, access: McpAccess) =>
     http({ headers: CSRF }).patch(
       `${base(org)}/grants/${encodeURIComponent(userId)}/${encodeURIComponent(grantId)}`,
-      { access: "read" },
+      { access },
     ),
 
   revokeGrant: (org: string, userId: string, grantId: string) =>

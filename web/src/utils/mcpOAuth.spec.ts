@@ -157,6 +157,14 @@ describe("groupRowsByApp", () => {
     const collapsed = adminRows(many, new Set());
     expect(collapsed.map((r) => r.kind)).toEqual([...Array(5).fill("grant"), "more"]);
     expect(collapsed.at(-1)).toMatchObject({ kind: "more", hidden: 6 });
+    const used = groupRowsByApp(
+      Array.from({ length: 11 }, (_, i) => grant({ id: `m${i}`, last_used_at: i })),
+    );
+    const sorted = adminRows(used, new Set(), "last_used_at", "desc");
+    expect(sorted.map((r) => (r.kind === "grant" ? r.grant.id : r.kind))).toEqual([
+      ...["m10", "m9", "m8", "m7", "m6"],
+      "more",
+    ]);
     expect(adminRows(many, new Set(["name:Busy"]))).toHaveLength(11);
     const ten = groupRowsByApp(Array.from({ length: 10 }, (_, i) => grant({ id: `t${i}` })));
     expect(adminRows(ten, new Set())).toHaveLength(10);

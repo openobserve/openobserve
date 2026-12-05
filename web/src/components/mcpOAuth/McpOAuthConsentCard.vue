@@ -25,6 +25,7 @@ import McpOAuthAppIdentity from "./McpOAuthAppIdentity.vue";
 import McpOAuthSwitchAccount from "./McpOAuthSwitchAccount.vue";
 import { useI18nTyped } from "@/types/i18n";
 import type { McpAccess, McpConsentView } from "@/types/mcpOAuth";
+import { fixedAccess, hostedWarningText } from "@/utils/mcpOAuth";
 
 const props = defineProps<{
   view: McpConsentView;
@@ -38,12 +39,8 @@ const emit = defineEmits<{ decide: [decision: "allow" | "cancel"]; switchAccount
 const { t } = useI18nTyped();
 
 const hosted = computed(() => props.view.redirect.class === "web");
+const fixed = computed(() => fixedAccess(t, props.view));
 const verified = computed(() => props.view.client.label === "domain_verified");
-const returnLine = computed(() =>
-  hosted.value
-    ? t("mcpOAuth.consent.redirectHosted", { client: props.view.client.name })
-    : t("mcpOAuth.consent.redirectLoopback"),
-);
 </script>
 
 <template>
@@ -81,8 +78,9 @@ const returnLine = computed(() =>
       >
         <dt class="text-text-secondary text-sm">{{ t("mcpOAuth.consent.accessLabel") }}</dt>
         <dd class="text-text-body text-sm" data-test="mcp-oauth-access">
-          <span v-if="view.role_read_only" data-test="mcp-oauth-access-role-read-only">
-            {{ t("mcpOAuth.consent.accessRoleReadOnly") }}
+          <span v-if="fixed" class="flex flex-col" data-test="mcp-oauth-access-role-read-only">
+            {{ fixed.label }}
+            <span v-if="fixed.reason" class="text-text-secondary text-xs">{{ fixed.reason }}</span>
           </span>
           <ORadioGroup
             v-else
@@ -128,12 +126,21 @@ const returnLine = computed(() =>
         <dd class="flex flex-col gap-3">
           <!-- Both lines share one grid cell, so ticking the box swaps them without moving anything below. -->
           <div class="grid [&>*]:col-start-1 [&>*]:row-start-1">
+            <OBanner
+              v-if="hosted"
+              variant="warning"
+              icon="warning"
+              dense
+              :content="hostedWarningText(t, view)"
+              data-test="mcp-oauth-return-line"
+            />
             <p
+              v-else
               class="text-text-body text-sm"
               :class="{ invisible: remote }"
               data-test="mcp-oauth-return-line"
             >
-              {{ returnLine }}
+              {{ t("mcpOAuth.consent.redirectLoopback") }}
             </p>
             <OBanner
               v-if="view.offer_remote_machine"

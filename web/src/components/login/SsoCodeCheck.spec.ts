@@ -166,6 +166,20 @@ describe("SsoCodeCheck", () => {
     expect(verify, "a code already sent still verifies").toHaveBeenCalledWith("482913");
   });
 
+  it("a resend answered after the code was accepted keeps the success page", async () => {
+    vi.useFakeTimers();
+    verify.mockResolvedValue({ data: { status: "ok" } });
+    let answerResend = (_: unknown) => {};
+    resend.mockReturnValue(new Promise((resolve) => (answerResend = resolve)));
+    const wrapper = mountPage();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await wrapper.find('[data-test="sso-code-resend"]').trigger("click");
+    await typeCode(wrapper, "482913");
+    answerResend({ data: { status: "sent", retry_in: 60 } });
+    await flushPromises();
+    expect(wrapper.text()).toContain(t("login.ssoCode.successTitle"));
+  });
+
   it("says the code expired once its lifetime passes, without a try", async () => {
     vi.useFakeTimers();
     const wrapper = mountPage();

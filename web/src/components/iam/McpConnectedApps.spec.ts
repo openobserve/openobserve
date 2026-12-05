@@ -48,6 +48,23 @@ beforeEach(() => {
 });
 
 describe("McpConnectedApps", () => {
+  it("every column but the actions can be resized", async () => {
+    get.mockResolvedValue({ data: { grants: [], next_cursor: null, region: null } });
+    const w = mount(McpConnectedApps, {
+      props: { org: "acme", orgName: "Acme Prod" },
+      global: { plugins: [i18n], stubs: { ConfirmDialog: ConfirmDialogStub } },
+    });
+    await flushPromises();
+    const resizable = w.findAll("th").filter((th) => th.find(".resizer").exists());
+    expect(resizable.map((th) => th.text())).toEqual([
+      "Person",
+      "Type",
+      "Access",
+      "Connected",
+      "Last used",
+    ]);
+  });
+
   const eu1 = { name: "eu1", web_url: "https://eu1.example.com" };
   it.each([
     { name: "outside a super cluster", region: null, links: null },
@@ -95,38 +112,64 @@ describe("McpConnectedApps", () => {
     },
   );
 
+  const full = { access: "role", admin_read_only: false };
+  const ownReadOnly = { access: "read", admin_read_only: false };
+  const limited = { access: "read", admin_read_only: true };
   it.each([
-    { name: "succeeds", answer: null, failed: false },
-    { name: "fails", answer: 500, failed: true },
-  ])("Make read-only shows on role connections only and $name", async (row) => {
-    const grant = (id: string, access: string) => ({
-      id,
-      user_id: "u1",
-      email: "ana@acme.example",
+    { action: "make-read-only", row: full, access: "read", answer: null, failure: null },
+    { action: "make-read-only", row: ownReadOnly, access: "read", answer: null, failure: null },
+    {
+      action: "make-read-only",
+      row: full,
+      access: "read",
+      answer: 500,
+      failure: "Couldn't make Ana's apps read-only",
+    },
+    { action: "allow-full", row: limited, access: "role", answer: null, failure: null },
+    {
+      action: "allow-full",
+      row: limited,
+      access: "role",
+      answer: 500,
+      failure: "Couldn't allow full access for Ana's apps",
+    },
+  ])("$action ($row.access, $answer) covers every app, once confirmed", async (given) => {
+    // Both people connected the same app, so their grants share an id.
+    const grant = (user_id: string, row: typeof full) => ({
+      id: "g1",
+      user_id,
       name: "Ana",
       client_name: "Code Agent",
-      access,
+      ...row,
     });
+    const other = given.row === limited ? full : limited;
     get.mockResolvedValue({
-      data: { grants: [grant("g1", "role"), grant("g2", "read")], next_cursor: null, region: null },
+      data: {
+        grants: [grant("u1", given.row), grant("u2", other)],
+        next_cursor: null,
+        region: null,
+      },
     });
     patch.mockImplementation(() =>
-      row.answer ? Promise.reject(axiosError(row.answer)) : Promise.resolve({}),
+      given.answer ? Promise.reject(axiosError(given.answer)) : Promise.resolve({}),
     );
     const w = mount(McpConnectedApps, {
       props: { org: "acme", orgName: "Acme Prod" },
       global: { plugins: [i18n], stubs: rowStubs },
     });
     await flushPromises();
-    expect(w.find('[data-test="mcp-admin-make-read-only-g2"]').exists()).toBe(false);
-    await w.get('[data-test="mcp-admin-make-read-only-g1"]').trigger("click");
+    expect(w.find(`[data-test="mcp-admin-${given.action}-u2-g1"]`).exists()).toBe(false);
+    await w.get(`[data-test="mcp-admin-${given.action}-u1-g1"]`).trigger("click");
+    expect(patch).not.toHaveBeenCalled();
+    await w.get('[data-test-stub="confirm-ok"]').trigger("click");
     await flushPromises();
 
-    expect(patch).toHaveBeenCalledWith("/api/acme/mcp_oauth/grants/u1/g1", { access: "read" });
+    expect(patch).toHaveBeenCalledWith("/api/acme/mcp_oauth/grants/u1/g1", {
+      access: given.access,
+    });
     const failed = w.find('[data-test="mcp-admin-revoke-failed"]');
-    expect(failed.exists()).toBe(row.failed);
-    if (row.failed)
-      expect(failed.text()).toContain("Couldn't make Code Agent's connection read-only");
+    expect(failed.exists()).toBe(!!given.failure);
+    if (given.failure) expect(failed.text()).toContain(given.failure);
   });
 
   it("an org switch drops a pending person revoke, so it never runs in the new org", async () => {
@@ -137,7 +180,7 @@ describe("McpConnectedApps", () => {
       global: { plugins: [i18n], stubs: rowStubs },
     });
     await flushPromises();
-    await w.get('[data-test="mcp-admin-revoke-person-g1"]').trigger("click");
+    await w.get('[data-test="mcp-admin-revoke-person-u1-g1"]').trigger("click");
     expect(w.find('[data-test-stub="confirm-dialog"]').exists()).toBe(true);
 
     await w.setProps({ org: "lab", orgName: "Lab" });

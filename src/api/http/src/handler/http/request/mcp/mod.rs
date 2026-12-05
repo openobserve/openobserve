@@ -53,7 +53,7 @@ const JSONRPC_INVALID_REQUEST: i32 = -32600;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Caller {
     Grant,
-    /// An OAuth grant or token the person made read-only.
+    /// An OAuth grant or token the person or an admin made read-only.
     ReadOnlyGrant,
     Run,
     Member,

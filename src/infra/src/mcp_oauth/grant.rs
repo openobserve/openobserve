@@ -68,6 +68,9 @@ pub struct Grant {
     pub consented_at: i64,
     pub last_used_at: i64,
     pub revoked_at: i64,
+    /// When the session that approved it signed in; a later password change or SSO revoke ends it.
+    #[serde(default)]
+    pub signed_in_at: i64,
 }
 
 /// Deterministic, so concurrent consents for one app race on one key.
@@ -154,7 +157,8 @@ pub async fn list_user(org: &str, user_id: &str) -> Result<Vec<(String, Grant)>>
 }
 
 pub fn is_live(grant: &Grant, policy: &OrgPolicy, email: &str, now: i64) -> bool {
-    dead_since(grant, policy.cut_off(email), now).is_none()
+    grant.signed_in_at > policy.signed_in_after
+        && dead_since(grant, policy.cut_off(email), now).is_none()
 }
 
 /// When the grant stopped being usable under `cut_off`, or `None` while it is live.
@@ -258,7 +262,7 @@ async fn write(key: &str, grant: &Grant, revision: u64) -> Result<Option<Bytes>>
 }
 
 async fn list_prefix(prefix: &str) -> Result<Vec<(String, Grant)>> {
-    Ok(parse_listing(&get_db().await.list(prefix).await?))
+    Ok(parse_listing(&get_db().await.list_primary(prefix).await?))
 }
 
 async fn delete_made_by(prefix: &str, made_by: i64) -> Result<()> {
@@ -332,6 +336,7 @@ pub(crate) mod tests {
             consented_at: created_at,
             last_used_at: created_at,
             revoked_at: 0,
+            signed_in_at: created_at,
         }
     }
 

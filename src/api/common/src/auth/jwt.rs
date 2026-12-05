@@ -403,10 +403,15 @@ async fn provision_sso_user(
                     log::warn!("Skipping SSO membership in blocked org {}", org.name);
                     continue;
                 }
-                if (creates_orgs || org.name == dex_cfg.default_org)
-                    && let Err(error) = organization::check_and_create_org(&org.name).await
-                {
-                    log::warn!("Failed to auto-create organization '{}': {error}", org.name);
+                if creates_orgs || org.name == dex_cfg.default_org {
+                    match create_claimed_org(&org.name, &dex_cfg.default_org).await {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(_) => {
+                            write_failed = true;
+                            continue;
+                        }
+                    }
                 }
 
                 match users::add_user_to_org(
@@ -504,19 +509,16 @@ async fn provision_sso_user(
             Ok(None)
         } else {
             log::info!("User does not exist in the database");
-            let mut source_orgs = source_orgs;
             let maps_any_org = !source_orgs.is_empty();
-            source_orgs.retain(|org| !db::org_status::is_blocked(&org.name));
-
-            if openfga_cfg.enabled {
-                for org in &source_orgs {
-                    // `existing_claimed_orgs` kept a missing org only for a connector that creates
-                    // it.
-                    if (creates_orgs || org.name == dex_cfg.default_org)
-                        && let Err(error) = organization::check_and_create_org(&org.name).await
-                    {
-                        log::warn!("Failed to auto-create organization '{}': {error}", org.name);
-                    }
+            let mut organizations = Vec::with_capacity(source_orgs.len());
+            for org in source_orgs {
+                if db::org_status::is_blocked(&org.name) {
+                    continue;
+                }
+                // `existing_claimed_orgs` kept a missing org only for a connector that creates it.
+                let creates = creates_orgs || org.name == dex_cfg.default_org;
+                if !creates || create_claimed_org(&org.name, &dex_cfg.default_org).await? {
+                    organizations.push(org);
                 }
             }
             let (first_name, last_name) = split_name(&name);
@@ -526,7 +528,7 @@ async fn provision_sso_user(
                 last_name: last_name.to_owned(),
                 password: "".to_owned(),
                 salt: "".to_owned(),
-                organizations: source_orgs,
+                organizations,
                 is_external: true,
                 password_ext: Some("".to_owned()),
             };
@@ -632,12 +634,7 @@ async fn map_group_to_custom_role(
         };
 
         // Always create default org (system org)
-        if let Err(error) = organization::check_and_create_org(&dex_cfg.default_org).await {
-            log::warn!(
-                "Failed to auto-create organization '{}': {error}",
-                dex_cfg.default_org
-            );
-        }
+        create_claimed_org(&dex_cfg.default_org, &dex_cfg.default_org).await?;
 
         let custom_orgs =
             validate_and_filter_custom_orgs(&custom_roles, &dex_cfg.default_org, user_email).await;
@@ -976,6 +973,23 @@ async fn existing_claimed_orgs(
     Ok(kept)
 }
 
+/// False for an org that can never be created, which the sign-in goes on without. A failure that
+/// can pass, and any failure of the default org, refuses the sign-in.
+#[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+async fn create_claimed_org(org: &str, default_org: &str) -> Result<bool, SsoRefusal> {
+    let Err(error) = organization::check_and_create_org(org).await else {
+        return Ok(true);
+    };
+    let can_pass = error.is::<organization::OrgNotSaved>();
+    // A blocked default org exists, so it was not its creation that failed.
+    if can_pass || (org == default_org && !db::org_status::is_blocked(org)) {
+        log::error!("[SSO] creating the claimed org {org} failed: {error}");
+        return Err(SsoRefusal::ProvisioningFailed);
+    }
+    log::warn!("[SSO] the claimed org {org} cannot be created; skipped: {error}");
+    Ok(false)
+}
+
 /// Claims that place the user in no org keep it in the default org: an SSO sign-in removing the
 /// last membership would delete the account's row.
 #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
@@ -996,9 +1010,7 @@ fn or_default_org(orgs: Vec<UserOrg>, role: UserRole, default_org: &str) -> Vec<
 #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
 async fn add_to_default_org(user_email: &str, role: &UserRole) -> Result<UserOrg, SsoRefusal> {
     let org = or_default_org(Vec::new(), role.clone(), &get_dex_config().default_org).remove(0);
-    if let Err(error) = organization::check_and_create_org(&org.name).await {
-        log::warn!("Failed to auto-create organization '{}': {error}", org.name);
-    }
+    create_claimed_org(&org.name, &org.name).await?;
     let added = db::org_users::add(&org.name, user_email, role.clone(), &org.token, None);
     added.await.map_err(|e| {
         log::error!(
@@ -1578,6 +1590,7 @@ pub async fn check_and_add_to_org(
         .filter(|o| !org_status::is_blocked(&o.org_id))
         .collect();
 
+    let mut without_org = false;
     let plan = login_orgs(
         !usable_orgs.is_empty(),
         has_pending_invites,
@@ -1597,6 +1610,8 @@ pub async fn check_and_add_to_org(
             return Err(anyhow::anyhow!("Organization is blocked"));
         }
         LoginOrgs::CreateDefault => {
+            // A row without memberships is a sign-up that never got its org.
+            is_new_user |= db_user.is_some_and(|user| user.organizations.is_empty());
             // Create a default org for the user
             let org = Organization {
                 // id will be overridden by the service function
@@ -1614,6 +1629,7 @@ pub async fn check_and_add_to_org(
                             org.identifier,
                             e
                         );
+                        without_org = true;
                     }
                     enqueue_cloud_event(CloudEvent {
                         org_id: org.identifier.clone(),
@@ -1632,6 +1648,7 @@ pub async fn check_and_add_to_org(
                         user_email,
                         e
                     );
+                    without_org = true;
                 }
             };
             (org.name, "admin".to_string()) /* default to Admin when self signup */
@@ -1649,6 +1666,10 @@ pub async fn check_and_add_to_org(
                 }
             }
         }
+    }
+    // Only after a new user's tuples are written, which the next sign-in does not repeat.
+    if without_org {
+        return Err(SsoRefusal::ProvisioningFailed.into());
     }
 
     if is_new_user {
@@ -2325,6 +2346,7 @@ mod tests {
             meta::user::{User, UserType},
         };
         use infra::table::{org_users::OrgUserRecord, users::UserRecord};
+        use sea_orm::ConnectionTrait;
 
         let _ = infra::db::get_orm_client_rw().await;
         let _ = infra::db::create_table().await;
@@ -2363,12 +2385,14 @@ mod tests {
         );
         let fallback = sso_role(None, &dex_cfg.default_role);
         let run = config::utils::time::now_micros();
-        let (member, blocked, failing, created, skipped) = (
+        let (member, blocked, failing, created, skipped, first, refused) = (
             format!("sso-member-{run}"),
             format!("sso-blocked-{run}"),
             format!("sso-failing-{run}"),
             format!("sso-created-{run}"),
             format!("sso-skipped-{run}"),
+            format!("sso-first-{run}"),
+            format!("sso-refused-{run}"),
         );
         for claimed in [&blocked, &failing] {
             let _ = organization::check_and_create_org_without_ofga(claimed).await;
@@ -2381,6 +2405,15 @@ mod tests {
         infra::table::organizations::set_status(&failing, "blocked")
             .await
             .unwrap();
+        // The meta store refuses this org's row, as it does while the database is down.
+        let store = infra::db::get_orm_client_rw().await;
+        store
+            .execute_unprepared(&format!(
+                "CREATE TRIGGER refuse_org_{run} BEFORE INSERT ON organizations \
+                 WHEN NEW.identifier = '{refused}' BEGIN SELECT RAISE(ABORT, 'down'); END"
+            ))
+            .await
+            .unwrap();
         #[rustfmt::skip]
         let cases = [
             ("no policy: a viewer claim lowers an admin row to viewer", org.as_str(), UserRole::Admin, Some(UserRole::Viewer), None, true, org.as_str(), UserRole::Viewer, None),
@@ -2388,6 +2421,9 @@ mod tests {
             ("claims name only a blocked org: keeps the row in the default org", member.as_str(), UserRole::Editor, None, Some(blocked.as_str()), true, org.as_str(), fallback.clone(), None),
             ("the only claimed org's add fails: removes nothing and refuses", member.as_str(), UserRole::Editor, None, Some(failing.as_str()), false, member.as_str(), UserRole::Editor, None),
             ("no policy: a group claim for a missing org creates it and adds the user", member.as_str(), UserRole::Editor, None, Some(created.as_str()), true, created.as_str(), fallback.clone(), None),
+            ("no policy: a claimed id no org can have is left out", member.as_str(), UserRole::Editor, None, Some("no such org!"), true, org.as_str(), fallback.clone(), None),
+            ("no policy: a claimed org the store cannot create now refuses", member.as_str(), UserRole::Editor, None, Some(refused.as_str()), false, member.as_str(), UserRole::Editor, None),
+            ("no policy: a new user's claimed org is created first", "", UserRole::Editor, None, Some(first.as_str()), true, first.as_str(), fallback.clone(), None),
             ("a policy entry: a group claim for a missing org is skipped", member.as_str(), UserRole::Editor, None, Some(skipped.as_str()), true, org.as_str(), fallback, Some(r#"[{"id":"local"}]"#)),
         ];
         for (name, start, start_role, user_role, group, want_ok, want_org, want_role, policy) in
@@ -2398,9 +2434,8 @@ mod tests {
                 unsafe { std::env::set_var("O2_DEX_CONNECTOR_POLICY", policy) };
                 o2_dex::config::refresh_config().unwrap();
             }
-            let _ = organization::check_and_create_org_without_ofga(start).await;
             let email = format!("idp-org-{}@x.io", config::utils::time::now_micros());
-            infra::table::users::add(UserRecord {
+            let held = UserRecord {
                 email: email.clone(),
                 first_name: String::new(),
                 last_name: String::new(),
@@ -2415,12 +2450,14 @@ mod tests {
                 password_reset_reason: None,
                 flagged_at: None,
                 password_updated_at: None,
-            })
-            .await
-            .unwrap();
-            db::org_users::add(start, &email, start_role, "tok", None)
-                .await
-                .unwrap();
+            };
+            if !start.is_empty() {
+                let _ = organization::check_and_create_org_without_ofga(start).await;
+                infra::table::users::add(held).await.unwrap();
+                db::org_users::add(start, &email, start_role, "tok", None)
+                    .await
+                    .unwrap();
+            }
 
             let validation = TokenValidationResponse {
                 user_name: String::new(),
@@ -2469,6 +2506,8 @@ mod tests {
             assert_eq!(found.is_some(), want, "{org_id} created");
         }
         common::infra::config::ORG_STATUS_CACHE.remove(&blocked);
+        let drop = format!("DROP TRIGGER refuse_org_{run}");
+        store.execute_unprepared(&drop).await.unwrap();
     }
 
     // A second upstream account for a bound email is refused and audited, and nothing is written.

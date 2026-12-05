@@ -23,7 +23,7 @@ use config::{
     utils::{
         delegation::{
             MCP_FAM, McpClaims, REFRESH_PREFIX, TOKEN_VERSION, refresh_retry_jti,
-            refresh_successor, sign_mcp,
+            refresh_successor, sign_mcp, verify_mcp,
         },
         json,
         rand::{random_bytes, random_hex},
@@ -34,7 +34,7 @@ use infra::{
     db::get_db,
     mcp_oauth::{
         code::{self, CodeClaim, CodeRecord, RedeemInput},
-        grant::{self, ABSOLUTE_CAP_MICROS, Grant, IDLE_CAP_MICROS},
+        grant::{self, ABSOLUTE_CAP_MICROS, AppClass, Grant, IDLE_CAP_MICROS},
         net_prefix,
         refresh::{self, RefreshClaim, RefreshRecord, RotateInput},
         sha256_hex,
@@ -44,7 +44,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::{
-    ACCESS_READ, ACCESS_ROLE, Usable, access_scope,
+    ACCESS_READ, ACCESS_ROLE, Usable, access_name, access_scope,
+    audit::{self, Call},
     authorize::is_pkce_value,
     consent::Context,
     email::{Notice, NoticeKind},
@@ -68,6 +69,7 @@ pub enum TokenError {
     InvalidScope,
     InvalidRequest,
     UnsupportedGrantType,
+    UnsupportedTokenType,
     UnauthorizedClient,
 }
 
@@ -79,6 +81,7 @@ impl TokenError {
             Self::InvalidScope => "invalid_scope",
             Self::InvalidRequest => "invalid_request",
             Self::UnsupportedGrantType => "unsupported_grant_type",
+            Self::UnsupportedTokenType => "unsupported_token_type",
             Self::UnauthorizedClient => "unauthorized_client",
         }
     }
@@ -125,6 +128,7 @@ pub async fn redeem(
     ip: Option<IpAddr>,
     req: &CodeRequest,
 ) -> TokenResult<Issued> {
+    let call = |code| token_call(ctx, ip, code);
     let refused = |reason: &str| -> TokenResult<Issued> {
         MCP_OAUTH_REDEEM_REFUSED_TOTAL
             .with_label_values(&[reason])
@@ -143,7 +147,7 @@ pub async fn redeem(
             return Ok(Err(TokenError::InvalidTarget));
         }
     }
-    let (Some((org, user_id, _)), Some(redirect)) = (
+    let (Some((org, user_id, grant_id)), Some(redirect)) = (
         grant_parts(&record.grant_key),
         Redirect::parse(&req.redirect_uri),
     ) else {
@@ -169,8 +173,9 @@ pub async fn redeem(
     match code::claim(&req.code, input, ctx.now).await? {
         CodeClaim::Redeemed => {}
         CodeClaim::Replayed => {
-            super::audit::record("mcp_code_replay", org, user_id, "").await;
-            revoke_detached(&record.grant_key, record.grant_at, ctx.now, "code_replay").await;
+            audit::record(call(400), "mcp_code_replay", org, user_id, "").await;
+            let (key, grant_at) = (&record.grant_key, record.grant_at);
+            revoke_detached(key, grant_at, None, ctx.now, "code_replay").await;
             return Ok(Err(TokenError::InvalidGrant));
         }
         CodeClaim::Refused(_) | CodeClaim::Missing => return Ok(Err(TokenError::InvalidGrant)),
@@ -178,9 +183,10 @@ pub async fn redeem(
     let Usable::Live { grant, email, .. } = checked else {
         return Ok(Err(TokenError::InvalidGrant));
     };
-    let remote = !record.net_bound && record.consent_net != net;
+    let remote =
+        grant.app_class == AppClass::Local && !record.net_bound && record.consent_net != net;
     if remote {
-        super::audit::record("mcp_remote_redeem", org, user_id, "").await;
+        audit::record(call(200), "mcp_remote_redeem", org, user_id, "").await;
     }
     let notice = remote.then(|| {
         Box::new(Notice {
@@ -209,6 +215,8 @@ pub async fn redeem(
         derived: false,
     };
     let pair = issue(ctx, minted).await?;
+    let detail = format!("grant={grant_id} access={}", access_name(grant.access));
+    audit::record(call(200), "mcp_code_redeemed", org, user_id, &detail).await;
     MCP_OAUTH_TOKEN_TOTAL
         .with_label_values(&["authorization_code"])
         .inc();
@@ -216,7 +224,8 @@ pub async fn redeem(
 }
 
 /// Rotation through `refresh::claim`: a 30 s retry from the same network gets the identical pair,
-/// other reuse revokes the grant; an unknown scope is refused, and `mcp_read` narrows for good.
+/// other reuse ends that device's token; an unknown scope is refused, and `mcp_read` narrows for
+/// good.
 pub async fn refresh(
     ctx: Context<'_>,
     ip: Option<IpAddr>,
@@ -232,9 +241,10 @@ pub async fn refresh(
     let Some(record) = read_refresh(&req.refresh_token).await? else {
         return Ok(Err(TokenError::InvalidGrant));
     };
-    let Some((org, user_id, _)) = grant_parts(&record.grant_key) else {
+    let Some((org, user_id, grant_id)) = grant_parts(&record.grant_key) else {
         return Ok(Err(TokenError::InvalidGrant));
     };
+    let call = |code| token_call(ctx, ip, code);
     let checked = usable(org, user_id, &record.grant_key, "", ctx.now).await?;
     let live_grant_at = match &checked {
         Usable::Live { grant, .. } if grant.client_id == req.client_id => Some(grant.created_at),
@@ -251,8 +261,10 @@ pub async fn refresh(
         RefreshClaim::Rotated(rotated) => (rotated, true),
         RefreshClaim::Retry(rotated) => (rotated, false),
         RefreshClaim::Reused(used) => {
-            super::audit::record("mcp_refresh_reuse", org, user_id, "").await;
-            revoke_detached(&used.grant_key, used.grant_at, ctx.now, "refresh_reuse").await;
+            audit::record(call(400), "mcp_refresh_reuse", org, user_id, "").await;
+            let grant_at = used.grant_at;
+            let key = &record.grant_key;
+            revoke_detached(key, grant_at, Some(used), ctx.now, "refresh_reuse").await;
             return Ok(Err(TokenError::InvalidGrant));
         }
         RefreshClaim::Refused(_) | RefreshClaim::Missing => {
@@ -286,8 +298,12 @@ pub async fn refresh(
         derived: true,
     };
     let pair = issue(ctx, minted).await?;
-    if fresh && let Err(e) = grant::touch(&record.grant_key, grant.created_at, ctx.now).await {
-        log::warn!("[MCP_OAUTH] last-used bump skipped: {e}");
+    if fresh {
+        let detail = format!("grant={grant_id}");
+        audit::record(call(200), "mcp_token_refreshed", org, user_id, &detail).await;
+        if let Err(e) = grant::touch(&record.grant_key, grant.created_at, ctx.now).await {
+            log::warn!("[MCP_OAUTH] last-used bump skipped: {e}");
+        }
     }
     MCP_OAUTH_TOKEN_TOTAL
         .with_label_values(&["refresh_token"])
@@ -295,9 +311,17 @@ pub async fn refresh(
     Ok(Ok(pair))
 }
 
-/// RFC 7009: a refresh token ends its grant only for the client it was issued to; an access token
-/// just expires, and an unknown token is answered as revoked.
-pub async fn revoke(token: &str, client_id: &str, now: i64) -> TokenResult<()> {
+/// RFC 7009: a refresh token ends its grant only for the client it was issued to; a live access
+/// token is refused, as it only expires, and an unknown token is answered as revoked.
+pub async fn revoke(
+    ctx: Context<'_>,
+    ip: Option<IpAddr>,
+    token: &str,
+    client_id: &str,
+) -> TokenResult<()> {
+    if verify_mcp(ctx.keys, token, ctx.now / MICROS).is_ok() {
+        return Ok(Err(TokenError::UnsupportedTokenType));
+    }
     let Some(record) = read_refresh(token).await? else {
         return Ok(Ok(()));
     };
@@ -305,14 +329,20 @@ pub async fn revoke(token: &str, client_id: &str, now: i64) -> TokenResult<()> {
     if issued_to != Some(grant::grant_id(client_id).as_str()) {
         return Ok(Err(TokenError::UnauthorizedClient));
     }
-    revoke_grant(&record.grant_key, record.grant_at, now, "client_revoke").await?;
+    let call = Call {
+        path: "/oauth/revoke",
+        ..token_call(ctx, ip, 200)
+    };
+    let (key, grant_at) = (&record.grant_key, record.grant_at);
+    revoke_grant(call, key, grant_at, ctx.now, "client_revoke").await?;
     Ok(Ok(()))
 }
 
 struct Mint<'a> {
     grant_key: &'a str,
     grant: &'a Grant,
-    /// The lower of the grant's access, the family's and the scope asked for.
+    /// The lower of the grant's access, the family's and the scope asked for. An admin's limit
+    /// stays out: every grant check applies it, so lifting it needs no new token.
     access: u8,
     iat: i64,
     jti: String,
@@ -411,6 +441,15 @@ fn pkce_matches(verifier: &str, challenge: &str) -> bool {
     is_pkce_value(verifier) && constant_time_eq(computed.as_bytes(), challenge.as_bytes())
 }
 
+fn token_call(ctx: Context<'_>, ip: Option<IpAddr>, code: u16) -> Call<'_> {
+    Call {
+        path: "/oauth/token",
+        code,
+        ip,
+        user_agent: ctx.user_agent,
+    }
+}
+
 fn net_of(ip: Option<IpAddr>) -> String {
     ip.map_or_else(|| UNRESOLVED_NET.to_string(), net_prefix)
 }
@@ -425,7 +464,7 @@ mod tests {
     use config::{
         meta::user::UserRole,
         utils::{
-            delegation::{Keys, SCOPE_MCP, SCOPE_MCP_READ, verify_mcp},
+            delegation::{Keys, SCOPE_MCP, SCOPE_MCP_READ},
             time::now_micros,
         },
     };
@@ -446,32 +485,51 @@ mod tests {
         Some(raw.parse().unwrap())
     }
 
-    /// Consents as a fresh member with `access` and returns the code, the request and the grant
-    /// key.
     async fn consented(remote: bool, access: u8) -> (String, RequestClaims, String) {
+        consented_as(AppClass::Local, remote, access).await
+    }
+
+    /// Consents to a `class` app as a fresh member with `access` and returns the code, the
+    /// request and the grant key.
+    async fn consented_as(
+        class: AppClass,
+        remote: bool,
+        access: u8,
+    ) -> (String, RequestClaims, String) {
         let (user_id, _) = member("mcp_token", UserRole::User).await;
+        let base = claims("mcp_token", &user_id, Mode::Full);
+        let redirect_uri = match class {
+            AppClass::Local => base.redirect_uri.clone(),
+            AppClass::Web => "https://app.example.com/cb".to_string(),
+        };
         let claims = RequestClaims {
             code_challenge: BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(VERIFIER.as_bytes())),
-            ..claims("mcp_token", &user_id, Mode::Full)
+            app_class: class,
+            redirect_uri,
+            ..base
         };
+        let code = code_for(&claims, remote, access).await;
+        let key =
+            grant::grant_key("mcp_token", &user_id, &grant::grant_id(&claims.client_id)).unwrap();
+        (code, claims, key)
+    }
+
+    async fn code_for(claims: &RequestClaims, remote: bool, access: u8) -> String {
         let keys = keys();
         let Allowed::Redirect { location, .. } =
-            allow(ctx(&keys), &claims, access, remote, ip(HOME))
+            allow(ctx(&keys), claims, access, remote, ip(HOME))
                 .await
                 .unwrap()
         else {
             panic!("consent refused");
         };
-        let code = url::Url::parse(&location)
+        url::Url::parse(&location)
             .unwrap()
             .query_pairs()
             .find(|(k, _)| k == "code")
             .unwrap()
             .1
-            .to_string();
-        let key =
-            grant::grant_key("mcp_token", &user_id, &grant::grant_id(&claims.client_id)).unwrap();
-        (code, claims, key)
+            .to_string()
     }
 
     fn request(code: &str, claims: &RequestClaims) -> CodeRequest {
@@ -524,6 +582,15 @@ mod tests {
         assert_eq!(
             (token.aud.as_str(), token.scope.as_str()),
             (claims.resource.as_str(), SCOPE_MCP)
+        );
+        let redeemed = format!("mcp_code_redeemed org=mcp_token user={}", claims.user_id);
+        let call = token_call(ctx(&keys), ip(HOME), 200);
+        assert!(
+            audit::RECORDED
+                .lock()
+                .iter()
+                .any(|line| line.starts_with(&redeemed) && line.ends_with(&format!("{call:?}"))),
+            "a redeem is audited with its address and client"
         );
         assert_eq!(
             redeem(ctx(&keys), ip(HOME), &good).await.unwrap(),
@@ -588,6 +655,20 @@ mod tests {
             .expect("a remote redeem from elsewhere alerts");
         assert!(matches!(notice.kind, NoticeKind::RemoteRedeem { .. }));
 
+        let (code, claims, key) = consented_as(AppClass::Web, false, ACCESS_ROLE).await;
+        let issued = redeem(ctx(&keys), ip(AWAY), &request(&code, &claims))
+            .await
+            .unwrap()
+            .expect("a hosted app redeems from its own servers");
+        assert!(
+            issued.notice.is_none(),
+            "a hosted app's redeem is no remote redeem"
+        );
+        assert!(
+            !stored(&key).await.remote_machine,
+            "a hosted app's redeem leaves the grant unmarked"
+        );
+
         let (_, _, key) = consented(false, ACCESS_ROLE).await;
         let generation = stored(&key).await.created_at;
         let (tries, target) = (std::sync::Arc::new(AtomicU32::new(0)), key.clone());
@@ -598,7 +679,9 @@ mod tests {
                 if tries.fetch_add(1, Ordering::SeqCst) == 0 {
                     anyhow::bail!("store unavailable");
                 }
-                revoke_grant(&key, generation, now_micros(), "test").await
+                let keys = crate::mcp_oauth::test_support::keys();
+                let call = token_call(ctx(&keys), None, 400);
+                revoke_grant(call, &key, generation, now_micros(), "test").await
             }
         })
         .await
@@ -647,6 +730,12 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(second.refresh_token, successor);
+        let refreshes = || {
+            let event = format!("mcp_token_refreshed org=mcp_token user={}", claims.user_id);
+            let records = audit::RECORDED.lock();
+            records.iter().filter(|r| r.starts_with(&event)).count()
+        };
+        assert_eq!(refreshes(), 1);
         let retry = refresh(
             ctx(&keys),
             ip(HOME),
@@ -659,6 +748,7 @@ mod tests {
             Ok(second.clone()),
             "a same-network retry gets the identical pair"
         );
+        assert_eq!(refreshes(), 1, "which is no second refresh in the audit");
         let rekeyed = Keys {
             current: vec![7u8; 32],
             previous: Some(keys.current.clone()),
@@ -679,8 +769,22 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(widen, Err(TokenError::InvalidScope));
-        let foreign = revoke(&second.refresh_token, "another-client", now_micros()).await;
-        assert_eq!(foreign.unwrap(), Err(TokenError::UnauthorizedClient));
+        for (token, client_id, want) in [
+            (
+                second.refresh_token.as_str(),
+                "another-client",
+                Err(TokenError::UnauthorizedClient),
+            ),
+            (
+                &second.access_token,
+                &claims.client_id,
+                Err(TokenError::UnsupportedTokenType),
+            ),
+            ("unknown", &claims.client_id, Ok(())),
+        ] {
+            let got = revoke(ctx(&keys), ip(HOME), token, client_id).await;
+            assert_eq!(got.unwrap(), want, "revoking {token}");
+        }
         assert_eq!(
             stored(&key).await.revoked_at,
             0,
@@ -690,9 +794,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(reuse, Err(TokenError::InvalidGrant));
-        assert!(
-            stored(&key).await.revoked_at > 0,
-            "a reuse's answer comes after the revoke's first try"
+        assert_eq!(
+            stored(&key).await.revoked_at,
+            0,
+            "a reuse keeps the grant for the other devices"
         );
         let after = refresh(ctx(&keys), ip(HOME), &rotate(&second.refresh_token, None))
             .await
@@ -700,7 +805,7 @@ mod tests {
         assert_eq!(
             after,
             Err(TokenError::InvalidGrant),
-            "nothing rotates on a revoked grant"
+            "a reuse's answer comes after its live token ended"
         );
 
         // A read-only grant, an `mcp_read` refresh and "Make read-only" each narrow for good.
@@ -742,6 +847,65 @@ mod tests {
             .unwrap();
         let narrowed = next(role.refresh_token, None).await;
         assert_eq!(scope_of(&narrowed), SCOPE_MCP_READ, "made read-only");
+    }
+
+    #[tokio::test]
+    async fn a_refresh_reuse_ends_only_its_own_device() {
+        let keys = keys();
+        let (code, claims, key) = consented(false, ACCESS_ROLE).await;
+        let connect = async |code: &str| {
+            let issued = redeem(ctx(&keys), ip(HOME), &request(code, &claims)).await;
+            issued.unwrap().unwrap().pair.refresh_token
+        };
+        let consent_again = async || {
+            let again = RequestClaims {
+                grant_seen: Some(GrantSeen::of(&stored(&key).await)),
+                ..claims.clone()
+            };
+            code_for(&again, false, ACCESS_ROLE).await
+        };
+        let rotate = async |token: &str, net: &str| {
+            let request = RefreshRequest {
+                refresh_token: token.to_string(),
+                client_id: claims.client_id.clone(),
+                scope: None,
+            };
+            let pair = refresh(ctx(&keys), ip(net), &request).await.unwrap();
+            pair.map(|pair| pair.refresh_token)
+        };
+        let bad = Err(TokenError::InvalidGrant);
+
+        let first = connect(&code).await;
+        let other = connect(&consent_again().await).await;
+        let second = rotate(&first, HOME).await.unwrap();
+        let third = rotate(&second, HOME).await.unwrap();
+        assert_eq!(rotate(&first, AWAY).await, bad, "reused");
+        assert_eq!(rotate(&third, HOME).await, bad, "its live token is ended");
+        let other = rotate(&other, HOME).await.expect("the other device works");
+
+        let mut record = read_refresh(&other).await.unwrap().unwrap();
+        let rotation = RotateInput {
+            live_grant_at: Some(record.grant_at),
+            net: net_of(ip(HOME)),
+            successor: refresh_successor(&keys.current, &other),
+            previous_successor: None,
+        };
+        refresh::claim(&other, rotation, now_micros())
+            .await
+            .unwrap();
+        assert_eq!(rotate(&other, AWAY).await, bad, "reused during a rotation");
+        let unstored = rotate(&other, HOME).await.unwrap();
+        assert_eq!(rotate(&unstored, HOME).await, bad, "which then stores it");
+        assert_eq!(stored(&key).await.revoked_at, 0);
+
+        let endless = format!("{other}-endless");
+        (record.used_at, record.replaced_by) = (1, sha256_hex(&endless));
+        refresh::put_new(&endless, &record).await.unwrap();
+        assert_eq!(rotate(&endless, HOME).await, bad);
+        assert!(
+            stored(&key).await.revoked_at > 0,
+            "more links than it follows"
+        );
     }
 
     fn code_lifetime() -> i64 {

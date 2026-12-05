@@ -26,6 +26,11 @@ import ConnectedApps from "./ConnectedApps.vue";
 
 const { get, del, patch } = vi.hoisted(() => ({ get: vi.fn(), del: vi.fn(), patch: vi.fn() }));
 vi.mock("@/services/http", () => ({ default: () => ({ get, delete: del, patch }) }));
+const viewport = vi.hoisted(() => ({ mobile: false }));
+vi.mock("@/composables/useBreakpoint", async () => {
+  const { computed } = await import("vue");
+  return { default: () => ({ isMobile: computed(() => viewport.mobile) }) };
+});
 
 const grant = (id: string, access: McpGrantRow["access"] = "role"): McpGrantRow => ({
   id,
@@ -61,7 +66,7 @@ const serve = (pages: Record<string, Page[]>) =>
     return Promise.resolve({ data: { grants: page, next_cursor, region } });
   });
 
-const mountPage = async (query: Record<string, string> = {}) => {
+const mountPage = async (query: Record<string, string> = {}, orgsLoaded = true) => {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/connected-apps", component: ConnectedApps }],
@@ -70,11 +75,13 @@ const mountPage = async (query: Record<string, string> = {}) => {
   await router.isReady();
   const store = createStore({
     state: {
-      selectedOrganization: { identifier: "acme", label: "Acme Prod" },
-      organizations: [
-        { identifier: "acme", name: "Acme Prod" },
-        { identifier: "lab", name: "Lab" },
-      ],
+      selectedOrganization: { identifier: "acme", label: orgsLoaded ? "Acme Prod" : undefined },
+      organizations: orgsLoaded
+        ? [
+            { identifier: "acme", name: "Acme Prod" },
+            { identifier: "lab", name: "Lab" },
+          ]
+        : [],
       timezone: "UTC",
       theme: "light",
       zoConfig: {},
@@ -111,6 +118,7 @@ beforeEach(() => {
   queryClient.clear();
   release = undefined;
   region = null;
+  viewport.mobile = false;
   del.mockResolvedValue({});
   patch.mockResolvedValue({});
 });
@@ -167,6 +175,33 @@ describe("ConnectedApps", () => {
     if (row.notice === "narrowFailed") {
       expect(w.get('[data-test="connected-apps-retry"]').exists()).toBe(true);
     }
+  });
+
+  it("the access says when an admin set it, not when the person did", async () => {
+    serve({ acme: [[{ ...grant("g1", "read"), admin_read_only: true }, grant("g2", "read")]] });
+    const { w } = await mountPage();
+    const access = (id: string) => w.get(`[data-test="connected-apps-access-${id}"]`).text();
+    expect(access("g1")).toMatch(/^Read only\s*Set by an admin$/);
+    expect(access("g2")).toBe("Read only");
+  });
+
+  it.each([
+    { on: "a phone, which has room for one column more", mobile: true, next: "access" },
+    { on: "a wider screen", mobile: false, next: "type" },
+  ])("the $next comes right after the app on $on", async (row) => {
+    viewport.mobile = row.mobile;
+    serve({ acme: [[grant("g1")]] });
+    const { w } = await mountPage();
+    expect(w.findAll("[data-col]")[1].attributes("data-col")).toBe(row.next);
+  });
+
+  it("never shows the org id while the org's name is loading", async () => {
+    serve({ acme: [[]] });
+    const { w, switchTo } = await mountPage({}, false);
+    expect(w.text()).toContain("Apps you connected to this organization");
+    expect(w.text()).not.toContain("acme");
+    await switchTo("acme", "Acme Prod");
+    expect(w.text()).toContain("Apps you connected to Acme Prod");
   });
 
   it("a confirm opened in one org revokes there after an org switch", async () => {
