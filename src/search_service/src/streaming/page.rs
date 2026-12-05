@@ -34,9 +34,6 @@ pub(crate) struct PageState {
     /// Partition trace ids carry a number unless the page is one partition.
     pub(crate) numbered: bool,
     pub(crate) partitions_run: usize,
-    /// Set when the max query range shortened the window; every page then reports it.
-    pub(crate) range_warning: Option<String>,
-    pub(crate) range_budget: Option<RangeBudget>,
 }
 
 impl PageState {
@@ -60,8 +57,6 @@ impl PageState {
             order,
             numbered: false,
             partitions_run: 0,
-            range_warning: None,
-            range_budget: None,
         }
     }
 
@@ -100,17 +95,6 @@ impl PageState {
     pub(crate) fn is_full(&self) -> bool {
         self.req_size != -1 && self.req_size != 0 && self.curr_res_size >= self.req_size
     }
-
-    pub(crate) fn budget_spent(&self) -> bool {
-        self.range_budget.as_ref().is_some_and(|b| b.hours <= 0.0)
-    }
-}
-
-/// Hours of uncached data a page around a cached range may still scan.
-pub(crate) struct RangeBudget {
-    pub(crate) hours: f64,
-    /// The window reported as searched once the budget runs out.
-    pub(crate) partial_window: (i64, i64),
 }
 
 /// Dashboards and non-UI searches without a size limit stream the newest partition first.

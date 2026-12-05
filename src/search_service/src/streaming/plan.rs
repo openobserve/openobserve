@@ -33,8 +33,8 @@ pub(crate) struct SearchPlan {
     pub(crate) cache_mode: search_cache::CacheMode,
     /// Only the first page reads and writes the result cache.
     pub(crate) first_page: bool,
-    /// Hours of data the search may scan; 0 is unlimited.
-    pub(crate) max_query_range: i64,
+    /// Set when the stream's max query range cut the window; every page then reports it.
+    pub(crate) range_warning: Option<String>,
     /// A `#ResultArray#` VRL, run on each page's hits instead of inside the search.
     pub(crate) result_array_vrl: Option<String>,
     pub(crate) is_histogram_eligible: Option<bool>,
@@ -66,6 +66,7 @@ impl SearchPlan {
         } else {
             get_max_query_range(&stream_names, org_id, user_id, *stream_type).await
         };
+        let range_warning = clamp_to_max_range(trace_id, req, max_query_range);
         let is_histogram_eligible =
             is_eligible_for_histogram(&req.query.sql, input.is_multi_stream_search).ok();
         crate::sql::Sql::normalize_query(&mut req.query)?;
@@ -76,7 +77,7 @@ impl SearchPlan {
             scan_order,
             cache_mode,
             first_page,
-            max_query_range,
+            range_warning,
             result_array_vrl,
             is_histogram_eligible,
             row_cap,
@@ -122,6 +123,23 @@ async fn parse_sql(
     Ok((stream_names, scan_order, row_cap))
 }
 
+/// Cuts the window to the newest `max_query_range` hours, before the result cache is read, so a
+/// search reads the same range with or without cache hits.
+fn clamp_to_max_range(trace_id: &str, req: &mut Request, max_query_range: i64) -> Option<String> {
+    let clamped = config::utils::query_range::clamp_start_time(
+        req.query.start_time,
+        req.query.end_time,
+        max_query_range,
+    )?;
+    req.query.start_time = clamped;
+    log::info!(
+        "[HTTP2_STREAM trace_id {trace_id}] Query duration is modified due to query range restriction of {max_query_range} hours, new start_time: {clamped}"
+    );
+    Some(format!(
+        "Query duration is modified due to query range restriction of {max_query_range} hours"
+    ))
+}
+
 /// The default limit a query with no SQL LIMIT and a capped size is truncated to.
 fn truncation_cap(sql_limit: i64, default_limit: i64) -> Option<usize> {
     (sql_limit <= 0 && sql_limit > QUERY_WITH_NO_LIMIT && default_limit > 0)
@@ -130,7 +148,9 @@ fn truncation_cap(sql_limit: i64, default_limit: i64) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::truncation_cap;
+    use config::meta::search::Request;
+
+    use super::{clamp_to_max_range, truncation_cap};
 
     #[test]
     fn truncation_cap_applies_only_without_limit_and_without_unlimited_size() {
@@ -139,5 +159,18 @@ mod tests {
         assert_eq!(truncation_cap(config::QUERY_WITH_NO_LIMIT, 100), None);
         assert_eq!(truncation_cap(25, 100), None);
         assert_eq!(truncation_cap(0, -1), None);
+    }
+
+    #[test]
+    fn clamp_cuts_the_window_to_the_newest_hours() {
+        const HOUR: i64 = 3_600_000_000;
+        let mut req = Request::default();
+        req.query.start_time = 0;
+        req.query.end_time = 10 * HOUR;
+        assert!(clamp_to_max_range("t", &mut req, 0).is_none());
+        assert_eq!(req.query.start_time, 0);
+        let warning = clamp_to_max_range("t", &mut req, 2).unwrap();
+        assert_eq!(req.query.start_time, 8 * HOUR);
+        assert!(warning.contains("restriction of 2 hours"));
     }
 }

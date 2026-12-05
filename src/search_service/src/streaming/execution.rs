@@ -23,14 +23,10 @@ use common::utils::http::get_work_group;
 use config::{
     cluster::LOCAL_NODE,
     meta::{
-        search::{
-            PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, SearchPartitionRequest,
-            SearchPartitionResponse, TimeOffset,
-        },
+        search::{Request, Response, SearchPartitionRequest, SearchPartitionResponse, TimeOffset},
         sql::OrderBy,
         stream::StreamType,
     },
-    utils::time::hour_micros,
 };
 use log;
 use tracing::Instrument;
@@ -39,7 +35,8 @@ use usage_reporting::http_report_metrics;
 use super::{
     StreamCtx,
     cache::{deltas_before_cache, report_cache_hit_usage},
-    page::{PageState, RangeBudget, partitions_newest_first},
+    page::{PageState, partitions_newest_first},
+    plan::SearchPlan,
     sorting::order_search_results,
     utils::{calculate_progress_percentage, search_role},
 };
@@ -54,93 +51,60 @@ pub(crate) struct StreamRun<'a> {
     req: Request,
     page: PageState,
     steps: Vec<Step>,
+    range_warning: Option<String>,
     /// What the result cache stores and the summary counts, taken before each page's VRL.
     results: Vec<SearchResultType>,
     started_at: i64,
 }
 
 impl<'a> StreamRun<'a> {
-    /// Searches the request window, cut to the stream's max query range, without the result cache.
-    pub(crate) fn uncached(
+    /// Searches the planned window: the cached hits, if any, streamed in output order between the
+    /// uncached deltas around them.
+    pub(crate) fn new(
         ctx: &'a StreamCtx,
         req: &Request,
-        scan_order: OrderBy,
-        max_query_range: i64, // hours
+        plan: &SearchPlan,
+        cached: Option<(CachedQueryResponse, Vec<QueryDelta>)>,
         started_at: i64,
     ) -> Self {
-        let mut req = req.clone();
-        let mut range_warning = None;
-        if let Some(clamped) = config::utils::query_range::clamp_start_time(
-            req.query.start_time,
-            req.query.end_time,
-            max_query_range,
-        ) {
-            req.query.start_time = clamped;
-            log::info!(
-                "[HTTP2_STREAM trace_id {}] Query duration is modified due to query range restriction of {max_query_range} hours, new start_time: {clamped}",
-                ctx.trace_id
-            );
-            range_warning = Some(format!(
-                "Query duration is modified due to query range restriction of {max_query_range} hours"
-            ));
-        }
-        let mut page = PageState::new(&req, scan_order);
-        page.range_warning = range_warning;
-        let steps = vec![Step::Window(req.query.start_time, req.query.end_time)];
-        Self::new(ctx, req, page, steps, started_at)
-    }
-
-    /// Streams the cached hits and searches the uncached deltas around them, in output order.
-    /// Cached hours are free; the deltas share the max query range.
-    pub(crate) fn around_cache(
-        ctx: &'a StreamCtx,
-        req: &Request,
-        scan_order: OrderBy,
-        cached: CachedQueryResponse,
-        mut deltas: Vec<QueryDelta>,
-        max_query_range: i64, // hours
-        started_at: i64,
-    ) -> Self {
-        let mut page = PageState::new(req, scan_order);
-        page.numbered = true;
-        match page.order {
-            OrderBy::Desc => deltas.sort_by_key(|k| std::cmp::Reverse(k.delta_start_time)),
-            OrderBy::Asc => deltas.sort_by_key(|k| k.delta_start_time),
-        }
-        // An unlimited range (0) may scan the whole window.
-        let (start_time, end_time) = (req.query.start_time, req.query.end_time);
-        let hours = if max_query_range == 0 {
-            (end_time - start_time) / hour_micros(1) + 1
-        } else {
-            max_query_range
+        let mut page = PageState::new(req, plan.scan_order);
+        let steps = match cached {
+            None => vec![Step::Window(req.query.start_time, req.query.end_time)],
+            Some((cached, mut deltas)) => {
+                page.numbered = true;
+                match page.order {
+                    OrderBy::Desc => deltas.sort_by_key(|k| std::cmp::Reverse(k.delta_start_time)),
+                    OrderBy::Asc => deltas.sort_by_key(|k| k.delta_start_time),
+                }
+                log::info!(
+                    "[HTTP2_STREAM trace_id {}] Searching around cache {} - {}, deltas: {deltas:?}",
+                    ctx.trace_id,
+                    cached.response_start_time,
+                    cached.response_end_time,
+                );
+                let cached_at = deltas_before_cache(&deltas, &cached, &page.order);
+                let window = |d: &QueryDelta| Step::Window(d.delta_start_time, d.delta_end_time);
+                let mut steps: Vec<Step> = deltas[..cached_at].iter().map(window).collect();
+                steps.push(Step::Cached(Box::new(cached)));
+                steps.extend(deltas[cached_at..].iter().map(window));
+                steps
+            }
         };
-        let cache_duration = (cached.response_end_time - cached.response_start_time).abs();
-        let searched =
-            cache_duration.saturating_add(max_query_range.saturating_mul(hour_micros(1)));
-        page.range_budget = Some(RangeBudget {
-            hours: hours as f64,
-            partial_window: (end_time - searched, end_time),
-        });
-        log::info!(
-            "[HTTP2_STREAM trace_id {}] Searching around cache {} - {}, deltas: {deltas:?}, range budget: {hours} hours",
-            ctx.trace_id,
-            cached.response_start_time,
-            cached.response_end_time,
-        );
-
-        let cached_at = deltas_before_cache(&deltas, &cached, &page.order);
-        let window = |d: &QueryDelta| Step::Window(d.delta_start_time, d.delta_end_time);
-        let mut steps: Vec<Step> = deltas[..cached_at].iter().map(window).collect();
-        steps.push(Step::Cached(Box::new(cached)));
-        steps.extend(deltas[cached_at..].iter().map(window));
-        Self::new(ctx, req.clone(), page, steps, started_at)
+        Self {
+            ctx,
+            req: req.clone(),
+            page,
+            steps,
+            range_warning: plan.range_warning.clone(),
+            results: Vec::new(),
+            started_at,
+        }
     }
 
     /// Runs the steps until the page is full and returns the results collected.
     pub(crate) async fn run(mut self) -> Result<Vec<SearchResultType>, infra::errors::Error> {
         for step in std::mem::take(&mut self.steps) {
             match step {
-                Step::Window(..) if self.page.budget_spent() => {}
                 Step::Window(start_time, end_time) => {
                     self.search_window(start_time, end_time).await?
                 }
@@ -152,23 +116,6 @@ impl<'a> StreamRun<'a> {
             }
         }
         Ok(self.results)
-    }
-
-    fn new(
-        ctx: &'a StreamCtx,
-        req: Request,
-        page: PageState,
-        steps: Vec<Step>,
-        started_at: i64,
-    ) -> Self {
-        Self {
-            ctx,
-            req,
-            page,
-            steps,
-            results: Vec::new(),
-            started_at,
-        }
     }
 
     /// Searches one window partition by partition, streaming each result, until the page is full.
@@ -225,18 +172,12 @@ impl<'a> StreamRun<'a> {
             }
             res = order_search_results(res, ctx.fallback_order_by_col.clone());
             res.set_took(start_timer.elapsed().as_millis() as usize);
-            if let Some(warning) = &self.page.range_warning {
-                apply_range_warning(&mut res, warning, self.page.window.0, self.page.window.1);
-            }
-            if let Some(budget) = self.page.range_budget.as_mut() {
-                budget.hours -= (end_time - start_time) as f64 / 3_600_000_000.0;
-            }
+            self.warn_if_clamped(&mut res);
             // Streaming aggs: only the last partition carries the merged result.
             if !streaming_aggs || last {
                 self.results.push(SearchResultType::Search(res.clone()));
             }
 
-            let notice = range_notice(&trace_id, &res);
             let time_offset = TimeOffset {
                 start_time,
                 end_time,
@@ -248,20 +189,6 @@ impl<'a> StreamRun<'a> {
                 .await
             {
                 return Ok(());
-            }
-            if let Some(budget) = self.page.range_budget.as_ref().filter(|b| b.hours <= 0.0) {
-                log::info!(
-                    "[HTTP2_STREAM trace_id {trace_id}] Remaining query range is less than 0, stopping search",
-                );
-                let (start_time, end_time) = budget.partial_window;
-                let window = TimeOffset {
-                    start_time,
-                    end_time,
-                };
-                ctx.emit
-                    .page(notice(start_time, end_time), streaming_aggs, None, window)
-                    .await;
-                break;
             }
             let (window_start, window_end) = self.page.window;
             let percent = calculate_progress_percentage(
@@ -297,6 +224,7 @@ impl<'a> StreamRun<'a> {
         let rows = res.hits.len() as i64;
         self.page.count(res, rows);
         *res = order_search_results(std::mem::take(res), ctx.fallback_order_by_col.clone());
+        self.warn_if_clamped(res);
         self.results.push(SearchResultType::Cached(res.clone()));
 
         // A cache hit scans nothing, and its stored wait belongs to the query that filled it.
@@ -329,6 +257,13 @@ impl<'a> StreamRun<'a> {
             return;
         }
         report_cache_hit_usage(ctx, &self.req, &cached.cached_response, self.started_at).await;
+    }
+
+    /// Every page of a clamped window reports the cut, cached pages too.
+    fn warn_if_clamped(&self, res: &mut Response) {
+        if let Some(warning) = &self.range_warning {
+            apply_range_warning(res, warning, self.page.window.0, self.page.window.1);
+        }
     }
 
     fn partition_trace_id(&mut self, partition_num: usize) -> String {
@@ -440,27 +375,6 @@ async fn run_partition(
     Ok(res)
 }
 
-/// The rowless page that tells the client the max query range stopped the search after `last`.
-fn range_notice(trace_id: &str, last: &Response) -> impl Fn(i64, i64) -> Response + use<> {
-    let (trace_id, order_by, order_by_metadata) = (
-        trace_id.to_string(),
-        last.order_by,
-        last.order_by_metadata.clone(),
-    );
-    move |new_start_time, new_end_time| Response {
-        is_partial: true,
-        function_error: vec![format!(
-            "{PARTIAL_ERROR_RESPONSE_MESSAGE} \n reached max query range limit"
-        )],
-        new_start_time: Some(new_start_time),
-        new_end_time: Some(new_end_time),
-        order_by,
-        order_by_metadata: order_by_metadata.clone(),
-        trace_id: trace_id.clone(),
-        ..Default::default()
-    }
-}
-
 fn log_reached_size(trace_id: &str, req_size: i64) {
     log::info!(
         "{}",
@@ -483,9 +397,9 @@ fn log_reached_size(trace_id: &str, req_size: i64) {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::{search::Response, sql::OrderBy};
+    use config::meta::search::Response;
 
-    use super::{PARTIAL_ERROR_RESPONSE_MESSAGE, apply_range_warning, range_notice};
+    use super::apply_range_warning;
 
     fn slice_with(n: usize) -> Response {
         Response {
@@ -509,24 +423,5 @@ mod tests {
         let mut r = slice_with(1);
         apply_range_warning(&mut r, "", 5, 9);
         assert!(!r.is_partial && r.function_error.is_empty() && r.new_start_time.is_none());
-    }
-
-    #[test]
-    fn range_notice_is_partial_with_no_rows_and_keeps_the_order() {
-        let last = Response {
-            order_by: Some(OrderBy::Desc),
-            order_by_metadata: vec![("field".to_string(), OrderBy::Asc)],
-            ..slice_with(2)
-        };
-        let notice = range_notice("t", &last)(1000, 2000);
-        assert!(notice.is_partial && notice.hits.is_empty());
-        let expected = format!("{PARTIAL_ERROR_RESPONSE_MESSAGE} \n reached max query range limit");
-        assert_eq!(notice.function_error, vec![expected]);
-        assert_eq!(
-            (notice.new_start_time, notice.new_end_time),
-            (Some(1000), Some(2000))
-        );
-        assert_eq!(notice.order_by, Some(OrderBy::Desc));
-        assert_eq!(notice.order_by_metadata, last.order_by_metadata);
     }
 }

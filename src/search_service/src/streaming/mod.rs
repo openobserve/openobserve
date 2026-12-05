@@ -491,27 +491,15 @@ async fn run_stream_search(
         deltas.dedup();
         (!cached.cached_response.hits.is_empty()).then_some((cached, deltas))
     });
-    let (scan_order, max_query_range) = (plan.scan_order, plan.max_query_range);
-    let run = match cached {
-        Some((cached, deltas)) => {
-            log::info!(
-                "[HTTP2_STREAM trace_id {trace_id}] found cached records: {}, cache_time: {} - {}",
-                cached.cached_response.hits.len(),
-                cached.response_start_time,
-                cached.response_end_time,
-            );
-            StreamRun::around_cache(
-                ctx,
-                req,
-                scan_order,
-                cached,
-                deltas,
-                max_query_range,
-                started_at,
-            )
-        }
-        None => StreamRun::uncached(ctx, req, scan_order, max_query_range, started_at),
-    };
+    if let Some((cached, _)) = &cached {
+        log::info!(
+            "[HTTP2_STREAM trace_id {trace_id}] found cached records: {}, cache_time: {} - {}",
+            cached.cached_response.hits.len(),
+            cached.response_start_time,
+            cached.response_end_time,
+        );
+    }
+    let run = StreamRun::new(ctx, req, plan, cached, started_at);
     let results = run.run().await?;
     log::info!(
         "[HTTP2_STREAM trace_id {trace_id}] search is done, took: {} ms",
