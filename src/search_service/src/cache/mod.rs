@@ -120,27 +120,18 @@ pub async fn search(
     )
     .await;
 
-    // check the original query function first
-    let mut query_fn = req
-        .query
-        .query_fn
-        .as_ref()
-        .map(|v| match base64::decode_url(v) {
-            Ok(v) => v,
-            Err(_) => v.to_string(),
-        });
-    let backup_query_fn = query_fn.clone();
-    let is_result_array_skip_vrl = query_fn
-        .as_ref()
-        .map(|v| is_result_array_skip_vrl(v))
-        .unwrap_or(false);
-    if is_result_array_skip_vrl {
-        query_fn = None;
-    }
+    let (query_fn, result_array_fn) = split_query_fn(req.query.query_fn.as_deref());
 
     // Result caching check start
-    let (mut c_resp, should_exec_query) =
-        prepare_cache_response(trace_id, org_id, stream_type, &mut req, cache_mode).await?;
+    let (mut c_resp, should_exec_query) = prepare_cache_response(
+        trace_id,
+        org_id,
+        stream_type,
+        &mut req,
+        cache_mode,
+        query_fn.as_deref(),
+    )
+    .await?;
     let file_path = c_resp.file_path.clone();
 
     // get the modified original sql from req
@@ -477,11 +468,9 @@ pub async fn search(
     }
     // result cache save changes Ends
 
-    if is_result_array_skip_vrl {
-        res.hits = apply_vrl_to_response(backup_query_fn, &mut res, org_id, &stream_name, trace_id);
-        return Ok(res);
+    if result_array_fn.is_some() {
+        res.hits = apply_vrl_to_response(result_array_fn, &mut res, org_id, &stream_name, trace_id);
     }
-
     Ok(res)
 }
 
@@ -492,6 +481,7 @@ pub async fn prepare_cache_response(
     stream_type: StreamType,
     req: &mut search::Request,
     cache_mode: CacheMode,
+    row_fn: Option<&str>,
 ) -> Result<(MultiCachedQueryResponse, bool), Error> {
     let origin_sql = req.query.sql.clone();
     let stream_name = match resolve_stream_names(&origin_sql) {
@@ -507,22 +497,6 @@ pub async fn prepare_cache_response(
             return Err(Error::Message(e.to_string()));
         }
     };
-
-    let mut query_fn = req
-        .query
-        .query_fn
-        .as_ref()
-        .map(|v| match base64::decode_url(v) {
-            Ok(v) => v,
-            Err(_) => v.to_string(),
-        });
-    let is_result_array_skip_vrl = query_fn
-        .as_ref()
-        .map(|v| is_result_array_skip_vrl(v))
-        .unwrap_or(false);
-    if is_result_array_skip_vrl {
-        query_fn = None;
-    }
 
     // Parse SQL first to get metadata needed for normalization
     let query: SearchQuery = req.query.clone().try_into()?;
@@ -540,7 +514,7 @@ pub async fn prepare_cache_response(
         origin_sql.to_string(),
         req.query.size.to_string(),
     ];
-    if let Some(vrl_function) = &query_fn {
+    if let Some(vrl_function) = row_fn {
         hash_body.push(vrl_function.to_string());
     }
     if !req.regions.is_empty() {
@@ -650,7 +624,7 @@ fn is_result_cacheable(
 ) -> bool {
     req.query.from == 0
         && !req.query.track_total_hits
-        && is_result_cache_allowed(stream_type)
+        && is_time_range_cacheable(stream_type)
         && !ts_column.is_empty()
         // aggregates, histograms included, are cached only as their state (o2-enterprise#3810)
         && !sql.is_complex
@@ -1272,8 +1246,18 @@ pub fn is_result_array_skip_vrl(vrl_fn: &str) -> bool {
     RESULT_ARRAY_SKIP_VRL.is_match(vrl_fn)
 }
 
-pub fn is_result_cache_allowed(stream_type: StreamType) -> bool {
-    // Enrichment tables ignore the time range, so a cached result plus its delta repeats rows.
+/// Decodes a request's `query_fn` into the per-row VRL a search runs, or else its
+/// `#ResultArray#` VRL, which runs on each response's hits and stays out of the cache key.
+pub fn split_query_fn(query_fn: Option<&str>) -> (Option<String>, Option<String>) {
+    match query_fn.map(|v| base64::decode_url(v).unwrap_or_else(|_| v.to_string())) {
+        Some(f) if is_result_array_skip_vrl(&f) => (None, Some(f)),
+        row_fn => (row_fn, None),
+    }
+}
+
+pub fn is_time_range_cacheable(stream_type: StreamType) -> bool {
+    // Enrichment tables ignore the time range, so a cached result or aggregate plus its delta
+    // repeats rows; neither the result cache nor the aggregation cache may read one.
     stream_type != StreamType::EnrichmentTables
 }
 
@@ -1336,6 +1320,7 @@ mod tests {
                         StreamType::Logs,
                         &mut req,
                         mode,
+                        None,
                     )
                     .await
                     .unwrap();
@@ -1448,6 +1433,7 @@ mod tests {
                     StreamType::Logs,
                     &mut req,
                     mode,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -1560,7 +1546,7 @@ mod tests {
                     ..Default::default()
                 };
                 let (prepared, should_exec_query) =
-                    prepare_cache_response(org_id, org_id, StreamType::Logs, &mut req, mode)
+                    prepare_cache_response(org_id, org_id, StreamType::Logs, &mut req, mode, None)
                         .await
                         .unwrap();
                 let case = format!("sql={sql}, mode={mode:?}");
@@ -1662,7 +1648,7 @@ mod tests {
                     ..Default::default()
                 };
                 let (prepared, should_exec_query) =
-                    prepare_cache_response(org_id, org_id, stream_type, &mut req, mode)
+                    prepare_cache_response(org_id, org_id, stream_type, &mut req, mode, None)
                         .await
                         .unwrap();
                 let case = format!("{name}, mode={mode:?}");
@@ -1691,9 +1677,9 @@ mod tests {
     }
 
     #[test]
-    fn test_result_cache_skips_enrichment_tables() {
-        assert!(!is_result_cache_allowed(StreamType::EnrichmentTables));
-        assert!(is_result_cache_allowed(StreamType::Logs));
+    fn test_time_range_caches_skip_enrichment_tables() {
+        assert!(!is_time_range_cacheable(StreamType::EnrichmentTables));
+        assert!(is_time_range_cacheable(StreamType::Logs));
     }
 
     #[test]

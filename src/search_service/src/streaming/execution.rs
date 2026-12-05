@@ -101,15 +101,12 @@ pub(crate) async fn search_uncached(
     accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(), infra::errors::Error> {
     let trace_id = ctx.trace_id.as_str();
-    // Enrichment tables have no retention and must be searched in full.
     let mut range_error = String::new();
-    if ctx.stream_type != StreamType::EnrichmentTables
-        && let Some(clamped) = config::utils::query_range::clamp_start_time(
-            req.query.start_time,
-            req.query.end_time,
-            max_query_range,
-        )
-    {
+    if let Some(clamped) = config::utils::query_range::clamp_start_time(
+        req.query.start_time,
+        req.query.end_time,
+        max_query_range,
+    ) {
         req.query.start_time = clamped;
         log::info!(
             "[HTTP2_STREAM trace_id {trace_id}] Query duration is modified due to query range restriction of {max_query_range} hours, new start_time: {}",

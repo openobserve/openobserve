@@ -54,13 +54,17 @@ pub fn get_max_query_range_by_user_role(stream_max_query_range: i64, user: &User
     effective_max_query_range
 }
 
-/// Get the maximum query range for a list of streams in hours.
+/// The maximum query range of `stream_names` in hours; 0 is unlimited.
 pub async fn get_max_query_range(
     stream_names: &[String],
     org_id: &str,
     user_id: &str,
     stream_type: StreamType,
 ) -> i64 {
+    // Enrichment tables have no retention and must be searched in full.
+    if stream_type == StreamType::EnrichmentTables {
+        return 0;
+    }
     let user = db::user::get(Some(org_id), user_id).await.ok().flatten();
 
     futures::future::join_all(
@@ -78,4 +82,18 @@ pub async fn get_max_query_range(
     })
     .max()
     .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use config::meta::stream::StreamType;
+
+    use super::get_max_query_range;
+
+    #[tokio::test]
+    async fn enrichment_tables_have_no_max_query_range() {
+        let streams = ["geo".to_string()];
+        let hours = get_max_query_range(&streams, "org", "user", StreamType::EnrichmentTables);
+        assert_eq!(hours.await, 0);
+    }
 }

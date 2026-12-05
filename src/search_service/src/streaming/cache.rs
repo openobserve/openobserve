@@ -22,7 +22,6 @@ use config::{
         search::{Request, ScanStats, StreamResponses, TimeOffset},
         self_reporting::usage::{RequestStats, UsageType},
         sql::OrderBy,
-        stream::StreamType,
     },
     utils::time::hour_micros,
 };
@@ -168,8 +167,8 @@ pub(crate) async fn search_around_cache(
     }
     let cached_at = deltas_before_cache(&deltas, &cached, &page.order);
 
-    // Cached hours are free; unlimited (0) and enrichment tables may scan the whole window.
-    let hours = if max_query_range == 0 || ctx.stream_type == StreamType::EnrichmentTables {
+    // Cached hours are free; an unlimited range (0) may scan the whole window.
+    let hours = if max_query_range == 0 {
         (req.query.end_time - req.query.start_time) / hour_micros(1) + 1
     } else {
         max_query_range

@@ -155,28 +155,13 @@ pub async fn process_search_stream_request(
     let started_at = chrono::Utc::now().timestamp_micros();
     let start = Instant::now();
     let mut accumulated_results: Vec<SearchResultType> = Vec::new();
-    if !search_cache::is_result_cache_allowed(stream_type) {
-        req.use_cache = false;
-    }
     let cache_mode = search_cache::CacheMode::from_request(&req);
     let start_time = req.query.start_time;
     let end_time = req.query.end_time;
     let all_streams = stream_names.join(",");
 
-    // A result-array VRL runs on each response outside the search, so the cache never holds it.
-    let query_fn = req
-        .query
-        .query_fn
-        .as_ref()
-        .map(|v| config::utils::base64::decode_url(v).unwrap_or_else(|_| v.to_string()));
-    let result_array_vrl = query_fn
-        .clone()
-        .filter(|v| search_cache::is_result_array_skip_vrl(v));
-    req.query.query_fn = if result_array_vrl.is_some() {
-        None
-    } else {
-        query_fn
-    };
+    let (row_fn, result_array_vrl) = search_cache::split_query_fn(req.query.query_fn.as_deref());
+    req.query.query_fn = row_fn;
     crate::raw_streams::resolve_request(&trace_id, &org_id, stream_type, Some(&user_id), &mut req)
         .await;
 
@@ -556,6 +541,7 @@ async fn run_stream_search(
     // Only the first page reads and writes the result cache.
     let first_page =
         req.query.from == 0 && !req.query.track_total_hits && req.query.streaming_id.is_none();
+    let row_fn = req.query.query_fn.clone();
     let c_resp = if first_page {
         let (c_resp, _) = search_cache::prepare_cache_response(
             trace_id,
@@ -563,6 +549,7 @@ async fn run_stream_search(
             ctx.stream_type,
             req,
             cache_mode,
+            row_fn.as_deref(),
         )
         .await
         .inspect_err(|e| {
@@ -572,9 +559,7 @@ async fn run_stream_search(
     } else {
         None
     };
-    // After the cache key, which hashes the VRL as the caller wrote it.
-    let query_fn = req.query.query_fn.take();
-    search_cache::set_search_fn(&ctx.org_id, req, query_fn).await;
+    search_cache::set_search_fn(&ctx.org_id, req, row_fn).await;
 
     let start = Instant::now();
     let (start_time, end_time) = (req.query.start_time, req.query.end_time);
