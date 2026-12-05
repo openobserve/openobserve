@@ -88,13 +88,39 @@ vi.mock("@/plugins/traces/composables/useTracesAlertAction", () => ({
   useTracesAlertAction: () => ({ createAlert: createAlertMock }),
 }));
 
-vi.mock("./TracesComparison.vue", () => ({
+vi.mock("./TracesDrillDown.vue", () => ({
   default: {
-    name: "TracesComparison",
-    template: '<div data-test="traces-comparison-stub"></div>',
-    props: ["selection", "streamName", "presetContext"],
-    emits: ["close", "apply-filter"],
+    name: "TracesDrillDown",
+    template: '<div data-test="traces-drill-down-stub"></div>',
+    props: [
+      "streamName",
+      "streams",
+      "range",
+      "baseFilter",
+      "runKey",
+      "samples",
+      "state",
+      "sidebarWidth",
+    ],
+    emits: ["close", "update:state", "update:analyzing", "summary", "action", "stream-change"],
+    methods: { cancel: drillDownCancel },
   },
+}));
+
+const drillDownCancel = vi.hoisted(() => vi.fn());
+const mockRoute = vi.hoisted(() => ({
+  value: { name: "traces", query: {} as Record<string, unknown> },
+}));
+const mockRouterReplace = vi.hoisted(() => vi.fn());
+vi.mock("vue-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vue-router")>()),
+  useRouter: () => ({
+    currentRoute: mockRoute,
+    replace: (to: { query: Record<string, unknown> }) => {
+      mockRouterReplace(to);
+      mockRoute.value = { ...mockRoute.value, query: to.query };
+    },
+  }),
 }));
 
 // ---------------------------------------------------------------------------
@@ -120,6 +146,7 @@ const mockSearchObj = reactive({
     searchMode: "traces" as "traces" | "spans",
     sqlMode: false,
   },
+  config: { splitterModel: 20, lastSplitterPosition: 0 },
 });
 
 const { mockTracesParser } = vi.hoisted(() => ({ mockTracesParser: { value: null as any } }));
@@ -217,11 +244,28 @@ function mountComponent(props: Record<string, unknown> = {}): VueWrapper<any> {
           template: '<div data-test="traces-add-to-dashboard-stub"></div>',
           props: ["open", "dashboardPanelData", "defaultPanelTitle", "notice", "panels"],
         },
-        TracesComparison: {
-          name: "TracesComparison",
-          template: '<div data-test="traces-comparison-stub"></div>',
-          props: ["selection", "streamName", "presetContext"],
-          emits: ["close", "apply-filter"],
+        TracesDrillDown: {
+          name: "TracesDrillDown",
+          template: '<div data-test="traces-drill-down-stub"></div>',
+          props: [
+            "streamName",
+            "streams",
+            "range",
+            "baseFilter",
+            "runKey",
+            "samples",
+            "state",
+            "sidebarWidth",
+          ],
+          emits: [
+            "close",
+            "update:state",
+            "update:analyzing",
+            "summary",
+            "action",
+            "stream-change",
+          ],
+          methods: { cancel: drillDownCancel },
         },
       },
     },
@@ -311,6 +355,7 @@ describe("TracesMetricsDashboard", () => {
     mockSearchObj.data.stream.streamLists = [];
     mockTracesParser.value = null;
     stream.calls.length = 0;
+    mockRoute.value = { name: "traces", query: {} };
 
     wrapper = mountComponent();
     await flushPromises();
@@ -336,8 +381,8 @@ describe("TracesMetricsDashboard", () => {
       expect(charts.exists()).toBe(true);
     });
 
-    it("should not render the comparison page on initial mount", () => {
-      expect(wrapper.find('[data-test="traces-comparison-stub"]').exists()).toBe(false);
+    it("should not render Drill down on initial mount", () => {
+      expect(wrapper.find('[data-test="traces-drill-down-stub"]').exists()).toBe(false);
     });
   });
 
@@ -560,16 +605,27 @@ describe("TracesMetricsDashboard", () => {
         );
       });
 
-      it("gives a brush comparison the scope the charts ran with", async () => {
+      it("gives Drill down the scope the charts ran with", async () => {
         mockSearchObj.data.editorValue = "service_name = 'a'";
         await wrapper.vm.loadDashboard();
         await flushPromises();
         mockSearchObj.meta.scope = "all";
-        wrapper.vm.openComparison();
+        wrapper.vm.openDrillDown();
         await flushPromises();
-        expect(
-          wrapper.findComponent({ name: "TracesComparison" }).props("presetContext"),
-        ).toMatchObject({ filter: `(service_name = 'a') AND ${ROOT}` });
+        expect(wrapper.findComponent({ name: "TracesDrillDown" }).props("baseFilter")).toBe(
+          `(service_name = 'a') AND ${ROOT}`,
+        );
+      });
+
+      it("shares the Spans field-list width with Drill down so switching tabs keeps the sidebar edge", async () => {
+        await wrapper.vm.loadDashboard();
+        wrapper.vm.openDrillDown();
+        await flushPromises();
+        const drillDown = wrapper.findComponent({ name: "TracesDrillDown" });
+        expect(drillDown.props("sidebarWidth")).toBe(20);
+        drillDown.vm.$emit("update:sidebarWidth", 26);
+        expect(mockSearchObj.config.splitterModel).toBe(26);
+        mockSearchObj.config.splitterModel = 20;
       });
 
       it("adds a chart to a dashboard with the scope the charts ran with", async () => {
@@ -860,7 +916,7 @@ describe("TracesMetricsDashboard", () => {
   // Emits
   // -------------------------------------------------------------------------
   describe("emits", () => {
-    it("should emit time-range-selected when onDataZoom is called with start and end", async () => {
+    it("opens Drill down on a brush without moving the picker", async () => {
       wrapper.vm.onDataZoom({
         start: 1_000,
         end: 2_000,
@@ -869,9 +925,17 @@ describe("TracesMetricsDashboard", () => {
         data: { id: "Panel_ID8254010", title: "Rate" },
       });
       await flushPromises();
-      const emitted = wrapper.emitted("time-range-selected");
-      expect(emitted).toBeTruthy();
-      expect(emitted![0][0]).toEqual({ start: 1_000, end: 2_000 });
+      expect(wrapper.emitted("time-range-selected")).toBeUndefined();
+      expect(wrapper.emitted("drill-down-active")!.at(-1)).toEqual([true]);
+    });
+
+    it("moves only the picker on a brush in SQL mode", async () => {
+      mockSearchObj.meta.sqlMode = true;
+      wrapper.vm.onDataZoom({ start: 1_000, end: 2_000, data: { id: "p", title: "Rate" } });
+      await flushPromises();
+      expect(wrapper.emitted("time-range-selected")![0][0]).toEqual({ start: 1_000, end: 2_000 });
+      expect(wrapper.emitted("drill-down-active")).toBeUndefined();
+      mockSearchObj.meta.sqlMode = false;
     });
 
     it("should NOT emit time-range-selected when onDataZoom is called without start/end", async () => {
@@ -996,14 +1060,17 @@ describe("TracesMetricsDashboard", () => {
       expect(wrapper.emitted("editor-filter-set")![0][0]).toBe("a = '1'  or b = '2'");
     });
 
-    it("gives Drill down the applied end when the picker drops the box's milliseconds", async () => {
+    it("gives Drill down the box's own end when the picker drops its milliseconds", async () => {
       const appliedEnd = T + 30 * S;
       mountApplying({ startTime: T, endTime: appliedEnd });
       await wrapper.vm.onHeatmapFilter(selection({ timeEndUs: appliedEnd + 437_000 }));
       mockSearchObj.data.editorValue = wrapper.emitted("editor-filter-set")![0][0] as string;
       await wrapper.vm.loadDashboard();
-      wrapper.vm.openComparison();
-      expect(wrapper.vm.comparisonSelection.windowEndUs).toBe(appliedEnd);
+      wrapper.vm.openDrillDown();
+      await flushPromises();
+      expect(wrapper.findComponent({ name: "TracesDrillDown" }).props("state").selection.end).toBe(
+        appliedEnd + 437_000,
+      );
       expect(durationEntry()!.timeEnd).toBe(appliedEnd + 437_000);
     });
 
@@ -1063,111 +1130,61 @@ describe("TracesMetricsDashboard", () => {
     const entryOf = (title: string) =>
       [...mockMetricsRangeFilters.values()].find((f: any) => f.panelTitle === title);
 
-    it("stores an Errors brush with what it applied and writes the error term over the baseline", async () => {
-      mountApplying({ startTime: T, endTime: T + 40 * S });
-      mockSearchObj.data.editorValue = "service_name = 'a'";
-      mockSearchObj.meta.searchMode = "spans";
-      await brush("Errors");
-      expect(entryOf("Errors")).toEqual({
-        panelTitle: "Errors",
-        start: null,
-        end: null,
-        timeStart: T,
-        timeEnd: T + 40 * S,
-        appliedStart: T,
-        appliedEnd: T + 40 * S,
-        baselineFilter: "service_name = 'a'",
-        stream: "default",
-        searchMode: "spans",
-      });
-      expect(wrapper.emitted("editor-filter-set")).toEqual([
-        ["(service_name = 'a') and span_status = 'ERROR'"],
-      ]);
-      expect(wrapper.emitted("filters-updated")).toBeUndefined();
-    });
+    it.each(["Errors", "Rate"] as const)(
+      "keeps the page as it is on a %s brush: no stored selection, no editor write, no picker move",
+      async (title) => {
+        mockSearchObj.data.editorValue = "service_name = 'a'";
+        await brush(title);
+        await flushPromises();
+        expect(entryOf(title)).toBeUndefined();
+        expect(wrapper.emitted("editor-filter-set")).toBeUndefined();
+        expect(wrapper.emitted("time-range-selected")).toBeUndefined();
+      },
+    );
 
-    it("leaves the editor text unchanged for a Rate brush, which selects time only", async () => {
-      mockSearchObj.data.editorValue = "service_name = 'a'";
-      await brush("Rate");
-      expect(wrapper.emitted("editor-filter-set")).toEqual([["service_name = 'a'"]]);
-      expect(entryOf("Rate")!.baselineFilter).toBe("service_name = 'a'");
-    });
-
-    it("hands the picker a brush's own values but converts a box's instants to the app zone", async () => {
+    it("reads a brush's wall-clock values as instants in the app zone", async () => {
       const pinnedTz = process.env.TZ;
       process.env.TZ = "UTC";
       try {
         mockStore.state.timezone = "Asia/Kolkata";
         await brush("Rate", T / 1000, T / 1000 + 40_000);
-        expect(wrapper.emitted("time-range-selected")![0][0]).toEqual({
-          start: T / 1000,
-          end: T / 1000 + 40_000,
-        });
-        await wrapper.vm.onHeatmapFilter(selection());
-        const boxRange = wrapper.emitted("time-range-selected")![1][0] as any;
-        expect(boxRange.start).toBe(T / 1000 + 5.5 * 3600 * 1000);
-        expect(boxRange.end).toBe(T / 1000 + 40_000 + 5.5 * 3600 * 1000);
+        await flushPromises();
+        expect(wrapper.findComponent({ name: "TracesDrillDown" }).props("state").selection).toEqual(
+          {
+            start: T - 5.5 * 3600 * S,
+            end: T + 40 * S - 5.5 * 3600 * S,
+          },
+        );
       } finally {
         process.env.TZ = pinnedTz;
       }
     });
 
-    it("takes the current editor text, error term included, as a box's baseline after an Errors brush", async () => {
+    it("leaves an applied box in place when a brush opens Drill down over it", async () => {
       mountApplying({ startTime: T, endTime: T + 40 * S });
       mockSearchObj.data.editorValue = "service_name = 'a'";
-      await brush("Errors");
-      const errorsText = wrapper.emitted("editor-filter-set")![0][0] as string;
-      mockSearchObj.data.editorValue = errorsText;
-      // Live mode: the brush's search reloads the charts over the brushed range.
+      await wrapper.vm.onHeatmapFilter(selection());
+      const boxed = wrapper.emitted("editor-filter-set")![0][0] as string;
+      mockSearchObj.data.editorValue = boxed;
       await wrapper.vm.loadDashboard();
 
-      await wrapper.vm.onHeatmapFilter(selection());
+      await brush("Rate", T / 1000, T / 1000 + 10_000);
+      await flushPromises();
 
-      expect(durationEntry()!.baselineFilter).toBe(errorsText);
-      expect(wrapper.vm.originalTimeRangeBeforeSelection).toEqual({
-        startTime: T,
-        endTime: T + 40 * S,
-      });
-      const boxText = wrapper.emitted("editor-filter-set")![1][0] as string;
-      expect(boxText).toContain("span_status = 'ERROR'");
-      expect(boxText).toContain(band);
-    });
-
-    it("snapshots the range the charts show, not the picker's, for a brush after an unsearched box", async () => {
-      // Manual mode: the box moves the picker, but the charts still show the range of the last search.
-      mountApplying({ startTime: T, endTime: T + 40 * S });
-      await wrapper.vm.onHeatmapFilter(selection());
-      mockSearchObj.data.editorValue = wrapper.emitted("editor-filter-set")![0][0] as string;
-      expect(mockSearchObj.data.datetime).toEqual({ startTime: T, endTime: T + 40 * S });
-
-      await brush("Rate");
-
-      expect(wrapper.vm.originalTimeRangeBeforeSelection).toEqual({
-        startTime: 1_000_000,
-        endTime: 2_000_000,
-      });
-    });
-
-    it("keeps the band in the baseline of a brush drawn after a box", async () => {
-      mountApplying({ startTime: T, endTime: T + 40 * S });
-      mockSearchObj.data.editorValue = "service_name = 'a'";
-      await wrapper.vm.onHeatmapFilter(selection());
-      mockSearchObj.data.editorValue = wrapper.emitted("editor-filter-set")![0][0] as string;
-
-      await brush("Rate");
-
-      expect(entryOf("Rate")!.baselineFilter).toContain(band);
-      expect(entryOf("Duration")).toBeUndefined();
-      expect(wrapper.emitted("editor-filter-set")![1][0]).toContain(band);
+      expect(durationEntry()).toBeDefined();
+      const page = wrapper.findComponent({ name: "TracesDrillDown" });
+      expect(page.props("range")).toEqual({ start: T, end: T + 40 * S });
+      expect(page.props("baseFilter")).toBe(boxed);
     });
   });
 
-  describe("openComparison", () => {
+  describe("openDrillDown", () => {
     const S = 1_000_000;
     const T = Date.UTC(2026, 9, 6, 10, 2, 0) * 1000;
     const R = { startTime: 1_000_000, endTime: 2_000_000 };
     const raw = "(service_name = 'a' or duration >= '1ms') and span_kind = 'Server'";
-    const stub = () => wrapper.findComponent({ name: "TracesComparison" });
+    const decoded = "(service_name = 'a' or duration >= 1000) and span_kind='2'";
+    const stub = () => wrapper.findComponent({ name: "TracesDrillDown" });
 
     // Stands in for the picker, which applies the emitted range a tick after the emit.
     const mountApplying = (applied: { startTime: number; endTime: number }) => {
@@ -1197,6 +1214,14 @@ describe("TracesMetricsDashboard", () => {
       await wrapper.vm.loadDashboard();
       await flushPromises();
     };
+    const open = async () => {
+      wrapper.vm.openDrillDown();
+      await flushPromises();
+    };
+    const act = async (action: Record<string, unknown>, fields: unknown[] = []) => {
+      stub().vm.$emit("action", action, fields);
+      for (let i = 0; i < 3; i++) await flushPromises();
+    };
 
     beforeEach(() => {
       vi.mocked(parseDurationWhereClause).mockImplementation((f: string) =>
@@ -1210,150 +1235,197 @@ describe("TracesMetricsDashboard", () => {
       vi.mocked(parseDurationWhereClause).mockImplementation((f: string) => f);
     });
 
-    it("passes a current box as a duration selection with the decoded pre-box filter", async () => {
+    it("passes a current box as a window with its duration band, over the pre-box range and filter", async () => {
       await box();
       await runSelection();
-      wrapper.vm.openComparison();
-      await flushPromises();
-      expect(stub().props("selection")).toEqual({
-        kind: "duration",
-        windowStartUs: T,
-        windowEndUs: T + 40 * S,
-        rangeStartUs: R.startTime,
-        rangeEndUs: R.endTime,
-        durationLoUs: 100_000,
-        durationHiUs: 500_000,
-        filter: "(service_name = 'a' or duration >= 1000) and span_kind='2'",
+      await open();
+      expect(stub().props("state")).toMatchObject({
+        selection: { start: T, end: T + 40 * S },
+        duration: { lo: 100_000, hi: 500_000 },
+        preset: null,
+        baselineMode: "rest",
       });
-      expect(stub().props("streamName")).toBe("my_traces_stream");
-    });
-
-    it.each([
-      ["Errors", "errors"],
-      ["Rate", "rate"],
-    ] as const)("passes a current %s brush as a %s selection", async (title, kind) => {
-      await brush(title);
-      await runSelection();
-      wrapper.vm.openComparison();
-      await flushPromises();
-      expect(stub().props("selection")).toMatchObject({
-        kind,
-        windowStartUs: T,
-        windowEndUs: T + 40 * S,
-        rangeStartUs: R.startTime,
-        rangeEndUs: R.endTime,
-        durationLoUs: null,
-        durationHiUs: null,
-      });
+      expect(stub().props("range")).toEqual({ start: R.startTime, end: R.endTime });
+      expect(stub().props("baseFilter")).toBe(decoded);
+      expect(stub().props("streamName")).toBe("default");
     });
 
     it("passes an empty filter for a box drawn from an empty editor", async () => {
       mockSearchObj.data.editorValue = "";
       await box();
       await runSelection();
-      wrapper.vm.openComparison();
-      await flushPromises();
-      expect(stub().props("selection").filter).toBe("");
+      await open();
+      expect(stub().props("baseFilter")).toBe("");
     });
 
-    it("passes no selection without an entry", async () => {
-      wrapper.vm.openComparison();
-      await flushPromises();
+    it("passes no selection without an entry, over the charts' range and filter", async () => {
+      await open();
       expect(stub().exists()).toBe(true);
-      expect(stub().props("selection")).toBeNull();
+      expect(stub().props("state").selection).toBeNull();
+      expect(stub().props("range")).toEqual({ start: R.startTime, end: R.endTime });
+      expect(stub().props("baseFilter")).toBe(decoded);
+    });
+
+    it("analyses the filter the charts ran, not a staged edit", async () => {
+      mockSearchObj.data.editorValue = "service_name = 'staged'";
+      await open();
+      expect(stub().props("baseFilter")).toBe(decoded);
     });
 
     it("keeps the selection the charts ran when a staged edit follows it", async () => {
       await box();
       await runSelection();
       mockSearchObj.data.editorValue = `${mockSearchObj.data.editorValue} and http_method = 'GET'`;
-      wrapper.vm.openComparison();
-      await flushPromises();
-      expect(stub().props("selection")).toMatchObject({ kind: "duration", windowStartUs: T });
+      await open();
+      expect(stub().props("state").selection).toEqual({ start: T, end: T + 40 * S });
     });
 
     it("opens on an applied selection the charts have not run yet", async () => {
       await box();
       showSelection();
-      wrapper.vm.openComparison();
-      await flushPromises();
-      expect(stub().props("selection")).toMatchObject({ kind: "duration", windowStartUs: T });
+      await open();
+      expect(stub().props("state").selection).toEqual({ start: T, end: T + 40 * S });
     });
 
     it("passes no selection when an edit follows an applied selection the charts never ran", async () => {
       await box();
       showSelection();
       mockSearchObj.data.editorValue = `${mockSearchObj.data.editorValue} and http_method = 'GET'`;
-      wrapper.vm.openComparison();
-      await flushPromises();
-      expect(stub().props("selection")).toBeNull();
+      await open();
+      expect(stub().props("state").selection).toBeNull();
     });
 
     it("teleports the page into the traces drill-down target", async () => {
-      wrapper.vm.openComparison();
-      await flushPromises();
+      await open();
       expect(stub().exists()).toBe(true);
       expect(wrapper.find("teleport-stub").attributes("to")).toBe("#traces-drill-down-page");
     });
 
-    it("gives the presets the charts' range and the decoded editor filter", async () => {
-      wrapper.vm.openComparison();
-      await flushPromises();
-      expect(stub().props("presetContext")).toEqual({
-        rangeStartUs: R.startTime,
-        rangeEndUs: R.endTime,
-        filter: "(service_name = 'a' or duration >= 1000) and span_kind='2'",
-      });
-    });
-
-    it("gives the presets the filter the charts ran, not a staged edit", async () => {
+    it("composes an Include onto the current editor text, so a staged edit is kept", async () => {
+      await open();
       mockSearchObj.data.editorValue = "service_name = 'staged'";
-      wrapper.vm.openComparison();
-      await flushPromises();
-      expect(stub().props("presetContext")).toMatchObject({
-        filter: "(service_name = 'a' or duration >= 1000) and span_kind='2'",
-      });
-    });
-
-    it("composes a preset's Filter onto the current editor text, so a staged edit is kept", async () => {
-      wrapper.vm.openComparison();
-      await flushPromises();
-      mockSearchObj.data.editorValue = "service_name = 'staged'";
-      stub().vm.$emit("apply-filter", "a = '1'");
-      await flushPromises();
+      await act({ type: "include", field: "a", raw: "1" });
       expect(wrapper.emitted("editor-filter-run")).toEqual([
         ["(service_name = 'staged') and a = '1'"],
       ]);
+      expect(wrapper.emitted("time-range-selected")).toBeUndefined();
     });
 
-    it("composes a preset's Filter with the editor text and keeps the panel open until Run", async () => {
-      wrapper.vm.openComparison();
-      await flushPromises();
-      stub().vm.$emit("apply-filter", "a = '1'");
-      await flushPromises();
-      expect(wrapper.emitted("editor-filter-run")).toEqual([[`(${raw}) and a = '1'`]]);
+    it("keeps the page open after an Include, until Run re-analyses it", async () => {
+      await open();
+      const runKey = stub().props("runKey");
+      await act({ type: "exclude", field: "a", raw: null });
+      expect(wrapper.emitted("editor-filter-run")).toEqual([[`(${raw}) and a is not null`]]);
       expect(stub().exists()).toBe(true);
+      await wrapper.vm.loadDashboard();
+      await flushPromises();
+      expect(stub().props("runKey")).toBe(runKey + 1);
     });
 
-    it("unmounts the page on close and when a new search starts, not when one finishes", async () => {
-      wrapper.vm.openComparison();
-      await flushPromises();
-      stub().vm.$emit("close");
-      await flushPromises();
-      expect(stub().exists()).toBe(false);
-
+    it("stays shown while a search runs, and leaving the tab hides it", async () => {
+      await open();
+      expect(wrapper.emitted("drill-down-active")!.at(-1)).toEqual([true]);
       mockSearchObj.loading = true;
       await flushPromises();
-      wrapper.vm.openComparison();
-      await flushPromises();
-      mockSearchObj.loading = false;
-      await flushPromises();
       expect(stub().exists()).toBe(true);
-
-      mockSearchObj.loading = true;
+      wrapper.vm.closeDrillDown();
       await flushPromises();
       expect(stub().exists()).toBe(false);
+      expect(wrapper.emitted("drill-down-active")!.at(-1)).toEqual([false]);
+      expect(wrapper.emitted("drill-down-analyzing")!.at(-1)).toEqual([false]);
     });
+
+    it("comes back to the same analysis after another tab, without a new run", async () => {
+      await box();
+      await runSelection();
+      await open();
+      stub().vm.$emit("update:state", {
+        ...stub().props("state"),
+        preset: "errors",
+        baselineMode: "before",
+        pinned: ["service_name"],
+      });
+      await flushPromises();
+      const runKey = stub().props("runKey");
+      const state = stub().props("state");
+
+      wrapper.vm.closeDrillDown();
+      await flushPromises();
+      await open();
+
+      expect(stub().props("state")).toEqual(state);
+      expect(stub().props("runKey")).toBe(runKey);
+    });
+
+    it("re-analyses a search that ran while the tab was away when it comes back", async () => {
+      await open();
+      const runKey = stub().props("runKey");
+      wrapper.vm.closeDrillDown();
+      await wrapper.vm.loadDashboard();
+      await open();
+      expect(stub().props("runKey")).toBe(runKey + 1);
+    });
+
+    it("re-analyses a Spans search once, when its rows land, not on the previous rows", async () => {
+      const data = mockSearchObj.data as typeof mockSearchObj.data & {
+        queryResults?: { hits: Record<string, unknown>[] };
+      };
+      mockSearchObj.meta.searchMode = "spans";
+      data.queryResults = { hits: [{ span_id: "old" }] };
+      try {
+        await open();
+        const runKey = stub().props("runKey");
+
+        mockSearchObj.loading = true;
+        data.queryResults = { hits: [] };
+        await wrapper.vm.loadDashboard();
+        await flushPromises();
+        expect(stub().props("runKey")).toBe(runKey);
+        expect(stub().props("samples")).toEqual([{ span_id: "old" }]);
+
+        data.queryResults = { hits: [{ span_id: "new" }] };
+        mockSearchObj.loading = false;
+        await flushPromises();
+        expect(stub().props("runKey")).toBe(runKey + 1);
+        expect(stub().props("samples")).toEqual([{ span_id: "new" }]);
+      } finally {
+        mockSearchObj.loading = false;
+        mockSearchObj.meta.searchMode = "traces";
+        delete data.queryResults;
+      }
+    });
+
+    it("re-analyses a Spans search that answers within the same tick", async () => {
+      mockSearchObj.meta.searchMode = "spans";
+      try {
+        await open();
+        const runKey = stub().props("runKey");
+        mockSearchObj.loading = true;
+        const load = wrapper.vm.loadDashboard();
+        mockSearchObj.loading = false;
+        await load;
+        await flushPromises();
+        expect(stub().props("runKey")).toBe(runKey + 1);
+      } finally {
+        mockSearchObj.meta.searchMode = "traces";
+      }
+    });
+
+    it.each(["Rate", "Errors"] as const)(
+      "opens the tab on a %s brush's window, compared with the rest of the page range",
+      async (title) => {
+        await brush(title);
+        await flushPromises();
+        expect(wrapper.emitted("drill-down-active")!.at(-1)).toEqual([true]);
+        expect(stub().props("state")).toMatchObject({
+          selection: { start: 1_000_000, end: 2_000_000 },
+          duration: null,
+          baselineMode: "rest",
+        });
+        expect(stub().props("range")).toEqual({ start: R.startTime, end: R.endTime });
+        expect(wrapper.emitted("time-range-selected")).toBeUndefined();
+      },
+    );
 
     it("restores the pre-selection range, clears the selection and runs the composed filter after the picker applies", async () => {
       const applied = [{ startTime: T, endTime: T + 40 * S }, R];
@@ -1373,10 +1445,9 @@ describe("TracesMetricsDashboard", () => {
       });
       await box();
       await runSelection();
-      wrapper.vm.openComparison();
-      await flushPromises();
+      await open();
 
-      await wrapper.vm.onComparisonApply("http_method = 'GET'");
+      await act({ type: "include", field: "http_method", raw: "GET" });
 
       expect(wrapper.emitted("time-range-selected")!.at(-1)![0]).toEqual({
         start: instantToPickerMs(Math.floor(R.startTime / S) * 1000, "UTC"),
@@ -1388,14 +1459,137 @@ describe("TracesMetricsDashboard", () => {
       expect(datetimeAtRun).toEqual(R);
     });
 
-    it("applies a filter emitted by the comparison page", async () => {
+    it("prints a numeric bound as the field's type reads it", async () => {
+      await open();
+      await act({ type: "greaterThan", field: "duration", value: 742_000.4 }, [
+        { name: "duration", type: "Int64" },
+      ]);
+      expect(wrapper.emitted("editor-filter-run")).toEqual([[`(${raw}) and duration > 742000`]]);
+    });
+
+    it("shows the box's spans: its window in the picker and its band and value in the editor", async () => {
       await box();
       await runSelection();
-      wrapper.vm.openComparison();
+      await open();
+      await act({ type: "showLogs", field: "a", raw: "1" });
+      expect(stub().exists()).toBe(false);
+      expect(wrapper.emitted("time-range-selected")!.at(-1)![0]).toEqual({
+        start: instantToPickerMs(T / 1000, "UTC"),
+        end: instantToPickerMs((T + 40 * S) / 1000, "UTC"),
+      });
+      expect(wrapper.emitted("show-spans")).toEqual([
+        [`(${raw}) and duration >= '100ms' and duration < '500ms' and a = '1'`],
+      ]);
+    });
+
+    it("shows an errors preset's spans with the predicate it compared", async () => {
+      await open();
+      stub().vm.$emit("update:state", { ...stub().props("state"), preset: "errors" });
+      stub().vm.$emit("summary", {
+        mode: "errors",
+        common: "",
+        selection: "span_status = 'ERROR'",
+        baseline: "",
+      });
       await flushPromises();
-      stub().vm.$emit("apply-filter", "a = '1'");
+      await act({ type: "showLogs" });
+      expect(wrapper.emitted("show-spans")).toEqual([[`(${raw}) and (span_status = 'ERROR')`]]);
+    });
+
+    it("hands Group by to the page and closes", async () => {
+      await open();
+      await act({ type: "groupBy", field: "service_name" });
+      expect(wrapper.emitted("group-by")).toEqual([["service_name"]]);
+      expect(stub().exists()).toBe(false);
+    });
+
+    it("writes its view state into the URL and drops it on close", async () => {
+      await box();
+      await runSelection();
+      await open();
+      stub().vm.$emit("update:state", {
+        ...stub().props("state"),
+        baselineMode: "before",
+        pinned: ["http method"],
+      });
       await flushPromises();
-      expect(wrapper.emitted("editor-filter-run")).toEqual([[`(${raw}) and a = '1'`]]);
+      expect(mockRoute.value.query).toMatchObject({
+        drilldown: "true",
+        drilldown_sel: `${T}-${T + 40 * S}`,
+        drilldown_dur: "100000-500000",
+        drilldown_baseline: "before",
+        drilldown_dims: "http%20method",
+      });
+      wrapper.vm.closeDrillDown();
+      await flushPromises();
+      expect(mockRoute.value.query.drilldown).toBeUndefined();
+    });
+
+    it("reopens from a link with its view state", async () => {
+      wrapper.unmount();
+      mockRoute.value = {
+        name: "traces",
+        query: { drilldown: "true", drilldown_preset: "slow", drilldown_baseline: "before" },
+      };
+      wrapper = mountComponent();
+      await flushPromises();
+      expect(stub().props("state")).toMatchObject({ preset: "slow", baselineMode: "before" });
+    });
+
+    it("cuts a kept window to the range a new search runs over, and drops it once outside", async () => {
+      await brush("Rate");
+      await flushPromises();
+      expect(stub().props("state").selection).toEqual({ start: 1_000_000, end: 2_000_000 });
+
+      mockSearchObj.data.datetime = { startTime: 1_500_000, endTime: 3_000_000 };
+      await wrapper.vm.loadDashboard();
+      await flushPromises();
+      expect(stub().props("range")).toEqual({ start: 1_500_000, end: 3_000_000 });
+      expect(stub().props("state").selection).toEqual({ start: 1_500_000, end: 2_000_000 });
+      expect(mockRoute.value.query.drilldown_sel).toBe("1500000-2000000");
+
+      mockSearchObj.data.datetime = { startTime: 3_000_000, endTime: 4_000_000 };
+      await wrapper.vm.loadDashboard();
+      await flushPromises();
+      expect(stub().props("state").selection).toBeNull();
+      expect(mockRoute.value.query.drilldown_sel).toBeUndefined();
+    });
+
+    it.each([
+      [
+        "cuts a linked window to the page range",
+        "1500000-2500000",
+        { start: 1_500_000, end: 2_000_000 },
+        { lo: 100_000, hi: 500_000 },
+      ],
+      ["drops a linked window outside the page range", "3000000-4000000", null, null],
+    ])("%s on mount", async (_title, sel, selection, duration) => {
+      wrapper.unmount();
+      mockRoute.value = {
+        name: "traces",
+        query: { drilldown: "true", drilldown_sel: sel, drilldown_dur: "100000-500000" },
+      };
+      wrapper = mountComponent();
+      await flushPromises();
+      expect(stub().props("state")).toMatchObject({ selection, duration });
+      expect(mockRoute.value.query.drilldown_sel).toBe(
+        selection ? `${selection.start}-${selection.end}` : undefined,
+      );
+    });
+
+    it("forwards the analysis state and the stream pick", async () => {
+      await open();
+      stub().vm.$emit("update:analyzing", true);
+      stub().vm.$emit("stream-change", "other");
+      expect(wrapper.emitted("drill-down-analyzing")!.at(-1)).toEqual([true]);
+      expect(wrapper.emitted("request:stream-change")).toEqual([["other"]]);
+    });
+
+    it("cancels the open analysis", async () => {
+      await open();
+      wrapper.vm.cancelDrillDown();
+      expect(drillDownCancel).toHaveBeenCalledTimes(1);
+      expect(wrapper.emitted("drill-down-analyzing")!.at(-1)).toEqual([false]);
     });
   });
 
@@ -1411,7 +1605,11 @@ describe("TracesMetricsDashboard", () => {
       durationHiUs: 500_000,
     };
     const heatmap = () => wrapper.findComponent({ name: "TracesLatencyHeatmap" });
-    const panel = () => wrapper.findComponent({ name: "TracesComparison" });
+    const panel = () => wrapper.findComponent({ name: "TracesDrillDown" });
+    const include = async () => {
+      panel().vm.$emit("action", { type: "include", field: "a", raw: "1" }, []);
+      for (let i = 0; i < 3; i++) await flushPromises();
+    };
     const draw = async () => {
       heatmap().vm.$emit("select", BOX);
       await flushPromises();
@@ -1458,16 +1656,12 @@ describe("TracesMetricsDashboard", () => {
       await draw();
       heatmap().vm.$emit("drill-down");
       await flushPromises();
-      expect(panel().props("selection")).toEqual({
-        kind: "duration",
-        windowStartUs: T,
-        windowEndUs: T + 40 * S,
-        rangeStartUs: R.startTime,
-        rangeEndUs: R.endTime,
-        durationLoUs: 100_000,
-        durationHiUs: 500_000,
-        filter: raw,
+      expect(panel().props("state")).toMatchObject({
+        selection: { start: T, end: T + 40 * S },
+        duration: { lo: 100_000, hi: 500_000 },
       });
+      expect(panel().props("range")).toEqual({ start: R.startTime, end: R.endTime });
+      expect(panel().props("baseFilter")).toBe(raw);
       expect(wrapper.emitted("editor-filter-set")).toBeUndefined();
     });
 
@@ -1477,7 +1671,8 @@ describe("TracesMetricsDashboard", () => {
       await filter();
       heatmap().vm.$emit("drill-down");
       await flushPromises();
-      expect(panel().props("selection")).toMatchObject({ kind: "duration", filter: raw });
+      expect(panel().props("state").duration).toEqual({ lo: 100_000, hi: 500_000 });
+      expect(panel().props("baseFilter")).toBe(raw);
     });
 
     it("erases an unapplied box on Clear selection and changes nothing else", async () => {
@@ -1512,7 +1707,8 @@ describe("TracesMetricsDashboard", () => {
       await draw();
       heatmap().vm.$emit("drill-down");
       await flushPromises();
-      expect(panel().props("selection")).toMatchObject({ kind: "duration", filter: raw });
+      expect(panel().props("state").duration).toEqual({ lo: 100_000, hi: 500_000 });
+      expect(panel().props("baseFilter")).toBe(raw);
     });
 
     it("filters a new box's Drill down over an applied box on the range the panel compared", async () => {
@@ -1526,18 +1722,66 @@ describe("TracesMetricsDashboard", () => {
       await flushPromises();
       heatmap().vm.$emit("drill-down");
       await flushPromises();
-      expect(panel().props("selection")).toMatchObject({
-        rangeStartUs: T,
-        rangeEndUs: T + 40 * S,
-        filter: applied,
-      });
-      panel().vm.$emit("apply-filter", "a = '1'");
-      await flushPromises();
-      expect(wrapper.emitted("time-range-selected")!.at(-1)![0]).toEqual({
-        start: instantToPickerMs(Math.floor(T / S) * 1000, "UTC"),
-        end: instantToPickerMs(Math.ceil((T + 40 * S) / S) * 1000, "UTC"),
-      });
+      expect(panel().props("range")).toEqual({ start: T, end: T + 40 * S });
+      expect(panel().props("baseFilter")).toBe(applied);
+      const moves = wrapper.emitted("time-range-selected")!.length;
+      await include();
+      // The page already shows the range the panel compared, so the picker stays.
+      expect(wrapper.emitted("time-range-selected")).toHaveLength(moves);
+      expect(mockMetricsRangeFilters.size).toBe(0);
       expect(wrapper.emitted("editor-filter-run")).toEqual([[`(${applied}) and a = '1'`]]);
+    });
+
+    it("opens the Drill down tab on a drawn box once, so a later visit keeps its analysis", async () => {
+      await flushPromises();
+      await draw();
+      wrapper.vm.openDrillDown();
+      await flushPromises();
+      expect(panel().props("state")).toMatchObject({
+        selection: { start: T, end: T + 40 * S },
+        duration: { lo: 100_000, hi: 500_000 },
+      });
+      expect(heatmap().props("selection")).toBeNull();
+      panel().vm.$emit("update:state", { ...panel().props("state"), baselineMode: "outside" });
+      wrapper.vm.closeDrillDown();
+      await flushPromises();
+      wrapper.vm.openDrillDown();
+      await flushPromises();
+      expect(panel().props("state")).toMatchObject({
+        selection: { start: T, end: T + 40 * S },
+        baselineMode: "outside",
+      });
+    });
+
+    it("keeps the compared window through Include by pinning a relative range to the one analysed", async () => {
+      mockSearchObj.data.datetime = { ...R, type: "relative" };
+      await flushPromises();
+      await draw();
+      heatmap().vm.$emit("drill-down");
+      await flushPromises();
+      await include();
+      expect(wrapper.emitted("time-range-selected")).toHaveLength(1);
+      expect(panel().props("state")).toMatchObject({
+        selection: { start: T, end: T + 40 * S },
+        duration: { lo: 100_000, hi: 500_000 },
+      });
+      expect(wrapper.emitted("editor-filter-run")).toEqual([[`(${raw}) and a = '1'`]]);
+    });
+
+    it("hides the charts' pointer tooltip when Drill down covers them", async () => {
+      await flushPromises();
+      const chart = document.createElement("div");
+      chart.setAttribute("_echarts_instance_", "ec_1");
+      const zr = document.createElement("div");
+      chart.appendChild(zr);
+      wrapper.element.appendChild(chart);
+      const left: EventTarget[] = [];
+      zr.addEventListener("mouseout", (event) => left.push((event as MouseEvent).relatedTarget!));
+      await draw();
+      heatmap().vm.$emit("drill-down");
+      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(left).toEqual([document.body]);
     });
 
     it("erases the box when a Drill down term is applied", async () => {
@@ -1545,8 +1789,7 @@ describe("TracesMetricsDashboard", () => {
       await draw();
       heatmap().vm.$emit("drill-down");
       await flushPromises();
-      panel().vm.$emit("apply-filter", "a = '1'");
-      await flushPromises();
+      await include();
       expect(heatmap().props("selection")).toBeNull();
       expect(wrapper.emitted("editor-filter-run")).toEqual([[`(${raw}) and a = '1'`]]);
     });

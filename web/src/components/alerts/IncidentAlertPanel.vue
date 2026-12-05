@@ -394,6 +394,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >{{ t("alerts.incidents.panel.viewLogs") }}<OTooltip :content="logsTooltip"
         /></OButton>
         <OButton
+          v-if="whatChangedHref"
+          as="a"
+          variant="outline"
+          size="sm"
+          icon-left="open-in-new"
+          :href="whatChangedHref"
+          target="_blank"
+          rel="noopener"
+          data-test="incident-alert-panel-what-changed"
+          >{{ t("drillDownPage.whatChanged") }}<OTooltip :content="whatChangedTooltip"
+        /></OButton>
+        <OButton
           variant="outline"
           size="sm"
           icon-left="open-in-new"
@@ -443,6 +455,7 @@ import { copyToClipboard } from "@/utils/clipboard";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { identifierBreaks } from "@/utils/formatters";
 import { b64EncodeUnicode } from "@/utils/zincutils";
+import { formatDrillDownSelection } from "@/utils/logs/drillDownUrl";
 import {
   alertNeedsWords,
   alertQueryOf,
@@ -496,6 +509,7 @@ const locale = computed(() => getIntlLocale());
 const n = (value: number) => value.toLocaleString(locale.value);
 
 const MINUTE_US = 60_000_000;
+const DRILLDOWN_LOOKBACKS = 6;
 const OTHER_INCIDENTS = 50;
 const NEAR_FIRINGS = 50;
 const EVALUATION_WINDOW_US = 15 * MINUTE_US;
@@ -1000,6 +1014,34 @@ const logsHref = computed(() => {
       quick_mode: "false",
     },
   }).href;
+});
+// Drill down compares the alert's lookback against the five before it, so it needs no SQL.
+const whatChangedHref = computed(() => {
+  const alert = logsAlert.value;
+  const { from, to } = logsWindow.value;
+  const lookback = to - from;
+  if (!alert || !(lookback > 0) || !(to > 0)) return "";
+  return router.resolve({
+    path: "/logs",
+    query: {
+      logs_visualize_toggle: "drilldown",
+      stream_type: "logs",
+      stream: alert.streamName,
+      from: to - DRILLDOWN_LOOKBACKS * lookback,
+      to,
+      drilldown_sel: formatDrillDownSelection({ start: from, end: to }),
+      org_identifier: orgId.value,
+      quick_mode: "false",
+    },
+  }).href;
+});
+const whatChangedTooltip = computed(() => {
+  const { from, to } = logsWindow.value;
+  return t("alerts.incidents.panel.whatChangedRange", {
+    from: when(from),
+    to: when(to),
+    baselineFrom: when(to - DRILLDOWN_LOOKBACKS * (to - from)),
+  });
 });
 const logsTooltip = computed(() =>
   t("alerts.incidents.panel.logsRange", {

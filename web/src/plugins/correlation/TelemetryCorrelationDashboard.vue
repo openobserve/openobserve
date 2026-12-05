@@ -155,7 +155,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Metrics Tab Panel -->
         <OTabPanel name="metrics" layout="flex-col" stretch class="min-h-0">
-          <!-- Two-column body: sidebar + charts (splitter matching TracesAnalysisDashboard style) -->
+          <!-- Two-column body: sidebar + charts -->
           <OSplitter
             v-model="splitterModel"
             class="h-full max-h-full min-h-0 w-full flex-1 overflow-hidden"
@@ -642,7 +642,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-if="activeTab == 'metrics'"
         class="metrics-correlation-dashboard flex h-full min-h-0 flex-col overflow-hidden"
       >
-        <!-- Two-column body: sidebar + charts (splitter matching TracesAnalysisDashboard style) -->
+        <!-- Two-column body: sidebar + charts -->
         <OSplitter
           v-model="splitterModel"
           class="h-full max-h-full min-h-0 w-full flex-1 overflow-hidden"
@@ -2287,9 +2287,7 @@ watch([versionFilter, () => tracesLoading.value], () => {
 });
 
 const currentTimeObj = computed(() => {
-  // props.timeRange is in microseconds (16 digits), just like TracesAnalysisDashboard
-  // Date constructor expects milliseconds, so we create Date objects with microseconds
-  // (which will be invalid dates, but that's ok - TracesAnalysisDashboard does the same)
+  // props.timeRange is in microseconds; the Dates carry them unconverted (invalid as dates), which the dashboard charts accept.
   const timeObj = {
     __global: {
       start_time: new Date(props.timeRange.startTime),

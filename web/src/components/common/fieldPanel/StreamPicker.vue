@@ -46,6 +46,19 @@
           @search="emit('search', $event)"
           @header-action="onHeaderAction"
         >
+          <template v-if="chip && mode === 'single'" #trigger>
+            <div class="flex flex-1 items-center overflow-hidden pe-2">
+              <OSelectChip v-if="selected[0]" data-test="stream-picker-chip">
+                {{ selected[0] }}
+              </OSelectChip>
+              <span
+                v-else
+                class="flex-1 truncate text-start text-xs"
+                :class="locked ? 'text-select-disabled-text' : 'text-select-placeholder'"
+                >{{ t("search.selectStream") }}</span
+              >
+            </div>
+          </template>
           <template v-if="$slots['before-options']" #before-options>
             <slot name="before-options" />
           </template>
@@ -70,6 +83,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import OSelectChip from "@/lib/forms/Select/OSelectChip.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
@@ -91,6 +105,8 @@ const props = withDefaults(
     closeSignal?: number;
     locked?: boolean;
     optionTooltip?: boolean;
+    /** Single mode shows the stream as the same tinted chip multi mode uses. */
+    chip?: boolean;
     streamTestId?: string;
     typeTestId?: string;
   }>(),
@@ -103,6 +119,7 @@ const props = withDefaults(
     closeSignal: 0,
     locked: false,
     optionTooltip: false,
+    chip: false,
     streamTestId: "log-search-index-list-select-stream",
     typeTestId: "stream-picker-stream-type",
   },
@@ -133,6 +150,8 @@ watch(
 function onHeaderAction(option: unknown) {
   emit("header-action", option as StreamOption);
 }
+
+defineExpose({ focus: () => select.value?.focus() });
 
 function onTypeChange(value: SelectModelValue) {
   if (typeof value === "string" && value !== props.type) emit("update:type", value);
