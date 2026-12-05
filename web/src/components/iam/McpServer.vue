@@ -33,6 +33,7 @@ import McpServerCard from "@/components/ingestion/ai/McpServerCard.vue";
 import McpConnectedApps from "./McpConnectedApps.vue";
 import McpPolicy from "./McpPolicy.vue";
 import useIngestion from "@/composables/useIngestion";
+import { selectedOrgName } from "@/utils/mcpOAuth";
 import type { CardSubstitutions } from "@/components/ingestion/ai/content/renderMarkdown";
 
 type Tab = "setup" | "connected" | "policy";
@@ -57,7 +58,7 @@ const subs = computed<CardSubstitutions>(() => ({
 // The MCP OAuth server, its connections and policy exist only in enterprise and cloud builds.
 const oauthTabs = config.isEnterprise === "true" || config.isCloud === "true";
 const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
-const orgName = computed<string>(() => store.state.selectedOrganization?.label ?? org.value);
+const orgName = computed<string>(() => selectedOrgName(t, store.state));
 const timezone = computed<string | undefined>(() => store.state.timezone || undefined);
 
 const tab = computed<Tab>({

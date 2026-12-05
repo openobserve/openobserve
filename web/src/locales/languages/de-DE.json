@@ -15523,7 +15523,7 @@
       "finish": "Abschließen",
       "interrupted": "Einrichtung unterbrochen · {made} von {total} erledigt",
       "installError": "Die Einrichtung wurde nicht abgeschlossen. Versuchen Sie es erneut.",
-      "comeBack": "{made} von {total} erstellt · Sie können dies schließen und weiterarbeiten. Sie finden es erneut unter Starter-Pakete in der Kopfzeile.",
+      "comeBack": "{made} von {total} erstellt · Sie können diesen Dialog schließen und in diesem Tab weiterarbeiten. Sie finden ihn über Starter-Pakete in der Kopfzeile wieder.",
       "alertsOnTo": "Wird erstellt · aktiv, gesendet an {destination}",
       "emailMe": "E-Mail an mich ({email})",
       "creatingOn": "Wird erstellt · aktiv"
@@ -15646,7 +15646,7 @@
       "emptyText": "Pakete erscheinen, wenn OpenObserve Daten aus einer bekannten Quelle wie Kubernetes, Hosts, Docker, PostgreSQL oder AWS erkennt. Senden Sie Daten und prüfen Sie dann erneut.",
       "back": "Zurück",
       "backToPacks": "Zurück zu den Paketen",
-      "keepsGoing": "Sie können dies schließen. Die Einrichtung läuft weiter."
+      "keepsGoing": "Sie können diesen Dialog schließen. Lassen Sie diesen Browser-Tab geöffnet, bis die Einrichtung abgeschlossen ist."
     },
     "viewPack": {
       "open": "Öffnen",
@@ -39814,6 +39814,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "diese Organisation",
     "app": {
       "unverifiedLocal": "Nicht verifizierte App auf diesem Computer",
       "unverified": "Nicht verifizierte App",
@@ -39830,11 +39831,13 @@
       "accessRoleLabel": "Was Ihre Rolle erlaubt",
       "accessRoleHint": "Sie kann auch Änderungen vornehmen, die Ihre Rolle in {org} erlaubt",
       "accessRoleReadOnly": "Nur Lesen (Ihre Rolle)",
+      "accessAdminReadOnly": "Ein Administrator hat Ihre Apps in dieser Organisation auf schreibgeschützten Zugriff beschränkt.",
       "lastsLabel": "Gültig",
-      "lasts": "Bis zur Widerrufung oder 90 Tage ohne Nutzung",
+      "lasts": "Bis Sie den Zugriff widerrufen oder 90 Tage ohne Nutzung (maximal 180 Tage)",
       "returnsToLabel": "Weiterleitung an",
       "redirectLoopback": "Sendet das Ergebnis an eine App auf diesem Computer. Fügen Sie die Adresse, die sie öffnet, niemals in einen Chat, eine E-Mail oder eine Website ein.",
-      "redirectHosted": "Dies verbindet Ihre Organisation mit dem {client}-Konto, das diese Anfrage gestartet hat. Fahren Sie nur fort, wenn Sie sie hier gestartet haben.",
+      "hostedWarning": "Dadurch wird Ihre Organisation mit dem Konto auf {domain} verbunden, von dem diese Anfrage gestartet wurde. Fahren Sie nur fort, wenn Sie diese hier gestartet haben.",
+      "hostedWarningOtherHost": "Dadurch wird Ihre Organisation mit dem Konto auf {domain} verbunden, von dem diese Anfrage gestartet wurde, und das Ergebnis an {host} gesendet. Fahren Sie nur fort, wenn Sie diese hier gestartet haben.",
       "sharedGrant": "Wenn Sie sich auf einem anderen Gerät erneut anmelden, wird das Gerät dieser Verbindung hinzugefügt.",
       "remoteMachine": "Ein anderer Rechner",
       "remoteMachineHint": "Schließen Sie die Anmeldung auf einem anderen Computer ab.",
@@ -39878,7 +39881,8 @@
     },
     "access": {
       "read": "Nur Lesen",
-      "role": "Ihre Rolle"
+      "role": "Ihre Rolle",
+      "setByAdmin": "Von einem Administrator festgelegt"
     },
     "makeReadOnly": "Schreibgeschützt machen",
     "makeReadOnlyFailed": "Die Verbindung von {app} konnte nicht schreibgeschützt gemacht werden. Versuchen Sie es erneut.",
@@ -39900,7 +39904,7 @@
     "revokeAll": "Alle Verbindungen widerrufen",
     "revokeAllOk": "Alle widerrufen",
     "revokeAllConfirm": "Alle MCP-Verbindungen in {org} widerrufen? Personen müssen ihre Apps erneut verbinden, um sie weiter zu nutzen. Dies gilt in allen Regionen.",
-    "revokeAllHint": "Beendet alle MCP-Verbindungen in {org}, in allen Regionen.",
+    "revokeAllHint": "Trennt jede App in {org} in jeder Region. Zugriffstoken und die persönlichen angemeldeten Sitzungen der Nutzer funktionieren weiterhin.",
     "revokeAllFailed": "Die Verbindungen konnten nicht widerrufen werden. Versuchen Sie es erneut.",
     "myApps": {
       "menuItem": "Verbundene Apps",
@@ -39926,9 +39930,16 @@
       "showMore": "{count} weitere anzeigen",
       "rowRevokePerson": "Alle Verbindungen von {person} widerrufen",
       "confirmOneTitle": "Verbindung widerrufen",
-      "confirmOne": "Verbindung von {app} für {person} widerrufen?",
+      "confirmOne": "Verbindung von {app} für {person} widerrufen? Die Person kann die App erneut verbinden.",
       "confirmPerson": "Alle MCP-Verbindungen widerrufen, die {person} in {org} hergestellt hat? Dies gilt in allen Regionen.",
       "revokePersonFailed": "Die Verbindungen von {person} konnten nicht widerrufen werden. Versuchen Sie es erneut.",
+      "rowMakeReadOnly": "Alle Apps von {person} schreibgeschützt machen",
+      "rowAllowFull": "Vollzugriff für die Apps von {person} erlauben",
+      "allowFull": "Vollzugriff erlauben",
+      "confirmAllowFull": "This covers every app {person} has connected to {org}. Each app gets back the access they approved for it.",
+      "allowFullFailed": "Der Vollzugriff für die Apps von {person} konnte nicht erlaubt werden. Versuchen Sie es erneut.",
+      "confirmReadOnly": "Dies gilt für jede App, die {person} mit {org} verbunden hat oder später verbindet. Keine dieser Apps kann Änderungen vornehmen, bis ein Administrator Vollzugriff erlaubt.",
+      "makeReadOnlyFailed": "Die Apps von {person} konnten nicht schreibgeschützt gemacht werden. Versuchen Sie es erneut.",
       "showingFirst": "Die ersten {count} Verbindungen werden angezeigt",
       "emptyTitle": "Noch keine verbundenen Apps",
       "emptyDetail": "Wenn Personen eine MCP-App mit {org} verbinden, erscheint sie hier.",
@@ -39937,7 +39948,7 @@
     },
     "policy": {
       "mcpAccess": "MCP-Zugriff",
-      "mcpAccessOff": "Aus: Alle MCP-Verbindungen und Zugriffstoken in dieser Organisation werden beendet.",
+      "mcpAccessOff": "Aus: Verbundene Apps und Zugriffstoken funktionieren mit MCP in dieser Organisation nicht mehr. Die persönlichen angemeldeten Sitzungen der Nutzer funktionieren weiterhin.",
       "mcpAccessIsOff": "MCP ist für diese Organisation deaktiviert.",
       "localApps": "Apps auf den Computern der Personen",
       "localAppsOff": "Aus: Apps, die auf den Computern der Personen laufen, etwa Coding-Agents, können sich nicht verbinden.",

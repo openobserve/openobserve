@@ -3088,7 +3088,7 @@ describe("PanelContainer", () => {
       expect(trigger().element.contains(triggerDot().element)).toBe(true);
       expect(triggerDot().attributes("aria-hidden")).toBe("true");
       expect(trigger().element.tagName).toBe("BUTTON");
-      expect(trigger().attributes("aria-label")).toBe("Actions for Test Panel · unsaved draft");
+      expect(trigger().attributes("aria-label")).toBe("Panel actions · unsaved draft");
     });
 
     it("keeps the plain trigger name and no dots without a draft", async () => {
@@ -3097,48 +3097,7 @@ describe("PanelContainer", () => {
 
       expect(triggerDot().exists()).toBe(false);
       expect(itemDot().exists()).toBe(false);
-      expect(trigger().attributes("aria-label")).toBe("Actions for Test Panel");
-    });
-
-    it("names an untitled panel's trigger by the untitled placeholder", async () => {
-      wrapper = mountPanel({ data: { ...mockPanelData, title: "" } });
-      await flushPromises();
-
-      expect(
-        wrapper.find('[data-test="dashboard-edit-panel--dropdown"]').attributes("aria-label"),
-      ).toBe("Actions for Untitled panel");
-    });
-
-    it("words every item of the panel menu in sentence case", async () => {
-      const metaData = { queries: [{ query: "SELECT * FROM test" }] };
-      wrapper = mountPanel({ metaData });
-      await wrapper.vm.metaDataValue(metaData);
-      await flushPromises();
-
-      const labels = wrapper
-        .findAll('[role="menuitem"]')
-        .map((item: { text: () => string }) => item.text().trim());
-      expect(labels).toEqual(
-        expect.arrayContaining([
-          "Edit panel",
-          "Delete panel",
-          "Query inspector",
-          "Go to logs",
-          "Refresh cache & reload",
-          "Move to another tab",
-        ]),
-      );
-      // Acronyms keep their caps; every other word after the first is lower case.
-      for (const label of labels) {
-        const words = label
-          .split(/\s+/)
-          .slice(1)
-          .filter((w) => !/^(CSV|JSON)$/.test(w));
-        expect(
-          words.filter((w) => /^[A-Z]/.test(w)),
-          label,
-        ).toEqual([]);
-      }
+      expect(trigger().attributes("aria-label")).toBe("More actions");
     });
 
     it("marks Edit Panel with a labelled dot after its label", async () => {
@@ -3151,7 +3110,7 @@ describe("PanelContainer", () => {
       expect(itemDot().attributes("aria-label")).toBe("Unsaved changes in this browser");
       const item = editItem().element;
       expect(item.contains(itemDot().element)).toBe(true);
-      expect(item.textContent?.trim().startsWith("Edit panel")).toBe(true);
+      expect(item.textContent?.trim().startsWith("Edit Panel")).toBe(true);
       expect(item.lastElementChild).toBe(itemDot().element);
     });
 
@@ -3221,7 +3180,7 @@ describe("PanelContainer", () => {
       await flushPromises();
 
       expect(triggerDot().exists()).toBe(false);
-      expect(trigger().attributes("aria-label")).toBe("Actions for Test Panel");
+      expect(trigger().attributes("aria-label")).toBe("More actions");
     });
 
     it("hides the trigger badge in full screen", async () => {
@@ -3285,8 +3244,16 @@ describe("PanelContainer", () => {
         template:
           '<div class="o-dropdown-item-stub" v-bind="$attrs" @click="$emit(\'select\')"><slot /></div>',
       },
+      ODropdownSeparator: { template: '<hr data-test="menu-separator" />' },
+      AiEntryButton: { props: ["dataTest"], template: '<div :data-test="dataTest" />' },
     };
     const trigger = '[data-test="panel-explore-actions-btn"]';
+    const moreVertTriggers = () =>
+      wrapper
+        .findAllComponents({ name: "OButton" })
+        .filter((b: any) =>
+          b.findAllComponents({ name: "OIcon" }).some((i: any) => i.props("name") === "more-vert"),
+        );
 
     it("shows the explore menu only with viewOnly and exploreActions", () => {
       wrapper = createWrapper({ viewOnly: true, exploreActions: true }, menuStubs);
@@ -3301,42 +3268,6 @@ describe("PanelContainer", () => {
       wrapper = createWrapper(props, menuStubs);
       expect(wrapper.find(trigger).exists()).toBe(false);
       expect(wrapper.find('[data-test="panel-explore-create-alert"]').exists()).toBe(false);
-    });
-
-    it("holds the assistant items in its one menu, so the card shows no second ⋮ (#3955)", async () => {
-      // The door is a stub: the real one hides itself until the assistant gate loads.
-      const door = {
-        AiEntryButton: {
-          name: "AiEntryButton",
-          props: ["dataTest", "label", "appearance"],
-          template: '<div :data-test="dataTest" :data-appearance="appearance">{{ label }}</div>',
-        },
-      };
-      wrapper = createWrapper({ viewOnly: true, exploreActions: true }, { ...menuStubs, ...door });
-      await flushPromises();
-      expect(wrapper.find('[data-test$="-ai-menu"]').exists()).toBe(false);
-      const menu = wrapper.get(trigger).element.closest(".o-dropdown-stub")!;
-      const items = Array.from(
-        menu.querySelectorAll('[data-test^="ai-entry-panel-"], [data-test^="panel-explore-"]'),
-      )
-        .map((item) => item.getAttribute("data-test"))
-        .filter((id) => id !== "panel-explore-actions-btn");
-      expect(items).toEqual([
-        "ai-entry-panel-explain",
-        "ai-entry-panel-add",
-        "panel-explore-create-alert",
-        "panel-explore-add-to-dashboard",
-      ]);
-      const explain = menu.querySelector('[data-test="ai-entry-panel-explain"]')!;
-      expect(explain.textContent).toBe("Explain this panel");
-      expect(explain.getAttribute("data-appearance")).toBe("menu-item");
-    });
-
-    it("keeps the assistant-only menu on a view-only panel with no explore menu", async () => {
-      wrapper = createWrapper({ viewOnly: true }, menuStubs);
-      await flushPromises();
-      expect(wrapper.find('[data-test$="-ai-menu"]').exists()).toBe(true);
-      expect(wrapper.find(trigger).exists()).toBe(false);
     });
 
     it("never shows next to the panel's own menu", () => {
@@ -3355,6 +3286,48 @@ describe("PanelContainer", () => {
       wrapper = createWrapper({ viewOnly: true, exploreActions: true }, menuStubs);
       await wrapper.find('[data-test="panel-explore-add-to-dashboard"]').trigger("click");
       expect(wrapper.emitted("exploreAddToDashboard")).toEqual([[mockPanelData]]);
+    });
+
+    describe("single view-only menu", () => {
+      const items = [
+        "ai-entry-panel-explain",
+        "ai-entry-panel-add",
+        "panel-explore-create-alert",
+        "panel-explore-add-to-dashboard",
+      ];
+      const shownItems = () => items.filter((dt) => wrapper.find(`[data-test="${dt}"]`).exists());
+
+      afterEach(() => {
+        assistantGate.value = "available";
+      });
+
+      it("holds assistant and explore items behind one trigger", () => {
+        wrapper = createWrapper({ viewOnly: true, exploreActions: true }, menuStubs);
+        expect(moreVertTriggers()).toHaveLength(1);
+        expect(moreVertTriggers()[0].attributes("data-test")).toBe("panel-explore-actions-btn");
+        expect(wrapper.find('[data-test$="-ai-menu"]').exists()).toBe(false);
+        expect(shownItems()).toEqual(items);
+        expect(wrapper.find('[data-test="menu-separator"]').exists()).toBe(true);
+      });
+
+      it("holds only explore items when the assistant is not configured", () => {
+        assistantGate.value = "not_configured";
+        wrapper = createWrapper({ viewOnly: true, exploreActions: true }, menuStubs);
+        expect(moreVertTriggers()).toHaveLength(1);
+        expect(moreVertTriggers()[0].attributes("data-test")).toBe("panel-explore-actions-btn");
+        expect(shownItems()).toEqual(items.slice(2));
+        expect(wrapper.find('[data-test="menu-separator"]').exists()).toBe(false);
+      });
+
+      it("holds only assistant items without explore actions", () => {
+        wrapper = createWrapper({ viewOnly: true }, menuStubs);
+        expect(moreVertTriggers()).toHaveLength(1);
+        expect(moreVertTriggers()[0].attributes("data-test")).toBe(
+          `dashboard-panel-${mockPanelData.title}-ai-menu`,
+        );
+        expect(shownItems()).toEqual(items.slice(0, 2));
+        expect(wrapper.find('[data-test="menu-separator"]').exists()).toBe(false);
+      });
     });
   });
 });

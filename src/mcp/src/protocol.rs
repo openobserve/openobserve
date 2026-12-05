@@ -41,7 +41,7 @@ use super::{
 const MCP_DISABLED_MESSAGE: &str = "MCP is disabled on this node (ZO_MCP_ENABLED=false)";
 const READ_ONLY_REFUSAL: &str = "OpenObserve changes are not available to AutoResolve.";
 const ROLE_READ_REFUSAL: &str = "This tool changes data, and your role can only read through MCP.";
-const GRANT_READ_REFUSAL: &str = "This connection is read-only. Reconnect the app and choose What your role allows to make changes.";
+const GRANT_READ_REFUSAL: &str = "This connection is read-only. To make changes, reconnect the app and choose What your role allows, or ask an admin of your organization if you can't choose it.";
 
 /// Largest upstream text a tool result carries; more would swamp most models' context windows.
 pub(crate) const MAX_TOOL_RESULT_BYTES: usize = 1024 * 1024;

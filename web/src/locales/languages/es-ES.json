@@ -15523,7 +15523,7 @@
       "finish": "Finalizar",
       "interrupted": "Configuración interrumpida · {made} de {total} completados",
       "installError": "La configuración no finalizó. Inténtalo de nuevo.",
-      "comeBack": "{made} de {total} creados · puedes cerrar esto y seguir trabajando. Vuelve a encontrarlo en Paquetes de inicio, en la cabecera.",
+      "comeBack": "{made} de {total} creados · puedes cerrar este diálogo y seguir trabajando en esta pestaña. Vuelve a encontrarlo en Paquetes de inicio, en el encabezado.",
       "alertsOnTo": "Creando · activada, enviando a {destination}",
       "emailMe": "Enviarme un correo ({email})",
       "creatingOn": "Creando · activada"
@@ -15646,7 +15646,7 @@
       "emptyText": "Los paquetes aparecen cuando OpenObserve detecta datos de una fuente que conoce, como Kubernetes, hosts, Docker, PostgreSQL o AWS. Envía datos y vuelve a comprobar.",
       "back": "Atrás",
       "backToPacks": "Volver a los paquetes",
-      "keepsGoing": "Puedes cerrar esto. La configuración continúa."
+      "keepsGoing": "Puedes cerrar este diálogo. Mantén esta pestaña del navegador abierta hasta que finalice la configuración."
     },
     "viewPack": {
       "open": "Abrir",
@@ -39814,6 +39814,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "esta organización",
     "app": {
       "unverifiedLocal": "Aplicación no verificada en este equipo",
       "unverified": "Aplicación no verificada",
@@ -39830,11 +39831,13 @@
       "accessRoleLabel": "Lo que permite tu rol",
       "accessRoleHint": "También puede hacer los cambios que tu rol permita en {org}",
       "accessRoleReadOnly": "Solo lectura (tu rol)",
+      "accessAdminReadOnly": "Un administrador ha limitado tus aplicaciones a solo lectura en esta organización.",
       "lastsLabel": "Duración",
-      "lasts": "Hasta que la revoques, o 90 días sin usarla",
+      "lasts": "Hasta que lo revoques, o 90 días sin usarlo (180 días como máximo)",
       "returnsToLabel": "Devuelve a",
       "redirectLoopback": "Envía el resultado a una aplicación de este equipo. Nunca pegues la dirección que abre en un chat, un correo electrónico o un sitio web.",
-      "redirectHosted": "Esto conecta tu organización a la cuenta de {client} que inició esta solicitud. Continúa solo si la iniciaste tú aquí.",
+      "hostedWarning": "Esto conecta tu organización con la cuenta en {domain} que inició esta solicitud. Continúa solo si la iniciaste aquí.",
+      "hostedWarningOtherHost": "Esto conecta tu organización con la cuenta en {domain} que inició esta solicitud y envía el resultado a {host}. Continúa solo si la iniciaste aquí.",
       "sharedGrant": "Si vuelves a iniciar sesión en otro dispositivo, este se añadirá a esta conexión.",
       "remoteMachine": "Otro equipo",
       "remoteMachineHint": "Termina de iniciar sesión en otro equipo.",
@@ -39878,7 +39881,8 @@
     },
     "access": {
       "read": "Solo lectura",
-      "role": "Tu rol"
+      "role": "Tu rol",
+      "setByAdmin": "Configurado por un administrador"
     },
     "makeReadOnly": "Hacer solo lectura",
     "makeReadOnlyFailed": "No se pudo hacer que la conexión de {app} sea de solo lectura. Inténtalo de nuevo.",
@@ -39900,7 +39904,7 @@
     "revokeAll": "Revocar todas las conexiones",
     "revokeAllOk": "Revocar todas",
     "revokeAllConfirm": "¿Revocar todas las conexiones MCP en {org}? Las personas tendrán que volver a conectar sus aplicaciones para seguir usándolas. Se aplica en todas las regiones.",
-    "revokeAllHint": "Cierra todas las conexiones MCP en {org} en todas las regiones.",
+    "revokeAllHint": "Desconecta todas las aplicaciones de {org}, en todas las regiones. Los tokens de acceso y las sesiones iniciadas de los propios usuarios siguen funcionando.",
     "revokeAllFailed": "No se pudieron revocar las conexiones. Inténtalo de nuevo.",
     "myApps": {
       "menuItem": "Aplicaciones conectadas",
@@ -39926,9 +39930,16 @@
       "showMore": "Mostrar {count} más",
       "rowRevokePerson": "Revocar todas las conexiones de {person}",
       "confirmOneTitle": "Revocar conexión",
-      "confirmOne": "¿Revocar la conexión de {app} para {person}?",
+      "confirmOne": "¿Revocar la conexión de {app} para {person}? Podrá volver a conectar la aplicación.",
       "confirmPerson": "¿Revocar todas las conexiones MCP que {person} realizó en {org}? Se aplica en todas las regiones.",
       "revokePersonFailed": "No se pudieron revocar las conexiones de {person}. Inténtalo de nuevo.",
+      "rowMakeReadOnly": "Hacer que todas las aplicaciones de {person} sean de solo lectura",
+      "rowAllowFull": "Permitir acceso completo a las aplicaciones de {person}",
+      "allowFull": "Permitir acceso completo",
+      "confirmAllowFull": "Esto abarca todas las aplicaciones que {person} ha conectado a {org}. Cada aplicación recupera el acceso que se aprobó para ella.",
+      "allowFullFailed": "No se pudo permitir el acceso completo a las aplicaciones de {person}. Inténtalo de nuevo.",
+      "confirmReadOnly": "Esto abarca todas las aplicaciones que {person} ha conectado a {org} o conecte más adelante. Ninguna de ellas puede hacer cambios hasta que un administrador permita el acceso completo.",
+      "makeReadOnlyFailed": "No se pudo hacer que las aplicaciones de {person} sean de solo lectura. Inténtalo de nuevo.",
       "showingFirst": "Mostrando las primeras {count} conexiones",
       "emptyTitle": "Aún no hay aplicaciones conectadas",
       "emptyDetail": "Cuando alguien conecta una aplicación MCP a {org}, aparece aquí.",
@@ -39937,7 +39948,7 @@
     },
     "policy": {
       "mcpAccess": "Acceso a MCP",
-      "mcpAccessOff": "Desactivado: se detienen todas las conexiones MCP y todos los tokens de acceso de esta organización.",
+      "mcpAccessOff": "Desactivado: las aplicaciones conectadas y los tokens de acceso dejan de funcionar con MCP en esta organización. Las sesiones iniciadas de los propios usuarios siguen funcionando.",
       "mcpAccessIsOff": "MCP está desactivado para esta organización.",
       "localApps": "Aplicaciones en los ordenadores de los usuarios",
       "localAppsOff": "Desactivado: las aplicaciones que se ejecutan en los ordenadores de los usuarios, como los agentes de programación, no pueden conectarse.",

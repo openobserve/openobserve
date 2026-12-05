@@ -15523,7 +15523,7 @@
       "finish": "Terminer",
       "interrupted": "Configuration interrompue · {made} sur {total} effectués",
       "installError": "La configuration n'a pas abouti. Réessayez.",
-      "comeBack": "{made} sur {total} créés · vous pouvez fermer ceci et continuer à travailler. Retrouvez-le dans Packs de démarrage dans l'en-tête.",
+      "comeBack": "{made} sur {total} créés · vous pouvez fermer cette boîte de dialogue et continuer à travailler dans cet onglet. Retrouvez-la depuis Packs de démarrage dans l'en-tête.",
       "alertsOnTo": "Création · activée, envoi vers {destination}",
       "emailMe": "M'envoyer un e-mail ({email})",
       "creatingOn": "Création · activée"
@@ -15646,7 +15646,7 @@
       "emptyText": "Les packs apparaissent lorsque OpenObserve détecte des données provenant d'une source qu'il connaît, comme Kubernetes, les hôtes, Docker, PostgreSQL ou AWS. Envoyez des données, puis vérifiez à nouveau.",
       "back": "Retour",
       "backToPacks": "Retour aux packs",
-      "keepsGoing": "Vous pouvez fermer cette fenêtre. La configuration continue."
+      "keepsGoing": "Vous pouvez fermer cette boîte de dialogue. Gardez cet onglet du navigateur ouvert jusqu'à la fin de la configuration."
     },
     "viewPack": {
       "open": "Ouvrir",
@@ -39814,6 +39814,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "cette organisation",
     "app": {
       "unverifiedLocal": "Application non vérifiée sur cet ordinateur",
       "unverified": "Application non vérifiée",
@@ -39830,11 +39831,13 @@
       "accessRoleLabel": "Ce que votre rôle autorise",
       "accessRoleHint": "Elle peut aussi effectuer les modifications autorisées par votre rôle dans {org}",
       "accessRoleReadOnly": "Lecture seule (votre rôle)",
+      "accessAdminReadOnly": "Un administrateur a limité vos applications à la lecture seule dans cette organisation.",
       "lastsLabel": "Durée",
-      "lasts": "Jusqu'à révocation, ou 90 jours sans utilisation",
+      "lasts": "Jusqu'à ce que vous le révoquiez, ou 90 jours sans utilisation (180 jours au maximum)",
       "returnsToLabel": "Renvoyé à",
       "redirectLoopback": "Envoie le résultat à une application sur cet ordinateur. Ne collez jamais l'adresse qu'elle ouvre dans une messagerie, un e-mail ou un site web.",
-      "redirectHosted": "Cela connecte votre organisation au compte {client} à l'origine de cette demande. Continuez uniquement si vous avez lancé cette demande ici.",
+      "hostedWarning": "Cela connecte votre organisation au compte sur {domain} qui a lancé cette demande. Ne continuez que si vous l'avez lancée ici.",
+      "hostedWarningOtherHost": "Cela connecte votre organisation au compte sur {domain} qui a lancé cette demande, et envoie le résultat à {host}. Ne continuez que si vous l'avez lancée ici.",
       "sharedGrant": "Si vous vous reconnectez sur un autre appareil, il est ajouté à cette connexion.",
       "remoteMachine": "Un autre ordinateur",
       "remoteMachineHint": "Terminez la connexion sur un autre ordinateur.",
@@ -39878,7 +39881,8 @@
     },
     "access": {
       "read": "Lecture seule",
-      "role": "Votre rôle"
+      "role": "Votre rôle",
+      "setByAdmin": "Défini par un administrateur"
     },
     "makeReadOnly": "Passer en lecture seule",
     "makeReadOnlyFailed": "Impossible de passer la connexion de {app} en lecture seule. Réessayez.",
@@ -39900,7 +39904,7 @@
     "revokeAll": "Révoquer toutes les connexions",
     "revokeAllOk": "Tout révoquer",
     "revokeAllConfirm": "Révoquer toutes les connexions MCP dans {org} ? Les utilisateurs devront reconnecter leurs applications pour continuer à les utiliser. Cela s'applique dans toutes les régions.",
-    "revokeAllHint": "Met fin à toutes les connexions MCP dans {org}, dans toutes les régions.",
+    "revokeAllHint": "Déconnecte toutes les applications dans {org}, dans toutes les régions. Les jetons d'accès et les sessions personnelles des utilisateurs continuent de fonctionner.",
     "revokeAllFailed": "Impossible de révoquer les connexions. Réessayez.",
     "myApps": {
       "menuItem": "Applications connectées",
@@ -39926,9 +39930,16 @@
       "showMore": "Afficher {count} de plus",
       "rowRevokePerson": "Révoquer toutes les connexions de {person}",
       "confirmOneTitle": "Révoquer la connexion",
-      "confirmOne": "Révoquer la connexion de {app} pour {person} ?",
+      "confirmOne": "Révoquer la connexion de {app} pour {person} ? Cette personne pourra reconnecter l'application.",
       "confirmPerson": "Révoquer toutes les connexions MCP établies par {person} dans {org} ? Cela s'applique dans toutes les régions.",
       "revokePersonFailed": "Impossible de révoquer les connexions de {person}. Réessayez.",
+      "rowMakeReadOnly": "Mettre toutes les applications de {person} en lecture seule",
+      "rowAllowFull": "Autoriser l'accès complet aux applications de {person}",
+      "allowFull": "Autoriser l'accès complet",
+      "confirmAllowFull": "Cela s'applique à toutes les applications que {person} a connectées à {org}. Chaque application récupère l'accès qui lui a été approuvé.",
+      "allowFullFailed": "Impossible d'autoriser l'accès complet aux applications de {person}. Réessayez.",
+      "confirmReadOnly": "Cela s'applique à toutes les applications que {person} a connectées à {org} ou connectera par la suite. Aucune d'elles ne peut effectuer de modifications tant qu'un administrateur n'a pas autorisé l'accès complet.",
+      "makeReadOnlyFailed": "Impossible de mettre les applications de {person} en lecture seule. Réessayez.",
       "showingFirst": "Affichage des {count} premières connexions",
       "emptyTitle": "Aucune application connectée pour l'instant",
       "emptyDetail": "Lorsque des utilisateurs connectent une application MCP à {org}, elle apparaît ici.",
@@ -39937,7 +39948,7 @@
     },
     "policy": {
       "mcpAccess": "Accès MCP",
-      "mcpAccessOff": "Désactivé : toutes les connexions MCP et tous les jetons d'accès de cette organisation cessent de fonctionner.",
+      "mcpAccessOff": "Désactivé : les applications connectées et les jetons d'accès cessent de fonctionner avec MCP dans cette organisation. Les sessions personnelles des utilisateurs continuent de fonctionner.",
       "mcpAccessIsOff": "MCP est désactivé pour cette organisation.",
       "localApps": "Applications sur les ordinateurs des utilisateurs",
       "localAppsOff": "Désactivé : les applications exécutées sur les ordinateurs des utilisateurs, comme les agents de codage, ne peuvent pas se connecter.",

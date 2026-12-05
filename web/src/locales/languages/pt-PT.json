@@ -15523,7 +15523,7 @@
       "finish": "Concluir",
       "interrupted": "Configuração interrompida · {made} de {total} concluídos",
       "installError": "A configuração não terminou. Tente novamente.",
-      "comeBack": "{made} de {total} criados · pode fechar isto e continuar a trabalhar. Volte a encontrá-lo em Pacotes de arranque, no cabeçalho.",
+      "comeBack": "{made} de {total} criados · pode fechar esta caixa de diálogo e continuar a trabalhar neste separador. Encontre-o novamente em Pacotes iniciais no cabeçalho.",
       "alertsOnTo": "A criar · ativo, a enviar para {destination}",
       "emailMe": "Enviar-me um email ({email})",
       "creatingOn": "A criar · ativo"
@@ -15646,7 +15646,7 @@
       "emptyText": "Os pacotes aparecem quando o OpenObserve deteta dados de uma origem que conhece, como Kubernetes, hosts, Docker, PostgreSQL ou AWS. Envie dados e verifique novamente.",
       "back": "Voltar",
       "backToPacks": "Voltar aos pacotes",
-      "keepsGoing": "Pode fechar isto. A configuração continua."
+      "keepsGoing": "Pode fechar esta caixa de diálogo. Mantenha este separador do navegador aberto até a configuração terminar."
     },
     "viewPack": {
       "open": "Abrir",
@@ -39814,6 +39814,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "esta organização",
     "app": {
       "unverifiedLocal": "Aplicação não verificada neste computador",
       "unverified": "Aplicação não verificada",
@@ -39830,11 +39831,13 @@
       "accessRoleLabel": "O que a sua função permite",
       "accessRoleHint": "Também pode fazer alterações que a sua função permite em {org}",
       "accessRoleReadOnly": "Apenas leitura (a sua função)",
+      "accessAdminReadOnly": "Um administrador limitou as suas aplicações a acesso apenas de leitura nesta organização.",
       "lastsLabel": "Duração",
-      "lasts": "Até revogar, ou 90 dias sem utilização",
+      "lasts": "Até o revogar, ou 90 dias sem utilização (180 dias no máximo)",
       "returnsToLabel": "Regressa a",
       "redirectLoopback": "Envia o resultado para uma aplicação neste computador. Nunca cole o endereço que é aberto num chat, e-mail ou site.",
-      "redirectHosted": "Isto liga a sua organização à conta {client} que iniciou este pedido. Continue apenas se foi o próprio a iniciá-lo aqui.",
+      "hostedWarning": "Isto liga a sua organização à conta em {domain} que iniciou este pedido. Continue apenas se foi você que o iniciou aqui.",
+      "hostedWarningOtherHost": "Isto liga a sua organização à conta em {domain} que iniciou este pedido e envia o resultado para {host}. Continue apenas se foi você que o iniciou aqui.",
       "sharedGrant": "Iniciar sessão novamente noutro dispositivo adiciona-o a esta ligação.",
       "remoteMachine": "Outro computador",
       "remoteMachineHint": "Conclua a sessão noutro computador.",
@@ -39878,7 +39881,8 @@
     },
     "access": {
       "read": "Apenas leitura",
-      "role": "A sua função"
+      "role": "A sua função",
+      "setByAdmin": "Definido por um administrador"
     },
     "makeReadOnly": "Tornar apenas leitura",
     "makeReadOnlyFailed": "Não foi possível tornar a ligação de {app} apenas de leitura. Tente novamente.",
@@ -39900,7 +39904,7 @@
     "revokeAll": "Revogar todas as ligações",
     "revokeAllOk": "Revogar todas",
     "revokeAllConfirm": "Revogar todas as ligações MCP em {org}? As pessoas terão de voltar a ligar as suas aplicações para continuarem a utilizá-las. Isto aplica-se a todas as regiões.",
-    "revokeAllHint": "Termina todas as ligações MCP em {org}, em todas as regiões.",
+    "revokeAllHint": "Desliga todas as aplicações em {org}, em todas as regiões. Os tokens de acesso e as sessões iniciadas pelas próprias pessoas continuam a funcionar.",
     "revokeAllFailed": "Não foi possível revogar as ligações. Tente novamente.",
     "myApps": {
       "menuItem": "Aplicações ligadas",
@@ -39926,9 +39930,16 @@
       "showMore": "Mostrar mais {count}",
       "rowRevokePerson": "Revogar todas as ligações de {person}",
       "confirmOneTitle": "Revogar ligação",
-      "confirmOne": "Revogar a ligação de {app} para {person}?",
+      "confirmOne": "Revogar a ligação de {app} de {person}? A pessoa pode voltar a ligar a aplicação.",
       "confirmPerson": "Revogar todas as ligações MCP que {person} efetuou em {org}? Isto aplica-se a todas as regiões.",
       "revokePersonFailed": "Não foi possível revogar as ligações de {person}. Tente novamente.",
+      "rowMakeReadOnly": "Tornar todas as aplicações de {person} apenas de leitura",
+      "rowAllowFull": "Permitir acesso total às aplicações de {person}",
+      "allowFull": "Permitir acesso total",
+      "confirmAllowFull": "Isto abrange todas as aplicações que {person} ligou a {org}. Cada aplicação recupera o acesso que lhe foi aprovado.",
+      "allowFullFailed": "Não foi possível permitir acesso total às aplicações de {person}. Tente novamente.",
+      "confirmReadOnly": "Isto abrange todas as aplicações que {person} ligou a {org} ou ligue mais tarde. Nenhuma delas pode fazer alterações até que um administrador permita acesso total.",
+      "makeReadOnlyFailed": "Não foi possível tornar as aplicações de {person} apenas de leitura. Tente novamente.",
       "showingFirst": "A mostrar as primeiras {count} ligações",
       "emptyTitle": "Ainda não existem aplicações ligadas",
       "emptyDetail": "Quando alguém liga uma aplicação MCP a {org}, esta aparece aqui.",
@@ -39937,7 +39948,7 @@
     },
     "policy": {
       "mcpAccess": "Acesso MCP",
-      "mcpAccessOff": "Desativado: todas as ligações MCP e tokens de acesso desta organização ficam parados.",
+      "mcpAccessOff": "Desativado: as aplicações ligadas e os tokens de acesso deixam de funcionar com MCP nesta organização. As sessões iniciadas pelas próprias pessoas continuam a funcionar.",
       "mcpAccessIsOff": "O MCP está desativado para esta organização.",
       "localApps": "Aplicações nos computadores das pessoas",
       "localAppsOff": "Desativado: as aplicações em execução nos computadores das pessoas, como os agentes de programação, não conseguem ligar-se.",

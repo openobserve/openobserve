@@ -15523,7 +15523,7 @@
       "finish": "Zakończ",
       "interrupted": "Konfiguracja przerwana · {made} z {total} gotowe",
       "installError": "Konfiguracja nie została ukończona. Spróbuj ponownie.",
-      "comeBack": "Utworzono {made} z {total} · możesz to zamknąć i pracować dalej. Znajdziesz to ponownie w Pakietach startowych w nagłówku.",
+      "comeBack": "Utworzono {made} z {total} · możesz zamknąć to okno i kontynuować pracę w tej karcie. Znajdziesz to ponownie w Pakietach startowych w nagłówku.",
       "alertsOnTo": "Tworzenie · włączone, wysyłanie do {destination}",
       "emailMe": "E-mail do mnie ({email})",
       "creatingOn": "Tworzenie · włączone"
@@ -15646,7 +15646,7 @@
       "emptyText": "Pakiety pojawiają się, gdy OpenObserve wykryje dane ze źródła, które zna, np. Kubernetes, hosty, Docker, PostgreSQL lub AWS. Wyślij dane i sprawdź ponownie.",
       "back": "Wstecz",
       "backToPacks": "Wróć do pakietów",
-      "keepsGoing": "Możesz to zamknąć. Konfiguracja trwa dalej."
+      "keepsGoing": "Możesz zamknąć to okno. Pozostaw tę kartę przeglądarki otwartą do zakończenia konfiguracji."
     },
     "viewPack": {
       "open": "Otwórz",
@@ -39814,6 +39814,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "ta organizacja",
     "app": {
       "unverifiedLocal": "Niezweryfikowana aplikacja na tym komputerze",
       "unverified": "Niezweryfikowana aplikacja",
@@ -39830,11 +39831,13 @@
       "accessRoleLabel": "To, na co pozwala Twoja rola",
       "accessRoleHint": "Może też wprowadzać zmiany dozwolone przez Twoją rolę w {org}",
       "accessRoleReadOnly": "Tylko odczyt (Twoja rola)",
+      "accessAdminReadOnly": "Administrator ograniczył Twoje aplikacje do dostępu tylko do odczytu w tej organizacji.",
       "lastsLabel": "Ważność",
-      "lasts": "Do odwołania lub 90 dni bez użycia",
+      "lasts": "Do momentu odwołania lub 90 dni bez użycia (maksymalnie 180 dni)",
       "returnsToLabel": "Wraca do",
       "redirectLoopback": "Wysyła wynik do aplikacji na tym komputerze. Nigdy nie wklejaj otwieranego adresu do czatu, e-maila ani strony internetowej.",
-      "redirectHosted": "Spowoduje to połączenie Twojej organizacji z kontem {client}, które rozpoczęło to żądanie. Kontynuuj tylko, jeśli samodzielnie je tutaj rozpocząłeś.",
+      "hostedWarning": "Spowoduje to połączenie Twojej organizacji z kontem w {domain}, które zainicjowało to żądanie. Kontynuuj tylko, jeśli to Ty zainicjowałeś je tutaj.",
+      "hostedWarningOtherHost": "Spowoduje to połączenie Twojej organizacji z kontem w {domain}, które zainicjowało to żądanie, i wysłanie wyniku do {host}. Kontynuuj tylko, jeśli to Ty zainicjowałeś je tutaj.",
       "sharedGrant": "Ponowne zalogowanie się na innym urządzeniu dodaje je do tego połączenia.",
       "remoteMachine": "Inny komputer",
       "remoteMachineHint": "Dokończ logowanie na innym komputerze.",
@@ -39878,7 +39881,8 @@
     },
     "access": {
       "read": "Tylko do odczytu",
-      "role": "Twoja rola"
+      "role": "Twoja rola",
+      "setByAdmin": "Ustawione przez administratora"
     },
     "makeReadOnly": "Ustaw jako tylko do odczytu",
     "makeReadOnlyFailed": "Nie udało się ustawić połączenia aplikacji {app} jako tylko do odczytu. Spróbuj ponownie.",
@@ -39900,7 +39904,7 @@
     "revokeAll": "Odwołaj wszystkie połączenia",
     "revokeAllOk": "Odwołaj wszystkie",
     "revokeAllConfirm": "Odwołać wszystkie połączenia MCP w organizacji {org}? Aby nadal korzystać z aplikacji, użytkownicy będą musieli połączyć je ponownie. Dotyczy to każdego regionu.",
-    "revokeAllHint": "Zamyka wszystkie połączenia MCP w organizacji {org} we wszystkich regionach.",
+    "revokeAllHint": "Odłącza każdą aplikację w {org}, w każdym regionie. Tokeny dostępu i własne sesje zalogowanych użytkowników nadal działają.",
     "revokeAllFailed": "Nie udało się odwołać połączeń. Spróbuj ponownie.",
     "myApps": {
       "menuItem": "Połączone aplikacje",
@@ -39926,9 +39930,16 @@
       "showMore": "Pokaż jeszcze {count}",
       "rowRevokePerson": "Odwołaj wszystkie połączenia użytkownika {person}",
       "confirmOneTitle": "Odwołaj połączenie",
-      "confirmOne": "Odwołać połączenie aplikacji {app} dla użytkownika {person}?",
+      "confirmOne": "Odwołać połączenie aplikacji {app} dla {person}? Aplikację będzie można połączyć ponownie.",
       "confirmPerson": "Odwołać wszystkie połączenia MCP utworzone przez użytkownika {person} w organizacji {org}? Dotyczy to każdego regionu.",
       "revokePersonFailed": "Nie udało się unieważnić połączeń użytkownika {person}. Spróbuj ponownie.",
+      "rowMakeReadOnly": "Ustaw wszystkie aplikacje {person} jako tylko do odczytu",
+      "rowAllowFull": "Zezwól na pełny dostęp dla aplikacji {person}",
+      "allowFull": "Zezwól na pełny dostęp",
+      "confirmAllowFull": "Dotyczy to każdej aplikacji, którą {person} połączył z {org}. Każda aplikacja odzyska dostęp, który dla niej zatwierdzono.",
+      "allowFullFailed": "Nie udało się zezwolić na pełny dostęp dla aplikacji {person}. Spróbuj ponownie.",
+      "confirmReadOnly": "Dotyczy to każdej aplikacji, którą {person} połączył z {org} lub połączy później. Żadna z nich nie może wprowadzać zmian, dopóki administrator nie zezwoli na pełny dostęp.",
+      "makeReadOnlyFailed": "Nie udało się ustawić aplikacji {person} jako tylko do odczytu. Spróbuj ponownie.",
       "showingFirst": "Wyświetlanie pierwszych {count} połączeń",
       "emptyTitle": "Nie ma jeszcze połączonych aplikacji",
       "emptyDetail": "Gdy użytkownicy połączą aplikację MCP z {org}, pojawi się ona tutaj.",
@@ -39937,7 +39948,7 @@
     },
     "policy": {
       "mcpAccess": "Dostęp MCP",
-      "mcpAccessOff": "Wyłączone: wszystkie połączenia MCP i tokeny dostępu w tej organizacji przestaną działać.",
+      "mcpAccessOff": "Wyłączone: połączone aplikacje i tokeny dostępu przestają działać z MCP w tej organizacji. Własne sesje zalogowanych użytkowników nadal działają.",
       "mcpAccessIsOff": "MCP jest wyłączone dla tej organizacji.",
       "localApps": "Aplikacje na komputerach użytkowników",
       "localAppsOff": "Wyłączone: aplikacje działające na komputerach użytkowników, takie jak agenci kodujący, nie mogą się połączyć.",

@@ -15523,7 +15523,7 @@
       "finish": "Voltooien",
       "interrupted": "Instellen onderbroken · {made} van {total} gedaan",
       "installError": "Het instellen is niet voltooid. Probeer het opnieuw.",
-      "comeBack": "{made} van {total} aangemaakt · je kunt dit sluiten en verder werken. Je vindt het terug via Starter packs bovenaan.",
+      "comeBack": "{made} van {total} aangemaakt · je kunt dit dialoogvenster sluiten en in dit tabblad blijven werken. Je vindt het terug via Starterpakketten in de header.",
       "alertsOnTo": "Bezig met aanmaken · aan, verzenden naar {destination}",
       "emailMe": "E-mail mij ({email})",
       "creatingOn": "Bezig met aanmaken · aan"
@@ -15646,7 +15646,7 @@
       "emptyText": "Pakketten verschijnen wanneer OpenObserve gegevens ziet van een bron die het kent, zoals Kubernetes, hosts, Docker, PostgreSQL of AWS. Stuur gegevens en controleer opnieuw.",
       "back": "Terug",
       "backToPacks": "Terug naar pakketten",
-      "keepsGoing": "Je kunt dit sluiten. De installatie gaat door."
+      "keepsGoing": "Je kunt dit dialoogvenster sluiten. Houd dit browsertabblad open tot de configuratie is voltooid."
     },
     "viewPack": {
       "open": "Openen",
@@ -39814,6 +39814,7 @@
     }
   },
   "mcpOAuth": {
+    "thisOrganization": "deze organisatie",
     "app": {
       "unverifiedLocal": "Niet-geverifieerde app op deze computer",
       "unverified": "Niet-geverifieerde app",
@@ -39830,11 +39831,13 @@
       "accessRoleLabel": "Wat je rol toestaat",
       "accessRoleHint": "Het kan ook wijzigingen aanbrengen die je rol toestaat in {org}",
       "accessRoleReadOnly": "Alleen lezen (je rol)",
+      "accessAdminReadOnly": "Een beheerder heeft je apps in deze organisatie beperkt tot alleen-lezen.",
       "lastsLabel": "Duurt",
-      "lasts": "Tot je het intrekt, of 90 dagen zonder gebruik",
+      "lasts": "Tot je het intrekt, of 90 dagen zonder gebruik (maximaal 180 dagen)",
       "returnsToLabel": "Keert terug naar",
       "redirectLoopback": "Stuurt het resultaat naar een app op deze computer. Plak het adres dat het opent nooit in een chat, e-mail of website.",
-      "redirectHosted": "Dit verbindt je organisatie met het {client}-account dat dit verzoek heeft gestart. Ga alleen verder als je het hier zelf hebt gestart.",
+      "hostedWarning": "Hiermee wordt je organisatie gekoppeld aan het account op {domain} dat dit verzoek heeft gestart. Ga alleen verder als je het hier hebt gestart.",
+      "hostedWarningOtherHost": "Hiermee wordt je organisatie gekoppeld aan het account op {domain} dat dit verzoek heeft gestart, en wordt het resultaat naar {host} gestuurd. Ga alleen verder als je het hier hebt gestart.",
       "sharedGrant": "Als je je op een ander apparaat opnieuw aanmeldt, wordt dat aan deze verbinding toegevoegd.",
       "remoteMachine": "Een andere machine",
       "remoteMachineHint": "Rond de aanmelding af op een andere computer.",
@@ -39878,7 +39881,8 @@
     },
     "access": {
       "read": "Alleen lezen",
-      "role": "Je rol"
+      "role": "Je rol",
+      "setByAdmin": "Ingesteld door een beheerder"
     },
     "makeReadOnly": "Alleen-lezen maken",
     "makeReadOnlyFailed": "Kon de verbinding van {app} niet alleen-lezen maken. Probeer het opnieuw.",
@@ -39900,7 +39904,7 @@
     "revokeAll": "Alle verbindingen intrekken",
     "revokeAllOk": "Alles intrekken",
     "revokeAllConfirm": "Alle MCP-verbindingen in {org} intrekken? Mensen verbinden hun apps opnieuw om ze te blijven gebruiken. Dit geldt in elke regio.",
-    "revokeAllHint": "Beëindigt alle MCP-verbindingen in {org}, in elke regio.",
+    "revokeAllHint": "Verbreekt de verbinding met elke app in {org}, in elke regio. Toegangstokens en de eigen aangemelde sessies van gebruikers blijven werken.",
     "revokeAllFailed": "Kon de verbindingen niet intrekken. Probeer het opnieuw.",
     "myApps": {
       "menuItem": "Verbonden apps",
@@ -39926,9 +39930,16 @@
       "showMore": "Toon er nog {count}",
       "rowRevokePerson": "Alle verbindingen van {person} intrekken",
       "confirmOneTitle": "Verbinding intrekken",
-      "confirmOne": "Verbinding van {app} voor {person} intrekken?",
+      "confirmOne": "Verbinding van {app} voor {person} intrekken? Diegene kan de app opnieuw verbinden.",
       "confirmPerson": "Elke MCP-verbinding die {person} in {org} heeft gemaakt intrekken? Dit geldt in elke regio.",
       "revokePersonFailed": "Kan de verbindingen van {person} niet intrekken. Probeer het opnieuw.",
+      "rowMakeReadOnly": "Alle apps van {person} alleen-lezen maken",
+      "rowAllowFull": "Volledige toegang toestaan voor de apps van {person}",
+      "allowFull": "Volledige toegang toestaan",
+      "confirmAllowFull": "Dit geldt voor elke app die {person} met {org} heeft verbonden. Elke app krijgt de toegang terug die ervoor is goedgekeurd.",
+      "allowFullFailed": "Kon geen volledige toegang toestaan voor de apps van {person}. Probeer het opnieuw.",
+      "confirmReadOnly": "Dit geldt voor elke app die {person} met {org} heeft verbonden of later verbindt. Geen ervan kan wijzigingen aanbrengen tot een beheerder volledige toegang toestaat.",
+      "makeReadOnlyFailed": "Kon de apps van {person} niet alleen-lezen maken. Probeer het opnieuw.",
       "showingFirst": "Eerste {count} verbindingen worden weergegeven",
       "emptyTitle": "Nog geen gekoppelde apps",
       "emptyDetail": "Wanneer mensen een MCP-app aan {org} koppelen, verschijnt die hier.",
@@ -39937,7 +39948,7 @@
     },
     "policy": {
       "mcpAccess": "MCP-toegang",
-      "mcpAccessOff": "Uit: elke MCP-verbinding en elk toegangstoken in deze organisatie stopt.",
+      "mcpAccessOff": "Uit: verbonden apps en toegangstokens werken niet meer met MCP in deze organisatie. De eigen aangemelde sessies van gebruikers blijven werken.",
       "mcpAccessIsOff": "MCP is uitgeschakeld voor deze organisatie.",
       "localApps": "Apps op de computers van gebruikers",
       "localAppsOff": "Uit: apps die op de computers van gebruikers draaien, zoals coding agents, kunnen geen verbinding maken.",

@@ -38,14 +38,18 @@ use config::{
     utils::{delegation::Keys, json, time::now_micros},
 };
 use infra::mcp_oauth::policy;
-use openobserve_api_management::request::public_rate_limit::{
-    Counters, UNKNOWN_IP, oauth_too_many_requests,
+use openobserve_api_common::auth::{
+    sso_binding::AuthorityRead, sso_identity::check_sso_request, validator::validate_native_session,
+};
+use openobserve_api_management::request::{
+    audit_user_agent,
+    public_rate_limit::{Counters, UNKNOWN_IP, oauth_too_many_requests},
 };
 use openobserve_core::{
     mcp_oauth::{
         self, Refusal,
         authorize::{self, AuthorizeQuery, Client, Outcome},
-        consent::{self, Allowed, Asker, Context, Prepared},
+        consent::{self, Allowed, Asker, Context, Prepared, Unbound},
         email, metadata_doc,
         register::{self, RegisterRequest},
         token::{self, CodeRequest, RefreshRequest, TokenError},
@@ -56,6 +60,7 @@ use serde::Deserialize;
 use tokio::sync::{Semaphore, SemaphorePermit};
 use url::Url;
 
+pub const MAX_BODY_BYTES: usize = 64 * 1024;
 const MINUTE: Duration = Duration::from_secs(60);
 const CONSENT_COOKIE: &str = "__Host-o2_consent";
 const CSRF_HEADER: &str = "x-o2-csrf";
@@ -133,6 +138,14 @@ struct Session {
     session_id: String,
     user_id: String,
     email: String,
+    signed_in_at: i64,
+}
+
+/// The identity a stored IdP token proves.
+struct DexIdentity {
+    email: String,
+    sub: Option<String>,
+    iat: Option<i64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -283,22 +296,21 @@ pub async fn requests(
         issuer: &issuer,
         region: &region,
         now: now_micros(),
+        user_agent: None,
     };
-    let asker = Asker {
-        user_id: &session.user_id,
-        session_id: &session.session_id,
-    };
+    // One per browser and kept, so a second tab or a finished consent never ends another request.
+    let known = cookie(&headers, CONSENT_COOKIE).filter(|browser| !browser.is_empty());
+    let browser = known.map_or_else(consent::new_browser_cookie, str::to_string);
+    let asker = asker(&session, &browser);
     match consent::prepare(ctx, asker, &validated, query.org.as_deref()).await {
-        Ok(Prepared::Ready { view, cookie }) => {
+        Ok(Prepared::Ready(view)) => {
             let mut response = Json(view).into_response();
-            if let Some(cookie) = cookie {
-                set_cookie(
-                    &mut response,
-                    &format!("{CONSENT_COOKIE}={cookie}; Max-Age=600"),
-                );
+            if known.is_none() {
+                set_cookie(&mut response, &format!("{CONSENT_COOKIE}={browser}"));
             }
             response
         }
+        Ok(Prepared::SignedOut) => oauth_error(StatusCode::UNAUTHORIZED, "session"),
         Ok(Prepared::Refused(refused)) => refusal(refused),
         Err(e) => unavailable(e),
     }
@@ -313,6 +325,9 @@ pub async fn consent(
 ) -> Response {
     let ip = client_ip(&real_ip);
     if let Some(refused) = throttled(Endpoint::Consent, ip) {
+        return refused;
+    }
+    if let Some(refused) = too_large(&form) {
         return refused;
     }
     if !https_ok(&get_config().common.web_url) {
@@ -341,28 +356,32 @@ pub async fn consent(
     else {
         return error_page("expired", None);
     };
-    let asker = Asker {
-        user_id: &session.user_id,
-        session_id: &session.session_id,
-    };
-    if !consent::bound_to_session(keys, &req, &claims, cookie(&headers, CONSENT_COOKIE), asker) {
-        return error_page("session", None);
+    let asker = asker(
+        &session,
+        cookie(&headers, CONSENT_COOKIE).unwrap_or_default(),
+    );
+    match consent::bound_to(&claims, asker) {
+        Ok(()) => {}
+        Err(Unbound::OtherSession) => return error_page("session", None),
+        Err(Unbound::OtherBrowser) => return error_page("expired", None),
     }
-    let mut response = match form.decision.as_deref() {
+    let user_agent = audit_user_agent(&headers);
+    let ctx = Context {
+        keys,
+        issuer: &issuer,
+        region: &region,
+        now: now_micros(),
+        user_agent: user_agent.as_deref(),
+    };
+    match form.decision.as_deref() {
         Some("allow") => {
             let remote = form
                 .remote_machine
                 .as_deref()
                 .is_some_and(|v| matches!(v, "true" | "on" | "1"));
-            let ctx = Context {
-                keys,
-                issuer: &issuer,
-                region: &region,
-                now: now_micros(),
-            };
             let access = match form.access.as_deref() {
-                Some("read") => mcp_oauth::ACCESS_READ,
-                _ => mcp_oauth::ACCESS_ROLE,
+                Some("role") => mcp_oauth::ACCESS_ROLE,
+                _ => mcp_oauth::ACCESS_READ,
             };
             match consent::allow(ctx, &claims, access, remote, ip).await {
                 Ok(Allowed::Redirect { location, notice }) => {
@@ -370,27 +389,32 @@ pub async fn consent(
                     found(&location)
                 }
                 Ok(Allowed::Expired) => error_page("expired", None),
-                Ok(Allowed::NotAllowed(refused)) => not_allowed_page(refused),
-                Err(e) => return unavailable(e),
+                Ok(Allowed::NotAllowed(refused)) => {
+                    consent::record_refusal(ctx, &claims, refused, ip).await;
+                    not_allowed_page(refused)
+                }
+                Err(e) => unavailable(e),
             }
         }
-        Some("cancel") => match consent::cancel_location(&claims, &issuer) {
+        Some("cancel") => match consent::cancel(ctx, &claims, ip).await {
             Some(location) => found(&location),
             None => error_page("expired", None),
         },
         _ => error_page("expired", None),
-    };
-    set_cookie(&mut response, &format!("{CONSENT_COOKIE}=; Max-Age=0"));
-    response
+    }
 }
 
 /// `POST /oauth/token`: `authorization_code` or `refresh_token`, form-encoded.
 pub async fn token(
     real_ip: Option<Extension<RealIp>>,
+    headers: HeaderMap,
     form: Result<Form<TokenForm>, FormRejection>,
 ) -> Response {
     let ip = client_ip(&real_ip);
     if let Some(refused) = throttled(Endpoint::Token, ip) {
+        return refused;
+    }
+    if let Some(refused) = too_large(&form) {
         return refused;
     }
     let Ok(Form(form)) = form else {
@@ -404,11 +428,13 @@ pub async fn token(
         Err(refused) => return refused,
     };
     let region = mcp_oauth::keys::region();
+    let user_agent = audit_user_agent(&headers);
     let ctx = Context {
         keys,
         issuer: &issuer,
         region: &region,
         now: now_micros(),
+        user_agent: user_agent.as_deref(),
     };
     let outcome = match form.grant_type.as_deref() {
         Some("authorization_code") => {
@@ -458,22 +484,42 @@ pub async fn token(
     }
 }
 
-/// `POST /oauth/revoke` (RFC 7009): 200 unless another client names the token, 503 when the store
-/// failed.
+/// `POST /oauth/revoke` (RFC 7009): 200 unless another client names the token or it is an access
+/// token, 503 when the store failed.
 pub async fn revoke(
     real_ip: Option<Extension<RealIp>>,
+    headers: HeaderMap,
     form: Result<Form<RevokeForm>, FormRejection>,
 ) -> Response {
-    if let Some(refused) = throttled(Endpoint::Revoke, client_ip(&real_ip)) {
+    let ip = client_ip(&real_ip);
+    if let Some(refused) = throttled(Endpoint::Revoke, ip) {
         return refused;
     }
+    if let Some(refused) = too_large(&form) {
+        return refused;
+    }
+    let Ok(Form(form)) = form else {
+        return oauth_error(StatusCode::BAD_REQUEST, "invalid_request");
+    };
     let Some(_permit) = permit() else {
         return busy();
     };
-    let form = form.map(|Form(form)| form).unwrap_or_default();
+    let (keys, issuer) = match keys_and_issuer().await {
+        Ok(found) => found,
+        Err(refused) => return refused,
+    };
+    let region = mcp_oauth::keys::region();
+    let user_agent = audit_user_agent(&headers);
+    let ctx = Context {
+        keys,
+        issuer: &issuer,
+        region: &region,
+        now: now_micros(),
+        user_agent: user_agent.as_deref(),
+    };
     let token = form.token.unwrap_or_default();
     let client_id = form.client_id.unwrap_or_default();
-    match token::revoke(&token, &client_id, now_micros()).await {
+    match token::revoke(ctx, ip, &token, &client_id).await {
         Ok(Ok(())) => StatusCode::OK.into_response(),
         Ok(Err(e)) => oauth_error(StatusCode::BAD_REQUEST, e.code()),
         Err(e) => unavailable(e),
@@ -513,7 +559,16 @@ async fn require_interactive_session(headers: &HeaderMap, json: bool) -> Result<
     }
 }
 
-/// `Ok(None)` is a refusal; `verify_dex` turns a stored IdP token into its email.
+fn asker<'a>(session: &'a Session, browser: &'a str) -> Asker<'a> {
+    Asker {
+        user_id: &session.user_id,
+        session_id: &session.session_id,
+        signed_in_at: session.signed_in_at,
+        browser,
+    }
+}
+
+/// `Ok(None)` is a refusal; `verify_dex` turns a stored IdP token into its identity.
 async fn interactive_session<F, Fut>(
     headers: &HeaderMap,
     web_url: &str,
@@ -522,7 +577,7 @@ async fn interactive_session<F, Fut>(
 ) -> anyhow::Result<Option<Session>>
 where
     F: FnOnce(String) -> Fut,
-    Fut: std::future::Future<Output = Option<String>>,
+    Fut: std::future::Future<Output = Option<DexIdentity>>,
 {
     let csrf_ok = !json
         || headers
@@ -540,16 +595,34 @@ where
     };
     let stored = row.access_token;
     let email = if let Some(email) = stored.strip_prefix(NATIVE_SESSION_PREFIX) {
+        // Judged as on the org list, the route every signed-in person may call.
+        let checked = validate_native_session(email, "organizations").await;
+        if !checked.is_ok_and(|res| res.is_valid) {
+            return Ok(None);
+        }
         email.to_string()
     } else if stored.starts_with("Basic ") {
         // Assume-service-account sessions store the account's Basic credential.
         return Ok(None);
     } else {
         let token = stored.strip_prefix("Bearer ").unwrap_or(&stored).trim();
-        match verify_dex(token.to_string()).await {
-            Some(email) => email,
-            None => return Ok(None),
+        let Some(DexIdentity { email, sub, iat }) = verify_dex(token.to_string()).await else {
+            return Ok(None);
+        };
+        // Consent, the one form post, reads the primary: a session made after a revoke's last
+        // cut-off is stopped only by the retired binding, which this node may not have heard of.
+        let read = if json {
+            AuthorityRead::Cached
+        } else {
+            AuthorityRead::Primary
+        };
+        if check_sso_request(&email, sub.as_deref(), iat, token, None, "/oauth", read)
+            .await
+            .is_err()
+        {
+            return Ok(None);
         }
+        email
     };
     let Some(user_id) = infra::table::users::get_id_by_email(&email).await? else {
         return Ok(None);
@@ -558,17 +631,23 @@ where
         session_id,
         user_id,
         email,
+        signed_in_at: row.created_at,
     }))
 }
 
-async fn verify_dex(token: String) -> Option<String> {
+async fn verify_dex(token: String) -> Option<DexIdentity> {
     let exchange_connector = &o2_dex::config::get_config().token_exchange_connector_id;
     let purpose = common::utils::jwt::TokenPurpose::Request { exchange_connector };
-    common::utils::jwt::verify_dex_token(&token, purpose, true)
+    let (verified, data) = common::utils::jwt::verify_dex_token(&token, purpose, true)
         .await
         .ok()
-        .filter(|(verified, _)| verified.is_valid)
-        .map(|(verified, _)| verified.user_email)
+        .filter(|(verified, _)| verified.is_valid)?;
+    let claim = |name| data.as_ref().and_then(|data| data.claims.get(name));
+    Some(DexIdentity {
+        email: verified.user_email,
+        sub: claim("sub").and_then(|sub| sub.as_str().map(str::to_string)),
+        iat: claim("iat").and_then(json::Value::as_i64),
+    })
 }
 
 /// `Origin`, or `Referer` when it is absent, must be `web_url`'s origin; CORS extras don't count.
@@ -710,6 +789,11 @@ fn with_retry_after(mut response: Response) -> Response {
     response
 }
 
+fn too_large<T>(form: &Result<Form<T>, FormRejection>) -> Option<Response> {
+    let status = form.as_ref().err()?.status();
+    (status == StatusCode::PAYLOAD_TOO_LARGE).then(|| oauth_error(status, "invalid_request"))
+}
+
 fn oauth_error(status: StatusCode, code: &str) -> Response {
     (status, Json(json::json!({ "error": code }))).into_response()
 }
@@ -779,17 +863,22 @@ fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
+    use ::db::sso_binding::{self, BindMethod, Binding, BindingState, EmailGuard, Identity};
     use axum::extract::FromRequest;
     use config::{
         meta::user::UserRole,
         utils::{
             base64,
-            delegation::{self, REQUEST_FAMILY, consent_cookie_mac},
+            delegation::{self, REQUEST_FAMILY},
         },
     };
     use infra::mcp_oauth::grant;
+    use o2_enterprise::enterprise::domain_management::{
+        db::set_domain_management_config, meta::DomainManagementConfig,
+    };
+    use openobserve_api_common::auth::{sso_binding::identity_for, sso_identity::binding_subject};
     use openobserve_core::mcp_oauth::{
-        consent::{Mode, RequestClaims, session_hash},
+        consent::{GrantSeen, Mode, RequestClaims, browser_hash, session_hash},
         test_support::{claims, keys, member},
     };
 
@@ -806,6 +895,43 @@ mod tests {
             .await
             .unwrap();
         session_id
+    }
+
+    /// A Dex `sub` for `email` through the `local` connector.
+    fn dex_sub(email: &str) -> String {
+        let len = char::from(u8::try_from(email.len()).unwrap());
+        let proto = format!("\n{len}{email}\u{12}\u{5}local");
+        let engine = ::base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        ::base64::Engine::encode(&engine, proto)
+    }
+
+    /// Binds `email` to its `dex_sub`, as its first SSO sign-in does.
+    async fn bound(email: &str) -> Identity {
+        let subject = binding_subject(&dex_sub(email)).unwrap();
+        let (identity, subject_kind) = identity_for(&subject, None, email);
+        let binding = Binding {
+            identity: identity.clone(),
+            email: email.to_string(),
+            state: BindingState::Bound,
+            subject_kind,
+            bind_method: BindMethod::Sighting,
+            remap_from: None,
+            sign_up_token: None,
+            account_key: None,
+            row_region: None,
+            rows: Default::default(),
+            first: false,
+            moved_to: None,
+            retired_at: None,
+            account_id: infra::table::users::get_id_by_email(email).await.unwrap(),
+            created_at: 1,
+            updated_at: 1,
+        };
+        sso_binding::commit(&binding, None, EmailGuard::Latest)
+            .await
+            .unwrap();
+        sso_binding::cache().await.unwrap();
+        identity
     }
 
     fn auth_cookie(session_id: &str) -> String {
@@ -840,8 +966,12 @@ mod tests {
         json: bool,
         email: &str,
     ) -> Option<String> {
-        let email = email.to_string();
-        let verify = move |token: String| async move { (token == DEX_TOKEN).then_some(email) };
+        let identity = DexIdentity {
+            email: email.to_string(),
+            sub: Some(dex_sub(email)),
+            iat: Some(now_micros() / MICROS),
+        };
+        let verify = move |token: String| async move { (token == DEX_TOKEN).then_some(identity) };
         interactive_session(&headers(pairs), web_url, json, verify)
             .await
             .unwrap()
@@ -852,8 +982,11 @@ mod tests {
     async fn interactive_session_outcomes() {
         let (_, email) = member("mcp_session", UserRole::User).await;
         let native = session_row(&format!("{NATIVE_SESSION_PREFIX}{email}")).await;
+        let identity = bound(&email).await;
         let dex = session_row(DEX_TOKEN).await;
         let assumed = session_row(&format!("Basic {}", base64::encode("sa@example.com:tok"))).await;
+        let (_, account) = member("mcp_session", UserRole::ServiceAccount).await;
+        let account = session_row(&format!("{NATIVE_SESSION_PREFIX}{account}")).await;
         let mut referer = signed_in(&native, WEB);
         referer[1] = ("referer", format!("{WEB}/web/oauth/consent?x=1"));
         let header_only = vec![
@@ -882,6 +1015,13 @@ mod tests {
                 None,
             ),
             (
+                "native service account",
+                signed_in(&account, WEB),
+                WEB,
+                true,
+                None,
+            ),
+            (
                 "cross origin",
                 signed_in(&native, "https://evil.example"),
                 WEB,
@@ -898,6 +1038,37 @@ mod tests {
                 "{name}"
             );
         }
+        let mut blocked = DomainManagementConfig {
+            enabled: true,
+            blocked_emails: vec![email.clone()],
+            ..Default::default()
+        };
+        for (want, name) in [(None, "dex email blocked"), (Some(&dex), "unblocked")] {
+            set_domain_management_config(&blocked).await.unwrap();
+            let session = accepted(&signed_in(&dex, WEB), WEB, true, &email).await;
+            assert_eq!(session.as_ref(), want, "{name}");
+            blocked = DomainManagementConfig::default();
+        }
+        // Retired, but this node's binding cache has not heard of it.
+        let (mut retired, revision) = sso_binding::get_pair(&identity).await.unwrap().unwrap();
+        retired.state = BindingState::Retired;
+        sso_binding::commit_unsettled(&retired, Some(revision), EmailGuard::Latest, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            accepted(&signed_in(&dex, WEB), WEB, false, &email).await,
+            None,
+            "consent reads the primary"
+        );
+        sso_binding::retire_pairs(&email, &[identity])
+            .await
+            .unwrap();
+        sso_binding::cache().await.unwrap();
+        assert_eq!(
+            accepted(&signed_in(&dex, WEB), WEB, true, &email).await,
+            None,
+            "dex sign-in revoked"
+        );
     }
 
     #[tokio::test]
@@ -941,47 +1112,114 @@ mod tests {
         let (user_id, email) = member("mcp_consent_form", UserRole::User).await;
         let mine = session_row(&format!("{NATIVE_SESSION_PREFIX}{email}")).await;
         let theirs = session_row(&format!("{NATIVE_SESSION_PREFIX}{email}")).await;
-        let signed = |session_id: &str| {
+        let grant_id = grant::grant_id("https://app.example.com/c.json");
+        let key = grant::grant_key("mcp_consent_form", &user_id, &grant_id).unwrap();
+        let signed = |session_id: &str, grant_seen: Option<GrantSeen>| {
             let claims = RequestClaims {
                 session_hash: session_hash(session_id),
+                browser_hash: browser_hash("mine"),
                 region: mcp_oauth::keys::region(),
+                grant_seen,
                 ..claims("mcp_consent_form", &user_id, Mode::Full)
             };
-            let req = delegation::seal(&REQUEST_FAMILY, keys, &claims);
-            let mac = consent_cookie_mac(&keys.current, &req, &claims.client_id, session_id);
-            (req, format!("{CONSENT_COOKIE}={mac}"))
+            delegation::seal(&REQUEST_FAMILY, keys, &claims)
         };
-        let form = |req: &str| {
+        let form = |req: &str, access: &str| {
             format!(
-                "req={}&decision=allow&access=read&redirect_uri=https%3A%2F%2Fevil.example%2Fcb&client_id=evil&org=other&mode=continue",
+                "req={}&decision=allow{access}&redirect_uri=https%3A%2F%2Fevil.example%2Fcb&client_id=evil&org=other&mode=continue",
                 urlencoding::encode(req)
             )
         };
-        let with_cookie = |session_id: &str, consent_cookie: &str| {
+        let with_cookie = |session_id: &str, browser: &str| {
             let mut pairs = signed_in(session_id, &web);
-            pairs[0].1 = format!("{}; {consent_cookie}", pairs[0].1);
+            pairs[0].1 = format!("{}; {CONSENT_COOKIE}={browser}", pairs[0].1);
             pairs
         };
-        let (req, cookie) = signed(&mine);
-        let location = post_consent(&with_cookie(&mine, &cookie), form(&req)).await;
+        for access in ["&access=read", "", "&access=READ"] {
+            let seen = grant::get(&key)
+                .await
+                .unwrap()
+                .map(|(g, _)| GrantSeen::of(&g));
+            let req = signed(&mine, seen);
+            let location = post_consent(&with_cookie(&mine, "mine"), form(&req, access)).await;
+            assert!(
+                location.starts_with("http://localhost:8123/cb?code="),
+                "{location}"
+            );
+            let stored = grant::get(&key).await.unwrap().unwrap().0;
+            assert_eq!(stored.access, mcp_oauth::ACCESS_READ, "{access:?}");
+        }
+        for (name, pairs, req, code) in [
+            (
+                "no cookie",
+                signed_in(&mine, &web),
+                signed(&mine, None),
+                "expired",
+            ),
+            (
+                "another browser",
+                with_cookie(&mine, "other"),
+                signed(&mine, None),
+                "expired",
+            ),
+            (
+                "another session",
+                with_cookie(&mine, "mine"),
+                signed(&theirs, None),
+                "session",
+            ),
+        ] {
+            let location = post_consent(&pairs, form(&req, "&access=read")).await;
+            let page = format!("/web/oauth/error?code={code}");
+            assert!(location.ends_with(&page), "{name}: {location}");
+        }
+    }
+
+    #[tokio::test]
+    async fn two_connect_tabs_share_one_consent_cookie() {
+        mcp_oauth::keys::seed(keys()).await;
+        let web = get_config().common.web_url.clone();
+        let (_, email) = member("mcp_tabs", UserRole::User).await;
+        let session_id = session_row(&format!("{NATIVE_SESSION_PREFIX}{email}")).await;
+        let registered = register::register(
+            mcp_oauth::keys::keys().await.unwrap(),
+            &json::from_str(
+                r#"{"client_name":"App","redirect_uris":["http://localhost:8123/cb"]}"#,
+            )
+            .unwrap(),
+            1,
+        );
+        let issuer = mcp_oauth::keys::o2_issuer().unwrap();
+        let body = json::json!({
+            "response_type": "code",
+            "client_id": registered.unwrap().client_id,
+            "redirect_uri": "http://localhost:8123/cb",
+            "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            "code_challenge_method": "S256",
+            "state": "st",
+            "resource": mcp_oauth::resource(&issuer, "mcp_tabs"),
+        });
+        let mut pairs = signed_in(&session_id, &web);
+        let mut requested = Vec::new();
+        for tab in 1..=2 {
+            let body = Bytes::from(body.to_string());
+            let response = requests(None, headers(&pairs), body).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let cookie = response.headers().get(header::SET_COOKIE).cloned();
+            assert_eq!(cookie.is_some(), tab == 1, "set only when absent");
+            if let Some(cookie) = cookie {
+                let cookie = cookie.to_str().unwrap().split(';').next().unwrap();
+                pairs[0].1 = format!("{}; {cookie}", pairs[0].1);
+            }
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+            let view: json::Value = json::from_slice(&body.unwrap()).unwrap();
+            requested.push(view["req"].as_str().unwrap().to_string());
+        }
+        let form = format!("req={}&decision=allow&access=role", requested[0]);
+        let location = post_consent(&pairs, form).await;
         assert!(
             location.starts_with("http://localhost:8123/cb?code="),
-            "{location}"
-        );
-        let grant_id = grant::grant_id("https://app.example.com/c.json");
-        let key = grant::grant_key("mcp_consent_form", &user_id, &grant_id).unwrap();
-        let stored = grant::get(&key).await.unwrap().unwrap().0;
-        assert_eq!(stored.access, mcp_oauth::ACCESS_READ, "the form's choice");
-        let location = post_consent(&signed_in(&mine, &web), form(&req)).await;
-        assert!(
-            location.ends_with("/web/oauth/error?code=session"),
-            "no cookie: {location}"
-        );
-        let (other_req, other_cookie) = signed(&theirs);
-        let location = post_consent(&with_cookie(&mine, &other_cookie), form(&other_req)).await;
-        assert!(
-            location.ends_with("/web/oauth/error?code=session"),
-            "another session: {location}"
+            "the first tab still connects: {location}"
         );
     }
 }

@@ -90,6 +90,11 @@ impl std::fmt::Display for InviteRefused {
 
 impl std::error::Error for InviteRefused {}
 
+/// The org's row or its publish to the other regions failed, which a retry may get past.
+#[derive(Debug, thiserror::Error)]
+#[error("Error creating org: {0}")]
+pub struct OrgNotSaved(anyhow::Error);
+
 /// What a cloud login does with a user's orgs once the orgs every gate refuses are dropped.
 #[cfg(any(feature = "cloud", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1201,7 +1206,7 @@ pub async fn check_and_create_org(org_id: &str) -> Result<Organization, anyhow::
         }
         Err(e) => {
             log::error!("Error creating org: {e}");
-            Err(anyhow::anyhow!("Error creating org: {}", e))
+            Err(OrgNotSaved(e).into())
         }
     }
 }
@@ -1248,7 +1253,7 @@ pub async fn check_and_create_org_without_ofga(
         }
         Err(e) => {
             log::error!("Error creating org: {e}");
-            Err(anyhow::anyhow!("Error creating org: {}", e))
+            Err(OrgNotSaved(e).into())
         }
     }
 }

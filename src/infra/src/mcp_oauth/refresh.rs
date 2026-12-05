@@ -22,6 +22,8 @@ use crate::{db::get_db, errors::Result};
 
 /// A reuse inside this window from the same network with the same successor is a retry.
 pub const RETRY_WINDOW_MICROS: i64 = 30_000_000;
+/// Far more rotations than a client makes in the hour a used record is kept.
+const MAX_LINKS: usize = 64;
 
 /// Times are microseconds, 0 meaning never; `replaced_by` is the successor's SHA-256.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,7 +78,7 @@ pub async fn put_new(token: &str, record: &RefreshRecord) -> Result<bool> {
         .await
 }
 
-/// One rotation per token across nodes; any reuse but a retry is `Reused`, which revokes the grant.
+/// One rotation per token across nodes; any reuse but a retry is `Reused`.
 pub async fn claim(token: &str, input: RotateInput, now: i64) -> Result<RefreshClaim> {
     let outcome = decide_and_write(&refresh_key(token), false, move |current| {
         decide(current, &input, now)
@@ -86,6 +88,41 @@ pub async fn claim(token: &str, input: RotateInput, now: i64) -> Result<RefreshC
         MCP_OAUTH_REFRESH_REUSE_TOTAL.inc();
     }
     Ok(outcome)
+}
+
+/// Ends the live token that `used` was rotated into; false when the links run past `MAX_LINKS`.
+pub async fn end_successor(used: &RefreshRecord, now: i64) -> Result<bool> {
+    let mut next = used.replaced_by.clone();
+    for _ in 0..MAX_LINKS {
+        let unstored = RefreshRecord {
+            used_at: 0,
+            used_net: String::new(),
+            replaced_by: String::new(),
+            ..used.clone()
+        };
+        let key = format!("{REFRESH_PREFIX}{next}");
+        let followed = decide_and_write(&key, false, move |current| {
+            // A rotation under way has yet to store its successor, and then finds it ended.
+            let live = match current {
+                Some(current) => json::from_slice::<RefreshRecord>(current)?,
+                None => unstored,
+            };
+            if live.used_at > 0 {
+                return Ok((Some(live.replaced_by), None));
+            }
+            let ended = RefreshRecord {
+                expires_at: now,
+                ..live
+            };
+            Ok((None, Some(Bytes::from(json::to_vec(&ended)?))))
+        })
+        .await?;
+        match followed {
+            Some(successor) => next = successor,
+            None => return Ok(true),
+        }
+    }
+    Ok(false)
 }
 
 pub fn refresh_key(token: &str) -> String {
